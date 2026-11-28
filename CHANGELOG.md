@@ -6,6 +6,17 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+Agent only; update the agents. The server needs no change.
+
+### Fixed
+- **Windows patch jobs install again.** Since agent 1.7.0 every Windows patch job named the
+  updates it installs, and Windows PowerShell 5.1 read that list wrongly, so the job matched
+  none of them and installed nothing: it reported "no pending updates selected" and then
+  failed with "1 of 1 update(s) still pending after the install". The job now reads the list
+  the way both Windows PowerShell and PowerShell 7 agree on, a test runs it in Windows
+  PowerShell on Windows CI, and when Windows Update no longer offers a selected update the
+  output says so instead of "no pending updates selected".
+
 ## 1.7.0 — 2026-11-27
 
 Server 1.7.0, agent 1.7.0. Update the server first, then the agents. The Self Service category
