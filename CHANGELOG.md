@@ -6,7 +6,10 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
-Agent only; update the agents. The server needs no change.
+## 1.7.1 — 2026-11-28
+
+Server 1.7.1, agent 1.7.1. Both fixes are in the agent: update the agents to get them. The
+server has no changes beyond its version and works with 1.7.0 agents.
 
 ### Fixed
 - **Windows patch jobs install again.** Since agent 1.7.0 every Windows patch job named the
