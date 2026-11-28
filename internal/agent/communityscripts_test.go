@@ -157,6 +157,51 @@ func TestCommunityLatestTagCaching(t *testing.T) {
 	}
 }
 
+// TestCommunityRescanRefreshesReleases: a rescan reads a release cached
+// more than communityRescanFloor ago again, so one published since shows
+// at once; it keeps a fresher one, and a refused read keeps its retry time.
+func TestCommunityRescanRefreshesReleases(t *testing.T) {
+	calls := map[string]int{}
+	tag := "v3.2.1"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls[r.URL.Path]++
+		if strings.Contains(r.URL.Path, "/broken/") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Write([]byte(`{"tag_name":"` + tag + `"}`))
+	}))
+	defer srv.Close()
+	old := communityGitHub
+	communityGitHub = srv.URL
+	defer func() { communityGitHub = old }()
+	c := &communityApps{client: srv.Client(), logger: slog.New(slog.DiscardHandler), latest: map[string]cachedLatest{}}
+	ctx := context.Background()
+	t0 := time.Now()
+	c.latestTag(ctx, "owner/app", t0)
+	c.latestTag(ctx, "broken/app", t0)
+	tag = "v3.3.0" // released after the agent looked
+
+	// Too soon after the last read: a rescan keeps the cache.
+	c.expire(t0.Add(communityRescanFloor - time.Minute))
+	if got, _ := c.latestTag(ctx, "owner/app", t0.Add(communityRescanFloor-time.Minute)); got != "v3.2.1" {
+		t.Errorf("rescan inside the floor read GitHub again: %s", got)
+	}
+	// Past the floor, still inside communityReleaseEvery: a rescan reads it.
+	t1 := t0.Add(communityRescanFloor + time.Minute)
+	if got, _ := c.latestTag(ctx, "owner/app", t1); got != "v3.2.1" {
+		t.Fatalf("cache expired without a rescan: %s", got)
+	}
+	c.expire(t1)
+	if got, _ := c.latestTag(ctx, "owner/app", t1); got != "v3.3.0" {
+		t.Errorf("rescan did not pick up the new release: %s", got)
+	}
+	c.latestTag(ctx, "broken/app", t1)
+	if calls["/repos/owner/app/releases/latest"] != 2 || calls["/repos/broken/app/releases/latest"] != 1 {
+		t.Errorf("GitHub asked %v", calls)
+	}
+}
+
 // TestLiveCommunityApps runs the detection on a real community-scripts LXC.
 // It only reads: the update command, the version files and GitHub. Opt-in:
 // MUSTRA_LIVE_COMMUNITY=1.

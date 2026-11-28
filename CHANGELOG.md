@@ -6,6 +6,25 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+## 1.7.1 — 2026-11-28
+
+Server 1.7.1, agent 1.7.1. Both fixes are in the agent: update the agents to get them. The
+server has no changes beyond its version and works with 1.7.0 agents.
+
+### Fixed
+- **Windows patch jobs install again.** Since agent 1.7.0 every Windows patch job named the
+  updates it installs, and Windows PowerShell 5.1 read that list wrongly, so the job matched
+  none of them and installed nothing: it reported "no pending updates selected" and then
+  failed with "1 of 1 update(s) still pending after the install". The job now reads the list
+  the way both Windows PowerShell and PowerShell 7 agree on, a test runs it in Windows
+  PowerShell on Windows CI, and when Windows Update no longer offers a selected update the
+  output says so instead of "no pending updates selected".
+- **Rescan now shows a community-script app update released since the last look.** The
+  agent asks GitHub for an app's latest release every 6 hours, so a release could take that
+  long to be offered. A rescan (Patches → Rescan now, or a live patches question in
+  Interact) now asks again, unless it asked in the last 15 minutes; a lookup GitHub refused
+  keeps its one-hour retry, so repeated rescans stay under GitHub's anonymous rate limit.
+
 ## 1.7.0 — 2026-11-27
 
 Server 1.7.0, agent 1.7.0. Update the server first, then the agents. The Self Service category

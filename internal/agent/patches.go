@@ -803,14 +803,7 @@ func applyPatchesWindows(ctx context.Context, names []string, opts patchApplyOpt
 		res.Output = "no pending updates selected"
 		return res, nil
 	}
-	selection, _ := json.Marshal(install)
-	accept, _ := json.Marshal(eula)
-	script := `
-$sel = @(); $eula = @()
-$raw = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("` + base64.StdEncoding.EncodeToString(selection) + `"))
-if ($raw -and $raw -ne "null") { $sel = @(ConvertFrom-Json $raw) }
-$raw = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("` + base64.StdEncoding.EncodeToString(accept) + `"))
-if ($raw -and $raw -ne "null") { $eula = @(ConvertFrom-Json $raw) }
+	script := psStringList("sel", install) + psStringList("eula", eula) + `
 if ($sel.Count -eq 0) { Write-Output "no pending updates selected"; exit 0 }
 $s = New-Object -ComObject Microsoft.Update.Session
 $searcher = $s.CreateUpdateSearcher()
@@ -824,7 +817,10 @@ foreach ($u in $result.Updates) {
     $wanted.Add($u) | Out-Null
   }
 }
-if ($wanted.Count -eq 0) { Write-Output "no pending updates selected"; exit 0 }
+# Not an error by itself: an update can install on its own between the
+# listing and now (Defender's definitions do). The check afterwards says
+# whether the selection is still pending.
+if ($wanted.Count -eq 0) { Write-Output ("none of the " + $sel.Count + " selected update(s) is offered by Windows Update now"); exit 0 }
 # One update at a time, so the person at the computer (Self Service) and
 # the console see "3 of 7: <title>" rather than one long silence.
 $n = $wanted.Count; $i = 0
@@ -880,6 +876,26 @@ if (-not $ok) { exit 1 }`
 	err = cmd.Wait()
 	res.Output = out.String() + stderr.String()
 	return res, err
+}
+
+// psStringList is PowerShell that sets $name to the given strings as an
+// array. They travel as base64 JSON, so titles with quotes or brackets
+// cannot break the script.
+//
+// Windows PowerShell 5.1, the one every Windows ships, writes a JSON array
+// from ConvertFrom-Json as one object, so wrapping the call in @() gives an
+// array holding the array, and -contains never matched a title: from 1.7.0
+// every Windows patch job installed nothing and said so as "no pending
+// updates selected". foreach enumerates the array in 5.1 and in 7 alike,
+// and [string] keeps each element a plain string.
+func psStringList(name string, items []string) string {
+	if items == nil {
+		items = []string{}
+	}
+	raw, _ := json.Marshal(items)
+	return "$" + name + " = @()\n" +
+		"foreach ($x in (ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\"" +
+		base64.StdEncoding.EncodeToString(raw) + "\"))))) { if ($null -ne $x) { $" + name + " += [string]$x } }\n"
 }
 
 // parseWindowsInstalled reads "installed <title>: result code <n>, ..."

@@ -184,6 +184,9 @@ func (a *Agent) rescanPatches(ctx context.Context, wait time.Duration) ([]proto.
 		err     error
 	}
 	done := make(chan res, 1)
+	// Asked now, so a community-script app released since the last look is
+	// listed now too, not up to communityReleaseEvery later.
+	defaultCommunityApps.expire(time.Now())
 	go func() {
 		defer patchRescanBusy.Store(false)
 		bg := context.WithoutCancel(ctx)
