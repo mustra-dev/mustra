@@ -149,3 +149,28 @@ func TestPatchApplyTimeoutForFeatureUpdates(t *testing.T) {
 		t.Fatal("feature updates need the longer budget")
 	}
 }
+
+// TestWindowsSupersededBy: a selected Defender definitions title that
+// Windows Update replaced is matched to the newer one, which the job then
+// reports instead of reading the older one's absence as installed.
+func TestWindowsSupersededBy(t *testing.T) {
+	defs := func(v string) string {
+		return "Security Intelligence Update for Microsoft Defender Antivirus - KB2267602 (Version " + v + ") - Current Channel (Broad)"
+	}
+	platform := "Update for Microsoft Defender Antivirus antimalware platform - KB4052623 (Version 4.18.25100.9) - Current Channel (Broad)"
+	cu := "2026-11 Cumulative Update for Windows 11 Version 24H2 for x64-based Systems (KB5070000)"
+	pending := []proto.PatchInfo{{Name: defs("1.463.520.0")}, {Name: defs("1.463.519.0")}, {Name: platform}, {Name: cu}}
+
+	got := windowsSupersededBy(pending, []string{defs("1.463.514.0"), platform, cu, "Gone update (KB1)"})
+	if len(got) != 1 || got[defs("1.463.514.0")] != defs("1.463.520.0") {
+		t.Errorf("got %v", got)
+	}
+	// Still offered, or newer than what is offered: not superseded.
+	if got := windowsSupersededBy(pending, []string{defs("1.463.520.0"), defs("1.463.600.0")}); got != nil {
+		t.Errorf("got %v", got)
+	}
+	// Installed meanwhile, nothing newer pending: gone, as installed.
+	if got := windowsSupersededBy([]proto.PatchInfo{{Name: cu}}, []string{defs("1.463.514.0")}); got != nil {
+		t.Errorf("got %v", got)
+	}
+}

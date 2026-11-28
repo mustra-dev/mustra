@@ -356,6 +356,11 @@ type patchApplyResult struct {
 	// pending until a restart (.NET, the Defender platform), so the check
 	// afterwards must not read "still listed" as "not installed".
 	Installed []string
+	// Superseded maps a selected Windows update that was no longer offered
+	// to the newer version of it that was (windowsSupersededBy). The job
+	// does not install the newer one, and does not count the older one as
+	// installed either.
+	Superseded map[string]string
 }
 
 // applyPatches installs pending OS updates: every one when names is
@@ -799,6 +804,7 @@ func applyPatchesWindows(ctx context.Context, names []string, opts patchApplyOpt
 	}
 	install, eula, skipped, notes := windowsSelection(pending, names, opts)
 	res.Skipped, res.Notes = skipped, notes
+	res.Superseded = windowsSupersededBy(pending, install)
 	if len(install) == 0 {
 		res.Output = "no pending updates selected"
 		return res, nil
