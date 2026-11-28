@@ -38,11 +38,17 @@ import (
 // install. Tag prefixes, other forges and pre-releases are not reported.
 
 const (
-	communityPatchPrefix   = "community-script:"
-	communityUpdateCmd     = "/usr/bin/update"
-	communityScriptEvery   = 12 * time.Hour
-	communityReleaseEvery  = 6 * time.Hour
-	communityRetryEvery    = time.Hour
+	communityPatchPrefix  = "community-script:"
+	communityUpdateCmd    = "/usr/bin/update"
+	communityScriptEvery  = 12 * time.Hour
+	communityReleaseEvery = 6 * time.Hour
+	communityRetryEvery   = time.Hour
+	// communityRescanFloor is how fresh a cached release or script must be
+	// for a rescan to keep it. A rescan is someone asking now, so it reads
+	// GitHub again rather than wait out communityReleaseEvery; the floor
+	// keeps repeated rescans under GitHub's anonymous limit (60 an hour per
+	// address, shared by every LXC behind one router).
+	communityRescanFloor   = 15 * time.Minute
 	communityUpdateTimeout = 45 * time.Minute
 	// communityUpdatePasses bounds how often one apply runs the update
 	// when each run leaves the app further on but still behind.
@@ -130,6 +136,7 @@ type communityApps struct {
 	script    string // the ct script name, from /usr/bin/update
 	checks    []communityCheck
 	scriptDue time.Time
+	scriptAt  time.Time               // when the script was last read
 	latest    map[string]cachedLatest // repo -> latest release
 }
 
@@ -137,6 +144,25 @@ type cachedLatest struct {
 	tag string
 	err error
 	due time.Time
+	at  time.Time // when GitHub was asked
+}
+
+// expire makes a rescan read the script and the releases again, except
+// those read in the last communityRescanFloor. A failed read keeps its
+// retry time: when GitHub is refusing (rate limit), asking again sooner
+// only prolongs it.
+func (c *communityApps) expire(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.scriptAt.IsZero() && now.Sub(c.scriptAt) >= communityRescanFloor {
+		c.scriptDue = now
+	}
+	for repo, l := range c.latest {
+		if l.err == nil && now.Sub(l.at) >= communityRescanFloor {
+			l.due = now
+			c.latest[repo] = l
+		}
+	}
 }
 
 var defaultCommunityApps = &communityApps{
@@ -207,7 +233,7 @@ func (c *communityApps) pending(ctx context.Context) []proto.PatchInfo {
 			c.logf("reading the community script failed", "script", name, "error", err)
 			c.scriptDue = now.Add(communityRetryEvery)
 		} else {
-			c.script, c.checks, c.scriptDue = repo+"/"+name, parseCommunityScript(script), now.Add(communityScriptEvery)
+			c.script, c.checks, c.scriptDue, c.scriptAt = repo+"/"+name, parseCommunityScript(script), now.Add(communityScriptEvery), now
 		}
 	}
 	var out []proto.PatchInfo
@@ -254,7 +280,7 @@ func (c *communityApps) latestTag(ctx context.Context, repo string, now time.Tim
 	if err != nil {
 		due = now.Add(communityRetryEvery)
 	}
-	c.latest[repo] = cachedLatest{tag: rel.Tag, err: err, due: due}
+	c.latest[repo] = cachedLatest{tag: rel.Tag, err: err, due: due, at: now}
 	return rel.Tag, err
 }
 

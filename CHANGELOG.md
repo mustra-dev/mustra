@@ -16,6 +16,11 @@ Agent only; update the agents. The server needs no change.
   the way both Windows PowerShell and PowerShell 7 agree on, a test runs it in Windows
   PowerShell on Windows CI, and when Windows Update no longer offers a selected update the
   output says so instead of "no pending updates selected".
+- **Rescan now shows a community-script app update released since the last look.** The
+  agent asks GitHub for an app's latest release every 6 hours, so a release could take that
+  long to be offered. A rescan (Patches → Rescan now, or a live patches question in
+  Interact) now asks again, unless it asked in the last 15 minutes; a lookup GitHub refused
+  keeps its one-hour retry, so repeated rescans stay under GitHub's anonymous rate limit.
 
 ## 1.7.0 — 2026-11-27
 
