@@ -292,6 +292,52 @@ func windowsSelection(pending []proto.PatchInfo, names []string, opts patchApply
 	return install, eula, skipped, notes
 }
 
+// windowsVersioned is the "(Version 1.463.514.0)" Microsoft puts in the
+// titles of updates that keep replacing themselves: Defender's security
+// intelligence, several times a day, and its platform and engine. Windows
+// Update offers only the newest one, so a title selected from an older
+// listing can be gone by the time the job runs.
+var windowsVersioned = regexp.MustCompile(`\(Version (\d+(?:\.\d+)+)\)`)
+
+// windowsSupersededBy finds, for each selected title that is not pending,
+// the pending update that replaced it: the same title with a later
+// "(Version …)". It is not installed in its place. The patch lists chose
+// that title, and the one replacing it may be one they would not admit
+// yet (MinAgeDays, an exact name); the job says so instead of reporting
+// the older one installed.
+func windowsSupersededBy(pending []proto.PatchInfo, names []string) map[string]string {
+	type newest struct{ name, version string }
+	byKey := map[string]newest{}
+	for _, p := range pending {
+		m := windowsVersioned.FindStringSubmatchIndex(p.Name)
+		if m == nil {
+			continue
+		}
+		key := strings.ToLower(p.Name[:m[0]] + p.Name[m[1]:])
+		v := p.Name[m[2]:m[3]]
+		if cur, ok := byKey[key]; !ok || versionAfter(v, cur.version) {
+			byKey[key] = newest{p.Name, v}
+		}
+	}
+	out := map[string]string{}
+	for _, n := range names {
+		if slices.ContainsFunc(pending, func(p proto.PatchInfo) bool { return p.Name == n }) {
+			continue
+		}
+		m := windowsVersioned.FindStringSubmatchIndex(n)
+		if m == nil {
+			continue
+		}
+		if nw, ok := byKey[strings.ToLower(n[:m[0]]+n[m[1]:])]; ok && versionAfter(nw.version, n[m[2]:m[3]]) {
+			out[n] = nw.name
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // installableByDefault is the pending updates a job with no names would
 // install: the targets the check afterwards looks for.
 func installableByDefault(pending []proto.PatchInfo, opts patchApplyOptions) []string {

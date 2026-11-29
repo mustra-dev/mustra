@@ -6,6 +6,22 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+## 1.7.2 — 2026-11-28
+
+Server 1.7.2, agent 1.7.2. The fix is in the agent: update the agents to get it. The server
+has no changes beyond its version and works with 1.7.x agents.
+
+### Fixed
+- **A Windows patch job no longer reports a replaced Defender update as installed.** Defender's
+  security intelligence update gets a new version, and title, several times a day, and Windows
+  Update offers only the newest. When a job selected by patch lists (or by a vulnerability
+  fix) named a version Windows Update had already replaced, the job found it gone and reported
+  "Verified: all 1 update(s) are installed" while the newer version was still pending. It now
+  fails with both titles and installs nothing in its place, since the patch lists approved the
+  older title and may not yet admit the newer one (a minimum age, an exact name); the next
+  patch run, which sees the newer title, installs it if the lists permit it. Endpoints no
+  patch list restricts were not affected: their jobs install whatever is pending.
+
 ## 1.7.1 — 2026-11-28
 
 Server 1.7.1, agent 1.7.1. Both fixes are in the agent: update the agents to get them. The

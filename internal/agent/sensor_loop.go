@@ -501,6 +501,21 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 					}
 					return true
 				})
+				// A selected update Windows replaced with a newer version
+				// before the job ran is gone from the list, which reads as
+				// installed; the newer one still pending says it was not.
+				var superseded []string
+				for old, newer := range res.Superseded {
+					if slices.ContainsFunc(after, func(p proto.PatchInfo) bool { return p.Name == newer }) {
+						superseded = append(superseded, old+" (now "+newer+")")
+					}
+				}
+				slices.Sort(superseded)
+				supersededWhy := ""
+				if len(superseded) > 0 {
+					supersededWhy = fmt.Sprintf("%d update(s) were replaced by a newer version before the job ran, and the newer one is not installed: %s. "+
+						"The next patch run installs it if the patch lists permit it.", len(superseded), strings.Join(superseded, ", "))
+				}
 				if len(listedAnyway) > 0 {
 					out = fmt.Sprintf("Windows reported these installed but still lists them; the next patch scan should clear them: %s\n", strings.Join(listedAnyway, ", ")) + out
 				}
@@ -513,6 +528,11 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 					if why := apkWhyPending(notInstalled); why != "" {
 						err = fmt.Errorf("%w\n%s", err, why)
 					}
+					if supersededWhy != "" {
+						err = fmt.Errorf("%w\n%s", err, supersededWhy)
+					}
+				case err == nil && supersededWhy != "":
+					err = errors.New(supersededWhy)
 				case len(needRestart) > 0:
 					waiting = needRestart
 					res.RebootRequired = true
