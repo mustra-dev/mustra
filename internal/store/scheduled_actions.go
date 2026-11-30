@@ -183,7 +183,7 @@ ORDER BY next_run_at`, now)
 func (s *Store) MarkScheduledActionRun(ctx context.Context, id string, ranAt time.Time, next *time.Time) error {
 	const q = `
 UPDATE scheduled_actions
-SET last_run_at = $2, next_run_at = $3, enabled = CASE WHEN $3 IS NULL THEN false ELSE enabled END
+SET last_run_at = $2, next_run_at = $3::timestamptz, enabled = CASE WHEN $3::timestamptz IS NULL THEN false ELSE enabled END
 WHERE id = $1`
 	if _, err := s.pool.Exec(ctx, q, id, ranAt, next); err != nil {
 		return fmt.Errorf("mark scheduled action run: %w", err)
