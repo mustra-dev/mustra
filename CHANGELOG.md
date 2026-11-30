@@ -6,6 +6,20 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+## 1.7.3 — 2026-11-30
+
+Server 1.7.3, agent 1.7.2. The fix is in the server: upgrade the server. Agents need no update
+and stay on 1.7.2.
+
+### Fixed
+- **A recurring patch schedule runs once per day or week, not every minute.** After a daily or
+  weekly patch schedule fired, the server failed to record the run (`could not determine data
+  type of parameter $3`), so the schedule stayed due and fired again every minute, sending a
+  patch job to every endpoint it targets each time. On macOS this meant a new "macOS … is
+  available" notification every minute. A one-off schedule kept firing the same way instead
+  of disabling itself. Deploy schedules had the same fault. After upgrading, re-enable any
+  schedule you paused because of this; it re-arms for its next time of day.
+
 ## 1.7.2 — 2026-11-28
 
 Server 1.7.2, agent 1.7.2. The fix is in the agent: update the agents to get it. The server

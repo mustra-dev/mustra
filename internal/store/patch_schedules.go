@@ -170,7 +170,7 @@ func (s *Store) DeletePatchSchedule(ctx context.Context, id string) error {
 // (nil for a 'once' schedule, which also gets disabled — it has nothing
 // left to do).
 func (s *Store) MarkPatchScheduleRun(ctx context.Context, id string, ranAt time.Time, nextRunAt *time.Time) error {
-	const q = `UPDATE patch_schedules SET last_run_at = $2, next_run_at = $3, enabled = (enabled AND $3 IS NOT NULL) WHERE id = $1`
+	const q = `UPDATE patch_schedules SET last_run_at = $2, next_run_at = $3::timestamptz, enabled = (enabled AND $3::timestamptz IS NOT NULL) WHERE id = $1`
 	if _, err := s.pool.Exec(ctx, q, id, ranAt, nextRunAt); err != nil {
 		return fmt.Errorf("mark patch schedule run: %w", err)
 	}
