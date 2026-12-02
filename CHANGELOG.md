@@ -6,6 +6,12 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+### Security
+- **Dependency security update.** The script editor's Bash language engine now uses
+  minimatch 11.0.9, which fixes two denial-of-service issues where a long wildcard pattern
+  took quadratic time to compile (CVE-2026-140007, CVE-2026-140008). Upgrade the server to
+  get it; agents are unaffected.
+
 ## 1.7.3 — 2026-11-30
 
 Server 1.7.3, agent 1.7.2. The fix is in the server: upgrade the server. Agents need no update
