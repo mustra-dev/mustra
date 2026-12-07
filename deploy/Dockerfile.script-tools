@@ -1,4 +1,4 @@
-FROM golang:1.27.4-trixie@sha256:f18c3d73a184fb0582828510722e723b63a93f7188d11dd223d9be6f6880e65d AS go-builder
+FROM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS go-builder
 WORKDIR /src
 COPY go.mod ./
 COPY internal/sensorbuild ./internal/sensorbuild
@@ -7,20 +7,20 @@ RUN CGO_ENABLED=0 go build -o /sensor-builder ./cmd/sensor-builder
 
 # This image has no control-plane credentials or endpoint data. Keep tool
 # versions/checksums together so source and release builds use the same engines.
-FROM --platform=$BUILDPLATFORM node:26.13.0-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072 AS npm
+FROM --platform=$BUILDPLATFORM node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS npm
 WORKDIR /app
 COPY tools/script-service/package*.json ./
 RUN npm ci --omit=dev
 
 # Parse with the same pinned Python grammar shipped to endpoints.
-FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS python-runtime
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS python-runtime
 ARG TARGETARCH
 RUN apk add --no-cache python3 ca-certificates
 COPY tools/python-runtime/ /tools/
 RUN python3 /tools/package.py /archives linux-${TARGETARCH} \
     && mkdir /runtime && tar -xzf /archives/mustra-python-linux-${TARGETARCH}.tar.gz -C /runtime
 
-FROM ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c AS tools
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS tools
 ARG TARGETARCH
 # apt-get upgrade picks up security fixes newer than the pinned digest.
 # /usr/bin/pebble is Ubuntu's container init, unused here; it carries its own
@@ -61,7 +61,7 @@ RUN mkdir -p /usr/local/share/licenses/shellcheck /usr/local/share/licenses/node
 
 # Node is architecture-specific, unlike the JavaScript dependency layer above.
 # Node 26 links libatomic, which the tools stage installs (libatomic1).
-FROM node:26.13.0-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072 AS node-runtime
+FROM node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS node-runtime
 FROM tools
 COPY --from=go-builder /usr/local/go /usr/local/go
 COPY --from=go-builder /sensor-builder /usr/local/bin/sensor-builder
