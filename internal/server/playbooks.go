@@ -57,7 +57,7 @@ const (
 type playbookStep struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// package | patch | notify | check | wait | enforce | approval
+	// package | patch | notify | check | wait | enforce | approval | quarantine
 	Kind string `json:"kind" api:"required"`
 
 	// kind: package
@@ -69,6 +69,11 @@ type playbookStep struct {
 
 	// kind: notify
 	MessageID string `json:"message_id,omitempty"`
+
+	// kind: quarantine — Operation is "quarantine" (the default) or
+	// "release"; QuarantineReason is recorded in the audit log for each
+	// endpoint, after the playbook's name.
+	QuarantineReason string `json:"quarantine_reason,omitempty"`
 
 	// kind: enforce
 	PolicyID string `json:"policy_id,omitempty"`
@@ -488,6 +493,8 @@ func (s *Server) runPlaybookStep(ctx context.Context, runID string, step playboo
 		return s.stepEnforce(ctx, step, target, who)
 	case "wait":
 		return s.stepWait(ctx, step, target)
+	case "quarantine":
+		return s.stepQuarantine(ctx, runID, step, target, who)
 	case "approval":
 		// Handled in walkPlaybook: an approval stops the whole run rather
 		// than this one endpoint, so it cannot be a step that returns an
@@ -811,6 +818,10 @@ func (s *Server) runDuePlaybooks(ctx context.Context) {
 		}
 		if err := s.store.MarkPlaybookRun(ctx, pb.ID, time.Now().UTC(), next); err != nil {
 			s.logger.Warn("playbook: could not update the schedule", "playbook", pb.Name, "error", err)
+		}
+		if err := unattendedPlaybookAllowed(pb); err != nil {
+			s.logger.Warn("scheduled playbook not started", "playbook", pb.Name, "error", err)
+			continue
 		}
 		if _, _, err := s.launchPlaybook(ctx, pb, "scheduler"); err != nil {
 			// Still running from the previous firing: skipping is the point

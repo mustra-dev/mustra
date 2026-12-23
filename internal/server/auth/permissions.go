@@ -108,9 +108,16 @@ const (
 	// administrator connected. Its tools still run with the account's own
 	// permissions, and its action tools only file approval requests.
 	PermAIUse = "ai.use"
+
+	// PermThreatsQuarantine lets a user cut an endpoint off the network
+	// (network quarantine) and release it. Its own permission rather than
+	// deploy.manage: isolating a machine runs no operator code, but it takes
+	// a server or a person's laptop offline, and incident responders who
+	// need this are not always the people who deploy software.
+	PermThreatsQuarantine = "threats.quarantine"
 )
 
 // AllPermissions is the full permission set — what the builtin "admin" role
 // is reseeded with on every startup (see store.SeedBuiltinRoles).
 var AllPermissions = []string{PermSettingsManage, PermUsersManage, PermPatchesManage, PermDeployManage, PermGroupsManage, PermDeployOverride, PermRecoveryKeys, PermApprovalsDecide, PermSessionsAudit, PermJumpApprove, PermAlertsTriage,
-	PermAllowlistsManage, PermAgentTrustManage, PermIdentityManage, PermIntegrationsManage, PermBackupsRestore, PermTokensManage, PermFleetRead, PermAuditRead, PermAIUse}
+	PermAllowlistsManage, PermAgentTrustManage, PermIdentityManage, PermIntegrationsManage, PermBackupsRestore, PermTokensManage, PermFleetRead, PermAuditRead, PermAIUse, PermThreatsQuarantine}

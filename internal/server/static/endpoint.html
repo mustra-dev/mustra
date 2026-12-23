@@ -79,6 +79,19 @@
   .proc-note { font-size: 12px; margin: -6px 0 12px; }
   .proc-note.ok { color: var(--ok); }
   .proc-note.bad { color: var(--off); }
+  /* Network quarantine: a banner under the header while the endpoint is
+     isolated, changing, or its last change failed. */
+  .q-banner { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-start; margin: 0 0 14px;
+    padding: 12px 14px; border: 1px solid var(--border); border-left: 4px solid var(--off);
+    border-radius: var(--radius-md); background: var(--off-bg); }
+  .q-banner.pending { border-left-color: var(--accent); background: var(--surface-2); }
+  .q-banner.warn { border-left-color: var(--warn, var(--off)); background: var(--surface-2); }
+  .q-body { flex: 1 1 340px; min-width: 0; font-size: 13px; line-height: 1.5; }
+  .q-title { font-weight: 700; margin-bottom: 2px; }
+  .q-banner:not(.pending):not(.warn) .q-title { color: var(--off); }
+  .q-meta { color: var(--text-muted); font-size: var(--fs-meta); }
+  .q-detail { margin-top: 4px; overflow-wrap: anywhere; }
+  .q-kept { margin: 6px 0 0; padding-left: 18px; font-family: var(--mono); font-size: var(--fs-meta); color: var(--text-muted); }
 </style>
 </head>
 <body>
@@ -97,6 +110,7 @@
 
     <div class="fact-strip" id="fact-strip"></div>
     <div id="ep-stalled" hidden></div>
+    <div id="ep-quarantine" role="status" aria-live="polite" hidden></div>
 
     <div class="ep-tabs" id="ep-tabs"></div>
     <div class="panel" id="ep-panel">
@@ -115,6 +129,12 @@ let remoteCfg = { enabled: false };
 // shadowing can work here. null until known, or for older agents.
 let shadowReadiness = null;
 let canKill = false;
+// Network quarantine: threats.quarantine changes it, anyone signed in reads
+// it. quarantine is the endpoint's state from /api/agents/{id}/quarantine,
+// null when it has never been quarantined.
+let canQuarantine = false;
+let quarantine = null;
+let quarantineTimer = null;
 
 const TABS = [
   { id: "overview", label: "Overview" },
@@ -140,7 +160,9 @@ document.addEventListener("mustra:user", (e) => {
   const admin = !!(e.detail && e.detail.is_admin);
   canPatch = admin || perms.includes("patches.manage");
   canKill = admin || perms.includes("deploy.manage");
+  canQuarantine = admin || perms.includes("threats.quarantine");
   renderActions();
+  renderQuarantine();
   fetch("/api/remote/config").then(r => r.ok ? r.json() : null).then(c => { if (c) { remoteCfg = c; renderActions(); } });
   if (canKill) loadShadowReadiness();
   // The user arrives after the first paint, so a Processes tab drawn before
@@ -180,6 +202,7 @@ async function loadAgent() {
   renderActions();
   renderTabs();
   renderStalledWork();
+  loadQuarantine();
   if (canKill) loadShadowReadiness();
 }
 
@@ -240,7 +263,11 @@ function renderActions() {
     : "")
     // Cutting off a machine that may be compromised: same permission as
     // the route (deploy.manage).
-    + (canKill ? ` <button id="ep-revoke" class="danger ${btnClass}">Revoke credential</button>` : "");
+    + (canKill ? ` <button id="ep-revoke" class="danger ${btnClass}">Revoke credential</button>` : "")
+    // Isolating it from the network while keeping it manageable. Offered
+    // while nothing is in force or changing; the banner offers release.
+    + (canQuarantine && agent.platform !== "haos" && quarantineIdle()
+      ? ` <button id="ep-quarantine-btn" class="danger ${btnClass}">Quarantine…</button>` : "");
   // Jump: every way into the endpoint in one menu — remote desktop by the
   // endpoint's OS when it is set up (Access → Jump Gate), and the agent's
   // own recorded shell. Both go through the same checks and Jump Gate
@@ -302,6 +329,74 @@ function renderActions() {
   if (forgetBtn) forgetBtn.addEventListener("click", forgetThisEndpoint);
   const revokeBtn = document.getElementById("ep-revoke");
   if (revokeBtn) revokeBtn.addEventListener("click", revokeThisCredential);
+  const qBtn = document.getElementById("ep-quarantine-btn");
+  if (qBtn) qBtn.addEventListener("click", askQuarantine);
+}
+
+// --- network quarantine ------------------------------------------------
+
+const Q_STATES = {
+  quarantining:   { cls: "pending", title: "Quarantine in progress", text: "The endpoint is applying the rules and checking it can still reach mustra. If it cannot, it removes them again." },
+  quarantined:    { cls: "",        title: "Quarantined", text: "Only mustra, DHCP, DNS and the exceptions below are reachable. Every other connection, in or out, is dropped." },
+  releasing:      { cls: "pending", title: "Release in progress", text: "The endpoint is removing the quarantine rules." },
+  failed:         { cls: "warn",    title: "Quarantine failed: not isolated", text: "The endpoint is not isolated." },
+  release_failed: { cls: "",        title: "Release failed: may still be isolated", text: "The quarantine rules may still be in force. Try releasing again, or check the endpoint." },
+  unsupported:    { cls: "warn",    title: "Quarantine unsupported", text: "This endpoint cannot be quarantined." },
+};
+
+// quarantineIdle: no quarantine in force or changing, so one may start.
+function quarantineIdle() {
+  return !quarantine || ["released", "failed", "unsupported"].includes(quarantine.state);
+}
+
+async function loadQuarantine() {
+  clearTimeout(quarantineTimer);
+  try {
+    const resp = await fetch(`/api/agents/${encodeURIComponent(agentId)}/quarantine`);
+    if (!resp.ok) return;
+    quarantine = (await resp.json()).quarantine;
+  } catch (e) { return; }
+  renderQuarantine();
+  renderActions();
+  // A change in progress is reported by the endpoint within a minute or
+  // so; follow it rather than leave the operator reloading.
+  if (quarantine && ["quarantining", "releasing"].includes(quarantine.state)) {
+    quarantineTimer = setTimeout(loadQuarantine, 3000);
+  }
+}
+
+function renderQuarantine() {
+  const box = document.getElementById("ep-quarantine");
+  if (!box) return;
+  const q = quarantine;
+  const info = q && Q_STATES[q.state];
+  if (!info) { box.hidden = true; box.innerHTML = ""; return; }
+  const by = q.requested_by ? ` by ${escapeHtml(q.requested_by)}` : "";
+  const when = q.state === "quarantined" && q.quarantined_at ? `since ${escapeHtml(fmtTime(q.quarantined_at))}` : `updated ${escapeHtml(fmtAgo(q.updated_at))}`;
+  const kept = q.state === "quarantined" && (q.kept || []).length
+    ? `<ul class="q-kept">${q.kept.map(k => `<li>${escapeHtml(k)}</li>`).join("")}</ul>` : "";
+  const canRelease = canQuarantine && ["quarantined", "release_failed", "failed"].includes(q.state);
+  box.className = "q-banner " + info.cls;
+  box.innerHTML = `
+    <div class="q-body">
+      <div class="q-title">${escapeHtml(info.title)}</div>
+      <div>${escapeHtml(info.text)}</div>
+      <div class="q-meta">Reason: ${escapeHtml(q.reason || "—")} · requested${by} · ${when}${q.backend ? " · " + escapeHtml(q.backend) : ""}</div>
+      ${q.detail ? `<div class="q-detail">${escapeHtml(q.detail)}</div>` : ""}
+      ${kept}
+    </div>
+    ${canRelease ? `<button type="button" class="u-w-auto u-p-7-14 u-fs-12_5" id="ep-q-release">${q.state === "failed" ? "Clean up rules…" : "Release…"}</button>` : ""}`;
+  box.hidden = false;
+  const rel = document.getElementById("ep-q-release");
+  if (rel) rel.addEventListener("click", askRelease);
+}
+
+function askQuarantine() {
+  openQuarantineDialog({ agents: [{ id: agentId, hostname: agent.hostname }], onDone: loadQuarantine });
+}
+
+function askRelease() {
+  openQuarantineDialog({ agents: [{ id: agentId, hostname: agent.hostname }], release: true, onDone: loadQuarantine });
 }
 
 // A button that opens a menu of entries ({label, hint, run} or {sep}).

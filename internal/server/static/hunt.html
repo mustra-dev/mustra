@@ -27,6 +27,10 @@
   .finding-row.open { background: color-mix(in oklab, var(--bad) 8%, transparent); }
   .scope-note { border-left: 3px solid var(--accent); background: var(--surface-2); border-radius: 0 var(--radius-md) var(--radius-md) 0;
                 padding: 10px 13px; font-size: 12.5px; line-height: 1.55; margin-bottom: 14px; }
+  .q-pill { font-size: var(--fs-meta); font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .q-pill.isolated { background: var(--off-bg); color: var(--off); }
+  .q-pill.pending { background: var(--surface-2); color: var(--text-muted); }
+  .q-pill.warn { background: var(--warn-bg, var(--surface-2)); color: var(--warn, var(--off)); }
 </style>
 </head>
 <body>
@@ -36,9 +40,9 @@
     <aside class="sidebar-flyout" id="sidebar-flyout"></aside>
     <aside class="module-subnav" id="module-subnav"></aside>
     <main>
+    <div id="hunt-page-head"></div>
 
     <div class="module-section" id="section-findings" hidden>
-      <div id="hunt-page-head"></div>
       <div id="hunt-quick-links"></div>
       <div class="stat-tiles" id="hunt-tiles"></div>
 
@@ -77,6 +81,25 @@
           <table>
             <thead><tr><th>Signal</th><th>Endpoint</th><th>Kind</th><th>Last event</th><th>Hits</th><th>First</th><th>Last</th><th>Action</th></tr></thead>
             <tbody id="sigf-body"><tr><td class="empty" colspan="8">loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="module-section" id="section-quarantine" hidden>
+      <div class="panel">
+        <div class="panel-header"><h2>Quarantined endpoints</h2><span class="scan-status" id="q-status"></span></div>
+        <div class="scope-note">
+          A quarantined endpoint is cut off the network in both directions, connections already open included. It keeps
+          its connection to mustra, DHCP and DNS, so it stays manageable, plus any exceptions given when it was quarantined.
+          Quarantine and release an endpoint from its page. Listed here: every endpoint isolated now, changing, or whose
+          last change <b>failed</b>, which matters most: a quarantine that did not take leaves a machine everyone believes
+          is contained.
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Endpoint</th><th>State</th><th>Reason</th><th>Requested by</th><th>Since</th><th>Detail</th><th>Action</th></tr></thead>
+            <tbody id="q-body"><tr><td class="empty" colspan="6">loading…</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -218,6 +241,9 @@
 <script>
 let iocs = [];
 let findings = [];
+// findingsLoaded: the list has been fetched at least once, so drawing it
+// says something (an empty list before then would read "nothing found").
+let findingsLoaded = false;
 let editingIOC = null;
 
 // What each kind is matched against, said plainly — the difference between
@@ -231,14 +257,21 @@ const KIND_HINT = {
 };
 
 let canManage = false;
+// canQuarantine: threats.quarantine. qState: each listed endpoint's
+// quarantine state, from GET /api/quarantine.
+let canQuarantine = false;
+let qState = {};
 document.addEventListener("mustra:user", (e) => {
   canManage = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("settings.manage")));
+  canQuarantine = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("threats.quarantine")));
   initModuleSections([
     { hash: "findings", label: "Findings" },
     { hash: "activity", label: "Live Activity" },
     { hash: "indicators", label: "Indicators" },
     { hash: "signals", label: "Signals" },
+    { hash: "quarantine", label: "Quarantine" },
   ]);
+  loadQuarantined();
   document.querySelectorAll("#act-kinds [data-kind]").forEach(b => b.addEventListener("click", () => {
     actKind = b.dataset.kind;
     document.querySelectorAll("#act-kinds [data-kind]").forEach(x => x.classList.toggle("active", x === b));
@@ -264,6 +297,78 @@ document.addEventListener("mustra:user", (e) => {
   });
   load();
   loadActivity();
+});
+
+// --- quarantine -------------------------------------------------------
+
+const Q_LABEL = {
+  quarantining: ["in progress", "q-pill pending"],
+  quarantined: ["quarantined", "q-pill isolated"],
+  releasing: ["releasing", "q-pill pending"],
+  failed: ["failed: not isolated", "q-pill warn"],
+  release_failed: ["release failed: may be isolated", "q-pill isolated"],
+  unsupported: ["unsupported", "q-pill warn"],
+};
+
+async function loadQuarantined() {
+  const body = document.getElementById("q-body");
+  let list = [];
+  try {
+    const resp = await fetch("/api/quarantine");
+    if (!resp.ok) { body.innerHTML = `<tr><td class="empty" colspan="7">${escapeHtml((await resp.text()).trim())}</td></tr>`; return; }
+    list = (await resp.json()).endpoints || [];
+  } catch (e) { return; }
+  qState = Object.fromEntries(list.map(q => [q.agent_id, q.state]));
+  const isolated = list.filter(q => q.state === "quarantined").length;
+  document.getElementById("q-status").textContent = list.length ? `${isolated} isolated, ${list.length} listed` : "";
+  body.innerHTML = list.length === 0
+    ? '<tr><td class="empty" colspan="7">no endpoint is quarantined</td></tr>'
+    : list.map(q => {
+      const [label, cls] = Q_LABEL[q.state] || [q.state, "q-pill pending"];
+      return `<tr>
+        <td><a href="/endpoint/${encodeURIComponent(q.agent_id)}">${escapeHtml(q.hostname || q.agent_id)}</a>
+          ${q.os ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(osLabel(q.os))}</div>` : ""}</td>
+        <td><span class="${escapeHtml(cls)}">${escapeHtml(label)}</span></td>
+        <td>${escapeHtml(q.reason || "—")}</td>
+        <td>${escapeHtml(q.requested_by || "—")}</td>
+        <td>${escapeHtml(q.state === "quarantined" && q.quarantined_at ? fmtAgo(q.quarantined_at) : fmtAgo(q.updated_at))}</td>
+        <td class="u-fs-meta">${escapeHtml(q.detail || "")}</td>
+        <td class="row-actions">${canQuarantine && ["quarantined", "release_failed", "failed"].includes(q.state)
+          ? `<button class="tiny" data-q-release="${escapeHtml(q.agent_id)}" data-q-host="${escapeHtml(q.hostname || q.agent_id)}">Release…</button>` : ""}</td>
+      </tr>`;
+    }).join("");
+  const dt = initDataTable(body.closest("table"), { storageKey: "hunt-quarantine" });
+  if (dt) dt.refresh();
+  if (list.some(q => q.state === "quarantining" || q.state === "releasing")) setTimeout(loadQuarantined, 5000);
+  // Findings show which of their endpoints are isolated already.
+  if (findingsLoaded) renderFindings();
+  if (sigFindings) renderSignalFindings();
+}
+
+// isolateCell is a finding's quarantine column: where the endpoint stands
+// if it is isolated or changing, otherwise a button for who may isolate
+// it, with the finding as the reason to start from.
+function isolateCell(agentId, hostname, reason) {
+  const st = qState[agentId];
+  // A failed or unsupported attempt left it on the network: offer again.
+  if (st && !["released", "failed", "unsupported"].includes(st)) {
+    const [label, cls] = Q_LABEL[st] || [st, "q-pill pending"];
+    return `<a href="#quarantine" class="${escapeHtml(cls)}">${escapeHtml(label)}</a>`;
+  }
+  if (!canQuarantine) return "";
+  return `<button class="tiny danger" data-q-isolate="${escapeHtml(agentId)}" data-q-host="${escapeHtml(hostname || agentId)}"
+    data-q-reason="${escapeHtml(reason)}" title="Cut this endpoint off the network">Quarantine…</button>`;
+}
+
+document.addEventListener("click", e => {
+  const iso = e.target.closest("[data-q-isolate]");
+  const rel = e.target.closest("[data-q-release]");
+  const b = iso || rel;
+  if (!b) return;
+  openQuarantineDialog({
+    agents: [{ id: b.dataset.qIsolate || b.dataset.qRelease, hostname: b.dataset.qHost }],
+    release: !!rel, reason: iso ? b.dataset.qReason : "", onDone: loadQuarantined,
+  });
 });
 
 // --- live activity ----------------------------------------------------
@@ -350,6 +455,7 @@ async function load() {
   if (findResp.ok) {
     const d = await findResp.json();
     findings = d.findings || [];
+    findingsLoaded = true;
     outstanding = d.outstanding || 0;
   }
   renderTiles(outstanding);
@@ -426,6 +532,7 @@ function renderFindings() {
         <td class="row-actions">
           <button class="tiny" data-ack="${escapeHtml(f.id)}" data-ackval="${f.acknowledged ? "false" : "true"}">
             ${f.acknowledged ? "reopen" : "acknowledge"}</button>
+          ${isolateCell(f.agent_id, f.hostname, `Indicator "${f.ioc_name}" (${f.ioc_kind}) seen: ${f.context || f.matched_value}`.slice(0, 900))}
         </td>
       </tr>`).join("");
   body.querySelectorAll("[data-ack]").forEach(b => b.addEventListener("click", async () => {
@@ -631,7 +738,15 @@ document.getElementById("s-test").addEventListener("click", async () => {
 async function loadSignalFindings() {
   const resp = await fetch("/api/hunt/signal-findings");
   if (!resp.ok) return;
-  const list = (await resp.json()).findings || [];
+  sigFindings = (await resp.json()).findings || [];
+  renderSignalFindings();
+}
+
+// sigFindings is the last list loaded, so the quarantine list can redraw
+// the rows' quarantine column without fetching it again.
+let sigFindings = null;
+function renderSignalFindings() {
+  const list = sigFindings || [];
   const open = list.filter(f => !f.acknowledged).length;
   document.getElementById("sigf-status").textContent = list.length ? `${open} open of ${list.length}` : "";
   const body = document.getElementById("sigf-body");
@@ -641,7 +756,8 @@ async function loadSignalFindings() {
     <td><a href="/endpoint/${escapeHtml(f.agent_id)}">${escapeHtml(f.hostname || f.agent_id)}</a></td>
     <td>${escapeHtml(f.kind)}</td><td class="ioc-value u-maxw-380">${escapeHtml(f.summary)}</td><td>${escapeHtml(f.count)}</td>
     <td>${fmtAgo(f.first_seen)}</td><td>${fmtAgo(f.last_seen)}</td>
-    <td>${canManage ? `<button class="tiny" data-sigf-ack="${escapeHtml(f.id)}" data-val="${f.acknowledged ? "false" : "true"}">${f.acknowledged ? "reopen" : "acknowledge"}</button>` : ""}</td>
+    <td class="row-actions">${canManage ? `<button class="tiny" data-sigf-ack="${escapeHtml(f.id)}" data-val="${f.acknowledged ? "false" : "true"}">${f.acknowledged ? "reopen" : "acknowledge"}</button>` : ""}
+      ${isolateCell(f.agent_id, f.hostname, `Signal "${f.signal_name || f.signal_id}" fired: ${f.summary}`.slice(0, 900))}</td>
   </tr>`).join("");
   body.querySelectorAll("[data-sigf-ack]").forEach(b => b.addEventListener("click", async () => {
     await fetch(`/api/hunt/signal-findings/${encodeURIComponent(b.dataset.sigfAck)}/ack`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acknowledged: b.dataset.val === "true" }) });

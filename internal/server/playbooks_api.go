@@ -142,6 +142,26 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if playbookStepsQuarantine(steps) {
+		if req.ScheduleKind != "" && req.ScheduleKind != "none" {
+			http.Error(w, "a playbook that quarantines endpoints only runs when a person starts it: remove the schedule", http.StatusBadRequest)
+			return
+		}
+		if id := r.PathValue("id"); id != "" {
+			triggers, terr := s.store.ListPlaybookTriggers(r.Context())
+			if terr != nil {
+				http.Error(w, terr.Error(), http.StatusInternalServerError)
+				return
+			}
+			for _, t := range triggers {
+				if t.PlaybookID == id {
+					http.Error(w, "a playbook that quarantines endpoints only runs when a person starts it: delete its triggers first", http.StatusBadRequest)
+					return
+				}
+			}
+		}
+	}
+
 	var next *time.Time
 	if req.ScheduleKind != "" && req.ScheduleKind != "none" {
 		next, err = computeNextRun(req.ScheduleKind, req.TimeOfDay, req.Weekday, time.Now().UTC())
@@ -290,6 +310,10 @@ func (s *Server) validatePlaybookSteps(r *http.Request, steps []playbookStep, ta
 			if st.WaitSeconds < 0 {
 				return nil, fmt.Errorf("%s: a wait cannot be negative", st.label(i))
 			}
+		case "quarantine":
+			if err := s.validateQuarantineStep(r, st, st.label(i)); err != nil {
+				return nil, err
+			}
 		case "approval":
 			// A gate that is last in the playbook approves nothing: every
 			// endpoint stops there, somebody is asked, and whatever they
@@ -377,6 +401,10 @@ func (s *Server) handleRunPlaybook(w http.ResponseWriter, r *http.Request) {
 	pb, err := s.store.GetPlaybook(r.Context(), r.PathValue("id"))
 	if err != nil || pb == nil {
 		http.Error(w, "no such playbook", http.StatusNotFound)
+		return
+	}
+	if err := s.requireQuarantineToRun(r, *pb); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
 	who := auth.CurrentUser(r.Context()).Username

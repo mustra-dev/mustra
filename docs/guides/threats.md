@@ -26,7 +26,7 @@ Use the filters at the top: **All**, **In this fleet**, **Vulnerable**, **Writte
    - **Install** or **Update** *package* **on N** deploys a Software catalog package that covers the product, for software the operating system's updater does not manage.
 
    Approvals, maintenance windows and patch lists apply as they do on the Patch page. Offline endpoints are not included; a patch schedule catches them when they are back.
-3. **Hunting** lists what to look for if you suspect the flaw was used before you patched. Turn those into indicators under [Threat response](hunt.md).
+3. **Hunting** lists what to look for if you suspect the flaw was used before you patched. Turn those into indicators under [Threat response](hunt.md). If an endpoint shows signs it was used, [quarantine it](hunt.md) while you investigate.
 
 ## Write your own briefing
 

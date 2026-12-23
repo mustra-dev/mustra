@@ -796,6 +796,12 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 		return a.startNetSurvey(ctx, cmd.NetSurvey)
 	case "cancel_network_survey":
 		return a.cancelNetSurvey(cmd.ActionID)
+	case proto.CmdQuarantine:
+		// Isolation, an incident-response act: refused in
+		// inventory-and-patching mode like everything not listed there.
+		return a.startQuarantine(ctx, cmd)
+	case proto.CmdQuarantineRelease:
+		return a.startQuarantineRelease(ctx, cmd)
 	case "run_compliance":
 		if len(cmd.Checks) == 0 {
 			return proto.AgentCommandResult{OK: false, Error: "no checks supplied"}

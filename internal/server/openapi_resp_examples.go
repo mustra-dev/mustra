@@ -4,6 +4,25 @@ package server
 // people appear throughout, with the IDs the body examples use, so a
 // reader can follow one object from route to route.
 const (
+	// The laptop the hunt found the dropper on, quarantined over Windows
+	// Firewall with one exception for the responder's workstation.
+	quarantineFinLtExample = `{
+		"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9",
+		"hostname": "FIN-LT-0142",
+		"os": "windows",
+		"state": "quarantined",
+		"reason": "INC-2041: dropper found by the hunt; isolating while it is investigated",
+		"requested_by": "jdoe",
+		"allow": [{"cidr": "198.51.100.20/32", "port": 3389, "protocol": "tcp"}],
+		"run_id": "run-8d2f6a1c4e9b47d3a5c0e7b1f3d9a6c2",
+		"action_id": "act-5c9e3a7b1d4f48e2a6c0b8d2f4e1a7c3",
+		"detail": "Quarantined: only the control plane, DHCP, DNS and the listed exceptions are reachable",
+		"backend": "windows-firewall",
+		"kept": ["broker 203.0.113.10:4222", "dns 192.0.2.53", "allow 198.51.100.20/32 port 3389 tcp"],
+		"quarantined_at": "2026-10-20T08:31:12Z",
+		"updated_at": "2026-10-20T08:31:12Z"
+	}`
+
 	// A Linux web server, reporting the client profile it runs with.
 	agentWeb01Example = `{
 		"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4",
@@ -1774,8 +1793,25 @@ var respExamples = map[string]string{
 			"attr-5e9c1a7d3b2f46e8a0c4d6b8f2e1a3c7": "Finance"
 		}
 	}`,
-	"POST /api/agents/{id}/intune/{action}": `{"message": "Intune accepted sync for FIN-LT-0142", "ok": true}`,
-	"POST /api/agents/{id}/kill-process":    `{"message": "killed xmrig (pid 48213) on linux", "ok": true, "run_id": "run-1f5b9d3e7a2c48e6b0a4c8d2f6e1a3b5"}`,
+	"POST /api/agents/{id}/intune/{action}":    `{"message": "Intune accepted sync for FIN-LT-0142", "ok": true}`,
+	"POST /api/agents/{id}/kill-process":       `{"message": "killed xmrig (pid 48213) on linux", "ok": true, "run_id": "run-1f5b9d3e7a2c48e6b0a4c8d2f6e1a3b5"}`,
+	"POST /api/agents/{id}/quarantine":         `{"state": "quarantining", "run_id": "run-8d2f6a1c4e9b47d3a5c0e7b1f3d9a6c2", "message": "quarantine started; the outcome is reported once the endpoint has checked it can still reach the control plane"}`,
+	"POST /api/agents/{id}/quarantine/release": `{"state": "releasing", "run_id": "run-2b6e0a4c8f1d47e3b9a5c7d1f3e0b8a6", "message": "release started"}`,
+	"POST /api/quarantine/bulk": `{
+		"run_id": "run-5c1e9a3f7b2d48e6a0c4d8f2b6e1a9c3",
+		"started": 1,
+		"failed": 1,
+		"results": [
+			{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "ok": true, "state": "releasing"},
+			{"agent_id": "agt-9b3d7e1f5a2c46e8b0d4a6c2e8f1b3d7", "ok": false, "error": "this endpoint is not quarantined"}
+		]
+	}`,
+	"GET /api/agents/{id}/quarantine": `{
+		"quarantine": ` + quarantineFinLtExample + `
+	}`,
+	"GET /api/quarantine": `{
+		"endpoints": [` + quarantineFinLtExample + `]
+	}`,
 	"POST /api/agents/{id}/reimage": `{
 		"ok": true,
 		"machine_id": "pmc-3b7e1a9c5d2f46e8b0a4c6d8f2e1b3a5",

@@ -262,6 +262,16 @@ func (s *Server) consumeActionResults(ctx context.Context) (jetstream.ConsumeCon
 			msg.Term()
 			return
 		}
+		// Network quarantine has its own state to move and its own
+		// notifications; none of the patch handling below applies.
+		if res.Kind == proto.KindQuarantine {
+			if err := s.consumeQuarantineResult(ctx, res); err != nil {
+				s.retryOrTerm(msg, "quarantine result", err)
+				return
+			}
+			msg.Ack()
+			return
+		}
 		// A timeout is reported as its own status rather than folded into
 		// "failed": the update may well still be installing on the device,
 		// so "we stopped watching" is the honest answer and a different

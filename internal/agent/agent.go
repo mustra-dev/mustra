@@ -80,17 +80,24 @@ type Agent struct {
 	// change.
 	noRemoteCode bool
 
-	deployMu     sync.Mutex
-	jitMu        sync.Mutex
-	softwareMu   sync.Mutex
-	deployActive string
-	deployCancel context.CancelFunc
-	cfg          Config
-	logger       *slog.Logger
-	store        *Store
-	settings     agentSettings // client profile settings; see settings.go
-	nc           *gonats.Conn
-	pub          *durablePublisher
+	deployMu sync.Mutex
+	jitMu    sync.Mutex
+	// quarantineMu serialises quarantine changes (quarantine.go); held for
+	// the whole apply-verify-rollback, so a release cannot interleave.
+	quarantineMu sync.Mutex
+	// quarantineBoot is what re-applying a quarantine at start found,
+	// held until the durable publisher exists to report it.
+	quarantineBoot *proto.AgentActionResult
+	qhooks         quarantineHooks
+	softwareMu     sync.Mutex
+	deployActive   string
+	deployCancel   context.CancelFunc
+	cfg            Config
+	logger         *slog.Logger
+	store          *Store
+	settings       agentSettings // client profile settings; see settings.go
+	nc             *gonats.Conn
+	pub            *durablePublisher
 	// watchRefresh nudges the file watcher after a "watch" command.
 	watchRefresh chan struct{}
 	// historyFlush asks a watcher, by history kind, to record its current
@@ -238,6 +245,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	jitDone := make(chan struct{})
 	go func() { defer close(jitDone); a.runJITSweep(jitCtx) }()
 	defer func() { stopJIT(); <-jitDone }()
+
+	// A quarantined endpoint is isolated again before it connects; the
+	// rules of every backend but Windows Firewall are gone after a restart.
+	a.resumeQuarantine(ctx)
 
 	priorID, err := store.LoadAgentID()
 	if err != nil {
@@ -404,6 +415,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	goRun(func() { a.legacyEnrollRetryLoop(ctx, agentID, func() { restartOnce.Do(func() { close(restartCh) }) }) })
 
 	goRun(func() { a.pub.runFlushLoop(ctx, 5*time.Second) })
+	a.flushQuarantineBootReport(ctx)
+	goRun(func() { a.quarantineRefreshLoop(ctx) })
 	goRun(func() { a.heartbeatLoop(ctx) })
 	goRun(func() { a.telemetryLoop(ctx) })
 	// SaaS experience monitoring: the app library for the browser

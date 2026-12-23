@@ -54,6 +54,10 @@ var noRemoteCodeCommands = map[string]bool{
 	"set_sensor_interval":   true,
 	"apply_patches":         true, // names checked by checkPatchNames
 	"run_compliance":        true, // command rules read as unknown
+	// Removing mustra's own quarantine rules runs nothing and only gives an
+	// endpoint its network back; a quarantine applied before the mode was
+	// turned on must still be releasable. Applying one is refused.
+	"quarantine_release": true,
 }
 
 // detectNoRemoteCode looks beside the running binary. Anything but a clear

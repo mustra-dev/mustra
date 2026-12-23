@@ -4483,3 +4483,129 @@ else feelScan(document.body);
 if ("serviceWorker" in navigator && window.isSecureContext) {
   window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => {}); });
 }
+
+// --- network quarantine ---------------------------------------------------
+
+// parseQuarantineExceptions reads one exception per line: an address or
+// network, then optionally a port, optionally /tcp or /udp
+// ("198.51.100.20 3389/tcp"). The server validates the result.
+function parseQuarantineExceptions(text) {
+  const out = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const [cidr, portSpec, extra] = line.split(/[\s,]+/);
+    if (extra !== undefined) throw new Error(`"${line}": expected an address, then optionally a port`);
+    const e = { cidr };
+    if (portSpec) {
+      const [port, proto] = portSpec.split("/");
+      if (!/^\d+$/.test(port)) throw new Error(`"${line}": the port must be a number`);
+      e.port = Number(port);
+      if (proto) e.protocol = proto.toLowerCase();
+    }
+    out.push(e);
+  }
+  return out;
+}
+
+// openQuarantineDialog asks for a reason (and, when quarantining,
+// exceptions) and quarantines or releases the given endpoints. One
+// endpoint uses its own route, so its answer reads exactly as it does on
+// the endpoint page; several go through the bulk route, and the dialog
+// then lists what each one said. agents: [{id, hostname}]; reason
+// prefills the reason (e.g. from a finding); onDone runs after a change
+// was started on at least one endpoint.
+function openQuarantineDialog({ agents, release = false, reason = "", onDone } = {}) {
+  agents = (agents || []).filter(a => a && a.id);
+  if (!agents.length) return;
+  const one = agents.length === 1;
+  const name = a => a.hostname || a.id;
+  const who = one ? name(agents[0]) : `${agents.length} endpoints`;
+  const verb = release ? "Release" : "Quarantine";
+  const targets = one ? "" : `<div class="q-targets">${agents.map(a => escapeHtml(name(a))).join("<br>")}</div>`;
+  const intro = release
+    ? `<p>Removes mustra's quarantine rules from ${escapeHtml(who)}. The endpoints' own firewall rules are not touched.</p>`
+    : `<p>Cuts ${escapeHtml(who)} off the network, in and out, including connections already open.
+        ${one ? "It keeps" : "Each keeps"} its connection to mustra, DHCP and DNS, so it stays manageable and can be released from mustra.</p>`;
+  const allowField = release ? "" : `
+      <label for="q-allow">Exceptions <span class="q-opt">(optional, one per line)</span></label>
+      <textarea id="q-allow" class="q-mono" placeholder="198.51.100.20 3389/tcp&#10;192.0.2.0/24"></textarea>
+      <p class="modal-note">An address or network, then optionally a port (either end of the connection) and /tcp or /udp.
+        If an endpoint cannot reach mustra through the new rules within 30 seconds, it removes them and reports the failure.</p>`;
+  const placeholder = release ? "INC-2041: reimaged and verified clean" : "INC-2041: dropper found; isolating while it is investigated";
+  openModal(release ? `Release ${who} from quarantine` : `Quarantine ${who}`, `
+    <div class="q-form">
+      ${intro}${targets}
+      <label for="q-reason">Reason</label>
+      <textarea id="q-reason" maxlength="1000" placeholder="${escapeHtml(placeholder)}" required>${escapeHtml(reason)}</textarea>
+      ${allowField}
+      <div class="q-err" id="q-err" role="alert"></div>
+      <div id="q-out"></div>
+      <div class="modal-actions u-d-flex u-gap-8 u-mt-16">
+        <button class="primary u-w-auto" id="q-go" type="button">${verb}${one ? "" : ` ${escapeHtml(String(agents.length))} endpoints`}</button>
+        <button class="tiny" id="q-cancel" type="button">Cancel</button>
+      </div>
+    </div>`, wrap => {
+    const err = wrap.querySelector("#q-err");
+    const cancel = wrap.querySelector("#q-cancel");
+    cancel.addEventListener("click", () => wrap.remove());
+    wrap.querySelector("#q-go").addEventListener("click", async e => {
+      const reasonText = wrap.querySelector("#q-reason").value.trim();
+      if (!reasonText) { err.textContent = "A reason is required; it is recorded in the audit log."; wrap.querySelector("#q-reason").focus(); return; }
+      let allow = [];
+      if (!release) {
+        try { allow = parseQuarantineExceptions(wrap.querySelector("#q-allow").value); }
+        catch (x) { err.textContent = x.message; return; }
+      }
+      e.target.disabled = true;
+      err.textContent = "";
+      let resp;
+      try {
+        resp = one
+          ? await fetch(`/api/agents/${encodeURIComponent(agents[0].id)}/quarantine${release ? "/release" : ""}`, {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(release ? { reason: reasonText } : { reason: reasonText, allow }) })
+          : await fetch("/api/quarantine/bulk", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ agent_ids: agents.map(a => a.id), action: release ? "release" : "quarantine", reason: reasonText, allow }) });
+      } catch (x) {
+        e.target.disabled = false;
+        err.textContent = "The server could not be reached.";
+        return;
+      }
+      if (!resp.ok) {
+        e.target.disabled = false;
+        err.textContent = (await resp.text()).trim() || `The ${verb.toLowerCase()} could not be started.`;
+        if (onDone) onDone();
+        return;
+      }
+      const out = await resp.json().catch(() => ({}));
+      if (out.approval_required) {
+        // Parked by an approval policy: nothing has been sent yet.
+        wrap.remove();
+        showToast(out.message || "Sent for approval", "info");
+        return;
+      }
+      if (one) {
+        wrap.remove();
+        showToast(`${verb} started`, "ok");
+        if (onDone) onDone();
+        return;
+      }
+      const byId = Object.fromEntries(agents.map(a => [a.id, a]));
+      wrap.querySelector("#q-out").innerHTML = `
+        <p class="modal-note">${escapeHtml(String(out.started))} started, ${escapeHtml(String(out.failed))} not.
+          Each endpoint reports its outcome on its own; follow them under Threat Response → Quarantine.</p>
+        <table class="q-results"><tbody>${(out.results || []).map(r => `
+          <tr><td><a href="/endpoint/${encodeURIComponent(r.agent_id)}">${escapeHtml(name(byId[r.agent_id] || { id: r.agent_id }))}</a></td>
+            <td class="${r.ok ? "q-ok" : "q-bad"}">${r.ok ? "started" : "not started"}</td>
+            <td>${escapeHtml(r.ok ? "" : r.error || "")}</td></tr>`).join("")}</tbody></table>`;
+      e.target.remove();
+      cancel.textContent = "Close";
+      cancel.focus();
+      if (out.started > 0) showToast(`${verb} started on ${out.started} endpoint(s)`, "ok");
+      if (onDone && out.started > 0) onDone();
+    });
+    wrap.querySelector("#q-reason").focus();
+  });
+}

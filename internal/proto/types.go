@@ -860,6 +860,13 @@ type AgentCommand struct {
 	// telling the operator to pick network boot at the console.
 	NetBoot *NetBootJob `json:"net_boot,omitempty"`
 
+	// Quarantine carries "quarantine": isolate the endpoint from the network
+	// except for its own channel to the control plane (see QuarantineSpec).
+	// "quarantine_release" needs no payload. Agents that predate both answer
+	// "unknown command", which the server records as unsupported by that
+	// agent version rather than waiting for a result that will never come.
+	Quarantine *QuarantineSpec `json:"quarantine,omitempty"`
+
 	// RunID and ActionID name the deployment record this command belongs
 	// to. They exist so an agent can report the *real* outcome of a job
 	// that outlives the request/reply — see AgentActionResult. An agent
@@ -1121,6 +1128,70 @@ type AgentActionResult struct {
 	// sentiment score computed by parsing a human-readable sentence would
 	// break the first time somebody's free text contained a comma.
 	Survey *SurveyAnswers `json:"survey,omitempty"`
+	// Quarantine is the endpoint's network isolation state after a
+	// "quarantine" or "quarantine_release" command, or after the agent
+	// re-applied it at boot. Older servers ignore it and close the action
+	// from OK alone.
+	Quarantine *QuarantineReport `json:"quarantine,omitempty"`
+}
+
+// Network quarantine (host isolation).
+//
+// A quarantined endpoint keeps exactly what it needs to stay manageable:
+// loopback, its connection to the NATS broker (every address the broker's
+// name resolves to when the rules are applied), DHCP so it keeps its lease,
+// and DNS to the resolvers it is configured with so the broker's name keeps
+// resolving. Everything else, inbound and outbound, is dropped, including
+// connections that were already open. The operator may add exceptions.
+
+// Commands and the result kind.
+const (
+	CmdQuarantine        = "quarantine"
+	CmdQuarantineRelease = "quarantine_release"
+	KindQuarantine       = "quarantine"
+)
+
+// QuarantineUnsupported prefixes the immediate reply of an agent that
+// understands quarantine but cannot apply it on its platform. The server
+// matches on it to record "unsupported" rather than "failed".
+const QuarantineUnsupported = "network quarantine is not supported on this platform"
+
+// QuarantineAllow is one operator-supplied exception to the isolation: a
+// network (an address is a /32 or /128), optionally narrowed to one port
+// and protocol. Port 0 is every port; Protocol "" is both TCP and UDP (and,
+// with no port, every protocol).
+type QuarantineAllow struct {
+	CIDR     string `json:"cidr"`
+	Port     int    `json:"port,omitempty"`
+	Protocol string `json:"protocol,omitempty"`
+}
+
+// QuarantineSpec is what the operator asked for.
+type QuarantineSpec struct {
+	Allow []QuarantineAllow `json:"allow,omitempty"`
+}
+
+// QuarantineReport is the outcome of a quarantine change on the endpoint.
+type QuarantineReport struct {
+	// Op is "apply", "release" or "reapply" (at boot or after the broker's
+	// addresses changed).
+	Op string `json:"op"`
+	// Active is whether the endpoint is isolated now. It is the fact the
+	// console shows, and it can differ from what was asked: an apply that
+	// lost the broker is rolled back, so it fails with Active false.
+	Active bool `json:"active"`
+	// Backend is the firewall that holds the rules: "nftables",
+	// "iptables", "windows-firewall" or "pf".
+	Backend string `json:"backend,omitempty"`
+	// RolledBack marks an apply undone because the broker could not be
+	// reached through the new rules.
+	RolledBack bool `json:"rolled_back,omitempty"`
+	// Unsupported marks a platform the agent cannot isolate.
+	Unsupported bool `json:"unsupported,omitempty"`
+	// Kept lists what stayed reachable, as "addr:port" or "addr", for the
+	// console: the broker addresses and resolvers as resolved on the
+	// endpoint, which is not something the server can know.
+	Kept []string `json:"kept,omitempty"`
 }
 
 // PatchHealth is what an apply_patches job found when it checked that the

@@ -352,6 +352,8 @@
           <span class="u-fs-12 u-c-text-muted"><span id="cs-selected">0</span> selected</span>
           <button class="tiny" id="cs-update">Update agent</button>
           <button class="tiny" id="cs-push">Push profile now</button>
+          <button class="tiny danger" id="cs-quarantine" hidden>Quarantine…</button>
+          <button class="tiny" id="cs-release" hidden>Release quarantine…</button>
           <span class="scan-status" id="cs-action-status"></span>
         </div>
         <div class="table-scroll table-scroll-y">
@@ -1016,6 +1018,11 @@ async function loadAgentDeployments() {
 document.addEventListener("mustra:user", (e) => {
   renderPageHead("agents-page-head", "/agents");
   renderQuickLinks("agents-quick-links", "/agents", e.detail);
+  // Bulk quarantine is offered only to who may do it; the server checks
+  // threats.quarantine and management rights for every endpoint anyway.
+  const canQuarantine = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("threats.quarantine")));
+  document.getElementById("cs-quarantine").hidden = !canQuarantine;
+  document.getElementById("cs-release").hidden = !canQuarantine;
   initModuleSections([
     { hash: "overview", label: "Overview" },
     { hash: "install", label: "Manual Install" },
@@ -1327,6 +1334,14 @@ document.getElementById("cs-update").addEventListener("click", async () => {
   for (const id of ids) { const r = await fetch(`/api/agents/${encodeURIComponent(id)}/update`, { method: "POST" }); if (r.ok) started++; }
   out.textContent = `${started} of ${ids.length} started`; setTimeout(loadClientStatus, 3000);
 });
+function pickedClients() {
+  const ids = new Set([...document.querySelectorAll(".cs-pick:checked")].map(c => c.value));
+  return clientRows.filter(c => ids.has(c.agent_id)).map(c => ({ id: c.agent_id, hostname: c.hostname }));
+}
+document.getElementById("cs-quarantine").addEventListener("click", () =>
+  openQuarantineDialog({ agents: pickedClients(), onDone: loadClientStatus }));
+document.getElementById("cs-release").addEventListener("click", () =>
+  openQuarantineDialog({ agents: pickedClients(), release: true, onDone: loadClientStatus }));
 document.getElementById("cs-push").addEventListener("click", async () => {
   const out = document.getElementById("cs-action-status"); out.textContent = "pushing…";
   const r = await fetch("/api/clients/profiles/apply", { method: "POST" }); const d = r.ok ? await r.json() : {};
