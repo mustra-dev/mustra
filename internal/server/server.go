@@ -150,17 +150,20 @@ type Server struct {
 	logger      *slog.Logger
 	store       *store.Store
 	nc          *gonats.Conn
-	js          jetstream.JetStream
-	agentHub    *hub
-	queryMgr    *queryManager
-	auth        *auth.Auth
-	scim        *scim.Server
-	vault       *vault.Vault // nil if CredentialEncryptionKey wasn't configured — deploy-push routes 503 in that case
-	httpSrv     *http.Server
-	live        *liveConfig // the subset of Config editable at runtime via the admin Settings API
-	impact      impactCache // the last lateral-movement analysis; see impact_api.go
-	windows     windowGate  // maintenance-window membership cache; see maintenance_api.go
-	sigs        signalCache // compiled Signals; see signals.go
+	// agentRequest, when set, replaces the broker for commands sent with
+	// sendAgentCommand: tests answer as an agent would.
+	agentRequest func(ctx context.Context, subject string, payload []byte) ([]byte, error)
+	js           jetstream.JetStream
+	agentHub     *hub
+	queryMgr     *queryManager
+	auth         *auth.Auth
+	scim         *scim.Server
+	vault        *vault.Vault // nil if CredentialEncryptionKey wasn't configured — deploy-push routes 503 in that case
+	httpSrv      *http.Server
+	live         *liveConfig // the subset of Config editable at runtime via the admin Settings API
+	impact       impactCache // the last lateral-movement analysis; see impact_api.go
+	windows      windowGate  // maintenance-window membership cache; see maintenance_api.go
+	sigs         signalCache // compiled Signals; see signals.go
 	// agentHubKick requests a coalesced agent-list broadcast; see
 	// refreshAgentHub. nil outside Run.
 	agentHubKick chan struct{}

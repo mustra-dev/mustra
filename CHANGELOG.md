@@ -20,7 +20,19 @@ rather than a page that can drift from it.
 - **Report templates and Save and send now.** A new report can start from Weekly fleet health,
   Patch status, Security posture or Changes and deployments. **Save and send now** saves and
   delivers in one step, and **Send it to me** adds your own address to an emailed report.
-
+- **Network quarantine.** An endpoint's page has **Quarantine…**: it cuts the endpoint off the
+  network in both directions, connections already open included, while it keeps its connection
+  to mustra, DHCP, DNS and any exceptions you list, so you can go on investigating it. A reason
+  is required and goes in the audit log, as does every release. Before reporting success the
+  endpoint checks it can still reach mustra and removes its rules again if it cannot within
+  about 30 seconds; a quarantine that did not take is shown as failed and raises a
+  notification. The quarantine is re-applied when the agent restarts, and put back if its rules
+  are removed. **Threat Response → Quarantine** lists quarantined endpoints. It uses nftables
+  (or iptables) on Linux, Windows Defender Firewall and a pf anchor on macOS, and removes only
+  its own rules on release. New permission **Quarantine endpoints** (`threats.quarantine`),
+  held by administrators. Upgrade the server and the agents: an older agent is shown as not
+  supporting quarantine and is not changed. The server adds its table to the database itself
+  on start.
 ### Changed
 - **Client Management and Patch have page headers.** Both pages now open with a title,
   icon, description and Guide link like the other modules, instead of starting at the

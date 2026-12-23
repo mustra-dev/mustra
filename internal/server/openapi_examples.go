@@ -364,10 +364,12 @@ var bodyExamples = map[string]string{
 		"attr-3a7c9e1b5d2f48a6c0e4b8d2f6a1c9e3": "jdoe@example.com",
 		"attr-5e9c1a7d3b2f46e8a0c4d6b8f2e1a3c7": "Finance"
 	}`,
-	"POST /api/agents/{id}/kill-process":    `{"pid": 48213, "name": "xmrig"}`,
-	"POST /api/agents/{id}/reimage":         `{"image_id": "pim-6c1e9a3f7b2d48e5a0c4f8b2d6e1a9c3", "mac": "52:54:00:3a:7c:91", "confirm_hostname": "web-01", "variables": {"hostname": "web-01"}, "restart": true}`,
-	"POST /api/agents/{id}/managed":         `{"managed": false, "reason": "Decommissioned; replaced by web-02"}`,
-	"POST /api/agents/{id}/sensor-interval": `{"sensor": "processes", "interval_seconds": 300}`,
+	"POST /api/agents/{id}/kill-process":       `{"pid": 48213, "name": "xmrig"}`,
+	"POST /api/agents/{id}/quarantine":         `{"reason": "INC-2041: dropper found by the hunt; isolating while it is investigated", "allow": [{"cidr": "198.51.100.20", "port": 3389, "protocol": "tcp"}]}`,
+	"POST /api/agents/{id}/quarantine/release": `{"reason": "INC-2041: reimaged and verified clean"}`,
+	"POST /api/agents/{id}/reimage":            `{"image_id": "pim-6c1e9a3f7b2d48e5a0c4f8b2d6e1a9c3", "mac": "52:54:00:3a:7c:91", "confirm_hostname": "web-01", "variables": {"hostname": "web-01"}, "restart": true}`,
+	"POST /api/agents/{id}/managed":            `{"managed": false, "reason": "Decommissioned; replaced by web-02"}`,
+	"POST /api/agents/{id}/sensor-interval":    `{"sensor": "processes", "interval_seconds": 300}`,
 
 	// anomalies
 	"POST /api/anomalies/ack": `{"ids": ["anom-1d8b3f5a7c9e42b6a4d0e2f8c6b1a3e5"], "note": "Known: the new agent's first full scan; check again tomorrow"}`,

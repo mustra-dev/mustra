@@ -3591,3 +3591,29 @@ CREATE TABLE IF NOT EXISTS provisioning_installs (
 );
 CREATE INDEX IF NOT EXISTS idx_provisioning_installs_created ON provisioning_installs (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_provisioning_installs_machine ON provisioning_installs (machine_id, created_at DESC);
+
+-- Network quarantine (host isolation): the current state of each endpoint
+-- that has ever been quarantined. One row per endpoint; the history of who
+-- quarantined or released it and why is in agent_actions and the audit
+-- log. action_id is the operation the row now waits on or last heard
+-- from: a result for any other action does not move it.
+--   state: quarantining | quarantined | releasing | released
+--          | failed (not isolated: refused, rolled back, no answer)
+--          | release_failed (still isolated) | unsupported
+CREATE TABLE IF NOT EXISTS endpoint_quarantine (
+    agent_id       TEXT PRIMARY KEY REFERENCES agents(agent_id) ON DELETE CASCADE,
+    state          TEXT NOT NULL DEFAULT 'released',
+    reason         TEXT NOT NULL DEFAULT '',
+    requested_by   TEXT NOT NULL DEFAULT '',
+    allow          JSONB NOT NULL DEFAULT '[]',
+    run_id         TEXT NOT NULL DEFAULT '',
+    action_id      TEXT NOT NULL DEFAULT '',
+    detail         TEXT NOT NULL DEFAULT '',
+    -- What the agent reported: the firewall holding the rules and what it
+    -- kept reachable (broker addresses and resolvers as it resolved them).
+    backend        TEXT NOT NULL DEFAULT '',
+    kept           TEXT[] NOT NULL DEFAULT '{}',
+    quarantined_at TIMESTAMPTZ,
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_endpoint_quarantine_state ON endpoint_quarantine (state);

@@ -698,6 +698,14 @@ func (s *Server) routes() http.Handler {
 	// consequential as deploying to it, so it takes the same permission and
 	// is recorded the same way.
 	protected.Handle("POST /api/agents/{id}/kill-process", perm(auth.PermDeployManage, hf(s.handleKillProcess)))
+	// Network quarantine. Isolating an endpoint runs no operator code but
+	// takes it off the network, so it has its own permission
+	// (threats.quarantine); reading the state is fleet.read like the rest
+	// of Threat Response.
+	protected.Handle("POST /api/agents/{id}/quarantine", perm(auth.PermThreatsQuarantine, hf(s.handleQuarantine)))
+	protected.Handle("POST /api/agents/{id}/quarantine/release", perm(auth.PermThreatsQuarantine, hf(s.handleReleaseQuarantine)))
+	protected.HandleFunc("GET /api/agents/{id}/quarantine", s.handleGetQuarantine)
+	protected.HandleFunc("GET /api/quarantine", s.handleListQuarantine)
 	protected.HandleFunc("GET /api/hunt/iocs", s.handleListIOCs)
 	protected.Handle("POST /api/hunt/iocs", perm(auth.PermSettingsManage, hf(s.handleUpsertIOC)))
 	protected.Handle("PUT /api/hunt/iocs/{id}", perm(auth.PermSettingsManage, hf(s.handleUpsertIOC)))

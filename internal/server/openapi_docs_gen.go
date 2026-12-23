@@ -319,6 +319,9 @@ var typeDocs = map[string]typeDoc{
 			"Samples": "Samples says how much history this summary covers. A machine that restarted ten minutes ago has a short window, not a quiet one, and the difference matters when reading a score built from it.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/proto.QuarantineAllow": {
+		Doc: "QuarantineAllow is one operator-supplied exception to the isolation: a network (an address is a /32 or /128), optionally narrowed to one port and protocol. Port 0 is every port; Protocol \"\" is both TCP and UDP (and, with no port, every protocol).",
+	},
 	"github.com/mustra-dev/mustra/internal/proto.RemoteShadowState": {
 		Doc: "RemoteShadowState is what decides whether shadowing a Windows session can work: the shadow rule (the *Set rules for remote control of Remote Desktop Services user sessions* policy, or the RDP-Tcp default when no policy sets it), the *Remote Desktop - Shadow (TCP-In)* firewall rule, and the Remote Desktop service.",
 		Fields: map[string]string{
@@ -1103,6 +1106,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.emailTemplatesResponse": {
 		Doc: "emailTemplatesResponse is what GET /api/admin/email-templates and its saves answer.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.endpointQuarantineResponse": {
+		Doc: "endpointQuarantineResponse is what GET /api/agents/{id}/quarantine answers. Quarantine is null for an endpoint never quarantined.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.enforceCompileRequest": {
 		Doc: "enforceCompileRequest is the body of POST /api/enforce/compile.",
@@ -2047,6 +2053,28 @@ var typeDocs = map[string]typeDoc{
 			"AllowHTTP":     "AllowHTTP accepts an http:// public URL. It is checked together with the URL, stored or sent, so false under an http:// URL is refused.",
 			"LegacyAllowed": "LegacyAllowed may only be false: the shared credential is retired, and asking for true is refused with 409.",
 			"PublicURL":     "PublicURL is the root agents download from; empty clears it.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.quarantineChangeResponse": {
+		Doc: "quarantineChangeResponse is what the quarantine and release routes answer once the endpoint has accepted the command. The outcome comes later: read GET /api/agents/{id}/quarantine.",
+		Fields: map[string]string{
+			"State": "State is \"quarantining\" or \"releasing\".",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.quarantineListResponse": {
+		Doc: "quarantineListResponse is what GET /api/quarantine answers: every endpoint that is isolated, changing, or whose last change failed.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.quarantineReleaseRequest": {
+		Doc: "quarantineReleaseRequest is the body of POST /api/agents/{id}/quarantine/release.",
+		Fields: map[string]string{
+			"Reason": "Reason is why the endpoint is being released. Required, and audited.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.quarantineRequest": {
+		Doc: "quarantineRequest is the body of POST /api/agents/{id}/quarantine.",
+		Fields: map[string]string{
+			"Allow":  "Allow are exceptions to the isolation, beyond what is always kept (loopback, the broker, DHCP and DNS to the endpoint's resolvers): an address or network, optionally one port (either end of the connection) and protocol. At most 32; a network that covers every address is refused.",
+			"Reason": "Reason is why the endpoint is being isolated. Required: it is recorded in the audit log and shown with the endpoint's state.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.questionHistoryResponse": {
@@ -3234,6 +3262,17 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.EndpointIdentity": {
 		Doc: "EndpointIdentity is what an item's endpoint is matched on: the agent ID, the hostname, and the serial number from the hardware sensor.",
+	},
+	"github.com/mustra-dev/mustra/internal/store.EndpointQuarantine": {
+		Doc: "EndpointQuarantine is one endpoint's network quarantine state.",
+		Fields: map[string]string{
+			"Backend":       "Backend is the firewall holding the rules (nftables, iptables, windows-firewall, pf), as the agent reported it.",
+			"Detail":        "Detail is the endpoint's own account of the latest outcome.",
+			"Kept":          "Kept is what the agent kept reachable: broker addresses and DNS resolvers as it resolved them, and the exceptions.",
+			"QuarantinedAt": "QuarantinedAt is when isolation last took effect.",
+			"Reason":        "Reason is the operator's reason for the latest change.",
+			"State":         "State is quarantining, quarantined, releasing, released, failed, release_failed or unsupported.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.EnforcePolicy": {
 		Fields: map[string]string{

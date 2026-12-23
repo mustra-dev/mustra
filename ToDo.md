@@ -223,3 +223,11 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Tested end to end only with Debian 12 in QEMU (BIOS, iPXE ROM): install, enrollment, and an approved reimage that fell back to manual network boot. Not yet tested: Ubuntu autoinstall end to end, any Windows install, UEFI (`efibootmgr --bootnext` on a real machine), `bcdedit` on a real Windows endpoint, real hardware, Secure Boot.
 - [ ] Link the new endpoint to the one a reimage replaced (carry over its groups, attributes and history), instead of it enrolling as a new endpoint.
 - [ ] Prune old `provisioning_installs` rows.
+
+## Network quarantine
+
+- [ ] Run quarantine on real Windows and macOS endpoints, and on a Linux endpoint without `nft` (the iptables fallback): apply (including whether connections already open are cut, which Windows leaves to WFP re-authorising existing flows), the reachability check and its roll-back, a restart while quarantined, and release putting the firewall back as it was. Only the Linux nftables path was run, in a container; the others were tested with their generated rules.
+- [ ] FreeBSD: a pf anchor like macOS's. The agent answers that quarantine is unsupported there today.
+- [ ] Windows blocks by address only: the addresses it keeps (the broker, resolvers, DHCP servers) stay reachable on every port, not only the broker's port or DNS, and link-local IPv6 (ICMPv6 neighbour discovery) stays open. Block rules override allow rules in Windows Firewall, so per-port exceptions need the block rules split by port as well as address.
+- [ ] Detect a Windows endpoint whose Group Policy stops local firewall rules from applying (`AllowLocalFirewallRules` off) and report the quarantine as failed rather than in force: the reachability check passes there because nothing was blocked.
+- [ ] Quarantine from a finding, a playbook step or an Enforce response, and for several endpoints at once. Today it is one endpoint at a time from its page or the API.

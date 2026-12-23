@@ -6,6 +6,7 @@ Look for signs of an attack: known-bad files, processes and addresses (indicator
 ## Before you start
 
 - Reading findings and activity needs **See the fleet**. Creating indicators and signals, and acknowledging findings, needs **Manage settings** (`settings.manage`).
+- Quarantining and releasing an endpoint needs **Quarantine endpoints** (`threats.quarantine`). Administrators have it; give it to other roles under **Administration → Roles**.
 
 ## Add an indicator
 
@@ -42,4 +43,48 @@ From a finding, open the endpoint and:
 
 - **Kill** the process (mustra checks the process name again first).
 - Open **Direct Connect** to investigate. See [Direct Connect and remote desktop](remote-access.md).
-- Revoke the endpoint's credential to cut it off.
+- **Quarantine** it, to cut it off the network while you still manage it. See below.
+- Revoke the endpoint's credential to cut it off from mustra entirely.
+
+## Quarantine an endpoint
+
+Quarantine cuts an endpoint off the network in both directions, connections already open included, while it stays connected to mustra. You can go on investigating it with Direct Connect, sensors and live queries.
+
+It keeps:
+
+- its connection to mustra's broker (every address the broker's name resolves to);
+- DHCP, so it keeps its address, and DNS to the resolvers it was using;
+- loopback traffic on the machine itself;
+- any exceptions you give, for example your incident team's jump host.
+
+1. Open the endpoint's page and choose **Quarantine…**.
+2. Write a reason, for example an incident number. It is recorded in the audit log with your name.
+3. Optionally list exceptions, one per line: an address or network, then optionally a port and `/tcp` or `/udp`. For example `198.51.100.20 3389/tcp` or `203.0.113.0/24`.
+4. Choose **Quarantine**. The page shows **Quarantine in progress**, then **Quarantined** with the addresses it kept.
+
+Before reporting success, the endpoint checks that it can still reach mustra. If it cannot within about 30 seconds, it removes its rules again and the page shows **Quarantine failed: not isolated**. A notification is raised as well, because a quarantine that did not take leaves a machine everyone believes is contained.
+
+To end it, choose **Release…** on the endpoint's page, give a reason and choose **Release**. After a failed quarantine the button reads **Clean up rules…** and removes anything left behind.
+
+**Threat Response → Quarantine** lists every endpoint that is quarantined, changing, or whose last change failed.
+
+### What the endpoint does
+
+| Platform | Mechanism |
+|---|---|
+| Linux | An nftables table, `inet mustra_quarantine`. Where `nft` is missing, dedicated iptables and ip6tables chains (`MUSTRA-QUARANTINE-*`) |
+| Windows | Windows Defender Firewall rules in the group **Mustra Quarantine**, and every profile switched on with inbound and outbound blocked by default. The previous profile settings are saved and put back on release |
+| macOS | A pf anchor, `com.apple/000.com.mustra.quarantine`. pf is enabled with a reference that release gives back, so pf ends up as it was |
+| FreeBSD, Home Assistant | Not supported: the page says so and nothing changes |
+
+Release removes only mustra's own rules. The endpoint's other firewall rules are never touched.
+
+The quarantine survives a restart: the agent applies it again when it starts. Every minute it also re-resolves the broker's addresses and checks its rules are still there; if someone removed them, it puts them back and the page says so.
+
+### Limits
+
+- **Agent version.** An agent too old to quarantine answers that it does not know the command; the page shows **Quarantine unsupported** and asks you to update the agent. Nothing is changed on it.
+- **While quarantined** the endpoint cannot download agent updates, software packages or patches, unless their source is an exception.
+- **DNS** stays open to the resolvers the endpoint was using. On a machine whose resolver is a local stub (systemd-resolved, for example) mustra allows the stub's upstream servers too.
+- **macOS** needs the stock `/etc/pf.conf`, which evaluates `com.apple` anchors. If pf.conf was replaced and no longer does, quarantine fails without changing anything. Applying it clears pf's table of open connections, so other connections pf was tracking start again.
+- **Windows** with Group Policy firewall settings: if the policy stops local rules from applying (`AllowLocalFirewallRules` off), the quarantine rules have no effect. The check that mustra is still reachable passes in that case, so check such endpoints by hand.

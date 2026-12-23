@@ -2573,6 +2573,7 @@ const PERMISSION_INFO = {
   "jump.approve":            { group: "Oversight", label: "Approve endpoint access", hint: "Grant somebody else time-boxed Jump Gate access to an endpoint." },
   "sessions.audit":          { group: "Oversight", label: "Audit remote sessions", hint: "Read Direct Connect transcripts without being able to open a session." },
   "alerts.triage":           { group: "Oversight", label: "Triage alerts", hint: "Dismiss Guide alerts and acknowledge integrity changes for everyone." },
+  "threats.quarantine":      { group: "Security", label: "Quarantine endpoints", hint: "Cut an endpoint off the network, keeping only its connection to mustra, and release it again. Every change is audited with its reason." },
   "enforce.recovery_keys":   { group: "Security", label: "Read BitLocker recovery keys", hint: "Unlocks a disk; every read is audited." },
   "network.allowlists":      { group: "Server-wide", label: "Change network allowlists", hint: "Which internal hosts the server may reach (webhooks, syslog, LDAP, Prometheus remote_write) and import from. With Manage settings." },
   "agents.trust":            { group: "Server-wide", label: "Change agent trust", hint: "The public URL agents download installers and updates from, the address they connect to, and the legacy shared credential. With Manage settings." },
