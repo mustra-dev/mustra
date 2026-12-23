@@ -26,6 +26,7 @@ See which operating system and application updates each endpoint is missing, and
 
 An LXC set up with the [Proxmox VE community scripts](https://community-scripts.org) runs an app (Seerr, BentoPDF, BookStack, …) installed from its GitHub releases, outside the package manager. mustra lists that app beside the container's OS updates when it is behind, as `community-script:<app>`, for example `community-script:bentopdf 1.1.5 → 2.8.11`.
 
+- **When it is checked:** the agent asks GitHub every 6 hours. **Rescan now** asks again straight away, unless it already asked in the last 15 minutes.
 - **What counts as newer:** the app's latest GitHub release, or the version the script pins when its maintainers test each release first (Immich, for one). Apps whose script uses another source, or none, are not listed: the package manager or Docker updates those.
 - **Applying it** runs the container's own `update` command, unattended, after its OS updates. That is what you would type yourself. It downloads the app's script from GitHub and runs it as root, and some apps take minutes.
 - **It refuses on its own when it should:** a script that needs more CPU or memory than the container has stops without changing anything, and the patch run says why. Give the container what it asks for and run it again.
@@ -37,6 +38,8 @@ An LXC set up with the [Proxmox VE community scripts](https://community-scripts.
 1. **Patch → Deploy & Schedule**, under **Scheduled & recurring deployments**, choose **New schedule**.
 2. Pick the computer groups, the days and time, and the restart behaviour.
 3. Choose **Create schedule**. Schedules respect maintenance windows.
+
+A daily or weekly schedule fires once at its time on each day it covers; a one-off schedule fires once and then disables itself.
 
 A common setup is a pilot group on Tuesday night and everyone else on Thursday night, so a bad update shows up on a few machines first.
 
@@ -76,6 +79,13 @@ Endpoints need the current agent for any of this. Older agents list drivers and 
 ## Read the results
 
 Each patch run reports per endpoint which updates installed, which failed, and whether a restart is pending. An endpoint that was offline when the run started reports **no response**, which is different from **failed**.
+
+A patch run also checks that the endpoint still works afterwards, not only that the updates are there:
+
+- **degraded**: on Linux with systemd, a service that was running before the run is not running after it (for example an app whose new version needs a newer library). The job names the service and does not restart the endpoint.
+- **verifying**: the job restarted the endpoint and is waiting for it. The endpoint must check in again within 10 minutes and stay up for 10 minutes. If it does not, the job fails, names the kernel it installed and the kernel it booted, and raises a critical notification. Endpoints in the same run still waiting for their maintenance window are held back rather than given the same updates.
+
+On Windows, a job that names an update Windows Update has since replaced with a newer one (Defender's security intelligence updates change several times a day) fails and shows both titles, rather than installing the newer one your patch lists may not yet allow. The next patch run sees the newer title and installs it if the lists permit.
 
 ## If something goes wrong
 

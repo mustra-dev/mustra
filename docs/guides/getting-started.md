@@ -37,6 +37,12 @@ The token is shown only once. If you lose it, create another and revoke the old 
 - **The bell** shows notifications for you; **the triangle** opens Guide, the list of things that need attention across the fleet.
 - **Help** (the question mark at the bottom of the rail) brings you back here. Most pages also have a **Guide** link at the top right that opens the guide for that page.
 
+## Install it as an app
+
+mustra can be installed like an app, in its own window with its own icon, on a computer or a phone. In Chrome or Edge, choose the install icon at the right of the address bar (or **Install mustra** in the browser's menu). On an iPhone or iPad, choose **Share → Add to Home Screen** in Safari.
+
+The app is the same console: it signs in the same way and shows the same data. Nothing from your fleet is stored on the device, so when the server cannot be reached it shows a page saying so rather than old data. Browsers offer installing only over HTTPS.
+
 ## 4. Ask your first question
 
 1. On **Home**, type a question into **Query**, for example `get hostname and os from all machines`, and choose **Run**.

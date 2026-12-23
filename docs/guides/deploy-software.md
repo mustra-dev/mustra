@@ -26,9 +26,10 @@ The library has ready-made packages for common applications (browsers, 7-Zip, VL
    - **Requirements:** limit it by architecture, Linux distribution or OS version if you need to.
    - **Detection:** choose **Add check** and describe how to tell it is installed, for example **Installed application** named `jq`, or **File exists** at a path. mustra uses this to know which endpoints need the package, and to confirm an install worked.
    - **Install**, **Update +** and **Uninstall +**: for each action, add **Action steps**. Each step has a **Language** (shell, PowerShell, Python, Go), a **Timeout (seconds)** and a **Script**. Choose **Run as** administrator/system, or the logged-in user.
-5. Need an installer file? Upload it under **Files**; the script finds it in the folder named by `MUSTRA_PACKAGE_DIR`.
+5. Need an installer file? Under **Package files**, choose a file and **Upload**, pick one already uploaded under **Add from uploaded library**, or give an **HTTPS URL** (imported into the server, or downloaded by the endpoint directly when you give its SHA-256). The script finds it in the folder named by `MUSTRA_PACKAGE_DIR`.
 6. Need a value that changes per deployment, such as a licence key? Add it under **Shared parameters**; scripts read it from `MUSTRA_PARAM_<name>`.
-7. Choose **Save**. The package is a draft.
+7. Under **Catalog settings**, choose whether to **Offer in Self Service** and, if so, which **Self Service categories** it is listed under (none ticked lists it under Other; **Manage categories** edits the list).
+8. Choose **Save**. The package is a draft.
 
 **Example Linux install step (shell):**
 
@@ -51,10 +52,14 @@ Start-Process msiexec.exe -Wait -ArgumentList '/i', "$env:MUSTRA_PACKAGE_DIR\app
 
 ## Deploy
 
-1. In **Software Catalog**, tick one or more packages and choose **Deploy**, or choose **deploy** on a package's row.
-2. Choose the operation (**Install**, **Update** or **Uninstall**) and the targets: computer groups or individual endpoints. **Install Eligible** and **Updates Needed** show how many endpoints need it.
-3. Choose when: now, or at a time. Deployments respect each endpoint's **maintenance window** unless you have permission to override it.
-4. Confirm.
+1. In **Software Catalog**, tick one or more packages and choose **Deploy**, or choose **Deploy** on a package's row. You can also start from an endpoint's page (**Deploy → Software package…**) or from an Interact answer, and those endpoints arrive already selected.
+2. Under **Package**, pick the **Version** and the **Operation**: **Install**, **Update** or **Uninstall**.
+3. Under **Targets**, tick endpoints on the **Computers** tab, computer groups on the **Groups** tab, or both. Endpoints whose system the package does not cover are greyed out.
+4. Fill in **Inputs** if the package asks for any. When several packages are deployed together, each uses its default inputs.
+5. Under **Options**: **Allow a required reboot**; **Give up on offline computers after** a set time; a **Rollout plan** to go out ring by ring instead of **All at once**; and, with **Override maintenance windows** (`deploy.override_windows`), **Ignore maintenance windows**. Otherwise deployments wait for each endpoint's maintenance window.
+6. Under **Notify**, choose an end-user message to **Tell the person at the computer**, and whether to **Notify me when it finishes** (a bell notification with how many succeeded and failed).
+7. Under **When**, choose **Now**, or **Once**, **Daily** or **Weekly** to make it a schedule (times are in your time zone; give it a **Schedule name**).
+8. Choose **Preview** to see how many computers would run it and which are skipped and why, then **Deploy now** or **Create schedule**.
 
 ## See what happened
 
@@ -62,28 +67,30 @@ Start-Process msiexec.exe -Wait -ArgumentList '/i', "$env:MUSTRA_PACKAGE_DIR\app
 
 | Result | Meaning |
 | --- | --- |
-| **Succeeded** | The steps ran and detection confirmed the outcome |
-| **Failed** | A step failed or detection did not confirm it; open the endpoint's log for the output |
-| **Timed out** | A step ran longer than its timeout and was stopped |
-| **No response** | The endpoint did not pick up the job before it expired, usually because it was offline |
+| **succeeded** | The steps ran and detection confirmed the outcome |
+| **failed** | A step failed or detection did not confirm it; open the endpoint's log for the output |
+| **timed out** | A step ran longer than its timeout and was stopped |
+| **no response** | The agent was not connected, so nothing ran |
+| **expired** | The endpoint did not pick up the job before it expired, usually because it was offline |
+| **waiting for window** | The endpoint's maintenance window has not opened yet |
 
-**Package Confidence** shows, over time, how often each package succeeds across your fleet.
+**Package Confidence** shows how often each package succeeds across your fleet, and how endpoints' health changed in the day after. A package with little history says **not enough history** rather than a score.
 
 ## Repeat it on a schedule
 
-**Deploy → Schedules → New schedule** runs a deployment daily, weekly or once at a set time, for example "update Chrome on all laptops every Tuesday night".
+Choose **Once**, **Daily** or **Weekly** under **When** in the deploy dialog, or fill in **Deploy → Schedules → New schedule**, for example "update Chrome on all laptops every Tuesday night". A schedule goes through the same checks as deploying by hand each time it runs; endpoints that are offline when it fires are skipped, and groups are re-read every run.
 
 ## Maintenance windows and templates
 
-- **Maintenance Windows** say when endpoints in a group may be changed, for example weeknights 22:00–05:00 for servers. Deployments wait for the window.
+- **Maintenance Windows** (**Create Window**) say when endpoints in a group may be changed, for example weeknights 22:00–05:00 for servers. Deployments wait for the window.
 - **Templates** save deployment options you use often (timing, restart behaviour, retries) so each deployment starts from them.
 
 ## Action packages
 
-An **action package** runs a command or script and reports whether it worked, with no install state: clear a cache, restart a service, collect a log. Create one under **Deploy → Action Packages** the same way as a software package, without detection. Every run executes the command again. Success can be judged by exit code, by a sensor check afterwards, or both; `docs/ACTION-PACKAGES.md` in the source repository covers every option.
+An **action package** runs a command or script and reports whether it worked, with no install state: clear a cache, restart a service, collect a log. Create one under **Deploy → Action Packages** (**New Action Package**) the same way as a software package, without detection. Every run executes the command again. Success can be judged by exit code, by a sensor check afterwards, or both; `docs/ACTION-PACKAGES.md` in the source repository covers every option.
 
 ## If something goes wrong
 
-- **"publish its draft first":** the package has no published version yet. Open it, review the draft, choose **Publish**.
+- **"Not published" where the Deploy button should be:** the package has no published version yet. Open it, review the draft, choose **Publish**.
 - **No endpoint is eligible:** none of the targets runs a platform the package defines, or detection already says they have it. Check **Install Eligible**.
 - **It installed but shows Failed:** detection does not match what the installer actually did. Fix the check (for example the exact application name in **Installed Software**) and publish a new version.

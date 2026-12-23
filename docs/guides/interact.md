@@ -5,13 +5,13 @@ Interact answers questions like "which machines have Chrome older than version 1
 
 ## Before you start
 
-- Asking questions needs **See the fleet**. Acting on the answer (deploying, patching) needs the permission for that action.
+- Asking questions needs **See the fleet**. Acting on the answer needs the permission for that action: **Deploy software and run actions** (`deploy.manage`) to deploy, **Manage patches** (`patches.manage`) to patch, **Manage computer groups** (`groups.manage`) to save a group.
 
 ## How questions are answered
 
 Most questions are answered from the **inventory** mustra already holds: what each endpoint last reported. That is instant and includes endpoints that are offline. Each answer shows how old the data behind it is.
 
-When you need what is true right now, use a **live query** from an endpoint's page (processes, services, network connections). It asks the endpoint directly and only online endpoints answer.
+When you need what is true right now, tick **Ask live (processes, services, apps, patches)** before you run the question. Online endpoints are asked for those sensors directly, waiting up to 20 seconds; other sensors, and endpoints that do not answer in time, come from the inventory. An endpoint's own page can also refresh its processes live.
 
 ## Ask a question
 
@@ -22,20 +22,26 @@ When you need what is true right now, use a **live query** from an endpoint's pa
    - `get hostname from all machines with patches.count greater_than 5`
 3. Choose **Run**.
 
+With conditions on a sensor that reports many records (installed applications, say), tick **Conditions for each sensor must match the same record** so that the name and version in your conditions must belong to the same application. **Result view** chooses between a summary per endpoint and one row per record of a sensor.
+
 Comparisons are `equals`, `not_equals`, `contains`, `starts_with`, `ends_with`, `greater_than`, `less_than`, `exists` and others; the builder lists them all. If you are not sure what to type, choose **Build query**. It is a form: pick the fields to **get**, then add **where** conditions, and it writes the question for you.
 
 ## Read the answer
 
-- Each row is one distinct answer, with the number of endpoints that gave it. Select a row to see those endpoints.
-- **Drill down into these endpoints** asks a follow-up question of just the endpoints you selected.
+- Ask for one field and identical answers collapse into a counted row, with the number of endpoints that gave it. Ask for several and you get a row per endpoint.
+- **Merge a column** adds another field to the answer you already have; type it and choose **Add**.
+- Sort, filter and choose columns from the table's own headings.
 - **Export CSV** downloads the answer.
 
 ## Act on the answer
 
-Select rows, then:
-
-- **Deploy action…** runs a package or action on those endpoints. See [Deploy software](deploy-software.md).
-- **Apply patches…** patches them. See [Patch endpoints](patching.md).
+1. Pick rows: tick a row's box, shift-click another row to pick everything between, or choose **Select all shown** (or the box in the heading). The bar above the table says how many rows and endpoints are selected, and how many of them a column filter is hiding; hidden rows stay selected and are acted on too.
+2. Choose what to do with them:
+   - **Drill down into these endpoints** asks a follow-up question of just those endpoints.
+   - **Deploy action…** runs a package or action on them. See [Deploy software](deploy-software.md).
+   - **Apply patches…** patches them. See [Patch endpoints](patching.md).
+   - **Save as computer group…** makes a static computer group of them, named as you choose.
+   - **Clear selection** starts again.
 
 The action runs on the endpoints behind the rows you selected, not on whatever matches the question later.
 

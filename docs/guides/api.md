@@ -28,6 +28,14 @@ Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:MUSTRA_TOKEN" } -Uri 
 
 **API Reference** (in the rail, under Administration) lists every route, the permission it needs, its parameters and an example request and response. Its request builder writes the call for you in cURL, PowerShell, Python, JavaScript, TypeScript, Go or C#.
 
+To try a route before you script it:
+
+1. Open the route and fill in its path parameters, query parameters and body.
+2. Click **Send request** (or **Send POST…**, **Send PUT…**, **Send DELETE…** for a route that changes something). A route that changes something asks you to confirm first.
+3. Read the status, the time it took and the response under the button. **Copy response** copies it.
+
+The request runs on this console as you, with your permissions and your sign-in, so it needs no token. It is real: a `POST` creates the thing, a `DELETE` removes it, and the audit log records it under your name. It always goes to this console, whatever **Base URL** says; that box only changes the copied examples. Routes that upload a file or stream until closed cannot be sent from the page: use their code example.
+
 Download the OpenAPI description from the same page (`/api/openapi.json` or `/api/openapi.yaml`) to import into Postman or Insomnia, or to generate a client.
 
 ## Good practice

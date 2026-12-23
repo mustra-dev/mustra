@@ -601,7 +601,7 @@ func (s *Server) guideAlerts(ctx context.Context) ([]guideItem, error) {
 			dashboards[a.DashboardID] = db
 		}
 		if db == nil {
-			_ = s.store.SetAlertState(ctx, a.ID, nil, "error", "its dashboard no longer exists")
+			_, _ = s.store.SetAlertState(ctx, a.ID, nil, "error", "its dashboard no longer exists")
 			continue
 		}
 		panels, _ := decodePanels(db.Panels)
@@ -612,17 +612,17 @@ func (s *Server) guideAlerts(ctx context.Context) ([]guideItem, error) {
 			}
 		}
 		if panel == nil {
-			_ = s.store.SetAlertState(ctx, a.ID, nil, "error", "its panel no longer exists")
+			_, _ = s.store.SetAlertState(ctx, a.ID, nil, "error", "its panel no longer exists")
 			continue
 		}
 		var cond panelThreshold
 		if err := json.Unmarshal(a.Condition, &cond); err != nil || !validThresholdOp(cond.Op) {
-			_ = s.store.SetAlertState(ctx, a.ID, nil, "error", "condition is not valid")
+			_, _ = s.store.SetAlertState(ctx, a.ID, nil, "error", "condition is not valid")
 			continue
 		}
 		d := s.evaluatePanel(ctx, db.ID, *panel, nil, 0)
 		if d.Error != "" {
-			_ = s.store.SetAlertState(ctx, a.ID, nil, "error", d.Error)
+			_, _ = s.store.SetAlertState(ctx, a.ID, nil, "error", d.Error)
 			continue
 		}
 		v := thresholdValue(cond, d)
@@ -638,7 +638,47 @@ func (s *Server) guideAlerts(ctx context.Context) ([]guideItem, error) {
 			items = append(items, guideItem{key: a.ID, kind: "observation", severity: a.Severity, title: a.Name, detail: detail,
 				link: "/dashboards#view/" + db.ID, count: 1})
 		}
-		_ = s.store.SetAlertState(ctx, a.ID, &v, state, detail)
+		prev, err := s.store.SetAlertState(ctx, a.ID, &v, state, detail)
+		if err == nil {
+			a.LastState = prev
+			s.announceAlertChange(a, state, detail, "/dashboards#view/"+db.ID)
+		}
 	}
 	return items, nil
+}
+
+// announceAlertChange tells the integrations taking alerts (Discord, Slack,
+// Teams, email, webhooks…) when an alert starts or stops holding. Only the
+// change is sent: an alert that holds for a week is one message when it
+// starts and one when it clears, not one every two minutes. The Guide item
+// is the standing record.
+func (s *Server) announceAlertChange(a store.DashboardAlert, state, detail, link string) {
+	prev := a.LastState
+	switch {
+	case state == "triggered" && prev != "triggered":
+		s.emitEvent(integrationEvent{Type: "alert", Title: "Alert: " + a.Name, Body: detail,
+			Severity: alertEventSeverity(a.Severity), Link: link,
+			Detail: map[string]any{"source": "alerts", "alert_id": a.ID, "state": state}})
+	case state == "ok" && prev == "triggered":
+		// Same severity as the alert, so the clear reaches every channel
+		// the alert itself did.
+		s.emitEvent(integrationEvent{Type: "alert", Title: "Cleared: " + a.Name, Body: detail,
+			Severity: alertEventSeverity(a.Severity), Link: link,
+			Detail: map[string]any{"source": "alerts", "alert_id": a.ID, "state": state}})
+	}
+}
+
+// alertEventSeverity maps an alert's severity onto the integrations'
+// scale, which their minimum-severity setting is compared against.
+func alertEventSeverity(sev string) string {
+	switch sev {
+	case "critical":
+		return "critical"
+	case "high":
+		return "error"
+	case "low":
+		return "notice"
+	default:
+		return "warning"
+	}
 }

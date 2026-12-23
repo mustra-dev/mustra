@@ -23,6 +23,10 @@ Find which endpoints have known vulnerabilities, which of those attackers are ac
 - **Exploitability** narrows the list to findings in KEV or with an EPSS of 1% or more. Start here.
 - **Levels** gives each endpoint one vulnerability level from its latest scan, and flags operating systems past their vendor's end of security support.
 
+The count tiles above each table are filters. On **Vulnerabilities**, a severity tile puts `severity:critical` (or the level you pressed) in the search box. On **Exploitability**, a tile narrows the table to the known-exploited vulnerabilities, those used in ransomware, or those flagged by EPSS alone; **Endpoints carrying one** lists those endpoints with their CVEs. On **Levels**, a tile shows only the endpoints at that level. Press the tile again, or **Show all**, to go back. Tiles with a count of zero do nothing.
+
+**Refresh feeds** on **Exploitability** downloads the KEV catalogue and EPSS scores again now, instead of waiting for the next scheduled fetch.
+
 Ubuntu findings are graded by Ubuntu's own priority, which reflects how the flaw affects Ubuntu as shipped; *negligible* ones are set aside.
 
 ## Be told by email

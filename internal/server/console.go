@@ -132,7 +132,7 @@ func writeConsolePageStatus(w http.ResponseWriter, page []byte, status int) {
 	h.Set("Cache-Control", "no-store")
 	setPageSecurityHeaders(h, nonce)
 	w.WriteHeader(status)
-	_, _ = w.Write(addScriptNonce(versionAssetLinks(page), nonce))
+	_, _ = w.Write(addScriptNonce(addPWATags(versionAssetLinks(page)), nonce))
 }
 
 // consoleUIHandler serves the single-page console UI. Deliberately a plain

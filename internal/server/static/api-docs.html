@@ -78,6 +78,19 @@
   .code-box pre { background: var(--surface-2); padding: 10px 12px; border-radius: 6px; overflow-x: auto; font-size: 12px;
     margin: 0; max-height: 460px; font-family: var(--mono); line-height: 1.5; }
 
+  /* Try it: send the built request from this page, as the signed-in user,
+     and show what came back. */
+  .try { margin-top: 10px; border-top: 1px dashed var(--border); padding-top: 10px; }
+  .try-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .try-bar .hint { font-size: 11.5px; }
+  .try-out { margin-top: 8px; }
+  .try-status { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; margin-bottom: 6px; }
+  .try-code { font-family: var(--mono); font-weight: 600; padding: 1px 7px; border-radius: 4px; border: 1px solid var(--border); }
+  .try-code.ok { color: var(--on); border-color: color-mix(in srgb, var(--on) 55%, transparent); }
+  .try-code.bad { color: var(--off); border-color: color-mix(in srgb, var(--off) 55%, transparent); }
+  .try-out pre { background: var(--surface-2); padding: 10px 12px; border-radius: 6px; overflow: auto; font-size: 12px;
+    margin: 0; max-height: 420px; font-family: var(--mono); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+
   /* Declared query parameters: name, then the input that fits its type,
      then what it does. */
   .b-row.qd { grid-template-columns: minmax(90px, auto) 1fr; }
@@ -533,6 +546,7 @@ function bodyHTML(id) {
           <button type="button" class="tiny" data-role="copy">Copy</button>
         </div>
         <div class="code-box"><pre><code data-role="code"></code></pre></div>
+        ${tryHTML(id)}
       </div>
     </div>
     ${responsesHTML(op)}`;
@@ -686,8 +700,89 @@ document.getElementById("api-list").addEventListener("click", e => {
     case "copy":
       copy(d.querySelector('[data-role="code"]').textContent, LANGS.find(l => l.id === lang).label + " example");
       break;
+    case "send":
+      sendRequest(id, d, t);
+      break;
+    case "try-copy":
+      copy(d.querySelector('[data-role="try-body"]').textContent, "response");
+      break;
   }
 });
+
+// --- try it ----------------------------------------------------------------
+
+// What this page can send itself: a JSON body or none, answered with JSON,
+// a file or nothing. A form or a raw upload needs a file from disk, and a
+// stream never ends, so those keep to the code examples.
+function trySupport(id) {
+  const { op } = ops[id];
+  const req = requestKind(op);
+  if (req.kind === "form" || req.kind === "raw") return "This route takes a file upload: run the code example to send one.";
+  if (responseKind(id, new URLSearchParams()).kind === "stream") return "This route streams until closed: run the code example to follow it.";
+  return "";
+}
+
+function tryHTML(id) {
+  const why = trySupport(id);
+  const method = ops[id].method.toUpperCase();
+  const who = currentUser ? (currentUser.username || currentUser.email || "you") : "you";
+  if (why) return `<div class="try"><span class="hint">${escapeHtml(why)}</span></div>`;
+  const changes = method !== "GET" && method !== "HEAD";
+  return `<div class="try">
+    <div class="try-bar">
+      <button type="button" class="${changes ? "" : "primary "}tiny" data-role="send">${changes ? "Send " + escapeHtml(method) + "…" : "Send request"}</button>
+      <span class="hint">Runs on this console as <b>${escapeHtml(who)}</b>, with your permissions${changes ? ", and changes real data: you are asked first" : ""}. No token needed.</span>
+    </div>
+    <div class="try-out" data-role="try-out" hidden>
+      <div class="try-status"><span class="try-code" data-role="try-code"></span><span class="hint" data-role="try-meta"></span>
+        <button type="button" class="tiny" data-role="try-copy">Copy response</button></div>
+      <pre><code data-role="try-body"></code></pre>
+    </div>
+  </div>`;
+}
+
+const TRY_MAX = 256 * 1024; // characters shown; the rest is cut, not the request
+
+async function sendRequest(id, d, btn) {
+  const req = buildRequest(id);
+  const out = d.querySelector('[data-role="try-out"]');
+  const codeEl = d.querySelector('[data-role="try-code"]'), meta = d.querySelector('[data-role="try-meta"]'), bodyEl = d.querySelector('[data-role="try-body"]');
+  const show = (code, ok, metaText, text) => {
+    out.hidden = false;
+    codeEl.textContent = code; codeEl.className = "try-code " + (ok ? "ok" : "bad");
+    meta.textContent = metaText; bodyEl.textContent = text;
+  };
+  const missing = (req.rel.match(/\{[a-zA-Z_]+\}/g) || []).map(m => m.slice(1, -1));
+  if (missing.length) { show("not sent", false, "", `Fill in the path parameter${missing.length > 1 ? "s" : ""} ${missing.join(", ")} first.`); return; }
+  if (req.bodyErr) { show("not sent", false, "", `The body is not valid JSON: ${req.bodyErr}`); return; }
+  const changes = req.method !== "GET" && req.method !== "HEAD";
+  if (changes && !confirm(`${req.method} ${req.rel}\n\nThis runs now, as you, against this console and its endpoints. Send it?`)) return;
+  // The page's own session sends it, so it always goes to this console,
+  // whatever the Base URL box says (that box is for the copied examples).
+  const init = { method: req.method, credentials: "same-origin", headers: { Accept: "application/json" } };
+  if (req.body !== undefined && changes) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(req.body); }
+  btn.disabled = true;
+  const started = performance.now();
+  try {
+    const r = await fetch(req.rel, init);
+    const ms = Math.round(performance.now() - started);
+    const type = r.headers.get("Content-Type") || "";
+    let text;
+    if (r.status === 204) text = "(no content)";
+    else if (type.includes("json")) {
+      const raw = await r.text();
+      try { text = JSON.stringify(JSON.parse(raw), null, 2); } catch (e) { text = raw; }
+    } else if (/^(text\/|application\/(yaml|x-yaml|xml))/.test(type)) text = await r.text();
+    else { const b = await r.blob(); text = `(${type || "binary"}, ${b.size.toLocaleString()} bytes: run the code example to save it)`; }
+    const cut = text.length > TRY_MAX;
+    if (cut) text = text.slice(0, TRY_MAX) + "\n… cut at " + TRY_MAX.toLocaleString() + " characters";
+    show(`${r.status} ${r.statusText || ""}`.trim(), r.ok, `${ms} ms${type ? " · " + type.split(";")[0] : ""}`, text);
+  } catch (e) {
+    show("failed", false, "", "The request did not complete: " + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
 
 // --- request model ---------------------------------------------------------
 
