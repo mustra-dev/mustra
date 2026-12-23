@@ -1,6 +1,6 @@
 # Source build for Compose and local use. CI packages host-built binaries
 # with Dockerfile.image so the Go cache survives between hosted runners.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS base
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS base
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
@@ -47,7 +47,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
         -o "/out/agents/mustra-agent-${os}-${arch}${ext}" ./cmd/agent; \
     done
 
-FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS python-runtimes
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS python-runtimes
 RUN apk add --no-cache python3 ca-certificates
 COPY tools/python-runtime/ /tools/
 RUN python3 /tools/package.py /out/agents
@@ -71,10 +71,10 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
       -o /out/mustra-server ./cmd/server
 
 # CA data is architecture-independent; installing it natively avoids QEMU.
-FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS certificates
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS certificates
 RUN apk add --no-cache ca-certificates
 
-FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # pg_dump and psql, for Administration -> Backup. Pinned to the same major
 # as the postgres service in docker-compose.yml: pg_dump refuses to dump a
 # server newer than itself, so a client that drifts behind turns backups off
