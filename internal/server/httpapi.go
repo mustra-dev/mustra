@@ -725,6 +725,16 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/wake/runs/{id}", s.handleGetWakeRun)
 	protected.HandleFunc("GET /api/wake/settings", s.handleWakeSettings)
 	protected.Handle("PUT /api/wake/settings", perm(auth.PermSettingsManage, hf(s.handleWakeSettings)))
+	// Forensic evidence (evidence_api.go). Requesting, reading, downloading
+	// and deleting all need threats.collect; the storage policy is a
+	// server setting.
+	protected.Handle("POST /api/agents/{id}/evidence", perm(auth.PermThreatsCollect, hf(s.handleCollectEvidence)))
+	protected.Handle("GET /api/evidence", perm(auth.PermThreatsCollect, hf(s.handleListEvidence)))
+	protected.Handle("GET /api/evidence/settings", permAny(auth.PermThreatsCollect, auth.PermSettingsManage, hf(s.handleGetEvidenceSettings)))
+	protected.Handle("PUT /api/evidence/settings", perm(auth.PermSettingsManage, hf(s.handlePutEvidenceSettings)))
+	protected.Handle("GET /api/evidence/{id}", perm(auth.PermThreatsCollect, hf(s.handleGetEvidence)))
+	protected.Handle("GET /api/evidence/{id}/download", perm(auth.PermThreatsCollect, hf(s.handleDownloadEvidence)))
+	protected.Handle("DELETE /api/evidence/{id}", perm(auth.PermThreatsCollect, hf(s.handleDeleteEvidence)))
 	protected.HandleFunc("GET /api/hunt/iocs", s.handleListIOCs)
 	protected.Handle("POST /api/hunt/iocs", perm(auth.PermSettingsManage, hf(s.handleUpsertIOC)))
 	protected.Handle("PUT /api/hunt/iocs/{id}", perm(auth.PermSettingsManage, hf(s.handleUpsertIOC)))

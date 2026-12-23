@@ -222,7 +222,7 @@ func (s *Server) handleListApprovalPolicies(w http.ResponseWriter, r *http.Reque
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, listApprovalPoliciesResponse{Policies: list, Modules: []string{"deploy", "patches", "playbooks"}})
+	writeJSONResponse(w, listApprovalPoliciesResponse{Policies: list, Modules: []string{"deploy", "patches", "playbooks", "evidence"}})
 }
 
 // saveApprovalPolicyRequest is the body of POST /api/approval-policies and
@@ -252,9 +252,9 @@ func (s *Server) handleSaveApprovalPolicy(w http.ResponseWriter, r *http.Request
 	}
 	// Only operations that can be replayed may be gated: parking one that
 	// cannot be resumed would be a way to lose work quietly.
-	gateable := map[string]bool{"deploy": true, "patches": true, "playbooks": true}
+	gateable := map[string]bool{"deploy": true, "patches": true, "playbooks": true, "evidence": true}
 	if !gateable[in.Module] {
-		http.Error(w, "approvals cover deploy, patches and playbooks; the others cannot be paused and resumed", http.StatusBadRequest)
+		http.Error(w, "approvals cover deploy, patches, playbooks and evidence; the others cannot be paused and resumed", http.StatusBadRequest)
 		return
 	}
 	if in.MinDevices < 0 {

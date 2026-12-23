@@ -1924,8 +1924,19 @@ var respExamples = map[string]string{
 			]
 		}]
 	}`,
-	"GET /api/wake/settings": `{"server_fallback": false}`,
-	"PUT /api/wake/settings": `{"server_fallback": false}`,
+	"GET /api/wake/settings":         `{"server_fallback": false}`,
+	"PUT /api/wake/settings":         `{"server_fallback": false}`,
+	"POST /api/agents/{id}/evidence": `{"id": "ev-3c9e1a7f5b2d48e6a0c4f8b2d6e1a9c3", "run_id": "run-7a2c48e6b0a4c8d2f6e1a3b51f5b9d3e", "state": "collecting", "message": "The endpoint is collecting. The evidence appears under Threat Response → Evidence once it has uploaded and its hash is verified."}`,
+	"GET /api/evidence":              `{"evidence": [` + evidenceMemoryExample + `], "settings": ` + evidenceSettingsExample + `}`,
+	"GET /api/evidence/settings":     evidenceSettingsExample,
+	"PUT /api/evidence/settings":     evidenceSettingsExample,
+	"GET /api/evidence/{id}": `{"evidence": ` + evidenceMemoryExample + `, "custody": [
+		{"at": "2026-10-20T07:55:02Z", "actor": "alice", "event": "requested", "detail": "INC-2041: miner on web-01, memory for the pool credentials", "source_ip": "192.0.2.15"},
+		{"at": "2026-10-20T07:55:03Z", "actor": "endpoint", "event": "collecting", "detail": "collecting memory evidence"},
+		{"at": "2026-10-20T07:55:09Z", "actor": "endpoint", "event": "upload_started", "detail": "xmrig-48213.core, 41943040 bytes, SHA-256 on the endpoint 9f2c1e7a5b3d48e6a0c4f8b2d6e1a9c37b5d2f4e6a8c0b1d3f5e7a9c2b4d6f8e"},
+		{"at": "2026-10-20T07:55:31Z", "actor": "server", "event": "verified", "detail": "41943040 bytes received; SHA-256 9f2c1e7a5b3d48e6a0c4f8b2d6e1a9c37b5d2f4e6a8c0b1d3f5e7a9c2b4d6f8e matches the endpoint's"},
+		{"at": "2026-10-20T08:02:44Z", "actor": "alice", "event": "downloaded", "detail": "xmrig-48213.core", "source_ip": "192.0.2.15"}
+	]}`,
 	"POST /api/agents/{id}/reimage": `{
 		"ok": true,
 		"machine_id": "pmc-3b7e1a9c5d2f46e8b0a4c6d8f2e1b3a5",
@@ -7100,3 +7111,24 @@ const saasTrendExample = `{
 			"nav_4xx": 0, "nav_5xx": 6, "nav_failed": 2, "req_4xx": 240, "req_5xx": 1180, "req_failed": 30, "js_errors": 1262}
 	]
 }`
+
+// The memory dump the evidence examples describe: the miner the
+// kill-process example stops, taken before it was killed.
+const evidenceMemoryExample = `{
+		"id": "ev-3c9e1a7f5b2d48e6a0c4f8b2d6e1a9c3", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01",
+		"kind": "memory", "paths": [], "pid": 48213, "process_name": "xmrig",
+		"reason": "INC-2041: miner on web-01, memory for the pool credentials",
+		"requested_by": "alice", "requested_at": "2026-10-20T07:55:02Z",
+		"run_id": "run-7a2c48e6b0a4c8d2f6e1a3b51f5b9d3e", "action_id": "act-2d6e1a9c33c9e1a7f5b2d48e6a0c4f8b",
+		"max_bytes": 4294967296, "state": "uploaded", "file_name": "xmrig-48213.core",
+		"size_bytes": 41943040, "received_bytes": 41943040,
+		"sha256_agent": "9f2c1e7a5b3d48e6a0c4f8b2d6e1a9c37b5d2f4e6a8c0b1d3f5e7a9c2b4d6f8e",
+		"sha256_server": "9f2c1e7a5b3d48e6a0c4f8b2d6e1a9c37b5d2f4e6a8c0b1d3f5e7a9c2b4d6f8e",
+		"manifest": {"format": "elf-core", "process": {"pid": 48213, "name": "xmrig", "exe": "/tmp/.x/xmrig", "cmdline": "/tmp/.x/xmrig -o pool.example.net:3333 --donate-level 1", "username": "www-data", "create_time_ms": 1792482730000},
+			"regions": [{"start": "0x400000", "end": "0x401000", "perms": "r--p", "path": "/tmp/.x/xmrig", "dumped": false}, {"start": "0x1a2b000", "end": "0x4a2b000", "perms": "rw-p", "path": "[heap]", "dumped": true}],
+			"notes": ["ELF core without thread registers: the process was not stopped while it was read."],
+			"agent_version": "1.8.0", "os": "linux", "hostname": "web-01", "collected_at": "2026-10-20T07:55:04Z"},
+		"uploaded_at": "2026-10-20T07:55:31Z", "updated_at": "2026-10-20T07:55:31Z"
+	}`
+
+const evidenceSettingsExample = `{"retention_days": 30, "quota_gb": 50, "max_item_mb": 4096, "used_bytes": 41943040}`

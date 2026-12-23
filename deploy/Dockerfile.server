@@ -82,7 +82,7 @@ FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c03
 # apk upgrade: the pinned base digest only moves with Alpine's point
 # releases, and security fixes (OpenSSL, zlib) land in the repository first.
 RUN apk upgrade --no-cache && apk add --no-cache postgresql18-client \
-    && mkdir -p /var/lib/mustra/output /var/lib/mustra/package-files \
+    && mkdir -p /var/lib/mustra/output /var/lib/mustra/package-files /var/lib/mustra/evidence \
     && chown -R 65532:65532 /var/lib/mustra
 # GHCR links a package to a repository by reading this label off the pushed
 # image, and an unlinked package is why "Inherit access from source

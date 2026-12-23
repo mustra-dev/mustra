@@ -25,6 +25,7 @@ Give colleagues an account, decide what each of them may see and do, connect sin
 | Manage patches (`patches.manage`) | Approve, schedule and deploy patches; run compliance and vulnerability scans. |
 | Manage computer groups (`groups.manage`) | Create and edit the groups deployments target. |
 | Manage settings (`settings.manage`) | Server configuration and API tokens. |
+| Collect forensic evidence (`threats.collect`) | Pull files, memory and triage bundles off an endpoint; read, download and delete what was collected. |
 | Manage users and roles (`users.manage`) | Accounts, groups and roles. |
 
 The full list, with a description of each, is in the role editor. Permissions such as **Manage sign-in** (`identity.manage`), **Manage integrations** (`integrations.manage`) and **Change network allowlists** (`network.allowlists`) work only together with **Manage settings**.

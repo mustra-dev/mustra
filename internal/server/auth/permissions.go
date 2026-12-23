@@ -121,9 +121,15 @@ const (
 	// and changes nothing on any endpoint, and the service desk and patch
 	// staff who need it are not always the people who deploy software.
 	PermEndpointsWake = "endpoints.wake"
+	// PermThreatsCollect lets an account pull forensic evidence off an
+	// endpoint (files, a directory, process memory, a triage set) and
+	// read, download and delete what was collected. Its own grant because
+	// evidence is the endpoint's contents, secrets included: being allowed
+	// to deploy to a machine is not being allowed to take its memory home.
+	PermThreatsCollect = "threats.collect"
 )
 
 // AllPermissions is the full permission set — what the builtin "admin" role
 // is reseeded with on every startup (see store.SeedBuiltinRoles).
 var AllPermissions = []string{PermSettingsManage, PermUsersManage, PermPatchesManage, PermDeployManage, PermGroupsManage, PermDeployOverride, PermRecoveryKeys, PermApprovalsDecide, PermSessionsAudit, PermJumpApprove, PermAlertsTriage,
-	PermAllowlistsManage, PermAgentTrustManage, PermIdentityManage, PermIntegrationsManage, PermBackupsRestore, PermTokensManage, PermFleetRead, PermAuditRead, PermAIUse, PermThreatsQuarantine, PermEndpointsWake}
+	PermAllowlistsManage, PermAgentTrustManage, PermIdentityManage, PermIntegrationsManage, PermBackupsRestore, PermTokensManage, PermFleetRead, PermAuditRead, PermAIUse, PermThreatsQuarantine, PermEndpointsWake, PermThreatsCollect}

@@ -76,6 +76,9 @@
     border: 1px solid var(--border); background: var(--surface); color: var(--off); cursor: pointer; }
   .proc-kill:hover:not([disabled]) { background: var(--off-bg); border-color: var(--off); }
   .proc-kill[disabled] { opacity: .45; cursor: default; }
+  .proc-mem { width: auto; font-size: var(--fs-meta); font-weight: 600; padding: 2px 9px; border-radius: var(--radius-sm);
+    border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; margin-right: 4px; }
+  .proc-mem:hover { border-color: var(--accent); }
   .proc-note { font-size: 12px; margin: -6px 0 12px; }
   .proc-note.ok { color: var(--ok); }
   .proc-note.bad { color: var(--off); }
@@ -138,6 +141,8 @@ let quarantine = null;
 let quarantineTimer = null;
 // endpoints.wake: Wake-on-LAN, offered while the endpoint is offline.
 let canWake = false;
+// threats.collect: forensic evidence (Respond menu, process memory).
+let canCollect = false;
 
 const TABS = [
   { id: "overview", label: "Overview" },
@@ -166,6 +171,7 @@ document.addEventListener("mustra:user", (e) => {
   canKill = admin || perms.includes("deploy.manage");
   canQuarantine = admin || perms.includes("threats.quarantine");
   canWake = admin || perms.includes("endpoints.wake");
+  canCollect = admin || perms.includes("threats.collect");
   renderActions();
   renderQuarantine();
   fetch("/api/remote/config").then(r => r.ok ? r.json() : null).then(c => { if (c) { remoteCfg = c; renderActions(); } });
@@ -293,11 +299,7 @@ function renderActions() {
     : "")
     // Cutting off a machine that may be compromised: same permission as
     // the route (deploy.manage).
-    + (canKill ? ` <button id="ep-revoke" class="danger ${btnClass}">Revoke credential</button>` : "")
-    // Isolating it from the network while keeping it manageable. Offered
-    // while nothing is in force or changing; the banner offers release.
-    + (canQuarantine && agent.platform !== "haos" && quarantineIdle()
-      ? ` <button id="ep-quarantine-btn" class="danger ${btnClass}">Quarantine…</button>` : "");
+    + (canKill ? ` <button id="ep-revoke" class="danger ${btnClass}">Revoke credential</button>` : "");
   // Jump: every way into the endpoint in one menu — remote desktop by the
   // endpoint's OS when it is set up (Access → Jump Gate), and the agent's
   // own recorded shell. Both go through the same checks and Jump Gate
@@ -338,15 +340,35 @@ function renderActions() {
     deploy.push({ label: "Action package…", hint: "Run a command or script package on this endpoint", run: () => pickPackage("action") });
     deploy.push({ label: "Software package…", hint: "Install, update or remove software here", run: () => pickPackage("software") });
   }
+  // Respond: incident response on this endpoint. Evidence is its own
+  // permission (threats.collect), separate from deploying.
+  const respond = [];
+  // Isolating it from the network while keeping it manageable, first in
+  // the menu: containment usually comes before collecting. Offered while
+  // nothing is in force or changing; the banner offers release.
+  if (canQuarantine && agent.platform !== "haos" && quarantineIdle()) {
+    respond.push({ label: "Quarantine…", hint: "Cut it off the network; it stays connected to mustra", run: askQuarantine });
+  }
+  if (canCollect && agent.platform !== "haos") {
+    if (respond.length) respond.push({ sep: true });
+    respond.push({ label: "Collect evidence…", hint: "Files, a directory, process memory or a triage bundle, hashed, with a chain of custody",
+      run: () => openCollectEvidence({ agentId, hostname: agent.hostname, os: agent.os }) });
+    respond.push({ label: "Triage bundle…", hint: "Histories, auth and event logs, scheduled tasks, autoruns, accounts, connections",
+      run: () => openCollectEvidence({ agentId, hostname: agent.hostname, os: agent.os, kind: "triage" }) });
+    respond.push({ sep: true });
+    respond.push({ label: "Evidence from this endpoint", hint: "What has been collected here, and its chain of custody",
+      run: () => { window.location.href = "/hunt#evidence?agent=" + encodeURIComponent(agentId); } });
+  }
   // Wake-on-LAN, only while the endpoint is offline: online endpoints on
   // its subnet send the magic packet (Help → Wake-on-LAN).
   const wake = canWake && !agent.online ? `<button id="ep-wake" class="primary ${btnClass}">Wake</button> ` : "";
   document.getElementById("ep-actions").innerHTML =
-    wake + menuHTML("ep-jump", "Jump", jump) + menuHTML("ep-deploy", "Deploy", deploy) + forget;
+    wake + menuHTML("ep-jump", "Jump", jump) + menuHTML("ep-deploy", "Deploy", deploy) + menuHTML("ep-respond", "Respond", respond) + forget;
   const wakeBtn = document.getElementById("ep-wake");
   if (wakeBtn) wakeBtn.addEventListener("click", () => openWakeDialog({ agentIds: [agentId], label: agent.hostname, onUpdate: () => renderLastWake() }));
   wireMenu("ep-jump", jump);
   wireMenu("ep-deploy", deploy);
+  wireMenu("ep-respond", respond);
   // RDP to a domain-joined machine pre-fills its domain; "RDP (local
   // account)" signs in with one of the machine's own accounts instead. Not
   // offered when every session uses a temporary account, which is local.
@@ -364,8 +386,6 @@ function renderActions() {
   if (forgetBtn) forgetBtn.addEventListener("click", forgetThisEndpoint);
   const revokeBtn = document.getElementById("ep-revoke");
   if (revokeBtn) revokeBtn.addEventListener("click", revokeThisCredential);
-  const qBtn = document.getElementById("ep-quarantine-btn");
-  if (qBtn) qBtn.addEventListener("click", askQuarantine);
 }
 
 // --- network quarantine ------------------------------------------------
@@ -1175,7 +1195,7 @@ function paintProcessTree(el, rows, meta, note) {
       <table>
         <thead><tr>
           <th>Process</th><th>PID</th><th>User</th><th>CPU %</th><th>Memory (MB)</th><th>Command line</th>
-          ${canKill ? "<th>Action</th>" : ""}
+          ${canKill || canCollect ? "<th>Action</th>" : ""}
         </tr></thead>
         <tbody id="proc-body"></tbody>
       </table>
@@ -1217,7 +1237,8 @@ function paintProcessTree(el, rows, meta, note) {
     };
     walk(roots, 0);
 
-    const cols = canKill ? 7 : 6;
+    const cols = canKill || canCollect ? 7 : 6;
+    const canMem = canCollect && agent.os !== "darwin";
     document.getElementById("proc-body").innerHTML = flat.length === 0
       ? `<tr><td class="empty" colspan="${cols}">no matches</td></tr>`
       : flat.map(({ p, depth, kids, collapsed }) => {
@@ -1232,7 +1253,7 @@ function paintProcessTree(el, rows, meta, note) {
             <td>${num(p.cpu_percent, 1)}</td>
             <td>${num(p.mem_rss_mb, 0)}</td>
             <td class="proc-cmd" title="${escapeHtml(p.cmdline || "")}">${escapeHtml(p.cmdline || "—")}</td>
-            ${canKill ? `<td><button class="proc-kill" data-kill="${escapeHtml(p.pid)}" data-name="${escapeHtml(p.name || "")}">Kill</button></td>` : ""}
+            ${canKill || canCollect ? `<td class="u-ws-nowrap">${canMem ? `<button class="proc-mem" data-mem="${escapeHtml(p.pid)}" data-name="${escapeHtml(p.name || "")}" title="Collect this process's memory">Memory</button>` : ""}${canKill ? `<button class="proc-kill" data-kill="${escapeHtml(p.pid)}" data-name="${escapeHtml(p.name || "")}">Kill</button>` : ""}</td>` : ""}
           </tr>`;
         }).join("");
 
@@ -1243,6 +1264,9 @@ function paintProcessTree(el, rows, meta, note) {
     }));
     el.querySelectorAll("[data-kill]").forEach(b => b.addEventListener("click", () => {
       killProcessHere(el, Number(b.dataset.kill), b.dataset.name, b);
+    }));
+    el.querySelectorAll("[data-mem]").forEach(b => b.addEventListener("click", () => {
+      openCollectEvidence({ agentId, hostname: agent.hostname, os: agent.os, kind: "memory", pid: Number(b.dataset.mem), name: b.dataset.name });
     }));
   }
 

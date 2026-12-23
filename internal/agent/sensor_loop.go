@@ -662,6 +662,16 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 			a.logger.Info("wake-on-lan relayed", "targets", len(res.Wake.Targets), "detail", res.Output)
 		}
 		return res
+	case "collect_evidence":
+		// Forensic evidence (evidence.go): answered once the agent has
+		// checked what it can (the process is still the one the operator
+		// saw); the artifact is uploaded afterwards and the outcome comes
+		// back as an action result.
+		res := a.startEvidence(ctx, cmd)
+		if !res.OK {
+			a.logger.Warn("evidence collection refused", "error", res.Error)
+		}
+		return res
 	case "net_boot_once":
 		// OS provisioning's reimage: boot from the network once, then
 		// restart. The server has armed this machine's MAC and a second

@@ -20,7 +20,7 @@ rather than a page that can drift from it.
 - **Report templates and Save and send now.** A new report can start from Weekly fleet health,
   Patch status, Security posture or Changes and deployments. **Save and send now** saves and
   delivers in one step, and **Send it to me** adds your own address to an emailed report.
-- **Network quarantine.** An endpoint's page has **Quarantine…**: it cuts the endpoint off the
+- **Network quarantine.** An endpoint's page has **Respond → Quarantine…**: it cuts the endpoint off the
   network in both directions, connections already open included, while it keeps its connection
   to mustra, DHCP, DNS and any exceptions you list, so you can go on investigating it. A reason
   is required and goes in the audit log, as does every release. Before reporting success the
@@ -77,6 +77,29 @@ rather than a page that can drift from it.
   - Upgrade the server and the agents: agents that predate this release send no components and
     answer a rescan with a request to upgrade them. Reading needs **See the fleet**; rescanning
     needs **Manage patches**.
+- **Forensic evidence collection.** Threat Response can now pull evidence off an endpoint
+  with a chain of custody: files or glob patterns, a whole directory as a zip, a process's
+  memory (an ELF core on Linux, a full-memory minidump on Windows; not supported on macOS),
+  or a triage bundle per OS (shell histories, auth and event logs, scheduled tasks, autoruns,
+  accounts, connections, processes). Start it from an endpoint's **Respond → Collect
+  evidence…**, a process row's **Memory** button, or **Memory…** in Live Activity, with a
+  reason that opens the chain of custody. The endpoint hashes the artifact (SHA-256) and
+  uploads it in resumable chunks; the server hashes it again and fails it on a mismatch.
+  **Threat Response → Evidence** lists everything collected, with both hashes, the contents,
+  what was left out and why, and every request and download. Downloads and deletions are
+  audited every time. Size and file-count caps apply per collection; a retention period
+  and a total quota apply to storage. A memory dump refuses a PID that now names another
+  process.
+- **New permission: Collect forensic evidence (`threats.collect`).** Requesting, reading,
+  downloading and deleting evidence need it; administrators hold it. Requests go through the
+  action gate under a new **evidence** module, which action groups can cap and approval
+  policies can cover.
+- **Upgrade notes.** Collection needs the server and agents from this release; an older agent
+  reports that it does not know the command. Evidence is stored in a new `evidence` volume
+  (`MUSTRA_EVIDENCE_DIR`, default `/var/lib/mustra/evidence`), which the updated
+  `docker-compose.yml` adds; it is not part of server backups. Agents upload on a new subject,
+  `beacon.evidence.<agent id>`; the broker permissions come from the server, and
+  `deploy/nats/nats.conf` adds it to the server's publish denies.
 
 ### Changed
 - **Client Management and Patch have page headers.** Both pages now open with a title,

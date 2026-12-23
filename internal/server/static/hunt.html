@@ -25,6 +25,13 @@
   .kind-badge { font-size: var(--fs-meta); font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
                 padding: 1px 6px; border-radius: 999px; background: var(--surface-2); color: var(--text-muted); }
   .finding-row.open { background: color-mix(in oklab, var(--bad) 8%, transparent); }
+  .ev-row { display: flex; gap: 12px; padding: 6px 0; font-size: 12.5px; border-bottom: 1px solid var(--border); }
+  .ev-row .k { color: var(--text-muted); flex: 0 0 170px; }
+  .ev-row .v { overflow-wrap: anywhere; min-width: 0; }
+  .ev-reason { white-space: normal; min-width: 150px; max-width: 220px; }
+  .ev-wrap { white-space: normal; overflow-wrap: anywhere; }
+  .ev-fail { white-space: normal; min-width: 170px; max-width: 210px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ev-what { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .scope-note { border-left: 3px solid var(--accent); background: var(--surface-2); border-radius: 0 var(--radius-md) var(--radius-md) 0;
                 padding: 10px 13px; font-size: 12.5px; line-height: 1.55; margin-bottom: 14px; }
   .q-pill { font-size: var(--fs-meta); font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
@@ -235,6 +242,41 @@
       </div>
     </div>
 
+    <div class="module-section" id="section-evidence" hidden>
+      <div class="stat-tiles" id="ev-tiles"></div>
+      <div class="panel">
+        <div class="panel-header"><h2>Evidence</h2><span class="scan-status" id="ev-status"></span></div>
+        <div class="scope-note">
+          Files, directories, process memory and triage bundles pulled off endpoints. Each is hashed (SHA-256)
+          on the endpoint, uploaded in resumable chunks, and hashed again on arrival; a mismatch fails it.
+          Every request, download and deletion is in the item's <b>chain of custody</b> and the audit log.
+          Collect from an endpoint's page (<b>Respond → Collect evidence…</b>) or from a process row.
+          Deleting or expiring evidence removes the file and keeps the record.
+        </div>
+        <div class="panel-actions u-mb-12">
+          <input class="search-input u-maxw-320" id="ev-search" type="search" placeholder="Filter by endpoint, reason or requester…" aria-label="Filter evidence">
+          <button class="tiny" id="ev-refresh">Refresh</button>
+        </div>
+        <div class="table-scroll">
+          <table id="ev-table">
+            <thead><tr><th>Requested</th><th>Endpoint</th><th>What</th><th>Reason</th><th>State</th><th>Size</th><th>SHA-256</th><th>Action</th></tr></thead>
+            <tbody id="ev-body"><tr><td class="empty" colspan="8">loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel" id="ev-settings-panel" hidden>
+        <div class="panel-header"><h2>Storage</h2><span class="scan-status" id="ev-set-status"></span></div>
+        <p class="hint">Where collected evidence is kept on the server, for how long, and how much of it. The file is
+          deleted when the retention period ends; its record and chain of custody stay.</p>
+        <div class="form-grid">
+          <div class="field"><label for="ev-ret">Keep evidence for (days, 0 = until deleted)</label><input id="ev-ret" type="number" min="0" max="3650"></div>
+          <div class="field"><label for="ev-quota">Total storage quota (GB)</label><input id="ev-quota" type="number" min="1"></div>
+          <div class="field"><label for="ev-maxitem">Largest single collection (MB)</label><input id="ev-maxitem" type="number" min="1" max="16384"></div>
+        </div>
+        <div class="panel-actions"><button class="primary" id="ev-set-save">Save storage settings</button></div>
+      </div>
+    </div>
+
     </main>
   </div>
 <script src="/static/app.js"></script>
@@ -261,17 +303,21 @@ let canManage = false;
 // quarantine state, from GET /api/quarantine.
 let canQuarantine = false;
 let qState = {};
+let canCollect = false;
 document.addEventListener("mustra:user", (e) => {
   canManage = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("settings.manage")));
   canQuarantine = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("threats.quarantine")));
+  canCollect = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("threats.collect")));
   initModuleSections([
     { hash: "findings", label: "Findings" },
     { hash: "activity", label: "Live Activity" },
     { hash: "indicators", label: "Indicators" },
     { hash: "signals", label: "Signals" },
     { hash: "quarantine", label: "Quarantine" },
+    ...(canCollect ? [{ hash: "evidence", label: "Evidence" }] : []),
   ]);
   loadQuarantined();
+  if (canCollect) initEvidence();
   document.querySelectorAll("#act-kinds [data-kind]").forEach(b => b.addEventListener("click", () => {
     actKind = b.dataset.kind;
     document.querySelectorAll("#act-kinds [data-kind]").forEach(x => x.classList.toggle("active", x === b));
@@ -433,9 +479,12 @@ async function loadActivity() {
               <span class="u-c-text-muted u-fs-meta">${escapeHtml(e.pid)}${escapeHtml(e.ppid ? " ← " + e.ppid : "")}</span></td>
           <td>${escapeHtml(e.username || "—")}</td>
           <td class="ioc-value u-maxw-340">${escapeHtml(e.cmdline || "—")}</td>
-          <td>${e.ioc_name ? `<a href="#findings" class="u-c-off u-fwt-600">${escapeHtml(e.ioc_name)}</a>` : "—"}</td>
+          <td>${e.ioc_name ? `<a href="#findings" class="u-c-off u-fwt-600">${escapeHtml(e.ioc_name)}</a>` : "—"}${canCollect
+            ? ` <button class="tiny" data-ev-mem="${escapeHtml(e.agent_id)}" data-pid="${escapeHtml(e.pid)}" data-name="${escapeHtml(e.name)}" data-host="${escapeHtml(e.hostname || e.agent_id)}" title="Collect this process's memory, if it is still running">Memory…</button>` : ""}</td>
         </tr>`;
       }).join("");
+  document.querySelectorAll("#act-body [data-ev-mem]").forEach(b => b.addEventListener("click", () =>
+    openCollectEvidence({ agentId: b.dataset.evMem, hostname: b.dataset.host, kind: "memory", pid: Number(b.dataset.pid), name: b.dataset.name })));
 }
 
 function syncKindHint() {
@@ -763,6 +812,205 @@ function renderSignalFindings() {
     await fetch(`/api/hunt/signal-findings/${encodeURIComponent(b.dataset.sigfAck)}/ack`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acknowledged: b.dataset.val === "true" }) });
     loadSignalFindings();
   }));
+}
+
+// --- evidence -----------------------------------------------------------
+
+let evidence = [];
+let evidenceTable = null;
+let evidenceInit = false;
+// evidenceAgent narrows the list to one endpoint (#evidence?agent=<id>,
+// from the endpoint page's Respond menu).
+let evidenceAgent = "";
+
+function initEvidence() {
+  if (evidenceInit) return;
+  evidenceInit = true;
+  const readAgent = () => {
+    const h = window.location.hash.replace("#", "").split("?");
+    evidenceAgent = h[0] === "evidence" ? (new URLSearchParams(h[1] || "").get("agent") || "") : evidenceAgent;
+  };
+  readAgent();
+  window.addEventListener("hashchange", () => { const before = evidenceAgent; readAgent(); if (before !== evidenceAgent) loadEvidence(); });
+  document.getElementById("ev-refresh").addEventListener("click", loadEvidence);
+  let t = null;
+  document.getElementById("ev-search").addEventListener("input", () => { clearTimeout(t); t = setTimeout(renderEvidence, 150); });
+  document.getElementById("ev-set-save").addEventListener("click", saveEvidenceSettings);
+  loadEvidence();
+  // Collections in progress move on their own; the list follows while
+  // anything is still on its way.
+  setInterval(() => {
+    if (!document.getElementById("section-evidence").hidden && evidence.some(e => ["pending", "collecting", "uploading"].includes(e.state))) loadEvidence();
+  }, 5000);
+}
+
+function fmtBytes(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return n + " B";
+  const u = ["KB", "MB", "GB", "TB"];
+  let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return (n >= 10 ? n.toFixed(0) : n.toFixed(1)) + " " + u[i];
+}
+
+const EV_KIND = { files: "Files", directory: "Directory", memory: "Memory", triage: "Triage bundle" };
+
+function evidenceWhat(e) {
+  if (e.kind === "memory") return `${e.process_name || "?"} (pid ${e.pid})`;
+  if (e.kind === "triage") return "triage bundle";
+  return (e.paths || []).join(", ");
+}
+
+// evidenceShort keeps the list readable: the last two path elements of
+// each path (the full paths are in the cell's title and the details).
+function evidenceShort(e) {
+  if (e.kind === "memory") return evidenceWhat(e);
+  if (e.kind === "triage") return ""; // the kind badge already says it
+  return (e.paths || []).map(p => { const parts = p.split(/[\\/]/).filter(Boolean); return (parts.length > 2 ? "…/" : (p.startsWith("/") ? "/" : "")) + parts.slice(-2).join("/"); }).join(", ");
+}
+
+function evidenceStatePill(e) {
+  const label = e.state === "uploading" && e.size_bytes ? `uploading ${Math.floor(100 * (e.received_bytes || 0) / e.size_bytes)}%` : e.state;
+  const cls = { uploaded: "u-bg-ok-bg u-c-ok", failed: "security", pending: "u-bg-warn-bg u-c-warn", collecting: "u-bg-warn-bg u-c-warn",
+    uploading: "u-bg-warn-bg u-c-warn" }[e.state] || "none";
+  return `<span class="sev-pill ${/* safe-html: a class name from the fixed map above */ cls}">${escapeHtml(label)}</span>`;
+}
+
+async function loadEvidence() {
+  const resp = await fetch("/api/evidence" + (evidenceAgent ? "?agent_id=" + encodeURIComponent(evidenceAgent) : ""));
+  if (!resp.ok) {
+    document.getElementById("ev-body").innerHTML = `<tr><td class="empty" colspan="8">couldn't load evidence: ${escapeHtml((await resp.text()).trim())}</td></tr>`;
+    return;
+  }
+  const d = await resp.json();
+  evidence = d.evidence || [];
+  const set = d.settings || {};
+  const stored = evidence.filter(e => e.state === "uploaded");
+  const busy = evidence.filter(e => ["pending", "collecting", "uploading"].includes(e.state)).length;
+  const failed = evidence.filter(e => e.state === "failed").length;
+  const quota = (set.quota_gb || 0) * 1024 ** 3;
+  document.getElementById("ev-tiles").innerHTML = [
+    { label: "Stored", value: stored.length },
+    { label: `Storage used of ${fmtBytes(quota)}`, value: fmtBytes(set.used_bytes), cls: quota && set.used_bytes > quota * 0.9 ? "bad" : "" },
+    { label: "In progress", value: busy },
+    { label: "Failed", value: failed, cls: failed ? "bad" : "" },
+  ].map(t => `<div class="stat-tile"><div class="stat-tile-label">${escapeHtml(t.label)}</div>
+      <div class="stat-tile-value ${escapeHtml(t.cls || "")}">${escapeHtml(t.value)}</div></div>`).join("");
+  document.getElementById("ev-status").innerHTML = escapeHtml(`${evidence.length} item(s)${evidenceAgent ? " from " + ((evidence[0] || {}).hostname || "one endpoint") : ""} · kept ${set.retention_days ? set.retention_days + " days" : "until deleted"}`)
+    + (evidenceAgent ? ' · <a href="#evidence">show every endpoint</a>' : "");
+  const panel = document.getElementById("ev-settings-panel");
+  panel.hidden = !canManage;
+  if (canManage && !panel.dataset.loaded) {
+    panel.dataset.loaded = "1";
+    document.getElementById("ev-ret").value = set.retention_days ?? 30;
+    document.getElementById("ev-quota").value = set.quota_gb || 50;
+    document.getElementById("ev-maxitem").value = set.max_item_mb || 4096;
+  }
+  renderEvidence();
+}
+
+function renderEvidence() {
+  const q = document.getElementById("ev-search").value.trim().toLowerCase();
+  const rows = evidence.filter(e => !q || [e.hostname, e.reason, e.requested_by, evidenceWhat(e), e.file_name].some(v => String(v || "").toLowerCase().includes(q)));
+  const body = document.getElementById("ev-body");
+  body.innerHTML = rows.length === 0
+    ? `<tr><td class="empty" colspan="8">${evidence.length ? "nothing matches" : "nothing collected yet. Open an endpoint and choose Respond → Collect evidence…"}</td></tr>`
+    : rows.map(e => `<tr>
+        <td data-sort="${escapeHtml(e.requested_at)}" title="${escapeHtml(fmtTime(e.requested_at))}">${fmtAgo(e.requested_at)}<div class="u-fs-meta u-c-text-muted">${escapeHtml(e.requested_by)}</div></td>
+        <td><a href="/endpoint/${escapeHtml(e.agent_id)}">${escapeHtml(e.hostname || e.agent_id)}</a></td>
+        <td class="ev-what" title="${escapeHtml(evidenceWhat(e))}"><span class="kind-badge">${escapeHtml(EV_KIND[e.kind] || e.kind)}</span> <span class="ioc-value">${escapeHtml(evidenceShort(e))}</span></td>
+        <td class="ev-reason">${escapeHtml(e.reason)}</td>
+        <td>${evidenceStatePill(e)}${e.failure ? `<div class="u-fs-meta u-c-text-muted ev-fail" title="${escapeHtml(e.failure)}">${escapeHtml(e.failure)}</div>` : ""}</td>
+        <td data-sort="${escapeHtml(e.size_bytes || 0)}">${e.size_bytes ? escapeHtml(fmtBytes(e.size_bytes)) : "—"}</td>
+        <td class="ioc-value" title="${escapeHtml(e.sha256_server || e.sha256_agent || "")}">${escapeHtml((e.sha256_server || e.sha256_agent || "—").slice(0, 12))}${(e.sha256_server || e.sha256_agent) ? "…" : ""}</td>
+        <td class="row-actions u-ws-nowrap">
+          <button class="tiny" data-ev-detail="${escapeHtml(e.id)}">Details</button>
+          ${e.state === "uploaded" ? `<button class="tiny" data-ev-dl="${escapeHtml(e.id)}">Download</button>` : ""}
+        </td></tr>`).join("");
+  body.querySelectorAll("[data-ev-detail]").forEach(b => b.addEventListener("click", () => showEvidence(b.dataset.evDetail)));
+  body.querySelectorAll("[data-ev-dl]").forEach(b => b.addEventListener("click", () => downloadEvidence(b.dataset.evDl)));
+  if (!evidenceTable) evidenceTable = initDataTable(document.getElementById("ev-table"), { storageKey: "hunt-evidence" });
+  else evidenceTable.refresh();
+}
+
+function downloadEvidence(id) {
+  // A plain navigation, so the browser streams the file to disk with the
+  // server's filename; each one is recorded in the chain of custody.
+  window.location.href = `/api/evidence/${encodeURIComponent(id)}/download`;
+  setTimeout(loadEvidence, 1500);
+}
+
+async function deleteEvidence(id) {
+  const e = evidence.find(x => x.id === id);
+  if (!e || !confirm(`Delete the evidence file from ${e.hostname}?\n\nThe file is gone for good; its record and chain of custody are kept.`)) return;
+  const resp = await fetch(`/api/evidence/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!resp.ok) alert("Not deleted: " + (await resp.text()).trim());
+  loadEvidence();
+  return resp.ok;
+}
+
+async function saveEvidenceSettings() {
+  const body = { retention_days: Number(document.getElementById("ev-ret").value),
+    quota_gb: Number(document.getElementById("ev-quota").value), max_item_mb: Number(document.getElementById("ev-maxitem").value) };
+  const st = document.getElementById("ev-set-status");
+  const resp = await fetch("/api/evidence/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  st.textContent = resp.ok ? "saved" : "not saved: " + (await resp.text()).trim();
+  if (resp.ok) loadEvidence();
+}
+
+const CUSTODY_LABEL = { requested: "Requested", collecting: "Endpoint started collecting", upload_started: "Upload started",
+  upload_resumed: "Upload resumed", verified: "Received and verified", downloaded: "Downloaded", deleted: "Deleted",
+  expired: "Expired", failed: "Failed", refused: "Endpoint refused", no_response: "Endpoint did not respond", integrity_failure: "Integrity check failed" };
+
+async function showEvidence(id) {
+  const resp = await fetch(`/api/evidence/${encodeURIComponent(id)}`);
+  if (!resp.ok) { alert((await resp.text()).trim()); return; }
+  const d = await resp.json();
+  const e = d.evidence, m = e.manifest || {};
+  const row = (k, v) => `<div class="ev-row"><span class="k">${escapeHtml(k)}</span><span class="v">${/* safe-html: every caller passes markup built with escapeHtml */ v}</span></div>`;
+  const files = m.files || [], skipped = m.skipped || [], regions = m.regions || [];
+  const dumped = regions.filter(r => r.dumped), holes = regions.reduce((n, r) => n + (r.unreadable_pages || 0), 0);
+  const hashOK = e.sha256_server && e.sha256_server === e.sha256_agent;
+  openModal(`Evidence from ${e.hostname}`, `
+    ${row("What", `${escapeHtml(EV_KIND[e.kind] || e.kind)} · <span class="ioc-value">${escapeHtml(evidenceWhat(e))}</span>`)}
+    ${row("Reason", escapeHtml(e.reason))}
+    ${row("Requested", `${escapeHtml(e.requested_by)}, ${escapeHtml(fmtTime(e.requested_at))}`)}
+    ${row("State", evidenceStatePill(e) + (e.failure ? ` <span class="u-c-text-muted">${escapeHtml(e.failure)}</span>` : ""))}
+    ${e.file_name ? row("File", `${escapeHtml(e.file_name)} · ${escapeHtml(fmtBytes(e.size_bytes))} · ${escapeHtml(m.format || "")}`) : ""}
+    ${e.sha256_agent ? row("SHA-256 (endpoint)", `<span class="ioc-value">${escapeHtml(e.sha256_agent)}</span>`) : ""}
+    ${e.sha256_server ? row("SHA-256 (server)", `<span class="ioc-value">${escapeHtml(e.sha256_server)}</span> ${hashOK ? '<span class="sev-pill u-bg-ok-bg u-c-ok">match</span>' : '<span class="sev-pill security">mismatch</span>'}`) : ""}
+    ${m.process ? row("Process", `<span class="ioc-value">${escapeHtml(m.process.name)} (pid ${escapeHtml(m.process.pid)}) ${escapeHtml(m.process.username || "")} — ${escapeHtml(m.process.cmdline || m.process.exe || "")}</span>`) : ""}
+    ${regions.length ? row("Memory regions", `${escapeHtml(dumped.length)} of ${escapeHtml(regions.length)} dumped${holes ? ` · ${escapeHtml(holes)} unreadable page(s) zero-filled` : ""}`) : ""}
+    ${m.agent_version ? row("Collected by", `agent ${escapeHtml(m.agent_version)} on ${escapeHtml(m.os || "")}, ${escapeHtml(fmtTime(m.collected_at))}${m.truncated ? ' · <b class="u-c-warn">truncated by a cap</b>' : ""}`) : ""}
+    ${(m.notes || []).length ? row("Notes", (m.notes || []).map(escapeHtml).join("<br>")) : ""}
+    <h3 class="u-m-16-0-8 u-fs-13">Chain of custody</h3>
+    <div class="table-scroll"><table><thead><tr><th>When</th><th>Who</th><th>Event</th><th>Detail</th><th>From</th></tr></thead><tbody>
+      ${(d.custody || []).map(c => `<tr><td class="u-ws-nowrap">${escapeHtml(fmtTime(c.at))}</td><td>${escapeHtml(c.actor)}</td>
+        <td class="${c.event === "integrity_failure" || c.event === "failed" ? "u-c-off u-fwt-600" : ""}">${escapeHtml(CUSTODY_LABEL[c.event] || c.event)}</td>
+        <td class="ioc-value u-maxw-340 ev-wrap">${escapeHtml(c.detail || "")}</td><td>${escapeHtml(c.source_ip || "")}</td></tr>`).join("")}
+    </tbody></table></div>
+    ${files.length ? `<h3 class="u-m-16-0-8 u-fs-13">Contents (${escapeHtml(files.length)} file${files.length === 1 ? "" : "s"})</h3>
+      <div class="table-scroll u-maxh-260"><table><thead><tr><th>Path on the endpoint</th><th>Size</th><th>SHA-256</th><th>Modified</th></tr></thead><tbody>
+      ${files.slice(0, 500).map(f => `<tr><td class="ioc-value">${escapeHtml(f.path)}${f.source ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(f.source)}</div>` : ""}</td>
+        <td class="u-ws-nowrap">${escapeHtml(fmtBytes(f.size))}</td><td class="ioc-value" title="${escapeHtml(f.sha256)}">${escapeHtml((f.sha256 || "").slice(0, 16))}…</td>
+        <td class="u-ws-nowrap">${f.mod_time ? escapeHtml(fmtTime(f.mod_time)) : ""}</td></tr>`).join("")}
+      </tbody></table></div>${files.length > 500 ? `<p class="hint">and ${escapeHtml(files.length - 500)} more, listed in MUSTRA-MANIFEST.json inside the archive.</p>` : ""}` : ""}
+    ${skipped.length ? `<h3 class="u-m-16-0-8 u-fs-13">Left out (${escapeHtml(skipped.length)})</h3>
+      <div class="table-scroll u-maxh-200"><table><thead><tr><th>Path</th><th>Why</th></tr></thead><tbody>
+      ${skipped.slice(0, 300).map(k => `<tr><td class="ioc-value">${escapeHtml(k.path)}</td><td>${escapeHtml(k.reason)}</td></tr>`).join("")}
+      </tbody></table></div>` : ""}
+    <div class="modal-actions u-d-flex u-gap-8 u-mt-16">
+      ${e.state === "uploaded" ? `<button class="primary" type="button" id="evd-dl">Download</button>` : ""}
+      <button class="tiny" type="button" id="evd-close">Close</button>
+      ${["uploaded", "failed"].includes(e.state) ? `<button class="tiny danger u-ml-auto" type="button" id="evd-del">Delete…</button>` : ""}
+    </div>`, wrap => {
+    wrap.querySelector(".modal").classList.add("modal-wide");
+    wrap.querySelector("#evd-close").addEventListener("click", () => wrap.remove());
+    const dl = wrap.querySelector("#evd-dl");
+    if (dl) dl.addEventListener("click", () => { wrap.remove(); downloadEvidence(e.id); });
+    const del = wrap.querySelector("#evd-del");
+    if (del) del.addEventListener("click", async () => { if (await deleteEvidence(e.id)) wrap.remove(); });
+  });
 }
 </script>
 </body>

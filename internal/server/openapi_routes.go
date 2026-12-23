@@ -517,6 +517,15 @@ var routeDocs = map[string]routeDoc{
 	// health
 	"GET /api/health": {Resp: healthResponse{}, Errors: []int{500}},
 
+	// evidence
+	"POST /api/agents/{id}/evidence":  {Body: collectEvidenceRequest{}, Resp: collectEvidenceResponse{}, Errors: []int{400, 404, 409, 500, 502, 503, 504, 507}},
+	"GET /api/evidence":               {Query: []queryParam{{Name: "agent_id", Desc: "only evidence from this endpoint"}}, Resp: listEvidenceResponse{}, Errors: []int{500}},
+	"GET /api/evidence/settings":      {Resp: evidenceSettings{}},
+	"PUT /api/evidence/settings":      {Body: evidenceSettings{}, Resp: evidenceSettings{}, Errors: []int{400, 500}},
+	"GET /api/evidence/{id}":          {Resp: evidenceDetailResponse{}, Errors: []int{403, 404, 500}},
+	"GET /api/evidence/{id}/download": {Content: "application/octet-stream", Errors: []int{403, 404, 409, 410, 500, 503}},
+	"DELETE /api/evidence/{id}":       {Status: 204, Errors: []int{403, 404, 500, 503}},
+
 	// hunt
 	"GET /api/hunt/findings":                  {Resp: listIOCFindingsResponse{}, Errors: []int{500}},
 	"POST /api/hunt/findings/{id}/ack":        {Body: ackIOCFindingRequest{}, BodyOptional: true, Status: 204, Errors: []int{400, 500}},
