@@ -688,7 +688,7 @@ func (p *parser) parseOf(q token, n expr) expr {
 	if p.is(tKeyword, "in") || p.is(tKeyword, "at") {
 		p.fail(p.peek(), "\"of ... %s\" is not supported", p.peek().text)
 	}
-	if lit, ok := n.(*intLit); ok && o.quant == qN && int(lit.v) > len(o.set) {
+	if lit, ok := n.(*intLit); ok && o.quant == qN && lit.v > int64(len(o.set)) {
 		p.fail(q, "%d of a set of %d strings can never be true", lit.v, len(o.set))
 	}
 	return o
