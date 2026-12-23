@@ -739,7 +739,7 @@
           <div class="field"><label for="token-expires">Expires in (days)</label><input id="token-expires" type="number" min="0" placeholder="0 = never"></div>
         </div>
         <span class="checklist-title" id="token-perms-title">Permissions</span>
-        <span class="checklist-sub">What this token may change. Tick nothing for a read-only token.</span>
+        <span class="checklist-sub">What this token may do. For a read-only token, tick only <strong>See the fleet</strong>.</span>
         <div id="token-perms" aria-labelledby="token-perms-title"></div>
         <label class="pa-opt"><input type="checkbox" id="token-mcp-only"><span><b>MCP only</b><span class="pa-hint">For an AI client: the token reaches the MCP endpoint and nothing else. Its permissions decide which tools the client is offered.</span></span></label>
         <div class="save-row">
@@ -900,7 +900,7 @@
           <div class="field"><label for="role-description">Description</label><input id="role-description"></div>
         </div>
         <span class="checklist-title" id="role-perm-title">Permissions</span>
-        <span class="checklist-sub">Tick nothing for a <strong>read-only</strong> role: viewing the console needs no permission, so these gate only what changes things.</span>
+        <span class="checklist-sub">For a <strong>read-only</strong> role, tick only <strong>See the fleet</strong>: without it the role sees no endpoints at all. The rest gate what changes things.</span>
         <div id="role-perm-checks" aria-labelledby="role-perm-title"></div>
         <div class="role-scope-grid">
           <div>
@@ -2601,7 +2601,7 @@ document.getElementById("mfa-required").addEventListener("change", async e => {
 });
 
 const rolePermList = mountChecklist(document.getElementById("role-perm-checks"), {
-  label: "Permissions", searchPlaceholder: "Search permissions", noneText: "read-only role",
+  label: "Permissions", searchPlaceholder: "Search permissions", noneText: "no permissions: sees nothing",
 });
 const roleGroupList = mountChecklist(document.getElementById("role-groups"), {
   label: "Management rights", searchPlaceholder: "Search computer groups", noneText: "the whole fleet",

@@ -88,8 +88,8 @@
             <option value="daily">Daily</option>
             <option value="weekly">Weekly</option>
           </select></div>
-          <div class="field"><label for="f-time">At (UTC, HH:MM)</label><input id="f-time" placeholder="07:00"></div>
-          <div class="field"><label for="f-weekday">Weekday</label><select id="f-weekday">
+          <div class="field" id="f-time-field"><label for="f-time">At (UTC, HH:MM)</label><input id="f-time" placeholder="07:00"></div>
+          <div class="field" id="f-weekday-field"><label for="f-weekday">Weekday</label><select id="f-weekday">
             <option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option>
             <option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option>
             <option value="6">Saturday</option>
@@ -107,7 +107,8 @@
             <option value="webhook">A webhook (Discord, Slack, anything)</option>
             <option value="syslog">Syslog</option>
           </select></div>
-          <div class="field"><label for="f-target">Target</label><input id="f-target" placeholder="/var/lib/mustra/output/ or https://discord.com/api/webhooks/…"></div>
+          <div class="field" id="f-target-field"><label for="f-target" id="f-target-label">Target</label><input id="f-target" placeholder="/var/lib/mustra/output/ or https://discord.com/api/webhooks/…">
+            <button type="button" class="tiny u-mt-6" id="f-email-me" hidden>Send it to me</button></div>
           <div class="field"><label for="f-style">Webhook style</label><select id="f-style">
             <option value="">Plain POST</option>
             <option value="discord">Discord</option>
@@ -131,11 +132,19 @@
         <div id="f-sections"></div>
         <div class="panel-actions u-mb-14">
           <button class="tiny" id="f-add">Add a section</button>
-          <button class="tiny" id="f-example">Load the weekly-health example</button>
+          <label class="u-d-flex u-ai-center u-gap-6 u-fs-12_5">Start from
+            <select id="f-template" aria-label="Start from a template">
+              <option value="">a template…</option>
+              <option value="weekly">Weekly fleet health</option>
+              <option value="patch">Patch status</option>
+              <option value="security">Security posture</option>
+              <option value="change">Changes and deployments</option>
+            </select></label>
         </div>
 
         <div class="panel-actions">
           <button class="primary" id="f-save">Save report</button>
+          <button id="f-save-send" hidden>Save and send now</button>
           <button id="f-cancel">Cancel</button>
           <span class="scan-status" id="f-status"></span>
         </div>
@@ -175,6 +184,7 @@ let questions = [];
 let editing = null;
 let draft = [];
 let canManage = false;
+let me = null;
 
 const EXAMPLE = [
   { title: "Fleet by platform", source: "endpoints", group_by: "platform",
@@ -192,7 +202,52 @@ const EXAMPLE = [
     columns: ["what", "target", "devices", "status", "started_at"], limit: 15 },
 ];
 
+// Starting points, one click from the editor. Each section only names
+// columns its source really has (connect.go builds the rows).
+const TEMPLATES = {
+  weekly: { name: "Weekly fleet health", schedule: "weekly", description: "The fleet at a glance: what it runs, what it is missing, and what failed.", sections: EXAMPLE },
+  patch: { name: "Patch status", schedule: "weekly", description: "Outstanding updates by machine and by patch, and the patch runs since the last report.", sections: [
+    { title: "Machines with the most missing patches", source: "patches", group_by: "hostname", limit: 25,
+      note: "Each machine's outstanding updates, worst first." },
+    { title: "Missing patches by severity", source: "patches", group_by: "severity" },
+    { title: "Security updates waiting", source: "patches", filter_column: "severity", filter_value: "security",
+      columns: ["hostname", "patch", "installed", "available"], limit: 30 },
+    { title: "Patch and software runs", source: "deployments", columns: ["what", "target", "devices", "status", "started_at"], limit: 15 },
+  ] },
+  security: { name: "Security posture", schedule: "weekly", description: "Known vulnerabilities, failing benchmark checks and settings that drifted.", sections: [
+    { title: "Vulnerabilities by severity", source: "findings", group_by: "severity" },
+    { title: "Machines with the most vulnerabilities", source: "findings", group_by: "hostname", limit: 20 },
+    { title: "Critical vulnerabilities", source: "findings", filter_column: "severity", filter_value: "critical",
+      columns: ["hostname", "vuln_id", "package", "version", "fixed_version"], limit: 30,
+      note: "Each one has a fixed version: patching is the remedy." },
+    { title: "Failing compliance checks", source: "compliance", filter_column: "state", filter_value: "fail",
+      columns: ["hostname", "title", "severity"], limit: 25 },
+    { title: "Enforce: settings mustra gave up on", source: "enforce", filter_column: "state", filter_value: "failing",
+      columns: ["hostname", "setting", "detail"], limit: 20 },
+  ] },
+  change: { name: "Changes and deployments", schedule: "daily", description: "Everything mustra changed on the fleet, and how it went.", sections: [
+    { title: "Deployments", source: "deployments", columns: ["what", "target", "devices", "status", "started_at"], limit: 30 },
+    { title: "Playbook runs", source: "playbooks", limit: 20 },
+    { title: "Fleet by platform", source: "endpoints", group_by: "platform" },
+  ] },
+};
+
+function applyTemplate(key) {
+  const t = TEMPLATES[key];
+  if (!t) return;
+  if (draft.length && !confirm(`Replace the ${draft.length} section(s) you have with the "${t.name}" template?`)) return;
+  draft = JSON.parse(JSON.stringify(t.sections));
+  const name = document.getElementById("f-name"), desc = document.getElementById("f-description");
+  if (!name.value) name.value = t.name;
+  if (!desc.value) desc.value = t.description;
+  const sched = document.getElementById("f-schedule"), time = document.getElementById("f-time");
+  if (!sched.value) { sched.value = t.schedule; if (!time.value) time.value = "07:00"; document.getElementById("f-weekday").value = "1"; }
+  syncSchedule();
+  renderSections();
+}
+
 document.addEventListener("mustra:user", (e) => {
+  me = e.detail || null;
   canManage = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("settings.manage")));
   initModuleSections([
     { hash: "reports", label: "Reports" },
@@ -327,12 +382,17 @@ function wireEditor() {
     draft.push({ title: "", source: "endpoints", group_by: "", columns: [], limit: 25 });
     renderSections();
   });
-  document.getElementById("f-example").addEventListener("click", () => {
-    draft = JSON.parse(JSON.stringify(EXAMPLE));
-    if (!document.getElementById("f-name").value) document.getElementById("f-name").value = "Weekly fleet health";
-    renderSections();
+  document.getElementById("f-template").addEventListener("change", e => { applyTemplate(e.target.value); e.target.value = ""; });
+  document.getElementById("f-save").addEventListener("click", () => saveReport(false));
+  document.getElementById("f-save-send").addEventListener("click", () => saveReport(true));
+  document.getElementById("f-schedule").addEventListener("change", syncSchedule);
+  document.getElementById("f-email-me").addEventListener("click", () => {
+    const t = document.getElementById("f-target");
+    const have = t.value.split(",").map(x => x.trim()).filter(Boolean);
+    if (me && me.email && !have.includes(me.email)) t.value = have.concat(me.email).join(", ");
+    t.focus();
   });
-  document.getElementById("f-save").addEventListener("click", saveReport);
+  syncSchedule();
   document.getElementById("f-cancel").addEventListener("click", resetEditor);
   document.getElementById("view-back").addEventListener("click", closeView);
   document.getElementById("f-destination").addEventListener("change", syncDestHint);
@@ -356,8 +416,23 @@ function syncDestHint() {
   document.getElementById("f-target").placeholder = d === "email"
     ? "you@example.com, team@example.com"
     : "/var/lib/mustra/output/ or https://discord.com/api/webhooks/…";
-  document.getElementById("f-style").closest(".field").hidden = d === "email";
+  // Only the fields this destination uses, under the name it gives them.
+  document.getElementById("f-target-field").hidden = d === "";
+  document.getElementById("f-target-label").textContent = { email: "Email addresses", file: "Directory or file", webhook: "Webhook URL", syslog: "Syslog address" }[d] || "Target";
+  if (d === "webhook") document.getElementById("f-target").placeholder = "https://discord.com/api/webhooks/…";
+  if (d === "file") document.getElementById("f-target").placeholder = "/var/lib/mustra/output/";
+  if (d === "syslog") document.getElementById("f-target").placeholder = "udp://siem.example.com:514";
+  document.getElementById("f-style").closest(".field").hidden = d !== "webhook";
   document.getElementById("f-email-box").hidden = d !== "email";
+  document.getElementById("f-email-me").hidden = d !== "email" || !(me && me.email);
+  document.getElementById("f-save-send").hidden = d === "" || !canManage;
+}
+
+// The time only matters on a schedule, and the weekday only weekly.
+function syncSchedule() {
+  const k = document.getElementById("f-schedule").value;
+  document.getElementById("f-time-field").hidden = !k;
+  document.getElementById("f-weekday-field").hidden = k !== "weekly";
 }
 
 function renderSections() {
@@ -453,6 +528,7 @@ async function editReport(id) {
   document.getElementById("f-enabled").checked = !!rep.enabled;
   draft = Array.isArray(rep.sections) ? rep.sections : JSON.parse(rep.sections || "[]");
   syncDestHint();
+  syncSchedule();
   renderSections();
   window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
 }
@@ -468,10 +544,11 @@ function resetEditor() {
   document.getElementById("f-enabled").checked = true;
   document.getElementById("f-status").textContent = "";
   syncDestHint();
+  syncSchedule();
   renderSections();
 }
 
-async function saveReport() {
+async function saveReport(sendNow) {
   const status = document.getElementById("f-status");
   const kind = document.getElementById("f-schedule").value;
   const body = {
@@ -496,8 +573,14 @@ async function saveReport() {
     const text = await resp.text();
     if (!resp.ok) { status.textContent = text.trim(); return; }
     status.textContent = "saved";
+    let saved = null;
+    try { saved = JSON.parse(text); saved = saved.report || saved; } catch (e) {}
     resetEditor();
     await load();
+    if (sendNow && saved && saved.id) {
+      const btn = document.querySelector(`[data-send="${CSS.escape(saved.id)}"]`) || document.getElementById("f-save-send");
+      await runReport(saved.id, true, btn);
+    }
   } catch (e) {
     status.textContent = "failed: " + e.message;
   }

@@ -2388,10 +2388,10 @@ details.dd-output summary { cursor: pointer; color: var(--accent); font-size: 12
   background: var(--input-bg); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
 .form-grid .field > .hint { font-size: var(--fs-meta); color: var(--text-muted); }
 .pnl-body.has-hero-ic { position: relative; min-height: 96px; }
-.hero-ic { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); width: 84px; height: 84px; border-radius: 20px;
+.hero-ic { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); width: 64px; height: 64px; border-radius: 16px;
   display: flex; align-items: center; justify-content: center; color: var(--hue); pointer-events: none;
   background: color-mix(in oklab, var(--hue) 13%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--hue) 22%, transparent); }
-.hero-ic .ic { width: 46px; height: 46px; stroke-width: 1.5; }
+.hero-ic .ic { width: 34px; height: 34px; stroke-width: 1.5; }
 .legend-item .os-logo { width: 13px; height: 13px; margin: 0 1px 0 0; }
 /* The OS pill, everywhere a list names a system. Pages used to carry their
    own copies (uppercase in some, not others); this is the only one now, in

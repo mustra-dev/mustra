@@ -10,22 +10,25 @@ Every endpoint has a page with everything mustra knows about it, and the actions
 
 ## What is on it
 
-- **Summary:** operating system, hardware, domain, agent version, when it last reported, and its standing in Comply (hardening), backups and Entra ID where those are connected.
-- **Tabs**, one per sensor: processes, services, installed software, patches, disks, network, signed-in users, certificates, privileges and more. Each shows the endpoint's last report and how old it is.
-- **Refresh live** asks the endpoint for the current value of the open tab, if it is online.
+- **Overview:** operating system, hardware, domain and agent version, when it last reported, and whether it **Runs code from the server** ("No: inventory and patching only" for an endpoint enrolled in inventory-and-patching mode). Where they are connected, it also shows the endpoint's standing in Comply (hardening), Proxmox backups, Entra ID and Intune, and Apple MDM: when the Mac is enrolled in mustra's own MDM, its last check-in, the macOS version MDM reports, and how many commands are waiting, with a link to its commands.
+- **Tabs**, one per kind of data: Hardware, Privileges, Disks, Network, Logged-in Users, Administrators, Directory, Security posture, Installed Applications, Processes, Services, Patches, Risk & Compliance and more. Each shows the endpoint's last report and how old it is.
+- **Activity:** every patch job, software install and agent deployment run against this endpoint, whoever started it, with its status. A patch job marked **degraded** installed its updates but left a service stopped that was running before; the summary names it.
+- **Refresh live** on the Processes tab asks the endpoint for its current processes, if it is online.
 - **Attributes:** your own fields for this endpoint, such as owner, cost centre or warranty date. Change them and choose **Save attributes**. Define new attribute fields under **Client Management → Assets**.
 
 ## Act on this endpoint
 
-Depending on your permissions:
+The buttons at the top depend on your permissions and on how the endpoint was enrolled:
 
-- **Processes → Kill** stops a process. mustra checks the process name again before killing it, so a reused process ID is never hit by mistake.
-- **Copy command** gives a shell command you can run on the endpoint for the item you are looking at.
-- **Intune sync** and **Restart via Intune** appear when Intune manages the endpoint.
-- **Direct Connect** opens an audited command session. See [Direct Connect and remote desktop](remote-access.md).
-- **Revoke credential** disconnects the agent and stops it reconnecting, for a machine that is lost or compromised. It must be reinstalled with a new enrollment token to come back.
+- **Jump** (**Deploy software and run actions**, `deploy.manage`) lists every way in: remote desktop (RDP, VNC or SSH by operating system, when remote access is set up), **Shadow session (view)** and **Shadow session (control)** on Windows, which join the signed-in user's own session after Windows asks them, and **PowerShell** or **Shell**, a recorded shell session through the agent. See [Direct Connect and remote desktop](remote-access.md).
+- **Deploy** offers **Apply patches…** (**Manage patches**, `patches.manage`) to install this endpoint's pending updates, and **Action package…** or **Software package…** (`deploy.manage`), which hand this endpoint to the Deploy page to set up the run.
+- **Processes → Kill** (`deploy.manage`) stops a process. mustra checks the process name again before killing it, so a reused process ID is never hit by mistake.
+- **Intune sync** and **Restart via Intune** appear in the Overview when Intune manages the endpoint.
+- **Revoke credential** (`deploy.manage`) disconnects the agent and stops it reconnecting, for a machine that is lost or compromised. It must be reinstalled with a new enrollment token to come back.
 - **Remove from inventory** deletes the endpoint and its history from the console. If the agent is still installed it reappears at its next report; revoke its credential or uninstall it first.
+
+An endpoint in inventory-and-patching mode refuses code from the server: shells, deployments of packages and custom sensors do not run there, but patches from its own package repositories do.
 
 ## Check it worked
 
-Every action you take here is written to the audit log with your name, the endpoint and the reason you gave.
+Every action you take here is written to the audit log with your name, the endpoint and the reason you gave. The **Activity** tab shows how each job ended.

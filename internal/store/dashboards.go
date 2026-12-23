@@ -215,9 +215,21 @@ func (s *Store) UpsertDashboardAlert(ctx context.Context, a DashboardAlert) erro
 }
 
 // SetAlertState records the outcome of one evaluation.
-func (s *Store) SetAlertState(ctx context.Context, id string, value *float64, state, detail string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE dashboard_alerts SET last_value = $2, last_state = $3, last_detail = $4, last_evaluated = now() WHERE id = $1`, id, value, state, detail)
-	return err
+// SetAlertState records an evaluation and returns the state it replaced.
+// The old row is read under its lock, so when two evaluations run at once
+// (the Guide's loop and one started by a save) only one of them sees the
+// change from ok to triggered, and the alert is announced once.
+func (s *Store) SetAlertState(ctx context.Context, id string, value *float64, state, detail string) (string, error) {
+	var prev string
+	err := s.pool.QueryRow(ctx, `UPDATE dashboard_alerts a
+		SET last_value = $2, last_state = $3, last_detail = $4, last_evaluated = now()
+		FROM (SELECT id, last_state FROM dashboard_alerts WHERE id = $1 FOR UPDATE) old
+		WHERE a.id = old.id
+		RETURNING old.last_state`, id, value, state, detail).Scan(&prev)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil // deleted meanwhile
+	}
+	return prev, err
 }
 
 func (s *Store) DeleteDashboardAlert(ctx context.Context, id string) error {

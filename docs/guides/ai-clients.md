@@ -5,12 +5,16 @@ GitHub Copilot, Claude, ChatGPT and other AI clients that speak MCP can read you
 
 ## Create a token for the client
 
+You need **Manage settings** (`settings.manage`).
+
 1. **Administration → API Tokens**, under **New token**.
-2. Name it after the client ("Copilot in VS Code — Sam") and give it an expiry.
+2. Give it a **Name** after the client ("Copilot in VS Code — Sam") and an expiry in **Expires in (days)**.
 3. Tick **See the fleet** (`fleet.read`). For a client that only reads, tick nothing else.
 4. For a client that may also ask for changes, add **Deploy software and run actions** (`deploy.manage`, for playbooks and packages) or **Manage patches** (`patches.manage`), or both.
 5. Tick **MCP only**. The token then works on the MCP endpoint and nowhere else, so a client holding `deploy.manage` can ask to deploy but cannot deploy.
-6. Create it and copy the token. It is shown **once**.
+6. Choose **Create token** and copy the token. It is shown **once**.
+
+To change a token later, choose **edit** on its row: you can change its name and permissions and turn **MCP only** on or off. **revoke** stops it at once and keeps the audit trail of what it did.
 
 Give each client and each person their own token, so one can be revoked without the others, and the audit log names who asked.
 
@@ -23,6 +27,8 @@ Give each client and each person their own token, so one can be revoked without 
 - **Claude Desktop:** a `claude_desktop_config.json` entry using the `mcp-remote` bridge.
 - **ChatGPT and the OpenAI API:** a remote MCP tool for the Responses API. OpenAI connects from its own servers, so the console must be reachable from the internet over HTTPS.
 - **Other clients:** the endpoint and header, for anything that speaks MCP over Streamable HTTP.
+
+Pick the client, then choose **Copy** beside the configuration. The endpoint has its own **Copy** button.
 
 ## What a client can read
 
@@ -44,10 +50,15 @@ Lists are limited (200 rows unless the client asks for fewer or more, up to 1,00
 
 Each one checks the request as the action would (the token's permission, your management rights, the module's action group, the package's content set) and then files an approval request. The client gets its ID and a link to tell you about. It is not done until somebody else approves it under **Access → Approvals**, or from the link:
 
-- The person who asked cannot approve it, through the console or any of their tokens.
+- The person who asked cannot approve it, through the console or any of their tokens. Approving needs **Decide approvals** (`approvals.decide`).
+- A request from a client always waits for approval, even when its token is **Approval-exempt**.
 - Approving runs it as the token that asked, with what that token may do then. A token revoked in the meantime runs nothing.
 - Nobody deciding within eight hours expires it.
 - A package or patch request always names its endpoints; none targets the whole fleet. A playbook whose computer group was deleted cannot be requested.
+
+## The assistant in the console
+
+To ask questions inside mustra itself, with a model you connect, use the Assistant instead. It uses the same tools, runs them as the signed-in person, and its requests for changes wait for approval the same way. An administrator sets it up under **Administration → AI**; see [Ask the assistant](assistant.md).
 
 ## Keep in mind
 

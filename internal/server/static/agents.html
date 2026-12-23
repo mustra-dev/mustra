@@ -70,7 +70,7 @@
     <aside class="sidebar-flyout" id="sidebar-flyout"></aside>
     <aside class="module-subnav" id="module-subnav"></aside>
     <main>
-    <h1 class="sr-only">Client Management</h1>
+    <div id="agents-page-head"></div>
 
     <div class="module-section" id="section-overview" hidden>
       <div id="agents-quick-links"></div>
@@ -1014,6 +1014,7 @@ async function loadAgentDeployments() {
 }
 
 document.addEventListener("mustra:user", (e) => {
+  renderPageHead("agents-page-head", "/agents");
   renderQuickLinks("agents-quick-links", "/agents", e.detail);
   initModuleSections([
     { hash: "overview", label: "Overview" },

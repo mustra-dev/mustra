@@ -6,6 +6,46 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+### Added
+- **Try a route from the API reference.** Every route that takes a JSON body or none now has
+  a **Send request** button under its code example. It sends the request you built to this
+  console as you, with your permissions and sign-in (no token needed), and shows the status,
+  time and response. Routes that change something ask before they send. Upgrade the server
+  to get it.
+- **Install the console as an app.** mustra is now a Progressive Web App: Chrome, Edge and
+  Safari offer to install it with its own window, icon and shortcuts (Interact, Guide,
+  Dashboards, Patch). Its service worker caches only the versioned scripts and styles and an
+  offline page; console pages and API answers are never stored on the device. Browsers offer
+  installing over HTTPS only.
+- **Report templates and Save and send now.** A new report can start from Weekly fleet health,
+  Patch status, Security posture or Changes and deployments. **Save and send now** saves and
+  delivers in one step, and **Send it to me** adds your own address to an emailed report.
+
+### Changed
+- **Client Management and Patch have page headers.** Both pages now open with a title,
+  icon, description and Guide link like the other modules, instead of starting at the
+  quick links.
+- **Guides match the current console.** Ten step-by-step guides were brought up to date:
+  Users & access, Administration, AI clients, the endpoint page, Deploy, Threat briefings,
+  Interact, Dashboards & reports, Vulnerabilities and Patching.
+- **Dashboard panels look cleaner.** A number panel fills its card and is centred in it, in a
+  larger figure with a smaller icon. A panel's **rows** toggle shows when you point at or
+  focus the panel (always on touch screens).
+- **The report form shows only what applies.** The time and weekday appear only with a
+  schedule. The target field appears only with a destination, and its label says what to put
+  in it: email addresses, a webhook URL, a directory or a syslog address. The webhook style
+  appears only for webhooks.
+
+### Fixed
+- **Dashboard alerts reach Discord, Slack, Teams, email and webhooks.** An alert used to
+  appear only in the Guide, whatever integrations were set up. Now an integration that
+  takes **alert** events gets one message when an alert starts holding and one when it
+  clears. Two evaluations at once, such as a save during the Guide's own pass, no longer
+  announce the same change twice.
+- **Role and token forms explain read-only correctly.** They said to tick nothing for
+  read-only. A token with no permissions is refused, and a role with none sees no
+  endpoints. Both now say to tick only **See the fleet**.
+
 ### Security
 - **Dependency security update.** The script editor's Bash language engine now uses
   minimatch 11.0.9, which fixes two denial-of-service issues where a long wildcard pattern

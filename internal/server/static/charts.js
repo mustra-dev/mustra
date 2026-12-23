@@ -339,6 +339,7 @@ function wirePanels(container) {
     const pnl = b.closest(".pnl"), body = pnl.querySelector(".pnl-body"), rows = pnl.querySelector(".pnl-rowsview");
     const showRows = rows.hidden;
     rows.hidden = !showRows; body.hidden = showRows;
+    pnl.classList.toggle("showing-rows", showRows);
     b.textContent = showRows ? "chart" : "rows";
   }));
 }
@@ -348,7 +349,15 @@ const CHART_CSS = `
   .pnl.w2 { grid-column: span 2; } .pnl.w3 { grid-column: span 3; }
   @media (max-width: 900px) { .pnl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pnl.w3 { grid-column: span 2; } }
   @media (max-width: 600px) { .pnl-grid { grid-template-columns: 1fr; } .pnl.w2, .pnl.w3 { grid-column: span 1; } }
-  .pnl { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 12px 14px; min-width: 0; }
+  /* A panel fills the height its row gives it (the tallest panel sets
+     it), so a number beside a chart sits in the middle of its card rather
+     than at the top of an empty one. */
+  .pnl { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 12px 14px; min-width: 0;
+    display: flex; flex-direction: column; transition: border-color .15s ease; }
+  .pnl:not(.compact):hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
+  .pnl > .pnl-body { flex: 1 1 auto; min-height: 0; }
+  .pnl > .pnl-body:has(> .hero) { display: flex; align-items: center; }
+  .pnl > .pnl-body[hidden] { display: none; }
   .pnl.panel-hl { border-color: var(--viz-critical); box-shadow: inset 3px 0 0 var(--viz-critical); }
   .pnl.compact { padding: 8px 10px; border: 0; background: transparent; }
   .pnl-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
@@ -356,12 +365,18 @@ const CHART_CSS = `
   .pnl-meta { font-size: var(--fs-meta); color: var(--text-muted); }
   .pnl-rows { font-size: var(--fs-meta); padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-muted); cursor: pointer; }
   .pnl-rows:hover { color: var(--text); border-color: var(--accent); }
+  /* The rows toggle is there when the pointer or focus is on the panel,
+     and always on touch screens and while the rows are showing. */
+  @media (hover: hover) {
+    .pnl:not(.showing-rows) .pnl-rows { opacity: 0; transition: opacity .15s ease; }
+    .pnl:hover .pnl-rows, .pnl:focus-within .pnl-rows { opacity: 1; }
+  }
   .pnl-err { color: var(--off); font-size: 12px; } .pnl-empty { color: var(--text-muted); font-size: 12px; padding: 12px 0; }
   .pnl-more { font-size: var(--fs-meta); color: var(--text-muted); margin-top: 4px; }
   .pnl-rowsview { overflow-x: auto; }
   .pnl-rowsview table { width: 100%; font-size: 12px; } .pnl-rowsview td, .pnl-rowsview th { padding: 3px 6px; text-align: left; border-bottom: 1px solid var(--border); }
   .hero { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 0; }
-  .hero-value { font-size: 34px; font-weight: 700; line-height: 1; color: var(--text); font-variant-numeric: tabular-nums; }
+  .hero-value { font-size: 44px; font-weight: 700; line-height: 1; letter-spacing: -.02em; color: var(--text); font-variant-numeric: tabular-nums; }
   .hero.small .hero-value { font-size: 24px; }
   .hero-label { font-size: var(--fs-meta); color: var(--text-muted); }
   .hero-svg { font-size: 22px; font-weight: 700; fill: var(--text); } .hero-svg.small { font-size: 14px; } .hero-svg-sub { font-size: 9.5px; fill: var(--text-muted); }

@@ -68,7 +68,7 @@
     <aside class="sidebar-flyout" id="sidebar-flyout"></aside>
     <aside class="module-subnav" id="module-subnav"></aside>
     <main>
-    <h1 class="sr-only">Patch</h1>
+    <div id="patch-page-head"></div>
     <div class="module-section" id="section-overview" hidden>
       <div id="patch-quick-links"></div>
 
@@ -380,6 +380,7 @@
 <script>
 let canApply = false;
 document.addEventListener("mustra:user", (e) => {
+  renderPageHead("patch-page-head", "/patches");
   canApply = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("patches.manage")));
   document.getElementById("devices-rescan").hidden = !canApply;
   renderDevices();

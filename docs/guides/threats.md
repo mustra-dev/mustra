@@ -5,7 +5,7 @@ A page per vulnerability attackers are exploiting right now: which endpoints hav
 
 ## Before you start
 
-- Reading briefings needs **See the fleet**. Writing briefings, changing settings and patching from here need **Manage patches** (`patches.manage`).
+- Reading briefings needs **See the fleet**. Writing briefings, changing settings and patching from here need **Manage patches** (`patches.manage`). Deploying a Software catalog package from a briefing needs **Deploy software and run actions** (`deploy.manage`).
 
 ## What is here
 
@@ -15,12 +15,17 @@ mustra downloads CISA's **Known Exploited Vulnerabilities** catalogue several ti
 - **Product present**: endpoints that have the product installed, whatever the version. Check these by hand when the scan does not cover their platform (for example Windows software).
 - **EPSS**, the date CISA added it and CISA's due date for fixing it.
 
-Use the filters at the top: **All**, **In this fleet**, **Vulnerable**, **Written briefings**, **Ransomware**, or search by name, CVE or vendor.
+Use the filters at the top: **All**, **In this fleet**, **Vulnerable**, **Written briefings**, **Ransomware**, or search by name, CVE or vendor. The tiles above them (**Briefings**, **Found in this fleet**, **Vulnerable endpoints (sum)**, **Ransomware-linked**) also filter the cards when you choose one.
 
 ## Act on a briefing
 
 1. Choose a card to open it. **Affected endpoints** lists the machines.
-2. Choose **Patch vulnerable endpoint** or **Patch endpoint with the product** to deploy pending patches to them.
+2. Choose what to send to the online endpoints:
+   - **Patch N vulnerable endpoints** installs their pending updates.
+   - **Patch N endpoints with the product** does the same where the product is installed but its version was not checked against the advisory, so it is a guess.
+   - **Install** or **Update** *package* **on N** deploys a Software catalog package that covers the product, for software the operating system's updater does not manage.
+
+   Approvals, maintenance windows and patch lists apply as they do on the Patch page. Offline endpoints are not included; a patch schedule catches them when they are back.
 3. **Hunting** lists what to look for if you suspect the flaw was used before you patched. Turn those into indicators under [Threat response](hunt.md).
 
 ## Write your own briefing
@@ -29,8 +34,16 @@ For a threat that is not in CISA's list, or to add your organisation's own guida
 
 1. Choose **Write a briefing** (or **Write a briefing from this** on an existing card to start from it).
 2. Fill in the summary, affected products, mitigation, references and hunting notes.
-3. Choose **Save**. It appears under **Written briefings**.
+3. Choose **Save**. It appears under **Written briefings**, where **Edit**, **Archive** (and **Restore**) and **Delete** are on its page.
 
 ## Automatic remediation and alerts
 
-At the top of the page, **Automatic remediation** can patch vulnerable endpoints a set number of days after a KEV entry appears, and **Past-due alerts** raise a Guide item when CISA's due date passes with endpoints still vulnerable. Choose **Change** to set them.
+The line at the top of the page says whether **Automatic remediation** and **Past-due alerts** are on. To change them, choose **Change**:
+
+1. Tick **Patch vulnerable endpoints automatically**. It installs the pending updates for the vulnerable packages only, on endpoints the scan confirms as vulnerable (never "product present"), within maintenance windows and patch lists, with at most three attempts a day apart.
+2. Under **Wait**, choose how many days after an endpoint is found vulnerable to patch, or patch at the next hourly check.
+3. Under **Afterwards**, choose **Don't restart** or **Restart if the updates need it** (with a 15-minute warning).
+4. Tick **Alert for endpoints still vulnerable after CISA's due date** for one notification per endpoint and briefing.
+5. Choose **Save**.
+
+These runs appear under **Patch → Deployments**, started by "auto-remediation", and are not held for approval: turning this on is the decision.

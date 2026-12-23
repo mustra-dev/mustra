@@ -1605,9 +1605,8 @@ function helpIndex() {
   return helpIndexPromise;
 }
 
-// Pages that draw their own header (Client Management, Patch,
-// Administration, an endpoint) get the same link, in a row of its own at
-// the top of the page.
+// Pages that draw their own header (Administration, an endpoint) get the
+// same link, in a row of its own at the top of the page.
 async function addFallbackHelpLink() {
   if (document.querySelector(".page-head") || location.pathname === "/help") return;
   const main = document.querySelector("main");
@@ -4477,3 +4476,10 @@ new MutationObserver(list => {
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => feelScan(document.body));
 else feelScan(document.body);
 
+
+// The installable app (pwa.go): the worker caches only versioned assets
+// and the offline page. Browsers allow it only in a secure context, which
+// plain-HTTP development on anything but localhost is not.
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => {}); });
+}

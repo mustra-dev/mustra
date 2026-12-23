@@ -1,7 +1,7 @@
 # Administration
 <!-- group: Run mustra; order: 60; pages: /settings -->
 
-Configure the server: integrations, how agents behave, network allowlists, branding, telemetry, API tokens and the break-glass account.
+Configure the server: integrations, how agents behave, network allowlists, branding, telemetry, API tokens, the AI assistant and the break-glass account.
 
 ## Before you start
 
@@ -13,7 +13,7 @@ Configure the server: integrations, how agents behave, network allowlists, brand
 | Section | What it does |
 | --- | --- |
 | **Integrations** | Connect outside systems: email, Slack and Teams, event streaming, Microsoft Entra ID and Intune, certificate authorities |
-| **Telemetry** | Send endpoint metrics to Prometheus (remote write), or let Prometheus scrape them |
+| **Telemetry** | Send endpoint metrics to Prometheus (remote write), or let Prometheus scrape them. See [Endpoint metrics](#endpoint-metrics) below |
 | **Single Sign-On** | Identity providers and the SSO allowlist. See [Accounts, roles and sign-in](users-and-access.md) |
 | **SCIM** | Let your identity provider create and disable accounts automatically |
 | **Break-glass Account** | The local administrator that still works when SSO is down, and the two-step sign-in requirement |
@@ -26,8 +26,10 @@ Configure the server: integrations, how agents behave, network allowlists, brand
 | **Message Buffer** | How long agent messages are kept when the server cannot process them |
 | **Directory** | Read Active Directory over LDAP, for targeting and Impact |
 | **Branding** | Your logo in the console |
-| **API Tokens** | Tokens for scripts and other systems. See [Automate with the API](api.md) |
-| **About** | This build's version, the agent versions in the fleet, updates and the changelog |
+| **API Tokens** | Tokens for scripts and other systems, and **Connect an AI client**. See [Automate with the API](api.md) and [Connect an AI client](ai-clients.md) |
+| **AI** | Turn on the console's assistant and connect the model it uses. See [Ask the assistant](assistant.md) |
+| **About** | This build's version, license and terms, the read-only server configuration, **Check for updates** and where it looks (**Update source**), and the changelog |
+| **Users**, **Groups**, **Roles** | Accounts and what they may do; needs **Manage users and roles**. See [Accounts, roles and sign-in](users-and-access.md) |
 
 ## The break-glass account
 
@@ -35,7 +37,19 @@ Keep at least one local administrator with a strong password and two-step sign-i
 
 ## Upgrades
 
-**Administration → About** shows the running version and the changelog. Upgrading the server is done where it runs; see [Install the server](install-server.md). After an upgrade, update agents from **Client Management**.
+**Administration → About** shows the running version and the changelog. **Check for updates** asks GitHub for a newer release; under **Update source** you can point it at another repository, with an access token if that repository is private. Upgrading the server is done where it runs; see [Install the server](install-server.md). After an upgrade, update agents from **Client Management**. Each release in the changelog says whether it needs the server, the agents or both.
+
+## Endpoint metrics
+
+Under **Administration → Telemetry**, tick **Collect metrics on endpoints** and set how often (**Every (seconds)**). Agents collect host metrics under node_exporter's names, so existing Prometheus dashboards and alert rules keep working. Choose which computer groups collect under **Endpoints** and what is collected under **Collectors**; none means all. Then:
+
+- **Send by remote_write** pushes each batch to a Prometheus remote-write **URL** (Prometheus, Mimir, VictoriaMetrics, Grafana Cloud). A receiver on an internal address must be on the internal destinations allowlist under **Network Allowlists**.
+- **Serve for scraping** serves each endpoint's latest batch at `/metrics/endpoints` on the console, behind the Prometheus integration's token from **Integrations**.
+- Under **Labels**, set the job label, extra labels, and labels by computer group.
+
+Choose **Save**, then **Send a test sample** to check the receiver. Endpoints pick up a change within five minutes.
+
+**Systemd units: send failed only** keeps `node_systemd_unit_state` for the failed state alone, one series per unit instead of five. It is usually the largest metric family on a Linux host. Alert rules on failed units keep working; rules that read other states do not. It is off by default.
 
 ## Customize your emails
 

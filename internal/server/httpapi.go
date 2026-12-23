@@ -58,6 +58,11 @@ func (s *Server) routes() http.Handler {
 	// failure answers identically.
 	mux.HandleFunc("POST /hooks/playbook/{token}", s.handlePlaybookWebhook)
 	mux.Handle("GET /static/", staticAssetHandler())
+	// The installable-app files (pwa.go): public, like the assets, since a
+	// browser fetches the manifest and the worker without credentials.
+	mux.HandleFunc("GET /manifest.webmanifest", handleWebManifest)
+	mux.HandleFunc("GET /sw.js", handleServiceWorker)
+	mux.Handle("GET /offline", offlinePageHandler())
 	// Also unauthenticated: agent binary downloads and install scripts — a
 	// copy-pasted `curl`/`irm` one-liner has no browser session to send.
 	mux.HandleFunc("GET /branding/logo", s.handleBrandingLogo)
