@@ -23,6 +23,11 @@ type AgentVulnerability struct {
 	Suppressed       bool
 	SuppressedReason string
 	CheckedAt        time.Time
+	// Source is "" for an installed OS package, "sbom" for a component
+	// the SBOM scan found inside installed software; Ecosystem is then
+	// the component's (npm, PyPI, Maven, ...).
+	Source    string
+	Ecosystem string
 }
 
 // ReplaceAgentVulnerabilities overwrites the full vulnerability set for one
@@ -40,10 +45,10 @@ func (s *Store) ReplaceAgentVulnerabilities(ctx context.Context, agentID string,
 	}
 	for _, r := range rows {
 		const q = `
-INSERT INTO agent_vulnerabilities (agent_id, package_name, package_version, vuln_id, severity, suppressed, suppressed_reason, checked_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+INSERT INTO agent_vulnerabilities (agent_id, package_name, package_version, vuln_id, severity, suppressed, suppressed_reason, checked_at, source, ecosystem)
+VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8, $9)
 ON CONFLICT (agent_id, package_name, vuln_id) DO NOTHING`
-		if _, err := tx.Exec(ctx, q, agentID, r.PackageName, r.PackageVersion, r.VulnID, r.Severity, r.Suppressed, r.SuppressedReason); err != nil {
+		if _, err := tx.Exec(ctx, q, agentID, r.PackageName, r.PackageVersion, r.VulnID, r.Severity, r.Suppressed, r.SuppressedReason, r.Source, r.Ecosystem); err != nil {
 			return fmt.Errorf("insert agent vulnerability: %w", err)
 		}
 	}
@@ -73,6 +78,9 @@ type AgentVulnRow struct {
 	Suppressed       bool
 	SuppressedReason string
 	CheckedAt        time.Time
+	// Source and Ecosystem: see AgentVulnerability.
+	Source    string
+	Ecosystem string
 }
 
 // ListAllAgentVulnerabilities returns every current vulnerability match
@@ -81,7 +89,7 @@ func (s *Store) ListAllAgentVulnerabilities(ctx context.Context) ([]AgentVulnRow
 	const q = `
 SELECT v.agent_id, a.hostname, a.os, a.site, v.package_name, v.package_version, v.vuln_id, v.severity,
        coalesce(d.summary, ''), coalesce(d.cve_ids, '{}'), coalesce(d.fixed_versions ->> v.package_name, ''),
-       v.suppressed, v.suppressed_reason, v.checked_at
+       v.suppressed, v.suppressed_reason, v.checked_at, v.source, v.ecosystem
 FROM agent_vulnerabilities v
 JOIN agents a ON a.agent_id = v.agent_id
 LEFT JOIN vuln_details_cache d ON d.vuln_id = v.vuln_id
@@ -96,7 +104,7 @@ ORDER BY a.hostname, v.severity`
 		var r AgentVulnRow
 		if err := rows.Scan(&r.AgentID, &r.Hostname, &r.OS, &r.Site, &r.PackageName, &r.PackageVersion,
 			&r.VulnID, &r.Severity, &r.Summary, &r.CVEIDs, &r.FixedVersion,
-			&r.Suppressed, &r.SuppressedReason, &r.CheckedAt); err != nil {
+			&r.Suppressed, &r.SuppressedReason, &r.CheckedAt, &r.Source, &r.Ecosystem); err != nil {
 			return nil, fmt.Errorf("scan agent vuln row: %w", err)
 		}
 		out = append(out, r)

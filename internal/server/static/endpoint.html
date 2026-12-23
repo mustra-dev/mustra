@@ -152,6 +152,7 @@ const TABS = [
   { id: "directory", label: "Directory" },
   { id: "security_posture", label: "Security posture" },
   { id: "installed_apps", label: "Installed Applications" },
+  { id: "sbom", label: "Components" },
   { id: "processes", label: "Processes" },
   { id: "services", label: "Services" },
   { id: "patches", label: "Patches" },
@@ -710,6 +711,7 @@ async function renderTabContent(tab) {
   if (tab === "activity") return renderActivity(el);
   if (tab === "processes") return renderProcessTree(el);
   if (tab === "directory") return renderDirectory(el);
+  if (tab === "sbom") return renderSBOM(el);
   return renderSensorTab(el, tab);
 }
 
@@ -1501,6 +1503,94 @@ async function renderRisk(el) {
 }
 
 loadAgent();
+
+// Components: the software bill of materials the agent's SBOM scan found
+// inside this endpoint's installed software (sbom_api.go). Exports are
+// plain downloads; a rescan goes through the same gate as any endpoint
+// action, and its report arrives when the scan ends, so the tab only says
+// it started.
+async function renderSBOM(el) {
+  let data;
+  try {
+    const resp = await fetch(`/api/agents/${encodeURIComponent(agentId)}/sbom`);
+    if (!resp.ok) throw new Error((await resp.text()).trim());
+    data = await resp.json();
+  } catch (e) {
+    el.innerHTML = `<div class="empty">couldn't load the components: ${escapeHtml(e.message)}</div>`;
+    return;
+  }
+  const scan = data.scan;
+  const comps = data.components || [];
+  const exportBtns = scan ? `
+      <button type="button" class="secondary u-w-auto u-p-6-12 u-fs-12" data-sbom-export="cyclonedx" title="CycloneDX 1.5 JSON, with this endpoint's OS packages and open findings">Export CycloneDX</button>
+      <button type="button" class="secondary u-w-auto u-p-6-12 u-fs-12" data-sbom-export="spdx" title="SPDX 2.3 JSON, with this endpoint's OS packages">Export SPDX</button>` : "";
+  const rescan = canPatch ? `<button type="button" class="primary u-w-auto u-p-6-12 u-fs-12" id="sbom-rescan">Rescan now</button>` : "";
+  const eco = Object.entries(data.ecosystems || {}).sort((a, b) => b[1] - a[1]);
+  let status = "";
+  if (scan) {
+    status = `${comps.length} component${comps.length === 1 ? "" : "s"} · scanned ${fmtAgo(scan.scanned_at)}`;
+  }
+  const notes = [];
+  if (!scan) {
+    notes.push("This endpoint hasn't reported an SBOM scan yet. Agents scan once a day, starting ten minutes after they start; an older agent needs upgrading first.");
+  } else {
+    if (scan.truncated) notes.push(`The last scan stopped early (${scan.truncated_reason || "a limit was reached"}), so this list is partial.`);
+    notes.push(`Searched ${(scan.roots || []).join(", ") || "the default locations"}: ${Number(scan.files_examined || 0).toLocaleString()} files and folders in ${(scan.duration_ms / 1000).toFixed(1)} s${scan.trigger === "request" ? ", on request" : ""}.`);
+  }
+  el.innerHTML = `
+    <div class="panel-header u-mb-8">
+      <h2>Software bill of materials</h2>
+      <div class="u-d-flex u-gap-8 u-ai-center u-fw-wrap">
+        <span class="scan-status" id="sbom-status">${escapeHtml(status)}</span>
+        ${exportBtns}${rescan}
+      </div>
+    </div>
+    ${notes.map(n => `<p class="stale-note">${escapeHtml(n)}</p>`).join("")}
+    ${scan && (scan.errors || []).length ? `<details class="u-mb-8 u-fs-12"><summary class="u-cur-pointer u-c-text-muted">${escapeHtml(scan.errors.length)} path(s) could not be read</summary><pre class="u-ws-pre u-fs-12 u-ov-auto u-maxh-200">${escapeHtml(scan.errors.join("\n"))}</pre></details>` : ""}
+    ${comps.length ? `
+    <div class="stat-tiles u-mb-12">
+      <div class="stat-tile"><div class="stat-tile-label">Components</div><div class="stat-tile-value">${escapeHtml(comps.length)}</div></div>
+      <div class="stat-tile"><div class="stat-tile-label">Vulnerable</div><div class="stat-tile-value ${data.vulnerable ? "off" : ""}">${escapeHtml(data.vulnerable || 0)}</div></div>
+      ${eco.map(([k, n]) => `<div class="stat-tile"><div class="stat-tile-label">${escapeHtml(k)}</div><div class="stat-tile-value">${escapeHtml(n)}</div></div>`).join("")}
+    </div>
+    <div class="table-scroll table-scroll-y">
+      <table id="sbom-table">
+        <thead><tr><th>Ecosystem</th><th>Component</th><th>Version</th><th>Findings</th><th>Found at</th><th>Part of</th><th>License</th></tr></thead>
+        <tbody>
+          ${comps.map(c => `
+            <tr>
+              <td>${escapeHtml(c.ecosystem)}</td>
+              <td><span class="u-fwt-600">${escapeHtml(c.name)}</span>${c.kind === "application" ? ' <span class="dd-pill live" title="The binary\'s own main module">app</span>' : ""}${c.managed === "os" ? ' <span class="dd-pill" title="Installed by the operating system\'s package manager: its advisories come through the OS package">OS</span>' : ""}</td>
+              <td class="u-ff-mono u-fs-12">${escapeHtml(c.version)}</td>
+              <td data-sort="${escapeHtml(c.vulns)}">${c.vulns ? `<a class="dd-pill bad" href="/risk#vulns" title="Open findings on this component">${escapeHtml(c.vulns)} open</a>` : '<span class="u-c-text-muted">—</span>'}</td>
+              <td class="u-ff-mono u-fs-12 u-wb-all" title="${escapeHtml(c.purl || "")}">${escapeHtml(c.path)}</td>
+              <td class="u-fs-12 u-wb-all">${escapeHtml(c.owner || "—")}</td>
+              <td class="u-fs-12">${escapeHtml(c.license || "—")}</td>
+            </tr>`).join("")}
+        </tbody>
+      </table>
+    </div>` : (scan ? '<div class="empty">The last scan found no components in the searched locations.</div>' : "")}
+  `;
+  el.querySelectorAll("[data-sbom-export]").forEach(b => b.addEventListener("click", () => {
+    window.location.href = `/api/agents/${encodeURIComponent(agentId)}/sbom/export?format=${encodeURIComponent(b.dataset.sbomExport)}`;
+  }));
+  const rb = document.getElementById("sbom-rescan");
+  if (rb) rb.addEventListener("click", () => withButtonState(rb, async () => {
+    const r = await fetch("/api/sbom/scan", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent_ids: [agentId] }) });
+    const text = await r.text();
+    if (r.status === 202) { showToast("Rescan waiting for approval."); return; }
+    if (!r.ok) { showToast("Not started: " + (text.trim() || r.status), "error"); throw new Error(text); }
+    const out = JSON.parse(text);
+    if (out.started) showToast("Scan started. Its components appear here when it finishes, usually within a few minutes.");
+    else if (out.offline) showToast("The endpoint is offline; it scans on its own schedule.", "error");
+    else showToast("Not started: " + ((out.not_started || [])[0] || {}).reason, "error");
+  }, "Started").catch(() => {}));
+  if (comps.length) {
+    const dt = initDataTable(document.getElementById("sbom-table"), { storageKey: "endpoint-sbom" });
+    if (dt) dt.refresh();
+  }
+}
 
 // Security posture: the endpoint's own protective controls, and the
 // BitLocker recovery keys escrowed from it. Reading a key is gated and

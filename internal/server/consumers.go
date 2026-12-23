@@ -185,6 +185,10 @@ func (s *Server) consumeSensors(ctx context.Context) (jetstream.ConsumeContext, 
 		} else if snap.Sensor == proto.SensorNetSurvey {
 			// Likewise a network survey's report (netsurvey_api.go).
 			persistErr = s.recordNetSurveyReport(ctx, snap)
+		} else if snap.Sensor == proto.SensorSBOM {
+			// And an SBOM scan's, filed against shared component
+			// identities (sbom_api.go).
+			persistErr = s.recordSBOMReport(ctx, snap)
 		} else {
 			if snap.Sensor == proto.SensorPatchStatus {
 				snap.Data = s.carryPatchFailingSince(ctx, snap.AgentID, snap.Data)

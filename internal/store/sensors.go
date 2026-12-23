@@ -122,6 +122,13 @@ SELECT sensor,
        count(*) FILTER (WHERE collected_at < now() - $1::interval) AS stale
 FROM agent_sensor_data
 GROUP BY sensor
+UNION ALL
+-- The SBOM scan files its reports in its own tables and runs daily, so
+-- it is stale after two days rather than an hour.
+SELECT 'sbom', count(*), max(scanned_at), min(scanned_at),
+       count(*) FILTER (WHERE scanned_at < now() - interval '48 hours')
+FROM sbom_scans
+HAVING count(*) > 0
 ORDER BY sensor`
 	rows, err := s.pool.Query(ctx, q, staleAfter)
 	if err != nil {

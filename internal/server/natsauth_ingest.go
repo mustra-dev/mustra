@@ -121,6 +121,8 @@ func normalizeSnapshotData(kind proto.SensorKind, raw json.RawMessage) (json.Raw
 		return normalizeTyped[proto.SaaSReport](raw)
 	case proto.SensorNetSurvey:
 		return normalizeTyped[proto.NetSurveyReport](raw)
+	case proto.SensorSBOM:
+		return normalizeSBOMReport(raw)
 	}
 	return nil, fmt.Errorf("unknown sensor kind %q", kind)
 }

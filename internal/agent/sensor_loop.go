@@ -817,6 +817,10 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 		results := collectCompliance(ctx, cmd.Checks)
 		a.logger.Info("compliance policy evaluated", "checks", len(results))
 		return proto.AgentCommandResult{OK: true, Results: results}
+	case "sbom_scan":
+		// Started, not finished: the report arrives on the sbom sensor
+		// subject when the scan ends (sbom.go).
+		return a.startSBOMScan()
 	default:
 		return proto.AgentCommandResult{OK: false, Error: "unknown command: " + cmd.Cmd}
 	}

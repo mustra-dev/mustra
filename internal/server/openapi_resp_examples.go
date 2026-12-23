@@ -1,5 +1,41 @@
 package server
 
+// sbomCycloneDXExample is an abridged SBOM export of one endpoint.
+const sbomCycloneDXExample = `{
+	"bomFormat": "CycloneDX",
+	"specVersion": "1.5",
+	"serialNumber": "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79",
+	"version": 1,
+	"metadata": {
+		"timestamp": "2026-10-20T08:45:00Z",
+		"tools": {"components": [{"type": "application", "name": "mustra", "version": "1.8.0"}]},
+		"component": {"type": "device", "bom-ref": "endpoint", "name": "web-01",
+			"properties": [{"name": "mustra:agent_id", "value": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"}, {"name": "mustra:os", "value": "linux"}]}
+	},
+	"components": [
+		{
+			"type": "library",
+			"bom-ref": "component-1842",
+			"group": "org.apache.logging.log4j",
+			"name": "log4j-core",
+			"version": "2.14.1",
+			"purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+			"evidence": {"occurrences": [{"location": "/opt/billing/billing.jar!/BOOT-INF/lib/log4j-core-2.14.1.jar"}]},
+			"properties": [{"name": "mustra:ecosystem", "value": "Maven"}, {"name": "mustra:owner", "value": "/opt/billing/billing.jar"}]
+		}
+	],
+	"dependencies": [{"ref": "endpoint", "dependsOn": ["component-1842"]}],
+	"vulnerabilities": [
+		{
+			"bom-ref": "vuln-GHSA-jfh8-c2jp-5v3q",
+			"id": "GHSA-jfh8-c2jp-5v3q",
+			"source": {"name": "OSV", "url": "https://osv.dev/vulnerability/GHSA-jfh8-c2jp-5v3q"},
+			"ratings": [{"severity": "critical"}],
+			"affects": [{"ref": "component-1842"}]
+		}
+	]
+}`
+
 // Records several responses share. The same two endpoints, groups and
 // people appear throughout, with the IDs the body examples use, so a
 // reader can follow one object from route to route.
@@ -2228,6 +2264,111 @@ var respExamples = map[string]string{
 	"GET /api/saas/apps/{id}/trend":     saasTrendExample,
 
 	// containers
+	// The log4j-core inside an application's fat jar, with the finding
+	// the vulnerability scan matched to it.
+	"GET /api/agents/{id}/sbom": `{
+		"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4",
+		"hostname": "web-01",
+		"scan": {
+			"scanned_at": "2026-10-20T03:12:40Z",
+			"received_at": "2026-10-20T03:14:02Z",
+			"duration_ms": 81244,
+			"files_examined": 412093,
+			"components": 2,
+			"truncated": false,
+			"errors": [],
+			"roots": ["/"],
+			"trigger": "schedule"
+		},
+		"components": [
+			{
+				"id": 1842,
+				"ecosystem": "Maven",
+				"name": "org.apache.logging.log4j:log4j-core",
+				"version": "2.14.1",
+				"purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+				"path": "/opt/billing/billing.jar!/BOOT-INF/lib/log4j-core-2.14.1.jar",
+				"owner": "/opt/billing/billing.jar",
+				"kind": "library",
+				"vulns": 4
+			},
+			{
+				"id": 977,
+				"ecosystem": "npm",
+				"name": "lodash",
+				"version": "4.17.21",
+				"purl": "pkg:npm/lodash@4.17.21",
+				"license": "MIT",
+				"path": "/srv/portal/node_modules/lodash",
+				"owner": "/srv/portal",
+				"kind": "library",
+				"vulns": 0
+			}
+		],
+		"ecosystems": {"Maven": 1, "npm": 1},
+		"vulnerable": 1
+	}`,
+	// Abridged: a CycloneDX 1.5 document. format=spdx answers SPDX 2.3.
+	"GET /api/agents/{id}/sbom/export": sbomCycloneDXExample,
+	"GET /api/sbom/export":             sbomCycloneDXExample,
+	"GET /api/sbom/components": `{
+		"summary": {
+			"endpoints": 42,
+			"endpoints_scanned": 40,
+			"truncated": 1,
+			"identities": 3120,
+			"places": 51877,
+			"ecosystems": {"Go": 410, "Maven": 233, "NuGet": 96, "PyPI": 640, "RubyGems": 12, "npm": 1729},
+			"vulnerable": 37,
+			"last_scan_at": "2026-10-20T03:12:40Z"
+		},
+		"components": [
+			{
+				"id": 1842,
+				"ecosystem": "Maven",
+				"name": "org.apache.logging.log4j:log4j-core",
+				"version": "2.14.1",
+				"purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+				"endpoints": 3,
+				"places": 4,
+				"vulns": 4
+			}
+		],
+		"more": false
+	}`,
+	"GET /api/sbom/components/{id}/endpoints": `{
+		"component": {
+			"id": 1842,
+			"ecosystem": "Maven",
+			"name": "org.apache.logging.log4j:log4j-core",
+			"version": "2.14.1",
+			"purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+			"endpoints": 1,
+			"places": 1,
+			"vulns": 4
+		},
+		"places": [
+			{
+				"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4",
+				"hostname": "web-01",
+				"os": "linux",
+				"online": true,
+				"path": "/opt/billing/billing.jar!/BOOT-INF/lib/log4j-core-2.14.1.jar",
+				"owner": "/opt/billing/billing.jar",
+				"kind": "library"
+			}
+		],
+		"more": false,
+		"vulnerabilities": ["GHSA-7rjr-3q55-vv33", "GHSA-8489-44mv-ggj8", "GHSA-jfh8-c2jp-5v3q", "GHSA-p6xc-xr62-6r2g"]
+	}`,
+	"POST /api/sbom/scan": `{
+		"asked": 3,
+		"started": 1,
+		"offline": 1,
+		"not_started": [
+			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "reason": "agent 0.57.40 cannot scan for an SBOM; upgrade it"}
+		]
+	}`,
 	"GET /api/containers": `{
 		"containers": [
 			{

@@ -266,6 +266,69 @@ mustra has not watched them long enough to call anything unused.
 The rollup runs a minute after the server starts and every 15 minutes; the
 Refresh button runs it now. The table exports as CSV.
 
+## Software bill of materials
+
+The installed-apps sensor sees what the operating system's package manager
+or the vendor's installer registered. It does not see what those
+applications carry inside them: the jars bundled in a Spring Boot service,
+the `node_modules` of a web app, a virtualenv, the modules compiled into a
+Go binary. Those components are where many critical flaws live (Log4Shell
+was a jar inside other software), so the agent has a separate **SBOM**
+sensor that walks the disk and reads them.
+
+**What it reads.** Each ecosystem is identified by its own metadata, never
+by guessing from a file name when better evidence exists:
+
+| Ecosystem | Evidence |
+| --- | --- |
+| npm | `package.json` directly under `node_modules`; a `package-lock.json` (v1–v3) only where nothing is installed beside it |
+| PyPI | `*.dist-info/METADATA`, `*.egg-info/PKG-INFO` |
+| Maven | `META-INF/maven/*/*/pom.properties` inside jar/war/ear, then `MANIFEST.MF`, then the file name; jars nested inside jars are opened in memory up to three levels deep |
+| Go | the build information compiled into every Go binary (`debug/buildinfo`): main module, dependencies and the standard library version |
+| NuGet | `*.deps.json` of .NET applications |
+| RubyGems | `specifications/*.gemspec` |
+
+Each component carries a package URL (purl), the path it was found at
+(`outer.jar!/BOOT-INF/lib/inner.jar` for nested jars) and an *owner*: the
+project, virtualenv, archive or binary it belongs to, so a finding points
+at the application to update rather than at a file.
+
+**Bounds.** The scan runs on a background-priority thread (nice 19 and the
+idle I/O class on Linux, the background QoS band on macOS, background mode
+on Windows), stops after 15 minutes, 3 million directory entries or 25,000
+components, skips files over the size limits, never follows symlinks and
+never descends into network or virtual filesystems (NFS, SMB, tmpfs,
+overlay, procfs and the like). A report that would exceed 5 MB is trimmed.
+Whatever stops a scan early is recorded and shown, so a partial inventory
+never passes for a complete one.
+
+**When.** Once a day per endpoint (the first run waits ten minutes after
+the agent starts, and the last run's time survives restarts), and on
+demand with **Rescan**, which goes through the same action gate as other
+endpoint actions. The default roots are the whole disk on Linux (minus
+caches, temporary and system-virtual paths), and the application, library
+and user folders on macOS and Windows. `--sbom-roots`, `--sbom-exclude` and
+`--sbom-interval` on the agent change them; a negative interval leaves only
+on-demand scans.
+
+**Vulnerabilities.** Components are matched against OSV in the same scan as
+OS packages and appear in the same Vulnerabilities table, labelled *SBOM*
+with their ecosystem. Copies that the distribution installed (on Linux,
+anything under `/usr` other than `/usr/local`, and `/lib`) are inventoried
+but not matched: the distribution backports fixes without changing the
+upstream version, so an upstream advisory against them would be a false
+positive, and its own tracker already covers the OS package that put them
+there. Windows and macOS endpoints, which have no OS package scan, get
+findings from their components alone. A component finding cannot be
+fixed by a patch deployment; the remediation is to update the application
+that bundles it.
+
+**Exports.** CycloneDX 1.5 and SPDX 2.3 JSON, for one endpoint or for a
+group or the whole fleet, with OS packages included by default
+(`os_packages=false` leaves them out). The CycloneDX document carries the
+open findings as `vulnerabilities`, so a scanner that reads it gets mustra's
+verdicts with it.
+
 ## Device replacement — one laptop's software onto the next
 
 **Deploy → Device Replacement** takes an old endpoint and the one replacing it

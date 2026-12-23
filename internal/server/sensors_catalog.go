@@ -244,6 +244,22 @@ func sensorCatalog() []sensorDoc {
 			Caveat:   "Registry checks are anonymous, so private images report check_failed rather than up to date. Plain-http registries and registries with a private certificate authority fail the same way. Rootless engines are not read. A locally built image named like a public one is compared with the public one. Version tags are compared only with tags of the same shape.",
 		},
 		{
+			Kind:    string(proto.SensorSBOM),
+			Name:    "Software bill of materials",
+			Summary: "The libraries inside installed software: npm, Python, Java, Go, .NET and Ruby components found on disk.",
+			Answers: "Which endpoints carry a given library at a given version, wherever it is bundled: the log4j-core inside a vendor's fat jar, the node_modules an Electron app ships, the Go modules compiled into a binary. Feeds the vulnerability scan and the CycloneDX and SPDX exports.",
+			Returns: "ecosystem, name, version, purl, path, owner, kind, license, managed; per scan: scanned_at, duration_ms, files_examined, truncated, truncated_reason, errors, roots",
+			Mechanism: []sensorMechanism{
+				{OS: "linux", How: "Walks / (less /proc, /sys, /dev, /run, /tmp, caches, logs, /mnt, /media, snaps and container engines' storage) and every mount that is not network or virtual (read from /proc/self/mountinfo). Reads node_modules/*/package.json and package-lock.json, *.dist-info/METADATA and *.egg-info, META-INF/maven/**/pom.properties and MANIFEST.MF inside .jar/.war/.ear (and archives inside them, three levels deep), Go build info from executables (debug/buildinfo), *.deps.json and specifications/*.gemspec. Runs on one thread at nice 19 and the idle I/O class. Nothing found is executed."},
+				{OS: "darwin", How: "The same parsers over /Applications, /Library, /usr/local, /opt and /Users (less caches, mail, photo and media libraries), skipping network and virtual mounts from getfsstat. The scanning thread runs in the Darwin background band, which throttles its disk I/O."},
+				{OS: "windows", How: "The same parsers over Program Files, Program Files (x86), ProgramData and the system drive's Users folder (less temp, browser cache and Store app data), refusing roots on network drives. Go binaries are .exe files. The scanning thread runs in background processing mode, which lowers its I/O and memory priority."},
+			},
+			Interval: "once a day (--sbom-interval), 10 minutes or more after the agent starts, and when an operator asks for a rescan",
+			Timeout:  "15 minutes; a scan that reaches it reports what it found, marked truncated",
+			Cost:     "Disk reads across the searched roots, bounded by 3 million directory entries, 25,000 components, 4 MB per manifest, 64 MB per archive inside an archive and 512 MB per binary, at background priority. The report is published once per scan.",
+			Caveat:   "Finds what ecosystems leave on disk, not what is loaded in memory: a library shaded without its pom.properties is named from its manifest or file name, or not at all, and a statically linked C library is invisible. Components under /usr (outside /usr/local) on Linux are the distribution's and are left out of vulnerability matching, which covers them through the OS package. Roots and exclusions are set per agent with --sbom-roots and --sbom-exclude.",
+		},
+		{
 			Kind:    string(proto.SensorLocalAdmins),
 			Name:    "Local administrators",
 			Summary: "Every principal that can administer the endpoint.",
@@ -442,6 +458,8 @@ func sensorSourceFiles(kind string) []string {
 		return []string{"backups.go"}
 	case proto.SensorContainers:
 		return []string{"containers.go", "container_updates.go"}
+	case proto.SensorSBOM:
+		return []string{"sbom.go", "sbom_parsers.go", "sbom_linux.go", "sbom_darwin.go", "sbom_windows.go"}
 	case proto.SensorSaaS:
 		return []string{"saas.go", "saas_host.go"}
 	case proto.SensorSecurityPosture:

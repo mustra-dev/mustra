@@ -47,6 +47,14 @@ type Config struct {
 	// NoContainerUpdateChecks keeps this agent from contacting container
 	// registries. It still reports which containers run.
 	NoContainerUpdateChecks bool
+	// SBOMRoots are the directories the software bill of materials scan
+	// searches (sbom.go); empty means the platform's defaults. SBOMExclude
+	// adds paths or filepath.Match patterns to leave out. SBOMInterval is
+	// how often it scans: zero means daily, negative turns scheduled scans
+	// off (an operator's request still runs one).
+	SBOMRoots    []string
+	SBOMExclude  []string
+	SBOMInterval time.Duration
 	// SelfServiceAddr is where the local Self Service window listens. It is
 	// a loopback address on purpose — the window is for the person sitting
 	// at this machine, and it holds no authorization of its own (the server
@@ -75,6 +83,8 @@ var ErrRestart = errors.New("agent restart requested")
 // Agent is one running instance of the mustra endpoint agent.
 type Agent struct {
 	containers *containerCollector
+	// sbomKick asks the SBOM loop for a scan now (the sbom_scan command).
+	sbomKick chan struct{}
 	// noRemoteCode is inventory-and-patching mode; see noremotecode.go. Read
 	// once at start, from a file only an administrator on the endpoint can
 	// change.
@@ -194,7 +204,7 @@ func New(cfg Config) *Agent {
 		cfg.SensorInterval = 15 * time.Minute
 	}
 	defaultCommunityApps.logger = cfg.Logger
-	a := &Agent{cfg: cfg, logger: cfg.Logger, noRemoteCode: detectNoRemoteCode(), containers: newContainerCollector(!cfg.NoContainerUpdateChecks, cfg.Logger), saas: newSaaSMonitor()}
+	a := &Agent{cfg: cfg, logger: cfg.Logger, noRemoteCode: detectNoRemoteCode(), containers: newContainerCollector(!cfg.NoContainerUpdateChecks, cfg.Logger), saas: newSaaSMonitor(), sbomKick: make(chan struct{}, 1)}
 	if a.noRemoteCode {
 		a.logger.Info("inventory-and-patching mode: this endpoint refuses code from the server")
 		noRemoteCodeActive.Store(true)
@@ -395,6 +405,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		proto.SensorDirectory:       make(chan time.Duration),
 		proto.SensorBackups:         make(chan time.Duration),
 		proto.SensorSecurityPosture: make(chan time.Duration),
+		proto.SensorSBOM:            make(chan time.Duration),
 	}
 	// Hotpatching is Windows-only; elsewhere the sensor has no loop, and
 	// set_sensor_interval answers "unknown sensor" for it.
@@ -525,6 +536,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	defer shellSub.Unsubscribe()
 
+	goRun(func() { a.runSBOMLoop(ctx, intervalChans[proto.SensorSBOM]) })
 	goRun(func() { a.runPerformanceSampler(ctx) })
 	goRun(func() {
 		a.runSensorLoop(ctx, proto.SensorPerformance, perfReportEvery, intervalChans[proto.SensorPerformance], func(ctx context.Context) (any, error) {

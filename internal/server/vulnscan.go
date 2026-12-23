@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -156,13 +157,17 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		// general. Empty for non-Debian hosts and for releases the
 		// tracker doesn't cover.
 		debRelease string
+		// sbomOnly: only SBOM components were looked up for this host (its
+		// OS packages are on a platform OSV does not cover), so no level
+		// is stated for it.
+		sbomOnly bool
 	}
 	var scannable []agentPkgs
 	// Advisories are filed by source package, so OSV is asked once per
 	// source package and version; each finding is then recorded against
 	// every installed package built from it, by the name the package
 	// manager uses, which is what a remediation patches.
-	type owner struct{ agentID, name, version string }
+	type owner struct{ agentID, name, version, source string }
 	pkgOwners := map[pkgKey][]owner{} // source package -> installed packages built from it
 	seenKey := map[pkgKey]bool{}
 	var uniqueQueries []osv.PackageQuery
@@ -200,12 +205,63 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		}
 	}
 
+	// Components the SBOM scan found inside installed software are looked
+	// up under their own ecosystem (npm, PyPI, Maven, Go, NuGet,
+	// RubyGems), on every platform: a log4j-core jar is the same jar on
+	// Windows. What the OS package manager installed is left out
+	// (ListSBOMForVulnScan): its advisories are the distribution's, and
+	// already come from the OS package above.
+	osScanned := map[string]bool{}
+	for _, ap := range scannable {
+		osScanned[ap.agentID] = true
+	}
+	// Identities left behind when a library was removed or upgraded
+	// everywhere are dropped here, on the scan's own schedule, rather than
+	// on every report.
+	if n, err := s.store.PruneSBOMComponents(ctx); err != nil {
+		s.logger.Warn("pruning unused SBOM components failed", "error", err)
+	} else if n > 0 {
+		s.logger.Info("pruned unused SBOM components", "removed", n)
+	}
+	sbomRows, err := s.store.ListSBOMForVulnScan(ctx)
+	if err != nil {
+		s.logger.Warn("listing SBOM components for the vuln scan failed", "error", err)
+	}
+	sbomAgents := 0
+	// Every endpoint that has reported an SBOM is rescanned, matches or
+	// not, so a library that was removed takes its findings with it.
+	if scans, err := s.store.ListSBOMScans(ctx); err == nil {
+		for _, sc := range scans {
+			if !osScanned[sc.AgentID] {
+				osScanned[sc.AgentID] = true
+				scannable = append(scannable, agentPkgs{agentID: sc.AgentID, sbomOnly: true})
+				sbomAgents++
+			}
+		}
+	}
+	for _, c := range sbomRows {
+		if !sbomOSVEcosystem(c.Ecosystem) || c.Version == "" {
+			continue
+		}
+		if !osScanned[c.AgentID] {
+			osScanned[c.AgentID] = true
+			scannable = append(scannable, agentPkgs{agentID: c.AgentID, sbomOnly: true})
+			sbomAgents++
+		}
+		k := pkgKey{ecosystem: c.Ecosystem, name: c.Name, version: c.Version}
+		pkgOwners[k] = append(pkgOwners[k], owner{agentID: c.AgentID, name: c.Name, version: c.Version, source: vulnSourceSBOM})
+		if !seenKey[k] {
+			seenKey[k] = true
+			uniqueQueries = append(uniqueQueries, osv.PackageQuery{Ecosystem: c.Ecosystem, Name: c.Name, Version: c.Version})
+		}
+	}
+
 	if len(scannable) == 0 {
-		s.logger.Info("vuln scan: no agents with usable installed_apps data yet (needs a Debian/Ubuntu/Alpine host that's published the installed_apps sensor)")
+		s.logger.Info("vuln scan: no agents with usable installed_apps or SBOM data yet (needs a Debian/Ubuntu/Alpine host that's published the installed_apps sensor, or an SBOM scan)")
 		return nil
 	}
 
-	s.logger.Info("vuln scan starting", "agents", len(scannable), "unique_packages", len(uniqueQueries))
+	s.logger.Info("vuln scan starting", "agents", len(scannable), "sbom_only_agents", sbomAgents, "unique_packages", len(uniqueQueries))
 
 	matchResults, err := osv.QueryBatch(ctx, uniqueQueries)
 	if err != nil {
@@ -214,7 +270,7 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 
 	// pkgName and pkgVersion are the installed package; srcName and
 	// srcVersion the source package Debian's tracker is keyed by.
-	type match struct{ pkgName, pkgVersion, srcName, srcVersion, vulnID, ecosystem string }
+	type match struct{ pkgName, pkgVersion, srcName, srcVersion, vulnID, ecosystem, source string }
 	agentMatches := map[string][]match{}
 	allVulnIDs := map[string]bool{}
 	ubuntuIDs := map[string]bool{} // found on an Ubuntu host, so graded by Ubuntu's priority
@@ -227,7 +283,7 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		for _, o := range pkgOwners[k] {
 			for _, vulnID := range ids {
 				agentMatches[o.agentID] = append(agentMatches[o.agentID], match{pkgName: o.name, pkgVersion: o.version,
-					srcName: q.Name, srcVersion: q.Version, vulnID: vulnID, ecosystem: q.Ecosystem})
+					srcName: q.Name, srcVersion: q.Version, vulnID: vulnID, ecosystem: q.Ecosystem, source: o.source})
 				allVulnIDs[vulnID] = true
 				if isUbuntu(q.Ecosystem) {
 					ubuntuIDs[vulnID] = true
@@ -279,6 +335,15 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 			// record its own judgement — a finding Debian says is fixed
 			// here, or explicitly declined to issue an advisory for, is
 			// noise that would otherwise bury the ones that matter.
+			if m.source == vulnSourceSBOM {
+				// A library inside an application: neither Debian's nor
+				// Ubuntu's verdicts are about it.
+				vulnRows = append(vulnRows, store.AgentVulnerability{
+					AgentID: ap.agentID, PackageName: m.pkgName, PackageVersion: m.pkgVersion,
+					VulnID: m.vulnID, Severity: cached[m.vulnID].Severity, Source: vulnSourceSBOM, Ecosystem: m.ecosystem,
+				})
+				continue
+			}
 			var verdict debsec.Verdict
 			if ap.debRelease != "" {
 				for _, cve := range cached[m.vulnID].CVEIDs {
@@ -319,6 +384,9 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		if err := s.store.ReplaceAgentVulnerabilities(ctx, ap.agentID, vulnRows); err != nil {
 			s.logger.Warn("replace agent vulnerabilities failed", "agent_id", ap.agentID, "error", err)
 		}
+		if ap.sbomOnly {
+			continue
+		}
 		// The scan itself is a fact worth keeping: a host with no rows is
 		// either clean or never looked at, and the level view must tell
 		// those apart.
@@ -356,6 +424,16 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		fmt.Sprintf("%d endpoints scanned, %d distinct vulnerabilities.", len(scannable), len(allVulnIDs)), "fleet", "/risk",
 		map[string]any{"endpoints": len(scannable), "vulnerabilities": len(allVulnIDs)})
 	return nil
+}
+
+// vulnSourceSBOM labels a finding on a component the SBOM scan found,
+// rather than on an installed OS package.
+const vulnSourceSBOM = "sbom"
+
+// sbomOSVEcosystem reports an SBOM ecosystem OSV files advisories under by
+// that name.
+func sbomOSVEcosystem(e string) bool {
+	return slices.Contains(proto.SBOMEcosystems, e)
 }
 
 // fetchVulnDetails fetches OSV details for each ID with bounded

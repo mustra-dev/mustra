@@ -6,7 +6,7 @@ Find which endpoints have known vulnerabilities, which of those attackers are ac
 ## Before you start
 
 - Reading findings needs **See the fleet**. Scanning and deploying fixes needs **Manage patches** (`patches.manage`).
-- The scanner covers **Debian, Ubuntu and Alpine** packages. Windows and macOS endpoints show as *not scanned* here; use [Threat briefings](threats.md) and [Patch endpoints](patching.md) for them.
+- The operating-system scan covers **Debian, Ubuntu and Alpine** packages. On every platform, including Windows and macOS, the libraries found inside installed software (see [Components inside software](#components-inside-software)) are checked too. Windows and macOS endpoints show as *not scanned* in **Levels**; use [Threat briefings](threats.md) and [Patch endpoints](patching.md) for their operating system.
 
 ## Run a scan
 
@@ -52,6 +52,35 @@ Mustra can email you new findings as scans find them, and a regular report of al
 2. Choose **Deploy fix to affected endpoints now**, or **Schedule…** to do it in the next maintenance window.
 3. Patch lists, block lists and maintenance windows apply, exactly as for any patch deployment.
 4. Scan again afterwards; fixed findings drop off.
+
+## Components inside software
+
+Applications bring their own libraries: a Java service ships its jars, a web app its `node_modules`, a Python tool its virtualenv, a Go program its compiled-in modules. Your package manager does not know about them, so OS patching never updates them. Each agent scans its disk once a day for them and keeps a software bill of materials (SBOM).
+
+**Find which endpoints have a library**
+
+1. Open **Vulnerabilities → Components**.
+2. Type the name in **Component**, for example `log4j-core`.
+3. Optionally narrow it: an **Ecosystem**, a **Version** range such as `<2.17.1` or `>=2.0 <2.17.1`, a computer group under **Endpoints**, or **With findings** for vulnerable ones only.
+4. Choose **Search**. Choose a row to see every endpoint and path it was found at, and its open findings.
+
+**See one endpoint's components:** open the endpoint and choose the **Components** tab. *Part of* tells you which application, archive or virtualenv to update.
+
+**Scan again now** (needs **Manage patches**): choose **Rescan** on either page. Endpoints scan in the background at low priority and report within a few minutes; refresh the page afterwards. An agent older than this release answers that it cannot scan; upgrade it.
+
+**Export an SBOM**
+
+1. On the endpoint's **Components** tab, or on **Vulnerabilities → Components** for the selected group or the whole fleet, choose **Export CycloneDX** or **Export SPDX**.
+2. The file includes the endpoint's OS packages as well. The CycloneDX file also carries the open findings.
+
+**Read component findings:** they appear in the **Vulnerabilities** table with an **SBOM** label and the ecosystem. Fix them by updating the application that bundles the library (its owner in *Part of*), not with **Deploy fix**: a patch deployment cannot replace a file inside another program. Scan again afterwards and they drop off.
+
+**Limits to know**
+
+- A scan stops after 15 minutes, 3 million files and folders or 25,000 components. The tab says so when it stopped early; narrow the roots on that endpoint if it happens every day.
+- Network drives and virtual filesystems are never scanned. On Linux, temporary folders, caches and container storage are skipped.
+- Copies the Linux distribution installed under `/usr` are listed but not checked against advisories; the distribution's own tracker covers them through the OS package.
+- What is searched is set on the agent: `--sbom-roots`, `--sbom-exclude` and `--sbom-interval` (or `MUSTRA_SBOM_ROOTS`, `MUSTRA_SBOM_EXCLUDE`, `MUSTRA_SBOM_INTERVAL`).
 
 ## An endpoint's operating system is out of support
 

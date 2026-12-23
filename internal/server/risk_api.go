@@ -29,6 +29,11 @@ type riskVulnRow struct {
 	KEV            bool     `json:"kev,omitempty"`
 	Ransomware     bool     `json:"ransomware,omitempty"`
 	EPSS           float64  `json:"epss,omitempty"`
+	// Source is "sbom" for a finding on a component the SBOM scan found
+	// inside installed software (Ecosystem then names its ecosystem), and
+	// absent for an installed OS package.
+	Source    string `json:"source,omitempty"`
+	Ecosystem string `json:"ecosystem,omitempty"`
 }
 
 type riskAgentSummary struct {
@@ -101,6 +106,7 @@ func (s *Server) handleRiskSummary(w http.ResponseWriter, r *http.Request) {
 			VulnID: row.VulnID, Severity: sev, Summary: row.Summary, CVEIDs: nonNil(row.CVEIDs),
 			FixedVersion: row.FixedVersion,
 			CheckedAt:    row.CheckedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
+			Source:       row.Source, Ecosystem: row.Ecosystem,
 		})
 		if x, ok := vulnIntel(row, intel); ok {
 			last := &vulnRows[len(vulnRows)-1]

@@ -3658,3 +3658,55 @@ CREATE INDEX IF NOT EXISTS idx_wake_targets_agent ON wake_targets (agent_id);
 -- wake_started_at marks a firing in its wake phase.
 ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS wake_minutes INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS wake_started_at TIMESTAMPTZ;
+-- Software bill of materials (internal/server/sbom_api.go): the libraries
+-- inside installed software, found on disk by each agent. A component's
+-- identity (ecosystem, name, version) is stored once for the fleet, and
+-- each endpoint's rows only point at it with where it was found: the same
+-- lodash or log4j-core on a thousand endpoints is one identity row.
+CREATE TABLE IF NOT EXISTS sbom_components (
+    id          BIGSERIAL PRIMARY KEY,
+    ecosystem   TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    version     TEXT NOT NULL,
+    purl        TEXT NOT NULL DEFAULT '',
+    license     TEXT NOT NULL DEFAULT '',
+    first_seen  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (ecosystem, name, version)
+);
+CREATE INDEX IF NOT EXISTS idx_sbom_components_lname ON sbom_components (lower(name));
+
+-- One row per component per place on one endpoint. kind is 'library' or
+-- 'application'; managed is 'os' for what the operating system's package
+-- manager installed (left out of vulnerability matching, which covers it
+-- through the OS package).
+CREATE TABLE IF NOT EXISTS agent_sbom_components (
+    agent_id     TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    component_id BIGINT NOT NULL REFERENCES sbom_components(id) ON DELETE CASCADE,
+    path         TEXT NOT NULL,
+    owner        TEXT NOT NULL DEFAULT '',
+    kind         TEXT NOT NULL DEFAULT 'library',
+    managed      TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (agent_id, component_id, path)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_sbom_components_component ON agent_sbom_components (component_id);
+
+-- The last SBOM scan each endpoint reported, complete or truncated.
+CREATE TABLE IF NOT EXISTS sbom_scans (
+    agent_id         TEXT PRIMARY KEY REFERENCES agents(agent_id) ON DELETE CASCADE,
+    scanned_at       TIMESTAMPTZ NOT NULL,
+    received_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    duration_ms      BIGINT NOT NULL DEFAULT 0,
+    files_examined   INT NOT NULL DEFAULT 0,
+    components       INT NOT NULL DEFAULT 0,
+    truncated        BOOLEAN NOT NULL DEFAULT false,
+    truncated_reason TEXT NOT NULL DEFAULT '',
+    errors           JSONB NOT NULL DEFAULT '[]'::jsonb,
+    roots            JSONB NOT NULL DEFAULT '[]'::jsonb,
+    trigger          TEXT NOT NULL DEFAULT ''
+);
+
+-- Where a vulnerability finding came from: '' for an installed OS package
+-- (installed_apps), 'sbom' for a component the SBOM scan found inside
+-- installed software. Added after agent_vulnerabilities shipped.
+ALTER TABLE agent_vulnerabilities ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT '';
+ALTER TABLE agent_vulnerabilities ADD COLUMN IF NOT EXISTS ecosystem TEXT NOT NULL DEFAULT '';
