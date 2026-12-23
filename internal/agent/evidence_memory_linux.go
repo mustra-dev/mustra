@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"runtime"
 	"strconv"
@@ -97,6 +98,11 @@ func readMaps(pid int32) ([]mapRegion, error) {
 		end, err2 := strconv.ParseUint(hi, 16, 64)
 		off, err3 := strconv.ParseUint(f[2], 16, 64)
 		if err1 != nil || err2 != nil || err3 != nil || end <= start {
+			continue
+		}
+		// Reads take an int64 offset; the kernel's vsyscall page sits
+		// above that and is never readable through /proc/<pid>/mem.
+		if start > math.MaxInt64 || end > math.MaxInt64 {
 			continue
 		}
 		r := mapRegion{start: start, end: end, fileOff: off, perms: f[1], inode: f[4]}

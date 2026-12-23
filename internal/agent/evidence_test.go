@@ -91,7 +91,8 @@ func TestCollectDirectoryCapsSkipsLinksAndCarriesManifest(t *testing.T) {
 	os.WriteFile(filepath.Join(root, "a.txt"), []byte("aaa"), 0o600)
 	os.WriteFile(filepath.Join(root, "sub", "b.txt"), []byte("bbb"), 0o600)
 	os.WriteFile(filepath.Join(root, "huge.bin"), make([]byte, 4096), 0o600)
-	os.Symlink("/etc/passwd", filepath.Join(root, "link"))
+	// Windows needs a privilege to make links; test the rest without one.
+	linked := os.Symlink("/etc/passwd", filepath.Join(root, "link")) == nil
 	man := &proto.EvidenceManifest{}
 	out := filepath.Join(dir, "out.zip")
 	name, err := collectDirectoryEvidence(context.Background(), proto.EvidenceJob{Paths: []string{root}, MaxBytes: 1024}, out, man)
@@ -119,7 +120,7 @@ func TestCollectDirectoryCapsSkipsLinksAndCarriesManifest(t *testing.T) {
 	for _, s := range man.Skipped {
 		reasons[filepath.Base(s.Path)] = s.Reason
 	}
-	if !strings.Contains(reasons["link"], "not followed") || !strings.Contains(reasons["huge.bin"], "cap") {
+	if (linked && !strings.Contains(reasons["link"], "not followed")) || !strings.Contains(reasons["huge.bin"], "cap") {
 		t.Errorf("skip reasons: %v", reasons)
 	}
 }
@@ -146,10 +147,12 @@ func TestConfirmProcessRefusesReusedPID(t *testing.T) {
 	if _, err := confirmProcess(int32(os.Getpid()), "anything"); err == nil {
 		t.Error("dumping the agent itself was allowed")
 	}
-	if _, err := confirmProcess(1, ""); err == nil {
+	// The test runner's parent exists on every OS; PID 1 does not on Windows.
+	parent := int32(os.Getppid())
+	if _, err := confirmProcess(parent, ""); err == nil {
 		t.Error("no expected name was accepted")
 	}
-	if _, err := confirmProcess(1, "definitely-not-init-xyz"); err == nil || !strings.Contains(err.Error(), "reused") {
+	if _, err := confirmProcess(parent, "definitely-not-a-real-name-xyz"); err == nil || !strings.Contains(err.Error(), "reused") {
 		t.Errorf("a wrong name: %v", err)
 	}
 }
