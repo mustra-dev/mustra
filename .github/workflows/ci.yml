@@ -109,15 +109,24 @@ jobs:
       # has to build everywhere too: compile every package for Windows and
       # macOS on every run. The repository has no cgo, so a Linux
       # cross-compile fails exactly where a Windows runner would (it
-      # reproduces the syscall.Kill break fixed in 7ce79e4). Not `go vet`:
-      # GOOS=windows vet still flags tray_windows.go's unsafe.Pointer use.
+      # reproduces the syscall.Kill break fixed in 7ce79e4). Vet too: it
+      # reads the same OS-specific files the build does.
       - name: Cross-compile for Windows and macOS
         if: runner.os == 'Linux'
         env:
           CGO_ENABLED: '0'
         run: |
           GOOS=windows GOARCH=amd64 go build ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
           GOOS=darwin GOARCH=arm64 go build ./...
+          GOOS=darwin GOARCH=arm64 go vet ./...
+      # The release signs agents with tools/signing/sign.sh; this runs it
+      # end to end with throwaway self-signed certificates, so a change
+      # that breaks signing shows up here and not on release day. Linux:
+      # Authenticode (osslsigncode) and macOS (rcodesign); the Mac: an ad
+      # hoc signature checked by codesign. No secrets are involved.
+      - name: Code signing self-test
+        run: tools/signing/selftest.sh
       - run: go test ./...
       # go-sensors' macOS leg, folded in here: see runs-on.
       - name: Go sensor execution

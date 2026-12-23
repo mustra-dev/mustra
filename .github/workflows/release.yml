@@ -43,11 +43,18 @@ jobs:
   release:
     runs-on: [self-hosted, Linux, X64, mustra-linux]
     timeout-minutes: 90
+    # The code-signing secrets live in this environment, restricted to v*
+    # tags (docs/SIGNING.md), so no branch or pull request run can read them.
+    environment: release
     permissions:
       contents: write # create the release and upload assets
       packages: write # push to GHCR
       id-token: write # keyless cosign and attestation signing (Sigstore OIDC)
       attestations: write # store build-provenance attestations
+    outputs:
+      windows-signed: ${{ steps.signing.outputs.windows }}
+      macos-signed: ${{ steps.signing.outputs.macos }}
+      macos-notarized: ${{ steps.signing.outputs.macos-notarized }}
     env:
       IMAGE: ghcr.io/${{ github.repository }}
       SCRIPT_TOOLS_IMAGE: ghcr.io/${{ github.repository }}-script-tools
@@ -67,7 +74,43 @@ jobs:
             /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
           sudo docker image prune -af > /dev/null
           df -h /
+      # make agents code-signs the Windows and macOS agents (and the tray,
+      # before it is embedded) when these secrets exist, and says so in a
+      # warning when they do not: docs/SIGNING.md. Signing happens inside
+      # the build, before SHA256SUMS, the attestations and the image, so
+      # every hash and every server's update manifest covers the signed
+      # bytes. Set the repository variable MUSTRA_SIGN_REQUIRED to 1 once
+      # the certificates are in place, so an expired or missing secret
+      # stops the release instead of shipping unsigned agents.
+      - id: signing
+        name: Which platforms will be signed
+        env:
+          WINDOWS: ${{ secrets.MUSTRA_WINDOWS_PFX_BASE64 != '' || vars.MUSTRA_WINDOWS_PKCS11_MODULE != '' }}
+          MACOS: ${{ secrets.MUSTRA_MACOS_P12_BASE64 != '' }}
+          NOTARIZED: ${{ secrets.MUSTRA_MACOS_P12_BASE64 != '' && secrets.MUSTRA_MACOS_NOTARY_KEY_BASE64 != '' }}
+        run: |
+          {
+            echo "windows=$WINDOWS"
+            echo "macos=$MACOS"
+            echo "macos-notarized=$NOTARIZED"
+          } >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/build-binaries
+        env:
+          MUSTRA_SIGN_REQUIRED: ${{ vars.MUSTRA_SIGN_REQUIRED }}
+          MUSTRA_WINDOWS_PFX_BASE64: ${{ secrets.MUSTRA_WINDOWS_PFX_BASE64 }}
+          MUSTRA_WINDOWS_PFX_PASSWORD: ${{ secrets.MUSTRA_WINDOWS_PFX_PASSWORD }}
+          MUSTRA_WINDOWS_TIMESTAMP_URL: ${{ vars.MUSTRA_WINDOWS_TIMESTAMP_URL }}
+          # Or a key in an HSM, through a PKCS#11 library on the runner.
+          MUSTRA_WINDOWS_PKCS11_MODULE: ${{ vars.MUSTRA_WINDOWS_PKCS11_MODULE }}
+          MUSTRA_WINDOWS_PKCS11_ENGINE: ${{ vars.MUSTRA_WINDOWS_PKCS11_ENGINE }}
+          MUSTRA_WINDOWS_PKCS11_KEY: ${{ vars.MUSTRA_WINDOWS_PKCS11_KEY }}
+          MUSTRA_WINDOWS_CERTS: ${{ vars.MUSTRA_WINDOWS_CERTS }}
+          MUSTRA_WINDOWS_PKCS11_PIN: ${{ secrets.MUSTRA_WINDOWS_PKCS11_PIN }}
+          MUSTRA_MACOS_P12_BASE64: ${{ secrets.MUSTRA_MACOS_P12_BASE64 }}
+          MUSTRA_MACOS_P12_PASSWORD: ${{ secrets.MUSTRA_MACOS_P12_PASSWORD }}
+          MUSTRA_MACOS_NOTARY_ISSUER: ${{ secrets.MUSTRA_MACOS_NOTARY_ISSUER }}
+          MUSTRA_MACOS_NOTARY_KEY_ID: ${{ secrets.MUSTRA_MACOS_NOTARY_KEY_ID }}
+          MUSTRA_MACOS_NOTARY_KEY_BASE64: ${{ secrets.MUSTRA_MACOS_NOTARY_KEY_BASE64 }}
         with:
           version: ${{ github.ref_name }}
           agent-version: ${{ vars.MUSTRA_AGENT_VERSION || github.ref_name }}
@@ -203,3 +246,64 @@ jobs:
           # (internal/server/about.go), so it would offer the candidate to all of
           # them. The images already skip the latest tag for these.
           prerelease: ${{ contains(github.ref_name, '-') }}
+
+  # The signing step already verified each signature with the signing tool
+  # (osslsigncode, rcodesign) and Apple accepted the notarization. These
+  # check the published files once more with each operating system's own
+  # verifier, on the self-hosted Windows and Mac runners.
+  verify-windows-signature:
+    name: verify Authenticode (windows)
+    needs: release
+    if: needs.release.outputs.windows-signed == 'true'
+    runs-on: [self-hosted, Windows, X64, mustra-windows]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Get-AuthenticodeSignature on the published agents
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "signed-agents"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --dir $dir --clobber --pattern 'mustra-agent-windows-*.exe' --pattern 'mustra-tray-windows-*.exe'
+          if ($LASTEXITCODE -ne 0) { throw "download failed" }
+          $bad = 0
+          foreach ($f in Get-ChildItem $dir -Filter *.exe) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            "{0}: {1} ({2}); timestamped by {3}" -f $f.Name, $sig.Status, $sig.SignerCertificate.Subject, $sig.TimeStamperCertificate.Subject
+            if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate) { $bad++ }
+          }
+          if ($bad -gt 0) { throw "$bad published Windows binaries are not validly signed and timestamped" }
+
+  verify-macos-signature:
+    name: verify Developer ID (macos)
+    needs: release
+    if: needs.release.outputs.macos-signed == 'true'
+    runs-on: [self-hosted, macOS, ARM64, mustra-mac]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: codesign and Gatekeeper on the published agents
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          NOTARIZED: ${{ needs.release.outputs.macos-notarized }}
+        run: |
+          dir="$RUNNER_TEMP/signed-agents"
+          mkdir -p "$dir"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$dir" --clobber --pattern 'mustra-agent-darwin-*'
+          for f in "$dir"/mustra-agent-darwin-*; do
+            /usr/bin/codesign --verify --strict --verbose=2 "$f"
+            /usr/bin/codesign --verify --strict \
+              -R '=anchor apple generic and identifier "dev.mustra.agent" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$f"
+            /usr/bin/codesign -d --verbose=2 "$f" 2>&1 | grep -E '^(Identifier|Authority|Timestamp|TeamIdentifier)=|flags='
+            # A bare executable cannot be stapled; Gatekeeper finds its
+            # notarization ticket online. This is the assessment a
+            # quarantined download gets.
+            [ "$NOTARIZED" = true ] || continue
+            /usr/sbin/spctl --assess --type open --context context:primary-signature --verbose=2 "$f"
+          done

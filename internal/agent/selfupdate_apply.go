@@ -370,18 +370,30 @@ func downloadVerified(ctx context.Context, rawURL, dest string, m updatesig.Mani
 // Access rule matches (install.sh signs with the same one).
 const macCodeIdentifier = "dev.mustra.agent"
 
+// macDeveloperIDRequirement is satisfied by a release build signed with a
+// Developer ID Application certificate under macCodeIdentifier
+// (tools/signing/sign.sh). Such a build already has the stable identity,
+// and re-signing it ad hoc would throw away its Developer ID signature and
+// notarization. install.sh uses the same requirement.
+const macDeveloperIDRequirement = `=anchor apple generic and identifier "` + macCodeIdentifier +
+	`" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`
+
 // stableCodeIdentity re-signs a verified macOS build with the identifier the
 // Full Disk Access profile names. The Go linker's ad-hoc signature is keyed
 // on a hash that changes with every build, so a build swapped in without
 // this loses Full Disk Access until someone re-runs the installer. It runs
 // only after the signed-manifest digest check, and is best effort like the
 // installer's step: if it fails the update still applies, and the agent's
-// own Full Disk Access check reports the result.
+// own Full Disk Access check reports the result. A Developer ID-signed
+// build is left as it is: it carries the identifier already.
 func stableCodeIdentity(path string) {
 	if runtime.GOOS != "darwin" {
 		return
 	}
 	_ = exec.Command("/usr/bin/xattr", "-d", "com.apple.quarantine", path).Run()
+	if exec.Command("/usr/bin/codesign", "--verify", "--strict", "-R", macDeveloperIDRequirement, path).Run() == nil {
+		return
+	}
 	_ = exec.Command("/usr/bin/codesign", "--force", "--sign", "-", "--identifier", macCodeIdentifier, path).Run()
 }
 

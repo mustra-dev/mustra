@@ -34,12 +34,10 @@ import (
 
 var (
 	wtsapi32 = windows.NewLazySystemDLL("wtsapi32.dll")
-	userenv  = windows.NewLazySystemDLL("userenv.dll")
+	userenv  = windows.NewLazySystemDLL("userenv.dll") // jit_windows.go
 
 	procWTSGetActiveConsoleSessionId = kernel32Tray.NewProc("WTSGetActiveConsoleSessionId")
 	procWTSQueryUserToken            = wtsapi32.NewProc("WTSQueryUserToken")
-	procCreateEnvironmentBlock       = userenv.NewProc("CreateEnvironmentBlock")
-	procDestroyEnvironmentBlock      = userenv.NewProc("DestroyEnvironmentBlock")
 
 	kernel32Tray = windows.NewLazySystemDLL("kernel32.dll")
 )
@@ -100,14 +98,15 @@ func (a *Agent) startTrayForConsoleUser() {
 	// The user's environment, not the service's. Without this the helper
 	// inherits SYSTEM's profile and writes its log into
 	// C:\Windows\System32\config\systemprofile.
-	var env uintptr
-	if ret, _, _ := procCreateEnvironmentBlock.Call(uintptr(unsafe.Pointer(&env)),
-		uintptr(primary), 0); ret == 0 {
-		env = 0
+	// The block is held as *uint16, not uintptr: converting a uintptr back
+	// to a pointer is what go vet flags, because the GC cannot see it.
+	var env *uint16
+	if err := windows.CreateEnvironmentBlock(&env, primary, false); err != nil {
+		env = nil
 	}
 	defer func() {
-		if env != 0 {
-			procDestroyEnvironmentBlock.Call(env)
+		if env != nil {
+			_ = windows.DestroyEnvironmentBlock(env)
 		}
 	}()
 
@@ -125,11 +124,11 @@ func (a *Agent) startTrayForConsoleUser() {
 	var pi windows.ProcessInformation
 
 	flags := uint32(createNoWindowTray)
-	if env != 0 {
+	if env != nil {
 		flags |= createUnicodeEnvironment
 	}
 	if err := windows.CreateProcessAsUser(primary, nil, cmdline, nil, nil, false,
-		flags, (*uint16)(unsafe.Pointer(env)), nil, &si, &pi); err != nil {
+		flags, env, nil, &si, &pi); err != nil {
 		a.trayProblem(a.logger.Warn, "could not start the tray helper in the user session", err)
 		return
 	}
