@@ -237,3 +237,11 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Detect a Windows endpoint whose Group Policy stops local firewall rules from applying (`AllowLocalFirewallRules` off) and report the quarantine as failed rather than in force: the reachability check passes there because nothing was blocked.
 - [x] Quarantine from a finding, a playbook step, and for several endpoints at once.
 - [ ] Quarantine as an Enforce response, and a playbook trigger that runs on the endpoint a finding is about (Guide items carry no endpoint today, which is why a quarantine playbook cannot have triggers).
+## Wake-on-LAN
+
+- [ ] IPv6-only networks: send to the all-nodes multicast group (ff02::1) on the relay's interface; today only IPv4 networks are woken.
+- [ ] Wake before a scheduled deployment (Deploy schedules) and before playbooks, as patch schedules already can.
+- [ ] Use the default gateway, which the network sensor does not report yet, to tell apart identical private networks at different places when no site is set.
+- [ ] Remember a per-endpoint SecureOn password (sealed) instead of asking for it at each wake.
+- [ ] A Wake-on-LAN readiness signal from the agent (Windows adapter power settings, `ethtool` Wake-on flags) to warn before a wake that the card is not armed.
+- [ ] Tested live only on Linux with two agents on one host (packets captured on the wire); relaying from Windows and macOS agents and waking real sleeping hardware are not yet tested.

@@ -3617,3 +3617,44 @@ CREATE TABLE IF NOT EXISTS endpoint_quarantine (
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_endpoint_quarantine_state ON endpoint_quarantine (state);
+-- Wake-on-LAN. A wake request names its targets; each target records how
+-- it was (or could not be) woken: the relays chosen on its subnet, and
+-- whether it came back before its deadline. Relays are endpoints, so the
+-- outcome is about the target, never about which relay "won".
+CREATE TABLE IF NOT EXISTS wake_runs (
+    id                TEXT PRIMARY KEY,
+    requested_by      TEXT NOT NULL DEFAULT '',
+    -- console | api | patch_schedule
+    source            TEXT NOT NULL DEFAULT 'console',
+    summary           TEXT NOT NULL DEFAULT '',
+    relays_per_target INTEGER NOT NULL DEFAULT 2,
+    wait_seconds      INTEGER NOT NULL DEFAULT 600,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_wake_runs_created ON wake_runs (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS wake_targets (
+    run_id     TEXT NOT NULL REFERENCES wake_runs(id) ON DELETE CASCADE,
+    agent_id   TEXT NOT NULL,
+    hostname   TEXT NOT NULL DEFAULT '',
+    -- already_online | no_relay | failed | sent | woke | not_woken
+    status     TEXT NOT NULL,
+    reason     TEXT NOT NULL DEFAULT '',
+    macs       TEXT[] NOT NULL DEFAULT '{}',
+    subnets    TEXT[] NOT NULL DEFAULT '{}',
+    -- [{agent_id, hostname, subnet, sent, error}], the server's fallback
+    -- appearing as agent_id "server".
+    relays     JSONB NOT NULL DEFAULT '[]',
+    sent_at    TIMESTAMPTZ,
+    deadline   TIMESTAMPTZ,
+    woke_at    TIMESTAMPTZ,
+    PRIMARY KEY (run_id, agent_id)
+);
+CREATE INDEX IF NOT EXISTS idx_wake_targets_waiting ON wake_targets (deadline) WHERE status = 'sent';
+CREATE INDEX IF NOT EXISTS idx_wake_targets_agent ON wake_targets (agent_id);
+
+-- Wake before patching: a schedule with wake_minutes > 0 first wakes its
+-- offline targets, then patches once that many minutes have passed.
+-- wake_started_at marks a firing in its wake phase.
+ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS wake_minutes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS wake_started_at TIMESTAMPTZ;

@@ -59,7 +59,14 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"POST /api/agents/{id}/quarantine/release": {Module: "shell", Resolve: pathAgent("id")},
 		// Several named endpoints, never the fleet: each is checked as if
 		// it were quarantined on its own.
-		"POST /api/quarantine/bulk":    {Module: "shell", Resolve: bodyAgentsRequired("agent_ids")},
+		"POST /api/quarantine/bulk": {Module: "shell", Resolve: bodyAgentsRequired("agent_ids")},
+		// A wake sends magic packets from relays on the targets' subnets;
+		// the targets must be in the requester's management rights (a
+		// group is narrowed to them) and relays are chosen only among
+		// endpoints they manage (wake_api.go). No module: nothing runs on
+		// an endpoint, so there is no action group or approval to apply.
+		"POST /api/wake":               {Resolve: resolveWake, NarrowField: "agent_ids"},
+		"POST /api/wake/preview":       {Resolve: resolveWake, NarrowField: "agent_ids"},
 		"POST /api/agents/{id}/update": {Module: "deploy", Resolve: pathAgent("id")},
 		// Intune restarts or syncs the endpoint: an act on it, gated like one.
 		"POST /api/agents/{id}/intune/{action}": {Module: "deploy", Resolve: pathAgent("id")},

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -26,9 +27,23 @@ import (
 // every time this runs, not a frozen host list, so a schedule stays
 // correct as the fleet's exposure changes); otherwise os/site.
 func (s *Server) resolvePatchTargets(ctx context.Context, os, site, agentID, vulnID string) ([]store.AgentRecord, error) {
+	return s.resolvePatchTargetsWith(ctx, os, site, agentID, vulnID, false)
+}
+
+// resolvePatchTargetsWith is resolvePatchTargets, optionally keeping
+// offline endpoints: what a schedule that wakes its targets first needs
+// to know it should wake.
+func (s *Server) resolvePatchTargetsWith(ctx context.Context, os, site, agentID, vulnID string, includeOffline bool) ([]store.AgentRecord, error) {
 	agents, err := s.store.ListAgents(ctx, s.staleAfter())
 	if err != nil {
 		return nil, err
+	}
+	if includeOffline {
+		for i := range agents {
+			// Only the filter below reads Online; a managed endpoint that
+			// is merely asleep counts as a target.
+			agents[i].Online = agents[i].Online || agents[i].Managed
+		}
 	}
 
 	if agentID != "" {
@@ -384,6 +399,9 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 		return
 	}
 	for _, sched := range due {
+		if s.patchScheduleWaking(ctx, sched) {
+			continue
+		}
 		agents, err := s.resolvePatchTargets(ctx, sched.TargetOS, sched.TargetSite, sched.TargetAgent, sched.TargetVulnID)
 		if err != nil {
 			s.logger.Warn("resolve patch schedule targets failed", "schedule", sched.Name, "error", err)
@@ -537,4 +555,86 @@ func (s *Server) firePatchScheduleRollout(ctx context.Context, sched store.Patch
 	}
 	mark()
 	s.logger.Info("patch schedule fired as a rollout", "schedule", sched.Name, "target", targetDesc, "rollout", r.ID, "plan", plan.Name)
+}
+
+// patchScheduleWaking is the wake-first step of a schedule with
+// WakeMinutes set. At a firing it wakes the schedule's offline targets
+// and holds the firing (the schedule stays due) for WakeMinutes; it
+// returns true while the firing should wait. Once the wait is over, or
+// when nothing needed waking, the firing goes ahead as usual and patches
+// whatever is online then. The wake acts as the schedule's author, within
+// their management rights and only if they may still wake endpoints.
+func (s *Server) patchScheduleWaking(ctx context.Context, sched store.PatchSchedule) bool {
+	if sched.WakeMinutes <= 0 {
+		return false
+	}
+	if sched.WakeStartedAt != nil {
+		return time.Since(*sched.WakeStartedAt) < time.Duration(sched.WakeMinutes)*time.Minute
+	}
+	all, err := s.resolvePatchTargetsWith(ctx, sched.TargetOS, sched.TargetSite, sched.TargetAgent, sched.TargetVulnID, true)
+	if err != nil {
+		s.logger.Warn("resolve patch schedule wake targets failed", "schedule", sched.Name, "error", err)
+		return false
+	}
+	all = filterToAgents(all, sched.TargetAgents)
+	online, err := s.store.ListAgents(ctx, s.staleAfter())
+	if err != nil {
+		return false
+	}
+	isOnline := map[string]bool{}
+	for _, a := range online {
+		isOnline[a.AgentID] = a.Online
+	}
+	var offline []string
+	for _, a := range all {
+		if !isOnline[a.AgentID] {
+			offline = append(offline, a.AgentID)
+		}
+	}
+	if len(offline) == 0 {
+		return false
+	}
+	pctx, ok := s.endpointActionPrincipal(ctx, sched.CreatedBy)
+	if !ok {
+		return false // the firing pauses the schedule with the reason
+	}
+	if u := auth.CurrentUser(pctx); s.auth != nil {
+		if can, err := s.auth.HasPermission(pctx, u, auth.PermEndpointsWake); err != nil || !can {
+			s.logger.Info("patch schedule not waking targets: its author may no longer wake endpoints", "schedule", sched.Name)
+			return false
+		}
+	}
+	kept, _, err := s.narrowTargets(pctx, "", offline)
+	if err != nil || len(kept) == 0 {
+		return false
+	}
+	if len(kept) > wakeMaxTargets {
+		kept = kept[:wakeMaxTargets]
+	}
+	req := wakeRequest{RelaysPerTarget: wakeDefaultRelays, WaitMinutes: min(sched.WakeMinutes, int(wakeMaxWait/time.Minute))}
+	run, targets, err := s.wake(pctx, sched.CreatedBy, "patch_schedule", kept, req)
+	if err != nil {
+		s.logger.Warn("patch schedule wake failed; patching what is online", "schedule", sched.Name, "error", err)
+		return false
+	}
+	sent := 0
+	for _, t := range targets {
+		if t.Status == store.WakeSent || t.Status == store.WakeWoke {
+			sent++
+		}
+	}
+	if sent == 0 {
+		// Nothing could be woken (the run says why): waiting would only
+		// delay patching what is online.
+		s.logger.Info("patch schedule could not wake any offline target; patching what is online", "schedule", sched.Name, "wake_run", run.ID)
+		return false
+	}
+	now := time.Now().UTC()
+	if err := s.store.SetPatchScheduleWakeStarted(ctx, sched.ID, &now); err != nil {
+		s.logger.Warn("mark patch schedule waking failed; patching what is online", "schedule", sched.Name, "error", err)
+		return false
+	}
+	s.logger.Info("patch schedule woke its offline targets first", "schedule", sched.Name,
+		"targets", len(kept), "sent", sent, "wake_run", run.ID, "patch_in_minutes", sched.WakeMinutes)
+	return true
 }

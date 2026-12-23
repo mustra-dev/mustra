@@ -654,6 +654,14 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 		go a.collectAndPublishSensor(context.WithoutCancel(ctx), proto.SensorProcesses,
 			func(ctx context.Context) (any, error) { return collectProcesses(ctx) })
 		return proto.AgentCommandResult{OK: true, Output: out}
+	case "wake_on_lan":
+		// Relay a Wake-on-LAN for machines asleep on this endpoint's own
+		// subnets (wake.go); fast, so answered in the reply.
+		res := a.wakeRelay().run(ctx, cmd.Wake)
+		if res.Wake != nil {
+			a.logger.Info("wake-on-lan relayed", "targets", len(res.Wake.Targets), "detail", res.Output)
+		}
+		return res
 	case "net_boot_once":
 		// OS provisioning's reimage: boot from the network once, then
 		// restart. The server has armed this machine's MAC and a second

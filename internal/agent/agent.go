@@ -80,6 +80,11 @@ type Agent struct {
 	// change.
 	noRemoteCode bool
 
+	// wake relays Wake-on-LAN for the server (wake.go); its rate window
+	// lives as long as the agent.
+	wakeOnce sync.Once
+	wake     *wakeRelay
+
 	deployMu sync.Mutex
 	jitMu    sync.Mutex
 	// quarantineMu serialises quarantine changes (quarantine.go); held for

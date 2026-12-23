@@ -20,6 +20,7 @@ Every endpoint has a page with everything mustra knows about it, and the actions
 
 The buttons at the top depend on your permissions and on how the endpoint was enrolled:
 
+- **Wake** appears while the endpoint is offline: online endpoints on its network send it a Wake-on-LAN packet. The page then shows the last wake and its outcome. See [Wake-on-LAN](wake-on-lan.md).
 - **Jump** (**Deploy software and run actions**, `deploy.manage`) lists every way in: remote desktop (RDP, VNC or SSH by operating system, when remote access is set up), **Shadow session (view)** and **Shadow session (control)** on Windows, which join the signed-in user's own session after Windows asks them, and **PowerShell** or **Shell**, a recorded shell session through the agent. See [Direct Connect and remote desktop](remote-access.md).
 - **Deploy** offers **Apply patches…** (**Manage patches**, `patches.manage`) to install this endpoint's pending updates, and **Action package…** or **Software package…** (`deploy.manage`), which hand this endpoint to the Deploy page to set up the run.
 - **Processes → Kill** (`deploy.manage`) stops a process. mustra checks the process name again before killing it, so a reused process ID is never hit by mistake.
