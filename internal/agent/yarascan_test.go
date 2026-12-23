@@ -52,7 +52,7 @@ func TestScanYaraFindsAndBounds(t *testing.T) {
 	scanYara(context.Background(), job, rules, &report)
 	got := map[string]proto.YaraFileMatch{}
 	for _, m := range report.Matches {
-		got[strings.TrimPrefix(m.Path, dir)] = m
+		got[filepath.ToSlash(strings.TrimPrefix(m.Path, dir))] = m
 	}
 	for _, want := range []string{"/sub/eicar.com", "/sub/deeper/x.txt", "/glob/one.ps1"} {
 		m, ok := got[want]
