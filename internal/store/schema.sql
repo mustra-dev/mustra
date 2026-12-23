@@ -3757,3 +3757,75 @@ CREATE TABLE IF NOT EXISTS evidence_events (
     source_ip   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_evidence_events ON evidence_events (evidence_id, at);
+-- Detection rules: YARA and Sigma rules imported by an operator
+-- (internal/yara, internal/sigma). One row per rule, even when a file
+-- held many. source is the rule's own text, re-validated on every save.
+-- YARA rules run on endpoints, on demand and, with scan_on_change, when
+-- integrity monitoring reports a file was written; Sigma rules are
+-- evaluated by the server on every process, file and recorder event of
+-- their logsource. hit_count and last_hit_at are kept on the rule so the
+-- list can show them without counting findings.
+CREATE TABLE IF NOT EXISTS detection_rules (
+    id             TEXT PRIMARY KEY,
+    kind           TEXT NOT NULL,                    -- yara | sigma
+    name           TEXT NOT NULL,
+    source         TEXT NOT NULL,
+    severity       TEXT NOT NULL DEFAULT 'warning',  -- info | warning | critical
+    tags           TEXT[] NOT NULL DEFAULT '{}',
+    description    TEXT NOT NULL DEFAULT '',
+    logsource      TEXT NOT NULL DEFAULT '',          -- sigma: the category it reads
+    enabled        BOOLEAN NOT NULL DEFAULT true,
+    scan_on_change BOOLEAN NOT NULL DEFAULT false,    -- yara: scan files integrity monitoring saw written
+    hit_count      BIGINT NOT NULL DEFAULT 0,
+    last_hit_at    TIMESTAMPTZ,
+    created_by     TEXT NOT NULL DEFAULT '',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (kind, name)
+);
+
+-- A finding is one rule on one endpoint for one thing: a YARA rule per
+-- file and content hash (a changed file is a new finding), a Sigma rule
+-- per endpoint with a count, like a signal.
+CREATE TABLE IF NOT EXISTS rule_findings (
+    id            TEXT PRIMARY KEY,
+    rule_id       TEXT NOT NULL REFERENCES detection_rules(id) ON DELETE CASCADE,
+    agent_id      TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    matched_value TEXT NOT NULL DEFAULT '',
+    context       TEXT NOT NULL DEFAULT '',
+    detail        JSONB NOT NULL DEFAULT '{}',
+    count         BIGINT NOT NULL DEFAULT 1,
+    first_seen    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    acknowledged  BOOLEAN NOT NULL DEFAULT false,
+    UNIQUE (rule_id, agent_id, matched_value)
+);
+CREATE INDEX IF NOT EXISTS idx_rule_findings_seen ON rule_findings (last_seen DESC);
+
+-- One YARA scan on one endpoint: what was asked, and what came back.
+CREATE TABLE IF NOT EXISTS yara_scans (
+    id            TEXT PRIMARY KEY,
+    agent_id      TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    paths         TEXT[] NOT NULL DEFAULT '{}',
+    rule_ids      TEXT[] NOT NULL DEFAULT '{}',
+    origin        TEXT NOT NULL DEFAULT 'manual',     -- manual | file_change
+    requested_by  TEXT NOT NULL DEFAULT '',
+    requested_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    status        TEXT NOT NULL DEFAULT 'dispatched', -- dispatched | queued | finished | cancelled | failed
+    finished_at   TIMESTAMPTZ,
+    files_scanned INT NOT NULL DEFAULT 0,
+    files_skipped INT NOT NULL DEFAULT 0,
+    bytes_scanned BIGINT NOT NULL DEFAULT 0,
+    matches       INT NOT NULL DEFAULT 0,
+    truncated     BOOLEAN NOT NULL DEFAULT false,
+    error         TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_yara_scans_requested ON yara_scans (requested_at DESC);
+
+-- What Sigma rules read on a process start beyond name and command line;
+-- empty from agents up to 1.7.2.
+ALTER TABLE process_events ADD COLUMN IF NOT EXISTS exe TEXT NOT NULL DEFAULT '';
+ALTER TABLE process_events ADD COLUMN IF NOT EXISTS cwd TEXT NOT NULL DEFAULT '';
+ALTER TABLE process_events ADD COLUMN IF NOT EXISTS parent_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE process_events ADD COLUMN IF NOT EXISTS parent_exe TEXT NOT NULL DEFAULT '';
+ALTER TABLE process_events ADD COLUMN IF NOT EXISTS parent_cmdline TEXT NOT NULL DEFAULT '';

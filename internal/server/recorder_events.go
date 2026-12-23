@@ -91,6 +91,11 @@ func (s *Server) handleRecorderEvents(ctx context.Context, batch proto.RecorderB
 		if hit := s.matchSignals(ctx, batch.AgentID, ev.Kind, fields, ev.Summary, max(ev.Count, 1)); hit != "" {
 			row.MatchedSignal = hit
 		}
+		if sev, ok := recorderSigmaEvent(ev.Kind, fields); ok {
+			if hit := s.matchSigmaRules(ctx, batch.AgentID, sev, ev.Summary, max(ev.Count, 1)); hit != "" && row.MatchedSignal == "" {
+				row.MatchedSignal = hit
+			}
+		}
 		rows = append(rows, row)
 	}
 	rows = append(rows, suppressedRecorderRows(batch)...)

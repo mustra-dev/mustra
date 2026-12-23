@@ -91,6 +91,7 @@ func (s *Server) handleProcessEvents(ctx context.Context, batch proto.ProcessEve
 			AgentID: batch.AgentID, PID: ev.PID, PPID: ev.PPID, Name: ev.Name,
 			Cmdline: ev.Cmdline, Username: ev.Username, At: ev.At,
 			Source: batch.Source, Kind: "start", Count: max(ev.Count, 1),
+			Exe: ev.Exe, Cwd: ev.Cwd, ParentName: ev.ParentName, ParentExe: ev.ParentExe, ParentCmdline: ev.ParentCmdline,
 		}
 		for _, ioc := range nameIOCs {
 			// Exact on the name, matching the hunt's matcher: a substring
@@ -110,6 +111,9 @@ func (s *Server) handleProcessEvents(ctx context.Context, batch proto.ProcessEve
 		}
 		if sig := s.matchSignals(ctx, batch.AgentID, "process", processFields(ev), what, max(ev.Count, 1)); sig != "" && row.MatchedIOC == "" {
 			row.MatchedIOC = sig
+		}
+		if rule := s.matchSigmaRules(ctx, batch.AgentID, processSigmaEvent(ev), what, max(ev.Count, 1)); rule != "" && row.MatchedIOC == "" {
+			row.MatchedIOC = rule
 		}
 		rows = append(rows, row)
 	}

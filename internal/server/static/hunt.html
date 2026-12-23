@@ -32,6 +32,26 @@
   .ev-wrap { white-space: normal; overflow-wrap: anywhere; }
   .ev-fail { white-space: normal; min-width: 170px; max-width: 210px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .ev-what { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rule-src { width: 100%; min-height: 220px; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; padding: 10px 12px;
+              border-radius: var(--radius-md); border: 1px solid var(--border-input); background: var(--input-bg); color: var(--text);
+              tab-size: 2; resize: vertical; }
+  .rule-src.sample { min-height: 90px; }
+  .rule-feedback { list-style: none; margin: 10px 0 0; padding: 0; font-size: 12.5px; }
+  .rule-feedback li { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--border); }
+  .rule-feedback li:last-child { border-bottom: 0; }
+  .rule-feedback .pos { font-family: var(--mono); font-size: var(--fs-meta); color: var(--text-muted); white-space: nowrap; }
+  .rule-feedback button.pos { background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline dotted; }
+  .rule-feedback .bad { color: var(--off); font-weight: 600; }
+  .rule-feedback .good { color: var(--ok); font-weight: 600; }
+  .hit-strings { margin: 4px 0 0; padding: 0; list-style: none; font-family: var(--mono); font-size: var(--fs-meta); color: var(--text-muted); }
+  .hit-strings li { word-break: break-all; }
+  .rule-what { max-width: 560px; white-space: normal; overflow-wrap: anywhere; }
+  .test-hits { list-style: none; margin: 8px 0 0; padding: 0; }
+  .test-hits li { padding: 7px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+  .test-hits li:last-child { border-bottom: 0; }
+  .rule-name { min-width: 200px; max-width: 280px; white-space: normal; overflow-wrap: anywhere; }
+  .rule-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 16px; align-items: start; }
+  @media (max-width: 1100px) { .rule-grid { grid-template-columns: 1fr; } }
   .scope-note { border-left: 3px solid var(--accent); background: var(--surface-2); border-radius: 0 var(--radius-md) var(--radius-md) 0;
                 padding: 10px 13px; font-size: 12.5px; line-height: 1.55; margin-bottom: 14px; }
   .q-pill { font-size: var(--fs-meta); font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
@@ -90,6 +110,129 @@
             <tbody id="sigf-body"><tr><td class="empty" colspan="8">loading…</td></tr></tbody>
           </table>
         </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header"><h2>Rule findings</h2><span class="scan-status" id="rulef-status"></span></div>
+        <div class="scope-note">
+          Hits from imported <b>YARA</b> rules (file contents, scanned on the endpoint) and <b>Sigma</b> rules (process, file,
+          network, DNS and registry events, evaluated as they arrive). A YARA finding is one rule on one file version;
+          a Sigma finding is one rule on one endpoint, counted. Acknowledging hides a row until the rule fires there again.
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Rule</th><th>Endpoint</th><th>What matched</th><th>Hits</th><th>First seen</th><th>Last seen</th><th>Action</th></tr></thead>
+            <tbody id="rulef-body"><tr><td class="empty" colspan="7">loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="module-section" id="section-rules" hidden>
+      <div class="stat-tiles" id="rules-tiles"></div>
+      <div class="panel">
+        <div class="panel-header"><h2>Detection rules</h2><span class="scan-status" id="rules-status"></span></div>
+        <div class="scope-note">
+          Import <b>YARA</b> rules to scan files on endpoints, and <b>Sigma</b> rules to match the events mustra already
+          collects. Every hit becomes a finding, a notification and an alert to your integrations. Rules are checked
+          when they are imported: a rule using something mustra cannot evaluate (a YARA module, a Sigma logsource it
+          does not collect) is refused with the line and column, never loaded to fail silently.
+        </div>
+        <div class="panel-actions u-mb-8">
+          <button class="tiny active" data-rkind="">All</button>
+          <button class="tiny" data-rkind="yara">YARA</button>
+          <button class="tiny" data-rkind="sigma">Sigma</button>
+        </div>
+        <div class="table-scroll">
+          <table id="rules-table">
+            <thead><tr><th>Name</th><th>Kind</th><th>Severity</th><th>Reads</th><th>Tags</th><th class="num">Hits</th><th>Last hit</th><th>State</th><th>Action</th></tr></thead>
+            <tbody id="rules-body"><tr><td class="empty" colspan="9">loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="rule-grid">
+        <div class="panel">
+          <div class="panel-header"><h2 id="re-title">Import rules</h2><span class="scan-status" id="re-status"></span></div>
+          <p class="hint" id="re-hint">Paste a YARA file or Sigma rules (several documents separated by <code>---</code>), or load files.
+            Each rule is stored on its own; importing a rule with an existing name updates it.</p>
+          <div class="form-grid">
+            <div class="field"><label for="re-kind">Kind</label><select id="re-kind">
+              <option value="">Detect from the text</option><option value="yara">YARA</option><option value="sigma">Sigma</option></select></div>
+            <div class="field"><label for="re-severity">Severity when the rule states none</label><select id="re-severity">
+              <option value="info">Info</option><option value="warning" selected>Warning</option><option value="critical">Critical</option></select></div>
+            <div class="field" id="re-file-field"><label for="re-file">Load from files</label><input type="file" id="re-file" multiple accept=".yar,.yara,.yml,.yaml,.txt,.rule,.rules"></div>
+          </div>
+          <div class="form-grid" id="re-meta" hidden>
+            <div class="field"><label for="re-tags">Tags (comma-separated)</label><input id="re-tags"></div>
+            <div class="field"><label for="re-description">Description</label><input id="re-description"></div>
+          </div>
+          <label for="re-source" class="u-fs-meta u-c-text-muted">Rule source</label>
+          <textarea id="re-source" class="rule-src" spellcheck="false" placeholder="rule Example : tag {&#10;  strings:&#10;    $a = &quot;suspicious&quot; nocase&#10;  condition:&#10;    $a&#10;}"></textarea>
+          <ul class="rule-feedback" id="re-feedback" aria-live="polite"></ul>
+          <div class="checks u-mt-12">
+            <label><input type="checkbox" id="re-enabled" checked> Enabled</label>
+            <label title="YARA only: scan each file integrity monitoring reports created or written, on that endpoint"><input type="checkbox" id="re-onchange"> Scan files when integrity monitoring sees them change (YARA)</label>
+            <label id="re-skip-label"><input type="checkbox" id="re-skip"> Import the valid rules and skip refused ones</label>
+          </div>
+          <div class="panel-actions">
+            <button class="primary" id="re-save">Import</button>
+            <button id="re-validate">Validate</button>
+            <button id="re-cancel">Clear</button>
+            <span class="scan-status" id="re-save-status"></span>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header"><h2>Test</h2></div>
+          <p class="hint">Runs the rule in the editor without saving it or recording anything.</p>
+          <div id="rt-yara">
+            <label for="rt-sample" class="u-fs-meta u-c-text-muted">YARA: sample text to scan</label>
+            <textarea id="rt-sample" class="rule-src sample" spellcheck="false" placeholder="Paste text, or load a file below"></textarea>
+            <div class="form-grid u-mt-4"><div class="field"><label for="rt-file">…or a sample file (up to 4 MiB)</label><input type="file" id="rt-file"></div></div>
+          </div>
+          <div id="rt-sigma">
+            <label for="rt-event" class="u-fs-meta u-c-text-muted">Sigma: a sample event, by Sigma field name (JSON)</label>
+            <textarea id="rt-event" class="rule-src sample" spellcheck="false">{"Image": "/usr/bin/bash", "CommandLine": "bash -c 'echo mustra-sigma-test'", "User": "root"}</textarea>
+            <div class="checks u-mt-4"><label><input type="checkbox" id="rt-recent" checked> Also run over the last 1,000 stored events of its logsource</label></div>
+          </div>
+          <div class="panel-actions"><button id="rt-run">Run test</button><span class="scan-status" id="rt-status"></span></div>
+          <div id="rt-out" class="u-mt-10"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header"><h2>Scan endpoints with YARA</h2><span class="scan-status" id="ys-status"></span></div>
+        <p class="hint" id="ys-limits">Each endpoint walks the paths you give at background priority, one scan at a time, and reports
+          which files matched with their SHA-256 and the matched strings.</p>
+        <div class="form-grid">
+          <div class="field u-gc-full"><label for="ys-paths">Paths, directories or globs (one per line)</label>
+            <textarea id="ys-paths" class="rule-src sample" spellcheck="false" placeholder="/tmp&#10;/home/*/Downloads&#10;C:\Users\Public"></textarea></div>
+          <div class="field"><label for="ys-agents">Endpoints</label><select id="ys-agents" multiple size="6" aria-label="Endpoints"></select>
+            <small class="hint u-d-block u-mt-4">Nothing selected means every online endpoint you manage.</small></div>
+          <div class="field"><label for="ys-rules">Rules</label><select id="ys-rules" multiple size="6" aria-label="Rules"></select>
+            <small class="hint u-d-block u-mt-4">Nothing selected means every enabled YARA rule.</small></div>
+          <div class="field"><label for="ys-exclude">Skip directories (comma-separated)</label><input id="ys-exclude" placeholder="node_modules, .git">
+            <label for="ys-budget" class="u-mt-12">Time budget per endpoint (seconds)</label><input id="ys-budget" type="number" min="10" max="1800" value="300"></div>
+        </div>
+        <div class="panel-actions"><button class="primary" id="ys-go">Start scan</button><span class="scan-status" id="ys-go-status"></span></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header"><h2>Recent scans</h2><button class="tiny" id="ys-refresh">Refresh</button></div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Requested</th><th>Endpoint</th><th>Origin</th><th>Paths</th><th>Status</th><th class="num">Files</th><th class="num">Matches</th><th>Action</th></tr></thead>
+            <tbody id="ys-body"><tr><td class="empty" colspan="8">loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header"><h2>What Sigma rules can read</h2></div>
+        <p class="hint">Sigma field names and the mustra event field each is read from. A rule naming any other field, or another
+          logsource, is refused at import.</p>
+        <div id="sigma-map"></div>
       </div>
     </div>
 
@@ -313,11 +456,13 @@ document.addEventListener("mustra:user", (e) => {
     { hash: "activity", label: "Live Activity" },
     { hash: "indicators", label: "Indicators" },
     { hash: "signals", label: "Signals" },
+    { hash: "rules", label: "Rules" },
     { hash: "quarantine", label: "Quarantine" },
     ...(canCollect ? [{ hash: "evidence", label: "Evidence" }] : []),
   ]);
   loadQuarantined();
   if (canCollect) initEvidence();
+  initRules();
   document.querySelectorAll("#act-kinds [data-kind]").forEach(b => b.addEventListener("click", () => {
     actKind = b.dataset.kind;
     document.querySelectorAll("#act-kinds [data-kind]").forEach(x => x.classList.toggle("active", x === b));
@@ -326,6 +471,7 @@ document.addEventListener("mustra:user", (e) => {
   }));
   loadSignals();
   loadSignalFindings();
+  loadRuleFindings();
   renderPageHead("hunt-page-head", "/hunt", { title: "Threat Response",
     sub: "What mustra is looking for, and where it has been seen." });
   renderQuickLinks("hunt-quick-links", "/hunt", e.detail, [
@@ -1011,6 +1157,387 @@ async function showEvidence(id) {
     const del = wrap.querySelector("#evd-del");
     if (del) del.addEventListener("click", async () => { if (await deleteEvidence(e.id)) wrap.remove(); });
   });
+}
+
+// --- detection rules (YARA and Sigma) ---------------------------------------
+let rulesList = [], ruleKindFilter = "", editingRule = null, editorKind = "", yaraLimitsInfo = null;
+const jsonPost = (url, body, method) => fetch(url, { method: method || "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+function ruleKindBadge(kind) {
+  return `<span class="kind-badge">${escapeHtml(kind === "yara" ? "YARA" : "Sigma")}</span>`;
+}
+
+function initRules() {
+  document.querySelectorAll("[data-rkind]").forEach(b => b.addEventListener("click", () => {
+    ruleKindFilter = b.dataset.rkind;
+    document.querySelectorAll("[data-rkind]").forEach(x => x.classList.toggle("active", x === b));
+    renderRules();
+  }));
+  const src = document.getElementById("re-source");
+  let t = null;
+  src.addEventListener("input", () => { clearTimeout(t); t = setTimeout(validateEditor, 500); });
+  document.getElementById("re-kind").addEventListener("change", validateEditor);
+  document.getElementById("re-validate").addEventListener("click", validateEditor);
+  document.getElementById("re-save").addEventListener("click", saveEditor);
+  document.getElementById("re-cancel").addEventListener("click", () => editRule(null));
+  document.getElementById("re-file").addEventListener("change", async (e) => {
+    const files = [...e.target.files];
+    if (!files.length) return;
+    const texts = await Promise.all(files.map(f => f.text()));
+    // Sigma documents from several files are joined as separate documents;
+    // YARA files are simply concatenated.
+    const sigmaish = texts.some(x => /^(title|detection|logsource)\s*:/m.test(x));
+    src.value = texts.map(x => x.trim()).join(sigmaish ? "\n---\n" : "\n\n");
+    e.target.value = "";
+    validateEditor();
+  });
+  document.getElementById("rt-run").addEventListener("click", runRuleTest);
+  document.getElementById("ys-go").addEventListener("click", startYaraScan);
+  document.getElementById("ys-refresh").addEventListener("click", loadYaraScans);
+  if (!canManage) {
+    ["re-save", "re-validate", "rt-run", "ys-go"].forEach(id => { document.getElementById(id).disabled = true; });
+    document.getElementById("re-save-status").textContent = "Importing, testing and scanning need the settings.manage permission.";
+  }
+  syncEditorKind("");
+  loadRules();
+  loadYaraScans();
+  fetch("/api/agents").then(r => r.ok ? r.json() : { agents: [] }).then(d => {
+    const agents = (d.agents || d || []).filter(x => x.online).sort((x, y) => (x.hostname || "").localeCompare(y.hostname || ""));
+    document.getElementById("ys-agents").innerHTML = agents.map(x => `<option value="${escapeHtml(x.agent_id)}">${escapeHtml(x.hostname)} · ${escapeHtml(x.os)}</option>`).join("");
+  }).catch(() => {});
+}
+
+async function loadRules() {
+  const resp = await fetch("/api/hunt/rules");
+  if (!resp.ok) { document.getElementById("rules-body").innerHTML = '<tr><td class="empty" colspan="9">couldn\'t load rules</td></tr>'; return; }
+  const d = await resp.json();
+  rulesList = d.rules || [];
+  yaraLimitsInfo = d.yara_limits || null;
+  renderRules();
+  renderSigmaMap(d.sigma_categories || []);
+  const yr = rulesList.filter(r => r.kind === "yara");
+  document.getElementById("ys-rules").innerHTML = yr.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}${r.enabled ? "" : " (disabled)"}</option>`).join("");
+  if (yaraLimitsInfo) {
+    document.getElementById("ys-limits").textContent = `Each endpoint walks the paths you give at background priority, one scan at a time, and reports which files matched with their SHA-256 and the matched strings. Files over ${fmtSize(yaraLimitsInfo.max_file_bytes)} are skipped, at most ${yaraLimitsInfo.max_files.toLocaleString()} files are visited, and a scan stops after its time budget (at most ${yaraLimitsInfo.time_budget_cap_seconds / 60} minutes). /proc, /sys, /dev and /run are never walked into.`;
+  }
+}
+
+function fmtSize(n) {
+  if (n >= 1 << 20) return (n / (1 << 20)).toFixed(0) + " MiB";
+  if (n >= 1 << 10) return (n / (1 << 10)).toFixed(0) + " KiB";
+  return n + " bytes";
+}
+
+function renderRules() {
+  const list = rulesList.filter(r => !ruleKindFilter || r.kind === ruleKindFilter);
+  const yara = rulesList.filter(r => r.kind === "yara" && r.enabled).length;
+  const sig = rulesList.filter(r => r.kind === "sigma" && r.enabled).length;
+  const hits = rulesList.reduce((n, r) => n + (r.hit_count || 0), 0);
+  const onChange = rulesList.filter(r => r.kind === "yara" && r.enabled && r.scan_on_change).length;
+  document.getElementById("rules-tiles").innerHTML = [
+    { label: "YARA rules enabled", value: yara },
+    { label: "Sigma rules enabled", value: sig },
+    { label: "Scanning on file change", value: onChange },
+    { label: "Hits, all time", value: hits, cls: hits ? "off" : "ok" },
+  ].map(x => `<div class="stat-tile"><div class="stat-tile-label">${escapeHtml(x.label)}</div><div class="stat-tile-value ${escapeHtml(x.cls || "")}">${escapeHtml(x.value)}</div></div>`).join("");
+  document.getElementById("rules-status").textContent = rulesList.length ? `${rulesList.length} rule(s)` : "";
+  const body = document.getElementById("rules-body");
+  if (!list.length) {
+    body.innerHTML = `<tr><td class="empty" colspan="9">${rulesList.length ? "No rules of this kind." : "No rules yet. Paste or load a YARA or Sigma file below."}</td></tr>`;
+    return;
+  }
+  body.innerHTML = list.map(r => `<tr class="${r.enabled ? "" : "muted"}">
+    <td><div class="rule-name"><b>${escapeHtml(r.name)}</b>${r.description ? `<div class="hint u-m-2-0-0">${escapeHtml(r.description)}</div>` : ""}</div></td>
+    <td>${ruleKindBadge(r.kind)}</td>
+    <td>${sevPill(r.severity)}</td>
+    <td class="u-fs-meta">${r.kind === "sigma" ? escapeHtml(r.logsource) : (r.scan_on_change ? "files · on change" : "files · on demand")}</td>
+    <td class="u-fs-meta u-c-text-muted">${escapeHtml((r.tags || []).join(", ") || "—")}</td>
+    <td class="num" data-sort="${escapeHtml(r.hit_count || 0)}">${escapeHtml(r.hit_count || 0)}</td>
+    <td data-sort="${escapeHtml(r.last_hit_at || "")}">${r.last_hit_at ? fmtAgo(r.last_hit_at) : "—"}</td>
+    <td>${r.enabled ? '<span class="sev-pill u-bg-ok-bg u-c-ok">enabled</span>' : '<span class="sev-pill none">disabled</span>'}</td>
+    <td class="row-actions">${canManage ? `<button class="tiny" data-rule-edit="${escapeHtml(r.id)}">edit</button>
+      <button class="tiny" data-rule-toggle="${escapeHtml(r.id)}">${r.enabled ? "disable" : "enable"}</button>
+      <button class="tiny danger" data-rule-del="${escapeHtml(r.id)}">delete</button>` : ""}</td>
+  </tr>`).join("");
+  body.querySelectorAll("[data-rule-edit]").forEach(b => b.addEventListener("click", () => editRule(rulesList.find(x => x.id === b.dataset.ruleEdit))));
+  body.querySelectorAll("[data-rule-toggle]").forEach(b => b.addEventListener("click", async () => {
+    const r = rulesList.find(x => x.id === b.dataset.ruleToggle);
+    const resp = await jsonPost(`/api/hunt/rules/${encodeURIComponent(r.id)}`, { source: r.source, severity: r.severity, tags: r.tags,
+      description: r.description, enabled: !r.enabled, scan_on_change: r.scan_on_change }, "PUT");
+    if (!resp.ok) showToast((await resp.text()).trim(), "error");
+    loadRules();
+  }));
+  body.querySelectorAll("[data-rule-del]").forEach(b => b.addEventListener("click", async () => {
+    const r = rulesList.find(x => x.id === b.dataset.ruleDel);
+    if (!confirm(`Delete the rule "${r.name}" and its findings?`)) return;
+    await fetch(`/api/hunt/rules/${encodeURIComponent(r.id)}`, { method: "DELETE" });
+    if (editingRule && editingRule.id === r.id) editRule(null);
+    loadRules(); loadRuleFindings();
+  }));
+  const dt = initDataTable(document.getElementById("rules-table"), { storageKey: "hunt-rules" });
+  if (dt) dt.refresh();
+}
+
+function syncEditorKind(kind) {
+  editorKind = kind;
+  document.getElementById("rt-yara").hidden = kind === "sigma";
+  document.getElementById("rt-sigma").hidden = kind === "yara";
+}
+
+function editRule(r) {
+  editingRule = r || null;
+  const editing = !!r;
+  document.getElementById("re-title").textContent = editing ? "Editing: " + r.name : "Import rules";
+  document.getElementById("re-hint").hidden = editing;
+  document.getElementById("re-file-field").hidden = editing;
+  document.getElementById("re-skip-label").hidden = editing;
+  document.getElementById("re-meta").hidden = !editing;
+  document.getElementById("re-kind").disabled = editing;
+  document.getElementById("re-kind").value = editing ? r.kind : "";
+  document.querySelector('label[for="re-severity"]').textContent = editing ? "Severity" : "Severity when the rule states none";
+  document.getElementById("re-severity").value = editing ? r.severity : "warning";
+  document.getElementById("re-source").value = editing ? r.source : "";
+  document.getElementById("re-tags").value = editing ? (r.tags || []).join(", ") : "";
+  document.getElementById("re-description").value = editing ? (r.description || "") : "";
+  document.getElementById("re-enabled").checked = !editing || r.enabled;
+  document.getElementById("re-onchange").checked = editing && r.scan_on_change;
+  document.getElementById("re-save").textContent = editing ? "Save rule" : "Import";
+  document.getElementById("re-save-status").textContent = "";
+  document.getElementById("re-feedback").innerHTML = "";
+  document.getElementById("rt-out").innerHTML = "";
+  syncEditorKind(editing ? r.kind : "");
+  if (editing) { validateEditor(); document.getElementById("re-title").scrollIntoView({ block: "nearest" }); }
+}
+
+// Moves the caret to a reported line and column, so an error is one
+// click from the text it is about.
+function jumpTo(line, col) {
+  const ta = document.getElementById("re-source");
+  const lines = ta.value.split("\n");
+  let idx = 0;
+  for (let i = 0; i < Math.min(line - 1, lines.length); i++) idx += lines[i].length + 1;
+  idx += Math.max(0, col - 1);
+  ta.focus();
+  ta.setSelectionRange(idx, Math.min(idx + 1, ta.value.length));
+  const lh = parseFloat(getComputedStyle(ta).lineHeight) || 18;
+  ta.scrollTop = Math.max(0, (line - 3) * lh);
+}
+
+function renderFeedback(d) {
+  const ul = document.getElementById("re-feedback");
+  const rules = d.rules || [], errors = d.errors || [];
+  const items = rules.map(r => `<li><span class="good">✓</span><span>${ruleKindBadge(r.kind)} <b>${escapeHtml(r.name)}</b>
+      ${r.logsource ? `<span class="u-c-text-muted"> reads ${escapeHtml(r.logsource)}${(r.fields || []).length ? " (" + escapeHtml(r.fields.join(", ")) + ")" : ""}</span>` : ""}
+      ${r.exists && !editingRule ? ' <span class="u-c-text-muted">· replaces the stored rule of this name</span>' : ""}</span></li>`)
+    .concat(errors.map(e => `<li><span class="bad">✕</span>
+      <button class="pos" type="button" data-line="${escapeHtml(e.line)}" data-col="${escapeHtml(e.column)}">line ${escapeHtml(e.line)}, col ${escapeHtml(e.column)}</button>
+      <span>${e.rule ? `<b>${escapeHtml(e.rule)}</b>: ` : ""}${escapeHtml(e.message)}</span></li>`));
+  ul.innerHTML = items.join("");
+  ul.querySelectorAll("button.pos").forEach(b => b.addEventListener("click", () => jumpTo(Number(b.dataset.line), Number(b.dataset.col))));
+  const st = document.getElementById("re-status");
+  st.innerHTML = errors.length
+    ? `<span class="u-c-off">${escapeHtml(errors.length)} refused</span>${rules.length ? ` · ${escapeHtml(rules.length)} valid` : ""}`
+    : (rules.length ? `<span class="u-c-ok">${escapeHtml(rules.length)} valid ${escapeHtml(d.kind === "yara" ? "YARA" : "Sigma")} rule(s)</span>` : "");
+}
+
+async function validateEditor() {
+  if (!canManage) return;
+  const text = document.getElementById("re-source").value;
+  if (!text.trim()) { document.getElementById("re-feedback").innerHTML = ""; document.getElementById("re-status").textContent = ""; syncEditorKind(editingRule ? editingRule.kind : ""); return; }
+  const resp = await jsonPost("/api/hunt/rules/validate", { kind: document.getElementById("re-kind").value, text });
+  if (!resp.ok) { document.getElementById("re-status").textContent = (await resp.text()).trim(); return; }
+  const d = await resp.json();
+  syncEditorKind(d.kind || "");
+  renderFeedback(d);
+}
+
+async function saveEditor() {
+  const status = document.getElementById("re-save-status");
+  const text = document.getElementById("re-source").value;
+  if (!text.trim()) { status.textContent = "paste or load a rule first"; return; }
+  status.textContent = "saving…";
+  let resp;
+  if (editingRule) {
+    resp = await jsonPost(`/api/hunt/rules/${encodeURIComponent(editingRule.id)}`, {
+      source: text, severity: document.getElementById("re-severity").value,
+      tags: document.getElementById("re-tags").value.split(",").map(x => x.trim()).filter(Boolean),
+      description: document.getElementById("re-description").value.trim(),
+      enabled: document.getElementById("re-enabled").checked, scan_on_change: document.getElementById("re-onchange").checked }, "PUT");
+  } else {
+    resp = await jsonPost("/api/hunt/rules/import", { kind: document.getElementById("re-kind").value, text,
+      severity: document.getElementById("re-severity").value, enabled: document.getElementById("re-enabled").checked,
+      scan_on_change: document.getElementById("re-onchange").checked, skip_invalid: document.getElementById("re-skip").checked });
+  }
+  const raw = await resp.text();
+  let d = null;
+  try { d = JSON.parse(raw); } catch (e) { /* plain-text error */ }
+  if (!resp.ok) {
+    if (d && d.errors) { renderFeedback({ kind: d.kind, rules: [], errors: d.errors }); status.innerHTML = '<span class="u-c-off">nothing saved — fix the refused rules or tick "skip refused"</span>'; }
+    else status.innerHTML = `<span class="u-c-off">${escapeHtml(raw.trim())}</span>`;
+    return;
+  }
+  if (editingRule) {
+    status.innerHTML = '<span class="u-c-ok">saved</span>';
+    editingRule = d;
+  } else {
+    const n = (d.created || []).length, u = (d.updated || []).length, refused = (d.errors || []).length;
+    status.innerHTML = `<span class="u-c-ok">${escapeHtml(n)} imported, ${escapeHtml(u)} updated</span>${refused ? ` · <span class="u-c-off">${escapeHtml(refused)} refused</span>` : ""}`;
+    if (refused) renderFeedback({ kind: d.kind, rules: [], errors: d.errors });
+  }
+  loadRules();
+}
+
+async function runRuleTest() {
+  const out = document.getElementById("rt-out"), st = document.getElementById("rt-status");
+  const text = document.getElementById("re-source").value;
+  if (!text.trim()) { st.textContent = "put a rule in the editor first"; return; }
+  const body = { kind: document.getElementById("re-kind").value || editorKind, text };
+  const kind = body.kind;
+  if (kind !== "sigma") {
+    const f = document.getElementById("rt-file").files[0];
+    if (f) {
+      if (f.size > 4 << 20) { st.textContent = "the sample file is over 4 MiB"; return; }
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      body.sample_base64 = btoa(bin);
+    } else body.sample_text = document.getElementById("rt-sample").value;
+  }
+  if (kind !== "yara") {
+    const ev = document.getElementById("rt-event").value.trim();
+    if (ev) {
+      try { body.event = JSON.parse(ev); } catch (e) { st.textContent = "the sample event is not valid JSON"; return; }
+    }
+    body.recent = document.getElementById("rt-recent").checked;
+  }
+  st.textContent = "testing…";
+  const resp = await jsonPost("/api/hunt/rules/test", body);
+  if (!resp.ok) { st.textContent = ""; out.innerHTML = `<div class="scope-note">${escapeHtml((await resp.text()).trim())}</div>`; return; }
+  const d = await resp.json();
+  st.textContent = "";
+  syncEditorKind(d.kind || "");
+  let html = "";
+  if ((d.errors || []).length) html += `<p class="hint u-c-off">${escapeHtml(d.errors.length)} rule(s) refused; see the editor.</p>`;
+  if (d.kind === "yara") {
+    const m = d.yara || [];
+    html += `<p class="hint">${escapeHtml(d.rules)} rule(s) over ${escapeHtml(fmtSize(d.sample_bytes))}: <b>${escapeHtml(m.length)} matched</b>.</p>`;
+    html += m.map(x => `<div class="scope-note"><b>${escapeHtml(x.rule)}</b>${(x.tags || []).length ? ` <span class="u-c-text-muted">${escapeHtml(x.tags.join(" "))}</span>` : ""}
+      <ul class="hit-strings">${(x.strings || []).map(s => `<li>${escapeHtml(s.id)} @ ${escapeHtml(s.offset)}: ${escapeHtml(s.data)}</li>`).join("")}</ul></div>`).join("");
+  } else if (d.kind === "sigma") {
+    const em = d.sigma_event_matches || [];
+    if (body.event) html += `<p class="hint">Sample event: <b>${em.length ? "matched " + escapeHtml(em.join(", ")) : "no rule matched"}</b>.</p>`;
+    if (body.recent) {
+      const hits = d.hits || [];
+      html += `<p class="hint">Scanned ${escapeHtml(d.scanned)} stored event(s); <b>${escapeHtml(hits.length)} would have matched</b>.</p>`;
+      // A list, not a table: the test pane is narrow and the event text is long.
+      if (hits.length) html += `<ul class="test-hits">` +
+        hits.map(h => `<li><div class="u-fs-meta u-c-text-muted">${fmtAgo(h.at)} · ${escapeHtml(h.hostname || h.agent_id)} · ${escapeHtml(h.rule)}</div><div class="ioc-value">${escapeHtml(h.summary)}</div></li>`).join("") + "</ul>";
+    }
+  }
+  out.innerHTML = html;
+}
+
+async function startYaraScan() {
+  const st = document.getElementById("ys-go-status");
+  const paths = document.getElementById("ys-paths").value.split("\n").map(x => x.trim()).filter(Boolean);
+  if (!paths.length) { st.textContent = "name at least one path"; return; }
+  const agentIDs = [...document.getElementById("ys-agents").selectedOptions].map(o => o.value);
+  if (!agentIDs.length && !confirm("No endpoint is selected: scan every online endpoint you manage?")) return;
+  const body = { paths, agent_ids: agentIDs, rule_ids: [...document.getElementById("ys-rules").selectedOptions].map(o => o.value),
+    exclude: document.getElementById("ys-exclude").value.split(",").map(x => x.trim()).filter(Boolean),
+    time_budget_seconds: Number(document.getElementById("ys-budget").value) || 300 };
+  st.textContent = "sending…";
+  const resp = await jsonPost("/api/hunt/rules/scan", body);
+  if (!resp.ok) { st.innerHTML = `<span class="u-c-off">${escapeHtml((await resp.text()).trim())}</span>`; return; }
+  const d = await resp.json();
+  const failed = (d.scans || []).filter(x => x.status === "failed");
+  st.innerHTML = `<span class="u-c-ok">${escapeHtml(d.dispatched)} scan(s) started</span>` +
+    (failed.length ? ` · <span class="u-c-off">${escapeHtml(failed.length)} failed: ${escapeHtml(failed.map(x => (x.hostname || x.agent_id) + " — " + x.error).join("; "))}</span>` : "");
+  loadYaraScans();
+  pollYaraScans(0);
+}
+
+function pollYaraScans(n) {
+  if (n > 60) return;
+  setTimeout(async () => {
+    const busy = await loadYaraScans();
+    if (busy) pollYaraScans(n + 1); else { loadRuleFindings(); loadRules(); }
+  }, 3000);
+}
+
+const SCAN_STATUS = { dispatched: "running", queued: "queued", finished: "finished", cancelled: "cancelled", failed: "failed" };
+async function loadYaraScans() {
+  const resp = await fetch("/api/hunt/rule-scans?limit=50");
+  if (!resp.ok) return false;
+  const scans = (await resp.json()).scans || [];
+  const body = document.getElementById("ys-body");
+  const busy = scans.some(x => !x.finished_at && x.status !== "failed");
+  document.getElementById("ys-status").textContent = busy ? "scans running…" : "";
+  if (!scans.length) { body.innerHTML = '<tr><td class="empty" colspan="8">No scans yet.</td></tr>'; return false; }
+  body.innerHTML = scans.map(x => {
+    const cls = x.status === "failed" ? "security" : (x.status === "finished" ? "u-bg-ok-bg u-c-ok" : "none");
+    const files = x.finished_at ? `${escapeHtml(x.files_scanned)}${x.files_skipped ? ` <span class="u-c-text-muted">+${escapeHtml(x.files_skipped)} skipped</span>` : ""}` : "—";
+    return `<tr>
+      <td data-sort="${escapeHtml(x.requested_at)}">${fmtAgo(x.requested_at)}<div class="u-fs-meta u-c-text-muted">${escapeHtml(x.requested_by)}</div></td>
+      <td><a href="/endpoint/${escapeHtml(x.agent_id)}">${escapeHtml(x.hostname || x.agent_id)}</a></td>
+      <td>${escapeHtml(x.origin === "file_change" ? "file change" : "manual")}</td>
+      <td class="ioc-value u-maxw-340">${escapeHtml((x.paths || []).join(", "))}</td>
+      <td><span class="sev-pill ${cls}">${escapeHtml(SCAN_STATUS[x.status] || x.status)}</span>${x.truncated ? ' <span class="kind-badge" title="stopped at a limit (time, files or matches)">partial</span>' : ""}
+        ${x.error ? `<div class="u-fs-meta u-c-off">${escapeHtml(x.error)}</div>` : ""}</td>
+      <td class="num">${/* safe-html: escaped numbers and fixed markup */ files}</td>
+      <td class="num">${x.finished_at ? escapeHtml(x.matches) : "—"}</td>
+      <td>${canManage && !x.finished_at && x.status !== "failed" ? `<button class="tiny danger" data-scan-cancel="${escapeHtml(x.id)}">cancel</button>` : ""}</td>
+    </tr>`;
+  }).join("");
+  body.querySelectorAll("[data-scan-cancel]").forEach(b => b.addEventListener("click", async () => {
+    const resp = await fetch(`/api/hunt/rule-scans/${encodeURIComponent(b.dataset.scanCancel)}/cancel`, { method: "POST" });
+    showToast(resp.ok ? (await resp.json()).output : (await resp.text()).trim(), resp.ok ? "" : "error");
+    pollYaraScans(0);
+  }));
+  return busy;
+}
+
+function renderSigmaMap(cats) {
+  document.getElementById("sigma-map").innerHTML = cats.map(c => `
+    <h3 class="u-mt-12">${escapeHtml(c.category)} <span class="u-fs-meta u-c-text-muted">· ${escapeHtml(c.products.join(", "))}</span></h3>
+    <p class="hint">${escapeHtml(c.source)}</p>
+    <div class="table-scroll"><table><thead><tr><th>Sigma field</th><th>mustra field</th><th>Notes</th></tr></thead><tbody>
+    ${c.fields.map(f => `<tr><td><code>${escapeHtml(f.sigma)}</code></td><td><code>${escapeHtml(f.mustra)}</code></td><td class="u-fs-meta">${escapeHtml(f.note || "")}</td></tr>`).join("")}
+    </tbody></table></div>`).join("");
+}
+
+async function loadRuleFindings() {
+  const resp = await fetch("/api/hunt/rule-findings");
+  const body = document.getElementById("rulef-body");
+  if (!resp.ok) { body.innerHTML = '<tr><td class="empty" colspan="7">couldn\'t load rule findings</td></tr>'; return; }
+  const d = await resp.json();
+  const list = d.findings || [];
+  document.getElementById("rulef-status").textContent = list.length ? `${d.outstanding || 0} open of ${list.length}` : "";
+  if (!list.length) { body.innerHTML = '<tr><td class="empty" colspan="7">No YARA or Sigma rule has matched. Import rules under Rules.</td></tr>'; return; }
+  body.innerHTML = list.map(f => {
+    const det = f.detail || {};
+    let what;
+    if (f.rule_kind === "yara") {
+      what = `<div class="ioc-value">${escapeHtml(det.path || f.matched_value)}</div>
+        <div class="u-fs-meta u-c-text-muted" title="${escapeHtml(det.sha256 || "")}">sha256 ${escapeHtml((det.sha256 || "").slice(0, 16))}…${det.size ? " · " + escapeHtml(fmtSize(det.size)) : ""}${det.origin === "file_change" ? " · seen on change" : ""}</div>
+        <ul class="hit-strings">${(det.strings || []).slice(0, 5).map(s => `<li>${escapeHtml(s.id)} @ ${escapeHtml(s.offset)}: ${escapeHtml(s.data)}</li>`).join("")}</ul>`;
+    } else {
+      what = `<div class="ioc-value u-maxw-420">${escapeHtml(f.context)}</div><div class="u-fs-meta u-c-text-muted">${escapeHtml(det.category || "")}</div>`;
+    }
+    return `<tr class="finding-row ${f.acknowledged ? "" : "open"}">
+      <td><b>${escapeHtml(f.rule_name)}</b> ${sevPill(f.rule_severity)}<div>${ruleKindBadge(f.rule_kind)}</div></td>
+      <td><a href="/endpoint/${escapeHtml(f.agent_id)}">${escapeHtml(f.hostname || f.agent_id)}</a></td>
+      <td><div class="rule-what">${/* safe-html: built above from escaped values */ what}</div></td>
+      <td class="num">${escapeHtml(f.count)}</td>
+      <td data-sort="${escapeHtml(f.first_seen)}">${fmtAgo(f.first_seen)}</td>
+      <td data-sort="${escapeHtml(f.last_seen)}">${fmtAgo(f.last_seen)}</td>
+      <td class="row-actions">${canManage ? `<button class="tiny" data-rulef-ack="${escapeHtml(f.id)}" data-val="${f.acknowledged ? "false" : "true"}">${f.acknowledged ? "reopen" : "acknowledge"}</button>` : ""}</td>
+    </tr>`;
+  }).join("");
+  body.querySelectorAll("[data-rulef-ack]").forEach(b => b.addEventListener("click", async () => {
+    await jsonPost(`/api/hunt/rule-findings/${encodeURIComponent(b.dataset.rulefAck)}/ack`, { acknowledged: b.dataset.val === "true" });
+    loadRuleFindings();
+  }));
 }
 </script>
 </body>

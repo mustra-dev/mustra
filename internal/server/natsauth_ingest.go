@@ -117,6 +117,8 @@ func normalizeSnapshotData(kind proto.SensorKind, raw json.RawMessage) (json.Raw
 		return normalizeTyped[[]proto.HotpatchStatus](raw)
 	case proto.SensorReveal:
 		return normalizeTyped[proto.RevealReport](raw)
+	case proto.SensorYara:
+		return normalizeTyped[proto.YaraScanReport](raw)
 	case proto.SensorSaaS:
 		return normalizeTyped[proto.SaaSReport](raw)
 	case proto.SensorNetSurvey:

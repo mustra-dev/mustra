@@ -58,7 +58,7 @@ func TestNoRemoteCodeRefusesEverythingNotListed(t *testing.T) {
 	}
 	// Code, and things that amount to it, must stay off the list.
 	for _, must := range []string{"run_deploy", "run_software", "run_enforce", "test_custom_sensor", "update_agent",
-		"jit_create", "trust_root", "secret_write", "cert_install", "kill_process", "reveal_scan", "notify_user", "ask_user"} {
+		"jit_create", "trust_root", "secret_write", "cert_install", "kill_process", "reveal_scan", "yara_scan", "notify_user", "ask_user"} {
 		if noRemoteCodeCommands[must] {
 			t.Errorf("%s is allowed", must)
 		}

@@ -35,6 +35,18 @@ func (s *Server) notifyRequest(ctx context.Context, severity, source, title, bod
 }
 
 func (s *Server) notifyWithActions(ctx context.Context, severity, source, title, body, link string, actions []eventAction) {
+	s.raiseNotification(ctx, severity, source, title, body, link, "", nil, actions)
+}
+
+// notifyWithDetail raises a notification whose integration event names
+// the endpoint and carries structured evidence (a detection's rule, file
+// hash, matched event), so a SIEM receiving it does not have to parse the
+// body.
+func (s *Server) notifyWithDetail(ctx context.Context, severity, source, title, body, link, agentID string, detail map[string]any) {
+	s.raiseNotification(ctx, severity, source, title, body, link, agentID, detail, nil)
+}
+
+func (s *Server) raiseNotification(ctx context.Context, severity, source, title, body, link, agentID string, extra map[string]any, actions []eventAction) {
 	n := store.Notification{
 		ID: idgen.New("ntf-"), Severity: severity, Title: title,
 		Body: body, Source: source, Link: link,
@@ -48,8 +60,12 @@ func (s *Server) notifyWithActions(ctx context.Context, severity, source, title,
 	// best-effort: a trigger that cannot start must never stop the operator
 	// being told, which is the part that always matters.
 	go s.fireEventTriggers(context.WithoutCancel(ctx), n)
+	detail := map[string]any{"source": source}
+	for k, v := range extra {
+		detail[k] = v
+	}
 	s.emitEvent(integrationEvent{Type: "alert", Title: title, Body: body, Severity: severity, Link: link,
-		Detail: map[string]any{"source": source}, Actions: actions})
+		AgentID: agentID, Detail: detail, Actions: actions})
 }
 
 // listNotificationsResponse is what GET /api/notifications answers.

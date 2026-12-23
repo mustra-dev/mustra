@@ -1,0 +1,345 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Detection rules: YARA and Sigma, one row per rule (schema.sql).
+
+const (
+	RuleKindYARA  = "yara"
+	RuleKindSigma = "sigma"
+)
+
+// DetectionRule is one imported YARA or Sigma rule.
+type DetectionRule struct {
+	ID   string `json:"id" api:"readonly"`
+	Kind string `json:"kind" api:"readonly"`
+	// Name is the YARA rule name or the Sigma title, taken from the source.
+	Name string `json:"name" api:"readonly"`
+	// Source is the rule's text: one YARA rule, or one Sigma document.
+	Source      string   `json:"source"`
+	Severity    string   `json:"severity"`
+	Tags        []string `json:"tags"`
+	Description string   `json:"description"`
+	// Logsource is the Sigma category the rule reads; empty for YARA.
+	Logsource string `json:"logsource" api:"readonly"`
+	Enabled   bool   `json:"enabled"`
+	// ScanOnChange, for a YARA rule, scans each file integrity monitoring
+	// reports created or written, on the endpoint that reported it.
+	ScanOnChange bool       `json:"scan_on_change"`
+	HitCount     int64      `json:"hit_count" api:"readonly"`
+	LastHitAt    *time.Time `json:"last_hit_at,omitempty" api:"readonly"`
+	CreatedBy    string     `json:"created_by" api:"readonly"`
+	CreatedAt    time.Time  `json:"created_at" api:"readonly"`
+	UpdatedAt    time.Time  `json:"updated_at" api:"readonly"`
+}
+
+const detectionRuleColumns = `id, kind, name, source, severity, tags, description, logsource, enabled, scan_on_change,
+	hit_count, last_hit_at, created_by, created_at, updated_at`
+
+func scanDetectionRule(row pgx.Row) (*DetectionRule, error) {
+	var r DetectionRule
+	if err := row.Scan(&r.ID, &r.Kind, &r.Name, &r.Source, &r.Severity, &r.Tags, &r.Description, &r.Logsource,
+		&r.Enabled, &r.ScanOnChange, &r.HitCount, &r.LastHitAt, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		return nil, err
+	}
+	if r.Tags == nil {
+		r.Tags = []string{}
+	}
+	return &r, nil
+}
+
+// ListDetectionRules returns every rule, or those of one kind.
+func (s *Store) ListDetectionRules(ctx context.Context, kind string) ([]DetectionRule, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+detectionRuleColumns+` FROM detection_rules
+WHERE ($1 = '' OR kind = $1) ORDER BY kind, lower(name)`, kind)
+	if err != nil {
+		return nil, fmt.Errorf("list detection rules: %w", err)
+	}
+	defer rows.Close()
+	out := []DetectionRule{}
+	for rows.Next() {
+		r, err := scanDetectionRule(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan detection rule: %w", err)
+		}
+		out = append(out, *r)
+	}
+	return out, rows.Err()
+}
+
+// GetDetectionRule returns nil when there is no such rule.
+func (s *Store) GetDetectionRule(ctx context.Context, id string) (*DetectionRule, error) {
+	r, err := scanDetectionRule(s.pool.QueryRow(ctx, `SELECT `+detectionRuleColumns+` FROM detection_rules WHERE id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get detection rule: %w", err)
+	}
+	return r, nil
+}
+
+// SaveDetectionRule inserts a rule, or replaces the one with the same
+// kind and name (re-importing a rule updates it rather than duplicating
+// it). created reports which. Counts and history are kept on replace.
+func (s *Store) SaveDetectionRule(ctx context.Context, r DetectionRule) (out *DetectionRule, created bool, err error) {
+	if r.Tags == nil {
+		r.Tags = []string{}
+	}
+	row := s.pool.QueryRow(ctx, `
+INSERT INTO detection_rules (id, kind, name, source, severity, tags, description, logsource, enabled, scan_on_change, created_by)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+ON CONFLICT (kind, name) DO UPDATE SET
+  source = EXCLUDED.source, severity = EXCLUDED.severity, tags = EXCLUDED.tags, description = EXCLUDED.description,
+  logsource = EXCLUDED.logsource, enabled = EXCLUDED.enabled, scan_on_change = EXCLUDED.scan_on_change, updated_at = now()
+RETURNING (xmax = 0), `+detectionRuleColumns,
+		r.ID, r.Kind, r.Name, r.Source, r.Severity, r.Tags, r.Description, r.Logsource, r.Enabled, r.ScanOnChange, r.CreatedBy)
+	var d DetectionRule
+	if err := row.Scan(&created, &d.ID, &d.Kind, &d.Name, &d.Source, &d.Severity, &d.Tags, &d.Description, &d.Logsource,
+		&d.Enabled, &d.ScanOnChange, &d.HitCount, &d.LastHitAt, &d.CreatedBy, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		return nil, false, fmt.Errorf("save detection rule: %w", err)
+	}
+	return &d, created, nil
+}
+
+// UpdateDetectionRule replaces an existing rule by ID. A rename that
+// collides with another rule of the same kind is an error.
+func (s *Store) UpdateDetectionRule(ctx context.Context, r DetectionRule) (*DetectionRule, error) {
+	if r.Tags == nil {
+		r.Tags = []string{}
+	}
+	out, err := scanDetectionRule(s.pool.QueryRow(ctx, `
+UPDATE detection_rules SET name = $2, source = $3, severity = $4, tags = $5, description = $6, logsource = $7,
+  enabled = $8, scan_on_change = $9, updated_at = now()
+WHERE id = $1 RETURNING `+detectionRuleColumns,
+		r.ID, r.Name, r.Source, r.Severity, r.Tags, r.Description, r.Logsource, r.Enabled, r.ScanOnChange))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("update detection rule: %w", err)
+	}
+	return out, nil
+}
+
+func (s *Store) DeleteDetectionRule(ctx context.Context, id string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM detection_rules WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("delete detection rule: %w", err)
+	}
+	return nil
+}
+
+// RuleFinding is one rule seen on one endpoint.
+type RuleFinding struct {
+	ID       string `json:"id"`
+	RuleID   string `json:"rule_id"`
+	AgentID  string `json:"agent_id"`
+	Hostname string `json:"hostname,omitempty"`
+	// MatchedValue is the file path for a YARA finding; empty for Sigma,
+	// whose findings are one per rule per endpoint.
+	MatchedValue string `json:"matched_value"`
+	Context      string `json:"context"`
+	// Detail is the evidence: for YARA the file's SHA-256, size and
+	// matched strings; for Sigma the last matching event's fields.
+	Detail       map[string]any `json:"detail"`
+	Count        int64          `json:"count"`
+	FirstSeen    time.Time      `json:"first_seen"`
+	LastSeen     time.Time      `json:"last_seen"`
+	Acknowledged bool           `json:"acknowledged"`
+	RuleName     string         `json:"rule_name,omitempty"`
+	RuleKind     string         `json:"rule_kind,omitempty"`
+	RuleSeverity string         `json:"rule_severity,omitempty"`
+}
+
+// RecordRuleFinding upserts a finding and adds count to the rule's hits.
+// It returns true when the finding is new, which is the moment worth a
+// notification. A repeat re-opens an acknowledged finding, as a signal's
+// does: acknowledging hides it until it fires there again.
+func (s *Store) RecordRuleFinding(ctx context.Context, f RuleFinding) (bool, error) {
+	detail, err := json.Marshal(f.Detail)
+	if err != nil || f.Detail == nil {
+		detail = []byte("{}")
+	}
+	count := max(f.Count, 1)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("record rule finding: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	var inserted bool
+	if err := tx.QueryRow(ctx, `
+INSERT INTO rule_findings (id, rule_id, agent_id, matched_value, context, detail, count)
+VALUES ($1,$2,$3,$4,$5,$6,$7)
+ON CONFLICT (rule_id, agent_id, matched_value) DO UPDATE SET
+  last_seen = now(), context = EXCLUDED.context, detail = EXCLUDED.detail,
+  count = rule_findings.count + EXCLUDED.count, acknowledged = false
+RETURNING (xmax = 0)`, f.ID, f.RuleID, f.AgentID, f.MatchedValue, f.Context, detail, count).Scan(&inserted); err != nil {
+		return false, fmt.Errorf("record rule finding: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE detection_rules SET hit_count = hit_count + $2, last_hit_at = now() WHERE id = $1`,
+		f.RuleID, count); err != nil {
+		return false, fmt.Errorf("count rule hit: %w", err)
+	}
+	return inserted, tx.Commit(ctx)
+}
+
+// ListRuleFindings returns findings newest first, open ones before
+// acknowledged ones; ruleID narrows to one rule.
+func (s *Store) ListRuleFindings(ctx context.Context, ruleID string, limit int) ([]RuleFinding, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 500
+	}
+	rows, err := s.pool.Query(ctx, `
+SELECT f.id, f.rule_id, f.agent_id, coalesce(a.hostname, ''), f.matched_value, f.context, f.detail, f.count,
+       f.first_seen, f.last_seen, f.acknowledged, r.name, r.kind, r.severity
+FROM rule_findings f
+JOIN detection_rules r ON r.id = f.rule_id
+LEFT JOIN agents a ON a.agent_id = f.agent_id
+WHERE ($1 = '' OR f.rule_id = $1)
+ORDER BY f.acknowledged, f.last_seen DESC
+LIMIT $2`, ruleID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list rule findings: %w", err)
+	}
+	defer rows.Close()
+	out := []RuleFinding{}
+	for rows.Next() {
+		var f RuleFinding
+		var detail []byte
+		if err := rows.Scan(&f.ID, &f.RuleID, &f.AgentID, &f.Hostname, &f.MatchedValue, &f.Context, &detail, &f.Count,
+			&f.FirstSeen, &f.LastSeen, &f.Acknowledged, &f.RuleName, &f.RuleKind, &f.RuleSeverity); err != nil {
+			return nil, fmt.Errorf("scan rule finding: %w", err)
+		}
+		_ = json.Unmarshal(detail, &f.Detail)
+		if f.Detail == nil {
+			f.Detail = map[string]any{}
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// AcknowledgeRuleFinding marks a finding handled, or re-opens it. It
+// reports false when there is no such finding.
+func (s *Store) AcknowledgeRuleFinding(ctx context.Context, id string, ack bool) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE rule_findings SET acknowledged = $2 WHERE id = $1`, id, ack)
+	if err != nil {
+		return false, fmt.Errorf("acknowledge rule finding: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// YaraScan is one scan on one endpoint.
+type YaraScan struct {
+	ID           string     `json:"id"`
+	AgentID      string     `json:"agent_id"`
+	Hostname     string     `json:"hostname,omitempty"`
+	Paths        []string   `json:"paths"`
+	RuleIDs      []string   `json:"rule_ids"`
+	Origin       string     `json:"origin"`
+	RequestedBy  string     `json:"requested_by"`
+	RequestedAt  time.Time  `json:"requested_at"`
+	Status       string     `json:"status"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	FilesScanned int        `json:"files_scanned"`
+	FilesSkipped int        `json:"files_skipped"`
+	BytesScanned int64      `json:"bytes_scanned"`
+	Matches      int        `json:"matches"`
+	Truncated    bool       `json:"truncated"`
+	Error        string     `json:"error,omitempty"`
+}
+
+func (s *Store) CreateYaraScan(ctx context.Context, sc YaraScan) error {
+	if sc.Paths == nil {
+		sc.Paths = []string{}
+	}
+	if sc.RuleIDs == nil {
+		sc.RuleIDs = []string{}
+	}
+	_, err := s.pool.Exec(ctx, `INSERT INTO yara_scans (id, agent_id, paths, rule_ids, origin, requested_by, status, error, finished_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $7 = 'failed' THEN now() END)`,
+		sc.ID, sc.AgentID, sc.Paths, sc.RuleIDs, sc.Origin, sc.RequestedBy, sc.Status, sc.Error)
+	if err != nil {
+		return fmt.Errorf("create yara scan: %w", err)
+	}
+	return nil
+}
+
+// SetYaraScanStatus records the agent's immediate answer (queued, or a
+// refusal) for a scan that has not finished.
+func (s *Store) SetYaraScanStatus(ctx context.Context, id, status, errText string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE yara_scans SET status = $2, error = $3,
+  finished_at = CASE WHEN $2 = 'failed' THEN now() ELSE finished_at END
+WHERE id = $1 AND finished_at IS NULL`, id, status, errText)
+	if err != nil {
+		return fmt.Errorf("update yara scan: %w", err)
+	}
+	return nil
+}
+
+// FinishYaraScan records the report. A scan the server never asked for
+// (an unknown ID from this agent) is refused, so a forged report cannot
+// manufacture a scan history.
+func (s *Store) FinishYaraScan(ctx context.Context, agentID string, sc YaraScan) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE yara_scans SET status = $3, finished_at = now(), files_scanned = $4,
+  files_skipped = $5, bytes_scanned = $6, matches = $7, truncated = $8, error = $9
+WHERE id = $1 AND agent_id = $2`, sc.ID, agentID, sc.Status, sc.FilesScanned, sc.FilesSkipped, sc.BytesScanned,
+		sc.Matches, sc.Truncated, sc.Error)
+	if err != nil {
+		return false, fmt.Errorf("finish yara scan: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (s *Store) GetYaraScan(ctx context.Context, id string) (*YaraScan, error) {
+	list, err := s.listYaraScans(ctx, id, 1)
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	return &list[0], nil
+}
+
+// ListYaraScans returns the most recent scans.
+func (s *Store) ListYaraScans(ctx context.Context, limit int) ([]YaraScan, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	return s.listYaraScans(ctx, "", limit)
+}
+
+func (s *Store) listYaraScans(ctx context.Context, id string, limit int) ([]YaraScan, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT y.id, y.agent_id, coalesce(a.hostname, ''), y.paths, y.rule_ids, y.origin, y.requested_by, y.requested_at,
+       y.status, y.finished_at, y.files_scanned, y.files_skipped, y.bytes_scanned, y.matches, y.truncated, y.error
+FROM yara_scans y LEFT JOIN agents a ON a.agent_id = y.agent_id
+WHERE ($1 = '' OR y.id = $1)
+ORDER BY y.requested_at DESC LIMIT $2`, id, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list yara scans: %w", err)
+	}
+	defer rows.Close()
+	out := []YaraScan{}
+	for rows.Next() {
+		var y YaraScan
+		if err := rows.Scan(&y.ID, &y.AgentID, &y.Hostname, &y.Paths, &y.RuleIDs, &y.Origin, &y.RequestedBy, &y.RequestedAt,
+			&y.Status, &y.FinishedAt, &y.FilesScanned, &y.FilesSkipped, &y.BytesScanned, &y.Matches, &y.Truncated, &y.Error); err != nil {
+			return nil, fmt.Errorf("scan yara scan: %w", err)
+		}
+		out = append(out, y)
+	}
+	return out, rows.Err()
+}
+
+// PruneYaraScans drops scan history older than the given age.
+func (s *Store) PruneYaraScans(ctx context.Context, olderThan time.Duration) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM yara_scans WHERE requested_at < now() - make_interval(secs => $1)`, olderThan.Seconds())
+	return err
+}

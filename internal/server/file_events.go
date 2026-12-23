@@ -102,6 +102,9 @@ func (s *Server) handleFileEvents(ctx context.Context, batch proto.FileEventBatc
 		if sig := s.matchSignals(ctx, batch.AgentID, "file", fileFields(ev), ev.Op+" "+ev.Path, 1); sig != "" && row.MatchedIOC == "" {
 			row.MatchedIOC = sig
 		}
+		if rule := s.matchSigmaRules(ctx, batch.AgentID, fileSigmaEvent(ev), ev.Op+" "+ev.Path, 1); rule != "" && row.MatchedIOC == "" {
+			row.MatchedIOC = rule
+		}
 		row.Labels, _, _ = s.labelChange(ctx, batch.AgentID, ev.Path, ev.Op, ev.At)
 		rows = append(rows, row)
 	}
@@ -117,6 +120,8 @@ func (s *Server) handleFileEvents(ctx context.Context, batch proto.FileEventBatc
 	if err := s.store.InsertFileEvents(ctx, rows); err != nil {
 		return err
 	}
+	// YARA rules that scan on change see these files at the next flush.
+	s.queueYaraOnChange(ctx, batch.AgentID, batch.Events)
 	if len(batch.Events) > 0 || batch.Suppressed > 0 {
 		s.logger.Debug("file events recorded", "agent_id", batch.AgentID,
 			"events", len(batch.Events), "suppressed", batch.Suppressed,

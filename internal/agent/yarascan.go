@@ -1,0 +1,344 @@
+package agent
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	bnats "github.com/mustra-dev/mustra/internal/nats"
+	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/yara"
+)
+
+// YARA scans on this endpoint.
+//
+// The rules arrive with the command and are compiled here by the same
+// package the server validated them with, so a rule the server accepted
+// cannot mean something different on the endpoint. One scan runs at a
+// time, on a thread at the lowest scheduling priority the platform offers,
+// and it sleeps between files for as long as the last file took: a scan
+// must never be the reason somebody's machine is slow. Every scan is
+// bounded by files, bytes per file, total time and matches, and can be
+// cancelled.
+
+const (
+	yaraDefaultMaxFileBytes = 16 << 20
+	yaraMaxFileBytesCap     = 64 << 20
+	yaraDefaultMaxFiles     = 20000
+	yaraMaxFilesCap         = 200000
+	yaraDefaultBudget       = 5 * time.Minute
+	yaraBudgetCap           = 30 * time.Minute
+	yaraMaxFileMatches      = 500
+	yaraQueueCap            = 8
+	yaraMaxPause            = 50 * time.Millisecond
+)
+
+// Never entered unless a path names them directly: pseudo-filesystems
+// whose "files" are kernel state, devices or endless streams.
+var yaraSkipPrefixes = []string{"/proc", "/sys", "/dev", "/run"}
+
+type yaraState struct {
+	mu      sync.Mutex
+	running string
+	cancel  context.CancelFunc
+	queue   []proto.YaraScanJob
+}
+
+func (a *Agent) startYaraScan(ctx context.Context, job *proto.YaraScanJob) proto.AgentCommandResult {
+	if job == nil || job.ScanID == "" || len(job.Rules) == 0 || len(job.Paths) == 0 {
+		return proto.AgentCommandResult{Error: "yara_scan needs a scan id, rules and paths"}
+	}
+	// Refuse here rather than after the queue: a rule this agent cannot
+	// compile is an answer the operator should get now.
+	if _, err := compileYaraJob(*job); err != nil {
+		return proto.AgentCommandResult{Error: err.Error()}
+	}
+	a.yara.mu.Lock()
+	defer a.yara.mu.Unlock()
+	if a.yara.running != "" {
+		if len(a.yara.queue) >= yaraQueueCap {
+			return proto.AgentCommandResult{Error: "YARA scan queue is full on this endpoint; " + a.yara.running + " is running"}
+		}
+		a.yara.queue = append(a.yara.queue, *job)
+		return proto.AgentCommandResult{OK: true, Output: "scan queued behind " + a.yara.running}
+	}
+	a.launchYaraLocked(ctx, *job)
+	return proto.AgentCommandResult{OK: true, Output: "scan started"}
+}
+
+// launchYaraLocked starts the job; the caller holds a.yara.mu. When it
+// finishes, the next queued job starts.
+func (a *Agent) launchYaraLocked(ctx context.Context, job proto.YaraScanJob) {
+	rctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	a.yara.running, a.yara.cancel = job.ScanID, cancel
+	go func() {
+		stop := context.AfterFunc(ctx, cancel)
+		report := a.runYaraScan(rctx, job)
+		stop()
+		cancel()
+		a.publishYaraReport(ctx, report)
+		a.yara.mu.Lock()
+		defer a.yara.mu.Unlock()
+		a.yara.running, a.yara.cancel = "", nil
+		if len(a.yara.queue) > 0 && ctx.Err() == nil {
+			next := a.yara.queue[0]
+			a.yara.queue = a.yara.queue[1:]
+			a.launchYaraLocked(ctx, next)
+		}
+	}()
+}
+
+func (a *Agent) cancelYaraScan(ctx context.Context, scanID string) proto.AgentCommandResult {
+	a.yara.mu.Lock()
+	if scanID != "" && a.yara.running == scanID {
+		a.yara.cancel()
+		a.yara.mu.Unlock()
+		return proto.AgentCommandResult{OK: true, Output: "scan cancelled"}
+	}
+	for i, j := range a.yara.queue {
+		if j.ScanID == scanID {
+			a.yara.queue = append(a.yara.queue[:i], a.yara.queue[i+1:]...)
+			a.yara.mu.Unlock()
+			now := time.Now().UTC().Format(time.RFC3339)
+			a.publishYaraReport(ctx, proto.YaraScanReport{ScanID: j.ScanID, AgentID: a.agentID, Origin: j.Origin,
+				Started: now, Finished: now, Cancelled: true, Matches: []proto.YaraFileMatch{}})
+			return proto.AgentCommandResult{OK: true, Output: "queued scan removed"}
+		}
+	}
+	a.yara.mu.Unlock()
+	return proto.AgentCommandResult{OK: true, Output: "no such scan is running or queued"}
+}
+
+type compiledYaraRule struct {
+	id string
+	rs *yara.Ruleset
+}
+
+func compileYaraJob(job proto.YaraScanJob) ([]compiledYaraRule, error) {
+	out := make([]compiledYaraRule, 0, len(job.Rules))
+	for _, r := range job.Rules {
+		rs, err := yara.Compile(r.Source)
+		if err != nil {
+			return nil, &yaraRuleError{name: r.Name, err: err}
+		}
+		out = append(out, compiledYaraRule{id: r.ID, rs: rs})
+	}
+	return out, nil
+}
+
+type yaraRuleError struct {
+	name string
+	err  error
+}
+
+func (e *yaraRuleError) Error() string { return "rule " + e.name + ": " + e.err.Error() }
+
+func (a *Agent) publishYaraReport(ctx context.Context, report proto.YaraScanReport) {
+	raw, err := json.Marshal(report)
+	if err != nil {
+		a.logger.Error("marshal yara report failed", "error", err)
+		return
+	}
+	snap := proto.SensorSnapshot{AgentID: a.agentID, Sensor: proto.SensorYara, Timestamp: time.Now().UTC(), Data: raw}
+	payload, _ := json.Marshal(snap)
+	if err := a.pub.Publish(context.WithoutCancel(ctx), bnats.AgentSensor(a.agentID, string(proto.SensorYara)), payload); err != nil {
+		a.logger.Error("publish yara report failed", "error", err)
+	}
+	a.logger.Info("yara scan finished", "scan", report.ScanID, "origin", report.Origin, "files_scanned", report.FilesScanned,
+		"matches", len(report.Matches), "truncated", report.Truncated, "cancelled", report.Cancelled, "error", report.Error)
+}
+
+func (a *Agent) runYaraScan(ctx context.Context, job proto.YaraScanJob) proto.YaraScanReport {
+	report := proto.YaraScanReport{ScanID: job.ScanID, AgentID: a.agentID, Origin: job.Origin,
+		Started: time.Now().UTC().Format(time.RFC3339), Matches: []proto.YaraFileMatch{}}
+	rules, err := compileYaraJob(job)
+	if err != nil {
+		report.Error = err.Error()
+	} else {
+		// The walk runs on its own OS thread at background priority; the
+		// thread is discarded when the goroutine ends, so the priority
+		// never leaks onto other agent work.
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runtime.LockOSThread()
+			lowerThreadPriority()
+			scanYara(ctx, job, rules, &report)
+		}()
+		<-done
+	}
+	report.Cancelled = report.Cancelled || ctx.Err() != nil
+	report.Finished = time.Now().UTC().Format(time.RFC3339)
+	return report
+}
+
+type yaraLimits struct {
+	maxBytes int64
+	maxFiles int
+	deadline time.Time
+}
+
+func yaraLimitsFor(job proto.YaraScanJob) yaraLimits {
+	l := yaraLimits{maxBytes: job.MaxFileBytes, maxFiles: job.MaxFiles}
+	if l.maxBytes <= 0 {
+		l.maxBytes = yaraDefaultMaxFileBytes
+	}
+	l.maxBytes = min(l.maxBytes, yaraMaxFileBytesCap)
+	if l.maxFiles <= 0 {
+		l.maxFiles = yaraDefaultMaxFiles
+	}
+	l.maxFiles = min(l.maxFiles, yaraMaxFilesCap)
+	budget := time.Duration(job.TimeBudgetSeconds) * time.Second
+	if budget <= 0 {
+		budget = yaraDefaultBudget
+	}
+	l.deadline = time.Now().Add(min(budget, yaraBudgetCap))
+	return l
+}
+
+// expandYaraPath turns one requested path into the roots to visit: a
+// glob's matches, or the path itself.
+func expandYaraPath(p string) []string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return nil
+	}
+	if strings.ContainsAny(p, "*?[") {
+		m, err := filepath.Glob(p)
+		if err != nil {
+			return nil
+		}
+		return m
+	}
+	return []string{p}
+}
+
+func scanYara(ctx context.Context, job proto.YaraScanJob, rules []compiledYaraRule, report *proto.YaraScanReport) {
+	lim := yaraLimitsFor(job)
+	excludeNames := map[string]bool{}
+	var excludePrefixes []string
+	for _, x := range job.Exclude {
+		if strings.ContainsAny(x, `/\`) {
+			excludePrefixes = append(excludePrefixes, filepath.Clean(x))
+		} else if x != "" {
+			excludeNames[x] = true
+		}
+	}
+	seen := map[string]bool{}
+	stop := func() bool {
+		if ctx.Err() != nil {
+			report.Cancelled = true
+			return true
+		}
+		if time.Now().After(lim.deadline) || report.FilesScanned+report.FilesSkipped >= lim.maxFiles || len(report.Matches) >= yaraMaxFileMatches {
+			report.Truncated = true
+			return true
+		}
+		return false
+	}
+	for _, requested := range job.Paths {
+		for _, root := range expandYaraPath(requested) {
+			if stop() {
+				return
+			}
+			root = filepath.Clean(root)
+			info, err := os.Lstat(root)
+			if err != nil {
+				report.FilesSkipped++
+				continue
+			}
+			if !info.IsDir() {
+				if info.Mode().IsRegular() && !seen[root] {
+					seen[root] = true
+					scanYaraFile(root, info.Size(), lim, rules, report)
+				}
+				continue
+			}
+			_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+				if stop() {
+					return filepath.SkipAll
+				}
+				if err != nil {
+					if d != nil && d.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if d.IsDir() {
+					if path == root {
+						return nil
+					}
+					if excludeNames[d.Name()] {
+						return filepath.SkipDir
+					}
+					for _, p := range append(excludePrefixes, yaraSkipPrefixes...) {
+						if path == p || strings.HasPrefix(path, p+string(filepath.Separator)) {
+							return filepath.SkipDir
+						}
+					}
+					return nil
+				}
+				if !d.Type().IsRegular() || seen[path] {
+					return nil
+				}
+				seen[path] = true
+				fi, err := d.Info()
+				if err != nil {
+					report.FilesSkipped++
+					return nil
+				}
+				scanYaraFile(path, fi.Size(), lim, rules, report)
+				return nil
+			})
+		}
+	}
+}
+
+func scanYaraFile(path string, size int64, lim yaraLimits, rules []compiledYaraRule, report *proto.YaraScanReport) {
+	if size > lim.maxBytes || size == 0 {
+		report.FilesSkipped++
+		return
+	}
+	start := time.Now()
+	f, err := os.Open(path)
+	if err != nil {
+		report.FilesSkipped++
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(f, lim.maxBytes+1))
+	f.Close()
+	if err != nil || int64(len(data)) > lim.maxBytes {
+		report.FilesSkipped++
+		return
+	}
+	report.FilesScanned++
+	report.BytesScanned += int64(len(data))
+	var sum string
+	for _, r := range rules {
+		for _, m := range r.rs.Scan(data, yara.ScanOptions{MaxStrings: 10, MaxData: 64}) {
+			if sum == "" {
+				h := sha256.Sum256(data)
+				sum = hex.EncodeToString(h[:])
+			}
+			fm := proto.YaraFileMatch{RuleID: r.id, Rule: m.Rule, Path: path, SHA256: sum, Size: int64(len(data))}
+			for _, s := range m.Strings {
+				fm.Strings = append(fm.Strings, proto.YaraStringHit{ID: s.ID, Offset: s.Offset, Length: s.Length, Data: yara.Printable(s.Data)})
+			}
+			if len(report.Matches) < yaraMaxFileMatches {
+				report.Matches = append(report.Matches, fm)
+			}
+		}
+	}
+	// Give back as much time as the file took, so a scan uses at most
+	// about half of one core however large the tree.
+	time.Sleep(min(time.Since(start), yaraMaxPause))
+}

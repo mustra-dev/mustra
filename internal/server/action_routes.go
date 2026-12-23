@@ -103,7 +103,11 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"POST /api/compliance/scan": {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, nil, true)},
 		// An SBOM rescan walks each endpoint's disks; it runs nothing, so
 		// management rights decide its reach, like a benchmark scan.
-		"POST /api/sbom/scan":                    {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_ids"}, true), NarrowField: "agent_ids"},
+		"POST /api/sbom/scan": {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_ids"}, true), NarrowField: "agent_ids"},
+		// A YARA scan reads files on the endpoints it names (else the
+		// fleet or groups in reach) and reports matched snippets back.
+		"POST /api/hunt/rules/scan":              {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_ids"}, true), NarrowField: "agent_ids"},
+		"POST /api/hunt/rule-scans/{id}/cancel":  {Resolve: resolveYaraScanCancel},
 		"POST /api/clients/upgrade":              {Module: "deploy", Resolve: fleetOnly},
 		"POST /api/clients/profiles/apply":       {Resolve: fleetOnly},
 		"PUT /api/deploy/settings":               {Resolve: fleetOnly},
@@ -151,6 +155,10 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// targets exactly as saving a rule does; no groups means the fleet.
 		"POST /api/reveal/rule-sets":     {Module: "reveal", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
 		"PUT /api/reveal/rule-sets/{id}": {Module: "reveal", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		// A YARA rule saved to scan on file change runs unattended on
+		// every endpoint that reports one (resolveRuleSave).
+		"POST /api/hunt/rules/import":    {Resolve: definition(resolveRuleSave)},
+		"PUT /api/hunt/rules/{id}":       {Resolve: definition(resolveRuleSave)},
 		"POST /api/sensors/custom":       {Resolve: definition(fleetOnly)},
 		"PUT /api/sensors/custom/{id}":   {Resolve: definition(fleetOnly)},
 		"POST /api/clients/profiles":     {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},

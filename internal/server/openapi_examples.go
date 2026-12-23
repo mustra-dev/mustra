@@ -742,6 +742,12 @@ var bodyExamples = map[string]string{
 	"POST /api/hunt/signals":                  signalExample,
 	"POST /api/hunt/signals/test":             `{"expression": "(file.path starts with '/etc/cron' OR file.path starts with '/etc/sudoers') AND file.op != 'remove'"}`,
 	"PUT /api/hunt/signals/{id}":              signalExample,
+	"POST /api/hunt/rules/validate":           `{"kind": "yara", "text": "rule EICAR_Test_File : test {\n  meta:\n    severity = \"critical\"\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}"}`,
+	"POST /api/hunt/rules/import":             `{"kind": "yara", "text": "rule EICAR_Test_File : test {\n  meta:\n    severity = \"critical\"\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}", "enabled": true, "scan_on_change": false, "skip_invalid": false}`,
+	"POST /api/hunt/rules/test":               `{"kind": "sigma", "text": "title: Test command line\nlogsource:\n  category: process_creation\n  product: linux\ndetection:\n  selection:\n    CommandLine|contains: 'mustra-sigma-test'\n  condition: selection\nlevel: high", "event": {"Image": "/usr/bin/echo", "CommandLine": "echo mustra-sigma-test"}, "recent": true}`,
+	"PUT /api/hunt/rules/{id}":                `{"source": "rule EICAR_Test_File : test {\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}", "severity": "critical", "tags": ["test"], "description": "The EICAR antivirus test string", "enabled": true, "scan_on_change": false}`,
+	"POST /api/hunt/rules/scan":               `{"agent_ids": ["<agent-id>"], "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["<rule-id>"], "time_budget_seconds": 60}`,
+	"POST /api/hunt/rule-findings/{id}/ack":   `{"acknowledged": true}`,
 
 	// integrations
 	"POST /api/admin/mail-test":                      `{"to": "you@example.com"}`,

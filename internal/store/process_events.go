@@ -35,7 +35,14 @@ type ProcessEvent struct {
 	Kind       string    `json:"kind"`
 	Count      int       `json:"count"`
 	MatchedIOC string    `json:"matched_ioc,omitempty"`
-	IOCName    string    `json:"ioc_name,omitempty"` // the indicator's name, or the signal's when a signal matched
+	IOCName    string    `json:"ioc_name,omitempty"` // the indicator's name, or the signal's or detection rule's when one of those matched
+	// Read by Sigma rules (Image, ParentImage, ...); empty from agents up
+	// to 1.7.2.
+	Exe           string `json:"exe,omitempty"`
+	Cwd           string `json:"cwd,omitempty"`
+	ParentName    string `json:"parent_name,omitempty"`
+	ParentExe     string `json:"parent_exe,omitempty"`
+	ParentCmdline string `json:"parent_cmdline,omitempty"`
 }
 
 // InsertProcessEvents writes a batch, merging the unmatched timeline into
@@ -62,8 +69,8 @@ func (s *Store) InsertProcessEvents(ctx context.Context, events []ProcessEvent) 
 		if kind == "start" && e.MatchedIOC == "" {
 			batch.Queue(`
 INSERT INTO process_events (agent_id, pid, ppid, name, cmdline, username, at, source, kind, count, matched_ioc,
-                            bucket, dedupe_key)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'start',$9,'',
+                            exe, cwd, parent_name, parent_exe, parent_cmdline, bucket, dedupe_key)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'start',$9,'',$10,$11,$12,$13,$14,
         -- Floored to five minutes, not one.
         --
         -- Measured on this fleet: minute buckets merged 5.3 starts into
@@ -86,14 +93,16 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'start',$9,'',
 ON CONFLICT (agent_id, bucket, dedupe_key) WHERE kind = 'start' AND matched_ioc = ''
 DO UPDATE SET count = process_events.count + EXCLUDED.count,
               at = GREATEST(process_events.at, EXCLUDED.at)`,
-				e.AgentID, e.PID, e.PPID, e.Name, e.Cmdline, e.Username, e.At, e.Source, count)
+				e.AgentID, e.PID, e.PPID, e.Name, e.Cmdline, e.Username, e.At, e.Source, count,
+				e.Exe, e.Cwd, e.ParentName, e.ParentExe, e.ParentCmdline)
 			continue
 		}
 		batch.Queue(`
-INSERT INTO process_events (agent_id, pid, ppid, name, cmdline, username, at, source, kind, count, matched_ioc)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+INSERT INTO process_events (agent_id, pid, ppid, name, cmdline, username, at, source, kind, count, matched_ioc,
+                            exe, cwd, parent_name, parent_exe, parent_cmdline)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 			e.AgentID, e.PID, e.PPID, e.Name, e.Cmdline, e.Username, e.At, e.Source,
-			kind, count, e.MatchedIOC)
+			kind, count, e.MatchedIOC, e.Exe, e.Cwd, e.ParentName, e.ParentExe, e.ParentCmdline)
 	}
 	results := s.pool.SendBatch(ctx, batch)
 	defer results.Close()
@@ -114,13 +123,16 @@ func (s *Store) ListProcessEvents(ctx context.Context, agentID, search string, m
 	}
 	rows, err := s.pool.Query(ctx, `
 SELECT e.id, e.agent_id, coalesce(a.hostname,''), e.pid, e.ppid, e.name, e.cmdline,
-       e.username, e.at, e.source, e.kind, e.count, e.matched_ioc, coalesce(i.name, sg.name, '')
+       e.username, e.at, e.source, e.kind, e.count, e.matched_ioc, coalesce(i.name, sg.name, dr.name, ''),
+       e.exe, e.cwd, e.parent_name, e.parent_exe, e.parent_cmdline
 FROM process_events e
 LEFT JOIN agents a ON a.agent_id = e.agent_id
 LEFT JOIN iocs i ON i.id = e.matched_ioc
 -- matched_ioc holds a signal's ID when a signal matched and no
--- indicator did; its name is the signal's (#123).
+-- indicator did; its name is the signal's (#123). Likewise a Sigma
+-- detection rule's.
 LEFT JOIN signals sg ON sg.id = e.matched_ioc
+LEFT JOIN detection_rules dr ON dr.id = e.matched_ioc
 WHERE ($1 = '' OR e.agent_id = $1)
   AND (NOT $2 OR e.matched_ioc <> '')
   AND ($3 = '' OR e.name ILIKE '%' || $3 || '%' OR e.cmdline ILIKE '%' || $3 || '%')
@@ -134,7 +146,7 @@ ORDER BY e.at DESC, e.id DESC LIMIT $4`, agentID, matchedOnly, search, limit)
 		var e ProcessEvent
 		if err := rows.Scan(&e.ID, &e.AgentID, &e.Hostname, &e.PID, &e.PPID, &e.Name,
 			&e.Cmdline, &e.Username, &e.At, &e.Source, &e.Kind, &e.Count,
-			&e.MatchedIOC, &e.IOCName); err != nil {
+			&e.MatchedIOC, &e.IOCName, &e.Exe, &e.Cwd, &e.ParentName, &e.ParentExe, &e.ParentCmdline); err != nil {
 			return nil, fmt.Errorf("scan process event: %w", err)
 		}
 		out = append(out, e)
