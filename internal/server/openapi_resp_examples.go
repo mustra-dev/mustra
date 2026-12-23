@@ -4904,6 +4904,41 @@ var respExamples = map[string]string{
 	"POST /api/hunt/signals": `{"id": "sig-3e9c5a1f7b2d48e6a0c4b8d2f6e1a3c9", "objects": ["file"]}`,
 	// The body example's expression over the last 1,000 file events: it
 	// would have caught the write the signal-findings example shows.
+	"GET /api/hunt/rules": `{
+		"rules": [{"id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "kind": "yara", "name": "EICAR_Test_File", "source": "rule EICAR_Test_File : test {\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}", "severity": "critical", "tags": ["test"], "description": "The EICAR antivirus test string", "logsource": "", "enabled": true, "scan_on_change": false, "hit_count": 1, "last_hit_at": "2026-12-23T10:15:02Z", "created_by": "admin", "created_at": "2026-12-23T10:02:11Z", "updated_at": "2026-12-23T10:02:11Z"}],
+		"sigma_categories": [{"category": "process_creation", "kind": "process", "products": ["windows", "linux", "macos"], "source": "Live Activity process starts: the kernel exec feed on Linux, process-table sampling on Windows and macOS.", "fields": [{"sigma": "CommandLine", "mustra": "process.command_line", "note": "Empty when the process exited before its command line could be read."}]}],
+		"yara_limits": {"max_file_bytes": 16777216, "max_file_bytes_cap": 67108864, "max_files": 20000, "time_budget_seconds": 300, "time_budget_cap_seconds": 1800, "max_matches_per_string": 10000}
+	}`,
+	"POST /api/hunt/rules/validate": `{
+		"kind": "yara",
+		"rules": [{"kind": "yara", "name": "EICAR_Test_File", "severity": "critical", "tags": ["test"], "exists": false}],
+		"errors": []
+	}`,
+	"POST /api/hunt/rules/import": `{
+		"kind": "yara",
+		"created": [{"id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "kind": "yara", "name": "EICAR_Test_File", "source": "rule EICAR_Test_File : test {\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}", "severity": "critical", "tags": ["test"], "description": "The EICAR antivirus test string", "logsource": "", "enabled": true, "scan_on_change": false, "hit_count": 1, "last_hit_at": "2026-12-23T10:15:02Z", "created_by": "admin", "created_at": "2026-12-23T10:02:11Z", "updated_at": "2026-12-23T10:02:11Z"}],
+		"updated": [],
+		"errors": []
+	}`,
+	"POST /api/hunt/rules/test": `{
+		"kind": "sigma", "errors": [], "rules": 1, "yara": [], "sample_bytes": 0,
+		"sigma_event_matches": ["Test command line"],
+		"scanned": 1000,
+		"hits": [{"rule": "Test command line", "hostname": "web-01", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "at": "2026-12-23T10:20:41Z", "summary": "echo echo mustra-sigma-test"}]
+	}`,
+	"PUT /api/hunt/rules/{id}":              `{"id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "kind": "yara", "name": "EICAR_Test_File", "source": "rule EICAR_Test_File : test {\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}", "severity": "critical", "tags": ["test"], "description": "The EICAR antivirus test string", "logsource": "", "enabled": true, "scan_on_change": false, "hit_count": 1, "last_hit_at": "2026-12-23T10:15:02Z", "created_by": "admin", "created_at": "2026-12-23T10:02:11Z", "updated_at": "2026-12-23T10:02:11Z"}`,
+	"POST /api/hunt/rules/scan":             `{"dispatched": 1, "failed": 0, "scans": [{"id": "yscan-4f1a8c2e6b9d4a7e8c3f1b5d9a2e6c0f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2026-12-23T10:14:58Z", "status": "dispatched", "files_scanned": 0, "files_skipped": 0, "bytes_scanned": 0, "matches": 0, "truncated": false}]}`,
+	"GET /api/hunt/rule-scans":              `{"scans": [{"id": "yscan-4f1a8c2e6b9d4a7e8c3f1b5d9a2e6c0f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2026-12-23T10:14:58Z", "status": "finished", "finished_at": "2026-12-23T10:15:02Z", "files_scanned": 3, "files_skipped": 0, "bytes_scanned": 212, "matches": 1, "truncated": false}]}`,
+	"POST /api/hunt/rule-scans/{id}/cancel": `{"output": "scan cancelled"}`,
+	"GET /api/hunt/rule-findings": `{
+		"findings": [{"id": "rule-f-2b7e4c9a1f3d4a6e8b0c5d2f7a1e9c3b", "rule_id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01",
+			"matched_value": "/tmp/mustra-yara-test/eicar.com#275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f", "context": "file /tmp/mustra-yara-test/eicar.com matched",
+			"detail": {"origin": "manual", "path": "/tmp/mustra-yara-test/eicar.com", "scan_id": "yscan-4f1a8c2e6b9d4a7e8c3f1b5d9a2e6c0f", "sha256": "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f", "size": 68,
+				"strings": [{"data": "EICAR-STANDARD-ANTIVIRUS-TEST-FILE", "id": "$s", "length": 34, "offset": 28}]},
+			"count": 1, "first_seen": "2026-12-23T10:15:02Z", "last_seen": "2026-12-23T10:15:02Z", "acknowledged": false,
+			"rule_name": "EICAR_Test_File", "rule_kind": "yara", "rule_severity": "critical"}],
+		"outstanding": 1
+	}`,
 	"POST /api/hunt/signals/test": `{
 		"hits": [{"kind": "file", "hostname": "web-01", "at": "2026-10-20T03:14:51Z", "summary": "write /etc/sudoers.d/deploy"}],
 		"objects": ["file"],

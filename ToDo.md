@@ -183,6 +183,20 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Apply to similar endpoints for patches and Enforce runs directly; today they go
   through a playbook step.
 
+## Detection rules (YARA and Sigma)
+
+- [ ] YARA process memory scanning; scans read files only.
+- [ ] YARA modules (pe, elf, math, hash), `for` loops, rule references and the `xor`/`base64`
+  modifiers; all refused at import today.
+- [ ] Sigma aggregations (`| count()`, `near`), `timeframe` and correlation rules, which need
+  state across events; refused at import today.
+- [ ] Sigma logsources by `service` (auditd, sysmon, Windows Security) once the agent collects
+  those logs.
+- [ ] Lower a YARA scan's I/O priority on macOS (Linux uses nice and idle I/O, Windows its
+  background mode) and support `**` globs in scan paths.
+- [ ] Scheduled YARA scans (today a scan is started by hand, or by a file change inside the
+  integrity watch set).
+
 ## Anomalies
 
 - [ ] Crash and service-restart counts as metrics. Agents report no crash events (Windows Error Reporting, systemd-coredump, macOS diagnostic reports) and only the services' state now, not how often they restarted; both need agent collection and a sensor catalog entry.

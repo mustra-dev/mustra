@@ -164,6 +164,7 @@ type Server struct {
 	impact       impactCache // the last lateral-movement analysis; see impact_api.go
 	windows      windowGate  // maintenance-window membership cache; see maintenance_api.go
 	sigs         signalCache // compiled Signals; see signals.go
+	detect       detectCache // compiled Sigma rules, YARA on-change queue; see detect_rules.go
 	// agentHubKick requests a coalesced agent-list broadcast; see
 	// refreshAgentHub. nil outside Run.
 	agentHubKick chan struct{}
@@ -542,6 +543,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go s.deployDispatchLoop(ctx)
 	go s.huntLoop(ctx)
 	go s.evidenceRetentionLoop(ctx)
+	go s.yaraOnChangeLoop(ctx)
 	go s.enforceLoop(ctx)
 	go s.rolloutLoop(ctx)
 	go s.osLifecycleLoop(ctx)

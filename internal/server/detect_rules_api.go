@@ -1,0 +1,775 @@
+package server
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mustra-dev/mustra/internal/idgen"
+	bnats "github.com/mustra-dev/mustra/internal/nats"
+	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/server/auth"
+	"github.com/mustra-dev/mustra/internal/sigma"
+	"github.com/mustra-dev/mustra/internal/store"
+	"github.com/mustra-dev/mustra/internal/yara"
+)
+
+// HTTP for detection rules. Reading rules and findings is open like every
+// other report; importing, editing, testing, scanning and acknowledging
+// take settings.manage, the permission indicators and signals use.
+
+// maxRuleBody keeps a request under the action gate's 4 MiB body limit.
+const maxRuleBody = 3 << 20
+
+// yaraLimitsInfo states the agent's scan limits, so the console can say
+// them rather than leave them to be discovered.
+type yaraLimitsInfo struct {
+	// MaxFileBytes is the default largest file scanned; larger files are
+	// skipped and counted.
+	MaxFileBytes int64 `json:"max_file_bytes"`
+	// MaxFileBytesCap is the most a scan may ask for.
+	MaxFileBytesCap int64 `json:"max_file_bytes_cap"`
+	// MaxFiles is how many files one scan visits at most.
+	MaxFiles int `json:"max_files"`
+	// TimeBudgetSeconds is how long one scan runs at most, by default.
+	TimeBudgetSeconds int `json:"time_budget_seconds"`
+	// TimeBudgetCapSeconds is the most a scan may ask for.
+	TimeBudgetCapSeconds int `json:"time_budget_cap_seconds"`
+	// MaxMatchesPerString is how many matches of one string are counted.
+	MaxMatchesPerString int `json:"max_matches_per_string"`
+}
+
+var yaraLimits = yaraLimitsInfo{MaxFileBytes: 16 << 20, MaxFileBytesCap: 64 << 20, MaxFiles: 20000,
+	TimeBudgetSeconds: yaraManualBudget, TimeBudgetCapSeconds: 1800, MaxMatchesPerString: yara.MaxMatchesPerString}
+
+// listDetectionRulesResponse is what GET /api/hunt/rules answers.
+type listDetectionRulesResponse struct {
+	Rules []store.DetectionRule `json:"rules"`
+	// SigmaCategories is the documented mapping of Sigma logsource
+	// categories and field names onto mustra's events.
+	SigmaCategories []sigma.CategoryDoc `json:"sigma_categories"`
+	YaraLimits      yaraLimitsInfo      `json:"yara_limits"`
+}
+
+func (s *Server) handleListDetectionRules(w http.ResponseWriter, r *http.Request) {
+	kind := r.URL.Query().Get("kind")
+	if kind != "" && kind != store.RuleKindYARA && kind != store.RuleKindSigma {
+		http.Error(w, "kind must be yara or sigma", http.StatusBadRequest)
+		return
+	}
+	list, err := s.store.ListDetectionRules(r.Context(), kind)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSONResponse(w, listDetectionRulesResponse{Rules: list, SigmaCategories: sigma.Categories, YaraLimits: yaraLimits})
+}
+
+// validateRulesRequest is the body of POST /api/hunt/rules/validate.
+type validateRulesRequest struct {
+	// Kind is yara or sigma; left out, it is guessed from the text.
+	Kind string `json:"kind"`
+	// Text is one or more rules: a YARA file, or Sigma documents separated
+	// by ---.
+	Text string `json:"text" api:"required"`
+}
+
+// ruleSummary is one rule that compiled.
+type ruleSummary struct {
+	Kind     string   `json:"kind"`
+	Name     string   `json:"name"`
+	Severity string   `json:"severity,omitempty"`
+	Tags     []string `json:"tags"`
+	// Logsource and Fields are the Sigma category and fields it reads.
+	Logsource string   `json:"logsource,omitempty"`
+	Fields    []string `json:"fields,omitempty"`
+	// Exists is true when importing would replace a rule of that name.
+	Exists bool `json:"exists"`
+}
+
+// validateRulesResponse is what POST /api/hunt/rules/validate answers.
+type validateRulesResponse struct {
+	Kind   string        `json:"kind"`
+	Rules  []ruleSummary `json:"rules"`
+	Errors []ruleError   `json:"errors"`
+}
+
+func validKind(kind string) bool {
+	return kind == "" || kind == store.RuleKindYARA || kind == store.RuleKindSigma
+}
+
+func (s *Server) summarise(ctx context.Context, rules []parsedRule) []ruleSummary {
+	existing := map[string]bool{}
+	if list, err := s.store.ListDetectionRules(ctx, ""); err == nil {
+		for _, r := range list {
+			existing[r.Kind+"\x00"+r.Name] = true
+		}
+	}
+	out := make([]ruleSummary, 0, len(rules))
+	for _, p := range rules {
+		out = append(out, ruleSummary{Kind: p.Kind, Name: p.Name, Severity: p.Severity, Tags: p.Tags,
+			Logsource: p.Logsource, Fields: p.Fields, Exists: existing[p.Kind+"\x00"+p.Name]})
+	}
+	return out
+}
+
+func (s *Server) handleValidateRules(w http.ResponseWriter, r *http.Request) {
+	var req validateRulesRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRuleBody)).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(req.Text) == "" {
+		http.Error(w, "text is required", http.StatusBadRequest)
+		return
+	}
+	if !validKind(req.Kind) {
+		http.Error(w, "kind must be yara or sigma", http.StatusBadRequest)
+		return
+	}
+	kind, rules, errs := parseDetectionRules(req.Kind, req.Text)
+	if errs == nil {
+		errs = []ruleError{}
+	}
+	writeJSONResponse(w, validateRulesResponse{Kind: kind, Rules: s.summarise(r.Context(), rules), Errors: errs})
+}
+
+// importRulesRequest is the body of POST /api/hunt/rules/import.
+type importRulesRequest struct {
+	// Kind is yara or sigma; left out, it is guessed from the text.
+	Kind string `json:"kind"`
+	// Text is one or more rules (a pasted or uploaded file).
+	Text string `json:"text" api:"required"`
+	// Severity applies to rules that do not state one (YARA meta
+	// "severity", Sigma "level"); default warning.
+	Severity string `json:"severity"`
+	// Enabled is true when left out.
+	Enabled *bool `json:"enabled"`
+	// ScanOnChange, for YARA rules: scan files integrity monitoring
+	// reports written. Default false.
+	ScanOnChange bool `json:"scan_on_change"`
+	// SkipInvalid imports the rules that compiled and reports the rest.
+	// Left out, one refused rule means nothing is imported.
+	SkipInvalid bool `json:"skip_invalid"`
+}
+
+// importRulesResponse is what POST /api/hunt/rules/import answers, also
+// with status 400 when nothing was imported because a rule was refused.
+type importRulesResponse struct {
+	Kind    string                `json:"kind"`
+	Created []store.DetectionRule `json:"created"`
+	Updated []store.DetectionRule `json:"updated"`
+	Errors  []ruleError           `json:"errors"`
+}
+
+func (s *Server) handleImportRules(w http.ResponseWriter, r *http.Request) {
+	var req importRulesRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRuleBody)).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(req.Text) == "" {
+		http.Error(w, "text is required", http.StatusBadRequest)
+		return
+	}
+	if !validKind(req.Kind) {
+		http.Error(w, "kind must be yara or sigma", http.StatusBadRequest)
+		return
+	}
+	kind, rules, errs := parseDetectionRules(req.Kind, req.Text)
+	resp := importRulesResponse{Kind: kind, Created: []store.DetectionRule{}, Updated: []store.DetectionRule{}, Errors: errs}
+	if resp.Errors == nil {
+		resp.Errors = []ruleError{}
+	}
+	if (len(errs) > 0 && !req.SkipInvalid) || len(rules) == 0 {
+		writeJSONStatus(w, http.StatusBadRequest, resp)
+		return
+	}
+	fallback := severityFrom(req.Severity, "warning")
+	enabled := req.Enabled == nil || *req.Enabled
+	who := auth.CurrentUser(r.Context()).Username
+	names := []string{}
+	for _, p := range rules {
+		rule := store.DetectionRule{ID: idgen.New("rule-"), Kind: kind, Name: p.Name, Source: p.Source,
+			Severity: firstNonEmptyString(p.Severity, fallback), Tags: p.Tags, Description: p.Description,
+			Logsource: p.Logsource, Enabled: enabled, ScanOnChange: req.ScanOnChange && kind == store.RuleKindYARA, CreatedBy: who}
+		saved, created, err := s.store.SaveDetectionRule(r.Context(), rule)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if created {
+			resp.Created = append(resp.Created, *saved)
+		} else {
+			resp.Updated = append(resp.Updated, *saved)
+		}
+		names = append(names, p.Name)
+	}
+	s.loadDetectionRules(r.Context(), true)
+	s.audit(r.Context(), auditEvent{Action: "hunt.rules.import", Actor: who, Target: kind + " rules", Severity: "notice",
+		Detail: map[string]any{"rules": names, "created": len(resp.Created), "updated": len(resp.Updated),
+			"refused": len(resp.Errors), "scan_on_change": req.ScanOnChange}})
+	writeJSONResponse(w, resp)
+}
+
+// updateRuleRequest is the body of PUT /api/hunt/rules/{id}. Every field
+// is replaced; send them all, as read from GET /api/hunt/rules.
+type updateRuleRequest struct {
+	// Source must hold exactly one rule of the rule's kind. Renaming the
+	// rule in its source renames the rule.
+	Source       string   `json:"source" api:"required"`
+	Severity     string   `json:"severity"`
+	Tags         []string `json:"tags"`
+	Description  string   `json:"description"`
+	Enabled      bool     `json:"enabled"`
+	ScanOnChange bool     `json:"scan_on_change"`
+}
+
+// updateRuleErrorResponse is what PUT /api/hunt/rules/{id} answers with
+// status 400 when the source does not compile.
+type updateRuleErrorResponse struct {
+	Errors []ruleError `json:"errors"`
+}
+
+func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request) {
+	var req updateRuleRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRuleBody)).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(req.Source) == "" {
+		http.Error(w, "source is required", http.StatusBadRequest)
+		return
+	}
+	cur, err := s.store.GetDetectionRule(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if cur == nil {
+		http.Error(w, "no such rule", http.StatusNotFound)
+		return
+	}
+	_, rules, errs := parseDetectionRules(cur.Kind, req.Source)
+	if len(errs) == 0 && len(rules) != 1 {
+		errs = []ruleError{{Kind: cur.Kind, Line: 1, Column: 1, Message: "the source must hold exactly one rule; import a file of several instead"}}
+	}
+	if len(errs) > 0 {
+		writeJSONStatus(w, http.StatusBadRequest, updateRuleErrorResponse{Errors: errs})
+		return
+	}
+	p := rules[0]
+	next := *cur
+	next.Name, next.Source, next.Logsource = p.Name, p.Source, p.Logsource
+	next.Severity = severityFrom(req.Severity, firstNonEmptyString(p.Severity, "warning"))
+	next.Tags, next.Description, next.Enabled = req.Tags, req.Description, req.Enabled
+	next.ScanOnChange = req.ScanOnChange && cur.Kind == store.RuleKindYARA
+	out, err := s.store.UpdateDetectionRule(r.Context(), next)
+	if err != nil {
+		if strings.Contains(err.Error(), "duplicate key") {
+			http.Error(w, "another "+cur.Kind+" rule is already called "+p.Name, http.StatusConflict)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if out == nil {
+		http.Error(w, "no such rule", http.StatusNotFound)
+		return
+	}
+	s.loadDetectionRules(r.Context(), true)
+	s.audit(r.Context(), auditEvent{Action: "hunt.rules.save", Actor: auth.CurrentUser(r.Context()).Username, Target: out.Name,
+		Severity: "notice", Detail: map[string]any{"kind": out.Kind, "enabled": out.Enabled, "severity": out.Severity, "scan_on_change": out.ScanOnChange}})
+	writeJSONResponse(w, out)
+}
+
+func (s *Server) handleDeleteRule(w http.ResponseWriter, r *http.Request) {
+	cur, err := s.store.GetDetectionRule(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if cur == nil {
+		http.Error(w, "no such rule", http.StatusNotFound)
+		return
+	}
+	if err := s.store.DeleteDetectionRule(r.Context(), cur.ID); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.loadDetectionRules(r.Context(), true)
+	s.audit(r.Context(), auditEvent{Action: "hunt.rules.delete", Actor: auth.CurrentUser(r.Context()).Username, Target: cur.Name,
+		Severity: "notice", Detail: map[string]any{"kind": cur.Kind}})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// testRulesRequest is the body of POST /api/hunt/rules/test. A YARA rule
+// is run against SampleText or SampleBase64 (a file's bytes); a Sigma
+// rule against Event and, with Recent, the latest events of its
+// logsource. Nothing is recorded.
+type testRulesRequest struct {
+	Kind string `json:"kind"`
+	// Text is the rule source, one or more rules.
+	Text string `json:"text" api:"required"`
+	// SampleText is data to scan with YARA rules.
+	SampleText string `json:"sample_text"`
+	// SampleBase64 is binary data to scan with YARA rules (at most 4 MiB
+	// decoded); used instead of SampleText when given.
+	SampleBase64 string `json:"sample_base64"`
+	// Event is one event for Sigma rules, keyed by Sigma field names
+	// (Image, CommandLine, ...). Its kind is taken from the rule.
+	Event map[string]string `json:"event"`
+	// Recent runs Sigma rules over the last 1000 stored events of their
+	// logsource.
+	Recent bool `json:"recent"`
+}
+
+// yaraTestMatch is one YARA rule matching the sample.
+type yaraTestMatch struct {
+	Rule    string                `json:"rule"`
+	Tags    []string              `json:"tags"`
+	Strings []proto.YaraStringHit `json:"strings"`
+}
+
+// sigmaTestHit is one stored event a Sigma rule would have matched.
+type sigmaTestHit struct {
+	Rule     string    `json:"rule"`
+	Hostname string    `json:"hostname"`
+	AgentID  string    `json:"agent_id"`
+	At       time.Time `json:"at"`
+	Summary  string    `json:"summary"`
+}
+
+// testRulesResponse is what POST /api/hunt/rules/test answers.
+type testRulesResponse struct {
+	Kind   string      `json:"kind"`
+	Errors []ruleError `json:"errors"`
+	// Rules is how many rules compiled and were tried.
+	Rules int `json:"rules"`
+	// Yara lists the YARA rules that matched the sample.
+	Yara []yaraTestMatch `json:"yara"`
+	// SampleBytes is the size of the scanned sample.
+	SampleBytes int `json:"sample_bytes"`
+	// SigmaEventMatches names the Sigma rules that matched Event.
+	SigmaEventMatches []string `json:"sigma_event_matches"`
+	// Scanned is how many stored events Recent evaluated.
+	Scanned int            `json:"scanned"`
+	Hits    []sigmaTestHit `json:"hits"`
+}
+
+func (s *Server) handleTestRules(w http.ResponseWriter, r *http.Request) {
+	var req testRulesRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRuleBody)).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(req.Text) == "" {
+		http.Error(w, "text is required", http.StatusBadRequest)
+		return
+	}
+	if !validKind(req.Kind) {
+		http.Error(w, "kind must be yara or sigma", http.StatusBadRequest)
+		return
+	}
+	kind, _, errs := parseDetectionRules(req.Kind, req.Text)
+	resp := testRulesResponse{Kind: kind, Errors: errs, Yara: []yaraTestMatch{}, SigmaEventMatches: []string{}, Hits: []sigmaTestHit{}}
+	if resp.Errors == nil {
+		resp.Errors = []ruleError{}
+	}
+	switch kind {
+	case store.RuleKindYARA:
+		rs, _ := yara.Parse(req.Text)
+		resp.Rules = len(rs.Rules)
+		data := []byte(req.SampleText)
+		if req.SampleBase64 != "" {
+			b, err := base64.StdEncoding.DecodeString(req.SampleBase64)
+			if err != nil {
+				http.Error(w, "sample_base64 is not valid base64", http.StatusBadRequest)
+				return
+			}
+			data = b
+		}
+		if len(data) > 4<<20 {
+			http.Error(w, "the sample is larger than 4 MiB; scan the file on an endpoint instead", http.StatusRequestEntityTooLarge)
+			return
+		}
+		resp.SampleBytes = len(data)
+		for _, m := range rs.Scan(data, yara.ScanOptions{MaxStrings: 20, MaxData: 64}) {
+			tm := yaraTestMatch{Rule: m.Rule, Tags: m.Tags, Strings: []proto.YaraStringHit{}}
+			if tm.Tags == nil {
+				tm.Tags = []string{}
+			}
+			for _, st := range m.Strings {
+				tm.Strings = append(tm.Strings, proto.YaraStringHit{ID: st.ID, Offset: st.Offset, Length: st.Length, Data: yara.Printable(st.Data)})
+			}
+			resp.Yara = append(resp.Yara, tm)
+		}
+	case store.RuleKindSigma:
+		rules, _ := sigma.Parse(req.Text)
+		resp.Rules = len(rules)
+		if len(req.Event) > 0 {
+			for _, sr := range rules {
+				if sr.Match(sigma.Event{Kind: sr.Kind, Op: firstOp(sr), Fields: req.Event}) {
+					resp.SigmaEventMatches = append(resp.SigmaEventMatches, sr.Title)
+				}
+			}
+		}
+		if req.Recent {
+			resp.Scanned, resp.Hits = s.sigmaRecent(r.Context(), rules)
+		}
+	}
+	writeJSONResponse(w, resp)
+}
+
+// firstOp lets a sample event pass a category's operation filter: a
+// pasted event has no operation of its own.
+func firstOp(r *sigma.Rule) string {
+	switch r.Logsource.Category {
+	case "file_event", "file_change":
+		return "write"
+	case "file_delete":
+		return "remove"
+	case "file_rename":
+		return "rename"
+	case "registry_add":
+		return "create"
+	case "registry_delete":
+		return "delete"
+	case "registry_set", "registry_event":
+		return "set"
+	}
+	return ""
+}
+
+func (s *Server) sigmaRecent(ctx context.Context, rules []*sigma.Rule) (int, []sigmaTestHit) {
+	kinds := map[string]bool{}
+	for _, r := range rules {
+		kinds[r.Kind] = true
+	}
+	scanned := 0
+	hits := []sigmaTestHit{}
+	osCache := map[string]string{}
+	osOf := func(id string) string {
+		if v, ok := osCache[id]; ok {
+			return v
+		}
+		v := s.agentOS(ctx, id)
+		osCache[id] = v
+		return v
+	}
+	try := func(ev sigma.Event, agentID, host string, at time.Time, summary string) {
+		scanned++
+		ev.OS = osOf(agentID)
+		for _, r := range rules {
+			if len(hits) < 200 && r.Match(ev) {
+				hits = append(hits, sigmaTestHit{Rule: r.Title, Hostname: host, AgentID: agentID, At: at, Summary: summary})
+			}
+		}
+	}
+	for kind := range kinds {
+		switch kind {
+		case "process":
+			evs, _ := s.store.ListProcessEvents(ctx, "", "", false, 1000)
+			for _, e := range evs {
+				if e.Kind != "start" {
+					continue
+				}
+				pe := proto.ProcessEvent{PID: e.PID, PPID: e.PPID, Name: e.Name, Cmdline: e.Cmdline, Username: e.Username,
+					Exe: e.Exe, Cwd: e.Cwd, ParentName: e.ParentName, ParentExe: e.ParentExe, ParentCmdline: e.ParentCmdline}
+				try(processSigmaEvent(pe), e.AgentID, e.Hostname, e.At, strings.TrimSpace(e.Name+" "+e.Cmdline))
+			}
+		case "file":
+			evs, _ := s.store.ListFileEvents(ctx, "", false, 1000)
+			for _, e := range evs {
+				try(fileSigmaEvent(proto.FileEvent{Path: e.Path, Op: e.Op}), e.AgentID, e.Hostname, e.At, e.Op+" "+e.Path)
+			}
+		default:
+			evs, _ := s.store.ListRecorderEvents(ctx, kind, "", "", false, 1000)
+			for _, e := range evs {
+				if ev, ok := recorderSigmaEvent(e.Kind, e.Fields); ok {
+					try(ev, e.AgentID, e.Hostname, e.At, e.Summary)
+				}
+			}
+		}
+	}
+	sort.Slice(hits, func(i, j int) bool { return hits[i].At.After(hits[j].At) })
+	return scanned, hits
+}
+
+// --- YARA scans --------------------------------------------------------------
+
+// yaraScanRequest is the body of POST /api/hunt/rules/scan.
+type yaraScanRequest struct {
+	// AgentIDs are the endpoints to scan. Left out (with GroupIDs left
+	// out too), every endpoint in reach.
+	AgentIDs []string `json:"agent_ids"`
+	// GroupIDs, instead of AgentIDs, scans the groups' members.
+	GroupIDs []string `json:"group_ids"`
+	// Paths are files, directories (walked recursively) or glob patterns,
+	// as the endpoint names them.
+	Paths []string `json:"paths" api:"required"`
+	// RuleIDs are the YARA rules to run; left out, every enabled one.
+	RuleIDs []string `json:"rule_ids"`
+	// Exclude names directories never entered: a bare name at any depth,
+	// or a path prefix.
+	Exclude           []string `json:"exclude"`
+	MaxFileBytes      int64    `json:"max_file_bytes"`
+	TimeBudgetSeconds int      `json:"time_budget_seconds"`
+}
+
+// yaraScanResponse is what POST /api/hunt/rules/scan answers.
+type yaraScanResponse struct {
+	Dispatched int              `json:"dispatched"`
+	Failed     int              `json:"failed"`
+	Scans      []store.YaraScan `json:"scans"`
+}
+
+func (s *Server) handleYaraScan(w http.ResponseWriter, r *http.Request) {
+	var req yaraScanRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	paths := []string{}
+	for _, p := range req.Paths {
+		if p = strings.TrimSpace(p); p != "" {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		http.Error(w, "name at least one path, directory or glob to scan", http.StatusBadRequest)
+		return
+	}
+	if len(paths) > 100 {
+		http.Error(w, "at most 100 paths per scan", http.StatusBadRequest)
+		return
+	}
+	specs, err := s.yaraSpecs(r.Context(), req.RuleIDs, false)
+	if err != nil {
+		var he httpError
+		if asHTTPError(err, &he) {
+			http.Error(w, he.msg, he.code)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if len(specs) == 0 {
+		http.Error(w, "there are no enabled YARA rules to scan with; import one first", http.StatusBadRequest)
+		return
+	}
+	targets := req.AgentIDs
+	if len(targets) == 0 {
+		if len(req.GroupIDs) > 0 {
+			targets, err = s.groupMembers(r.Context(), req.GroupIDs)
+		} else {
+			targets, err = s.allAgentIDs(r.Context())
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		// A fleet or group scan goes to the endpoints that can answer;
+		// named endpoints are tried even when they look offline.
+		targets = s.onlineOnly(r.Context(), targets)
+	}
+	if len(targets) == 0 {
+		http.Error(w, "no endpoints to scan", http.StatusBadRequest)
+		return
+	}
+	budget := req.TimeBudgetSeconds
+	if budget <= 0 {
+		budget = yaraManualBudget
+	}
+	who := auth.CurrentUser(r.Context()).Username
+	names := make([]string, 0, len(specs))
+	for _, sp := range specs {
+		names = append(names, sp.Name)
+	}
+	// Recorded before anything is sent: what was asked for is worth
+	// having even if no endpoint answers.
+	s.audit(r.Context(), auditEvent{Action: "hunt.yara.scan", Actor: who, Target: strconv.Itoa(len(targets)) + " endpoint(s)",
+		Severity: "notice", Detail: map[string]any{"agent_ids": targets, "paths": paths, "rules": names}})
+	ctx := context.WithoutCancel(r.Context())
+	resp := yaraScanResponse{Scans: make([]store.YaraScan, 0, len(targets))}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 16)
+	for _, id := range targets {
+		job := proto.YaraScanJob{ScanID: idgen.New("yscan-"), Rules: specs, Paths: paths, Exclude: req.Exclude,
+			MaxFileBytes: req.MaxFileBytes, TimeBudgetSeconds: budget, Origin: "manual"}
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			sc := s.dispatchYaraScan(ctx, id, who, job)
+			sc.Hostname = s.hostnameFor(ctx, id)
+			mu.Lock()
+			defer mu.Unlock()
+			if sc.Status == "failed" {
+				resp.Failed++
+			} else {
+				resp.Dispatched++
+			}
+			resp.Scans = append(resp.Scans, sc)
+		}(id)
+	}
+	wg.Wait()
+	sort.Slice(resp.Scans, func(i, j int) bool { return resp.Scans[i].Hostname < resp.Scans[j].Hostname })
+	writeJSONResponse(w, resp)
+}
+
+// listYaraScansResponse is what GET /api/hunt/rule-scans answers.
+type listYaraScansResponse struct {
+	Scans []store.YaraScan `json:"scans"`
+}
+
+func (s *Server) handleListYaraScans(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	list, err := s.store.ListYaraScans(r.Context(), limit)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSONResponse(w, listYaraScansResponse{Scans: list})
+}
+
+// cancelYaraScanResponse is what POST /api/hunt/rule-scans/{id}/cancel
+// answers: the endpoint's reply.
+type cancelYaraScanResponse struct {
+	Output string `json:"output"`
+}
+
+func (s *Server) handleCancelYaraScan(w http.ResponseWriter, r *http.Request) {
+	sc, err := s.store.GetYaraScan(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if sc == nil {
+		http.Error(w, "no such scan", http.StatusNotFound)
+		return
+	}
+	if sc.FinishedAt != nil {
+		http.Error(w, "the scan has already ended", http.StatusConflict)
+		return
+	}
+	s.audit(r.Context(), auditEvent{Action: "hunt.yara.cancel", Actor: auth.CurrentUser(r.Context()).Username,
+		Target: s.hostnameFor(r.Context(), sc.AgentID), AgentID: sc.AgentID, Severity: "notice", Detail: map[string]any{"scan_id": sc.ID}})
+	payload, _ := json.Marshal(proto.AgentCommand{Cmd: "yara_cancel", ActionID: sc.ID})
+	cctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	msg, err := s.nc.RequestWithContext(cctx, bnats.Cmd(sc.AgentID), payload)
+	if err != nil {
+		http.Error(w, "the endpoint did not answer: "+err.Error(), http.StatusGatewayTimeout)
+		return
+	}
+	var res proto.AgentCommandResult
+	if err := json.Unmarshal(msg.Data, &res); err != nil || !res.OK {
+		http.Error(w, "the endpoint refused: "+res.Error, http.StatusBadGateway)
+		return
+	}
+	writeJSONResponse(w, cancelYaraScanResponse{Output: res.Output})
+}
+
+func resolveYaraScanCancel(s *Server, r *http.Request, _ []byte) (endpointAction, error) {
+	sc, err := s.store.GetYaraScan(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return endpointAction{}, err
+	}
+	if sc == nil {
+		return endpointAction{}, httpError{http.StatusNotFound, "no such scan"}
+	}
+	return endpointAction{Explicit: []string{sc.AgentID}, Summary: "cancel YARA scan " + sc.ID}, nil
+}
+
+// resolveRuleSave: a YARA rule that scans on change runs unattended on
+// every endpoint that reports a file event, so saving one is checked
+// against the whole fleet; any other rule reaches no endpoint.
+func resolveRuleSave(s *Server, _ *http.Request, body []byte) (endpointAction, error) {
+	var b struct {
+		ScanOnChange bool `json:"scan_on_change"`
+	}
+	_ = json.Unmarshal(body, &b)
+	if !b.ScanOnChange {
+		return endpointAction{}, nil
+	}
+	return endpointAction{Fleet: s.allAgentIDs, Summary: "YARA rule scanning on file change"}, nil
+}
+
+// --- findings ------------------------------------------------------------------
+
+// listRuleFindingsResponse is what GET /api/hunt/rule-findings answers.
+type listRuleFindingsResponse struct {
+	Findings    []store.RuleFinding `json:"findings"`
+	Outstanding int                 `json:"outstanding"`
+}
+
+func (s *Server) handleListRuleFindings(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	list, err := s.store.ListRuleFindings(r.Context(), r.URL.Query().Get("rule_id"), limit)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	open := 0
+	for _, f := range list {
+		if !f.Acknowledged {
+			open++
+		}
+	}
+	writeJSONResponse(w, listRuleFindingsResponse{Findings: list, Outstanding: open})
+}
+
+// ackRuleFindingRequest is the body of POST /api/hunt/rule-findings/{id}/ack.
+type ackRuleFindingRequest struct {
+	// Acknowledged is true when left out, or with no body at all. False
+	// re-opens the finding.
+	Acknowledged *bool `json:"acknowledged"`
+}
+
+func (s *Server) handleAckRuleFinding(w http.ResponseWriter, r *http.Request) {
+	var req ackRuleFindingRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	ack := req.Acknowledged == nil || *req.Acknowledged
+	found, err := s.store.AcknowledgeRuleFinding(r.Context(), r.PathValue("id"), ack)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !found {
+		http.Error(w, "no such finding", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) onlineOnly(ctx context.Context, ids []string) []string {
+	agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	if err != nil {
+		return ids
+	}
+	online := map[string]bool{}
+	for _, a := range agents {
+		online[a.AgentID] = a.Online
+	}
+	out := ids[:0:0]
+	for _, id := range ids {
+		if online[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}

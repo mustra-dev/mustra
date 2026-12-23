@@ -810,6 +810,11 @@ type AgentCommand struct {
 	// home directory can outlive any request timeout.
 	Reveal *RevealJob `json:"reveal,omitempty"`
 
+	// Yara carries a YARA file scan for "yara_scan" (detect.go). Answered
+	// "started"; the report follows as a "yara" snapshot on the durable
+	// path. "yara_cancel" names the scan in ActionID.
+	Yara *YaraScanJob `json:"yara,omitempty"`
+
 	// NetSurvey carries one run of a network survey for "network_survey"
 	// (netsurvey.go). Answered "started"; the report follows as a
 	// "netsurvey" snapshot on the durable path.
@@ -1481,12 +1486,21 @@ type FileEventBatch struct {
 // command line can be read, and reporting the name alone is better than
 // dropping the event. Username has the same property.
 type ProcessEvent struct {
-	PID      int32     `json:"pid"`
-	PPID     int32     `json:"ppid,omitempty"`
-	Name     string    `json:"name"`
-	Cmdline  string    `json:"cmdline,omitempty"`
-	Username string    `json:"username,omitempty"`
-	At       time.Time `json:"at"`
+	PID      int32  `json:"pid"`
+	PPID     int32  `json:"ppid,omitempty"`
+	Name     string `json:"name"`
+	Cmdline  string `json:"cmdline,omitempty"`
+	Username string `json:"username,omitempty"`
+	// Exe, Cwd and the parent's name, executable and command line feed
+	// Sigma rules (Image, CurrentDirectory, ParentImage,
+	// ParentCommandLine). Best effort like the rest, and absent from
+	// agents up to 1.7.2.
+	Exe           string    `json:"exe,omitempty"`
+	Cwd           string    `json:"cwd,omitempty"`
+	ParentName    string    `json:"parent_name,omitempty"`
+	ParentExe     string    `json:"parent_exe,omitempty"`
+	ParentCmdline string    `json:"parent_cmdline,omitempty"`
+	At            time.Time `json:"at"`
 	// Count collapses identical invocations inside one flush. A hypervisor
 	// runs `systemctl status canary.service` several hundred times a
 	// minute; measured on a real one, collapsing by (name, command line,

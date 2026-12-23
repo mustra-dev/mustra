@@ -771,6 +771,20 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("POST /api/hunt/signal-findings/{id}/ack", perm(auth.PermSettingsManage, hf(s.handleAckSignalFinding)))
 	protected.Handle("POST /api/hunt/findings/{id}/ack", perm(auth.PermSettingsManage, hf(s.handleAckIOCFinding)))
 	protected.Handle("POST /api/hunt/run", perm(auth.PermSettingsManage, hf(s.handleRunHunt)))
+	// Detection rules (YARA and Sigma) share the indicators' permission
+	// for everything that changes them, runs them or acknowledges what
+	// they found; reading rules, scans and findings is open.
+	protected.HandleFunc("GET /api/hunt/rules", s.handleListDetectionRules)
+	protected.Handle("POST /api/hunt/rules/validate", perm(auth.PermSettingsManage, hf(s.handleValidateRules)))
+	protected.Handle("POST /api/hunt/rules/import", perm(auth.PermSettingsManage, hf(s.handleImportRules)))
+	protected.Handle("POST /api/hunt/rules/test", perm(auth.PermSettingsManage, hf(s.handleTestRules)))
+	protected.Handle("PUT /api/hunt/rules/{id}", perm(auth.PermSettingsManage, hf(s.handleUpdateRule)))
+	protected.Handle("DELETE /api/hunt/rules/{id}", perm(auth.PermSettingsManage, hf(s.handleDeleteRule)))
+	protected.Handle("POST /api/hunt/rules/scan", perm(auth.PermSettingsManage, hf(s.handleYaraScan)))
+	protected.HandleFunc("GET /api/hunt/rule-scans", s.handleListYaraScans)
+	protected.Handle("POST /api/hunt/rule-scans/{id}/cancel", perm(auth.PermSettingsManage, hf(s.handleCancelYaraScan)))
+	protected.HandleFunc("GET /api/hunt/rule-findings", s.handleListRuleFindings)
+	protected.Handle("POST /api/hunt/rule-findings/{id}/ack", perm(auth.PermSettingsManage, hf(s.handleAckRuleFinding)))
 
 	// Enforce: desired state. Reading is open like every other reporting
 	// view; authoring is not. A policy is operator-written code that runs

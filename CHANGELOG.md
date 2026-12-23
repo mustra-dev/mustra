@@ -100,6 +100,26 @@ rather than a page that can drift from it.
   `docker-compose.yml` adds; it is not part of server backups. Agents upload on a new subject,
   `beacon.evidence.<agent id>`; the broker permissions come from the server, and
   `deploy/nats/nats.conf` adds it to the server's publish denies.
+- **YARA and Sigma detection rules.** Threat Response → Rules imports YARA and Sigma rules,
+  pasted or from files (several rules per file), with live validation: a rule mustra cannot
+  evaluate faithfully (a YARA module, `xor`, a Sigma aggregation, a logsource mustra does not
+  collect) is refused with its line and column instead of being loaded. Rules can be enabled,
+  disabled, tested against sample text, a sample file or a sample event (and Sigma rules
+  against the last 1,000 stored events), and count their hits.
+  - **YARA** uses mustra's own engine for a documented subset of the language, so it runs on
+    every endpoint without extra libraries. Endpoints scan paths and globs on demand, at
+    background priority, bounded by file size, file count and a time budget, and cancellable;
+    a rule can also scan files as integrity monitoring sees them change. A hit reports the
+    rule, the file's SHA-256 and the matched strings with offsets.
+  - **Sigma** rules are matched against process starts, file, network, DNS and registry
+    events as they arrive, through a documented field mapping shown on the page.
+  - Hits become rule findings (Findings → Rule findings), notifications and `alert`
+    integration events carrying the endpoint and what matched. Managing rules and starting
+    scans needs `settings.manage`; scans go through the endpoint action gate and are audited.
+  - **Upgrade:** the server for everything above; agents for YARA scans (an older agent answers
+    that it does not know the command) and for the Sigma fields `ParentImage`,
+    `ParentCommandLine` and `CurrentDirectory`, and process paths in `Image`, which process
+    events now carry.
 
 ### Changed
 - **Client Management and Patch have page headers.** Both pages now open with a title,

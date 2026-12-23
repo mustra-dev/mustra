@@ -156,6 +156,7 @@ func (pw *procWatcher) record(ev proto.ProcessEvent) {
 		return
 	}
 	ev.Cmdline = truncate(redactCmdline(ev.Cmdline), maxCmdlineEventChars)
+	ev.ParentCmdline = truncate(redactCmdline(ev.ParentCmdline), maxCmdlineEventChars)
 	key := ev.Name + "\x00" + ev.Cmdline + "\x00" + ev.Username
 	if existing, ok := pw.pending[key]; ok {
 		// Same command again. Count it and move the timestamp forward to
@@ -298,6 +299,23 @@ func describeProcess(ctx context.Context, pid int32) (proto.ProcessEvent, bool) 
 	}
 	if user, err := p.UsernameWithContext(ctx); err == nil {
 		ev.Username = user
+	}
+	// The executable's path, working directory and parent are what Sigma
+	// rules are written against (Image, CurrentDirectory, ParentImage,
+	// ParentCommandLine). Each is one more read of a process that may
+	// already be gone, so each is optional.
+	if exe, err := p.ExeWithContext(ctx); err == nil {
+		ev.Exe = exe
+	}
+	if cwd, err := p.CwdWithContext(ctx); err == nil {
+		ev.Cwd = cwd
+	}
+	if ev.PPID > 0 {
+		if parent, err := process.NewProcessWithContext(ctx, ev.PPID); err == nil {
+			ev.ParentName, _ = parent.NameWithContext(ctx)
+			ev.ParentExe, _ = parent.ExeWithContext(ctx)
+			ev.ParentCmdline, _ = parent.CmdlineWithContext(ctx)
+		}
 	}
 	return ev, true
 }

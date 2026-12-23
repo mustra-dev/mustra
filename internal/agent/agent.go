@@ -124,7 +124,9 @@ type Agent struct {
 	notification activeNotification
 	survey       activeSurvey
 	netSurvey    netSurveyState
-	branding     selfServiceBranding
+	// yara is the running YARA scan and its queue (yarascan.go).
+	yara     yaraState
+	branding selfServiceBranding
 	// tray records when the tray helper last asked for the current
 	// notification. Its poll is its heartbeat: nothing else needs to be
 	// registered, and if it stops, this goes stale on its own.

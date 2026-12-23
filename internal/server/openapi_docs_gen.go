@@ -410,6 +410,9 @@ var typeDocs = map[string]typeDoc{
 			"Sent":      "Sent counts UDP datagrams that left (destinations x ports x repeats).",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/proto.YaraStringHit": {
+		Doc: "YaraStringHit is one matched string occurrence. Data is printable ASCII with every other byte written \\xNN, cut to 64 bytes.",
+	},
 	"github.com/mustra-dev/mustra/internal/saasmon.Result": {
 		Doc: "Result is a scored Totals.",
 		Fields: map[string]string{
@@ -460,6 +463,12 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.ackIntegrityChangeResponse": {
 		Doc: "ackIntegrityChangeResponse is what POST /api/integrity/changes/{id}/ack answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.ackRuleFindingRequest": {
+		Doc: "ackRuleFindingRequest is the body of POST /api/hunt/rule-findings/{id}/ack.",
+		Fields: map[string]string{
+			"Acknowledged": "Acknowledged is true when left out, or with no body at all. False re-opens the finding.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.ackSignalFindingRequest": {
 		Doc: "ackSignalFindingRequest is the body of POST /api/hunt/signal-findings/{id}/ack.",
@@ -689,6 +698,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.cancelDeployRequest": {
 		Doc: "cancelDeployRequest is the body of POST /api/deploy/jobs/{job}/cancel.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.cancelYaraScanResponse": {
+		Doc: "cancelYaraScanResponse is what POST /api/hunt/rule-scans/{id}/cancel answers: the endpoint's reply.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.certCoverageRow": {
 		Doc: "certCoverageRow is an entry of what GET /api/certificates/coverage answers.",
@@ -1347,6 +1359,20 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.importPolicyResponse": {
 		Doc: "importPolicyResponse is what POST /api/compliance/import answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.importRulesRequest": {
+		Doc: "importRulesRequest is the body of POST /api/hunt/rules/import.",
+		Fields: map[string]string{
+			"Enabled":      "Enabled is true when left out.",
+			"Kind":         "Kind is yara or sigma; left out, it is guessed from the text.",
+			"ScanOnChange": "ScanOnChange, for YARA rules: scan files integrity monitoring reports written. Default false.",
+			"Severity":     "Severity applies to rules that do not state one (YARA meta \"severity\", Sigma \"level\"); default warning.",
+			"SkipInvalid":  "SkipInvalid imports the rules that compiled and reports the rest. Left out, one refused rule means nothing is imported.",
+			"Text":         "Text is one or more rules (a pasted or uploaded file).",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.importRulesResponse": {
+		Doc: "importRulesResponse is what POST /api/hunt/rules/import answers, also with status 400 when nothing was imported because a rule was refused.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.importedPatchList": {
 		Doc: "importedPatchList is one list of an export.",
 		Fields: map[string]string{
@@ -1483,6 +1509,12 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listDeploymentsResponse": {
 		Doc: "listDeploymentsResponse is what GET /api/patches/deployments answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.listDetectionRulesResponse": {
+		Doc: "listDetectionRulesResponse is what GET /api/hunt/rules answers.",
+		Fields: map[string]string{
+			"SigmaCategories": "SigmaCategories is the documented mapping of Sigma logsource categories and field names onto mustra's events.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listDeviceReplacementsResponse": {
 		Doc: "listDeviceReplacementsResponse is what GET /api/device-replacements answers: the newest 200 jobs.",
@@ -1628,6 +1660,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.listRolloutsResponse": {
 		Doc: "listRolloutsResponse is what GET /api/rollouts answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.listRuleFindingsResponse": {
+		Doc: "listRuleFindingsResponse is what GET /api/hunt/rule-findings answers.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.listSavedQuestionsResponse": {
 		Doc: "listSavedQuestionsResponse is what GET /api/interact/saved answers.",
 	},
@@ -1672,6 +1707,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listWatchlistsResponse": {
 		Doc: "listWatchlistsResponse is what GET /api/watchlists answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.listYaraScansResponse": {
+		Doc: "listYaraScansResponse is what GET /api/hunt/rule-scans answers.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.liveSummary": {
 		Doc: "liveSummary is what a live question reports alongside its answer.",
@@ -2356,6 +2394,21 @@ var typeDocs = map[string]typeDoc{
 			"ContentSetIDs":    "ComputerGroupIDs are the role's management rights; empty is the whole fleet. ContentSetIDs are the content it may use; empty is all.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.ruleError": {
+		Doc: "ruleError is a refusal with where it is.",
+		Fields: map[string]string{
+			"Doc":  "Doc is the Sigma document number within the text, 1-based.",
+			"Rule": "Rule is the YARA rule name or Sigma title, when the error was found inside one.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.ruleSummary": {
+		Doc: "ruleSummary is one rule that compiled.",
+		Fields: map[string]string{
+			"Exists":    "Exists is true when importing would replace a rule of that name.",
+			"Fields":    "Logsource and Fields are the Sigma category and fields it reads.",
+			"Logsource": "Logsource and Fields are the Sigma category and fields it reads.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.runComplianceResponse": {
 		Doc: "runComplianceResponse is what POST /api/compliance/policies/{id}/run answers.",
 	},
@@ -2766,6 +2819,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.shellExecRequest": {
 		Doc: "shellExecRequest is the body of POST /api/shell/sessions/{id}/exec.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.sigmaTestHit": {
+		Doc: "sigmaTestHit is one stored event a Sigma rule would have matched.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.signalTestHit": {
 		Doc: "signalTestHit is an entry of what POST /api/hunt/signals/test answers.",
 	},
@@ -2897,6 +2953,26 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.testIntegrityLabelResponse": {
 		Doc: "testIntegrityLabelResponse is what POST /api/integrity/labels/test answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.testRulesRequest": {
+		Doc: "testRulesRequest is the body of POST /api/hunt/rules/test. A YARA rule is run against SampleText or SampleBase64 (a file's bytes); a Sigma rule against Event and, with Recent, the latest events of its logsource. Nothing is recorded.",
+		Fields: map[string]string{
+			"Event":        "Event is one event for Sigma rules, keyed by Sigma field names (Image, CommandLine, ...). Its kind is taken from the rule.",
+			"Recent":       "Recent runs Sigma rules over the last 1000 stored events of their logsource.",
+			"SampleBase64": "SampleBase64 is binary data to scan with YARA rules (at most 4 MiB decoded); used instead of SampleText when given.",
+			"SampleText":   "SampleText is data to scan with YARA rules.",
+			"Text":         "Text is the rule source, one or more rules.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.testRulesResponse": {
+		Doc: "testRulesResponse is what POST /api/hunt/rules/test answers.",
+		Fields: map[string]string{
+			"Rules":             "Rules is how many rules compiled and were tried.",
+			"SampleBytes":       "SampleBytes is the size of the scanned sample.",
+			"Scanned":           "Scanned is how many stored events Recent evaluated.",
+			"SigmaEventMatches": "SigmaEventMatches names the Sigma rules that matched Event.",
+			"Yara":              "Yara lists the YARA rules that matched the sample.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.testSignalRequest": {
 		Doc: "testSignalRequest is the body of POST /api/hunt/signals/test.",
@@ -3088,6 +3164,15 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.updateNetworkDeviceRequest": {
 		Doc: "updateNetworkDeviceRequest is the body of PUT /api/discover/devices/{mac}.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.updateRuleErrorResponse": {
+		Doc: "updateRuleErrorResponse is what PUT /api/hunt/rules/{id} answers with status 400 when the source does not compile.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.updateRuleRequest": {
+		Doc: "updateRuleRequest is the body of PUT /api/hunt/rules/{id}. Every field is replaced; send them all, as read from GET /api/hunt/rules.",
+		Fields: map[string]string{
+			"Source": "Source must hold exactly one rule of the rule's kind. Renaming the rule in its source renames the rule.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.updateSettingsRequest": {
 		Doc: "updateSettingsRequest uses pointer fields so an omitted JSON key means \"leave unchanged\" — the admin form only sends the fields the user actually edited, and secret fields (password, client secret, SCIM token) stay untouched unless explicitly resent.",
 		Fields: map[string]string{
@@ -3122,6 +3207,16 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.validateCustomSensorScriptsRequest": {
 		Doc: "validateCustomSensorScriptsRequest is the body of POST /api/sensors/custom/validate.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.validateRulesRequest": {
+		Doc: "validateRulesRequest is the body of POST /api/hunt/rules/validate.",
+		Fields: map[string]string{
+			"Kind": "Kind is yara or sigma; left out, it is guessed from the text.",
+			"Text": "Text is one or more rules: a YARA file, or Sigma documents separated by ---.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.validateRulesResponse": {
+		Doc: "validateRulesResponse is what POST /api/hunt/rules/validate answers.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.versionResponse": {
 		Doc: "versionResponse is what GET /api/version answers.",
@@ -3186,6 +3281,33 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.watchTemplate": {
 		Doc: "Watchlist templates: the paths a standard's file-integrity clause is usually read to mean, per platform. A template is a starting point the operator edits, not a certification; the agent skips any path the endpoint does not have, so one list can carry every platform's paths.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.yaraLimitsInfo": {
+		Doc: "yaraLimitsInfo states the agent's scan limits, so the console can say them rather than leave them to be discovered.",
+		Fields: map[string]string{
+			"MaxFileBytes":         "MaxFileBytes is the default largest file scanned; larger files are skipped and counted.",
+			"MaxFileBytesCap":      "MaxFileBytesCap is the most a scan may ask for.",
+			"MaxFiles":             "MaxFiles is how many files one scan visits at most.",
+			"MaxMatchesPerString":  "MaxMatchesPerString is how many matches of one string are counted.",
+			"TimeBudgetCapSeconds": "TimeBudgetCapSeconds is the most a scan may ask for.",
+			"TimeBudgetSeconds":    "TimeBudgetSeconds is how long one scan runs at most, by default.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.yaraScanRequest": {
+		Doc: "yaraScanRequest is the body of POST /api/hunt/rules/scan.",
+		Fields: map[string]string{
+			"AgentIDs": "AgentIDs are the endpoints to scan. Left out (with GroupIDs left out too), every endpoint in reach.",
+			"Exclude":  "Exclude names directories never entered: a bare name at any depth, or a path prefix.",
+			"GroupIDs": "GroupIDs, instead of AgentIDs, scans the groups' members.",
+			"Paths":    "Paths are files, directories (walked recursively) or glob patterns, as the endpoint names them.",
+			"RuleIDs":  "RuleIDs are the YARA rules to run; left out, every enabled one.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.yaraScanResponse": {
+		Doc: "yaraScanResponse is what POST /api/hunt/rules/scan answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.yaraTestMatch": {
+		Doc: "yaraTestMatch is one YARA rule matching the sample.",
+	},
 	"github.com/mustra-dev/mustra/internal/server/backupsrc.Item": {
 		Fields: map[string]string{
 			"Compliance": "Compliance is the system's own judgement, when it has one (Rubrik's SLA compliance), as the system words it.",
@@ -3212,6 +3334,15 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"FullAt": "FullAt is the system's own estimate of when the store fills up, only when it is in the future.",
 		},
+	},
+	"github.com/mustra-dev/mustra/internal/sigma.CategoryDoc": {
+		Doc: "CategoryDoc describes one supported logsource category.",
+		Fields: map[string]string{
+			"Kind": "the mustra event stream it is evaluated on",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/sigma.FieldDoc": {
+		Doc: "FieldDoc is one row of the documented mapping table.",
 	},
 	"github.com/mustra-dev/mustra/internal/store.AIConnection": {
 		Fields: map[string]string{
@@ -3380,6 +3511,15 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.DeploymentTemplate": {
 		Doc: "DeploymentTemplate remembers a deployment form.",
+	},
+	"github.com/mustra-dev/mustra/internal/store.DetectionRule": {
+		Doc: "DetectionRule is one imported YARA or Sigma rule.",
+		Fields: map[string]string{
+			"Logsource":    "Logsource is the Sigma category the rule reads; empty for YARA.",
+			"Name":         "Name is the YARA rule name or the Sigma title, taken from the source.",
+			"ScanOnChange": "ScanOnChange, for a YARA rule, scans each file integrity monitoring reports created or written, on the endpoint that reported it.",
+			"Source":       "Source is the rule's text: one YARA rule, or one Sigma document.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.DeviceReplacement": {
 		Fields: map[string]string{
@@ -3637,7 +3777,12 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.ProcessEvent": {
 		Fields: map[string]string{
-			"IOCName": "the indicator's name, or the signal's when a signal matched",
+			"Cwd":           "Read by Sigma rules (Image, ParentImage, ...); empty from agents up to 1.7.2.",
+			"Exe":           "Read by Sigma rules (Image, ParentImage, ...); empty from agents up to 1.7.2.",
+			"IOCName":       "the indicator's name, or the signal's or detection rule's when one of those matched",
+			"ParentCmdline": "Read by Sigma rules (Image, ParentImage, ...); empty from agents up to 1.7.2.",
+			"ParentExe":     "Read by Sigma rules (Image, ParentImage, ...); empty from agents up to 1.7.2.",
+			"ParentName":    "Read by Sigma rules (Image, ParentImage, ...); empty from agents up to 1.7.2.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.ProcessEventSummary": {
@@ -3738,6 +3883,13 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.RootTrust": {
 		Doc: "RootTrust is one endpoint's state for one pushed root certificate.",
+	},
+	"github.com/mustra-dev/mustra/internal/store.RuleFinding": {
+		Doc: "RuleFinding is one rule seen on one endpoint.",
+		Fields: map[string]string{
+			"Detail":       "Detail is the evidence: for YARA the file's SHA-256, size and matched strings; for Sigma the last matching event's fields.",
+			"MatchedValue": "MatchedValue is the file path for a YARA finding; empty for Sigma, whose findings are one per rule per endpoint.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.SaaSApp": {
 		Doc: "SaaSApp is one app of the library.",
@@ -3939,6 +4091,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.Watchlist": {
 		Doc: "Watchlist is a named set of paths and registry keys to monitor.",
+	},
+	"github.com/mustra-dev/mustra/internal/store.YaraScan": {
+		Doc: "YaraScan is one scan on one endpoint.",
 	},
 	"github.com/mustra-dev/mustra/internal/version.Info": {
 		Doc: "Info is the whole build identity, for /api/about.",

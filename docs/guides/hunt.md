@@ -1,11 +1,11 @@
 # Threat response
 <!-- group: Secure; order: 45; pages: /hunt -->
 
-Look for signs of an attack: known-bad files, processes and addresses (indicators), suspicious behaviour (signals), and a live feed of what endpoints are doing.
+Look for signs of an attack: known-bad files, processes and addresses (indicators), suspicious behaviour (signals), YARA and Sigma rules you import, and a live feed of what endpoints are doing.
 
 ## Before you start
 
-- Reading findings and activity needs **See the fleet**. Creating indicators and signals, and acknowledging findings, needs **Manage settings** (`settings.manage`).
+- Reading findings and activity needs **See the fleet**. Creating indicators, signals and rules, scanning with YARA, and acknowledging findings, needs **Manage settings** (`settings.manage`).
 - Quarantining and releasing an endpoint needs **Quarantine endpoints** (`threats.quarantine`). Administrators have it; give it to other roles under **Administration → Roles**.
 - Collecting evidence, and reading, downloading or deleting what was collected, needs **Collect forensic evidence** (`threats.collect`). Changing where evidence is kept and for how long needs **Manage settings**.
 
@@ -31,6 +31,78 @@ process.name contains 'powershell' AND process.command_line contains '-enc'
 1. **Signals → New signal**, write the rule, set a severity.
 2. Choose **Test against recent events** to see what it would have caught.
 3. Choose **Save signal**. Matches appear under **Signal findings**.
+
+## Import YARA and Sigma rules
+
+**Rules** holds detection rules written by others or by you: **YARA** rules, which look inside files on endpoints, and **Sigma** rules, which match the process, file, network, DNS and registry events mustra already collects. A hit is a finding under **Findings → Rule findings**, a notification, and an `alert` event to your integrations, with the rule, the endpoint and what matched.
+
+1. Open **Threat Response → Rules**.
+2. Paste a YARA file or Sigma rules into **Import rules**, or choose **Load from files** (several files at once). A Sigma file can hold several rules, one per YAML document separated by `---`.
+3. Each rule is checked as you type. A rule mustra cannot evaluate faithfully is **refused**, with its line and column (choose the position to jump to it). Nothing is half-loaded: a rule that would load but never fire, or fire differently from the YARA or Sigma tools you know, is worse than one refused.
+4. To import the valid rules from a file and leave out the refused ones, tick **Import the valid rules and skip refused ones**. Otherwise one refused rule stops the whole import.
+5. Choose **Import**. Importing a rule whose name already exists updates it.
+
+Each rule can be enabled or disabled, carries a severity (from the rule's own `severity` meta or Sigma `level`, else the one you choose) and tags, and counts its hits.
+
+### Test before you rely on a rule
+
+With a rule in the editor, use **Test** on the right. Nothing is saved or recorded.
+
+- **YARA**: paste sample text, or choose a sample file (up to 4 MiB). The test shows which rules matched and the matched strings with their offsets.
+- **Sigma**: write one event as JSON, by Sigma field name (`{"Image": "/usr/bin/curl", "CommandLine": "curl -k https://…"}`). Tick **Also run over the last 1,000 stored events** to see what the rule would have caught already.
+
+### Scan endpoints with YARA
+
+1. Under **Scan endpoints with YARA**, list the paths to scan, one per line. Globs work in the last parts of a path (`/home/*/Downloads`, `C:\Users\*\AppData\Local\Temp`); `**` does not.
+2. Choose the endpoints (none means every online endpoint you manage) and the rules (none means every enabled YARA rule). Add exclusions if needed: a bare name (`node_modules`) skips it anywhere, a path skips that tree.
+3. Choose **Start scan**. The request is audited before it is sent.
+
+The endpoint scans at background priority (lowest CPU and disk priority on Linux, background mode on Windows), one scan at a time with a short queue behind it, and pauses between files. Limits: files over 16 MiB are skipped (the API's `max_file_bytes` raises it per scan, up to 64 MiB), at most 20,000 files are visited, and a scan stops at its time budget (5 minutes unless you set one, at most 30). `/proc`, `/sys`, `/dev` and `/run` are never walked into. **Recent scans** shows each scan's progress and result; **Cancel** stops a running scan.
+
+A file that matches is reported with the rule, the file's SHA-256 and size, and the matched strings with their offsets (the first few, each cut short). One finding is kept per rule per file version, so a rescan of the same file counts again rather than adding rows.
+
+### Scan files as they change
+
+Tick **Scan files when integrity monitoring sees them change** on a YARA rule. Files that change inside an endpoint's integrity watch set (see [Integrity monitoring](integrity.md)) are then scanned with every such rule, batched every 30 seconds. Files outside the watch set are not seen; use a scheduled or manual scan for those.
+
+### What YARA mustra supports
+
+mustra runs its own YARA engine, so it works on every endpoint without extra libraries. It covers the part of the language that file rules use:
+
+- text strings with `nocase`, `wide`, `ascii`, `fullword` and `private`;
+- hex strings with wildcards (`??`, `A?`), `~` negation, jumps (`[4]`, `[2-8]`, `[-]`) and alternatives;
+- regular expressions (`/…/is`);
+- conditions with `and`, `or`, `not`, arithmetic, comparisons, `#a`, `@a[i]`, `!a[i]`, `$a at n`, `$a in (a..b)`, `filesize`, `any/all/none/N of them` or of a set, and `uint8/16/32` (and `int`, and the `be` forms).
+
+Refused, with the reason: modules (`import "pe"`, `pe.…`, `math.…`, `hash.…`), `include`, `private` and `global` rules, rules that refer to other rules, `for` loops, `entrypoint`, `defined`, the `xor` and `base64` modifiers, wide regular expressions and percentages in `of`.
+
+Regular expressions use Go's engine: backreferences and lookaround are refused, and `#a` for a regular expression can be lower than YARA's own count, because matches do not overlap.
+
+### What Sigma mustra supports
+
+A Sigma rule is matched against each event as it arrives. Supported:
+
+- logsource categories `process_creation`, `file_event`, `file_change`, `file_delete`, `file_rename`, `network_connection`, `dns_query`, and `registry_event`, `registry_set`, `registry_add` and `registry_delete` (Windows); with or without a `product` (`windows`, `linux`, `macos`);
+- selections as maps, lists of maps and keyword lists, with `*` and `?` wildcards;
+- the modifiers `contains`, `startswith`, `endswith`, `all`, `re` (with `i`, `m`, `s`), `cased`, `base64`, `base64offset`, `wide`/`utf16…`, `windash`, `cidr`, `gt`, `gte`, `lt`, `lte` and `exists`;
+- conditions with `and`, `or`, `not`, parentheses, `1 of selection*`, `all of selection*`, `N of …` and `… of them`.
+
+Matching ignores case unless the rule says `|cased`.
+
+Refused, with the reason: aggregations and `near` (`| count() > 5`), `timeframe`, correlation rules and `action: global` collections, `service`-only logsources (`auditd`, `sysmon`, `security` …), categories mustra does not collect, and fields its events do not carry. **What Sigma rules can read**, at the bottom of **Rules**, lists every supported field and where it comes from, for example:
+
+| Sigma field | mustra field |
+| --- | --- |
+| `Image` | process.exe |
+| `CommandLine` | process.command_line |
+| `ParentImage`, `ParentCommandLine` | the parent process (agents newer than 1.7.2) |
+| `User` | process.user |
+| `TargetFilename` | file.path |
+| `DestinationIp`, `DestinationPort` | network.remote_ip, network.remote_port |
+| `QueryName` | dns.query |
+| `TargetObject`, `Details` | registry key and value data |
+
+A Sigma rule sees only what mustra collects: on Windows and macOS, processes that live shorter than a few seconds can be missed (see [Watch live activity](#watch-live-activity)), and file rules fire only inside the integrity watch set.
 
 ## Watch live activity
 

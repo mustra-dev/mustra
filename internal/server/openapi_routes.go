@@ -541,6 +541,17 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/hunt/signals/test":             {Body: testSignalRequest{}, Resp: testSignalResponse{}, Errors: []int{400}},
 	"PUT /api/hunt/signals/{id}":              {Body: store.Signal{}, Resp: saveSignalResponse{}, Errors: []int{400, 500}},
 	"DELETE /api/hunt/signals/{id}":           {Status: 204, Errors: []int{500}},
+	"GET /api/hunt/rules":                     {Query: []queryParam{{Name: "kind", Type: "string", Desc: "yara or sigma"}}, Resp: listDetectionRulesResponse{}, Errors: []int{400, 500}},
+	"POST /api/hunt/rules/validate":           {Body: validateRulesRequest{}, Resp: validateRulesResponse{}, Errors: []int{400}},
+	"POST /api/hunt/rules/import":             {Body: importRulesRequest{}, Resp: importRulesResponse{}, Errors: []int{400, 500}, ErrorBody: map[int]any{400: importRulesResponse{}}},
+	"POST /api/hunt/rules/test":               {Body: testRulesRequest{}, Resp: testRulesResponse{}, Errors: []int{400, 413}},
+	"PUT /api/hunt/rules/{id}":                {Body: updateRuleRequest{}, Resp: store.DetectionRule{}, Errors: []int{400, 404, 409, 500}, ErrorBody: map[int]any{400: updateRuleErrorResponse{}}},
+	"DELETE /api/hunt/rules/{id}":             {Status: 204, Errors: []int{404, 500}},
+	"POST /api/hunt/rules/scan":               {Body: yaraScanRequest{}, Resp: yaraScanResponse{}, Errors: []int{400, 500}},
+	"GET /api/hunt/rule-scans":                {Query: []queryParam{{Name: "limit", Type: "integer", Desc: "at most this many (default 100, at most 500)"}}, Resp: listYaraScansResponse{}, Errors: []int{500}},
+	"POST /api/hunt/rule-scans/{id}/cancel":   {NoBody: true, Resp: cancelYaraScanResponse{}, Errors: []int{404, 409, 500, 502, 504}},
+	"GET /api/hunt/rule-findings":             {Query: []queryParam{{Name: "rule_id", Type: "string", Desc: "only this rule's findings"}, {Name: "limit", Type: "integer", Desc: "at most this many (default 500)"}}, Resp: listRuleFindingsResponse{}, Errors: []int{500}},
+	"POST /api/hunt/rule-findings/{id}/ack":   {Body: ackRuleFindingRequest{}, BodyOptional: true, Status: 204, Errors: []int{400, 404, 500}},
 
 	// idnums
 	"GET /api/idnums": {Resp: listIDNumbersResponse{}, Errors: []int{500}},

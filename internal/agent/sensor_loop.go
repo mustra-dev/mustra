@@ -808,6 +808,12 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 		job := *cmd.Reveal
 		go a.runRevealScan(ctx, job)
 		return proto.AgentCommandResult{OK: true, Output: "scan started"}
+	case "yara_scan":
+		// Acknowledged, not awaited, like reveal_scan; the report comes
+		// back as a "yara" snapshot on the durable path.
+		return a.startYaraScan(ctx, cmd.Yara)
+	case "yara_cancel":
+		return a.cancelYaraScan(ctx, cmd.ActionID)
 	case "network_survey":
 		// Acknowledged, not awaited, like reveal_scan: a survey of a /22
 		// at a gentle rate takes minutes.

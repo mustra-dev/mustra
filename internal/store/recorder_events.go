@@ -70,10 +70,12 @@ func (s *Store) ListRecorderEvents(ctx context.Context, kind, agentID, search st
 	}
 	rows, err := s.pool.Query(ctx, `
 SELECT e.id, e.agent_id, coalesce(a.hostname,''), e.kind, e.at, e.count, e.pid, e.process, e.username, e.op,
-       e.summary, e.fields, e.source, e.matched_signal, coalesce(sg.name,'')
+       e.summary, e.fields, e.source, e.matched_signal, coalesce(sg.name, dr.name, '')
 FROM recorder_events e
 LEFT JOIN agents a ON a.agent_id = e.agent_id
 LEFT JOIN signals sg ON sg.id = e.matched_signal
+-- or a Sigma detection rule's ID, when one matched and no signal did
+LEFT JOIN detection_rules dr ON dr.id = e.matched_signal
 WHERE ($1 = '' OR e.kind = $1 OR ($1 <> 'suppressed' AND e.kind = 'suppressed' AND e.op = $1))
   AND ($2 = '' OR e.agent_id = $2)
   AND (NOT $3 OR e.matched_signal <> '')
