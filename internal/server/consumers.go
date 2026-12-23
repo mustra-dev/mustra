@@ -353,6 +353,14 @@ func (s *Server) consumeActionResults(ctx context.Context) (jetstream.ConsumeCon
 			msg.Ack()
 			return
 		}
+		// Evidence: a failure the endpoint reports closes the record
+		// too, with the endpoint's reason (evidence_api.go).
+		if res.Kind == "evidence" {
+			if err := s.evidenceActionResult(ctx, res); err != nil {
+				s.retryOrTerm(msg, "evidence result", err)
+				return
+			}
+		}
 		status := "failed"
 		switch {
 		case res.OK && res.RebootRequired:

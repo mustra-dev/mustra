@@ -9,6 +9,15 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Review the open CodeQL alerts in code scanning, fix what is real and dismiss the rest with a reason.
 - [ ] Run inventory-and-patching mode on a real Home Assistant host. The add-on has been tested with a stand-in Supervisor only.
 
+## Evidence collection
+
+- [ ] Run memory and triage collection on real Windows and macOS endpoints; so far only Linux has been exercised live, and the Windows minidump path is cross-compiled only.
+- [ ] Thread registers in Linux memory dumps (`NT_PRSTATUS`), which need the process briefly stopped with ptrace.
+- [ ] Recursive `**` patterns for file collection.
+- [ ] Include evidence in server backups as an option; today the `evidence` volume is backed up separately or not at all.
+- [ ] Collect from several endpoints at once (a triage bundle from every member of a group).
+- [ ] Let an investigator add notes to an item's chain of custody after collection.
+
 ## Containers
 
 - [ ] Check private registries using registry logins the operator provides; checks are anonymous today.

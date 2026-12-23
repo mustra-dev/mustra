@@ -126,7 +126,7 @@ services:
     # the age key in MUSTRA_BACKUP_CONFIG_RECIPIENT, or nothing when that is
     # unset; the deploy directory is mounted read-only, and a failed snapshot is
     # reported on the backup page rather than stopping the stack.
-    entrypoint: ["sh", "-c", "chown -R 65532:65532 /var/lib/mustra/output /var/lib/mustra/package-files && chown 1000:1000 /remote-recordings && { /usr/local/bin/mustra-server -snapshot-config /deploy || true; }"]
+    entrypoint: ["sh", "-c", "chown -R 65532:65532 /var/lib/mustra/output /var/lib/mustra/package-files /var/lib/mustra/evidence && chown 1000:1000 /remote-recordings && { /usr/local/bin/mustra-server -snapshot-config /deploy || true; }"]
     environment:
       MUSTRA_BACKUP_CONFIG_RECIPIENT: ${MUSTRA_BACKUP_CONFIG_RECIPIENT:-}
     network_mode: none
@@ -137,6 +137,7 @@ services:
     volumes:
       - package-files:/var/lib/mustra/package-files
       - output:/var/lib/mustra/output
+      - evidence:/var/lib/mustra/evidence
       - remote-recordings:/remote-recordings
       - ./:/deploy:ro
       - config-snapshot:/var/lib/mustra/config-snapshot
@@ -185,6 +186,11 @@ services:
       # filesystem and vanish on the next deploy, which is a trap rather
       # than a limitation -- the operator asked for a file.
       - output:/var/lib/mustra/output
+      # Forensic evidence collected from endpoints (Threat Response →
+      # Evidence): files, memory dumps and triage bundles. Its own volume so
+      # its size, and who may read it, can be handled apart from the rest;
+      # retention and a quota are set in the console.
+      - evidence:/var/lib/mustra/evidence
       # Remote desktop recordings, written by guacd (below) and only read
       # here. guacd makes them readable by its group (gid 1000), which is
       # why the server is in it.
@@ -296,6 +302,7 @@ services:
 
 volumes:
   config-snapshot:
+  evidence:
   package-files:
   output:
   remote-recordings:

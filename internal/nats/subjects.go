@@ -211,6 +211,17 @@ func CustomSensors(agentID string) string {
 // CustomSensorsWildcard matches every agent's custom-sensor query subject.
 func CustomSensorsWildcard() string { return "beacon.customsensors.*" }
 
+// Evidence is where an agent uploads forensic evidence it was asked to
+// collect, a chunk per request (agent-initiated request/reply, like
+// CustomSensors). The server answers each chunk with the offset it holds,
+// which is what makes an interrupted upload resumable. Request/reply rather
+// than the JetStream stream: evidence can be gigabytes, and the stream is
+// sized for reports, not files.
+func Evidence(agentID string) string { return "beacon.evidence." + agentID }
+
+// EvidenceWildcard matches every agent's evidence upload subject.
+func EvidenceWildcard() string { return "beacon.evidence.*" }
+
 // AgentFileEvents carries real-time filesystem events — a change reported
 // as it happens rather than at the next hash sweep. Under beacon.agent.*
 // so it lands in the same JetStream stream as heartbeats and sensor

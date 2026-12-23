@@ -373,6 +373,7 @@ var bodyExamples = map[string]string{
 	"POST /api/agents/{id}/sensor-interval":    `{"sensor": "processes", "interval_seconds": 300}`,
 	"POST /api/wake":                           `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"], "relays_per_target": 2, "wait_minutes": 10}`,
 	"POST /api/wake/preview":                   `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"]}`,
+	"POST /api/agents/{id}/evidence":           `{"kind": "files", "paths": ["/etc/hosts"], "reason": "INC-2041: confirm the hosts file was not altered", "max_mb": 16}`,
 
 	// anomalies
 	"POST /api/anomalies/ack": `{"ids": ["anom-1d8b3f5a7c9e42b6a4d0e2f8c6b1a3e5"], "note": "Known: the new agent's first full scan; check again tomorrow"}`,

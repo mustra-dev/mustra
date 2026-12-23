@@ -854,6 +854,11 @@ type AgentCommand struct {
 	// package rather than baked into the agent.
 	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
 
+	// Evidence carries "collect_evidence" (evidence.go): files, a
+	// directory, a process's memory or a triage set to upload. Agents that
+	// predate it answer "unknown command".
+	Evidence *EvidenceJob `json:"evidence,omitempty"`
+
 	// NetBoot carries "net_boot_once": boot from the network at the next
 	// start, once, then restart (OS provisioning's reimage). Agents that
 	// predate it answer "unknown command", and the server falls back to

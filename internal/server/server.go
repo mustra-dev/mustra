@@ -472,6 +472,12 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	defer customSensorSub.Unsubscribe()
 
+	evidenceSub, err := s.subscribeEvidenceUploads(ctx)
+	if err != nil {
+		return fmt.Errorf("subscribe evidence uploads: %w", err)
+	}
+	defer evidenceSub.Unsubscribe()
+
 	hbConsume, err := s.consumeHeartbeats(ctx)
 	if err != nil {
 		return fmt.Errorf("start heartbeat consumer: %w", err)
@@ -535,6 +541,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go s.scheduledActionLoop(ctx)
 	go s.deployDispatchLoop(ctx)
 	go s.huntLoop(ctx)
+	go s.evidenceRetentionLoop(ctx)
 	go s.enforceLoop(ctx)
 	go s.rolloutLoop(ctx)
 	go s.osLifecycleLoop(ctx)

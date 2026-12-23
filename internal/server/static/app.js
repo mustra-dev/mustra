@@ -553,6 +553,7 @@ const NAV_TREE = [
       { label: "Live Activity", hash: "activity", icon: "clock", desc: "The recorder: processes, network connections, DNS, registry changes and logons, as they happen." },
       { label: "Indicators", hash: "indicators", perm: "settings.manage", icon: "list", desc: "Hashes, filenames, processes and addresses worth looking for." },
       { label: "Signals", hash: "signals", perm: "settings.manage", icon: "radar", desc: "Behavioural rules evaluated live on every recorder event — encoded PowerShell, a Run key written, a reverse-shell port." },
+      { label: "Evidence", hash: "evidence", perm: "threats.collect", icon: "download", desc: "Files, memory and triage bundles collected from endpoints, with their hashes and chain of custody." },
     ] },
 
   { label: "Impact", href: "/impact", icon: "radar", group: "modules",
@@ -2200,6 +2201,102 @@ function openWakeDialog(opts) {
     };
     const showResults = res => renderWakeResults(wrap, body, res, opts);
     preview();
+  });
+}
+
+// openCollectEvidence is the "Collect evidence" dialog: what to take off
+// one endpoint, how much at most, and why. target is {agentId, hostname,
+// os, kind?, pid?, name?}; a pid and name start it on process memory. The
+// endpoint checks the process is still the one named before reading it.
+// Resolves when the dialog closes.
+function openCollectEvidence(target) {
+  const isMac = target.os === "darwin";
+  const kinds = [
+    { v: "files", t: "Files", h: "One or more files, or glob patterns (* matches within one folder). One file comes back as is; several as a zip." },
+    { v: "directory", t: "A directory", h: "Everything under one folder, as a zip. Links are not followed." },
+    { v: "memory", t: "Process memory", h: isMac ? "Not supported on macOS: the agent cannot read another process's memory there." : (target.os === "windows" ? "A full-memory minidump (MiniDumpWriteDump)." : "An ELF core of the process's writable and anonymous memory.") },
+    { v: "triage", t: "Triage bundle", h: "The usual first look: shell histories, auth and event logs, scheduled tasks, autoruns, accounts, connections, processes." },
+  ];
+  const kind0 = target.kind || (target.pid ? "memory" : "files");
+  const defaults = { files: 512, directory: 1024, memory: 4096, triage: 2048 };
+  const opt = k => `<label class="pa-opt"><input type="radio" name="ev-kind" value="${escapeHtml(k.v)}"${k.v === kind0 ? " checked" : ""}${k.v === "memory" && isMac ? " disabled" : ""}>
+    <span><b>${escapeHtml(k.t)}</b><span class="pa-hint">${escapeHtml(k.h)}</span></span></label>`;
+  return new Promise(resolve => {
+    openModal(`Collect evidence from ${target.hostname || target.agentId}`, `
+      <div class="ev-form">
+        <fieldset class="pa-group u-mt-0"><legend>What to collect</legend>${kinds.map(opt).join("")}</fieldset>
+        <div class="field u-mt-12" id="ev-paths-f"><label for="ev-paths" id="ev-paths-l">Paths, one per line</label>
+          <textarea id="ev-paths" rows="3" spellcheck="false" placeholder="${escapeHtml(target.os === "windows" ? "C:\\Users\\*\\Downloads\\invoice.exe" : "/tmp/.x/*")}"></textarea></div>
+        <div class="ev-grid u-mt-12" id="ev-proc-f">
+          <div class="field"><label for="ev-pid">PID</label><input id="ev-pid" type="number" min="1" value="${escapeHtml(target.pid || "")}"></div>
+          <div class="field"><label for="ev-pname">Process name</label><input id="ev-pname" value="${escapeHtml(target.name || "")}" spellcheck="false"></div>
+        </div>
+        <div class="ev-grid u-mt-12">
+          <div class="field"><label for="ev-max">Size cap (MB)</label><input id="ev-max" type="number" min="1"></div>
+          <div class="field" id="ev-files-f"><label for="ev-maxfiles">At most this many files</label><input id="ev-maxfiles" type="number" min="1" value="1000"></div>
+          <div class="field" id="ev-days-f"><label for="ev-days">Logs from the last (days)</label><input id="ev-days" type="number" min="1" max="90" value="3"></div>
+        </div>
+        <div class="field"><label for="ev-reason">Reason (case note)</label>
+          <textarea id="ev-reason" rows="2" placeholder="INC-2041: suspected miner, memory for the pool credentials"></textarea></div>
+        <p class="modal-note">Everything collected is hashed on the endpoint and checked again on arrival. The request, the reason and every download are recorded in the evidence's chain of custody and the audit log.</p>
+        <div class="form-error u-mt-10" id="ev-error" role="alert" hidden></div>
+        <div class="modal-actions u-d-flex u-gap-8 u-mt-16 u-ai-center">
+          <button class="primary" id="ev-go" type="button">Collect</button>
+          <button class="tiny" id="ev-cancel" type="button">Cancel</button>
+        </div>
+      </div>`, wrap => {
+      const $ = id => wrap.querySelector("#" + id);
+      const gone = new MutationObserver(() => { if (!wrap.isConnected) { gone.disconnect(); resolve(); } });
+      gone.observe(document.body, { childList: true });
+      const kind = () => wrap.querySelector('input[name="ev-kind"]:checked')?.value || "files";
+      const sync = () => {
+        const k = kind();
+        $("ev-paths-f").hidden = !(k === "files" || k === "directory");
+        $("ev-paths-l").textContent = k === "directory" ? "Directory" : "Paths, one per line";
+        $("ev-paths").rows = k === "directory" ? 1 : 3;
+        $("ev-proc-f").hidden = k !== "memory";
+        $("ev-files-f").hidden = !(k === "files" || k === "directory");
+        $("ev-days-f").hidden = k !== "triage";
+        $("ev-max").value = defaults[k];
+      };
+      wrap.querySelectorAll('input[name="ev-kind"]').forEach(r => r.addEventListener("change", sync)); sync();
+      $("ev-cancel").addEventListener("click", () => wrap.remove());
+      $("ev-go").addEventListener("click", async () => {
+        const k = kind();
+        const body = { kind: k, reason: $("ev-reason").value.trim(), max_mb: Number($("ev-max").value) || 0 };
+        if (k === "files" || k === "directory") {
+          body.paths = $("ev-paths").value.split("\n").map(x => x.trim()).filter(Boolean);
+          body.max_files = Number($("ev-maxfiles").value) || 0;
+        }
+        if (k === "memory") { body.pid = Number($("ev-pid").value) || 0; body.process_name = $("ev-pname").value.trim(); }
+        if (k === "triage") body.days = Number($("ev-days").value) || 0;
+        const err = $("ev-error");
+        err.hidden = true;
+        if (!body.reason) { err.textContent = "Give a reason: it is the first entry in the chain of custody."; err.hidden = false; $("ev-reason").focus(); return; }
+        const go = $("ev-go");
+        go.disabled = true; go.textContent = "Asking the endpoint…";
+        try {
+          const resp = await fetch(`/api/agents/${encodeURIComponent(target.agentId)}/evidence`, {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+          const text = await resp.text();
+          let data = {}; try { data = JSON.parse(text); } catch (e) {}
+          if (!resp.ok) throw new Error(text.trim() || resp.statusText);
+          wrap.querySelector(".modal-body").innerHTML = `<p class="u-m-0 u-lh-1_55">${escapeHtml(data.message || "Requested.")}</p>
+            <div class="modal-actions u-d-flex u-gap-8 u-mt-16">
+              <button class="primary" type="button" id="ev-open">Open Evidence</button>
+              <button class="tiny" type="button" id="ev-close">Close</button></div>`;
+          wrap.querySelector("#ev-close").addEventListener("click", () => wrap.remove());
+          wrap.querySelector("#ev-open").addEventListener("click", () => {
+            if (location.pathname === "/hunt") { wrap.remove(); location.hash = "evidence"; if (typeof loadEvidence === "function") loadEvidence(); }
+            else location.href = "/hunt#evidence";
+          });
+        } catch (e) {
+          err.textContent = "Not collected: " + e.message; err.hidden = false;
+          go.disabled = false; go.textContent = "Collect";
+        }
+      });
+      (kind0 === "memory" ? $("ev-reason") : $("ev-paths")).focus();
+    });
   });
 }
 

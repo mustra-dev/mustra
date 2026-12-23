@@ -3710,3 +3710,50 @@ CREATE TABLE IF NOT EXISTS sbom_scans (
 -- installed software. Added after agent_vulnerabilities shipped.
 ALTER TABLE agent_vulnerabilities ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT '';
 ALTER TABLE agent_vulnerabilities ADD COLUMN IF NOT EXISTS ecosystem TEXT NOT NULL DEFAULT '';
+-- Forensic evidence pulled off an endpoint (internal/server/evidence_api.go).
+-- The record outlives the file: deleting or expiring evidence removes the
+-- bytes and keeps who asked, why, what arrived with what hash, and every
+-- download, which is the chain of custody.
+CREATE TABLE IF NOT EXISTS evidence (
+    id             TEXT PRIMARY KEY,
+    agent_id       TEXT NOT NULL,
+    hostname       TEXT NOT NULL DEFAULT '',
+    kind           TEXT NOT NULL,                 -- files | directory | memory | triage
+    paths          TEXT[] NOT NULL DEFAULT '{}',
+    pid            INTEGER NOT NULL DEFAULT 0,
+    process_name   TEXT NOT NULL DEFAULT '',
+    reason         TEXT NOT NULL DEFAULT '',      -- the case note
+    requested_by   TEXT NOT NULL,
+    requested_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    run_id         TEXT NOT NULL DEFAULT '',
+    action_id      TEXT NOT NULL DEFAULT '',
+    token_hash     TEXT NOT NULL DEFAULT '',
+    max_bytes      BIGINT NOT NULL DEFAULT 0,
+    -- pending | collecting | uploading | uploaded | failed | deleted | expired
+    state          TEXT NOT NULL DEFAULT 'pending',
+    failure        TEXT NOT NULL DEFAULT '',
+    file_name      TEXT NOT NULL DEFAULT '',
+    size_bytes     BIGINT NOT NULL DEFAULT 0,
+    received_bytes BIGINT NOT NULL DEFAULT 0,
+    sha256_agent   TEXT NOT NULL DEFAULT '',
+    sha256_server  TEXT NOT NULL DEFAULT '',
+    manifest       JSONB,
+    uploaded_at    TIMESTAMPTZ,
+    deleted_at     TIMESTAMPTZ,
+    deleted_by     TEXT NOT NULL DEFAULT '',
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_evidence_requested ON evidence (requested_at DESC);
+CREATE INDEX IF NOT EXISTS idx_evidence_agent ON evidence (agent_id, requested_at DESC);
+CREATE INDEX IF NOT EXISTS idx_evidence_action ON evidence (action_id) WHERE action_id <> '';
+
+CREATE TABLE IF NOT EXISTS evidence_events (
+    id          BIGSERIAL PRIMARY KEY,
+    evidence_id TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
+    at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actor       TEXT NOT NULL DEFAULT '',          -- a user, or "endpoint" / "server"
+    event       TEXT NOT NULL,                     -- requested | sent | refused | upload_started | verified | downloaded | ...
+    detail      TEXT NOT NULL DEFAULT '',
+    source_ip   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_evidence_events ON evidence_events (evidence_id, at);

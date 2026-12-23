@@ -724,6 +724,22 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.clientStatusResponse": {
 		Doc: "clientStatusResponse is what GET /api/clients/status answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.collectEvidenceRequest": {
+		Doc: "collectEvidenceRequest is the body of POST /api/agents/{id}/evidence.",
+		Fields: map[string]string{
+			"Days":        "Days is how far back a triage bundle's event logs reach (default 3).",
+			"Kind":        "Kind is files, directory, memory or triage.",
+			"MaxFiles":    "MaxFiles caps how many files a files or directory collection takes (default 1000).",
+			"MaxMB":       "MaxMB caps the artifact. Defaults per kind (files 512, directory 1024, triage 2048, memory 4096) and never more than the server's per-item limit.",
+			"PID":         "PID and ProcessName pick the process for memory. The endpoint refuses if that PID is no longer a process of that name. Without a name, the name the endpoint last reported for the PID is used.",
+			"Paths":       "Paths are files or glob patterns (files), or the one directory (directory). Globs match one path level per *; there is no **.",
+			"ProcessName": "PID and ProcessName pick the process for memory. The endpoint refuses if that PID is no longer a process of that name. Without a name, the name the endpoint last reported for the PID is used.",
+			"Reason":      "Reason is the case note: why this evidence is being taken. It goes into the chain of custody and the audit log.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.collectEvidenceResponse": {
+		Doc: "collectEvidenceResponse is what POST /api/agents/{id}/evidence answers.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.completeCustomSensorScriptRequest": {
 		Doc: "completeCustomSensorScriptRequest is the body of POST /api/sensors/custom/complete.",
 	},
@@ -1197,6 +1213,15 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.eunSendRequest": {
 		Fields: map[string]string{
 			"AgentIDs": "empty means every online endpoint",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.evidenceSettings": {
+		Doc: "evidenceSettings is the storage policy for collected evidence.",
+		Fields: map[string]string{
+			"MaxItemMB":     "MaxItemMB caps one collection. A request may ask for less, never more.",
+			"QuotaGB":       "QuotaGB caps the total size of stored evidence; a collection that would pass it is refused when its upload starts.",
+			"RetentionDays": "RetentionDays is how long uploaded evidence is kept before its file is deleted (the record and chain of custody stay). 0 keeps it until someone deletes it.",
+			"UsedBytes":     "UsedBytes is what stored and in-flight evidence takes up now.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.existingBenchmarkSetting": {
@@ -3433,6 +3458,17 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.EntraDevice": {
 		Doc: "EntraDevice is one device as Microsoft Entra ID and Intune see it.",
+	},
+	"github.com/mustra-dev/mustra/internal/store.Evidence": {
+		Doc: "Evidence is one collection from one endpoint.",
+		Fields: map[string]string{
+			"Failure": "State is pending, collecting, uploading, uploaded, failed, deleted or expired; Failure says why a failed one failed.",
+			"Reason":  "Reason is the case note the requester gave.",
+			"State":   "State is pending, collecting, uploading, uploaded, failed, deleted or expired; Failure says why a failed one failed.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.EvidenceEvent": {
+		Doc: "EvidenceEvent is one entry in an item's chain of custody.",
 	},
 	"github.com/mustra-dev/mustra/internal/store.ExpiryAlert": {
 		Doc: "ExpiryAlert is one threshold an item was announced at.",

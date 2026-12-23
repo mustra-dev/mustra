@@ -1,0 +1,182 @@
+package agent
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mustra-dev/mustra/internal/proto"
+)
+
+func TestArchiveNameKeepsOriginAndCannotEscape(t *testing.T) {
+	for in, want := range map[string]string{
+		"/etc/passwd":          "etc/passwd",
+		"/var/../etc/shadow":   "etc/shadow",
+		"relative/../../x":     "x",
+		"/a/./b//c":            "a/b/c",
+		"/":                    "",
+		"/tmp/.x/miner.config": "tmp/.x/miner.config",
+	} {
+		if got := archiveName(in); got != want {
+			t.Errorf("archiveName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSafeArtifactName(t *testing.T) {
+	for in, want := range map[string]string{"..": "evidence.bin", "": "evidence.bin", `a/b\c:d`: "a_b_c_d", "ok.core": "ok.core"} {
+		if got := safeArtifactName(in); got != want {
+			t.Errorf("safeArtifactName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func sum(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+
+func TestCollectOneFileIsRawAndHashed(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "note.txt")
+	data := []byte("evidence\n")
+	os.WriteFile(src, data, 0o600)
+	man := &proto.EvidenceManifest{}
+	name, err := collectFiles(context.Background(), proto.EvidenceJob{Paths: []string{src}, MaxBytes: 1 << 20}, filepath.Join(dir, "out"), man)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "out"))
+	if name != "note.txt" || man.Format != "raw" || string(got) != string(data) || man.Files[0].SHA256 != sum(data) {
+		t.Fatalf("name %q format %q manifest %+v", name, man.Format, man.Files)
+	}
+}
+
+func TestCollectOneFileOverCapFails(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "big")
+	os.WriteFile(src, make([]byte, 2048), 0o600)
+	_, err := collectFiles(context.Background(), proto.EvidenceJob{Paths: []string{src}, MaxBytes: 1024}, filepath.Join(dir, "out"), &proto.EvidenceManifest{})
+	if err == nil || !strings.Contains(err.Error(), "cap") {
+		t.Fatalf("want a cap error, got %v", err)
+	}
+}
+
+func readZip(t *testing.T, path string) map[string][]byte {
+	t.Helper()
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	out := map[string][]byte{}
+	for _, f := range zr.File {
+		rc, _ := f.Open()
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		out[f.Name] = b
+	}
+	return out
+}
+
+func TestCollectDirectoryCapsSkipsLinksAndCarriesManifest(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "case")
+	os.MkdirAll(filepath.Join(root, "sub"), 0o700)
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("aaa"), 0o600)
+	os.WriteFile(filepath.Join(root, "sub", "b.txt"), []byte("bbb"), 0o600)
+	os.WriteFile(filepath.Join(root, "huge.bin"), make([]byte, 4096), 0o600)
+	os.Symlink("/etc/passwd", filepath.Join(root, "link"))
+	man := &proto.EvidenceManifest{}
+	out := filepath.Join(dir, "out.zip")
+	name, err := collectDirectoryEvidence(context.Background(), proto.EvidenceJob{Paths: []string{root}, MaxBytes: 1024}, out, man)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "case.zip" || !man.Truncated {
+		t.Fatalf("name %q truncated %v", name, man.Truncated)
+	}
+	files := readZip(t, out)
+	if string(files[archiveName(filepath.Join(root, "sub", "b.txt"))]) != "bbb" {
+		t.Errorf("nested file missing: %v", keys(files))
+	}
+	if _, ok := files[archiveName(filepath.Join(root, "huge.bin"))]; ok {
+		t.Error("a file over the cap was included")
+	}
+	if _, ok := files[archiveName(filepath.Join(root, "link"))]; ok {
+		t.Error("a symbolic link was followed")
+	}
+	var embedded proto.EvidenceManifest
+	if err := json.Unmarshal(files["MUSTRA-MANIFEST.json"], &embedded); err != nil || len(embedded.Files) != 2 {
+		t.Fatalf("embedded manifest: %v %+v", err, embedded.Files)
+	}
+	reasons := map[string]string{}
+	for _, s := range man.Skipped {
+		reasons[filepath.Base(s.Path)] = s.Reason
+	}
+	if !strings.Contains(reasons["link"], "not followed") || !strings.Contains(reasons["huge.bin"], "cap") {
+		t.Errorf("skip reasons: %v", reasons)
+	}
+}
+
+func TestCollectFilesGlobAndMissing(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "x1.log"), []byte("1"), 0o600)
+	os.WriteFile(filepath.Join(dir, "x2.log"), []byte("2"), 0o600)
+	man := &proto.EvidenceManifest{}
+	out := filepath.Join(dir, "out.zip")
+	_, err := collectFiles(context.Background(), proto.EvidenceJob{Paths: []string{filepath.Join(dir, "*.log"), filepath.Join(dir, "nope")}, MaxBytes: 1 << 20}, out, man)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if man.Format != "zip" || len(man.Files) != 2 {
+		t.Fatalf("format %q files %d", man.Format, len(man.Files))
+	}
+	if len(man.Skipped) != 1 || filepath.Base(man.Skipped[0].Path) != "nope" {
+		t.Errorf("skipped %+v", man.Skipped)
+	}
+}
+
+func TestConfirmProcessRefusesReusedPID(t *testing.T) {
+	if _, err := confirmProcess(int32(os.Getpid()), "anything"); err == nil {
+		t.Error("dumping the agent itself was allowed")
+	}
+	if _, err := confirmProcess(1, ""); err == nil {
+		t.Error("no expected name was accepted")
+	}
+	if _, err := confirmProcess(1, "definitely-not-init-xyz"); err == nil || !strings.Contains(err.Error(), "reused") {
+		t.Errorf("a wrong name: %v", err)
+	}
+}
+
+func TestStartEvidenceValidates(t *testing.T) {
+	a := &Agent{logger: slog.New(slog.NewTextHandler(io.Discard, nil)), cfg: Config{DataDir: filepath.Join(t.TempDir(), "agent.db")}}
+	good := proto.EvidenceJob{ID: "ev-0123456789abcdef0123456789abcdef", Token: strings.Repeat("a", 64), Kind: proto.EvidenceTriage, MaxBytes: 1 << 20}
+	for name, mut := range map[string]func(j *proto.EvidenceJob){
+		"bad id":      func(j *proto.EvidenceJob) { j.ID = "../../etc" },
+		"short token": func(j *proto.EvidenceJob) { j.Token = "x" },
+		"no cap":      func(j *proto.EvidenceJob) { j.MaxBytes = 0 },
+		"bad kind":    func(j *proto.EvidenceJob) { j.Kind = "shell" },
+		"dir is file": func(j *proto.EvidenceJob) { j.Kind = proto.EvidenceDirectory; j.Paths = []string{"/etc/hostname"} },
+		"reused pid":  func(j *proto.EvidenceJob) { j.Kind = proto.EvidenceMemory; j.PID = 1; j.ProcessName = "not-init-xyz" },
+	} {
+		j := good
+		mut(&j)
+		if res := a.startEvidence(context.Background(), proto.AgentCommand{Cmd: "collect_evidence", Evidence: &j}); res.OK {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func keys(m map[string][]byte) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}

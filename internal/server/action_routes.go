@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // endpointActionRoutes is every route that sends work to endpoints, or
@@ -65,9 +67,12 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// group is narrowed to them) and relays are chosen only among
 		// endpoints they manage (wake_api.go). No module: nothing runs on
 		// an endpoint, so there is no action group or approval to apply.
-		"POST /api/wake":               {Resolve: resolveWake, NarrowField: "agent_ids"},
-		"POST /api/wake/preview":       {Resolve: resolveWake, NarrowField: "agent_ids"},
-		"POST /api/agents/{id}/update": {Module: "deploy", Resolve: pathAgent("id")},
+		"POST /api/wake":         {Resolve: resolveWake, NarrowField: "agent_ids"},
+		"POST /api/wake/preview": {Resolve: resolveWake, NarrowField: "agent_ids"},
+		// Forensic evidence leaves the endpoint: its own module, so an
+		// wait for a second person (evidence_api.go).
+		"POST /api/agents/{id}/evidence": {Module: "evidence", Resolve: resolveEvidenceRequest},
+		"POST /api/agents/{id}/update":   {Module: "deploy", Resolve: pathAgent("id")},
 		// Intune restarts or syncs the endpoint: an act on it, gated like one.
 		"POST /api/agents/{id}/intune/{action}": {Module: "deploy", Resolve: pathAgent("id")},
 		// Apple MDM: the Mac's linked endpoint (mdm_api.go). Locking and
@@ -447,4 +452,24 @@ func resolvePatchPolicyImport(s *Server, r *http.Request, body []byte) (endpoint
 		}
 		return s.groupMembers(ctx, groupIDs)
 	}}, nil
+}
+
+// resolveEvidenceRequest names the one endpoint evidence is taken from,
+// and says what is taken, so an approver reads "collect memory of sshd
+// (pid 812) from web-01" rather than a URL.
+func resolveEvidenceRequest(s *Server, r *http.Request, body []byte) (endpointAction, error) {
+	id := r.PathValue("id")
+	if id == "" {
+		return endpointAction{}, httpError{http.StatusBadRequest, "an endpoint id is required"}
+	}
+	var b collectEvidenceRequest
+	_ = json.Unmarshal(body, &b)
+	host := id
+	if s.store != nil {
+		if h, err := s.store.GetAgentHostname(r.Context(), id); err == nil && h != "" {
+			host = h
+		}
+	}
+	label := evidenceLabel(store.Evidence{Kind: b.Kind, Paths: b.Paths, PID: b.PID, ProcessName: b.ProcessName})
+	return endpointAction{Explicit: []string{id}, Summary: label + " from " + host}, nil
 }

@@ -132,6 +132,11 @@ func AgentPermissions(agentID string) (Permissions, error) {
 			PatchListQuery(agentID),
 			SelfService(agentID),
 			CustomSensors(agentID),
+			// Forensic evidence this agent was asked to collect. Enrolled
+			// agents only: the legacy shared credential is not granted it,
+			// since evidence has to be attributable to the one endpoint it
+			// came from.
+			Evidence(agentID),
 			// JetStream discovery only. Deliberately not "$JS.API.>": that
 			// would let an agent delete the streams the fleet reports through.
 			"$JS.API.INFO",
@@ -183,7 +188,7 @@ func LegacyAgentPermissionsExcept(enrolled []string) Permissions {
 		if !ValidAgentID(id) {
 			continue
 		}
-		p.PubDeny = append(p.PubDeny, "beacon.agent."+id+".>", PatchListQuery(id), SelfService(id), CustomSensors(id), "beacon.r.*."+id)
+		p.PubDeny = append(p.PubDeny, "beacon.agent."+id+".>", PatchListQuery(id), SelfService(id), CustomSensors(id), Evidence(id), "beacon.r.*."+id)
 		p.SubDeny = append(p.SubDeny, Cmd(id), Shell(id), QAgent(id))
 	}
 	return p
@@ -243,6 +248,7 @@ func ServerPublishDeny() []string {
 		"beacon.patchlist.>",
 		"beacon.selfservice.>",
 		"beacon.customsensors.>",
+		"beacon.evidence.>",
 		"beacon.telemetry.>",
 		"beacon.enroll.>",
 	}

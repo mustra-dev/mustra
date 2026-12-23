@@ -433,6 +433,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	goRun(func() { a.pub.runFlushLoop(ctx, 5*time.Second) })
 	a.flushQuarantineBootReport(ctx)
 	goRun(func() { a.quarantineRefreshLoop(ctx) })
+	// Evidence uploads a previous run left part way (evidence.go).
+	goRun(func() { a.resumeEvidence(ctx) })
 	goRun(func() { a.heartbeatLoop(ctx) })
 	goRun(func() { a.telemetryLoop(ctx) })
 	// SaaS experience monitoring: the app library for the browser

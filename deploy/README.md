@@ -178,6 +178,9 @@ release-signed builds), `MUSTRA_BREAKGLASS_USERNAME`/`_PASSWORD` (replacing
 `MUSTRA_TRUSTED_ORIGINS`, `MUSTRA_OIDC_ALLOWED_*`, `MUSTRA_SETUP_TOKEN`,
 `MUSTRA_BACKUP_SIGNING_KEY`, `MUSTRA_IMPORT_ALLOWED_HOSTS`,
 `MUSTRA_EXPORT_DIR`, and `MUSTRA_ALLOW_PLACEHOLDER_SECRETS` (development only).
+`MUSTRA_EVIDENCE_DIR` (default `/var/lib/mustra/evidence`, the `evidence` volume)
+is where forensic evidence collected from endpoints is stored; it is not part of
+server backups.
 
 ## OS provisioning (network boot)
 

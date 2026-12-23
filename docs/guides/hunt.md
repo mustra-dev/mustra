@@ -7,6 +7,7 @@ Look for signs of an attack: known-bad files, processes and addresses (indicator
 
 - Reading findings and activity needs **See the fleet**. Creating indicators and signals, and acknowledging findings, needs **Manage settings** (`settings.manage`).
 - Quarantining and releasing an endpoint needs **Quarantine endpoints** (`threats.quarantine`). Administrators have it; give it to other roles under **Administration → Roles**.
+- Collecting evidence, and reading, downloading or deleting what was collected, needs **Collect forensic evidence** (`threats.collect`). Changing where evidence is kept and for how long needs **Manage settings**.
 
 ## Add an indicator
 
@@ -41,6 +42,7 @@ How much is seen depends on the platform, and the page says which mechanism each
 
 From a finding, open the endpoint and:
 
+- **Collect evidence** before you change anything: see below.
 - **Kill** the process (mustra checks the process name again first).
 - Open **Direct Connect** to investigate. See [Direct Connect and remote desktop](remote-access.md).
 - **Quarantine** it, to cut it off the network while you still manage it. See below.
@@ -105,3 +107,46 @@ The quarantine survives a restart: the agent applies it again when it starts. Ev
 - **DNS** stays open to the resolvers the endpoint was using. On a machine whose resolver is a local stub (systemd-resolved, for example) mustra allows the stub's upstream servers too.
 - **macOS** needs the stock `/etc/pf.conf`, which evaluates `com.apple` anchors. If pf.conf was replaced and no longer does, quarantine fails without changing anything. Applying it clears pf's table of open connections, so other connections pf was tracking start again.
 - **Windows** with Group Policy firewall settings: if the policy stops local rules from applying (`AllowLocalFirewallRules` off), the quarantine rules have no effect. The check that mustra is still reachable passes in that case, so check such endpoints by hand.
+
+## Collect evidence
+
+Pull files, a directory, a process's memory or a triage bundle off an endpoint, with a record of who took it, why, and everyone who has had it since.
+
+1. Open the endpoint and choose **Respond → Collect evidence…**. To take a running process's memory, use **Memory** on its row in the **Processes** tab, or **Memory…** on a row of **Live Activity**.
+2. Choose what to collect:
+   - **Files**: one path per line. `*` and `?` match within one folder (`/tmp/.x/*`, `C:\Users\*\Downloads\*.exe`); there is no `**`. One named file comes back as it is; anything else comes back as a zip.
+   - **A directory**: everything under one folder, as a zip. Symbolic links are listed, not followed.
+   - **Process memory**: the PID and the process name. The endpoint refuses if that PID now belongs to a process with another name (the PID was reused), and fails the collection if the process exits while it is read. Linux returns an ELF core file, Windows a full-memory minidump. macOS is not supported.
+   - **Triage bundle**: a fixed set per operating system, below.
+3. Set the **size cap** and, for files and directories, how many files at most.
+4. Write the **reason**, for example the incident number and what you are looking for. A reason is required: it is the first entry in the chain of custody.
+5. Choose **Collect**. The request is written to the audit log before it is sent. If an approval policy covers the **evidence** module, the request waits for approval and runs, as you, once someone approves it.
+6. Open **Threat Response → Evidence**. The item goes from **collecting** to **uploading** to **uploaded**, or to **failed** with the reason.
+7. Choose **Details** to see both hashes, what is inside, what was left out and why, and the chain of custody. Choose **Download** to save it. Every download is recorded with who and from which address. If the audit log cannot record a download, the download is refused.
+
+### What the triage bundle contains
+
+Every bundle starts with the process list. Logs bigger than 64 MB are cut to their last 64 MB, and the details say so for each one.
+
+- **Linux**: accounts and groups, sudoers, SSH configuration and authorized keys, crontabs and cron folders, systemd units and timers, init scripts and autostart entries, `ld.so.preload`, shell histories and profiles, auth and system logs, `wtmp`/`btmp`/`lastlog`, package manager history, the journal for the chosen number of days, and the output of `systemctl`, `ss`, `last`, `lastb`, `lsmod`, `findmnt`, `nft` and `iptables-save`.
+- **Windows**: Security, System, Application, PowerShell, Task Scheduler, Sysmon, Defender, Remote Desktop session and WMI event logs for the chosen days (exported with `wevtutil`); Run, RunOnce, Winlogon, Image File Execution Options and Services registry keys; scheduled task files; startup folders; PowerShell histories; Prefetch; the hosts file and firewall log; and the output of `schtasks`, `sc`, `netstat -anob`, `ipconfig /displaydns`, `net user`, `net localgroup administrators` and `query user`.
+- **macOS**: launch agents and daemons, cron and periodic jobs, sudoers, SSH configuration and authorized keys, shell histories and sessions, system and install logs, a filtered unified log for the chosen days, and the output of `launchctl list`, `lsof -i`, `last`, `kmutil showloaded` and `systemextensionsctl list`.
+
+A tool an endpoint does not have is listed as left out; it does not fail the bundle.
+
+### How evidence is kept
+
+- The endpoint writes the artifact to its data directory, hashes it (SHA-256) and uploads it in chunks. If the connection drops or the agent restarts, the upload continues from where the server got to.
+- The server hashes what it received. If that does not match the endpoint's hash, the item fails and nothing is kept.
+- Nothing collected is ever run or opened by the server or the console. Downloads are sent as attachments.
+- A zip carries `MUSTRA-MANIFEST.json`: every file with its original path, size, SHA-256 and modification time, and everything left out with the reason.
+- Under **Storage** on the Evidence page, set how many days evidence is kept, the total storage quota and the largest single collection. When evidence expires or is deleted, the file is removed and the record and its chain of custody stay.
+- Evidence is stored in the server's `evidence` volume (`MUSTRA_EVIDENCE_DIR`, default `/var/lib/mustra/evidence`). Server backups do not include it.
+
+### Limits
+
+- The endpoint needs an agent newer than 1.7.2, enrolled with its own credential (not the legacy shared one). An older agent answers that it does not know the command.
+- A Linux memory dump is read while the process runs, so it is not a single instant, and it has no thread registers. It covers the process's writable and anonymous memory. Read-only mappings of files (libraries, the program's code) are listed but not copied, because they are on disk. Reading another process's memory needs the agent to run as root and a ptrace policy that allows it.
+- On Windows, protected processes (for example LSASS with RunAsPPL) cannot be opened, and Microsoft Defender's rule that blocks credential stealing from LSASS stops a dump of LSASS.
+- A collection that makes no progress for 6 hours is marked failed as **no response**.
+- One collection runs at a time on each endpoint; others wait their turn.

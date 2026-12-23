@@ -1552,6 +1552,37 @@ What this is *not* is real-time detection. Nothing on the endpoint watches
 the kernel, so mustra still learns about a process at the next collection,
 not the moment it starts.
 
+### Evidence, and its chain of custody
+
+Killing the process destroys what it had in memory, so **Respond → Collect
+evidence** comes first: files, a directory, the process's memory, or a fixed
+triage bundle per OS. Four decisions shape it:
+
+- **It needs its own permission.** `threats.collect`, not `deploy.manage`:
+  evidence is the endpoint's contents, secrets included, and being allowed to
+  deploy to a machine is not being allowed to take its memory home. Requests
+  go through the same gate as every endpoint action, under their own
+  **evidence** module, so an action group can fence it and an approval policy
+  can make it wait for a second person.
+- **The bytes are hashed twice.** The agent stages the artifact in its data
+  directory, hashes it, and uploads it in chunks over the bus
+  (`beacon.evidence.<agent id>`, request/reply, enrolled agents only, with a
+  per-collection token from the command). The server answers each chunk with
+  the offset it holds, which is what makes a dropped upload resumable, and
+  hashes the whole file again at the end. A mismatch fails the item and keeps
+  nothing.
+- **The record outlives the file.** Who asked, why, what arrived with which
+  hash, and every download with its source address are kept per item. Expiry
+  and deletion remove the bytes and leave that record; a download the audit
+  log cannot record is refused.
+- **Memory is read, not stopped.** Linux reads `/proc/<pid>/maps` and
+  `/proc/<pid>/mem` into an ELF core with an `NT_FILE` note, skipping
+  read-only file mappings that are on disk anyway; Windows calls
+  `MiniDumpWriteDump`. Both check the PID still names the process the
+  operator saw, as Kill does, and that it did not exit mid-read. macOS is not
+  supported: there is no way to read another process's memory there without a
+  debugger entitlement.
+
 ## Agents — and updating them
 
 Agents are **not auto-updated**, deliberately. A fleet that silently replaces
