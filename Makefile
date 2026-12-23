@@ -41,12 +41,21 @@ server: ## Build bin/mustra-server for this machine
 # The Windows tray is built first: each Windows agent embeds the tray of its
 # own build (internal/agent/trayembed), and the placeholders are emptied
 # again afterwards so a build leaves the checkout clean.
+#
+# tools/signing/sign.sh code-signs the tray before it is embedded and the
+# Windows and macOS agents after they are built, when the environment holds
+# certificates (docs/SIGNING.md); without them it says so and changes
+# nothing. Signing comes before anything hashes the binaries, so checksums
+# and update manifests describe the signed bytes.
 agents: python-runtimes ## Cross-compile the agent for every platform into bin/agents/
 	@set -e; for arch in amd64 arm64; do \
 	  echo "  windows/$$arch tray"; \
 	  CGO_ENABLED=0 GOOS=windows GOARCH=$$arch go build -trimpath -buildvcs=false \
 	    -ldflags="-s -w -H windowsgui -X main.version=$(AGENT_VERSION)" \
 	    -o bin/agents/mustra-tray-windows-$$arch.exe ./cmd/mustra-tray; \
+	done
+	@tools/signing/sign.sh bin/agents/mustra-tray-windows-amd64.exe bin/agents/mustra-tray-windows-arm64.exe
+	@for arch in amd64 arm64; do \
 	  cp bin/agents/mustra-tray-windows-$$arch.exe internal/agent/trayembed/mustra-tray-windows-$$arch.bin; \
 	done
 	@set -e; trap ': > internal/agent/trayembed/mustra-tray-windows-amd64.bin; : > internal/agent/trayembed/mustra-tray-windows-arm64.bin' EXIT; \
@@ -56,6 +65,7 @@ agents: python-runtimes ## Cross-compile the agent for every platform into bin/a
 	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=$(AGENT_VERSION)" \
 	    -o bin/agents/mustra-agent-$$os-$$arch$$ext ./cmd/agent; \
 	done
+	@tools/signing/sign.sh $(foreach t,$(filter windows/% darwin/%,$(AGENT_TARGETS)),bin/agents/mustra-agent-$(subst /,-,$(t))$(if $(filter windows/%,$(t)),.exe))
 
 # CI builds once on the host, then packages these outputs for each image arch.
 # -trimpath, as in Dockerfile.server's server stage: without it the checkout

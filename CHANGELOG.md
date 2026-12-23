@@ -40,6 +40,15 @@ rather than a page that can drift from it.
   starting reason. Playbooks have a **Quarantine or release** step that waits for the outcome;
   such a playbook only runs when a person starts it (no schedule or trigger), and saving or
   running it needs `threats.quarantine`.
+- **Code signing for the Windows and macOS agents, ready to turn on.** A release can now sign
+  the Windows agents and tray helper with Authenticode (timestamped; a certificate file or a
+  key held in a cloud or hardware HSM over PKCS#11), and sign the macOS agents with a Developer
+  ID and the hardened runtime, then notarize them. Signing happens before checksums and update
+  manifests are computed, so signed agents update themselves as before. Without certificates a
+  release builds unsigned and says so. `docs/SIGNING.md` lists the secrets to create and how to
+  obtain the certificates. Signed Windows binaries are less likely to be blocked by Defender's
+  ransomware attack surface reduction rule. Signed and notarized Mac binaries pass Gatekeeper
+  when downloaded through a browser.
 
 ### Changed
 - **Client Management and Patch have page headers.** Both pages now open with a title,
@@ -55,6 +64,13 @@ rather than a page that can drift from it.
   schedule. The target field appears only with a destination, and its label says what to put
   in it: email addresses, a webhook URL, a directory or a syslog address. The webhook style
   appears only for webhooks.
+- **macOS installs and updates keep a Developer ID signature.** The installer and the agent's
+  self-update re-signed every macOS build ad hoc, to give it the identifier the Full Disk
+  Access profile matches. A build signed with a Developer ID already has that identifier, and
+  is now left as it is. Re-signing it would have discarded the signature and notarization.
+  Upgrade the server for new installs and the agent for its own updates. Agents that predate
+  this still re-sign their next update ad hoc, which leaves Full Disk Access working; the
+  binary only loses its Developer ID signature until it is reinstalled.
 
 ### Fixed
 - **Dashboard alerts reach Discord, Slack, Teams, email and webhooks.** An alert used to

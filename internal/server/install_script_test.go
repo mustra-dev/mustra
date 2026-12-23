@@ -285,3 +285,28 @@ func TestInstallersFetchTheCAForANatsURL(t *testing.T) {
 		t.Error("install.sh claims a CA the control plane does not have")
 	}
 }
+
+// macDeveloperIDRequirement is the agent's own requirement
+// (internal/agent/selfupdate_apply.go); TestMacDeveloperIDRequirement there
+// pins the same text. A release build signed with a Developer ID satisfies
+// it, and the installer must then keep that signature: re-signing ad hoc
+// would throw away the Developer ID signature and its notarization.
+const macDeveloperIDRequirement = `=anchor apple generic and identifier "dev.mustra.agent" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`
+
+func TestInstallShKeepsADeveloperIDSignature(t *testing.T) {
+	script := renderInstallSh(t)
+	check := strings.Index(script, "-R '"+macDeveloperIDRequirement+"'")
+	if check < 0 {
+		t.Fatal("install.sh does not check for a Developer ID signature before re-signing")
+	}
+	adhoc := strings.Index(script, "/usr/bin/codesign --force --sign - --identifier dev.mustra.agent")
+	if adhoc < 0 {
+		t.Fatal("install.sh no longer gives an ad-hoc build the stable identifier")
+	}
+	if adhoc < check {
+		t.Fatal("install.sh re-signs before it checks for a Developer ID signature")
+	}
+	if !strings.Contains(script[:check], "if ! /usr/bin/codesign --verify --strict") {
+		t.Fatal("the ad-hoc re-sign is not conditional on the Developer ID check failing")
+	}
+}

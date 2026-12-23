@@ -939,10 +939,16 @@ if [ "$goos" = "darwin" ]; then
   # matching across upgrades, so pin the identifier here and let the
   # profile match on that instead of on a hash that won't survive the next
   # release. curl doesn't set the quarantine bit, but a browser download
-  # would, so clear it either way.
+  # would, so clear it either way. A release build signed with a Developer
+  # ID already carries this identifier; re-signing it would discard that
+  # signature, so it is kept (macDeveloperIDRequirement in the agent).
   /usr/bin/xattr -dr com.apple.quarantine "$INSTALL_DIR/mustra-agent" 2>/dev/null || true
-  /usr/bin/codesign --force --sign - --identifier dev.mustra.agent \
-    "$INSTALL_DIR/mustra-agent" 2>/dev/null || true
+  if ! /usr/bin/codesign --verify --strict \
+    -R '=anchor apple generic and identifier "dev.mustra.agent" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' \
+    "$INSTALL_DIR/mustra-agent" 2>/dev/null; then
+    /usr/bin/codesign --force --sign - --identifier dev.mustra.agent \
+      "$INSTALL_DIR/mustra-agent" 2>/dev/null || true
+  fi
 
   # The MDM enrollment page, when the console offers one. The agent opens it
   # for the person at the Mac if it starts without Full Disk Access on a Mac

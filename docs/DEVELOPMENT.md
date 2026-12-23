@@ -273,6 +273,12 @@ checksum file to a GitHub release. Set the repository variable
 `MUSTRA_AGENT_VERSION` to the last tag in which the agent changed when
 shipping a server-only release.
 
+The Windows and macOS agents are code-signed during the build when the
+release environment holds the certificates; [SIGNING.md](SIGNING.md) lists
+the secrets and how to obtain the certificates. Signed builds carry a
+timestamp, so two signed builds of the same source differ byte for byte,
+unlike the unsigned ones.
+
 ## Build caching and deployment efficiency
 
 CI and releases use `.github/actions/build-binaries` to build seven agents and

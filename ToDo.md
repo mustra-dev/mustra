@@ -61,7 +61,10 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## macOS
 
 - [ ] Show which Macs are missing Full Disk Access in one place. The agent measures it now and each endpoint's Privileges tab reports it, which closed the worst of the gap — a lapsed grant used to be invisible until a sensor covering a protected path quietly returned nothing. What is still missing is the fleet-wide view: answering "which Macs need this" means opening each Mac in turn.
-- [ ] Sign the agent and the Self Service app with a Developer ID certificate and notarize them. The binary is ad-hoc signed today.
+- [x] Sign the agent with a Developer ID certificate and notarize it. The release pipeline does this once the certificates exist (docs/SIGNING.md); until then the binary stays ad-hoc signed.
+- [ ] Obtain the Developer ID Application certificate and App Store Connect API key, add them to the `release` environment, and set `MUSTRA_SIGN_REQUIRED=1` (docs/SIGNING.md).
+- [ ] Sign the macOS Self Service app and menu bar helper. They are built on the Mac by the installer, not in the release, so the release cannot sign them; signing them needs a pre-built, signed app bundle in the release.
+- [ ] Tighten the Full Disk Access profile's code requirement to the Developer ID team (`anchor apple generic and certificate leaf[subject.OU] = "<TEAMID>"`) once every Mac runs a signed agent. Today it matches the identifier only, which an ad-hoc signature can claim.
 
 ## Endpoint notifications
 
@@ -118,7 +121,9 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Windows
 
-- [ ] Sign the Windows agent. Unsigned, its updater can be blocked by Defender attack surface reduction rules.
+- [x] Sign the Windows agent. The release pipeline signs the agent and tray with Authenticode once a certificate is configured (docs/SIGNING.md).
+- [ ] Obtain a publicly trusted code-signing certificate (in an HSM-backed service with a PKCS#11 library, or as a `.pfx`), add it to the `release` environment, and set `MUSTRA_SIGN_REQUIRED=1` (docs/SIGNING.md).
+- [ ] Support Microsoft Trusted Signing in `tools/signing/sign.sh` (through `jsign`'s `TRUSTEDSIGNING` store); osslsigncode cannot use it.
 
 ## Deployment rings
 

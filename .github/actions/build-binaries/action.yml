@@ -43,6 +43,9 @@ runs:
         restore-keys: |
           binaries-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
           binaries-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
+    # Code signing (tools/signing/sign.sh, called by make agents) reads its
+    # credentials from the environment the caller gives this action's step;
+    # without them it leaves the agents unsigned and says so.
     - name: Build agents and servers
       shell: bash
       env:
