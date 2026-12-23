@@ -221,6 +221,27 @@ var routeDocs = map[string]routeDoc{
 		{Name: "agent_id", Desc: "only this endpoint"}}, Resp: saasTrendResponse{}, Errors: []int{400, 404, 500}},
 
 	// containers
+	"GET /api/agents/{id}/sbom": {Resp: sbomEndpointResponse{}, Errors: []int{404, 500}},
+	"GET /api/agents/{id}/sbom/export": {Query: []queryParam{
+		{Name: "format", Enum: []string{"cyclonedx", "spdx"}, Required: true, Desc: "CycloneDX 1.5 JSON or SPDX 2.3 JSON"},
+		{Name: "os_packages", Enum: []string{"false"}, Desc: "false leaves the endpoint's installed OS packages out"},
+	}, Resp: cdxDoc{}, RespAlt: []any{spdxDoc{}}, Errors: []int{400, 404, 500}},
+	"GET /api/sbom/components": {Query: []queryParam{
+		{Name: "q", Desc: "any part of the component's name or package URL, case ignored"},
+		{Name: "ecosystem", Enum: proto.SBOMEcosystems, Desc: "only this ecosystem"},
+		{Name: "version", Desc: "a version or range, e.g. 2.14.1, <2.17.1 or >=2.0 <2.17.1"},
+		{Name: "vulnerable", Enum: []string{"true", "1"}, Desc: "only versions with an open vulnerability finding"},
+		{Name: "group_id", Desc: "only endpoints in this computer group"},
+		{Name: "limit", Type: "integer", Desc: "components to return, 1 to 2000 (default 200)"},
+	}, Resp: sbomSearchResponse{}, Errors: []int{400, 500}},
+	"GET /api/sbom/components/{id}/endpoints": {Query: []queryParam{{Name: "group_id", Desc: "only endpoints in this computer group"}},
+		Resp: sbomComponentPlacesResponse{}, Errors: []int{400, 404, 500}},
+	"GET /api/sbom/export": {Query: []queryParam{
+		{Name: "format", Enum: []string{"cyclonedx", "spdx"}, Required: true, Desc: "CycloneDX 1.5 JSON or SPDX 2.3 JSON"},
+		{Name: "group_id", Desc: "only endpoints in this computer group; the whole fleet without it"},
+		{Name: "os_packages", Enum: []string{"false"}, Desc: "false leaves installed OS packages out"},
+	}, Resp: cdxDoc{}, RespAlt: []any{spdxDoc{}}, Errors: []int{400, 413, 500}},
+	"POST /api/sbom/scan": {Body: sbomScanRequest{}, BodyOptional: true, Resp: sbomScanResponse{}, Errors: []int{400, 404, 500}},
 	"GET /api/containers": {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}, {Name: "update", Enum: []string{proto.ContainerUpdateAvailable, proto.ContainerUpToDate, proto.ContainerNotChecked, proto.ContainerCheckFailed}, Desc: "only containers with this update status"}}, Resp: containersResponse{}, Errors: []int{400, 500}},
 
 	"GET /api/mcp":  {Errors: []int{405}},

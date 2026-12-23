@@ -41,6 +41,7 @@ func TestEverySensorIsDocumented(t *testing.T) {
 		proto.SensorContainers,
 		proto.SensorHotpatch,
 		proto.SensorSaaS,
+		proto.SensorSBOM,
 	}
 
 	documented := map[string]sensorDoc{}

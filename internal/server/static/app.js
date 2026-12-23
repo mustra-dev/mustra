@@ -476,13 +476,14 @@ const NAV_TREE = [
     ] },
 
   { label: "Comply", href: "/compliance", icon: "comply", group: "modules",
-    desc: "Benchmark checks and known vulnerabilities across the fleet.", sub: [
+    desc: "Benchmark checks, known vulnerabilities and the components inside installed software across the fleet.", sub: [
       { label: "Findings", hash: "findings", icon: "search", desc: "Every benchmark check result, worst first." },
       { label: "Policies", hash: "policies", icon: "book", desc: "The benchmarks mustra runs, built in or imported." },
       { label: "Vulnerabilities", href: "/risk", hash: "vulns", icon: "alert", desc: "Real CVE matches, filtered through the distribution's own verdict." },
       { label: "Exploitability", href: "/risk", hash: "exploitability", icon: "radar", desc: "The vulnerabilities somebody is known to be using: CISA KEV and EPSS over the fleet's findings." },
       { label: "Levels", href: "/risk", hash: "levels", icon: "chart", desc: "One vulnerability level per endpoint, stated only from a scan under 30 days old." },
       { label: "Remediation", href: "/risk", hash: "remediation", icon: "rocket", desc: "Findings grouped by the package that fixes them, with the pending patch or catalog package that does it." },
+      { label: "Components", href: "/risk", hash: "components", icon: "box", desc: "The software bill of materials: libraries inside installed software, searchable by version across the fleet, exported as CycloneDX or SPDX." },
     ] },
 
   { label: "Enforce", href: "/enforce", icon: "lock", group: "modules",

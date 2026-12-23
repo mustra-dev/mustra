@@ -1,0 +1,630 @@
+package agent
+
+import (
+	"archive/zip"
+	"bufio"
+	"bytes"
+	"debug/buildinfo"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+
+	"github.com/mustra-dev/mustra/internal/proto"
+)
+
+// The parsers behind sbom.go: one per ecosystem, each reading only the
+// manifest its ecosystem leaves on disk, never running anything.
+
+// readManifest reads a small file whole, refusing one over the limit.
+func (s *sbomScanner) readManifest(p string) ([]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, s.lim.MaxManifest+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > s.lim.MaxManifest {
+		return nil, fmt.Errorf("%s: larger than %d bytes, skipped", p, s.lim.MaxManifest)
+	}
+	return data, nil
+}
+
+// --- npm ------------------------------------------------------------------
+
+// npmPackageDir reports a package.json that is a package's own manifest
+// inside node_modules (node_modules/x/package.json or
+// node_modules/@scope/x/package.json), not a file deeper in its tree.
+func npmPackageDir(p string) bool {
+	dir := filepath.Dir(p)
+	parent := filepath.Dir(dir)
+	if filepath.Base(parent) == "node_modules" {
+		return true
+	}
+	return strings.HasPrefix(filepath.Base(parent), "@") && filepath.Base(filepath.Dir(parent)) == "node_modules"
+}
+
+type npmManifest struct {
+	Name    string          `json:"name"`
+	Version string          `json:"version"`
+	License json.RawMessage `json:"license"`
+}
+
+func npmLicense(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var obj struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		return obj.Type
+	}
+	return ""
+}
+
+func npmPURL(name, version string) string {
+	ns, n := "", name
+	if strings.HasPrefix(name, "@") {
+		if i := strings.IndexByte(name, '/'); i > 0 {
+			ns, n = name[:i], name[i+1:]
+		}
+	}
+	if ns != "" {
+		// The purl spec percent-encodes the scope's "@", which PathEscape
+		// leaves alone.
+		return "pkg:npm/%40" + url.PathEscape(ns[1:]) + "/" + url.PathEscape(n) + "@" + url.PathEscape(version)
+	}
+	return "pkg:npm/" + url.PathEscape(n) + "@" + url.PathEscape(version)
+}
+
+func (s *sbomScanner) npmPackage(p string) error {
+	data, err := s.readManifest(p)
+	if err != nil {
+		return err
+	}
+	var m npmManifest
+	if json.Unmarshal(data, &m) != nil {
+		return nil // not every package.json is valid JSON; nothing to report
+	}
+	return s.add(proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemNPM, Name: m.Name, Version: m.Version,
+		PURL: npmPURL(m.Name, m.Version), Path: filepath.Dir(p), Owner: s.npmOwner(p), License: npmLicense(m.License)})
+}
+
+// npmOwner is the project that carries a package: the directory above the
+// outermost node_modules, or, for a global install with no project there
+// (/usr/local/lib/node_modules/npm), the globally installed package.
+func (s *sbomScanner) npmOwner(p string) string {
+	sep := string(filepath.Separator)
+	marker := sep + "node_modules" + sep
+	i := strings.Index(p, marker)
+	if i < 0 {
+		return ""
+	}
+	project := p[:i]
+	rest := strings.Split(p[i+len(marker):], sep)
+	top := rest[0]
+	if strings.HasPrefix(top, "@") && len(rest) > 1 {
+		top += sep + rest[1]
+	}
+	key := project + "\x00" + top
+	if o, ok := s.npmOwners[key]; ok {
+		return o
+	}
+	owner := project
+	if _, err := os.Stat(filepath.Join(project, "package.json")); err != nil {
+		owner = filepath.Join(project, "node_modules", top)
+	}
+	s.npmOwners[key] = owner
+	return owner
+}
+
+// npmLock reads a package-lock.json whose project has no node_modules
+// installed: what it would install, which is what ships when the project
+// is bundled. A project with node_modules is reported from the packages
+// themselves instead, so nothing is counted twice.
+func (s *sbomScanner) npmLock(p string) error {
+	dir := filepath.Dir(p)
+	if fi, err := os.Stat(filepath.Join(dir, "node_modules")); err == nil && fi.IsDir() {
+		return nil
+	}
+	// A lock inside node_modules belongs to a package already reported.
+	if strings.Contains(p, string(filepath.Separator)+"node_modules"+string(filepath.Separator)) {
+		return nil
+	}
+	data, err := s.readManifest(p)
+	if err != nil {
+		return err
+	}
+	var lock struct {
+		Packages map[string]struct {
+			Version string `json:"version"`
+			License string `json:"license"`
+			Link    bool   `json:"link"`
+		} `json:"packages"`
+		Dependencies map[string]npmLockV1 `json:"dependencies"`
+	}
+	if json.Unmarshal(data, &lock) != nil {
+		return nil
+	}
+	if len(lock.Packages) > 0 {
+		for key, pkg := range lock.Packages {
+			i := strings.LastIndex(key, "node_modules/")
+			if i < 0 || pkg.Link {
+				continue
+			}
+			name := key[i+len("node_modules/"):]
+			if err := s.add(proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemNPM, Name: name, Version: pkg.Version,
+				PURL: npmPURL(name, pkg.Version), Path: p, Owner: dir, License: pkg.License}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return s.npmLockV1(lock.Dependencies, p, dir, 0)
+}
+
+type npmLockV1 struct {
+	Version      string               `json:"version"`
+	Dependencies map[string]npmLockV1 `json:"dependencies"`
+}
+
+func (s *sbomScanner) npmLockV1(deps map[string]npmLockV1, p, owner string, depth int) error {
+	if depth > 32 {
+		return nil
+	}
+	for name, d := range deps {
+		if err := s.add(proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemNPM, Name: name, Version: d.Version,
+			PURL: npmPURL(name, d.Version), Path: p, Owner: owner}); err != nil {
+			return err
+		}
+		if err := s.npmLockV1(d.Dependencies, p, owner, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// --- Python ---------------------------------------------------------------
+
+// pythonHeaders reads the RFC 822 header block of METADATA or PKG-INFO.
+func pythonHeaders(data []byte) map[string]string {
+	out := map[string]string{}
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		if line == "" {
+			break
+		}
+		k, v, ok := strings.Cut(line, ":")
+		if !ok || strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+			continue
+		}
+		k = strings.ToLower(strings.TrimSpace(k))
+		if _, dup := out[k]; !dup {
+			out[k] = strings.TrimSpace(v)
+		}
+	}
+	return out
+}
+
+var pypiNormalize = regexp.MustCompile(`[-_.]+`)
+
+// pypiName is the PEP 503 normalized name, which is how OSV and purl name
+// a Python package.
+func pypiName(n string) string {
+	return strings.ToLower(pypiNormalize.ReplaceAllString(n, "-"))
+}
+
+func (s *sbomScanner) pythonDistInfo(dir string) error {
+	return s.pythonMetadata(filepath.Join(dir, "METADATA"), dir)
+}
+
+func (s *sbomScanner) pythonEggInfo(file, at string) error {
+	return s.pythonMetadata(file, at)
+}
+
+func (s *sbomScanner) pythonMetadata(file, at string) error {
+	data, err := s.readManifest(file)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	h := pythonHeaders(data)
+	name := pypiName(h["name"])
+	lic := h["license-expression"]
+	if lic == "" && len(h["license"]) <= 64 && !strings.EqualFold(h["license"], "UNKNOWN") {
+		lic = h["license"]
+	}
+	return s.add(proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemPyPI, Name: name, Version: h["version"],
+		PURL: "pkg:pypi/" + url.PathEscape(name) + "@" + url.PathEscape(h["version"]), Path: at,
+		Owner: pythonEnvironment(at), License: lic})
+}
+
+// pythonEnvironment is the environment a package is installed in: the
+// virtualenv or Python installation above site-packages.
+func pythonEnvironment(p string) string {
+	dir := filepath.Dir(p)
+	base := strings.ToLower(filepath.Base(dir))
+	if base != "site-packages" && base != "dist-packages" {
+		return dir
+	}
+	env := filepath.Dir(dir) // lib/python3.12, or Lib on Windows
+	if strings.HasPrefix(strings.ToLower(filepath.Base(env)), "python") {
+		env = filepath.Dir(env)
+	}
+	if b := strings.ToLower(filepath.Base(env)); b == "lib" || b == "lib64" {
+		env = filepath.Dir(env)
+	}
+	return env
+}
+
+// --- Java -----------------------------------------------------------------
+
+func (s *sbomScanner) javaArchiveFile(p string) error {
+	f, err := os.Open(p)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if fi.Size() > s.lim.MaxArchive {
+		return fmt.Errorf("%s: archive larger than %d MB, skipped", p, s.lim.MaxArchive>>20)
+	}
+	s.nestedRead = 0
+	return s.javaArchive(f, fi.Size(), p, "", filepath.Base(p), 0)
+}
+
+// javaArchive reports what one archive says it contains: every Maven
+// pom.properties in it (a fat or shaded jar carries one per bundled
+// library), else what its manifest or file name says it is; then the
+// archives inside it, to the depth limit.
+func (s *sbomScanner) javaArchive(ra io.ReaderAt, size int64, display, owner, fileName string, depth int) error {
+	zr, err := zip.NewReader(ra, size)
+	if err != nil {
+		return fmt.Errorf("%s: %w", display, err)
+	}
+	found := 0
+	var manifest *zip.File
+	var nested []*zip.File
+	for _, f := range zr.File {
+		lname := strings.ToLower(f.Name)
+		switch {
+		case strings.HasPrefix(f.Name, "META-INF/maven/") && strings.HasSuffix(f.Name, "/pom.properties"):
+			props, err := s.zipText(f)
+			if err != nil {
+				continue
+			}
+			kv := javaProperties(props)
+			if kv["artifactId"] == "" || kv["version"] == "" {
+				continue
+			}
+			found++
+			if err := s.add(mavenComponent(kv["groupId"], kv["artifactId"], kv["version"], display, owner)); err != nil {
+				return err
+			}
+		case f.Name == "META-INF/MANIFEST.MF":
+			manifest = f
+		case strings.HasSuffix(lname, ".jar") || strings.HasSuffix(lname, ".war") || strings.HasSuffix(lname, ".ear"):
+			nested = append(nested, f)
+		}
+	}
+	if found == 0 {
+		var mf map[string]string
+		if manifest != nil {
+			if text, err := s.zipText(manifest); err == nil {
+				mf = javaManifest(text)
+			}
+		}
+		group, artifact, version := javaIdentity(mf, fileName)
+		if artifact != "" && version != "" {
+			if err := s.add(mavenComponent(group, artifact, version, display, owner)); err != nil {
+				return err
+			}
+		}
+	}
+	if depth >= s.lim.MaxDepth {
+		return nil
+	}
+	childOwner := owner
+	if childOwner == "" {
+		childOwner = display
+	}
+	for _, f := range nested {
+		if f.UncompressedSize64 > uint64(s.lim.MaxNested) || s.nestedRead+int64(f.UncompressedSize64) > s.lim.MaxNestedTotal {
+			s.fail(fmt.Errorf("%s!/%s: nested archive over the size limit, skipped", display, f.Name))
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(rc, s.lim.MaxNested+1))
+		rc.Close()
+		if err != nil {
+			continue
+		}
+		s.nestedRead += int64(len(data))
+		if err := s.javaArchive(bytes.NewReader(data), int64(len(data)), display+"!/"+f.Name, childOwner, path.Base(f.Name), depth+1); err != nil {
+			if err == errSBOMStop {
+				return err
+			}
+			s.fail(err)
+		}
+	}
+	return nil
+}
+
+func (s *sbomScanner) zipText(f *zip.File) (string, error) {
+	if f.UncompressedSize64 > uint64(s.lim.MaxManifest) {
+		return "", fmt.Errorf("too large")
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return "", err
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(io.LimitReader(rc, s.lim.MaxManifest))
+	return string(data), err
+}
+
+func mavenComponent(group, artifact, version, display, owner string) proto.SBOMComponent {
+	c := proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemMaven, Name: artifact, Version: version, Path: display, Owner: owner}
+	if group != "" {
+		c.Name = group + ":" + artifact
+		c.PURL = "pkg:maven/" + url.PathEscape(group) + "/" + url.PathEscape(artifact) + "@" + url.PathEscape(version)
+	}
+	return c
+}
+
+// javaProperties parses a .properties file's simple key=value lines.
+func javaProperties(text string) map[string]string {
+	out := map[string]string{}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
+			continue
+		}
+		if k, v, ok := strings.Cut(line, "="); ok {
+			out[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		}
+	}
+	return out
+}
+
+// javaManifest parses MANIFEST.MF, joining continuation lines.
+func javaManifest(text string) map[string]string {
+	out := map[string]string{}
+	var key string
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(line, " ") && key != "" {
+			out[key] += strings.TrimPrefix(line, " ")
+			continue
+		}
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			key = ""
+			continue
+		}
+		key = strings.TrimSpace(k)
+		if _, dup := out[key]; dup {
+			key = ""
+			continue
+		}
+		out[key] = strings.TrimSpace(v)
+	}
+	return out
+}
+
+var jarFileVersion = regexp.MustCompile(`^(.+?)-(\d+(?:\.\d+)*(?:[.-][A-Za-z0-9]+)*)\.(?:jar|war|ear)$`)
+
+// javaIdentity is what an archive without Maven metadata says it is: an
+// OSGi bundle's symbolic name, the manifest's implementation title, or
+// failing both, its file name (log4j-core-2.14.1.jar).
+func javaIdentity(mf map[string]string, fileName string) (group, artifact, version string) {
+	version = mf["Bundle-Version"]
+	if v := mf["Implementation-Version"]; v != "" {
+		version = v
+	}
+	group = mf["Implementation-Vendor-Id"]
+	if sym := strings.TrimSpace(strings.SplitN(mf["Bundle-SymbolicName"], ";", 2)[0]); sym != "" {
+		artifact = sym
+	} else {
+		artifact = mf["Implementation-Title"]
+	}
+	if m := jarFileVersion.FindStringSubmatch(strings.ToLower(fileName)); m != nil {
+		// The file name is how most unpacked application servers name a
+		// library, and its artifact is the Maven artifactId; the manifest's
+		// title is often prose.
+		if artifact == "" || strings.ContainsAny(artifact, " ") {
+			artifact = m[1]
+		}
+		if version == "" {
+			version = m[2]
+		}
+	}
+	if strings.ContainsAny(artifact, " /") {
+		artifact = ""
+	}
+	return group, artifact, version
+}
+
+// --- Go -------------------------------------------------------------------
+
+// sbomMaybeExecutable is a cheap pre-filter before opening a file: an
+// executable bit on Unix, .exe on Windows.
+func sbomMaybeExecutable(lowerName string, d fs.DirEntry) bool {
+	if runtime.GOOS == "windows" {
+		return strings.HasSuffix(lowerName, ".exe")
+	}
+	info, err := d.Info()
+	if err != nil {
+		return false
+	}
+	return info.Mode().Perm()&0o111 != 0
+}
+
+var binaryMagics = [][]byte{
+	{0x7f, 'E', 'L', 'F'},
+	{0xcf, 0xfa, 0xed, 0xfe}, {0xce, 0xfa, 0xed, 0xfe}, {0xfe, 0xed, 0xfa, 0xcf}, {0xfe, 0xed, 0xfa, 0xce},
+	{'M', 'Z'},
+}
+
+func (s *sbomScanner) goBinary(p string, d fs.DirEntry) error {
+	info, err := d.Info()
+	if err != nil || info.Size() < 1024 || info.Size() > s.lim.MaxBinary {
+		return nil
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil // unreadable executables are routine; not worth a note
+	}
+	head := make([]byte, 4)
+	_, err = io.ReadFull(f, head)
+	f.Close()
+	if err != nil {
+		return nil
+	}
+	isBinary := false
+	for _, m := range binaryMagics {
+		if bytes.HasPrefix(head, m) {
+			isBinary = true
+			break
+		}
+	}
+	if !isBinary {
+		return nil
+	}
+	bi, err := buildinfo.ReadFile(p)
+	if err != nil {
+		return nil // not a Go binary
+	}
+	owner := filepath.Base(p)
+	if v := strings.TrimPrefix(bi.GoVersion, "go"); v != "" {
+		// The standard library is a component too, and the one most Go
+		// advisories are filed against; OSV calls it "stdlib".
+		if i := strings.IndexAny(v, " +"); i > 0 {
+			v = v[:i]
+		}
+		if err := s.add(proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemGo, Name: "stdlib", Version: v,
+			PURL: "pkg:golang/stdlib@" + url.PathEscape(v), Path: p, Owner: owner}); err != nil {
+			return err
+		}
+	}
+	if m := bi.Main; m.Path != "" && m.Version != "" && m.Version != "(devel)" {
+		if err := s.add(proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemGo, Name: m.Path, Version: m.Version,
+			PURL: goPURL(m.Path, m.Version), Path: p, Owner: owner, Kind: "application"}); err != nil {
+			return err
+		}
+	}
+	for _, dep := range bi.Deps {
+		mod := dep
+		if dep.Replace != nil {
+			mod = dep.Replace
+		}
+		if mod.Version == "" || mod.Version == "(devel)" {
+			continue
+		}
+		if err := s.add(proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemGo, Name: mod.Path, Version: mod.Version,
+			PURL: goPURL(mod.Path, mod.Version), Path: p, Owner: owner}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func goPURL(module, version string) string {
+	parts := strings.Split(module, "/")
+	for i := range parts {
+		parts[i] = url.PathEscape(parts[i])
+	}
+	return "pkg:golang/" + strings.Join(parts, "/") + "@" + url.PathEscape(version)
+}
+
+// --- .NET -----------------------------------------------------------------
+
+// dotnetDeps reads an application's *.deps.json: every NuGet package the
+// build resolved, whether or not its assembly sits beside it.
+func (s *sbomScanner) dotnetDeps(p string) error {
+	data, err := s.readManifest(p)
+	if err != nil {
+		return err
+	}
+	var deps struct {
+		Libraries map[string]struct {
+			Type string `json:"type"`
+		} `json:"libraries"`
+	}
+	if json.Unmarshal(data, &deps) != nil {
+		return nil
+	}
+	owner := strings.TrimSuffix(filepath.Base(p), ".deps.json")
+	for key, lib := range deps.Libraries {
+		if lib.Type != "package" {
+			continue
+		}
+		i := strings.LastIndexByte(key, '/')
+		if i <= 0 {
+			continue
+		}
+		name, version := key[:i], key[i+1:]
+		if err := s.add(proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemNuGet, Name: name, Version: version,
+			PURL: "pkg:nuget/" + url.PathEscape(name) + "@" + url.PathEscape(version), Path: p, Owner: owner}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// --- Ruby -----------------------------------------------------------------
+
+var (
+	gemspecName    = regexp.MustCompile(`\.name\s*=\s*["']([^"']+)["']`)
+	gemspecVersion = regexp.MustCompile(`\.version\s*=\s*["']([^"']+)["']`)
+	gemspecLicense = regexp.MustCompile(`\.licenses?\s*=\s*\[?\s*["']([^"']+)["']`)
+	gemspecFile    = regexp.MustCompile(`^(.+)-(\d[^-]*)(?:-[a-z0-9_]+(?:-[a-z0-9_]+)*)?\.gemspec$`)
+)
+
+// rubyGemspec reads an installed gem's specification (a gem home's
+// specifications/*.gemspec). It is Ruby source, so it is matched, not run.
+func (s *sbomScanner) rubyGemspec(p string) error {
+	data, err := s.readManifest(p)
+	if err != nil {
+		return err
+	}
+	var name, version, lic string
+	if m := gemspecName.FindSubmatch(data); m != nil {
+		name = string(m[1])
+	}
+	if m := gemspecVersion.FindSubmatch(data); m != nil {
+		version = string(m[1])
+	}
+	if m := gemspecLicense.FindSubmatch(data); m != nil {
+		lic = string(m[1])
+	}
+	if name == "" || version == "" {
+		if m := gemspecFile.FindStringSubmatch(filepath.Base(p)); m != nil {
+			name, version = m[1], m[2]
+		}
+	}
+	return s.add(proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemRubyGems, Name: name, Version: version,
+		PURL: "pkg:gem/" + url.PathEscape(name) + "@" + url.PathEscape(version), Path: p,
+		Owner: filepath.Dir(filepath.Dir(p)), License: lic})
+}

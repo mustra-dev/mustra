@@ -526,6 +526,15 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/openapi.yaml", s.handleOpenAPIYAML)
 	protected.Handle("GET /api-docs", staticPageHandler("static/api-docs.html"))
 	protected.HandleFunc("GET /api/containers", s.handleContainers)
+	// Software bill of materials (sbom_api.go): reading and exporting are
+	// fleet reads like the rest of inventory; a rescan asks endpoints to
+	// walk their disks, so it goes through the action gate.
+	protected.HandleFunc("GET /api/agents/{id}/sbom", s.handleAgentSBOM)
+	protected.HandleFunc("GET /api/agents/{id}/sbom/export", s.handleAgentSBOMExport)
+	protected.HandleFunc("GET /api/sbom/components", s.handleSBOMSearch)
+	protected.HandleFunc("GET /api/sbom/components/{id}/endpoints", s.handleSBOMComponentPlaces)
+	protected.HandleFunc("GET /api/sbom/export", s.handleSBOMExport)
+	protected.Handle("POST /api/sbom/scan", perm(auth.PermPatchesManage, hf(s.handleSBOMScan)))
 	// A POST only because MCP is JSON-RPC: every tool it offers reads.
 	protected.HandleFunc("POST /api/mcp", s.handleMCP)
 	protected.HandleFunc("GET /api/mcp", s.handleMCPNoStream)

@@ -2319,6 +2319,12 @@ var typeDocs = map[string]typeDoc{
 			"Suppressed":     "Suppressed says how many findings the distribution's own security team accounts for — surfaced rather than silently dropped, so the number is visible and the filtering is auditable rather than the list just mysteriously shrinking.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.riskVulnRow": {
+		Fields: map[string]string{
+			"Ecosystem": "Source is \"sbom\" for a finding on a component the SBOM scan found inside installed software (Ecosystem then names its ecosystem), and absent for an installed OS package.",
+			"Source":    "Source is \"sbom\" for a finding on a component the SBOM scan found inside installed software (Ecosystem then names its ecosystem), and absent for an installed OS package.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.roleRequest": {
 		Fields: map[string]string{
 			"ComputerGroupIDs": "ComputerGroupIDs are the role's management rights; empty is the whole fleet. ContentSetIDs are the content it may use; empty is all.",
@@ -2520,6 +2526,72 @@ var typeDocs = map[string]typeDoc{
 			"Questions":  "Questions are extra Interact questions for hunting.",
 			"Rule":       "Rule says how to find the product on an endpoint.",
 			"Summary":    "Summary and Mitigation are plain text; a blank line starts a new paragraph.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.sbomComponentPlacesResponse": {
+		Doc: "sbomComponentPlacesResponse is what GET /api/sbom/components/{id}/endpoints answers.",
+		Fields: map[string]string{
+			"More":            "More is set when there were more places than returned.",
+			"Vulnerabilities": "Vulnerabilities lists the open findings on this version, by ID.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.sbomComponentSummaryView": {
+		Doc: "sbomComponentSummaryView is one component identity and how widely it is installed.",
+		Fields: map[string]string{
+			"Vulns": "Vulns is how many distinct open vulnerabilities this version has.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.sbomComponentView": {
+		Doc: "sbomComponentView is one component found in one place on an endpoint.",
+		Fields: map[string]string{
+			"Kind":    "Kind is \"library\" or \"application\".",
+			"Managed": "Managed is \"os\" for what the operating system's package manager installed; those are not looked up for vulnerabilities here.",
+			"Vulns":   "Vulns is how many open vulnerability findings the component has on this endpoint.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.sbomEndpointResponse": {
+		Doc: "sbomEndpointResponse is what GET /api/agents/{id}/sbom answers.",
+		Fields: map[string]string{
+			"Ecosystems": "Ecosystems counts components by ecosystem.",
+			"Scan":       "Scan is null until the endpoint has reported an SBOM scan.",
+			"Vulnerable": "Vulnerable counts components with at least one open finding.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.sbomFleetSummary": {
+		Doc: "sbomFleetSummary describes the SBOM coverage of the fleet or a group.",
+		Fields: map[string]string{
+			"Ecosystems": "Ecosystems counts distinct component identities by ecosystem.",
+			"Truncated":  "Truncated counts endpoints whose last scan was cut short by a limit.",
+			"Vulnerable": "Vulnerable counts component identities with an open finding.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.sbomPlaceView": {
+		Doc: "sbomPlaceView is one place a component is installed.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.sbomScanProblem": {
+		Doc: "sbomScanProblem names an endpoint a rescan did not start on, and why.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.sbomScanRequest": {
+		Doc: "sbomScanRequest is the body of POST /api/sbom/scan: the endpoints to rescan, or the computer groups whose members to rescan; neither means every endpoint.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.sbomScanResponse": {
+		Doc: "sbomScanResponse is what POST /api/sbom/scan answers. Started means the endpoint began scanning; its report arrives when the scan ends (minutes, on a large disk).",
+		Fields: map[string]string{
+			"NotStarted": "NotStarted lists endpoints that did not answer or refused, with the reason (an agent too old to scan says so).",
+			"Offline":    "Offline endpoints were not asked; they scan on their own schedule.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.sbomScanView": {
+		Doc: "sbomScanView is an endpoint's last SBOM scan.",
+		Fields: map[string]string{
+			"Trigger":   "Trigger is \"schedule\" or \"request\".",
+			"Truncated": "Truncated: a limit ended the scan early, so the list is partial.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.sbomSearchResponse": {
+		Doc: "sbomSearchResponse is what GET /api/sbom/components answers.",
+		Fields: map[string]string{
+			"More": "More is set when more components matched than were returned.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.scanBenchmarksRequest": {

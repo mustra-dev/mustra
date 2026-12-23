@@ -42,6 +42,21 @@
   .affected-scroll thead th { position: sticky; top: 0; background: var(--surface); }
   .drawer-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
   .drawer-footer { padding: 14px 20px; border-top: 1px solid var(--border); font-size: var(--fs-meta); color: var(--text-muted); }
+
+  /* Components (SBOM): the search row sits under the panel header. */
+  .sb-filters { display: grid; grid-template-columns: minmax(180px, 2fr) minmax(120px, 1fr) minmax(140px, 1fr) minmax(140px, 1fr) auto auto; gap: 10px; align-items: end; margin: 4px 0 14px; }
+  .sb-filters .field { margin: 0; }
+  .sb-filters select.select { width: 100%; min-height: 40px; }
+  .sb-filters label.sb-check { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-muted); white-space: nowrap; padding-bottom: 8px; }
+  .sb-filters label.sb-check input { width: auto; margin: 0; }
+  @media (max-width: 900px) { .sb-filters { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 520px) { .sb-filters { grid-template-columns: 1fr; } }
+  .sb-row { cursor: pointer; }
+  .sb-row:hover { background: var(--surface-2); }
+  .sb-name { font-weight: 600; word-break: break-word; }
+  .sb-purl { display: block; font-family: var(--mono); font-size: var(--fs-meta); color: var(--text-muted); word-break: break-all; }
+  .src-pill { font-size: var(--fs-meta); font-weight: 700; letter-spacing: .04em; padding: 1px 7px; border-radius: 999px; margin-left: 6px;
+    background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -154,6 +169,43 @@
         <div class="apply-output" id="rm-output" hidden></div>
       </div>
     </div>
+
+    <div class="module-section" id="section-components" hidden>
+      <div class="stat-tiles" id="sb-tiles"></div>
+      <div class="panel">
+        <div class="panel-header">
+          <h2>Components</h2>
+          <div class="u-d-flex u-gap-8 u-ai-center u-fw-wrap">
+            <span class="scan-status" id="sb-status"></span>
+            <button type="button" class="secondary u-w-auto u-p-6-12 u-fs-12" data-sb-export="cyclonedx" title="CycloneDX 1.5 JSON: one device per endpoint, each with its components, OS packages and open findings">Export CycloneDX</button>
+            <button type="button" class="secondary u-w-auto u-p-6-12 u-fs-12" data-sb-export="spdx" title="SPDX 2.3 JSON: one package per endpoint containing its components and OS packages">Export SPDX</button>
+            <button type="button" class="primary u-w-auto u-p-6-12 u-fs-12" id="sb-rescan" hidden>Rescan</button>
+          </div>
+        </div>
+        <p class="u-fs-12 u-c-text-muted u-mt-n8 u-lh-1_55">
+          The libraries inside installed software &mdash; npm, Python, Java (including jars inside jars), Go, .NET and Ruby &mdash;
+          found on disk by each endpoint's daily SBOM scan. Search by name, narrow to an ecosystem, a version range such as
+          <code>&lt;2.17.1</code> or <code>&gt;=2.0 &lt;2.17.1</code>, or a computer group. Click a row for every endpoint and path it is on.
+          Exports cover the search's group, or the whole fleet.
+        </p>
+        <form class="sb-filters" id="sb-form" autocomplete="off">
+          <div class="field"><label for="sb-q">Component</label><input id="sb-q" type="search" placeholder="log4j-core, lodash, requests…"></div>
+          <div class="field"><label for="sb-eco">Ecosystem</label><select id="sb-eco" class="select"><option value="">Any</option></select></div>
+          <div class="field"><label for="sb-ver">Version</label><input id="sb-ver" type="text" placeholder="e.g. <2.17.1" spellcheck="false"></div>
+          <div class="field"><label for="sb-group">Endpoints</label><select id="sb-group" class="select"><option value="">The whole fleet</option></select></div>
+          <label class="sb-check"><input type="checkbox" id="sb-vuln"> With findings</label>
+          <button type="submit" class="primary u-w-auto u-p-7-14">Search</button>
+        </form>
+        <div class="tile-filter-note" id="sb-note" role="status" hidden></div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Component</th><th>Ecosystem</th><th>Version</th><th>Endpoints</th><th>Places</th><th>Findings</th><th>License</th></tr></thead>
+            <tbody id="sb-body"><tr><td class="empty" colspan="7">loading…</td></tr></tbody>
+          </table>
+        </div>
+        <p class="u-fs-12 u-c-text-muted u-mt-8" id="sb-more" hidden></p>
+      </div>
+    </div>
     </main>
   </div>
 
@@ -214,6 +266,34 @@
     <div class="drawer-footer" id="cve-drawer-footer">—</div>
   </aside>
 
+  <div class="drawer-overlay" id="sb-overlay"></div>
+  <aside class="drawer" id="sb-drawer" aria-labelledby="sb-drawer-title">
+    <div class="drawer-header">
+      <div>
+        <div id="sb-drawer-pills" class="u-mb-6"></div>
+        <h3 id="sb-drawer-title">—</h3>
+        <span class="sb-purl" id="sb-drawer-purl"></span>
+      </div>
+      <button class="drawer-close" id="sb-drawer-close" aria-label="Close">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-section" id="sb-drawer-vulns-wrap">
+        <h4>Open findings</h4>
+        <div class="cve-list" id="sb-drawer-vulns"></div>
+      </div>
+      <div class="drawer-section">
+        <h4>Installed on (<span id="sb-drawer-count">0</span>)</h4>
+        <div class="affected-scroll">
+          <table>
+            <thead><tr><th>Endpoint</th><th>Found at</th><th>Part of</th></tr></thead>
+            <tbody id="sb-drawer-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="drawer-footer" id="sb-drawer-footer">—</div>
+  </aside>
+
 <script src="/static/app.js"></script>
 <script>
 let risk = { severity_counts: {}, vulnerabilities: [], agents: [] };
@@ -225,13 +305,15 @@ document.addEventListener("mustra:user", (e) => {
     { hash: "exploitability", label: "Exploitability" },
     { hash: "levels", label: "Levels" },
     { hash: "remediation", label: "Remediation" },
+    { hash: "components", label: "Components" },
   ]);
   renderPageHead("risk-page-head", "/compliance", { title: "Vulnerabilities",
-    sub: "Real CVE matches against installed packages, with the distribution\u2019s own verdict applied." });
+    sub: "Real CVE matches against installed packages and the components inside software, with the distribution\u2019s own verdict applied to OS packages." });
   canScan = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("patches.manage")));
   document.getElementById("scan-now-btn").hidden = !canScan;
   document.getElementById("ex-refresh").hidden = !canScan;
-  loadExploitability(); loadLevels(); loadRemediation();
+  document.getElementById("sb-rescan").hidden = !canScan;
+  loadExploitability(); loadLevels(); loadRemediation(); initComponents();
 });
 
 function sevPill(sev) {
@@ -317,12 +399,21 @@ function groupedVulns() {
         vuln_id: v.vuln_id, severity: v.severity, summary: v.summary,
         cve_ids: v.cve_ids && v.cve_ids.length ? v.cve_ids : [v.vuln_id],
         package_name: v.package_name, rows: [], kev: !!v.kev, ransomware: !!v.ransomware, epss: v.epss || 0,
+        sbom: false, ecosystem: "",
       };
       groups.set(v.vuln_id, g);
     }
     g.rows.push(v);
+    if (v.source === "sbom") { g.sbom = true; g.ecosystem = v.ecosystem || g.ecosystem; }
   }
   return [...groups.values()].sort((a, b) => (b.kev - a.kev) || severityRank(b.severity) - severityRank(a.severity) || (b.epss - a.epss) || b.rows.length - a.rows.length);
+}
+
+// sbomPill labels a finding the SBOM scan found inside installed software,
+// as opposed to an installed OS package.
+function sbomPill(g) {
+  if (!g.sbom) return "";
+  return ` <span class="src-pill" title="Found by the SBOM scan inside installed software${g.ecosystem ? " (" + escapeHtml(g.ecosystem) + ")" : ""}">SBOM${g.ecosystem ? " · " + escapeHtml(g.ecosystem) : ""}</span>`;
 }
 
 function severityRank(sev) {
@@ -353,7 +444,7 @@ function renderVulns() {
       <td>${sevPill(g.severity)}</td>
       <td>${exploitBadge(g)}</td>
       <td><div class="cve-list">${g.cve_ids.map(id => `<span class="cve-chip">${escapeHtml(id)}</span>`).join("")}</div></td>
-      <td>${escapeHtml(g.package_name)}</td>
+      <td>${escapeHtml(g.package_name)}${sbomPill(g)}</td>
       <td>${escapeHtml(g.rows.length)} device(s)</td>
       <td class="summary-cell">${escapeHtml(g.summary || "—")}</td>
     </tr>
@@ -379,7 +470,15 @@ function openCveDrawer(group) {
 
   const fixedVersions = [...new Set(group.rows.map(r => r.fixed_version).filter(Boolean))];
   const remediation = document.getElementById("cve-drawer-remediation");
-  if (fixedVersions.length > 0) {
+  const sbomOnly = group.rows.every(r => r.source === "sbom");
+  document.getElementById("cve-drawer-pills").innerHTML += sbomPill(group);
+  if (sbomOnly) {
+    // A library inside an application: the package manager cannot patch
+    // it, so the patch buttons below are not offered.
+    remediation.innerHTML = `<strong>${escapeHtml(group.package_name)}</strong> is a ${escapeHtml(group.ecosystem || "")} library inside installed software, found by the SBOM scan. ` +
+      (fixedVersions.length ? `The advisory fixes it in <strong>${fixedVersions.map(escapeHtml).join(" / ")}</strong>. ` : "No fixed version is published yet. ") +
+      `Update the application that bundles it, or ask its vendor to. <a href="#components?q=${encodeURIComponent(group.package_name)}">See where it is installed</a>.`;
+  } else if (fixedVersions.length > 0) {
     remediation.innerHTML = `Upgrade <strong>${escapeHtml(group.package_name)}</strong> to <strong>${fixedVersions.map(escapeHtml).join(" / ")}</strong> or later. ` +
       `Use "Deploy fix" below to run the fleet's normal patch mechanism (apt/dnf upgrade) on every affected endpoint.`;
   } else {
@@ -401,8 +500,8 @@ function openCveDrawer(group) {
   document.getElementById("cve-drawer-footer").textContent =
     `vuln id: ${group.vuln_id} · last confirmed present ${fmtAgo(mostRecent)}`;
 
-  document.getElementById("cve-deploy-now-btn").style.display = canScan ? "" : "none";
-  document.getElementById("cve-schedule-btn").style.display = canScan ? "" : "none";
+  document.getElementById("cve-deploy-now-btn").style.display = canScan && !sbomOnly ? "" : "none";
+  document.getElementById("cve-schedule-btn").style.display = canScan && !sbomOnly ? "" : "none";
   document.getElementById("cve-schedule-panel").hidden = true;
   document.getElementById("cve-action-status").textContent = "";
 
@@ -691,6 +790,206 @@ async function loadRemediation() {
     b.disabled = false;
   }));
 }
+
+// --- Components (SBOM) ---
+//
+// A fleet search over what the SBOM scan found inside installed software
+// (sbom_api.go). The search runs on the server, which applies the version
+// range; the tiles are the ecosystems and double as a filter. A link from
+// a finding arrives as #components?q=name.
+
+const SB_ECOSYSTEMS = ["npm", "PyPI", "Maven", "Go", "NuGet", "RubyGems"];
+let sbInit = false;
+let sbLast = { components: [] };
+
+async function initComponents() {
+  if (sbInit) return;
+  sbInit = true;
+  const eco = document.getElementById("sb-eco");
+  eco.insertAdjacentHTML("beforeend", SB_ECOSYSTEMS.map(e => `<option value="${escapeHtml(e)}">${escapeHtml(e)}</option>`).join(""));
+  try {
+    const r = await fetch("/api/groups");
+    const groups = r.ok ? ((await r.json()).groups || []) : [];
+    document.getElementById("sb-group").insertAdjacentHTML("beforeend",
+      groups.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join(""));
+  } catch (e) { /* the fleet still works without groups */ }
+  document.getElementById("sb-form").addEventListener("submit", ev => { ev.preventDefault(); loadComponents(); });
+  ["sb-eco", "sb-group", "sb-vuln"].forEach(id => document.getElementById(id).addEventListener("change", loadComponents));
+  document.querySelectorAll("[data-sb-export]").forEach(b => b.addEventListener("click", () => {
+    const p = new URLSearchParams({ format: b.dataset.sbExport });
+    const g = document.getElementById("sb-group").value;
+    if (g) p.set("group_id", g);
+    window.location.href = "/api/sbom/export?" + p.toString();
+  }));
+  const rb = document.getElementById("sb-rescan");
+  rb.addEventListener("click", () => rescanComponents(rb));
+  document.getElementById("sb-drawer-close").addEventListener("click", closeSbDrawer);
+  document.getElementById("sb-overlay").addEventListener("click", closeSbDrawer);
+  window.addEventListener("hashchange", componentsFromHash);
+  componentsFromHash();
+}
+
+// componentsFromHash fills the search from #components?q=…&version=… and
+// runs it; any other section leaves the search as it was.
+function componentsFromHash() {
+  const [hash, query] = window.location.hash.replace("#", "").split("?");
+  if (hash !== "components") { if (!sbLast.loaded) loadComponents(); return; }
+  closeCveDrawer();
+  const p = new URLSearchParams(query || "");
+  if (p.has("q")) document.getElementById("sb-q").value = p.get("q");
+  if (p.has("version")) document.getElementById("sb-ver").value = p.get("version");
+  if (p.has("ecosystem")) document.getElementById("sb-eco").value = p.get("ecosystem");
+  loadComponents();
+}
+
+function componentParams() {
+  const p = new URLSearchParams();
+  const q = document.getElementById("sb-q").value.trim();
+  const v = document.getElementById("sb-ver").value.trim();
+  const e = document.getElementById("sb-eco").value;
+  const g = document.getElementById("sb-group").value;
+  if (q) p.set("q", q);
+  if (v) p.set("version", v);
+  if (e) p.set("ecosystem", e);
+  if (g) p.set("group_id", g);
+  if (document.getElementById("sb-vuln").checked) p.set("vulnerable", "true");
+  return p;
+}
+
+async function loadComponents() {
+  const body = document.getElementById("sb-body");
+  const note = document.getElementById("sb-note");
+  let data;
+  try {
+    const r = await fetch("/api/sbom/components?" + componentParams().toString());
+    if (!r.ok) throw new Error((await r.text()).trim());
+    data = await r.json();
+  } catch (e) {
+    note.hidden = false;
+    note.textContent = "Search failed: " + e.message;
+    body.innerHTML = '<tr><td class="empty" colspan="7">—</td></tr>';
+    return;
+  }
+  note.hidden = true;
+  sbLast = Object.assign(data, { loaded: true });
+  renderComponentTiles(data.summary || {});
+  const sum = data.summary || {};
+  document.getElementById("sb-status").textContent = sum.endpoints_scanned
+    ? `${sum.endpoints_scanned} of ${sum.endpoints} endpoints scanned${sum.last_scan_at ? " · latest " + fmtAgo(sum.last_scan_at) : ""}`
+    : "no endpoint has reported an SBOM yet";
+  const comps = data.components || [];
+  if (!comps.length) {
+    const filtered = componentParams().toString() !== "";
+    body.innerHTML = `<tr><td class="empty" colspan="7">${filtered ? "no component matches" : "no components yet: endpoints report them after their first SBOM scan"}</td></tr>`;
+  } else {
+    body.innerHTML = comps.map((c, i) => `
+      <tr class="sb-row" data-idx="${i}" tabindex="0">
+        <td><span class="sb-name">${escapeHtml(c.name)}</span>${c.purl ? `<span class="sb-purl">${escapeHtml(c.purl)}</span>` : ""}</td>
+        <td>${escapeHtml(c.ecosystem)}</td>
+        <td class="u-ff-mono u-fs-12">${escapeHtml(c.version)}</td>
+        <td>${escapeHtml(c.endpoints)}</td>
+        <td>${escapeHtml(c.places)}</td>
+        <td>${c.vulns ? `<span class="dd-pill bad">${escapeHtml(c.vulns)} open</span>` : '<span class="u-c-text-muted">—</span>'}</td>
+        <td class="u-fs-12">${escapeHtml(c.license || "—")}</td>
+      </tr>`).join("");
+    body.querySelectorAll(".sb-row").forEach(row => {
+      const open = () => openSbDrawer(comps[parseInt(row.dataset.idx, 10)]);
+      row.addEventListener("click", open);
+      row.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } });
+    });
+  }
+  const more = document.getElementById("sb-more");
+  more.hidden = !data.more;
+  more.textContent = data.more ? `Showing the first ${comps.length}; narrow the search to see the rest.` : "";
+  const dt = initDataTable(body.closest("table"), { storageKey: "risk-sbom" });
+  if (dt) dt.refresh();
+}
+
+function renderComponentTiles(sum) {
+  const eco = sum.ecosystems || {};
+  const active = document.getElementById("sb-eco").value;
+  const tiles = [
+    { label: "Components", value: sum.identities || 0 },
+    { label: "With findings", value: sum.vulnerable || 0, cls: sum.vulnerable ? "off" : "" },
+    ...SB_ECOSYSTEMS.filter(e => eco[e]).map(e => ({ label: e, value: eco[e], filter: e, title: `Show only ${e} components` })),
+  ];
+  drawTiles("sb-tiles", tiles, e => {
+    const sel = document.getElementById("sb-eco");
+    sel.value = sel.value === e ? "" : e;
+    loadComponents();
+  });
+  syncTiles("sb-tiles", active);
+}
+
+async function rescanComponents(btn) {
+  const g = document.getElementById("sb-group");
+  const scope = g.value ? `the endpoints in ${g.options[g.selectedIndex].text}` : "every endpoint";
+  if (!confirm(`Ask ${scope} to scan for components now?\n\nEach scan walks the endpoint's disks at background priority and can take several minutes. Results replace the current list as they arrive.`)) return;
+  try {
+    await withButtonState(btn, async () => {
+      const body = g.value ? { group_ids: [g.value] } : {};
+      const r = await fetch("/api/sbom/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const text = await r.text();
+      if (r.status === 202) { showToast("Rescan waiting for approval."); return; }
+      if (!r.ok) throw new Error(text.trim() || String(r.status));
+      const out = JSON.parse(text);
+      const parts = [`${out.started} of ${out.asked} started`];
+      if (out.offline) parts.push(`${out.offline} offline`);
+      if ((out.not_started || []).length) parts.push(`${out.not_started.length} could not start (${out.not_started[0].hostname}: ${out.not_started[0].reason})`);
+      showToast("Rescan: " + parts.join(", ") + ".");
+    }, "Started");
+  } catch (e) {
+    showToast("Rescan not started: " + e.message, "error");
+  }
+}
+
+async function openSbDrawer(c) {
+  document.getElementById("sb-drawer-title").textContent = `${c.name} ${c.version}`;
+  document.getElementById("sb-drawer-purl").textContent = c.purl || "";
+  document.getElementById("sb-drawer-pills").innerHTML = `<span class="src-pill">${escapeHtml(c.ecosystem)}</span>` +
+    (c.vulns ? ` <span class="dd-pill bad">${escapeHtml(c.vulns)} open</span>` : "");
+  const body = document.getElementById("sb-drawer-body");
+  body.innerHTML = '<tr><td colspan="3" class="empty">loading…</td></tr>';
+  document.getElementById("sb-overlay").classList.add("open");
+  document.getElementById("sb-drawer").classList.add("open");
+  const p = new URLSearchParams();
+  const g = document.getElementById("sb-group").value;
+  if (g) p.set("group_id", g);
+  let data;
+  try {
+    const r = await fetch(`/api/sbom/components/${encodeURIComponent(c.id)}/endpoints?${p.toString()}`);
+    if (!r.ok) throw new Error((await r.text()).trim());
+    data = await r.json();
+  } catch (e) {
+    body.innerHTML = `<tr><td colspan="3" class="empty">${escapeHtml(e.message)}</td></tr>`;
+    return;
+  }
+  const places = data.places || [];
+  const vulns = data.vulnerabilities || [];
+  document.getElementById("sb-drawer-vulns-wrap").hidden = !vulns.length;
+  document.getElementById("sb-drawer-vulns").innerHTML = vulns.map(v =>
+    `<a class="cve-chip" href="#vulns" data-vuln="${escapeHtml(v)}" title="Open in Vulnerabilities">${escapeHtml(v)}</a>`).join("");
+  document.querySelectorAll("#sb-drawer-vulns [data-vuln]").forEach(a => a.addEventListener("click", () => {
+    closeSbDrawer();
+    document.getElementById("vuln-search").value = a.dataset.vuln;
+    renderVulns();
+  }));
+  document.getElementById("sb-drawer-count").textContent = String(new Set(places.map(x => x.agent_id)).size);
+  body.innerHTML = places.map(x => `
+    <tr>
+      <td><a href="/endpoint/${encodeURIComponent(x.agent_id)}#sbom">${escapeHtml(x.hostname || x.agent_id)}</a></td>
+      <td class="u-ff-mono u-fs-12 u-wb-all">${escapeHtml(x.path)}</td>
+      <td class="u-fs-12 u-wb-all">${escapeHtml(x.owner || "—")}</td>
+    </tr>`).join("");
+  document.getElementById("sb-drawer-footer").textContent = (data.more ? "Showing the first places only. " : "") +
+    `component id ${c.id}${c.license ? " · license " + c.license : ""}`;
+}
+
+function closeSbDrawer() {
+  document.getElementById("sb-overlay").classList.remove("open");
+  document.getElementById("sb-drawer").classList.remove("open");
+}
+document.addEventListener("keydown", ev => { if (ev.key === "Escape") closeSbDrawer(); });
 </script>
 </body>
 </html>

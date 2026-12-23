@@ -1,0 +1,22 @@
+{
+  "notes": "Standalone example: Python packages and npm packages under one directory, as text. The built-in sensor walks every install location with time, size and depth limits at background priority, also reads Java archives (nested ones included), Go binaries, .NET deps.json and Ruby gemspecs, and records each component's package URL and owner.",
+  "commands": {
+    "linux": "# Standalone example: Python and npm packages under /opt, as text.\nfind /opt -maxdepth 8 \\( -name METADATA -path '*.dist-info/*' -o -name package.json -path '*/node_modules/*/package.json' \\) 2>/dev/null | head -500\n",
+    "darwin": "# Standalone example: Python and npm packages under /Applications, as text.\nfind /Applications -maxdepth 10 \\( -name METADATA -path '*.dist-info/*' -o -name package.json -path '*/node_modules/*/package.json' \\) 2>/dev/null | head -500\n",
+    "windows": "# Standalone example: Python and npm packages under Program Files, as text.\nGet-ChildItem -Path $env:ProgramFiles -Recurse -Depth 8 -ErrorAction SilentlyContinue -Include METADATA,package.json |\n  Where-Object { $_.FullName -match '\\.dist-info\\\\METADATA$' -or $_.FullName -match '\\\\node_modules\\\\[^\\\\]+\\\\package\\.json$' } |\n  Select-Object -First 500 -ExpandProperty FullName\n"
+  },
+  "interval_seconds": 86400,
+  "timeout_seconds": 600,
+  "enabled": false,
+  "fields": [
+    {
+      "name": "value",
+      "type": "string"
+    }
+  ],
+  "platforms": {
+    "linux": { "language": "shell", "output": { "format": "text" } },
+    "darwin": { "language": "shell", "output": { "format": "text" } },
+    "windows": { "language": "powershell", "output": { "format": "text" } }
+  }
+}

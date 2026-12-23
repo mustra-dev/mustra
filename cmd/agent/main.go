@@ -42,6 +42,9 @@ func main() {
 		factsEvry       = flag.Duration("facts-interval", 60*time.Second, "facts publish interval")
 		sensorEvry      = flag.Duration("sensor-interval", 15*time.Minute, "processes/services/installed-apps sensor publish interval (default: 15m)")
 		noImageChecks   = flag.Bool("no-container-update-checks", envOr("MUSTRA_NO_CONTAINER_UPDATE_CHECKS", "") != "", "report containers without asking their registries whether images have updates")
+		sbomRoots       = flag.String("sbom-roots", envOr("MUSTRA_SBOM_ROOTS", ""), "directories the software bill of materials scan searches, separated by the path-list separator or commas (default: the platform's install locations)")
+		sbomExclude     = flag.String("sbom-exclude", envOr("MUSTRA_SBOM_EXCLUDE", ""), "paths or patterns the SBOM scan leaves out, in addition to the defaults")
+		sbomEvery       = flag.Duration("sbom-interval", envDuration("MUSTRA_SBOM_INTERVAL", 24*time.Hour), "how often the SBOM scan runs; 0 turns scheduled scans off (an operator's rescan still runs)")
 		ssAddr          = flag.String("self-service-addr", envOr("MUSTRA_SELF_SERVICE_ADDR", "127.0.0.1:8137"), "loopback address for the Self Service window; empty to disable")
 		natsCA          = flag.String("nats-ca", envOr("MUSTRA_NATS_CA", ""), "CA certificate that signed the NATS server's certificate")
 		natsUser        = flag.String("nats-user", envOr("MUSTRA_NATS_USER", ""), "legacy shared NATS username (enrolled agents use their own credential)")
@@ -139,6 +142,9 @@ func main() {
 		FactsInterval:           *factsEvry,
 		SensorInterval:          *sensorEvry,
 		NoContainerUpdateChecks: *noImageChecks,
+		SBOMRoots:               agent.ParseSBOMPathList(*sbomRoots),
+		SBOMExclude:             agent.ParseSBOMPathList(*sbomExclude),
+		SBOMInterval:            sbomInterval(*sbomEvery),
 		SelfServiceAddr:         *ssAddr,
 		NATSCreds:               bnats.Creds{CAFile: *natsCA, User: *natsUser, Password: *natsPass},
 		EnrollToken:             *enrollToken,
@@ -277,4 +283,25 @@ func updateLog(statePath string) io.Writer {
 		return os.Stderr
 	}
 	return io.MultiWriter(f, os.Stderr)
+}
+
+// envDuration is a duration from the environment, or def when it is unset
+// or does not parse.
+func envDuration(key string, def time.Duration) time.Duration {
+	if v := envOr(key, ""); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	return def
+}
+
+// sbomInterval maps the flag to the agent's convention: zero on the
+// command line means off, which the agent spells as a negative interval
+// (its zero means the default).
+func sbomInterval(d time.Duration) time.Duration {
+	if d <= 0 {
+		return -1
+	}
+	return d
 }

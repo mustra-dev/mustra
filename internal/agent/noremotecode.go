@@ -61,6 +61,7 @@ var noRemoteCodeCommands = map[string]bool{
 	// A fixed-format magic packet to this endpoint's own subnets: no code,
 	// no destination the server chooses (wake.go).
 	"wake_on_lan": true,
+	"sbom_scan":   true, // reads manifests on disk, runs nothing
 }
 
 // detectNoRemoteCode looks beside the running binary. Anything but a clear

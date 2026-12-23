@@ -95,7 +95,10 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// later, unattended: a fleet-wide definition.
 		"POST /api/certificates/trust/{id}": {Module: "deploy", Resolve: fleetOnly},
 		// Each endpoint's own benchmark; named endpoints, else the fleet.
-		"POST /api/compliance/scan":              {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, nil, true)},
+		"POST /api/compliance/scan": {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, nil, true)},
+		// An SBOM rescan walks each endpoint's disks; it runs nothing, so
+		// management rights decide its reach, like a benchmark scan.
+		"POST /api/sbom/scan":                    {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_ids"}, true), NarrowField: "agent_ids"},
 		"POST /api/clients/upgrade":              {Module: "deploy", Resolve: fleetOnly},
 		"POST /api/clients/profiles/apply":       {Resolve: fleetOnly},
 		"PUT /api/deploy/settings":               {Resolve: fleetOnly},

@@ -59,6 +59,24 @@ rather than a page that can drift from it.
   the new **Wake endpoints** permission (`endpoints.wake`); every request is audited. Relays
   must run an agent with this release: update agents to relay. The machines being woken need
   Wake-on-LAN turned on in their firmware and network card (Help → Wake-on-LAN).
+- **Software bill of materials.** Each agent now finds the libraries inside installed
+  software, not only the OS packages: npm (`node_modules`, `package-lock.json`), Python
+  (`dist-info`, `egg-info`), Java (`pom.properties` and manifests, including jars nested in
+  fat jars), Go binaries (their compiled-in module list), .NET (`deps.json`) and Ruby gems.
+  It scans once a day at background priority, within time, file and size limits, skips
+  network and virtual filesystems, and can be asked to rescan from the console.
+  - **Vulnerabilities → Components** searches the fleet for a library, optionally within a
+    version range (`log4j-core`, `<2.17.1`) or a computer group, and shows every endpoint and
+    path it was found at. Each endpoint has a **Components** tab.
+  - Both export CycloneDX 1.5 and SPDX 2.3 JSON, for one endpoint, a group or the fleet.
+  - Components are checked against OSV with the OS packages; their findings appear in the
+    Vulnerabilities table labelled **SBOM**. Windows and macOS endpoints get findings for
+    their components. Copies a Linux distribution installed are listed but not matched.
+  - New agent flags `--sbom-roots`, `--sbom-exclude` and `--sbom-interval` (with
+    `MUSTRA_SBOM_*` variables) set what is scanned and how often.
+  - Upgrade the server and the agents: agents that predate this release send no components and
+    answer a rescan with a request to upgrade them. Reading needs **See the fleet**; rescanning
+    needs **Manage patches**.
 
 ### Changed
 - **Client Management and Patch have page headers.** Both pages now open with a title,
