@@ -20,7 +20,7 @@ rather than a page that can drift from it.
 - **Report templates and Save and send now.** A new report can start from Weekly fleet health,
   Patch status, Security posture or Changes and deployments. **Save and send now** saves and
   delivers in one step, and **Send it to me** adds your own address to an emailed report.
-- **Network quarantine.** An endpoint's page has **Quarantine…**: it cuts the endpoint off the
+- **Network quarantine.** An endpoint's page has **Respond → Quarantine…**: it cuts the endpoint off the
   network in both directions, connections already open included, while it keeps its connection
   to mustra, DHCP, DNS and any exceptions you list, so you can go on investigating it. A reason
   is required and goes in the audit log, as does every release. Before reporting success the

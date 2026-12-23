@@ -59,7 +59,7 @@ It keeps:
 - loopback traffic on the machine itself;
 - any exceptions you give, for example your incident team's jump host.
 
-1. Open the endpoint's page and choose **Quarantine…**.
+1. Open the endpoint's page and choose **Respond → Quarantine…**.
 2. Write a reason, for example an incident number. It is recorded in the audit log with your name.
 3. Optionally list exceptions, one per line: an address or network, then optionally a port and `/tcp` or `/udp`. For example `198.51.100.20 3389/tcp` or `203.0.113.0/24`.
 4. Choose **Quarantine**. The page shows **Quarantine in progress**, then **Quarantined** with the addresses it kept.

@@ -26,7 +26,7 @@ The buttons at the top depend on your permissions and on how the endpoint was en
 - **Deploy** offers **Apply patches…** (**Manage patches**, `patches.manage`) to install this endpoint's pending updates, and **Action package…** or **Software package…** (`deploy.manage`), which hand this endpoint to the Deploy page to set up the run.
 - **Processes → Kill** (`deploy.manage`) stops a process. mustra checks the process name again before killing it, so a reused process ID is never hit by mistake.
 - **Intune sync** and **Restart via Intune** appear in the Overview when Intune manages the endpoint.
-- **Quarantine…** (**Quarantine endpoints**, `threats.quarantine`) cuts the endpoint off the network, except for mustra, DHCP, DNS and the exceptions you give, while you investigate. A banner shows its state and **Release…** ends it. See [Threat response](hunt.md).
+- **Respond → Quarantine…** (**Quarantine endpoints**, `threats.quarantine`) cuts the endpoint off the network, except for mustra, DHCP, DNS and the exceptions you give, while you investigate. A banner shows its state and **Release…** ends it. See [Threat response](hunt.md).
 - **Revoke credential** (`deploy.manage`) disconnects the agent and stops it reconnecting, for a machine that is lost or compromised. It must be reinstalled with a new enrollment token to come back.
 - **Remove from inventory** deletes the endpoint and its history from the console. If the agent is still installed it reappears at its next report; revoke its credential or uninstall it first.
 
