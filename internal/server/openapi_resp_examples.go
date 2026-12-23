@@ -1812,6 +1812,84 @@ var respExamples = map[string]string{
 	"GET /api/quarantine": `{
 		"endpoints": [` + quarantineFinLtExample + `]
 	}`,
+	// The body example: one laptop, two colleagues' machines on its
+	// subnet relaying. The run then settles as woke or not_woken.
+	"POST /api/wake": `{"run": {
+		"id": "wake-7c3e9a1f5b2d48e6a0c4b8d2f6e1a3b5",
+		"requested_by": "jdoe",
+		"source": "console",
+		"summary": "Wake FIN-LT-0142",
+		"relays_per_target": 2,
+		"wait_seconds": 600,
+		"created_at": "2026-10-20T06:58:02Z",
+		"counts": {"sent": 1}
+	}, "targets": [{
+		"run_id": "wake-7c3e9a1f5b2d48e6a0c4b8d2f6e1a3b5",
+		"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4",
+		"hostname": "FIN-LT-0142",
+		"status": "sent",
+		"reason": "",
+		"macs": ["3c:52:82:1a:4e:07"],
+		"subnets": ["192.168.40.0/24"],
+		"relays": [
+			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0098", "subnet": "192.168.40.0/24", "sent": 12},
+			{"agent_id": "agt-2d6f0b4a8c1e47d3a9e5c7b1d3f5a0c2", "hostname": "FIN-PR-01", "subnet": "192.168.40.0/24", "sent": 12}
+		],
+		"sent_at": "2026-10-20T06:58:03Z",
+		"deadline": "2026-10-20T07:08:03Z",
+		"woke_at": null
+	}]}`,
+	"GET /api/wake/runs/{id}": `{"run": {
+		"id": "wake-7c3e9a1f5b2d48e6a0c4b8d2f6e1a3b5",
+		"requested_by": "jdoe",
+		"source": "console",
+		"summary": "Wake FIN-LT-0142",
+		"relays_per_target": 2,
+		"wait_seconds": 600,
+		"created_at": "2026-10-20T06:58:02Z",
+		"counts": {"woke": 1}
+	}, "targets": [{
+		"run_id": "wake-7c3e9a1f5b2d48e6a0c4b8d2f6e1a3b5",
+		"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4",
+		"hostname": "FIN-LT-0142",
+		"status": "woke",
+		"reason": "",
+		"macs": ["3c:52:82:1a:4e:07"],
+		"subnets": ["192.168.40.0/24"],
+		"relays": [
+			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0098", "subnet": "192.168.40.0/24", "sent": 12},
+			{"agent_id": "agt-2d6f0b4a8c1e47d3a9e5c7b1d3f5a0c2", "hostname": "FIN-PR-01", "subnet": "192.168.40.0/24", "sent": 12}
+		],
+		"sent_at": "2026-10-20T06:58:03Z",
+		"deadline": "2026-10-20T07:08:03Z",
+		"woke_at": "2026-10-20T07:00:41Z"
+	}]}`,
+	"GET /api/wake/runs": `{"runs": [{
+		"id": "wake-7c3e9a1f5b2d48e6a0c4b8d2f6e1a3b5",
+		"requested_by": "jdoe",
+		"source": "console",
+		"summary": "Wake FIN-LT-0142",
+		"relays_per_target": 2,
+		"wait_seconds": 600,
+		"created_at": "2026-10-20T06:58:02Z",
+		"counts": {"woke": 1}
+	}]}`,
+	"POST /api/wake/preview": `{
+		"server_fallback": false,
+		"targets": [{
+			"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4",
+			"hostname": "FIN-LT-0142",
+			"status": "ready",
+			"macs": ["3c:52:82:1a:4e:07"],
+			"subnets": ["192.168.40.0/24"],
+			"relays": [
+				{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0098", "seen_mac": true, "same_site": true},
+				{"agent_id": "agt-2d6f0b4a8c1e47d3a9e5c7b1d3f5a0c2", "hostname": "FIN-PR-01", "seen_mac": false, "same_site": true}
+			]
+		}]
+	}`,
+	"GET /api/wake/settings": `{"server_fallback": false}`,
+	"PUT /api/wake/settings": `{"server_fallback": false}`,
 	"POST /api/agents/{id}/reimage": `{
 		"ok": true,
 		"machine_id": "pmc-3b7e1a9c5d2f46e8b0a4c6d8f2e1b3a5",
@@ -5320,7 +5398,9 @@ var respExamples = map[string]string{
 				"next_run_at": "2026-10-21T22:00:00Z",
 				"created_at": "2026-07-30T14:11:20Z",
 				"created_by": "jdoe",
-				"plan_id": "plan-aa84f3bbe99040d7d2c10d3c11ab9c32"
+				"plan_id": "plan-aa84f3bbe99040d7d2c10d3c11ab9c32",
+				"wake_minutes": 15,
+				"wake_started_at": null
 			}
 		]
 	}`,
@@ -5343,7 +5423,9 @@ var respExamples = map[string]string{
 		"next_run_at": "2026-10-20T22:00:00Z",
 		"created_at": "2026-10-20T10:05:51Z",
 		"created_by": "jdoe",
-		"plan_id": ""
+		"plan_id": "",
+		"wake_minutes": 15,
+		"wake_started_at": null
 	}`,
 
 	// playbook-triggers: the list never shows a token, only that there

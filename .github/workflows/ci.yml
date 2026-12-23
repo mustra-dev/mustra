@@ -339,7 +339,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: go test -count=1 ./internal/agent/... ./cmd/agent/... ./internal/selfservice/... ./internal/updatesig/...
+      - run: go test -count=1 ./internal/agent/... ./cmd/agent/... ./internal/selfservice/... ./internal/updatesig/... ./internal/wol/...
 
   go-sensors:
     # Linux always; Windows for agent changes. The macOS run is a step of

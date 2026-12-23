@@ -543,11 +543,16 @@ type createPatchScheduleRequest struct {
 	// PlanID rolls every firing out ring by ring through this deployment
 	// plan. A firing whose plan has been deleted, or whose last rollout is
 	// still running or halted, is skipped rather than sent all at once.
-	PlanID    string     `json:"plan_id,omitempty"`
-	Kind      string     `json:"kind" api:"required"` // "once" | "daily" | "weekly"
-	RunAt     *time.Time `json:"run_at,omitempty"`
-	TimeOfDay string     `json:"time_of_day,omitempty"`
-	Weekday   *int       `json:"weekday,omitempty"`
+	PlanID string `json:"plan_id,omitempty"`
+	// WakeMinutes, 0 (off) to 60, wakes the schedule's offline targets
+	// with Wake-on-LAN when it fires and patches that many minutes later,
+	// so machines that were asleep are patched too. The wake uses the
+	// schedule author's management rights and needs endpoints.wake.
+	WakeMinutes int        `json:"wake_minutes,omitempty"`
+	Kind        string     `json:"kind" api:"required"` // "once" | "daily" | "weekly"
+	RunAt       *time.Time `json:"run_at,omitempty"`
+	TimeOfDay   string     `json:"time_of_day,omitempty"`
+	Weekday     *int       `json:"weekday,omitempty"`
 }
 
 func (s *Server) handleCreatePatchSchedule(w http.ResponseWriter, r *http.Request) {
@@ -595,11 +600,22 @@ func (s *Server) handleCreatePatchSchedule(w http.ResponseWriter, r *http.Reques
 	}
 
 	u := auth.CurrentUser(r.Context())
+	if req.WakeMinutes < 0 || req.WakeMinutes > 60 {
+		http.Error(w, "wake_minutes is 0 (off) to 60", http.StatusBadRequest)
+		return
+	}
+	if req.WakeMinutes > 0 {
+		if canWake, err := s.auth.HasPermission(r.Context(), u, auth.PermEndpointsWake); err != nil || !canWake {
+			http.Error(w, "waking targets first needs the endpoints.wake permission", http.StatusForbidden)
+			return
+		}
+	}
 	sched, err := s.store.CreatePatchSchedule(r.Context(), store.PatchSchedule{
 		ID: idgen.New("psched-"), Name: req.Name, TargetOS: req.TargetOS, TargetSite: req.TargetSite,
 		TargetAgent: req.TargetAgent, TargetAgents: req.TargetAgents, TargetVulnID: req.TargetVulnID,
 		Kind: req.Kind, RunAt: req.RunAt, TimeOfDay: req.TimeOfDay,
 		Weekday: req.Weekday, Enabled: true, NextRunAt: nextRunAt, CreatedBy: u.Username, PlanID: req.PlanID,
+		WakeMinutes: req.WakeMinutes,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

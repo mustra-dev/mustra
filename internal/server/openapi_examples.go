@@ -371,6 +371,8 @@ var bodyExamples = map[string]string{
 	"POST /api/agents/{id}/reimage":            `{"image_id": "pim-6c1e9a3f7b2d48e5a0c4f8b2d6e1a9c3", "mac": "52:54:00:3a:7c:91", "confirm_hostname": "web-01", "variables": {"hostname": "web-01"}, "restart": true}`,
 	"POST /api/agents/{id}/managed":            `{"managed": false, "reason": "Decommissioned; replaced by web-02"}`,
 	"POST /api/agents/{id}/sensor-interval":    `{"sensor": "processes", "interval_seconds": 300}`,
+	"POST /api/wake":                           `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"], "relays_per_target": 2, "wait_minutes": 10}`,
+	"POST /api/wake/preview":                   `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"]}`,
 
 	// anomalies
 	"POST /api/anomalies/ack": `{"ids": ["anom-1d8b3f5a7c9e42b6a4d0e2f8c6b1a3e5"], "note": "Known: the new agent's first full scan; check again tomorrow"}`,
@@ -873,7 +875,8 @@ var bodyExamples = map[string]string{
 		"target_agents": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9"],
 		"kind": "weekly",
 		"time_of_day": "22:00",
-		"weekday": 2
+		"weekday": 2,
+		"wake_minutes": 15
 	}`,
 	"POST /api/patches/schedules/{id}/enabled": `{"enabled": false}`,
 

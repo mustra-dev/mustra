@@ -111,6 +111,7 @@
     <div class="fact-strip" id="fact-strip"></div>
     <div id="ep-stalled" hidden></div>
     <div id="ep-quarantine" role="status" aria-live="polite" hidden></div>
+    <div id="ep-wake-last" class="ep-wake-last" hidden></div>
 
     <div class="ep-tabs" id="ep-tabs"></div>
     <div class="panel" id="ep-panel">
@@ -135,6 +136,8 @@ let canKill = false;
 let canQuarantine = false;
 let quarantine = null;
 let quarantineTimer = null;
+// endpoints.wake: Wake-on-LAN, offered while the endpoint is offline.
+let canWake = false;
 
 const TABS = [
   { id: "overview", label: "Overview" },
@@ -161,6 +164,7 @@ document.addEventListener("mustra:user", (e) => {
   canPatch = admin || perms.includes("patches.manage");
   canKill = admin || perms.includes("deploy.manage");
   canQuarantine = admin || perms.includes("threats.quarantine");
+  canWake = admin || perms.includes("endpoints.wake");
   renderActions();
   renderQuarantine();
   fetch("/api/remote/config").then(r => r.ok ? r.json() : null).then(c => { if (c) { remoteCfg = c; renderActions(); } });
@@ -203,7 +207,32 @@ async function loadAgent() {
   renderTabs();
   renderStalledWork();
   loadQuarantine();
+  renderLastWake();
   if (canKill) loadShadowReadiness();
+}
+
+// The last Wake-on-LAN request that included this endpoint, while it is
+// offline or for a day after: what happened and, if it did not wake, why.
+async function renderLastWake() {
+  const box = document.getElementById("ep-wake-last");
+  if (!box) return;
+  let run = null;
+  try {
+    const resp = await fetch(`/api/wake/runs?agent_id=${encodeURIComponent(agentId)}&limit=1`);
+    if (resp.ok) run = ((await resp.json()).runs || [])[0] || null;
+  } catch (e) { return; }
+  if (!run || (agent.online && Date.now() - new Date(run.created_at).getTime() > 86400000)) { box.hidden = true; return; }
+  let mine = null;
+  try {
+    const resp = await fetch(`/api/wake/runs/${encodeURIComponent(run.id)}`);
+    if (resp.ok) mine = ((await resp.json()).targets || []).find(t => t.agent_id === agentId) || null;
+  } catch (e) { return; }
+  if (!mine) { box.hidden = true; return; }
+  box.innerHTML = `<span class="u-c-text-muted">Last wake ${escapeHtml(fmtAgo(run.created_at))} by ${escapeHtml(run.requested_by || "?")}:</span>
+    ${wakePill(mine.status)} <span class="wake-detail">${wakeResultDetail(mine)}</span>
+    <button type="button" class="tiny" id="ep-wake-run">Details</button>`;
+  box.querySelector("#ep-wake-run").addEventListener("click", () => openWakeRun(run.id, { onUpdate: () => renderLastWake() }));
+  box.hidden = false;
 }
 
 // An offline endpoint that was in the middle of something is a different
@@ -308,8 +337,13 @@ function renderActions() {
     deploy.push({ label: "Action package…", hint: "Run a command or script package on this endpoint", run: () => pickPackage("action") });
     deploy.push({ label: "Software package…", hint: "Install, update or remove software here", run: () => pickPackage("software") });
   }
+  // Wake-on-LAN, only while the endpoint is offline: online endpoints on
+  // its subnet send the magic packet (Help → Wake-on-LAN).
+  const wake = canWake && !agent.online ? `<button id="ep-wake" class="primary ${btnClass}">Wake</button> ` : "";
   document.getElementById("ep-actions").innerHTML =
-    menuHTML("ep-jump", "Jump", jump) + menuHTML("ep-deploy", "Deploy", deploy) + forget;
+    wake + menuHTML("ep-jump", "Jump", jump) + menuHTML("ep-deploy", "Deploy", deploy) + forget;
+  const wakeBtn = document.getElementById("ep-wake");
+  if (wakeBtn) wakeBtn.addEventListener("click", () => openWakeDialog({ agentIds: [agentId], label: agent.hostname, onUpdate: () => renderLastWake() }));
   wireMenu("ep-jump", jump);
   wireMenu("ep-deploy", deploy);
   // RDP to a domain-joined machine pre-fills its domain; "RDP (local

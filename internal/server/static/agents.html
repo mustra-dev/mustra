@@ -350,6 +350,7 @@
         <p class="hint">Every client's registration and connectivity: identity, addresses, version, when it registered, when it last spoke, which profile governs it and whether it runs that profile's settings. Select clients to act on them.</p>
         <div class="query-row" id="cs-bulk" hidden>
           <span class="u-fs-12 u-c-text-muted"><span id="cs-selected">0</span> selected</span>
+          <button class="tiny" id="cs-wake" hidden>Wake</button>
           <button class="tiny" id="cs-update">Update agent</button>
           <button class="tiny" id="cs-push">Push profile now</button>
           <button class="tiny danger" id="cs-quarantine" hidden>Quarantine…</button>
@@ -1038,6 +1039,7 @@ document.addEventListener("mustra:user", (e) => {
     { hash: "items", label: "Self Service", href: "/catalog" },
   ]);
   lcCanEdit = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("groups.manage")));
+  document.getElementById("cs-wake").hidden = !hasPermission(e.detail, "endpoints.wake");
   loadClientStatus(); loadClientHealth(); loadProfiles(); loadLifecycle();
 });
 
@@ -1326,6 +1328,15 @@ document.getElementById("cs-export-csv").addEventListener("click", () => { windo
 document.getElementById("cs-export-json").addEventListener("click", () => {
   const blob = new Blob([JSON.stringify(clientRows, null, 2)], { type: "application/json" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "mustra-clients.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+// Wake-on-LAN for the selection: the dialog says which can be woken, by
+// which relays, and why the rest cannot (online ones are left alone).
+document.getElementById("cs-wake").addEventListener("click", () => {
+  const ids = [...document.querySelectorAll(".cs-pick:checked")].map(c => c.value);
+  if (!ids.length) return;
+  const one = ids.length === 1 ? clientRows.find(c => c.agent_id === ids[0]) : null;
+  openWakeDialog({ agentIds: ids, label: one ? (one.hostname || one.agent_id) : `${ids.length} endpoints`,
+    onUpdate: res => { if (!(res.targets || []).some(t => t.status === "sent")) setTimeout(loadClientStatus, 1000); } });
 });
 document.getElementById("cs-update").addEventListener("click", async () => {
   const ids = [...document.querySelectorAll(".cs-pick:checked")].map(c => c.value);

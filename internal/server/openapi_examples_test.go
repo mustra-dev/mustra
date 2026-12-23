@@ -31,6 +31,7 @@ var noBodyExample = map[string]string{
 	"POST /api/backup-status/settings": "when a backup counts as stale",
 	"PUT /api/backups/settings":        "the backup schedule, and how many archives are kept",
 	"PUT /api/threat-settings":         "whether threat briefings patch vulnerable endpoints automatically",
+	"PUT /api/wake/settings":           "whether the server itself broadcasts Wake-on-LAN packets",
 	"PUT /api/telemetry":               "where every endpoint's metrics go, and how often they are collected",
 	"PUT /api/saas/settings":           "whether every endpoint's browser measures SaaS apps",
 	"POST /api/admin/branding":         "the console's logo",

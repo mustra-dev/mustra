@@ -40,6 +40,7 @@ An LXC set up with the [Proxmox VE community scripts](https://community-scripts.
 3. Choose **Create schedule**. Schedules respect maintenance windows.
 
 A daily or weekly schedule fires once at its time on each day it covers; a one-off schedule fires once and then disables itself.
+To patch machines that are asleep at night, set **Wake offline endpoints first**: the schedule wakes its offline targets with [Wake-on-LAN](wake-on-lan.md), waits the chosen minutes, then patches what is online.
 
 A common setup is a pilot group on Tuesday night and everyone else on Thursday night, so a bad update shows up on a few machines first.
 

@@ -2341,6 +2341,32 @@ details.dd-output summary { cursor: pointer; color: var(--accent); font-size: 12
 .pa-warn label { font-size: 12.5px; color: var(--text-muted); }
 .pa-warn select { width: auto; }
 
+/* Wake-on-LAN dialog (openWakeDialog in app.js). */
+.modal.modal-wide { width: min(760px, 100%); }
+.wake-summary { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--text-muted); margin-bottom: 10px; }
+.wake-summary b { color: var(--text); font-weight: 600; }
+.wake-table { max-height: 280px; }
+.wake-table td { vertical-align: top; }
+.wake-detail { font-size: 12.5px; color: var(--text-muted); line-height: 1.45; white-space: normal; min-width: 260px; }
+.wake-detail b { color: var(--text); font-weight: 600; }
+.wake-opts { display: flex; flex-wrap: wrap; gap: 12px 20px; margin-top: 14px; }
+.wake-opts label { display: grid; gap: 4px; font-size: 12.5px; color: var(--text-muted); }
+.wake-opts select, .wake-opts input { width: auto; min-width: 150px; }
+.ep-wake-last { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; padding: 10px 14px;
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); font-size: 13px; }
+.ep-wake-last[hidden] { display: none; }
+.ep-wake-last .wake-detail { min-width: 0; flex: 1 1 280px; }
+.badge-pill.wake-ok { background: var(--ok-bg); color: var(--ok); }
+.badge-pill.wake-ok::before { background: var(--ok); }
+.badge-pill.wake-wait { background: color-mix(in srgb, var(--info) 13%, transparent); color: var(--info); }
+.badge-pill.wake-wait::before { background: var(--info); }
+.badge-pill.wake-no { background: var(--off-bg); color: var(--off); }
+.badge-pill.wake-no::before { background: var(--off); }
+.badge-pill.wake-muted { background: var(--surface-2); color: var(--text-muted); }
+.badge-pill.wake-muted::before { background: var(--text-muted); }
+.badge-pill.wake-warn { background: var(--warn-bg); color: var(--warn); }
+.badge-pill.wake-warn::before { background: var(--warn); }
+
 /* Icons on headings, tiles, section menus and OS names (decorateIcons in
    app.js). Hues come from what the thing is about; see ICON_HUES. */
 .hd-ic { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin-right: 9px;

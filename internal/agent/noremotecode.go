@@ -58,6 +58,9 @@ var noRemoteCodeCommands = map[string]bool{
 	// endpoint its network back; a quarantine applied before the mode was
 	// turned on must still be releasable. Applying one is refused.
 	"quarantine_release": true,
+	// A fixed-format magic packet to this endpoint's own subnets: no code,
+	// no destination the server chooses (wake.go).
+	"wake_on_lan": true,
 }
 
 // detectNoRemoteCode looks beside the running binary. Anything but a clear

@@ -326,6 +326,15 @@
           <span class="save-status" id="agent-save-status"></span>
         </div>
       </div>
+      <div class="panel settings-section" id="wake-settings">
+        <h2>Wake-on-LAN</h2>
+        <p class="hint">Sleeping endpoints are woken by online endpoints on the same subnet, which send the magic packet for the server. When none is available the server can try itself, with a directed broadcast to the endpoint's subnet. That reaches a remote subnet only if its router forwards directed broadcasts, which most do not by default, so it is off unless you turn it on. <a href="/help#wake-on-lan">How Wake-on-LAN works</a></p>
+        <label class="u-d-flex u-gap-8 u-ai-center u-fs-12_5 u-mt-16"><input type="checkbox" id="wake-server-fallback" class="u-w-auto"> Let the server send a directed broadcast when no endpoint on the subnet can relay</label>
+        <div class="save-row">
+          <button class="primary" id="wake-save">Save Wake-on-LAN settings</button>
+          <span class="save-status" id="wake-save-status"></span>
+        </div>
+      </div>
     </div>
 
     <div class="module-section" id="section-agent-identity" hidden>
@@ -2311,6 +2320,20 @@ document.getElementById("agent-save").addEventListener("click", () => {
   }, "agent-save-status");
 });
 
+async function loadWakeSettings() {
+  const resp = await fetch("/api/wake/settings");
+  if (!resp.ok) return;
+  document.getElementById("wake-server-fallback").checked = !!(await resp.json()).server_fallback;
+}
+document.getElementById("wake-save").addEventListener("click", async () => {
+  const status = document.getElementById("wake-save-status");
+  status.textContent = "saving…";
+  const resp = await fetch("/api/wake/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ server_fallback: document.getElementById("wake-server-fallback").checked }) });
+  status.textContent = resp.ok ? "saved" : (await resp.text()).trim();
+});
+loadWakeSettings();
+
 document.getElementById("import-allowlist-save").addEventListener("click", () => {
   saveSettings({ import_allowed_hosts: document.getElementById("import-allowed-hosts").value }, "import-allowlist-save-status");
 });
@@ -2574,6 +2597,7 @@ const PERMISSION_INFO = {
   "sessions.audit":          { group: "Oversight", label: "Audit remote sessions", hint: "Read Direct Connect transcripts without being able to open a session." },
   "alerts.triage":           { group: "Oversight", label: "Triage alerts", hint: "Dismiss Guide alerts and acknowledge integrity changes for everyone." },
   "threats.quarantine":      { group: "Security", label: "Quarantine endpoints", hint: "Cut an endpoint off the network, keeping only its connection to mustra, and release it again. Every change is audited with its reason." },
+  "endpoints.wake":          { group: "Endpoints", label: "Wake endpoints", hint: "Wake sleeping endpoints with Wake-on-LAN, relayed by online endpoints you manage on the same subnet. Runs no code; every request is audited." },
   "enforce.recovery_keys":   { group: "Security", label: "Read BitLocker recovery keys", hint: "Unlocks a disk; every read is audited." },
   "network.allowlists":      { group: "Server-wide", label: "Change network allowlists", hint: "Which internal hosts the server may reach (webhooks, syslog, LDAP, Prometheus remote_write) and import from. With Manage settings." },
   "agents.trust":            { group: "Server-wide", label: "Change agent trust", hint: "The public URL agents download installers and updates from, the address they connect to, and the legacy shared credential. With Manage settings." },

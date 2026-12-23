@@ -28,6 +28,7 @@ COPY internal/saasmon/ internal/saasmon/
 COPY internal/selfservice/ internal/selfservice/
 COPY internal/sensoroutput/ internal/sensoroutput/
 COPY internal/updatesig/ internal/updatesig/
+COPY internal/wol/ internal/wol/
 ARG MUSTRA_VERSION=dev
 ARG MUSTRA_AGENT_VERSION
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \

@@ -707,6 +707,15 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/agents/{id}/quarantine", s.handleGetQuarantine)
 	protected.HandleFunc("GET /api/quarantine", s.handleListQuarantine)
 	protected.Handle("POST /api/quarantine/bulk", perm(auth.PermThreatsQuarantine, hf(s.handleBulkQuarantine)))
+	// Wake-on-LAN (wake_api.go). Waking runs no code on any endpoint, so
+	// it has its own permission; the relays are endpoints the requester
+	// manages, and settings that let the server broadcast are settings.
+	protected.Handle("POST /api/wake", perm(auth.PermEndpointsWake, hf(s.handleWake)))
+	protected.Handle("POST /api/wake/preview", perm(auth.PermEndpointsWake, hf(s.handleWakePreview)))
+	protected.HandleFunc("GET /api/wake/runs", s.handleListWakeRuns)
+	protected.HandleFunc("GET /api/wake/runs/{id}", s.handleGetWakeRun)
+	protected.HandleFunc("GET /api/wake/settings", s.handleWakeSettings)
+	protected.Handle("PUT /api/wake/settings", perm(auth.PermSettingsManage, hf(s.handleWakeSettings)))
 	protected.HandleFunc("GET /api/hunt/iocs", s.handleListIOCs)
 	protected.Handle("POST /api/hunt/iocs", perm(auth.PermSettingsManage, hf(s.handleUpsertIOC)))
 	protected.Handle("PUT /api/hunt/iocs/{id}", perm(auth.PermSettingsManage, hf(s.handleUpsertIOC)))

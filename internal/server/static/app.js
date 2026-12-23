@@ -2073,6 +2073,135 @@ async function applyPatchesTo(agentId, choice) {
   return (data.message || "patch job started") + restart;
 }
 
+// --- Wake-on-LAN ---
+//
+// openWakeDialog wakes sleeping endpoints through online endpoints on the
+// same subnet (POST /api/wake). It first asks the server what would happen
+// (POST /api/wake/preview), so an operator sees which machines can be woken,
+// by which relays, and why the rest cannot, before anything is sent; then it
+// shows each machine's outcome as it settles. opts: {agentIds, groupId,
+// label}.
+const WAKE_STATUS = {
+  ready: ["Can wake", "wake-ok"], already_online: ["Online", "wake-muted"], no_relay: ["No relay", "wake-no"],
+  sent: ["Waiting", "wake-wait"], woke: ["Woke", "wake-ok"], not_woken: ["Didn't wake", "wake-warn"], failed: ["Send failed", "wake-no"],
+};
+function wakePill(status) {
+  const [label, cls] = WAKE_STATUS[status] || [status, "wake-muted"];
+  return `<span class="badge-pill ${escapeHtml(cls)}">${escapeHtml(label)}</span>`;
+}
+async function wakeFetch(url, body) {
+  const resp = await fetch(url, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const text = await resp.text();
+  if (!resp.ok) throw new Error(text.trim() || resp.statusText);
+  return JSON.parse(text);
+}
+function wakeReason(r) { r = String(r || ""); return escapeHtml(r.charAt(0).toUpperCase() + r.slice(1)); }
+function wakeHostCell(t) {
+  return `<td><a href="/endpoint/${encodeURIComponent(t.agent_id)}">${escapeHtml(t.hostname || t.agent_id)}</a></td>`;
+}
+function wakePreviewDetail(t) {
+  if (t.status === "ready") {
+    const relays = (t.relays || []).map(r => `<b>${escapeHtml(r.hostname || r.agent_id)}</b>${r.seen_mac ? " (has seen it on the network)" : r.same_site ? " (same site)" : ""}`).join(", ");
+    return `Relayed by ${relays} on ${escapeHtml((t.subnets || []).join(", "))}`;
+  }
+  if (t.server_fallback) return `${wakeReason(t.reason)}. <b>The server will broadcast to ${escapeHtml((t.subnets || []).join(", "))} itself.</b>`;
+  return wakeReason(t.reason);
+}
+function wakeResultDetail(t) {
+  const relays = (t.relays || []).filter(r => r.sent > 0).map(r => `<b>${escapeHtml(r.agent_id === "server" ? "the server" : (r.hostname || r.agent_id))}</b>`);
+  const failed = (t.relays || []).filter(r => !r.sent && r.error).map(r => `${escapeHtml(r.hostname || r.agent_id)}: ${escapeHtml(r.error)}`);
+  switch (t.status) {
+    case "woke": return `Checked in ${escapeHtml(fmtAgo(t.woke_at))} · sent by ${relays.join(", ")}`;
+    case "sent": return `Magic packet sent by ${relays.join(", ")}; waiting until ${escapeHtml(fmtTime(t.deadline))} for it to check in` + (failed.length ? `<br>${failed.join("<br>")}` : "");
+    default: return wakeReason(t.reason) + (t.status === "not_woken" && relays.length ? `<br>Sent by ${relays.join(", ")}` : "");
+  }
+}
+// renderWakeResults shows a run's outcome per endpoint in body, polling
+// while any endpoint is still waiting and the dialog is open.
+function renderWakeResults(wrap, body, res, opts) {
+  const ts = res.targets || [];
+  const waiting = ts.filter(t => t.status === "sent").length;
+  const counts = Object.keys(WAKE_STATUS).map(k => [k, ts.filter(t => t.status === k).length]).filter(([, v]) => v);
+  body.innerHTML = `
+    <div class="wake-summary">${counts.map(([k, v]) => `<span><b>${escapeHtml(v)}</b> ${escapeHtml(WAKE_STATUS[k][0].toLowerCase())}</span>`).join("")}
+      <span>requested by ${escapeHtml(res.run.requested_by || "?")} ${escapeHtml(fmtAgo(res.run.created_at))}</span></div>
+    <div class="table-scroll table-scroll-y wake-table"><table class="table-compact">
+      <thead><tr><th>Endpoint</th><th>Outcome</th><th>Detail</th></tr></thead>
+      <tbody>${ts.map(t => `<tr>${wakeHostCell(t)}<td>${wakePill(t.status)}</td><td class="wake-detail">${wakeResultDetail(t)}</td></tr>`).join("")}</tbody>
+    </table></div>
+    <p class="modal-note">${waiting ? `Waiting for ${escapeHtml(waiting)} endpoint(s) to check in. This updates by itself, and each endpoint's page shows its last wake.` : "Finished."}</p>
+    <div class="modal-actions u-d-flex u-gap-8 u-mt-16"><button class="tiny" id="wake-close" type="button">Close</button></div>`;
+  body.querySelector("#wake-close").addEventListener("click", () => wrap.remove());
+  if (waiting) setTimeout(async () => {
+    if (!wrap.isConnected) return;
+    try { renderWakeResults(wrap, body, await wakeFetch(`/api/wake/runs/${encodeURIComponent(res.run.id)}`), opts); }
+    catch (e) { body.innerHTML = `<p class="form-error">${escapeHtml(e.message || e)}</p>`; }
+  }, 5000);
+  if (opts && opts.onUpdate) opts.onUpdate(res);
+}
+
+// openWakeRun shows one earlier run.
+async function openWakeRun(runId, opts) {
+  openModal("Wake-on-LAN", `<div id="wake-body"><p class="modal-note">Loading…</p></div>`, async wrap => {
+    wrap.querySelector(".modal").classList.add("modal-wide");
+    const body = wrap.querySelector("#wake-body");
+    try { renderWakeResults(wrap, body, await wakeFetch(`/api/wake/runs/${encodeURIComponent(runId)}`), opts); }
+    catch (e) { body.innerHTML = `<p class="form-error">${escapeHtml(e.message || e)}</p>`; }
+  });
+}
+
+function openWakeDialog(opts) {
+  const base = opts.groupId ? { group_id: opts.groupId } : { agent_ids: opts.agentIds || [] };
+  const many = !opts.label || (opts.agentIds && opts.agentIds.length > 1) || opts.groupId;
+  openModal(many ? `Wake ${opts.label || "endpoints"}` : `Wake ${opts.label}`, `
+    <div id="wake-body"><p class="modal-note">Checking which endpoints can be woken…</p></div>`, wrap => {
+    wrap.querySelector(".modal").classList.add("modal-wide");
+    const body = wrap.querySelector("#wake-body");
+    let relays = 2, wait = 10, secureOn = "";
+    const fail = e => { body.innerHTML = `<p class="form-error">${escapeHtml(e.message || e)}</p>`; };
+    const preview = async () => {
+      let data;
+      try { data = await wakeFetch("/api/wake/preview", { ...base, relays_per_target: relays }); } catch (e) { fail(e); return; }
+      const ts = data.targets || [];
+      const n = s => ts.filter(t => t.status === s).length;
+      const wakeable = ts.filter(t => t.status === "ready" || t.server_fallback).length;
+      body.innerHTML = `
+        <div class="wake-summary"><span><b>${escapeHtml(wakeable)}</b> can be woken</span>
+          <span><b>${escapeHtml(n("no_relay") - ts.filter(t => t.server_fallback).length)}</b> cannot</span>
+          <span><b>${escapeHtml(n("already_online"))}</b> already online</span></div>
+        <div class="table-scroll table-scroll-y wake-table"><table class="table-compact">
+          <thead><tr><th>Endpoint</th><th>Status</th><th>How</th></tr></thead>
+          <tbody>${ts.map(t => `<tr>${wakeHostCell(t)}<td>${wakePill(t.server_fallback ? "ready" : t.status)}</td><td class="wake-detail">${wakePreviewDetail(t)}</td></tr>`).join("") || '<tr><td colspan="3" class="empty">no endpoints</td></tr>'}</tbody>
+        </table></div>
+        <div class="wake-opts">
+          <label>Relays per endpoint<select id="wake-relays">${[1, 2, 3, 5].map(v => `<option value="${escapeHtml(v)}"${v === relays ? " selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
+          <label>Count as not woken after<select id="wake-wait">${[5, 10, 20, 30, 60].map(v => `<option value="${escapeHtml(v)}"${v === wait ? " selected" : ""}>${escapeHtml(v)} minutes</option>`).join("")}</select></label>
+          <label>SecureOn password (optional)<input id="wake-secure" type="text" placeholder="aa:bb:cc:dd:ee:ff" autocomplete="off" spellcheck="false" value="${escapeHtml(secureOn)}"></label>
+        </div>
+        <p class="modal-note">The machine's firmware and network card must have Wake-on-LAN turned on, and it must be asleep or shut down on mains power, not unplugged. <a href="/help#wake-on-lan">How Wake-on-LAN works</a></p>
+        <div class="modal-actions u-d-flex u-gap-8 u-mt-16">
+          <button class="primary" id="wake-go" type="button"${wakeable ? "" : " disabled"}>${!wakeable ? "Nothing to wake" : wakeable === 1 ? "Wake 1 endpoint" : `Wake ${escapeHtml(wakeable)} endpoints`}</button>
+          <button class="tiny" id="wake-cancel" type="button">Cancel</button>
+        </div>`;
+      body.querySelector("#wake-relays").addEventListener("change", e => { relays = Number(e.target.value); secureOn = body.querySelector("#wake-secure").value; preview(); });
+      body.querySelector("#wake-wait").addEventListener("change", e => { wait = Number(e.target.value); });
+      body.querySelector("#wake-cancel").addEventListener("click", () => wrap.remove());
+      const go = body.querySelector("#wake-go");
+      go.addEventListener("click", async () => {
+        go.disabled = true; go.textContent = "Sending…";
+        try {
+          const ids = ts.filter(t => t.status === "ready" || t.server_fallback).map(t => t.agent_id);
+          const res = await wakeFetch("/api/wake", { agent_ids: ids, relays_per_target: relays, wait_minutes: wait, secure_on: body.querySelector("#wake-secure").value.trim() });
+          showResults(res);
+        } catch (e) { fail(e); }
+      });
+      if (!go.disabled) go.focus();
+    };
+    const showResults = res => renderWakeResults(wrap, body, res, opts);
+    preview();
+  });
+}
+
 function openModal(title, /* html-param: callers pass markup they escaped */ bodyHTML, onMount) {
   document.getElementById("mustra-modal")?.remove();
   const wrap = document.createElement("div");

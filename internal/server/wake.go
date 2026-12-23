@@ -1,0 +1,271 @@
+package server
+
+// Wake-on-LAN planning: which online endpoints can wake which sleeping
+// ones. Kept free of the store and the bus so it can be tested on its own;
+// wake_api.go feeds it and carries the plan out.
+//
+// A sleeping machine can be woken only by a broadcast on its own network
+// segment, and the server is rarely on it. So, for each target, the plan
+// looks for endpoints that are online on the same IPv4 network (the same
+// network address and prefix length, as both last reported them) and asks
+// a few of them to send the magic packet. Ranking, best first:
+//
+//  1. a relay that has the target's MAC in its own neighbour (ARP) table:
+//     it has seen the machine on the wire, which is the strongest sign the
+//     two really share a segment and not just a private address range;
+//  2. a relay at the same site, since 192.168.1.0/24 at one office is not
+//     192.168.1.0/24 at another;
+//  3. the relay heard from most recently.
+//
+// Host-only networks (container bridges, hypervisor NAT, VPN tunnels) are
+// left out on both sides: two laptops both running Docker share
+// 172.17.0.0/16 without sharing anything.
+
+import (
+	"fmt"
+	"net/netip"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/wol"
+)
+
+const (
+	wakeDefaultRelays = 2
+	wakeMaxRelays     = 5
+	wakeDefaultWait   = 10 * time.Minute
+	wakeMaxWait       = 60 * time.Minute
+	wakeMaxTargets    = 1000
+)
+
+// wakeNIC is one IPv4 network an endpoint reported, with the card's MAC.
+type wakeNIC struct {
+	Interface string
+	MAC       string // normalised, "" when the interface reported none
+	Prefix    netip.Prefix
+}
+
+// wakeEndpoint is what the planner knows about one endpoint.
+type wakeEndpoint struct {
+	AgentID       string
+	Hostname      string
+	Site          string
+	Online        bool
+	Managed       bool
+	LastHeartbeat time.Time
+	// HasInventory is false when no network snapshot was ever stored.
+	HasInventory bool
+	NICs         []wakeNIC
+}
+
+// wakeCandidate is one relay able to wake a target, with what it would send.
+type wakeCandidate struct {
+	AgentID  string
+	Hostname string
+	Targets  []proto.WakeTarget
+	// SeenMAC and SameSite are the ranking reasons, shown to operators.
+	SeenMAC  bool
+	SameSite bool
+	lastSeen time.Time
+}
+
+// wakePlanTarget is the plan for one target.
+type wakePlanTarget struct {
+	AgentID  string
+	Hostname string
+	Status   string // already_online | no_relay | ready
+	Reason   string
+	MACs     []string
+	Subnets  []string
+	// Candidates are every usable relay, best first; the dispatcher uses
+	// the first few and falls back to the rest.
+	Candidates []wakeCandidate
+	// Wakeable is the (MAC, subnet) pairs, for the server fallback.
+	Wakeable []proto.WakeTarget
+}
+
+// virtualIfacePrefixes are interface names that are host-only networks.
+var virtualIfacePrefixes = []string{
+	"docker", "br-", "veth", "virbr", "vmnet", "vboxnet", "cni", "flannel", "cali", "weave", "kube",
+	"lxc", "lxd", "podman", "tun", "tap", "wg", "utun", "zt", "tailscale", "ham", "ppp", "ipsec", "gif", "stf",
+	"llw", "awdl", "anpi", "bridge100",
+}
+
+func isVirtualIface(name string) bool {
+	n := strings.ToLower(name)
+	for _, p := range virtualIfacePrefixes {
+		if strings.HasPrefix(n, p) {
+			return true
+		}
+	}
+	// Windows names its Hyper-V/WSL switches "vEthernet (...)" and VPN
+	// adapters by product; the common ones say so.
+	return strings.HasPrefix(n, "vethernet") || strings.Contains(n, "virtual") || strings.Contains(n, "vpn") ||
+		strings.Contains(n, "loopback") || n == "lo" || strings.HasPrefix(n, "lo0")
+}
+
+// wakeNICsFromSnapshot reads the IPv4 networks out of a network sensor
+// snapshot, skipping host-only, loopback and link-local ones.
+func wakeNICsFromSnapshot(ifaces []proto.NetworkInterfaceInfo) []wakeNIC {
+	var out []wakeNIC
+	seen := map[string]bool{}
+	for _, ifc := range ifaces {
+		if isVirtualIface(ifc.Name) {
+			continue
+		}
+		mac := ""
+		if m, err := wol.ParseMAC(ifc.MAC); err == nil {
+			mac = m.String()
+		}
+		for _, a := range ifc.Addresses {
+			p, err := netip.ParsePrefix(a)
+			if err != nil {
+				continue
+			}
+			addr := p.Addr().Unmap()
+			if !addr.Is4() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || p.Bits() > 30 || p.Bits() < 8 {
+				continue
+			}
+			pfx := netip.PrefixFrom(addr, p.Bits()).Masked()
+			key := mac + "|" + pfx.String()
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, wakeNIC{Interface: ifc.Name, MAC: mac, Prefix: pfx})
+		}
+	}
+	return out
+}
+
+// planWake decides, for every target, whether and how it can be woken.
+// fleet is every endpoint the server knows (targets included); inScope,
+// when not nil, is the set the requester may use as relays; neighbors maps
+// an endpoint to the MACs in its ARP/NDP table.
+func planWake(targets []wakeEndpoint, fleet []wakeEndpoint, inScope map[string]bool, neighbors map[string]map[string]bool) []wakePlanTarget {
+	// Index every online-or-not endpoint by network, for relay lookup and
+	// for explaining an empty result.
+	type member struct {
+		ep  *wakeEndpoint
+		nic wakeNIC
+	}
+	byNet := map[netip.Prefix][]member{}
+	for i := range fleet {
+		ep := &fleet[i]
+		for _, nic := range ep.NICs {
+			byNet[nic.Prefix] = append(byNet[nic.Prefix], member{ep, nic})
+		}
+	}
+	out := make([]wakePlanTarget, 0, len(targets))
+	for _, t := range targets {
+		p := wakePlanTarget{AgentID: t.AgentID, Hostname: t.Hostname}
+		for _, nic := range t.NICs {
+			if nic.MAC != "" && !containsString(p.MACs, nic.MAC) {
+				p.MACs = append(p.MACs, nic.MAC)
+			}
+			if !containsString(p.Subnets, nic.Prefix.String()) {
+				p.Subnets = append(p.Subnets, nic.Prefix.String())
+			}
+		}
+		switch {
+		case t.Online:
+			p.Status, p.Reason = "already_online", "the endpoint is online"
+			out = append(out, p)
+			continue
+		case !t.HasInventory:
+			p.Status, p.Reason = "no_relay", "no network inventory has been reported for this endpoint, so its MAC address and subnet are unknown"
+			out = append(out, p)
+			continue
+		}
+		var wakeable []wakeNIC
+		for _, nic := range t.NICs {
+			if nic.MAC != "" {
+				wakeable = append(wakeable, nic)
+			}
+		}
+		if len(wakeable) == 0 {
+			p.Status, p.Reason = "no_relay", "its last network inventory has no IPv4 network with a MAC address (only virtual, loopback or link-local interfaces)"
+			out = append(out, p)
+			continue
+		}
+		for _, nic := range wakeable {
+			p.Wakeable = append(p.Wakeable, proto.WakeTarget{MAC: nic.MAC, Subnet: nic.Prefix.String()})
+		}
+		cands := map[string]*wakeCandidate{}
+		var why []string
+		for _, nic := range wakeable {
+			total, online, outside := 0, 0, 0
+			for _, m := range byNet[nic.Prefix] {
+				if m.ep.AgentID == t.AgentID {
+					continue
+				}
+				total++
+				if !m.ep.Online || !m.ep.Managed {
+					continue
+				}
+				online++
+				if inScope != nil && !inScope[m.ep.AgentID] {
+					outside++
+					continue
+				}
+				c := cands[m.ep.AgentID]
+				if c == nil {
+					c = &wakeCandidate{AgentID: m.ep.AgentID, Hostname: m.ep.Hostname, lastSeen: m.ep.LastHeartbeat,
+						SameSite: t.Site != "" && m.ep.Site == t.Site}
+					cands[m.ep.AgentID] = c
+				}
+				if neighbors[m.ep.AgentID][nic.MAC] {
+					c.SeenMAC = true
+				}
+				wt := proto.WakeTarget{MAC: nic.MAC, Subnet: nic.Prefix.String()}
+				if !containsWakeTarget(c.Targets, wt) {
+					c.Targets = append(c.Targets, wt)
+				}
+			}
+			switch {
+			case total == 0:
+				why = append(why, fmt.Sprintf("no other endpoint has reported an address on %s", nic.Prefix))
+			case online == 0:
+				why = append(why, fmt.Sprintf("the %d other endpoint(s) on %s are all offline", total, nic.Prefix))
+			case online == outside:
+				why = append(why, fmt.Sprintf("the %d online endpoint(s) on %s are outside your management rights", online, nic.Prefix))
+			}
+		}
+		if len(cands) == 0 {
+			p.Status = "no_relay"
+			p.Reason = "no online endpoint shares its network: " + strings.Join(why, "; ")
+			out = append(out, p)
+			continue
+		}
+		for _, c := range cands {
+			p.Candidates = append(p.Candidates, *c)
+		}
+		sort.Slice(p.Candidates, func(i, j int) bool {
+			a, b := p.Candidates[i], p.Candidates[j]
+			if a.SeenMAC != b.SeenMAC {
+				return a.SeenMAC
+			}
+			if a.SameSite != b.SameSite {
+				return a.SameSite
+			}
+			if !a.lastSeen.Equal(b.lastSeen) {
+				return a.lastSeen.After(b.lastSeen)
+			}
+			return a.Hostname+a.AgentID < b.Hostname+b.AgentID
+		})
+		p.Status = "ready"
+		out = append(out, p)
+	}
+	return out
+}
+
+func containsWakeTarget(list []proto.WakeTarget, t proto.WakeTarget) bool {
+	for _, x := range list {
+		if x.MAC == t.MAC && x.Subnet == t.Subnet {
+			return true
+		}
+	}
+	return false
+}

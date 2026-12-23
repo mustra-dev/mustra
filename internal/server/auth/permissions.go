@@ -115,9 +115,15 @@ const (
 	// a server or a person's laptop offline, and incident responders who
 	// need this are not always the people who deploy software.
 	PermThreatsQuarantine = "threats.quarantine"
+	// PermEndpointsWake lets a user wake sleeping endpoints with
+	// Wake-on-LAN, relayed by online endpoints on the same subnet. Its own
+	// permission rather than deploy.manage: a wake runs no operator code
+	// and changes nothing on any endpoint, and the service desk and patch
+	// staff who need it are not always the people who deploy software.
+	PermEndpointsWake = "endpoints.wake"
 )
 
 // AllPermissions is the full permission set — what the builtin "admin" role
 // is reseeded with on every startup (see store.SeedBuiltinRoles).
 var AllPermissions = []string{PermSettingsManage, PermUsersManage, PermPatchesManage, PermDeployManage, PermGroupsManage, PermDeployOverride, PermRecoveryKeys, PermApprovalsDecide, PermSessionsAudit, PermJumpApprove, PermAlertsTriage,
-	PermAllowlistsManage, PermAgentTrustManage, PermIdentityManage, PermIntegrationsManage, PermBackupsRestore, PermTokensManage, PermFleetRead, PermAuditRead, PermAIUse, PermThreatsQuarantine}
+	PermAllowlistsManage, PermAgentTrustManage, PermIdentityManage, PermIntegrationsManage, PermBackupsRestore, PermTokensManage, PermFleetRead, PermAuditRead, PermAIUse, PermThreatsQuarantine, PermEndpointsWake}

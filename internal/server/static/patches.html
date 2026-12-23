@@ -204,6 +204,13 @@
             <p class="u-fs-meta u-c-text-muted u-m-6-0-0">A named set is frozen: the schedule fires at these endpoints whenever they are online, and at nothing else.</p>
           </div>
           <div class="field"><label for="sched-plan">Rollout plan</label><select id="sched-plan"><option value="">None — all at once</option></select></div>
+          <div class="field" id="sched-wake-field" hidden><label for="sched-wake">Wake offline endpoints first</label>
+            <select id="sched-wake">
+              <option value="0">No</option>
+              <option value="10">Yes, 10 min before</option>
+              <option value="15">Yes, 15 min before</option>
+              <option value="30">Yes, 30 min before</option>
+            </select></div>
           <div class="field"><label for="sched-kind">Cadence</label>
             <select id="sched-kind">
               <option value="once">Once</option>
@@ -381,6 +388,8 @@
 let canApply = false;
 document.addEventListener("mustra:user", (e) => {
   renderPageHead("patch-page-head", "/patches");
+  // Waking first is an endpoints.wake action, done as the schedule's author.
+  document.getElementById("sched-wake-field").hidden = !hasPermission(e.detail, "endpoints.wake");
   canApply = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("patches.manage")));
   document.getElementById("devices-rescan").hidden = !canApply;
   renderDevices();
@@ -1095,7 +1104,7 @@ function renderSchedules(schedules) {
     <tr>
       <td>${escapeHtml(s.name)}</td>
       <td>${escapeHtml(describeScheduleTarget(s))}</td>
-      <td>${escapeHtml(describeSchedule(s))}${s.plan_id ? `<div class="u-fs-meta u-c-text-muted">in rings: ${escapeHtml(planName(s.plan_id))}</div>` : ""}</td>
+      <td>${escapeHtml(describeSchedule(s))}${s.plan_id ? `<div class="u-fs-meta u-c-text-muted">in rings: ${escapeHtml(planName(s.plan_id))}</div>` : ""}${s.wake_minutes ? `<div class="u-fs-meta u-c-text-muted">wakes offline endpoints ${escapeHtml(s.wake_minutes)} min before patching${s.wake_started_at ? " · waking now" : ""}</div>` : ""}</td>
       <td>${s.next_run_at ? fmtAgo(s.next_run_at) : "—"}</td>
       <td>${s.last_run_at ? fmtAgo(s.last_run_at) : "never"}</td>
       <td><input type="checkbox" class="enabled-toggle" data-id="${escapeHtml(s.id)}" aria-label="Schedule enabled" ${s.enabled ? "checked" : ""}></td>
@@ -1125,6 +1134,8 @@ document.getElementById("sched-add").addEventListener("click", async () => {
   const body = { name, kind, ...target };
   const planID = document.getElementById("sched-plan").value;
   if (planID) body.plan_id = planID;
+  const wakeMinutes = Number(document.getElementById("sched-wake").value) || 0;
+  if (wakeMinutes) body.wake_minutes = wakeMinutes;
 
   if (kind === "once") {
     const raw = document.getElementById("sched-runat").value;

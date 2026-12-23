@@ -49,6 +49,16 @@ rather than a page that can drift from it.
   obtain the certificates. Signed Windows binaries are less likely to be blocked by Defender's
   ransomware attack surface reduction rule. Signed and notarized Mac binaries pass Gatekeeper
   when downloaded through a browser.
+- **Wake-on-LAN through relays.** Offline endpoints can be woken from their page (**Wake**) or
+  several at once from **Client Status**. The server picks up to five online endpoints on the
+  same IPv4 network as each sleeping one (preferring one that has seen its MAC on the wire, then
+  the same site) and has them broadcast the magic packet; each endpoint's result says whether
+  it woke, did not wake within the time allowed, or why no relay was available. Patch
+  schedules can wake their offline targets first and patch a set number of minutes later. An
+  opt-in setting lets the server send a directed broadcast itself when no relay exists. Needs
+  the new **Wake endpoints** permission (`endpoints.wake`); every request is audited. Relays
+  must run an agent with this release: update agents to relay. The machines being woken need
+  Wake-on-LAN turned on in their firmware and network card (Help → Wake-on-LAN).
 
 ### Changed
 - **Client Management and Patch have page headers.** Both pages now open with a title,

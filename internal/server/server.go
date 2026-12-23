@@ -531,6 +531,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go s.stalenessSweepLoop(ctx)
 	go s.offlineExpiryLoop(ctx)
 	go s.patchSchedulerLoop(ctx)
+	go s.wakeWatchLoop(ctx)
 	go s.scheduledActionLoop(ctx)
 	go s.deployDispatchLoop(ctx)
 	go s.huntLoop(ctx)

@@ -41,13 +41,18 @@ type PatchSchedule struct {
 	// PlanID, when set, rolls each firing out ring by ring through that
 	// deployment plan instead of patching every target at once.
 	PlanID string `json:"plan_id"`
+	// WakeMinutes, when above zero, makes each firing wake the schedule's
+	// offline targets first and patch that many minutes later.
+	// WakeStartedAt is set while a firing is in that wait.
+	WakeMinutes   int        `json:"wake_minutes"`
+	WakeStartedAt *time.Time `json:"wake_started_at"`
 }
 
-const patchScheduleColumns = `id, name, target_os, target_site, target_agent, target_agents, target_vuln_id, kind, run_at, time_of_day, weekday, enabled, last_run_at, next_run_at, created_at, created_by, plan_id`
+const patchScheduleColumns = `id, name, target_os, target_site, target_agent, target_agents, target_vuln_id, kind, run_at, time_of_day, weekday, enabled, last_run_at, next_run_at, created_at, created_by, plan_id, wake_minutes, wake_started_at`
 
 func scanPatchSchedule(row pgx.Row) (*PatchSchedule, error) {
 	var s PatchSchedule
-	if err := row.Scan(&s.ID, &s.Name, &s.TargetOS, &s.TargetSite, &s.TargetAgent, &s.TargetAgents, &s.TargetVulnID, &s.Kind, &s.RunAt, &s.TimeOfDay, &s.Weekday, &s.Enabled, &s.LastRunAt, &s.NextRunAt, &s.CreatedAt, &s.CreatedBy, &s.PlanID); err != nil {
+	if err := row.Scan(&s.ID, &s.Name, &s.TargetOS, &s.TargetSite, &s.TargetAgent, &s.TargetAgents, &s.TargetVulnID, &s.Kind, &s.RunAt, &s.TimeOfDay, &s.Weekday, &s.Enabled, &s.LastRunAt, &s.NextRunAt, &s.CreatedAt, &s.CreatedBy, &s.PlanID, &s.WakeMinutes, &s.WakeStartedAt); err != nil {
 		return nil, err
 	}
 	if s.TargetAgents == nil {
@@ -65,12 +70,12 @@ func (s *Store) CreatePatchSchedule(ctx context.Context, sched PatchSchedule) (*
 		sched.TargetAgents = []string{}
 	}
 	const q = `
-INSERT INTO patch_schedules (id, name, target_os, target_site, target_agent, target_agents, target_vuln_id, kind, run_at, time_of_day, weekday, enabled, next_run_at, created_by, plan_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+INSERT INTO patch_schedules (id, name, target_os, target_site, target_agent, target_agents, target_vuln_id, kind, run_at, time_of_day, weekday, enabled, next_run_at, created_by, plan_id, wake_minutes)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 RETURNING ` + patchScheduleColumns
 	row := s.pool.QueryRow(ctx, q, sched.ID, sched.Name, sched.TargetOS, sched.TargetSite, sched.TargetAgent,
 		sched.TargetAgents, sched.TargetVulnID,
-		sched.Kind, sched.RunAt, sched.TimeOfDay, sched.Weekday, sched.Enabled, sched.NextRunAt, sched.CreatedBy, sched.PlanID)
+		sched.Kind, sched.RunAt, sched.TimeOfDay, sched.Weekday, sched.Enabled, sched.NextRunAt, sched.CreatedBy, sched.PlanID, sched.WakeMinutes)
 	out, err := scanPatchSchedule(row)
 	if err != nil {
 		return nil, fmt.Errorf("create patch schedule: %w", err)
@@ -149,7 +154,7 @@ func (s *Store) GetPatchSchedule(ctx context.Context, id string) (*PatchSchedule
 // when a "once" schedule has already run.
 func (s *Store) SetPatchScheduleEnabled(ctx context.Context, id string, enabled bool, nextRunAt *time.Time) error {
 	_, err := s.pool.Exec(ctx,
-		`UPDATE patch_schedules SET enabled = $2, next_run_at = $3 WHERE id = $1`,
+		`UPDATE patch_schedules SET enabled = $2, next_run_at = $3, wake_started_at = NULL WHERE id = $1`,
 		id, enabled, nextRunAt)
 	if err != nil {
 		return fmt.Errorf("set patch schedule enabled: %w", err)
@@ -170,7 +175,7 @@ func (s *Store) DeletePatchSchedule(ctx context.Context, id string) error {
 // (nil for a 'once' schedule, which also gets disabled — it has nothing
 // left to do).
 func (s *Store) MarkPatchScheduleRun(ctx context.Context, id string, ranAt time.Time, nextRunAt *time.Time) error {
-	const q = `UPDATE patch_schedules SET last_run_at = $2, next_run_at = $3::timestamptz, enabled = (enabled AND $3::timestamptz IS NOT NULL) WHERE id = $1`
+	const q = `UPDATE patch_schedules SET last_run_at = $2, wake_started_at = NULL, next_run_at = $3::timestamptz, enabled = (enabled AND $3::timestamptz IS NOT NULL) WHERE id = $1`
 	if _, err := s.pool.Exec(ctx, q, id, ranAt, nextRunAt); err != nil {
 		return fmt.Errorf("mark patch schedule run: %w", err)
 	}
@@ -240,4 +245,13 @@ FROM patch_job_runs ORDER BY started_at DESC LIMIT $1`, limit)
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// SetPatchScheduleWakeStarted marks a firing as waiting for its wakes
+// (at set) or clears the mark (nil).
+func (s *Store) SetPatchScheduleWakeStarted(ctx context.Context, id string, at *time.Time) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE patch_schedules SET wake_started_at = $2 WHERE id = $1`, id, at); err != nil {
+		return fmt.Errorf("set patch schedule wake start: %w", err)
+	}
+	return nil
 }

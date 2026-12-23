@@ -738,7 +738,7 @@ type AgentCommand struct {
 	Deploy          *DeployJob       `json:"deploy,omitempty"`
 	Force           bool             `json:"force,omitempty"`
 	CustomSensor    *CustomSensorDef `json:"custom_sensor,omitempty"`
-	Cmd             string           `json:"cmd"` // "set_sensor_interval" | "apply_patches" | "run_software" | "notify_user" | "ask_user" | "kill_process" | "net_boot_once"
+	Cmd             string           `json:"cmd"` // "set_sensor_interval" | "apply_patches" | "run_software" | "notify_user" | "ask_user" | "kill_process" | "net_boot_once" | "wake_on_lan"
 	Sensor          SensorKind       `json:"sensor,omitempty"`
 	IntervalSeconds int              `json:"interval_seconds,omitempty"`
 
@@ -866,6 +866,11 @@ type AgentCommand struct {
 	// "unknown command", which the server records as unsupported by that
 	// agent version rather than waiting for a result that will never come.
 	Quarantine *QuarantineSpec `json:"quarantine,omitempty"`
+	// Wake carries "wake_on_lan": send magic packets onto this endpoint's
+	// own subnets for machines that are asleep (wake.go). Agents that
+	// predate it answer "unknown command" and the server tries another
+	// relay.
+	Wake *WakeJob `json:"wake,omitempty"`
 
 	// RunID and ActionID name the deployment record this command belongs
 	// to. They exist so an agent can report the *real* outcome of a job
@@ -1264,6 +1269,9 @@ type AgentCommandResult struct {
 
 	// NetBoot is the outcome of "net_boot_once".
 	NetBoot *NetBootResult `json:"net_boot,omitempty"`
+
+	// Wake is the outcome of "wake_on_lan", per target.
+	Wake *WakeResult `json:"wake,omitempty"`
 }
 
 // NetBootJob asks an endpoint to boot from the network once.

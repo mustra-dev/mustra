@@ -113,6 +113,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Enforced": "Enforced is the per-setting outcome of \"run_enforce\".",
 			"NetBoot":  "NetBoot is the outcome of \"net_boot_once\".",
+			"Wake":     "Wake is the outcome of \"wake_on_lan\", per target.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.AgentSettings": {
@@ -395,6 +396,18 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Status": "FullyEncrypted | EncryptionInProgress | FullyDecrypted | …",
 			"Type":   "os | data",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/proto.WakeResult": {
+		Doc: "WakeResult is the reply to \"wake_on_lan\", one entry per target in order.",
+	},
+	"github.com/mustra-dev/mustra/internal/proto.WakeTargetResult": {
+		Doc: "WakeTargetResult is what a relay did for one target.",
+		Fields: map[string]string{
+			"Error":     "Error is why nothing, or not everything, was sent.",
+			"From":      "Interface and From are the relay's own interface and address the packets left from.",
+			"Interface": "Interface and From are the relay's own interface and address the packets left from.",
+			"Sent":      "Sent counts UDP datagrams that left (destinations x ports x repeats).",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/saasmon.Result": {
@@ -825,6 +838,7 @@ var typeDocs = map[string]typeDoc{
 			"Kind":         "\"once\" | \"daily\" | \"weekly\"",
 			"PlanID":       "PlanID rolls every firing out ring by ring through this deployment plan. A firing whose plan has been deleted, or whose last rollout is still running or halted, is skipped rather than sent all at once.",
 			"TargetAgents": "TargetAgents freezes the schedule to a named set of endpoints, the same shape \"Deploy now\" takes. Resolved at fire time like every other target, so a machine that is offline that night is simply skipped.",
+			"WakeMinutes":  "WakeMinutes, 0 (off) to 60, wakes the schedule's offline targets with Wake-on-LAN when it fires and patches that many minutes later, so machines that were asleep are patched too. The wake uses the schedule author's management rights and needs endpoints.wake.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.createTriageRequest": {
@@ -3026,6 +3040,46 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.vulnLevelsResponse": {
 		Doc: "vulnLevelsResponse is what GET /api/risk/levels answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.wakePlanRelay": {
+		Doc: "wakePlanRelay is a relay in a preview.",
+		Fields: map[string]string{
+			"SameSite": "SeenMAC is true when this relay has the target's MAC in its own neighbour table; SameSite when it is at the target's site.",
+			"SeenMAC":  "SeenMAC is true when this relay has the target's MAC in its own neighbour table; SameSite when it is at the target's site.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.wakePreviewResponse": {
+		Doc: "wakePreviewResponse is what POST /api/wake/preview answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.wakePreviewTarget": {
+		Doc: "wakePreviewTarget is one target in POST /api/wake/preview.",
+		Fields: map[string]string{
+			"Relays":         "Relays are the relays that would be asked, best first.",
+			"ServerFallback": "ServerFallback is true when no relay is available but the server would send a directed broadcast itself (Wake-on-LAN settings).",
+			"Status":         "Status is ready, already_online or no_relay.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.wakeRequest": {
+		Doc: "wakeRequest is the body of POST /api/wake and POST /api/wake/preview.",
+		Fields: map[string]string{
+			"AgentIDs":        "AgentIDs are the endpoints to wake. Either these or GroupID.",
+			"GroupID":         "GroupID wakes the members of a computer group. A group that no longer exists wakes nothing.",
+			"RelaysPerTarget": "RelaysPerTarget is how many online endpoints send for each target (1-5, default 2). More than one survives a relay that is on the subnet but cannot broadcast (a firewall, a VPN client).",
+			"SecureOn":        "SecureOn is an optional six-byte SecureOn password, as aa:bb:cc:dd:ee:ff, for network cards configured to require one.",
+			"WaitMinutes":     "WaitMinutes is how long a target has to check in before it counts as not woken (1-60, default 10).",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.wakeRunResponse": {
+		Doc: "wakeRunResponse is a run with its targets: what POST /api/wake and GET /api/wake/runs/{id} answer.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.wakeRunsResponse": {
+		Doc: "wakeRunsResponse is what GET /api/wake/runs answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.wakeSettings": {
+		Doc: "wakeSettings is GET/PUT /api/wake/settings.",
+		Fields: map[string]string{
+			"ServerFallback": "ServerFallback lets the server send a directed broadcast itself for a target no relay can reach. It works only where the server is on the target's subnet or routers forward directed broadcasts to it, which most do not by default.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.watchApplyResponse": {
 		Doc: "watchApplyResponse is what POST /api/integrity/watch-status/apply answers.",
 	},
@@ -3449,12 +3503,14 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.PatchSchedule": {
 		Doc: "PatchSchedule is one scheduled or recurring patch-deployment job — see schema.sql for the field semantics.",
 		Fields: map[string]string{
-			"Kind":         "\"once\" | \"daily\" | \"weekly\"",
-			"PlanID":       "PlanID, when set, rolls each firing out ring by ring through that deployment plan instead of patching every target at once.",
-			"TargetAgents": "TargetAgents freezes the schedule to a named set of endpoints (\"Specific endpoints\" in the console). Like every other target it is resolved at fire time against the online fleet, so a machine that is off that night is skipped rather than failing the run. Empty means the fields above decide.",
-			"TargetVulnID": "TargetVulnID, when set, means this schedule came from a Risk & Compliance CVE's \"Schedule\" button — resolved at fire time to whichever online agents currently carry this vuln_id, instead of a frozen host list. Mutually exclusive with TargetOS/TargetSite/ TargetAgent in practice (the UI only ever sets one kind of target).",
-			"TimeOfDay":    "\"HH:MM\" UTC",
-			"Weekday":      "0 (Sunday) - 6",
+			"Kind":          "\"once\" | \"daily\" | \"weekly\"",
+			"PlanID":        "PlanID, when set, rolls each firing out ring by ring through that deployment plan instead of patching every target at once.",
+			"TargetAgents":  "TargetAgents freezes the schedule to a named set of endpoints (\"Specific endpoints\" in the console). Like every other target it is resolved at fire time against the online fleet, so a machine that is off that night is skipped rather than failing the run. Empty means the fields above decide.",
+			"TargetVulnID":  "TargetVulnID, when set, means this schedule came from a Risk & Compliance CVE's \"Schedule\" button — resolved at fire time to whichever online agents currently carry this vuln_id, instead of a frozen host list. Mutually exclusive with TargetOS/TargetSite/ TargetAgent in practice (the UI only ever sets one kind of target).",
+			"TimeOfDay":     "\"HH:MM\" UTC",
+			"WakeMinutes":   "WakeMinutes, when above zero, makes each firing wake the schedule's offline targets first and patch that many minutes later. WakeStartedAt is set while a firing is in that wait.",
+			"WakeStartedAt": "WakeMinutes, when above zero, makes each firing wake the schedule's offline targets first and patch that many minutes later. WakeStartedAt is set while a firing is in that wait.",
+			"Weekday":       "0 (Sunday) - 6",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.Playbook": {
@@ -3760,6 +3816,18 @@ var typeDocs = map[string]typeDoc{
 			"Theme":                  "Theme is \"system\", \"light\" or \"dark\".",
 			"Timestamps":             "Timestamps is \"server\" or \"local\": which clock every date in the console is drawn on. Server is the default because the console is read next to audit rows, agent logs and journalctl, and those are all on the server's clock -- an operator comparing two of them should not have to do arithmetic first.",
 		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.WakeRelayUse": {
+		Doc: "WakeRelayUse is one relay's part in waking a target.",
+	},
+	"github.com/mustra-dev/mustra/internal/store.WakeRun": {
+		Doc: "WakeRun is one wake request.",
+		Fields: map[string]string{
+			"Counts": "Counts by target status, filled by ListWakeRuns and GetWakeRun.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.WakeTarget": {
+		Doc: "WakeTarget is one endpoint in a wake run.",
 	},
 	"github.com/mustra-dev/mustra/internal/store.Watchlist": {
 		Doc: "Watchlist is a named set of paths and registry keys to monitor.",
