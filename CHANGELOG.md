@@ -33,6 +33,14 @@ rather than a page that can drift from it.
   held by administrators. Upgrade the server and the agents: an older agent is shown as not
   supporting quarantine and is not changed. The server adds its table to the database itself
   on start.
+- **Quarantine many endpoints, from a finding, or in a playbook.** **Client status** can
+  quarantine or release the ticked endpoints with one reason (`POST /api/quarantine/bulk`, at
+  most 200, each checked against your management rights and approval policies) and lists what
+  each one answered. Findings and signal findings have **Quarantine…**, with the finding as the
+  starting reason. Playbooks have a **Quarantine or release** step that waits for the outcome;
+  such a playbook only runs when a person starts it (no schedule or trigger), and saving or
+  running it needs `threats.quarantine`.
+
 ### Changed
 - **Client Management and Patch have page headers.** Both pages now open with a title,
   icon, description and Guide link like the other modules, instead of starting at the

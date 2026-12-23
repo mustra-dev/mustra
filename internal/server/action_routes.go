@@ -57,7 +57,10 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// ceiling and approval policies, like killing a process.
 		"POST /api/agents/{id}/quarantine":         {Module: "shell", Resolve: pathAgent("id")},
 		"POST /api/agents/{id}/quarantine/release": {Module: "shell", Resolve: pathAgent("id")},
-		"POST /api/agents/{id}/update":             {Module: "deploy", Resolve: pathAgent("id")},
+		// Several named endpoints, never the fleet: each is checked as if
+		// it were quarantined on its own.
+		"POST /api/quarantine/bulk":    {Module: "shell", Resolve: bodyAgentsRequired("agent_ids")},
+		"POST /api/agents/{id}/update": {Module: "deploy", Resolve: pathAgent("id")},
 		// Intune restarts or syncs the endpoint: an act on it, gated like one.
 		"POST /api/agents/{id}/intune/{action}": {Module: "deploy", Resolve: pathAgent("id")},
 		// Apple MDM: the Mac's linked endpoint (mdm_api.go). Locking and

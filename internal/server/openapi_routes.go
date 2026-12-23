@@ -102,6 +102,7 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/agents/{id}/quarantine/release": {Body: quarantineReleaseRequest{}, Resp: quarantineChangeResponse{}, Status: 202, Errors: []int{400, 404, 409, 422, 500, 502, 504}},
 	"GET /api/agents/{id}/quarantine":          {Resp: endpointQuarantineResponse{}, Errors: []int{500}},
 	"GET /api/quarantine":                      {Resp: quarantineListResponse{}, Errors: []int{500}},
+	"POST /api/quarantine/bulk":                {Body: quarantineBulkRequest{}, Resp: quarantineBulkResponse{}, Errors: []int{400}},
 	"POST /api/agents/{id}/managed":            {Body: setAgentManagedRequest{}, Resp: setAgentManagedResponse{}, Errors: []int{400, 500}},
 	"POST /api/agents/{id}/revoke-credential":  {NoBody: true, Resp: revokeAgentCredentialResponse{}, Errors: []int{400, 404, 500}},
 	"POST /api/agents/{id}/sensor-interval":    {Body: setSensorIntervalRequest{}, Resp: proto.AgentCommandResult{}, Errors: []int{400, 500, 502, 503, 504}},

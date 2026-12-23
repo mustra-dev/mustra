@@ -230,4 +230,5 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] FreeBSD: a pf anchor like macOS's. The agent answers that quarantine is unsupported there today.
 - [ ] Windows blocks by address only: the addresses it keeps (the broker, resolvers, DHCP servers) stay reachable on every port, not only the broker's port or DNS, and link-local IPv6 (ICMPv6 neighbour discovery) stays open. Block rules override allow rules in Windows Firewall, so per-port exceptions need the block rules split by port as well as address.
 - [ ] Detect a Windows endpoint whose Group Policy stops local firewall rules from applying (`AllowLocalFirewallRules` off) and report the quarantine as failed rather than in force: the reachability check passes there because nothing was blocked.
-- [ ] Quarantine from a finding, a playbook step or an Enforce response, and for several endpoints at once. Today it is one endpoint at a time from its page or the API.
+- [x] Quarantine from a finding, a playbook step, and for several endpoints at once.
+- [ ] Quarantine as an Enforce response, and a playbook trigger that runs on the endpoint a finding is about (Guide items carry no endpoint today, which is why a quarantine playbook cannot have triggers).

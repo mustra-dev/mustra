@@ -19,12 +19,15 @@ A playbook runs several steps in order on a group of endpoints: tell people, pat
    - **Notify the person**: show the signed-in user a message.
    - **Wait**: pause for a set time.
    - **Wait for approval**: pause until someone approves.
+   - **Quarantine or release**: cut each endpoint off the network (or release it), then wait until it reports the outcome. An endpoint already in that state counts as done. See the note below.
 3. For each step, choose what happens if it fails on an endpoint: stop that endpoint's run, or carry on.
 4. Use **↑** and **↓** to reorder steps.
 5. Set the schedule (**Daily** or **Weekly**, with a time), or leave the playbook disabled to run it only by hand.
 6. Choose **Save playbook**.
 
 **Load the patch-and-reboot example** fills in a typical playbook to start from.
+
+A playbook with a **Quarantine or release** step only runs when a person starts it. It cannot have a schedule or a trigger, because those run it on every endpoint it targets, and a Guide item does not say which endpoint it is about. Saving it and running it both need **Quarantine endpoints** (`threats.quarantine`). The reason you give is recorded in the audit log for each endpoint, after the step's name.
 
 ## Start from the remediation gallery
 

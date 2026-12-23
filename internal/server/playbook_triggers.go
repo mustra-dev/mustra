@@ -105,6 +105,10 @@ func (s *Server) startTriggeredPlaybook(ctx context.Context, t store.PlaybookTri
 		return
 	}
 	who := "trigger:" + t.Kind
+	if err := unattendedPlaybookAllowed(*pb); err != nil {
+		s.logger.Warn("triggered playbook not started", "playbook", pb.Name, "error", err)
+		return
+	}
 	runID, targets, err := s.launchPlaybook(ctx, *pb, who)
 	if err != nil {
 		s.logger.Warn("triggered playbook did not start", "playbook", pb.Name, "error", err)
@@ -210,6 +214,10 @@ func (s *Server) handleUpsertPlaybookTrigger(w http.ResponseWriter, r *http.Requ
 	pb, err := s.store.GetPlaybook(r.Context(), t.PlaybookID)
 	if err != nil || pb == nil {
 		http.Error(w, "no such playbook", http.StatusBadRequest)
+		return
+	}
+	if err := unattendedPlaybookAllowed(*pb); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	switch t.Kind {

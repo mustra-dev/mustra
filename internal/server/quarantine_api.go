@@ -146,23 +146,70 @@ type quarantineOp struct {
 	apply  bool
 	reason string
 	allow  []proto.QuarantineAllow
+	// via says how it was asked for when that is not the endpoint's own
+	// route ("bulk", "playbook <name>"); it goes into the audit detail.
+	via string
 }
 
-// changeQuarantine records the operation, audits it, sends it, and reads
-// the agent's immediate answer: started, refused, unsupported, or nothing.
+// changeQuarantine is the single-endpoint route's side of
+// startQuarantineChange: the endpoint in the URL, the signed-in caller.
 func (s *Server) changeQuarantine(w http.ResponseWriter, r *http.Request, op quarantineOp) {
-	ctx := r.Context()
-	agentID := r.PathValue("id")
+	res := s.startQuarantineChange(r.Context(), auth.CurrentUser(r.Context()).Username, r.PathValue("id"), op, "")
+	// Spelled out per status rather than http.Error(w, res.Error,
+	// res.Status), so the API reference's drift check can read which
+	// statuses this route answers with.
+	switch res.Status {
+	case http.StatusAccepted:
+	case http.StatusNotFound:
+		http.Error(w, res.Error, http.StatusNotFound)
+		return
+	case http.StatusConflict:
+		http.Error(w, res.Error, http.StatusConflict)
+		return
+	case http.StatusUnprocessableEntity:
+		http.Error(w, res.Error, http.StatusUnprocessableEntity)
+		return
+	case http.StatusBadGateway:
+		http.Error(w, res.Error, http.StatusBadGateway)
+		return
+	case http.StatusGatewayTimeout:
+		http.Error(w, res.Error, http.StatusGatewayTimeout)
+		return
+	default:
+		http.Error(w, res.Error, http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(quarantineChangeResponse{State: res.State, RunID: res.RunID, Message: res.Message})
+}
+
+// quarantineStart is what starting one endpoint's change came to. Status
+// is the HTTP status the single-endpoint route answers with: 202 when the
+// endpoint accepted the command, otherwise why not in Error.
+type quarantineStart struct {
+	Status  int
+	State   string
+	RunID   string
+	Message string
+	Error   string
+}
+
+// startQuarantineChange records the operation, audits it, sends it, and
+// reads the agent's immediate answer: started, refused, unsupported, or
+// nothing. Every way of quarantining (one endpoint, several, a playbook
+// step) comes through here, so the state machine, the audit-before-send
+// and the old-agent handling are the same for all of them.
+//
+// runID "" records a run of its own; a caller that already has a run (a
+// playbook) passes it so the action is listed under that run.
+func (s *Server) startQuarantineChange(ctx context.Context, who, agentID string, op quarantineOp, runID string) quarantineStart {
 	hostname, err := s.store.GetAgentHostname(ctx, agentID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return quarantineStart{Status: http.StatusInternalServerError, Error: err.Error()}
 	}
 	if hostname == "" {
-		http.Error(w, "no endpoint with that id is in inventory", http.StatusNotFound)
-		return
+		return quarantineStart{Status: http.StatusNotFound, Error: "no endpoint with that id is in inventory"}
 	}
-	who := auth.CurrentUser(ctx).Username
 
 	state, from, cmdName, label, auditAction := store.QuarantineReleasing,
 		[]string{store.QuarantineQuarantined, store.QuarantineFailed, store.QuarantineReleaseFailed},
@@ -175,24 +222,28 @@ func (s *Server) changeQuarantine(w http.ResponseWriter, r *http.Request, op qua
 			[]string{store.QuarantineReleased, store.QuarantineFailed, store.QuarantineUnsupported},
 			proto.CmdQuarantine, "Quarantine", "threats.quarantine"
 	}
-	runID, actionID := idgen.New("run-"), idgen.New("act-")
+	ownRun := runID == ""
+	if ownRun {
+		runID = idgen.New("run-")
+	}
+	actionID := idgen.New("act-")
 	ok, err := s.store.BeginEndpointQuarantine(ctx, store.EndpointQuarantine{
 		AgentID: agentID, State: state, Reason: op.reason, RequestedBy: who, Allow: op.allow,
 		RunID: runID, ActionID: actionID,
 	}, from, quarantineStale)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return quarantineStart{Status: http.StatusInternalServerError, Error: err.Error()}
 	}
 	if !ok {
 		cur, _ := s.store.GetEndpointQuarantine(ctx, agentID)
-		http.Error(w, quarantineConflict(op.apply, cur), http.StatusConflict)
-		return
+		return quarantineStart{Status: http.StatusConflict, Error: quarantineConflict(op.apply, cur)}
 	}
-	if err := s.store.RecordPatchJobRun(ctx, store.PatchJobRun{
-		ID: runID, TargetDesc: "device: " + hostname, AgentCount: 1, ScheduleName: label, TriggeredBy: who,
-	}); err != nil {
-		s.logger.Warn("record quarantine run failed", "error", err)
+	if ownRun {
+		if err := s.store.RecordPatchJobRun(ctx, store.PatchJobRun{
+			ID: runID, TargetDesc: "device: " + hostname, AgentCount: 1, ScheduleName: label, TriggeredBy: who,
+		}); err != nil {
+			s.logger.Warn("record quarantine run failed", "error", err)
+		}
 	}
 	if err := s.store.StartAgentAction(ctx, store.AgentAction{
 		ID: actionID, RunID: runID, AgentID: agentID, Kind: proto.KindQuarantine,
@@ -207,6 +258,9 @@ func (s *Server) changeQuarantine(w http.ResponseWriter, r *http.Request, op qua
 	if op.apply {
 		detail["allow"] = op.allow
 	}
+	if op.via != "" {
+		detail["via"] = op.via
+	}
 	s.audit(ctx, auditEvent{Action: auditAction, Actor: who, Target: hostname, AgentID: agentID, Severity: "warning", Detail: detail})
 
 	cmd := proto.AgentCommand{Cmd: cmdName, RunID: runID, ActionID: actionID}
@@ -220,10 +274,10 @@ func (s *Server) changeQuarantine(w http.ResponseWriter, r *http.Request, op qua
 	}
 	// fail records an outcome known from the immediate reply; there will
 	// be no AgentActionResult for it.
-	fail := func(state, why string) string {
+	fail := func(status int, state, why string) quarantineStart {
 		_, _ = s.store.FinishEndpointQuarantine(context.WithoutCancel(ctx), agentID, actionID, state, why, "", nil)
 		_ = s.store.FinishAgentAction(context.WithoutCancel(ctx), agentID, actionID, "failed", why)
-		return why
+		return quarantineStart{Status: status, State: state, RunID: runID, Error: why}
 	}
 	switch {
 	case err != nil:
@@ -233,23 +287,18 @@ func (s *Server) changeQuarantine(w http.ResponseWriter, r *http.Request, op qua
 		} else {
 			why += "; it may still be quarantined"
 		}
-		http.Error(w, fail(failState, why), http.StatusGatewayTimeout)
-		return
+		return fail(http.StatusGatewayTimeout, failState, why)
 	case !res.OK && (res.Error == "unknown command: "+cmdName):
 		// An agent from before quarantine existed. Said plainly, so it is
 		// not mistaken for a machine that tried and failed.
-		http.Error(w, fail(store.QuarantineUnsupported, "network quarantine is unsupported by this agent version; update the agent"), http.StatusUnprocessableEntity)
-		return
+		return fail(http.StatusUnprocessableEntity, store.QuarantineUnsupported, "network quarantine is unsupported by this agent version; update the agent")
 	case !res.OK && strings.HasPrefix(res.Error, proto.QuarantineUnsupported):
-		http.Error(w, fail(store.QuarantineUnsupported, res.Error), http.StatusUnprocessableEntity)
-		return
+		return fail(http.StatusUnprocessableEntity, store.QuarantineUnsupported, res.Error)
 	case !res.OK:
-		http.Error(w, fail(failState, "the endpoint refused: "+res.Error), http.StatusBadGateway)
-		return
+		return fail(http.StatusBadGateway, failState, "the endpoint refused: "+res.Error)
 	}
 	s.logger.Warn("quarantine change started", "host", hostname, "op", cmdName, "by", who)
-	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(quarantineChangeResponse{State: state, RunID: runID, Message: res.Output})
+	return quarantineStart{Status: http.StatusAccepted, State: state, RunID: runID, Message: res.Output}
 }
 
 // quarantineConflict says why a change cannot start now.
@@ -361,4 +410,153 @@ func (s *Server) consumeQuarantineResult(ctx context.Context, res proto.AgentAct
 	}
 	s.logger.Info("quarantine result recorded", "agent_id", res.AgentID, "action_id", res.ActionID, "op", rep.Op, "state", state)
 	return nil
+}
+
+// quarantineBulkMax bounds one bulk request. Isolating more endpoints than
+// this at once is an incident plan, not a click, and each one waits for
+// its endpoint's answer.
+const quarantineBulkMax = 200
+
+// quarantineBulkParallel is how many endpoints are asked at once. Each
+// request waits for its endpoint's immediate answer, so a serial walk of
+// a hundred slow endpoints would outlive the browser's patience.
+const quarantineBulkParallel = 8
+
+// quarantineBulkRequest is the body of POST /api/quarantine/bulk.
+type quarantineBulkRequest struct {
+	// AgentIDs are the endpoints to change, named explicitly: a bulk
+	// quarantine never means "every endpoint". At most 200.
+	AgentIDs []string `json:"agent_ids" api:"required"`
+	// Action is "quarantine" or "release".
+	Action string `json:"action" api:"required"`
+	// Reason is recorded in the audit log for every endpoint. Required.
+	Reason string `json:"reason" api:"required"`
+	// Allow are exceptions to the isolation, as for one endpoint. Only
+	// with action "quarantine".
+	Allow []proto.QuarantineAllow `json:"allow,omitempty"`
+}
+
+// quarantineBulkResult is one endpoint's part of a bulk change.
+type quarantineBulkResult struct {
+	AgentID string `json:"agent_id"`
+	// OK means the endpoint accepted the command; the outcome arrives
+	// later, as for one endpoint.
+	OK    bool   `json:"ok"`
+	State string `json:"state,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// quarantineBulkResponse is what POST /api/quarantine/bulk answers: one
+// result per endpoint, in the order asked, and the run they are listed
+// under.
+type quarantineBulkResponse struct {
+	RunID   string                 `json:"run_id"`
+	Started int                    `json:"started"`
+	Failed  int                    `json:"failed"`
+	Results []quarantineBulkResult `json:"results"`
+}
+
+// bodyAgentsRequired: exactly the endpoints named in the body, and never
+// the fleet when there are none.
+func bodyAgentsRequired(field string) func(*Server, *http.Request, []byte) (endpointAction, error) {
+	return func(_ *Server, r *http.Request, body []byte) (endpointAction, error) {
+		ids := bodyStrings(body, field)
+		if len(ids) == 0 {
+			return endpointAction{}, httpError{http.StatusBadRequest, "name the endpoints in " + field}
+		}
+		return endpointAction{Explicit: ids, Summary: r.Method + " " + r.URL.Path}, nil
+	}
+}
+
+// handleBulkQuarantine quarantines or releases several named endpoints
+// with one reason. The route gate has already checked every one of them
+// against the caller's management rights, the live-response action group
+// and approval policies, as it does for one endpoint.
+func (s *Server) handleBulkQuarantine(w http.ResponseWriter, r *http.Request) {
+	var req quarantineBulkRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	var op quarantineOp
+	switch req.Action {
+	case "quarantine":
+		op.apply = true
+	case "release":
+		if len(req.Allow) > 0 {
+			http.Error(w, "exceptions only apply when quarantining", http.StatusBadRequest)
+			return
+		}
+	default:
+		http.Error(w, `action must be "quarantine" or "release"`, http.StatusBadRequest)
+		return
+	}
+	reason, msg := quarantineReason(req.Reason)
+	if msg != "" {
+		http.Error(w, msg, http.StatusBadRequest)
+		return
+	}
+	op.reason, op.via = reason, "bulk"
+	if op.apply {
+		allow, err := proto.NormalizeQuarantineAllow(req.Allow)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		op.allow = allow
+	}
+	ids := make([]string, 0, len(req.AgentIDs))
+	seen := map[string]bool{}
+	for _, id := range req.AgentIDs {
+		if id = strings.TrimSpace(id); id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	switch {
+	case len(ids) == 0:
+		http.Error(w, "name at least one endpoint", http.StatusBadRequest)
+		return
+	case len(ids) > quarantineBulkMax:
+		http.Error(w, fmt.Sprintf("at most %d endpoints at once", quarantineBulkMax), http.StatusBadRequest)
+		return
+	}
+
+	ctx := r.Context()
+	who := auth.CurrentUser(ctx).Username
+	label := "Release quarantine"
+	if op.apply {
+		label = "Quarantine"
+	}
+	runID := idgen.New("run-")
+	if err := s.store.RecordPatchJobRun(ctx, store.PatchJobRun{
+		ID: runID, TargetDesc: fmt.Sprintf("%d endpoint(s)", len(ids)), AgentCount: len(ids), ScheduleName: label, TriggeredBy: who,
+	}); err != nil {
+		s.logger.Warn("record bulk quarantine run failed", "error", err)
+	}
+	results := make([]quarantineBulkResult, len(ids))
+	sem := make(chan struct{}, quarantineBulkParallel)
+	done := make(chan struct{})
+	for i, id := range ids {
+		go func() {
+			sem <- struct{}{}
+			defer func() { <-sem; done <- struct{}{} }()
+			// The caller leaving must not abandon half the fleet between
+			// "recorded" and "sent": finish what was started.
+			res := s.startQuarantineChange(context.WithoutCancel(ctx), who, id, op, runID)
+			results[i] = quarantineBulkResult{AgentID: id, OK: res.Status == http.StatusAccepted, State: res.State, Error: res.Error}
+		}()
+	}
+	for range ids {
+		<-done
+	}
+	out := quarantineBulkResponse{RunID: runID, Results: results}
+	for _, r := range results {
+		if r.OK {
+			out.Started++
+		} else {
+			out.Failed++
+		}
+	}
+	writeJSONResponse(w, out)
 }

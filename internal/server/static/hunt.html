@@ -98,7 +98,7 @@
         </div>
         <div class="table-scroll">
           <table>
-            <thead><tr><th>Endpoint</th><th>State</th><th>Reason</th><th>Requested by</th><th>Since</th><th>Detail</th></tr></thead>
+            <thead><tr><th>Endpoint</th><th>State</th><th>Reason</th><th>Requested by</th><th>Since</th><th>Detail</th><th>Action</th></tr></thead>
             <tbody id="q-body"><tr><td class="empty" colspan="6">loading…</td></tr></tbody>
           </table>
         </div>
@@ -241,6 +241,9 @@
 <script>
 let iocs = [];
 let findings = [];
+// findingsLoaded: the list has been fetched at least once, so drawing it
+// says something (an empty list before then would read "nothing found").
+let findingsLoaded = false;
 let editingIOC = null;
 
 // What each kind is matched against, said plainly — the difference between
@@ -254,8 +257,13 @@ const KIND_HINT = {
 };
 
 let canManage = false;
+// canQuarantine: threats.quarantine. qState: each listed endpoint's
+// quarantine state, from GET /api/quarantine.
+let canQuarantine = false;
+let qState = {};
 document.addEventListener("mustra:user", (e) => {
   canManage = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("settings.manage")));
+  canQuarantine = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("threats.quarantine")));
   initModuleSections([
     { hash: "findings", label: "Findings" },
     { hash: "activity", label: "Live Activity" },
@@ -307,13 +315,14 @@ async function loadQuarantined() {
   let list = [];
   try {
     const resp = await fetch("/api/quarantine");
-    if (!resp.ok) { body.innerHTML = `<tr><td class="empty" colspan="6">${escapeHtml((await resp.text()).trim())}</td></tr>`; return; }
+    if (!resp.ok) { body.innerHTML = `<tr><td class="empty" colspan="7">${escapeHtml((await resp.text()).trim())}</td></tr>`; return; }
     list = (await resp.json()).endpoints || [];
   } catch (e) { return; }
+  qState = Object.fromEntries(list.map(q => [q.agent_id, q.state]));
   const isolated = list.filter(q => q.state === "quarantined").length;
   document.getElementById("q-status").textContent = list.length ? `${isolated} isolated, ${list.length} listed` : "";
   body.innerHTML = list.length === 0
-    ? '<tr><td class="empty" colspan="6">no endpoint is quarantined</td></tr>'
+    ? '<tr><td class="empty" colspan="7">no endpoint is quarantined</td></tr>'
     : list.map(q => {
       const [label, cls] = Q_LABEL[q.state] || [q.state, "q-pill pending"];
       return `<tr>
@@ -324,12 +333,43 @@ async function loadQuarantined() {
         <td>${escapeHtml(q.requested_by || "—")}</td>
         <td>${escapeHtml(q.state === "quarantined" && q.quarantined_at ? fmtAgo(q.quarantined_at) : fmtAgo(q.updated_at))}</td>
         <td class="u-fs-meta">${escapeHtml(q.detail || "")}</td>
+        <td class="row-actions">${canQuarantine && ["quarantined", "release_failed", "failed"].includes(q.state)
+          ? `<button class="tiny" data-q-release="${escapeHtml(q.agent_id)}" data-q-host="${escapeHtml(q.hostname || q.agent_id)}">Release…</button>` : ""}</td>
       </tr>`;
     }).join("");
   const dt = initDataTable(body.closest("table"), { storageKey: "hunt-quarantine" });
   if (dt) dt.refresh();
   if (list.some(q => q.state === "quarantining" || q.state === "releasing")) setTimeout(loadQuarantined, 5000);
+  // Findings show which of their endpoints are isolated already.
+  if (findingsLoaded) renderFindings();
+  if (sigFindings) renderSignalFindings();
 }
+
+// isolateCell is a finding's quarantine column: where the endpoint stands
+// if it is isolated or changing, otherwise a button for who may isolate
+// it, with the finding as the reason to start from.
+function isolateCell(agentId, hostname, reason) {
+  const st = qState[agentId];
+  // A failed or unsupported attempt left it on the network: offer again.
+  if (st && !["released", "failed", "unsupported"].includes(st)) {
+    const [label, cls] = Q_LABEL[st] || [st, "q-pill pending"];
+    return `<a href="#quarantine" class="${escapeHtml(cls)}">${escapeHtml(label)}</a>`;
+  }
+  if (!canQuarantine) return "";
+  return `<button class="tiny danger" data-q-isolate="${escapeHtml(agentId)}" data-q-host="${escapeHtml(hostname || agentId)}"
+    data-q-reason="${escapeHtml(reason)}" title="Cut this endpoint off the network">Quarantine…</button>`;
+}
+
+document.addEventListener("click", e => {
+  const iso = e.target.closest("[data-q-isolate]");
+  const rel = e.target.closest("[data-q-release]");
+  const b = iso || rel;
+  if (!b) return;
+  openQuarantineDialog({
+    agents: [{ id: b.dataset.qIsolate || b.dataset.qRelease, hostname: b.dataset.qHost }],
+    release: !!rel, reason: iso ? b.dataset.qReason : "", onDone: loadQuarantined,
+  });
+});
 
 // --- live activity ----------------------------------------------------
 
@@ -415,6 +455,7 @@ async function load() {
   if (findResp.ok) {
     const d = await findResp.json();
     findings = d.findings || [];
+    findingsLoaded = true;
     outstanding = d.outstanding || 0;
   }
   renderTiles(outstanding);
@@ -491,6 +532,7 @@ function renderFindings() {
         <td class="row-actions">
           <button class="tiny" data-ack="${escapeHtml(f.id)}" data-ackval="${f.acknowledged ? "false" : "true"}">
             ${f.acknowledged ? "reopen" : "acknowledge"}</button>
+          ${isolateCell(f.agent_id, f.hostname, `Indicator "${f.ioc_name}" (${f.ioc_kind}) seen: ${f.context || f.matched_value}`.slice(0, 900))}
         </td>
       </tr>`).join("");
   body.querySelectorAll("[data-ack]").forEach(b => b.addEventListener("click", async () => {
@@ -696,7 +738,15 @@ document.getElementById("s-test").addEventListener("click", async () => {
 async function loadSignalFindings() {
   const resp = await fetch("/api/hunt/signal-findings");
   if (!resp.ok) return;
-  const list = (await resp.json()).findings || [];
+  sigFindings = (await resp.json()).findings || [];
+  renderSignalFindings();
+}
+
+// sigFindings is the last list loaded, so the quarantine list can redraw
+// the rows' quarantine column without fetching it again.
+let sigFindings = null;
+function renderSignalFindings() {
+  const list = sigFindings || [];
   const open = list.filter(f => !f.acknowledged).length;
   document.getElementById("sigf-status").textContent = list.length ? `${open} open of ${list.length}` : "";
   const body = document.getElementById("sigf-body");
@@ -706,7 +756,8 @@ async function loadSignalFindings() {
     <td><a href="/endpoint/${escapeHtml(f.agent_id)}">${escapeHtml(f.hostname || f.agent_id)}</a></td>
     <td>${escapeHtml(f.kind)}</td><td class="ioc-value u-maxw-380">${escapeHtml(f.summary)}</td><td>${escapeHtml(f.count)}</td>
     <td>${fmtAgo(f.first_seen)}</td><td>${fmtAgo(f.last_seen)}</td>
-    <td>${canManage ? `<button class="tiny" data-sigf-ack="${escapeHtml(f.id)}" data-val="${f.acknowledged ? "false" : "true"}">${f.acknowledged ? "reopen" : "acknowledge"}</button>` : ""}</td>
+    <td class="row-actions">${canManage ? `<button class="tiny" data-sigf-ack="${escapeHtml(f.id)}" data-val="${f.acknowledged ? "false" : "true"}">${f.acknowledged ? "reopen" : "acknowledge"}</button>` : ""}
+      ${isolateCell(f.agent_id, f.hostname, `Signal "${f.signal_name || f.signal_id}" fired: ${f.summary}`.slice(0, 900))}</td>
   </tr>`).join("");
   body.querySelectorAll("[data-sigf-ack]").forEach(b => b.addEventListener("click", async () => {
     await fetch(`/api/hunt/signal-findings/${encodeURIComponent(b.dataset.sigfAck)}/ack`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acknowledged: b.dataset.val === "true" }) });

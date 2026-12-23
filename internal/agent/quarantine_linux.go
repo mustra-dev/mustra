@@ -17,6 +17,13 @@ import (
 // OUTPUT and FORWARD. Neither survives a restart; the agent re-applies.
 
 func platformQuarantineBackend(pref, _ string) (quarantineBackend, error) {
+	// Without root nothing can be applied, and an apply that fails at its
+	// first command would then fail to roll back too, which reads as "may
+	// still be isolated" for a machine that never was. Refuse up front so
+	// the endpoint is plainly reported as not quarantined.
+	if os.Geteuid() != 0 {
+		return nil, errors.New("the agent is not running as root, so it cannot change the firewall")
+	}
 	hasNft := func() bool { _, err := exec.LookPath("nft"); return err == nil }
 	hasIPT := func() bool { _, err := exec.LookPath("iptables-restore"); return err == nil }
 	switch pref {

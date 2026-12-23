@@ -367,6 +367,7 @@ var bodyExamples = map[string]string{
 	"POST /api/agents/{id}/kill-process":       `{"pid": 48213, "name": "xmrig"}`,
 	"POST /api/agents/{id}/quarantine":         `{"reason": "INC-2041: dropper found by the hunt; isolating while it is investigated", "allow": [{"cidr": "198.51.100.20", "port": 3389, "protocol": "tcp"}]}`,
 	"POST /api/agents/{id}/quarantine/release": `{"reason": "INC-2041: reimaged and verified clean"}`,
+	"POST /api/quarantine/bulk":                `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"], "action": "release", "reason": "INC-2041: contained; releasing the hosts verified clean"}`,
 	"POST /api/agents/{id}/reimage":            `{"image_id": "pim-6c1e9a3f7b2d48e5a0c4f8b2d6e1a9c3", "mac": "52:54:00:3a:7c:91", "confirm_hostname": "web-01", "variables": {"hostname": "web-01"}, "restart": true}`,
 	"POST /api/agents/{id}/managed":            `{"managed": false, "reason": "Decommissioned; replaced by web-02"}`,
 	"POST /api/agents/{id}/sensor-interval":    `{"sensor": "processes", "interval_seconds": 300}`,

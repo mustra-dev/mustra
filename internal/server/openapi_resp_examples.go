@@ -1797,6 +1797,15 @@ var respExamples = map[string]string{
 	"POST /api/agents/{id}/kill-process":       `{"message": "killed xmrig (pid 48213) on linux", "ok": true, "run_id": "run-1f5b9d3e7a2c48e6b0a4c8d2f6e1a3b5"}`,
 	"POST /api/agents/{id}/quarantine":         `{"state": "quarantining", "run_id": "run-8d2f6a1c4e9b47d3a5c0e7b1f3d9a6c2", "message": "quarantine started; the outcome is reported once the endpoint has checked it can still reach the control plane"}`,
 	"POST /api/agents/{id}/quarantine/release": `{"state": "releasing", "run_id": "run-2b6e0a4c8f1d47e3b9a5c7d1f3e0b8a6", "message": "release started"}`,
+	"POST /api/quarantine/bulk": `{
+		"run_id": "run-5c1e9a3f7b2d48e6a0c4d8f2b6e1a9c3",
+		"started": 1,
+		"failed": 1,
+		"results": [
+			{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "ok": true, "state": "releasing"},
+			{"agent_id": "agt-9b3d7e1f5a2c46e8b0d4a6c2e8f1b3d7", "ok": false, "error": "this endpoint is not quarantined"}
+		]
+	}`,
 	"GET /api/agents/{id}/quarantine": `{
 		"quarantine": ` + quarantineFinLtExample + `
 	}`,

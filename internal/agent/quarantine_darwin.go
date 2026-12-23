@@ -14,6 +14,11 @@ import (
 // reference token so release returns pf to whatever state it was in.
 
 func platformQuarantineBackend(_, _ string) (quarantineBackend, error) {
+	// As on Linux: pfctl needs root, and refusing up front reports the
+	// endpoint as not quarantined rather than possibly isolated.
+	if os.Geteuid() != 0 {
+		return nil, errors.New("the agent is not running as root, so it cannot change the firewall")
+	}
 	return pfQuarantine{}, nil
 }
 

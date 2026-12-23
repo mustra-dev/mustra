@@ -706,6 +706,7 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("POST /api/agents/{id}/quarantine/release", perm(auth.PermThreatsQuarantine, hf(s.handleReleaseQuarantine)))
 	protected.HandleFunc("GET /api/agents/{id}/quarantine", s.handleGetQuarantine)
 	protected.HandleFunc("GET /api/quarantine", s.handleListQuarantine)
+	protected.Handle("POST /api/quarantine/bulk", perm(auth.PermThreatsQuarantine, hf(s.handleBulkQuarantine)))
 	protected.HandleFunc("GET /api/hunt/iocs", s.handleListIOCs)
 	protected.Handle("POST /api/hunt/iocs", perm(auth.PermSettingsManage, hf(s.handleUpsertIOC)))
 	protected.Handle("PUT /api/hunt/iocs/{id}", perm(auth.PermSettingsManage, hf(s.handleUpsertIOC)))

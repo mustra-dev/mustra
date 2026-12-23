@@ -92,11 +92,6 @@
   .q-meta { color: var(--text-muted); font-size: var(--fs-meta); }
   .q-detail { margin-top: 4px; overflow-wrap: anywhere; }
   .q-kept { margin: 6px 0 0; padding-left: 18px; font-family: var(--mono); font-size: var(--fs-meta); color: var(--text-muted); }
-  .q-form label { display: block; font-weight: 600; font-size: 13px; margin: 12px 0 4px; }
-  .q-form label .q-opt { font-weight: 400; color: var(--text-muted); }
-  .q-form textarea { width: 100%; min-height: 64px; resize: vertical; font: inherit; font-size: 13px; }
-  .q-form textarea.q-mono { font-family: var(--mono); }
-  .q-form .q-err { color: var(--off); font-size: var(--fs-meta); min-height: 1.2em; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -396,103 +391,12 @@ function renderQuarantine() {
   if (rel) rel.addEventListener("click", askRelease);
 }
 
-// parseQuarantineExceptions reads one exception per line: an address or
-// network, then optionally a port, optionally /tcp or /udp
-// ("198.51.100.20 3389/tcp"). The server validates the result.
-function parseQuarantineExceptions(text) {
-  const out = [];
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (!line) continue;
-    const [cidr, portSpec, extra] = line.split(/[\s,]+/);
-    if (extra !== undefined) throw new Error(`"${line}": expected an address, then optionally a port`);
-    const e = { cidr };
-    if (portSpec) {
-      const [port, proto] = portSpec.split("/");
-      if (!/^\d+$/.test(port)) throw new Error(`"${line}": the port must be a number`);
-      e.port = Number(port);
-      if (proto) e.protocol = proto.toLowerCase();
-    }
-    out.push(e);
-  }
-  return out;
-}
-
 function askQuarantine() {
-  openModal(`Quarantine ${agent.hostname}`, `
-    <div class="q-form">
-      <p>Cuts ${escapeHtml(agent.hostname)} off the network, in and out, including connections already open.
-        It keeps its connection to mustra, DHCP and DNS, so it stays manageable and can be released from here.</p>
-      <label for="q-reason">Reason</label>
-      <textarea id="q-reason" maxlength="1000" placeholder="INC-2041: dropper found; isolating while it is investigated" required></textarea>
-      <label for="q-allow">Exceptions <span class="q-opt">(optional, one per line)</span></label>
-      <textarea id="q-allow" class="q-mono" placeholder="198.51.100.20 3389/tcp&#10;192.0.2.0/24"></textarea>
-      <p class="modal-note">An address or network, then optionally a port (either end of the connection) and /tcp or /udp.
-        If the endpoint cannot reach mustra through the new rules within 30 seconds, it removes them and reports the failure.</p>
-      <div class="q-err" id="q-err" role="alert"></div>
-      <div class="modal-actions u-d-flex u-gap-8 u-mt-16">
-        <button class="primary u-w-auto" id="q-go" type="button">Quarantine</button>
-        <button class="tiny" id="q-cancel" type="button">Cancel</button>
-      </div>
-    </div>`, wrap => {
-    const err = wrap.querySelector("#q-err");
-    wrap.querySelector("#q-cancel").addEventListener("click", () => wrap.remove());
-    wrap.querySelector("#q-go").addEventListener("click", async e => {
-      const reason = wrap.querySelector("#q-reason").value.trim();
-      if (!reason) { err.textContent = "A reason is required; it is recorded in the audit log."; wrap.querySelector("#q-reason").focus(); return; }
-      let allow;
-      try { allow = parseQuarantineExceptions(wrap.querySelector("#q-allow").value); }
-      catch (x) { err.textContent = x.message; return; }
-      e.target.disabled = true;
-      err.textContent = "";
-      const resp = await fetch(`/api/agents/${encodeURIComponent(agentId)}/quarantine`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason, allow }) });
-      if (!resp.ok) {
-        e.target.disabled = false;
-        err.textContent = (await resp.text()).trim() || "The quarantine could not be started.";
-        loadQuarantine();
-        return;
-      }
-      wrap.remove();
-      showToast("Quarantine started", "ok");
-      loadQuarantine();
-    });
-    wrap.querySelector("#q-reason").focus();
-  });
+  openQuarantineDialog({ agents: [{ id: agentId, hostname: agent.hostname }], onDone: loadQuarantine });
 }
 
 function askRelease() {
-  openModal(`Release ${agent.hostname} from quarantine`, `
-    <div class="q-form">
-      <p>Removes mustra's quarantine rules from ${escapeHtml(agent.hostname)}. The endpoint's own firewall rules are not touched.</p>
-      <label for="q-reason">Reason</label>
-      <textarea id="q-reason" maxlength="1000" placeholder="INC-2041: reimaged and verified clean" required></textarea>
-      <div class="q-err" id="q-err" role="alert"></div>
-      <div class="modal-actions u-d-flex u-gap-8 u-mt-16">
-        <button class="primary u-w-auto" id="q-go" type="button">Release</button>
-        <button class="tiny" id="q-cancel" type="button">Cancel</button>
-      </div>
-    </div>`, wrap => {
-    const err = wrap.querySelector("#q-err");
-    wrap.querySelector("#q-cancel").addEventListener("click", () => wrap.remove());
-    wrap.querySelector("#q-go").addEventListener("click", async e => {
-      const reason = wrap.querySelector("#q-reason").value.trim();
-      if (!reason) { err.textContent = "A reason is required; it is recorded in the audit log."; wrap.querySelector("#q-reason").focus(); return; }
-      e.target.disabled = true;
-      const resp = await fetch(`/api/agents/${encodeURIComponent(agentId)}/quarantine/release`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason }) });
-      if (!resp.ok) {
-        e.target.disabled = false;
-        err.textContent = (await resp.text()).trim() || "The release could not be started.";
-        loadQuarantine();
-        return;
-      }
-      wrap.remove();
-      showToast("Release started", "ok");
-      loadQuarantine();
-    });
-    wrap.querySelector("#q-reason").focus();
-  });
+  openQuarantineDialog({ agents: [{ id: agentId, hostname: agent.hostname }], release: true, onDone: loadQuarantine });
 }
 
 // A button that opens a menu of entries ({label, hint, run} or {sep}).

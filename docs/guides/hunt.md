@@ -66,7 +66,23 @@ Before reporting success, the endpoint checks that it can still reach mustra. If
 
 To end it, choose **Release…** on the endpoint's page, give a reason and choose **Release**. After a failed quarantine the button reads **Clean up rules…** and removes anything left behind.
 
-**Threat Response → Quarantine** lists every endpoint that is quarantined, changing, or whose last change failed.
+**Threat Response → Quarantine** lists every endpoint that is quarantined, changing, or whose last change failed. Each row that can be released has **Release…**.
+
+### Quarantine from a finding
+
+Each row under **Findings** and **Signal findings** has **Quarantine…** when you have the permission. The reason starts out as what was found and where, so you only need to add your incident number. When the endpoint is already quarantined or changing, the row shows that instead.
+
+### Quarantine several endpoints
+
+1. Open **Client Management → Client status** and tick the endpoints.
+2. Choose **Quarantine…** (or **Release quarantine…**).
+3. Write one reason for all of them, and any exceptions, then confirm.
+
+The dialog then lists each endpoint with **started** or **not started** and why, for example an agent that is too old or not running as root. Each one reports its outcome on its own, as when you quarantine one endpoint. At most 200 endpoints at a time. Every endpoint must be inside your management rights, and approval policies for live response apply as they do for one.
+
+The API route is `POST /api/quarantine/bulk`.
+
+To isolate endpoints as one step of a runbook, add a **Quarantine or release** step to a playbook (see the Playbooks guide).
 
 ### What the endpoint does
 
@@ -84,6 +100,7 @@ The quarantine survives a restart: the agent applies it again when it starts. Ev
 ### Limits
 
 - **Agent version.** An agent too old to quarantine answers that it does not know the command; the page shows **Quarantine unsupported** and asks you to update the agent. Nothing is changed on it.
+- **Root.** On Linux and macOS the agent must run as root to change the firewall. One that does not refuses straight away, and the endpoint is shown as not quarantined.
 - **While quarantined** the endpoint cannot download agent updates, software packages or patches, unless their source is an exception.
 - **DNS** stays open to the resolvers the endpoint was using. On a machine whose resolver is a local stub (systemd-resolved, for example) mustra allows the stub's upstream servers too.
 - **macOS** needs the stock `/etc/pf.conf`, which evaluates `com.apple` anchors. If pf.conf was replaced and no longer does, quarantine fails without changing anything. Applying it clears pf's table of open connections, so other connections pf was tracking start again.

@@ -173,6 +173,7 @@
             <option value="enforce">Run an Enforce policy</option>
             <option value="notify">Notify the person</option>
             <option value="approval">Wait for approval</option>
+            <option value="quarantine">Quarantine or release</option>
           </select>
           <button class="tiny" id="f-add-step">Add step</button>
           <button class="tiny" id="f-example">Load the patch-and-reboot example</button>
@@ -335,7 +336,7 @@ let pollTimer = null;
 
 const KIND_LABEL = {
   patch: "Apply patches", wait: "Wait", check: "Check", package: "Package",
-  enforce: "Enforce policy", notify: "Notify",
+  enforce: "Enforce policy", notify: "Notify", quarantine: "Quarantine",
 };
 
 // The example is the flow the whole module exists for. Loading it is how
@@ -544,7 +545,7 @@ function wireEditor() {
   document.getElementById("f-add-step").addEventListener("click", () => {
     const kind = document.getElementById("f-add-kind").value;
     draft.push({ kind, name: KIND_LABEL[kind], run_if: "always", on_failure: "stop",
-                 condition: "all", rules: [], operation: "install", wait_seconds: 0,
+                 condition: "all", rules: [], operation: kind === "quarantine" ? "quarantine" : "install", wait_seconds: 0,
                  approval_hours: 24, approval_reason: "" });
     renderSteps();
   });
@@ -631,6 +632,19 @@ function stepBody(s, i) {
       run is resumed from the database when somebody decides, so it survives a restart and an approval that arrives
       tomorrow. Deciding needs <b>approvals.decide</b>, and the person who started the run cannot approve it.
       If nobody decides in time the run closes as failed, with every remaining step recorded as skipped and why.</p>`;
+    case "quarantine":
+      return `<div class="form-grid">
+        <div class="field"><label>Operation</label><select data-f="operation" data-i="${escapeHtml(i)}">
+          <option value="quarantine"${s.operation !== "release" ? " selected" : ""}>Quarantine</option>
+          <option value="release"${s.operation === "release" ? " selected" : ""}>Release</option></select></div>
+        <div class="field u-gc-full"><label>Reason (recorded in the audit log)</label>
+          <input type="text" maxlength="800" data-f="quarantine_reason" data-i="${escapeHtml(i)}" placeholder="INC-2041 containment runbook"
+            value="${escapeHtml(s.quarantine_reason || "")}"></div>
+      </div>
+      <p class="hint">Quarantines each endpoint the run reaches and waits until it reports it is isolated, keeping its
+      connection to mustra, DHCP and DNS. One already in the state asked for counts as done. A playbook with this step
+      <b>only runs when a person starts it</b>: it cannot have a schedule or triggers, because those run it on every
+      endpoint it targets. Saving and running it need <b>threats.quarantine</b>.</p>`;
     case "notify":
       return `<div class="form-grid">
         <div class="field u-gc-full"><label>Message</label><select data-f="message_id" data-i="${escapeHtml(i)}">
@@ -648,6 +662,7 @@ function stepBody(s, i) {
 const FLOW_KIND_LABEL = {
   patch: "Apply patches", wait: "Wait", check: "Check (gate)", package: "Run a package",
   enforce: "Enforce policy", notify: "Notify the person", approval: "Wait for approval",
+  quarantine: "Quarantine",
 };
 
 function flowSummary(s) {
@@ -667,6 +682,8 @@ function flowSummary(s) {
       const m = messages.find(x => x.id === s.message_id);
       return m ? escapeHtml(m.title) : "— no message chosen —";
     }
+    case "quarantine":
+      return s.operation === "release" ? "releases the endpoint from quarantine" : "cuts the endpoint off the network, then waits until it reports it is isolated";
     case "approval":
       return `the run stops until somebody approves${s.approval_hours ? `, or ${Number(s.approval_hours)}h passes` : ""}`;
     default: return "";
