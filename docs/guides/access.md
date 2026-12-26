@@ -17,6 +17,8 @@ A role can be limited to computer groups: its holders may act only on endpoints 
 
 **Your scope** on this page shows what the signed-in person may act on.
 
+Someone whose management rights are limited can still create and change computer groups if their role has **Manage computer groups**, but only groups whose endpoints are all within their rights, before and after the change. A dynamic group is checked against what its rules match when it is saved. They cannot change or delete a group that a role, an action group, an approval policy, a jump policy or a maintenance window uses: those groups decide access, so only someone whose rights cover the whole fleet changes them.
+
 ## Keep endpoints out of a module's reach (action groups)
 
 An action group is a ceiling on a module, for everybody including administrators. For example: Deploy may never act on domain controllers.

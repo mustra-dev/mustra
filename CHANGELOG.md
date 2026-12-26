@@ -176,6 +176,15 @@ rather than a page that can drift from it.
   deploy or patch schedule already was. Existing schedules and triggers can reach fewer
   endpoints after the upgrade; the audit log records each narrowed or refused run. Upgrade the
   server. Reported by Adam Palmer (CWA Security).
+- **A role limited to some computer groups can no longer widen itself by editing a group.**
+  Management rights are the members of a role's groups, and saving a group checked only
+  **Manage computer groups**, so a user limited to one group who could manage groups could add
+  any endpoint to it and then act on that endpoint as root. Users with limited management rights
+  can now save only groups whose endpoints are all within their rights, before and after the
+  change (a dynamic group is checked against what it matches when saved), and cannot change or
+  delete a group that a role, action group, approval policy, jump policy or maintenance window
+  uses. Administrators and roles without management rights are unaffected. Upgrade the server.
+  Reported by Adam Palmer (CWA Security).
 - **Dependency security update.** The script editor's Bash language engine now uses
   minimatch 11.0.9, which fixes two denial-of-service issues where a long wildcard pattern
   took quadratic time to compile (CVE-2026-140007, CVE-2026-140008). Upgrade the server to

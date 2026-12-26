@@ -305,10 +305,21 @@ func (s *Server) handleUpsertComputerGroup(w http.ResponseWriter, r *http.Reques
 	}
 
 	u := auth.CurrentUser(r.Context())
-	g, err := s.store.UpsertComputerGroup(r.Context(), store.ComputerGroup{
+	proposed := store.ComputerGroup{
 		ID: req.ID, Name: req.Name, Description: req.Description, Kind: req.Kind,
 		MatchMode: req.MatchMode, Rules: req.Rules, MemberIDs: req.MemberIDs, CreatedBy: u.Username,
-	})
+	}
+	// A POST may name an existing ID too, so the group as it stands is
+	// looked up whatever the method (groups_authz.go).
+	existing, err := s.store.GetComputerGroup(r.Context(), req.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !s.allowGroupChange(w, r, existing, &proposed, "group.save") {
+		return
+	}
+	g, err := s.store.UpsertComputerGroup(r.Context(), proposed)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -330,6 +341,14 @@ type deleteComputerGroupResponse struct {
 
 func (s *Server) handleDeleteComputerGroup(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	existing, err := s.store.GetComputerGroup(r.Context(), id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if existing != nil && !s.allowGroupChange(w, r, existing, nil, "group.delete") {
+		return
+	}
 	// Anything targeted at this group is disabled in the same transaction,
 	// because a policy or playbook that loses its group would otherwise
 	// widen to the whole fleet. See DeleteComputerGroupAndOrphans.
