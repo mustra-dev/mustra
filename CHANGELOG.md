@@ -6,6 +6,14 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+## 1.8.0 — 2026-12-26
+
+Server 1.8.0, agent 1.8.0. Upgrade the server first, then the agents. Network quarantine,
+Wake-on-LAN relays, the software bill of materials, forensic evidence and YARA scans need agents
+from this release; older agents keep working and are shown as not supporting them. The three
+security fixes are in the server alone. The server adds its new tables to the database itself on
+start.
+
 ### Added
 - **Try a route from the API reference.** Every route that takes a JSON body or none now has
   a **Send request** button under its code example. It sends the request you built to this
