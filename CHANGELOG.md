@@ -10,9 +10,9 @@ rather than a page that can drift from it.
 
 Server 1.8.0, agent 1.8.0. Upgrade the server first, then the agents. Network quarantine,
 Wake-on-LAN relays, the software bill of materials, forensic evidence and YARA scans need agents
-from this release; older agents keep working and are shown as not supporting them. The three
-security fixes are in the server alone. The server adds its new tables to the database itself on
-start.
+from this release; older agents keep working and are shown as not supporting them. The Go
+security update is in both; the three mustra security fixes are in the server alone. The server
+adds its new tables to the database itself on start.
 
 ### Added
 - **Try a route from the API reference.** Every route that takes a JSON body or none now has
@@ -162,6 +162,13 @@ start.
   endpoints. Both now say to tick only **See the fleet**.
 
 ### Security
+- **Built with Go 1.27.5**, which fixes six issues in Go's standard library: excessive CPU in
+  `httputil.ReverseProxy` forwarding many trailers (GO-2026-7052) and in IDNA processing
+  (GO-2026-7051), an HTTPS proxy's HTTP/2 connection pooled under the target's authority
+  (GO-2026-7049), memory held by multipart headers (GO-2026-7039) and by unused JSON decoding
+  errors (GO-2026-7038), and excessive allocations parsing media types (GO-2026-7037). mustra
+  reached them through the console's form and file uploads, sign-in and the remote-access proxy.
+  Server and agent.
 - **One endpoint can no longer blank another's record or show it offline.** An agent may
   publish only on its own subjects, but it chooses the reply subject of what it publishes, and
   the broker sends its JetStream acknowledgement there. Aimed at another endpoint's facts or
