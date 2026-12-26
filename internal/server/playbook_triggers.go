@@ -92,7 +92,8 @@ func eventMatches(t store.PlaybookTrigger, n store.Notification) bool {
 
 // startTriggeredPlaybook launches the playbook a trigger points at. The
 // actor recorded is the trigger, not a person: "who ran this" must not
-// name somebody who was asleep.
+// name somebody who was asleep. What it may reach is still decided by
+// people: the trigger's author and the playbook's.
 func (s *Server) startTriggeredPlaybook(ctx context.Context, t store.PlaybookTrigger, detail string) {
 	pb, err := s.store.GetPlaybook(ctx, t.PlaybookID)
 	if err != nil || pb == nil {
@@ -109,7 +110,9 @@ func (s *Server) startTriggeredPlaybook(ctx context.Context, t store.PlaybookTri
 		s.logger.Warn("triggered playbook not started", "playbook", pb.Name, "error", err)
 		return
 	}
-	runID, targets, err := s.launchPlaybook(ctx, *pb, who)
+	// As both the trigger's author and the playbook's: neither may reach
+	// further through the other (playbook_authz.go).
+	runID, targets, err := s.launchUnattendedPlaybook(ctx, *pb, who, t.CreatedBy, playbookAuthor(*pb))
 	if err != nil {
 		s.logger.Warn("triggered playbook did not start", "playbook", pb.Name, "error", err)
 		return

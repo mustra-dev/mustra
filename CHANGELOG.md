@@ -164,6 +164,18 @@ rather than a page that can drift from it.
   telemetry. The server now refuses any report that does not name its endpoint, and a heartbeat
   without a time; every agent release names it. Upgrade the server; agents are unaffected.
   Reported by Adam Palmer (CWA Security).
+- **Playbook schedules and triggers stay within their authors' management rights.** An
+  operator limited to some computer groups was refused **Run now** on endpoints outside them,
+  but could give the playbook a schedule or a webhook or Guide trigger, and it then ran on every
+  endpoint it targeted, outside the playbooks action group too. A scheduled or triggered run now
+  acts as whoever last saved the playbook and, for a trigger, whoever saved the trigger: it
+  reaches only endpoints within all of their management rights and the playbooks action group,
+  and does not start if one of them was deleted or deactivated. Saving a schedule on a playbook,
+  saving a playbook that has triggers, and saving a trigger are refused when the playbook
+  targets endpoints outside your management rights or the playbooks action group, as saving a
+  deploy or patch schedule already was. Existing schedules and triggers can reach fewer
+  endpoints after the upgrade; the audit log records each narrowed or refused run. Upgrade the
+  server. Reported by Adam Palmer (CWA Security).
 - **Dependency security update.** The script editor's Bash language engine now uses
   minimatch 11.0.9, which fixes two denial-of-service issues where a long wildcard pattern
   took quadratic time to compile (CVE-2026-140007, CVE-2026-140008). Upgrade the server to
