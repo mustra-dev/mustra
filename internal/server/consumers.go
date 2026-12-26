@@ -67,6 +67,13 @@ func (s *Server) consumeHeartbeats(ctx context.Context) (jetstream.ConsumeContex
 			return
 		}
 		hb.AgentID = id
+		// Every agent stamps its heartbeat. A zero time would set
+		// last_heartbeat to year 1 and show the endpoint offline.
+		if hb.Timestamp.IsZero() {
+			s.logger.Warn("discarding heartbeat without a timestamp", "agent_id", id)
+			msg.Term()
+			return
+		}
 		if err := s.store.RecordHeartbeat(ctx, hb.AgentID, hb.Timestamp); err != nil {
 			// An endpoint whose row was expired while it was away heartbeats
 			// every two seconds against nothing. Retrying that produces a

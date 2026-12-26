@@ -195,19 +195,32 @@ const telemetryMaxQueue = 2000
 // scrape: a stopped agent's series end rather than repeat forever.
 const telemetryStale = 5 * time.Minute
 
+// decodeTelemetryBatch attributes a metrics batch to the agent its subject
+// names. The batch must name that agent too, as every agent's does: a
+// broker's JetStream acknowledgement, which an agent can aim at another
+// agent's subject by choosing it as its reply subject, names none, and
+// would replace that agent's series with an empty batch
+// (attributeFromSubject).
+func decodeTelemetryBatch(subject string, data []byte) (string, proto.MetricsBatch, bool) {
+	var b proto.MetricsBatch
+	id, ok := bnats.TelemetryAgentID(subject)
+	if !ok {
+		return "", b, false
+	}
+	if err := json.Unmarshal(data, &b); err != nil || b.AgentID != id {
+		return "", b, false
+	}
+	if b.Timestamp.IsZero() || b.Timestamp.After(time.Now().Add(time.Minute)) {
+		b.Timestamp = time.Now().UTC()
+	}
+	return id, b, true
+}
+
 func (s *Server) consumeTelemetryMetrics(ctx context.Context) (*nats.Subscription, error) {
 	return s.nc.Subscribe(bnats.TelemetryMetricsWildcard(), func(msg *nats.Msg) {
-		id, ok := bnats.TelemetryAgentID(msg.Subject)
+		id, b, ok := decodeTelemetryBatch(msg.Subject, msg.Data)
 		if !ok {
 			return
-		}
-		var b proto.MetricsBatch
-		if err := json.Unmarshal(msg.Data, &b); err != nil || (b.AgentID != "" && b.AgentID != id) {
-			return
-		}
-		b.AgentID = id
-		if b.Timestamp.IsZero() || b.Timestamp.After(time.Now().Add(time.Minute)) {
-			b.Timestamp = time.Now().UTC()
 		}
 		e := telemetryEntry{AgentID: id, Received: time.Now(), Batch: b}
 		h := s.telemetry

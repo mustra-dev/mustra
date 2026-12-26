@@ -17,21 +17,35 @@ import (
 //  1. It is attributed to <id> from the subject. The broker only lets the
 //     agent authenticated as <id> publish there (internal/nats
 //     AgentPermissions), whereas the agent_id inside the body is whatever
-//     the sender typed. A body that names someone else is dropped.
+//     the sender typed. A body that names someone else is dropped, and so
+//     is one that names no one: see attributeFromSubject.
 //  2. Sensor snapshots are decoded into their proto types and re-encoded
 //     before they are stored, so what the console later reads back has the
 //     shape the Go types promise. A snapshot used to be stored verbatim and
 //     served verbatim, and a process list whose "pid" was a string of HTML
 //     ran script in an operator's browser.
 
-// attributeFromSubject returns the agent the broker vouches for, and
-// whether a body's own claim (empty is fine) agrees with it.
+// attributeFromSubject returns the agent the broker vouches for, once the
+// body's own claim agrees with it.
+//
+// The claim must be present. The publish permissions only cover a
+// client's own publishes: a JetStream acknowledgement is published by the
+// broker itself, to whatever reply subject the publisher chose. An agent
+// that publishes to its own heartbeat subject with the reply subject
+// beacon.agent.<another>.facts has the acknowledgement
+// ({"stream":…,"seq":…}) stored in the stream as that other agent's
+// facts. Such a message names no agent, while every agent release fills
+// agent_id in every report, so an empty claim is refused rather than
+// taken from the subject.
 func attributeFromSubject(subject, claimed string) (string, error) {
 	id, ok := bnats.AgentIDFromSubject(subject)
 	if !ok {
 		return "", fmt.Errorf("subject %q does not name a valid agent", subject)
 	}
-	if claimed != "" && claimed != id {
+	if claimed == "" {
+		return "", fmt.Errorf("body on %q's subject names no agent", id)
+	}
+	if claimed != id {
 		return "", fmt.Errorf("body claims agent %q but arrived on %q's subject", claimed, id)
 	}
 	return id, nil

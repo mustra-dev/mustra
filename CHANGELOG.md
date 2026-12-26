@@ -154,6 +154,16 @@ rather than a page that can drift from it.
   endpoints. Both now say to tick only **See the fleet**.
 
 ### Security
+- **One endpoint can no longer blank another's record or show it offline.** An agent may
+  publish only on its own subjects, but it chooses the reply subject of what it publishes, and
+  the broker sends its JetStream acknowledgement there. Aimed at another endpoint's facts or
+  heartbeat subject, the acknowledgement was stored and recorded as that endpoint's report: its
+  hostname, OS and addresses went blank and its last heartbeat went to year 1, so it showed
+  offline, refused deployments and dropped out of dynamic groups until its next report. Repeated,
+  this kept it that way. The same reached its sensor data, event batches, action results and
+  telemetry. The server now refuses any report that does not name its endpoint, and a heartbeat
+  without a time; every agent release names it. Upgrade the server; agents are unaffected.
+  Reported by Adam Palmer (CWA Security).
 - **Dependency security update.** The script editor's Bash language engine now uses
   minimatch 11.0.9, which fixes two denial-of-service issues where a long wildcard pattern
   took quadratic time to compile (CVE-2026-140007, CVE-2026-140008). Upgrade the server to

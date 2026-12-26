@@ -14,10 +14,10 @@ const ingestAgent = "agt-0123456789abcdef0123456789abcdef"
 
 func TestAttributeFromSubject(t *testing.T) {
 	subj := bnats.AgentSensor(ingestAgent, "processes")
-	if id, err := attributeFromSubject(subj, ""); err != nil || id != ingestAgent {
-		t.Fatalf("empty claim: %q %v", id, err)
+	if _, err := attributeFromSubject(subj, ""); err == nil {
+		t.Fatal("a body naming no agent was accepted")
 	}
-	if _, err := attributeFromSubject(subj, ingestAgent); err != nil {
+	if id, err := attributeFromSubject(subj, ingestAgent); err != nil || id != ingestAgent {
 		t.Fatalf("matching claim refused: %v", err)
 	}
 	if _, err := attributeFromSubject(subj, "agt-ffffffffffffffffffffffffffffffff"); err == nil {
@@ -167,5 +167,79 @@ func TestAgentBuildPlatform(t *testing.T) {
 		if _, _, ok := agentBuildPlatform(name); ok {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+// An agent may publish only on its own subjects, but it picks the reply
+// subject, and the broker publishes its JetStream acknowledgement there.
+// Aimed at another agent's report subject, the acknowledgement is stored
+// in the stream as that agent's report. None of the report types may
+// accept it.
+func TestJetStreamAckIsNotAReport(t *testing.T) {
+	acks := []string{
+		`{"stream":"BEACON_AGENTS","seq":42}`,
+		`{"stream":"BEACON_AGENTS","seq":42,"duplicate":true}`,
+		`{"error":{"code":503,"err_code":10077,"description":"maximum messages exceeded"}}`,
+	}
+	claims := map[string]func([]byte) (string, error){
+		"heartbeat": func(b []byte) (string, error) {
+			var v proto.Heartbeat
+			err := json.Unmarshal(b, &v)
+			return v.AgentID, err
+		},
+		"facts": func(b []byte) (string, error) { var v proto.Facts; err := json.Unmarshal(b, &v); return v.AgentID, err },
+		"sensor": func(b []byte) (string, error) {
+			var v proto.SensorSnapshot
+			err := json.Unmarshal(b, &v)
+			return v.AgentID, err
+		},
+		"result": func(b []byte) (string, error) {
+			var v proto.AgentActionResult
+			err := json.Unmarshal(b, &v)
+			return v.AgentID, err
+		},
+		"files": func(b []byte) (string, error) {
+			var v proto.FileEventBatch
+			err := json.Unmarshal(b, &v)
+			return v.AgentID, err
+		},
+		"processes": func(b []byte) (string, error) {
+			var v proto.ProcessEventBatch
+			err := json.Unmarshal(b, &v)
+			return v.AgentID, err
+		},
+		"recorder": func(b []byte) (string, error) {
+			var v proto.RecorderBatch
+			err := json.Unmarshal(b, &v)
+			return v.AgentID, err
+		},
+	}
+	subj := bnats.AgentFacts(ingestAgent)
+	for name, claim := range claims {
+		for _, ack := range acks {
+			claimed, err := claim([]byte(ack))
+			if err != nil {
+				t.Fatalf("%s: %s does not decode: %v", name, ack, err)
+			}
+			if _, err := attributeFromSubject(subj, claimed); err == nil {
+				t.Errorf("%s: acknowledgement %s was attributed to %s", name, ack, ingestAgent)
+			}
+		}
+	}
+}
+
+// Telemetry is a core subscription, not a stream, but the broker's
+// acknowledgement can be aimed at it just the same.
+func TestTelemetryRefusesBatchNamingNoAgent(t *testing.T) {
+	subj := bnats.TelemetryMetrics(ingestAgent)
+	if _, _, ok := decodeTelemetryBatch(subj, []byte(`{"stream":"BEACON_AGENTS","seq":42}`)); ok {
+		t.Fatal("a JetStream acknowledgement was taken as a metrics batch")
+	}
+	if _, _, ok := decodeTelemetryBatch(subj, []byte(`{"agent_id":"agt-ffffffffffffffffffffffffffffffff","families":[]}`)); ok {
+		t.Fatal("a batch naming another agent was accepted")
+	}
+	id, b, ok := decodeTelemetryBatch(subj, []byte(`{"agent_id":"`+ingestAgent+`","families":[]}`))
+	if !ok || id != ingestAgent || b.Timestamp.IsZero() {
+		t.Fatalf("own batch: ok=%v id=%q ts=%v", ok, id, b.Timestamp)
 	}
 }
