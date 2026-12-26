@@ -154,6 +154,37 @@ rather than a page that can drift from it.
   endpoints. Both now say to tick only **See the fleet**.
 
 ### Security
+- **One endpoint can no longer blank another's record or show it offline.** An agent may
+  publish only on its own subjects, but it chooses the reply subject of what it publishes, and
+  the broker sends its JetStream acknowledgement there. Aimed at another endpoint's facts or
+  heartbeat subject, the acknowledgement was stored and recorded as that endpoint's report: its
+  hostname, OS and addresses went blank and its last heartbeat went to year 1, so it showed
+  offline, refused deployments and dropped out of dynamic groups until its next report. Repeated,
+  this kept it that way. The same reached its sensor data, event batches, action results and
+  telemetry. The server now refuses any report that does not name its endpoint, and a heartbeat
+  without a time; every agent release names it. Upgrade the server; agents are unaffected.
+  Reported by Adam Palmer (CWA Security).
+- **Playbook schedules and triggers stay within their authors' management rights.** An
+  operator limited to some computer groups was refused **Run now** on endpoints outside them,
+  but could give the playbook a schedule or a webhook or Guide trigger, and it then ran on every
+  endpoint it targeted, outside the playbooks action group too. A scheduled or triggered run now
+  acts as whoever last saved the playbook and, for a trigger, whoever saved the trigger: it
+  reaches only endpoints within all of their management rights and the playbooks action group,
+  and does not start if one of them was deleted or deactivated. Saving a schedule on a playbook,
+  saving a playbook that has triggers, and saving a trigger are refused when the playbook
+  targets endpoints outside your management rights or the playbooks action group, as saving a
+  deploy or patch schedule already was. Existing schedules and triggers can reach fewer
+  endpoints after the upgrade; the audit log records each narrowed or refused run. Upgrade the
+  server. Reported by Adam Palmer (CWA Security).
+- **A role limited to some computer groups can no longer widen itself by editing a group.**
+  Management rights are the members of a role's groups, and saving a group checked only
+  **Manage computer groups**, so a user limited to one group who could manage groups could add
+  any endpoint to it and then act on that endpoint as root. Users with limited management rights
+  can now save only groups whose endpoints are all within their rights, before and after the
+  change (a dynamic group is checked against what it matches when saved), and cannot change or
+  delete a group that a role, action group, approval policy, jump policy or maintenance window
+  uses. Administrators and roles without management rights are unaffected. Upgrade the server.
+  Reported by Adam Palmer (CWA Security).
 - **Dependency security update.** The script editor's Bash language engine now uses
   minimatch 11.0.9, which fixes two denial-of-service issues where a long wildcard pattern
   took quadratic time to compile (CVE-2026-140007, CVE-2026-140008). Upgrade the server to

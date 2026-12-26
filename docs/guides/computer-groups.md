@@ -5,7 +5,7 @@ A computer group is a named slice of the fleet, such as "Windows laptops" or "Li
 
 ## Before you start
 
-- Reading groups needs **See the fleet**. Creating and changing them needs **Manage computer groups** (`groups.manage`).
+- Reading groups needs **See the fleet**. Creating and changing them needs **Manage computer groups** (`groups.manage`). With limited management rights, you can only save groups made entirely of endpoints you manage, and you cannot change groups that decide access (see [Access](access.md)).
 
 ## Two kinds of group
 

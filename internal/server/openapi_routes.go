@@ -503,7 +503,7 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/groups":                                {Body: upsertGroupRequest{}, Resp: store.ComputerGroup{}, Errors: []int{400, 403, 500}},
 	"POST /api/groups/preview":                        {Body: previewGroupRequest{}, Resp: previewComputerGroupResponse{}, Errors: []int{400, 403, 500}},
 	"PUT /api/groups/{id}":                            {Body: upsertGroupRequest{}, Resp: store.ComputerGroup{}, Errors: []int{400, 403, 500}},
-	"DELETE /api/groups/{id}":                         {Resp: deleteComputerGroupResponse{}, Errors: []int{500}},
+	"DELETE /api/groups/{id}":                         {Resp: deleteComputerGroupResponse{}, Errors: []int{403, 500}},
 	"GET /api/groups/{id}/members":                    {Resp: getComputerGroupMembersResponse{}, Errors: []int{404, 500}},
 
 	// guide

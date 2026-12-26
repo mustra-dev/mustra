@@ -170,6 +170,14 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// own checks, as the requester.
 		"POST /api/device-replacements": {Module: "deploy", Resolve: resolveDeviceReplacement},
 
+		// A playbook with a schedule, or with triggers, runs unattended on
+		// its targets, and so does a trigger's playbook; the runs act as
+		// their authors when they fire (playbook_authz.go).
+		"POST /api/playbooks":             {Module: "playbooks", Resolve: definition(resolvePlaybookSave)},
+		"PUT /api/playbooks/{id}":         {Module: "playbooks", Resolve: definition(resolvePlaybookSave)},
+		"POST /api/playbook-triggers":     {Module: "playbooks", Resolve: definition(resolvePlaybookTriggerSave)},
+		"PUT /api/playbook-triggers/{id}": {Module: "playbooks", Resolve: definition(resolvePlaybookTriggerSave)},
+
 		// A survey names its endpoints explicitly (never a group, so a
 		// deleted group cannot widen it) and runs on them unattended.
 		"POST /api/discover/surveys":     {Module: "deploy", Resolve: definition(resolveNetSurveySave)},

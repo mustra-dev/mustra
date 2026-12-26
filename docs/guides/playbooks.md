@@ -49,6 +49,8 @@ Choose **Run now** on the playbook. **Runs** shows each run; **Open** one to see
 - **A Guide item is raised** (for example "critical vulnerability on this endpoint"), or
 - **Something posts to a URL**: another system calls the trigger's webhook URL. The URL contains its own secret; treat it like a password.
 
+A schedule or a trigger runs as the people who set it up: whoever last saved the playbook and, for a trigger, whoever saved the trigger. Each run reaches only the endpoints within all of their management rights and the playbooks action group, as they stand when it starts. If one of them has been deleted or deactivated, the run does not start, and the audit log records why. Saving a schedule or a trigger is refused when the playbook targets endpoints outside your management rights.
+
 ## Approvals
 
 A step that needs approval waits under **Waiting for approval**. Someone with **Decide approvals** chooses **Approve** or **Reject**. The person who started the run cannot approve their own.

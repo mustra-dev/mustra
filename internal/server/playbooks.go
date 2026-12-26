@@ -162,13 +162,6 @@ func playbookTargetDesc(pb store.Playbook) string {
 	return where
 }
 
-// launchPlaybook resolves targets, records the run, and walks it in the
-// background. It returns as soon as the run exists, because a playbook that
-// waits for a reboot is not something to hold an HTTP request open for.
-func (s *Server) launchPlaybook(ctx context.Context, pb store.Playbook, who string) (string, int, error) {
-	return s.launchPlaybookOn(ctx, pb, who, nil)
-}
-
 // namedPlaybookTargets resolves a run on named endpoints. It narrows the
 // playbook's own targeting and never widens it: a named endpoint the
 // playbook does not reach (another group, another operating system, or any
@@ -221,10 +214,15 @@ func (s *Server) namedPlaybookTargets(ctx context.Context, pb store.Playbook, id
 	return out, skipped, nil
 }
 
-// launchPlaybookOn is launchPlaybook restricted to the endpoints in only,
-// among those the playbook targets; nil means all of them. It narrows and
-// never widens, so a restriction naming nothing the playbook reaches
-// starts nothing.
+// launchPlaybookOn resolves targets, records the run, and walks it in the
+// background. It returns as soon as the run exists, because a playbook that
+// waits for a reboot is not something to hold an HTTP request open for.
+//
+// only restricts the run to those endpoints, among those the playbook
+// targets; nil means all of them. It narrows and never widens, so a
+// restriction naming nothing the playbook reaches starts nothing. It does
+// no access checks of its own: Run now is checked against the caller, and
+// a schedule or trigger goes through launchUnattendedPlaybook.
 func (s *Server) launchPlaybookOn(ctx context.Context, pb store.Playbook, who string, only map[string]bool) (string, int, error) {
 	var steps []playbookStep
 	if err := json.Unmarshal(pb.Steps, &steps); err != nil || len(steps) == 0 {
@@ -295,7 +293,7 @@ func (s *Server) launchPlaybookOn(ctx context.Context, pb store.Playbook, who st
 func (s *Server) executePlaybook(ctx context.Context, runID, playbookID, name string,
 	steps []playbookStep, targets []store.AgentRecord, who string) {
 
-	// Claimed in launchPlaybook, released here: the run is not finished
+	// Claimed in launchPlaybookOn, released here: the run is not finished
 	// until every endpoint has walked its steps, which is minutes or hours
 	// after the HTTP request returned.
 	defer s.runs.release("playbook:" + playbookID)
@@ -823,7 +821,8 @@ func (s *Server) runDuePlaybooks(ctx context.Context) {
 			s.logger.Warn("scheduled playbook not started", "playbook", pb.Name, "error", err)
 			continue
 		}
-		if _, _, err := s.launchPlaybook(ctx, pb, "scheduler"); err != nil {
+		// As whoever last saved it, the schedule included (playbook_authz.go).
+		if _, _, err := s.launchUnattendedPlaybook(ctx, pb, "scheduler", playbookAuthor(pb)); err != nil {
 			// Still running from the previous firing: skipping is the point
 			// of the guard. A playbook that waits for a reboot can easily
 			// outlast a daily interval on a slow endpoint.
