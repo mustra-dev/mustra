@@ -419,6 +419,14 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 			return proto.AgentCommandResult{OK: false, Error: err.Error()}
 		}
 		return proto.AgentCommandResult{OK: true}
+	case "follow_logs":
+		if cmd.LogFollow == nil {
+			return proto.AgentCommandResult{OK: false, Error: "follow_logs needs a rule set"}
+		}
+		if err := a.applyLogFollow(ctx, *cmd.LogFollow); err != nil {
+			return proto.AgentCommandResult{OK: false, Error: err.Error()}
+		}
+		return proto.AgentCommandResult{OK: true}
 	case "set_sensor_interval":
 		ch, ok := intervalChans[cmd.Sensor]
 		if !ok {

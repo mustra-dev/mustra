@@ -1,8 +1,10 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -11,9 +13,9 @@ import (
 
 	"github.com/mustra-dev/mustra/internal/pkgdb"
 	"github.com/mustra-dev/mustra/internal/proto"
-	"github.com/mustra-dev/mustra/internal/server/alas"
 	"github.com/mustra-dev/mustra/internal/server/debsec"
 	"github.com/mustra-dev/mustra/internal/server/osv"
+	"github.com/mustra-dev/mustra/internal/server/rpmadv"
 	"github.com/mustra-dev/mustra/internal/server/rpmver"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -38,9 +40,15 @@ type distroSource struct {
 	// binary and source say which of a package's names advisories use.
 	binary, source bool
 	rpm            bool
-	amazon         bool   // Amazon's own advisories, not OSV's
-	debian         string // the release's codename in Debian's tracker
-	rhel           string // the major version of Red Hat's own, for its extended-support streams
+	// epel is where its packages from EPEL are looked up, and oracleEPEL
+	// where Oracle's rebuilds of those are.
+	epel, oracleEPEL string
+	centos           bool
+	// vendor is how the vendor of its own packages starts, in lower case, when
+	// pkgdb.DistributionVendor does not know it.
+	vendor string
+	debian string // the release's codename in Debian's tracker
+	rhel   string // the major version of Red Hat's own, for its extended-support streams
 }
 
 var (
@@ -48,6 +56,7 @@ var (
 	ubuntuReleaseRe = regexp.MustCompile(`^[0-9]{2}\.[0-9]{2}$`)
 	alpineReleaseRe = regexp.MustCompile(`^([0-9]{1,2}\.[0-9]{1,3})(?:\.[0-9]{1,3})?$`)
 	rhelReleaseRe   = regexp.MustCompile(`^([0-9]{1,2})(?:\.[0-9]{1,2}){0,2}$`)
+	fedoraReleaseRe = regexp.MustCompile(`^[0-9]{2,3}$`)
 	suseReleaseRe   = regexp.MustCompile(`^([0-9]{1,2})(?:\.([0-9]{1,2}))?$`)
 )
 
@@ -57,8 +66,34 @@ var (
 const rhelMinors = 11
 
 // distroSourceOf finds the source for a distribution, by its ID in os-release
-// or the agent's name for the platform.
-func distroSourceOf(id, version string) distroSource {
+// or the agent's name for the platform. arch is the endpoint's, as Go names it;
+// empty for an image, which does not say.
+func distroSourceOf(id, version, arch string) distroSource {
+	d := distroRelease(id, version, arch)
+	d.centos = strings.EqualFold(id, "centos")
+	switch strings.ToLower(id) {
+	case "rhel", "redhat", "rocky", "almalinux", "centos", "oracle", "ol":
+		m := rhelReleaseRe.FindStringSubmatch(strings.TrimSpace(version))
+		if m == nil {
+			break
+		}
+		if n, _ := strconv.Atoi(m[1]); n < 7 {
+			break
+		}
+		if d.epel = "EPEL:" + m[1]; m[1] == "10" {
+			// Since then each minor release has its own.
+			if parts := strings.Split(strings.TrimSpace(version), "."); len(parts) > 1 {
+				d.epel += "." + parts[1]
+			}
+		}
+		if rpmadv.Has(d.release) {
+			d.oracleEPEL = d.epel + "/" + d.release
+		}
+	}
+	return d
+}
+
+func distroRelease(id, version, arch string) distroSource {
 	major := func() string {
 		if m := rhelReleaseRe.FindStringSubmatch(version); m != nil {
 			return m[1]
@@ -122,10 +157,23 @@ func distroSourceOf(id, version string) distroSource {
 			return distroSource{release: r, ecosystems: []string{r}, binary: true, rpm: true}
 		}
 	case "amzn", "amazon":
-		if version == alas.Release || strings.HasPrefix(version, alas.Release+".") {
-			return distroSource{release: amazonRelease, ecosystems: []string{amazonRelease}, binary: true, rpm: true, amazon: true}
+		if version == "2023" || strings.HasPrefix(version, "2023.") {
+			return distroSource{release: amazonRelease, ecosystems: []string{amazonRelease}, binary: true, rpm: true}
 		}
 		return distroSource{rpm: true}
+	case "oracle", "ol":
+		machine := "x86_64"
+		if arch == "arm64" {
+			machine = "aarch64"
+		}
+		if r := "Oracle Linux:" + major() + ":" + machine; rpmadv.Has(r) {
+			return distroSource{release: r, ecosystems: []string{r}, binary: true, rpm: true, vendor: "oracle america"}
+		}
+	case "fedora":
+		if fedoraReleaseRe.MatchString(version) {
+			r := "Fedora:" + version
+			return distroSource{release: r, ecosystems: []string{r}, source: true, rpm: true, vendor: fedoraVendor}
+		}
 	case "opensuse-tumbleweed":
 		return distroSource{release: "openSUSE:Tumbleweed", ecosystems: []string{"openSUSE:Tumbleweed"}, source: true, rpm: true}
 	case "opensuse-leap", "opensuse-leap-micro", "sles", "sles_sap", "sled", "sle-micro", "sl-micro":
@@ -138,7 +186,11 @@ func distroSourceOf(id, version string) distroSource {
 	return distroSource{rpm: rpmPlatform(id)}
 }
 
-const amazonRelease = "Amazon Linux:" + alas.Release
+const (
+	amazonRelease = "Amazon Linux:2023"
+	// fedoraVendor is also what EPEL's packages have.
+	fedoraVendor = "fedora project"
+)
 
 func rpmPlatform(id string) bool {
 	switch strings.ToLower(id) {
@@ -209,7 +261,7 @@ func (d distroSource) ecosystemsFor(name string) []string {
 const coveredReleaseFindings = 5
 
 func (d distroSource) probes() []osv.PackageQuery {
-	if d.release == "" || d.amazon {
+	if d.release == "" || rpmadv.Has(d.release) {
 		return nil
 	}
 	version := "0"
@@ -239,10 +291,18 @@ type distroPackage struct {
 	source        string
 	sourceEVR     string
 	module        string // the rpm module stream, "nodejs:20"
+	epel          string // the ecosystem, for one that can only be EPEL's
+	orEPEL        string // and for one that may be
 }
 
 func (p distroPackage) keys(d distroSource) []pkgKey {
+	if p.epel != "" {
+		return []pkgKey{{p.epel, p.source, p.sourceEVR}}
+	}
 	var out []pkgKey
+	if p.orEPEL != "" {
+		out = append(out, pkgKey{p.orEPEL, p.source, p.sourceEVR})
+	}
 	for _, e := range d.ecosystemsFor(p.name) {
 		if d.source {
 			out = append(out, pkgKey{e, p.source, p.sourceEVR})
@@ -258,8 +318,9 @@ func (p distroPackage) keys(d distroSource) []pkgKey {
 func modular(version string) bool { return strings.Contains(version, ".module") }
 
 // distroPackages prepares a host's or an image's packages. reason is why some
-// of them cannot be looked up.
-func distroPackages(d distroSource, apps []proto.InstalledApp) (out []distroPackage, reason string) {
+// of the distribution's cannot be looked up, and others names the ones from
+// vendors that nothing covers.
+func distroPackages(d distroSource, apps []proto.InstalledApp) (out []distroPackage, reason, others string) {
 	if !d.rpm {
 		for _, app := range apps {
 			if app.Name == "" || app.Version == "" || kernelBuildOnly(app) {
@@ -268,7 +329,7 @@ func distroPackages(d distroSource, apps []proto.InstalledApp) (out []distroPack
 			source, version := scanSource(app)
 			out = append(out, distroPackage{name: app.Name, version: app.Version, evr: app.Version, source: source, sourceEVR: version})
 		}
-		return out, ""
+		return out, "", ""
 	}
 	// rpm does not record the epoch of the source package, and one built from
 	// it can have its own: perl is 4:5.32.1, perl-Errno from the same source
@@ -283,12 +344,24 @@ func distroPackages(d distroSource, apps []proto.InstalledApp) (out []distroPack
 			epochs[app.Source+"\x00"+v+"-"+r] = e
 		}
 	}
+	// Oracle builds EPEL's packages again, and signs them as its own.
+	oracleEPEL := d.oracleEPEL != "" && slices.ContainsFunc(apps, func(a proto.InstalledApp) bool { return strings.HasPrefix(a.Name, "oracle-epel-release-") })
 	unknown := 0
+	vendors := map[string][]string{}
 	for _, app := range apps {
 		if app.Name == "" || app.Version == "" || rpmKernelBuildOnly(app.Name, app.Source) {
 			continue
 		}
-		if app.Publisher != "" && !pkgdb.DistributionVendor(app.Publisher) {
+		epel := ""
+		switch vendor := strings.ToLower(app.Publisher); {
+		case d.epel != "" && strings.HasPrefix(vendor, fedoraVendor):
+			epel = d.epel
+		case d.release == "": // nothing covers its own, which is said once
+			continue
+		case vendor != "" && !pkgdb.DistributionVendor(vendor) && (d.vendor == "" || !strings.HasPrefix(vendor, d.vendor)):
+			if v := cleanLabel(app.Publisher, 60); !slices.Contains(vendors[v], app.Name) {
+				vendors[v] = append(vendors[v], app.Name)
+			}
 			continue
 		}
 		if modular(app.Version) && app.Module == "" {
@@ -299,7 +372,10 @@ func distroPackages(d distroSource, apps []proto.InstalledApp) (out []distroPack
 		if app.Epoch != "" {
 			e = app.Epoch
 		}
-		p := distroPackage{name: app.Name, version: app.Version, evr: joinEVR(e, v, r), source: app.Name, module: app.Module}
+		p := distroPackage{name: app.Name, version: app.Version, evr: joinEVR(e, v, r), source: app.Name, module: app.Module, epel: epel}
+		if oracleEPEL {
+			p.orEPEL = d.oracleEPEL
+		}
 		p.sourceEVR = p.evr
 		if app.Source != "" && app.SourceVersion != "" {
 			_, sv, sr := rpmver.Split(app.SourceVersion)
@@ -313,7 +389,55 @@ func distroPackages(d distroSource, apps []proto.InstalledApp) (out []distroPack
 	if unknown > 0 {
 		reason = fmt.Sprintf("%d of its packages are from module streams, which agents before 1.13.0 do not name, so they are not matched.", unknown)
 	}
-	return out, reason
+	return out, reason, otherVendors(vendors)
+}
+
+// otherVendors is the sentence about packages that no source covers.
+func otherVendors(vendors map[string][]string) string {
+	if len(vendors) == 0 {
+		return ""
+	}
+	total := 0
+	names := slices.SortedFunc(maps.Keys(vendors), func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(vendors[b]), len(vendors[a])), strings.Compare(a, b))
+	})
+	const shown = 3
+	var parts []string
+	for i, v := range names {
+		packages := vendors[v]
+		if total += len(packages); i >= shown {
+			continue
+		}
+		slices.Sort(packages)
+		list := strings.Join(packages[:min(len(packages), shown)], ", ")
+		if more := len(packages) - shown; more > 0 {
+			list += fmt.Sprintf(" and %d more", more)
+		}
+		parts = append(parts, v+" ("+list+")")
+	}
+	if more := len(names) - shown; more > 0 {
+		parts = append(parts, fmt.Sprintf("%d more", more))
+	}
+	are := "packages are"
+	if total == 1 {
+		are = "package is"
+	}
+	return fmt.Sprintf("%d installed %s not matched, because no source covers the vendor: %s.", total, are, strings.Join(parts, ", "))
+}
+
+// epelUnmatched is why packages from EPEL were not looked up, "" when they
+// were or there are none.
+func epelUnmatched(packages []distroPackage, covered map[string]bool) string {
+	n := 0
+	for _, p := range packages {
+		if p.epel != "" && !covered[p.epel] || p.orEPEL != "" && !covered[p.orEPEL] {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return "Its packages from EPEL are not matched yet: Fedora's advisories have not been fetched so far. The first time takes some minutes."
 }
 
 func joinEVR(epoch, version, release string) string {
@@ -333,8 +457,8 @@ func rpmKernelBuildOnly(name, source string) bool {
 }
 
 var (
-	rpmKernelSourceRe = regexp.MustCompile(`^kernel[0-9.]*(-(rt|64k|default|default-base|azure|source|source-rt|source-azure|syms))?$`)
-	rpmKernelRe       = regexp.MustCompile(`^kernel[0-9.]*(-(rt|64k|rt-64k|default|default-base|azure))?(-core)?$`)
+	rpmKernelSourceRe = regexp.MustCompile(`^kernel[0-9.]*(-(rt|64k|uek|default|default-base|azure|source|source-rt|source-azure|syms|headers|tools))?$`)
+	rpmKernelRe       = regexp.MustCompile(`^kernel[0-9.]*(-(rt|64k|rt-64k|uek|default|default-base|azure))?(-core)?$`)
 )
 
 // runningKernelOnly drops the kernels an rpm host keeps installed beside the
@@ -525,31 +649,95 @@ func rhelStreamFixes(ctx context.Context, needs map[pkgKey]string, details func(
 	return out, nil
 }
 
-// --- Amazon --------------------------------------------------------------------
+// --- advisories the distributions publish themselves -------------------------
 
-const amazonAdvisoriesAge = 24 * time.Hour
+const (
+	// feedTimeout bounds one source's advisories. Fedora's take minutes the
+	// first time, some twenty seconds for each hundred.
+	feedTimeout = 40 * time.Minute
+	// feedWait is how long a scan waits for them. What takes longer is
+	// matched by a scan of its own. A proxy in front of the console may cut a
+	// request off after 100 seconds, and Scan now is one.
+	feedWait = 60 * time.Second
+	// feedOld is when advisories that could not be fetched again no longer
+	// show what is known.
+	feedOld = 7 * 24 * time.Hour
+)
 
-// amazonFindings answers the queries under Amazon's release from its own
-// advisories, fetched when something in the fleet runs it.
-func (s *Server) amazonFindings(ctx context.Context, keys []pkgKey) (map[pkgKey][]string, map[string]store.VulnDetail) {
-	if s.alas.Age() > amazonAdvisoriesAge {
-		rctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-		if err := s.alas.Refresh(rctx); err != nil {
-			s.logger.Warn("refreshing Amazon Linux's advisories failed", "error", err)
+// refreshFeeds fetches the advisories the given ecosystems need, unless they
+// are from the last day.
+func (s *Server) refreshFeeds(ctx context.Context, ecosystems []string) {
+	var waits []<-chan struct{}
+	seen := map[string]bool{}
+	for _, e := range ecosystems {
+		for _, name := range rpmadv.Feeds(e) {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			stale, err := s.rpmAdvisories.Stale(ctx, name)
+			if err != nil {
+				s.logger.Warn("reading stored advisories failed", "source", name, "error", err)
+			}
+			done := make(chan struct{})
+			if running, busy := s.feedRefreshes.LoadOrStore(name, done); busy {
+				waits = append(waits, running.(chan struct{}))
+				continue
+			}
+			if !stale {
+				s.feedRefreshes.Delete(name)
+				close(done) // another scan may have found it meanwhile
+				continue
+			}
+			waits = append(waits, done)
+			go func() {
+				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), feedTimeout)
+				defer cancel()
+				started := time.Now()
+				err := s.rpmAdvisories.Refresh(rctx, name)
+				if err != nil {
+					s.logger.Warn("refreshing a distribution's advisories failed", "source", name, "error", err)
+				}
+				s.feedRefreshes.Delete(name)
+				close(done)
+				if err == nil && time.Since(started) >= feedWait {
+					s.requestVulnScan()
+				}
+			}()
 		}
-		cancel()
 	}
+	deadline := time.NewTimer(feedWait)
+	defer deadline.Stop()
+	for _, done := range waits {
+		select {
+		case <-done:
+		case <-deadline.C:
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// feedFindings answers the queries that are not for OSV.
+func (s *Server) feedFindings(keys []pkgKey) (map[pkgKey][]string, map[string]store.VulnDetail) {
 	ids, details := map[pkgKey][]string{}, map[string]store.VulnDetail{}
 	none := ""
 	for _, k := range keys {
-		for _, f := range s.alas.Lookup(k.name, k.version) {
-			ids[k] = append(ids[k], f.ID)
+		for _, f := range s.rpmAdvisories.Lookup(k.ecosystem, k.name, k.version) {
+			if !slices.Contains(ids[k], f.ID) {
+				ids[k] = append(ids[k], f.ID)
+			}
 			d, ok := details[f.ID]
 			if !ok {
 				d = store.VulnDetail{VulnID: f.ID, Severity: f.Severity, Summary: f.Summary, CVEIDs: f.CVEIDs, UbuntuPriority: &none}
 			}
-			if a := (store.VulnAffected{Ecosystem: k.ecosystem, Name: k.name, Fixed: f.Fixed}); !slices.ContainsFunc(d.Affected, func(x store.VulnAffected) bool {
-				return x.Name == a.Name && x.Fixed == a.Fixed
+			a := store.VulnAffected{Ecosystem: k.ecosystem, Name: k.name, Fixed: f.Fixed}
+			if f.Module != "" {
+				a.Modules = []string{f.Module}
+			}
+			if !slices.ContainsFunc(d.Affected, func(x store.VulnAffected) bool {
+				return x.Ecosystem == a.Ecosystem && x.Name == a.Name && x.Fixed == a.Fixed && slices.Equal(x.Modules, a.Modules)
 			}) {
 				d.Affected = append(d.Affected, a)
 			}
@@ -559,4 +747,46 @@ func (s *Server) amazonFindings(ctx context.Context, keys []pkgKey) (map[pkgKey]
 	return ids, details
 }
 
-func amazonAdvisory(id string) bool { return strings.HasPrefix(id, "ALAS") }
+// unknownKernelLine names a kernel of Oracle's own that no advisory is about.
+func (s *Server) unknownKernelLine(d distroSource, packages []distroPackage) string {
+	for _, p := range packages {
+		if p.epel == "" && !s.rpmAdvisories.KernelLine(d.release, p.name, p.evr) {
+			return "Its kernel " + p.version + " is not matched: Oracle's advisories have nothing about that version line."
+		}
+	}
+	return ""
+}
+
+// feedNotes says which of the advisories a host or image needs are old.
+func (s *Server) feedNotes(d distroSource, packages []distroPackage) string {
+	notes := []string{}
+	add := func(ecosystem string) {
+		if n := s.feedNote(ecosystem); n != "" && !slices.Contains(notes, n) {
+			notes = append(notes, n)
+		}
+	}
+	add(d.release)
+	for _, p := range packages {
+		add(p.epel)
+		add(p.orEPEL)
+	}
+	return strings.Join(notes, " ")
+}
+
+// feedNote says what is wrong with an ecosystem's advisories, "" for nothing.
+func (s *Server) feedNote(ecosystem string) string {
+	if !rpmadv.Has(ecosystem) || !s.rpmAdvisories.Loaded(ecosystem) {
+		return ""
+	}
+	if at := s.rpmAdvisories.FetchedAt(ecosystem); time.Since(at) > feedOld {
+		return "The advisories for " + ecosystemLabel(ecosystem) + " could not be updated since " + at.Format("2006-01-02") + ", so newer ones are missing."
+	}
+	return ""
+}
+
+func ecosystemLabel(ecosystem string) string {
+	name, _, _ := strings.Cut(ecosystem, ":")
+	return name
+}
+
+func epelAdvisory(id string) bool { return strings.HasPrefix(id, "FEDORA-EPEL-") }

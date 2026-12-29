@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -61,6 +62,9 @@ func subscribeEvents(channel, query string) (*eventSubscription, error) {
 		return nil, err
 	}
 	ch, _ := windows.UTF16PtrFromString(channel)
+	if strings.HasPrefix(query, "<") {
+		ch = nil // a query list names its channel
+	}
 	q, _ := windows.UTF16PtrFromString(query)
 	h, _, callErr := procEvtSubscribe.Call(0, uintptr(signal), uintptr(unsafe.Pointer(ch)), uintptr(unsafe.Pointer(q)),
 		0, 0, 0, evtSubscribeToFutureEvents)
@@ -93,9 +97,8 @@ func (s *eventSubscription) wait(ctx context.Context, timeout time.Duration) boo
 }
 
 // drain reads every event waiting on the subscription, up to max, and
-// renders each.
-func (s *eventSubscription) drain(max int) ([]winEvent, error) {
-	var out []winEvent
+// renders each. skipped is how many more there were.
+func (s *eventSubscription) drain(max int) (out []winEvent, skipped int, err error) {
 	handles := make([]uintptr, 64)
 	for len(out) < max {
 		var returned uint32
@@ -104,9 +107,9 @@ func (s *eventSubscription) drain(max int) ([]winEvent, error) {
 		if r == 0 {
 			if errors.Is(err, windows.ERROR_NO_MORE_ITEMS) || errors.Is(err, windows.ERROR_INVALID_OPERATION) {
 				windows.ResetEvent(s.signal)
-				return out, nil
+				return out, 0, nil
 			}
-			return out, err
+			return out, 0, err
 		}
 		for _, h := range handles[:returned] {
 			if ev, err := renderEvent(h); err == nil {
@@ -123,8 +126,9 @@ func (s *eventSubscription) drain(max int) ([]winEvent, error) {
 			uintptr(unsafe.Pointer(&returned)))
 		if r == 0 {
 			windows.ResetEvent(s.signal)
-			return out, nil
+			return out, skipped, nil
 		}
+		skipped += int(returned)
 		for _, h := range handles[:returned] {
 			procEvtClose.Call(h)
 		}

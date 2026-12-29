@@ -149,25 +149,25 @@ func valueLabel(name string) string {
 // to poll all three, which on a two-core server was most of the agent's
 // constant CPU (winevent_windows.go).
 func (r *recorder) windowsEventLoop(ctx context.Context) {
-	go r.followChannel(ctx, "Security",
-		"*[System[(EventID=4624 or EventID=4625 or EventID=4648)]]",
-		func(e winEvent) {
+	go r.followChannel(ctx, channelFollow{channel: "Security",
+		query: "*[System[(EventID=4624 or EventID=4625 or EventID=4648)]]",
+		handle: func(e winEvent) {
 			d := e.Data
 			if ev, ok := logonFromSecurity(e.ID, e.At.Format(time.RFC3339Nano), d["TargetUserName"], d["TargetDomainName"], d["LogonType"],
 				d["IpAddress"], d["ProcessName"], d["Status"], d["SubStatus"], d["SubjectUserName"]); ok {
 				r.emit(ev)
 			}
-		}, nil)
-	go r.followChannel(ctx, "Microsoft-Windows-Sysmon/Operational",
-		"*[System[(EventID=3 or EventID=12 or EventID=13 or EventID=14 or EventID=22)]]",
-		func(e winEvent) {
+		}})
+	go r.followChannel(ctx, channelFollow{channel: "Microsoft-Windows-Sysmon/Operational",
+		query: "*[System[(EventID=3 or EventID=12 or EventID=13 or EventID=14 or EventID=22)]]",
+		handle: func(e winEvent) {
 			if ev, ok := eventFromSysmon(e.ID, e.At.Format(time.RFC3339Nano), e.Data); ok {
 				r.emit(ev)
 			}
-		}, func() {
+		}, opened: func() {
 			r.setSource("registry", "regpoll+sysmon")
 			r.setSource("dns", "dnscache+sysmon")
-		})
+		}})
 	r.dnsCacheLoop(ctx)
 }
 
@@ -175,15 +175,27 @@ func (r *recorder) windowsEventLoop(ctx context.Context) {
 // is skipped rather than queued (see drain).
 const recorderEventsPerWake = 500
 
-// followChannel subscribes to channel and hands each matching event to
+// channelFollow is one channel to follow. Only handle is required.
+type channelFollow struct {
+	channel, query string
+	handle         func(winEvent)
+	opened         func()
+	failed         func(error) // the channel could not be opened
+	skipped        func(int)   // events of a burst that were not read
+}
+
+// followChannel subscribes to a channel and hands each matching event to
 // handle as it arrives. A channel that does not exist yet (Sysmon not
 // installed) or a subscription that breaks (the event log service
 // restarting) is retried every few minutes; opened runs once it is open.
-func (r *recorder) followChannel(ctx context.Context, channel, query string, handle func(winEvent), opened func()) {
-	warned := false
+func (r *recorder) followChannel(ctx context.Context, f channelFollow) {
+	channel, warned := f.channel, false
 	for ctx.Err() == nil {
-		sub, err := subscribeEvents(channel, query)
+		sub, err := subscribeEvents(channel, f.query)
 		if err != nil {
+			if f.failed != nil {
+				f.failed(err)
+			}
 			if !errors.Is(err, errEvtChannelNotFound) && !warned {
 				r.agent.logger.Warn("event log subscription failed; retrying", "channel", channel, "error", err)
 				warned = true
@@ -196,8 +208,8 @@ func (r *recorder) followChannel(ctx context.Context, channel, query string, han
 			continue
 		}
 		warned = false
-		if opened != nil {
-			opened()
+		if f.opened != nil {
+			f.opened()
 		}
 		for ctx.Err() == nil {
 			// The timeout only bounds how long a cancelled ctx goes
@@ -205,9 +217,12 @@ func (r *recorder) followChannel(ctx context.Context, channel, query string, han
 			if !sub.wait(ctx, 30*time.Second) {
 				continue
 			}
-			events, err := sub.drain(recorderEventsPerWake)
+			events, skipped, err := sub.drain(recorderEventsPerWake)
 			for _, e := range events {
-				handle(e)
+				f.handle(e)
+			}
+			if skipped > 0 && f.skipped != nil {
+				f.skipped(skipped)
 			}
 			if err != nil {
 				r.agent.logger.Warn("event log subscription broke; reopening", "channel", channel, "error", err)

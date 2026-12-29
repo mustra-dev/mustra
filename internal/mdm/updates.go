@@ -17,9 +17,8 @@ import (
 // Apple deprecated these commands in macOS 26 and removed them in macOS 27
 // (mdm/commands/system.update.*.yaml), where only the declarative
 // configuration com.apple.configuration.softwareupdate.enforcement.specific
-// is left. This server does not speak declarative management, so a Mac on 27
-// or later cannot be updated from here. At the other end, all but the list
-// need a supervised Mac, which a user-approved enrollment makes a Mac from
+// is left (declarative.go). At the other end, all but the list need a
+// supervised Mac, which a user-approved enrollment makes a Mac from
 // macOS 11 on.
 const (
 	updatesFirstMajor   = 11
@@ -61,7 +60,7 @@ func UpdatesSupported(osVersion string) error {
 	case major < updatesFirstMajor:
 		return fmt.Errorf("this Mac runs macOS %s; updating through MDM needs macOS 11 or later", osVersion)
 	case major >= updatesRemovedMajor:
-		return fmt.Errorf("this Mac runs macOS %s, and Apple removed the MDM update commands in macOS 27; mustra cannot update it this way yet", osVersion)
+		return fmt.Errorf("this Mac runs macOS %s, and Apple removed the MDM update commands in macOS 27; set a deadline for the update instead", osVersion)
 	}
 	return nil
 }
@@ -302,6 +301,9 @@ func sameVersion(a, b string) bool {
 	trim := func(v string) string { return strings.TrimSuffix(strings.TrimSpace(v), ".0") }
 	return a != "" && trim(a) == trim(b)
 }
+
+// ErrorChainText is the Mac's reason in a command's stored error chain.
+func ErrorChainText(raw json.RawMessage) string { return chainText(raw) }
 
 // chainText is an error chain's first description, from a command's stored
 // chain or from inside an UpdateResults entry.

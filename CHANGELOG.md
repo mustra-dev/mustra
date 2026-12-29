@@ -4,6 +4,63 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.19.0 — 2026-12-29
+
+Server 1.19.0 and agents 1.14.0. Update the server first, then agents when it suits you; each item says what
+needs agent 1.14.0. An older agent keeps working.
+`nats.conf` does not change. The server updates its database itself on start.
+
+### Added
+- **Sigma rules on Windows event logs and Linux auditd** (agent 1.14.0). Rules with a logsource `service` such as
+  `security`, `system`, `powershell`, `sysmon`, `windefend` or `auditd`, and the categories `ps_script`, `image_load`,
+  `process_access`, `pipe_created` and others that come from PowerShell or Sysmon, are no longer refused. The endpoints
+  read the logs these rules name and send only the events that match one; without such a rule no log is read. Threat
+  Response → Rules shows how many endpoints follow them and which logs they do not have, and Live Activity has a list
+  of the matches. A record of an audit event also has the fields of its SYSCALL, CWD and PROCTITLE records, so a rule on
+  a command can say, and a finding shows, which account ran it. A user who cannot manage every endpoint cannot save
+  such a rule.
+- **Sigma rules on the Linux system log** (agent 1.14.0): the services `sshd`, `sudo`, `cron`, `auth`, `syslog`,
+  `clamav` and `vsftpd`, from the systemd journal or the text logs where there is none. The address and account of SSH
+  sign-ins, the parts of a `sudo` line and PAM's messages are fields of their own, so `count() by src_ip > 10` works.
+  Keyword lists with `'|all'` work in every Sigma rule.
+- **Sigma rules that count endpoints across the fleet**: `count(Computer) by IpAddress > 5`, or a `value_count`
+  correlation on `Computer`, fires when that many different endpoints had a matching event, and lists them. It was
+  refused before. Works with agents of any version for the events they already send.
+- **Rows from nested JSON arrays in custom sensors.** The row path `hosts[].disks[]` gives a row for each disk of each
+  host, and a field path such as `../name` takes a value from the level above. Works with every agent; a sensor used in
+  a package's checks needs agent 1.14.0 for it.
+- **Update deadlines** in Apple MDM, for supervised Macs on macOS 14 and later, and the only way on macOS 27. Choose a
+  macOS version and a date on the Mac's clock; macOS reminds the person until then, and at the deadline restarts and
+  installs it. The Mac's page shows whether the Mac accepted it and how it stands, and you can change it or take it
+  back, under your approval policies. From macOS 14 on this is offered in place of the update command. It uses Apple's
+  declarative device management, which mustra turns on when the first deadline is set.
+- **Update deadlines for several Macs at once**: the Macs of a computer group, or ones you choose. A preview shows which
+  would restart, each on its own clock, and which are left out and why. It is done once for the Macs in the preview;
+  a Mac that joins the group later gets no deadline. Changing and withdrawing work the same way.
+- **Deadlines are checked against the versions Apple offers.** The server fetches Apple's public list once a day while
+  Apple MDM is on (allow `gdmf.apple.com`), suggests versions from it, refuses one Apple does not offer to that Mac
+  unless you insist, and marks a deadline whose version Apple has dropped. Without the list, deadlines still work and
+  are said to be unchecked.
+- **macOS update settings** in Apple MDM, for supervised Macs on macOS 15 and later: hide new versions for up to 90 days,
+  automatic downloads and installs, and how often macOS reminds of a deadline. For one Mac or several.
+- **Vulnerabilities of Oracle Linux 8, 9 and 10, of Fedora, and of packages from EPEL** on Red Hat Enterprise Linux,
+  Rocky Linux, AlmaLinux, CentOS and Oracle Linux, on endpoints (agent 1.13.0) and in container images. Oracle's
+  advisories come from yum.oracle.com and Fedora's from bodhi.fedoraproject.org, asked at most once a day and only
+  while something in the fleet needs them. The first time, Fedora's take several minutes; a scan follows by itself.
+- **Packages of vendors that nothing covers are named** on the endpoint and the image, Docker's for example, instead
+  of being left out silently. CentOS Stream's own packages stay unmatched: CentOS publishes no security advisories.
+- **A finding links to its advisory** at the distribution, from its details under Vulnerabilities.
+- **Fedora releases past their end of life** are marked under Levels, as for other distributions.
+
+### Changed
+- The advisories of Amazon Linux 2023 are kept across restarts, and an endpoint says when they could not be updated
+  for a week.
+
+### Fixed
+- **SSH sign-ins on systems with OpenSSH 9.8 or later** (Debian 13, Fedora 41, current RHEL 9 and others) appear in Live
+  Activity and reach detection rules again (agent 1.14.0). A process of another name reports them there, which the
+  agent did not look for. User names with spaces are read in full too.
+
 ## 1.18.0 — 2026-12-29
 
 Server 1.18.0 and agents 1.13.0. Update the server first, then agents when it suits you; each item says what

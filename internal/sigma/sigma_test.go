@@ -2,6 +2,7 @@ package sigma
 
 import (
 	"encoding/base64"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -162,8 +163,8 @@ func TestRefusals(t *testing.T) {
 		line, col int
 		msg       string
 	}{
-		{"title: t\nlogsource:\n  category: process_access\ndetection:\n  sel:\n    Image: x\n  condition: sel\n", 3, 13, "does not collect logsource category \"process_access\""},
-		{"title: t\nlogsource:\n  product: linux\n  service: auditd\ndetection:\n  sel:\n    a: x\n  condition: sel\n", 4, 12, "service \"auditd\""},
+		{"title: t\nlogsource:\n  category: antivirus\ndetection:\n  sel:\n    Image: x\n  condition: sel\n", 3, 13, "does not collect logsource category \"antivirus\""},
+		{"title: t\nlogsource:\n  product: linux\n  service: cups\ndetection:\n  sel:\n    a: x\n  condition: sel\n", 4, 12, "service \"cups\" of linux"},
 		{"title: t\nlogsource:\n  product: linux\ndetection:\n  sel:\n    a: x\n  condition: sel\n", 3, 3, "logsource needs a category"},
 		{"title: t\nlogsource:\n  category: registry_set\n  product: linux\ndetection:\n  sel:\n    TargetObject: x\n  condition: sel\n", 4, 12, "only on windows"},
 		{"title: t\nlogsource:\n  category: process_creation\n  product: aws\ndetection:\n  sel:\n    Image: x\n  condition: sel\n", 4, 12, "not an operating system"},
@@ -200,7 +201,7 @@ func TestRefusals(t *testing.T) {
 }
 
 func TestErrorsInLaterDocumentsCarryFileLines(t *testing.T) {
-	src := testRule + "---\ntitle: broken\nlogsource:\n  category: image_load\ndetection:\n  sel:\n    Image: x\n  condition: sel\n"
+	src := testRule + "---\ntitle: broken\nlogsource:\n  category: antivirus\ndetection:\n  sel:\n    Image: x\n  condition: sel\n"
 	rules, errs := Parse(src)
 	if len(rules) != 1 || len(errs) != 1 {
 		t.Fatalf("%d rules %v", len(rules), errs)
@@ -217,8 +218,17 @@ func TestDocumentedMappingCoversCategories(t *testing.T) {
 			t.Errorf("Categories[%s] disagrees with the evaluator", d.Category)
 		}
 	}
-	if len(Categories) != len(categories)-1 { // "dns" is an alias of dns_query
-		t.Errorf("%d documented, %d supported", len(Categories), len(categories))
+	services := 0
+	for _, d := range Services {
+		if d.Category {
+			services++
+			if c := categories[d.Name]; c.kind != KindLog || !slices.Equal(c.ops, d.Channels) || !slices.Equal(c.ids, d.EventIDs) {
+				t.Errorf("Services[%s] disagrees with the evaluator", d.Name)
+			}
+		}
+	}
+	if len(Categories)+services != len(categories)-1 { // "dns" is an alias of dns_query
+		t.Errorf("%d documented, %d supported", len(Categories)+services, len(categories))
 	}
 }
 
@@ -227,6 +237,7 @@ func FuzzParse(f *testing.F) {
 	f.Add(countRule)
 	f.Add(correlationRules)
 	f.Add(temporalRules)
+	f.Add(sprayRule)
 	f.Fuzz(func(t *testing.T, src string) {
 		rules, _ := Parse(src)
 		for _, r := range rules {

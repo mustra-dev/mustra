@@ -1,6 +1,7 @@
 package server
 
-// macOS software updates through MDM commands: what a Mac offers, sending
+// macOS software updates through MDM commands (updates with a deadline are
+// mdm_declarative.go): what a Mac offers, sending
 // one, and following it until the Mac reports the new version. Which macOS
 // versions take the commands is internal/mdm/updates.go.
 
@@ -8,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/mdm"
@@ -22,10 +24,23 @@ const (
 	mdmUpdateAsk = 4 * time.Hour
 )
 
+// Ways to install macOS on a Mac (mdmUpdatesView.Offer), and the install
+// action an update with a deadline is listed under.
+const (
+	mdmOfferDeadline  = "deadline"
+	mdmOfferCommand   = "command"
+	mdmActionDeadline = "Deadline"
+)
+
 // mdmUpdateRequest is a macOS update somebody asked for and how it stands.
 type mdmUpdateRequest struct {
-	CommandUUID   string    `json:"command_uuid"`
-	ProductKey    string    `json:"product_key"`
+	// CommandUUID and ProductKey are set for one sent as a command,
+	// DeclarationID and Deadline (the Mac's local time) for one set with a
+	// deadline.
+	CommandUUID   string    `json:"command_uuid,omitempty"`
+	ProductKey    string    `json:"product_key,omitempty"`
+	DeclarationID string    `json:"declaration_id,omitempty"`
+	Deadline      string    `json:"deadline,omitempty"`
 	Name          string    `json:"name"`
 	Version       string    `json:"version"`
 	InstallAction string    `json:"install_action"`
@@ -43,11 +58,17 @@ type mdmUpdatesView struct {
 	// Available is the Mac's last answer to AvailableOSUpdates.
 	Available   []mdm.AvailableUpdate `json:"available"`
 	AvailableAt *time.Time            `json:"available_at,omitempty"`
-	// Requested holds the newest request for each update, newest first. Its
-	// state is waiting, cancelled, failed, accepted, downloading,
-	// downloaded, installing, installed, or gone (the Mac no longer offers
-	// it: installed, or replaced by a newer one).
+	// Requested holds the newest command for each update, and the updates
+	// set with a deadline, newest first. The state is waiting, cancelled,
+	// failed, accepted, downloading, downloaded, installing, installed, gone
+	// (the Mac no longer offers it: installed, or replaced by a newer one),
+	// and for a deadline also withdrawn or replaced.
 	Requested []mdmUpdateRequest `json:"requested"`
+	// Offer is how the console offers to install macOS itself on this Mac:
+	// deadline, command, or empty when neither works.
+	Offer string `json:"offer"`
+	// Declarative is about update deadlines.
+	Declarative mdmDeclarativeView `json:"declarative"`
 }
 
 func (s *Server) mdmUpdatesView(ctx context.Context, dev *store.MDMDevice) (mdmUpdatesView, error) {
@@ -72,6 +93,20 @@ func (s *Server) mdmUpdatesView(ctx context.Context, dev *store.MDMDevice) (mdmU
 			InstallAction: p.InstallAction, RequestedBy: c.RequestedBy, RequestedAt: c.CreatedAt,
 			UpdateProgress: mdm.ProgressOf(mdm.UpdateAttempt{Params: c.Params, State: c.State, SentAt: c.SentAt, Result: c.Result, ErrorChain: c.ErrorChain}, reports)})
 	}
+	var declared []mdmUpdateRequest
+	if v.Declarative, declared, err = s.mdmDeclarativeView(ctx, dev, v.Available); err != nil {
+		return v, err
+	}
+	v.Requested = append(v.Requested, declared...)
+	slices.SortStableFunc(v.Requested, func(a, b mdmUpdateRequest) int { return b.RequestedAt.Compare(a.RequestedAt) })
+	// Where both work, the deadline: it is the one Apple keeps, and the
+	// command stays for a Mac that refuses declarative management.
+	switch state := v.Declarative.State; {
+	case state != ddmUnsupported && (state != ddmFailed || !v.Supported):
+		v.Offer = mdmOfferDeadline
+	case v.Supported:
+		v.Offer = mdmOfferCommand
+	}
 	return v, nil
 }
 
@@ -79,6 +114,12 @@ func (s *Server) mdmUpdatesView(ctx context.Context, dev *store.MDMDevice) (mdmU
 // fills in what the Mac calls the update. Only an update the Mac listed can
 // be sent, so nobody approves a product key they cannot read.
 func mdmCheckUpdate(dev *store.MDMDevice, requestType string, p *mdm.CommandParams) error {
+	if requestType == mdm.CmdDeclarativeManagement {
+		if err := mdmDeclarativeSupported(dev); err != nil {
+			return httpError{http.StatusConflict, err.Error()}
+		}
+		return nil
+	}
 	if err := mdm.UpdatesSupported(dev.OSVersion); err != nil {
 		return httpError{http.StatusConflict, err.Error()}
 	}
@@ -118,7 +159,8 @@ func (s *Server) mdmFollowUpdates(ctx context.Context) {
 		}
 		open := false
 		for _, u := range v.Requested {
-			open = open || !mdm.UpdateSettled(u.State) && now.Sub(u.RequestedAt) < mdmUpdateFollow
+			// The Mac reports on a deadline by itself.
+			open = open || u.CommandUUID != "" && !mdm.UpdateSettled(u.State) && now.Sub(u.RequestedAt) < mdmUpdateFollow
 		}
 		if !open {
 			continue

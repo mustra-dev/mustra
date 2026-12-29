@@ -53,6 +53,9 @@ type ContainerImageContent struct {
 	PackagesUnmatched bool
 	// UnmatchedReason is why they, or some of them, were not.
 	UnmatchedReason string
+	// EPELUnmatched is why its packages from EPEL were not, and OtherVendors
+	// names the ones whose vendor no source covers.
+	EPELUnmatched, OtherVendors string
 	// MatchedAt is when the vulnerability scan last looked it up; nil before
 	// the first time.
 	MatchedAt *time.Time
@@ -140,7 +143,7 @@ func (s *Store) ListContainerImages(ctx context.Context, agentID string) ([]Cont
 	rows, err := s.pool.Query(ctx, `
 SELECT i.id, i.agent_id, i.engine, i.engine_user, i.image_id, i.names, i.containers, i.read_at, i.incomplete, i.changed, i.content_id,
        c.id, c.os_id, c.os_version, c.os_name, jsonb_array_length(c.packages), jsonb_array_length(c.components),
-       jsonb_array_length(jsonb_path_query_array(c.components, '$[*] ? (@.ecosystem == "Conda")')), c.packages_unmatched, c.unmatched_reason, c.matched_at
+       jsonb_array_length(jsonb_path_query_array(c.components, '$[*] ? (@.ecosystem == "Conda")')), c.packages_unmatched, c.unmatched_reason, c.epel_unmatched, c.other_vendors, c.matched_at
 FROM container_images i JOIN container_image_contents c ON c.id = i.content_id
 WHERE $1 = '' OR i.agent_id = $1 ORDER BY i.id`, agentID)
 	if err != nil {
@@ -150,7 +153,7 @@ WHERE $1 = '' OR i.agent_id = $1 ORDER BY i.id`, agentID)
 		var im ContainerImage
 		c := &im.Content
 		err := row.Scan(&im.ID, &im.AgentID, &im.Engine, &im.EngineUser, &im.ImageID, &im.Names, &im.Containers, &im.ReadAt, &im.Incomplete, &im.Changed, &im.ContentID,
-			&c.ID, &c.OSID, &c.OSVersion, &c.OSName, &c.PackageCount, &c.ComponentCount, &c.OnlyListed, &c.PackagesUnmatched, &c.UnmatchedReason, &c.MatchedAt)
+			&c.ID, &c.OSID, &c.OSVersion, &c.OSName, &c.PackageCount, &c.ComponentCount, &c.OnlyListed, &c.PackagesUnmatched, &c.UnmatchedReason, &c.EPELUnmatched, &c.OtherVendors, &c.MatchedAt)
 		return im, err
 	})
 }
@@ -158,14 +161,14 @@ WHERE $1 = '' OR i.agent_id = $1 ORDER BY i.id`, agentID)
 // ListImageContents returns what is in the images in use, or only in the ones
 // with the given IDs when ids is not nil.
 func (s *Store) ListImageContents(ctx context.Context, ids []int64) ([]ContainerImageContent, error) {
-	rows, err := s.pool.Query(ctx, `SELECT c.id, c.os_id, c.os_version, c.os_name, c.packages, c.components, c.packages_unmatched, c.unmatched_reason, c.matched_at FROM container_image_contents c
+	rows, err := s.pool.Query(ctx, `SELECT c.id, c.os_id, c.os_version, c.os_name, c.packages, c.components, c.packages_unmatched, c.unmatched_reason, c.epel_unmatched, c.other_vendors, c.matched_at FROM container_image_contents c
 WHERE ($1::bigint[] IS NULL OR c.id = ANY($1)) AND EXISTS (SELECT 1 FROM container_images i WHERE i.content_id = c.id) ORDER BY c.id`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list container image contents: %w", err)
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ContainerImageContent, error) {
 		var c ContainerImageContent
-		err := row.Scan(&c.ID, &c.OSID, &c.OSVersion, &c.OSName, &c.Packages, &c.Components, &c.PackagesUnmatched, &c.UnmatchedReason, &c.MatchedAt)
+		err := row.Scan(&c.ID, &c.OSID, &c.OSVersion, &c.OSName, &c.Packages, &c.Components, &c.PackagesUnmatched, &c.UnmatchedReason, &c.EPELUnmatched, &c.OtherVendors, &c.MatchedAt)
 		c.PackageCount, c.ComponentCount = len(c.Packages), len(c.Components)
 		return c, err
 	})
@@ -184,16 +187,25 @@ type ImageVulnerability struct {
 	FixedVersion     string // for the image's own release, when known
 }
 
+// ImageMatch is how far the packages in an image could be looked up; see
+// ContainerImageContent.
+type ImageMatch struct {
+	PackagesUnmatched bool
+	UnmatchedReason   string
+	EPELUnmatched     string
+	OtherVendors      string
+}
+
 // ReplaceImageVulnerabilities records what a vulnerability scan found for one
-// image's contents, and that it looked. unmatchedReason is why it could not look
-// up the distribution's packages, or some; packagesUnmatched says none.
-func (s *Store) ReplaceImageVulnerabilities(ctx context.Context, contentID int64, packagesUnmatched bool, unmatchedReason string, found []ImageVulnerability) error {
+// image's contents, and that it looked.
+func (s *Store) ReplaceImageVulnerabilities(ctx context.Context, contentID int64, match ImageMatch, found []ImageVulnerability) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin replace image vulnerabilities: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE container_image_contents SET matched_at = now(), packages_unmatched = $2, unmatched_reason = $3 WHERE id = $1`, contentID, packagesUnmatched, unmatchedReason)
+	tag, err := tx.Exec(ctx, `UPDATE container_image_contents SET matched_at = now(), packages_unmatched = $2, unmatched_reason = $3, epel_unmatched = $4, other_vendors = $5 WHERE id = $1`,
+		contentID, match.PackagesUnmatched, match.UnmatchedReason, match.EPELUnmatched, match.OtherVendors)
 	if err != nil {
 		return fmt.Errorf("mark image contents matched: %w", err)
 	}

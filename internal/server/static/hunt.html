@@ -134,7 +134,7 @@
         <div class="panel-header"><h2>Detection rules</h2><span class="scan-status" id="rules-status"></span></div>
         <div class="scope-note">
           Import <b>YARA</b> rules to scan files and process memory on endpoints, and <b>Sigma</b> rules to match the events mustra already
-          collects. Every hit becomes a finding, a notification and an alert to your integrations. Rules are checked
+          collects, or Windows event logs, auditd and the Linux system log. Every hit becomes a finding, a notification and an alert to your integrations. Rules are checked
           when they are imported: a rule using something mustra cannot evaluate (the YARA cuckoo module, a Sigma logsource
           it does not collect) is refused with the line and column, never loaded to fail silently.
         </div>
@@ -149,6 +149,7 @@
             <tbody id="rules-body"><tr><td class="empty" colspan="9">loading…</td></tr></tbody>
           </table>
         </div>
+        <div id="log-rules" class="u-mt-12" hidden></div>
       </div>
 
       <div class="rule-grid">
@@ -270,6 +271,12 @@
         <p class="hint">Sigma field names and the mustra event field each is read from. A rule naming any other field, or another
           logsource, is refused at import.</p>
         <div id="sigma-map"></div>
+        <h3 class="u-mt-12">Event logs <span class="u-fs-meta u-c-text-muted">· windows, linux · agent 1.14.0</span></h3>
+        <p class="hint">Rules about these go to the endpoints, which read the logs and send only the events that match. Fields keep the
+          names they have in the log, with <code>EventID</code>, <code>Provider_Name</code>, <code>Channel</code>, <code>Computer</code>
+          and <code>Level</code> for a Windows event and <code>Data</code> for values without a name, so a misspelt field is not refused.
+          Categories marked <b>Sysmon</b> need Sysmon on the endpoint.</p>
+        <div class="table-scroll"><table><thead><tr><th>Logsource</th><th>Product</th><th>Log</th><th>Event IDs</th></tr></thead><tbody id="sigma-logs"></tbody></table></div>
       </div>
     </div>
 
@@ -313,6 +320,7 @@
           <button class="tiny" data-kind="dns">DNS</button>
           <button class="tiny" data-kind="registry">Registry</button>
           <button class="tiny" data-kind="logon">Logons</button>
+          <button class="tiny" data-kind="log">Event logs</button>
         </div>
         <div class="panel-actions u-mb-12">
           <input class="search-input u-maxw-320" id="act-search" type="search" placeholder="Filter by name or command line…">
@@ -849,12 +857,13 @@ document.getElementById("i-save").addEventListener("click", async () => {
 });
 
 // --- recorder activity (registry, network, dns, logon) --------------------
-const KIND_LABEL = { network: "Network connections", dns: "DNS resolutions", registry: "Registry changes", logon: "Logons" };
+const KIND_LABEL = { network: "Network connections", dns: "DNS resolutions", registry: "Registry changes", logon: "Logons", log: "Event log matches" };
 const SOURCE_NOTE = {
   network: "A diff of the connection table every five seconds on every platform; a connection shorter than that is missed. Sysmon event 3 is taken as well where Sysmon is installed. Loopback peers are not reported.",
   dns: "Windows: new entries in the DNS client cache (with Sysmon 22 where present). Linux and macOS report none — seeing queries there needs eBPF or a packet tap the agent does not carry.",
   registry: "Windows: a diff of the persistence keys every five seconds — Run, RunOnce, Winlogon, Image File Execution Options, services, scheduled tasks, LSA packages, Defender exclusions — plus Sysmon 12/13/14 where present. Linux and macOS have no registry.",
   logon: "Linux from the journal (sshd, sudo, su, login); Windows from the Security log (4624, 4625, 4648; service and machine-account logons filtered); macOS from `last`.",
+  log: "Events of Windows event logs, Linux auditd and the Linux system log that a Sigma rule asks for. Endpoints read only the logs that enabled rules name, and send only what matches one; without such a rule nothing is read.",
 };
 async function loadRecorderActivity() {
   const q = document.getElementById("act-search").value.trim();
@@ -871,13 +880,14 @@ async function loadRecorderActivity() {
     { label: "Endpoints reporting", value: sum.endpoints || 0 },
   ].map(t => `<div class="stat-tile"><div class="stat-tile-label">${escapeHtml(t.label)}</div><div class="stat-tile-value ${escapeHtml(t.cls || "")}">${escapeHtml(t.value)}</div></div>`).join("");
   const sources = Object.entries(sum.sources || {}).filter(([k]) => k).map(([k, n]) => `${n} via ${k}`).join(", ");
-  document.getElementById("act-source-note").innerHTML = `${escapeHtml(SOURCE_NOTE[actKind])}${sources ? ` <b>Reporting now:</b> ${escapeHtml(sources)}.` : " No endpoint has reported this kind yet (agent 0.46.0 or newer)."}`;
+  document.getElementById("act-source-note").innerHTML = `${escapeHtml(SOURCE_NOTE[actKind])}${sources ? ` <b>Reporting now:</b> ${escapeHtml(sources)}.` : ` No endpoint has reported this kind yet (agent ${actKind === "log" ? "1.14.0" : "0.46.0"} or newer).`}`;
   document.getElementById("act-status").textContent = `${events.length} shown · timeline kept ${d.retention_hours || 48}h, matches ${d.matched_retention_days || 30} days`;
   const heads = {
     network: ["When", "Endpoint", "Process", "Direction", "Remote", "Local", "Signal"],
     dns: ["When", "Endpoint", "Process", "Query", "Answers", "", "Signal"],
     registry: ["When", "Endpoint", "Process", "Op", "Key", "Data", "Signal"],
     logon: ["When", "Endpoint", "User", "Outcome", "Type", "From", "Signal"],
+    log: ["When", "Endpoint", "Log", "Event", "Values", "", "Rule"],
   }[actKind];
   document.getElementById("act-head").innerHTML = "<tr>" + heads.map(h => `<th>${escapeHtml(h)}</th>`).join("") + "</tr>";
   const cell = (e, f) => escapeHtml(e.fields[f] || "—");
@@ -890,6 +900,7 @@ async function loadRecorderActivity() {
       dns: `<td><b>${escapeHtml(e.process || "—")}</b>${count}</td><td>${cell(e, "dns.query")}</td><td class="ioc-value u-maxw-300">${cell(e, "dns.answers")}</td><td></td>`,
       registry: `<td><b>${escapeHtml(e.process || "—")}</b>${count}</td><td>${escapeHtml(e.op)}</td><td class="ioc-value u-maxw-340">${cell(e, "registry.key")}${e.fields["registry.value"] ? "\\" + escapeHtml(e.fields["registry.value"]) : ""}</td><td class="ioc-value u-maxw-260">${cell(e, "registry.data")}</td>`,
       logon: `<td><b>${cell(e, "logon.domain") === "—" ? "" : cell(e, "logon.domain") + "\\"}${cell(e, "logon.user")}</b>${count}</td><td>${e.op === "failure" ? `<span class="sev-pill security">failure</span> ${cell(e, "logon.reason")}` : escapeHtml(e.op)}</td><td>${cell(e, "logon.type")}</td><td>${cell(e, "logon.source")}</td>`,
+      log: `<td>${escapeHtml(e.op)}${count}</td><td><b>${escapeHtml(e.fields.EventID || e.fields.type || "—")}</b></td><td colspan="2"><div class="rule-what ioc-value">${escapeHtml(e.summary.split(": ").slice(1).join(": ") || "—")}</div></td>`,
     }[actKind];
     return `<tr${e.matched_signal ? ' class="u-bg-off-bg"' : ""}>${when}${/* safe-html: one of the per-kind row templates above, each escaped */ row}<td>${sig}</td></tr>`;
   }).join("");
@@ -1272,6 +1283,11 @@ async function loadRules() {
   yaraLimitsInfo = d.yara_limits || null;
   renderRules();
   renderSigmaMap(d.sigma_categories || []);
+  document.getElementById("sigma-logs").innerHTML = (d.sigma_services || []).map(x => `<tr>
+    <td>${x.category ? "category" : "service"} <code>${escapeHtml(x.name)}</code></td><td>${escapeHtml(x.product)}</td>
+    <td>${x.channels.map(escapeHtml).join("<br>")}${x.category && x.channels[0].includes("Sysmon") ? ' <span class="kind-badge">Sysmon</span>' : ""}</td>
+    <td>${escapeHtml((x.event_ids || []).join(", ") || "any")}</td></tr>`).join("");
+  renderLogRules(d.log_rules || {});
   const yr = rulesList.filter(r => r.kind === "yara");
   document.getElementById("ys-rules").innerHTML = yr.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}${r.enabled ? "" : " (disabled)"}</option>`).join("");
   syncScanWhat();
@@ -1725,6 +1741,23 @@ async function loadYaraScans() {
   return busy;
 }
 
+// How far the rules about event logs have got: they work on the endpoints,
+// so a rule can be enabled and yet read nowhere.
+function renderLogRules(st) {
+  const el = document.getElementById("log-rules");
+  el.hidden = !st.rules;
+  if (!st.rules) return;
+  const n = (count, what) => `${escapeHtml(count)} ${escapeHtml(what)}`;
+  const parts = [n(st.following, "endpoint(s) follow them")];
+  if (st.pending) parts.push(n(st.pending, "offline or not yet up to date"));
+  if (st.too_old) parts.push(n(st.too_old, "need agent 1.14.0"));
+  el.innerHTML = `<div class="scope-note"><b>${escapeHtml(st.rules)} enabled rule(s) read event logs on the endpoints.</b>
+    ${st.error ? `<span class="u-c-off">Not sent: ${escapeHtml(st.error)}</span>` : parts.join(" · ") + "."}</div>
+    ${(st.problems || []).length ? `<div class="table-scroll"><table><thead><tr><th>Log or rule</th><th>Not followed because</th><th class="num">Endpoints</th><th>Among them</th></tr></thead><tbody>
+      ${st.problems.map(p => `<tr><td>${escapeHtml(p.about)}</td><td>${escapeHtml(p.problem)}</td><td class="num">${escapeHtml(p.endpoints)}</td><td class="u-fs-meta">${escapeHtml(p.hostnames.join(", "))}${p.endpoints > p.hostnames.length ? " …" : ""}</td></tr>`).join("")}
+    </tbody></table></div>` : ""}`;
+}
+
 function renderSigmaMap(cats) {
   document.getElementById("sigma-map").innerHTML = cats.map(c => `
     <h3 class="u-mt-12">${escapeHtml(c.category)} <span class="u-fs-meta u-c-text-muted">· ${escapeHtml(c.products.join(", "))}</span></h3>
@@ -1755,7 +1788,8 @@ async function loadRuleFindings() {
         <ul class="hit-strings">${(det.strings || []).slice(0, 5).map(s => `<li>${escapeHtml(s.id)} @ ${escapeHtml(s.offset)}: ${escapeHtml(s.data)}</li>`).join("")}</ul>`;
     } else {
       what = `<div class="ioc-value u-maxw-420">${escapeHtml(f.context)}</div><div class="u-fs-meta u-c-text-muted">${escapeHtml(det.category || "")}</div>
-        ${det.rules ? `<ul class="hit-strings">${det.rules.slice(0, 20).map(r => `<li>${escapeHtml(fmtTime(r.at))} ${escapeHtml(r.rule)}</li>`).join("")}</ul>` : ""}`;
+        ${det.rules ? `<ul class="hit-strings">${det.rules.slice(0, 20).map(r => `<li>${escapeHtml(fmtTime(r.at))} ${escapeHtml(r.rule)}</li>`).join("")}</ul>` : ""}
+        ${det.endpoints ? `<div class="u-fs-meta">${det.endpoints.slice(0, 20).map(x => `<a href="/endpoint/${escapeHtml(x.agent_id)}">${escapeHtml(x.hostname)}</a>`).join(", ")}${det.counted > 20 ? ` and ${escapeHtml(det.counted - Math.min(20, det.endpoints.length))} more` : ""}</div>` : ""}`;
     }
     return `<tr class="finding-row ${f.acknowledged ? "" : "open"}">
       <td><b>${escapeHtml(f.rule_name)}</b> ${sevPill(f.rule_severity)}<div>${ruleKindBadge(f.rule_kind)}</div></td>

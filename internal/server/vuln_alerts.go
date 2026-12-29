@@ -264,7 +264,9 @@ func (s *Server) announceNewVulnerabilities(ctx context.Context) error {
 		return err
 	}
 	fresh, marks := newVulnFindings(rows, s.intelForRows(ctx, rows), seen)
-	fresh = slices.DeleteFunc(fresh, func(f vulnFinding) bool { return f.Source == "" && quiet.agents[f.AgentID] })
+	fresh = slices.DeleteFunc(fresh, func(f vulnFinding) bool {
+		return f.Source == "" && (quiet.agents[f.AgentID] || quiet.epel[f.AgentID] && epelAdvisory(f.VulnID))
+	})
 	maps.Copy(marks, quiet.marks)
 	if err := s.store.RecordVulnAlerts(ctx, marks); err != nil {
 		return err
@@ -283,6 +285,7 @@ func (s *Server) announceNewVulnerabilities(ctx context.Context) error {
 
 type newlyMatched struct {
 	agents map[string]bool
+	epel   map[string]bool // only its packages from EPEL
 	marks  map[store.VulnAlertKey]int
 }
 
@@ -290,7 +293,7 @@ type newlyMatched struct {
 // up for the first time: the server or the agent was upgraded, or a source
 // began to cover the release. What is found on them was there before.
 func (s *Server) newlyMatchedEndpoints(ctx context.Context, seen map[store.VulnAlertKey]int) (newlyMatched, error) {
-	out := newlyMatched{agents: map[string]bool{}, marks: map[store.VulnAlertKey]int{}}
+	out := newlyMatched{agents: map[string]bool{}, epel: map[string]bool{}, marks: map[store.VulnAlertKey]int{}}
 	status, err := s.store.ListVulnScanStatus(ctx)
 	if err != nil {
 		return out, err
@@ -309,13 +312,21 @@ func (s *Server) newlyMatchedEndpoints(ctx context.Context, seen map[store.VulnA
 			continue
 		}
 		key := store.VulnAlertKey{AgentID: a.AgentID, VulnID: store.AlertMatched}
+		before, known := seen[key]
+		// An endpoint seen before anything was said about EPEL has had its
+		// packages left out until now.
+		epelKey := store.VulnAlertKey{AgentID: a.AgentID, VulnID: store.AlertMatchedEPEL}
+		if out.marks[epelKey] = 0; st.EPELUnmatched == "" {
+			out.marks[epelKey] = 1
+			epelBefore, epelKnown := seen[epelKey]
+			out.epel[a.AgentID] = epelKnown && epelBefore == 0 || !epelKnown && known
+		}
 		out.marks[key] = 0
 		if st.Unmatched != "" {
 			continue
 		}
 		out.marks[key] = 1
-		before, known := seen[key]
-		d := distroSourceOf(a.Platform, a.PlatformVersion)
+		d := distroSourceOf(a.Platform, a.PlatformVersion, a.Arch)
 		out.agents[a.AgentID] = known && before == 0 || !known && stocked == "" && (d.rpm || d.binary)
 	}
 	return out, nil

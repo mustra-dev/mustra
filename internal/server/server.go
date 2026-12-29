@@ -24,9 +24,9 @@ import (
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
-	"github.com/mustra-dev/mustra/internal/server/alas"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/server/debsec"
+	"github.com/mustra-dev/mustra/internal/server/rpmadv"
 	"github.com/mustra-dev/mustra/internal/server/scim"
 	"github.com/mustra-dev/mustra/internal/server/vault"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -245,9 +245,11 @@ type Server struct {
 	// which is what separates a live finding from a CVE the distribution
 	// already backported a fix for. Refreshed daily in the background.
 	debsec *debsec.Index
-	// alas holds Amazon Linux's advisories, fetched by the first scan that
-	// has an endpoint or image of it (distro_sources.go).
-	alas alas.Index
+	// rpmAdvisories holds what Amazon Linux, Oracle Linux and Fedora publish
+	// themselves, fetched by the first scan that needs it, and feedRefreshes a
+	// channel for each being fetched, closed when done (distro_sources.go).
+	rpmAdvisories rpmadv.Index
+	feedRefreshes sync.Map
 	// syslog streams audit events to a collector as they happen — distinct
 	// from a Connect export, which is a scheduled batch. A SIEM wants the
 	// live tap; an alert that arrives an hour later in a CSV is not an
@@ -452,6 +454,7 @@ func Run(ctx context.Context, cfg Config) error {
 		ctx := context.Background()
 		return guardedDial(ctx, network, addr, s.webhookAllowedHosts(ctx), 5*time.Second)
 	}
+	s.rpmAdvisories.Store = st
 	s.live.setAgent(
 		durationFromSettingSeconds(settings, settingStaleAfterSeconds, cfg.StaleAfter),
 		durationFromSettingSeconds(settings, settingOfflineExpirySeconds, cfg.OfflineExpiry),
@@ -634,6 +637,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go s.swinventoryLoop(ctx)
 	go s.dashboardSampleLoop(ctx)
 	go s.watchApplyLoop(ctx)
+	go s.logFollowLoop(ctx)
 	go s.approvalExpiryLoop(ctx)
 	go s.jumpExpiryLoop(ctx)
 	go s.healthSampleLoop(ctx)

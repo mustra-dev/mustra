@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mustra-dev/mustra/internal/mdm"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -52,14 +53,7 @@ func macOSMajor(v string) int {
 // macOSUpdateDeclaration is the declaration's JSON. deadline is the Mac's
 // local date and time; Apple's format has no zone.
 func macOSUpdateDeclaration(version string, deadline time.Time) []byte {
-	b, _ := json.MarshalIndent(map[string]any{
-		"Type":       "com.apple.configuration.softwareupdate.enforcement.specific",
-		"Identifier": macOSDeclarationID,
-		"Payload": map[string]any{
-			"TargetOSVersion":     version,
-			"TargetLocalDateTime": deadline.Format("2006-01-02T15:04:05"),
-		},
-	}, "", "  ")
+	b, _ := json.MarshalIndent(mdm.UpdateDeclaration(macOSDeclarationID, version, "", deadline.Format(mdm.LocalTimeLayout), ""), "", "  ")
 	return b
 }
 
@@ -274,26 +268,9 @@ func (s *Server) removeMacOSDeclaration(ctx context.Context) {
 	}
 }
 
-// macOSVersionNewer reports whether macOS version a is newer than b. macOS
-// numbers have two or three parts ("27.1", "26.7.1"), which
-// versionIsNewer's x.y.z parser rejects, so it always answered false: a
-// two-part target counted as installed at once. A missing part is 0.
-func macOSVersionNewer(a, b string) bool {
-	pa, pb := strings.Split(strings.TrimSpace(a), "."), strings.Split(strings.TrimSpace(b), ".")
-	for i := 0; i < max(len(pa), len(pb)); i++ {
-		var x, y int
-		if i < len(pa) {
-			x, _ = strconv.Atoi(pa[i])
-		}
-		if i < len(pb) {
-			y, _ = strconv.Atoi(pb[i])
-		}
-		if x != y {
-			return x > y
-		}
-	}
-	return false
-}
+// macOSVersionNewer reports whether macOS version a is newer than b.
+// versionIsNewer cannot: its x.y.z parser rejects macOS's two-part numbers.
+func macOSVersionNewer(a, b string) bool { return mdm.VersionNewer(a, b) }
 
 // canInstallMacOS says whether Fleet can install macOS on a Mac running
 // this version: always through the MDM commands before macOS 27; from 27

@@ -115,7 +115,7 @@ var typeDocs = map[string]typeDoc{
 			"Destructive": "Destructive commands need a second person's approval every time, whatever approval policies say, and run on one device at a time.",
 			"NeedsPIN":    "NeedsPIN commands carry a six-digit PIN the server generates when the command is queued (after any approval), seals in the vault and shows only to someone allowed to read recovery secrets.",
 			"Query":       "Query commands only read; their responses are kept on the device.",
-			"Update":      "Update commands work on some macOS versions only (UpdatesSupported).",
+			"Update":      "Update commands work on some macOS versions only (UpdatesSupported, and DeclarativeSupported for DeclarativeManagement).",
 			"User":        "User commands may also be sent on a user's channel. Everything else is about the whole Mac.",
 		},
 	},
@@ -125,6 +125,18 @@ var typeDocs = map[string]typeDoc{
 			"Detail":        "Detail is the Mac's reason for a failure.",
 			"NextInstall":   "DeferralsLeft and NextInstall are what the Mac says about an update the person is putting off (macOS 12.3 and later).",
 			"Percent":       "Percent is how much is downloaded, while it is downloading.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/mdm.UpdateSettings": {
+		Doc: "UpdateSettings are a Mac's software update settings (declarative/declarations/configurations/softwareupdate.settings.yaml): deferrals, automatic updates and notifications. What is left out stays with the Mac and the person using it.",
+		Fields: map[string]string{
+			"Download":           "Download says who decides whether updates download by themselves: Allowed (the person), AlwaysOn or AlwaysOff.",
+			"InstallOS":          "InstallOS is the same for installing macOS updates, and InstallSecurity for security updates. Neither works without automatic downloads.",
+			"InstallSecurity":    "InstallOS is the same for installing macOS updates, and InstallSecurity for security updates. Neither works without automatic downloads.",
+			"MajorDeferralDays":  "MajorDeferralDays hides a new major version (27.0) for that many days after its release, 1 to 90.",
+			"MinorDeferralDays":  "MinorDeferralDays does the same for minor versions (27.1), and SystemDeferralDays for updates that are not macOS itself.",
+			"Notifications":      "Notifications false leaves only the last hour's reminders of a deadline and the restart countdown; true shows them all.",
+			"SystemDeferralDays": "MinorDeferralDays does the same for minor versions (27.1), and SystemDeferralDays for updates that are not macOS itself.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/patchpolicy.Rules": {
@@ -329,6 +341,12 @@ var typeDocs = map[string]typeDoc{
 			"Module":        "Epoch and Module are an rpm package's, which Version does not have: an advisory's versions start with the epoch, and are about one module stream (\"nodejs:20\"). Empty without one, and from agents before 1.13.0, which send no Source for rpm packages either.",
 			"Source":        "Source and SourceVersion are the source package a Linux package was built from (dpkg's source:Package and source:Version, apk's origin), when it differs from Name or Version or not. Security advisories for Debian, Ubuntu and Alpine are filed by source package: libssl3t64's are openssl's. Empty from older agents and other platforms; the vulnerability scan then uses Name and Version.",
 			"SourceVersion": "Source and SourceVersion are the source package a Linux package was built from (dpkg's source:Package and source:Version, apk's origin), when it differs from Name or Version or not. Security advisories for Debian, Ubuntu and Alpine are filed by source package: libssl3t64's are openssl's. Empty from older agents and other platforms; the vulnerability scan then uses Name and Version.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/proto.LogFollowStatus": {
+		Doc: "LogFollowStatus is what the agent made of a LogFollowConfig.",
+		Fields: map[string]string{
+			"Problems": "Problems says, by channel or rule, why the agent cannot follow it.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.NetBootResult": {
@@ -1889,7 +1907,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.listDetectionRulesResponse": {
 		Doc: "listDetectionRulesResponse is what GET /api/hunt/rules answers.",
 		Fields: map[string]string{
+			"LogRules":        "LogRules says how far the rules about event logs have got.",
 			"SigmaCategories": "SigmaCategories is the documented mapping of Sigma logsource categories and field names onto mustra's events.",
+			"SigmaServices":   "SigmaServices are the event logs that Sigma rules can be about, by logsource service or category. Their events keep the field names of the log.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listDeviceReplacementsResponse": {
@@ -2101,6 +2121,24 @@ var typeDocs = map[string]typeDoc{
 			"Sensors":  "refreshed live",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.logRuleProblem": {
+		Fields: map[string]string{
+			"About":     "About is the log or the rule.",
+			"Endpoints": "Endpoints is how many report it, Hostnames the first of them.",
+			"Hostnames": "Endpoints is how many report it, Hostnames the first of them.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.logRulesStatus": {
+		Doc: "logRulesStatus is how far the rules about event logs have got.",
+		Fields: map[string]string{
+			"Error":     "Error is why no endpoint can be sent the rules.",
+			"Following": "Following is how many endpoints run the current rules, of those with a system the rules are for.",
+			"Pending":   "Pending are offline, or have not answered yet.",
+			"Problems":  "Problems are logs and rules that endpoints cannot follow.",
+			"Rules":     "Rules is how many enabled rules are about event logs.",
+			"TooOld":    "TooOld is how many need agent 1.14.0.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.loggingSettings": {
 		Doc: "loggingSettings is what GET and POST /api/admin/logging answer: the level and forwarding the server is running now.",
 		Fields: map[string]string{
@@ -2226,12 +2264,46 @@ var typeDocs = map[string]typeDoc{
 			"PhoneNumber":      "Message and PhoneNumber are shown on a locked Mac's screen.",
 			"ProductKey":       "ProductKey names the update ScheduleOSUpdate is about, as the Mac last listed it.",
 			"ProfileID":        "ProfileID names a library profile: the one InstallProfile installs, or the one whose identifier RemoveProfile removes.",
-			"RequestType":      "RequestType is one of DeviceInformation, SecurityInfo, InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile, ScheduleOSUpdateScan, AvailableOSUpdates, OSUpdateStatus, ScheduleOSUpdate, RestartDevice, DeviceLock and EraseDevice.",
+			"RequestType":      "RequestType is one of DeviceInformation, SecurityInfo, InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile, ScheduleOSUpdateScan, AvailableOSUpdates, OSUpdateStatus, ScheduleOSUpdate, DeclarativeManagement, RestartDevice, DeviceLock and EraseDevice.",
 			"UserID":           "UserID sends InstallProfile, RemoveProfile or ProfileList to one of the Mac's users instead of the Mac itself.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmCommandResponse": {
 		Doc: "mdmCommandResponse is what POST /api/mdm/devices/{id}/commands answers when the command is queued.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmDeadlineSummary": {
+		Doc: "mdmDeadlineSummary is one Mac's update deadline in the list of Macs.",
+		Fields: map[string]string{
+			"Availability": "Availability says whether Apple offers the version to this Mac: offered, not_offered (the Mac will not install it), unknown_model or unchecked.",
+			"Deadline":     "Deadline is the Mac's local time.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmDeclarativeView": {
+		Doc: "mdmDeclarativeView is declarative management on one Mac.",
+		Fields: map[string]string{
+			"Declared":            "Declared is the update in force; absent when there is none.",
+			"EarliestDeadline":    "EarliestDeadline is the soonest deadline accepted, in the Mac's local time. TimeZone is that zone as the Mac's agent reports it; when it is absent, the deadline must still be ahead in every time zone.",
+			"Fetched":             "Fetched says whether the Mac has fetched what is declared now. Until it has, it goes by what it fetched before.",
+			"Pending":             "Pending is the update the Mac says it is about to install, whoever asked for it.",
+			"Reason":              "State is unsupported (this Mac cannot be given an update deadline; Reason says why), off (it was never turned on), waiting (the Mac has not answered yet), failed (the Mac refused; Reason says why) or on.",
+			"ReportedAt":          "ReportedAt is when the Mac last sent a status report.",
+			"Settings":            "Settings are the software update settings the Mac is told; absent when there are none. SettingsUnsupported says why it takes none.",
+			"SettingsUnsupported": "Settings are the software update settings the Mac is told; absent when there are none. SettingsUnsupported says why it takes none.",
+			"State":               "State is unsupported (this Mac cannot be given an update deadline; Reason says why), off (it was never turned on), waiting (the Mac has not answered yet), failed (the Mac refused; Reason says why) or on.",
+			"TimeZone":            "EarliestDeadline is the soonest deadline accepted, in the Mac's local time. TimeZone is that zone as the Mac's agent reports it; when it is absent, the deadline must still be ahead in every time zone.",
+			"Versions":            "Versions are macOS versions known to be on offer to this Mac, newest first: from its own list, from its mustra agent, and from Apple's list as of VersionsCheckedAt. That is absent when there is no recent list; VersionsError then says why the last fetch failed, if it did.",
+			"VersionsCheckedAt":   "Versions are macOS versions known to be on offer to this Mac, newest first: from its own list, from its mustra agent, and from Apple's list as of VersionsCheckedAt. That is absent when there is no recent list; VersionsError then says why the last fetch failed, if it did.",
+			"VersionsError":       "Versions are macOS versions known to be on offer to this Mac, newest first: from its own list, from its mustra agent, and from Apple's list as of VersionsCheckedAt. That is absent when there is no recent list; VersionsError then says why the last fetch failed, if it did.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmDeclaredView": {
+		Doc: "mdmDeclaredView is the update a Mac is told to install.",
+		Fields: map[string]string{
+			"Acceptance":   "Acceptance is unknown (the Mac has not said), accepted, inactive (the Mac has it but it is not in force) or rejected; Reason is the Mac's.",
+			"Availability": "Availability says whether Apple offers the version to this Mac now: offered, not_offered (the Mac keeps the deadline and does not install it), unknown_model (the Mac has not said which model it is) or unchecked (there is no recent list). Absent once it is installed.",
+			"Deadline":     "Deadline is the Mac's local time.",
+			"Reason":       "Acceptance is unknown (the Mac has not said), accepted, inactive (the Mac has it but it is not in force) or rejected; Reason is the Mac's.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmDeleteResponse": {
 		Doc: "mdmDeleteResponse is what DELETE /api/mdm/devices/{id} answers.",
@@ -2247,7 +2319,11 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.mdmDevicesResponse": {
 		Doc: "mdmDevicesResponse is what GET /api/mdm/devices answers.",
 		Fields: map[string]string{
-			"Active": "Active says whether the MDM is on and complete.",
+			"Active":            "Active says whether the MDM is on and complete.",
+			"Deadlines":         "Deadlines are the macOS update deadlines in force on these Macs, without those the Mac has met.",
+			"OfferedVersions":   "OfferedVersions are the macOS versions Apple offers to any Mac, newest first, as of VersionsCheckedAt; empty when there is no recent list, and VersionsError then says why the last fetch failed, if it did.",
+			"VersionsCheckedAt": "OfferedVersions are the macOS versions Apple offers to any Mac, newest first, as of VersionsCheckedAt; empty when there is no recent list, and VersionsError then says why the last fetch failed, if it did.",
+			"VersionsError":     "OfferedVersions are the macOS versions Apple offers to any Mac, newest first, as of VersionsCheckedAt; empty when there is no recent list, and VersionsError then says why the last fetch failed, if it did.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmEnrollTokenRow": {
@@ -2256,11 +2332,40 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.mdmEnrollTokensResponse": {
 		Doc: "mdmEnrollTokensResponse is what GET /api/mdm/enroll-tokens answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.mdmInForce": {
+		Doc: "mdmInForce is a deadline a Mac already has.",
+		Fields: map[string]string{
+			"Deadline": "Deadline is the Mac's local time.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmOSUpdateRequest": {
+		Doc: "mdmOSUpdateRequest is the body of PUT /api/mdm/devices/{id}/os-update.",
+		Fields: map[string]string{
+			"AllowUnlisted": "AllowUnlisted sets the deadline even when Apple's list says the version is not offered to the Mac, as for a test version. The Mac installs it only once Apple offers it.",
+			"Deadline":      "Deadline is when macOS installs it whether or not the person agreed, restarting the Mac and closing what is open: the Mac's local time without a zone, such as 2027-01-15T18:00:00, at least an hour and at most 90 days ahead.",
+			"DetailsURL":    "DetailsURL is an https page the person can open to read why.",
+			"TargetBuild":   "TargetBuild names one build of it. Apple means it for testing.",
+			"TargetVersion": "TargetVersion is the macOS version to install, as Apple writes it with its minor number: 27.0 or 27.1.2. It must be newer than the Mac's.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmOSUpdateResponse": {
+		Doc: "mdmOSUpdateResponse is what declaring or withdrawing an update answers.",
+		Fields: map[string]string{
+			"Command": "Command is what has the Mac fetch the change; absent when withdrawing from a Mac that was never told.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mdmPINResponse": {
 		Doc: "mdmPINResponse is what POST /api/mdm/commands/{id}/reveal-pin answers.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmParkedResponse": {
 		Doc: "mdmParkedResponse is the 202 answer when a lock or erase waits for approval.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmPendingView": {
+		Doc: "mdmPendingView is a pending update as the Mac reports it.",
+		Fields: map[string]string{
+			"Deadline":     "Deadline is the Mac's local time, when the update is enforced.",
+			"InstallState": "InstallState is none, downloading, prepared, installing or failed.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmProfileHistoryResponse": {
 		Doc: "mdmProfileHistoryResponse is what GET /api/mdm/profiles/{id}/history answers.",
@@ -2336,17 +2441,64 @@ var typeDocs = map[string]typeDoc{
 			"ServerURL":    "CheckInURL and ServerURL are what enrollment profiles point Macs at.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.mdmSettingsView": {
+		Doc: "mdmSettingsView is the software update settings a Mac is told.",
+		Fields: map[string]string{
+			"Acceptance": "Acceptance and Reason are as for an update.",
+			"Reason":     "Acceptance and Reason are as for an update.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mdmSigningRequest": {
 		Doc: "mdmSigningRequest is the body of PUT /api/mdm/signing-identity: a certificate (with any intermediates after it) and its key, both PEM, that enrollment profiles are signed with. A certificate a Mac already trusts, such as the console's own TLS certificate, makes the profile show as verified.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdateMac": {
+		Doc: "mdmUpdateMac is one Mac of a request.",
+		Fields: map[string]string{
+			"Availability": "Availability says whether Apple offers the version to this Mac: offered, not_offered, unknown_model (the Mac has not said which model it is) or unchecked (there is no recent list).",
+			"DeadlineAt":   "LocalTime is the Mac's clock now, and DeadlineAt the moment its clock reaches the deadline. Both are absent when the Mac's time zone is not known.",
+			"InForce":      "InForce is the deadline the Mac had before this request.",
+			"LocalTime":    "LocalTime is the Mac's clock now, and DeadlineAt the moment its clock reaches the deadline. Both are absent when the Mac's time zone is not known.",
+			"Reason":       "State is ready (in a preview: it would be done), done, left_out or failed; Reason says why for the last two.",
+			"Settings":     "Settings are the update settings the Mac had before this request.",
+			"State":        "State is ready (in a preview: it would be done), done, left_out or failed; Reason says why for the last two.",
+			"UDID":         "UDID is absent for a Mac of the group that is not enrolled in Apple MDM.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mdmUpdateRequest": {
 		Doc: "mdmUpdateRequest is a macOS update somebody asked for and how it stands.",
+		Fields: map[string]string{
+			"CommandUUID":   "CommandUUID and ProductKey are set for one sent as a command, DeclarationID and Deadline (the Mac's local time) for one set with a deadline.",
+			"Deadline":      "CommandUUID and ProductKey are set for one sent as a command, DeclarationID and Deadline (the Mac's local time) for one set with a deadline.",
+			"DeclarationID": "CommandUUID and ProductKey are set for one sent as a command, DeclarationID and Deadline (the Mac's local time) for one set with a deadline.",
+			"ProductKey":    "CommandUUID and ProductKey are set for one sent as a command, DeclarationID and Deadline (the Mac's local time) for one set with a deadline.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdatesRequest": {
+		Doc: "mdmUpdatesRequest is the body of POST /api/mdm/os-updates and of its preview.",
+		Fields: map[string]string{
+			"Action":   "Action is set_deadline, withdraw_deadline, set_settings or clear_settings.",
+			"GroupID":  "GroupID previews the enrolled Macs of a computer group in place of UDIDs. Only the preview takes it: the request itself names the Macs the preview listed.",
+			"Replace":  "Replace also changes Macs that have another deadline, or other settings, already. Without it they are left out.",
+			"Settings": "Settings are the update settings of set_settings. They take the place of all the ones set before.",
+			"UDIDs":    "UDIDs are the Macs, at most 200.",
+			"Update":   "Update is the version and deadline of set_deadline.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdatesResponse": {
+		Doc: "mdmUpdatesResponse is what POST /api/mdm/os-updates and its preview answer.",
+		Fields: map[string]string{
+			"Done":              "Ready counts the Macs a preview would act on, Done those acted on.",
+			"Ready":             "Ready counts the Macs a preview would act on, Done those acted on.",
+			"VersionsCheckedAt": "VersionsCheckedAt is the date of Apple's list the version was checked against; absent when it was not checked.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmUpdatesView": {
 		Doc: "mdmUpdatesView is what is known about a Mac's software updates.",
 		Fields: map[string]string{
 			"Available":   "Available is the Mac's last answer to AvailableOSUpdates.",
-			"Requested":   "Requested holds the newest request for each update, newest first. Its state is waiting, cancelled, failed, accepted, downloading, downloaded, installing, installed, or gone (the Mac no longer offers it: installed, or replaced by a newer one).",
+			"Declarative": "Declarative is about update deadlines.",
+			"Offer":       "Offer is how the console offers to install macOS itself on this Mac: deadline, command, or empty when neither works.",
+			"Requested":   "Requested holds the newest command for each update, and the updates set with a deadline, newest first. The state is waiting, cancelled, failed, accepted, downloading, downloaded, installing, installed, gone (the Mac no longer offers it: installed, or replaced by a newer one), and for a deadline also withdrawn or replaced.",
 			"Supported":   "Supported says whether the Mac's macOS takes update commands; Unsupported is the reason when it does not.",
 			"Unsupported": "Supported says whether the Mac's macOS takes update commands; Unsupported is the reason when it does not.",
 		},
@@ -4070,6 +4222,15 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/sigma.FieldDoc": {
 		Doc: "FieldDoc is one row of the documented mapping table.",
 	},
+	"github.com/mustra-dev/mustra/internal/sigma.ServiceDoc": {
+		Doc: "ServiceDoc describes a supported logsource service, or a category that is certain events of a log.",
+		Fields: map[string]string{
+			"Category": "Category is true for a category.",
+			"Channels": "Channels are the logs it is read from. For Linux it is a description.",
+			"EventIDs": "EventIDs are the only events of a category; empty is all.",
+			"Name":     "Name is the service or category as a rule writes it.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/store.AIConnection": {
 		Fields: map[string]string{
 			"Project":  "the Google Cloud project, for Vertex AI",
@@ -4117,6 +4278,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "AgentRecord is the persisted, current-state view of one agent. Online is computed at query time from LastHeartbeat, not stored.",
 		Fields: map[string]string{
 			"Attributes":    "Attributes are the operator-maintained fields for this endpoint, keyed by attribute name. Filled by callers that ask for them.",
+			"LogFollow":     "LogFollow is which event-log rules the agent reports running, and what it could not follow; absent for an agent too old for them.",
 			"Managed":       "Managed is false for an endpoint that has been quiet long enough to be retired. Its row and history stay; it simply is not part of the fleet any operation acts on until it comes back.",
 			"Settings":      "Settings is what the agent last reported it runs with (facts).",
 			"WatchRevision": "WatchRevision is the integrity watch set the agent reports running.",

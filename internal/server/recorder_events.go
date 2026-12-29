@@ -14,10 +14,11 @@ import (
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/sigma"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
-// Recorder events, server half: registry, network, DNS and logon events
+// Recorder events, server half: registry, network, DNS, logon and log events
 // stored on the same terms as process events (a short timeline, matches
 // kept for a month) and run through Signals as they arrive.
 
@@ -70,6 +71,9 @@ func recorderFields(ev proto.RecorderEvent) map[string]string {
 	case "logon":
 		f["logon.user"], f["logon.domain"], f["logon.source"] = ev.User, ev.Domain, ev.Source
 		f["logon.type"], f["logon.outcome"], f["logon.reason"] = ev.LogonType, ev.Op, ev.Reason
+	case sigma.KindLog:
+		// By their own names, which only Sigma rules read; see logfollow.go.
+		return ev.Fields
 	}
 	return f
 }
@@ -92,7 +96,12 @@ func (s *Server) handleRecorderEvents(ctx context.Context, message string, batch
 		if hit := s.matchSignals(ctx, &found, batch.AgentID, ev.Kind, fields, ev.Summary, max(ev.Count, 1), ev.At); hit != "" {
 			row.MatchedSignal = hit
 		}
-		if sev, ok := recorderSigmaEvent(ev.Kind, fields); ok {
+		sev, ok := recorderSigmaEvent(ev.Kind, fields)
+		if ev.Kind == sigma.KindLog {
+			sev, ok = sigma.Event{Kind: ev.Kind, Op: ev.Op, Fields: fields}, true
+			row.Fields = storedFields(fields)
+		}
+		if ok {
 			if hit := s.matchSigmaRules(ctx, &found, batch.AgentID, sev, ev.Summary, max(ev.Count, 1), ev.At); hit != "" && row.MatchedSignal == "" {
 				row.MatchedSignal = hit
 			}
