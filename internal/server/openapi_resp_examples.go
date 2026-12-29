@@ -3264,6 +3264,65 @@ var respExamples = map[string]string{
 		"targets": 1
 	}`,
 
+	// One check whose published rule reads the wrong file.
+	"GET /api/compliance/corrections": `{
+		"corrections": [{
+			"policy_id": "imported-cis-debian-13",
+			"check_id": "36123",
+			"title": "Ensure sshd PermitRootLogin is disabled.",
+			"condition": "all",
+			"rules": ["f:/etc/ssh/sshd_config -> r:^\\s*PermitRootLogin\\s+no"],
+			"original_condition": "all",
+			"original_rules": ["f:/etc/sshd_config -> r:^PermitRootLogin no"],
+			"reason": "The benchmark reads a file this distribution does not have.",
+			"created_by": "alice",
+			"created_at": "2027-01-04T09:12:44Z",
+			"policy_name": "CIS Debian 13",
+			"applied": true
+		}]
+	}`,
+	// The check as published, and the correction in use instead.
+	"GET /api/compliance/policies/{id}/checks/{check}": `{
+		"policy_id": "imported-cis-debian-13",
+		"policy_name": "CIS Debian 13",
+		"os": "linux",
+		"check": {
+			"id": "36123",
+			"title": "Ensure sshd PermitRootLogin is disabled.",
+			"severity": "medium",
+			"condition": "all",
+			"rules": ["f:/etc/sshd_config -> r:^PermitRootLogin no"]
+		},
+		"unsupported": [],
+		"correction": {
+			"policy_id": "imported-cis-debian-13",
+			"check_id": "36123",
+			"title": "Ensure sshd PermitRootLogin is disabled.",
+			"condition": "all",
+			"rules": ["f:/etc/ssh/sshd_config -> r:^\\s*PermitRootLogin\\s+no"],
+			"original_condition": "all",
+			"original_rules": ["f:/etc/sshd_config -> r:^PermitRootLogin no"],
+			"reason": "The benchmark reads a file this distribution does not have.",
+			"created_by": "alice",
+			"created_at": "2027-01-04T09:12:44Z",
+			"policy_name": "CIS Debian 13",
+			"applied": true
+		}
+	}`,
+	"PUT /api/compliance/policies/{id}/checks/{check}/correction": `{
+			"policy_id": "imported-cis-debian-13",
+			"check_id": "36123",
+			"title": "Ensure sshd PermitRootLogin is disabled.",
+			"condition": "all",
+			"rules": ["f:/etc/ssh/sshd_config -> r:^\\s*PermitRootLogin\\s+no"],
+			"original_condition": "all",
+			"original_rules": ["f:/etc/sshd_config -> r:^PermitRootLogin no"],
+			"reason": "The benchmark reads a file this distribution does not have.",
+			"created_by": "alice",
+			"created_at": "2027-01-04T09:12:44Z",
+			"policy_name": "CIS Debian 13",
+			"applied": true
+		}`,
 	// compliance: web-01 is scored against an imported CIS benchmark
 	// for its Ubuntu release, with the /var/log partition check excepted
 	// for the Web servers group, and also runs the built-in policy.
@@ -4311,6 +4370,27 @@ var respExamples = map[string]string{
 				"defaults": {"mode": "audit", "collections": ["exe", "msi", "script"], "default_rules": true, "rules": []}
 			},
 			{
+				"kind": "windows_accounts",
+				"label": "Windows accounts and audit",
+				"os": "windows",
+				"description": "Password and lockout rules for local accounts, and what Windows audits, for machines that Group Policy does not reach. On a domain member the domain's Group Policy wins; domain controllers are left alone.",
+				"defaults": {"min_length": 14, "complexity": true, "history": 24, "max_age_days": 365, "min_age_days": 1, "lockout_threshold": 10, "lockout_minutes": 15, "lockout_reset_minutes": 15, "audit": {"account_lockout": "failure", "audit_policy_change": "success", "credential_validation": "both", "logon": "both", "process_creation": "success", "security_group_management": "success", "special_logon": "success", "user_account_management": "both"}}
+			},
+			{
+				"kind": "browser_extensions_windows",
+				"label": "Browser extensions (Windows)",
+				"os": "windows",
+				"description": "Extensions Chrome and Edge install for every user, added to the list that is already there. Extensions from outside the browsers' own stores also need the machine to be joined to a domain or managed by an MDM.",
+				"defaults": {"browsers": ["chrome", "edge"], "extensions": []}
+			},
+			{
+				"kind": "browser_extensions_linux",
+				"label": "Browser extensions (Linux)",
+				"os": "linux",
+				"description": "Extensions Chrome, Edge and Chromium install for every user. Where another policy file already sets the list, the endpoint reports unknown and is not changed.",
+				"defaults": {"browsers": ["chrome", "edge"], "extensions": []}
+			},
+			{
 				"kind": "linux_firewall",
 				"label": "Linux Firewall",
 				"os": "linux",
@@ -4324,7 +4404,30 @@ var respExamples = map[string]string{
 				"description": "A playbook the endpoint runs against itself: checked with ansible-playbook --check, and applied only in enforce mode. Needs ansible-core installed on the endpoint.",
 				"defaults": {"playbook": "- name: Message of the day\n  hosts: localhost\n  gather_facts: false\n  tasks:\n    - name: /etc/motd says this machine is managed\n      ansible.builtin.copy:\n        dest: /etc/motd\n        content: \"This machine is managed by mustra.\\n\"\n        owner: root\n        group: root\n        mode: \"0644\"\n", "vars": "", "diff": false, "severity": "medium"}
 			}
-		]
+		],
+		"audit_subcategories": [
+			{"id": "credential_validation", "label": "Credential Validation"},
+			{"id": "user_account_management", "label": "User Account Management"},
+			{"id": "security_group_management", "label": "Security Group Management"},
+			{"id": "computer_account_management", "label": "Computer Account Management"},
+			{"id": "logon", "label": "Logon"},
+			{"id": "logoff", "label": "Logoff"},
+			{"id": "account_lockout", "label": "Account Lockout"},
+			{"id": "special_logon", "label": "Special Logon"},
+			{"id": "other_logon_logoff", "label": "Other Logon/Logoff Events"},
+			{"id": "process_creation", "label": "Process Creation"},
+			{"id": "plug_and_play", "label": "Plug and Play Events"},
+			{"id": "file_share", "label": "File Share"},
+			{"id": "removable_storage", "label": "Removable Storage"},
+			{"id": "other_object_access", "label": "Other Object Access Events"},
+			{"id": "audit_policy_change", "label": "Audit Policy Change"},
+			{"id": "authentication_policy_change", "label": "Authentication Policy Change"},
+			{"id": "sensitive_privilege_use", "label": "Sensitive Privilege Use"},
+			{"id": "security_state_change", "label": "Security State Change"},
+			{"id": "security_system_extension", "label": "Security System Extension"},
+			{"id": "system_integrity", "label": "System Integrity"}
+		],
+		"saas_extension": {"name": "SaaS Experience", "id": "abcdefghijklmnopabcdefghijklmnop", "update_url": "https://mustra.example.com/saas-extension/update.xml"}
 	}`,
 	// One check made into a setting in a new report-mode policy.
 	"POST /api/enforce/from-checks": `{

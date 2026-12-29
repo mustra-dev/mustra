@@ -4,6 +4,23 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Added
+- **Correct a benchmark check whose published rule is wrong**, instead of excepting it: choose *correct rule*
+  under Comply → Findings, write the rules to run and why. The benchmark stays as imported, and a newer
+  import that changes the check takes over again. Needs *Deploy software and run actions*. Results change at
+  the next scan; agents do not need an update.
+- **Enforce policy for Windows accounts and audit**: password length, age, history and complexity, account
+  lockout, and which events Windows audits, for machines outside a domain. Domain controllers are never
+  changed.
+- **Enforce policies for browser extensions** on Windows (Chrome, Edge) and Linux (Chrome, Edge, Chromium).
+  They add to the list already there, and can install the SaaS Experience extension for you.
+
+### Fixed
+- The BitLocker policy's fix for endpoints without a TPM no longer clears other BitLocker policy values
+  set on the same endpoint.
+
 ## 1.15.0 — 2026-12-29
 
 Server 1.15.0 and agents 1.10.0. Each item below says what an older agent does, so update agents when it

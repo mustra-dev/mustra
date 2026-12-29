@@ -1377,9 +1377,9 @@ orphaned by a deleted group ends or halts the promotion with that reason.
 
 #### Typed policies, posture, and recovery keys
 
-Five policy types come with their own editor — **Windows Firewall**,
-**BitLocker**, **Microsoft Defender**, **AppLocker** and **Linux
-Firewall** — because the settings that matter are the same on every machine
+Several policy types come with their own editor — **Windows Firewall**,
+**BitLocker**, **Microsoft Defender**, **AppLocker**, **Linux Firewall**,
+**Windows accounts and audit** and **Browser extensions** — because the settings that matter are the same on every machine
 of a kind and nobody should have to type `Get-NetFirewallProfile` into a
 rule box. Each form
 compiles into ordinary settings (the editor shows them, read-only), so the
@@ -1417,6 +1417,24 @@ the nftables service's main file; the service is enabled for boot but not
 restarted, because restarting it would flush every other table on the host.
 Choose nftables only where nothing else manages the firewall: its table
 drops whatever it doesn't allow, whatever another table says.
+
+A **Windows accounts and audit** policy holds password and lockout rules for
+local accounts and the advanced audit subcategories, on machines no Group
+Policy reaches. It reads what `secedit` and `auditpol` export, which is the
+same in every display language, and passes a value stricter than the one
+asked for. A number left blank is not checked. A fix writes only the values
+that failed. On a domain member the domain's Group Policy still wins; a
+domain controller reads `unknown` and is never changed, because there these
+are the domain's own rules.
+
+A **Browser extensions** policy, one for Windows and one for Linux, adds
+extensions to the browsers' `ExtensionInstallForcelist`, which installs them
+for everyone and keeps users from removing them. It leaves other entries
+alone. On Linux browsers do not join lists from two files, so where another
+file already sets the list the endpoint reads `unknown` and is not changed.
+Deleting the policy, or taking an extension out of it, does not uninstall
+anything. macOS browsers accept the list only from an MDM profile, so there
+is no policy type for it.
 
 An **Ansible playbook** policy holds a Linux endpoint to a playbook you
 paste in, with optional extra variables. It is the one typed policy that
@@ -2366,10 +2384,22 @@ trend, and results export as CSV per endpoint or for the fleet.
 endpoint or one group, with a reason and an optional expiry. They are for
 checks a site has decided not to apply — a reinstall for separate
 partitions, a default-deny firewall on a hypervisor, audit rules inside a
-container — and for checks that are wrong in the published benchmark. The
+container. The
 check still runs and keeps its real result, shown as `excepted`. Exceptions
 match by title, so one covers every benchmark version with the check; a
 deleted group's exceptions apply to nobody.
+
+**Corrections** (Comply → Corrections) are for a check whose published rule
+is wrong, and so answers the same whatever the endpoint looks like. A
+correction replaces the condition and rules of one check in one benchmark,
+with a reason. Scans run the corrected rules, and Enforce settings made from
+the check afterwards copy them; settings made earlier keep theirs. The
+benchmark stays stored as imported, and the correction keeps the rules it
+replaced: when a newer import changes the check, the correction is
+*outdated*, is no longer applied, and says so until it is saved again or
+removed. Only rules the endpoint engine can read are accepted. A rule can
+run a command, so correcting one needs `deploy.manage`. Results change at
+the next scan.
 
 **The rule dialect** is Wazuh's SCA dialect, with its semantics: a matcher
 holds on one line of a file or command output, and `&&` joins terms that
@@ -2745,7 +2775,8 @@ leaves their machine. The server takes the uploaded `.crx` only after
 checking its signatures, and serves it with an update manifest at
 `/saas-extension/update.xml` (unauthenticated: a browser installing a policy
 has no session). Setup shows `ExtensionInstallForcelist` policies for
-Windows, Linux and macOS with the real ID and URL. Chrome and Edge honour a
+Windows, Linux and macOS with the real ID and URL, and a **Browser
+extensions** Enforce policy can install it on Windows and Linux. Chrome and Edge honour a
 force-install from outside their stores only on domain-joined or
 MDM-managed Windows, on macOS only from an MDM profile, and anywhere on
 Linux. Store publishing is not done.

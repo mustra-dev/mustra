@@ -14,6 +14,17 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/anomaly.Baseline": {
 		Doc: "Baseline is one endpoint's normal for one metric: the median of its hourly medians over BaselineWindow, their MAD, and how many hours that covers.",
 	},
+	"github.com/mustra-dev/mustra/internal/enforcekinds.AuditSubcategory": {
+		Doc: "AuditSubcategory is one entry of the audit form.",
+	},
+	"github.com/mustra-dev/mustra/internal/enforcekinds.BrowserExtension": {
+		Doc: "BrowserExtension is one extension to install.",
+		Fields: map[string]string{
+			"ID":        "ID is the extension's 32-letter ID.",
+			"Name":      "Name labels the setting; it never reaches a command.",
+			"UpdateURL": "UpdateURL is where the browser fetches it; blank is the Chrome Web Store.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/enforcekinds.Info": {
 		Doc: "Info describes a kind for the editor.",
 	},
@@ -157,6 +168,13 @@ var typeDocs = map[string]typeDoc{
 			"LastVerified":  "ok, failed, or empty when never verified",
 			"Status":        "running, stopped",
 			"Type":          "qemu, lxc",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/proto.ComplianceCheck": {
+		Doc: "Self Service: the window a person opens on their own machine. The agent asks the server what this device may install and what has been done to it; the server owns every authorization decision, so the local UI can never talk the agent into installing something it isn't entitled to. ComplianceCheck is one benchmark item, sent from the control plane so a new benchmark is a data change rather than a fleet-wide agent upgrade.\n\nThe rule syntax is Wazuh's SCA dialect, deliberately: it lets mustra read the CIS policies Wazuh publishes as YAML without running Wazuh's stack alongside this one or putting a second agent on every endpoint.",
+		Fields: map[string]string{
+			"Condition": "all (default) | any | none",
+			"Controls":  "Controls maps a framework (\"nist_800_53\", \"nist_800_171\", \"cmmc\", \"hipaa\"…) to the control IDs this check provides evidence for, as the benchmark's `compliance:` block states them. Server-side reporting only; agents ignore it.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.ComplianceResult": {
@@ -779,6 +797,13 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.benchmarkCheckRef": {
 		Doc: "benchmarkCheckRef names one check in one benchmark (compliance policy).",
 	},
+	"github.com/mustra-dev/mustra/internal/server.benchmarkCheckResponse": {
+		Doc: "benchmarkCheckResponse is one check of a benchmark as published, with its correction when there is one.",
+		Fields: map[string]string{
+			"Check":       "Check is the benchmark's own, before any correction.",
+			"Unsupported": "Unsupported are the benchmark's own rules the endpoint engine cannot read.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.benchmarkSettingDraft": {
 		Doc: "benchmarkSettingDraft is the setting a check would become.",
 		Fields: map[string]string{
@@ -930,6 +955,12 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.convertActionResponse": {
 		Doc: "convertActionResponse is what POST /api/deploy/packages/{id}/convert-action answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.correctionView": {
+		Doc: "correctionView is a correction and whether it is in use.",
+		Fields: map[string]string{
+			"Applied": "Applied is false when the benchmark no longer says what the correction replaced, or no longer has the check: its own rules are used until the correction is saved again or removed.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.createAPITokenRequest": {
 		Fields: map[string]string{
@@ -1370,6 +1401,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.enforceKindsResponse": {
 		Doc: "enforceKindsResponse is what GET /api/enforce/kinds answers.",
+		Fields: map[string]string{
+			"AuditSubcategories": "AuditSubcategories are what a Windows accounts policy can audit.",
+			"SaaSExtension":      "SaaSExtension is the SaaS Experience extension as an entry of a browser extensions policy, once it can be installed.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.enforceOverview": {
 		Doc: "enforceOverview is the per-policy roll-up the console lists.",
@@ -2911,6 +2946,12 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.saveClientProfileResponse": {
 		Doc: "saveClientProfileResponse is what POST /api/clients/profiles and PUT /api/clients/profiles/{id} answer.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.saveComplianceCorrectionRequest": {
+		Doc: "saveComplianceCorrectionRequest is the body of PUT /api/compliance/policies/{id}/checks/{check}/correction.",
+		Fields: map[string]string{
+			"Condition": "Condition is all (the default), any or none.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.saveDashboardAlertRequest": {
 		Doc: "saveDashboardAlertRequest is the body of POST /api/dashboard-alerts and PUT /api/dashboard-alerts/{id}. A PUT replaces the whole alert: a field it leaves out takes its empty value, and enabled left out switches the alert off. Send every field, as read from GET /api/dashboard-alerts.",
 		Fields: map[string]string{
@@ -3867,6 +3908,13 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.ClientProfile": {
 		Doc: "ClientProfile is a set of runtime settings and an upgrade ring for the agents in some groups. UpgradeRing 0 is the deferral ring: those agents are never upgraded by a fleet roll unless the operator says so.",
+	},
+	"github.com/mustra-dev/mustra/internal/store.ComplianceCorrection": {
+		Fields: map[string]string{
+			"Condition":         "all | any | none",
+			"OriginalCondition": "OriginalCondition and OriginalRules are what it replaced.",
+			"OriginalRules":     "OriginalCondition and OriginalRules are what it replaced.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.ComplianceException": {
 		Doc: "ComplianceException takes one benchmark check out of the hardening score, for every endpoint or one group, with a reason and an optional end date.",

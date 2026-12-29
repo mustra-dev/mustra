@@ -79,7 +79,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Linux Firewall holds firewalld's default zone only; interfaces bound to another zone, and rules the policy does not list, are left alone. Consider an option to cover every active zone and to remove unlisted allowances.
 - [ ] Ansible Enforce policies send one playbook: roles, collections, templates and files it uses must already be on the endpoint, and Ansible Vault is not supported. Shipping a role bundle (as package payloads are) and a vault password from the credential store would remove both limits.
 - [ ] Ansible Enforce results list the tasks that would change as text in the result's output. Storing them as structured rows would let the console filter endpoints by task and count drift per task across the fleet.
-- [ ] Windows account policy (password length, lockout) and advanced audit subcategories can only come from Group Policy; a typed Enforce kind for `auditpol`/`secedit` would let Mustra hold them on workgroup machines.
 
 ## Remote desktop
 
@@ -139,7 +138,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## SaaS Experience
 
 - [ ] Publish the extension to the Chrome Web Store and Edge Add-ons, so it can be force-installed on Windows and macOS machines that are not domain-joined or MDM-managed.
-- [ ] An Enforce policy kind that sets `ExtensionInstallForcelist` (registry on Windows, managed policy file on Linux) instead of copying the policy from Setup.
 - [ ] Time single-page-app route changes (soft navigations), not only full page loads.
 - [ ] Firefox and Safari.
 - [ ] Run the extension and the native host on real Windows and macOS desktops with Chrome and Edge installed by policy; tested so far in headless Chromium on Linux with a stand-in agent listener.

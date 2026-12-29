@@ -369,6 +369,11 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/compliance/exceptions", s.handleListComplianceExceptions)
 	protected.Handle("POST /api/compliance/exceptions", perm(auth.PermPatchesManage, hf(s.handleCreateComplianceException)))
 	protected.Handle("DELETE /api/compliance/exceptions/{id}", perm(auth.PermPatchesManage, hf(s.handleDeleteComplianceException)))
+	protected.HandleFunc("GET /api/compliance/corrections", s.handleListComplianceCorrections)
+	// A rule can run a command as root, so correcting one is authoring code.
+	protected.Handle("GET /api/compliance/policies/{id}/checks/{check}", perm(auth.PermDeployManage, hf(s.handleGetBenchmarkCheck)))
+	protected.Handle("PUT /api/compliance/policies/{id}/checks/{check}/correction", perm(auth.PermDeployManage, hf(s.handleSaveComplianceCorrection)))
+	protected.Handle("DELETE /api/compliance/policies/{id}/checks/{check}/correction", perm(auth.PermDeployManage, hf(s.handleDeleteComplianceCorrection)))
 	protected.Handle("POST /api/compliance/settings", perm(auth.PermSettingsManage, hf(s.handleComplianceSettings)))
 	protected.Handle("POST /api/compliance/policies/{id}/run", perm(auth.PermPatchesManage, hf(s.handleRunCompliance)))
 	protected.Handle("POST /api/compliance/import", perm(auth.PermPatchesManage, hf(s.handleImportPolicy)))

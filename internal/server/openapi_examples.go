@@ -501,6 +501,13 @@ var bodyExamples = map[string]string{
 	"PUT /api/clients/profiles/{id}": clientProfileExample,
 
 	// compliance
+	// Names a benchmark and check in the path, so nothing changes until both
+	// are filled in.
+	"PUT /api/compliance/policies/{id}/checks/{check}/correction": `{
+		"condition": "all",
+		"rules": ["f:/etc/ssh/sshd_config -> r:^\\s*PermitRootLogin\\s+no"],
+		"reason": "The benchmark reads a file this distribution does not have."
+	}`,
 	"POST /api/compliance/exceptions": `{
 		"title": "Ensure separate partition exists for /var/log",
 		"reason": "Needs a reinstall; planned with the hardware refresh in CHG-1187",

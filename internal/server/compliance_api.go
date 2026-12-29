@@ -157,13 +157,16 @@ type runComplianceResponse struct {
 // minutes of work.
 func (s *Server) handleRunCompliance(w http.ResponseWriter, r *http.Request) {
 	policyID := r.PathValue("id")
-	policy, err := s.store.GetCompliancePolicy(r.Context(), policyID)
-	if err != nil || policy == nil {
+	policy, checks, err := s.benchmark(r.Context(), policyID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if policy == nil {
 		http.Error(w, "no such policy", http.StatusNotFound)
 		return
 	}
-	var checks []proto.ComplianceCheck
-	if err := json.Unmarshal(policy.Checks, &checks); err != nil || len(checks) == 0 {
+	if len(checks) == 0 {
 		http.Error(w, "that policy has no usable checks", http.StatusBadRequest)
 		return
 	}

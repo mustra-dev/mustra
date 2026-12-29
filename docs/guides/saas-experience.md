@@ -28,6 +28,8 @@ See how the web apps your people use every day perform in their browsers, scored
 2. Deploy it the way you deploy other browser policies, for example with Group Policy, your MDM, or a mustra software package.
 3. Where an `ExtensionInstallForcelist` policy already exists, add the entry to it instead of replacing it.
 
+To let mustra do this on Windows and Linux, create an Enforce policy of the type **Browser extensions** and choose **Add the SaaS Experience extension**. See [Enforce settings](enforce.md#install-browser-extensions).
+
 ## Turn it on
 
 1. Under **Setup → Monitoring**, tick **Measure the apps in the library** and save.

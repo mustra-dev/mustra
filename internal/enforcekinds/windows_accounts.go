@@ -53,7 +53,11 @@ func DefaultWindowsAccounts() WindowsAccountsConfig {
 }
 
 // AuditSubcategory is one entry of the audit form.
-type AuditSubcategory struct{ Key, Label, id string }
+type AuditSubcategory struct {
+	Key   string `json:"id"`
+	Label string `json:"label"`
+	id    string
+}
 
 // AuditSubcategories are those the form offers, named as Windows does in
 // English and addressed by GUID.

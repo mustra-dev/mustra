@@ -335,14 +335,13 @@ func (s *Server) resolveBenchmarkChecks(ctx context.Context, refs []benchmarkChe
 		b, seen := benches[ref.BenchmarkID]
 		if !seen {
 			var err error
-			b, err = s.store.GetCompliancePolicy(ctx, ref.BenchmarkID)
+			var list []proto.ComplianceCheck
+			b, list, err = s.benchmark(ctx, ref.BenchmarkID)
 			if err != nil {
 				return nil, err
 			}
 			benches[ref.BenchmarkID] = b
 			if b != nil {
-				var list []proto.ComplianceCheck
-				_ = json.Unmarshal(b.Checks, &list)
 				byID := map[string]proto.ComplianceCheck{}
 				for _, c := range list {
 					byID[c.ID] = c

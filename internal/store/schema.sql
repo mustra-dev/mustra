@@ -1744,8 +1744,8 @@ CREATE TABLE IF NOT EXISTS patch_restart_watches (
 CREATE INDEX IF NOT EXISTS idx_patch_restart_watches_open ON patch_restart_watches (agent_id) WHERE closed_at IS NULL;
 
 -- Typed Enforce policies. kind is '' for a hand-written policy, else one
--- of internal/enforcekinds (windows_firewall, bitlocker, defender,
--- applocker); config is that kind's form, and settings is what it compiled
+-- of internal/enforcekinds (windows_firewall, bitlocker and so on);
+-- config is that kind's form, and settings is what it compiled
 -- to -- the engine only ever reads settings.
 ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT '';
 ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS config JSONB NOT NULL DEFAULT '{}';
@@ -4144,3 +4144,20 @@ CREATE TABLE IF NOT EXISTS patch_probes (
 -- How many probes a patch job was sent with. A result without any for them
 -- means they were not checked.
 ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS probes_sent INTEGER NOT NULL DEFAULT 0;
+
+-- Corrected benchmark checks (compliance_corrections.go): rules used in
+-- place of one check's own, while the benchmark still says what the
+-- correction was written against. Importing the benchmark again keeps them.
+CREATE TABLE IF NOT EXISTS compliance_corrections (
+    policy_id          TEXT NOT NULL REFERENCES compliance_policies(id) ON DELETE CASCADE,
+    check_id           TEXT NOT NULL,
+    title              TEXT NOT NULL DEFAULT '',
+    condition          TEXT NOT NULL,
+    rules              JSONB NOT NULL,
+    original_condition TEXT NOT NULL DEFAULT '',
+    original_rules     JSONB NOT NULL,
+    reason             TEXT NOT NULL,
+    created_by         TEXT NOT NULL DEFAULT '',
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (policy_id, check_id)
+);
