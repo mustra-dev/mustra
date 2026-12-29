@@ -286,7 +286,7 @@
           </table>
         </div>
 
-        <div class="import-box">
+        <div class="import-box" id="imp-box" hidden>
           <h3 class="u-m-0-0-6 u-fs-13">Import a Wazuh SCA policy</h3>
           <p class="hint u-m-0-0-10">
             Get one from <code>github.com/wazuh/wazuh/tree/main/ruleset/sca</code> — e.g.
@@ -318,6 +318,8 @@ document.addEventListener("mustra:user", (e) => {
   if (!canEnforce) document.getElementById("chk-pick-th").remove();
   document.getElementById("bench-bar").hidden = !canEnforce;
   document.getElementById("bench-hint").hidden = !canEnforce;
+  // A benchmark's rules can run commands, so importing one is authoring code.
+  document.getElementById("imp-box").hidden = !canEnforce;
   renderPageHead("comply-page-head", "/compliance", { title: "Comply" });
   renderPageHead("scores-page-head", "/compliance", { title: "Comply" });
   renderPageHead("controls-page-head", "/compliance", { title: "Comply" });

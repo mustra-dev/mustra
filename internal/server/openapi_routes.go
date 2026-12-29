@@ -325,7 +325,7 @@ var routeDocs = map[string]routeDoc{
 			{Name: "os", Desc: "linux, windows or darwin; inferred from the policy when empty"},
 		},
 		Resp:   importPolicyResponse{},
-		Errors: []int{400, 500},
+		Errors: []int{400, 403, 500},
 	},
 	"GET /api/compliance/policies":           {Resp: listPoliciesResponse{}, Errors: []int{500}},
 	"DELETE /api/compliance/policies/{id}":   {Status: 204, Errors: []int{400, 500}},

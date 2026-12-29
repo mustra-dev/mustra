@@ -4,6 +4,13 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Security
+- **Importing a benchmark needs *Deploy software and run actions***, and management rights over the whole
+  fleet. Its rules can run commands as root or SYSTEM, and *Manage patches* was enough before. Give the
+  permission to anyone who imports benchmarks and is not an administrator.
+
 ## 1.16.0 — 2026-12-29
 
 Server 1.16.0 and agents 1.11.0. Update the server first, then agents when it suits you; each item says what
