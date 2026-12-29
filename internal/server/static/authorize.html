@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect an AI client — mustra</title>
+<link rel="icon" href="/static/brand/favicon.ico" sizes="any">
+<link rel="icon" href="/static/brand/app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/brand/app-icon-256.png">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/theme.js"></script>
+<style>
+  .login-card.oa-card { max-width: 480px; }
+  .oa-card h1 { font-size: 18px; font-weight: 650; line-height: 1.4; margin: 14px 0 16px; text-align: center; overflow-wrap: anywhere; text-wrap: balance; }
+  .oa-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 13.5px; line-height: 1.5; margin: 0 0 14px; }
+  .oa-facts dt { color: var(--text-muted); }
+  .oa-facts dd { margin: 0; overflow-wrap: anywhere; }
+  .oa-facts dd strong { font-weight: 650; }
+  .oa-warn { border: 1px solid var(--border); border-left: 3px solid var(--warn); background: var(--surface-2); border-radius: var(--radius-md);
+    padding: 10px 12px; font-size: 13px; line-height: 1.5; margin: 0 0 14px; }
+  .oa-access { border: 0; padding: 0; margin: 0 0 10px; }
+  .oa-access legend { font-size: 13px; color: var(--text-muted); padding: 0; margin-bottom: 2px; }
+  .oa-note { font-size: 12.5px; line-height: 1.5; color: var(--text-muted); margin: 0 0 16px; }
+  .oa-buttons { display: flex; gap: 10px; }
+  .oa-buttons button { flex: 1 1 0; min-height: 44px; }
+  .login-card .oa-buttons button.oa-deny { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
+  .login-card .oa-buttons button.oa-deny:hover { background: var(--surface-2); }
+  .oa-card .form-error { margin: 14px 0 0; }
+  .oa-card [hidden] { display: none; }
+</style>
+</head>
+<body>
+  <main class="login-wrap">
+    <div class="login-card oa-card">
+      <div class="brand"><svg class="brand-mark" viewBox="0 0 100 100" fill="none" role="img" aria-label="mustra"><path d="M20 76V24l30 36 30-36v52" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/></svg> mustra</div>
+      <h1 id="oa-title">Loading…</h1>
+      <div id="oa-ask" hidden>
+        <dl class="oa-facts">
+          <dt>Published by</dt><dd id="oa-by"></dd>
+          <dt>Returns to</dt><dd id="oa-to"></dd>
+          <dt>Signed in as</dt><dd id="oa-who"></dd>
+        </dl>
+        <p class="oa-warn" id="oa-warn"></p>
+        <fieldset class="oa-access">
+          <legend>What it may do</legend>
+          <label class="pa-opt"><input type="radio" name="access" value="read" checked><span><b>Read only</b><span class="pa-hint">Read what you can see here: endpoints, software, vulnerabilities, updates and deployment results.</span></span></label>
+          <label class="pa-opt" id="oa-request"><input type="radio" name="access" value="request"><span><b>Read, and ask for changes</b><span class="pa-hint">Also ask to run playbooks, deploy packages or apply patches, as far as you may. Each request waits until somebody else approves it.<span id="oa-asked" hidden> The client asked for this.</span></span></span></label>
+        </fieldset>
+        <p class="oa-note">What it reads goes to the AI service behind it. It never gets your password, and never more access than you have. You can disconnect it at any time in Preferences.</p>
+        <div class="oa-buttons">
+          <button type="button" class="secondary oa-deny" id="oa-deny">Don’t allow</button>
+          <button type="button" class="secondary" id="oa-allow">Allow access</button>
+        </div>
+      </div>
+      <div id="oa-stop" hidden>
+        <p class="oa-warn" id="oa-why"></p>
+        <div class="oa-buttons"><button type="button" class="secondary oa-deny" id="oa-back" hidden>Go back to the client</button><button type="button" class="secondary" id="oa-home">Open mustra</button></div>
+      </div>
+      <div class="form-error" id="oa-error" role="alert" hidden></div>
+    </div>
+  </main>
+<script>
+// Every value here came from a client nobody has vouched for, so all of it
+// is set as text. Nothing is decided until a button is pressed.
+const $ = id => document.getElementById(id);
+const query = location.search.slice(1);
+
+// The server only ever returns an address the client registered; this holds
+// even if that changes.
+function go(target) {
+  const u = new URL(target);
+  const own = u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  if (u.protocol === "https:" || own) location.replace(u.href);
+}
+
+function stop(why, back) {
+  $("oa-title").textContent = "This client can’t be connected";
+  $("oa-why").textContent = why;
+  $("oa-stop").hidden = false;
+  $("oa-back").hidden = !back;
+  $("oa-back").addEventListener("click", () => go(back));
+  $("oa-home").addEventListener("click", () => { location.href = "/"; });
+}
+
+async function load() {
+  let r;
+  try { r = await fetch("/api/oauth/authorize?query=" + encodeURIComponent(query)); } catch { stop("mustra could not be reached. Reload the page to try again."); return; }
+  if (!r.ok) { stop((await r.text()).trim()); return; }
+  const info = await r.json();
+  if (info.problem) { stop(info.problem, info.return_url); return; }
+  document.title = "Connect " + info.client_name + " — mustra";
+  $("oa-title").textContent = "“" + info.client_name + "” wants to connect to mustra";
+  const strong = (el, text, rest) => { const b = document.createElement("strong"); b.textContent = text; el.append(b, rest || ""); };
+  if (info.client_host) strong($("oa-by"), info.client_host);
+  else $("oa-by").textContent = "Unknown: the name is the client’s own claim";
+  strong($("oa-to"), info.redirect_host, info.local ? " (a program on this computer)" : "");
+  $("oa-who").textContent = info.username;
+  $("oa-warn").textContent = "Only allow this if you started it yourself, just now. " + (info.local
+    ? "mustra cannot tell which program on this computer is asking."
+    : "Whoever runs " + info.redirect_host + " gets the access you choose here.");
+  $("oa-request").hidden = !info.may_request;
+  $("oa-asked").hidden = !info.asked_request;
+  $("oa-ask").hidden = false;
+  const decide = async allow => {
+    const buttons = [$("oa-allow"), $("oa-deny")];
+    buttons.forEach(b => { b.disabled = true; });
+    $("oa-error").hidden = true;
+    let why = "mustra could not be reached. Try again.";
+    try {
+      const d = await fetch("/api/oauth/authorize", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, ticket: info.ticket, allow, request: document.querySelector('input[name="access"]:checked').value === "request" }) });
+      if (d.ok) { go((await d.json()).redirect_to); return; }
+      why = (await d.text()).trim();
+    } catch { /* said below */ }
+    $("oa-error").textContent = why;
+    $("oa-error").hidden = false;
+    buttons.forEach(b => { b.disabled = false; });
+  };
+  $("oa-allow").addEventListener("click", () => decide(true));
+  $("oa-deny").addEventListener("click", () => decide(false));
+}
+load();
+</script>
+</body>
+</html>

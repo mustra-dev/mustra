@@ -17,8 +17,9 @@ import (
 // The assistant's model providers, called over their own HTTP APIs with
 // net/http: Anthropic's Messages API, OpenAI's Chat Completions (also
 // Azure OpenAI and any OpenAI-compatible server such as Ollama, LM Studio,
-// vLLM or OpenRouter), and Google's Gemini generateContent. Each turns the
-// same conversation and tool list into its own wire format and back.
+// vLLM or OpenRouter), Google's Gemini generateContent, Amazon Bedrock's
+// Converse (ai_bedrock.go), and Vertex AI, which speaks Gemini's or
+// Anthropic's format (ai_vertex.go). Each turns the same conversation and tool list into its own wire format and back.
 //
 // The API key goes only into the request header its provider expects. It
 // is never logged, and an error a provider sends back is scrubbed of it
@@ -29,6 +30,8 @@ const (
 	aiOpenAI           = "openai"
 	aiAzureOpenAI      = "azure_openai"
 	aiGemini           = "gemini"
+	aiBedrock          = "bedrock"
+	aiVertex           = "vertex"
 	aiOpenAICompatible = "openai_compatible"
 
 	aiDefaultMaxTokens = 4096
@@ -42,6 +45,8 @@ var aiProviders = map[string]string{
 	aiOpenAI:           "OpenAI",
 	aiAzureOpenAI:      "Azure OpenAI",
 	aiGemini:           "Google Gemini",
+	aiBedrock:          "Amazon Bedrock",
+	aiVertex:           "Google Vertex AI",
 	aiOpenAICompatible: "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)",
 }
 
@@ -125,6 +130,14 @@ type aiClient struct {
 	apiKey    string
 	maxTokens int
 	http      *http.Client
+	// Bedrock and Vertex AI: where the model runs, and what signs. They
+	// have no apiKey; secrets are what scrub removes besides it.
+	region     string
+	project    string
+	aws        *awsCredentials
+	google     *googleServiceAccount
+	tokenCache *googleTokens
+	secrets    []string
 	// onText receives the model's text as it arrives. Without it every
 	// turn is asked for whole.
 	onText func(string)
@@ -135,6 +148,11 @@ type aiClient struct {
 func (c *aiClient) scrub(s string) string {
 	if c.apiKey != "" {
 		s = strings.ReplaceAll(s, c.apiKey, "[key]")
+	}
+	for _, secret := range c.secrets {
+		if secret != "" {
+			s = strings.ReplaceAll(s, secret, "[key]")
+		}
 	}
 	return s
 }
@@ -171,6 +189,11 @@ func (c *aiClient) do(ctx context.Context, target string, headers map[string]str
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+	if c.provider == aiBedrock {
+		if err := c.signBedrock(req, raw); err != nil {
+			return nil, err
+		}
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		var ue *url.Error
@@ -187,6 +210,10 @@ func (c *aiClient) refusal(resp *http.Response) error {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, aiMaxResponseBytes))
 	if err != nil {
 		return c.readError(err)
+	}
+	if resp.StatusCode == http.StatusUnauthorized && c.google != nil && c.tokenCache != nil {
+		// Withdrawn before its time; the next question signs in again.
+		c.tokenCache.put(c.googleTokenKey(), "", time.Now(), time.Time{})
 	}
 	return &aiProviderError{Status: resp.StatusCode, Message: c.errorText(data), RetryAfter: resp.Header.Get("Retry-After")}
 }
@@ -253,6 +280,13 @@ func (c *aiClient) complete(ctx context.Context, system string, msgs []aiMessage
 		return c.openai(ctx, system, msgs, tools)
 	case aiGemini:
 		return c.gemini(ctx, system, msgs, tools)
+	case aiBedrock:
+		return c.bedrock(ctx, system, msgs, tools)
+	case aiVertex:
+		if c.vertexClaude() {
+			return c.anthropic(ctx, system, msgs, tools)
+		}
+		return c.gemini(ctx, system, msgs, tools)
 	}
 	return aiReply{}, fmt.Errorf("unknown provider %q", c.provider)
 }
@@ -298,7 +332,18 @@ func (c *aiClient) anthropic(ctx context.Context, system string, msgs []aiMessag
 		}
 		body["tools"] = ts
 	}
-	base := strings.TrimRight(firstNonEmpty(c.baseURL, "https://api.anthropic.com"), "/")
+	target := strings.TrimRight(firstNonEmpty(c.baseURL, "https://api.anthropic.com"), "/") + "/v1/messages"
+	streamTarget := target
+	headers := map[string]string{"x-api-key": c.apiKey, "anthropic-version": "2023-06-01"}
+	if c.provider == aiVertex {
+		model, h, err := c.vertexTarget(ctx)
+		if err != nil {
+			return aiReply{}, err
+		}
+		target, streamTarget, headers = model+":rawPredict", model+":streamRawPredict", h
+		delete(body, "model") // the address names it
+		body["anthropic_version"] = vertexAnthropicVersion
+	}
 	var out struct {
 		Content []struct {
 			Type  string          `json:"type"`
@@ -314,9 +359,8 @@ func (c *aiClient) anthropic(ctx context.Context, system string, msgs []aiMessag
 			Output     int `json:"output_tokens"`
 		} `json:"usage"`
 	}
-	target := base + "/v1/messages"
-	streamed, err := c.send(ctx, target, map[string]string{"x-api-key": c.apiKey, "anthropic-version": "2023-06-01"}, body, &out,
-		aiStreamRequest{target: target, extra: map[string]any{"stream": true}, fold: foldAnthropic})
+	streamed, err := c.send(ctx, target, headers, body, &out,
+		aiStreamRequest{target: streamTarget, extra: map[string]any{"stream": true}, fold: foldAnthropic})
 	if err != nil {
 		return aiReply{}, err
 	}
@@ -715,10 +759,17 @@ func (c *aiClient) gemini(ctx context.Context, system string, msgs []aiMessage, 
 		}
 		body["tools"] = []map[string]any{{"functionDeclarations": decls}}
 	}
-	base := strings.TrimRight(firstNonEmpty(c.baseURL, "https://generativelanguage.googleapis.com"), "/")
-	target := base + "/v1beta/models/" + url.PathEscape(c.model)
+	target := strings.TrimRight(firstNonEmpty(c.baseURL, "https://generativelanguage.googleapis.com"), "/") +
+		"/v1beta/models/" + url.PathEscape(c.model)
+	headers := map[string]string{"x-goog-api-key": c.apiKey}
+	if c.provider == aiVertex {
+		var err error
+		if target, headers, err = c.vertexTarget(ctx); err != nil {
+			return aiReply{}, err
+		}
+	}
 	var out geminiAnswer
-	streamed, err := c.send(ctx, target+":generateContent", map[string]string{"x-goog-api-key": c.apiKey}, body, &out,
+	streamed, err := c.send(ctx, target+":generateContent", headers, body, &out,
 		aiStreamRequest{target: target + ":streamGenerateContent?alt=sse", fold: foldGemini})
 	if err != nil {
 		return aiReply{}, err

@@ -2561,6 +2561,27 @@ permissions still decide which tools appear, so a read-only client gets
 `fleet.read` alone, and one that may ask for changes gets `deploy.manage` or
 `patches.manage` too without being able to call the deploy routes itself.
 
+**Signing in from a client (OAuth 2.1).** For clients that cannot be given a
+token, mustra is its own authorization server, as the MCP authorization
+specification describes; off until an administrator turns it on. A person signs
+in with whatever sign-in the console has, and a page names the client, who
+publishes it and where the answer goes. It asks every time, defaults to read
+only, and cannot be framed; a decision counts only with the ticket that page
+was given. PKCE (S256) is required, redirect addresses match exactly (but for a
+loopback port), codes work once and for two minutes, and using a code or a
+rotated refresh token a second time ends the grant. Codes and tokens are stored
+as hashes. An access token lasts an hour, is good for `/api/mcp` at the
+configured public URL only, and carries `fleet.read`, or with **ask for
+changes** also `deploy.manage` and `patches.manage`, as far as the person holds
+them when it is used. In approvals and the audit log it acts as `mcp:` and the
+person's username, since a client chooses its own name.
+
+A client is known by a metadata document at its own https address, or by
+registering itself. The document is fetched for signed-in people only, through
+the outbound guard, without redirects and within 5 seconds and 16 KB.
+Registration is limited per address and in total, and a client nobody let in is
+removed after a day. Only https and loopback redirect addresses are accepted.
+
 Values that endpoints report (hostnames, labels, sensor output, alert text)
 and release notes from third parties reach the model as data; the server's
 instructions tell it so, and tell it that a request is waiting for approval,
@@ -2577,7 +2598,8 @@ offered no tools, so it has to answer) or three minutes. Tool results reach the
 model cut to 24 KB each.
 
 **Connections** are Anthropic (Messages API), OpenAI (Chat Completions), Azure
-OpenAI, Google Gemini, or any OpenAI-compatible server (Ollama, LM Studio,
+OpenAI, Google Gemini, Amazon Bedrock (Converse), Google Vertex AI (Gemini and
+Claude models), or any OpenAI-compatible server (Ollama, LM Studio,
 vLLM, OpenRouter), each with a model ID, a base URL where the provider needs
 one, an optional answer length, and an API key sealed with the credential
 vault. The key is never returned; the API says only whether one is set, and
@@ -2585,6 +2607,13 @@ changing a connection's provider or base URL needs the key typed again, so a
 stored key cannot be redirected to another host. Requests go through the same
 outbound guard as webhooks: an internal address only for an allowlisted host,
 plain HTTP only to one. **Test connection** sends a one-word prompt.
+
+Bedrock and Vertex AI have a region instead of a base URL, and mustra derives
+the provider's own host from it; an answer that redirects is not followed. A
+Bedrock access key signs each request (AWS Signature Version 4). A Vertex AI
+service-account key signs a statement that Google exchanges for an access token
+of an hour, kept in memory; of a pasted key file only the account, its key and
+its project are stored, and one whose token address is not Google's is refused.
 
 **Off until configured.** The assistant needs an administrator's switch and a
 connection, and using it needs `ai.use`. It runs every tool as the signed-in

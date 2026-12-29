@@ -4229,3 +4229,49 @@ CREATE TABLE IF NOT EXISTS container_registries (
     created_by    TEXT NOT NULL DEFAULT '',
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- OAuth 2.1 for the MCP endpoint (mcp_oauth.go). A client is a program
+-- that registered itself, or one described by the document its client_id
+-- points to. A grant is one person letting one client in; the codes and
+-- tokens belong to it and stop with it. Codes and tokens are 256-bit
+-- random values kept as SHA-256 only, like sessions.
+CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+    id            TEXT PRIMARY KEY,                 -- the OAuth client_id
+    kind          TEXT NOT NULL,                    -- registered | metadata
+    name          TEXT NOT NULL DEFAULT '',         -- as the client calls itself
+    redirect_uris TEXT[] NOT NULL DEFAULT '{}',
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS mcp_oauth_grants (
+    id            TEXT PRIMARY KEY,
+    client_id     TEXT NOT NULL REFERENCES mcp_oauth_clients(id) ON DELETE CASCADE,
+    client_name   TEXT NOT NULL DEFAULT '',
+    user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    redirect_uri  TEXT NOT NULL,
+    resource      TEXT NOT NULL,                    -- the audience of its tokens
+    scope         TEXT NOT NULL,                    -- space-separated
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at    TIMESTAMPTZ NOT NULL,
+    activated_at  TIMESTAMPTZ,                      -- when its code was exchanged
+    last_used_at  TIMESTAMPTZ,
+    revoked_at    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_grants_user ON mcp_oauth_grants (user_id);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_grants_client ON mcp_oauth_grants (client_id);
+-- used_at is kept rather than the row deleted: a second use of a code or of
+-- a rotated refresh token is how a stolen one shows.
+CREATE TABLE IF NOT EXISTS mcp_oauth_secrets (
+    hash           TEXT PRIMARY KEY,
+    kind           TEXT NOT NULL,                   -- code | access | refresh
+    grant_id       TEXT NOT NULL REFERENCES mcp_oauth_grants(id) ON DELETE CASCADE,
+    code_challenge TEXT NOT NULL DEFAULT '',        -- a code's PKCE challenge (S256)
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at     TIMESTAMPTZ NOT NULL,
+    used_at        TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_secrets_grant ON mcp_oauth_secrets (grant_id);
+
+-- Where a cloud model runs: the Bedrock or Vertex AI region, and the
+-- Google Cloud project. Empty for every other provider.
+ALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS region TEXT NOT NULL DEFAULT '';
+ALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS project TEXT NOT NULL DEFAULT '';

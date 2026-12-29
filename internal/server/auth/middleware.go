@@ -46,6 +46,7 @@ func (a *Auth) RequireAuth(next http.Handler) http.Handler {
 		if token := bearerToken(r); token != "" {
 			user, grant := a.authenticateToken(r.Context(), token)
 			if user == nil {
+				a.challengeMCP(w, r, true)
 				http.Error(w, "invalid or expired API token", http.StatusUnauthorized)
 				return
 			}
@@ -188,6 +189,7 @@ func (a *Auth) RequireAnyPermission(perms ...string) func(http.Handler) http.Han
 
 func (a *Auth) denyOrRedirect(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
+		a.challengeMCP(w, r, false)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}

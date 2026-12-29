@@ -195,6 +195,11 @@ type Server struct {
 	watchRootsLoad sync.Mutex
 	// mcpCalls counts AI clients' tool calls against their limits (mcp_limit.go).
 	mcpCalls callLimiter
+	// mcpOAuthCalls and mcpMetadata serve sign-in from AI clients (mcp_oauth.go).
+	mcpOAuthCalls callLimiter
+	mcpMetadata   mcpMetadataCache
+	// googleTokens are access tokens for Vertex AI connections (ai_vertex.go).
+	googleTokens googleTokens
 	// aiQuestions counts each user's questions to the assistant.
 	aiQuestions callLimiter
 	// Group membership and action groups, for management rights and the
@@ -449,6 +454,7 @@ func Run(ctx context.Context, cfg Config) error {
 		settings[settingAgentNATSURL],
 	)
 	s.auth.SetSessionLimits(cfg.SessionMaxAge, cfg.SessionIdleTimeout)
+	s.auth.SetMCPResource(s.mcpOAuthResource)
 	s.wireMFA()
 	s.auth.SetOIDCPolicySource(s.oidcPolicy)
 	s.live.setBackdoorUsername(backdoorUsername)

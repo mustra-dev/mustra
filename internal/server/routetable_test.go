@@ -21,6 +21,8 @@ var openMutatingRoutes = map[string]string{
 	"POST /api/me/mfa/enable":           "the caller's own authenticator, confirmed by a current code",
 	"POST /api/me/mfa/recovery-codes":   "the caller's own recovery codes, gated on a current code",
 	"POST /api/me/mfa/disable":          "the caller's own authenticator, gated on a current code",
+	"DELETE /api/me/mcp-clients/{id}":   "the caller's own connected AI client; refuses tokens",
+	"POST /api/oauth/authorize":         "lets a client in within the caller's own rights; refuses tokens",
 	"POST /api/notifications/{id}/read": "the caller's own read marker",
 	"POST /api/interact/saved":          "saved questions are read-only queries",
 	"DELETE /api/interact/saved/{id}":   "author or settings.manage, enforced in the handler",

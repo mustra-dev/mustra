@@ -117,6 +117,9 @@ type Auth struct {
 	// policy returns the SSO allowlist; see oidc_policy.go.
 	policy func(ctx context.Context) OIDCPolicy
 
+	// mcpResource is the MCP endpoint's public URL; see SetMCPResource.
+	mcpResource func(ctx context.Context) string
+
 	// sessionTTL and sessionIdle bound every session server-side; see
 	// SetSessionLimits.
 	sessionTTL  time.Duration
