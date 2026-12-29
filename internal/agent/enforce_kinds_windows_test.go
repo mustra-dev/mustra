@@ -32,9 +32,19 @@ func compileKind(t *testing.T, kind enforcekinds.Kind, config any) []proto.Enfor
 // is what is tested, since a mistyped key or GUID would read as unknown.
 func TestWindowsAccountChecksAnswer(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
-		t.Skip("secedit and auditpol need an administrator")
+		t.Skip("auditpol needs an elevated account")
 	}
 	c := enforcekinds.DefaultWindowsAccounts()
+	// secedit answers administrators only. A service account such as CI's is
+	// elevated without being one, and can still read the audit policy.
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if member, err := windows.Token(0).IsMember(admins); err != nil || !member {
+		t.Logf("not an administrator (%v): the account policy is not read", err)
+		c = enforcekinds.WindowsAccountsConfig{}
+	}
 	c.Audit = map[string]string{}
 	for _, a := range enforcekinds.AuditSubcategories {
 		c.Audit[a.Key] = "both"
