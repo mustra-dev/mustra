@@ -25,6 +25,8 @@ Give someone a new laptop with the software their old one had: mustra compares t
 
 Endpoints running different systems (Windows to macOS) are refused unless you tick **Allow a different operating system**.
 
+Between operating systems, software that no package detects is matched by name and vendor: *Mozilla Firefox (x64 en-US)* on Windows finds a Mac package called *Firefox* from Mozilla. Such a match says so in the list; check it before you install. A package needs its **Vendor** filled in to be matched this way, unless its name is one mustra knows.
+
 ## Carry over more than software
 
 Under **Also carry over**, tick any of:

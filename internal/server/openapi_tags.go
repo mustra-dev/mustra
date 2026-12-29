@@ -1,8 +1,13 @@
 package server
 
+// adminTag groups the tags whose routes are all under /api/admin/ (OpenAPI
+// 3.2's tag parent). No route carries it itself.
+const adminTag = "admin"
+
 // tagDescriptions says what each group of routes in the API reference is
 // about. A tag is the first path segment after /api/ (or /api/admin/).
 var tagDescriptions = map[string]string{
+	adminTag:              "Administration: users, sign-in and the server's own settings.",
 	"about":               "The running server: version, build and changelog.",
 	"access":              "What the caller may see and do.",
 	"action-groups":       "The endpoints each module may act on, whoever is asking.",

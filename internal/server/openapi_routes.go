@@ -746,7 +746,7 @@ var routeDocs = map[string]routeDoc{
 
 	// query
 	"POST /api/query":            {Body: startQueryRequest{}, BodyOptional: true, Resp: startQueryResponse{}, Errors: []int{400, 403, 500}},
-	"GET /api/query/{id}/stream": {Content: "text/event-stream", Errors: []int{404, 500}},
+	"GET /api/query/{id}/stream": {Query: []queryParam{{Name: "changes", Desc: "1: each message holds only the results that arrived since the one before, and `from`, how many came before them (0 starts over)"}}, Content: "text/event-stream", Errors: []int{404, 500}},
 
 	// recorder-events
 	"GET /api/recorder-events": {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, {Name: "kind", Desc: "only events of this kind"}, {Name: "limit", Type: "integer", Desc: "at most this many"}, {Name: "matched", Desc: "any value: only events that matched a rule"}, {Name: "q", Desc: "search text"}}, Resp: listRecorderEventsResponse{}, Errors: []int{500}},

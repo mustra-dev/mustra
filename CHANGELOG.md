@@ -4,6 +4,24 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Added
+- **Discover has its own access module.** Action groups and approval policies can now treat network surveys
+  apart from deployments. Until you make a rule for Discover, your rules for Deploy keep covering surveys.
+- **Replacing a Windows computer with a Mac, or back, finds more of its software.** What no package detects
+  is matched by name and vendor, and marked so you can check it before installing.
+- **The API reference describes deployment jobs, deployment previews, benchmark checks and the dashboard
+  list field by field**, and groups the administration routes.
+
+### Changed
+- **Live queries send far less to the browser.** The console gets each endpoint's answer once instead of
+  every answer again with each update; an installed-apps query over 5,000 endpoints sent about 1.4 GB. The
+  Home table stops at about 20,000 rows and says so. API clients can ask for the same with `?changes=1`.
+
+### Fixed
+- An answer that arrived just as a live query's page connected could stay missing until the next one came.
+
 ## 1.14.0 — 2026-12-29
 
 Server 1.14.0; agents stay on 1.9.0, and no agent update is needed. The server updates its database

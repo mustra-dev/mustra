@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,7 +35,14 @@ import (
 
 // Modules that can be scoped and gated. Keys are stable: they appear in
 // action_groups.module and approval_policies.module.
-var accessModules = []string{"deploy", "patches", "playbooks", "shell", "enforce", "reveal", "mdm", "provisioning", "evidence"}
+var accessModules = []string{"deploy", "patches", "playbooks", "shell", "enforce", "reveal", "mdm", "provisioning", "evidence", "discover"}
+
+// moduleParent names the module whose rules cover another one that has none
+// of its own. Network surveys were part of Deploy before they had a module:
+// a ceiling or approval policy written for Deploy keeps covering them until
+// somebody writes one for Discover, so an upgrade never widens what a survey
+// may reach.
+var moduleParent = map[string]string{"discover": "deploy"}
 
 func validModule(m string) bool {
 	for _, v := range accessModules {
@@ -198,6 +206,9 @@ func (s *Server) actionCeiling(ctx context.Context, module string) (map[string]b
 			continue
 		}
 		return agentSet(members, a.GroupIDs), nil
+	}
+	if parent := moduleParent[module]; parent != "" {
+		return s.actionCeiling(ctx, parent)
 	}
 	return nil, nil
 }
@@ -576,6 +587,16 @@ func (s *Server) replayable() map[string]http.HandlerFunc {
 	return m
 }
 
+// policyModule is the module whose approval policies decide for module: its
+// own when it has an enabled one, else its parent's (moduleParent).
+func policyModule(policies []store.ApprovalPolicy, module string) string {
+	parent := moduleParent[module]
+	if parent == "" || slices.ContainsFunc(policies, func(p store.ApprovalPolicy) bool { return p.Enabled && p.Module == module }) {
+		return module
+	}
+	return parent
+}
+
 // matchApprovalPolicy finds the first enabled policy that covers this
 // operation, or nil when none does.
 func (s *Server) matchApprovalPolicy(ctx context.Context, module string, agentIDs []string) (*store.ApprovalPolicy, error) {
@@ -583,6 +604,7 @@ func (s *Server) matchApprovalPolicy(ctx context.Context, module string, agentID
 	if err != nil {
 		return nil, err
 	}
+	module = policyModule(policies, module)
 	var members map[string]map[string]bool
 	for i := range policies {
 		p := policies[i]

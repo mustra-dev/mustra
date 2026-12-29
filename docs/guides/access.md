@@ -23,8 +23,10 @@ Someone whose management rights are limited can still create and change computer
 
 An action group is a ceiling on a module, for everybody including administrators. For example: Deploy may never act on domain controllers.
 
-1. **Access → Action Groups**, under **Set a module's ceiling**, choose the module (Deploy, Patch, Playbooks, Direct Connect, Enforce, Reveal) and the computer groups it may act on.
+1. **Access → Action Groups**, under **Set a module's ceiling**, choose the module (Deploy, Patch, Playbooks, Direct Connect, Enforce, Reveal, Apple MDM, Provisioning, Evidence, Discover) and the computer groups it may act on.
 2. Choose **Save action group**. **Remove cap** lifts it.
+
+Discover is the endpoints that run [network surveys](discover-and-backups.md). Until it has an action group of its own, the one for Deploy covers it. Approval policies work the same way: once an enabled policy names Discover, only Discover's policies decide about surveys. To let surveys run where deployments may not, cap Discover with a group that holds those endpoints.
 
 ## Limit what a role may use (content sets)
 

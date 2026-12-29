@@ -107,13 +107,16 @@ func (s *Server) openAPISpecFrom(docs map[string]routeDoc, examples, resps map[s
 		}
 		oaPath := pathParamRe.ReplaceAllString(path, "{$1}")
 		segs := strings.Split(strings.TrimPrefix(path, "/api/"), "/")
-		tag := segs[0]
-		if tag == "admin" && len(segs) > 1 {
+		tag, admin := segs[0], segs[0] == "admin" && len(segs) > 1
+		if admin {
 			tag = segs[1]
 		}
 		// A file's formats are one group: openapi.json and openapi.yaml.
 		tag, _, _ = strings.Cut(tag, ".")
-		tags[tag] = true
+		// Under "admin" only while every route of the tag is.
+		if adminOnly, seen := tags[tag]; !seen || adminOnly {
+			tags[tag] = admin
+		}
 		var params []map[string]any
 		for _, m := range pathParamRe.FindAllStringSubmatch(path, -1) {
 			params = append(params, map[string]any{"name": m[1], "in": "path", "required": true, "schema": map[string]string{"type": "string"}})
@@ -164,9 +167,14 @@ func (s *Server) openAPISpecFrom(docs map[string]routeDoc, examples, resps map[s
 		paths[oaPath][strings.ToLower(method)] = op
 	}
 	tagList := make([]map[string]string, 0, len(tags))
-	for t := range tags {
-		tagList = append(tagList, map[string]string{"name": t, "description": tagDescriptions[t]})
+	for t, adminOnly := range tags {
+		entry := map[string]string{"name": t, "description": tagDescriptions[t]}
+		if adminOnly {
+			entry["parent"] = adminTag
+		}
+		tagList = append(tagList, entry)
 	}
+	tagList = append(tagList, map[string]string{"name": adminTag, "description": tagDescriptions[adminTag]})
 	sort.Slice(tagList, func(i, j int) bool { return tagList[i]["name"] < tagList[j]["name"] })
 	return map[string]any{
 		"openapi": openAPIVersion,

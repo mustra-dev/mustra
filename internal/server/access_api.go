@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
@@ -140,6 +141,9 @@ func contains(list []string, v string) bool {
 
 // listActionGroupsResponse is what GET /api/action-groups answers.
 type listActionGroupsResponse struct {
+	// CoveredBy names, for a module with no action group of its own, the
+	// module whose action group covers it until it has one.
+	CoveredBy      map[string]string   `json:"covered_by"`
 	ActionGroups   []store.ActionGroup `json:"action_groups"`
 	Modules        []string            `json:"modules"`
 	Resolved       map[string]int      `json:"resolved"`
@@ -172,7 +176,7 @@ func (s *Server) handleListActionGroups(w http.ResponseWriter, r *http.Request) 
 	if agents, err := s.store.ListAgents(r.Context(), s.staleAfter()); err == nil {
 		total = len(agents)
 	}
-	writeJSONResponse(w, listActionGroupsResponse{ActionGroups: list, Modules: accessModules, Resolved: counts, TotalEndpoints: total})
+	writeJSONResponse(w, listActionGroupsResponse{ActionGroups: list, CoveredBy: moduleParent, Modules: accessModules, Resolved: counts, TotalEndpoints: total})
 }
 
 func (s *Server) handleSaveActionGroup(w http.ResponseWriter, r *http.Request) {
@@ -210,6 +214,9 @@ func (s *Server) handleDeleteActionGroup(w http.ResponseWriter, r *http.Request)
 
 // --- approval policies -----------------------------------------------------
 
+// gateableModules are the modules an approval policy may name.
+var gateableModules = []string{"deploy", "patches", "playbooks", "evidence", "discover"}
+
 // listApprovalPoliciesResponse is what GET /api/approval-policies answers.
 type listApprovalPoliciesResponse struct {
 	Modules  []string               `json:"modules"`
@@ -222,7 +229,7 @@ func (s *Server) handleListApprovalPolicies(w http.ResponseWriter, r *http.Reque
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, listApprovalPoliciesResponse{Policies: list, Modules: []string{"deploy", "patches", "playbooks", "evidence"}})
+	writeJSONResponse(w, listApprovalPoliciesResponse{Policies: list, Modules: gateableModules})
 }
 
 // saveApprovalPolicyRequest is the body of POST /api/approval-policies and
@@ -252,9 +259,8 @@ func (s *Server) handleSaveApprovalPolicy(w http.ResponseWriter, r *http.Request
 	}
 	// Only operations that can be replayed may be gated: parking one that
 	// cannot be resumed would be a way to lose work quietly.
-	gateable := map[string]bool{"deploy": true, "patches": true, "playbooks": true, "evidence": true}
-	if !gateable[in.Module] {
-		http.Error(w, "approvals cover deploy, patches, playbooks and evidence; the others cannot be paused and resumed", http.StatusBadRequest)
+	if !slices.Contains(gateableModules, in.Module) {
+		http.Error(w, "approvals cover deploy, patches, playbooks, evidence and discover; the others cannot be paused and resumed", http.StatusBadRequest)
 		return
 	}
 	if in.MinDevices < 0 {

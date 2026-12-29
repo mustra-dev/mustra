@@ -48,9 +48,29 @@ func (aq *activeQuery) snapshot() querySnapshot {
 	}
 }
 
+// changes is a snapshot carrying only the results from index from on.
+func (aq *activeQuery) changes(from int) queryChanges {
+	aq.mu.Lock()
+	defer aq.mu.Unlock()
+	// A copy of the slice header is enough: results are only ever appended.
+	return queryChanges{From: from, querySnapshot: querySnapshot{
+		QueryID: aq.ID, Expected: aq.Expected, Responded: len(aq.results), IssuedAt: aq.IssuedAt,
+		Results: aq.results[from:len(aq.results):len(aq.results)],
+	}}
+}
+
+// queryChanges is one message of GET /api/query/{id}/stream?changes=1: the
+// results that arrived since the previous message. From is how many came
+// before them; 0 starts over, as after a reconnect.
+type queryChanges struct {
+	From int `json:"from"`
+	querySnapshot
+}
+
 // querySnapshot is what the HTTP/SSE layer sends to the console — a full
-// point-in-time view of one query, not a delta. Simple to reason about and
-// cheap at the result volumes a single live query produces.
+// point-in-time view of one query. Clients that ask a whole fleet use
+// queryChanges instead: snapshots repeat every result so far, which for the
+// installed apps of 5,000 endpoints came to 1.4 GB per viewer.
 type querySnapshot struct {
 	QueryID   string              `json:"query_id"`
 	Expected  int                 `json:"expected"`

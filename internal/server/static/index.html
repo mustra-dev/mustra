@@ -609,18 +609,35 @@ function renderQueryRow(kind, r) {
   return `<tr><td>${agentCell}</td><td colspan="${QUERY_HEADERS[kind].length - 1}" class="empty">no data</td></tr>`;
 }
 
+// A whole fleet's installed apps are millions of rows, more than a browser
+// tab can hold: past this many the counter goes on and the table stops.
+const QUERY_MAX_ROWS = 20000;
+
+// renderQuery shows one message of a query's stream: the answers that arrived
+// since the last one, or all of them again when from is 0.
 function renderQuery(kind, snap) {
+  const body = document.getElementById("query-body");
+  if (!snap.from) body.innerHTML = "";
+  else if (!queryAnswersShown) body.innerHTML = ""; // the "waiting" row
+  if (!snap.from) queryAnswersShown = 0;
+  const results = snap.results || [];
+  let html = "", rows = body.rows.length;
+  for (const r of results) {
+    if (rows >= QUERY_MAX_ROWS) break;
+    const row = renderQueryRow(kind, r);
+    html += row;
+    rows += row.split("<tr").length - 1;
+    queryAnswersShown++;
+  }
+  body.insertAdjacentHTML("beforeend", html);
   document.getElementById("query-counter").innerHTML =
-    `<b>${escapeHtml(snap.responded)}</b> / <b>${escapeHtml(snap.expected)}</b> responded`;
+    `<b>${escapeHtml(snap.responded)}</b> / <b>${escapeHtml(snap.expected)}</b> responded` +
+    (queryAnswersShown < snap.responded ? `, answers of the first ${escapeHtml(queryAnswersShown)} shown` : "");
   document.getElementById("query-head").innerHTML =
     "<tr>" + QUERY_HEADERS[kind].map(h => `<th>${escapeHtml(h)}</th>`).join("") + "</tr>";
-  const body = document.getElementById("query-body");
-  const results = snap.results || [];
-  if (results.length === 0) {
+  if (snap.responded === 0) {
     body.innerHTML = `<tr><td class="empty" colspan="${escapeHtml(QUERY_HEADERS[kind].length)}">waiting for responses…</td></tr>`;
-    return;
   }
-  body.innerHTML = results.map(r => renderQueryRow(kind, r)).join("");
 }
 
 // Over plain HTTP a browser allows six connections per host, shared by
@@ -664,7 +681,7 @@ document.addEventListener("visibilitychange", syncAgentsStream);
 // so close it once every expected agent has answered, or once the query
 // expires server-side (queryExpiry, 5 minutes) and no answer can arrive.
 const QUERY_STREAM_MAX_MS = 5 * 60 * 1000;
-let queryStream = null, queryStreamTimer = null;
+let queryStream = null, queryStreamTimer = null, queryAnswersShown = 0;
 
 function closeQueryStream() {
   clearTimeout(queryStreamTimer);
@@ -689,7 +706,7 @@ document.getElementById("run-query").addEventListener("click", async () => {
     renderQuery(kind, { responded: 0, expected, results: [] });
 
     closeQueryStream();
-    const qs = new EventSource(`/api/query/${encodeURIComponent(query_id)}/stream`);
+    const qs = new EventSource(`/api/query/${encodeURIComponent(query_id)}/stream?changes=1`);
     queryStream = qs;
     queryStreamTimer = setTimeout(() => { if (queryStream === qs) closeQueryStream(); }, QUERY_STREAM_MAX_MS);
     qs.onmessage = (ev) => {
