@@ -3811,6 +3811,15 @@ ALTER TABLE wake_targets ADD COLUMN IF NOT EXISTS wake_ready TEXT NOT NULL DEFAU
 CREATE INDEX IF NOT EXISTS idx_wake_targets_waiting ON wake_targets (deadline) WHERE status = 'sent';
 CREATE INDEX IF NOT EXISTS idx_wake_targets_agent ON wake_targets (agent_id);
 
+-- The SecureOn password an endpoint's network card asks for, sealed by the
+-- credential vault, when an operator chose to have it remembered.
+CREATE TABLE IF NOT EXISTS wake_passwords (
+    agent_id   TEXT PRIMARY KEY REFERENCES agents(agent_id) ON DELETE CASCADE,
+    sealed     TEXT NOT NULL,
+    saved_by   TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Wake before patching: a schedule with wake_minutes > 0 first wakes its
 -- offline targets, then patches once that many minutes have passed.
 -- wake_started_at marks a firing in its wake phase.

@@ -95,6 +95,17 @@ func (s *Store) GetSensorData(ctx context.Context, agentID, sensor string) (*Sen
 	return &r, nil
 }
 
+// ListSensorDataForAgents returns the cached snapshots of some sensors on some
+// endpoints.
+func (s *Store) ListSensorDataForAgents(ctx context.Context, agentIDs, sensors []string) ([]SensorRecord, error) {
+	rows, err := s.pool.Query(ctx, `SELECT agent_id, sensor, collected_at, data FROM agent_sensor_data
+		WHERE agent_id = ANY($1) AND sensor = ANY($2)`, agentIDs, sensors)
+	if err != nil {
+		return nil, fmt.Errorf("list sensor data for agents: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[SensorRecord])
+}
+
 // AgentSensorRow is one agent's cached snapshot for a sensor, joined with
 // enough inventory context (hostname/OS/platform/site) to render a
 // fleet-wide summary — what the Patches tab's "which devices are missing

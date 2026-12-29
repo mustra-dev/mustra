@@ -110,6 +110,7 @@ var routeDocs = map[string]routeDoc{
 		{Name: "limit", Desc: "at most this many runs, newest first (default 100, at most 500)"},
 	}, Resp: wakeRunsResponse{}, Errors: []int{500}},
 	"GET /api/wake/runs/{id}":                 {Resp: wakeRunResponse{}, Errors: []int{404, 500}},
+	"DELETE /api/agents/{id}/wake-password":   {Status: 204, Errors: []int{500}},
 	"GET /api/wake/settings":                  {Resp: wakeSettings{}, Errors: []int{500}},
 	"PUT /api/wake/settings":                  {Body: wakeSettings{}, Resp: wakeSettings{}, Errors: []int{400, 500}},
 	"POST /api/agents/{id}/managed":           {Body: setAgentManagedRequest{}, Resp: setAgentManagedResponse{}, Errors: []int{400, 500}},
@@ -186,16 +187,16 @@ var routeDocs = map[string]routeDoc{
 
 	// backups
 	"GET /api/backups":  {Resp: listBackupsResponse{}, Errors: []int{500}},
-	"POST /api/backups": {Body: createBackupRequest{}, BodyOptional: true, Resp: BackupRecord{}, Errors: []int{500}},
+	"POST /api/backups": {Body: createBackupRequest{}, BodyOptional: true, Resp: BackupRecord{}, Errors: []int{403, 500}},
 	"POST /api/backups/restore": {Upload: []formField{{Name: "file", File: true, Desc: "a backup archive (.tar.gz), when not restoring one on the server by id"}}, BodyOptional: true,
 		Query: []queryParam{
 			{Name: "confirm", Required: true, Enum: []string{"replace-everything"}, Desc: "a restore replaces the whole database"},
 			{Name: "id", Desc: "restore this backup, already on the server, instead of an upload"},
 			flag("external", "the archive was not made by this server (administrators only)"),
 		}, Resp: RestoreResult{}, Errors: []int{400, 403, 422, 428, 500, 503}},
-	"PUT /api/backups/settings":      {Body: BackupSettings{}, Resp: BackupSettings{}, Errors: []int{400, 500}},
+	"PUT /api/backups/settings":      {Body: BackupSettings{}, Resp: BackupSettings{}, Errors: []int{400, 403, 500}},
 	"DELETE /api/backups/{id}":       {Resp: deleteBackupResponse{}, Errors: []int{404, 500}},
-	"GET /api/backups/{id}/download": {Content: "application/gzip", Errors: []int{404}},
+	"GET /api/backups/{id}/download": {Content: "application/gzip", Errors: []int{403, 404, 503}},
 
 	// branding
 	"POST /api/admin/branding": {Body: updateBrandingRequest{}, Resp: updateBrandingResponse{}, Errors: []int{400, 500}},
@@ -780,14 +781,15 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/reveal/templates":         {Resp: revealTemplatesResponse{}},
 
 	// risk
-	"GET /api/risk":                {Resp: riskSummaryResponse{}, Errors: []int{500}},
-	"POST /api/risk/criticality":   {Body: setCriticalityRequest{}, Resp: setCriticalityResponse{}, Errors: []int{400, 404, 500}},
-	"GET /api/risk/exploitability": {Resp: exploitabilityResponse{}, Errors: []int{500}},
-	"POST /api/risk/intel/refresh": {NoBody: true, Resp: exploitIntelFeeds{}},
-	"GET /api/risk/levels":         {Resp: vulnLevelsResponse{}, Errors: []int{500}},
-	"GET /api/risk/remediation":    {Resp: remediationResponse{}, Errors: []int{500}},
-	"POST /api/risk/scan":          {NoBody: true, Resp: riskScanNowResponse{}, Errors: []int{500}},
-	"GET /api/risk/scores":         {Resp: riskScoresResponse{}, Errors: []int{500}},
+	"GET /api/risk":                          {Resp: riskSummaryResponse{}, Errors: []int{500}},
+	"POST /api/risk/criticality":             {Body: setCriticalityRequest{}, Resp: setCriticalityResponse{}, Errors: []int{400, 404, 500}},
+	"GET /api/risk/exploitability":           {Resp: exploitabilityResponse{}, Errors: []int{500}},
+	"POST /api/risk/intel/refresh":           {NoBody: true, Resp: exploitIntelFeeds{}},
+	"GET /api/risk/levels":                   {Resp: vulnLevelsResponse{}, Errors: []int{500}},
+	"GET /api/risk/remediation":              {Resp: remediationResponse{}, Errors: []int{500}},
+	"GET /api/risk/remediation/applications": {Query: []queryParam{{Name: "package", Desc: "the component's name, as GET /api/risk/remediation lists it", Required: true}}, Resp: remediationApplicationsResponse{}, Errors: []int{400, 500}},
+	"POST /api/risk/scan":                    {NoBody: true, Resp: riskScanNowResponse{}, Errors: []int{500}},
+	"GET /api/risk/scores":                   {Resp: riskScoresResponse{}, Errors: []int{500}},
 
 	// roles
 	"GET /api/admin/roles":         {Resp: listRolesResponse{}, Errors: []int{500}},

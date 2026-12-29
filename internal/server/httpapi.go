@@ -734,6 +734,7 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/wake/runs", s.handleListWakeRuns)
 	protected.HandleFunc("GET /api/wake/runs/{id}", s.handleGetWakeRun)
 	protected.HandleFunc("GET /api/wake/settings", s.handleWakeSettings)
+	protected.Handle("DELETE /api/agents/{id}/wake-password", perm(auth.PermEndpointsWake, hf(s.handleForgetWakePassword)))
 	protected.Handle("PUT /api/wake/settings", perm(auth.PermSettingsManage, hf(s.handleWakeSettings)))
 	// Forensic evidence (evidence_api.go). Requesting, reading, downloading
 	// and deleting all need threats.collect; the storage policy is a
@@ -772,6 +773,7 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/risk/exploitability", s.handleExploitability)
 	protected.HandleFunc("GET /api/risk/levels", s.handleVulnLevels)
 	protected.HandleFunc("GET /api/risk/remediation", s.handleRemediation)
+	protected.HandleFunc("GET /api/risk/remediation/applications", s.handleRemediationApplications)
 	protected.Handle("POST /api/risk/intel/refresh", perm(auth.PermPatchesManage, hf(s.handleExploitIntelRefresh)))
 	// Signals are operator-written detection rules; authoring shares the
 	// indicators' permission, reading is open like every other report.

@@ -7,6 +7,7 @@ package server
 // files -- the installers staged to endpoints -- are deliberately optional,
 // because they are large, they are re-uploadable, and including them by
 // default turns a thirty-second nightly job into a multi-gigabyte one.
+// Collected evidence is optional for the same reason (backup_evidence.go).
 //
 // The dump is produced by pg_dump rather than by walking tables in Go. The
 // schema is handwritten SQL with JSONB, arrays, partial indexes and
@@ -46,6 +47,7 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/store"
 	"github.com/mustra-dev/mustra/internal/version"
 )
 
@@ -81,6 +83,12 @@ type BackupManifest struct {
 	// backup carries one; ConfigTakenAt is when that snapshot was made.
 	ConfigSHA256  string     `json:"config_sha256,omitempty"`
 	ConfigTakenAt *time.Time `json:"config_taken_at,omitempty"`
+	// EvidenceFiles and EvidenceBytes are the forensic evidence the backup
+	// carries, when it was asked to; EvidenceSHA256 covers its list,
+	// evidence.json, which holds each file's own hash.
+	EvidenceFiles  int    `json:"evidence_files,omitempty"`
+	EvidenceBytes  int64  `json:"evidence_bytes,omitempty"`
+	EvidenceSHA256 string `json:"evidence_sha256,omitempty"`
 	// Signature is HMAC-SHA256 over the rest of the manifest under this
 	// server's backup signing key; see backup_sign.go.
 	Signature string `json:"signature,omitempty"`
@@ -156,10 +164,13 @@ func pgToolEnv(dsn string) []string {
 	return append(os.Environ(), "PGCONNECT_TIMEOUT=10", "MUSTRA_PG_DSN="+dsn)
 }
 
+// backupContents is what goes into a backup besides the database.
+type backupContents struct{ PackageFiles, Evidence bool }
+
 // createBackup writes one archive and returns what it wrote. It never
 // touches an existing archive, so a failure leaves every previous backup
 // exactly as it was.
-func (s *Server) createBackup(ctx context.Context, by, note string, includePackages bool) (*BackupRecord, error) {
+func (s *Server) createBackup(ctx context.Context, by, note string, include backupContents) (*BackupRecord, error) {
 	if err := os.MkdirAll(backupDir(), 0o700); err != nil {
 		return nil, fmt.Errorf("creating the backup directory: %w", err)
 	}
@@ -198,7 +209,7 @@ func (s *Server) createBackup(ctx context.Context, by, note string, includePacka
 	}
 
 	pkgDigest := newTreeDigest()
-	if includePackages {
+	if include.PackageFiles {
 		if err := addTreeToTar(tw, packageFileDir(), backupPackageDir, pkgDigest); err != nil {
 			return nil, fmt.Errorf("adding package files: %w", err)
 		}
@@ -213,12 +224,25 @@ func (s *Server) createBackup(ctx context.Context, by, note string, includePacka
 		ID: id, CreatedAt: created, CreatedBy: by,
 		ConfigSHA256: configSHA, ConfigTakenAt: configTaken,
 		ServerVersion:        version.Version,
-		IncludesPackageFiles: includePackages,
+		IncludesPackageFiles: include.PackageFiles,
 		DatabaseSHA256:       dumpSHA,
 		DatabaseBytes:        dumpBytes,
 		Note:                 strings.TrimSpace(note),
 	}
-	if includePackages {
+	var evidence []store.EvidenceFile
+	if include.Evidence {
+		items, list, size, err := s.backupEvidence(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("listing evidence: %w", err)
+		}
+		sum := sha256.Sum256(list)
+		manifest.EvidenceFiles, manifest.EvidenceBytes, manifest.EvidenceSHA256 = len(items), size, hex.EncodeToString(sum[:])
+		if err := writeTarFile(tw, backupEvidenceList, list); err != nil {
+			return nil, err
+		}
+		evidence = items
+	}
+	if include.PackageFiles {
 		manifest.PackageFilesSHA256 = pkgDigest.sum()
 	}
 	manifest.Signature = manifestMAC(signingKey, manifest)
@@ -227,6 +251,9 @@ func (s *Server) createBackup(ctx context.Context, by, note string, includePacka
 		return nil, err
 	}
 	if err := writeTarFile(tw, backupManifestName, blob); err != nil {
+		return nil, err
+	}
+	if err := s.addEvidenceToTar(ctx, tw, evidence); err != nil {
 		return nil, err
 	}
 
@@ -327,6 +354,9 @@ func addTreeToTar(tw *tar.Writer, root, prefix string, digest *treeDigest) error
 		if err != nil {
 			return err
 		}
+		if info.IsDir() && filepath.Dir(path) == filepath.Clean(root) && isRestoreLeftover(info.Name()) {
+			return filepath.SkipDir
+		}
 		if !info.Mode().IsRegular() {
 			return nil
 		}
@@ -396,33 +426,44 @@ func readBackupRecord(path string) (*BackupRecord, error) {
 }
 
 func readManifest(path string) (*BackupManifest, error) {
-	f, err := os.Open(path)
+	var m BackupManifest
+	err := readArchiveMember(path, backupManifestName, func(r io.Reader) error {
+		if err := json.NewDecoder(io.LimitReader(r, 1<<20)).Decode(&m); err != nil {
+			return fmt.Errorf("unreadable manifest: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
+	}
+	return &m, nil
+}
+
+// readArchiveMember hands read the first member of that name, and reads no
+// further.
+func readArchiveMember(path, name string, read func(io.Reader) error) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
 	}
 	defer f.Close()
 	gz, err := gzip.NewReader(f)
 	if err != nil {
-		return nil, fmt.Errorf("not a gzip archive: %w", err)
+		return fmt.Errorf("not a gzip archive: %w", err)
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
-			return nil, fmt.Errorf("no %s in the archive", backupManifestName)
+			return fmt.Errorf("no %s in the archive", name)
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if h.Name != backupManifestName {
-			continue
+		if h.Name == name {
+			return read(tr)
 		}
-		var m BackupManifest
-		if err := json.NewDecoder(io.LimitReader(tr, 1<<20)).Decode(&m); err != nil {
-			return nil, fmt.Errorf("unreadable manifest: %w", err)
-		}
-		return &m, nil
 	}
 }
 
@@ -452,7 +493,11 @@ func backupPath(id string) (string, error) {
 type RestoreResult struct {
 	Manifest      BackupManifest `json:"manifest"`
 	PackageFiles  int            `json:"package_files_restored"`
+	EvidenceFiles int            `json:"evidence_files_restored"`
 	RestartingNow bool           `json:"restarting_now"`
+	// Warnings are files that could not be put back. The database is
+	// restored all the same.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // restoreBackup applies an archive. Everything that can be checked is
@@ -475,6 +520,11 @@ func (s *Server) restoreBackup(ctx context.Context, path, by string, external bo
 			"or was edited); an administrator can restore it with \"Import external backup\", which screens it first", errRestoreRefused)
 	}
 	budget := maxRestoreBytes()
+	if signed {
+		// This server wrote it, so its evidence, which has a quota of its
+		// own, does not count against the cap.
+		budget += manifest.EvidenceBytes
+	}
 	pkgDigest := newTreeDigest()
 
 	dump, err := os.CreateTemp("", "mustra-restore-*.sql")
@@ -487,6 +537,13 @@ func (s *Server) restoreBackup(ctx context.Context, path, by string, external bo
 	var dumpSize int64
 	packageFiles := 0
 	stagedPackages := ""
+	defer func() {
+		if stagedPackages != "" {
+			os.RemoveAll(stagedPackages)
+		}
+	}()
+	var evidence evidenceRestore
+	defer evidence.cleanup()
 
 	f, err := os.Open(path)
 	if err != nil {
@@ -524,7 +581,13 @@ func (s *Server) restoreBackup(ctx context.Context, path, by string, external bo
 			}
 		case strings.HasPrefix(hdr.Name, backupPackageDir+"/"):
 			if stagedPackages == "" {
-				if stagedPackages, err = os.MkdirTemp("", "mustra-pkg-*"); err != nil {
+				// Beside where they go: the directory is a volume of its own
+				// in the standard deployment, and nothing can be renamed
+				// into it from elsewhere.
+				if err := os.MkdirAll(packageFileDir(), 0o750); err != nil {
+					return nil, err
+				}
+				if stagedPackages, err = os.MkdirTemp(packageFileDir(), restoreStagePrefix+"*"); err != nil {
 					return nil, err
 				}
 			}
@@ -535,10 +598,15 @@ func (s *Server) restoreBackup(ctx context.Context, path, by string, external bo
 			}
 			pkgDigest.add(hdr.Name, fh.Sum(nil))
 			packageFiles += n
+		case hdr.Name == backupEvidenceList && manifest.EvidenceSHA256 != "":
+			if err := evidence.readList(tr, manifest); err != nil {
+				return nil, err
+			}
+		case strings.HasPrefix(hdr.Name, backupEvidenceDir+"/"):
+			if err := evidence.stage(tr, hdr.Name); err != nil {
+				return nil, err
+			}
 		}
-	}
-	if stagedPackages != "" {
-		defer os.RemoveAll(stagedPackages)
 	}
 
 	if dumpSize == 0 {
@@ -568,15 +636,22 @@ func (s *Server) restoreBackup(ctx context.Context, path, by string, external bo
 	if err := s.applyDump(ctx, dump.Name()); err != nil {
 		return nil, err
 	}
+	// The database is already back, so what goes wrong from here is a
+	// warning: a failure would read as "nothing was restored" and leave the
+	// server running on connections to the database it replaced.
+	res := &RestoreResult{Manifest: *manifest, PackageFiles: packageFiles, RestartingNow: true}
 	if stagedPackages != "" {
 		if err := replaceTree(filepath.Join(stagedPackages, backupPackageDir), packageFileDir()); err != nil {
-			// The database is already back; say so rather than reporting a
-			// blanket failure that reads as "nothing was restored".
-			s.logger.Error("the database was restored but package files were not", "error", err)
-			return nil, fmt.Errorf("the database was restored, but package files could not be: %w", err)
+			res.PackageFiles = 0
+			res.Warnings = append(res.Warnings, fmt.Sprintf("package files were not restored, and the ones here before were kept: %v", err))
 		}
 	}
-	return &RestoreResult{Manifest: *manifest, PackageFiles: packageFiles, RestartingNow: true}, nil
+	placed, warnings := evidence.place()
+	res.EvidenceFiles, res.Warnings = placed, append(res.Warnings, warnings...)
+	for _, w := range res.Warnings {
+		s.logger.Error("the database was restored, with a problem", "problem", w)
+	}
+	return res, nil
 }
 
 // applyDump runs the dump through psql with ON_ERROR_STOP, so a restore
@@ -642,31 +717,69 @@ func extractInto(tr io.Reader, hdr *tar.Header, root, prefix string) (int, error
 	return 1, nil
 }
 
-// replaceTree swaps staged content in, keeping the previous copy until the
-// new one is in place -- the same shape as the agent installer, for the
-// same reason.
+// Directories a restore makes inside the one it fills. One left behind by a
+// crash holds nothing a backup should carry; one of the second kind holds
+// the files from before that restore.
+const (
+	restoreStagePrefix    = ".restore-"
+	restorePreviousPrefix = ".previous-"
+)
+
+func isRestoreLeftover(name string) bool {
+	return strings.HasPrefix(name, restoreStagePrefix) || strings.HasPrefix(name, restorePreviousPrefix)
+}
+
+// replaceTree swaps staged content, which is inside dest, in for what dest
+// holds, keeping the previous content until the new is in place. It moves
+// entries rather than dest itself, which in the standard deployment is a
+// volume's mount point and cannot be renamed.
 func replaceTree(staged, dest string) error {
 	if _, err := os.Stat(staged); err != nil {
 		return nil
 	}
-	previous := dest + ".previous"
-	_ = os.RemoveAll(previous)
-	if _, err := os.Stat(dest); err == nil {
-		if err := os.Rename(dest, previous); err != nil {
-			return err
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+	previous, err := os.MkdirTemp(dest, restorePreviousPrefix+"*")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(staged, dest); err != nil {
-		if _, statErr := os.Stat(previous); statErr == nil {
-			_ = os.Rename(previous, dest)
+	out, err := moveEntries(dest, previous)
+	if err == nil {
+		var in []string
+		if in, err = moveEntries(staged, dest); err != nil {
+			moveBack(in, dest, staged)
 		}
+	}
+	if err != nil {
+		moveBack(out, previous, dest)
+		_ = os.Remove(previous) // only when everything went back
 		return err
 	}
-	_ = os.RemoveAll(previous)
-	return nil
+	return os.RemoveAll(previous)
+}
+
+// moveEntries moves everything in one directory to another, except a
+// restore's own directories, and returns what it moved.
+func moveEntries(from, to string) ([]string, error) {
+	entries, err := os.ReadDir(from)
+	if err != nil {
+		return nil, err
+	}
+	var moved []string
+	for _, e := range entries {
+		if isRestoreLeftover(e.Name()) {
+			continue
+		}
+		if err := os.Rename(filepath.Join(from, e.Name()), filepath.Join(to, e.Name())); err != nil {
+			return moved, err
+		}
+		moved = append(moved, e.Name())
+	}
+	return moved, nil
+}
+
+func moveBack(names []string, from, to string) {
+	for _, n := range names {
+		_ = os.Rename(filepath.Join(from, n), filepath.Join(to, n))
+	}
 }
 
 func lastLines(s string, n int) string {
@@ -690,14 +803,16 @@ const (
 )
 
 // BackupSettings is the schedule as the console edits it. PUT
-// /api/backups/settings replaces all of it: enabled or
-// include_package_files left out is false, and hour_utc left out is
-// midnight.
+// /api/backups/settings replaces all of it: enabled, include_package_files
+// or include_evidence left out is false, and hour_utc left out is midnight.
 type BackupSettings struct {
 	Enabled             bool `json:"enabled"`
 	HourUTC             int  `json:"hour_utc"`
 	Keep                int  `json:"keep" api:"required"`
 	IncludePackageFiles bool `json:"include_package_files"`
+	// IncludeEvidence adds collected forensic evidence. Turning it on needs
+	// threats.collect too.
+	IncludeEvidence bool `json:"include_evidence"`
 }
 
 func (s *Server) backupSettings(ctx context.Context) BackupSettings {
@@ -711,6 +826,7 @@ func (s *Server) backupSettings(ctx context.Context) BackupSettings {
 		HourUTC:             atoiOr(all[settingBackupHourUTC], backupHourDefault),
 		Keep:                atoiOr(all[settingBackupKeep], backupKeepDefault),
 		IncludePackageFiles: all[settingBackupIncludePackages] == "true",
+		IncludeEvidence:     all[settingBackupIncludeEvidence] == "true",
 	}
 	if cfg.HourUTC < 0 || cfg.HourUTC > 23 {
 		cfg.HourUTC = backupHourDefault
@@ -770,7 +886,7 @@ func (s *Server) backupSchedulerLoop(ctx context.Context) {
 		if s.backupTakenOn(now) {
 			continue
 		}
-		rec, err := s.createBackup(ctx, "scheduled", "nightly", cfg.IncludePackageFiles)
+		rec, err := s.createBackup(ctx, "scheduled", "nightly", backupContents{PackageFiles: cfg.IncludePackageFiles, Evidence: cfg.IncludeEvidence})
 		if err != nil {
 			// A backup that silently stops happening is the failure mode
 			// this whole feature exists to prevent, so it is a notification,

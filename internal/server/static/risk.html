@@ -158,7 +158,8 @@
         <p class="u-fs-12 u-c-text-muted u-mt-n8 u-lh-1_55">
           Findings grouped by the package that fixes them. <b>Patch pending</b> means the endpoint's own package manager already
           offers an update for that package, so deploying patches to those endpoints closes the finding; a catalog package with the same
-          name links to Deploy. Ordered by known-exploited first, then critical.
+          name links to Deploy. A library inside other software is fixed by updating that software: <b>Applications</b> names it.
+          Ordered by known-exploited first, then critical.
         </p>
         <div class="table-scroll">
           <table>
@@ -771,8 +772,9 @@ async function loadRemediation() {
     <td>${r.fixed_versions.length ? escapeHtml(r.fixed_versions.join(", ")) : '<span class="u-c-text-muted">not published</span>'}</td>
     <td>${r.patch_pending.length ? `<span class="sev-pill u-bg-ok-bg u-c-ok">${escapeHtml(r.patch_pending.length)} of ${escapeHtml(r.endpoints.length)}</span> ${escapeHtml(r.patch_version || "")}` : '<span class="u-c-text-muted">none offered yet</span>'}</td>
     <td>${r.catalog_packages.length ? r.catalog_packages.map(n => `<a href="/software?package=${encodeURIComponent(n)}#catalog">${escapeHtml(n)}</a>`).join(", ") : "—"}</td>
-    <td>${canScan && r.patch_pending.length ? `<button class="tiny" data-rm="${i}">Deploy pending patches</button>` : ""}</td>
+    <td class="row-actions">${canScan && r.patch_pending.length ? `<button class="tiny" data-rm="${i}">Deploy pending patches</button>` : ""}${r.component ? `<button class="tiny" data-rm-apps="${i}">Applications</button>` : ""}</td>
   </tr>`).join("");
+  body.querySelectorAll("[data-rm-apps]").forEach(b => b.addEventListener("click", () => showCarriers(rows[Number(b.dataset.rmApps)].package)));
   body.querySelectorAll("[data-rm]").forEach(b => b.addEventListener("click", async () => {
     const r = rows[Number(b.dataset.rm)];
     // By agent ID: two endpoints can share a hostname, and only those that
@@ -789,6 +791,30 @@ async function loadRemediation() {
     out.textContent = resp.ok ? `started on ${(JSON.parse(text).started || []).length} endpoint(s); watch it under Patch → Deployments` : text;
     b.disabled = false;
   }));
+}
+
+// showCarriers lists what to update for a library inside other software.
+function showCarriers(name) {
+  openModal(`Applications with ${name}`, '<p class="modal-note">Loading…</p>', async wrap => {
+    wrap.querySelector(".modal").classList.add("modal-wide");
+    const box = wrap.querySelector(".modal-body");
+    const resp = await fetch(`/api/risk/remediation/applications?package=${encodeURIComponent(name)}`);
+    if (!resp.ok) { box.innerHTML = `<p class="form-error">${escapeHtml(await resp.text())}</p>`; return; }
+    const d = await resp.json(), apps = d.applications || [];
+    if (!apps.length) { box.innerHTML = '<p class="modal-note">No open finding for it inside installed software any more.</p>'; return; }
+    const update = a => [a.update_version ? `${escapeHtml(a.update_version)} is pending` : "", ...a.catalog_packages.map(n => `<a href="/software?package=${encodeURIComponent(n)}#catalog">${escapeHtml(n)}</a>`)].filter(Boolean).join("<br>") || "—";
+    box.innerHTML = `<p class="modal-note">${d.fixed_versions.length ? `Fixed in ${escapeHtml(d.fixed_versions.join(", "))}. ` : ""}Update the application that carries it. No source says which of its versions has the fixed library, so the next software component scan after the update shows whether it was enough.</p>
+      <div class="table-scroll table-scroll-y"><table class="table-compact">
+        <thead><tr><th>Application</th><th>Its version</th><th>Carries</th><th>Endpoints</th><th>Update</th></tr></thead>
+        <tbody>${apps.map(a => `<tr>
+          <td><b class="u-wb-all">${escapeHtml(a.name)}</b><div class="u-fs-12 u-c-text-muted u-wb-all">${escapeHtml(a.installed ? a.path : "Not matched to installed software: update or remove what is in this folder.")}</div></td>
+          <td>${escapeHtml(a.versions.join(", ") || "—")}</td>
+          <td>${escapeHtml(a.component_versions.join(", "))}</td>
+          <td title="${escapeHtml(a.endpoints.join(", "))}">${a.agent_ids.length === 1 ? `<a href="/endpoint/${encodeURIComponent(a.agent_ids[0])}">${escapeHtml(a.endpoints[0])}</a>` : escapeHtml(a.endpoints.length)}</td>
+          <td>${/* safe-html: escaped in update() */ update(a)}</td>
+        </tr>`).join("")}</tbody>
+      </table></div>${d.more ? '<p class="modal-note">Only the first places found were read.</p>' : ""}`;
+  });
 }
 
 // --- Components (SBOM) ---

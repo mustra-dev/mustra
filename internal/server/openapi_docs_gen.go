@@ -449,6 +449,9 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"ConfigSHA256":         "ConfigSHA256 covers config.tar.age, the deployment's configuration encrypted to the operator's age keys (internal/configsnap), when the backup carries one; ConfigTakenAt is when that snapshot was made.",
 			"ConfigTakenAt":        "ConfigSHA256 covers config.tar.age, the deployment's configuration encrypted to the operator's age keys (internal/configsnap), when the backup carries one; ConfigTakenAt is when that snapshot was made.",
+			"EvidenceBytes":        "EvidenceFiles and EvidenceBytes are the forensic evidence the backup carries, when it was asked to; EvidenceSHA256 covers its list, evidence.json, which holds each file's own hash.",
+			"EvidenceFiles":        "EvidenceFiles and EvidenceBytes are the forensic evidence the backup carries, when it was asked to; EvidenceSHA256 covers its list, evidence.json, which holds each file's own hash.",
+			"EvidenceSHA256":       "EvidenceFiles and EvidenceBytes are the forensic evidence the backup carries, when it was asked to; EvidenceSHA256 covers its list, evidence.json, which holds each file's own hash.",
 			"IncludesPackageFiles": "IncludesPackageFiles records what the operator chose, so a restore can say what it is about to put back rather than guessing from the tar.",
 			"Note":                 "Note carries the operator's own reason for taking it.",
 			"PackageFilesSHA256":   "PackageFilesSHA256 covers every package-file member, in archive order, so they are as tamper-evident as the dump.",
@@ -459,10 +462,16 @@ var typeDocs = map[string]typeDoc{
 		Doc: "BackupRecord is a manifest plus what is true of the file on disk.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.BackupSettings": {
-		Doc: "BackupSettings is the schedule as the console edits it. PUT /api/backups/settings replaces all of it: enabled or include_package_files left out is false, and hour_utc left out is midnight.",
+		Doc: "BackupSettings is the schedule as the console edits it. PUT /api/backups/settings replaces all of it: enabled, include_package_files or include_evidence left out is false, and hour_utc left out is midnight.",
+		Fields: map[string]string{
+			"IncludeEvidence": "IncludeEvidence adds collected forensic evidence. Turning it on needs threats.collect too.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.RestoreResult": {
 		Doc: "RestoreResult is what the operator is told happened.",
+		Fields: map[string]string{
+			"Warnings": "Warnings are files that could not be put back. The database is restored all the same.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.ScanResult": {
 		Doc: "ScanResult is one host found reachable during a subnet scan. AgentInstalled/AgentVersion are filled in by the caller (see deploy_api.go's annotateWithKnownAgents), not scanSubnet itself — this package only does the TCP-22 sweep and has no store access.",
@@ -714,6 +723,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.backupConfigStatus": {
 		Doc: "backupConfigStatus is the configuration snapshot as the backup page shows it: whether backups carry the configuration, and why not when they don't.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.backupEvidenceStatus": {
+		Doc: "backupEvidenceStatus sizes the evidence option before it is chosen.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.backupGuestsResponse": {
 		Doc: "backupGuestsResponse is what GET /api/backup-status?agent_id= answers: that endpoint's guests alone.",
 	},
@@ -924,6 +936,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.createBackupRequest": {
 		Doc: "createBackupRequest is the body of POST /api/backups.",
+		Fields: map[string]string{
+			"IncludeEvidence": "IncludeEvidence adds collected forensic evidence. It needs threats.collect too.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.createComplianceExceptionRequest": {
 		Doc: "createComplianceExceptionRequest is the body of POST /api/compliance/exceptions.",
@@ -1632,7 +1647,8 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.listBackupsResponse": {
 		Doc: "listBackupsResponse is what GET /api/backups answers.",
 		Fields: map[string]string{
-			"Config": "Config says whether backups carry the deployment's configuration, encrypted to the operator's age keys, and why not when they don't.",
+			"Config":   "Config says whether backups carry the deployment's configuration, encrypted to the operator's age keys, and why not when they don't.",
+			"Evidence": "Evidence is what collected evidence would add to a backup now. Allowed is false for an account without threats.collect.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listClientProfilesResponse": {
@@ -2453,6 +2469,23 @@ var typeDocs = map[string]typeDoc{
 			"StillHeld": "StillHeld says, by endpoint ID, why an endpoint was not released.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.remediationApplication": {
+		Doc: "remediationApplication is one application, or folder, that carries it.",
+		Fields: map[string]string{
+			"CatalogPackages":   "CatalogPackages are packages of that name in the software catalog.",
+			"ComponentVersions": "ComponentVersions are the vulnerable versions found in it.",
+			"Installed":         "Installed is true when Name is software the endpoints list as installed; otherwise it is the folder or file the component is in.",
+			"Path":              "Path is one place it was found.",
+			"UpdateVersion":     "UpdateVersion is a newer version of the application that an endpoint's pending updates offer now.",
+			"Versions":          "Versions are the installed versions of the application.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.remediationApplicationsResponse": {
+		Doc: "remediationApplicationsResponse is what GET /api/risk/remediation/applications answers.",
+		Fields: map[string]string{
+			"More": "More is set when there were more places than were read.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.remediationImportRequest": {
 		Doc: "remediationImportRequest is the body of POST /api/remediations/{id}/import. Every field is optional.",
 		Fields: map[string]string{
@@ -2490,6 +2523,7 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.remediationRow": {
 		Fields: map[string]string{
+			"Component":            "Component is true when it was found inside installed software. It is fixed by updating what carries it, which GET /api/risk/remediation/applications names.",
 			"PatchPending":         "PatchPending: endpoints whose patches sensor lists an update for this package right now, so \"Deploy now\" would fix it.",
 			"PatchPendingAgentIDs": "PatchPendingAgentIDs: the agent IDs of those endpoints, parallel to patch_pending. Deploy pending patches targets these, not hostnames, which two endpoints can share.",
 		},
@@ -3502,11 +3536,15 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.wakePreviewResponse": {
 		Doc: "wakePreviewResponse is what POST /api/wake/preview answers.",
+		Fields: map[string]string{
+			"CanRemember": "CanRemember is false when there is no credential encryption key to seal a SecureOn password with.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.wakePreviewTarget": {
 		Doc: "wakePreviewTarget is one target in POST /api/wake/preview.",
 		Fields: map[string]string{
 			"Relays":         "Relays are the relays that would be asked, best first.",
+			"SecureOnSaved":  "SecureOnSaved is true when the endpoint's SecureOn password is remembered.",
 			"ServerFallback": "ServerFallback is true when no relay is available but the server would send a directed broadcast itself (Wake-on-LAN settings).",
 			"Status":         "Status is ready, already_online or no_relay.",
 			"WakeReady":      "WakeReady is whether the endpoint's network card is set to wake it on a magic packet, as its agent last reported: yes, no or unknown. \"no\" is a warning; the endpoint is woken all the same.",
@@ -3515,11 +3553,12 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.wakeRequest": {
 		Doc: "wakeRequest is the body of POST /api/wake and POST /api/wake/preview.",
 		Fields: map[string]string{
-			"AgentIDs":        "AgentIDs are the endpoints to wake. Either these or GroupID.",
-			"GroupID":         "GroupID wakes the members of a computer group. A group that no longer exists wakes nothing.",
-			"RelaysPerTarget": "RelaysPerTarget is how many online endpoints send for each target (1-5, default 2). More than one survives a relay that is on the subnet but cannot broadcast (a firewall, a VPN client).",
-			"SecureOn":        "SecureOn is an optional six-byte SecureOn password, as aa:bb:cc:dd:ee:ff, for network cards configured to require one.",
-			"WaitMinutes":     "WaitMinutes is how long a target has to check in before it counts as not woken (1-60, default 10).",
+			"AgentIDs":         "AgentIDs are the endpoints to wake. Either these or GroupID.",
+			"GroupID":          "GroupID wakes the members of a computer group. A group that no longer exists wakes nothing.",
+			"RelaysPerTarget":  "RelaysPerTarget is how many online endpoints send for each target (1-5, default 2). More than one survives a relay that is on the subnet but cannot broadcast (a firewall, a VPN client).",
+			"RememberSecureOn": "RememberSecureOn keeps the password, sealed, for these endpoints' later wakes, scheduled ones included. It needs the credential encryption key to be set. Ignored by a preview.",
+			"SecureOn":         "SecureOn is an optional six-byte SecureOn password, as aa:bb:cc:dd:ee:ff, for network cards configured to require one. Left out, an endpoint's remembered password is used, if it has one.",
+			"WaitMinutes":      "WaitMinutes is how long a target has to check in before it counts as not woken (1-60, default 10).",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.wakeRunResponse": {

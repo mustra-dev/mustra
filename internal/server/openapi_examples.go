@@ -451,7 +451,7 @@ var bodyExamples = map[string]string{
 	"PUT /api/asset-attributes/{id}": assetAttributeExample,
 
 	// backups
-	"POST /api/backups": `{"note": "Before upgrading the server", "include_package_files": false}`,
+	"POST /api/backups": `{"note": "Before upgrading the server", "include_package_files": false, "include_evidence": false}`,
 
 	// catalog
 	"POST /api/catalog/requests/{id}/decide": `{"status": "approved"}`,

@@ -57,11 +57,13 @@
         <p class="hint">
           Every archive holds a full dump of the database — endpoints, history, saved queries, policies,
           playbooks, roles and audit. Package files are the installers staged to endpoints; they are large
-          and re-uploadable, so they are left out unless you ask for them.
+          and re-uploadable, so they are left out unless you ask for them. So is collected evidence
+          (<span id="b-evidence-size">…</span> now). Deleting evidence does not delete it from backups already taken.
         </p>
         <div class="form-row">
           <input type="text" id="b-note" aria-label="Backup note" placeholder="What is this backup for? (optional)" autocomplete="off">
           <label><input type="checkbox" id="b-packages"> include package files</label>
+          <label><input type="checkbox" id="b-evidence"> include evidence</label>
           <button class="primary u-w-auto" id="b-now">Back up now</button>
           <span class="status" id="create-status"></span>
         </div>
@@ -86,6 +88,7 @@
           <label>at <input type="number" id="s-hour" min="0" max="23"> :00 UTC</label>
           <label>keep <input type="number" id="s-keep" min="1" max="365"></label>
           <label><input type="checkbox" id="s-packages"> include package files</label>
+          <label><input type="checkbox" id="s-evidence"> include evidence</label>
           <button class="secondary u-w-auto" id="s-save">Save schedule</button>
           <span class="status" id="sched-status"></span>
         </div>
@@ -177,6 +180,14 @@ async function load() {
   document.getElementById("s-hour").value = settings.hour_utc ?? 3;
   document.getElementById("s-keep").value = settings.keep ?? 7;
   document.getElementById("s-packages").checked = !!settings.include_package_files;
+  const evidence = data.evidence || {};
+  document.getElementById("b-evidence-size").textContent = evidence.bytes ? fmtBytes(evidence.bytes) : "none";
+  document.getElementById("s-evidence").checked = !!settings.include_evidence;
+  // Without threats.collect it can be turned off, not on.
+  document.getElementById("b-evidence").disabled = !evidence.allowed;
+  document.getElementById("s-evidence").disabled = !evidence.allowed && !settings.include_evidence;
+  ["b-evidence", "s-evidence"].forEach(id => document.getElementById(id).parentElement.title =
+    evidence.allowed ? "" : "Needs the permission to collect forensic evidence");
 
   renderList();
 }
@@ -195,7 +206,7 @@ function renderList() {
       <td data-sort="${escapeHtml(b.created_at || "")}">${fmtAgo(b.created_at)}</td>
       <td>${escapeHtml(b.created_by || "—")}</td>
       <td>${escapeHtml(fmtBytes(b.bytes))}</td>
-      <td>${b.includes_package_files ? "database + package files" : "database"}</td>
+      <td>${escapeHtml(["database", b.includes_package_files ? "package files" : "", b.evidence_files ? `${b.evidence_files} evidence file(s)` : ""].filter(Boolean).join(" + "))}</td>
       <td class="note-cell">${escapeHtml(b.note || "—")}</td>
       <td>${escapeHtml(b.server_version || "—")}</td>
       <td class="row-actions">
@@ -222,6 +233,7 @@ async function createBackup() {
       body: JSON.stringify({
         note: document.getElementById("b-note").value,
         include_package_files: document.getElementById("b-packages").checked,
+        include_evidence: document.getElementById("b-evidence").checked,
       }),
     });
     if (!resp.ok) throw new Error(await resp.text());
@@ -250,6 +262,7 @@ async function saveSchedule() {
         hour_utc: Number(document.getElementById("s-hour").value),
         keep: Number(document.getElementById("s-keep").value),
         include_package_files: document.getElementById("s-packages").checked,
+        include_evidence: document.getElementById("s-evidence").checked,
       }),
     });
     if (!resp.ok) throw new Error(await resp.text());
@@ -297,7 +310,9 @@ async function restore(url, body, label, external) {
     status.className = "status ok";
     status.textContent =
       `restored the backup taken ${fmtAgo(result.manifest.created_at)}. The server is restarting; ` +
-      `this page will fail to load for a few seconds, then reload it.`;
+      `this page will fail to load for a few seconds, then reload it.` +
+      ((result.warnings || []).length ? ` Not everything came back: ${result.warnings.join("; ")}.` : "");
+    if ((result.warnings || []).length) status.className = "status err";
   } catch (e) {
     status.className = "status err";
     status.textContent = String(e.message || e);

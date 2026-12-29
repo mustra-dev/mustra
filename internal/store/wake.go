@@ -185,3 +185,41 @@ func (s *Store) PruneWakeRuns(ctx context.Context, before time.Time) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM wake_runs WHERE created_at < $1`, before)
 	return err
 }
+
+// SaveWakePassword keeps an endpoint's sealed SecureOn password.
+func (s *Store) SaveWakePassword(ctx context.Context, agentID, sealed, by string) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO wake_passwords (agent_id, sealed, saved_by) VALUES ($1, $2, $3)
+		ON CONFLICT (agent_id) DO UPDATE SET sealed = EXCLUDED.sealed, saved_by = EXCLUDED.saved_by, updated_at = now()`, agentID, sealed, by)
+	if err != nil {
+		return fmt.Errorf("save wake password: %w", err)
+	}
+	return nil
+}
+
+// DeleteWakePassword forgets it.
+func (s *Store) DeleteWakePassword(ctx context.Context, agentID string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM wake_passwords WHERE agent_id = $1`, agentID)
+	if err != nil {
+		return fmt.Errorf("delete wake password: %w", err)
+	}
+	return nil
+}
+
+// WakePasswords returns the sealed passwords of those endpoints that have
+// one, by agent ID.
+func (s *Store) WakePasswords(ctx context.Context, agentIDs []string) (map[string]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT agent_id, sealed FROM wake_passwords WHERE agent_id = ANY($1)`, agentIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list wake passwords: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, sealed string
+		if err := rows.Scan(&id, &sealed); err != nil {
+			return nil, err
+		}
+		out[id] = sealed
+	}
+	return out, rows.Err()
+}

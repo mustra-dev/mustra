@@ -2167,7 +2167,7 @@ function openWakeDialog(opts) {
     <div id="wake-body"><p class="modal-note">Checking which endpoints can be woken…</p></div>`, wrap => {
     wrap.querySelector(".modal").classList.add("modal-wide");
     const body = wrap.querySelector("#wake-body");
-    let relays = 2, wait = 10, secureOn = "";
+    let relays = 2, wait = 10, secureOn = "", remember = false;
     const fail = e => { body.innerHTML = `<p class="form-error">${escapeHtml(e.message || e)}</p>`; };
     const preview = async () => {
       let data;
@@ -2175,6 +2175,7 @@ function openWakeDialog(opts) {
       const ts = data.targets || [];
       const n = s => ts.filter(t => t.status === s).length;
       const wakeable = ts.filter(t => t.status === "ready" || t.server_fallback).length;
+      const saved = ts.filter(t => t.secure_on_saved);
       const notReady = ts.filter(t => (t.status === "ready" || t.server_fallback) && t.wake_ready === "no").length;
       body.innerHTML = `
         <div class="wake-summary"><span><b>${escapeHtml(wakeable)}</b> can be woken</span>
@@ -2188,14 +2189,23 @@ function openWakeDialog(opts) {
         <div class="wake-opts">
           <label>Relays per endpoint<select id="wake-relays">${[1, 2, 3, 5].map(v => `<option value="${escapeHtml(v)}"${v === relays ? " selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
           <label>Count as not woken after<select id="wake-wait">${[5, 10, 20, 30, 60].map(v => `<option value="${escapeHtml(v)}"${v === wait ? " selected" : ""}>${escapeHtml(v)} minutes</option>`).join("")}</select></label>
-          <label>SecureOn password (optional)<input id="wake-secure" type="text" placeholder="aa:bb:cc:dd:ee:ff" autocomplete="off" spellcheck="false" value="${escapeHtml(secureOn)}"></label>
+          <label>SecureOn password (optional)<input id="wake-secure" type="text" placeholder="${saved.length ? "saved" : "aa:bb:cc:dd:ee:ff"}" autocomplete="off" spellcheck="false" value="${escapeHtml(secureOn)}"></label>
         </div>
+        ${data.can_remember ? `<label class="modal-note"><input id="wake-remember" type="checkbox"${remember ? " checked" : ""}> Remember this SecureOn password for these endpoints, so schedules can wake them too</label>` : ""}
+        ${saved.length ? `<p class="modal-note">${ts.length === 1 ? "Its" : `For ${escapeHtml(saved.length)} of them the`} SecureOn password is saved, and used when the box is empty. <button class="tiny" id="wake-forget" type="button">Forget</button></p>` : ""}
         <p class="modal-note">The machine's firmware and network card must have Wake-on-LAN turned on, and it must be asleep or shut down on mains power, not unplugged. <a href="/help#wake-on-lan">How Wake-on-LAN works</a></p>
         <div class="modal-actions u-d-flex u-gap-8 u-mt-16">
           <button class="primary" id="wake-go" type="button"${wakeable ? "" : " disabled"}>${!wakeable ? "Nothing to wake" : wakeable === 1 ? "Wake 1 endpoint" : `Wake ${escapeHtml(wakeable)} endpoints`}</button>
           <button class="tiny" id="wake-cancel" type="button">Cancel</button>
         </div>`;
-      body.querySelector("#wake-relays").addEventListener("change", e => { relays = Number(e.target.value); secureOn = body.querySelector("#wake-secure").value; preview(); });
+      body.querySelector("#wake-relays").addEventListener("change", e => { relays = Number(e.target.value); secureOn = body.querySelector("#wake-secure").value; remember = !!body.querySelector("#wake-remember")?.checked; preview(); });
+      body.querySelector("#wake-forget")?.addEventListener("click", async () => {
+        for (const t of saved) {
+          const r = await fetch(`/api/agents/${encodeURIComponent(t.agent_id)}/wake-password`, { method: "DELETE" });
+          if (!r.ok) { fail(await r.text()); return; }
+        }
+        preview();
+      });
       body.querySelector("#wake-wait").addEventListener("change", e => { wait = Number(e.target.value); });
       body.querySelector("#wake-cancel").addEventListener("click", () => wrap.remove());
       const go = body.querySelector("#wake-go");
@@ -2203,7 +2213,7 @@ function openWakeDialog(opts) {
         go.disabled = true; go.textContent = "Sending…";
         try {
           const ids = ts.filter(t => t.status === "ready" || t.server_fallback).map(t => t.agent_id);
-          const res = await wakeFetch("/api/wake", { agent_ids: ids, relays_per_target: relays, wait_minutes: wait, secure_on: body.querySelector("#wake-secure").value.trim() });
+          const res = await wakeFetch("/api/wake", { agent_ids: ids, relays_per_target: relays, wait_minutes: wait, secure_on: body.querySelector("#wake-secure").value.trim(), remember_secure_on: !!body.querySelector("#wake-remember")?.checked });
           showResults(res);
         } catch (e) { fail(e); }
       });

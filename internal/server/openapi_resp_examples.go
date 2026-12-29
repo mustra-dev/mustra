@@ -1130,7 +1130,7 @@ const (
 	}`
 
 	// Nightly at 03:00 UTC, the last seven kept, without package files.
-	backupSettingsExample = `{"enabled": true, "hour_utc": 3, "keep": 7, "include_package_files": false}`
+	backupSettingsExample = `{"enabled": true, "hour_utc": 3, "keep": 7, "include_package_files": false, "include_evidence": false}`
 
 	// The impact analysis reads a fleet of 42: the twelve web servers,
 	// 28 Windows workstations, the domain controller dc01 and the Mac
@@ -1957,8 +1957,10 @@ var respExamples = map[string]string{
 				{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0098", "seen_mac": true, "same_site": true},
 				{"agent_id": "agt-2d6f0b4a8c1e47d3a9e5c7b1d3f5a0c2", "hostname": "FIN-PR-01", "seen_mac": false, "same_site": true}
 			],
-			"wake_ready": "no"
-		}]
+			"wake_ready": "no",
+			"secure_on_saved": false
+		}],
+		"can_remember": true
 	}`,
 	"GET /api/wake/settings":         `{"server_fallback": false}`,
 	"PUT /api/wake/settings":         `{"server_fallback": false}`,
@@ -2287,7 +2289,8 @@ var respExamples = map[string]string{
 			"The NATS certificates in deploy/nats/certs/, also on the host."
 		],
 		"settings": ` + backupSettingsExample + `,
-		"config": {"included": false}
+		"config": {"included": false},
+		"evidence": {"bytes": 734003200, "allowed": true}
 	}`,
 	"POST /api/backups": backupManualRecordExample,
 	// ?confirm=replace-everything&id= last night's backup, which this
@@ -2296,6 +2299,7 @@ var respExamples = map[string]string{
 	"POST /api/backups/restore": `{
 		"manifest": {` + backupNightlyManifestFields + `},
 		"package_files_restored": 0,
+		"evidence_files_restored": 0,
 		"restarting_now": true
 	}`,
 	// The settings as sent: the handler answers with its body.
@@ -6333,6 +6337,22 @@ var respExamples = map[string]string{
 	}`,
 	// Both fixes are already offered by the endpoints' patches sensor,
 	// so Deploy now on the patch would close them.
+	"GET /api/risk/remediation/applications": `{
+		"package": "org.apache.logging.log4j:log4j-core",
+		"fixed_versions": ["2.17.1"],
+		"applications": [{
+			"name": "Example Reporting Server",
+			"installed": true,
+			"versions": ["8.1.2"],
+			"component_versions": ["2.14.1"],
+			"path": "C:\\Program Files\\Example Reporting Server\\lib\\log4j-core-2.14.1.jar",
+			"endpoints": ["FIN-LT-0142"],
+			"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"],
+			"update_version": "8.3.0",
+			"catalog_packages": ["Example Reporting Server"]
+		}],
+		"more": false
+	}`,
 	"GET /api/risk/remediation": `{
 		"packages": [
 			{
@@ -6347,7 +6367,8 @@ var respExamples = map[string]string{
 				"patch_pending_agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "agt-c3e7a1f5b9d24e86a0c4d8b2f6e1a3c5"],
 				"patch_version": "1.9.15p5-3ubuntu5.24.04.1",
 				"catalog_packages": [],
-				"vuln_ids": ["UBUNTU-CVE-2025-32463"]
+				"vuln_ids": ["UBUNTU-CVE-2025-32463"],
+				"component": false
 			},
 			{
 				"package": "openssl",
@@ -6361,7 +6382,8 @@ var respExamples = map[string]string{
 				"patch_pending_agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"],
 				"patch_version": "3.0.13-0ubuntu3.5",
 				"catalog_packages": [],
-				"vuln_ids": ["UBUNTU-CVE-2025-9230"]
+				"vuln_ids": ["UBUNTU-CVE-2025-9230"],
+				"component": false
 			}
 		]
 	}`,

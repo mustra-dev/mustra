@@ -48,7 +48,7 @@ Mustra can email you new findings as scans find them, and a regular report of al
 
 ## Fix them
 
-1. Open **Remediation**. Findings are grouped by the package that fixes them, with the fixed version and the endpoints affected.
+1. Open **Remediation**. Findings are grouped by the package that fixes them, with the fixed version and the endpoints affected. For a library inside other software, **Applications** names the software to update, its version, and a newer one if the endpoint or your catalog offers it.
 2. Choose **Deploy fix to affected endpoints now**, or **Schedule…** to do it in the next maintenance window.
 3. Patch lists, block lists and maintenance windows apply, exactly as for any patch deployment.
 4. Scan again afterwards; fixed findings drop off.
