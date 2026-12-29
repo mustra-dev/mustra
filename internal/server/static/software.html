@@ -428,6 +428,7 @@
         </div>
         <div class="form-grid">
           <div class="field"><label for="sc-target">Target</label><select id="sc-target"></select></div>
+          <div class="field"><label for="sc-plan">Rollout plan</label><select id="sc-plan"><option value="">None — all at once</option></select></div>
         </div>
         <div class="form-grid"><div class="field"><label for="sc-revision">Package version</label><select id="sc-revision"></select></div><label><input type="checkbox" id="sc-follow-latest"> Follow latest published revision</label></div>
         <div id="sc-params"></div>
@@ -1013,6 +1014,9 @@ function cadenceText(a) {
 }
 
 function scheduleTargetText(a) {
+  const picked = [[(a.agent_ids || []).length, "endpoint"], [(a.group_ids || []).length, "group"]]
+    .filter(([n]) => n).map(([n, what]) => `${n} ${what}${n === 1 ? "" : "s"}`);
+  if (picked.length) return picked.join(", ");
   if (a.target_agent) {
     const ag = (summary.agents || []).find(x => x.agent_id === a.target_agent);
     return ag ? ag.hostname : "one device";
@@ -1037,7 +1041,7 @@ async function loadSchedules() {
           <td><strong>${escapeHtml(a.name)}</strong></td>
           <td>${escapeHtml(pkg ? pkg.name : "(package deleted)")}</td>
           <td>${escapeHtml(a.operation)}</td>
-          <td>${escapeHtml(cadenceText(a))}</td>
+          <td>${escapeHtml(cadenceText(a))}${a.plan_id ? `<div class="u-fs-meta u-c-text-muted">in rings: ${escapeHtml((schedulePlans.find(p => p.id === a.plan_id) || {}).name || "a deleted plan")}</div>` : ""}</td>
           <td>${escapeHtml(scheduleTargetText(a))}</td>
           <td>${a.next_run_at ? fmtAgo(a.next_run_at) : "—"}</td>
           <td>${a.last_run_at ? fmtAgo(a.last_run_at) : "never"}</td>
@@ -1138,10 +1142,43 @@ function scheduleParameters(pkg){
  for(const v of definition.variants||[])if(!targetOS||v.os===targetOS)for(const p of [...(v.parameters||[]),...(v.actions?.[document.getElementById('sc-operation').value]?.parameters||[])])defs.set(p.name,p);
  return [...defs.values()];
 }
+let schedulePlans = [];
+function setSchedulePlan(id) {
+  const sel = document.getElementById("sc-plan");
+  sel.innerHTML = /* safe-html: planOptions escapes every value */ Rollouts.planOptions(schedulePlans, "", id);
+  sel.value = id || "";
+}
+function fillSchedulePlans(list) {
+  schedulePlans = list;
+  setSchedulePlan(document.getElementById("sc-plan").value);
+  loadSchedules();
+}
+
+// Picked endpoints and groups come from the Deploy window; this form can
+// only keep them or replace them with one of its own targets. An endpoint,
+// OS or site that is gone from the fleet is kept the same way, rather than
+// letting the select fall back to every endpoint.
+function keepScheduleTarget(a) {
+  const sel = document.getElementById("sc-target");
+  sel.querySelector('option[value="keep"]')?.remove();
+  if (!a) { sel.value = ""; return; }
+  const filters = ["target_agent", "target_os", "target_site"].filter(k => a[k]);
+  const picked = (a.agent_ids || []).length || (a.group_ids || []).length;
+  const want = !filters.length ? "" : `${filters[0].slice(7)}:${a[filters[0]]}`;
+  if (picked || filters.length > 1 || ![...sel.options].some(o => o.value === want)) {
+    sel.insertAdjacentHTML("afterbegin", `<option value="keep">Unchanged: ${escapeHtml(scheduleTargetText(a))}</option>`);
+    sel.value = "keep";
+  } else sel.value = want;
+}
+
 function renderScheduleOptions() {
   document.getElementById("sc-package").innerHTML = packages.map(p =>
     `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
-  document.getElementById("sc-target").innerHTML = targetOptionsHtml();
+  const target = document.getElementById("sc-target"), chosen = target.value;
+  target.innerHTML = targetOptionsHtml();
+  const editing = schedules.find(s => s.id === editingScheduleID);
+  if (editing) keepScheduleTarget(editing);
+  if ([...target.options].some(o => o.value === chosen)) target.value = chosen;
   renderScheduleParams();
 }
 
@@ -1159,9 +1196,9 @@ function editSchedule(id) {
   document.getElementById("sc-kind").value = a.kind || "daily";
   document.getElementById("sc-time").value = a.time_of_day || "03:00";
   if (a.weekday !== undefined && a.weekday !== null) document.getElementById("sc-weekday").value = String(a.weekday);
-  document.getElementById("sc-runat").value = a.run_at ? a.run_at.slice(0, 16) : "";
-  document.getElementById("sc-target").value = a.target_agent ? `agent:${a.target_agent}`
-    : a.target_os ? `os:${a.target_os}` : a.target_site ? `site:${a.target_site}` : "";
+  document.getElementById("sc-runat").value = a.run_at ? new Date(a.run_at).toISOString().slice(0, 16) : "";
+  keepScheduleTarget(a);
+  setSchedulePlan(a.plan_id);
   document.getElementById("sc-enabled").checked = !!a.enabled;
   syncScheduleKind();
   renderScheduleParams();
@@ -1183,7 +1220,8 @@ function resetSchedule() {
   document.getElementById("sc-kind").value = "daily";
   document.getElementById("sc-time").value = "03:00";
   document.getElementById("sc-runat").value = "";
-  document.getElementById("sc-target").value = "";
+  keepScheduleTarget(null);
+  setSchedulePlan("");
   document.getElementById("sc-enabled").checked = true;
   document.getElementById("sc-save-status").textContent = "";
   syncScheduleKind();
@@ -1203,20 +1241,27 @@ document.getElementById("sc-save").addEventListener("click", async () => {
   const packageID = document.getElementById("sc-package").value;
   if (!packageID) { status.textContent = "create a package first"; return; }
 
-  const [kind, val] = (document.getElementById("sc-target").value || ":").split(":");
+  const target = document.getElementById("sc-target").value;
+  const kind = target.slice(0, target.indexOf(":")), val = target.slice(target.indexOf(":") + 1);
   const runAt = document.getElementById("sc-runat").value;
+  // A save replaces the whole schedule, so what this form does not show
+  // (restart, expiry, notices, window override) goes back as it was.
+  const was = schedules.find(s => s.id === editingScheduleID) || {};
+  const kept = target === "keep";
   const body = {
+    ...was, agent_ids: kept ? was.agent_ids : [], group_ids: kept ? was.group_ids : [],
+    plan_id: document.getElementById("sc-plan").value,
     name, package_id: packageID,
  revision_id:document.getElementById("sc-revision").value.trim(),follow_latest:document.getElementById("sc-follow-latest").checked,
     operation: document.getElementById("sc-operation").value,
     parameters: readScheduleParams(),
-    target_os: kind === "os" ? val : "",
-    target_site: kind === "site" ? val : "",
-    target_agent: kind === "agent" ? val : "",
+    target_os: kept ? was.target_os : kind === "os" ? val : "",
+    target_site: kept ? was.target_site : kind === "site" ? val : "",
+    target_agent: kept ? was.target_agent : kind === "agent" ? val : "",
     kind: document.getElementById("sc-kind").value,
     time_of_day: document.getElementById("sc-time").value || "03:00",
     weekday: Number(document.getElementById("sc-weekday").value),
-    run_at: runAt ? new Date(runAt).toISOString() : null,
+    run_at: runAt ? new Date(runAt + "Z").toISOString() : null, // the field is UTC, as its label says
     enabled: document.getElementById("sc-enabled").checked,
   };
 
@@ -1546,7 +1591,8 @@ function mountSoftwareRollouts(u) {
     kind: "software", canAct: canManage,
     empty: "No software rollouts yet. Choose a rollout plan when you deploy a package to send it out ring by ring.",
   });
-  Rollouts.mountPlans(document.getElementById("software-plans"), { canEdit: canManage });
+  Rollouts.plans().then(fillSchedulePlans).catch(() => {});
+  Rollouts.mountPlans(document.getElementById("software-plans"), { canEdit: canManage, onChange: fillSchedulePlans });
 }
 
 // --- deployments ---

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -41,6 +42,13 @@ type PatchSchedule struct {
 	// PlanID, when set, rolls each firing out ring by ring through that
 	// deployment plan instead of patching every target at once.
 	PlanID string `json:"plan_id"`
+	// RestartMode is "" (do not restart), "if_required" or "always", after
+	// RestartWarnMinutes of warning, as for a Deploy now.
+	RestartMode        string `json:"restart_mode"`
+	RestartWarnMinutes int    `json:"restart_warn_minutes"`
+	// OverrideWindows patches endpoints whose maintenance windows are
+	// closed, for as long as the schedule's author may do that.
+	OverrideWindows bool `json:"override_windows"`
 	// WakeMinutes, when above zero, makes each firing wake the schedule's
 	// offline targets first and patch that many minutes later.
 	// WakeStartedAt is set while a firing is in that wait.
@@ -53,11 +61,11 @@ type PatchSchedule struct {
 	HeldReason string `json:"held_reason,omitempty"`
 }
 
-const patchScheduleColumns = `id, name, target_os, target_site, target_agent, target_agents, target_vuln_id, kind, run_at, time_of_day, weekday, enabled, last_run_at, next_run_at, created_at, created_by, plan_id, wake_minutes, wake_started_at, held_run_id, held_reason`
+const patchScheduleColumns = `id, name, target_os, target_site, target_agent, target_agents, target_vuln_id, kind, run_at, time_of_day, weekday, enabled, last_run_at, next_run_at, created_at, created_by, plan_id, wake_minutes, wake_started_at, held_run_id, held_reason, restart_mode, restart_warn_minutes, override_windows`
 
 func scanPatchSchedule(row pgx.Row) (*PatchSchedule, error) {
 	var s PatchSchedule
-	if err := row.Scan(&s.ID, &s.Name, &s.TargetOS, &s.TargetSite, &s.TargetAgent, &s.TargetAgents, &s.TargetVulnID, &s.Kind, &s.RunAt, &s.TimeOfDay, &s.Weekday, &s.Enabled, &s.LastRunAt, &s.NextRunAt, &s.CreatedAt, &s.CreatedBy, &s.PlanID, &s.WakeMinutes, &s.WakeStartedAt, &s.HeldRunID, &s.HeldReason); err != nil {
+	if err := row.Scan(&s.ID, &s.Name, &s.TargetOS, &s.TargetSite, &s.TargetAgent, &s.TargetAgents, &s.TargetVulnID, &s.Kind, &s.RunAt, &s.TimeOfDay, &s.Weekday, &s.Enabled, &s.LastRunAt, &s.NextRunAt, &s.CreatedAt, &s.CreatedBy, &s.PlanID, &s.WakeMinutes, &s.WakeStartedAt, &s.HeldRunID, &s.HeldReason, &s.RestartMode, &s.RestartWarnMinutes, &s.OverrideWindows); err != nil {
 		return nil, err
 	}
 	if s.TargetAgents == nil {
@@ -75,17 +83,68 @@ func (s *Store) CreatePatchSchedule(ctx context.Context, sched PatchSchedule) (*
 		sched.TargetAgents = []string{}
 	}
 	const q = `
-INSERT INTO patch_schedules (id, name, target_os, target_site, target_agent, target_agents, target_vuln_id, kind, run_at, time_of_day, weekday, enabled, next_run_at, created_by, plan_id, wake_minutes)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+INSERT INTO patch_schedules (id, name, target_os, target_site, target_agent, target_agents, target_vuln_id, kind, run_at, time_of_day, weekday, enabled, next_run_at, created_by, plan_id, wake_minutes, restart_mode, restart_warn_minutes, override_windows)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 RETURNING ` + patchScheduleColumns
 	row := s.pool.QueryRow(ctx, q, sched.ID, sched.Name, sched.TargetOS, sched.TargetSite, sched.TargetAgent,
 		sched.TargetAgents, sched.TargetVulnID,
-		sched.Kind, sched.RunAt, sched.TimeOfDay, sched.Weekday, sched.Enabled, sched.NextRunAt, sched.CreatedBy, sched.PlanID, sched.WakeMinutes)
+		sched.Kind, sched.RunAt, sched.TimeOfDay, sched.Weekday, sched.Enabled, sched.NextRunAt, sched.CreatedBy, sched.PlanID, sched.WakeMinutes,
+		sched.RestartMode, sched.RestartWarnMinutes, sched.OverrideWindows)
 	out, err := scanPatchSchedule(row)
 	if err != nil {
 		return nil, fmt.Errorf("create patch schedule: %w", err)
 	}
 	return out, nil
+}
+
+// UpdatePatchSchedule replaces what a schedule does and when, and its
+// author, and returns nil when there is no such schedule. What an edit does
+// not decide stays: a hold after a failed health check, the last run, and
+// whether the schedule is paused. sched.NextRunAt is the next firing if the
+// cadence is a new one.
+//
+// An unchanged cadence keeps next_run_at, and a wake already under way:
+// computed again from now, a firing that is due this minute would silently
+// move to tomorrow because somebody corrected the name.
+//
+// A one-time schedule is disabled by having run. Given a time still to come
+// it is armed again, which is the only reason to edit one.
+func (s *Store) UpdatePatchSchedule(ctx context.Context, sched PatchSchedule) (*PatchSchedule, error) {
+	if sched.TargetAgents == nil {
+		sched.TargetAgents = []string{}
+	}
+	const q = `
+WITH old AS (
+  SELECT id,
+    enabled OR COALESCE(kind = 'once' AND last_run_at >= run_at AND $12::timestamptz > now(), false) AS armed,
+    enabled AND kind = $8 AND time_of_day = $10 AND weekday IS NOT DISTINCT FROM $11::integer
+      AND run_at IS NOT DISTINCT FROM $9::timestamptz AS same_cadence
+  FROM patch_schedules WHERE id = $1 FOR UPDATE
+)
+UPDATE patch_schedules p SET name = $2, target_os = $3, target_site = $4, target_agent = $5, target_agents = $6,
+  target_vuln_id = $7, kind = $8, run_at = $9, time_of_day = $10, weekday = $11, enabled = old.armed,
+  next_run_at = CASE WHEN old.same_cadence THEN p.next_run_at WHEN old.armed THEN $12::timestamptz END,
+  wake_started_at = CASE WHEN old.same_cadence THEN p.wake_started_at END,
+  created_by = $13, plan_id = $14, wake_minutes = $15, restart_mode = $16, restart_warn_minutes = $17, override_windows = $18
+FROM old WHERE p.id = old.id
+RETURNING `
+	row := s.pool.QueryRow(ctx, q+qualified("p", patchScheduleColumns), sched.ID, sched.Name, sched.TargetOS, sched.TargetSite, sched.TargetAgent,
+		sched.TargetAgents, sched.TargetVulnID, sched.Kind, sched.RunAt, sched.TimeOfDay, sched.Weekday, sched.NextRunAt,
+		sched.CreatedBy, sched.PlanID, sched.WakeMinutes, sched.RestartMode, sched.RestartWarnMinutes, sched.OverrideWindows)
+	out, err := scanPatchSchedule(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("update patch schedule: %w", err)
+	}
+	return out, nil
+}
+
+// qualified prefixes each of a comma-separated list of columns with a table
+// alias, for a statement in which their bare names are ambiguous.
+func qualified(alias, columns string) string {
+	return alias + "." + strings.ReplaceAll(columns, ", ", ", "+alias+".")
 }
 
 func (s *Store) ListPatchSchedules(ctx context.Context) ([]PatchSchedule, error) {
@@ -178,10 +237,15 @@ func (s *Store) DeletePatchSchedule(ctx context.Context, id string) error {
 // MarkPatchScheduleRun records that a schedule just fired: last_run_at is
 // set to now, next_run_at advances to the caller-computed next occurrence
 // (nil for a 'once' schedule, which also gets disabled — it has nothing
-// left to do).
-func (s *Store) MarkPatchScheduleRun(ctx context.Context, id string, ranAt time.Time, nextRunAt *time.Time) error {
-	const q = `UPDATE patch_schedules SET last_run_at = $2, wake_started_at = NULL, next_run_at = $3::timestamptz, enabled = (enabled AND $3::timestamptz IS NOT NULL) WHERE id = $1`
-	if _, err := s.pool.Exec(ctx, q, id, ranAt, nextRunAt); err != nil {
+// left to do). firedFor is the next_run_at that came due: sending a run can
+// take minutes, and a schedule edited meanwhile keeps the time it was given
+// rather than the one its old cadence works out to.
+func (s *Store) MarkPatchScheduleRun(ctx context.Context, id string, firedFor *time.Time, ranAt time.Time, nextRunAt *time.Time) error {
+	const q = `UPDATE patch_schedules SET last_run_at = $2, wake_started_at = NULL,
+  next_run_at = CASE WHEN next_run_at IS NOT DISTINCT FROM $4::timestamptz THEN $3::timestamptz ELSE next_run_at END,
+  enabled = (enabled AND ($3::timestamptz IS NOT NULL OR next_run_at IS DISTINCT FROM $4::timestamptz))
+WHERE id = $1`
+	if _, err := s.pool.Exec(ctx, q, id, ranAt, nextRunAt, firedFor); err != nil {
 		return fmt.Errorf("mark patch schedule run: %w", err)
 	}
 	return nil

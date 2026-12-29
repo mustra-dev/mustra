@@ -505,12 +505,15 @@ CREATE TABLE IF NOT EXISTS catalog_requests (
     agent_id     TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
     requested_by TEXT NOT NULL DEFAULT '',   -- the local OS user who asked
     reason       TEXT NOT NULL DEFAULT '',
-    status       TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'approved' | 'denied'
+    status       TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'approved' | 'denied' | 'revoked'
     requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     decided_at   TIMESTAMPTZ,
     decided_by   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_catalog_requests_status ON catalog_requests (status, requested_at DESC);
+-- A revoked request keeps decided_at and decided_by, which say who granted it.
+ALTER TABLE catalog_requests ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
+ALTER TABLE catalog_requests ADD COLUMN IF NOT EXISTS revoked_by TEXT NOT NULL DEFAULT '';
 
 -- Everything mustra has done to a device, whoever started it: a patch job,
 -- a Self Service install, an agent push. Self Service shows a machine its
@@ -3009,7 +3012,7 @@ CREATE TABLE IF NOT EXISTS remediation_imports (
 CREATE TABLE IF NOT EXISTS ring_rollouts (
     id           TEXT PRIMARY KEY,
     kind         TEXT NOT NULL,                     -- patch | enforce | software
-    source_id    TEXT NOT NULL DEFAULT '',          -- patch schedule or enforce policy; '' for a Deploy now or a software deployment
+    source_id    TEXT NOT NULL DEFAULT '',          -- patch or software schedule, or enforce policy; '' for a Deploy now
     source_name  TEXT NOT NULL DEFAULT '',
     plan_id      TEXT NOT NULL DEFAULT '',
     plan_name    TEXT NOT NULL DEFAULT '',
@@ -3037,6 +3040,14 @@ ALTER TABLE ring_rollouts ADD COLUMN IF NOT EXISTS payload JSONB NOT NULL DEFAUL
 
 -- A patch schedule that rolls out through a plan instead of all at once.
 ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS plan_id TEXT NOT NULL DEFAULT '';
+-- What a Deploy now may choose, for a schedule's firings. The defaults are
+-- what every firing did before: no restart, maintenance windows respected.
+ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS restart_mode TEXT NOT NULL DEFAULT '';
+ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS restart_warn_minutes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS override_windows BOOLEAN NOT NULL DEFAULT false;
+
+-- The same choice of plan for a software schedule.
+ALTER TABLE scheduled_actions ADD COLUMN IF NOT EXISTS plan_id TEXT NOT NULL DEFAULT '';
 
 -- Device replacement: one job per old endpoint whose software is installed on
 -- the endpoint that replaces it. Items, the products already present and those

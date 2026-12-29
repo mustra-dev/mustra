@@ -189,7 +189,7 @@
             <tbody id="schedules-body"><tr><td class="empty" colspan="7">loading…</td></tr></tbody>
           </table>
         </div>
-        <h3 class="u-fs-12 u-c-text-muted u-tt-upper u-ls-006em u-m-18-0-10">New schedule</h3>
+        <h3 class="u-fs-12 u-c-text-muted u-tt-upper u-ls-006em u-m-18-0-10" id="sched-form-title" tabindex="-1">New schedule</h3>
         <div class="form-grid">
           <div class="field"><label for="sched-name">Name</label><input id="sched-name" placeholder="Weekly Linux patching"></div>
           <div class="field"><label for="sched-target">Target</label><select id="sched-target"></select></div>
@@ -204,6 +204,18 @@
             <p class="u-fs-meta u-c-text-muted u-m-6-0-0">A named set is frozen: the schedule fires at these endpoints whenever they are online, and at nothing else.</p>
           </div>
           <div class="field"><label for="sched-plan">Rollout plan</label><select id="sched-plan"><option value="">None — all at once</option></select></div>
+          <div class="field"><label for="sched-restart">After patching</label>
+            <select id="sched-restart">
+              <option value="">Don't restart</option>
+              <option value="if_required">Restart if the updates need it</option>
+              <option value="always">Always restart</option>
+            </select></div>
+          <div class="field" id="sched-warn-field" hidden><label for="sched-warn">Warn the user first</label>
+            <select id="sched-warn">
+              <option value="1">1 minute</option><option value="5">5 minutes</option><option value="15" selected>15 minutes</option>
+              <option value="30">30 minutes</option><option value="60">60 minutes</option>
+            </select></div>
+          <div class="field" id="sched-override-field" hidden><label><input type="checkbox" id="sched-override"> Override maintenance windows</label></div>
           <div class="field" id="sched-wake-field" hidden><label for="sched-wake">Wake offline endpoints first</label>
             <select id="sched-wake">
               <option value="0">No</option>
@@ -226,7 +238,11 @@
             </select>
           </div>
           <div class="field" id="sched-field-time" hidden><label for="sched-time">Time (local)</label><input type="time" id="sched-time" value="03:00"></div>
-          <div class="field"><button class="primary" id="sched-add">Create schedule</button></div>
+        </div>
+        <p class="u-fs-meta u-c-text-muted" id="sched-edit-note" hidden>Saving makes you the schedule's author: it runs with your rights from then on. A rollout already under way keeps the rings it started with.</p>
+        <div class="panel-actions u-m-0-0-10">
+          <button class="primary u-w-auto" id="sched-add">Create schedule</button>
+          <button class="secondary u-w-auto" id="sched-cancel" hidden>Cancel</button>
         </div>
         <p class="u-fs-meta u-c-text-muted">Times are entered in your browser's local time and converted to UTC for storage.</p>
       </div>
@@ -386,10 +402,12 @@
 <script src="/static/rollouts.js"></script>
 <script>
 let canApply = false;
+let schedMayWake = false, schedMayOverride = false;
 document.addEventListener("mustra:user", (e) => {
   renderPageHead("patch-page-head", "/patches");
   // Waking first is an endpoints.wake action, done as the schedule's author.
-  document.getElementById("sched-wake-field").hidden = !hasPermission(e.detail, "endpoints.wake");
+  schedMayWake = hasPermission(e.detail, "endpoints.wake");
+  document.getElementById("sched-wake-field").hidden = !schedMayWake;
   canApply = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("patches.manage")));
   document.getElementById("devices-rescan").hidden = !canApply;
   renderDevices();
@@ -863,6 +881,7 @@ function renderTargetOptions() {
     const sel = document.getElementById(`${prefix}-target`);
     const keep = sel.value;
     sel.innerHTML = targetOptionsHtml();
+    if (prefix === "sched") addKeptTarget(sel);
     // This is re-rendered every time the summary reloads. Without putting
     // the choice back, a target picked a moment ago — or handed over from
     // Interact — silently reverts to "All online agents".
@@ -873,8 +892,9 @@ function renderTargetOptions() {
 
 function parseTargetValue(v, prefix) {
   if (v === "specific") return { target_agents: [...hostPicks[prefix]] };
+  if (v === "keep") return scheduleTargetFields(editingSchedule);
   if (!v) return {};
-  const [kind, val] = v.split(":");
+  const [kind, val] = [v.slice(0, v.indexOf(":")), v.slice(v.indexOf(":") + 1)];
   if (kind === "os") return { target_os: val };
   if (kind === "site") return { target_site: val };
   if (kind === "agent") return { target_agent: val };
@@ -894,9 +914,12 @@ const hostPicks = { deploy: new Set(), sched: new Set() };
 // Every online endpoint, not only the ones in the patches summary: a device
 // that has never published the sensor can still be told to patch, and it is
 // exactly the one an operator goes looking for by name.
-function pickableHosts() {
+//
+// A picked endpoint stays listed while it is offline: a schedule being
+// edited has to show what it targets.
+function pickableHosts(prefix) {
   const pending = new Map((summary.agents || []).map(a => [a.agent_id, a.patch_count]));
-  return fleetAgents.filter(a => a.online)
+  return fleetAgents.filter(a => a.online || hostPicks[prefix].has(a.agent_id))
     .map(a => ({ ...a, patch_count: pending.has(a.agent_id) ? pending.get(a.agent_id) : null }))
     .sort((a, b) => (a.hostname || "").localeCompare(b.hostname || ""));
 }
@@ -905,14 +928,14 @@ function renderHostPicker(prefix) {
   const list = document.getElementById(`${prefix}-hosts-list`);
   const q = (document.getElementById(`${prefix}-hosts-filter`).value || "").trim().toLowerCase();
   const picked = hostPicks[prefix];
-  const rows = pickableHosts().filter(a => !q || `${a.hostname} ${a.os} ${a.site}`.toLowerCase().includes(q));
+  const rows = pickableHosts(prefix).filter(a => !q || `${a.hostname} ${a.os} ${a.site}`.toLowerCase().includes(q));
   list.innerHTML = rows.length === 0
     ? '<p class="empty u-p-10-12 u-m-0">no online endpoint matches</p>'
     : rows.map(a => `
         <label class="host-row">
           <input type="checkbox" data-host="${escapeHtml(a.agent_id)}" ${picked.has(a.agent_id) ? "checked" : ""}>
           <span>${escapeHtml(a.hostname)}</span>
-          <span class="host-meta">${escapeHtml(osLabel(a.os))}${a.site ? ` · ${escapeHtml(a.site)}` : ""} · ${a.patch_count == null ? "not reporting" : `${escapeHtml(a.patch_count)} pending`}</span>
+          <span class="host-meta">${escapeHtml(osLabel(a.os))}${a.site ? ` · ${escapeHtml(a.site)}` : ""} · ${a.online ? "" : "offline · "}${a.patch_count == null ? "not reporting" : `${escapeHtml(a.patch_count)} pending`}</span>
         </label>`).join("");
   list.querySelectorAll("[data-host]").forEach(cb => cb.addEventListener("change", () => {
     if (cb.checked) picked.add(cb.dataset.host); else picked.delete(cb.dataset.host);
@@ -973,7 +996,11 @@ function applyAgentHandoff() {
 
 // The override switch only appears for an account that may use it; the
 // server refuses it for anyone else regardless.
-fetch("/api/maintenance-windows").then(r => r.ok ? r.json() : {}).then(d => { document.getElementById("deploy-override-field").hidden = !d.can_override; }).catch(() => {});
+fetch("/api/maintenance-windows").then(r => r.ok ? r.json() : {}).then(d => {
+  schedMayOverride = !!d.can_override;
+  document.getElementById("deploy-override-field").hidden = !schedMayOverride;
+  document.getElementById("sched-override-field").hidden = !schedMayOverride;
+}).catch(() => {});
 // What Deploy now would do, before the click: how many pending patches the
 // lists permit, how many they block, who is outside a window, and which
 // agents are too old to apply a narrowed set.
@@ -1045,12 +1072,115 @@ document.getElementById("deploy-now-btn").addEventListener("click", async () => 
 
 const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-document.getElementById("sched-kind").addEventListener("change", (e) => {
-  const kind = e.target.value;
+function syncScheduleForm() {
+  const kind = document.getElementById("sched-kind").value;
   document.getElementById("sched-field-runat").style.display = kind === "once" ? "" : "none";
   document.getElementById("sched-field-time").hidden = kind === "once";
   document.getElementById("sched-field-weekday").hidden = kind !== "weekly";
-});
+  document.getElementById("sched-warn-field").hidden = !document.getElementById("sched-restart").value;
+}
+document.getElementById("sched-kind").addEventListener("change", syncScheduleForm);
+document.getElementById("sched-restart").addEventListener("change", syncScheduleForm);
+
+// The schedule in the form, or null while it makes a new one.
+let editingSchedule = null;
+
+function scheduleTargetFields(s) {
+  const out = {};
+  for (const k of ["target_os", "target_site", "target_agent", "target_vuln_id"]) if (s[k]) out[k] = s[k];
+  if ((s.target_agents || []).length) out.target_agents = s.target_agents;
+  return out;
+}
+
+// scheduleTargetValue is the option that means the same target, or "keep"
+// for one the list cannot express: a CVE, or an OS and a site together.
+function scheduleTargetValue(s) {
+  const set = Object.entries(scheduleTargetFields(s));
+  if (set.length === 0) return "";
+  if (set.length > 1) return "keep";
+  const [k, v] = set[0];
+  return { target_agents: "specific", target_os: `os:${v}`, target_site: `site:${v}`, target_agent: `agent:${v}` }[k] || "keep";
+}
+
+// The list only offers what the fleet has now. The edited schedule's own
+// target must stay choosable when it is not there (an endpoint since
+// removed, a CVE): the select would otherwise fall back to every endpoint.
+function addKeptTarget(sel) {
+  if (!editingSchedule) return;
+  const want = scheduleTargetValue(editingSchedule);
+  if (want === "keep" || ![...sel.options].some(o => o.value === want)) {
+    sel.insertAdjacentHTML("afterbegin", `<option value="keep">Unchanged: ${escapeHtml(describeScheduleTarget(editingSchedule))}</option>`);
+  }
+}
+
+// setSelect chooses a value, adding it when the list does not have it: a
+// schedule made through the API can hold any number of minutes.
+function setSelect(id, value, label) {
+  const sel = document.getElementById(id);
+  if (![...sel.options].some(o => o.value === value)) sel.add(new Option(label, value));
+  sel.value = value;
+}
+
+// The inverse of localDailyToUTC and localWeeklyToUTC.
+function utcToLocal(timeStr, weekdayUTC) {
+  const [hh, mm] = (timeStr || "03:00").split(":").map(Number);
+  const d = new Date();
+  d.setUTCHours(hh, mm, 0, 0);
+  if (weekdayUTC != null) d.setUTCDate(d.getUTCDate() + (weekdayUTC - d.getUTCDay() + 7) % 7);
+  return { weekday: d.getDay(), time: `${pad2(d.getHours())}:${pad2(d.getMinutes())}` };
+}
+
+function localDateTimeValue(iso) {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+// fillScheduleForm puts a schedule in the form, or empties it for a new one
+// (null).
+function fillScheduleForm(s) {
+  editingSchedule = s;
+  const f = s || { kind: "once", time_of_day: "" };
+  document.getElementById("sched-form-title").textContent = s ? `Editing ${s.name}` : "New schedule";
+  document.getElementById("sched-add").textContent = s ? "Save schedule" : "Create schedule";
+  document.getElementById("sched-cancel").hidden = !s;
+  document.getElementById("sched-edit-note").hidden = !s;
+  document.getElementById("sched-name").value = f.name || "";
+  hostPicks.sched = new Set(f.target_agents || []);
+  const target = document.getElementById("sched-target");
+  target.innerHTML = targetOptionsHtml();
+  addKeptTarget(target);
+  const want = scheduleTargetValue(f);
+  target.value = [...target.options].some(o => o.value === want) ? want : "keep";
+  syncTargetMode("sched");
+  document.getElementById("sched-plan").innerHTML = /* safe-html: planOptions escapes every value */ Rollouts.planOptions(rolloutPlans, "", f.plan_id);
+  document.getElementById("sched-plan").value = f.plan_id || "";
+  document.getElementById("sched-restart").value = f.restart_mode || "";
+  setSelect("sched-warn", String(f.restart_warn_minutes || 15), `${f.restart_warn_minutes} minutes`);
+  // Shown while it is set, whoever is editing: saving it needs the
+  // permission, so somebody without it has to be able to clear it.
+  document.getElementById("sched-override").checked = !!f.override_windows;
+  document.getElementById("sched-override-field").hidden = !schedMayOverride && !f.override_windows;
+  setSelect("sched-wake", String(f.wake_minutes || 0), `Yes, ${f.wake_minutes} min before`);
+  document.getElementById("sched-wake-field").hidden = !schedMayWake && !f.wake_minutes;
+  document.getElementById("sched-kind").value = f.kind;
+  document.getElementById("sched-runat").value = f.run_at ? localDateTimeValue(f.run_at) : "";
+  const local = f.time_of_day ? utcToLocal(f.time_of_day, f.kind === "weekly" ? f.weekday : null) : { time: "03:00", weekday: 0 };
+  document.getElementById("sched-time").value = local.time;
+  document.getElementById("sched-weekday").value = String(f.kind === "weekly" ? local.weekday : 0);
+  syncScheduleForm();
+}
+
+function editSchedule(id) {
+  const s = schedulesCache.find(x => x.id === id);
+  if (!s) return;
+  fillScheduleForm(s);
+  const title = document.getElementById("sched-form-title");
+  title.scrollIntoView({ block: "start" });
+  title.focus({ preventScroll: true });
+}
+document.getElementById("sched-cancel").addEventListener("click", () => fillScheduleForm(null));
+
+const RESTART_WORDS = { if_required: "restarts if the updates need it", always: "always restarts" };
 
 function localDailyToUTC(timeStr) {
   const [hh, mm] = timeStr.split(":").map(Number);
@@ -1104,11 +1234,11 @@ function renderSchedules(schedules) {
     <tr>
       <td>${escapeHtml(s.name)}</td>
       <td>${escapeHtml(describeScheduleTarget(s))}</td>
-      <td>${escapeHtml(describeSchedule(s))}${s.plan_id ? `<div class="u-fs-meta u-c-text-muted">in rings: ${escapeHtml(planName(s.plan_id))}</div>` : ""}${s.wake_minutes ? `<div class="u-fs-meta u-c-text-muted">wakes offline endpoints ${escapeHtml(s.wake_minutes)} min before patching${s.wake_started_at ? " · waking now" : ""}</div>` : ""}${s.held_run_id ? `<div class="sched-held"><span title="${escapeHtml(s.held_reason || "")}">Held after a failed health check</span> <a href="?run=${encodeURIComponent(s.held_run_id)}#deployments">see the run</a> <button type="button" class="tiny" data-release-sched="${escapeHtml(s.id)}">release</button></div>` : ""}</td>
+      <td>${escapeHtml(describeSchedule(s))}${s.plan_id ? `<div class="u-fs-meta u-c-text-muted">in rings: ${escapeHtml(planName(s.plan_id))}</div>` : ""}${s.wake_minutes ? `<div class="u-fs-meta u-c-text-muted">wakes offline endpoints ${escapeHtml(s.wake_minutes)} min before patching${s.wake_started_at ? " · waking now" : ""}</div>` : ""}${RESTART_WORDS[s.restart_mode] ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(RESTART_WORDS[s.restart_mode])}, ${escapeHtml(s.restart_warn_minutes)} min warning</div>` : ""}${s.override_windows ? '<div class="u-fs-meta u-c-text-muted">overrides maintenance windows</div>' : ""}${s.held_run_id ? `<div class="sched-held"><span title="${escapeHtml(s.held_reason || "")}">Held after a failed health check</span> <a href="?run=${encodeURIComponent(s.held_run_id)}#deployments">see the run</a> <button type="button" class="tiny" data-release-sched="${escapeHtml(s.id)}">release</button></div>` : ""}</td>
       <td>${s.next_run_at ? fmtAgo(s.next_run_at) : "—"}</td>
       <td>${s.last_run_at ? fmtAgo(s.last_run_at) : "never"}</td>
       <td><input type="checkbox" class="enabled-toggle" data-id="${escapeHtml(s.id)}" aria-label="Schedule enabled" ${s.enabled ? "checked" : ""}></td>
-      <td><button class="tiny danger" data-delete-sched="${escapeHtml(s.id)}">delete</button></td>
+      <td class="row-actions"><button class="tiny" data-edit-sched="${escapeHtml(s.id)}">edit</button> <button class="tiny danger" data-delete-sched="${escapeHtml(s.id)}">delete</button></td>
     </tr>
   `).join("");
   body.querySelectorAll(".enabled-toggle").forEach(el => el.addEventListener("change", async () => {
@@ -1125,9 +1255,11 @@ function renderSchedules(schedules) {
     await releaseHeldRun(sched.held_run_id, held || { agent_ids: [], schedule: sched.name });
     btn.disabled = false;
   }));
+  body.querySelectorAll("[data-edit-sched]").forEach(btn => btn.addEventListener("click", () => editSchedule(btn.dataset.editSched)));
   body.querySelectorAll("[data-delete-sched]").forEach(btn => btn.addEventListener("click", async () => {
     if (!confirm("Delete this schedule?")) return;
     await fetch(`/api/patches/schedules/${btn.dataset.deleteSched}`, { method: "DELETE" });
+    if (editingSchedule && editingSchedule.id === btn.dataset.deleteSched) fillScheduleForm(null);
     loadSchedules();
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "patches-schedules" });
@@ -1146,6 +1278,9 @@ document.getElementById("sched-add").addEventListener("click", async () => {
   if (planID) body.plan_id = planID;
   const wakeMinutes = Number(document.getElementById("sched-wake").value) || 0;
   if (wakeMinutes) body.wake_minutes = wakeMinutes;
+  const restart = document.getElementById("sched-restart").value;
+  if (restart) { body.restart_mode = restart; body.restart_warn_minutes = Number(document.getElementById("sched-warn").value); }
+  if (document.getElementById("sched-override").checked) body.override_windows = true;
 
   if (kind === "once") {
     const raw = document.getElementById("sched-runat").value;
@@ -1159,9 +1294,13 @@ document.getElementById("sched-add").addEventListener("click", async () => {
     body.time_of_day = time_of_day;
   }
 
-  const resp = await fetch("/api/patches/schedules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const id = editingSchedule && editingSchedule.id;
+  const resp = await fetch(id ? `/api/patches/schedules/${encodeURIComponent(id)}` : "/api/patches/schedules",
+    { method: id ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!resp.ok) { alert("failed: " + await resp.text()); return; }
-  document.getElementById("sched-name").value = "";
+  // A new schedule keeps the rest of the form, for making several alike.
+  if (id) { fillScheduleForm(null); showToast(`Saved ${name}`, "ok"); }
+  else document.getElementById("sched-name").value = "";
   loadSchedules();
 });
 
@@ -1175,8 +1314,8 @@ function fillPlanSelects(list) {
   rolloutPlans = list;
   for (const id of ["deploy-plan", "sched-plan"]) {
     const sel = document.getElementById(id), prev = sel.value;
-    sel.innerHTML = /* safe-html: planOptions escapes every value */ Rollouts.planOptions(list);
-    sel.value = list.some(p => p.id === prev) ? prev : "";
+    sel.innerHTML = /* safe-html: planOptions escapes every value */ Rollouts.planOptions(list, "", prev);
+    sel.value = prev;
   }
   renderSchedules(schedulesCache || []);
 }

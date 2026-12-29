@@ -34,7 +34,7 @@ func TestMarkScheduleRunAdvancesSchedule(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.MarkPatchScheduleRun(ctx, sched.ID, ranAt, &next); err != nil {
+		if err := s.MarkPatchScheduleRun(ctx, sched.ID, &due, ranAt, &next); err != nil {
 			t.Fatal(err)
 		}
 		got, err := s.GetPatchSchedule(ctx, sched.ID)
@@ -55,11 +55,38 @@ func TestMarkScheduleRunAdvancesSchedule(t *testing.T) {
 		}
 
 		// With no next run (a one-off), it is disabled.
-		if err := s.MarkPatchScheduleRun(ctx, sched.ID, ranAt, nil); err != nil {
+		if err := s.MarkPatchScheduleRun(ctx, sched.ID, &next, ranAt, nil); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ = s.GetPatchSchedule(ctx, sched.ID); got.Enabled || got.NextRunAt != nil {
 			t.Fatalf("one-off left armed: %+v", got)
+		}
+	})
+
+	// Sending a run can take minutes. An edit made meanwhile gave the
+	// schedule its next time, and the firing must not write over it.
+	t.Run("patch schedule edited while it fires", func(t *testing.T) {
+		for _, kind := range []string{"daily", "once"} {
+			sched, err := s.CreatePatchSchedule(ctx, PatchSchedule{ID: idgen.New("psched-"), Name: "Edited", Kind: kind, TimeOfDay: "11:00", RunAt: &due, Enabled: true, NextRunAt: &due})
+			if err != nil {
+				t.Fatal(err)
+			}
+			moved := ranAt.Add(5 * time.Hour)
+			edit := *sched
+			edit.Kind, edit.TimeOfDay, edit.NextRunAt = "daily", "16:00", &moved
+			if _, err := s.UpdatePatchSchedule(ctx, edit); err != nil {
+				t.Fatal(err)
+			}
+			after := &next
+			if kind == "once" {
+				after = nil
+			}
+			if err := s.MarkPatchScheduleRun(ctx, sched.ID, &due, ranAt, after); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := s.GetPatchSchedule(ctx, sched.ID); !got.Enabled || got.NextRunAt == nil || !got.NextRunAt.Equal(moved) || got.LastRunAt == nil {
+				t.Fatalf("%s: the firing undid the edit: %+v", kind, got)
+			}
 		}
 	})
 

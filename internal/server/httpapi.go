@@ -208,6 +208,7 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("POST /api/patches/rescan", perm(auth.PermPatchesManage, hf(s.handleRescanPatches)))
 	protected.Handle("GET /api/patches/schedules", perm(auth.PermPatchesManage, hf(s.handleListPatchSchedules)))
 	protected.Handle("POST /api/patches/schedules", perm(auth.PermPatchesManage, hf(s.handleCreatePatchSchedule)))
+	protected.Handle("PUT /api/patches/schedules/{id}", perm(auth.PermPatchesManage, hf(s.handleUpdatePatchSchedule)))
 	protected.Handle("POST /api/patches/schedules/{id}/enabled", perm(auth.PermPatchesManage, hf(s.handleSetPatchScheduleEnabled)))
 	protected.Handle("DELETE /api/patches/schedules/{id}", perm(auth.PermPatchesManage, hf(s.handleDeletePatchSchedule)))
 	protected.Handle("GET /api/patches/history", perm(auth.PermPatchesManage, hf(s.handleListPatchHistory)))
@@ -872,6 +873,7 @@ func (s *Server) routes() http.Handler {
 
 	protected.Handle("GET /api/catalog/requests", perm(auth.PermDeployManage, hf(s.handleListCatalogRequests)))
 	protected.Handle("POST /api/catalog/requests/{id}/decide", perm(auth.PermDeployManage, hf(s.handleDecideCatalogRequest)))
+	protected.Handle("POST /api/catalog/requests/{id}/revoke", perm(auth.PermDeployManage, hf(s.handleRevokeCatalogRequest)))
 	protected.Handle("GET /catalog", perm(auth.PermDeployManage, catalogPageHandler()))
 	protected.Handle("GET /api/selfservice/branding", perm(auth.PermDeployManage, hf(s.handleGetSelfServiceBranding)))
 	protected.Handle("PUT /api/selfservice/branding", perm(auth.PermDeployManage, hf(s.handleUpdateSelfServiceBranding)))

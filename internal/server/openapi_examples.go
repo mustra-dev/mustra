@@ -237,6 +237,17 @@ const (
 		"content_set_ids": ["cs-6f2b8d4a0c7e41b9a3d5f1c8e2b6a4d0"]
 	}`
 
+	patchScheduleExample = `{
+		"name": "Weekly patching for web servers",
+		"target_agents": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9"],
+		"kind": "weekly",
+		"time_of_day": "22:00",
+		"weekday": 2,
+		"wake_minutes": 15,
+		"restart_mode": "if_required",
+		"restart_warn_minutes": 15
+	}`
+
 	scheduleExample = `{
 		"name": "Sunday update for web servers",
 		"package_id": "sw-7d3b9f1a5e2c48b6a0d4f8e2c6b1a9d5",
@@ -878,15 +889,9 @@ var bodyExamples = map[string]string{
 		"repos": "deb https://mirror.corp.example.com/debian bookworm main\ndeb https://mirror.corp.example.com/debian-security bookworm-security main",
 		"description": "Scan and patch from the internal mirror only"
 	}`,
-	"POST /api/patches/rescan": `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9"]}`,
-	"POST /api/patches/schedules": `{
-		"name": "Weekly patching for web servers",
-		"target_agents": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9"],
-		"kind": "weekly",
-		"time_of_day": "22:00",
-		"weekday": 2,
-		"wake_minutes": 15
-	}`,
+	"POST /api/patches/rescan":                 `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9"]}`,
+	"POST /api/patches/schedules":              patchScheduleExample,
+	"PUT /api/patches/schedules/{id}":          patchScheduleExample,
 	"POST /api/patches/schedules/{id}/enabled": `{"enabled": false}`,
 
 	// playbook-approvals

@@ -36,13 +36,22 @@ An LXC set up with the [Proxmox VE community scripts](https://community-scripts.
 ## Patch on a schedule
 
 1. **Patch → Deploy & Schedule**, under **Scheduled & recurring deployments**, choose **New schedule**.
-2. Pick the computer groups, the days and time, and the restart behaviour.
-3. Choose **Create schedule**. Schedules respect maintenance windows.
+2. Pick the target (all endpoints, an operating system, a site, or endpoints you tick), the days and time, and under **After patching** whether endpoints may restart and how long people are warned. A schedule does not restart anything unless you say so.
+3. Choose **Create schedule**. Schedules respect maintenance windows unless you tick **Override maintenance windows** (needs `deploy.override_windows`).
 
 A daily or weekly schedule fires once at its time on each day it covers; a one-off schedule fires once and then disables itself.
 To patch machines that are asleep at night, set **Wake offline endpoints first**: the schedule wakes its offline targets with [Wake-on-LAN](wake-on-lan.md), waits the chosen minutes, then patches what is online.
 
-A common setup is a pilot group on Tuesday night and everyone else on Thursday night, so a bad update shows up on a few machines first.
+A common setup is a few pilot endpoints on Tuesday night and everyone else on Thursday night, so a bad update shows up on a few machines first.
+
+### Change a schedule
+
+Choose **edit** in its row, change what you need and choose **Save schedule**.
+
+- **You become its author.** A schedule runs with its author's rights, so you need to reach both the endpoints it had and the ones you give it.
+- **The next run** stays where it was unless you change the days or time. A paused schedule stays paused, and one held after a failed health check stays held until you release the run.
+- **A rollout already under way** keeps the rings, endpoints and restart choice it started with, even if you take the plan off the schedule. The schedule skips its runs until that rollout ends.
+- **A one-time schedule that has run** needs a new time in the future; saving it then arms it again.
 
 ## Roll out in rings
 

@@ -111,6 +111,17 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 	if !s.requireOverride(w, r, body.OverrideWindows) {
 		return
 	}
+	if body.PlanID != "" {
+		plan, e := s.store.GetDeploymentPlan(r.Context(), body.PlanID)
+		if e != nil {
+			http.Error(w, e.Error(), http.StatusInternalServerError)
+			return
+		}
+		if plan == nil || len(plan.Rings) == 0 {
+			http.Error(w, "no such rollout plan", http.StatusBadRequest)
+			return
+		}
+	}
 	if body.NotifyMessageID != "" {
 		if m, e := s.store.GetEUNMessage(r.Context(), body.NotifyMessageID); e != nil || m == nil {
 			http.Error(w, "no such end-user notification", http.StatusBadRequest)
@@ -152,8 +163,10 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 	}
 	if body.ID == "" {
 		body.ID = idgen.New("sch-")
-		body.CreatedBy = auth.CurrentUser(r.Context()).Username
 	}
+	// Whoever saves it is its author from now on: it fires, and each ring of
+	// its rollouts is checked, with that person's rights.
+	body.CreatedBy = auth.CurrentUser(r.Context()).Username
 
 	out, err := s.store.UpsertScheduledAction(r.Context(), body)
 	if err != nil {
@@ -163,7 +176,7 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 	s.audit(r.Context(), auditEvent{
 		Action: "schedule.save", Actor: auth.CurrentUser(r.Context()).Username,
 		Target: out.Name, Severity: "notice",
-		Detail: map[string]any{"package": pkg.Name, "kind": out.Kind, "next": out.NextRunAt},
+		Detail: map[string]any{"package": pkg.Name, "kind": out.Kind, "next": out.NextRunAt, "plan_id": out.PlanID},
 	})
 	writeJSONResponse(w, out)
 }
@@ -216,6 +229,11 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 	if pkg == nil {
 		return "", 0, errPackageGone
 	}
+	plan, release, err := s.scheduledActionPlan(ctx, act)
+	if err != nil {
+		return "", 0, err
+	}
+	defer release()
 
 	if pkg.DeployRevision != "" {
 		id := pkg.DeployRevision
@@ -241,6 +259,9 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 		pkg.DeployRevision = rev.ID
 		pkg.DeployDefinition = &rev.Definition
 	}
+	// A rollout keeps the package's $(parameters) in place and its values
+	// apart, sealed, because it outlives this call.
+	template := *pkg
 	// Parameters resolved at fire time, not at save time: a package's
 	// declared defaults may have changed since, and the schedule should run
 	// what the package means today.
@@ -323,6 +344,15 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 	} else if !allowed {
 		return "", 0, scheduleError("The package is no longer in a content set the schedule's author holds")
 	}
+	if plan != nil {
+		// The first ring would find this too, but only once the run and a
+		// halted rollout are on record.
+		if perm, perr := s.missingDeployPermission(pctx, act.OverrideWindows); perr != nil {
+			return "", 0, perr
+		} else if perm != "" {
+			return "", 0, scheduleError("The schedule's author no longer has the " + perm + " permission")
+		}
+	}
 	ids := make([]string, 0, len(targets))
 	for _, t := range targets {
 		ids = append(ids, t.AgentID)
@@ -377,12 +407,21 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 				jobs = append(jobs, job)
 			}
 		}
-		e = s.store.CreateDeployRun(ctx, store.PatchJobRun{ID: runID, TargetDesc: describeScheduleTarget(act), ScheduleName: act.Name, TriggeredBy: who, NotifyOnFinish: act.NotifyOnFinish}, jobs)
-		if e == nil && act.NotifyMessageID != "" {
-			ids := make([]string, 0, len(jobs))
-			for _, j := range jobs {
-				ids = append(ids, j.AgentID)
+		e = s.store.CreateDeployRun(ctx, store.PatchJobRun{ID: runID, TargetDesc: describeScheduleTarget(act), ScheduleName: act.Name, TriggeredBy: who, NotifyOnFinish: act.NotifyOnFinish}, jobs, plan != nil)
+		ids := make([]string, 0, len(jobs))
+		for _, j := range jobs {
+			ids = append(ids, j.AgentID)
+		}
+		if e == nil && plan != nil {
+			if _, e = s.startSoftwareRollout(ctx, softwareRolloutParams{RunID: runID, PackageID: pkg.ID, PackageName: pkg.Name,
+				Operation: act.Operation, RevisionID: rev.ID, RequestedBy: who, OverrideWindows: act.OverrideWindows},
+				*plan, scheduleRolloutRow(pctx, act), ids, nil, nil); e != nil {
+				if ce := s.store.CancelHeldDeployJobs(ctx, runID, "The rollout could not be started"); ce != nil {
+					s.logger.Warn("cancel held jobs failed", "run_id", runID, "error", ce)
+				}
 			}
+		}
+		if e == nil && act.NotifyMessageID != "" {
 			s.sendDeployNotice(ctx, act.NotifyMessageID, ids, who, act.Name)
 		}
 		return runID, len(jobs), e
@@ -394,8 +433,65 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 	}); err != nil {
 		s.logger.Warn("record scheduled action run failed", "error", err)
 	}
+	if plan != nil {
+		ids := make([]string, 0, len(targets))
+		for _, t := range targets {
+			ids = append(ids, t.AgentID)
+		}
+		if _, err := s.startSoftwareRollout(ctx, softwareRolloutParams{RunID: runID, PackageID: pkg.ID, PackageName: pkg.Name,
+			Operation: act.Operation, RequestedBy: who, OverrideWindows: act.OverrideWindows},
+			*plan, scheduleRolloutRow(pctx, act), ids, &template, act.Parameters); err != nil {
+			return "", 0, err
+		}
+		return runID, len(targets), nil
+	}
 	go s.runSoftwareDeployment(ctx, *pkg, act.Operation, targets, runID, who, false)
 	return runID, len(targets), nil
+}
+
+// scheduleRolloutRow ties a rollout to the schedule that started it and to
+// the person it acts for: the schedule's author, or whoever ran it now.
+func scheduleRolloutRow(author context.Context, act store.ScheduledAction) store.RingRollout {
+	return store.RingRollout{SourceID: act.ID, SourceName: act.Name, CreatedBy: auth.CurrentUser(author).Username}
+}
+
+// scheduledActionPlan is the plan a firing rolls out through, nil for one
+// that goes out all at once. It never falls back from the first to the
+// second: a plan that is gone, or a rollout from an earlier firing that is
+// still running or halted, refuses the firing. A schedule without a plan is
+// asked about its rollout too, because its plan may have been taken off
+// while one was halted. release lets the next firing in.
+func (s *Server) scheduledActionPlan(ctx context.Context, act store.ScheduledAction) (plan *store.DeploymentPlan, release func(), err error) {
+	// Two firings at once would both find no open rollout. The unique index
+	// stops the second, but only after its run is on record.
+	guard := "schedule-fire:" + act.ID
+	if !s.runs.claim(guard) {
+		return nil, nil, scheduleError("this schedule is already being run")
+	}
+	unclaim := func() { s.runs.release(guard) }
+	defer func() {
+		if err != nil {
+			unclaim()
+		}
+	}()
+	open, err := s.store.OpenRingRollout(ctx, "software", act.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if open != nil {
+		return nil, nil, scheduleError(fmt.Sprintf("its rollout from %s is still %s; resume or abort it first",
+			open.CreatedAt.UTC().Format("2006-01-02 15:04 UTC"), open.Status))
+	}
+	if act.PlanID == "" {
+		return nil, unclaim, nil
+	}
+	if plan, err = s.store.GetDeploymentPlan(ctx, act.PlanID); err != nil {
+		return nil, nil, err
+	}
+	if plan == nil || len(plan.Rings) == 0 {
+		return nil, nil, scheduleError("its rollout plan no longer exists; edit the schedule and choose another")
+	}
+	return plan, unclaim, nil
 }
 
 func describeScheduleTarget(a store.ScheduledAction) string {
@@ -468,6 +564,8 @@ func (s *Server) runDueScheduledActions(ctx context.Context) {
 				continue
 			}
 			s.logger.Error("scheduled action failed to fire", "schedule", act.Name, "error", ferr)
+			s.audit(ctx, auditEvent{Action: "schedule.skipped", Actor: "system", Target: act.Name, Severity: "warning",
+				Detail: map[string]any{"id": act.ID, "plan_id": act.PlanID, "reason": ferr.Error()}})
 			s.notify(ctx, "warning", "Schedule", "Scheduled action could not run",
 				act.Name+": "+ferr.Error(), "/software#schedules")
 			continue

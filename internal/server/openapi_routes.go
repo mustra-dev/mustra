@@ -199,6 +199,7 @@ var routeDocs = map[string]routeDoc{
 
 	// catalog
 	"GET /api/catalog/requests":              {Resp: []store.CatalogRequest{}, Errors: []int{500}},
+	"POST /api/catalog/requests/{id}/revoke": {NoBody: true, Resp: revokeCatalogRequestResponse{}, Errors: []int{404, 409, 500}},
 	"POST /api/catalog/requests/{id}/decide": {Body: decideCatalogRequestRequest{}, Resp: decideCatalogRequestResponse{}, Errors: []int{400, 404, 409, 500}},
 
 	// cert-authorities
@@ -663,7 +664,8 @@ var routeDocs = map[string]routeDoc{
 	"DELETE /api/patches/lists/{id}":             {Status: 204, Errors: []int{404, 500}},
 	"POST /api/patches/rescan":                   {Body: patchRescanRequest{}, BodyOptional: true, Resp: patchRescanResponse{}, Errors: []int{400, 500}},
 	"GET /api/patches/schedules":                 {Resp: listPatchSchedulesResponse{}, Errors: []int{500}},
-	"POST /api/patches/schedules":                {Body: createPatchScheduleRequest{}, Resp: store.PatchSchedule{}, Errors: []int{400, 500}},
+	"POST /api/patches/schedules":                {Body: createPatchScheduleRequest{}, Resp: store.PatchSchedule{}, Errors: []int{400, 403, 500}},
+	"PUT /api/patches/schedules/{id}":            {Body: createPatchScheduleRequest{}, Resp: store.PatchSchedule{}, Errors: []int{400, 403, 404, 500}},
 	"DELETE /api/patches/schedules/{id}":         {Status: 204, Errors: []int{404, 500}},
 	"POST /api/patches/schedules/{id}/enabled":   {Body: setScheduleEnabledRequest{}, Status: 204, Errors: []int{400, 404, 500}},
 
