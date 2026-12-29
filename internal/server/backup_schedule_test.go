@@ -2,6 +2,8 @@ package server
 
 import (
 	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -60,5 +62,30 @@ func TestOnlyTheNightlyBackupCountsAsTaken(t *testing.T) {
 	add("bk-nightly", "scheduled", due.Add(10*time.Minute))
 	if !s.nightlyTakenSince(due) {
 		t.Error("the nightly backup is not found")
+	}
+}
+
+// Only an archive nobody writes any more is removed, and no finished one.
+func TestUnfinishedBackupsAreRemoved(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MUSTRA_BACKUP_DIR", dir)
+	s := &Server{logger: slog.New(slog.DiscardHandler)}
+	now := time.Now()
+	for name, age := range map[string]time.Duration{
+		".partial-old": 3 * time.Hour, ".partial-running": 20 * time.Minute, "bk-1.tar.gz": 3 * time.Hour,
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.removePartialBackups(now)
+	for name, kept := range map[string]bool{".partial-old": false, ".partial-running": true, "bk-1.tar.gz": true} {
+		if _, err := os.Stat(filepath.Join(dir, name)); (err == nil) != kept {
+			t.Errorf("%s: kept = %v, want %v", name, err == nil, kept)
+		}
 	}
 }

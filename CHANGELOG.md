@@ -4,10 +4,10 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.26.0 — 2026-12-29
 
-Update the server first, then agents when it suits you; each item says what needs agent 1.20.0. An older agent keeps
-working.
+Server 1.26.0 and agents 1.20.0. Update the server first, then agents when it suits you; each item says what needs agent
+1.20.0. An older agent keeps working. The database does not change.
 
 ### Fixed
 - **A message or survey on an endpoint survives a restart of its agent.** An agent update or a reboot made it vanish
@@ -34,6 +34,10 @@ working.
   and a device that once had an address a managed endpoint has now was counted as managed.
 - **What changed in a container's update includes every release of a short tag.** From 1.26 to 1.27, the notes of 1.27.1
   and later were missing for AI clients.
+- **Discover lists devices whose address ends in .255.** On a network larger than /24 that is an ordinary address. Needs
+  agent 1.20.0.
+- **An unfinished backup no longer stays on the disk.** When the server stopped while writing one, the part it had written
+  took up space for good, without being listed.
 
 ## 1.25.0 — 2026-12-29
 

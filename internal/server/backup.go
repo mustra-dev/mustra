@@ -59,6 +59,9 @@ const (
 	// pg_dump on a large fleet is minutes, not seconds, and a backup that is
 	// killed halfway is worse than one that took a while.
 	backupTimeout = 30 * time.Minute
+
+	// backupPartialPrefix names an archive that is still being written.
+	backupPartialPrefix = ".partial-"
 )
 
 // BackupManifest describes an archive well enough to refuse a bad one
@@ -190,7 +193,7 @@ func (s *Server) createBackup(ctx context.Context, by, note string, include back
 	// Written under a temporary name and renamed at the end: a half-written
 	// archive that is listed as a backup is the kind of thing somebody finds
 	// out about on the day they need it.
-	tmp, err := os.CreateTemp(backupDir(), ".partial-*")
+	tmp, err := os.CreateTemp(backupDir(), backupPartialPrefix+"*")
 	if err != nil {
 		return nil, fmt.Errorf("creating the archive: %w", err)
 	}
@@ -862,6 +865,24 @@ func (s *Server) pruneBackups(keep int) {
 	}
 }
 
+// removePartialBackups deletes archives a server stopped in the middle of
+// writing. Each can be as large as a backup, is listed nowhere and is not
+// counted by pruneBackups. One being written now was touched more recently.
+func (s *Server) removePartialBackups(now time.Time) {
+	left, _ := filepath.Glob(filepath.Join(backupDir(), backupPartialPrefix+"*"))
+	for _, path := range left {
+		fi, err := os.Lstat(path)
+		if err != nil || !fi.Mode().IsRegular() || now.Sub(fi.ModTime()) < 2*backupTimeout {
+			continue
+		}
+		if err := os.Remove(path); err != nil {
+			s.logger.Warn("could not remove an unfinished backup", "file", filepath.Base(path), "error", err)
+			continue
+		}
+		s.logger.Info("removed an unfinished backup", "file", filepath.Base(path), "bytes", fi.Size())
+	}
+}
+
 // backupSchedulerLoop takes the nightly backup. It checks every fifteen
 // minutes rather than sleeping until the hour, so enabling the schedule or
 // moving it takes effect without a restart, and a server that was down at
@@ -876,6 +897,7 @@ func (s *Server) backupSchedulerLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
+		s.removePartialBackups(time.Now())
 		cfg := s.backupSettings(ctx)
 		if !cfg.Enabled {
 			continue

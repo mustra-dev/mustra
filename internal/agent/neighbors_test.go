@@ -20,3 +20,12 @@ func TestProcNetARPFallback(t *testing.T) {
 		t.Errorf("rewritten line does not parse: %q", line)
 	}
 }
+
+func TestDeviceOnALargerNetworkCanEndIn255(t *testing.T) {
+	if notADevice("10.0.1.255", "00:1e:c9:aa:bb:cc") {
+		t.Error("a device at 10.0.1.255 in a /16 was left out")
+	}
+	if !notADevice("10.0.255.255", "ff:ff:ff:ff:ff:ff") || !notADevice("239.255.255.250", "01:00:5e:7f:ff:fa") {
+		t.Error("a broadcast or multicast address was taken for a device")
+	}
+}
