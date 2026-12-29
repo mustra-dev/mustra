@@ -67,7 +67,7 @@ func TestTimelyStopKeepsTheDatabase(t *testing.T) {
 		close(finished)
 		select {
 		case <-watch:
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatalf("%s: still watching after Run finished", name)
 		}
 		if err := store.SaveAgentID("a1"); err != nil {

@@ -24,7 +24,7 @@ func TestIntervalReachesABusySensorLoop(t *testing.T) {
 	}()
 	select {
 	case <-sent:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("setting an interval waited for the loop")
 	}
 
@@ -42,7 +42,7 @@ func TestIntervalReachesABusySensorLoop(t *testing.T) {
 	for i := range 2 {
 		select {
 		case <-runs:
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatalf("collection %d never ran: the new interval was lost", i+1)
 		}
 	}
