@@ -99,6 +99,15 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/impact.Reach": {
 		Doc: "Reach is an endpoint reachable in N hops.",
 	},
+	"github.com/mustra-dev/mustra/internal/mdm.AvailableUpdate": {
+		Doc: "AvailableUpdate is one update a Mac listed.",
+		Fields: map[string]string{
+			"DownloadBytes":       "DownloadBytes is 0 when the Mac did not say.",
+			"MacOS":               "MacOS marks an update of macOS itself, not of Safari or its data files.",
+			"Major":               "Major is an upgrade to another macOS version, such as 15 to 26.",
+			"NeedsBootstrapToken": "NeedsBootstrapToken: the Mac asks for a user's password unless it can fetch its bootstrap token.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/mdm.CommandInfo": {
 		Doc: "CommandInfo describes one request type for the server and the console.",
 		Fields: map[string]string{
@@ -106,6 +115,16 @@ var typeDocs = map[string]typeDoc{
 			"Destructive": "Destructive commands need a second person's approval every time, whatever approval policies say, and run on one device at a time.",
 			"NeedsPIN":    "NeedsPIN commands carry a six-digit PIN the server generates when the command is queued (after any approval), seals in the vault and shows only to someone allowed to read recovery secrets.",
 			"Query":       "Query commands only read; their responses are kept on the device.",
+			"Update":      "Update commands work on some macOS versions only (UpdatesSupported).",
+			"User":        "User commands may also be sent on a user's channel. Everything else is about the whole Mac.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/mdm.UpdateProgress": {
+		Fields: map[string]string{
+			"DeferralsLeft": "DeferralsLeft and NextInstall are what the Mac says about an update the person is putting off (macOS 12.3 and later).",
+			"Detail":        "Detail is the Mac's reason for a failure.",
+			"NextInstall":   "DeferralsLeft and NextInstall are what the Mac says about an update the person is putting off (macOS 12.3 and later).",
+			"Percent":       "Percent is how much is downloaded, while it is downloading.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/patchpolicy.Rules": {
@@ -2158,7 +2177,7 @@ var typeDocs = map[string]typeDoc{
 			"GroupID":     "GroupID sends to the enrolled Macs in a computer group. A group that was deleted or holds no enrolled Mac is refused.",
 			"Identifier":  "Identifier is the PayloadIdentifier RemoveProfile removes, for a profile not in the library.",
 			"ProfileID":   "ProfileID names a library profile: the one InstallProfile installs, or the one whose identifier RemoveProfile removes.",
-			"RequestType": "RequestType is one of DeviceInformation, SecurityInfo, InstalledApplicationList, ProfileList, InstallProfile and RemoveProfile. Every other command is sent to one Mac at a time.",
+			"RequestType": "RequestType is one of DeviceInformation, SecurityInfo, InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile, ScheduleOSUpdateScan, AvailableOSUpdates and OSUpdateStatus. Every other command is sent to one Mac at a time.",
 			"UDIDs":       "UDIDs are the Macs, at most 200. Either these or GroupID.",
 		},
 	},
@@ -2172,6 +2191,17 @@ var typeDocs = map[string]typeDoc{
 			"Error":       "Error says why nothing was queued for this Mac.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.mdmCAMac": {
+		Doc: "mdmCAMac is a Mac still using an identity from the replaced CA.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmCARotation": {
+		Doc: "mdmCARotation is how far replacing the MDM CA has come.",
+		Fields: map[string]string{
+			"Macs":           "Remaining counts the enrolled Macs that still use the old CA: retiring it now would cut them off. Macs lists up to 200 of them, the most recently seen first.",
+			"Remaining":      "Remaining counts the enrolled Macs that still use the old CA: retiring it now would cut them off. Macs lists up to 200 of them, the most recently seen first.",
+			"UnusedProfiles": "UnusedProfiles counts enrollment profiles downloaded before the change and not installed yet. They stop working too.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mdmCancelResponse": {
 		Doc: "mdmCancelResponse is what POST /api/mdm/devices/{id}/commands/{command}/cancel answers.",
 	},
@@ -2181,13 +2211,17 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.mdmCommandRequest": {
 		Doc: "mdmCommandRequest is the body of POST /api/mdm/devices/{id}/commands.",
 		Fields: map[string]string{
-			"Confirm":     "Confirm must repeat the Mac's serial number for EraseDevice.",
-			"Identifier":  "Identifier is the PayloadIdentifier RemoveProfile removes, for a profile not in the library.",
-			"Message":     "Message and PhoneNumber are shown on a locked Mac's screen.",
-			"NotifyUser":  "NotifyUser lets the person at the Mac postpone a restart (macOS 11.3+).",
-			"PhoneNumber": "Message and PhoneNumber are shown on a locked Mac's screen.",
-			"ProfileID":   "ProfileID names a library profile: the one InstallProfile installs, or the one whose identifier RemoveProfile removes.",
-			"RequestType": "RequestType is one of DeviceInformation, SecurityInfo, InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile, RestartDevice, DeviceLock and EraseDevice.",
+			"Confirm":          "Confirm must repeat the Mac's serial number for EraseDevice.",
+			"Identifier":       "Identifier is the PayloadIdentifier RemoveProfile removes, for a profile not in the library.",
+			"InstallAction":    "InstallAction is what to do with it: DownloadOnly, NotifyOnly, InstallLater, InstallASAP or InstallForceRestart. The last restarts the Mac without asking, and unsaved work is lost.",
+			"MaxUserDeferrals": "MaxUserDeferrals limits how often the person may put off an InstallLater, 1 to 30 (macOS 12 and later, not for major upgrades).",
+			"Message":          "Message and PhoneNumber are shown on a locked Mac's screen.",
+			"NotifyUser":       "NotifyUser lets the person at the Mac postpone a restart (macOS 11.3+).",
+			"PhoneNumber":      "Message and PhoneNumber are shown on a locked Mac's screen.",
+			"ProductKey":       "ProductKey names the update ScheduleOSUpdate is about, as the Mac last listed it.",
+			"ProfileID":        "ProfileID names a library profile: the one InstallProfile installs, or the one whose identifier RemoveProfile removes.",
+			"RequestType":      "RequestType is one of DeviceInformation, SecurityInfo, InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile, ScheduleOSUpdateScan, AvailableOSUpdates, OSUpdateStatus, ScheduleOSUpdate, RestartDevice, DeviceLock and EraseDevice.",
+			"UserID":           "UserID sends InstallProfile, RemoveProfile or ProfileList to one of the Mac's users instead of the Mac itself.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmCommandResponse": {
@@ -2200,6 +2234,8 @@ var typeDocs = map[string]typeDoc{
 		Doc: "mdmDeviceResponse is what GET /api/mdm/devices/{id} answers.",
 		Fields: map[string]string{
 			"CommandTypes": "CommandTypes are the commands this server can send.",
+			"Updates":      "Updates is what the Mac said about macOS updates and what became of the ones asked for.",
+			"Users":        "Users are the Mac's users whose own channel is open.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmDevicesResponse": {
@@ -2269,6 +2305,12 @@ var typeDocs = map[string]typeDoc{
 			"Name":    "Name is the library's new name for it; unchanged when empty.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.mdmRetireCARequest": {
+		Doc: "mdmRetireCARequest is the body of POST /api/mdm/ca/retire.",
+		Fields: map[string]string{
+			"CutOff": "CutOff is how many Macs you accept to cut off: the remaining count the settings show. With any other number nothing is done.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mdmRevokeResponse": {
 		Doc: "mdmRevokeResponse is what DELETE /api/mdm/enroll-tokens/{id} answers.",
 	},
@@ -2284,11 +2326,24 @@ var typeDocs = map[string]typeDoc{
 			"PushTopic":    "PushTopic is the push certificate's topic, com.apple.mgmt.External.<uuid>.",
 			"PushWarning":  "PushWarning is set when the push certificate expires within 30 days: renew it at Apple with the same Apple ID, or every Mac must enroll again.",
 			"Ready":        "Enabled is the switch; Ready says nothing is missing; Active is both, and is when devices can enroll and check in.",
+			"Rotation":     "Rotation is present while the CA before this one is still trusted.",
 			"ServerURL":    "CheckInURL and ServerURL are what enrollment profiles point Macs at.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmSigningRequest": {
 		Doc: "mdmSigningRequest is the body of PUT /api/mdm/signing-identity: a certificate (with any intermediates after it) and its key, both PEM, that enrollment profiles are signed with. A certificate a Mac already trusts, such as the console's own TLS certificate, makes the profile show as verified.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdateRequest": {
+		Doc: "mdmUpdateRequest is a macOS update somebody asked for and how it stands.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdatesView": {
+		Doc: "mdmUpdatesView is what is known about a Mac's software updates.",
+		Fields: map[string]string{
+			"Available":   "Available is the Mac's last answer to AvailableOSUpdates.",
+			"Requested":   "Requested holds the newest request for each update, newest first. Its state is waiting, cancelled, failed, accepted, downloading, downloaded, installing, installed, or gone (the Mac no longer offers it: installed, or replaced by a newer one).",
+			"Supported":   "Supported says whether the Mac's macOS takes update commands; Unsupported is the reason when it does not.",
+			"Unsupported": "Supported says whether the Mac's macOS takes update commands; Unsupported is the reason when it does not.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmUploadProfileRequest": {
 		Doc: "mdmUploadProfileRequest is the body of POST /api/mdm/profiles.",
@@ -4405,12 +4460,19 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.MDMCommand": {
 		Doc: "MDMCommand is one command in a device's queue.",
+		Fields: map[string]string{
+			"UserID": "UserID is the user whose channel it goes to; absent for the Mac itself.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.MDMDevice": {
 		Doc: "MDMDevice is an enrolled (or formerly enrolled) device.",
 		Fields: map[string]string{
-			"IdentityExpiresAt": "IdentityExpiresAt is when the certificate the Mac signs its messages with runs out; past it the Mac must enroll again.",
-			"PendingCommands":   "PendingCommands counts commands still waiting for the device.",
+			"AnnouncesBootstrapToken": "AnnouncesBootstrapToken and AnnouncesUserChannel say whether the Mac's enrollment profile offers them. Renewing the identity adds the first; only enrolling again adds the second.",
+			"AnnouncesUserChannel":    "AnnouncesBootstrapToken and AnnouncesUserChannel say whether the Mac's enrollment profile offers them. Renewing the identity adds the first; only enrolling again adds the second.",
+			"BootstrapTokenSince":     "BootstrapTokenSince is when the Mac escrowed the bootstrap token this server holds for it; absent when it holds none. The token itself is never shown.",
+			"CutOff":                  "CutOff says the Mac's identity was revoked under it, by retiring the CA that issued it: it has to enroll again.",
+			"IdentityExpiresAt":       "IdentityExpiresAt is when the certificate the Mac signs its messages with runs out; past it the Mac must enroll again.",
+			"PendingCommands":         "PendingCommands counts commands still waiting for the device.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.MDMEnrollToken": {
@@ -4429,6 +4491,9 @@ var typeDocs = map[string]typeDoc{
 			"Action":  "Action is added, replaced, renamed or deleted.",
 			"Changes": "Changes names what differs from the version before: payload types and setting names, never a setting's value.",
 		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.MDMUser": {
+		Doc: "MDMUser is a local user of a Mac whose channel is open: profiles can be installed for that user alone.",
 	},
 	"github.com/mustra-dev/mustra/internal/store.MaintenanceWindow": {
 		Fields: map[string]string{

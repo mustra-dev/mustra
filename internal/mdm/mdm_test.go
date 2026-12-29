@@ -279,7 +279,7 @@ func TestVerifyRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	got, err := VerifyRequest(ca.Cert, body, sig, nil, now)
+	got, err := VerifyRequest([]*x509.Certificate{ca.Cert}, body, sig, nil, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,38 +288,38 @@ func TestVerifyRequest(t *testing.T) {
 	}
 
 	// The same signature over another body.
-	if _, err := VerifyRequest(ca.Cert, []byte(tokenUpdateXML), sig, nil, now); !errors.Is(err, ErrBadSignature) {
+	if _, err := VerifyRequest([]*x509.Certificate{ca.Cert}, []byte(tokenUpdateXML), sig, nil, now); !errors.Is(err, ErrBadSignature) {
 		t.Fatalf("signature moved to another body: %v", err)
 	}
 	// Garbage in the header.
-	if _, err := VerifyRequest(ca.Cert, body, "bm90IGNtcw==", nil, now); !errors.Is(err, ErrBadSignature) {
+	if _, err := VerifyRequest([]*x509.Certificate{ca.Cert}, body, "bm90IGNtcw==", nil, now); !errors.Is(err, ErrBadSignature) {
 		t.Fatalf("garbage signature: %v", err)
 	}
 	// A valid signature by an identity another CA issued.
 	other := newTestCA(t)
 	oid, _ := other.Issue("t2")
 	osig, _ := SignBody(body, oid.Cert, keyOf(t, oid))
-	if _, err := VerifyRequest(ca.Cert, body, osig, nil, now); !errors.Is(err, ErrUntrustedCert) {
+	if _, err := VerifyRequest([]*x509.Certificate{ca.Cert}, body, osig, nil, now); !errors.Is(err, ErrUntrustedCert) {
 		t.Fatalf("foreign identity: %v", err)
 	}
 	// An expired identity.
-	if _, err := VerifyRequest(ca.Cert, body, sig, nil, now.Add(2*identityValidity)); !errors.Is(err, ErrUntrustedCert) {
+	if _, err := VerifyRequest([]*x509.Certificate{ca.Cert}, body, sig, nil, now.Add(2*identityValidity)); !errors.Is(err, ErrUntrustedCert) {
 		t.Fatalf("expired identity: %v", err)
 	}
 	// Nothing at all.
-	if _, err := VerifyRequest(ca.Cert, body, "", nil, now); !errors.Is(err, ErrNoIdentity) {
+	if _, err := VerifyRequest([]*x509.Certificate{ca.Cert}, body, "", nil, now); !errors.Is(err, ErrNoIdentity) {
 		t.Fatalf("no identity: %v", err)
 	}
 	// A TLS client certificate is accepted when it chains to the CA, and
 	// refused otherwise.
-	if _, err := VerifyRequest(ca.Cert, body, "", []*x509.Certificate{id.Cert}, now); err != nil {
+	if _, err := VerifyRequest([]*x509.Certificate{ca.Cert}, body, "", []*x509.Certificate{id.Cert}, now); err != nil {
 		t.Fatalf("client certificate: %v", err)
 	}
-	if _, err := VerifyRequest(ca.Cert, body, "", []*x509.Certificate{oid.Cert}, now); !errors.Is(err, ErrUntrustedCert) {
+	if _, err := VerifyRequest([]*x509.Certificate{ca.Cert}, body, "", []*x509.Certificate{oid.Cert}, now); !errors.Is(err, ErrUntrustedCert) {
 		t.Fatalf("foreign client certificate: %v", err)
 	}
 	// The CA's own certificate is not a device identity.
-	if _, err := VerifyRequest(ca.Cert, body, "", []*x509.Certificate{ca.Cert}, now); err == nil {
+	if _, err := VerifyRequest([]*x509.Certificate{ca.Cert}, body, "", []*x509.Certificate{ca.Cert}, now); err == nil {
 		t.Fatal("the CA certificate was accepted as a device")
 	}
 }

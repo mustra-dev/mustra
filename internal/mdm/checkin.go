@@ -16,7 +16,16 @@ const (
 	MsgTokenUpdate      = "TokenUpdate"
 	MsgCheckOut         = "CheckOut"
 	MsgUserAuthenticate = "UserAuthenticate"
+
+	// checkin/setbootstraptoken.yaml and getbootstraptoken.yaml: device
+	// channel only, and neither carries a Topic.
+	MsgSetBootstrapToken = "SetBootstrapToken"
+	MsgGetBootstrapToken = "GetBootstrapToken"
 )
+
+// MaxBootstrapTokenBytes bounds an escrowed token. Apple documents no size;
+// a Mac's is a few hundred bytes.
+const MaxBootstrapTokenBytes = 16 << 10
 
 // CheckinMessage is the union of the check-in messages' keys that mustra
 // reads. Each message sets only its own; the rest stay zero.
@@ -41,10 +50,17 @@ type CheckinMessage struct {
 	PushMagic             string `plist:"PushMagic"`
 	AwaitingConfiguration bool   `plist:"AwaitingConfiguration"`
 
-	// Present on the user channel (macOS per-user connections), which this
-	// slice does not manage: a message carrying them is refused.
-	UserID       string `plist:"UserID"`
-	EnrollmentID string `plist:"EnrollmentID"`
+	// SetBootstrapToken. Missing or empty asks the server to forget it.
+	BootstrapToken []byte `plist:"BootstrapToken"`
+
+	// The user channel: which local user a TokenUpdate or CheckOut is about.
+	UserID        string `plist:"UserID"`
+	UserShortName string `plist:"UserShortName"`
+	UserLongName  string `plist:"UserLongName"`
+
+	// Apple's User Enrollment, which this server does not offer.
+	EnrollmentID     string `plist:"EnrollmentID"`
+	EnrollmentUserID string `plist:"EnrollmentUserID"`
 }
 
 // udidPattern is what a UDID may look like. Apple documents it as a string;
@@ -57,10 +73,19 @@ var udidPattern = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
 // ValidUDID reports whether s can be a device's UDID.
 func ValidUDID(s string) bool { return udidPattern.MatchString(s) }
 
-// ErrUserChannel marks a message on a macOS user channel. The server
-// answers it as Apple documents for a server without user-channel support
-// (UserAuthenticate: HTTP 410), and refuses the rest.
-var ErrUserChannel = errors.New("user-channel messages are not supported")
+// userIDPattern bounds a user's identifier, a GUID on macOS, like
+// udidPattern does a device's.
+var userIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
+
+// ValidUserID reports whether s can name a local user of a Mac.
+func ValidUserID(s string) bool { return userIDPattern.MatchString(s) }
+
+// ErrUserChannel marks a user-channel message this server does not take.
+// UserAuthenticate is one always: a Mac sends it for a network or mobile
+// account, whose password mustra has no way to check, and HTTP 410 is how
+// Apple has a server decline to manage such a user. The local user a Mac
+// opens a channel for sends TokenUpdate without it.
+var ErrUserChannel = errors.New("this user-channel message is not supported")
 
 // ParseCheckin decodes and checks a check-in message. It does not
 // authenticate it: VerifyRequest does, and the caller then matches the
@@ -71,7 +96,7 @@ func ParseCheckin(body []byte) (*CheckinMessage, error) {
 		return nil, err
 	}
 	switch m.MessageType {
-	case MsgAuthenticate, MsgTokenUpdate, MsgCheckOut:
+	case MsgAuthenticate, MsgTokenUpdate, MsgCheckOut, MsgSetBootstrapToken, MsgGetBootstrapToken:
 	case MsgUserAuthenticate:
 		return &m, ErrUserChannel
 	case "":
@@ -79,10 +104,24 @@ func ParseCheckin(body []byte) (*CheckinMessage, error) {
 	default:
 		return &m, fmt.Errorf("unsupported check-in message %q", m.MessageType)
 	}
-	if m.UserID != "" || m.EnrollmentID != "" {
+	if m.EnrollmentID != "" || m.EnrollmentUserID != "" {
 		return &m, ErrUserChannel
 	}
-	if !ValidUDID(m.UDID) {
+	if m.UserID != "" {
+		if m.MessageType != MsgTokenUpdate && m.MessageType != MsgCheckOut {
+			return &m, ErrUserChannel
+		}
+		if !ValidUserID(m.UserID) {
+			return nil, errors.New("check-in message has no valid UserID")
+		}
+	}
+	if len(m.BootstrapToken) > MaxBootstrapTokenBytes {
+		return nil, errors.New("the bootstrap token is too large")
+	}
+	// Apple's schema lists no UDID for the bootstrap token messages. The
+	// identity that signs them names the Mac either way.
+	bootstrap := m.MessageType == MsgSetBootstrapToken || m.MessageType == MsgGetBootstrapToken
+	if !ValidUDID(m.UDID) && !(bootstrap && m.UDID == "") {
 		return nil, errors.New("check-in message has no valid UDID")
 	}
 	if m.MessageType == MsgTokenUpdate && (len(m.Token) == 0 || m.PushMagic == "") {

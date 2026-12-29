@@ -110,12 +110,14 @@ func IdleTransition(current string, deliveries int) (next string, ok bool) {
 // last command it was given, with that command's response keys, or Idle
 // when it is ready for the next one.
 type CommandReport struct {
-	UDID         string           `plist:"UDID"`
-	Status       string           `plist:"Status"`
-	CommandUUID  string           `plist:"CommandUUID"`
-	ErrorChain   []ErrorChainItem `plist:"ErrorChain"`
-	UserID       string           `plist:"UserID"`
-	EnrollmentID string           `plist:"EnrollmentID"`
+	UDID        string           `plist:"UDID"`
+	Status      string           `plist:"Status"`
+	CommandUUID string           `plist:"CommandUUID"`
+	ErrorChain  []ErrorChainItem `plist:"ErrorChain"`
+	// UserID is set on the user channel: the report is about that user's
+	// queue, not the Mac's.
+	UserID       string `plist:"UserID"`
+	EnrollmentID string `plist:"EnrollmentID"`
 	// Raw is the whole report, for the response keys each request type
 	// adds (QueryResponses, SecurityInfo, InstalledApplicationList,
 	// ProfileList).
@@ -139,8 +141,11 @@ func ParseReport(body []byte) (*CommandReport, error) {
 	if err := Decode(body, &r.Raw); err != nil {
 		return nil, err
 	}
-	if r.UserID != "" || r.EnrollmentID != "" {
+	if r.EnrollmentID != "" {
 		return &r, ErrUserChannel
+	}
+	if r.UserID != "" && !ValidUserID(r.UserID) {
+		return nil, errors.New("report has no valid UserID")
 	}
 	if !ValidUDID(r.UDID) {
 		return nil, errors.New("report has no valid UDID")
@@ -169,6 +174,12 @@ func ResultKey(requestType string) string {
 		return "InstalledApplicationList"
 	case CmdProfileList:
 		return "ProfileList"
+	case CmdAvailableOSUpdates:
+		return "AvailableOSUpdates"
+	case CmdOSUpdateStatus:
+		return "OSUpdateStatus"
+	case CmdScheduleOSUpdate:
+		return "UpdateResults"
 	}
 	return ""
 }

@@ -39,7 +39,8 @@ func TestProfileChangesNameSettingsNotValues(t *testing.T) {
 // Several Macs at once is an allow-list: reading and profiles, nothing else.
 func TestBulkCommandsAreAnAllowList(t *testing.T) {
 	want := map[string]bool{CmdDeviceInformation: true, CmdSecurityInfo: true, CmdInstalledApplicationList: true, CmdProfileList: true,
-		CmdInstallProfile: true, CmdRemoveProfile: true}
+		CmdInstallProfile: true, CmdRemoveProfile: true,
+		CmdScanOSUpdates: true, CmdAvailableOSUpdates: true, CmdOSUpdateStatus: true}
 	for _, c := range Commands {
 		if c.Bulk != want[c.RequestType] {
 			t.Errorf("%s: bulk = %v, want %v", c.RequestType, c.Bulk, want[c.RequestType])

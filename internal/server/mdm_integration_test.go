@@ -85,7 +85,9 @@ func newMDMTestServer(t *testing.T) *mdmTestServer {
 	// The configuration is one global row, and the test devices have fixed
 	// UDIDs: start and end without either.
 	wipe := func() {
-		_ = st.SaveMDMConfig(context.Background(), store.MDMConfig{})
+		mdmTestExec(t, `DELETE FROM mdm_config`)
+		// Those of profiles nobody installed belong to no device.
+		mdmTestExec(t, `DELETE FROM mdm_identities WHERE udid = ''`)
 		for _, u := range []string{mdmUDIDA, mdmUDIDB, mdmUDIDC} {
 			_, _ = st.DeleteMDMDevice(context.Background(), u)
 		}

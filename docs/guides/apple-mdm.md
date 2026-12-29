@@ -1,7 +1,7 @@
 # Apple MDM
 <!-- group: Manage endpoints; order: 17; pages: /mdm -->
 
-Make mustra the MDM server for your Macs: enroll them with a link, see what they report, install and remove configuration profiles, restart them, and, with a second person's approval, lock or erase one.
+Make mustra the MDM server for your Macs: enroll them with a link, see what they report, install and remove configuration profiles, update macOS, restart them, and, with a second person's approval, lock or erase one.
 
 This is mustra's own MDM. Fleet and Intune keep working as before (**Administration → macOS MDM**, **Integrations**); a Mac enrolls in one MDM at a time, so choose one per Mac.
 
@@ -34,7 +34,7 @@ If you already have a push certificate and key (for example a `.p12` from Keycha
 
 ## 2. Create the MDM CA and turn it on
 
-1. Choose **Create the MDM CA**. It issues each Mac its own identity certificate and lives in the vault. It is created once; replacing it would cut off every enrolled Mac.
+1. Choose **Create the MDM CA**. It issues each Mac its own identity certificate and lives in the vault. To replace it later, see [Replace the MDM CA](#replace-the-mdm-ca).
 2. Optionally sign the enrollment profile under **Profile signing**: paste a certificate the Macs already trust (the console's TLS certificate is a good choice) with its chain and key. Without one, the profile installs but shows as unverified.
 3. Set the organization name Macs show, and choose **Turn on**. It turns on only when nothing is missing.
 
@@ -70,15 +70,53 @@ The commands:
 
 **Send to several Macs**, on the same page, sends one command to the enrolled Macs of a computer group, or to Macs you choose.
 
-1. Choose the command: one of the four queries, **Install a profile** or **Remove a profile**. Restart, lock, erase and everything else are sent to one Mac at a time; the server refuses them here.
+1. Choose the command: one of the four queries, **Install a profile** or **Remove a profile**. A search for macOS updates, the list of available ones and their progress can be sent too. Installing an update, restart, lock, erase and everything else are sent to one Mac at a time; the server refuses them here.
 2. Choose the group or the Macs: 200 at most.
 3. Choose **Send**. The table shows a result for each Mac, and each has its own entry in the audit log.
 
 A group that was deleted, or that has no enrolled Mac in it, is refused; it never means every Mac. If you may not act on one of the Macs, nothing is sent to any.
 
+### Send a profile to one user
+
+A Mac's page lists its **Users with their own profiles**. Choose the user under **Send to** to install, remove or list profiles for that user alone; everything else goes to the Mac.
+
+- macOS opens this channel for the local user who enrolled the Mac. Nobody else on the Mac gets one.
+- Network and mobile accounts are declined, because mustra has no directory to check their password against. The Mac itself stays managed.
+- A user's commands wait until that user is signed in.
+- A Mac enrolled with mustra 1.17.0 or earlier has no user channel, and macOS does not let one be added. Remove the enrollment profile on the Mac and enroll it again with a new link.
+
 ### Who may send
 
 Approval policies and action groups can also name the **mdm** module, like any other module. A Mac not linked to a mustra endpoint is in no computer group, so only an account whose management rights cover the whole fleet can act on it.
+
+## Update macOS
+
+A Mac's page has a **macOS updates** section, for Macs on **macOS 11 to 26**.
+
+1. Choose **Search for new updates**, and a few minutes later **Refresh the list**. The Mac searches in the background.
+2. Choose **Install…** on an update, then what the Mac should do:
+   - **Download only**.
+   - **Download and tell the person**, who installs it when they like.
+   - **Install later**: the person may postpone it. From macOS 12 you can limit how often, except for a major upgrade.
+   - **Install now**, with a countdown before the restart.
+   - **Install now and force the restart**: unsaved work is lost.
+3. Confirm, and follow it under **Sent updates**. mustra asks the Mac how it stands every 4 hours for 7 days; **Refresh the list** asks now.
+
+**Accepted by the Mac** means only that. An update counts as **Installed** when the Mac itself reports the new macOS version.
+
+Only an update the Mac has listed can be sent, and only to one Mac at a time. It needs `deploy.manage` and follows your approval policies like the other commands.
+
+**macOS 27 and later cannot be updated this way.** Apple removed the commands there and replaced them with declarative device management, which mustra does not have yet. Install the update on the Mac, or see [macOS updates](https://github.com/mustra-dev/mustra/blob/main/docs/MACOS-UPDATES.md).
+
+### The bootstrap token
+
+A Mac with Apple silicon installs an update only when somebody types the password of a user who owns the disk, or when the Mac can fetch its **bootstrap token** from its MDM server. mustra keeps that token for each Mac, sealed in the credential vault. Only the Mac it belongs to gets it back; the console shows whether one is held and since when.
+
+- macOS sends the token by itself, usually when a user with a password signs in after enrollment. To send it now, run `sudo profiles install -type bootstraptoken` on the Mac; `sudo profiles status -type bootstraptoken` shows whether it was sent.
+- A Mac enrolled with mustra 1.17.0 or earlier does not know mustra keeps tokens. Choose **Renew identity** on its page; it learns it from the new enrollment profile.
+- **Bootstrap token may authorise updates** on the Mac's page is the Mac's own setting. On a Mac with Apple silicon enrolled with a link, it may first have to be allowed in macOS Recovery: **Startup Security Utility → Reduced Security → Allow remote management of kernel extensions and automatic software updates**.
+- Apple's documentation disagrees with itself on whether a Mac enrolled with a link, rather than through Apple Business Manager, may use the token. Try one Mac first. Without it, the Mac asks the person for their password.
+- The token is forgotten when the Mac leaves, enrolls again, or is cut off by retiring its CA.
 
 ## The profile library
 
@@ -101,6 +139,16 @@ Each Mac proves who it is with a certificate that lasts about 13 months. Its exp
 - A Mac whose certificate has expired can no longer talk to mustra. Remove the enrollment profile on the Mac and enroll it again with a new link.
 - Keep the console's public URL and the push certificate's topic as they were when the Mac enrolled: macOS refuses a renewal that changes either.
 
+## Replace the MDM CA
+
+Replace it when its key may have leaked, or before it expires. It needs the same permissions as setting up.
+
+1. Under **Setup**, choose **Replace the CA**. New enrollments and renewals use the new CA at once. The old one stays trusted, so no Mac is cut off.
+2. Wait. mustra renews the Macs onto the new CA by itself as they check in, 25 every 15 minutes. Setup shows how many still use the old one, and which.
+3. Choose **Retire the old CA**. The confirmation says how many Macs it cuts off. Those must have their enrollment profile removed and be enrolled again, and are shown as **Cut off: enroll again**.
+
+Retiring cannot be undone. If the number of Macs changed while you were reading, nothing happens and you are asked again. Enrollment profiles downloaded before the change and not installed stop working too. A leaked key alone does not let anybody pose as a Mac, because mustra also checks that it issued each certificate itself.
+
 ## Not in this release
 
-iPhone and iPad, Automated Device Enrollment (Apple Business Manager), declarative device management, apps from Apple Business Manager, bootstrap tokens and macOS updates through this MDM are not supported yet (use Fleet for macOS updates).
+iPhone and iPad, Automated Device Enrollment (Apple Business Manager), declarative device management (and with it updates for macOS 27 and later), and apps from Apple Business Manager are not supported yet.

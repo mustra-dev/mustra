@@ -22,6 +22,12 @@ const (
 	CmdRestartDevice            = "RestartDevice"
 	CmdDeviceLock               = "DeviceLock"
 	CmdEraseDevice              = "EraseDevice"
+
+	// macOS software updates; see updates.go for where they work.
+	CmdScanOSUpdates      = "ScheduleOSUpdateScan"
+	CmdAvailableOSUpdates = "AvailableOSUpdates"
+	CmdScheduleOSUpdate   = "ScheduleOSUpdate"
+	CmdOSUpdateStatus     = "OSUpdateStatus"
 )
 
 // CmdRenewIdentity is mustra's own name for the InstallProfile that carries
@@ -48,6 +54,11 @@ type CommandInfo struct {
 	// command, so one added later stays one device at a time until
 	// somebody decides otherwise.
 	Bulk bool `json:"bulk"`
+	// User commands may also be sent on a user's channel. Everything else
+	// is about the whole Mac.
+	User bool `json:"user"`
+	// Update commands work on some macOS versions only (UpdatesSupported).
+	Update bool `json:"update"`
 }
 
 // Commands is every request type this server can send, in the order the
@@ -56,9 +67,13 @@ var Commands = []CommandInfo{
 	{RequestType: CmdDeviceInformation, Label: "Device information", Query: true, Bulk: true},
 	{RequestType: CmdSecurityInfo, Label: "Security information", Query: true, Bulk: true},
 	{RequestType: CmdInstalledApplicationList, Label: "Installed applications", Query: true, Bulk: true},
-	{RequestType: CmdProfileList, Label: "Installed profiles", Query: true, Bulk: true},
-	{RequestType: CmdInstallProfile, Label: "Install a profile", Bulk: true},
-	{RequestType: CmdRemoveProfile, Label: "Remove a profile", Bulk: true},
+	{RequestType: CmdProfileList, Label: "Installed profiles", Query: true, Bulk: true, User: true},
+	{RequestType: CmdInstallProfile, Label: "Install a profile", Bulk: true, User: true},
+	{RequestType: CmdRemoveProfile, Label: "Remove a profile", Bulk: true, User: true},
+	{RequestType: CmdScanOSUpdates, Label: "Look for macOS updates", Bulk: true, Update: true},
+	{RequestType: CmdAvailableOSUpdates, Label: "Available macOS updates", Query: true, Bulk: true, Update: true},
+	{RequestType: CmdOSUpdateStatus, Label: "macOS update progress", Query: true, Bulk: true, Update: true},
+	{RequestType: CmdScheduleOSUpdate, Label: "Install a macOS update", Update: true},
 	{RequestType: CmdRestartDevice, Label: "Restart"},
 	{RequestType: CmdDeviceLock, Label: "Lock with a PIN", Destructive: true, NeedsPIN: true},
 	{RequestType: CmdEraseDevice, Label: "Erase", Destructive: true, NeedsPIN: true},
@@ -99,12 +114,31 @@ type CommandParams struct {
 	PhoneNumber string `json:"phone_number,omitempty"`
 	// RestartDevice: on macOS 11.3+ the user is told and may postpone.
 	NotifyUser bool `json:"notify_user,omitempty"`
+	// ScheduleOSUpdate: which update, what to do with it, and how often the
+	// person may put it off (InstallLater only; 0 leaves it to macOS).
+	ProductKey       string `json:"product_key,omitempty"`
+	InstallAction    string `json:"install_action,omitempty"`
+	MaxUserDeferrals int    `json:"max_user_deferrals,omitempty"`
+	// What the Mac called the update when it was asked for, kept with the
+	// command because the Mac's list changes once it is installed.
+	UpdateName    string `json:"update_name,omitempty"`
+	UpdateVersion string `json:"update_version,omitempty"`
+	UpdateIsOS    bool   `json:"update_is_os,omitempty"`
+	// UserID sends the command on that user's channel instead of the Mac's.
+	UserID string `json:"-"`
 }
 
 // Validate checks the parameters against the request type.
 func (p CommandParams) Validate(requestType string) error {
-	if _, ok := LookupCommand(requestType); !ok {
+	info, ok := LookupCommand(requestType)
+	if !ok {
 		return fmt.Errorf("unsupported command %q", requestType)
+	}
+	if p.UserID != "" && !info.User {
+		return errors.New(requestType + " is about the whole Mac and cannot be sent to a user")
+	}
+	if requestType != CmdScheduleOSUpdate && (p.ProductKey != "" || p.InstallAction != "" || p.MaxUserDeferrals != 0) {
+		return errors.New("only ScheduleOSUpdate takes product_key, install_action and max_user_deferrals")
 	}
 	if requestType != CmdInstallProfile && len(p.Profile) > 0 {
 		return errors.New("only InstallProfile takes a profile")
@@ -119,6 +153,8 @@ func (p CommandParams) Validate(requestType string) error {
 		return errors.New("only RestartDevice takes notify_user")
 	}
 	switch requestType {
+	case CmdScheduleOSUpdate:
+		return p.validateUpdate()
 	case CmdInstallProfile:
 		if len(p.Profile) == 0 {
 			return errors.New("InstallProfile needs a profile")
@@ -202,6 +238,15 @@ func BuildCommand(commandUUID, requestType string, p CommandParams, pin string) 
 		cmd["Payload"] = p.Profile
 	case CmdRemoveProfile:
 		cmd["Identifier"] = p.Identifier
+	case CmdScanOSUpdates:
+		// Without Force the Mac scans whenever it next would have.
+		cmd["Force"] = true
+	case CmdScheduleOSUpdate:
+		u := map[string]any{"ProductKey": p.ProductKey, "InstallAction": p.InstallAction}
+		if p.MaxUserDeferrals > 0 {
+			u["MaxUserDeferrals"] = p.MaxUserDeferrals
+		}
+		cmd["Updates"] = []any{u}
 	case CmdRestartDevice:
 		if p.NotifyUser {
 			cmd["NotifyUser"] = true

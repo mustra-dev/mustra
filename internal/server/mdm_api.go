@@ -49,7 +49,7 @@ func (s *Server) mdmEnqueue(ctx context.Context, dev *store.MDMDevice, requestTy
 		return nil, err
 	}
 	params, _ := json.Marshal(p)
-	c := store.MDMCommand{UUID: uuid, UDID: dev.UDID, RequestType: requestType, Params: params, ProfileID: profileID,
+	c := store.MDMCommand{UUID: uuid, UDID: dev.UDID, UserID: p.UserID, RequestType: requestType, Params: params, ProfileID: profileID,
 		Payload: payload, RequestedBy: requestedBy, ApprovalID: approvalID}
 	if len(p.Profile) > 0 {
 		c.ProfileSHA256 = profileSHA256(p.Profile)
@@ -100,6 +100,31 @@ func (s *Server) mdmPush(ctx context.Context, udid string) {
 	_ = s.store.SetMDMPushResult(ctx, udid, msg)
 }
 
+// mdmPushUser wakes the Mac on a user's channel: the topic is the Mac's,
+// the token and magic the user's own.
+func (s *Server) mdmPushUser(ctx context.Context, udid, userID string) {
+	cfg := s.mdmActiveConfig(ctx)
+	if cfg == nil {
+		return
+	}
+	u, err := s.store.GetMDMUser(ctx, udid, userID)
+	if err != nil || u == nil {
+		return
+	}
+	msg := ""
+	p, err := s.mdmPusher(cfg)
+	if err == nil {
+		pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		_, err = p.Push(pctx, u.PushToken, u.PushMagic)
+	}
+	if err != nil {
+		msg = err.Error()
+		s.logger.Warn("apple mdm: push to a user failed", "udid", udid, "error", err)
+	}
+	_ = s.store.SetMDMUserPushResult(ctx, udid, userID, msg)
+}
+
 // mdmLoop retires commands that waited too long, pushes devices whose
 // commands still wait, and keeps device-to-endpoint links current.
 func (s *Server) mdmLoop(ctx context.Context) {
@@ -118,11 +143,17 @@ func (s *Server) mdmLoop(ctx context.Context) {
 			s.logger.Info("apple mdm: commands expired unanswered", "count", n)
 		}
 		s.mdmRenewDue(ctx)
+		s.mdmFollowUpdates(ctx)
 		// A device that missed its push (asleep, offline) is pushed again,
 		// at most every four hours, while something waits for it.
 		if udids, err := s.store.MDMDevicesToPush(ctx, time.Now().Add(-4*time.Hour)); err == nil {
 			for _, u := range udids {
 				s.mdmPush(ctx, u)
+			}
+		}
+		if users, err := s.store.MDMUsersToPush(ctx, time.Now().Add(-4*time.Hour)); err == nil {
+			for _, u := range users {
+				s.mdmPushUser(ctx, u.UDID, u.UserID)
 			}
 		}
 		if devs, err := s.store.ListMDMDevices(ctx, ""); err == nil {
@@ -161,6 +192,11 @@ type mdmDeviceResponse struct {
 	Commands []store.MDMCommand `json:"commands"`
 	// CommandTypes are the commands this server can send.
 	CommandTypes []mdm.CommandInfo `json:"command_types"`
+	// Updates is what the Mac said about macOS updates and what became of
+	// the ones asked for.
+	Updates mdmUpdatesView `json:"updates"`
+	// Users are the Mac's users whose own channel is open.
+	Users []store.MDMUser `json:"users"`
 }
 
 // GET /api/mdm/devices/{id}
@@ -180,15 +216,29 @@ func (s *Server) handleGetMDMDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, mdmDeviceResponse{Device: *dev, Commands: cmds, CommandTypes: mdm.Commands})
+	updates, err := s.mdmUpdatesView(ctx, dev)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	users, err := s.store.ListMDMUsers(ctx, dev.UDID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSONResponse(w, mdmDeviceResponse{Device: *dev, Commands: cmds, CommandTypes: mdm.Commands, Updates: updates, Users: users})
 }
 
 // mdmCommandRequest is the body of POST /api/mdm/devices/{id}/commands.
 type mdmCommandRequest struct {
 	// RequestType is one of DeviceInformation, SecurityInfo,
 	// InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile,
-	// RestartDevice, DeviceLock and EraseDevice.
+	// ScheduleOSUpdateScan, AvailableOSUpdates, OSUpdateStatus,
+	// ScheduleOSUpdate, RestartDevice, DeviceLock and EraseDevice.
 	RequestType string `json:"request_type" api:"required"`
+	// UserID sends InstallProfile, RemoveProfile or ProfileList to one of
+	// the Mac's users instead of the Mac itself.
+	UserID string `json:"user_id,omitempty"`
 	// ProfileID names a library profile: the one InstallProfile installs,
 	// or the one whose identifier RemoveProfile removes.
 	ProfileID string `json:"profile_id,omitempty"`
@@ -200,6 +250,16 @@ type mdmCommandRequest struct {
 	PhoneNumber string `json:"phone_number,omitempty"`
 	// NotifyUser lets the person at the Mac postpone a restart (macOS 11.3+).
 	NotifyUser bool `json:"notify_user,omitempty"`
+	// ProductKey names the update ScheduleOSUpdate is about, as the Mac
+	// last listed it.
+	ProductKey string `json:"product_key,omitempty"`
+	// InstallAction is what to do with it: DownloadOnly, NotifyOnly,
+	// InstallLater, InstallASAP or InstallForceRestart. The last restarts
+	// the Mac without asking, and unsaved work is lost.
+	InstallAction string `json:"install_action,omitempty"`
+	// MaxUserDeferrals limits how often the person may put off an
+	// InstallLater, 1 to 30 (macOS 12 and later, not for major upgrades).
+	MaxUserDeferrals int `json:"max_user_deferrals,omitempty"`
 	// Confirm must repeat the Mac's serial number for EraseDevice.
 	Confirm string `json:"confirm,omitempty"`
 }
@@ -297,11 +357,35 @@ func (s *Server) handleMDMCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := mdm.CommandParams{Identifier: strings.TrimSpace(req.Identifier), Message: strings.TrimSpace(req.Message),
-		PhoneNumber: strings.TrimSpace(req.PhoneNumber), NotifyUser: req.NotifyUser}
+		PhoneNumber: strings.TrimSpace(req.PhoneNumber), NotifyUser: req.NotifyUser,
+		ProductKey: req.ProductKey, InstallAction: req.InstallAction, MaxUserDeferrals: req.MaxUserDeferrals, UserID: strings.TrimSpace(req.UserID)}
 	profileName, err := s.mdmProfileParams(ctx, req.RequestType, req.ProfileID, &p)
 	if err != nil {
 		writeHTTPError(w, err)
 		return
+	}
+	if info.Update {
+		if err := mdmCheckUpdate(dev, req.RequestType, &p); err != nil {
+			writeHTTPError(w, err)
+			return
+		}
+	}
+	summary := info.Label + " on " + mdmDeviceLabel(dev)
+	if req.RequestType == mdm.CmdScheduleOSUpdate {
+		summary = info.Label + ": " + p.UpdateName + " (" + p.InstallAction + ") on " + mdmDeviceLabel(dev)
+	}
+	if p.UserID != "" {
+		mu, err := s.store.GetMDMUser(ctx, dev.UDID, p.UserID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if mu == nil {
+			// Never the Mac instead: that would give it to everyone on it.
+			http.Error(w, "that user has no channel on this Mac", http.StatusNotFound)
+			return
+		}
+		summary = info.Label + " for user " + mdmUserLabel(mu) + " on " + mdmDeviceLabel(dev)
 	}
 	if req.RequestType == mdm.CmdEraseDevice {
 		// Typed confirmation: the erase names the Mac it is for.
@@ -311,7 +395,6 @@ func (s *Server) handleMDMCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	summary := info.Label + " on " + mdmDeviceLabel(dev)
 	approvalID, approved := approvalGranted(ctx)
 	if info.Destructive && !approved {
 		s.mdmParkForApproval(w, r, dev, req, summary)
@@ -323,7 +406,8 @@ func (s *Server) handleMDMCommand(w http.ResponseWriter, r *http.Request) {
 	if err := s.auditStrict(ctx, auditEvent{Action: "mdm.command", Actor: u.Username, Target: summary, AgentID: dev.AgentID,
 		Severity: map[bool]string{true: "warning", false: "notice"}[info.Destructive],
 		Detail: map[string]any{"udid": dev.UDID, "serial": dev.SerialNumber, "request_type": req.RequestType, "profile": profileName,
-			"identifier": p.Identifier, "approval_id": approvalID}}); err != nil {
+			"identifier": p.Identifier, "user_id": p.UserID, "update": p.ProductKey, "install_action": p.InstallAction,
+			"approval_id": approvalID}}); err != nil {
 		http.Error(w, "the command could not be recorded in the audit log, so it was not sent", http.StatusServiceUnavailable)
 		return
 	}
@@ -332,7 +416,11 @@ func (s *Server) handleMDMCommand(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	go s.mdmPush(context.WithoutCancel(ctx), dev.UDID)
+	if p.UserID != "" {
+		go s.mdmPushUser(context.WithoutCancel(ctx), dev.UDID, p.UserID)
+	} else {
+		go s.mdmPush(context.WithoutCancel(ctx), dev.UDID)
+	}
 	msg := "Queued; the Mac has been asked to check in."
 	if cmd.HasPIN {
 		msg += " Its PIN can be read on the device's page by someone with enforce.recovery_keys."

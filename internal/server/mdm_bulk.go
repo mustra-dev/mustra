@@ -29,8 +29,8 @@ const (
 // mdmBulkRequest is the body of POST /api/mdm/commands.
 type mdmBulkRequest struct {
 	// RequestType is one of DeviceInformation, SecurityInfo,
-	// InstalledApplicationList, ProfileList, InstallProfile and
-	// RemoveProfile. Every other command is sent to one Mac at a time.
+	// InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile,
+	// ScheduleOSUpdateScan, AvailableOSUpdates and OSUpdateStatus. Every other command is sent to one Mac at a time.
 	RequestType string `json:"request_type" api:"required"`
 	// UDIDs are the Macs, at most 200. Either these or GroupID.
 	UDIDs []string `json:"udids,omitempty"`
@@ -231,6 +231,8 @@ func (s *Server) handleMDMBulkCommand(w http.ResponseWriter, r *http.Request) {
 			res.Error = "outside your management rights"
 		case ceiling != nil && !ceiling[d.AgentID]:
 			res.Error = "outside the mdm action group"
+		case info.Update && mdm.UpdatesSupported(d.OSVersion) != nil:
+			res.Error = mdm.UpdatesSupported(d.OSVersion).Error()
 		default:
 			if err := s.auditStrict(ctx, auditEvent{Action: "mdm.command", Actor: who, Target: info.Label + " on " + mdmDeviceLabel(d),
 				AgentID: d.AgentID, Severity: "notice", Detail: map[string]any{"udid": d.UDID, "serial": d.SerialNumber,

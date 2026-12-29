@@ -33,6 +33,11 @@ type MDMConfig struct {
 	SignKeySealed    string
 	UpdatedBy        string
 	UpdatedAt        time.Time
+	// OldCACertPEM is the CA before this one, still trusted, and
+	// CARotatedAt when it was replaced. RotateMDMCA and RetireMDMCA change
+	// them; SaveMDMConfig leaves them alone.
+	OldCACertPEM string
+	CARotatedAt  *time.Time
 }
 
 const mdmConfigColumns = `enabled, organization, push_cert_pem, push_key_sealed, push_topic, push_expires_at, push_csr_pem,
@@ -42,9 +47,10 @@ const mdmConfigColumns = `enabled, organization, push_cert_pem, push_key_sealed,
 // was ever saved.
 func (s *Store) GetMDMConfig(ctx context.Context) (*MDMConfig, error) {
 	var c MDMConfig
-	err := s.pool.QueryRow(ctx, `SELECT `+mdmConfigColumns+` FROM mdm_config WHERE id = 1`).Scan(
+	err := s.pool.QueryRow(ctx, `SELECT `+mdmConfigColumns+`, old_ca_cert_pem, ca_rotated_at FROM mdm_config WHERE id = 1`).Scan(
 		&c.Enabled, &c.Organization, &c.PushCertPEM, &c.PushKeySealed, &c.PushTopic, &c.PushExpiresAt, &c.PushCSRPEM,
-		&c.PushCSRKeySealed, &c.CACertPEM, &c.CAKeySealed, &c.SignCertPEM, &c.SignKeySealed, &c.UpdatedBy, &c.UpdatedAt)
+		&c.PushCSRKeySealed, &c.CACertPEM, &c.CAKeySealed, &c.SignCertPEM, &c.SignKeySealed, &c.UpdatedBy, &c.UpdatedAt,
+		&c.OldCACertPEM, &c.CARotatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &MDMConfig{}, nil
 	}
@@ -54,19 +60,118 @@ func (s *Store) GetMDMConfig(ctx context.Context) (*MDMConfig, error) {
 	return &c, nil
 }
 
-// SaveMDMConfig writes the whole configuration.
+// SaveMDMConfig writes the configuration. It never replaces an existing CA:
+// the caller read the row some time ago, and putting back the CA from then
+// over a newer one would lock out every Mac the newer one has issued to.
 func (s *Store) SaveMDMConfig(ctx context.Context, c MDMConfig) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO mdm_config (id, `+mdmConfigColumns+`)
+	tag, err := s.pool.Exec(ctx, `INSERT INTO mdm_config (id, `+mdmConfigColumns+`)
 VALUES (1, $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, now())
 ON CONFLICT (id) DO UPDATE SET enabled = $1, organization = $2, push_cert_pem = $3, push_key_sealed = $4, push_topic = $5,
 	push_expires_at = $6, push_csr_pem = $7, push_csr_key_sealed = $8, ca_cert_pem = $9, ca_key_sealed = $10,
-	sign_cert_pem = $11, sign_key_sealed = $12, updated_by = $13, updated_at = now()`,
+	sign_cert_pem = $11, sign_key_sealed = $12, updated_by = $13, updated_at = now()
+WHERE mdm_config.ca_cert_pem IN ('', $9)`,
 		c.Enabled, c.Organization, c.PushCertPEM, c.PushKeySealed, c.PushTopic, c.PushExpiresAt, c.PushCSRPEM,
 		c.PushCSRKeySealed, c.CACertPEM, c.CAKeySealed, c.SignCertPEM, c.SignKeySealed, c.UpdatedBy)
 	if err != nil {
 		return fmt.Errorf("save mdm config: %w", err)
 	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("the MDM CA was changed meanwhile; reload and try again")
+	}
 	return nil
+}
+
+// RotateMDMCA makes newCert the CA identities are issued from and keeps
+// oldCert trusted. It reports false when oldCert is no longer the CA in use
+// or the one before it has not been retired yet.
+func (s *Store) RotateMDMCA(ctx context.Context, oldCert, oldFingerprint, newCert, newKeySealed, by string) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE mdm_config SET old_ca_cert_pem = ca_cert_pem, ca_cert_pem = $2, ca_key_sealed = $3,
+	ca_rotated_at = now(), updated_by = $4, updated_at = now() WHERE id = 1 AND ca_cert_pem = $1 AND old_ca_cert_pem = ''`,
+		oldCert, newCert, newKeySealed, by)
+	if err != nil {
+		return false, fmt.Errorf("rotate mdm ca: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	// Identities issued before the CA was recorded can only be from this one.
+	if _, err := tx.Exec(ctx, `UPDATE mdm_identities SET ca = $1 WHERE ca = ''`, oldFingerprint); err != nil {
+		return false, fmt.Errorf("rotate mdm ca: %w", err)
+	}
+	return true, tx.Commit(ctx)
+}
+
+// MDMCAUse is who still depends on a CA.
+type MDMCAUse struct {
+	// Macs are the enrolled devices whose identity it issued.
+	Macs []MDMDevice
+	// Unused counts live identities no Mac has used: an enrollment profile
+	// that was downloaded and not installed.
+	Unused int
+}
+
+// MDMCAUsers lists who still depends on the CA with this fingerprint.
+func (s *Store) MDMCAUsers(ctx context.Context, fingerprint string) (*MDMCAUse, error) {
+	macs, err := s.queryMDMDevices(ctx, ` WHERE d.enrolled AND i.ca = $1 ORDER BY d.last_seen_at DESC, d.udid`, fingerprint)
+	if err != nil {
+		return nil, err
+	}
+	u := MDMCAUse{Macs: macs}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM mdm_identities WHERE ca = $1 AND udid = '' AND revoked_at IS NULL AND not_after > now()`,
+		fingerprint).Scan(&u.Unused); err != nil {
+		return nil, fmt.Errorf("mdm ca users: %w", err)
+	}
+	return &u, nil
+}
+
+// RetireMDMCA stops trusting the CA before the current one: its identities
+// are revoked, and the Macs still using one are no longer enrolled. It does
+// so only when exactly expected Macs are cut off by it; otherwise nothing
+// changes. It returns how many there are, and whether it was done.
+func (s *Store) RetireMDMCA(ctx context.Context, oldCert, fingerprint string, expected int, by string) (int, bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE mdm_config SET old_ca_cert_pem = '', updated_by = $2, updated_at = now()
+WHERE id = 1 AND old_ca_cert_pem = $1 AND old_ca_cert_pem <> ''`, oldCert, by)
+	if err != nil {
+		return 0, false, fmt.Errorf("retire mdm ca: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return 0, false, nil
+	}
+	rows, err := tx.Query(ctx, `UPDATE mdm_devices d SET enrolled = false, push_token = NULL, push_magic = '',
+	bootstrap_token_sealed = '', bootstrap_token_at = NULL
+FROM mdm_identities i WHERE i.serial = d.identity_serial AND i.ca = $1 AND d.enrolled RETURNING d.udid`, fingerprint)
+	if err != nil {
+		return 0, false, fmt.Errorf("retire mdm ca: %w", err)
+	}
+	udids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, false, fmt.Errorf("retire mdm ca: %w", err)
+	}
+	if len(udids) != expected {
+		return len(udids), false, nil
+	}
+	for _, q := range []string{
+		`UPDATE mdm_commands SET state = 'cancelled', finished_at = now(), updated_at = now() WHERE udid = ANY($1) AND state IN ('queued','sent','not_now')`,
+		`DELETE FROM mdm_users WHERE udid = ANY($1)`,
+	} {
+		if _, err := tx.Exec(ctx, q, udids); err != nil {
+			return 0, false, fmt.Errorf("retire mdm ca: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE mdm_identities SET revoked_at = now() WHERE ca = $1 AND revoked_at IS NULL`, fingerprint); err != nil {
+		return 0, false, fmt.Errorf("retire mdm ca: %w", err)
+	}
+	return len(udids), true, tx.Commit(ctx)
 }
 
 // --- enrollment tokens ------------------------------------------------------
@@ -154,11 +259,17 @@ type MDMIdentity struct {
 	RetireAt *time.Time
 	// BaseURL is the console URL the enrollment profile named.
 	BaseURL string
+	// CA is the fingerprint of the CA that issued it.
+	CA string
+	// BootstrapToken and UserChannel say what the enrollment profile
+	// carrying it announced.
+	BootstrapToken, UserChannel bool
 }
 
 func (s *Store) CreateMDMIdentity(ctx context.Context, id MDMIdentity) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO mdm_identities (serial, fingerprint, token_id, not_after, udid, renews, base_url) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		id.Serial, id.Fingerprint, id.TokenID, id.NotAfter, id.UDID, id.Renews, id.BaseURL)
+	_, err := s.pool.Exec(ctx, `INSERT INTO mdm_identities (serial, fingerprint, token_id, not_after, udid, renews, base_url,
+	ca, bootstrap_token, user_channel) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		id.Serial, id.Fingerprint, id.TokenID, id.NotAfter, id.UDID, id.Renews, id.BaseURL, id.CA, id.BootstrapToken, id.UserChannel)
 	if err != nil {
 		return fmt.Errorf("create mdm identity: %w", err)
 	}
@@ -170,8 +281,10 @@ func (s *Store) CreateMDMIdentity(ctx context.Context, id MDMIdentity) error {
 func (s *Store) GetMDMIdentity(ctx context.Context, serial string) (*MDMIdentity, error) {
 	var id MDMIdentity
 	err := s.pool.QueryRow(ctx, `SELECT serial, fingerprint, token_id, udid, issued_at, not_after,
-	COALESCE(revoked_at, CASE WHEN retire_at <= now() THEN retire_at END), renews, retire_at, base_url FROM mdm_identities WHERE serial = $1`, serial).
-		Scan(&id.Serial, &id.Fingerprint, &id.TokenID, &id.UDID, &id.IssuedAt, &id.NotAfter, &id.RevokedAt, &id.Renews, &id.RetireAt, &id.BaseURL)
+	COALESCE(revoked_at, CASE WHEN retire_at <= now() THEN retire_at END), renews, retire_at, base_url,
+	ca, bootstrap_token, user_channel FROM mdm_identities WHERE serial = $1`, serial).
+		Scan(&id.Serial, &id.Fingerprint, &id.TokenID, &id.UDID, &id.IssuedAt, &id.NotAfter, &id.RevokedAt, &id.Renews, &id.RetireAt, &id.BaseURL,
+			&id.CA, &id.BootstrapToken, &id.UserChannel)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -239,12 +352,13 @@ WHERE udid = $1 AND request_type = $2 AND state IN ('queued','sent','not_now')`,
 
 // MDMDevicesToRenew lists enrolled devices whose identity is still good but
 // expires before `before`, soonest first, leaving out those with a renewal
-// waiting or asked for since `since`.
-func (s *Store) MDMDevicesToRenew(ctx context.Context, before, since time.Time, limit int) ([]MDMDevice, error) {
-	return s.queryMDMDevices(ctx, ` WHERE d.enrolled AND i.not_after > now() AND i.not_after < $1
+// waiting or asked for since `since`. oldCA, when set, adds those whose
+// identity the CA with that fingerprint issued, whenever it expires.
+func (s *Store) MDMDevicesToRenew(ctx context.Context, before, since time.Time, oldCA string, limit int) ([]MDMDevice, error) {
+	return s.queryMDMDevices(ctx, ` WHERE d.enrolled AND i.not_after > now() AND (i.not_after < $1 OR ($5 <> '' AND i.ca = $5))
   AND NOT EXISTS (SELECT 1 FROM mdm_commands c WHERE c.udid = d.udid AND c.request_type = $2
     AND (c.created_at > $3 OR c.state IN ('queued','sent','not_now')))
-ORDER BY i.not_after, d.udid LIMIT $4`, before, mdm.CmdRenewIdentity, since, limit)
+ORDER BY i.not_after, d.udid LIMIT $4`, before, mdm.CmdRenewIdentity, since, limit, oldCA)
 }
 
 // --- devices ----------------------------------------------------------------
@@ -282,13 +396,31 @@ type MDMDevice struct {
 	// IdentityExpiresAt is when the certificate the Mac signs its messages
 	// with runs out; past it the Mac must enroll again.
 	IdentityExpiresAt *time.Time `json:"identity_expires_at,omitempty"`
+	// BootstrapTokenSince is when the Mac escrowed the bootstrap token this
+	// server holds for it; absent when it holds none. The token itself is
+	// never shown.
+	BootstrapTokenSince *time.Time `json:"bootstrap_token_since,omitempty"`
+	// AnnouncesBootstrapToken and AnnouncesUserChannel say whether the
+	// Mac's enrollment profile offers them. Renewing the identity adds the
+	// first; only enrolling again adds the second.
+	AnnouncesBootstrapToken bool `json:"announces_bootstrap_token"`
+	AnnouncesUserChannel    bool `json:"announces_user_channel"`
+	// CutOff says the Mac's identity was revoked under it, by retiring the
+	// CA that issued it: it has to enroll again.
+	CutOff bool `json:"cut_off"`
+	// What the Mac last answered about software updates, as it said it.
+	OSUpdates        json.RawMessage `json:"-"`
+	OSUpdatesAt      *time.Time      `json:"-"`
+	OSUpdateStatus   json.RawMessage `json:"-"`
+	OSUpdateStatusAt *time.Time      `json:"-"`
 	// PendingCommands counts commands still waiting for the device.
 	PendingCommands int `json:"pending_commands"`
 }
 
 const mdmDeviceColumns = `d.udid, d.serial_number, d.model, d.model_name, d.product_name, d.os_version, d.build_version, d.device_name,
 	d.identity_serial, d.topic, d.push_token, d.push_magic, d.agent_id, d.enrolled, d.enrolled_at, d.last_seen_at, d.checked_out_at,
-	d.last_push_at, d.last_push_error, i.not_after`
+	d.last_push_at, d.last_push_error, i.not_after, d.bootstrap_token_at, COALESCE(i.bootstrap_token, false), COALESCE(i.user_channel, false),
+	NOT d.enrolled AND d.checked_out_at IS NULL AND i.revoked_at IS NOT NULL`
 
 const mdmDevicesFrom = ` FROM mdm_devices d LEFT JOIN mdm_identities i ON i.serial = d.identity_serial`
 
@@ -296,9 +428,11 @@ func scanMDMDevice(row pgx.Row, full bool) (*MDMDevice, error) {
 	var d MDMDevice
 	dest := []any{&d.UDID, &d.SerialNumber, &d.Model, &d.ModelName, &d.ProductName, &d.OSVersion, &d.BuildVersion, &d.DeviceName,
 		&d.IdentitySerial, &d.Topic, &d.PushToken, &d.PushMagic, &d.AgentID, &d.Enrolled, &d.EnrolledAt, &d.LastSeenAt, &d.CheckedOutAt,
-		&d.LastPushAt, &d.LastPushError, &d.IdentityExpiresAt, &d.PendingCommands}
+		&d.LastPushAt, &d.LastPushError, &d.IdentityExpiresAt, &d.BootstrapTokenSince, &d.AnnouncesBootstrapToken,
+		&d.AnnouncesUserChannel, &d.CutOff, &d.PendingCommands}
 	if full {
-		dest = append(dest, &d.DeviceInfo, &d.DeviceInfoAt, &d.SecurityInfo, &d.SecurityInfoAt, &d.Apps, &d.AppsAt, &d.Profiles, &d.ProfilesAt)
+		dest = append(dest, &d.DeviceInfo, &d.DeviceInfoAt, &d.SecurityInfo, &d.SecurityInfoAt, &d.Apps, &d.AppsAt, &d.Profiles, &d.ProfilesAt,
+			&d.OSUpdates, &d.OSUpdatesAt, &d.OSUpdateStatus, &d.OSUpdateStatusAt)
 	}
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
@@ -312,7 +446,8 @@ const mdmPendingCount = `(SELECT count(*) FROM mdm_commands c WHERE c.udid = d.u
 // GetMDMDevice returns the device with its stored command results, or nil.
 func (s *Store) GetMDMDevice(ctx context.Context, udid string) (*MDMDevice, error) {
 	d, err := scanMDMDevice(s.pool.QueryRow(ctx, `SELECT `+mdmDeviceColumns+`, `+mdmPendingCount+`,
-	d.device_info, d.device_info_at, d.security_info, d.security_info_at, d.apps, d.apps_at, d.profiles, d.profiles_at`+mdmDevicesFrom+` WHERE d.udid = $1`, udid), true)
+	d.device_info, d.device_info_at, d.security_info, d.security_info_at, d.apps, d.apps_at, d.profiles, d.profiles_at,
+	d.os_updates, d.os_updates_at, d.os_update_status, d.os_update_status_at`+mdmDevicesFrom+` WHERE d.udid = $1`, udid), true)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -355,8 +490,21 @@ func (s *Store) queryMDMDevices(ctx context.Context, rest string, args ...any) (
 // device enrolling again (with a new identity, after which its old ones
 // are revoked by the caller). Push credentials are cleared, as Apple
 // documents: they come with the TokenUpdate that follows.
+//
+// Under another identity it is a new enrollment, and what the one before
+// left is dropped with it: whoever holds an enrollment link can name a UDID
+// that is not enrolled, and must not be handed that Mac's bootstrap token
+// or its users' commands.
 func (s *Store) MDMAuthenticate(ctx context.Context, m *mdm.CheckinMessage, identitySerial string) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO mdm_devices (udid, serial_number, model, model_name, product_name, os_version, build_version,
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err := mdmForgetEnrollment(ctx, tx, m.UDID, identitySerial); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO mdm_devices (udid, serial_number, model, model_name, product_name, os_version, build_version,
 	device_name, identity_serial, topic, enrolled, enrolled_at, last_seen_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, false, now(), now())
 ON CONFLICT (udid) DO UPDATE SET serial_number = $2, model = $3, model_name = $4, product_name = $5, os_version = $6,
@@ -366,7 +514,53 @@ ON CONFLICT (udid) DO UPDATE SET serial_number = $2, model = $3, model_name = $4
 	if err != nil {
 		return fmt.Errorf("mdm authenticate: %w", err)
 	}
+	return tx.Commit(ctx)
+}
+
+// mdmForgetEnrollment drops the bootstrap token and the users of a device's
+// enrollment, unless its identity is still keepIdentity.
+func mdmForgetEnrollment(ctx context.Context, tx pgx.Tx, udid, keepIdentity string) error {
+	tag, err := tx.Exec(ctx, `UPDATE mdm_devices SET bootstrap_token_sealed = '', bootstrap_token_at = NULL
+WHERE udid = $1 AND identity_serial <> $2`, udid, keepIdentity)
+	if err != nil {
+		return fmt.Errorf("forget mdm enrollment: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE mdm_commands SET state = 'cancelled', finished_at = now(), updated_at = now()
+WHERE udid = $1 AND user_id <> '' AND state IN ('queued','sent','not_now')`, udid); err != nil {
+		return fmt.Errorf("forget mdm enrollment: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM mdm_users WHERE udid = $1`, udid); err != nil {
+		return fmt.Errorf("forget mdm enrollment: %w", err)
+	}
 	return nil
+}
+
+// SetMDMBootstrapToken stores a device's sealed bootstrap token, or removes
+// it with "".
+func (s *Store) SetMDMBootstrapToken(ctx context.Context, udid, sealed string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE mdm_devices SET bootstrap_token_sealed = $2,
+	bootstrap_token_at = CASE WHEN $2 = '' THEN NULL ELSE now() END, last_seen_at = now() WHERE udid = $1`, udid, sealed)
+	if err != nil {
+		return fmt.Errorf("set mdm bootstrap token: %w", err)
+	}
+	return nil
+}
+
+// GetMDMBootstrapToken returns the sealed token, "" when none is held. It
+// is not part of MDMDevice, so nothing that shows a device can carry it.
+func (s *Store) GetMDMBootstrapToken(ctx context.Context, udid string) (string, error) {
+	var sealed string
+	err := s.pool.QueryRow(ctx, `SELECT bootstrap_token_sealed FROM mdm_devices WHERE udid = $1`, udid).Scan(&sealed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("get mdm bootstrap token: %w", err)
+	}
+	return sealed, nil
 }
 
 // MDMTokenUpdate stores the push credentials; the first one completes the
@@ -396,6 +590,9 @@ func (s *Store) MDMCheckOut(ctx context.Context, udid string) error {
 	if _, err := tx.Exec(ctx, `UPDATE mdm_commands SET state = 'cancelled', finished_at = now(), updated_at = now()
 WHERE udid = $1 AND state IN ('queued','not_now')`, udid); err != nil {
 		return fmt.Errorf("mdm check out: %w", err)
+	}
+	if err := mdmForgetEnrollment(ctx, tx, udid, ""); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }
@@ -434,6 +631,10 @@ func (s *Store) SetMDMDeviceResult(ctx context.Context, udid, kind string, value
 		q = `UPDATE mdm_devices SET security_info = $2, security_info_at = now() WHERE udid = $1`
 	case mdm.CmdInstalledApplicationList:
 		q = `UPDATE mdm_devices SET apps = $2, apps_at = now() WHERE udid = $1`
+	case mdm.CmdAvailableOSUpdates:
+		q = `UPDATE mdm_devices SET os_updates = $2, os_updates_at = now() WHERE udid = $1`
+	case mdm.CmdOSUpdateStatus:
+		q = `UPDATE mdm_devices SET os_update_status = $2, os_update_status_at = now() WHERE udid = $1`
 	case mdm.CmdProfileList:
 		q = `UPDATE mdm_devices SET profiles = $2, profiles_at = now() WHERE udid = $1`
 	default:
@@ -465,8 +666,10 @@ func (s *Store) DeleteMDMDevice(ctx context.Context, udid string) (bool, error) 
 
 // MDMCommand is one command in a device's queue.
 type MDMCommand struct {
-	UUID          string          `json:"uuid"`
-	UDID          string          `json:"udid"`
+	UUID string `json:"uuid"`
+	UDID string `json:"udid"`
+	// UserID is the user whose channel it goes to; absent for the Mac itself.
+	UserID        string          `json:"user_id,omitempty"`
 	RequestType   string          `json:"request_type"`
 	Params        json.RawMessage `json:"params"`
 	ProfileID     string          `json:"profile_id,omitempty"`
@@ -487,12 +690,12 @@ type MDMCommand struct {
 	ErrorChain    json.RawMessage `json:"error_chain"`
 }
 
-const mdmCommandColumns = `uuid, udid, request_type, params, profile_id, payload, payload_sealed, pin_sealed, state, deliveries,
+const mdmCommandColumns = `uuid, udid, user_id, request_type, params, profile_id, payload, payload_sealed, pin_sealed, state, deliveries,
 	requested_by, approval_id, created_at, sent_at, finished_at, updated_at, result, error_chain`
 
 func scanMDMCommand(row pgx.Row) (*MDMCommand, error) {
 	var c MDMCommand
-	if err := row.Scan(&c.UUID, &c.UDID, &c.RequestType, &c.Params, &c.ProfileID, &c.Payload, &c.PayloadSealed, &c.PINSealed,
+	if err := row.Scan(&c.UUID, &c.UDID, &c.UserID, &c.RequestType, &c.Params, &c.ProfileID, &c.Payload, &c.PayloadSealed, &c.PINSealed,
 		&c.State, &c.Deliveries, &c.RequestedBy, &c.ApprovalID, &c.CreatedAt, &c.SentAt, &c.FinishedAt, &c.UpdatedAt,
 		&c.Result, &c.ErrorChain); err != nil {
 		return nil, err
@@ -507,8 +710,8 @@ func (s *Store) EnqueueMDMCommand(ctx context.Context, c MDMCommand) error {
 		c.Params = json.RawMessage(`{}`)
 	}
 	_, err := s.pool.Exec(ctx, `INSERT INTO mdm_commands (uuid, udid, request_type, params, profile_id, payload, payload_sealed,
-	pin_sealed, requested_by, approval_id, profile_sha256) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-		c.UUID, c.UDID, c.RequestType, c.Params, c.ProfileID, c.Payload, c.PayloadSealed, c.PINSealed, c.RequestedBy, c.ApprovalID, c.ProfileSHA256)
+	pin_sealed, requested_by, approval_id, profile_sha256, user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+		c.UUID, c.UDID, c.RequestType, c.Params, c.ProfileID, c.Payload, c.PayloadSealed, c.PINSealed, c.RequestedBy, c.ApprovalID, c.ProfileSHA256, c.UserID)
 	if err != nil {
 		return fmt.Errorf("enqueue mdm command: %w", err)
 	}
@@ -532,7 +735,33 @@ func (s *Store) ListMDMCommands(ctx context.Context, udid string, limit int) ([]
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+mdmCommandColumns+` FROM mdm_commands WHERE udid = $1 ORDER BY created_at DESC LIMIT $2`, udid, limit)
+	return s.queryMDMCommands(ctx, ` WHERE udid = $1 ORDER BY created_at DESC LIMIT $2`, udid, limit)
+}
+
+// ListMDMUpdateCommands lists the macOS updates asked of a device, newest
+// first: the history above is cut, and queries would push them out of it.
+func (s *Store) ListMDMUpdateCommands(ctx context.Context, udid string) ([]MDMCommand, error) {
+	return s.queryMDMCommands(ctx, ` WHERE udid = $1 AND request_type = $2 ORDER BY created_at DESC LIMIT 50`, udid, mdm.CmdScheduleOSUpdate)
+}
+
+// MDMDevicesUpdating lists enrolled devices that accepted a macOS update
+// since `since` and have not been asked how it stands since `asked`.
+func (s *Store) MDMDevicesUpdating(ctx context.Context, since, asked time.Time) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT d.udid FROM mdm_devices d WHERE d.enrolled
+  AND EXISTS (SELECT 1 FROM mdm_commands c WHERE c.udid = d.udid AND c.request_type = $1 AND c.sent_at > $2)
+  AND NOT EXISTS (SELECT 1 FROM mdm_commands c WHERE c.udid = d.udid AND c.request_type = $3
+    AND (c.created_at > $4 OR c.state IN ('queued','sent','not_now')))
+ORDER BY d.udid LIMIT 500`, mdm.CmdScheduleOSUpdate, since, mdm.CmdDeviceInformation, asked)
+	if err != nil {
+		return nil, fmt.Errorf("mdm devices updating: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// queryMDMCommands lists commands without their payloads; rest is what
+// follows FROM.
+func (s *Store) queryMDMCommands(ctx context.Context, rest string, args ...any) ([]MDMCommand, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+mdmCommandColumns+` FROM mdm_commands`+rest, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list mdm commands: %w", err)
 	}
@@ -552,13 +781,15 @@ func (s *Store) ListMDMCommands(ctx context.Context, udid string, limit int) ([]
 // MDMIdle applies the start of a new device session to its queue
 // (mdm.IdleTransition): deferred commands are offered again, and ones
 // delivered without an answer are offered again or, past the limit, failed.
-func (s *Store) MDMIdle(ctx context.Context, udid string) error {
+// userID is the user whose channel it is, "" for the Mac's own: the two are
+// separate sessions with separate queues.
+func (s *Store) MDMIdle(ctx context.Context, udid, userID string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT uuid, state, deliveries FROM mdm_commands WHERE udid = $1 AND state IN ('sent','not_now') FOR UPDATE`, udid)
+	rows, err := tx.Query(ctx, `SELECT uuid, state, deliveries FROM mdm_commands WHERE udid = $1 AND user_id = $2 AND state IN ('sent','not_now') FOR UPDATE`, udid, userID)
 	if err != nil {
 		return fmt.Errorf("mdm idle: %w", err)
 	}
@@ -648,13 +879,13 @@ func nullJSON(v json.RawMessage) any {
 	return v
 }
 
-// MDMNextCommand takes the oldest queued command for the device, marks it
-// sent and returns it; nil when there is none.
-func (s *Store) MDMNextCommand(ctx context.Context, udid string) (*MDMCommand, error) {
+// MDMNextCommand takes the oldest queued command for the device, or for
+// one of its users, marks it sent and returns it; nil when there is none.
+func (s *Store) MDMNextCommand(ctx context.Context, udid, userID string) (*MDMCommand, error) {
 	c, err := scanMDMCommand(s.pool.QueryRow(ctx, `UPDATE mdm_commands SET state = 'sent', deliveries = deliveries + 1,
 	sent_at = now(), updated_at = now()
-WHERE uuid = (SELECT uuid FROM mdm_commands WHERE udid = $1 AND state = 'queued' ORDER BY created_at, uuid LIMIT 1 FOR UPDATE SKIP LOCKED)
-RETURNING `+mdmCommandColumns, udid))
+WHERE uuid = (SELECT uuid FROM mdm_commands WHERE udid = $1 AND user_id = $2 AND state = 'queued' ORDER BY created_at, uuid LIMIT 1 FOR UPDATE SKIP LOCKED)
+RETURNING `+mdmCommandColumns, udid, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -693,7 +924,7 @@ WHERE state IN ('queued','sent','not_now') AND created_at < $1`, time.Now().Add(
 func (s *Store) MDMDevicesToPush(ctx context.Context, before time.Time) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `SELECT d.udid FROM mdm_devices d
 WHERE d.enrolled AND d.push_token IS NOT NULL AND (d.last_push_at IS NULL OR d.last_push_at < $1)
-  AND EXISTS (SELECT 1 FROM mdm_commands c WHERE c.udid = d.udid AND c.state = 'queued')
+  AND EXISTS (SELECT 1 FROM mdm_commands c WHERE c.udid = d.udid AND c.user_id = '' AND c.state = 'queued')
 ORDER BY d.last_push_at NULLS FIRST LIMIT 500`, before)
 	if err != nil {
 		return nil, err
@@ -703,6 +934,133 @@ ORDER BY d.last_push_at NULLS FIRST LIMIT 500`, before)
 	for rows.Next() {
 		var u string
 		if err := rows.Scan(&u); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// --- users ------------------------------------------------------------------
+
+// MDMUser is a local user of a Mac whose channel is open: profiles can be
+// installed for that user alone.
+type MDMUser struct {
+	UDID          string          `json:"-"`
+	UserID        string          `json:"user_id"`
+	ShortName     string          `json:"short_name"`
+	LongName      string          `json:"long_name"`
+	PushToken     []byte          `json:"-"`
+	PushMagic     string          `json:"-"`
+	Since         time.Time       `json:"since"`
+	LastSeenAt    time.Time       `json:"last_seen_at"`
+	LastPushAt    *time.Time      `json:"last_push_at,omitempty"`
+	LastPushError string          `json:"last_push_error,omitempty"`
+	Profiles      json.RawMessage `json:"profiles,omitempty"`
+	ProfilesAt    *time.Time      `json:"profiles_at,omitempty"`
+}
+
+// ListMDMUsers lists a device's users by name.
+func (s *Store) ListMDMUsers(ctx context.Context, udid string) ([]MDMUser, error) {
+	rows, err := s.pool.Query(ctx, `SELECT udid, user_id, short_name, long_name, push_token, push_magic, since, last_seen_at,
+	last_push_at, last_push_error, profiles, profiles_at FROM mdm_users WHERE udid = $1 ORDER BY lower(short_name), user_id`, udid)
+	if err != nil {
+		return nil, fmt.Errorf("list mdm users: %w", err)
+	}
+	defer rows.Close()
+	out := []MDMUser{}
+	for rows.Next() {
+		var u MDMUser
+		if err := rows.Scan(&u.UDID, &u.UserID, &u.ShortName, &u.LongName, &u.PushToken, &u.PushMagic, &u.Since, &u.LastSeenAt,
+			&u.LastPushAt, &u.LastPushError, &u.Profiles, &u.ProfilesAt); err != nil {
+			return nil, fmt.Errorf("scan mdm user: %w", err)
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// GetMDMUser returns one user of a device, or nil.
+func (s *Store) GetMDMUser(ctx context.Context, udid, userID string) (*MDMUser, error) {
+	users, err := s.ListMDMUsers(ctx, udid)
+	if err != nil {
+		return nil, err
+	}
+	for i := range users {
+		if users[i].UserID == userID {
+			return &users[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// UpsertMDMUser records a user's channel and push credentials. It reports
+// whether the user is new; ok is false when the device already has max users.
+func (s *Store) UpsertMDMUser(ctx context.Context, u MDMUser, max int) (isNew, ok bool, err error) {
+	err = s.pool.QueryRow(ctx, `INSERT INTO mdm_users (udid, user_id, short_name, long_name, push_token, push_magic)
+SELECT $1,$2,$3,$4,$5,$6 WHERE EXISTS (SELECT 1 FROM mdm_users WHERE udid = $1 AND user_id = $2)
+	OR (SELECT count(*) FROM mdm_users WHERE udid = $1) < $7
+ON CONFLICT (udid, user_id) DO UPDATE SET short_name = $3, long_name = $4, push_token = $5, push_magic = $6, last_seen_at = now()
+RETURNING xmax = 0`, u.UDID, u.UserID, u.ShortName, u.LongName, u.PushToken, u.PushMagic, max).Scan(&isNew)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("upsert mdm user: %w", err)
+	}
+	return isNew, true, nil
+}
+
+// DeleteMDMUser closes a user's channel and cancels what waited for it.
+func (s *Store) DeleteMDMUser(ctx context.Context, udid, userID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE mdm_commands SET state = 'cancelled', finished_at = now(), updated_at = now()
+WHERE udid = $1 AND user_id = $2 AND state IN ('queued','sent','not_now')`, udid, userID); err != nil {
+		return fmt.Errorf("delete mdm user: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM mdm_users WHERE udid = $1 AND user_id = $2`, udid, userID); err != nil {
+		return fmt.Errorf("delete mdm user: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// TouchMDMUser records that the user's channel was heard from.
+func (s *Store) TouchMDMUser(ctx context.Context, udid, userID string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE mdm_users SET last_seen_at = now() WHERE udid = $1 AND user_id = $2`, udid, userID)
+	return err
+}
+
+// SetMDMUserProfiles stores the user's own profile list.
+func (s *Store) SetMDMUserProfiles(ctx context.Context, udid, userID string, value json.RawMessage) error {
+	_, err := s.pool.Exec(ctx, `UPDATE mdm_users SET profiles = $3, profiles_at = now() WHERE udid = $1 AND user_id = $2`, udid, userID, value)
+	return err
+}
+
+// SetMDMUserPushResult records the last push to a user's channel.
+func (s *Store) SetMDMUserPushResult(ctx context.Context, udid, userID, pushErr string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE mdm_users SET last_push_at = now(), last_push_error = $3 WHERE udid = $1 AND user_id = $2`, udid, userID, pushErr)
+	return err
+}
+
+// MDMUsersToPush lists users of enrolled devices with a command waiting
+// that were last pushed before `before` (or never).
+func (s *Store) MDMUsersToPush(ctx context.Context, before time.Time) ([]MDMUser, error) {
+	rows, err := s.pool.Query(ctx, `SELECT u.udid, u.user_id FROM mdm_users u JOIN mdm_devices d ON d.udid = u.udid
+WHERE d.enrolled AND (u.last_push_at IS NULL OR u.last_push_at < $1)
+  AND EXISTS (SELECT 1 FROM mdm_commands c WHERE c.udid = u.udid AND c.user_id = u.user_id AND c.state = 'queued')
+ORDER BY u.last_push_at NULLS FIRST LIMIT 500`, before)
+	if err != nil {
+		return nil, fmt.Errorf("mdm users to push: %w", err)
+	}
+	defer rows.Close()
+	var out []MDMUser
+	for rows.Next() {
+		var u MDMUser
+		if err := rows.Scan(&u.UDID, &u.UserID); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -888,10 +1246,10 @@ FROM mdm_devices d
 LEFT JOIN LATERAL (SELECT COALESCE(e->>'PayloadUUID', '') AS uuid
 	FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.profiles) = 'array' THEN d.profiles ELSE '[]' END) e
 	WHERE e->>'PayloadIdentifier' = $2 LIMIT 1) p ON true
-LEFT JOIN LATERAL (SELECT * FROM mdm_commands m WHERE m.udid = d.udid AND m.state <> 'cancelled'
+LEFT JOIN LATERAL (SELECT * FROM mdm_commands m WHERE m.udid = d.udid AND m.user_id = '' AND m.state <> 'cancelled'
 	AND (m.request_type = 'InstallProfile' AND m.profile_id = $1 OR m.request_type = 'RemoveProfile' AND m.params->>'identifier' = $2)
 	ORDER BY m.created_at DESC LIMIT 1) c ON true
-LEFT JOIN LATERAL (SELECT m.profile_sha256 FROM mdm_commands m WHERE m.udid = d.udid AND m.request_type = 'InstallProfile'
+LEFT JOIN LATERAL (SELECT m.profile_sha256 FROM mdm_commands m WHERE m.udid = d.udid AND m.user_id = '' AND m.request_type = 'InstallProfile'
 	AND m.profile_id = $1 AND m.state = 'acknowledged' AND m.finished_at <= d.profiles_at
 	ORDER BY m.finished_at DESC LIMIT 1) a ON true
 WHERE d.enrolled ORDER BY lower(d.device_name), d.udid`, profileID, identifier)
