@@ -606,7 +606,9 @@ func (z *evidenceZip) skip(path, reason string) {
 
 // expandEvidencePaths resolves the files a "files" job names. A pattern
 // that matches nothing, and a name that is not there, are reported.
-func expandEvidencePaths(paths []string) (files []string, skipped []proto.EvidenceSkip) {
+//
+// A pattern with ** is searched by walk, within the job's bounds.
+func expandEvidencePaths(paths []string, walk *evidenceWalk) (files []string, skipped []proto.EvidenceSkip) {
 	seen := map[string]bool{}
 	for _, p := range paths {
 		p = strings.TrimSpace(p)
@@ -615,7 +617,13 @@ func expandEvidencePaths(paths []string) (files []string, skipped []proto.Eviden
 		}
 		matches := []string{p}
 		if hasGlob(p) {
-			m, err := filepath.Glob(p)
+			var m []string
+			var err error
+			if proto.RecursiveEvidencePattern(p, runtime.GOOS == "windows") {
+				m, err = walk.find(p)
+			} else {
+				m, err = filepath.Glob(p)
+			}
 			if err != nil {
 				skipped = append(skipped, proto.EvidenceSkip{Path: p, Reason: "bad pattern: " + err.Error()})
 				continue
@@ -634,12 +642,17 @@ func expandEvidencePaths(paths []string) (files []string, skipped []proto.Eviden
 			}
 		}
 	}
-	return files, skipped
+	if n := walk.notes - evidenceMaxNotes; n > 0 {
+		walk.skipped = append(walk.skipped, proto.EvidenceSkip{Path: "…", Reason: fmt.Sprintf("and %d more", n)})
+	}
+	return files, append(skipped, walk.skipped...)
 }
 
 // collectFiles: one file by name is uploaded as is; anything else is a zip.
 func collectFiles(ctx context.Context, job proto.EvidenceJob, dst string, man *proto.EvidenceManifest) (string, error) {
-	files, skipped := expandEvidencePaths(job.Paths)
+	walk := newEvidenceWalk(ctx, job.MaxFiles, filepath.Dir(dst))
+	files, skipped := expandEvidencePaths(job.Paths, walk)
+	man.Truncated = man.Truncated || walk.truncated
 	man.Skipped = append(man.Skipped, skipped...)
 	if len(files) == 1 && len(job.Paths) == 1 && !hasGlob(job.Paths[0]) {
 		return collectOneFile(files[0], dst, job.MaxBytes, man)

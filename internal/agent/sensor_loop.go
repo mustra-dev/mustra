@@ -408,6 +408,9 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 		if cmd.IntervalSeconds < 5 || cmd.IntervalSeconds > maxSensorIntervalSeconds {
 			return proto.AgentCommandResult{OK: false, Error: "interval_seconds must be between 5 and 86400"}
 		}
+		if cmd.Sensor == proto.SensorSBOM && a.cfg.SBOMInterval != 0 {
+			return proto.AgentCommandResult{OK: false, Error: "the component scan's interval is set on this host (--sbom-interval)"}
+		}
 		select {
 		case ch <- time.Duration(cmd.IntervalSeconds) * time.Second:
 			return proto.AgentCommandResult{OK: true}

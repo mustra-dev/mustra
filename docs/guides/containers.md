@@ -34,7 +34,11 @@ See every Docker and Podman container across your endpoints, and which images ha
 
 ## Stop registry checks
 
-Start the agent with `--no-container-update-checks`, or set `MUSTRA_NO_CONTAINER_UPDATE_CHECKS=1`, to keep the inventory without contacting registries. Its containers then show **Not checked**.
+**For a group of endpoints:** open **Deploy Agents → Profiles**, edit or create a profile for the group, set **Container update checks** to **off** and save. This needs an agent newer than 1.8.0; **Client Status** marks the ones that need an upgrade. **leave alone** changes nothing; **on** undoes an earlier **off**.
+
+**On one host:** start the agent with `--no-container-update-checks`, or set `MUSTRA_NO_CONTAINER_UPDATE_CHECKS=1`, which a profile cannot undo.
+
+Either way the inventory stays, no registry is contacted, and the containers show **Not checked** from the next report.
 
 ## Connect an AI agent
 

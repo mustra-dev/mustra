@@ -70,7 +70,7 @@ When the server is upgraded it carries the matching agent.
 
 - **Client Status** lists every endpoint with when it last checked in.
 - **Client Health** shows endpoints whose agent is struggling (slow collection, a full queue, missing privileges).
-- **Profiles** change how often endpoints report, for a group of endpoints.
+- **Profiles** change how often endpoints report, for a group of endpoints. They can also turn container update checks off and choose what the software component scan searches. For those two, a flag set on the host wins.
 
 ## Remove the agent
 

@@ -11,21 +11,17 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Run memory and triage collection on real Windows and macOS endpoints; so far only Linux has been exercised live, and the Windows minidump path is cross-compiled only.
 - [ ] Thread registers in Linux memory dumps (`NT_PRSTATUS`), which need the process briefly stopped with ptrace.
-- [ ] Recursive `**` patterns for file collection.
 - [ ] Include evidence in server backups as an option; today the `evidence` volume is backed up separately or not at all.
 - [ ] Collect from several endpoints at once (a triage bundle from every member of a group).
 
 ## Containers
 
 - [ ] Check private registries using registry logins the operator provides; checks are anonymous today.
-- [ ] Turn registry checks off from a client profile; today it is an agent flag per host.
 - [ ] Read Docker on Windows through its named pipe, and rootless engines' per-user sockets.
 
 ## Software bill of materials
 
-- [ ] More ecosystems: PHP Composer (`installed.json`), `yarn.lock` and `pnpm-lock.yaml` without `node_modules`, Rust binaries built with `cargo auditable`, Conda environments.
 - [ ] Scan container images and container filesystems; container storage is excluded today.
-- [ ] Set scan roots, exclusions and the interval from a client profile; today they are agent flags per host.
 - [ ] Run a live scan on real Windows and macOS endpoints (default roots, background priority, the network-drive check); only Linux was exercised end to end.
 - [ ] Recognise distribution-managed copies on macOS and Windows the way `/usr` is on Linux, so vendor-bundled runtimes are not matched upstream.
 - [ ] Report a component's upgrade advice per owner (which application to update to which version), not only the fixed library version.

@@ -50,8 +50,9 @@ type Config struct {
 	// SBOMRoots are the directories the software bill of materials scan
 	// searches (sbom.go); empty means the platform's defaults. SBOMExclude
 	// adds paths or filepath.Match patterns to leave out. SBOMInterval is
-	// how often it scans: zero means daily, negative turns scheduled scans
-	// off (an operator's request still runs one).
+	// how often it scans: zero means not set on this host (daily, or what a
+	// client profile says), negative turns scheduled scans off (an operator's
+	// request still runs one). What is set here wins over a profile.
 	SBOMRoots    []string
 	SBOMExclude  []string
 	SBOMInterval time.Duration
@@ -85,6 +86,8 @@ type Agent struct {
 	containers *containerCollector
 	// sbomKick asks the SBOM loop for a scan now (the sbom_scan command).
 	sbomKick chan struct{}
+	// sbomReschedule tells the loop a profile changed the interval.
+	sbomReschedule chan struct{}
 	// noRemoteCode is inventory-and-patching mode; see noremotecode.go. Read
 	// once at start, from a file only an administrator on the endpoint can
 	// change.
@@ -206,7 +209,7 @@ func New(cfg Config) *Agent {
 		cfg.SensorInterval = 15 * time.Minute
 	}
 	defaultCommunityApps.logger = cfg.Logger
-	a := &Agent{cfg: cfg, logger: cfg.Logger, noRemoteCode: detectNoRemoteCode(), containers: newContainerCollector(!cfg.NoContainerUpdateChecks, cfg.Logger), saas: newSaaSMonitor(), sbomKick: make(chan struct{}, 1)}
+	a := &Agent{cfg: cfg, logger: cfg.Logger, noRemoteCode: detectNoRemoteCode(), containers: newContainerCollector(!cfg.NoContainerUpdateChecks, cfg.Logger), saas: newSaaSMonitor(), sbomKick: make(chan struct{}, 1), sbomReschedule: make(chan struct{}, 1)}
 	if a.noRemoteCode {
 		a.logger.Info("inventory-and-patching mode: this endpoint refuses code from the server")
 		noRemoteCodeActive.Store(true)

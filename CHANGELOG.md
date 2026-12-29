@@ -6,6 +6,32 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+Needs the new agent for everything below except where it says otherwise. Older agents keep working:
+they ignore the new settings, and the console says so.
+
+### Added
+- **Turn container update checks off from a client profile**, under Deploy Agents → Profiles, instead
+  of host by host. A host started with `--no-container-update-checks` stays off whatever a profile says.
+- **Set what the software component scan searches from a client profile**: its folders, what it leaves
+  out, and how often it runs (every hour to every 30 days, or only on request). `--sbom-roots` and
+  `--sbom-interval` on a host win over the profile, and the host's `--sbom-exclude` applies beside it:
+  a profile cannot scan a folder the host excludes.
+- **More software components**: PHP Composer packages, `yarn.lock` and `pnpm-lock.yaml` where nothing is
+  installed beside them, Rust programs built with `cargo auditable`, and Conda environments. All but
+  Conda are checked for vulnerabilities; OSV has no Conda advisories. The first scan after the upgrade
+  can bring new findings.
+- **Search folders recursively when collecting evidence**: `/var/www/**/*.php`. Links are not followed,
+  and the search stops at the file cap, a million files and folders, or ten minutes. The server refuses
+  `**` for an older agent, which would have read it as `*` and missed files.
+
+### Changed
+- **`**` in an evidence path must stand for whole folders.** `a**b`, which worked as `a*b`, is refused.
+  Applies with the new server.
+
+### Fixed
+- **A client profile's sensor interval no longer changes how often the component scan runs.** A short
+  interval made it walk the disk every ten minutes, even on a host that had turned the scan off.
+
 ## 1.12.0 — 2026-12-29
 
 Server 1.12.0; agents stay on 1.8.0 and do not need an upgrade. The server updates its database

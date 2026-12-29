@@ -135,12 +135,7 @@ func (s *sbomScanner) npmOwner(p string) string {
 // is bundled. A project with node_modules is reported from the packages
 // themselves instead, so nothing is counted twice.
 func (s *sbomScanner) npmLock(p string) error {
-	dir := filepath.Dir(p)
-	if fi, err := os.Stat(filepath.Join(dir, "node_modules")); err == nil && fi.IsDir() {
-		return nil
-	}
-	// A lock inside node_modules belongs to a package already reported.
-	if strings.Contains(p, string(filepath.Separator)+"node_modules"+string(filepath.Separator)) {
+	if !lockIsInventory(p) {
 		return nil
 	}
 	data, err := s.readManifest(p)
@@ -165,14 +160,13 @@ func (s *sbomScanner) npmLock(p string) error {
 				continue
 			}
 			name := key[i+len("node_modules/"):]
-			if err := s.add(proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemNPM, Name: name, Version: pkg.Version,
-				PURL: npmPURL(name, pkg.Version), Path: p, Owner: dir, License: pkg.License}); err != nil {
+			if err := s.addLocked(name, pkg.Version, pkg.License, p); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	return s.npmLockV1(lock.Dependencies, p, dir, 0)
+	return s.npmLockV1(lock.Dependencies, p, 0)
 }
 
 type npmLockV1 struct {
@@ -180,16 +174,15 @@ type npmLockV1 struct {
 	Dependencies map[string]npmLockV1 `json:"dependencies"`
 }
 
-func (s *sbomScanner) npmLockV1(deps map[string]npmLockV1, p, owner string, depth int) error {
+func (s *sbomScanner) npmLockV1(deps map[string]npmLockV1, p string, depth int) error {
 	if depth > 32 {
 		return nil
 	}
 	for name, d := range deps {
-		if err := s.add(proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemNPM, Name: name, Version: d.Version,
-			PURL: npmPURL(name, d.Version), Path: p, Owner: owner}); err != nil {
+		if err := s.addLocked(name, d.Version, "", p); err != nil {
 			return err
 		}
-		if err := s.npmLockV1(d.Dependencies, p, owner, depth+1); err != nil {
+		if err := s.npmLockV1(d.Dependencies, p, depth+1); err != nil {
 			return err
 		}
 	}
@@ -466,7 +459,7 @@ func javaIdentity(mf map[string]string, fileName string) (group, artifact, versi
 	return group, artifact, version
 }
 
-// --- Go -------------------------------------------------------------------
+// --- Go and Rust programs --------------------------------------------------
 
 // sbomMaybeExecutable is a cheap pre-filter before opening a file: an
 // executable bit on Unix, .exe on Windows.
@@ -485,9 +478,23 @@ var binaryMagics = [][]byte{
 	{0x7f, 'E', 'L', 'F'},
 	{0xcf, 0xfa, 0xed, 0xfe}, {0xce, 0xfa, 0xed, 0xfe}, {0xfe, 0xed, 0xfa, 0xcf}, {0xfe, 0xed, 0xfa, 0xce},
 	{'M', 'Z'},
+	machoFatMagic,
 }
 
-func (s *sbomScanner) goBinary(p string, d fs.DirEntry) error {
+// machoFatMagic starts a macOS universal binary (and a Java class file, which
+// then fails to parse as one).
+var machoFatMagic = []byte{0xca, 0xfe, 0xba, 0xbe}
+
+// binary reads the dependency lists compiled into one executable.
+func (s *sbomScanner) binary(p string, d fs.DirEntry) (err error) {
+	// The debug/* packages are not hardened against crafted files, and a
+	// scan reads files anybody on the endpoint may have written. A panic
+	// here would take the whole agent down.
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%s: malformed executable, skipped", p)
+		}
+	}()
 	info, err := d.Info()
 	if err != nil || info.Size() < 1024 || info.Size() > s.lim.MaxBinary {
 		return nil
@@ -497,9 +504,8 @@ func (s *sbomScanner) goBinary(p string, d fs.DirEntry) error {
 		return nil // unreadable executables are routine; not worth a note
 	}
 	head := make([]byte, 4)
-	_, err = io.ReadFull(f, head)
-	f.Close()
-	if err != nil {
+	defer f.Close()
+	if _, err = io.ReadFull(f, head); err != nil {
 		return nil
 	}
 	isBinary := false
@@ -512,6 +518,13 @@ func (s *sbomScanner) goBinary(p string, d fs.DirEntry) error {
 	if !isBinary {
 		return nil
 	}
+	if err := s.rustBinary(f, head); err != nil {
+		return err
+	}
+	return s.goBinary(p)
+}
+
+func (s *sbomScanner) goBinary(p string) error {
 	bi, err := buildinfo.ReadFile(p)
 	if err != nil {
 		return nil // not a Go binary
