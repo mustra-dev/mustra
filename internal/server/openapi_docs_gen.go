@@ -2120,6 +2120,11 @@ var typeDocs = map[string]typeDoc{
 			"RedirectTo": "RedirectTo is where to send the browser: back to the client.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.mcpError": {
+		Fields: map[string]string{
+			"Data": "Data says more: the versions spoken here, when the request's is not one.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mcpGrantView": {
 		Doc: "mcpGrantView is one connected AI client.",
 		Fields: map[string]string{
@@ -2135,7 +2140,7 @@ var typeDocs = map[string]typeDoc{
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mcpRequest": {
-		Doc: "mcpRequest is a JSON-RPC 2.0 request or notification; a notification has no id. The methods are initialize, ping, tools/list and tools/call.",
+		Doc: "mcpRequest is a JSON-RPC 2.0 request or notification; a notification has no id. The methods are initialize, ping, tools/list and tools/call, and server/discover for a client of the revision 2026-07-28 or later, whose requests name it in params._meta and in the MCP-Protocol-Version header.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.mcpResponse": {
 		Doc: "mcpResponse is a JSON-RPC 2.0 response: a result or an error.",

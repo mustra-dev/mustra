@@ -85,7 +85,7 @@ func (s *Server) mcpRoute(ctx context.Context, method, path string, q url.Values
 func (s *Server) mcpRouteFailure(tool string, e *mcpRouteError) (any, *mcpError) {
 	if e.status >= 500 {
 		s.logger.Error("mcp tool failed", "tool", tool, "status", e.status, "error", e.msg)
-		return nil, &mcpError{mcpInternalError, tool + " could not read what it needs"}
+		return nil, &mcpError{Code: mcpInternalError, Message: tool + " could not read what it needs"}
 	}
 	return mcpToolError(e.msg), nil
 }

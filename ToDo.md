@@ -25,7 +25,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## AI clients (MCP)
 
-- [ ] Speak the 2026-07-28 revision of the protocol at the MCP endpoint (stateless requests, `server/discover`); it answers up to 2025-11-25 today. Signing in already follows the newer one.
 - [ ] Try signing in with the hosted clients themselves (Claude's and ChatGPT's connectors) and the Bedrock and Vertex AI connections against the real services; so far only local stand-ins and an MCP client library were used.
 - [ ] Vertex AI models from publishers other than Google and Anthropic, and signing in to it or to Bedrock without a stored key (workload identity, instance roles).
 
