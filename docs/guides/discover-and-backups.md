@@ -27,7 +27,9 @@ A neighbour table says a device is there, not what it is. A survey asks the devi
 4. Keep the rate gentle on networks with old controllers: 20 probes per second and 8 hosts at once are the defaults. **Stop the run after** ends the run whatever it has reached.
 5. Tick **Enabled**, choose **Create survey**, then **Run now**. Set **Repeat every** to run it on a schedule.
 
-**Recent runs** shows each endpoint's run: *running*, *finished*, *timed out*, *no response* (the endpoint is offline or did not answer), *refused* (none of the subnets is on its networks) or *agent too old*. Devices that answered appear in the list above with their type, vendor and model; choose **Details** for firmware, serial number, toner levels and interfaces, and filter the list by **type**. Profinet works from Linux endpoints only.
+To end a run early, choose **Stop** on the survey. Each endpoint stops probing and reports what it had found so far. An endpoint that does not answer is named; it stops by itself when the run's time is up.
+
+**Recent runs** shows each endpoint's run: *running*, *finished*, *timed out*, *cancelled*, *no response* (the endpoint is offline or did not answer), *refused* (none of the subnets is on its networks) or *agent too old*. Devices that answered appear in the list above with their type, vendor and model; choose **Details** for firmware, serial number, toner levels and interfaces, and filter the list by **type**. Profinet works from Linux endpoints only. A device leaves the list once it has not answered for 30 days while its survey kept running.
 
 ## Backup status
 

@@ -604,6 +604,7 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("PUT /api/discover/surveys/{id}", perm(auth.PermDeployManage, hf(s.handleSaveNetSurvey)))
 	protected.Handle("DELETE /api/discover/surveys/{id}", perm(auth.PermDeployManage, hf(s.handleDeleteNetSurvey)))
 	protected.Handle("POST /api/discover/surveys/{id}/run", perm(auth.PermDeployManage, hf(s.handleRunNetSurvey)))
+	protected.Handle("POST /api/discover/surveys/{id}/cancel", perm(auth.PermDeployManage, hf(s.handleCancelNetSurvey)))
 
 	protected.Handle("GET /api/connect/exports", perm(auth.PermSettingsManage, hf(s.handleListExports)))
 	protected.Handle("POST /api/connect/exports", perm(auth.PermSettingsManage, hf(s.handleUpsertExport)))

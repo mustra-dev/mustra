@@ -304,6 +304,7 @@ function renderSurveys() {
     ? `<tr><td class="empty" colspan="7">no surveys yet${canSurvey ? " — create one to identify printers, switches and controllers on a subnet" : ""}</td></tr>`
     : surveys.surveys.map(sv => {
       const lr = lastRun[sv.id];
+      const active = surveys.runs.some(r => r.survey_id === sv.id && (r.status === "dispatched" || r.status === "running"));
       const schedule = !sv.enabled ? '<span class="pill quiet">disabled</span>'
         : sv.interval_hours ? `every ${escapeHtml(sv.interval_hours)} h` : "on request";
       return `<tr>
@@ -314,7 +315,8 @@ function renderSurveys() {
         <td>${schedule}</td>
         <td>${lr ? `${runPill(lr.status)} <span class="seen">${fmtAgo(lr.started_at)}</span>` : '<span class="seen">never</span>'}</td>
         <td>${canSurvey ? `<div class="row-actions">
-          <button class="secondary" data-sact="run" data-id="${escapeHtml(sv.id)}" ${sv.enabled ? "" : "disabled title=\"Enable the survey to run it\""}>Run now</button>
+          ${active ? `<button class="secondary" data-sact="cancel" data-id="${escapeHtml(sv.id)}">Stop</button>`
+            : `<button class="secondary" data-sact="run" data-id="${escapeHtml(sv.id)}" ${sv.enabled ? "" : "disabled title=\"Enable the survey to run it\""}>Run now</button>`}
           <button class="secondary" data-sact="edit" data-id="${escapeHtml(sv.id)}">Edit</button>
           <button class="secondary" data-sact="delete" data-id="${escapeHtml(sv.id)}">Delete</button></div>` : ""}</td>
       </tr>`;
@@ -343,9 +345,22 @@ document.getElementById("survey-body").addEventListener("click", async (e) => {
   const sv = surveys.surveys.find(x => x.id === b.dataset.id); if (!sv) return;
   if (b.dataset.sact === "edit") { editSurvey(sv); return; }
   if (b.dataset.sact === "delete") {
-    if (!confirm(`Delete the survey "${sv.name}"? Devices it found stay in the list.`)) return;
+    if (!confirm(`Delete the survey "${sv.name}"? Devices it found stay in the list for 30 days after they were last seen.`)) return;
     const r = await fetch(`/api/discover/surveys/${encodeURIComponent(sv.id)}`, { method: "DELETE" });
     if (!r.ok) { alert("failed: " + await r.text()); return; }
+    loadSurveys();
+    return;
+  }
+  if (b.dataset.sact === "cancel") {
+    b.disabled = true; b.textContent = "Stopping…";
+    const r = await fetch(`/api/discover/surveys/${encodeURIComponent(sv.id)}/cancel`, { method: "POST" });
+    if (!r.ok) alert("failed: " + await r.text());
+    else {
+      const silent = (await r.json()).runs.filter(x => x.status === "no_response");
+      if (silent.length) alert(`Not stopped on ${silent.map(x => x.hostname || x.agent_id).join(", ")}: ${silent[0].detail}`);
+      // The endpoint's report closes the run a moment after it stops.
+      setTimeout(loadSurveys, 3000);
+    }
     loadSurveys();
     return;
   }

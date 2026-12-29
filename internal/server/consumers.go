@@ -208,7 +208,21 @@ func (s *Server) recordSnapshot(ctx context.Context, snap proto.SensorSnapshot, 
 			s.logSuperseded(snap)
 			return nil
 		}
-		s.diffIntegritySnapshot(ctx, snap.AgentID, snap.Data)
+		up, err := s.diffIntegritySnapshot(ctx, snap.AgentID, snap.Data)
+		if err != nil {
+			return err
+		}
+		stored, err := s.store.RecordIntegritySnapshot(ctx, snap.AgentID, snap.Timestamp, streamAt, snap.Data, up)
+		if err != nil {
+			return err
+		}
+		if !stored {
+			s.logSuperseded(snap)
+		} else if len(up.Changes) > 0 {
+			s.logger.Info("file integrity changes detected", "agent_id", snap.AgentID,
+				"changes", len(up.Changes), "expected", up.Changes[0].Expected)
+		}
+		return nil
 	case proto.SensorPatchStatus:
 		snap.Data = s.carryPatchFailingSince(ctx, snap.AgentID, snap.Data)
 	case proto.SensorSecurityPosture:

@@ -6,6 +6,23 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+### Added
+- **Stop a running network survey.** Surveys under Discover have a **Stop** button while they
+  run; the endpoints report what they had found so far. Also
+  `POST /api/discover/surveys/{id}/cancel`, for `deploy.manage`.
+
+### Changed
+- Devices that only a network survey found leave Discover once their survey has run again and
+  they have not answered for 30 days. Those of a deleted survey leave after 30 days.
+- Finished device replacement jobs and old OS install records are deleted after 400 days. Each
+  machine's newest install is kept.
+
+### Fixed
+- **Remote desktop ended after three minutes where WebSockets are blocked.** Guacamole then falls
+  back to plain HTTP, which was not counted as an open session. It is now.
+- **File integrity could lose or repeat changes** when the database failed at the wrong moment.
+  The changes, the watched folders and the snapshot they came from are now saved together.
+
 ## 1.9.0 — 2026-12-29
 
 Server 1.9.0; agents stay on 1.8.0 and do not need an upgrade. The server adds its new columns to

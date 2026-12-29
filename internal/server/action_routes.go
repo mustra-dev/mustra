@@ -106,7 +106,9 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"POST /api/sbom/scan": {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_ids"}, true), NarrowField: "agent_ids"},
 		// A YARA scan reads files on the endpoints it names (else the
 		// fleet or groups in reach) and reports matched snippets back.
-		"POST /api/hunt/rules/scan":              {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_ids"}, true), NarrowField: "agent_ids"},
+		"POST /api/hunt/rules/scan": {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_ids"}, true), NarrowField: "agent_ids"},
+		// Stopping work needs no approval and no action group, as with a scan.
+		"POST /api/discover/surveys/{id}/cancel": {Resolve: resolveNetSurveyCancel},
 		"POST /api/hunt/rule-scans/{id}/cancel":  {Resolve: resolveYaraScanCancel},
 		"POST /api/clients/upgrade":              {Module: "deploy", Resolve: fleetOnly},
 		"POST /api/clients/profiles/apply":       {Resolve: fleetOnly},

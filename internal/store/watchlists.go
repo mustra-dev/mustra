@@ -282,18 +282,6 @@ func (s *Store) GetWatchBaseline(ctx context.Context, agentID string) (string, [
 	return rev, roots, nil
 }
 
-func (s *Store) SetWatchBaseline(ctx context.Context, agentID, revision string, roots []string) error {
-	if roots == nil {
-		roots = []string{}
-	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO agent_watch_baseline (agent_id, revision, roots, updated_at) VALUES ($1,$2,$3,now())
-		ON CONFLICT (agent_id) DO UPDATE SET revision = EXCLUDED.revision, roots = EXCLUDED.roots, updated_at = now()`, agentID, revision, roots)
-	if err != nil {
-		return fmt.Errorf("set watch baseline: %w", err)
-	}
-	return nil
-}
-
 // ApplyExpectedLabelToPastChanges marks already-recorded changes under a
 // path prefix as expected and tags them, for a label seeded after the
 // change was recorded. Whether a change needs investigating is a property

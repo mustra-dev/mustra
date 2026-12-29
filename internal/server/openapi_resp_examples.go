@@ -4033,6 +4033,17 @@ var respExamples = map[string]string{
 	// The new survey's ID; an update answers the same way.
 	"POST /api/discover/surveys":     `{"id": "nsv-2b7e9c1a4d6f48e3a0c5b8d2f1e7a9c4"}`,
 	"PUT /api/discover/surveys/{id}": `{"id": "nsv-2b7e9c1a4d6f48e3a0c5b8d2f1e7a9c4"}`,
+	// line3-hmi stops; its report, with what it found so far, closes the run.
+	"POST /api/discover/surveys/{id}/cancel": `{
+		"runs": [
+			{
+				"id": "nsr-8c3e1f7a5b9d42c6a0e4d8b2f6c1a3e5",
+				"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4",
+				"hostname": "line3-hmi",
+				"status": "stopping"
+			}
+		]
+	}`,
 	// One run per endpoint, as each first answered: line3-hmi accepted it
 	// and is probing; its report fills in the counts.
 	"POST /api/discover/surveys/{id}/run": `{

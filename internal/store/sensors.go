@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // UpsertSensorData records an answer the server just got from an endpoint as
@@ -39,6 +40,12 @@ const streamNewer = `(%[1]s IS NOT NULL AND %[1]s > %[2]s AND %[1]s <= now() + i
 // The order is the broker's, not collected_at: that is the endpoint's clock,
 // and one set back an hour would have its snapshots refused for an hour.
 func (s *Store) RecordSensorSnapshot(ctx context.Context, agentID, sensor string, collectedAt, streamAt time.Time, data []byte) (stored bool, err error) {
+	return recordSensorSnapshot(ctx, s.pool, agentID, sensor, collectedAt, streamAt, data)
+}
+
+func recordSensorSnapshot(ctx context.Context, db interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}, agentID, sensor string, collectedAt, streamAt time.Time, data []byte) (stored bool, err error) {
 	q := `
 INSERT INTO agent_sensor_data (agent_id, sensor, collected_at, data, stream_at)
 VALUES ($1, $2, $3, $4, $5)
@@ -47,7 +54,7 @@ ON CONFLICT (agent_id, sensor) DO UPDATE SET
     data = EXCLUDED.data,
     stream_at = EXCLUDED.stream_at
 WHERE NOT ` + fmt.Sprintf(streamNewer, "agent_sensor_data.stream_at", "EXCLUDED.stream_at")
-	tag, err := s.pool.Exec(ctx, q, agentID, sensor, collectedAt, data, streamAt)
+	tag, err := db.Exec(ctx, q, agentID, sensor, collectedAt, data, streamAt)
 	if err != nil {
 		return false, fmt.Errorf("record sensor snapshot: %w", err)
 	}

@@ -699,6 +699,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.cancelDeployRequest": {
 		Doc: "cancelDeployRequest is the body of POST /api/deploy/jobs/{job}/cancel.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.cancelNetSurveyResponse": {
+		Doc: "cancelNetSurveyResponse answers POST /api/discover/surveys/{id}/cancel: what became of each run that was still going.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.cancelYaraScanResponse": {
 		Doc: "cancelYaraScanResponse is what POST /api/hunt/rule-scans/{id}/cancel answers: the endpoint's reply.",
 	},
@@ -1888,6 +1891,12 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.myAccessResponse": {
 		Doc: "myAccessResponse is what GET /api/access/me answers. endpoints and hostnames are there only when the caller's reach is limited.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.netSurveyCancelView": {
+		Doc: "netSurveyCancelView is one endpoint's answer to a cancelled survey.",
+		Fields: map[string]string{
+			"Status": "Status is stopping (the endpoint stops and reports what it found so far), cancelled (it was not running the survey any more) or no_response (it did not answer, so the survey may still be running).",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.netSurveyRequest": {
 		Doc: "netSurveyRequest is the body of POST /api/discover/surveys and PUT /api/discover/surveys/{id}.",

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/mustra-dev/mustra/internal/proto"
 )
 
 // IntegrityChange is one detected difference between consecutive snapshots
@@ -27,31 +29,51 @@ type IntegrityChange struct {
 	AcknowledgedBy string     `json:"acknowledged_by,omitempty"`
 }
 
-func (s *Store) RecordIntegrityChanges(ctx context.Context, changes []IntegrityChange) error {
-	if len(changes) == 0 {
-		return nil
-	}
-	batch := make([][]any, 0, len(changes))
-	for _, c := range changes {
-		labels := c.Labels
-		if labels == nil {
-			labels = []string{}
-		}
-		batch = append(batch, []any{c.AgentID, c.Path, c.Kind, c.What, c.Was, c.Now, c.Expected, c.Because, labels})
-	}
+// WatchBaseline is what an endpoint's last diffed snapshot covered.
+type WatchBaseline struct {
+	Revision string
+	Roots    []string
+}
+
+// IntegrityUpdate is what one integrity snapshot changes besides itself.
+type IntegrityUpdate struct {
+	Changes []IntegrityChange
+	// Baseline is set when the watched roots differ from the last snapshot's.
+	Baseline *WatchBaseline
+}
+
+// RecordIntegritySnapshot stores an integrity snapshot, the changes it was
+// found to hold and its watch baseline, all or none. Stored apart, a failure
+// between them would record the same changes again on the retry, or replace
+// the snapshot they can only be found from. stored is false when a later
+// snapshot is already there, and then nothing is recorded.
+func (s *Store) RecordIntegritySnapshot(ctx context.Context, agentID string, collectedAt, streamAt time.Time, data []byte, up IntegrityUpdate) (stored bool, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin integrity changes: %w", err)
+		return false, fmt.Errorf("begin integrity snapshot: %w", err)
 	}
-	defer tx.Rollback(ctx)
-	for _, args := range batch {
-		if _, err := tx.Exec(ctx, `
-INSERT INTO integrity_changes (agent_id, path, kind, what, was, now_value, expected, because, labels)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, args...); err != nil {
-			return fmt.Errorf("insert integrity change: %w", err)
+	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after Commit
+	if stored, err = recordSensorSnapshot(ctx, tx, agentID, string(proto.SensorIntegrity), collectedAt, streamAt, data); err != nil || !stored {
+		return false, err
+	}
+	if b := up.Baseline; b != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO agent_watch_baseline (agent_id, revision, roots, updated_at) VALUES ($1,$2,$3,now())
+			ON CONFLICT (agent_id) DO UPDATE SET revision = EXCLUDED.revision, roots = EXCLUDED.roots, updated_at = now()`,
+			agentID, b.Revision, nonNilStrings(b.Roots)); err != nil {
+			return false, fmt.Errorf("set watch baseline: %w", err)
 		}
 	}
-	return tx.Commit(ctx)
+	for _, c := range up.Changes {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO integrity_changes (agent_id, path, kind, what, was, now_value, expected, because, labels)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, agentID, c.Path, c.Kind, c.What, c.Was, c.Now, c.Expected, c.Because, nonNilStrings(c.Labels)); err != nil {
+			return false, fmt.Errorf("insert integrity change: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit integrity snapshot: %w", err)
+	}
+	return true, nil
 }
 
 func (s *Store) ListIntegrityChanges(ctx context.Context, limit int) ([]IntegrityChange, error) {

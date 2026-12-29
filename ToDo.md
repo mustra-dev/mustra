@@ -69,7 +69,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Match products to packages across operating systems by vendor and name when replacing a Windows laptop with a Mac (or back): today a package matches only through a variant for the old endpoint's OS.
 - [ ] Copy what is not software as well: the old endpoint's computer-group memberships, attributes (owner, location) and Self Service grants.
 - [ ] Retire the old endpoint, or set its lifecycle state, when the job finishes.
-- [ ] Prune finished jobs after a retention period; they are kept indefinitely today.
 
 ## Sensor examples
 
@@ -106,7 +105,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Hardening
 
-- [ ] Record integrity changes and the snapshot they were diffed from in one transaction. They are separate writes, with the watch baseline a third, so a snapshot whose own write fails after its changes were recorded is diffed again on the retry: the changes are recorded twice, and files under a newly watched root are reported as added.
 - [ ] Wazuh's CIS content has rules that can never pass as written (Debian "shadowed passwords" inverted, `ucredit … compare < 0` with a `(\d+)` capture, `ENCRYPT_METHOD` SHA512 *and* YESCRYPT). Consider reporting upstream, or a per-policy rule override in Mustra so a bad rule can be corrected rather than excepted.
 - [ ] Exceptions by check title cover every benchmark sharing the title; add optional per-benchmark scoping if two benchmarks ever share a title with different meaning.
 - [ ] Run the Linux Firewall Enforce policy on real firewalld, ufw and nftables hosts (Debian, Ubuntu, a RHEL family release): its checks and fixes are tested against stubs that answer like the real tools, not against the tools themselves.
@@ -120,7 +118,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Shadowing from the browser. Guacamole's RDP cannot shadow; a built-in viewer would need the agent to capture and relay the screen, with the consent prompt in the Self Service window and the tray. The command-line route shipped first because Windows already has the consent prompt.
 - [ ] Run the Windows and macOS halves of temporary accounts on real machines: they are cross-compiled and reviewed, but only the Linux half (`MUSTRA_LIVE_JIT=1`) and the Guacamole SSH path have run for real.
 - [ ] Play a recording in the console instead of only downloading the `.guac` file (guacamole-common-js's SessionRecording player).
-- [ ] Track Guacamole's HTTP tunnel as well as its WebSocket one. Only the WebSocket refreshes `last_seen_at`, so a browser that falls back to the HTTP tunnel is ended three minutes in.
 - [ ] Domain controllers: a temporary member of a scoped AD group, since a DC has no local accounts to create.
 - [ ] Attended screen sharing in the agent (the signed-in user approves, input lock, clipboard, file transfer), so a session does not have to be an RDP login that signs the user out.
 - [ ] macOS through Fleet: push the PPPC profile (Accessibility) and send `EnableRemoteDesktop` from Mustra's Fleet integration, so Screen Sharing needs no hands on the Mac. Apple doesn't let MDM grant Screen Recording to a third-party app silently.
@@ -230,14 +227,12 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 ## Network surveys (Discover)
 
-- [ ] Cancel a running survey from the console. The agent already accepts `cancel_network_survey`; there is no route or button yet, so a run ends at its budget or when the survey's endpoint stops.
 - [ ] Profinet DCP on Windows and macOS. It needs a raw Ethernet socket (Npcap, BPF); those endpoints report Profinet as unsupported.
 - [ ] Test against real hardware: no real PLC, BACnet controller, Profinet device or managed switch has been surveyed yet, only simulators (net-snmp, pymodbus, bacpypes3, cpppo, ippeveprinter); the Profinet frame parser is tested only against a frame built from the specification.
 - [ ] BACnet `ReadProperty` (vendor name, model, firmware) of the devices that answered Who-Is; the first slice has instance and vendor ID only.
 - [ ] Label and ignore devices that only a survey found. They have no `network_devices` row, so the buttons are not offered, and they raise no new-device alert.
 - [ ] Larger vendor tables: ODVA (EtherNet/IP), ASHRAE (BACnet) and PI (Profinet) vendor IDs are named for a handful of vendors; the rest show as numbers.
 - [ ] A separate `discover` access module, so action groups and approval policies can treat surveys apart from deployments (they use `deploy` today).
-- [ ] Age out survey devices that stop answering; they stay with their last-seen time today.
 - [ ] Allow surveys in inventory-and-patching mode if operators ask for it; the mode refuses them now, like every command not on its list.
 
 ## OS provisioning
@@ -252,7 +247,6 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] BIOS endpoints: the agent cannot choose a one-time network boot there; a temporary boot-order change with automatic restore would be possible on some firmwares.
 - [ ] Tested end to end only with Debian 12 in QEMU (BIOS, iPXE ROM): install, enrollment, and an approved reimage that fell back to manual network boot. Not yet tested: Ubuntu autoinstall end to end, any Windows install, UEFI (`efibootmgr --bootnext` on a real machine), `bcdedit` on a real Windows endpoint, real hardware, Secure Boot.
 - [ ] Link the new endpoint to the one a reimage replaced (carry over its groups, attributes and history), instead of it enrolling as a new endpoint.
-- [ ] Prune old `provisioning_installs` rows.
 
 ## Network quarantine
 

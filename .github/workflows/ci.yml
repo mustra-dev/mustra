@@ -184,11 +184,21 @@ jobs:
           for db in setup sensor restore; do
             docker exec "$PG_ID" psql -h 127.0.0.1 -U postgres -qc "CREATE DATABASE $db"
           done
+      # Tests that need a real broker start one of their own from this
+      # binary, the one deploy/docker-compose.yml runs; without it they skip.
+      - name: Get nats-server
+        run: |
+          image="$(sed -n 's/^ *image: \(nats:.*\)$/\1/p' deploy/docker-compose.yml)"
+          id="$(docker create "$image")"
+          docker cp -q "$id:/usr/local/bin/nats-server" "$RUNNER_TEMP/nats-server"
+          docker rm "$id" > /dev/null
+          "$RUNNER_TEMP/nats-server" --version
       - name: Database tests
         timeout-minutes: 20
         env:
           PGPORT: ${{ job.services.postgres.ports['5432'] }}
         run: |
+          export MUSTRA_TEST_NATS_SERVER="$RUNNER_TEMP/nats-server"
           base="postgres://postgres:mustra-ci@127.0.0.1:${PGPORT}"
           export MUSTRA_TEST_DEPLOY_DSN="$base/deploy?sslmode=disable"
           export MUSTRA_TEST_SETUP_DSN="$base/setup?sslmode=disable"

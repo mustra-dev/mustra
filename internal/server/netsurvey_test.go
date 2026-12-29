@@ -267,7 +267,7 @@ func TestNetSurveyRoutePermissions(t *testing.T) {
 			byPattern[e.Pattern] = pg
 		}
 	}
-	for _, p := range []string{"POST /api/discover/surveys", "PUT /api/discover/surveys/{id}", "DELETE /api/discover/surveys/{id}", "POST /api/discover/surveys/{id}/run"} {
+	for _, p := range []string{"POST /api/discover/surveys", "PUT /api/discover/surveys/{id}", "DELETE /api/discover/surveys/{id}", "POST /api/discover/surveys/{id}/run", "POST /api/discover/surveys/{id}/cancel"} {
 		pg := byPattern[p]
 		if pg == nil || !slices.Equal(pg.perms, []string{auth.PermDeployManage}) {
 			t.Errorf("%s: %+v, want deploy.manage", p, pg)

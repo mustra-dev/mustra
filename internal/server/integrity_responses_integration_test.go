@@ -84,8 +84,7 @@ func TestIntegrityChangeHashesHaveOneLength(t *testing.T) {
 		return b
 	}
 	ingest := func(data []byte) {
-		s.diffIntegritySnapshot(ctx, agent, data)
-		if err := s.store.UpsertSensorData(ctx, agent, string(proto.SensorIntegrity), time.Now(), data); err != nil {
+		if err := s.recordSnapshot(ctx, proto.SensorSnapshot{AgentID: agent, Sensor: proto.SensorIntegrity, Timestamp: time.Now(), Data: data}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
