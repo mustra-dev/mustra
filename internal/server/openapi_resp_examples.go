@@ -192,7 +192,9 @@ const (
 		"enabled": true,
 		"source": "",
 		"severity": "",
-		"title_match": ""`
+		"title_match": "",
+		"finding_kinds": [],
+		"max_endpoints_per_hour": 0`
 	playbookTriggerCreated = `"created_at": "2026-10-07T11:05:42Z",
 		"created_by": "jdoe"`
 
@@ -1521,7 +1523,9 @@ const (
 		"ref_serial": "VMW-42-1c-8e-4a-2f-6b-9d",
 		"endpoint_match": "matched by serial number and hostname",
 		"created_by": "token:servicenow",
-		"created_at": "2026-10-20T07:58:12Z"`
+		"created_at": "2026-10-20T07:58:12Z",
+		"external_state": "open",
+		"external_state_at": "2026-10-20T07:58:10Z"`
 
 	// The fix run from it: jq installed on web-01 alone.
 	triageFixExample = `{
@@ -1573,6 +1577,7 @@ const (
 		"no_data": false,
 		"baseline_median": 18,
 		"baseline_mad": 2.5,
+		"baseline_part": "",
 		"value": 87,
 		"peak_value": 92,
 		"peak_z": 19.733333333333334,
@@ -1601,6 +1606,7 @@ const (
 		"no_data": false,
 		"baseline_median": 12,
 		"baseline_mad": 4,
+		"baseline_part": "",
 		"value": 71,
 		"peak_value": 78,
 		"peak_z": 11.129,
@@ -2090,6 +2096,10 @@ var respExamples = map[string]string{
 		"baseline": {"median": 18, "mad": 2.5, "hours": 336},
 		"band": {"lo": 3, "hi": 33, "inner_lo": 6.75, "inner_hi": 29.25, "scale": 3.75},
 		"ready": true,
+		"parts": [
+			{"part": "night", "from_hour": 0, "to_hour": 6, "baseline": {"median": 6, "mad": 1, "hours": 84}, "band": {"lo": 0, "hi": 21, "inner_lo": 0, "inner_hi": 17.25, "scale": 3.75}, "in_use": true}
+		],
+		"utc_offset_seconds": 7200,
 		"samples": [
 			{"at": "2026-10-20T08:30:00Z", "value": 88.4},
 			{"at": "2026-10-20T08:35:00Z", "value": 85.1}
@@ -5054,6 +5064,9 @@ var respExamples = map[string]string{
 	"PUT /api/hunt/rules/{id}":              `{"id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "kind": "yara", "name": "EICAR_Test_File", "source": "rule EICAR_Test_File : test {\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}", "severity": "critical", "tags": ["test"], "description": "The EICAR antivirus test string", "logsource": "", "enabled": true, "scan_on_change": false, "hit_count": 1, "last_hit_at": "2026-12-23T10:15:02Z", "created_by": "admin", "created_at": "2026-12-23T10:02:11Z", "updated_at": "2026-12-23T10:02:11Z"}`,
 	"POST /api/hunt/rules/scan":             `{"dispatched": 1, "failed": 0, "scans": [{"id": "yscan-4f1a8c2e6b9d4a7e8c3f1b5d9a2e6c0f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2026-12-23T10:14:58Z", "status": "dispatched", "files_scanned": 0, "files_skipped": 0, "bytes_scanned": 0, "matches": 0, "truncated": false}]}`,
 	"GET /api/hunt/rule-scans":              `{"scans": [{"id": "yscan-4f1a8c2e6b9d4a7e8c3f1b5d9a2e6c0f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2026-12-23T10:14:58Z", "status": "finished", "finished_at": "2026-12-23T10:15:02Z", "files_scanned": 3, "files_skipped": 0, "bytes_scanned": 212, "matches": 1, "truncated": false}]}`,
+	"GET /api/hunt/rule-schedules":          `{"schedules": [{"id": "ysch-6a1e9c4f7b2d48e3a0c5d8b1f6e2a9c4", "name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "exclude": [], "max_file_bytes": 0, "time_budget_seconds": 300, "all_endpoints": false, "agent_ids": [], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "enabled": true, "last_run_at": "2027-01-03T03:00:21Z", "next_run_at": "2027-01-10T03:00:00Z", "last_result": "11 scan(s) started · 1 offline", "created_at": "2026-12-30T09:12:44Z", "created_by": "jdoe"}]}`,
+	"POST /api/hunt/rule-schedules":         `{"id": "ysch-6a1e9c4f7b2d48e3a0c5d8b1f6e2a9c4", "name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "exclude": [], "max_file_bytes": 0, "time_budget_seconds": 300, "all_endpoints": false, "agent_ids": [], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "enabled": true, "next_run_at": "2027-01-10T03:00:00Z", "last_result": "", "created_at": "2027-01-04T09:12:44Z", "created_by": "jdoe"}`,
+	"PUT /api/hunt/rule-schedules/{id}":     `{"id": "ysch-6a1e9c4f7b2d48e3a0c5d8b1f6e2a9c4", "name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "exclude": [], "max_file_bytes": 0, "time_budget_seconds": 300, "all_endpoints": false, "agent_ids": [], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "enabled": true, "last_run_at": "2027-01-03T03:00:21Z", "next_run_at": "2027-01-10T03:00:00Z", "last_result": "11 scan(s) started · 1 offline", "created_at": "2026-12-30T09:12:44Z", "created_by": "jdoe"}`,
 	"POST /api/hunt/rule-scans/{id}/cancel": `{"output": "scan cancelled"}`,
 	"GET /api/hunt/rule-findings": `{
 		"findings": [{"id": "rule-f-2b7e4c9a1f3d4a6e8b0c5d2f7a1e9c3b", "rule_id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01",
@@ -5791,9 +5804,7 @@ var respExamples = map[string]string{
 		"fire_count": 0,
 		` + playbookTriggerCreated + `
 	}`,
-	// A webhook trigger that stays one keeps its token, so the answer
-	// does not show it again.
-	"PUT /api/playbook-triggers/{id}": playbookTriggerFiredExample,
+	"PUT /api/playbook-triggers/{id}": `{"id": "pbt-8b2f6e1a3c7d48e6a0c4d5c9e3a7f1b2", "playbook_id": "pb-61a3b2f60a1ace8deee382700533b5a5", "playbook_name": "Weekly patching for web servers", "kind": "finding", "enabled": false, "source": "", "severity": "critical", "title_match": "", "finding_kinds": ["yara"], "max_endpoints_per_hour": 5, "has_token": false, "min_interval_seconds": 3600, "fire_count": 0, ` + playbookTriggerCreated + `}`,
 
 	// playbook-approvals
 	// Newest first. The run's two canary web servers reached the gate

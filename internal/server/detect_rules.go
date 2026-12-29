@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/sigma"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -216,7 +215,7 @@ func (s *Server) agentOS(ctx context.Context, agentID string) string {
 // records a finding for each that matches and returns the first one's ID
 // for the event row. As with signals, notification is on the first hit
 // per (rule, endpoint); later hits raise the count.
-func (s *Server) matchSigmaRules(ctx context.Context, agentID string, ev sigma.Event, summary string, count int) string {
+func (s *Server) matchSigmaRules(ctx context.Context, agentID string, ev sigma.Event, summary string, count int, at time.Time) string {
 	s.loadDetectionRules(ctx, false)
 	s.detect.mu.RLock()
 	rules := s.detect.sigma[ev.Kind]
@@ -251,6 +250,7 @@ func (s *Server) matchSigmaRules(ctx context.Context, agentID string, ev sigma.E
 			s.notifyDetection(ctx, cr.DetectionRule, agentID, host,
 				fmt.Sprintf("%s on %s: %s", cr.Logsource, host, safeTruncate(summary, 200)),
 				map[string]any{"category": cr.Logsource})
+			s.findingRaised(ctx, detectionFinding{Kind: "sigma", RuleID: cr.ID, Name: cr.Name, Severity: cr.Severity, AgentID: agentID, At: at})
 		}
 	}
 	return first
@@ -368,24 +368,17 @@ func (s *Server) yaraSpecs(ctx context.Context, ids []string, onChangeOnly bool)
 
 // dispatchYaraScan records a scan and sends it. It returns the scan as
 // recorded, with the agent's immediate answer in its status.
-func (s *Server) dispatchYaraScan(ctx context.Context, agentID, requestedBy string, job proto.YaraScanJob) store.YaraScan {
+func (s *Server) dispatchYaraScan(ctx context.Context, agentID, requestedBy, scheduleID string, job proto.YaraScanJob) store.YaraScan {
 	ids := make([]string, 0, len(job.Rules))
 	for _, r := range job.Rules {
 		ids = append(ids, r.ID)
 	}
 	sc := store.YaraScan{ID: job.ScanID, AgentID: agentID, Paths: job.Paths, RuleIDs: ids, Origin: job.Origin,
-		RequestedBy: requestedBy, Status: "dispatched", RequestedAt: time.Now().UTC()}
+		RequestedBy: requestedBy, Status: "dispatched", RequestedAt: time.Now().UTC(), ScheduleID: scheduleID}
 	if err := s.store.CreateYaraScan(ctx, sc); err != nil {
 		s.logger.Warn("record yara scan", "agent_id", agentID, "error", err)
 	}
-	payload, _ := json.Marshal(proto.AgentCommand{Cmd: "yara_scan", Yara: &job})
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(cctx, bnats.Cmd(agentID), payload)
-	var res proto.AgentCommandResult
-	if err == nil {
-		err = json.Unmarshal(msg.Data, &res)
-	}
+	res, err := s.sendAgentCommand(ctx, agentID, proto.AgentCommand{Cmd: "yara_scan", Yara: &job})
 	switch {
 	case err != nil:
 		sc.Status, sc.Error = "failed", "the endpoint did not answer: "+err.Error()
@@ -475,6 +468,8 @@ func (s *Server) recordYaraReport(ctx context.Context, snap proto.SensorSnapshot
 			s.logger.Warn("yara rule matched", "rule", rule.Name, "host", host, "path", path, "sha256", m.SHA256)
 			s.notifyDetection(ctx, *rule, rep.AgentID, host, fmt.Sprintf("%s on %s (sha256 %s)", path, host, m.SHA256),
 				map[string]any{"path": path, "sha256": m.SHA256, "scan_id": rep.ScanID})
+			s.findingRaised(ctx, detectionFinding{Kind: "yara", RuleID: rule.ID, Name: rule.Name, Severity: rule.Severity,
+				AgentID: rep.AgentID, Value: path + "#" + m.SHA256})
 		}
 	}
 	s.logger.Info("yara report", "agent_id", rep.AgentID, "scan", rep.ScanID, "status", status,
@@ -559,7 +554,7 @@ func (s *Server) flushYaraOnChange(ctx context.Context) {
 		sort.Strings(paths)
 		job := proto.YaraScanJob{ScanID: idgen.New("yscan-"), Rules: specs, Paths: paths, Origin: "file_change",
 			MaxFiles: yaraOnChangeMax, TimeBudgetSeconds: yaraOnChangeBudget}
-		sc := s.dispatchYaraScan(ctx, agentID, "integrity monitoring ("+strings.Join(names, ", ")+")", job)
+		sc := s.dispatchYaraScan(ctx, agentID, "integrity monitoring ("+strings.Join(names, ", ")+")", "", job)
 		if sc.Status == "failed" {
 			s.logger.Warn("on-change yara scan not started", "agent_id", agentID, "error", sc.Error)
 		}

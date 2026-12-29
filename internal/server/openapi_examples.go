@@ -191,6 +191,12 @@ const (
 
 	// A webhook trigger fires only when its URL is called; its token is
 	// returned once, when it is created.
+	// One group's temporary folders, weekly.
+	yaraScheduleExample = `{"name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["<rule-id>"], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "time_budget_seconds": 300, "enabled": true}`
+
+	// Saved off: a finding trigger acts on endpoints by itself once enabled.
+	playbookFindingTriggerExample = `{"playbook_id": "pb-61a3b2f60a1ace8deee382700533b5a5", "kind": "finding", "enabled": false, "finding_kinds": ["yara"], "severity": "critical", "min_interval_seconds": 3600, "max_endpoints_per_hour": 5}`
+
 	playbookTriggerExample = `{"playbook_id": "pb-61a3b2f60a1ace8deee382700533b5a5", "kind": "webhook", "enabled": true, "min_interval_seconds": 3600}`
 
 	playbookExample = `{
@@ -766,6 +772,8 @@ var bodyExamples = map[string]string{
 	"POST /api/hunt/rules/test":               `{"kind": "sigma", "text": "title: Test command line\nlogsource:\n  category: process_creation\n  product: linux\ndetection:\n  selection:\n    CommandLine|contains: 'mustra-sigma-test'\n  condition: selection\nlevel: high", "event": {"Image": "/usr/bin/echo", "CommandLine": "echo mustra-sigma-test"}, "recent": true}`,
 	"PUT /api/hunt/rules/{id}":                `{"source": "rule EICAR_Test_File : test {\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}", "severity": "critical", "tags": ["test"], "description": "The EICAR antivirus test string", "enabled": true, "scan_on_change": false}`,
 	"POST /api/hunt/rules/scan":               `{"agent_ids": ["<agent-id>"], "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["<rule-id>"], "time_budget_seconds": 60}`,
+	"POST /api/hunt/rule-schedules":           yaraScheduleExample,
+	"PUT /api/hunt/rule-schedules/{id}":       yaraScheduleExample,
 	"POST /api/hunt/rule-findings/{id}/ack":   `{"acknowledged": true}`,
 
 	// integrations
@@ -907,7 +915,7 @@ var bodyExamples = map[string]string{
 
 	// playbook-triggers
 	"POST /api/playbook-triggers":     playbookTriggerExample,
-	"PUT /api/playbook-triggers/{id}": playbookTriggerExample,
+	"PUT /api/playbook-triggers/{id}": playbookFindingTriggerExample,
 
 	// playbooks
 	"POST /api/playbooks":     playbookExample,
@@ -1038,7 +1046,11 @@ var bodyExamples = map[string]string{
 		"title": "Deployment scripts fail on web-01: jq not found",
 		"description": "The nightly release job stops at its first JSON step.",
 		"hostname": "web-01",
-		"serial": "VMW-42-1c-8e-4a-2f-6b-9d"
+		"serial": "VMW-42-1c-8e-4a-2f-6b-9d",
+		"ticket_state": "2",
+		"ticket_state_label": "In Progress",
+		"ticket_active": true,
+		"ticket_updated_at": "2026-10-20 07:58:10"
 	}`,
 	"PUT /api/triage/items/{id}":                  `{"status": "in_progress", "assignee": "jdoe", "note": "jq is missing; installing it"}`,
 	"POST /api/triage/items/{id}/notes":           `{"body": "Release job passes again after the install."}`,

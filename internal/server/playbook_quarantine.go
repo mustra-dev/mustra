@@ -17,12 +17,11 @@ import (
 // reaches, so an incident runbook can be "collect, notify the user,
 // isolate" in one click.
 //
-// Isolation is the one step a playbook may never take unattended. A
-// schedule or a trigger runs a playbook on its whole target set, and Guide
-// items carry no endpoint, so "quarantine when a finding is raised" would
-// isolate every endpoint the playbook targets, not the one with the
-// finding: on the worst day, the fleet. A person runs it, on targets they
-// can see, holding threats.quarantine.
+// Isolation is the one step a schedule, an event or a webhook may never
+// start: each runs a playbook on its whole target set, so on the worst day
+// they would isolate the fleet. A person runs it, on targets they can see,
+// holding threats.quarantine, or a finding trigger does, on the one
+// endpoint the finding is about (playbook_finding_triggers.go).
 
 // defaultQuarantineStepTimeout is how long a step waits for the endpoint
 // to report the outcome. The agent verifies it can still reach the broker
@@ -41,15 +40,15 @@ func playbookStepsQuarantine(steps []playbookStep) bool {
 }
 
 // unattendedPlaybookAllowed refuses a playbook with a quarantine step to
-// a schedule or a trigger, at save time and again when one fires (the
-// step may have been added after the trigger was).
+// a schedule, an event or a webhook, at save time and again when one fires
+// (the step may have been added after the trigger was).
 func unattendedPlaybookAllowed(pb store.Playbook) error {
 	var steps []playbookStep
 	if err := json.Unmarshal(pb.Steps, &steps); err != nil {
 		return nil
 	}
 	if playbookStepsQuarantine(steps) {
-		return fmt.Errorf("%q quarantines endpoints, so it only runs when a person starts it: remove its schedule and triggers, or the quarantine step", pb.Name)
+		return fmt.Errorf("%q quarantines endpoints, so only a person or a finding trigger may start it: remove its schedule and its event and webhook triggers, or the quarantine step", pb.Name)
 	}
 	return nil
 }

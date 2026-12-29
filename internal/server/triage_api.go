@@ -84,6 +84,21 @@ type createTriageRequest struct {
 	Assignee string `json:"assignee,omitempty"`
 	// Note is added to the item's timeline (a comment from the ticket).
 	Note string `json:"note,omitempty"`
+	// TicketState is a ServiceNow ticket's state, as the table stores it (6
+	// for a resolved incident). A ticket that becomes resolved, closed or
+	// cancelled resolves its item, unless somebody moved the item in mustra
+	// after that.
+	TicketState string `json:"ticket_state,omitempty"`
+	// TicketStateLabel is the state as people see it. It decides, so an
+	// instance that renumbered its states needs nothing set in mustra.
+	TicketStateLabel string `json:"ticket_state_label,omitempty"`
+	// TicketActive is the ticket's active flag, which decides when neither
+	// the label nor the value is one mustra knows.
+	TicketActive *bool `json:"ticket_active,omitempty"`
+	// TicketUpdatedAt is when the ticket was last changed (sys_updated_on),
+	// in UTC, as ServiceNow stores it or as RFC 3339. Left out, the time
+	// the request arrives.
+	TicketUpdatedAt string `json:"ticket_updated_at,omitempty"`
 }
 
 // triageItemResponse is what creating or updating an item answers.
@@ -109,11 +124,16 @@ func (s *Server) handleCreateTriage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("items from %q cannot be filed here", src), http.StatusBadRequest)
 		return
 	}
+	ticket, err := readTicketState(body)
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
 	it, created, err := s.openTriageItem(r.Context(), triageInput{
 		Source: src, ExternalRef: body.ExternalRef, ExternalNumber: body.ExternalNumber, ExternalURL: body.ExternalURL,
 		ExternalTable: body.ExternalTable, IntegrationID: body.IntegrationID, Title: body.Title, Description: body.Description,
 		Endpoint: triageEndpointRef{AgentID: body.AgentID, Hostname: body.Hostname, Serial: body.Serial},
-		Assignee: body.Assignee, Note: body.Note,
+		Assignee: body.Assignee, Note: body.Note, Ticket: ticket,
 	}, auth.CurrentUser(r.Context()).Username)
 	if err != nil {
 		writeHTTPError(w, err)

@@ -302,6 +302,9 @@ function renderWork() {
         ${item.assignee !== me.username ? '<button class="secondary" type="button" id="tw-take">Take it</button>' : ""}</div>
       <div class="tq-msg" id="tw-msg" role="status"></div>`);
   }
+  if (item.external_state) {
+    parts.push(`<div class="tq-meta">${escapeHtml(item.external_number || "The ticket")} is ${escapeHtml(item.external_state)} in ServiceNow, as of ${escapeHtml(fmtAgo(item.external_state_at))}.</div>`);
+  }
   if (item.source === "servicenow" && item.sync_state) {
     parts.push(`<div class="tq-sync ${escapeHtml(item.sync_state)}">${item.sync_state === "sent"
       ? `Resolution posted to ${escapeHtml(item.external_number || "the ticket")} ${escapeHtml(fmtAgo(item.sync_at))}.`

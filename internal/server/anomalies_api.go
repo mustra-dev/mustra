@@ -104,12 +104,30 @@ type anomalyDetailResponse struct {
 	Baseline anomaly.Baseline `json:"baseline"`
 	Band     anomaly.Band     `json:"band"`
 	Ready    bool             `json:"ready"`
+	// Parts are the quarters of the endpoint's own day that have enough
+	// history for a baseline of their own. One that is in use judges the
+	// values of its hours instead of Baseline.
+	Parts []anomalyPartView `json:"parts"`
+	// UTCOffsetSeconds is the endpoint's clock, as the parts were split by.
+	UTCOffsetSeconds int `json:"utc_offset_seconds"`
 	// Samples are the last day's five-minute values; Hours the hourly
 	// medians, lows and highs over the baseline window.
 	Samples []anomalyPoint      `json:"samples"`
 	Hours   []store.AnomalyHour `json:"hours"`
 	// Others are the endpoint's other open anomalies.
 	Others []anomalyView `json:"others"`
+}
+
+// anomalyPartView is one quarter of the endpoint's day.
+type anomalyPartView struct {
+	Part     string           `json:"part"` // night, morning, afternoon or evening
+	FromHour int              `json:"from_hour"`
+	ToHour   int              `json:"to_hour"`
+	Baseline anomaly.Baseline `json:"baseline"`
+	Band     anomaly.Band     `json:"band"`
+	// InUse is false while the part's own history does not fit its band, as
+	// with a job that runs one night a week; the whole day judges it then.
+	InUse bool `json:"in_use"`
 }
 
 func anomalyMetricViews(tuned map[string]anomaly.Metric, visible func(string) bool) []anomalyMetricView {
@@ -344,7 +362,7 @@ func (s *Server) handleGetAnomaly(w http.ResponseWriter, r *http.Request) {
 	}
 	m := metrics[a.Metric]
 	resp := anomalyDetailResponse{Anomaly: newAnomalyView(m, *a, suppressor(a.AgentID, a.Metric)),
-		Samples: []anomalyPoint{}, Others: []anomalyView{}}
+		Samples: []anomalyPoint{}, Others: []anomalyView{}, Parts: []anomalyPartView{}}
 	bs, err := s.store.ListAnomalyBaselines(ctx, a.AgentID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -357,6 +375,21 @@ func (s *Server) handleGetAnomaly(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.Ready = resp.Baseline.Ready()
 	resp.Band = m.Band(resp.Baseline)
+	parts, err := s.store.ListAnomalyParts(ctx, a.AgentID, false)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	for _, p := range parts {
+		if p.Metric != a.Metric {
+			continue
+		}
+		b := anomaly.Baseline{Median: p.Median, MAD: p.MAD, Hours: p.Hours}
+		from := int(p.Part) * anomaly.PartHours
+		resp.Parts = append(resp.Parts, anomalyPartView{Part: p.Part.String(), FromHour: from, ToHour: from + anomaly.PartHours,
+			Baseline: b, Band: m.Band(b), InUse: p.ActiveSince != nil})
+		resp.UTCOffsetSeconds = int(p.Offset.Seconds())
+	}
 	samples, err := s.store.ListAnomalySamples(ctx, now.Add(-24*time.Hour), a.AgentID, a.Metric)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

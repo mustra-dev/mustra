@@ -82,7 +82,7 @@ func (s *Server) loadSignals(ctx context.Context, force bool) {
 // event and records a finding for each that fires. It returns the id of
 // the first signal that matched, for the event row. Notification is on the
 // first hit per (signal, endpoint); later hits only raise the count.
-func (s *Server) matchSignals(ctx context.Context, agentID, kind string, fields map[string]string, summary string, count int) string {
+func (s *Server) matchSignals(ctx context.Context, agentID, kind string, fields map[string]string, summary string, count int, at time.Time) string {
 	s.loadSignals(ctx, false)
 	s.sigs.mu.RLock()
 	rules := s.sigs.byKind[kind]
@@ -114,6 +114,7 @@ func (s *Server) matchSignals(ctx context.Context, agentID, kind string, fields 
 			s.logger.Warn("signal fired", "signal", cs.Name, "host", hostname, "kind", kind, "event", summary)
 			s.notify(ctx, severity, "Threat Response", "Signal fired: "+cs.Name,
 				fmt.Sprintf("%s on %s: %s", kind, hostname, safeTruncate(summary, 200)), "/hunt#signals")
+			s.findingRaised(ctx, detectionFinding{Kind: "signal", RuleID: cs.ID, Name: cs.Name, Severity: cs.Severity, AgentID: agentID, At: at})
 		}
 	}
 	return first

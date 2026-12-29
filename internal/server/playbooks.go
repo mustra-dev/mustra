@@ -224,6 +224,12 @@ func (s *Server) namedPlaybookTargets(ctx context.Context, pb store.Playbook, id
 // no access checks of its own: Run now is checked against the caller, and
 // a schedule or trigger goes through launchUnattendedPlaybook.
 func (s *Server) launchPlaybookOn(ctx context.Context, pb store.Playbook, who string, only map[string]bool) (string, int, error) {
+	return s.launchPlaybookClaiming(ctx, pb, who, only, "playbook:"+pb.ID)
+}
+
+// launchPlaybookClaiming is launchPlaybookOn under a chosen claim: no
+// second run starts under the same one until this run ends.
+func (s *Server) launchPlaybookClaiming(ctx context.Context, pb store.Playbook, who string, only map[string]bool, claim string) (string, int, error) {
 	var steps []playbookStep
 	if err := json.Unmarshal(pb.Steps, &steps); err != nil || len(steps) == 0 {
 		return "", 0, fmt.Errorf("this playbook has no usable steps")
@@ -256,7 +262,7 @@ func (s *Server) launchPlaybookOn(ctx context.Context, pb store.Playbook, who st
 	// means the same endpoint gets it twice, concurrently. The claim is held
 	// until the walk finishes, which is why it is released by executePlaybook
 	// rather than here — this function returns as soon as the run exists.
-	if !s.runs.claim("playbook:" + pb.ID) {
+	if !s.runs.claim(claim) {
 		return "", 0, fmt.Errorf("%q is already running", pb.Name)
 	}
 
@@ -265,7 +271,7 @@ func (s *Server) launchPlaybookOn(ctx context.Context, pb store.Playbook, who st
 		ID: runID, PlaybookID: pb.ID, Name: pb.Name, Steps: pb.Steps,
 		TargetDesc: targetDesc, AgentCount: len(targets), TriggeredBy: who,
 	}); err != nil {
-		s.runs.release("playbook:" + pb.ID)
+		s.runs.release(claim)
 		return "", 0, err
 	}
 	// Also a deployment, sharing the run ID. Every per-endpoint action a
@@ -286,17 +292,17 @@ func (s *Server) launchPlaybookOn(ctx context.Context, pb store.Playbook, who st
 	s.logger.Info("playbook run starting", "playbook", pb.Name, "run_id", runID,
 		"steps", len(steps), "endpoints", len(targets), "by", who)
 
-	go s.executePlaybook(context.WithoutCancel(ctx), runID, pb.ID, pb.Name, steps, targets, who)
+	go s.executePlaybook(context.WithoutCancel(ctx), runID, claim, pb.Name, steps, targets, who)
 	return runID, len(targets), nil
 }
 
-func (s *Server) executePlaybook(ctx context.Context, runID, playbookID, name string,
+func (s *Server) executePlaybook(ctx context.Context, runID, claim, name string,
 	steps []playbookStep, targets []store.AgentRecord, who string) {
 
 	// Claimed in launchPlaybookOn, released here: the run is not finished
 	// until every endpoint has walked its steps, which is minutes or hours
 	// after the HTTP request returned.
-	defer s.runs.release("playbook:" + playbookID)
+	defer s.runs.release(claim)
 
 	var (
 		mu     sync.Mutex

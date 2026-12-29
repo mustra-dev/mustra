@@ -4,6 +4,25 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+A server update only; no agent update is needed. To let ServiceNow tickets move their items, add four
+lines to your business rule (see the Triage guide).
+
+### Added
+- **Scheduled YARA scans.** Run a scan once, daily or weekly on chosen endpoints, groups or every endpoint
+  you manage, under Threat Response → Rules. It respects maintenance windows and skips an endpoint that is
+  still running the last one. A deleted group is scanned nowhere.
+- **Run a playbook on the endpoint a finding is about**, for example to quarantine a machine where a YARA
+  rule matches. Off until you turn it on. It acts on that one endpoint, once per finding, with a cooldown
+  per endpoint, and turns itself off with a Guide item when it reaches its hourly limit of endpoints.
+  Approval policies and the permissions of the people who set it up apply each time.
+- **Anomalies know the time of day.** With about eight days of history, an endpoint's night, morning,
+  afternoon and evening are each judged against their own normal, on the endpoint's own clock. Until then,
+  and for parts of the day that vary too much, the single band is used as before.
+- **ServiceNow tickets move their triage items.** A ticket resolved, closed or cancelled in ServiceNow
+  resolves its item, unless somebody has moved the item in mustra since. The item's timeline says so.
+
 ## 1.13.0 — 2026-12-29
 
 Server 1.13.0 and agents 1.9.0. The entries that say so need the new agent; agents on 1.8.0 keep

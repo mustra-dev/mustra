@@ -249,6 +249,8 @@ type triageInput struct {
 	// Note is added to the timeline as the source's words: the comment a
 	// ServiceNow rule sends with an update, say.
 	Note string
+	// Ticket is the state of the ServiceNow ticket, when it was sent.
+	Ticket ticketState
 }
 
 // openTriageItem files an item, or updates the one the source already
@@ -274,6 +276,8 @@ func (s *Server) openTriageItem(ctx context.Context, in triageInput, actor strin
 		if err := checkServiceNowRef(in.ExternalRef, in.ExternalTable); err != nil {
 			return store.TriageItem{}, false, err
 		}
+	} else if in.Ticket != (ticketState{}) {
+		return store.TriageItem{}, false, httpError{400, "ticket_state, ticket_state_label, ticket_active and ticket_updated_at go with source servicenow"}
 	}
 	if in.Assignee = strings.TrimSpace(in.Assignee); in.Assignee != "" {
 		if u, err := s.store.GetUserByUsername(ctx, in.Assignee); err != nil || u == nil {
@@ -306,6 +310,7 @@ func (s *Server) openTriageItem(ctx context.Context, in triageInput, actor strin
 	if note := strings.TrimSpace(in.Note); note != "" {
 		s.triageNote(ctx, it.ID, "note", actor, safeTruncate(note, maxTriageNote), map[string]any{"from": in.Source})
 	}
+	it = s.applyTicketState(ctx, it, in.Ticket, actor)
 	action := "triage.update"
 	if created {
 		action = "triage.create"

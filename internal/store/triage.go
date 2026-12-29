@@ -52,11 +52,16 @@ type TriageItem struct {
 	SyncState string     `json:"sync_state,omitempty"`
 	SyncError string     `json:"sync_error,omitempty"`
 	SyncAt    *time.Time `json:"sync_at,omitempty"`
+	// ExternalState is the ticket's state as its source last sent it: open,
+	// resolved, closed or cancelled, or "" when it never sent one.
+	ExternalState   string     `json:"external_state,omitempty"`
+	ExternalStateAt *time.Time `json:"external_state_at,omitempty"`
 }
 
 const triageItemColumns = `t.id, t.source, t.external_ref, t.external_number, t.external_url, t.external_table, t.integration_id,
 	t.title, t.description, t.status, t.assignee, t.agent_id, coalesce(a.hostname, ''), t.ref_agent_id, t.ref_hostname, t.ref_serial,
-	t.endpoint_match, t.created_by, t.created_at, t.updated_at, t.resolved_at, t.resolved_by, t.sync_state, t.sync_error, t.sync_at`
+	t.endpoint_match, t.created_by, t.created_at, t.updated_at, t.resolved_at, t.resolved_by, t.sync_state, t.sync_error, t.sync_at,
+	t.external_state, t.external_state_at`
 
 const triageItemFrom = ` FROM triage_items t LEFT JOIN agents a ON a.agent_id = t.agent_id AND t.agent_id <> ''`
 
@@ -64,7 +69,8 @@ func scanTriageItem(row pgx.Row) (TriageItem, error) {
 	var t TriageItem
 	err := row.Scan(&t.ID, &t.Source, &t.ExternalRef, &t.ExternalNumber, &t.ExternalURL, &t.ExternalTable, &t.IntegrationID,
 		&t.Title, &t.Description, &t.Status, &t.Assignee, &t.AgentID, &t.Hostname, &t.RefAgentID, &t.RefHostname, &t.RefSerial,
-		&t.EndpointMatch, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt, &t.ResolvedAt, &t.ResolvedBy, &t.SyncState, &t.SyncError, &t.SyncAt)
+		&t.EndpointMatch, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt, &t.ResolvedAt, &t.ResolvedBy, &t.SyncState, &t.SyncError, &t.SyncAt,
+		&t.ExternalState, &t.ExternalStateAt)
 	return t, err
 }
 
@@ -200,6 +206,48 @@ func (s *Store) SetTriageSync(ctx context.Context, id, state, errText string) er
 	return nil
 }
 
+// SetTriageExternalState records the state a ticket was sent in and returns
+// the one before it. changed is false, and nothing is written, when the
+// state is the one already recorded or older than it: updates sent close
+// together can arrive in either order.
+func (s *Store) SetTriageExternalState(ctx context.Context, id, state string, at time.Time) (before string, changed bool, err error) {
+	err = s.pool.QueryRow(ctx, `
+WITH cur AS (SELECT id, external_state, external_state_at FROM triage_items WHERE id = $1 FOR UPDATE)
+UPDATE triage_items t SET external_state = $2, external_state_at = $3 FROM cur
+WHERE t.id = cur.id AND cur.external_state <> $2 AND (cur.external_state_at IS NULL OR cur.external_state_at <= $3)
+RETURNING cur.external_state`, id, state, at).Scan(&before)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Still in the same state at a later time: an older update that
+		// arrives after this one must not count.
+		if _, err := s.pool.Exec(ctx, `UPDATE triage_items SET external_state_at = $3
+WHERE id = $1 AND external_state = $2 AND external_state_at < $3`, id, state, at); err != nil {
+			return "", false, fmt.Errorf("record ticket state: %w", err)
+		}
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("record ticket state: %w", err)
+	}
+	return before, true, nil
+}
+
+// LastTriageStatusChange is when somebody last moved the item in mustra, who,
+// and from which status; nil when nobody has. Moves that came from the
+// item's own ticket do not count.
+func (s *Store) LastTriageStatusChange(ctx context.Context, itemID string) (at *time.Time, who, from string, err error) {
+	var when time.Time
+	err = s.pool.QueryRow(ctx, `SELECT created_at, author, coalesce(detail->>'from', '') FROM triage_notes
+WHERE item_id = $1 AND kind = 'status' AND detail->>'from_ticket' IS NULL
+ORDER BY created_at DESC LIMIT 1`, itemID).Scan(&when, &who, &from)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, "", "", nil
+	}
+	if err != nil {
+		return nil, "", "", fmt.Errorf("last triage status change: %w", err)
+	}
+	return &when, who, from, nil
+}
+
 // TouchTriageItem marks an item changed, for activity that is not a field
 // (a note, a fix), so the queue's ordering reflects it.
 func (s *Store) TouchTriageItem(ctx context.Context, id string) error {
@@ -211,7 +259,7 @@ func (s *Store) TouchTriageItem(ctx context.Context, id string) error {
 type TriageNote struct {
 	ID        string         `json:"id"`
 	ItemID    string         `json:"item_id"`
-	Kind      string         `json:"kind"` // note | created | updated | status | assignee | endpoint | fix | similar | sync
+	Kind      string         `json:"kind"` // note | created | updated | status | assignee | endpoint | fix | similar | sync | ticket
 	Author    string         `json:"author"`
 	Body      string         `json:"body"`
 	Detail    map[string]any `json:"detail,omitempty"`

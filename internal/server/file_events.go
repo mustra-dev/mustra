@@ -82,6 +82,7 @@ func (s *Server) handleFileEvents(ctx context.Context, batch proto.FileEventBatc
 
 	rows := make([]store.FileEvent, 0, len(batch.Events)+1)
 	hits := map[string][]string{} // ioc id -> paths it matched here
+	hitAt := map[string]time.Time{}
 	byID := map[string]store.IOC{}
 	for _, i := range iocs {
 		byID[i.ID] = i
@@ -96,13 +97,14 @@ func (s *Server) handleFileEvents(ctx context.Context, batch proto.FileEventBatc
 			if strings.Contains(lower, strings.ToLower(ioc.Value)) {
 				row.MatchedIOC = ioc.ID
 				hits[ioc.ID] = append(hits[ioc.ID], ev.Path)
+				hitAt[ioc.ID] = ev.At
 				break
 			}
 		}
-		if sig := s.matchSignals(ctx, batch.AgentID, "file", fileFields(ev), ev.Op+" "+ev.Path, 1); sig != "" && row.MatchedIOC == "" {
+		if sig := s.matchSignals(ctx, batch.AgentID, "file", fileFields(ev), ev.Op+" "+ev.Path, 1, ev.At); sig != "" && row.MatchedIOC == "" {
 			row.MatchedIOC = sig
 		}
-		if rule := s.matchSigmaRules(ctx, batch.AgentID, fileSigmaEvent(ev), ev.Op+" "+ev.Path, 1); rule != "" && row.MatchedIOC == "" {
+		if rule := s.matchSigmaRules(ctx, batch.AgentID, fileSigmaEvent(ev), ev.Op+" "+ev.Path, 1, ev.At); rule != "" && row.MatchedIOC == "" {
 			row.MatchedIOC = rule
 		}
 		row.Labels, _, _ = s.labelChange(ctx, batch.AgentID, ev.Path, ev.Op, ev.At)
@@ -137,7 +139,7 @@ func (s *Server) handleFileEvents(ctx context.Context, batch proto.FileEventBatc
 	hostname := s.hostnameFor(ctx, batch.AgentID)
 	for iocID, paths := range hits {
 		ioc := byID[iocID]
-		newHere := false
+		newPath := ""
 		for _, path := range paths {
 			isNew, err := s.store.RecordIOCFinding(ctx, store.IOCFinding{
 				ID: idgen.New("ioc-f-"), IOCID: iocID, AgentID: batch.AgentID,
@@ -148,9 +150,11 @@ func (s *Server) handleFileEvents(ctx context.Context, batch proto.FileEventBatc
 				s.logger.Warn("could not record a real-time finding", "ioc", ioc.Name, "error", err)
 				continue
 			}
-			newHere = newHere || isNew
+			if isNew && newPath == "" {
+				newPath = path
+			}
 		}
-		if !newHere {
+		if newPath == "" {
 			continue
 		}
 		severity := ioc.Severity
@@ -163,6 +167,8 @@ func (s *Server) handleFileEvents(ctx context.Context, batch proto.FileEventBatc
 			"Indicator seen as it happened: "+ioc.Name,
 			fmt.Sprintf("%s on %s, within seconds of the write.",
 				summariseCount(paths, "paths"), hostname), "/hunt#findings")
+		s.findingRaised(ctx, detectionFinding{Kind: "indicator", RuleID: ioc.ID, Name: ioc.Name, Severity: ioc.Severity,
+			AgentID: batch.AgentID, Value: newPath, At: hitAt[iocID]})
 	}
 
 	return nil

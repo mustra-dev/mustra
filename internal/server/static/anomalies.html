@@ -204,6 +204,7 @@ function renderRanked() {
   el.innerHTML = `<div class="panel">
     <div class="panel-header"><h2>Ranked across the fleet</h2><span class="scan-status">${escapeHtml(rows.length)} pattern(s)</span></div>
     <p class="hint">Each endpoint is judged against its own last two weeks: the median of its hourly values, give or take four robust standard deviations.
+      A quarter of its own day (night, morning, afternoon, evening) with enough regular history has a band of its own.
       An anomaly opens when a value stays outside that band for ${escapeHtml(Math.round(data.sustain_minutes / 60))} hours and closes an hour after it settles back${tunedLabels()}.
       The same metric moving the same way on several endpoints is one row, ranked by severity times the endpoints showing it.
       A new endpoint is learning for its first ${escapeHtml(data.min_hours)} hours and is never anomalous meanwhile.</p>
@@ -367,7 +368,7 @@ async function renderDetail(id) {
       <div><span>${open ? "Since" : "Lasted"}</span><strong>${escapeHtml(open ? fmtTime(a.started_at) : duration(a.started_at, a.ended_at))}</strong></div>
       <div><span>${open ? "Now (hour median)" : "Ended"}</span><strong>${escapeHtml(open ? fmtVal(a.value, a.unit) : fmtTime(a.ended_at))}</strong></div>
       <div><span>Peak</span><strong>${escapeHtml(fmtVal(a.peak_value, a.unit))}</strong></div>
-      <div><span>Normal when it opened</span><strong>${escapeHtml(band(a))}</strong></div>
+      <div><span>Normal when it opened</span><strong>${escapeHtml(band(a))}${a.baseline_part ? ` <span class="sub">(its ${escapeHtml(a.baseline_part)})</span>` : ""}</strong></div>
       <div><span>Deviation at peak</span><strong>${escapeHtml(Math.round(a.peak_z * 10) / 10)}σ</strong></div>
       <div><span>State</span><strong>${a.suppressed ? "suppressed" : a.acknowledged_at ? "acknowledged" : open ? "open" : a.no_data ? "closed: stopped reporting" : "closed"}</strong></div>
     </div>
@@ -417,7 +418,24 @@ function drawChart(d) {
   if (pts.length === 0) { el.innerHTML = `<div class="empty">No values in this range.</div>`; return; }
   const b = d.ready ? d.band : { lo: a.band_lo, hi: a.band_hi, inner_lo: a.band_lo, inner_hi: a.band_hi };
   const med = d.ready ? d.baseline.median : a.baseline_median;
-  let vmin = Math.min(b.lo, ...pts.map(p => p.lo ?? p.v)), vmax = Math.max(b.hi, ...pts.map(p => p.hi ?? p.v));
+  // Each stretch of the chart has the band that judges its hours: the part
+  // of the endpoint's own day when that is in use, else the whole day's.
+  const parts = d.ready ? d.parts.filter(p => p.in_use) : [];
+  const judge = t => {
+    const h = new Date(t + d.utc_offset_seconds * 1000).getUTCHours();
+    const p = parts.find(p => h >= p.from_hour && h < p.to_hour);
+    return p ? { ...p.band, med: p.baseline.median } : { ...b, med };
+  };
+  const spans = [];
+  if (parts.length) {
+    const first = pts[0].t, last = Math.max(pts[pts.length - 1].t, first + 1), quarter = 6 * 3600e3, off = d.utc_offset_seconds * 1000;
+    for (let t = first; t < last;) {
+      const next = Math.min(last, (Math.floor((t + off) / quarter) + 1) * quarter - off);
+      spans.push({ from: t, to: next, ...judge(t) });
+      t = next;
+    }
+  } else spans.push({ from: pts[0].t, to: Infinity, ...b, med });
+  let vmin = Math.min(...spans.map(s => s.lo), ...pts.map(p => p.lo ?? p.v)), vmax = Math.max(...spans.map(s => s.hi), ...pts.map(p => p.hi ?? p.v));
   if (a.unit === "%") { vmin = Math.max(0, vmin); vmax = Math.min(100, vmax); }
   if (vmax - vmin < 1) vmax = vmin + 1;
   const pad = (vmax - vmin) * 0.06; vmin = Math.max(0, vmin - pad); vmax += pad;
@@ -428,21 +446,28 @@ function drawChart(d) {
     ? `<path class="an-range" d="${pts.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.hi).toFixed(1)}`).join("")}${[...pts].reverse().map(p => `L${x(p.t).toFixed(1)},${y(p.lo).toFixed(1)}`).join("")}Z"/>` : "";
   const start = new Date(a.started_at).getTime();
   const startMark = start >= t0 && start <= t1 ? `<line class="an-start" x1="${x(start).toFixed(1)}" x2="${x(start).toFixed(1)}" y1="0" y2="${H}"/>` : "";
-  const outs = pts.filter(p => p.v > b.hi || p.v < b.lo).map(p => `<circle class="an-out" cx="${x(p.t).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="2"/>`).join("");
+  const outs = pts.filter(p => { const j = judge(p.t); return p.v > j.hi || p.v < j.lo; }).map(p => `<circle class="an-out" cx="${x(p.t).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="2"/>`).join("");
   const step = W / pts.length;
   const hits = pts.map(p => `<rect class="an-hit" x="${(x(p.t) - step / 2).toFixed(1)}" y="0" width="${step.toFixed(1)}" height="${H}" data-hint="${escapeHtml(fmtTime(new Date(p.t).toISOString()) + ": " + fmtVal(p.v, a.unit) + (p.lo != null ? ` (hour ${fmtVal(p.lo, a.unit)}–${fmtVal(p.hi, a.unit)})` : ""))}"/>`).join("");
+  const bands = spans.map(s => {
+    const x0 = x(s.from).toFixed(1), x1 = x(Math.min(s.to, t1)).toFixed(1), w = (x1 - x0).toFixed(1);
+    return `<rect class="an-band" x="${x0}" width="${w}" y="${y(s.hi).toFixed(1)}" height="${Math.max(0, y(s.lo) - y(s.hi)).toFixed(1)}"/>
+        <path class="an-inner" d="M${x0},${y(s.inner_hi).toFixed(1)}H${x1}M${x0},${y(s.inner_lo).toFixed(1)}H${x1}"/>
+        <line class="an-median" x1="${x0}" x2="${x1}" y1="${y(s.med).toFixed(1)}" y2="${y(s.med).toFixed(1)}"/>`;
+  }).join("");
+  const label = parts.length ? "against the normal band of each part of its day"
+    : `against its normal band ${fmtVal(b.lo, a.unit)} to ${fmtVal(b.hi, a.unit)}`;
   el.innerHTML = `<div class="chart">
       <div class="yaxis"><span>${escapeHtml(fmtVal(vmax, a.unit))}</span><span>${escapeHtml(fmtVal((vmax + vmin) / 2, a.unit))}</span><span>${escapeHtml(fmtVal(vmin, a.unit))}</span></div>
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${escapeHtml(a.metric_label)} on ${escapeHtml(a.hostname)} against its normal band ${escapeHtml(fmtVal(b.lo, a.unit))} to ${escapeHtml(fmtVal(b.hi, a.unit))}">
-        <rect class="an-band" x="0" width="${W}" y="${y(b.hi).toFixed(1)}" height="${Math.max(0, y(b.lo) - y(b.hi)).toFixed(1)}"/>
-        <rect class="an-inner" x="0" width="${W}" y="${y(b.inner_hi).toFixed(1)}" height="${Math.max(0, y(b.inner_lo) - y(b.inner_hi)).toFixed(1)}"/>
-        <line class="an-median" x1="0" x2="${W}" y1="${y(med).toFixed(1)}" y2="${y(med).toFixed(1)}"/>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${escapeHtml(a.metric_label)} on ${escapeHtml(a.hostname)} ${escapeHtml(label)}">
+        ${bands}
         ${range}${startMark}<path class="an-line" d="${line}"/>${outs}${hits}
       </svg>
       <div class="xaxis"><span>${escapeHtml(fmtTime(new Date(t0).toISOString()))}</span><span>${escapeHtml(fmtTime(new Date(t1).toISOString()))}</span></div>
     </div>
     <div class="legend"><span><i class="k-line"></i>${chartRange === "day" ? "five-minute values" : "hourly median, with the hour's low and high"}</span>
       <span><i class="k-band"></i>normal band (dashed: where it must settle to close)</span><span><i class="k-out"></i>outside the band</span>
+      ${parts.length ? `<span>The band follows the endpoint's own clock: ${escapeHtml(parts.map(p => p.part).join(", "))} judged separately.</span>` : ""}
       ${d.ready ? "" : `<span>Baseline still learning (${escapeHtml(d.baseline.hours)} of ${escapeHtml(data.min_hours)} hours): the band shown is the one the anomaly opened on.</span>`}</div>`;
   attachVizTooltips(el);
 }

@@ -563,6 +563,10 @@ var routeDocs = map[string]routeDoc{
 	"DELETE /api/hunt/rules/{id}":             {Status: 204, Errors: []int{404, 500}},
 	"POST /api/hunt/rules/scan":               {Body: yaraScanRequest{}, Resp: yaraScanResponse{}, Errors: []int{400, 500}},
 	"GET /api/hunt/rule-scans":                {Query: []queryParam{{Name: "limit", Type: "integer", Desc: "at most this many (default 100, at most 500)"}}, Resp: listYaraScansResponse{}, Errors: []int{500}},
+	"GET /api/hunt/rule-schedules":            {Resp: listYaraSchedulesResponse{}, Errors: []int{500}},
+	"POST /api/hunt/rule-schedules":           {Body: store.YaraSchedule{}, Resp: store.YaraSchedule{}, Errors: []int{400, 404, 500}},
+	"PUT /api/hunt/rule-schedules/{id}":       {Body: store.YaraSchedule{}, Resp: store.YaraSchedule{}, Errors: []int{400, 404, 500}},
+	"DELETE /api/hunt/rule-schedules/{id}":    {Status: 204, Errors: []int{404, 500}},
 	"POST /api/hunt/rule-scans/{id}/cancel":   {NoBody: true, Resp: cancelYaraScanResponse{}, Errors: []int{404, 409, 500, 502, 504}},
 	"GET /api/hunt/rule-findings":             {Query: []queryParam{{Name: "rule_id", Type: "string", Desc: "only this rule's findings"}, {Name: "limit", Type: "integer", Desc: "at most this many (default 500)"}}, Resp: listRuleFindingsResponse{}, Errors: []int{500}},
 	"POST /api/hunt/rule-findings/{id}/ack":   {Body: ackRuleFindingRequest{}, BodyOptional: true, Status: 204, Errors: []int{400, 404, 500}},
@@ -686,8 +690,8 @@ var routeDocs = map[string]routeDoc{
 
 	// playbook-triggers
 	"GET /api/playbook-triggers":         {Resp: listPlaybookTriggersResponse{}, Errors: []int{500}},
-	"POST /api/playbook-triggers":        {Body: store.PlaybookTrigger{}, Resp: store.PlaybookTrigger{}, Errors: []int{400, 404, 500}},
-	"PUT /api/playbook-triggers/{id}":    {Body: store.PlaybookTrigger{}, Resp: store.PlaybookTrigger{}, Errors: []int{400, 404, 500}},
+	"POST /api/playbook-triggers":        {Body: store.PlaybookTrigger{}, Resp: store.PlaybookTrigger{}, Errors: []int{400, 403, 404, 500}},
+	"PUT /api/playbook-triggers/{id}":    {Body: store.PlaybookTrigger{}, Resp: store.PlaybookTrigger{}, Errors: []int{400, 403, 404, 500}},
 	"DELETE /api/playbook-triggers/{id}": {Status: 204, Errors: []int{500}},
 
 	// playbooks
