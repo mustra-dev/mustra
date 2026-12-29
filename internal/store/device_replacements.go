@@ -49,6 +49,42 @@ type DeviceReplacementItem struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// DeviceReplacementOptions is what a device replacement does besides
+// installing software. Everything is off unless asked for.
+type DeviceReplacementOptions struct {
+	// CarryGroups adds the new endpoint to the manual (static) computer
+	// groups the old one is in. Groups with rules are never changed. Needs
+	// groups.manage.
+	CarryGroups bool `json:"carry_groups,omitempty"`
+	// CarryAttributes copies the old endpoint's owner and location. A value
+	// the new endpoint already has is kept. Needs groups.manage.
+	CarryAttributes bool `json:"carry_attributes,omitempty"`
+	// CarryRequests grants the new endpoint the Self Service requests that
+	// are approved, and not revoked, for the old one.
+	CarryRequests bool `json:"carry_requests,omitempty"`
+	// RetireOld retires the old endpoint once the job has completed. A job
+	// that ends any other way leaves it alone.
+	RetireOld bool `json:"retire_old,omitempty"`
+	// OldLifecycleState is set as the old endpoint's lifecycle_state
+	// attribute once the job has completed: one of that attribute's options,
+	// such as "spare". Needs groups.manage.
+	OldLifecycleState string `json:"old_lifecycle_state,omitempty"`
+}
+
+// DeviceReplacementOptionResult is what became of one thing a device
+// replacement did besides installing software.
+type DeviceReplacementOptionResult struct {
+	// Kind is group, attribute, request, lifecycle_state or retire.
+	Kind string `json:"kind"`
+	// Name is the group, attribute or package, or the state set.
+	Name string `json:"name,omitempty"`
+	// Status is pending, done, kept (the new endpoint had it already),
+	// nothing (the old endpoint had none), skipped (the job did not
+	// complete), refused (outside the requester's rights) or failed.
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
 // DeviceReplacement is one device replacement job: the software of an old
 // endpoint, installed on the endpoint that replaces it.
 type DeviceReplacement struct {
@@ -69,8 +105,14 @@ type DeviceReplacement struct {
 	Items          []DeviceReplacementItem    `json:"items"`
 	AlreadyPresent []DeviceReplacementProduct `json:"already_present"`
 	NoMatch        []DeviceReplacementProduct `json:"no_match"`
-	CreatedAt      time.Time                  `json:"created_at"`
-	FinishedAt     *time.Time                 `json:"finished_at,omitempty"`
+	// Options is what the job was asked to do besides installing software,
+	// and OptionResults what became of it.
+	Options       DeviceReplacementOptions        `json:"options"`
+	OptionResults []DeviceReplacementOptionResult `json:"option_results"`
+	// RequestedToken is the API token that started the job, "" for a person.
+	RequestedToken string     `json:"-"`
+	CreatedAt      time.Time  `json:"created_at"`
+	FinishedAt     *time.Time `json:"finished_at,omitempty"`
 	// NoteStatus is what became of the report to the ticket: "" (no
 	// ticket), "pending", "posted", "failed", "not_configured" or "skipped"
 	// (a ticket reference that is not a ServiceNow one).
@@ -81,14 +123,15 @@ type DeviceReplacement struct {
 
 const deviceReplacementColumns = `id, old_agent_id, old_hostname, old_os, new_agent_id, new_hostname, new_os,
        ticket, allow_cross_os, requested_by, source, items, already_present, no_match,
-       created_at, finished_at, note_status, note_detail, noted_at`
+       created_at, finished_at, note_status, note_detail, noted_at, options, option_results, requested_token`
 
 func scanDeviceReplacement(row pgx.Row) (*DeviceReplacement, error) {
 	var d DeviceReplacement
-	var items, present, noMatch []byte
+	var items, present, noMatch, options, results []byte
 	if err := row.Scan(&d.ID, &d.OldAgentID, &d.OldHostname, &d.OldOS, &d.NewAgentID, &d.NewHostname, &d.NewOS,
 		&d.Ticket, &d.AllowCrossOS, &d.RequestedBy, &d.Source, &items, &present, &noMatch,
-		&d.CreatedAt, &d.FinishedAt, &d.NoteStatus, &d.NoteDetail, &d.NotedAt); err != nil {
+		&d.CreatedAt, &d.FinishedAt, &d.NoteStatus, &d.NoteDetail, &d.NotedAt,
+		&options, &results, &d.RequestedToken); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(items, &d.Items); err != nil {
@@ -99,6 +142,15 @@ func scanDeviceReplacement(row pgx.Row) (*DeviceReplacement, error) {
 	}
 	if err := json.Unmarshal(noMatch, &d.NoMatch); err != nil {
 		return nil, fmt.Errorf("device replacement %s no match: %w", d.ID, err)
+	}
+	if err := json.Unmarshal(options, &d.Options); err != nil {
+		return nil, fmt.Errorf("device replacement %s options: %w", d.ID, err)
+	}
+	if err := json.Unmarshal(results, &d.OptionResults); err != nil {
+		return nil, fmt.Errorf("device replacement %s option results: %w", d.ID, err)
+	}
+	if d.OptionResults == nil {
+		d.OptionResults = []DeviceReplacementOptionResult{}
 	}
 	if d.Items == nil {
 		d.Items = []DeviceReplacementItem{}
@@ -133,12 +185,22 @@ func (s *Store) CreateDeviceReplacement(ctx context.Context, d DeviceReplacement
 	if err != nil {
 		return err
 	}
+	options, err := json.Marshal(d.Options)
+	if err != nil {
+		return err
+	}
+	results, err := marshalList(d.OptionResults)
+	if err != nil {
+		return err
+	}
 	_, err = s.pool.Exec(ctx, `
 INSERT INTO device_replacements (id, old_agent_id, old_hostname, old_os, new_agent_id, new_hostname, new_os,
-  ticket, allow_cross_os, requested_by, source, items, already_present, no_match, note_status)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+  ticket, allow_cross_os, requested_by, source, items, already_present, no_match, note_status,
+  options, option_results, requested_token)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 		d.ID, d.OldAgentID, d.OldHostname, d.OldOS, d.NewAgentID, d.NewHostname, d.NewOS,
-		d.Ticket, d.AllowCrossOS, d.RequestedBy, d.Source, items, present, noMatch, d.NoteStatus)
+		d.Ticket, d.AllowCrossOS, d.RequestedBy, d.Source, items, present, noMatch, d.NoteStatus,
+		options, results, d.RequestedToken)
 	if err != nil {
 		return fmt.Errorf("create device replacement: %w", err)
 	}
@@ -152,6 +214,16 @@ func (s *Store) SetDeviceReplacementItems(ctx context.Context, id string, items 
 		return err
 	}
 	_, err = s.pool.Exec(ctx, `UPDATE device_replacements SET items = $2 WHERE id = $1 AND finished_at IS NULL`, id, raw)
+	return err
+}
+
+// SetDeviceReplacementOptionResults stores what a running job carried over.
+func (s *Store) SetDeviceReplacementOptionResults(ctx context.Context, id string, results []DeviceReplacementOptionResult) error {
+	raw, err := marshalList(results)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `UPDATE device_replacements SET option_results = $2 WHERE id = $1 AND finished_at IS NULL`, id, raw)
 	return err
 }
 
@@ -187,16 +259,20 @@ WHERE ($2 = false OR finished_at IS NULL) ORDER BY created_at DESC LIMIT $1`, li
 	return out, rows.Err()
 }
 
-// FinishDeviceReplacement stores a job's final item results and marks it
+// FinishDeviceReplacement stores a job's final results and marks it
 // finished. It reports false when the job had already been finished, so
 // of two servers sweeping the same job only one reports it to its ticket.
-func (s *Store) FinishDeviceReplacement(ctx context.Context, id string, items []DeviceReplacementItem, noteStatus string) (bool, error) {
+func (s *Store) FinishDeviceReplacement(ctx context.Context, id string, items []DeviceReplacementItem, results []DeviceReplacementOptionResult, noteStatus string) (bool, error) {
 	raw, err := marshalList(items)
 	if err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE device_replacements SET items = $2, finished_at = now(), note_status = $3
-WHERE id = $1 AND finished_at IS NULL`, id, raw, noteStatus)
+	rawResults, err := marshalList(results)
+	if err != nil {
+		return false, err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE device_replacements SET items = $2, finished_at = now(), note_status = $3, option_results = $4
+WHERE id = $1 AND finished_at IS NULL`, id, raw, noteStatus, rawResults)
 	if err != nil {
 		return false, fmt.Errorf("finish device replacement: %w", err)
 	}

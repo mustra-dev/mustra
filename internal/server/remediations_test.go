@@ -1,8 +1,9 @@
 package server
 
 import (
-	"github.com/mustra-dev/mustra/internal/store"
+	"encoding/json"
 	"log/slog"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -10,7 +11,9 @@ import (
 	"testing/fstest"
 
 	"github.com/mustra-dev/mustra/internal/deploy"
+	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // The starting set the gallery promises. An entry can be added without
@@ -194,11 +197,47 @@ func TestRemediationStateMarksEditedPackages(t *testing.T) {
 		{"behind and edited", store.RemediationImport{Version: 1, PackageID: "sw-1"}, "1-ours", true, true},
 		// Their own version carries the label the gallery is about to use.
 		{"same label as the update", store.RemediationImport{Version: 1, PackageID: "sw-1"}, "2", true, true},
+		{"current, their label was taken", store.RemediationImport{Version: 2, PackageID: "sw-1"}, "2-gallery", false, false},
 		{"package deleted", store.RemediationImport{Version: 2}, "", true, false},
 	} {
 		got := remediationStateOf(c.imp, 2, c.published)
 		if got.UpdateAvailable != c.update || got.Edited != c.editedW {
 			t.Errorf("%s: %+v", c.name, got)
 		}
+	}
+}
+
+// An imported playbook follows the package's latest version, so an update
+// must leave it with exactly the inputs that version takes.
+func TestRemediationStepsFollowTheNewInputs(t *testing.T) {
+	def := proto.DeployDefinition{Parameters: []proto.DeployParameter{
+		{Name: "service", Type: "text", Required: true}, {Name: "wait", Type: "numeric", Required: true, Default: "5"}, {Name: "reason", Type: "text", Required: true}},
+		Variants: []proto.DeployVariant{{OS: "linux", Actions: map[string]proto.DeployAction{"run": {}}}}}
+	pb := &store.Playbook{OS: "linux", Steps: json.RawMessage(`[
+		{"id":"a","kind":"package","package_id":"sw-1","follow_latest":true,"operation":"run","params":{"service":"cron","gone":"x"}},
+		{"id":"b","kind":"package","package_id":"sw-2","follow_latest":true,"operation":"run","params":{"gone":"kept"}},
+		{"id":"c","kind":"package","package_id":"sw-1","revision_id":"rev-1","operation":"run","params":{"gone":"kept"}}]`)}
+	steps, missing, err := remediationSteps(def, pb, "sw-1", nil)
+	if err != nil || steps != nil || strings.Join(missing, ",") != "reason" {
+		t.Fatalf("missing input: %s %v %v", steps, missing, err)
+	}
+	raw, missing, err := remediationSteps(def, pb, "sw-1", map[string]string{"reason": "stuck"})
+	if err != nil || len(missing) != 0 {
+		t.Fatalf("with the input: %v %v", missing, err)
+	}
+	var got []playbookStep
+	if err := json.Unmarshal(raw, &got); err != nil || len(got) != 3 {
+		t.Fatal(err, len(got))
+	}
+	if !maps.Equal(got[0].Params, map[string]string{"service": "cron", "reason": "stuck"}) {
+		t.Errorf("inputs: %v", got[0].Params)
+	}
+	for _, st := range got[1:] {
+		if st.Params["gone"] != "kept" {
+			t.Errorf("step %s is not this package's latest version, but was changed: %v", st.ID, st.Params)
+		}
+	}
+	if _, _, err := remediationSteps(def, pb, "sw-1", map[string]string{"reason": "stuck", "wait": "soon"}); err == nil {
+		t.Error("a value its type does not allow was accepted")
 	}
 }

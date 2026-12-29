@@ -22,7 +22,7 @@ A playbook runs several steps in order on a group of endpoints: tell people, pat
    - **Quarantine or release**: cut each endpoint off the network (or release it), then wait until it reports the outcome. An endpoint already in that state counts as done. See the note below.
 3. For each step, choose what happens if it fails on an endpoint: stop that endpoint's run, or carry on.
 4. Use **↑** and **↓** to reorder steps.
-5. Set the schedule (**Daily** or **Weekly**, with a time), or leave the playbook disabled to run it only by hand.
+5. Set the schedule (**Daily** or **Weekly**, with a time), or leave the playbook disabled to run it only by hand. **Wake offline endpoints first** wakes sleeping targets with [Wake-on-LAN](wake-on-lan.md) and starts the run that many minutes later.
 6. Choose **Save playbook**.
 
 **Load the patch-and-reboot example** fills in a typical playbook to start from.
@@ -36,7 +36,9 @@ A playbook with a **Quarantine or release** step only runs when a person starts 
 - **Import** creates an action package and a one-step playbook that runs it. Choose the computer group it targets and any inputs it needs (for example the service to restart). Nothing runs until somebody runs the playbook, and you can edit both like your own.
 - **Run…** opens the deploy window on that package, so you choose the endpoints or groups, the inputs, and whether to run now or on a schedule.
 
-Approval policies, management rights and the audit trail apply to both. When a newer version of a fix ships with mustra, its card offers **Update**, which publishes the new version to the package; the imported playbook runs it from then on. If somebody published their own version of the package in the meantime, the card says so, and **Update** and **Run…** ask before the gallery's version replaces it. Theirs stays in the package's versions.
+Approval policies, management rights and the audit trail apply to both. When a newer version of a fix ships with mustra, its card offers **Update**, which publishes the new version to the package; the imported playbook runs it from then on. If somebody published their own version of the package in the meantime, the card says so, and **Update** and **Run…** ask before the gallery's version replaces it. Theirs stays in the package's versions. If the new version needs an input the imported playbook has no value for, **Update** asks for it.
+
+To fix one endpoint, open its page and choose **Deploy → Remediation…**. The gallery opens on fixes for its platform, and **Run…** has the endpoint selected.
 
 ## Run it now
 

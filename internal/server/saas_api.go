@@ -55,6 +55,16 @@ type saasSettings struct {
 	// package's: one packed and hosted elsewhere. An uploaded package's ID
 	// wins.
 	ExtensionID string `json:"extension_id"`
+	// ScoreAlerts tells you when an app's score falls, across the fleet or
+	// at one site; on unless turned off. Left out of a PUT, this and the two
+	// below keep their current values.
+	ScoreAlerts *bool `json:"score_alerts"`
+	// ScoreDrop is how many points below its score over the week before
+	// counts as fallen, 5-80; default 20. It clears after winning half back.
+	ScoreDrop int `json:"score_drop"`
+	// MinPageLoads is how many page loads the last hour needs, from at least
+	// two endpoints, to be judged at all, 10-100000; default 30.
+	MinPageLoads int `json:"min_page_loads"`
 }
 
 func (s *Server) saasSettings(ctx context.Context) saasSettings {
@@ -67,6 +77,16 @@ func (s *Server) saasSettings(ctx context.Context) saasSettings {
 	}
 	if t.RetentionDays > saasRetentionMax {
 		t.RetentionDays = saasRetentionMax
+	}
+	if t.ScoreAlerts == nil {
+		on := true
+		t.ScoreAlerts = &on
+	}
+	if t.ScoreDrop < saasScoreDropMin || t.ScoreDrop > saasScoreDropMax {
+		t.ScoreDrop = saasScoreDropDefault
+	}
+	if t.MinPageLoads < saasMinLoadsMin || t.MinPageLoads > saasMinLoadsMax {
+		t.MinPageLoads = saasMinLoadsDefault
 	}
 	return t
 }
@@ -352,6 +372,26 @@ func (s *Server) handlePutSaaSSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "extension_id must be a 32-letter extension ID (letters a to p)", http.StatusBadRequest)
 		return
 	}
+	// A client from before score alerts existed does not send them, and
+	// must not switch them off by saving something else.
+	cur := s.saasSettings(r.Context())
+	if t.ScoreAlerts == nil {
+		t.ScoreAlerts = cur.ScoreAlerts
+	}
+	if t.ScoreDrop == 0 {
+		t.ScoreDrop = cur.ScoreDrop
+	}
+	if t.MinPageLoads == 0 {
+		t.MinPageLoads = cur.MinPageLoads
+	}
+	if t.ScoreDrop < saasScoreDropMin || t.ScoreDrop > saasScoreDropMax {
+		http.Error(w, fmt.Sprintf("score_drop must be %d-%d", saasScoreDropMin, saasScoreDropMax), http.StatusBadRequest)
+		return
+	}
+	if t.MinPageLoads < saasMinLoadsMin || t.MinPageLoads > saasMinLoadsMax {
+		http.Error(w, fmt.Sprintf("min_page_loads must be %d-%d", saasMinLoadsMin, saasMinLoadsMax), http.StatusBadRequest)
+		return
+	}
 	raw, _ := json.Marshal(t)
 	actor := auth.CurrentUser(r.Context()).Username
 	if err := s.store.SetSetting(r.Context(), settingSaaS, string(raw), actor); err != nil {
@@ -359,7 +399,8 @@ func (s *Server) handlePutSaaSSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r.Context(), auditEvent{Action: "saas.settings", Actor: actor, Target: "SaaS experience monitoring", Severity: "notice",
-		Detail: map[string]any{"enabled": t.Enabled, "retention_days": t.RetentionDays, "extension_id": t.ExtensionID}})
+		Detail: map[string]any{"enabled": t.Enabled, "retention_days": t.RetentionDays, "extension_id": t.ExtensionID,
+			"score_alerts": *t.ScoreAlerts, "score_drop": t.ScoreDrop, "min_page_loads": t.MinPageLoads}})
 	s.handleGetSaaSSettings(w, r)
 }
 

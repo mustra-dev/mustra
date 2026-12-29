@@ -34,10 +34,8 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## AI clients (MCP)
 
 - [ ] OAuth 2.1 sign-in for the MCP endpoint, so ChatGPT's connectors and Claude's custom connectors (which do not send a bearer token) can connect without a bridge.
-- [ ] A tool that asks endpoints a live question (Interact) within a time and row budget; today only cached sensor answers are offered.
 - [ ] Stream the assistant's answer as it is written, rather than waiting for the whole turn.
 - [ ] Keep assistant conversations across page loads, per user, with a retention limit.
-- [ ] A cost or token count per assistant answer.
 - [ ] Amazon Bedrock and Vertex AI connections, which sign requests rather than sending a key.
 
 ## Custom sensors
@@ -63,8 +61,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Device replacement
 
 - [ ] Match products to packages across operating systems by vendor and name when replacing a Windows laptop with a Mac (or back): today a package matches only through a variant for the old endpoint's OS.
-- [ ] Copy what is not software as well: the old endpoint's computer-group memberships, attributes (owner, location) and Self Service grants.
-- [ ] Retire the old endpoint, or set its lifecycle state, when the job finishes.
+- [ ] Retire an old endpoint that is still online when its job completes once it has gone offline: today it returns to management at its next report, and the job says so.
 
 ## Sensor examples
 
@@ -143,8 +140,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Remediation gallery
 
 - [ ] Run each fix on real Windows, Linux (Debian/Ubuntu, RHEL-family, with systemd-networkd and NetworkManager) and macOS endpoints and record the result. The scripts were parse-checked (PowerShell) and linted (shellcheck) while writing them; the tests check their conventions, not their behaviour on those platforms.
-- [ ] Offer a fix from where the problem shows: a "Run a remediation" action on the endpoint page (pre-selecting the endpoint in the deploy window through `?agents=`) and from Guide items such as low disk space.
-- [ ] A gallery update that adds a required input leaves an imported playbook without a value for it; its next run is refused at the step. Ask for the new input when updating.
+- [ ] Offer a fix from Guide items such as low disk space, as the endpoint page now does.
 
 ## Triage queue
 
@@ -174,9 +170,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Crash and service-restart counts as metrics. Agents report no crash events (Windows Error Reporting, systemd-coredump, macOS diagnostic reports) and only the services' state now, not how often they restarted; both need agent collection and a sensor catalog entry.
 - [ ] Time-of-day baselines, so a workstation idle at night and busy by day has a band per part of the day rather than one wide band for both.
-- [ ] A Guide observation, a playbook trigger and an integration event when a fleet pattern opens.
 - [ ] Open anomalies on the endpoint page, and in the triage queue once it exists (link by `/anomalies?id=`).
-- [ ] Per-metric tuning (band width, sustain time) in settings; the defaults are fixed in internal/anomaly today.
 - [ ] Use Telemetry's node_exporter series as a source where it is turned on (load, network, pressure stall), without making anomaly detection depend on it.
 
 ## SaaS Experience
@@ -187,7 +181,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Time single-page-app route changes (soft navigations), not only full page loads.
 - [ ] Hourly rollups for long periods: a 30-day overview of a large fleet sums every five-minute row.
 - [ ] Editable score thresholds and weights per app.
-- [ ] Alerts and Guide items when an app's score falls, fleet-wide or for a site.
 - [ ] Firefox and Safari.
 - [ ] Run the extension and the native host on real Windows and macOS desktops with Chrome and Edge installed by policy; tested so far in headless Chromium on Linux with a stand-in agent listener.
 
@@ -214,7 +207,6 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Profinet DCP on Windows and macOS. It needs a raw Ethernet socket (Npcap, BPF); those endpoints report Profinet as unsupported.
 - [ ] Test against real hardware: no real PLC, BACnet controller, Profinet device or managed switch has been surveyed yet, only simulators (net-snmp, pymodbus, bacpypes3, cpppo, ippeveprinter); the Profinet frame parser is tested only against a frame built from the specification.
 - [ ] BACnet `ReadProperty` (vendor name, model, firmware) of the devices that answered Who-Is; the first slice has instance and vendor ID only.
-- [ ] Label and ignore devices that only a survey found. They have no `network_devices` row, so the buttons are not offered, and they raise no new-device alert.
 - [ ] Larger vendor tables: ODVA (EtherNet/IP), ASHRAE (BACnet) and PI (Profinet) vendor IDs are named for a handful of vendors; the rest show as numbers.
 - [ ] A separate `discover` access module, so action groups and approval policies can treat surveys apart from deployments (they use `deploy` today).
 - [ ] Allow surveys in inventory-and-patching mode if operators ask for it; the mode refuses them now, like every command not on its list.
@@ -244,7 +236,6 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 - [ ] IPv6-only networks: send to the all-nodes multicast group (ff02::1) on the relay's interface; today only IPv4 networks are woken.
 - [ ] Honour **Ignore maintenance windows** on a software schedule without a rollout plan whose package has no published version. Such a run always respects windows, and skips an endpoint outside its own; with a plan it is honoured.
-- [ ] Wake before a scheduled deployment (Deploy schedules) and before playbooks, as patch schedules already can.
 - [ ] Use the default gateway, which the network sensor does not report yet, to tell apart identical private networks at different places when no site is set.
 - [ ] Remember a per-endpoint SecureOn password (sealed) instead of asking for it at each wake.
 - [ ] A Wake-on-LAN readiness signal from the agent (Windows adapter power settings, `ethtool` Wake-on flags) to warn before a wake that the card is not armed.

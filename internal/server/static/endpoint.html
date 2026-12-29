@@ -346,6 +346,10 @@ function renderActions() {
   if (canKill && agent.platform !== "haos") {
     if (deploy.length) deploy.push({ sep: true });
     deploy.push({ label: "Action package…", hint: "Run a command or script package on this endpoint", run: () => pickPackage("action") });
+    if (["windows", "linux", "darwin"].includes(agent.os)) {
+      deploy.push({ label: "Remediation…", hint: "Pick a ready-made fix from the gallery for this endpoint",
+        run: () => { window.location.href = "/playbooks?for=" + encodeURIComponent(agentId) + "#remediations"; } });
+    }
     deploy.push({ label: "Software package…", hint: "Install, update or remove software here", run: () => pickPackage("software") });
   }
   // Respond: incident response on this endpoint. Evidence is its own

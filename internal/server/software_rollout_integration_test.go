@@ -95,7 +95,14 @@ func (b *commandBroker) serve(c net.Conn) {
 			if mute {
 				continue
 			}
-			reply, _ := json.Marshal(proto.AgentCommandResult{OK: !fail, Error: map[bool]string{true: "exit status 1"}[fail]})
+			res := proto.AgentCommandResult{OK: !fail, Error: map[bool]string{true: "exit status 1"}[fail]}
+			if cmd.Wake != nil && !fail {
+				res.Wake = &proto.WakeResult{}
+				for _, t := range cmd.Wake.Targets {
+					res.Wake.Targets = append(res.Wake.Targets, proto.WakeTargetResult{MAC: t.MAC, Subnet: t.Subnet, Sent: 1})
+				}
+			}
+			reply, _ := json.Marshal(res)
 			fmt.Fprintf(c, "MSG %s %s %d\r\n%s\r\n", f[2], inbox, len(reply), reply)
 		}
 	}

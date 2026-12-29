@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/anomaly"
@@ -24,9 +25,6 @@ const (
 	// How far back each pass reads: twice the interval, so a pass that
 	// ran late still sees every snapshot.
 	anomalyLookback = 2 * anomalyEvery
-	// anomalyDetectWindow is how much recent history detection reads per
-	// endpoint: enough for the trailing median plus the sustained run.
-	anomalyDetectWindow = anomaly.StatWindow + anomaly.Sustain + time.Hour
 	// anomalyBaselineEvery: baselines are medians over two weeks, so an
 	// hour-old one is as good as a fresh one.
 	anomalyBaselineEvery = time.Hour
@@ -34,6 +32,13 @@ const (
 	// as "shortly before".
 	anomalyChangeWindow = 24 * time.Hour
 )
+
+// anomalyDetectWindow is how much recent history detection reads per
+// endpoint for a metric: enough for the trailing median plus the sustained
+// run.
+func anomalyDetectWindow(m anomaly.Metric) time.Duration {
+	return anomaly.StatWindow + m.Sustain() + time.Hour
+}
 
 // anomalyRetention is how long each tier is kept (see schema.sql).
 var anomalyRetention = store.AnomalyRetention{
@@ -88,6 +93,9 @@ func (s *Server) runAnomalyPass(ctx context.Context, now time.Time, baselines bo
 		}
 	}
 	if err := s.detectAnomalies(ctx, now); err != nil {
+		return err
+	}
+	if err := s.trackAnomalyPatterns(ctx, now); err != nil {
 		return err
 	}
 	return s.store.PruneAnomalyData(ctx, now, anomalyRetention)
@@ -147,9 +155,25 @@ func (s *Server) detectAnomalies(ctx context.Context, now time.Time) error {
 	for _, b := range baselines {
 		base[anomalyKey{b.AgentID, b.Metric}] = anomaly.Baseline{Median: b.Median, MAD: b.MAD, Hours: b.Hours}
 	}
-	rows, err := s.store.ListAnomalySamples(ctx, now.Add(-anomalyDetectWindow), "", "")
+	metrics, err := s.anomalyMetrics(ctx)
 	if err != nil {
 		return err
+	}
+	window := anomalyDetectWindow(anomaly.Metric{})
+	rows, err := s.store.ListAnomalySamples(ctx, now.Add(-window), "", "")
+	if err != nil {
+		return err
+	}
+	for _, m := range metrics {
+		// Only a metric tuned to a longer run needs older samples.
+		if w := anomalyDetectWindow(m); w > window {
+			older, err := s.store.ListAnomalySamples(ctx, now.Add(-w), "", m.Key)
+			if err != nil {
+				return err
+			}
+			rows = slices.DeleteFunc(rows, func(r store.AnomalySample) bool { return r.Metric == m.Key })
+			rows = append(rows, older...)
+		}
 	}
 	series := map[anomalyKey][]anomaly.Sample{}
 	for _, r := range rows {
@@ -175,7 +199,7 @@ func (s *Server) detectAnomalies(ctx context.Context, now time.Time) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		m, ok := anomaly.Lookup(k.metric)
+		m, ok := metrics[k.metric]
 		if !ok {
 			continue
 		}

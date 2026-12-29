@@ -397,6 +397,9 @@ type aiChatResponse struct {
 	// Stopped says why the answer is incomplete, when it is: the step
 	// limit or the time limit.
 	Stopped string `json:"stopped,omitempty"`
+	// Usage is the tokens the provider counted for this answer, over all
+	// the calls it took. Absent when the provider does not say.
+	Usage *aiUsage `json:"usage,omitempty"`
 }
 
 // aiToolCallView is one tool the model called, as the page lists it.
@@ -536,6 +539,13 @@ func aiConverse(ctx context.Context, client *aiClient, system string, msgs []aiM
 				return out, nil
 			}
 			return out, err
+		}
+		if reply.Usage != (aiUsage{}) {
+			if out.Usage == nil {
+				out.Usage = &aiUsage{}
+			}
+			out.Usage.Input += reply.Usage.Input
+			out.Usage.Output += reply.Usage.Output
 		}
 		if len(reply.ToolCalls) == 0 {
 			out.Reply = reply.Text

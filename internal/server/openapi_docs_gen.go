@@ -532,6 +532,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Reply":   "Reply is the model's answer, in Markdown. The page renders it with every character escaped and no HTML passed through.",
 			"Stopped": "Stopped says why the answer is incomplete, when it is: the step limit or the time limit.",
+			"Usage":   "Usage is the tokens the provider counted for this answer, over all the calls it took. Absent when the provider does not say.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.aiConnectionView": {
@@ -562,6 +563,9 @@ var typeDocs = map[string]typeDoc{
 			"Action": "Action marks a request_* tool: it filed an approval request.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.aiUsage": {
+		Doc: "aiUsage is the tokens a provider says it counted. Zero when it says nothing, as some self-hosted servers do.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.anomalyDetailResponse": {
 		Doc: "anomalyDetailResponse is what GET /api/anomalies/{id} answers: the anomaly, and what to draw it against.",
 		Fields: map[string]string{
@@ -582,15 +586,43 @@ var typeDocs = map[string]typeDoc{
 			"Rank":   "Rank is the active members' severity scores summed: average severity times endpoints affected.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.anomalyMetricTuning": {
+		Doc: "anomalyMetricTuning is one metric's tuning.",
+		Fields: map[string]string{
+			"BandWidth":      "BandWidth is how many robust standard deviations either side of an endpoint's own median are normal, 2 to 12; the default is 4. 0 or left out is the default.",
+			"Metric":         "Metric is a metric key from GET /api/anomalies.",
+			"SustainMinutes": "SustainMinutes is how long a value must stay outside the band before an anomaly opens, 30 to 720; the default is 120. 0 or left out is the default.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.anomalyMetricView": {
 		Doc: "anomalyMetricView describes one judged metric for the page.",
 		Fields: map[string]string{
-			"Sensor": "empty for the endpoint's own facts",
-			"Source": "Source says where the value comes from on each platform.",
+			"BandWidth":      "BandWidth and SustainMinutes are how this metric is judged now: how many robust standard deviations either side of its median are normal, and how long it must stay outside before an anomaly opens.",
+			"Sensor":         "empty for the endpoint's own facts",
+			"Source":         "Source says where the value comes from on each platform.",
+			"SustainMinutes": "BandWidth and SustainMinutes are how this metric is judged now: how many robust standard deviations either side of its median are normal, and how long it must stay outside before an anomaly opens.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.anomalyPoint": {
 		Doc: "anomalyPoint is one point of a chart.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.anomalySettingsRequest": {
+		Doc: "anomalySettingsRequest is the body of PUT /api/anomalies/settings.",
+		Fields: map[string]string{
+			"Metrics": "Metrics replaces the whole tuning: a metric left out returns to its defaults.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.anomalySettingsResponse": {
+		Doc: "anomalySettingsResponse is what GET and PUT /api/anomalies/settings answer.",
+		Fields: map[string]string{
+			"DefaultBandWidth":      "The defaults, and the limits a tuning must stay within.",
+			"DefaultSustainMinutes": "The defaults, and the limits a tuning must stay within.",
+			"MaxBandWidth":          "The defaults, and the limits a tuning must stay within.",
+			"MaxSustainMinutes":     "The defaults, and the limits a tuning must stay within.",
+			"Metrics":               "Metrics is every judged metric with the values in force.",
+			"MinBandWidth":          "The defaults, and the limits a tuning must stay within.",
+			"MinSustainMinutes":     "The defaults, and the limits a tuning must stay within.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.anomalySuppressionView": {
 		Doc: "anomalySuppressionView is a suppression with its group's name.",
@@ -1087,7 +1119,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "deviceReplacementView is a job with its derived state.",
 		Fields: map[string]string{
 			"Counts": "Counts are the items per status.",
-			"Status": "Status is running until every item has an outcome, then completed (everything installed), partial, no_response or failed.",
+			"Status": "Status is running until every item has an outcome, then completed (everything installed, and nothing it was to carry over refused or failed), partial, no_response or failed.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.directoryTestFailure": {
@@ -1124,6 +1156,7 @@ var typeDocs = map[string]typeDoc{
 			"FirstSeen":  "From the server's memory (network_devices).",
 			"Hostname":   "set when managed",
 			"Ignored":    "From the server's memory (network_devices).",
+			"Key":        "Key names the device in PUT /api/discover/devices/{mac}: its MAC, or \"ip:<address>\" for one a survey found without learning its MAC. Empty until the server has recorded the device.",
 			"Label":      "From the server's memory (network_devices).",
 			"Name":       "From the server's memory (network_devices).",
 			"New":        "From the server's memory (network_devices).\n\nfirst seen in the last day",
@@ -1483,9 +1516,10 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.listAnomaliesResponse": {
 		Doc: "listAnomaliesResponse is what GET /api/anomalies answers.",
 		Fields: map[string]string{
-			"Learning":   "Tracked is how many endpoints have a baseline for at least one metric; Learning how many of those have none ready yet.",
-			"Suppressed": "Suppressed is how many anomalies a suppression hides (listed only with suppressed=1).",
-			"Tracked":    "Tracked is how many endpoints have a baseline for at least one metric; Learning how many of those have none ready yet.",
+			"Learning":    "Tracked is how many endpoints have a baseline for at least one metric; Learning how many of those have none ready yet.",
+			"Suppressed":  "Suppressed is how many anomalies a suppression hides (listed only with suppressed=1).",
+			"SustainMins": "SustainMins is the default; each metric carries its own.",
+			"Tracked":     "Tracked is how many endpoints have a baseline for at least one metric; Learning how many of those have none ready yet.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listAnomalySuppressionsResponse": {
@@ -2063,6 +2097,11 @@ var typeDocs = map[string]typeDoc{
 			"Searching": "Searching: endpoints still collecting; their list arrives later.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.playbookRequest": {
+		Fields: map[string]string{
+			"WakeMinutes": "WakeMinutes, 0 (off) to 60, makes each scheduled run wake the playbook's offline targets with Wake-on-LAN first and start that many minutes later. The wake is done with the management rights of whoever saved the playbook and needs endpoints.wake. Run now and triggers do not wake anything.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.playbookResponse": {
 		Doc: "playbookResponse is what GET /api/playbooks/{id}, POST /api/playbooks and PUT /api/playbooks/{id} answer.",
 	},
@@ -2273,7 +2312,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"GroupID":     "GroupID is the computer group the imported playbook targets. Empty means every endpoint (narrowed, as always, by the caller's management rights and any approval policy when it runs).",
 			"PackageOnly": "PackageOnly imports or updates the action package and creates no playbook: what the gallery's Run does before opening the deploy window, which asks for targets and inputs itself.",
-			"Params":      "Params are the playbook step's inputs; required when the entry has a required parameter, since a playbook runs without asking.",
+			"Params":      "Params are the playbook step's inputs; required when the entry has a required parameter, since a playbook runs without asking. For an update they are added to the ones the imported playbook has.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.remediationImportResponse": {
@@ -2286,6 +2325,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "remediationImportState is what became of an imported entry.",
 		Fields: map[string]string{
 			"Edited":          "Edited: somebody published their own version of the imported package, which an update would replace as the one that runs.",
+			"MissingInputs":   "MissingInputs are the inputs the gallery's version requires that the imported playbook has no value for. An update has to give them.",
 			"PublishedLabel":  "PublishedLabel is the version of the package that runs now.",
 			"UpdateAvailable": "UpdateAvailable: the gallery has a newer version than the one imported, or the imported package has since been deleted.",
 		},
@@ -2542,7 +2582,10 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Enabled":       "Enabled turns monitoring on for every endpoint whose browser has the extension.",
 			"ExtensionID":   "ExtensionID is the extension's ID when it is not the uploaded package's: one packed and hosted elsewhere. An uploaded package's ID wins.",
+			"MinPageLoads":  "MinPageLoads is how many page loads the last hour needs, from at least two endpoints, to be judged at all, 10-100000; default 30.",
 			"RetentionDays": "RetentionDays is how long five-minute aggregates are kept, 1-365; default 30.",
+			"ScoreAlerts":   "ScoreAlerts tells you when an app's score falls, across the fleet or at one site; on unless turned off. Left out of a PUT, this and the two below keep their current values.",
+			"ScoreDrop":     "ScoreDrop is how many points below its score over the week before counts as fallen, 5-80; default 20. It clears after winning half back.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saasSettingsResponse": {
@@ -3579,9 +3622,11 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.DeviceReplacement": {
 		Fields: map[string]string{
-			"NoteStatus": "NoteStatus is what became of the report to the ticket: \"\" (no ticket), \"pending\", \"posted\", \"failed\", \"not_configured\" or \"skipped\" (a ticket reference that is not a ServiceNow one).",
-			"Source":     "Source is \"console\" or \"api\" (an API token started it).",
-			"Ticket":     "Ticket is the external ticket the job answers (a ServiceNow incident or request number, or a sys_id), if one was given.",
+			"NoteStatus":    "NoteStatus is what became of the report to the ticket: \"\" (no ticket), \"pending\", \"posted\", \"failed\", \"not_configured\" or \"skipped\" (a ticket reference that is not a ServiceNow one).",
+			"OptionResults": "Options is what the job was asked to do besides installing software, and OptionResults what became of it.",
+			"Options":       "Options is what the job was asked to do besides installing software, and OptionResults what became of it.",
+			"Source":        "Source is \"console\" or \"api\" (an API token started it).",
+			"Ticket":        "Ticket is the external ticket the job answers (a ServiceNow incident or request number, or a sys_id), if one was given.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.DeviceReplacementItem": {
@@ -3591,6 +3636,24 @@ var typeDocs = map[string]typeDoc{
 			"Products":   "Products are the names of the old endpoint's products this package matched there.",
 			"RunID":      "RunID is the ordinary software deployment that installs it; the item's status is derived from that run's result on the new endpoint.",
 			"Status":     "Status: pending, running, awaiting_approval, installed, failed, timed_out, no_response, skipped or refused. Stored once the job finishes; while it runs it is derived on every read.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.DeviceReplacementOptionResult": {
+		Doc: "DeviceReplacementOptionResult is what became of one thing a device replacement did besides installing software.",
+		Fields: map[string]string{
+			"Kind":   "Kind is group, attribute, request, lifecycle_state or retire.",
+			"Name":   "Name is the group, attribute or package, or the state set.",
+			"Status": "Status is pending, done, kept (the new endpoint had it already), nothing (the old endpoint had none), skipped (the job did not complete), refused (outside the requester's rights) or failed.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.DeviceReplacementOptions": {
+		Doc: "DeviceReplacementOptions is what a device replacement does besides installing software. Everything is off unless asked for.",
+		Fields: map[string]string{
+			"CarryAttributes":   "CarryAttributes copies the old endpoint's owner and location. A value the new endpoint already has is kept. Needs groups.manage.",
+			"CarryGroups":       "CarryGroups adds the new endpoint to the manual (static) computer groups the old one is in. Groups with rules are never changed. Needs groups.manage.",
+			"CarryRequests":     "CarryRequests grants the new endpoint the Self Service requests that are approved, and not revoked, for the old one.",
+			"OldLifecycleState": "OldLifecycleState is set as the old endpoint's lifecycle_state attribute once the job has completed: one of that attribute's options, such as \"spare\". Needs groups.manage.",
+			"RetireOld":         "RetireOld retires the old endpoint once the job has completed. A job that ends any other way leaves it alone.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.DeviceReplacementProduct": {
@@ -3830,7 +3893,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.Playbook": {
 		Fields: map[string]string{
-			"GroupDeleted": "See EnforcePolicy.GroupDeleted: a playbook that lost its group targets nothing rather than everything.",
+			"GroupDeleted":  "See EnforcePolicy.GroupDeleted: a playbook that lost its group targets nothing rather than everything.",
+			"WakeMinutes":   "WakeMinutes, when above zero, makes each scheduled run wake the playbook's offline targets first and start that many minutes later. WakeStartedAt is set while a run is in that wait.",
+			"WakeStartedAt": "WakeMinutes, when above zero, makes each scheduled run wake the playbook's offline targets first and start that many minutes later. WakeStartedAt is set while a run is in that wait.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.PlaybookTrigger": {
@@ -3981,6 +4046,8 @@ var typeDocs = map[string]typeDoc{
 			"NotifyOnFinish":  "NotifyMessageID is an end-user notification shown on each target as the run starts; NotifyOnFinish raises a console notification when the run's last job finishes.",
 			"OverrideWindows": "The options a deployment from the Deploy window carries.",
 			"PlanID":          "PlanID, when set, rolls each firing out ring by ring through that deployment plan. A firing whose plan has been deleted, or whose last rollout is still running or halted, is skipped rather than sent all at once.",
+			"WakeMinutes":     "WakeMinutes, 0 (off) to 60, makes each firing wake the schedule's offline targets with Wake-on-LAN first and deploy that many minutes later. The wake is done with the schedule author's management rights and needs endpoints.wake.",
+			"WakeStartedAt":   "WakeStartedAt is set while a firing is in that wait.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.SelfServiceCategory": {

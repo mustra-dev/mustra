@@ -84,13 +84,23 @@ func roundTrip(t *testing.T, c *aiClient) (aiChatResponse, []aiToolCall) {
 	return out, calls
 }
 
+// wantUsage checks the tokens add up over both calls, whatever the
+// provider names them. Cached and thinking tokens count: they are billed.
+func wantUsage(t *testing.T, out aiChatResponse) {
+	t.Helper()
+	if out.Usage == nil || *out.Usage != (aiUsage{Input: 100, Output: 10}) {
+		t.Errorf("usage: %+v", out.Usage)
+	}
+}
+
 func TestAIAnthropicToolRoundTrip(t *testing.T) {
 	si := &standIn{t: t, header: "x-api-key",
-		first:  `{"content":[{"type":"text","text":"Looking."},{"type":"tool_use","id":"toolu_1","name":"list_endpoints","input":{"os":"linux"}}],"stop_reason":"tool_use"}`,
-		second: `{"content":[{"type":"text","text":"web-01 runs Linux."}],"stop_reason":"end_turn"}`}
+		first:  `{"content":[{"type":"text","text":"Looking."},{"type":"tool_use","id":"toolu_1","name":"list_endpoints","input":{"os":"linux"}}],"stop_reason":"tool_use","usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":30,"output_tokens":4}}`,
+		second: `{"content":[{"type":"text","text":"web-01 runs Linux."}],"stop_reason":"end_turn","usage":{"input_tokens":40,"output_tokens":6}}`}
 	srv := httptest.NewServer(si)
 	defer srv.Close()
-	roundTrip(t, si.client(aiAnthropic, srv.URL))
+	out, _ := roundTrip(t, si.client(aiAnthropic, srv.URL))
+	wantUsage(t, out)
 	if si.paths[0] != "/v1/messages" {
 		t.Errorf("path %s", si.paths[0])
 	}
@@ -116,8 +126,8 @@ func TestAIAnthropicToolRoundTrip(t *testing.T) {
 }
 
 func TestAIOpenAIToolRoundTrip(t *testing.T) {
-	first := `{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"list_endpoints","arguments":"{\"os\":\"linux\"}"}}]}}]}`
-	second := `{"choices":[{"message":{"role":"assistant","content":"web-01 runs Linux."}}]}`
+	first := `{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"list_endpoints","arguments":"{\"os\":\"linux\"}"}}]}}],"usage":{"prompt_tokens":60,"completion_tokens":4}}`
+	second := `{"choices":[{"message":{"role":"assistant","content":"web-01 runs Linux."}}],"usage":{"prompt_tokens":40,"completion_tokens":6}}`
 	for _, c := range []struct {
 		provider, header, prefix, path string
 		tokens                         string
@@ -160,11 +170,12 @@ func TestAIOpenAIToolRoundTrip(t *testing.T) {
 
 func TestAIGeminiToolRoundTrip(t *testing.T) {
 	si := &standIn{t: t, header: "x-goog-api-key",
-		first:  `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"list_endpoints","args":{"os":"linux"}}}]}}]}`,
-		second: `{"candidates":[{"content":{"role":"model","parts":[{"text":"web-01 runs Linux."}]}}]}`}
+		first:  `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"list_endpoints","args":{"os":"linux"}}}]}}],"usageMetadata":{"promptTokenCount":60,"candidatesTokenCount":1,"thoughtsTokenCount":3}}`,
+		second: `{"candidates":[{"content":{"role":"model","parts":[{"text":"web-01 runs Linux."}]}}],"usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":6}}`}
 	srv := httptest.NewServer(si)
 	defer srv.Close()
-	roundTrip(t, si.client(aiGemini, srv.URL))
+	out, _ := roundTrip(t, si.client(aiGemini, srv.URL))
+	wantUsage(t, out)
 	if si.paths[0] != "/v1beta/models/test-model:generateContent" {
 		t.Errorf("path %s", si.paths[0])
 	}
@@ -231,6 +242,9 @@ func TestAIConverseIsBounded(t *testing.T) {
 		func(context.Context, aiToolCall) (string, bool) { ran++; return "{}", true })
 	if err != nil {
 		t.Fatal(err)
+	}
+	if out.Usage != nil {
+		t.Errorf("usage of a provider that reports none: %+v", out.Usage)
 	}
 	if requests != aiMaxSteps || ran != aiMaxSteps-1 || out.Reply != "Here is what I found." {
 		t.Errorf("requests %d, tools run %d, reply %q", requests, ran, out.Reply)

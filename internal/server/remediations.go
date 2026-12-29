@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -193,6 +195,28 @@ func (e remediationEntry) definition() proto.DeployDefinition {
 // is published as.
 func (e remediationEntry) revisionLabel() string { return strconv.Itoa(e.Version) }
 
+// freeRevisionLabel is revisionLabel, or a variant of it when somebody
+// published a version of their own under that label: labels are unique
+// within an action package, and theirs must not block the update for good.
+func (e remediationEntry) freeRevisionLabel(revs []proto.DeployRevision) string {
+	taken := map[string]bool{}
+	for _, r := range revs {
+		if r.Published {
+			taken[r.Label] = true
+		}
+	}
+	label := e.revisionLabel()
+	for n := 1; taken[label]; n++ {
+		label = e.revisionLabel() + galleryLabelSuffix
+		if n > 1 {
+			label += "-" + strconv.Itoa(n)
+		}
+	}
+	return label
+}
+
+const galleryLabelSuffix = "-gallery"
+
 // playbookOS narrows the imported playbook to the entry's one platform,
 // when it has only one, so it does not walk endpoints it can only skip.
 func (e remediationEntry) playbookOS() string {
@@ -240,6 +264,9 @@ type remediationImportState struct {
 	Edited bool `json:"edited"`
 	// PublishedLabel is the version of the package that runs now.
 	PublishedLabel string `json:"published_label,omitempty"`
+	// MissingInputs are the inputs the gallery's version requires that the
+	// imported playbook has no value for. An update has to give them.
+	MissingInputs []string `json:"missing_inputs,omitempty"`
 }
 
 // remediationStateOf compares an import with the gallery's version and with
@@ -249,7 +276,8 @@ func remediationStateOf(imp store.RemediationImport, gallery int, published stri
 		UpdateAvailable: imp.Version < gallery || imp.PackageID == "",
 		// Published labels are unique within an action package, so another
 		// label can only be a version made here.
-		Edited:         published != "" && published != strconv.Itoa(imp.Version),
+		Edited: published != "" && published != strconv.Itoa(imp.Version) &&
+			!strings.HasPrefix(published, strconv.Itoa(imp.Version)+galleryLabelSuffix),
 		PublishedLabel: published}
 }
 
@@ -288,6 +316,16 @@ func (s *Server) handleListRemediations(w http.ResponseWriter, r *http.Request) 
 		}
 		if imp, ok := byID[e.ID]; ok {
 			item.Imported = remediationStateOf(imp, e.Version, labels[e.ID])
+			if imp.Version < e.Version && imp.PackageID != "" && imp.PlaybookID != "" {
+				pb, err := s.store.GetPlaybook(r.Context(), imp.PlaybookID)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				if pb != nil {
+					_, item.Imported.MissingInputs, _ = remediationSteps(e.definition(), pb, imp.PackageID, nil)
+				}
+			}
 		}
 		out.Items = append(out.Items, item)
 	}
@@ -302,7 +340,8 @@ type remediationImportRequest struct {
 	// management rights and any approval policy when it runs).
 	GroupID string `json:"group_id"`
 	// Params are the playbook step's inputs; required when the entry has
-	// a required parameter, since a playbook runs without asking.
+	// a required parameter, since a playbook runs without asking. For an
+	// update they are added to the ones the imported playbook has.
 	Params map[string]string `json:"params"`
 	// PackageOnly imports or updates the action package and creates no
 	// playbook: what the gallery's Run does before opening the deploy
@@ -412,6 +451,20 @@ func (s *Server) importRemediation(r *http.Request, e remediationEntry, req reme
 		}
 	}
 
+	// The imported playbook runs the package's latest version, so it has to
+	// have what that version asks for before the version is published.
+	var steps json.RawMessage
+	if pkg != nil && pb != nil && rec.Version < e.Version {
+		var missing []string
+		if steps, missing, err = remediationSteps(def, pb, pkg.ID, req.Params); err != nil {
+			return resp, errRemediationInput{fmt.Errorf("%s: %w", e.Name, err)}
+		}
+		if len(missing) > 0 {
+			return resp, errRemediationInput{fmt.Errorf("version %d of %s needs a value for %s, which its imported playbook does not have; choose Update in the gallery to enter it",
+				e.Version, e.Name, strings.Join(missing, ", "))}
+		}
+	}
+
 	audit := map[string]any{"remediation": e.ID, "version": e.Version}
 	switch {
 	case pkg == nil:
@@ -434,7 +487,20 @@ func (s *Server) importRemediation(r *http.Request, e remediationEntry, req reme
 		resp.Status = "imported"
 		audit["package_id"] = pkg.ID
 	case rec.Version < e.Version:
+		// The playbook first: it refuses if somebody is editing it, which
+		// must not leave a published version it cannot run.
+		if steps != nil {
+			if err := s.store.UpdatePlaybookSteps(ctx, pb.ID, pb.Steps, steps, who); err != nil {
+				return resp, err
+			}
+			audit["playbook_id"], audit["inputs_changed"] = pb.ID, true
+		}
 		if resp.RevisionID, err = s.publishRemediation(r, e, pkg.ID, def, who); err != nil {
+			if steps != nil {
+				if undo := s.store.UpdatePlaybookSteps(ctx, pb.ID, steps, pb.Steps, pb.UpdatedBy); undo != nil {
+					s.logger.Warn("restoring the playbook's inputs failed", "playbook", pb.ID, "error", undo)
+				}
+			}
 			return resp, err
 		}
 		resp.Status = "updated"
@@ -490,13 +556,68 @@ func (s *Server) importRemediation(r *http.Request, e remediationEntry, req reme
 	return resp, nil
 }
 
+// remediationSteps fits the steps of an imported playbook that follow the
+// package's latest version to def: values def no longer knows are dropped,
+// and those in params added. It returns nil steps when nothing changes, and
+// the required inputs that are left without a value.
+func remediationSteps(def proto.DeployDefinition, pb *store.Playbook, packageID string, params map[string]string) (json.RawMessage, []string, error) {
+	var steps []playbookStep
+	if err := json.Unmarshal(pb.Steps, &steps); err != nil {
+		return nil, nil, fmt.Errorf("the imported playbook's steps could not be read: %w", err)
+	}
+	var defs []proto.DeployParameter
+	for _, v := range def.Variants {
+		if pb.OS == "" || v.OS == pb.OS {
+			defs = deploy.MergeParameters(defs, def.Parameters, v.Parameters, v.Actions["run"].Parameters)
+		}
+	}
+	var missing []string
+	changed := false
+	for i := range steps {
+		st := &steps[i]
+		if st.PackageID != packageID || !st.FollowLatest {
+			continue
+		}
+		values := map[string]string{}
+		for _, p := range defs {
+			v, ok := st.Params[p.Name]
+			if given, now := params[p.Name]; now {
+				v, ok = given, true
+			}
+			if ok {
+				values[p.Name] = v
+			}
+			if p.Required && v == "" && (ok || p.Default == "") && !slices.Contains(missing, p.Name) {
+				missing = append(missing, p.Name)
+			}
+		}
+		if !maps.Equal(values, st.Params) {
+			st.Params, changed = values, true
+		}
+		if len(missing) == 0 {
+			if err := validateRevisionInputs(def, "run", pb.OS, values); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	if !changed || len(missing) > 0 {
+		return nil, missing, nil
+	}
+	raw, err := json.Marshal(steps)
+	return raw, nil, err
+}
+
 // publishRemediation adds the entry's definition to the package as a new
 // version and publishes it, through the same checks the editor's Publish
 // applies.
 func (s *Server) publishRemediation(r *http.Request, e remediationEntry, packageID string, def proto.DeployDefinition, who string) (string, error) {
 	ctx := r.Context()
+	revs, err := s.store.ListDeployRevisions(ctx, packageID)
+	if err != nil {
+		return "", err
+	}
 	rev, err := s.store.SaveDeployDraft(ctx, proto.DeployRevision{ID: idgen.New("rev-"), PackageID: packageID,
-		Label: e.revisionLabel(), Definition: def, CreatedBy: who})
+		Label: e.freeRevisionLabel(revs), Definition: def, CreatedBy: who})
 	if err != nil {
 		return "", err
 	}
@@ -504,8 +625,6 @@ func (s *Server) publishRemediation(r *http.Request, e remediationEntry, package
 		return "", err
 	}
 	if err := s.store.PublishDeployRevision(ctx, *rev); err != nil {
-		// Most likely somebody published their own version with this
-		// label on the imported package.
 		_, _, _ = s.store.DeleteDeployDraft(ctx, rev.ID)
 		return "", fmt.Errorf("publishing gallery version %s of %s: %w", rev.Label, e.Name, err)
 	}

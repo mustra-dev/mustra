@@ -198,6 +198,43 @@ func surveyReportOutcome(run store.NetworkSurveyRun, rep proto.NetSurveyReport) 
 	return status, safeTruncate(strings.Join(notes, "; "), 2000), keep, dropped
 }
 
+// markSurveyBaseline marks the devices found on networks the survey had not
+// looked at before this run: they were there already, so the first look at a
+// network records them quietly. earlier are the survey's runs that had
+// finished looking when this one started. A subnet a run was refused does not count
+// as looked at. A device with no address answered on the endpoint's own link,
+// so only an earlier run from the same endpoint had looked there.
+func markSurveyBaseline(devs []store.NetworkSurveyDevice, run store.NetworkSurveyRun, earlier []store.NetworkSurveyRun) {
+	var looked []netip.Prefix
+	sameEndpoint := false
+	for _, e := range earlier {
+		sameEndpoint = sameEndpoint || e.AgentID == run.AgentID
+		var sum struct {
+			Refused []proto.NetSurveyRefusal `json:"refused"`
+		}
+		_ = json.Unmarshal(e.Summary, &sum)
+		refused := map[string]bool{}
+		for _, r := range sum.Refused {
+			refused[r.Subnet] = true
+		}
+		for _, raw := range e.Subnets {
+			if p, err := netip.ParsePrefix(raw); err == nil && !refused[raw] {
+				looked = append(looked, p.Masked())
+			}
+		}
+	}
+	for i := range devs {
+		known := sameEndpoint
+		if ip, err := netip.ParseAddr(devs[i].IP); err == nil {
+			known = false
+			for _, p := range looked {
+				known = known || p.Contains(ip.Unmap())
+			}
+		}
+		devs[i].Baseline = !known
+	}
+}
+
 // discoveredSurvey is what surveys learned about a Discover device.
 type discoveredSurvey struct {
 	proto.NetSurveyDevice
@@ -255,7 +292,9 @@ func mergeSurveyDevices(hosts []discoveredHost, devs []store.NetworkSurveyDevice
 			continue
 		}
 		h := discoveredHost{IP: sd.IP, MAC: sd.MAC, Vendor: firstNonEmpty(d.Vendor, vendorForMAC(sd.MAC)),
-			Subnet: subnetOf(sd.IP), LastSeen: sd.LastSeen, Surveyed: true, Survey: info, DeviceType: sd.DeviceType}
+			Subnet: subnetOf(sd.IP), LastSeen: sd.LastSeen, Surveyed: true, Survey: info, DeviceType: sd.DeviceType,
+			Key: sd.Key, Label: sd.Label, Ignored: sd.Ignored, FirstSeen: &info.FirstSeen,
+			New: !sd.Baseline && time.Since(sd.FirstSeen) < discoverNewFor}
 		h.SeenBy = appendUnique(nil, info.SurveyedBy)
 		h.SeenCount = len(h.SeenBy)
 		if agentID, managed := managedByIP[sd.IP]; managed && sd.IP != "" {

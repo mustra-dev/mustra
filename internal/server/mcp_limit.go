@@ -60,20 +60,25 @@ func (l *callLimiter) take(key string, perMinute int, now time.Time) time.Durati
 	return 0
 }
 
+// mcpCaller names who a call counts against.
+func mcpCaller(ctx context.Context) string {
+	if tok, ok := auth.Token(ctx); ok {
+		return "token " + tok.ID
+	}
+	if u := auth.CurrentUser(ctx); u != nil {
+		return "user " + u.Username
+	}
+	return ""
+}
+
 // mcpOverLimit answers a call past the caller's limit with a tool error the
 // model can read and wait out, or nil when the call may go ahead.
 func (s *Server) mcpOverLimit(ctx context.Context, t mcpTool) any {
-	who := ""
-	if tok, ok := auth.Token(ctx); ok {
-		who = "token " + tok.ID
-	} else if u := auth.CurrentUser(ctx); u != nil {
-		who = "user " + u.Username
-	}
 	kind, perMinute, what := "read", mcpReadsPerMinute, "tool calls"
 	if t.Action {
 		kind, perMinute, what = "request", mcpRequestsPerMinute, "requests for approval"
 	}
-	wait := s.mcpCalls.take(kind+" "+who, perMinute, time.Now())
+	wait := s.mcpCalls.take(kind+" "+mcpCaller(ctx), perMinute, time.Now())
 	if wait == 0 {
 		return nil
 	}

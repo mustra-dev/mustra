@@ -104,6 +104,45 @@ WHERE item_id = $1 AND agent_id = $2 AND status = 'approved'`, itemID, agentID).
 	return n > 0, nil
 }
 
+// ApprovedCatalogRequestsFor returns an endpoint's approved requests, the
+// latest decision for each package.
+func (s *Store) ApprovedCatalogRequestsFor(ctx context.Context, agentID string) ([]CatalogRequest, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT DISTINCT ON (r.item_id) r.id, r.item_id, i.name, r.agent_id, r.requested_by, r.reason, r.status, r.requested_at, r.decided_at, r.decided_by
+FROM catalog_requests r JOIN software_packages i ON i.id = r.item_id
+WHERE r.agent_id = $1 AND r.status = 'approved' ORDER BY r.item_id, r.decided_at DESC NULLS LAST`, agentID)
+	if err != nil {
+		return nil, fmt.Errorf("approved catalog requests: %w", err)
+	}
+	defer rows.Close()
+	var out []CatalogRequest
+	for rows.Next() {
+		var r CatalogRequest
+		if err := rows.Scan(&r.ID, &r.ItemID, &r.ItemName, &r.AgentID, &r.RequestedBy, &r.Reason, &r.Status, &r.RequestedAt, &r.DecidedAt, &r.DecidedBy); err != nil {
+			return nil, fmt.Errorf("scan approved catalog request: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// CopyCatalogApproval grants agentID what request fromID grants another
+// endpoint, as a new request approved by who. It reports false when there is
+// nothing to copy any more (the approval was revoked meanwhile) or agentID
+// already has an approval for that package.
+func (s *Store) CopyCatalogApproval(ctx context.Context, fromID, newID, agentID, reason, who string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+INSERT INTO catalog_requests (id, item_id, agent_id, requested_by, reason, status, requested_at, decided_at, decided_by)
+SELECT $2, r.item_id, $3, r.requested_by, $4, 'approved', now(), now(), $5
+FROM catalog_requests r WHERE r.id = $1 AND r.status = 'approved'
+  AND NOT EXISTS (SELECT 1 FROM catalog_requests n WHERE n.item_id = r.item_id AND n.agent_id = $3 AND n.status = 'approved')`,
+		fromID, newID, agentID, reason, who)
+	if err != nil {
+		return false, fmt.Errorf("copy catalog approval: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // Why DecideCatalogRequest or RevokeCatalogRequest changed nothing.
 var (
 	ErrNoSuchCatalogRequest      = errors.New("no such catalog request")

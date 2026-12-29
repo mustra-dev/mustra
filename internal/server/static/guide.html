@@ -87,7 +87,7 @@ function render() {
   const shown = items.filter(n => (!kind || n.kind === kind) && (!source || n.source === source));
   document.getElementById("guide-status").textContent = shown.length ? `${shown.length}` : "";
   const el = document.getElementById("guide-list");
-  el.innerHTML = shown.length === 0 ? '<div class="empty">Nothing here. Stalled jobs, expiring certificates, agents behind, missing Full Disk Access, sensitive-data findings, critical Impact findings, a failing directory sync and critical vulnerabilities all show up as they happen.</div>'
+  el.innerHTML = shown.length === 0 ? '<div class="empty">Nothing here. Stalled jobs, expiring certificates, agents behind, missing Full Disk Access, sensitive-data findings, critical Impact findings, a failing directory sync, critical vulnerabilities, anomalies shared by several endpoints and SaaS apps whose score fell all show up as they happen.</div>'
     : shown.map(n => {
       const closed = n.resolved_at || n.dismissed_at;
       const state = n.resolved_at ? `resolved ${escapeHtml(fmtAgo(n.resolved_at))}` : (n.dismissed_at ? `dismissed ${escapeHtml(fmtAgo(n.dismissed_at))}${n.dismissed_by ? " by " + escapeHtml(n.dismissed_by) : ""}` : `first seen ${escapeHtml(fmtAgo(n.first_seen))} · still true ${escapeHtml(fmtAgo(n.last_seen))}`);

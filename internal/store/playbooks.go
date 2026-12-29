@@ -34,6 +34,11 @@ type Playbook struct {
 	Weekday      *int       `json:"weekday,omitempty"`
 	NextRunAt    *time.Time `json:"next_run_at,omitempty"`
 	LastRunAt    *time.Time `json:"last_run_at,omitempty"`
+	// WakeMinutes, when above zero, makes each scheduled run wake the
+	// playbook's offline targets first and start that many minutes later.
+	// WakeStartedAt is set while a run is in that wait.
+	WakeMinutes   int        `json:"wake_minutes"`
+	WakeStartedAt *time.Time `json:"wake_started_at,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	CreatedBy string    `json:"created_by"`
@@ -69,14 +74,14 @@ type PlaybookStepResult struct {
 
 const playbookColumns = `p.id, p.name, p.description, p.os, coalesce(p.group_id,''), coalesce(g.name,''),
        p.group_deleted, p.steps, p.enabled, p.schedule_kind, p.time_of_day, p.weekday, p.next_run_at, p.last_run_at,
-       p.created_at, p.created_by, p.updated_at, p.updated_by`
+       p.wake_minutes, p.wake_started_at, p.created_at, p.created_by, p.updated_at, p.updated_by`
 
 func scanPlaybook(scan func(dest ...any) error) (Playbook, error) {
 	var p Playbook
 	var steps []byte
 	err := scan(&p.ID, &p.Name, &p.Description, &p.OS, &p.GroupID, &p.GroupName,
 		&p.GroupDeleted, &steps, &p.Enabled, &p.ScheduleKind, &p.TimeOfDay, &p.Weekday, &p.NextRunAt, &p.LastRunAt,
-		&p.CreatedAt, &p.CreatedBy, &p.UpdatedAt, &p.UpdatedBy)
+		&p.WakeMinutes, &p.WakeStartedAt, &p.CreatedAt, &p.CreatedBy, &p.UpdatedAt, &p.UpdatedBy)
 	if err != nil {
 		return p, err
 	}
@@ -125,6 +130,22 @@ FROM playbooks p LEFT JOIN computer_groups g ON g.id = p.group_id WHERE p.id = $
 	return &p, nil
 }
 
+// UpdatePlaybookSteps replaces a playbook's steps and nothing else: not its
+// schedule, nor that its group was deleted, which UpsertPlaybook clears as a
+// deliberate choice of new targets. It fails if the steps are no longer
+// was, because somebody edited the playbook meanwhile.
+func (s *Store) UpdatePlaybookSteps(ctx context.Context, id string, was, steps []byte, by string) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE playbooks SET steps = $3, updated_at = now(), updated_by = $4
+WHERE id = $1 AND steps = $2::jsonb`, id, was, steps, by)
+	if err != nil {
+		return fmt.Errorf("update playbook steps: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("the playbook was changed or deleted meanwhile; look at it and try again")
+	}
+	return nil
+}
+
 func (s *Store) UpsertPlaybook(ctx context.Context, p Playbook, nextRun *time.Time) error {
 	var group *string
 	if p.GroupID != "" {
@@ -134,19 +155,23 @@ func (s *Store) UpsertPlaybook(ctx context.Context, p Playbook, nextRun *time.Ti
 	if len(steps) == 0 {
 		steps = []byte("[]")
 	}
+	waiting := inWakeWait("playbooks", "schedule_kind", "playbooks.time_of_day = EXCLUDED.time_of_day")
 	_, err := s.pool.Exec(ctx, `
 INSERT INTO playbooks (id, name, description, os, group_id, steps, enabled,
-                       schedule_kind, time_of_day, weekday, next_run_at, created_by, updated_by)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12)
+                       schedule_kind, time_of_day, weekday, next_run_at, created_by, updated_by, wake_minutes)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13)
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name, description = EXCLUDED.description, os = EXCLUDED.os,
   group_id = EXCLUDED.group_id, steps = EXCLUDED.steps, enabled = EXCLUDED.enabled,
   schedule_kind = EXCLUDED.schedule_kind, time_of_day = EXCLUDED.time_of_day,
-  weekday = EXCLUDED.weekday, next_run_at = EXCLUDED.next_run_at,
+  weekday = EXCLUDED.weekday,
+  next_run_at = CASE WHEN `+waiting+` THEN playbooks.next_run_at ELSE EXCLUDED.next_run_at END,
+  wake_started_at = CASE WHEN `+waiting+` THEN playbooks.wake_started_at END,
+  wake_minutes = EXCLUDED.wake_minutes,
   updated_at = now(), updated_by = EXCLUDED.updated_by,
   group_deleted = false`,
 		p.ID, p.Name, p.Description, p.OS, group, steps, p.Enabled,
-		p.ScheduleKind, p.TimeOfDay, p.Weekday, nextRun, p.UpdatedBy)
+		p.ScheduleKind, p.TimeOfDay, p.Weekday, nextRun, p.UpdatedBy, p.WakeMinutes)
 	if err != nil {
 		return fmt.Errorf("upsert playbook: %w", err)
 	}
@@ -179,10 +204,28 @@ WHERE p.enabled AND p.next_run_at IS NOT NULL AND p.next_run_at <= $1`, now)
 	return out, rows.Err()
 }
 
-func (s *Store) MarkPlaybookRun(ctx context.Context, id string, ranAt time.Time, next *time.Time) error {
-	_, err := s.pool.Exec(ctx,
-		`UPDATE playbooks SET last_run_at = $2, next_run_at = $3 WHERE id = $1`, id, ranAt, next)
-	return err
+// MarkPlaybookRun books the scheduled run that was due at firedFor and sets
+// the next one. It reports false, changing nothing, when that run is no
+// longer due: the playbook was edited, disabled or deleted since it was read,
+// or lost its group.
+func (s *Store) MarkPlaybookRun(ctx context.Context, id string, firedFor *time.Time, ranAt time.Time, next *time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE playbooks SET last_run_at = $2, next_run_at = $3, wake_started_at = NULL
+WHERE id = $1 AND enabled AND next_run_at = $4::timestamptz`, id, ranAt, next, firedFor)
+	if err != nil {
+		return false, fmt.Errorf("mark playbook run: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// SetPlaybookWakeStarted marks the scheduled run due at firedFor as waiting
+// for the endpoints it woke. It reports false when that run is no longer due.
+func (s *Store) SetPlaybookWakeStarted(ctx context.Context, id string, firedFor *time.Time, at time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE playbooks SET wake_started_at = $2
+WHERE id = $1 AND enabled AND next_run_at = $3::timestamptz`, id, at, firedFor)
+	if err != nil {
+		return false, fmt.Errorf("set playbook wake start: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 func (s *Store) StartPlaybookRun(ctx context.Context, r PlaybookRun) error {

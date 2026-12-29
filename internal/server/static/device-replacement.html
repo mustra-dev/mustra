@@ -26,13 +26,16 @@
   .dr-products { display: block; color: var(--text-muted); font-size: var(--fs-meta); overflow-wrap: anywhere; }
   .dr-detail { color: var(--text-muted); font-size: var(--fs-meta); overflow-wrap: anywhere; max-width: 60ch; }
   .pill { font-size: var(--fs-meta); padding: 2px 8px; border-radius: 999px; font-weight: 600; white-space: nowrap; }
-  .pill.installed, .pill.completed, .pill.posted { background: var(--ok-bg); color: var(--ok); }
+  .pill.installed, .pill.completed, .pill.posted, .pill.done { background: var(--ok-bg); color: var(--ok); }
   .pill.failed, .pill.refused { background: var(--off-bg); color: var(--off); }
   .pill.timed_out, .pill.no_response, .pill.partial, .pill.skipped, .pill.not_configured, .pill.awaiting_approval { background: var(--warn-bg); color: var(--warn); }
-  .pill.pending, .pill.running { background: var(--surface-2); color: var(--text); }
+  .pill.pending, .pill.running, .pill.kept, .pill.nothing { background: var(--surface-2); color: var(--text); }
   tr.dr-job { cursor: pointer; }
   tr.dr-job[aria-selected="true"] td { background: var(--surface-2); }
   tr.dr-job:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .dr-options { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0; padding: 0; border: 0; font-size: 13px; }
+  .dr-options legend { font-size: 14px; font-weight: 600; padding: 0; margin: 0 0 8px; }
+  .dr-options label { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .dr-arrow { color: var(--text-muted); padding: 0 4px; }
 </style>
 </head>
@@ -99,6 +102,10 @@ const statusLabel = {
   posted: "Posted", not_configured: "No integration",
 };
 const noteLabel = { pending: "Report pending", posted: "Report posted", failed: "Report failed", not_configured: "No ServiceNow integration", skipped: "Not a ServiceNow ticket" };
+const optionLabel = { group: "Computer group", attribute: "Attribute", request: "Self Service approval", lifecycle_state: "Old endpoint's lifecycle state", retire: "Retire the old endpoint" };
+const optionStatus = { done: "Done", kept: "Already there", nothing: "Nothing to carry over", skipped: "Not done", refused: "Refused" };
+let mayManageGroups = false;
+let lifecycleStates = [];
 let agentsByID = {};
 let jobs = [];
 let selected = "";
@@ -126,13 +133,45 @@ function pill(status, label) {
   return `<span class="pill ${escapeHtml(status)}">${escapeHtml(label || statusLabel[status] || status)}</span>`;
 }
 
-document.addEventListener("mustra:user", () => {
+document.addEventListener("mustra:user", (e) => {
+  mayManageGroups = hasPermission(e.detail, "groups.manage");
+  if (mayManageGroups) loadLifecycleStates();
   renderPageHead("dr-page-head", "/device-replacement", { title: "Device Replacement", icon: "deploy",
     sub: "Move an old laptop's software to its replacement and report what happened." });
   loadAgents().finally(agentsLoaded);
   loadJobs();
 });
 window.addEventListener("hashchange", () => openJob(location.hash.slice(1)));
+
+async function loadLifecycleStates() {
+  const r = await fetch("/api/asset-attributes");
+  if (!r.ok) return;
+  const a = ((await r.json()).attributes || []).find(x => x.name === "lifecycle_state");
+  lifecycleStates = (a && a.options) || [];
+}
+
+// What the job does besides software, everything off until ticked. Groups
+// and attributes need the permission that editing them by hand does, so
+// they are offered only to whoever has it.
+function optionsForm(p) {
+  const check = (id, text) => `<label><input type="checkbox" id="${escapeHtml(id)}"> ${escapeHtml(text)}</label>`;
+  let html = `<section class="dr-section"><fieldset class="dr-options"><legend>Also carry over</legend>`;
+  if (mayManageGroups) html += check("dr-carry-groups", "Manual computer groups") + check("dr-carry-attributes", "Owner and location");
+  html += check("dr-carry-requests", "Approved Self Service requests") + `</fieldset></section>`;
+  html += `<section class="dr-section"><fieldset class="dr-options"><legend>When everything succeeded</legend>`;
+  if (mayManageGroups && lifecycleStates.length) {
+    html += `<label for="dr-old-state">Set the lifecycle state of ${escapeHtml(p.old.hostname)} to <select id="dr-old-state"><option value="">(leave as it is)</option>${
+      lifecycleStates.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("")}</select></label>`;
+  }
+  return html + check("dr-retire", `Retire ${p.old.hostname}`) + `</fieldset></section>`;
+}
+
+function chosenOptions() {
+  const on = id => { const el = document.getElementById(id); return !!(el && el.checked); };
+  const state = document.getElementById("dr-old-state");
+  return { carry_groups: on("dr-carry-groups"), carry_attributes: on("dr-carry-attributes"), carry_requests: on("dr-carry-requests"),
+    retire_old: on("dr-retire"), old_lifecycle_state: state ? state.value : "" };
+}
 
 async function loadAgents() {
   const r = await fetch("/api/agents");
@@ -212,6 +251,7 @@ function renderPreview() {
     ["New", x => escapeHtml(x.new_version || "—")],
     ["How", x => `<span class="dr-detail">${escapeHtml(x.reason || "")}</span>`],
   ])}</section>`;
+  html += optionsForm(p);
   html += `<div class="dr-actions u-m-16-0-8"><button type="button" class="primary" id="dr-start"></button>
     <span class="muted" id="dr-start-note"></span></div>`;
   document.getElementById("dr-preview-body").innerHTML = html;
@@ -221,7 +261,7 @@ function renderPreview() {
     const n = picks().filter(c => c.checked).length;
     const btn = document.getElementById("dr-start");
     btn.textContent = n ? `Install ${n} ${n === 1 ? "package" : "packages"} on ${p.new.hostname}` : "Record without installing";
-    document.getElementById("dr-start-note").textContent = n ? "" : "The job finishes at once and reports the comparison to the ticket.";
+    document.getElementById("dr-start-note").textContent = n ? "" : "The job finishes at once: it does what is ticked above and reports the comparison to the ticket.";
     if (all) { all.checked = n === picks().length; all.indeterminate = n > 0 && n < picks().length; }
   };
   if (all) all.addEventListener("change", () => { picks().forEach(c => { c.checked = all.checked; }); update(); });
@@ -236,7 +276,7 @@ async function startJob() {
   const picks = [...document.querySelectorAll(".dr-pick")];
   // The endpoints the comparison resolved, not whatever the fields say now.
   const body = { old_agent_id: preview.old.agent_id, new_agent_id: preview.new.agent_id,
-    allow_cross_os: preview.old.os !== preview.new.os, ticket: document.getElementById("dr-ticket").value.trim() };
+    allow_cross_os: preview.old.os !== preview.new.os, ticket: document.getElementById("dr-ticket").value.trim(), ...chosenOptions() };
   // Sent as exclusions so an unticked package is the only thing left out:
   // an empty include list would mean "everything".
   body.exclude_package_ids = picks.filter(c => !c.checked).map(c => c.value);
@@ -329,7 +369,17 @@ async function openJob(id) {
     ["Version on old", x => escapeHtml(x.old_version || "—")],
     ["Why", x => `<span class="dr-detail">${escapeHtml(x.reason || "")}</span>`],
   ])}</section><p class="muted u-m-8-0-0">${escapeHtml(job.already_present.length)} already on the new endpoint.</p>`;
-  document.getElementById("dr-report-body").innerHTML = note + meta + items + nomatch;
+  const results = job.option_results || [];
+  // The old endpoint is settled at the very end; until then say it is coming.
+  const planned = job.finished_at ? [] : [
+    ...(job.options.old_lifecycle_state ? [{ kind: "lifecycle_state", name: job.options.old_lifecycle_state }] : []),
+    ...(job.options.retire_old ? [{ kind: "retire", name: job.old_hostname }] : []),
+  ].map(o => ({ ...o, status: "pending", detail: "When everything has succeeded" }));
+  const all = [...results, ...planned];
+  const besides = all.length ? `<section class="dr-section"><h3>Besides software</h3><div class="table-scroll"><table class="table-compact"><thead><tr><th>What</th><th>Name</th><th>Result</th><th>Detail</th></tr></thead><tbody>${
+    all.map(o => `<tr><td>${escapeHtml(optionLabel[o.kind] || o.kind)}</td><td>${escapeHtml(o.name || "—")}</td>
+      <td>${pill(o.status, optionStatus[o.status])}</td><td><span class="dr-detail">${escapeHtml(o.detail || "")}</span></td></tr>`).join("")}</tbody></table></div></section>` : "";
+  document.getElementById("dr-report-body").innerHTML = note + meta + items + besides + nomatch;
 }
 </script>
 </body>

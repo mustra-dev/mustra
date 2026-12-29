@@ -16,7 +16,8 @@ package server
 // replacement itself only records which run carries which package and
 // reads the outcome back from that run's action on the new endpoint.
 //
-// Server-side only: the agent sees ordinary software deployments.
+// Server-side only: the agent sees ordinary software deployments. What a job
+// does besides software is in device_replacement_options.go.
 
 import (
 	"bytes"
@@ -25,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -101,6 +103,7 @@ type deviceReplacementRequest struct {
 	PackageIDs []string `json:"package_ids,omitempty"`
 	// ExcludePackageIDs leaves these packages out.
 	ExcludePackageIDs []string `json:"exclude_package_ids,omitempty"`
+	store.DeviceReplacementOptions
 }
 
 // replacementEndpoint is one side of a device replacement.
@@ -137,7 +140,8 @@ type deviceReplacementPreviewResponse struct {
 type deviceReplacementView struct {
 	store.DeviceReplacement
 	// Status is running until every item has an outcome, then completed
-	// (everything installed), partial, no_response or failed.
+	// (everything installed, and nothing it was to carry over refused or
+	// failed), partial, no_response or failed.
 	Status string `json:"status"`
 	// Counts are the items per status.
 	Counts map[string]int `json:"counts"`
@@ -759,6 +763,17 @@ func (s *Server) refreshReplacement(ctx context.Context, job *store.DeviceReplac
 	now := time.Now()
 	learnt := false
 	done := true
+	for i := range job.OptionResults {
+		r := &job.OptionResults[i]
+		if r.Status != replPending {
+			continue
+		}
+		if now.Sub(job.CreatedAt) < replacementCarryTimeout {
+			done = false
+			continue
+		}
+		r.Status, r.Detail = replFailed, "Interrupted before it was carried over"
+	}
 	for i := range job.Items {
 		it := &job.Items[i]
 		if it.Status == replRefused {
@@ -844,8 +859,9 @@ func replacementView(job store.DeviceReplacement) deviceReplacementView {
 }
 
 // replacementJobStatus summarises a job: running until it finishes, then
-// completed when everything chosen was installed, partial when some was,
-// no_response when the endpoint never answered for any, failed otherwise.
+// completed when everything chosen was installed and carried over, partial
+// when some was, no_response when the endpoint never answered for any, failed
+// otherwise.
 func replacementJobStatus(job store.DeviceReplacement) string {
 	if job.FinishedAt == nil {
 		return "running"
@@ -861,6 +877,11 @@ func replacementJobStatus(job store.DeviceReplacement) string {
 	}
 	switch {
 	case installed == len(job.Items):
+		for _, r := range job.OptionResults {
+			if r.Status == replFailed || r.Status == replRefused {
+				return "partial"
+			}
+		}
 		return "completed"
 	case installed > 0:
 		return "partial"
@@ -876,27 +897,9 @@ func replacementJobStatus(job store.DeviceReplacement) string {
 // and reports it to the job's ticket; noteLater sends that report in the
 // background, so a page load does not wait on ServiceNow.
 func (s *Server) finishReplacementIfDone(ctx context.Context, job store.DeviceReplacement, noteLater bool) {
-	done, err := s.refreshReplacement(ctx, &job)
-	if err != nil {
-		s.logger.Warn("device replacement refresh failed", "id", job.ID, "error", err)
+	if !s.closeReplacement(ctx, &job) {
 		return
 	}
-	if !done {
-		return
-	}
-	noteStatus := ""
-	if job.Ticket != "" {
-		noteStatus = "pending"
-	}
-	claimed, err := s.store.FinishDeviceReplacement(ctx, job.ID, job.Items, noteStatus)
-	if err != nil || !claimed {
-		if err != nil {
-			s.logger.Warn("finishing device replacement failed", "id", job.ID, "error", err)
-		}
-		return
-	}
-	now := time.Now().UTC()
-	job.FinishedAt = &now
 	view := replacementView(job)
 	s.audit(ctx, auditEvent{Action: "device_replacement.finish", Actor: job.RequestedBy,
 		Target: job.OldHostname + " → " + job.NewHostname, AgentID: job.NewAgentID, Severity: "info",
@@ -909,6 +912,43 @@ func (s *Server) finishReplacementIfDone(ctx context.Context, job store.DeviceRe
 		return
 	}
 	s.noteReplacement(ctx, job)
+}
+
+// closeReplacement marks the job finished if every item has an outcome,
+// after settling the old endpoint, and reports whether this call did.
+//
+// One at a time, and the old endpoint first: a page load and the sweep can
+// get here together, and a server that stops in between settles it again at
+// the next sweep instead of showing a finished job that never did.
+func (s *Server) closeReplacement(ctx context.Context, job *store.DeviceReplacement) bool {
+	s.replClose.Lock()
+	defer s.replClose.Unlock()
+	done, err := s.refreshReplacement(ctx, job)
+	if err != nil {
+		s.logger.Warn("device replacement refresh failed", "id", job.ID, "error", err)
+		return false
+	}
+	if !done {
+		return false
+	}
+	if stored, err := s.store.GetDeviceReplacement(ctx, job.ID); err != nil || stored == nil || stored.FinishedAt != nil {
+		if err != nil {
+			s.logger.Warn("reading device replacement failed", "id", job.ID, "error", err)
+		}
+		return false
+	}
+	now := time.Now().UTC()
+	job.FinishedAt = &now
+	job.OptionResults = append(job.OptionResults, s.settleOldEndpoint(*job, replacementJobStatus(*job))...)
+	noteStatus := ""
+	if job.Ticket != "" {
+		noteStatus = "pending"
+	}
+	claimed, err := s.store.FinishDeviceReplacement(ctx, job.ID, job.Items, job.OptionResults, noteStatus)
+	if err != nil {
+		s.logger.Warn("finishing device replacement failed", "id", job.ID, "error", err)
+	}
+	return claimed && err == nil
 }
 
 func (s *Server) noteReplacement(ctx context.Context, job store.DeviceReplacement) {
@@ -968,6 +1008,13 @@ func replacementReportText(job store.DeviceReplacement, link string) string {
 	if len(job.Items) == 0 {
 		b.WriteString("\nNothing was installed: no catalog package matched software missing from the new endpoint.\n")
 	}
+	if len(job.OptionResults) > 0 {
+		var lines []string
+		for _, r := range job.OptionResults {
+			lines = append(lines, replacementOptionLine(r))
+		}
+		fmt.Fprintf(&b, "\nBesides software:\n- %s\n", strings.Join(lines, "\n- "))
+	}
 	if len(job.NoMatch) > 0 {
 		var names []string
 		for _, p := range job.NoMatch {
@@ -1003,6 +1050,8 @@ func replyError(w http.ResponseWriter, err error) {
 		http.Error(w, he.msg, http.StatusNotFound)
 	case http.StatusConflict:
 		http.Error(w, he.msg, http.StatusConflict)
+	case http.StatusForbidden:
+		http.Error(w, he.msg, http.StatusForbidden)
 	default:
 		http.Error(w, he.msg, http.StatusBadRequest)
 	}
@@ -1057,6 +1106,10 @@ func (s *Server) handleStartDeviceReplacement(w http.ResponseWriter, r *http.Req
 	if !s.checkTargets(w, r, "deploy", []string{newA.AgentID}) {
 		return
 	}
+	if err := s.checkReplacementOptions(ctx, req.DeviceReplacementOptions, oldA); err != nil {
+		replyError(w, err)
+		return
+	}
 	p, err := s.replacementPreview(ctx, oldA, newA)
 	if err != nil {
 		replyError(w, err)
@@ -1069,7 +1122,8 @@ func (s *Server) handleStartDeviceReplacement(w http.ResponseWriter, r *http.Req
 	}
 	u := auth.CurrentUser(ctx)
 	source := "console"
-	if _, isToken := auth.Token(ctx); isToken || u.ID == auth.APITokenUserID {
+	tok, isToken := auth.Token(ctx)
+	if isToken || u.ID == auth.APITokenUserID {
 		source = "api"
 	}
 	job := store.DeviceReplacement{
@@ -1077,6 +1131,10 @@ func (s *Server) handleStartDeviceReplacement(w http.ResponseWriter, r *http.Req
 		NewAgentID: newA.AgentID, NewHostname: newA.Hostname, NewOS: newA.OS, Ticket: ticket,
 		AllowCrossOS: req.AllowCrossOS, RequestedBy: u.Username, Source: source,
 		Items: items, AlreadyPresent: p.AlreadyPresent, NoMatch: p.NoMatch, CreatedAt: time.Now().UTC(),
+		Options: req.DeviceReplacementOptions, OptionResults: replacementCarries(req.DeviceReplacementOptions),
+	}
+	if isToken {
+		job.RequestedToken = tok.ID
 	}
 	if ticket != "" {
 		job.NoteStatus = "pending"
@@ -1090,7 +1148,7 @@ func (s *Server) handleStartDeviceReplacement(w http.ResponseWriter, r *http.Req
 	if err := s.auditStrict(ctx, auditEvent{Action: "device_replacement.start", Actor: u.Username,
 		Target: oldA.Hostname + " → " + newA.Hostname, AgentID: newA.AgentID, Severity: "notice",
 		Detail: map[string]any{"id": job.ID, "old_agent_id": oldA.AgentID, "new_agent_id": newA.AgentID,
-			"ticket": ticket, "packages": packages, "no_match": len(p.NoMatch), "source": source}}); err != nil {
+			"ticket": ticket, "packages": packages, "no_match": len(p.NoMatch), "source": source, "options": job.Options}}); err != nil {
 		http.Error(w, "the device replacement could not be recorded in the audit log, so it was not started", http.StatusServiceUnavailable)
 		return
 	}
@@ -1104,11 +1162,22 @@ func (s *Server) handleStartDeviceReplacement(w http.ResponseWriter, r *http.Req
 	if err := s.store.SetDeviceReplacementItems(ctx, job.ID, job.Items); err != nil {
 		s.logger.Warn("recording device replacement items failed", "id", job.ID, "error", err)
 	}
+	// After the installs are sent: joining a group first could put them under
+	// that group's approval policy, which the comparison did not show.
+	if len(job.OptionResults) > 0 {
+		job.OptionResults = s.carryReplacement(context.WithoutCancel(ctx), job)
+		if err := s.store.SetDeviceReplacementOptionResults(context.WithoutCancel(ctx), job.ID, job.OptionResults); err != nil {
+			s.logger.Warn("recording what a device replacement carried over failed", "id", job.ID, "error", err)
+		}
+	}
 	// A job with nothing left to wait for (nothing to install, or every
 	// install refused) finishes now, and its ticket hears about it without
 	// this request waiting on ServiceNow.
 	bg := context.WithoutCancel(ctx)
-	go s.finishReplacementIfDone(bg, job, false)
+	// Its own copy: it updates the results while this answer is written.
+	closing := job
+	closing.Items, closing.OptionResults = slices.Clone(job.Items), slices.Clone(job.OptionResults)
+	go s.finishReplacementIfDone(bg, closing, false)
 	writeJSONResponse(w, replacementView(job))
 }
 
@@ -1174,6 +1243,29 @@ func resolveDeviceReplacement(s *Server, r *http.Request, body []byte) (endpoint
 	if err != nil {
 		return endpointAction{}, err
 	}
-	return endpointAction{Explicit: []string{newA.AgentID},
-		Summary: "device replacement: " + oldA.Hostname + "'s software to " + newA.Hostname}, nil
+	// Checked before the request can be parked, so an approver is not asked
+	// about something the requester may not do.
+	if err := s.checkReplacementOptions(r.Context(), req.DeviceReplacementOptions, oldA); err != nil {
+		return endpointAction{}, err
+	}
+	summary := "device replacement: " + oldA.Hostname + "'s software to " + newA.Hostname
+	var extra []string
+	for _, c := range []struct {
+		on   bool
+		what string
+	}{{req.CarryGroups, "groups"}, {req.CarryAttributes, "owner and location"}, {req.CarryRequests, "Self Service approvals"}} {
+		if c.on {
+			extra = append(extra, "carry over "+c.what)
+		}
+	}
+	if req.OldLifecycleState != "" {
+		extra = append(extra, "then mark "+oldA.Hostname+" "+req.OldLifecycleState)
+	}
+	if req.RetireOld {
+		extra = append(extra, "then retire "+oldA.Hostname)
+	}
+	if len(extra) > 0 {
+		summary += "; " + strings.Join(extra, ", ")
+	}
+	return endpointAction{Explicit: []string{newA.AgentID}, Summary: summary}, nil
 }

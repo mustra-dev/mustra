@@ -6,6 +6,56 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+## 1.11.0 — 2026-12-29
+
+Server 1.11.0; agents stay on 1.8.0 and do not need an upgrade. The server updates its database
+itself on start.
+
+**Before you upgrade:** a playbook trigger with a blank source starts on any alert, so it also
+starts on the new ones below (`Anomalies`, `SaaS Experience`, and `Discover` for surveyed
+devices). Give it a source if it should not.
+
+### Added
+- **Label and ignore devices only a network survey found** on Discover, like any other device.
+  They stay listed for as long as they are labelled or ignored.
+- **New-device alerts for those devices too**, under the same setting. The first time a survey
+  looks at a network raises no alerts, and more than five new devices in one report raise one
+  alert that sums them up. Devices already listed when you upgrade are not announced.
+- **Fleet anomaly patterns are announced.** When the same anomaly is open on two or more
+  endpoints, you get a Guide item, a notification to your integrations, and a start for playbook
+  triggers whose source is `Anomalies`. Each pattern is announced once, when it opens. Patterns
+  already open when you upgrade are not announced.
+- **Performance → Anomalies → Settings** tunes how each metric is judged: how wide its normal
+  band is and how long a value must stay outside it. The defaults are unchanged. Also
+  `GET` and `PUT /api/anomalies/settings` (`settings.manage` to change).
+- **Alerts when a SaaS app's score falls**, across the fleet or at one site: a Guide item and a
+  notification when its last hour is 20 points below its week before, and another when it recovers.
+  This is on wherever SaaS monitoring is on. Turn it off, or change the 20 points and the page
+  loads needed, under SaaS Experience → Setup.
+- **Device Replacement carries over more than software.** Tick what to copy from the old endpoint:
+  its manual computer groups, its owner and location, and its approved Self Service requests. Each
+  result is in the job's report and the audit log. Groups with rules are never changed, and a value
+  the new endpoint already has is kept.
+- **Retire the old endpoint, or set its lifecycle state, when a replacement completes.** Never when
+  the job failed or was only partly done.
+- **Wake before software schedules and playbooks.** Set **Wake offline endpoints first**, as on
+  patch schedules: sleeping targets are woken, and the run starts that many minutes later. It needs
+  the **Wake endpoints** permission.
+- **AI clients and the assistant can ask the fleet a question.** The new `ask_question` tool reads
+  up to eight fields across the endpoints in one table, like Interact. It can ask online endpoints
+  live, up to 6 times a minute, and says how many answered.
+- **Token counts under the assistant's answers**, when the provider reports them.
+- **Deploy → Remediation…** on an endpoint's page opens the remediation gallery on fixes for that
+  endpoint, and **Run…** has it selected.
+
+### Fixed
+- **A gallery update that needs a new input asks for it.** It used to publish the new version, and
+  the imported playbook then failed at that step.
+- **A gallery update no longer fails when you published a version with the same number.** It is
+  published as, for example, `2-gallery`.
+- **A patch schedule no longer wakes endpoints for a run it will skip** because its last rollout is
+  still open or halted.
+
 ## 1.10.0 — 2026-12-29
 
 Server 1.10.0; agents stay on 1.8.0 and do not need an upgrade. The server adds its new columns

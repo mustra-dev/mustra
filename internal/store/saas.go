@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -181,6 +182,8 @@ const (
 	SaaSByApp    SaaSGroupBy = "app"
 	SaaSByAgent  SaaSGroupBy = "agent"
 	SaaSByBucket SaaSGroupBy = "bucket"
+	// SaaSByAppSite is per app and the site its endpoints report.
+	SaaSByAppSite SaaSGroupBy = "app_site"
 )
 
 // SaaSRollupQuery selects and groups samples.
@@ -195,6 +198,7 @@ type SaaSRollupQuery struct {
 // SaaSRollupRow is one group's sums.
 type SaaSRollupRow struct {
 	Key       string    // app ID or agent ID
+	Site      string    // for SaaSByAppSite
 	Bucket    time.Time // for SaaSByBucket
 	Endpoints int
 	Totals    saasmon.Totals
@@ -203,8 +207,12 @@ type SaaSRollupRow struct {
 // SaaSRollup sums histograms and counters per group, in the database: the
 // histograms are added element by element by unnesting them side by side.
 func (s *Store) SaaSRollup(ctx context.Context, q SaaSRollupQuery) ([]SaaSRollupRow, error) {
-	var key string
+	var key, join string
 	switch q.GroupBy {
+	case SaaSByAppSite:
+		// Newline, which no app ID holds, keeps the two apart.
+		key = `s.app_id || E'\n' || ag.site`
+		join = `JOIN agents ag ON ag.agent_id = s.agent_id`
 	case SaaSByApp:
 		key = `s.app_id`
 	case SaaSByAgent:
@@ -232,7 +240,7 @@ SELECT ` + key + `, ` + bucket + ` AS bucket, h.i,
        coalesce(sum(s.js_errors) FILTER (WHERE h.i = 1), 0),
        coalesce(sum(h.t), 0), coalesce(sum(h.d), 0), coalesce(sum(h.l), 0)
   FROM saas_samples s
-  JOIN saas_apps a ON a.id = s.app_id,
+  JOIN saas_apps a ON a.id = s.app_id ` + join + `,
        unnest(s.ttfb_hist, s.dcl_hist, s.load_hist) WITH ORDINALITY AS h(t, d, l, i)
  WHERE s.window_start >= $1 AND s.window_start < $2
    AND ($3 = '' OR s.app_id = $3)
@@ -272,6 +280,9 @@ SELECT ` + key + `, ` + bucket + ` AS bucket, h.i,
 				TTFBHist: make([]int64, proto.SaaSHistogramLen), DCLHist: make([]int64, proto.SaaSHistogramLen), LoadHist: make([]int64, proto.SaaSHistogramLen)}}
 			if q.GroupBy == SaaSByBucket {
 				row.Bucket = b.UTC()
+			}
+			if q.GroupBy == SaaSByAppSite {
+				row.Key, row.Site, _ = strings.Cut(k, "\n")
 			}
 			out = append(out, row)
 		}

@@ -234,10 +234,16 @@ type NetworkSurveyDevice struct {
 	SurveyID   string
 	FirstSeen  time.Time
 	LastSeen   time.Time
+	Label      string
+	Ignored    bool
+	// Baseline marks a device its survey found while looking at that
+	// network for the first time: it was already there, so it is not new.
+	Baseline bool
 }
 
 // FinishNetworkSurveyRun records a run's report and what it found, in one
-// transaction: the run is never shown finished without its devices.
+// transaction: the run is never shown finished without its devices. A
+// device already known keeps its label, ignore flag and baseline mark.
 func (s *Store) FinishNetworkSurveyRun(ctx context.Context, run NetworkSurveyRun, devices []NetworkSurveyDevice, seenAt time.Time) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -259,47 +265,78 @@ func (s *Store) FinishNetworkSurveyRun(ctx context.Context, run NetworkSurveyRun
 		return fmt.Errorf("finish network survey run: %w", err)
 	}
 	for _, d := range devices {
+		alerted := false
 		if d.MAC != "" && d.IP != "" {
 			// The device was known by address until now; its MAC row
-			// replaces that one, keeping the first sighting.
-			var first *time.Time
-			if err := tx.QueryRow(ctx, `DELETE FROM network_survey_devices WHERE key = $1 RETURNING first_seen`, "ip:"+d.IP).Scan(&first); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			// replaces that one, keeping the first sighting and what was
+			// said about it.
+			err := tx.QueryRow(ctx, `DELETE FROM network_survey_devices WHERE key = $1 RETURNING first_seen, label, ignored, alerted, baseline`, "ip:"+d.IP).
+				Scan(&d.FirstSeen, &d.Label, &d.Ignored, &alerted, &d.Baseline)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("record survey device: %w", err)
-			}
-			if first != nil {
-				d.FirstSeen = *first
 			}
 		}
 		if d.FirstSeen.IsZero() {
 			d.FirstSeen = seenAt
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO network_survey_devices (key, mac, ip, device_type, device, agent_id, survey_id, first_seen, last_seen)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		if _, err := tx.Exec(ctx, `INSERT INTO network_survey_devices (key, mac, ip, device_type, device, agent_id, survey_id, first_seen, last_seen, label, ignored, alerted, baseline)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 			ON CONFLICT (key) DO UPDATE SET mac = EXCLUDED.mac, ip = EXCLUDED.ip, device_type = EXCLUDED.device_type,
 				device = EXCLUDED.device, agent_id = EXCLUDED.agent_id, survey_id = EXCLUDED.survey_id,
 				first_seen = LEAST(network_survey_devices.first_seen, EXCLUDED.first_seen),
-				last_seen = GREATEST(network_survey_devices.last_seen, EXCLUDED.last_seen)`,
-			d.Key, d.MAC, d.IP, d.DeviceType, d.Device, d.AgentID, d.SurveyID, d.FirstSeen, seenAt); err != nil {
+				last_seen = GREATEST(network_survey_devices.last_seen, EXCLUDED.last_seen),
+				label = COALESCE(NULLIF(network_survey_devices.label, ''), EXCLUDED.label),
+				ignored = network_survey_devices.ignored OR EXCLUDED.ignored`,
+			d.Key, d.MAC, d.IP, d.DeviceType, d.Device, d.AgentID, d.SurveyID, d.FirstSeen, seenAt, d.Label, d.Ignored, alerted, d.Baseline); err != nil {
 			return fmt.Errorf("record survey device: %w", err)
 		}
 	}
 	return tx.Commit(ctx)
 }
 
+const networkSurveyDeviceColumns = `key, mac, ip, device_type, device, agent_id, survey_id, first_seen, last_seen, label, ignored, baseline`
+
+func scanNetworkSurveyDevice(row pgx.CollectableRow) (NetworkSurveyDevice, error) {
+	var d NetworkSurveyDevice
+	err := row.Scan(&d.Key, &d.MAC, &d.IP, &d.DeviceType, &d.Device, &d.AgentID, &d.SurveyID, &d.FirstSeen, &d.LastSeen, &d.Label, &d.Ignored, &d.Baseline)
+	return d, err
+}
+
 func (s *Store) ListNetworkSurveyDevices(ctx context.Context) ([]NetworkSurveyDevice, error) {
-	rows, err := s.pool.Query(ctx, `SELECT key, mac, ip, device_type, device, agent_id, survey_id, first_seen, last_seen
-		FROM network_survey_devices ORDER BY last_seen DESC`)
+	rows, err := s.pool.Query(ctx, `SELECT `+networkSurveyDeviceColumns+` FROM network_survey_devices ORDER BY last_seen DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list survey devices: %w", err)
 	}
-	defer rows.Close()
-	out := []NetworkSurveyDevice{}
-	for rows.Next() {
-		var d NetworkSurveyDevice
-		if err := rows.Scan(&d.Key, &d.MAC, &d.IP, &d.DeviceType, &d.Device, &d.AgentID, &d.SurveyID, &d.FirstSeen, &d.LastSeen); err != nil {
-			return nil, fmt.Errorf("scan survey device: %w", err)
-		}
-		out = append(out, d)
+	return pgx.CollectRows(rows, scanNetworkSurveyDevice)
+}
+
+// ClaimNewSurveyDevices returns the devices only surveys have found that
+// nobody has been told about, and marks them told, so each is announced
+// once however many reports arrive together. One that a neighbour table
+// also lists is marked without being returned: that sighting has its own
+// alert.
+func (s *Store) ClaimNewSurveyDevices(ctx context.Context) ([]NetworkSurveyDevice, error) {
+	rows, err := s.pool.Query(ctx, `WITH claimed AS (
+			UPDATE network_survey_devices SET alerted = true WHERE NOT alerted AND NOT baseline RETURNING *
+		) SELECT `+networkSurveyDeviceColumns+` FROM claimed c
+		WHERE NOT EXISTS (SELECT 1 FROM network_devices n WHERE n.mac = c.mac OR (c.mac = '' AND n.ip = c.ip))
+		ORDER BY c.first_seen, c.key`)
+	if err != nil {
+		return nil, fmt.Errorf("claim new survey devices: %w", err)
 	}
-	return out, rows.Err()
+	return pgx.CollectRows(rows, scanNetworkSurveyDevice)
+}
+
+// EarlierNetworkSurveyRuns lists the survey's runs that had looked at their
+// networks before this one started. A run its time budget ended counts, once
+// it reported: a survey that always runs out of time would otherwise never
+// have looked.
+func (s *Store) EarlierNetworkSurveyRuns(ctx context.Context, run NetworkSurveyRun) ([]NetworkSurveyRun, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+networkSurveyRunColumns+` FROM network_survey_runs
+		WHERE survey_id = $1 AND id <> $2 AND (status = 'succeeded' OR (status = 'timed_out' AND probes > 0)) AND finished_at < $3
+		ORDER BY finished_at DESC LIMIT 100`, run.SurveyID, run.ID, run.StartedAt)
+	if err != nil {
+		return nil, fmt.Errorf("earlier network survey runs: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (NetworkSurveyRun, error) { return scanNetworkSurveyRun(row) })
 }

@@ -50,6 +50,13 @@ type ScheduledAction struct {
 	// the run's last job finishes.
 	NotifyMessageID string `json:"notify_message_id"`
 	NotifyOnFinish  bool   `json:"notify_on_finish"`
+	// WakeMinutes, 0 (off) to 60, makes each firing wake the schedule's
+	// offline targets with Wake-on-LAN first and deploy that many minutes
+	// later. The wake is done with the schedule author's management rights
+	// and needs endpoints.wake.
+	WakeMinutes int `json:"wake_minutes"`
+	// WakeStartedAt is set while a firing is in that wait.
+	WakeStartedAt *time.Time `json:"wake_started_at,omitempty" api:"readonly"`
 
 	Kind      string     `json:"kind"` // once | daily | weekly
 	RunAt     *time.Time `json:"run_at,omitempty"`
@@ -69,7 +76,7 @@ const scheduledActionColumns = `id, name, package_id, operation, parameters,
        target_os, target_site, target_agent, kind, run_at, time_of_day, weekday,
        enabled, last_run_at, next_run_at, created_at, created_by, revision_id, follow_latest,
        agent_ids, group_ids, allow_reboot, force_remove, expire_seconds, override_windows,
-       notify_message_id, notify_on_finish, plan_id`
+       notify_message_id, notify_on_finish, plan_id, wake_minutes, wake_started_at`
 
 func scanScheduledAction(row pgx.Row) (*ScheduledAction, error) {
 	var a ScheduledAction
@@ -79,7 +86,8 @@ func scanScheduledAction(row pgx.Row) (*ScheduledAction, error) {
 		&a.TimeOfDay, &a.Weekday, &a.Enabled, &a.LastRunAt, &a.NextRunAt,
 		&a.CreatedAt, &a.CreatedBy, &a.RevisionID, &a.FollowLatest,
 		&a.AgentIDs, &a.GroupIDs, &a.AllowReboot, &a.ForceRemove, &a.ExpireSeconds,
-		&a.OverrideWindows, &a.NotifyMessageID, &a.NotifyOnFinish, &a.PlanID); err != nil {
+		&a.OverrideWindows, &a.NotifyMessageID, &a.NotifyOnFinish, &a.PlanID,
+		&a.WakeMinutes, &a.WakeStartedAt); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal(params, &a.Parameters)
@@ -119,18 +127,32 @@ func (s *Store) GetScheduledAction(ctx context.Context, id string) (*ScheduledAc
 	return a, nil
 }
 
+// inWakeWait is the condition, in an upsert of table t, that the stored row
+// is waiting for the endpoints a firing woke and the save changes neither its
+// cadence nor that it is enabled. kind is the column with the cadence's kind.
+// Such a save must not move the due time: a firing waits up to an hour, and
+// correcting the name meanwhile would lose it until the next day.
+func inWakeWait(t, kind, sameCadence string) string {
+	return t + `.wake_started_at >= ` + t + `.next_run_at AND ` + t + `.enabled AND EXCLUDED.enabled
+    AND ` + t + `.` + kind + ` = EXCLUDED.` + kind + ` AND ` + sameCadence + `
+    AND (EXCLUDED.` + kind + ` <> 'weekly' OR ` + t + `.weekday IS NOT DISTINCT FROM EXCLUDED.weekday)`
+}
+
 func (s *Store) UpsertScheduledAction(ctx context.Context, a ScheduledAction) (*ScheduledAction, error) {
 	params, err := json.Marshal(a.Parameters)
 	if err != nil {
 		return nil, fmt.Errorf("encode scheduled action parameters: %w", err)
 	}
-	const q = `
+	waiting := inWakeWait("scheduled_actions", "kind", `CASE EXCLUDED.kind
+      WHEN 'once' THEN scheduled_actions.run_at IS NOT DISTINCT FROM EXCLUDED.run_at
+      ELSE scheduled_actions.time_of_day = EXCLUDED.time_of_day END`)
+	q := `
 INSERT INTO scheduled_actions (id, name, package_id, operation, parameters,
                                target_os, target_site, target_agent, kind, run_at,
                                time_of_day, weekday, enabled, next_run_at, created_by, revision_id, follow_latest,
                                agent_ids, group_ids, allow_reboot, force_remove, expire_seconds,
-                               override_windows, notify_message_id, notify_on_finish, plan_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+                               override_windows, notify_message_id, notify_on_finish, plan_id, wake_minutes)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name, package_id = EXCLUDED.package_id,
   operation = EXCLUDED.operation, parameters = EXCLUDED.parameters,
@@ -138,7 +160,9 @@ ON CONFLICT (id) DO UPDATE SET
   target_agent = EXCLUDED.target_agent, kind = EXCLUDED.kind,
   run_at = EXCLUDED.run_at, time_of_day = EXCLUDED.time_of_day,
   weekday = EXCLUDED.weekday, enabled = EXCLUDED.enabled,
-  next_run_at = EXCLUDED.next_run_at, revision_id=EXCLUDED.revision_id, follow_latest=EXCLUDED.follow_latest,
+  next_run_at = CASE WHEN ` + waiting + ` THEN scheduled_actions.next_run_at ELSE EXCLUDED.next_run_at END,
+  wake_started_at = CASE WHEN ` + waiting + ` THEN scheduled_actions.wake_started_at END,
+  wake_minutes = EXCLUDED.wake_minutes, revision_id=EXCLUDED.revision_id, follow_latest=EXCLUDED.follow_latest,
   agent_ids = EXCLUDED.agent_ids, group_ids = EXCLUDED.group_ids,
   allow_reboot = EXCLUDED.allow_reboot, force_remove = EXCLUDED.force_remove,
   expire_seconds = EXCLUDED.expire_seconds, override_windows = EXCLUDED.override_windows,
@@ -150,7 +174,7 @@ RETURNING ` + scheduledActionColumns
 		a.TargetOS, a.TargetSite, a.TargetAgent, a.Kind, a.RunAt,
 		a.TimeOfDay, a.Weekday, a.Enabled, a.NextRunAt, a.CreatedBy, a.RevisionID, a.FollowLatest,
 		nonNilStrings(a.AgentIDs), nonNilStrings(a.GroupIDs), a.AllowReboot, a.ForceRemove, a.ExpireSeconds,
-		a.OverrideWindows, a.NotifyMessageID, a.NotifyOnFinish, a.PlanID))
+		a.OverrideWindows, a.NotifyMessageID, a.NotifyOnFinish, a.PlanID, a.WakeMinutes))
 	if err != nil {
 		return nil, fmt.Errorf("upsert scheduled action: %w", err)
 	}
@@ -185,18 +209,34 @@ ORDER BY next_run_at`, now)
 	return out, rows.Err()
 }
 
-// MarkScheduledActionRun records a firing and sets the next one. A "once"
-// schedule gets a nil next run and is disabled, so it cannot fire twice if
-// the server restarts between the deployment and this write.
-func (s *Store) MarkScheduledActionRun(ctx context.Context, id string, ranAt time.Time, next *time.Time) error {
+// MarkScheduledActionRun books the firing that was due at firedFor and sets
+// the next one. A "once" schedule gets a nil next run and is disabled, so it
+// cannot fire twice if the server restarts between the deployment and this
+// write. It reports false, changing nothing, when that firing is no longer
+// due: the schedule was edited, paused or deleted since it was read, and what
+// it was then must not be sent.
+func (s *Store) MarkScheduledActionRun(ctx context.Context, id string, firedFor *time.Time, ranAt time.Time, next *time.Time) (bool, error) {
 	const q = `
 UPDATE scheduled_actions
-SET last_run_at = $2, next_run_at = $3::timestamptz, enabled = CASE WHEN $3::timestamptz IS NULL THEN false ELSE enabled END
-WHERE id = $1`
-	if _, err := s.pool.Exec(ctx, q, id, ranAt, next); err != nil {
-		return fmt.Errorf("mark scheduled action run: %w", err)
+SET last_run_at = $2, next_run_at = $3::timestamptz, wake_started_at = NULL, enabled = $3::timestamptz IS NOT NULL
+WHERE id = $1 AND enabled AND next_run_at = $4::timestamptz`
+	tag, err := s.pool.Exec(ctx, q, id, ranAt, next, firedFor)
+	if err != nil {
+		return false, fmt.Errorf("mark scheduled action run: %w", err)
 	}
-	return nil
+	return tag.RowsAffected() == 1, nil
+}
+
+// SetScheduledActionWakeStarted marks the firing due at firedFor as waiting
+// for the endpoints it woke. It reports false when that firing is no longer
+// due.
+func (s *Store) SetScheduledActionWakeStarted(ctx context.Context, id string, firedFor *time.Time, at time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE scheduled_actions SET wake_started_at = $2
+WHERE id = $1 AND enabled AND next_run_at = $3::timestamptz`, id, at, firedFor)
+	if err != nil {
+		return false, fmt.Errorf("set scheduled action wake start: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // nonNilStrings keeps a NOT NULL TEXT[] column from receiving SQL NULL for

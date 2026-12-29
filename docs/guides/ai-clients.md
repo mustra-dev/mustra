@@ -35,6 +35,7 @@ Pick the client, then choose **Copy** beside the configuration. The endpoint has
 What a token may see, the client may see, and no more: the tools answer through the same routes as the console, with the same permissions and content sets.
 
 - **Endpoints:** `list_endpoints` (by name, IP, OS, site, group or online state), `get_endpoint` (facts, attributes, recent actions), `get_sensor` (any sensor's last cached answer), `list_groups`.
+- **Questions across the fleet:** `ask_question` reads up to eight fields in one table, like Interact, from the last cached readings. With `live` it first asks the online endpoints for their processes, services, installed apps or patches, waits up to 20 seconds, and says how many answered.
 - **What is outstanding:** `get_needs_attention` (the Guide queue), `list_vulnerabilities`, `get_hardening` (benchmark scores and failing checks), `list_enforce_drift`, `list_pending_updates`, `list_notifications`.
 - **What was done:** `list_deployments` and `get_deployment`, with each device's own result, so failed, timed out and no response stay apart.
 - **What can be run:** `list_playbooks`, `list_packages`.
@@ -42,7 +43,7 @@ What a token may see, the client may see, and no more: the tools answer through 
 
 Lists are limited (200 rows unless the client asks for fewer or more, up to 1,000) and say when they were cut short.
 
-Each token may make 120 tool calls a minute, and file 10 requests for approval a minute. Past that, the client is told how long to wait.
+Each token may make 120 tool calls a minute, of which 6 may be live questions, and file 10 requests for approval a minute. Past that, the client is told how long to wait.
 
 ## What a client can ask for
 

@@ -88,7 +88,7 @@ A rollout also halts if a ring's computer group is deleted, if the package is de
 
 ## Repeat it on a schedule
 
-Choose **Once**, **Daily** or **Weekly** under **When** in the deploy dialog, or fill in **Deploy → Schedules → New schedule**, for example "update Chrome on all laptops every Tuesday night". A schedule goes through the same checks as deploying by hand each time it runs; endpoints that are offline when it fires are skipped, and groups are re-read every run.
+Choose **Once**, **Daily** or **Weekly** under **When** in the deploy dialog, or fill in **Deploy → Schedules → New schedule**, for example "update Chrome on all laptops every Tuesday night". A schedule goes through the same checks as deploying by hand each time it runs; endpoints that are offline when it fires are skipped, and groups are re-read every run. To include machines that are asleep, set **Wake offline endpoints first**: see [Wake-on-LAN](wake-on-lan.md).
 
 Choose a **Rollout plan** to send each run out ring by ring, as above. A run that comes due while the last rollout is still running or halted, or after the plan was deleted, is skipped and you are notified; it never goes to everything at once instead. Resume or abort the halted rollout, or choose another plan, and the next run goes ahead.
 
