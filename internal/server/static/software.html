@@ -341,10 +341,10 @@
         actually runs. Usage comes from the process starts the fleet already reports and from what the endpoint itself
         records (Windows Prefetch, Spotlight); nothing extra runs on the endpoint. <b>Unused</b> means mustra knows what
         the product runs as and saw no launch in the window; <b>unknown</b> means it cannot tell (a library, a runtime, or
-        no known executable — add one on the tracked product). Track a product to price it: cost per seat × installed is
+        no known executable — add one on the tracked product), or the endpoint reported no process starts in the window. Track a product to price it: cost per seat × installed is
         the estimated annual cost, × unused the estimated waste. Levels are graded against the usage history that
         exists (shown in the status line) until it reaches the window, so they settle over the first weeks. <b>Remove unused</b> hands the unused endpoints to the
-        product's catalog package as an ordinary remove deployment, maintenance windows and all.
+        product's catalog package as an ordinary remove deployment, maintenance windows and all. It leaves out endpoints mustra has not watched for the whole window.
       </p>
     </div>
 

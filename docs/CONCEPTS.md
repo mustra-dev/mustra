@@ -264,8 +264,13 @@ annual cost; cost × unused is the estimated waste. **Remove unused** hands
 the endpoints where a product has sat unused for the window to that
 package's remove command as an ordinary software deployment — applicability,
 maintenance windows, the override permission and per-endpoint results all
-apply — after a preview. Endpoints first seen inside the window are skipped:
-mustra has not watched them long enough to call anything unused.
+apply — after a preview. Skipped are endpoints where the product was first seen
+inside the window, and those that began to report process starts inside it or
+have reported none for a week: mustra has not watched them long enough to call
+anything unused. A last use that the operating system itself reports (Windows
+Prefetch, Spotlight) is enough without that. An endpoint that reported no
+process start in the window, such as one with the sensor off, has its products
+*unknown*.
 
 The rollup runs a minute after the server starts and every 15 minutes; the
 Refresh button runs it now. The table exports as CSV.

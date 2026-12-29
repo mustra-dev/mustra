@@ -41,6 +41,10 @@ None of these needs an agent update.
   that comes back keeps its count of failed fixes.
 - **Enforce applies no fix when it cannot read how often earlier ones failed.** It only reports in that run; before, it
   could go past the limit of three failed fixes.
+- **Remove unused leaves out endpoints mustra has not watched.** Software on an endpoint that reports no process starts,
+  because the sensor is off, counted as unused, so removing unused software could remove what somebody uses. It now
+  reads *unknown*. An endpoint must have reported starts since before the window began and within the last week.
+- The notice about Apple MDM's push certificate says in its title what expires.
 - **Imported benchmarks with similar names** no longer replace each other, such as two long names that differ only at the
   end, or names in a non-Latin script. Importing the same name again still updates it. A benchmark that was replaced has
   to be imported again.

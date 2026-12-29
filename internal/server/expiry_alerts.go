@@ -246,7 +246,8 @@ func (s *Server) checkExpiryAlerts(ctx context.Context) {
 // expiryTitle says it the way a person would.
 func expiryTitle(it expiringItem, left int) string {
 	what := map[string]string{"managed_certificate": "Certificate", "certificate": "Certificate",
-		"app_credential": "App credential", "app_credential_rotation": "App credential rotation"}[it.Type]
+		"app_credential": "App credential", "app_credential_rotation": "App credential rotation",
+		"apple_mdm_push_certificate": "Certificate"}[it.Type]
 	switch {
 	case left < 0:
 		return fmt.Sprintf("%s expired %d day(s) ago: %s", what, -left, it.Name)
