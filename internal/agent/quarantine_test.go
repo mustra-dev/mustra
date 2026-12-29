@@ -21,6 +21,7 @@ type fakeQuarantine struct {
 	applyErr   error
 	releaseErr error
 	tokenSeen  []string
+	note       string
 	missing    bool // the rules were removed behind the agent's back
 }
 
@@ -29,6 +30,7 @@ func (f *fakeQuarantine) Name() string { return "fake" }
 func (f *fakeQuarantine) Apply(_ context.Context, _ quarantinePlan, saved *quarantineSaved, persist func() error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	saved.Note = f.note
 	f.tokenSeen = append(f.tokenSeen, saved.PFToken)
 	if saved.PFToken == "" {
 		saved.PFToken = "42"

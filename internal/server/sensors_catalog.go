@@ -175,9 +175,12 @@ func sensorCatalog() []sensorDoc {
 			Name:    "Network interfaces",
 			Summary: "Interfaces, addresses and MACs on this machine.",
 			Answers: "Where is this machine on the network, and what is it called there. Also how a device is matched to an inventory record when its name or IP has changed.",
-			Returns: "name, mac, addresses, flags",
+			Returns: "name, mac, addresses, mtu, up; on wired cards wake_on_lan (yes, no or unknown: whether the card is set to wake the machine on a magic packet), and wake_relay_ipv6 where the agent can wake others over IPv6",
 			Mechanism: []sensorMechanism{
 				{OS: "all", How: "gopsutil interface enumeration over the OS network stack."},
+				{OS: "linux", How: "Wake-on-LAN: the ETHTOOL_GWOL ioctl, the flags ethtool prints. Unknown without root or where the driver does not answer, as in most virtual machines."},
+				{OS: "windows", How: "Wake-on-LAN: Get-NetAdapterPowerManagement and the device's permission to wake the computer (MSPower_DeviceWakeEnable), asked at most once an hour. Unknown when Windows leaves the settings undefined."},
+				{OS: "darwin", How: "Wake-on-LAN: pmset's womp setting on mains power, which covers the whole Mac, for the wired ports networksetup lists. Asked at most once an hour."},
 			},
 			Interval: "the agent's sensor interval (15 minutes by default)",
 			Timeout:  "30 seconds",

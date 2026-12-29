@@ -565,6 +565,14 @@ type NetworkInterfaceInfo struct {
 	Addresses []string `json:"addresses,omitempty"`
 	MTU       int      `json:"mtu"`
 	Up        bool     `json:"up"`
+	// WakeOnLAN says whether a wired card is armed to wake the machine on a
+	// magic packet: "yes", "no" or "unknown". Empty for anything that is not
+	// a wired card, and from agents that do not report it.
+	WakeOnLAN string `json:"wake_on_lan,omitempty"`
+	// WakeRelayIPv6 is true when this agent can wake a machine on this
+	// interface's IPv6 networks. The server asks no other agent to: older
+	// ones relay on IPv4 only.
+	WakeRelayIPv6 bool `json:"wake_relay_ipv6,omitempty"`
 }
 
 // LoggedInUser is one active login session.
@@ -1215,7 +1223,8 @@ type QuarantineReport struct {
 // kernel that oopses minutes after boot.
 type PatchHealth struct {
 	// Checked is true when services were compared. Unchecked says why not
-	// (no systemd, an OS whose services are not checked yet).
+	// (no systemd, an OS whose services are not checked, or a list that
+	// could not be read).
 	Checked   bool   `json:"checked"`
 	Unchecked string `json:"unchecked,omitempty"`
 	// KernelBefore is the kernel running when the job started, Kernel the
@@ -1245,7 +1254,9 @@ type UnitRegression struct {
 	Unit   string `json:"unit"`
 	Before string `json:"before"` // "active (running)"
 	After  string `json:"after"`  // "failed (failed)", "not installed"
-	// Restarts is how many times systemd restarted it since the job began.
+	// Restarts is how many times systemd restarted it since the job began;
+	// on Windows and macOS, how many times it was seen to restart while the
+	// services were watched after the job.
 	Restarts int `json:"restarts,omitempty"`
 }
 

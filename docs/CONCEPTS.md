@@ -425,16 +425,22 @@ user acceptance" is not modelled: mustra does not prompt users before
 installing patches.
 
 A patch job checks that the endpoint **still works**, not only that the
-updates are installed. Before it starts, the agent notes the systemd
-services that are running and enabled, the ones already failed, and the
-running kernel. Afterwards it checks those services again for between 30
+updates are installed. Before it starts, the agent notes the services that
+are running and meant to be, the ones already failed, and the running
+kernel. Those are, on Linux, enabled systemd services; on Windows, automatic
+services, less the delayed, trigger-started and per-user ones, which stop by
+themselves; on macOS, launchd daemons that launchd keeps alive, and
+installed ones that start at boot and are not periodic. Afterwards it checks those services again for between 30
 seconds and two minutes. The watch lasts long enough that a service
 restarting after its upgrade is not misread, and that one which
 crash-loops into `failed`, or keeps restarting, is caught. A service that
 ran before and does not now makes the job *degraded*, names the service,
 and cancels the job's restart. Services already failed beforehand do not
-count. This runs on Linux with systemd; other endpoints report that their
-services were not checked.
+count, and neither does a service of Windows or macOS itself that an update
+removed. Endpoints with another service manager report that their services
+were not checked. So does a Windows or macOS endpoint whose list of services
+cannot be read: that is neither a failure nor a pass. On Linux, systemd not
+answering after the updates fails the job.
 
 A job that **restarts** its endpoint is watched by the server, not the
 agent: an endpoint hung by a bad kernel cannot report anything. The

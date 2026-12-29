@@ -83,6 +83,7 @@ func collectNetworkInterfaces(ctx context.Context) ([]proto.NetworkInterfaceInfo
 		return nil, fmt.Errorf("list interfaces: %w", err)
 	}
 	out := make([]proto.NetworkInterfaceInfo, 0, len(ifaces))
+	multicast := map[string]bool{}
 	for _, i := range ifaces {
 		addrs := make([]string, 0, len(i.Addrs))
 		for _, a := range i.Addrs {
@@ -90,15 +91,18 @@ func collectNetworkInterfaces(ctx context.Context) ([]proto.NetworkInterfaceInfo
 		}
 		up := false
 		for _, f := range i.Flags {
-			if strings.EqualFold(f, "up") {
+			switch strings.ToLower(f) {
+			case "up":
 				up = true
-				break
+			case "multicast":
+				multicast[i.Name] = true
 			}
 		}
 		out = append(out, proto.NetworkInterfaceInfo{
 			Name: i.Name, MAC: i.HardwareAddr, Addresses: addrs, MTU: i.MTU, Up: up,
 		})
 	}
+	addWakeInfo(out, wakeReadiness(ctx), multicast)
 	return out, nil
 }
 

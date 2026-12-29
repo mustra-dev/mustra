@@ -178,7 +178,7 @@ The quarantine survives a restart: the agent applies it again when it starts. Ev
 - **While quarantined** the endpoint cannot download agent updates, software packages or patches, unless their source is an exception.
 - **DNS** stays open to the resolvers the endpoint was using. On a machine whose resolver is a local stub (systemd-resolved, for example) mustra allows the stub's upstream servers too.
 - **macOS** needs the stock `/etc/pf.conf`, which evaluates `com.apple` anchors. If pf.conf was replaced and no longer does, quarantine fails without changing anything. Applying it clears pf's table of open connections, so other connections pf was tracking start again.
-- **Windows** with Group Policy firewall settings: if the policy stops local rules from applying (`AllowLocalFirewallRules` off), the quarantine rules have no effect. The check that mustra is still reachable passes in that case, so check such endpoints by hand.
+- **Windows** with Group Policy firewall settings: if a policy makes the firewall ignore local rules (`AllowLocalPolicyMerge` off) or turns it off on a network profile in use, the quarantine's rules would block nothing. The endpoint then changes nothing and reports **Quarantine failed: not isolated** with the reason. If such a policy arrives during a quarantine, the page says it is no longer in force. If it covers only a profile not in use, or the policy could not be read, the endpoint is quarantined and the page says so. Isolate those endpoints through Group Policy or the network instead. This needs an agent newer than 1.8.0.
 
 ## Collect evidence
 

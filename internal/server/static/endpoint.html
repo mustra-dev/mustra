@@ -244,7 +244,7 @@ async function renderLastWake() {
   } catch (e) { return; }
   if (!mine) { box.hidden = true; return; }
   box.innerHTML = `<span class="u-c-text-muted">Last wake ${escapeHtml(fmtAgo(run.created_at))} by ${escapeHtml(run.requested_by || "?")}:</span>
-    ${wakePill(mine.status)} <span class="wake-detail">${wakeResultDetail(mine)}</span>
+    ${wakePill(mine.status)} <span class="wake-detail">${wakeResultDetail(mine)}${/* safe-html: fixed text */ wakeNotReady(mine)}</span>
     <button type="button" class="tiny" id="ep-wake-run">Details</button>`;
   box.querySelector("#ep-wake-run").addEventListener("click", () => openWakeRun(run.id, { onUpdate: () => renderLastWake() }));
   box.hidden = false;
@@ -977,7 +977,7 @@ const SENSOR_COLUMNS = {
   services: [["name", "Name"], ["display_name", "Display name"], ["status", "Status"], ["start_type", "Start type"]],
   patches: [["name", "Patch"], ["kind", "Kind"], ["current_version", "Installed"], ["new_version", "Available"], ["severity", "Severity"]],
   disks: [["mountpoint", "Mount point"], ["device", "Device"], ["fstype", "Filesystem"], ["total_gb", "Size (GB)"], ["free_gb", "Free (GB)"], ["used_percent", "Used %"]],
-  network: [["name", "Interface"], ["mac", "MAC"], ["addresses", "Addresses"], ["mtu", "MTU"], ["up", "Up"]],
+  network: [["name", "Interface"], ["mac", "MAC"], ["addresses", "Addresses"], ["mtu", "MTU"], ["up", "Up"], ["wake_on_lan", "Wake-on-LAN"]],
   users: [["user", "User"], ["terminal", "Terminal"], ["host", "From"], ["started", "Since"]],
   local_admins: [["name", "Name"], ["domain", "Domain"], ["kind", "Kind"], ["source", "Source"], ["via", "Via"], ["sid", "SID"]],
 };
@@ -1067,6 +1067,8 @@ async function renderSensorTab(el, kind) {
 
   const rows = payload.data || [];
   if (kind === "patches") rows.forEach(r => { r.kind = patchKindLabel(r); });
+  // Only wired cards answer; the rest show a dash.
+  if (kind === "network") rows.forEach(r => { r.wake_on_lan = { yes: "Armed", no: "Not armed", unknown: "Unknown" }[r.wake_on_lan]; });
   const collected = payload.collected_at ? fmtAgo(payload.collected_at) : null;
   // Only Windows agents tell the kinds apart; elsewhere the column would
   // say "update" on every row.

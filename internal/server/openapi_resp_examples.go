@@ -1904,7 +1904,8 @@ var respExamples = map[string]string{
 		],
 		"sent_at": "2026-10-20T06:58:03Z",
 		"deadline": "2026-10-20T07:08:03Z",
-		"woke_at": null
+		"woke_at": null,
+		"wake_ready": "yes"
 	}]}`,
 	"GET /api/wake/runs/{id}": `{"run": {
 		"id": "wake-7c3e9a1f5b2d48e6a0c4b8d2f6e1a3b5",
@@ -1929,7 +1930,8 @@ var respExamples = map[string]string{
 		],
 		"sent_at": "2026-10-20T06:58:03Z",
 		"deadline": "2026-10-20T07:08:03Z",
-		"woke_at": "2026-10-20T07:00:41Z"
+		"woke_at": "2026-10-20T07:00:41Z",
+		"wake_ready": "yes"
 	}]}`,
 	"GET /api/wake/runs": `{"runs": [{
 		"id": "wake-7c3e9a1f5b2d48e6a0c4b8d2f6e1a3b5",
@@ -1952,7 +1954,8 @@ var respExamples = map[string]string{
 			"relays": [
 				{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0098", "seen_mac": true, "same_site": true},
 				{"agent_id": "agt-2d6f0b4a8c1e47d3a9e5c7b1d3f5a0c2", "hostname": "FIN-PR-01", "seen_mac": false, "same_site": true}
-			]
+			],
+			"wake_ready": "no"
 		}]
 	}`,
 	"GET /api/wake/settings":         `{"server_fallback": false}`,

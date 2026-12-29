@@ -103,16 +103,19 @@ type Agent struct {
 	// quarantineBoot is what re-applying a quarantine at start found,
 	// held until the durable publisher exists to report it.
 	quarantineBoot *proto.AgentActionResult
-	qhooks         quarantineHooks
-	softwareMu     sync.Mutex
-	deployActive   string
-	deployCancel   context.CancelFunc
-	cfg            Config
-	logger         *slog.Logger
-	store          *Store
-	settings       agentSettings // client profile settings; see settings.go
-	nc             *gonats.Conn
-	pub            *durablePublisher
+	// quarantineLapse is why the recorded quarantine was last reported as
+	// not in force, "" while it is; guarded by quarantineMu.
+	quarantineLapse string
+	qhooks          quarantineHooks
+	softwareMu      sync.Mutex
+	deployActive    string
+	deployCancel    context.CancelFunc
+	cfg             Config
+	logger          *slog.Logger
+	store           *Store
+	settings        agentSettings // client profile settings; see settings.go
+	nc              *gonats.Conn
+	pub             *durablePublisher
 	// watchRefresh nudges the file watcher after a "watch" command.
 	watchRefresh chan struct{}
 	// historyFlush asks a watcher, by history kind, to record its current

@@ -54,9 +54,13 @@ type WakeTarget struct {
 	MACs     []string       `json:"macs"`
 	Subnets  []string       `json:"subnets"`
 	Relays   []WakeRelayUse `json:"relays"`
-	SentAt   *time.Time     `json:"sent_at"`
-	Deadline *time.Time     `json:"deadline"`
-	WokeAt   *time.Time     `json:"woke_at"`
+	// WakeReady is whether the endpoint had reported its network card as set
+	// to wake it when the wake was sent: yes, no or unknown. Empty on runs
+	// from before this was recorded.
+	WakeReady string     `json:"wake_ready"`
+	SentAt    *time.Time `json:"sent_at"`
+	Deadline  *time.Time `json:"deadline"`
+	WokeAt    *time.Time `json:"woke_at"`
 }
 
 // CreateWakeRun records a run and its targets in one transaction.
@@ -72,9 +76,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)`, run.ID, run.RequestedBy, run.Source, run.S
 	}
 	for _, t := range targets {
 		relays, _ := json.Marshal(nonNilRelays(t.Relays))
-		if _, err := tx.Exec(ctx, `INSERT INTO wake_targets (run_id, agent_id, hostname, status, reason, macs, subnets, relays, sent_at, deadline, woke_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-			run.ID, t.AgentID, t.Hostname, t.Status, t.Reason, nonNilStrings(t.MACs), nonNilStrings(t.Subnets), relays, t.SentAt, t.Deadline, t.WokeAt); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO wake_targets (run_id, agent_id, hostname, status, reason, macs, subnets, relays, sent_at, deadline, woke_at, wake_ready)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+			run.ID, t.AgentID, t.Hostname, t.Status, t.Reason, nonNilStrings(t.MACs), nonNilStrings(t.Subnets), relays, t.SentAt, t.Deadline, t.WokeAt, t.WakeReady); err != nil {
 			return fmt.Errorf("insert wake target: %w", err)
 		}
 	}
@@ -136,7 +140,7 @@ FROM wake_runs r WHERE r.id = $1`, id))
 	if err != nil {
 		return nil, nil, fmt.Errorf("get wake run: %w", err)
 	}
-	rows, err := s.pool.Query(ctx, `SELECT run_id, agent_id, hostname, status, reason, macs, subnets, relays, sent_at, deadline, woke_at
+	rows, err := s.pool.Query(ctx, `SELECT run_id, agent_id, hostname, status, reason, macs, subnets, relays, sent_at, deadline, woke_at, wake_ready
 FROM wake_targets WHERE run_id = $1 ORDER BY hostname, agent_id`, id)
 	if err != nil {
 		return nil, nil, fmt.Errorf("get wake targets: %w", err)
@@ -146,7 +150,7 @@ FROM wake_targets WHERE run_id = $1 ORDER BY hostname, agent_id`, id)
 	for rows.Next() {
 		var t WakeTarget
 		var relays []byte
-		if err := rows.Scan(&t.RunID, &t.AgentID, &t.Hostname, &t.Status, &t.Reason, &t.MACs, &t.Subnets, &relays, &t.SentAt, &t.Deadline, &t.WokeAt); err != nil {
+		if err := rows.Scan(&t.RunID, &t.AgentID, &t.Hostname, &t.Status, &t.Reason, &t.MACs, &t.Subnets, &relays, &t.SentAt, &t.Deadline, &t.WokeAt, &t.WakeReady); err != nil {
 			return nil, nil, err
 		}
 		_ = json.Unmarshal(relays, &t.Relays)

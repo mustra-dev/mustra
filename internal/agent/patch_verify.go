@@ -203,6 +203,9 @@ func (a *Agent) addHealthAfterRestart(ctx context.Context, res *proto.AgentActio
 		res.OK, res.RebootRequired = false, false
 		res.Detail = "After the restart, the services could not be checked: " + err.Error() + "\n" + res.Detail
 	}
+	if note := uncheckedNote(h, err); note != "" {
+		res.Detail += "\n" + note
+	}
 	if h.KernelBefore != "" && h.Kernel != "" && h.Kernel != h.KernelBefore {
 		res.Detail += fmt.Sprintf("\nRunning kernel %s (was %s).", h.Kernel, h.KernelBefore)
 	}

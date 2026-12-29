@@ -6,7 +6,20 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+The entries that say so need the new agent. Older agents keep working with this server, and the new
+agent with older servers. The server updates its database itself on start.
+
 ### Added
+- **See whether an endpoint can be woken.** The Network tab shows if each wired card is set to wake
+  the machine on a magic packet: armed, not armed or unknown. Waking an endpoint that is not armed
+  shows a warning and sends the packet all the same. Needs the new agent on the endpoint.
+- **Wake endpoints on IPv6-only networks**, through an online endpoint on the same network. Needs
+  the new agent on that endpoint.
+- **Service checks after patching on Windows and macOS**, as on Linux with systemd. A job after which
+  a service no longer runs is *degraded*, named, and does not restart the endpoint; services are
+  checked again after a restart. Windows compares automatic services, except delayed, trigger-started
+  and per-user ones; macOS compares launchd daemons meant to stay running. Services that cannot be
+  read are reported as not checked. Needs the new agent.
 - **The Guide warns when a system disk is nearly full** (under 5% and under 10 GB free), and links to
   the remediation gallery's fix with the endpoint chosen. Anomalies in disk use and failed services
   link to a fix in the same way.
@@ -19,6 +32,12 @@ rather than a page that can drift from it.
   over the old one's groups, owner, location and approved requests, and the old one is retired. The
   API's `keep_place` is off unless asked for.
 - **Preview a machine's answer file** before arming it, with passwords, keys and tokens hidden.
+
+### Fixed
+- **A Windows quarantine that Group Policy overrides is reported as failed**, with the reason, and
+  changes nothing. This covers a policy that ignores local firewall rules or turns the firewall off on
+  a network profile in use. A policy that arrives during a quarantine is reported too. Needs the new
+  agent.
 
 ## 1.12.0 — 2026-12-29
 

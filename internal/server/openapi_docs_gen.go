@@ -3452,6 +3452,7 @@ var typeDocs = map[string]typeDoc{
 			"Relays":         "Relays are the relays that would be asked, best first.",
 			"ServerFallback": "ServerFallback is true when no relay is available but the server would send a directed broadcast itself (Wake-on-LAN settings).",
 			"Status":         "Status is ready, already_online or no_relay.",
+			"WakeReady":      "WakeReady is whether the endpoint's network card is set to wake it on a magic packet, as its agent last reported: yes, no or unknown. \"no\" is a warning; the endpoint is woken all the same.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.wakeRequest": {
@@ -4345,6 +4346,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.WakeTarget": {
 		Doc: "WakeTarget is one endpoint in a wake run.",
+		Fields: map[string]string{
+			"WakeReady": "WakeReady is whether the endpoint had reported its network card as set to wake it when the wake was sent: yes, no or unknown. Empty on runs from before this was recorded.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.Watchlist": {
 		Doc: "Watchlist is a named set of paths and registry keys to monitor.",

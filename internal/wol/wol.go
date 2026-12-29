@@ -25,6 +25,12 @@ var Ports = []int{9, 7}
 // it reaches exactly the sending interface's own segment.
 var Limited = netip.AddrFrom4([4]byte{255, 255, 255, 255})
 
+// AllNodes is IPv6's all-nodes group on a link, what IPv6 has instead of a
+// broadcast. It means a link only with a zone, which names the interface;
+// routers never forward it, and a card that is asleep accepts it because
+// neighbour discovery needs it to.
+var AllNodes = netip.MustParseAddr("ff02::1")
+
 // PacketSize is the size of a magic packet without a SecureOn password.
 const PacketSize = 6 + 16*6
 
@@ -107,21 +113,25 @@ func DirectedBroadcast(p netip.Prefix) (netip.Addr, bool) {
 // interface it should leave by (zero for "let the OS choose"). Binding
 // the source is what picks the interface: Linux and Windows route a
 // limited broadcast out of the interface that owns the bound source, and
-// a directed broadcast follows its connected route anyway. Go enables
-// SO_BROADCAST on UDP sockets itself.
+// a directed broadcast follows its connected route anyway. For IPv6 the
+// destination's zone picks it. Go enables SO_BROADCAST on UDP sockets itself.
 func Send(local, dst netip.Addr, port int, packet []byte) error {
 	var laddr *net.UDPAddr
 	if local.IsValid() {
 		laddr = net.UDPAddrFromAddrPort(netip.AddrPortFrom(local, 0))
 	}
-	conn, err := net.ListenUDP("udp4", laddr)
+	network := "udp4"
+	if dst.Is6() {
+		network = "udp6"
+	}
+	conn, err := net.ListenUDP(network, laddr)
 	if err != nil {
 		return fmt.Errorf("open a UDP socket on %s: %w", local, err)
 	}
 	defer conn.Close()
 	_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 	if _, err := conn.WriteToUDPAddrPort(packet, netip.AddrPortFrom(dst, uint16(port))); err != nil {
-		return fmt.Errorf("send to %s:%d: %w", dst, port, err)
+		return fmt.Errorf("send to %s: %w", netip.AddrPortFrom(dst, uint16(port)), err)
 	}
 	return nil
 }

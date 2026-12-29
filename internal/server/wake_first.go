@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -110,8 +111,11 @@ func (s *Server) wakeBeforeFiring(ctx context.Context, f wakeFirst) bool {
 		log.Warn("wake failed; going ahead with what is online", "error", err)
 		return false
 	}
-	sent := 0
+	sent, notReady := 0, 0
 	for _, t := range woken {
+		if t.WakeReady == proto.WakeNotArmed {
+			notReady++
+		}
 		if t.Status == store.WakeSent || t.Status == store.WakeWoke {
 			sent++
 		}
@@ -132,6 +136,6 @@ func (s *Server) wakeBeforeFiring(ctx context.Context, f wakeFirst) bool {
 		// so leave it to the next look at the schedule.
 		return true
 	}
-	log.Info("woke offline targets first", "targets", len(kept), "sent", sent, "wake_run", run.ID, "wait_minutes", f.Minutes)
+	log.Info("woke offline targets first", "targets", len(kept), "sent", sent, "wake_run", run.ID, "wait_minutes", f.Minutes, "not_set_to_wake", notReady)
 	return true
 }

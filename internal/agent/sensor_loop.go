@@ -558,6 +558,9 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 				case herr != nil:
 					degraded = "the services could not be checked after the updates: " + herr.Error()
 				}
+				if note := uncheckedNote(health, herr); note != "" {
+					out = note + "\n" + out
+				}
 			}
 			health.KernelUpdates = kernelUpdates(targeted, pending)
 			if degraded != "" {
