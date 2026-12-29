@@ -343,7 +343,7 @@ func GetDetails(ctx context.Context, id string) (*Detail, error) {
 	return d, nil
 }
 
-var distributionAdvisoryRe = regexp.MustCompile(`^(RH[SBE]A-|R[LX]SA-|AL[SBE]A-|SUSE-|openSUSE-|CGA-)`)
+var distributionAdvisoryRe = regexp.MustCompile(`^(RH[SBE]A-|R[LX]SA-|AL[SBE]A-|SUSE-|openSUSE-|CGA-|EL[SBE]A-|FEDORA-)`)
 
 // DistributionAdvisory reports an ID of a distribution that numbers its own
 // advisories, each about one update and all the CVEs it fixes.

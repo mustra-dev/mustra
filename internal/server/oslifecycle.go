@@ -32,6 +32,7 @@ var osLifecycleProducts = map[string]string{
 	"ubuntu": "ubuntu", "debian": "debian", "raspbian": "debian", "alpine": "alpine-linux", "darwin": "macos",
 	// Red Hat and SUSE sell support past the dates listed for their releases.
 	"rocky": "rocky-linux", "almalinux": "almalinux", "amazon": "amazon-linux", "amzn": "amazon-linux", "opensuse-leap": "opensuse",
+	"fedora": "fedora",
 }
 
 var osLifecycleHTTP = &http.Client{Timeout: 30 * time.Second}
@@ -200,7 +201,7 @@ func osCycleFor(platform, version string) string {
 		return ""
 	}
 	switch platform {
-	case "debian", "raspbian", "rocky", "almalinux", "amazon", "amzn":
+	case "debian", "raspbian", "rocky", "almalinux", "amazon", "amzn", "fedora":
 		return parts[0]
 	case "darwin":
 		if parts[0] == "10" && len(parts) > 1 {
@@ -215,7 +216,7 @@ func osCycleFor(platform, version string) string {
 }
 
 var osProductLabel = map[string]string{"ubuntu": "Ubuntu", "debian": "Debian", "raspbian": "Raspberry Pi OS", "alpine": "Alpine", "darwin": "macOS",
-	"rocky": "Rocky Linux", "almalinux": "AlmaLinux", "amazon": "Amazon Linux", "amzn": "Amazon Linux", "opensuse-leap": "openSUSE Leap"}
+	"rocky": "Rocky Linux", "almalinux": "AlmaLinux", "amazon": "Amazon Linux", "amzn": "Amazon Linux", "opensuse-leap": "openSUSE Leap", "fedora": "Fedora"}
 
 // osSupportFor reports an endpoint's release support, false when its
 // platform or release is not tracked.

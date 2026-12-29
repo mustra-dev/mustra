@@ -1897,6 +1897,19 @@ CREATE TABLE IF NOT EXISTS vuln_scan_status (
 -- Why the endpoint's own packages were not, or not all, looked up: no source
 -- covers its distribution or release, say. '' when they were.
 ALTER TABLE vuln_scan_status ADD COLUMN IF NOT EXISTS unmatched TEXT NOT NULL DEFAULT '';
+-- The same for its packages from EPEL, and for those of vendors that no source
+-- covers. Apart, because only the first two can turn into being looked up.
+ALTER TABLE vuln_scan_status ADD COLUMN IF NOT EXISTS epel_unmatched TEXT NOT NULL DEFAULT '';
+ALTER TABLE vuln_scan_status ADD COLUMN IF NOT EXISTS other_vendors TEXT NOT NULL DEFAULT '';
+
+-- Advisories read from the distributions themselves (internal/server/rpmadv),
+-- gzipped JSON. Kept so that a restart does not fetch them again, and an
+-- outage of the source does not lose them.
+CREATE TABLE IF NOT EXISTS advisory_feeds (
+    name       TEXT PRIMARY KEY,
+    fetched_at TIMESTAMPTZ NOT NULL,
+    data       BYTEA NOT NULL
+);
 
 -- Client configuration profiles: settings pushed to groups of agents, and
 -- the upgrade ring the agents belong to. Highest priority wins where an
@@ -4011,6 +4024,8 @@ CREATE TABLE IF NOT EXISTS container_image_vulnerabilities (
 ALTER TABLE container_image_vulnerabilities ADD COLUMN IF NOT EXISTS fixed_version TEXT NOT NULL DEFAULT '';
 -- Why the distribution's packages were not, or not all, looked up.
 ALTER TABLE container_image_contents ADD COLUMN IF NOT EXISTS unmatched_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE container_image_contents ADD COLUMN IF NOT EXISTS epel_unmatched TEXT NOT NULL DEFAULT '';
+ALTER TABLE container_image_contents ADD COLUMN IF NOT EXISTS other_vendors TEXT NOT NULL DEFAULT '';
 -- What has been announced about images, as vuln_alerts is for endpoints. The
 -- key is one of an image's names or its ID (internal/server/image_alerts.go).
 -- A row without a vuln_id says that the image is known, and tier_rank then

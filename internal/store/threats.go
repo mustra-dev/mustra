@@ -337,7 +337,7 @@ ON CONFLICT (brief_key) DO UPDATE SET endpoints = EXCLUDED.endpoints`, key, endp
 // since a time and covered all its packages: for those, a package the scan knows and did not flag has
 // been checked.
 func (s *Store) VulnScannedSince(ctx context.Context, since time.Time) (map[string]bool, error) {
-	rows, err := s.pool.Query(ctx, `SELECT agent_id FROM vuln_scan_status WHERE scanned_at >= $1 AND unmatched = ''`, since)
+	rows, err := s.pool.Query(ctx, `SELECT agent_id FROM vuln_scan_status WHERE scanned_at >= $1 AND unmatched = '' AND epel_unmatched = ''`, since)
 	if err != nil {
 		return nil, fmt.Errorf("vuln scanned since: %w", err)
 	}

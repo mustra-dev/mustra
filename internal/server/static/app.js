@@ -62,6 +62,16 @@ function csvRow(cells) {
   return cells.map(csvCell).join(",");
 }
 
+// The page of a vulnerability or advisory: at the distribution for those that
+// OSV does not have (rpmadv.URL in the server is the same list).
+function advisoryURL(id) {
+  const at = encodeURIComponent(id);
+  if (id.startsWith("ALAS")) return `https://alas.aws.amazon.com/AL2023/${at}.html`;
+  if (/^EL[SBE]A-/.test(id)) return `https://linux.oracle.com/errata/${at}.html`;
+  if (id.startsWith("FEDORA-")) return `https://bodhi.fedoraproject.org/updates/${at}`;
+  return `https://osv.dev/vulnerability/${at}`;
+}
+
 // safeUrl keeps a link built from data to http(s) and same-origin paths, so
 // a stored value can't become a javascript: or data: URL. The browser's own
 // parser decides the scheme, so tabs, newlines and odd casing don't slip

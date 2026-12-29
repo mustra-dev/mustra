@@ -4,6 +4,24 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+The server updates its database itself on start. Nothing here needs a newer agent than 1.13.0.
+
+### Added
+- **Vulnerabilities of Oracle Linux 8, 9 and 10, of Fedora, and of packages from EPEL** on Red Hat Enterprise Linux,
+  Rocky Linux, AlmaLinux, CentOS and Oracle Linux, on endpoints (agent 1.13.0) and in container images. Oracle's
+  advisories come from yum.oracle.com and Fedora's from bodhi.fedoraproject.org, asked at most once a day and only
+  while something in the fleet needs them. The first time, Fedora's take several minutes; a scan follows by itself.
+- **Packages of vendors that nothing covers are named** on the endpoint and the image, Docker's for example, instead
+  of being left out silently. CentOS Stream's own packages stay unmatched: CentOS publishes no security advisories.
+- **A finding links to its advisory** at the distribution, from its details under Vulnerabilities.
+- **Fedora releases past their end of life** are marked under Levels, as for other distributions.
+
+### Changed
+- The advisories of Amazon Linux 2023 are kept across restarts, and an endpoint says when they could not be updated
+  for a week.
+
 ## 1.18.0 — 2026-12-29
 
 Server 1.18.0 and agents 1.13.0. Update the server first, then agents when it suits you; each item says what

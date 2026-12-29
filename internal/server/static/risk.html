@@ -530,8 +530,8 @@ function openCveDrawer(group) {
       <td>${fmtAgo(r.checked_at)}</td>
     </tr>
   `).join("");
-  document.getElementById("cve-drawer-footer").textContent =
-    `vuln id: ${group.vuln_id} · last confirmed present ${fmtAgo(mostRecent)}`;
+  document.getElementById("cve-drawer-footer").innerHTML =
+    `Advisory: <a href="${escapeHtml(safeUrl(advisoryURL(group.vuln_id)))}" target="_blank" rel="noopener noreferrer">${escapeHtml(group.vuln_id)}</a> · last confirmed present ${escapeHtml(fmtAgo(mostRecent))}`;
 
   document.getElementById("cve-deploy-now-btn").style.display = canScan && !sbomOnly ? "" : "none";
   document.getElementById("cve-schedule-btn").style.display = canScan && !sbomOnly ? "" : "none";

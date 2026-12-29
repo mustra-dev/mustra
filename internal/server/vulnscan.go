@@ -16,6 +16,7 @@ import (
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/debsec"
 	"github.com/mustra-dev/mustra/internal/server/osv"
+	"github.com/mustra-dev/mustra/internal/server/rpmadv"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -164,10 +165,12 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		// OS packages are on a platform OSV does not cover), so no level
 		// is stated for it.
 		sbomOnly bool
-		// source is where the host's own packages are looked up, and
-		// unmatched why they, or some, are not.
-		source    distroSource
-		unmatched string
+		// source is where the host's own packages are looked up, unmatched
+		// why they, or some, are not, and others the ones of vendors that
+		// nothing covers.
+		source            distroSource
+		unmatched, others string
+		packages          []distroPackage
 	}
 	var scannable []agentPkgs
 	// Advisories are filed by source package, so OSV is asked once per
@@ -181,14 +184,17 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 	pkgOwners := map[pkgKey][]owner{} // source package -> installed packages built from it
 	seenKey := map[pkgKey]bool{}
 	var uniqueQueries []osv.PackageQuery
-	var amazonKeys []pkgKey // answered by Amazon's own advisories
+	var feedKeys []pkgKey // answered by what the distributions publish themselves
+	var feeds []string    // the ecosystems of those
 	ask := func(k pkgKey) {
 		if seenKey[k] {
 			return
 		}
 		seenKey[k] = true
-		if k.ecosystem == amazonRelease {
-			amazonKeys = append(amazonKeys, k)
+		if rpmadv.Has(k.ecosystem) {
+			if feedKeys = append(feedKeys, k); !slices.Contains(feeds, k.ecosystem) {
+				feeds = append(feeds, k.ecosystem)
+			}
 			return
 		}
 		uniqueQueries = append(uniqueQueries, osv.PackageQuery{Ecosystem: k.ecosystem, Name: k.name, Version: k.version})
@@ -206,10 +212,10 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 			uniqueQueries = append(uniqueQueries, q)
 		}
 	}
-	running := map[string]string{}
+	running, arch := map[string]string{}, map[string]string{}
 	if agents, err := s.store.ListAgents(ctx, s.staleAfter()); err == nil {
 		for _, a := range agents {
-			running[a.AgentID] = a.KernelVersion
+			running[a.AgentID], arch[a.AgentID] = a.KernelVersion, a.Arch
 		}
 	}
 
@@ -222,23 +228,22 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 			s.logger.Warn("skipping unparsable installed_apps row for vuln scan", "agent_id", row.AgentID, "error", err)
 			continue
 		}
-		source := distroSourceOf(row.Platform, row.PlatformVersion)
+		source := distroSourceOf(row.Platform, row.PlatformVersion, arch[row.AgentID])
 		probe(source)
 		ecosystem, ok := ecosystemForPlatform(row.Platform)
 		if !ok {
 			ap := agentPkgs{agentID: row.AgentID, source: source}
 			switch {
-			case source.release == "":
+			case source.release == "" && source.epel == "":
 			case source.rpm && !slices.ContainsFunc(apps, func(a proto.InstalledApp) bool { return a.Source != "" }):
 				// Without epochs, openssl 1:3.0.7 would read as older than
 				// every fix there ever was.
 				ap.unmatched = "Its packages are not matched: that needs agent 1.13.0 or later on this distribution."
 			default:
-				var packages []distroPackage
-				if packages, ap.unmatched = distroPackages(source, apps); source.rpm {
-					packages = runningKernelOnly(packages, running[row.AgentID])
+				if ap.packages, ap.unmatched, ap.others = distroPackages(source, apps); source.rpm {
+					ap.packages = runningKernelOnly(ap.packages, running[row.AgentID])
 				}
-				for _, p := range packages {
+				for _, p := range ap.packages {
 					for _, k := range p.keys(source) {
 						pkgOwners[k] = append(pkgOwners[k], owner{agentID: row.AgentID, name: p.name, version: p.version, pkg: &p})
 						ask(k)
@@ -385,19 +390,18 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		}
 		matched(pkgKey{ecosystem: q.Ecosystem, name: q.Name, version: q.Version}, matchResults[i])
 	}
-	var amazonDetails map[string]store.VulnDetail
-	if probed[amazonRelease] {
-		var ids map[pkgKey][]string
-		ids, amazonDetails = s.amazonFindings(ctx, amazonKeys)
-		covered[amazonRelease] = s.alas.Loaded()
-		for _, k := range amazonKeys {
-			matched(k, ids[k])
-		}
+	s.refreshFeeds(ctx, feeds)
+	for _, e := range feeds {
+		covered[e] = s.rpmAdvisories.Loaded(e)
+	}
+	feedIDs, feedDetails := s.feedFindings(feedKeys)
+	for _, k := range feedKeys {
+		matched(k, feedIDs[k])
 	}
 
 	idList := make([]string, 0, len(allVulnIDs))
 	for id := range allVulnIDs {
-		if _, ok := amazonDetails[id]; !ok {
+		if _, ok := feedDetails[id]; !ok {
 			idList = append(idList, id)
 		}
 	}
@@ -405,11 +409,15 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if len(amazonDetails) > 0 {
-		if err := s.store.UpsertVulnDetails(ctx, slices.Collect(maps.Values(amazonDetails))); err != nil {
-			s.logger.Warn("storing Amazon's advisories failed", "error", err)
+	if len(feedDetails) > 0 {
+		details := slices.Collect(maps.Values(feedDetails))
+		s.rateByCVEs(ctx, details)
+		if err := s.store.UpsertVulnDetails(ctx, details); err != nil {
+			s.logger.Warn("storing the distributions' advisories failed", "error", err)
 		}
-		maps.Copy(cached, amazonDetails)
+		for _, d := range details {
+			cached[d.VulnID] = d
+		}
 	}
 
 	// Red Hat's main advisories also match a package that its extended-support
@@ -468,7 +476,7 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 				fixed, ok := m.pkg.appliesTo(cached[m.vulnID], key)
 				// The same advisory is found under several repositories.
 				at := [3]string{m.pkgName, m.pkgVersion, oncePerFlaw(m.vulnID, cached[m.vulnID])}
-				if !ok || seenRow[at] || !covered[ap.source.release] {
+				if !ok || seenRow[at] || !coveredKey(covered, ap.source, key) {
 					continue
 				}
 				seenRow[at] = true
@@ -501,9 +509,16 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		// those apart.
 		// Counted by vulnerability, not by row: one openssl advisory is one
 		// finding on this host, however many of its packages are installed.
-		st := store.VulnScanStatus{AgentID: ap.agentID, Unmatched: ap.unmatched}
-		if !covered[ap.source.release] {
-			st.Unmatched = uncoveredReason(ap.source)
+		st := store.VulnScanStatus{AgentID: ap.agentID, Unmatched: ap.unmatched, OtherVendors: ap.others, EPELUnmatched: epelUnmatched(ap.packages, covered)}
+		if rpmadv.Has(ap.source.release) && ap.packages == nil && ap.unmatched != "" {
+			// Its agent is too old, so its advisories were not asked for.
+		} else if !covered[ap.source.release] {
+			st.Unmatched = strings.TrimSpace(uncoveredReason(ap.source) + " " + ap.unmatched)
+		} else if line := s.unknownKernelLine(ap.source, ap.packages); line != "" {
+			st.Unmatched = strings.TrimSpace(st.Unmatched + " " + line)
+		}
+		if note := s.feedNotes(ap.source, ap.packages); note != "" {
+			st.Unmatched = strings.TrimSpace(st.Unmatched + " " + note)
 		}
 		rank := map[string]int{"low": 1, "medium": 2, "high": 3, "critical": 4}
 		found, actionable := map[string]bool{}, map[string]bool{}
@@ -548,10 +563,22 @@ var bareCVERe = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]+$`)
 // linuxHost reports an endpoint whose packages are a Linux distribution's.
 func linuxHost(os string) bool { return os == "" || os == "linux" }
 
+// coveredKey reports whether the advisories a package was looked up in are
+// there. EPEL's are apart from the distribution's.
+func coveredKey(covered map[string]bool, d distroSource, key pkgKey) bool {
+	if rpmadv.Has(key.ecosystem) {
+		return covered[key.ecosystem]
+	}
+	return covered[d.release]
+}
+
 // uncoveredReason says why nothing of a release's packages was matched.
 func uncoveredReason(d distroSource) string {
-	if d.amazon {
-		return "Its packages are not matched yet: Amazon's advisories could not be fetched."
+	switch {
+	case rpmadv.Has(d.release):
+		return "Its packages are not matched yet: the advisories for " + ecosystemLabel(d.release) + " have not been fetched so far. The first time can take some minutes."
+	case d.centos:
+		return "Its packages are not matched: CentOS publishes no security advisories."
 	}
 	return "Its packages are not matched: the vulnerability sources do not cover its distribution or release."
 }

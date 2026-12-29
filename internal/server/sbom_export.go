@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/server/rpmadv"
 	"github.com/mustra-dev/mustra/internal/server/rpmver"
 	"github.com/mustra-dev/mustra/internal/store"
 	"github.com/mustra-dev/mustra/internal/version"
@@ -548,8 +549,8 @@ func cdxEndpoint(ep sbomExportEndpoint, refPrefix string) ([]cdxComponent, []cdx
 		if !ok {
 			cv = &cdxVulnerability{BOMRef: refPrefix + "vuln-" + v.VulnID, ID: v.VulnID,
 				Source: cdxSource{Name: "OSV", URL: "https://osv.dev/vulnerability/" + v.VulnID}}
-			if amazonAdvisory(v.VulnID) {
-				cv.Source = cdxSource{Name: "Amazon Linux", URL: "https://alas.aws.amazon.com/AL2023/" + v.VulnID + ".html"}
+			if url := rpmadv.URL(v.VulnID); url != "" {
+				cv.Source = cdxSource{Name: rpmadv.Publisher(v.VulnID), URL: url}
 			}
 			if v.Severity != "" {
 				cv.Ratings = []cdxRating{{Severity: v.Severity}}

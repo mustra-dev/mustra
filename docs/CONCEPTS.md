@@ -1590,7 +1590,7 @@ them keeps its own and is shown as needing a newer one.
 
 Findings come from the packages each Linux endpoint reports: Debian,
 Ubuntu, Alpine, Red Hat Enterprise Linux, Rocky, AlmaLinux, SUSE, openSUSE,
-Amazon Linux 2023 and Wolfi. Their distributions file security advisories by **source
+Amazon Linux 2023, Oracle Linux, Fedora and Wolfi. Their distributions file security advisories by **source
 package** (`openssl`, not `libssl3t64`; `glibc`, not `libc6`), so the scan
 looks each package up by the source package and version it was built from,
 and records the finding against every installed package built from it,
@@ -1611,27 +1611,34 @@ kernel's advisories, which concern the running kernel; the kernel image
 itself is.
 
 The rpm distributions differ in how they file: Red Hat and AlmaLinux by the
-installed package, SUSE by its source, Rocky by either, and Amazon only in its
-own repository. Versions are compared as rpm does, epoch first (agents before
+installed package, SUSE by its source, Rocky by either, Amazon and Oracle only in
+their own repositories, and Fedora, EPEL included, in its update system. Versions are compared as rpm does, epoch first (agents before
 1.13.0 do not report it, so their packages are not matched), and only within a
 package's own module stream: nodejs 18 does not need the fix for nodejs 20. Red
 Hat's main advisories also match a package that extended support has fixed
 under a lower version; those findings are set aside, naming the advisory.
-Of several installed kernels the running one counts. SUSE's advisories carry no
+Of several installed kernels the running one counts, and Oracle's own kernel is
+only compared with fixes for the same upstream version, since several lines of it
+are maintained side by side. SUSE's advisories carry no
 severity here, so the worst of the CVEs they fix gives it. A package another
-vendor built is left out, because the distribution's advisories are not about
-it.
+vendor built is not matched, because the distribution's advisories are not about
+it; the endpoint or image names it. Packages from EPEL are matched with Fedora's
+advisories for EPEL.
 
 **Not matched is not clean.** Each release in use is first asked about packages
 so old that every covered release has advisories for them. If there are none,
 the release is not covered, and its endpoints and images say so with the
-reason, instead of reading as free of vulnerabilities.
+reason, instead of reading as free of vulnerabilities. CentOS Stream is one of
+them: it publishes no advisories, and Red Hat's fixed versions say nothing
+reliable about Stream's builds. The same goes for advisories that could not be
+fetched. What was fetched last is kept, across restarts too, and when it is more
+than a week old the endpoints that need it say so.
 
 **OS end of life.** A release its vendor no longer supports shows as
 hundreds of findings that will never be fixed for it (Ubuntu marks them
 "ignored: end of life"): a patching backlog in appearance, an OS upgrade in
 fact. Support dates for Ubuntu, Debian, Alpine, Rocky, AlmaLinux,
-Amazon Linux, openSUSE Leap and macOS come from
+Amazon Linux, openSUSE Leap, Fedora and macOS come from
 endoflife.date, refreshed daily and kept across restarts; the end is the
 end of security support, so a Debian release past its regular support but
 covered by Debian LTS is not flagged. Risk → Levels shows each endpoint's
