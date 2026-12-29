@@ -31,22 +31,25 @@ type ExportConfig struct {
 	// HeadersSealed is the vault-sealed JSON of the headers (the server
 	// seals and opens it). Stored in the headers column as
 	// {"$sealed": "..."}, so no migration touches rows written before.
-	HeadersSealed   string     `json:"-"`
-	IntervalMinutes int        `json:"interval_minutes"` // 0 = manual only
-	Enabled         bool       `json:"enabled"`
-	Cursor          string     `json:"cursor,omitempty" api:"readonly"`
-	LastRunAt       *time.Time `json:"last_run_at,omitempty" api:"readonly"`
-	LastRowCount    int        `json:"last_row_count" api:"readonly"`
-	LastError       string     `json:"last_error,omitempty" api:"readonly"`
-	CreatedAt       time.Time  `json:"created_at" api:"readonly"`
-	CreatedBy       string     `json:"created_by" api:"readonly"`
+	HeadersSealed   string `json:"-"`
+	IntervalMinutes int    `json:"interval_minutes"` // 0 = manual only
+	Enabled         bool   `json:"enabled"`
+	Cursor          string `json:"cursor,omitempty" api:"readonly"`
+	// CursorSeen is the IDs of the rows already sent close behind Cursor,
+	// so one that appears there late is still exported, and only once.
+	CursorSeen   []string   `json:"-"`
+	LastRunAt    *time.Time `json:"last_run_at,omitempty" api:"readonly"`
+	LastRowCount int        `json:"last_row_count" api:"readonly"`
+	LastError    string     `json:"last_error,omitempty" api:"readonly"`
+	CreatedAt    time.Time  `json:"created_at" api:"readonly"`
+	CreatedBy    string     `json:"created_by" api:"readonly"`
 }
 
 // sealedHeadersKey marks a headers column holding the sealed form.
 const sealedHeadersKey = "$sealed"
 
 const exportColumns = `id, name, source, saved_question_id, format, destination, target,
-       webhook_style, headers, interval_minutes, enabled, cursor, last_run_at,
+       webhook_style, headers, interval_minutes, enabled, cursor, cursor_seen, last_run_at,
        last_row_count, last_error, created_at, created_by`
 
 func scanExport(row pgx.Row) (*ExportConfig, error) {
@@ -54,7 +57,7 @@ func scanExport(row pgx.Row) (*ExportConfig, error) {
 	var headers []byte
 	if err := row.Scan(&c.ID, &c.Name, &c.Source, &c.SavedQuestionID, &c.Format,
 		&c.Destination, &c.Target, &c.WebhookStyle, &headers, &c.IntervalMinutes,
-		&c.Enabled, &c.Cursor, &c.LastRunAt, &c.LastRowCount, &c.LastError,
+		&c.Enabled, &c.Cursor, &c.CursorSeen, &c.LastRunAt, &c.LastRowCount, &c.LastError,
 		&c.CreatedAt, &c.CreatedBy); err != nil {
 		return nil, err
 	}
@@ -149,8 +152,8 @@ UPDATE export_configs SET last_run_at = now(), last_row_count = $2, last_error =
 	return err
 }
 
-func (s *Store) SetExportCursor(ctx context.Context, id, cursor string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE export_configs SET cursor = $2 WHERE id = $1`, id, cursor)
+func (s *Store) SetExportCursor(ctx context.Context, id, cursor string, seen []string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE export_configs SET cursor = $2, cursor_seen = $3 WHERE id = $1`, id, cursor, seen)
 	return err
 }
 

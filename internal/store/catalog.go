@@ -222,6 +222,38 @@ VALUES ($1, $2, $3, $4, 'started', $5, $6)`
 	return nil
 }
 
+// StartAgentActionOnce records an action unless its ID is already there, and
+// reports whether it did. A caller that derives the ID from what it is about
+// to do gets a guard that outlives the process: the row says it was done.
+func (s *Store) StartAgentActionOnce(ctx context.Context, a AgentAction) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+INSERT INTO agent_actions (id, agent_id, kind, summary, status, requested_by, run_id)
+VALUES ($1, $2, $3, $4, 'started', $5, $6) ON CONFLICT (id) DO NOTHING`, a.ID, a.AgentID, a.Kind, a.Summary, a.RequestedBy, a.RunID)
+	if err != nil {
+		return false, fmt.Errorf("start agent action: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// SoftwareActionsForRun is each endpoint's software action in a run.
+func (s *Store) SoftwareActionsForRun(ctx context.Context, runID string) (map[string]AgentAction, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, agent_id, status FROM agent_actions
+WHERE run_id = $1 AND kind LIKE 'software\_%'`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("software actions for run: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]AgentAction{}
+	for rows.Next() {
+		a := AgentAction{RunID: runID}
+		if err := rows.Scan(&a.ID, &a.AgentID, &a.Status); err != nil {
+			return nil, fmt.Errorf("scan software action: %w", err)
+		}
+		out[a.AgentID] = a
+	}
+	return out, rows.Err()
+}
+
 // FinishAgentAction closes an action. agentID scopes the update as defence
 // in depth: an action id names one agent's action, and a result is
 // attributed to an agent from its subject, so a result from one agent must

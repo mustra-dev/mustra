@@ -23,6 +23,8 @@ import (
 )
 
 type deployRequest struct {
+	// PlanID rolls the run out ring by ring through this deployment plan
+	// instead of all at once; the response then has a rollout_id.
 	PlanID        string            `json:"plan_id,omitempty"`
 	PackageID     string            `json:"package_id" api:"required"`
 	RevisionID    string            `json:"revision_id"`
@@ -411,9 +413,11 @@ func (s *Server) planDeploy(ctx context.Context, pkg store.SoftwarePackage, rev 
 // deployRunResponse is what POST /api/deploy/run and POST /api/deploy/test
 // answer.
 type deployRunResponse struct {
-	RunID   string              `json:"run_id"`
-	Skipped []map[string]string `json:"skipped"`
-	Targets int                 `json:"targets"`
+	RunID string `json:"run_id"`
+	// RolloutID is set when the run goes out through a rollout plan.
+	RolloutID string              `json:"rollout_id,omitempty"`
+	Skipped   []map[string]string `json:"skipped"`
+	Targets   int                 `json:"targets"`
 }
 
 // deployPreviewResponse is what POST /api/deploy/preview answers: the jobs
@@ -543,7 +547,7 @@ func (s *Server) handleDeployRun(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, e.Error(), 500)
 			return
 		}
-		if plan == nil {
+		if plan == nil || len(plan.Rings) == 0 {
 			http.Error(w, "no such deployment plan", 400)
 			return
 		}
@@ -608,16 +612,6 @@ func (s *Server) handleDeployRun(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, 400, map[string]any{"error": "no eligible endpoints", "skipped": skipped})
 		return
 	}
-	var ringTargets []applicabilityRow
-	for _, job := range jobs {
-		ringTargets = append(ringTargets, applicabilityRow{AgentID: job.AgentID})
-	}
-	if plan != nil {
-		if _, _, err := s.planRings(r.Context(), *plan, ringTargets); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
-	}
 	who := auth.CurrentUser(r.Context()).Username
 	runID := idgen.New("run-")
 	for i := range jobs {
@@ -625,13 +619,32 @@ func (s *Server) handleDeployRun(w http.ResponseWriter, r *http.Request) {
 	}
 	// Fail closed: a run that sends code to endpoints and cannot be written
 	// to the audit log is not started.
-	if e = s.auditStrict(r.Context(), auditEvent{Action: "software." + req.Operation, Actor: who, Target: pkg.Name, Severity: "notice", Detail: map[string]any{"run_id": runID, "revision": rev.ID, "targets": len(jobs), "override_windows": req.OverrideWindows}}); e != nil {
+	if e = s.auditStrict(r.Context(), auditEvent{Action: "software." + req.Operation, Actor: who, Target: pkg.Name, Severity: "notice", Detail: map[string]any{"run_id": runID, "revision": rev.ID, "targets": len(jobs), "plan": req.PlanID, "override_windows": req.OverrideWindows}}); e != nil {
 		http.Error(w, "the deployment could not be recorded in the audit log, so it was not started", http.StatusServiceUnavailable)
 		return
 	}
 	if e = s.store.CreateDeployRun(r.Context(), store.PatchJobRun{ID: runID, TargetDesc: pkg.Name, ScheduleName: deploymentLabel(*pkg, req.Operation), TriggeredBy: who, NotifyOnFinish: req.NotifyOnFinish}, jobs, plan != nil); e != nil {
 		http.Error(w, e.Error(), 500)
 		return
+	}
+	rolloutID := ""
+	if plan != nil {
+		ids := make([]string, 0, len(jobs))
+		for _, job := range jobs {
+			ids = append(ids, job.AgentID)
+		}
+		ctx := context.WithoutCancel(r.Context())
+		ro, e := s.startSoftwareRollout(ctx, softwareRolloutParams{RunID: runID, PackageID: pkg.ID, PackageName: pkg.Name,
+			Operation: req.Operation, RevisionID: rev.ID, RequestedBy: who, OverrideWindows: req.OverrideWindows},
+			*plan, deploymentLabel(*pkg, req.Operation), ids, nil, nil)
+		if e != nil {
+			if ce := s.store.CancelHeldDeployJobs(ctx, runID, "The rollout could not be started"); ce != nil {
+				s.logger.Warn("cancel held jobs failed", "run_id", runID, "error", ce)
+			}
+			http.Error(w, "the rollout could not be started, so nothing was sent: "+e.Error(), 500)
+			return
+		}
+		rolloutID = ro.ID
 	}
 	if req.NotifyMessageID != "" {
 		ids := make([]string, 0, len(jobs))
@@ -640,18 +653,7 @@ func (s *Server) handleDeployRun(w http.ResponseWriter, r *http.Request) {
 		}
 		s.sendDeployNotice(r.Context(), req.NotifyMessageID, ids, who, deploymentLabel(*pkg, req.Operation))
 	}
-	if plan != nil {
-		pkg.PreparedDeployJobs = map[string]proto.DeployJob{}
-		for _, job := range jobs {
-			pkg.PreparedDeployJobs[job.AgentID] = job
-		}
-		go func() {
-			ctx := context.WithoutCancel(r.Context())
-			defer s.store.CancelHeldDeployJobs(ctx, runID, "Staged rollout ended before this endpoint was released")
-			s.runStagedDeployment(ctx, *pkg, req.Operation, *plan, ringTargets, runID, who)
-		}()
-	}
-	writeJSONResponse(w, deployRunResponse{RunID: runID, Targets: len(jobs), Skipped: skipped})
+	writeJSONResponse(w, deployRunResponse{RunID: runID, RolloutID: rolloutID, Targets: len(jobs), Skipped: skipped})
 }
 func writeJSONStatus(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -700,7 +702,10 @@ func (s *Server) deployDispatchLoop(ctx context.Context) {
 		}
 		for _, record := range jobs {
 			j := record.Job
-			if (record.Status == "queued" || record.Status == "held") && (record.CancelRequested || !j.ExpiresAt.IsZero() && time.Now().After(j.ExpiresAt)) {
+			// A held job only leaves here cancelled: its expiry starts counting
+			// when its ring releases it.
+			if record.CancelRequested && (record.Status == "queued" || record.Status == "held") ||
+				record.Status == "queued" && !j.ExpiresAt.IsZero() && time.Now().After(j.ExpiresAt) {
 				status, detail := "expired", "Deployment expired before endpoint acceptance"
 				if record.CancelRequested {
 					status, detail = "cancelled", "Cancelled before dispatch"
@@ -932,62 +937,6 @@ func (s *Server) handleCancelDeploy(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
-func (s *Server) runPublishedSoftware(ctx context.Context, pkg store.SoftwarePackage, operation string, targets []applicabilityRow, runID, who string) {
-	revision, e := s.store.GetDeployRevision(ctx, pkg.DeployRevision)
-	if e != nil || revision == nil || !revision.Published || revision.Retired || revision.PackageID != pkg.ID {
-		s.logger.Error("published revision unavailable", "package", pkg.ID, "error", e)
-		return
-	}
-	agents, e := s.store.ListAgents(ctx, s.staleAfter())
-	if e != nil {
-		return
-	}
-	var ids []string
-	for _, target := range targets {
-		for _, agent := range agents {
-			if agent.AgentID != target.AgentID {
-				continue
-			}
-			job, prepared := pkg.PreparedDeployJobs[agent.AgentID]
-			var e error
-			if !prepared {
-				job, e = s.planDeploy(ctx, pkg, *revision, agent, deployRequest{Operation: operation, Parameters: pkg.DeployParameters})
-			}
-			if e != nil {
-				actionID := idgen.New("act-")
-				if err := s.store.StartAgentAction(ctx, store.AgentAction{ID: actionID, RunID: runID, AgentID: agent.AgentID, Kind: "software_" + operation, Summary: pkg.Name, RequestedBy: who}); err == nil {
-					_ = s.store.FinishAgentAction(ctx, agent.AgentID, actionID, "failed", e.Error())
-				}
-				continue
-			}
-			job.RunID = runID
-			if prepared {
-				e = s.store.ReleaseDeployJob(ctx, job.ID)
-			} else {
-				e = s.persistDeployJob(ctx, job, pkg.Name, who)
-			}
-			if e != nil {
-				s.logger.Error("persist software job", "error", e)
-				continue
-			}
-			ids = append(ids, job.ID)
-		}
-	}
-	// Staged rollouts rely on this call completing only after device outcomes.
-	for _, id := range ids {
-		for {
-			record, e := s.store.GetDeployJob(ctx, id)
-			if e != nil || record == nil || deploy.Terminal(record.Status) {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(2 * time.Second):
-			}
-		}
-	}
-}
 func (s *Server) publishedPlaybookPackage(ctx context.Context, runID string, pkg store.SoftwarePackage, operation string, params map[string]string, target store.AgentRecord, who string) (string, string) {
 	revision, e := s.store.GetDeployRevision(ctx, pkg.DeployRevision)
 	if e != nil || revision == nil || !revision.Published || revision.Retired || revision.PackageID != pkg.ID {

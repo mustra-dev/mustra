@@ -9,6 +9,7 @@
 <link rel="apple-touch-icon" href="/static/brand/app-icon-256.png">
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/deploy.css">
+<link rel="stylesheet" href="/static/rollouts.css">
 <script src="/static/theme.js"></script>
 <style>
   .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 12px; }
@@ -373,6 +374,17 @@
       <div id="software-deployments"></div>
     </div>
 
+    <div class="module-section" id="section-rollouts" hidden>
+      <div class="panel">
+        <div class="panel-header"><h2>Rollouts</h2><span class="scan-status">Software going out ring by ring; a halted one waits for you</span></div>
+        <div id="software-rollouts"><div class="rollout-empty">loading…</div></div>
+      </div>
+      <div class="panel">
+        <h2>Rollout plans</h2>
+        <div id="software-plans"></div>
+      </div>
+    </div>
+
     <div class="module-section" id="section-schedules" hidden>
       <div class="panel">
         <div class="panel-header"><h2>Scheduled actions</h2><span class="scan-status" id="sched-status"></span></div>
@@ -519,6 +531,7 @@
 <script src="/static/deploy.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/deployments.js"></script>
+<script src="/static/rollouts.js"></script>
 <script>
 const OSES = [
   { id: "linux",   label: "Linux",   example: "apt-get install -y htop" },
@@ -544,6 +557,7 @@ document.addEventListener("mustra:user", (e) => {
     { hash: "confidence", label: "Confidence" },
     { hash: "inventory", label: "Inventory & Usage" },
     { hash: "deployments", label: "Deployments" },
+    { hash: "rollouts", label: "Rollouts" },
     { hash: "schedules", label: "Schedules" },
     { hash: "windows", label: "Maintenance Windows" },
     { hash: "templates", label: "Templates" },
@@ -558,6 +572,7 @@ document.addEventListener("mustra:user", (e) => {
   loadInventory();
   loadConfidence();
   loadDeployments();
+  mountSoftwareRollouts(e.detail);
   loadWindows();
   loadTemplates();
 });
@@ -572,6 +587,7 @@ const SECTION_LOADERS = {
   confidence: () => loadConfidence(),
   inventory: () => loadInventory(),
   deployments: () => softwareDeployments.reload(),
+  rollouts: () => softwareRollouts && softwareRollouts.reload(),
   schedules: () => loadSchedules(),
   windows: () => loadWindows(),
   templates: () => loadTemplates(),
@@ -1520,6 +1536,18 @@ function closeDrawer() {
 document.getElementById("pkg-drawer-close").addEventListener("click", closeDrawer);
 document.getElementById("pkg-overlay").addEventListener("click", closeDrawer);
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
+
+// --- rollouts ---
+
+let softwareRollouts = null;
+function mountSoftwareRollouts(u) {
+  const canManage = hasPermission(u, "deploy.manage");
+  softwareRollouts = Rollouts.mountRollouts(document.getElementById("software-rollouts"), {
+    kind: "software", canAct: canManage,
+    empty: "No software rollouts yet. Choose a rollout plan when you deploy a package to send it out ring by ring.",
+  });
+  Rollouts.mountPlans(document.getElementById("software-plans"), { canEdit: canManage });
+}
 
 // --- deployments ---
 

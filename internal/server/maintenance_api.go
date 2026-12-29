@@ -112,18 +112,7 @@ func (s *Server) windowCheck(ctx context.Context, agentID, kind string, now time
 	// effect yet; one of them may still open before any covering one.
 	var covering, pending []store.MaintenanceWindow
 	for _, w := range windows {
-		if !w.Enabled || !slices.Contains(w.AppliesTo, kind) {
-			continue
-		}
-		set, ok := members[w.ID]
-		if !ok {
-			continue
-		}
-		if set != nil && !set[agentID] {
-			continue
-		}
-		// A platform window covers only that platform's endpoints.
-		if w.Platform != "" && zone.OS != "" && w.Platform != zone.OS {
+		if !slices.Contains(w.AppliesTo, kind) || !windowCovers(w, members, agentID, zone) {
 			continue
 		}
 		// Before a recurring window's effective date, or once a one-time
@@ -165,6 +154,46 @@ func (s *Server) windowCheck(ctx context.Context, agentID, kind string, now time
 		reason += "; next opens " + next.UTC().Format("Mon 2006-01-02 15:04 UTC")
 	}
 	return windowVerdict{Allowed: false, Reason: reason, NextOpen: next}
+}
+
+// windowCovers reports whether an enabled window covers the endpoint, by
+// group and platform, whatever kinds of work it applies to and whether or
+// not it is open.
+func windowCovers(w store.MaintenanceWindow, members map[string]map[string]bool, agentID string, zone store.AgentZone) bool {
+	if !w.Enabled {
+		return false
+	}
+	set, ok := members[w.ID]
+	if !ok || set != nil && !set[agentID] { // a nil set is every endpoint
+		return false
+	}
+	// A platform window covers only that platform's endpoints.
+	return w.Platform == "" || zone.OS == "" || w.Platform == zone.OS
+}
+
+// inOpenWindow reports whether a maintenance window of any kind covering
+// the endpoint was open at the given time. Unlike windowCheck, an endpoint
+// no window covers is not "allowed" here, and a store failure is no: this
+// decides whether to excuse a change, not whether to hold work.
+func (s *Server) inOpenWindow(ctx context.Context, agentID string, at time.Time) bool {
+	if err := s.refreshWindowGate(ctx); err != nil {
+		s.logger.Warn("maintenance windows unavailable; treating the endpoint as outside them", "error", err)
+		return false
+	}
+	g := &s.windows
+	g.mu.Lock()
+	windows, members, zone := g.windows, g.members, g.agents[agentID]
+	g.mu.Unlock()
+	for _, w := range windows {
+		if !windowCovers(w, members, agentID, zone) {
+			continue
+		}
+		mw, loc := engineWindow(w), windowLocation(w, zone)
+		if mw.InEffectIn(at, loc) && mw.OpenIn(at, loc) {
+			return true
+		}
+	}
+	return false
 }
 
 // engineWindow is a stored window as internal/maintenance evaluates it.

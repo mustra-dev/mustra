@@ -230,7 +230,6 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 			return "", 0, scheduleError("Selected package version is unavailable or retired; update the schedule reference")
 		}
 	}
-	pkg.DeployParameters = act.Parameters
 	if pkg.DeployRevision != "" && !act.FollowLatest && act.RevisionID != "" {
 		rev, e := s.store.GetDeployRevision(ctx, act.RevisionID)
 		if e != nil {

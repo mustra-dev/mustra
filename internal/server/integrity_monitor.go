@@ -416,13 +416,8 @@ func (s *Server) labelMatches(ctx context.Context, l compiledLabel, agentID, pat
 			}
 		}
 	}
-	if c.DuringMaintenance {
-		v := s.windowCheck(ctx, agentID, "software", at)
-		// windowCheck says "allowed" both when a window is open and when
-		// no window covers the endpoint; the rule wants the former only.
-		if !v.Allowed || !s.hasWindow(ctx, agentID) {
-			return false
-		}
+	if c.DuringMaintenance && !s.inOpenWindow(ctx, agentID, at) {
+		return false
 	}
 	return true
 }
@@ -433,29 +428,6 @@ func hhmm(v string) int {
 		return -1
 	}
 	return h*60 + m
-}
-
-// hasWindow reports whether any maintenance window covers the endpoint.
-func (s *Server) hasWindow(ctx context.Context, agentID string) bool {
-	if err := s.refreshWindowGate(ctx); err != nil {
-		return false
-	}
-	g := &s.windows
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	for _, w := range g.windows {
-		if !w.Enabled {
-			continue
-		}
-		m, ok := g.members[w.ID]
-		if ok && m == nil { // nil = every endpoint
-			return true
-		}
-		if m[agentID] {
-			return true
-		}
-	}
-	return false
 }
 
 // --- new-root baselining ---------------------------------------------------

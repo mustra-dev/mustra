@@ -1015,6 +1015,7 @@ var typeDocs = map[string]typeDoc{
 			"NotifyMessageID": "NotifyMessageID is an end-user notification (eun) shown on each online target as the run starts.",
 			"NotifyOnFinish":  "NotifyOnFinish raises one console notification when the run's last job reaches a final state.",
 			"OverrideWindows": "OverrideWindows dispatches even when the endpoint's maintenance windows are closed. Needs deploy.override_windows; see maintenance_api.go.",
+			"PlanID":          "PlanID rolls the run out ring by ring through this deployment plan instead of all at once; the response then has a rollout_id.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.deployRevisionsRequest": {
@@ -1028,12 +1029,18 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.deployRunResponse": {
 		Doc: "deployRunResponse is what POST /api/deploy/run and POST /api/deploy/test answer.",
+		Fields: map[string]string{
+			"RolloutID": "RolloutID is set when the run goes out through a rollout plan.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.deployScanResponse": {
 		Doc: "deployScanResponse is what POST /api/deploy/scan answers.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.deploySoftwareResponse": {
 		Doc: "deploySoftwareResponse is what POST /api/software/deploy answers.",
+		Fields: map[string]string{
+			"RolloutID": "RolloutID is set when the deployment goes out through a rollout plan.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.deploymentSummary": {
 		Fields: map[string]string{
@@ -1285,6 +1292,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.getDeploymentResponse": {
 		Doc: "getDeploymentResponse is what GET /api/patches/deployments/{id} answers.",
+		Fields: map[string]string{
+			"Held": "Held is what a failed health check held back of a patch run, until somebody releases it; absent when nothing is held.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.getEnforcePolicyResponse": {
 		Doc: "getEnforcePolicyResponse is what GET /api/enforce/policies/{id} answers.",
@@ -2219,6 +2229,14 @@ var typeDocs = map[string]typeDoc{
 			"Method":       "Method is how the endpoint was set to boot from the network: \"efibootmgr\", \"bcdedit\", or \"manual\" when it could not be, with Instructions.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.releaseDeploymentResponse": {
+		Doc: "releaseDeploymentResponse is what POST /api/patches/deployments/{id}/release answers.",
+		Fields: map[string]string{
+			"Released":  "Released are the endpoints whose jobs wait for their maintenance window again; one whose window is open starts within a minute.",
+			"Schedule":  "Schedule is the schedule that may fire again, when one was held.",
+			"StillHeld": "StillHeld says, by endpoint ID, why an endpoint was not released.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.remediationImportRequest": {
 		Doc: "remediationImportRequest is the body of POST /api/remediations/{id}/import. Every field is optional.",
 		Fields: map[string]string{
@@ -2834,7 +2852,7 @@ var typeDocs = map[string]typeDoc{
 			"Operation":       "install | update | remove",
 			"OverrideWindows": "OverrideWindows dispatches even when the endpoint's maintenance windows are closed. Needs deploy.override_windows.",
 			"Parameters":      "Parameters supplies values for the package's declared parameters. Missing entries fall back to each parameter's default.",
-			"PlanID":          "PlanID rolls the deployment out in stages instead of all at once, halting if a ring's success criteria aren't met.",
+			"PlanID":          "PlanID rolls the deployment out ring by ring through this deployment plan instead of all at once, halting if a ring's success criteria aren't met. The response then has a rollout_id.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.softwareInventoryProductResponse": {
@@ -3640,6 +3658,13 @@ var typeDocs = map[string]typeDoc{
 			"Severity": "critical | high | medium | low",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/store.HeldRun": {
+		Doc: "HeldRun is what a failed health check held back of one run.",
+		Fields: map[string]string{
+			"AgentIDs": "AgentIDs are the endpoints whose jobs were held back.",
+			"Schedule": "Schedule is the name of the schedule that waits for this run's release before firing again, when it came from one.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/store.IOCFinding": {
 		Doc: "IOCFinding is one indicator seen on one endpoint.",
 		Fields: map[string]string{
@@ -3751,6 +3776,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.PatchSchedule": {
 		Doc: "PatchSchedule is one scheduled or recurring patch-deployment job — see schema.sql for the field semantics.",
 		Fields: map[string]string{
+			"HeldRunID":     "HeldRunID is the run whose failed health check holds this schedule back, \"\" when none does. A held schedule skips its firings until that run is released (POST /api/patches/deployments/{id}/release).",
 			"Kind":          "\"once\" | \"daily\" | \"weekly\"",
 			"PlanID":        "PlanID, when set, rolls each firing out ring by ring through that deployment plan instead of patching every target at once.",
 			"TargetAgents":  "TargetAgents freezes the schedule to a named set of endpoints (\"Specific endpoints\" in the console). Like every other target it is resolved at fire time against the online fleet, so a machine that is off that night is skipped rather than failing the run. Empty means the fields above decide.",
@@ -3848,22 +3874,22 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"GroupID":     "GroupID targets a computer group (custom plans).",
 			"MinSuccess":  "MinSuccess is how many endpoints must succeed before the next ring starts; SuccessRate is the same thing as a percentage. Whichever is set gates progression — a plan with neither runs straight through, which is a staged rollout with no brakes and worth doing knowingly.",
-			"Percent":     "Percent takes this share of the whole target set from the endpoints no earlier ring took (at least one): drawn at random for a software deployment, by a hash of plan and agent ID for a patch or Enforce rollout. A ring is a group or a percentage, not both.",
+			"Percent":     "Percent takes this share of the whole target set from the endpoints no earlier ring took (at least one), drawn by a hash of plan and agent ID. A ring is a group or a percentage, not both.",
 			"SuccessRate": "MinSuccess is how many endpoints must succeed before the next ring starts; SuccessRate is the same thing as a percentage. Whichever is set gates progression — a plan with neither runs straight through, which is a staged rollout with no brakes and worth doing knowingly.",
-			"WaitMinutes": "WaitMinutes holds the rollout open after a ring completes, so a problem that takes time to show up has time to show up (the soak; up to 30 days). A patch or Enforce rollout checks the threshold again when it ends.",
+			"WaitMinutes": "WaitMinutes holds the rollout open after a ring completes, so a problem that takes time to show up has time to show up (the soak; up to 30 days). The threshold is checked again when it ends.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.RingOutcome": {
 		Doc: "RingOutcome counts a ring's endpoints by what their results say. Every endpoint is in exactly one bucket; Open is still working. NoResponse is an endpoint that never reported, which is not a success.",
 	},
 	"github.com/mustra-dev/mustra/internal/store.RingRollout": {
-		Doc: "RingRollout is one staged rollout of a patch run or an Enforce promotion: a deployment plan's rings, copied in when it started, with what each ring has done so far.",
+		Doc: "RingRollout is one staged rollout of a patch run, an Enforce promotion or a software deployment: a deployment plan's rings, copied in when it started, with what each ring has done so far.",
 		Fields: map[string]string{
 			"CurrentRing": "CurrentRing indexes Rings; equal to len(Rings) once every ring is done.",
-			"Kind":        "Kind is \"patch\" (a patch schedule firing or a Deploy now) or \"enforce\" (a report-mode policy promoted to enforce ring by ring).",
-			"Params":      "Params is what the kind needs to dispatch a later ring (a patch run's target and restart choice).",
+			"Kind":        "Kind is \"patch\" (a patch schedule firing or a Deploy now), \"enforce\" (a report-mode policy promoted to enforce ring by ring) or \"software\" (a package deployed through a rollout plan).",
+			"Params":      "Params is what the kind needs to dispatch a later ring (a patch run's target and restart choice, a software deployment's run and package).",
 			"Rings":       "CurrentRing indexes Rings; equal to len(Rings) once every ring is done.",
-			"SourceID":    "SourceID is the patch schedule or Enforce policy the rollout belongs to; blank for a Deploy now, which has nothing to come back to.",
+			"SourceID":    "SourceID is the patch schedule or Enforce policy the rollout belongs to; blank for a Deploy now or a software deployment, which have nothing to come back to.",
 			"Status":      "Status is running, halted (a ring missed its threshold, or a patch failed its health check; waiting for an operator to resume or abort), completed or aborted.",
 			"Untouched":   "Untouched counts endpoints of the target that no ring took, known once the rollout completes: a plan of group rings that do not cover the whole target leaves them alone, and says so.",
 		},
@@ -3877,7 +3903,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.RolloutRing": {
 		Doc: "RolloutRing is one ring of a rollout: its definition from the plan, and its progress.",
 		Fields: map[string]string{
-			"RunID": "RunID is the patch run (deployment) this ring dispatched.",
+			"RunID": "RunID is the run (deployment) this ring's results are recorded on: one per ring for patching, one for the whole rollout for software.",
 			"State": "State is pending, running (dispatched, results coming in), soaking (complete and passing, waiting out its soak time), passed, failed (missed its threshold or tripped a health check) or skipped (no endpoint of the target fell in it).",
 		},
 	},

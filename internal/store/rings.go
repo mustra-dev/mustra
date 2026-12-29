@@ -16,24 +16,23 @@ import (
 // Two kinds, because they answer different questions. A *custom* plan's
 // rings are computer groups — use it when *which* endpoints go first
 // matters, so ring 1 is the machines you can afford to break. A *dynamic*
-// plan's rings are random percentages, re-drawn on every deployment — use
-// it when a representative sample matters more than a specific one, which
-// is what catches a problem that only shows up on some hardware.
+// plan's rings are percentages — use it when a representative sample
+// matters more than a specific one, which is what catches a problem that
+// only shows up on some hardware.
 //
-// The same plans drive ring rollouts of patch runs and Enforce promotions
-// (RingRollout). Those draw a percentage ring by a hash of the plan and
-// the agent ID instead of at random, so every run of a schedule picks the
-// same canaries, and they wait between rings for days if asked, across
-// server restarts.
+// The same plans drive patch runs, Enforce promotions and software
+// deployments (RingRollout). A percentage ring is drawn by a hash of the
+// plan and the agent ID, so every run of a plan over the same target picks
+// the same canaries, and a rollout waits between rings for days if asked,
+// across server restarts.
 
 type Ring struct {
 	Name string `json:"name"`
 	// GroupID targets a computer group (custom plans).
 	GroupID string `json:"group_id,omitempty"`
 	// Percent takes this share of the whole target set from the endpoints
-	// no earlier ring took (at least one): drawn at random for a software
-	// deployment, by a hash of plan and agent ID for a patch or Enforce
-	// rollout. A ring is a group or a percentage, not both.
+	// no earlier ring took (at least one), drawn by a hash of plan and
+	// agent ID. A ring is a group or a percentage, not both.
 	Percent int `json:"percent,omitempty"`
 	// MinSuccess is how many endpoints must succeed before the next ring
 	// starts; SuccessRate is the same thing as a percentage. Whichever is
@@ -43,8 +42,7 @@ type Ring struct {
 	SuccessRate int `json:"success_rate,omitempty"`
 	// WaitMinutes holds the rollout open after a ring completes, so a
 	// problem that takes time to show up has time to show up (the soak;
-	// up to 30 days). A patch or Enforce rollout checks the threshold
-	// again when it ends.
+	// up to 30 days). The threshold is checked again when it ends.
 	WaitMinutes int `json:"wait_minutes,omitempty"`
 }
 

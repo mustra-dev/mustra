@@ -11,16 +11,18 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// RingRollout is one staged rollout of a patch run or an Enforce promotion:
-// a deployment plan's rings, copied in when it started, with what each ring
+// RingRollout is one staged rollout of a patch run, an Enforce promotion or
+// a software deployment: a deployment plan's rings, copied in when it started, with what each ring
 // has done so far.
 type RingRollout struct {
 	ID string `json:"id"`
-	// Kind is "patch" (a patch schedule firing or a Deploy now) or
-	// "enforce" (a report-mode policy promoted to enforce ring by ring).
+	// Kind is "patch" (a patch schedule firing or a Deploy now), "enforce"
+	// (a report-mode policy promoted to enforce ring by ring) or "software"
+	// (a package deployed through a rollout plan).
 	Kind string `json:"kind"`
 	// SourceID is the patch schedule or Enforce policy the rollout belongs
-	// to; blank for a Deploy now, which has nothing to come back to.
+	// to; blank for a Deploy now or a software deployment, which have
+	// nothing to come back to.
 	SourceID   string `json:"source_id"`
 	SourceName string `json:"source_name"`
 	PlanID     string `json:"plan_id"`
@@ -33,8 +35,12 @@ type RingRollout struct {
 	CurrentRing int           `json:"current_ring"`
 	Rings       []RolloutRing `json:"rings"`
 	// Params is what the kind needs to dispatch a later ring (a patch run's
-	// target and restart choice).
-	Params     json.RawMessage `json:"params,omitempty"`
+	// target and restart choice, a software deployment's run and package).
+	Params json.RawMessage `json:"params,omitempty"`
+	// Payload is written when the rollout is created and read back only
+	// through RingRolloutPayload: it can hold sealed parameter values, so no
+	// listing carries it.
+	Payload    json.RawMessage `json:"-"`
 	HaltReason string          `json:"halt_reason,omitempty"`
 	// Untouched counts endpoints of the target that no ring took, known
 	// once the rollout completes: a plan of group rings that do not cover
@@ -59,7 +65,8 @@ type RolloutRing struct {
 	// endpoint of the target fell in it).
 	State    string   `json:"state"`
 	AgentIDs []string `json:"agent_ids"`
-	// RunID is the patch run (deployment) this ring dispatched.
+	// RunID is the run (deployment) this ring's results are recorded on: one
+	// per ring for patching, one for the whole rollout for software.
 	RunID       string      `json:"run_id,omitempty"`
 	StartedAt   *time.Time  `json:"started_at,omitempty"`
 	CompletedAt *time.Time  `json:"completed_at,omitempty"`
@@ -122,11 +129,15 @@ func (s *Store) CreateRingRollout(ctx context.Context, r RingRollout) (*RingRoll
 	if len(params) == 0 {
 		params = []byte("{}")
 	}
+	payload := []byte(r.Payload)
+	if len(payload) == 0 {
+		payload = []byte("{}")
+	}
 	out, err := scanRingRollout(s.pool.QueryRow(ctx, `
-INSERT INTO ring_rollouts (id, kind, source_id, source_name, plan_id, plan_name, status, current_ring, rings, params, created_by)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+INSERT INTO ring_rollouts (id, kind, source_id, source_name, plan_id, plan_name, status, current_ring, rings, params, created_by, payload)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 RETURNING `+ringRolloutColumns,
-		r.ID, r.Kind, r.SourceID, r.SourceName, r.PlanID, r.PlanName, r.Status, r.CurrentRing, rings, params, r.CreatedBy))
+		r.ID, r.Kind, r.SourceID, r.SourceName, r.PlanID, r.PlanName, r.Status, r.CurrentRing, rings, params, r.CreatedBy, payload))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return nil, ErrRolloutOpen
@@ -147,6 +158,44 @@ func (s *Store) GetRingRollout(ctx context.Context, id string) (*RingRollout, er
 		return nil, fmt.Errorf("get rollout: %w", err)
 	}
 	return r, nil
+}
+
+// RingRolloutPayload reads what CreateRingRollout stored as Payload.
+func (s *Store) RingRolloutPayload(ctx context.Context, id string) (json.RawMessage, error) {
+	var raw []byte
+	if err := s.pool.QueryRow(ctx, `SELECT payload FROM ring_rollouts WHERE id = $1`, id).Scan(&raw); err != nil {
+		return nil, fmt.Errorf("rollout payload: %w", err)
+	}
+	return raw, nil
+}
+
+// ClearRingRolloutPayload forgets a finished rollout's payload.
+func (s *Store) ClearRingRolloutPayload(ctx context.Context, id string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE ring_rollouts SET payload = '{}'::jsonb
+WHERE id = $1 AND status NOT IN ('running','halted')`, id); err != nil {
+		return fmt.Errorf("clear rollout payload: %w", err)
+	}
+	return nil
+}
+
+// OpenSoftwareRolloutRuns maps those of runIDs that belong to a running or
+// halted software rollout to that rollout's status.
+func (s *Store) OpenSoftwareRolloutRuns(ctx context.Context, runIDs []string) (map[string]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT params->>'run_id', status FROM ring_rollouts
+WHERE kind = 'software' AND status IN ('running','halted') AND params->>'run_id' = ANY($1)`, runIDs)
+	if err != nil {
+		return nil, fmt.Errorf("open software rollouts: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var runID, status string
+		if err := rows.Scan(&runID, &status); err != nil {
+			return nil, fmt.Errorf("scan open software rollout: %w", err)
+		}
+		out[runID] = status
+	}
+	return out, rows.Err()
 }
 
 // ListRingRollouts lists rollouts newest first, optionally of one kind or
