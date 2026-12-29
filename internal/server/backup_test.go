@@ -180,6 +180,7 @@ func TestPruneRefusesToDeleteEverything(t *testing.T) {
 // rather than failing it as a 500.
 func TestRestoreRefusesFilesThatAreNotBackups(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("MUSTRA_PACKAGE_FILE_DIR", t.TempDir())
 	t.Setenv("MUSTRA_BACKUP_SIGNING_KEY", "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
 
 	notGzip := filepath.Join(dir, "notes.tar.gz")

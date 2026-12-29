@@ -448,6 +448,9 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"ConfigSHA256":         "ConfigSHA256 covers config.tar.age, the deployment's configuration encrypted to the operator's age keys (internal/configsnap), when the backup carries one; ConfigTakenAt is when that snapshot was made.",
 			"ConfigTakenAt":        "ConfigSHA256 covers config.tar.age, the deployment's configuration encrypted to the operator's age keys (internal/configsnap), when the backup carries one; ConfigTakenAt is when that snapshot was made.",
+			"EvidenceBytes":        "EvidenceFiles and EvidenceBytes are the forensic evidence the backup carries, when it was asked to; EvidenceSHA256 covers its list, evidence.json, which holds each file's own hash.",
+			"EvidenceFiles":        "EvidenceFiles and EvidenceBytes are the forensic evidence the backup carries, when it was asked to; EvidenceSHA256 covers its list, evidence.json, which holds each file's own hash.",
+			"EvidenceSHA256":       "EvidenceFiles and EvidenceBytes are the forensic evidence the backup carries, when it was asked to; EvidenceSHA256 covers its list, evidence.json, which holds each file's own hash.",
 			"IncludesPackageFiles": "IncludesPackageFiles records what the operator chose, so a restore can say what it is about to put back rather than guessing from the tar.",
 			"Note":                 "Note carries the operator's own reason for taking it.",
 			"PackageFilesSHA256":   "PackageFilesSHA256 covers every package-file member, in archive order, so they are as tamper-evident as the dump.",
@@ -458,10 +461,16 @@ var typeDocs = map[string]typeDoc{
 		Doc: "BackupRecord is a manifest plus what is true of the file on disk.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.BackupSettings": {
-		Doc: "BackupSettings is the schedule as the console edits it. PUT /api/backups/settings replaces all of it: enabled or include_package_files left out is false, and hour_utc left out is midnight.",
+		Doc: "BackupSettings is the schedule as the console edits it. PUT /api/backups/settings replaces all of it: enabled, include_package_files or include_evidence left out is false, and hour_utc left out is midnight.",
+		Fields: map[string]string{
+			"IncludeEvidence": "IncludeEvidence adds collected forensic evidence. Turning it on needs threats.collect too.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.RestoreResult": {
 		Doc: "RestoreResult is what the operator is told happened.",
+		Fields: map[string]string{
+			"Warnings": "Warnings are files that could not be put back. The database is restored all the same.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.ScanResult": {
 		Doc: "ScanResult is one host found reachable during a subnet scan. AgentInstalled/AgentVersion are filled in by the caller (see deploy_api.go's annotateWithKnownAgents), not scanSubnet itself — this package only does the TCP-22 sweep and has no store access.",
@@ -713,6 +722,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.backupConfigStatus": {
 		Doc: "backupConfigStatus is the configuration snapshot as the backup page shows it: whether backups carry the configuration, and why not when they don't.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.backupEvidenceStatus": {
+		Doc: "backupEvidenceStatus sizes the evidence option before it is chosen.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.backupGuestsResponse": {
 		Doc: "backupGuestsResponse is what GET /api/backup-status?agent_id= answers: that endpoint's guests alone.",
 	},
@@ -923,6 +935,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.createBackupRequest": {
 		Doc: "createBackupRequest is the body of POST /api/backups.",
+		Fields: map[string]string{
+			"IncludeEvidence": "IncludeEvidence adds collected forensic evidence. It needs threats.collect too.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.createComplianceExceptionRequest": {
 		Doc: "createComplianceExceptionRequest is the body of POST /api/compliance/exceptions.",
@@ -1631,7 +1646,8 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.listBackupsResponse": {
 		Doc: "listBackupsResponse is what GET /api/backups answers.",
 		Fields: map[string]string{
-			"Config": "Config says whether backups carry the deployment's configuration, encrypted to the operator's age keys, and why not when they don't.",
+			"Config":   "Config says whether backups carry the deployment's configuration, encrypted to the operator's age keys, and why not when they don't.",
+			"Evidence": "Evidence is what collected evidence would add to a backup now. Allowed is false for an account without threats.collect.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listClientProfilesResponse": {

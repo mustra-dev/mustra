@@ -124,6 +124,33 @@ func (s *Store) AddEvidenceEvent(ctx context.Context, id, actor, event, detail, 
 	return nil
 }
 
+// AddEvidenceEvents records one event on several items, or on none of them.
+func (s *Store) AddEvidenceEvents(ctx context.Context, ids []string, actor, event, detail, sourceIP string) error {
+	// Joined to evidence: a backup may carry an item whose record is gone.
+	_, err := s.pool.Exec(ctx, `INSERT INTO evidence_events (evidence_id, actor, event, detail, source_ip)
+		SELECT id, $2, $3, $4, $5 FROM evidence WHERE id = ANY($1)`, ids, actor, event, detail, sourceIP)
+	if err != nil {
+		return fmt.Errorf("record custody: %w", err)
+	}
+	return nil
+}
+
+// EvidenceFile is a stored item's file: its name is its ID.
+type EvidenceFile struct {
+	ID     string `json:"id"`
+	SHA256 string `json:"sha256"`
+	Bytes  int64  `json:"bytes"`
+}
+
+// UploadedEvidence lists every item whose file the server holds.
+func (s *Store) UploadedEvidence(ctx context.Context) ([]EvidenceFile, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, sha256_server, size_bytes FROM evidence WHERE state = 'uploaded' ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[EvidenceFile])
+}
+
 func (s *Store) GetEvidence(ctx context.Context, id string) (*Evidence, error) {
 	e, err := scanEvidence(s.pool.QueryRow(ctx, `SELECT `+evidenceColumns+` FROM evidence WHERE id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -17,7 +17,10 @@ To keep it outside mustra, under **Forward to syslog, Splunk, or a SIEM**, enter
 
 ## Back up the server
 
-A backup is a full copy of the server's database: endpoints, packages, policies, accounts, settings and history.
+A backup is a full copy of the server's database: endpoints, packages, policies, accounts, settings and history. Two larger things are left out unless you tick them:
+
+- **include package files**: the installers sent to endpoints.
+- **include evidence**: the files collected under **Threat Response → Evidence**. This also needs **Collect forensic evidence** (`threats.collect`), and so does downloading such a backup, which is written into each item's chain of custody. The page shows how much it adds to every backup kept. Evidence you delete, or that expires, stays in backups already taken.
 
 1. Open **Backup** and choose **Back up now**. Add a note to say why.
 2. To back up every night, set the time under **Nightly backup** and choose **Save schedule**. Old backups are pruned automatically.
@@ -40,3 +43,5 @@ To restore onto a new host: take `config.tar.age` out of the backup, run `age -d
 
 1. **Backup → Restore**: choose **restore** on a backup in the list, or upload a file and choose **Restore from this file**.
 2. Confirm. A restore replaces everything, including accounts and API tokens, with the backup's contents. Everyone is signed out.
+
+Package files in the backup replace the ones on the server. Evidence in it is checked against the hash recorded when it was collected and added to what the server holds; a damaged file is left out and named in the result. An uploaded archive can be up to 8 GB: copy a larger one into the server's backup folder, `backups` on the `output` volume, and restore it from the list.

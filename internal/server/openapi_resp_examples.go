@@ -1130,7 +1130,7 @@ const (
 	}`
 
 	// Nightly at 03:00 UTC, the last seven kept, without package files.
-	backupSettingsExample = `{"enabled": true, "hour_utc": 3, "keep": 7, "include_package_files": false}`
+	backupSettingsExample = `{"enabled": true, "hour_utc": 3, "keep": 7, "include_package_files": false, "include_evidence": false}`
 
 	// The impact analysis reads a fleet of 42: the twelve web servers,
 	// 28 Windows workstations, the domain controller dc01 and the Mac
@@ -2285,7 +2285,8 @@ var respExamples = map[string]string{
 			"The NATS certificates in deploy/nats/certs/, also on the host."
 		],
 		"settings": ` + backupSettingsExample + `,
-		"config": {"included": false}
+		"config": {"included": false},
+		"evidence": {"bytes": 734003200, "allowed": true}
 	}`,
 	"POST /api/backups": backupManualRecordExample,
 	// ?confirm=replace-everything&id= last night's backup, which this
@@ -2294,6 +2295,7 @@ var respExamples = map[string]string{
 	"POST /api/backups/restore": `{
 		"manifest": {` + backupNightlyManifestFields + `},
 		"package_files_restored": 0,
+		"evidence_files_restored": 0,
 		"restarting_now": true
 	}`,
 	// The settings as sent: the handler answers with its body.
