@@ -364,7 +364,7 @@ func (s *Server) handleComplianceControlsCSV(w http.ResponseWriter, r *http.Requ
 		for _, c := range fam.Controls {
 			for _, ch := range c.Checks {
 				_ = cw.Write([]string{out.Label, fam.ID, fam.Name, c.ID, c.State, strconv.Itoa(c.EndpointsFailing), strconv.Itoa(c.EndpointsAssessed),
-					csvSafe(ch.PolicyName), ch.CheckID, csvSafe(ch.Title), ch.Severity,
+					csvSafe(ch.PolicyName), csvSafe(ch.CheckID), csvSafe(ch.Title), ch.Severity,
 					strconv.Itoa(ch.Pass), strconv.Itoa(ch.Fail), strconv.Itoa(ch.Unknown), strconv.Itoa(ch.Excepted)})
 			}
 		}

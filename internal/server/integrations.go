@@ -197,6 +197,18 @@ func (s *Server) eventLink(ctx context.Context, ev integrationEvent) string {
 	return ev.Link
 }
 
+// slackText is text as Slack shows it literally. Titles and bodies carry what
+// endpoints report, and unescaped a hostname such as <!channel> alerts
+// everybody, and <https://…|Approve> is a link that says something else.
+func slackText(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
+}
+
+// noMaskedLinks keeps Markdown from turning [text](address) into a link that
+// hides its address. A space does it everywhere; not every client that shows
+// these messages knows the backslash.
+func noMaskedLinks(s string) string { return strings.ReplaceAll(s, "](", "] (") }
+
 func (s *Server) deliverEvent(ctx context.Context, in store.Integration, ev integrationEvent) error {
 	secret, err := s.integrationSecret(in)
 	if err != nil {
@@ -237,6 +249,7 @@ func (s *Server) deliverEvent(ctx context.Context, in store.Integration, ev inte
 		}
 		return integrationPost(ctx, target, raw, h)
 	case "slack":
+		title, body := slackText(title), slackText(body)
 		text := fmt.Sprintf("*[%s] %s*\n%s", sev, title, body)
 		if len(actions) > 0 {
 			// Link buttons work through an incoming webhook; no Slack app
@@ -259,6 +272,7 @@ func (s *Server) deliverEvent(ctx context.Context, in store.Integration, ev inte
 		}
 		return integrationPostJSON(ctx, target, map[string]any{"text": text}, nil)
 	case "discord":
+		title, body := noMaskedLinks(title), noMaskedLinks(body)
 		text := fmt.Sprintf("**[%s] %s**\n%s", sev, title, body)
 		if len(actions) > 0 {
 			// A plain Discord webhook cannot carry buttons; links can.
@@ -270,8 +284,10 @@ func (s *Server) deliverEvent(ctx context.Context, in store.Integration, ev inte
 		} else if link != "" {
 			text += "\n" + link
 		}
-		return integrationPostJSON(ctx, target, map[string]any{"content": safeTruncate(text, 1900)}, nil)
+		return integrationPostJSON(ctx, target, map[string]any{"content": safeTruncate(text, 1900),
+			"allowed_mentions": map[string]any{"parse": []string{}}}, nil)
 	case "teams":
+		title, body := noMaskedLinks(title), noMaskedLinks(body)
 		blocks := []map[string]any{
 			{"type": "TextBlock", "text": "[" + sev + "] " + title, "weight": "Bolder", "wrap": true},
 			{"type": "TextBlock", "text": body, "wrap": true},

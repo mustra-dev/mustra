@@ -484,7 +484,7 @@ func (s *Server) handleComplianceReport(w http.ResponseWriter, r *http.Request) 
 		if policyID != "" && res.PolicyID != policyID {
 			continue
 		}
-		_ = cw.Write([]string{res.Hostname, names[res.PolicyID], res.CheckID, csvSafe(res.Title), res.Severity, res.State, csvSafe(res.Detail), res.CheckedAt.UTC().Format(time.RFC3339)})
+		_ = cw.Write([]string{csvSafe(res.Hostname), csvSafe(names[res.PolicyID]), csvSafe(res.CheckID), csvSafe(res.Title), res.Severity, res.State, csvSafe(res.Detail), res.CheckedAt.UTC().Format(time.RFC3339)})
 	}
 	cw.Flush()
 }

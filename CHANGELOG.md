@@ -17,6 +17,9 @@ rather than a page that can drift from it.
   counted, so a policy that asks for approval from a number of devices on, even one, was skipped for them, and a
   command to several Macs could include one while an action group limits the module. Locking and erasing always
   needed approval and were not affected.
+- **Text from endpoints cannot act in chat messages.** A crafted hostname could notify a whole channel or show a link
+  under another name in Slack, Discord and Teams.
+- The compliance and hardware lifecycle CSV files no longer let a hostname or chassis type start a spreadsheet formula.
 
 ## 1.18.0 — 2026-12-29
 
