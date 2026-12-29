@@ -4,6 +4,21 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+Update the server first, then agents when it suits you. An older agent keeps working. `nats.conf` does not change. The
+server updates its database itself on start.
+
+### Added
+- **Reveal rescans read only the files that changed** (agent 1.15.0). An endpoint notes what each rule found in each
+  file, and a rescan with the same rule reads only new and changed files, with the same result as reading everything. On
+  a test folder of 30,000 files a rescan took under a second instead of 50. **Reveal → Scans** shows how many files were
+  read and how many came from the index. A file whose date was set back is still noticed; **full scan** beside a rule
+  reads every file regardless. The index holds no file names and no text beyond the masked snippets the console shows,
+  only administrators can read it, and it is deleted when no rule covers the endpoint any more.
+- **Search for files by their SHA-256** in **Reveal → Quick Search** (agent 1.15.0), up to 100 hashes at once, in files
+  up to 8 MB. Hashes known from earlier scans are not worked out again.
+
 ## 1.19.0 — 2026-12-29
 
 Server 1.19.0 and agents 1.14.0. Update the server first, then agents when it suits you; each item says what

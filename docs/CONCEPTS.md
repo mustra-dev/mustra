@@ -2151,7 +2151,21 @@ Ten built-in patterns, custom expressions in RE2 syntax (no lookahead, so
 nothing an operator writes can run in exponential time on an endpoint),
 four templates to start from — PCI, HIPAA/PII, GDPR, Secrets — a Results
 view with CSV export, a Scans view per endpoint, and a **Quick Search**
-that sends one string or expression to chosen endpoints now.
+that sends one string or expression, or the SHA-256 of a file, to chosen
+endpoints now.
+
+Nearly all the time of a scan goes into matching expressions, so the agent
+keeps an **index**: for each file, its state, its hash and what each rule came
+to. A rescan walks everything, and reads only files whose size, modification
+time, change time or inode differ (on Windows also the volume's change journal
+number). The kernel sets the change time and offers no call to set it back, so
+a changed file with its old date is still read; only an administrator can hide
+one, and a **full scan** ignores the index. File systems that do not vouch for
+their times, such as FUSE, NFS, SMB, FAT and tmpfs, are always read. An edited rule,
+or a new version of a text reader, makes unknown only what depends on it. The
+index is separate from the agent's outbox database, holds salted hashes instead
+of file names and no text beyond the masked snippets a report has, is bounded
+at 200,000 files, and is discarded and rebuilt if its checksum does not match.
 
 A finding is something to act on. An operator can **label** the file, which
 lasts while its content stays the same; **notify** the signed-in user; move it

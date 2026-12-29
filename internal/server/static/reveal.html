@@ -185,25 +185,26 @@
     <div class="module-section" id="section-search" hidden>
       <div class="panel">
         <div class="panel-header"><h2>Quick search</h2><span class="scan-status" id="search-status"></span></div>
-        <p class="hint">One string or expression, sent now to the endpoints you pick. It runs as a throwaway rule that is kept for a day. Case-insensitive unless you tick regular expression.</p>
+        <p class="hint">One string, expression or file hash, sent now to the endpoints you pick. It runs as a throwaway rule that is kept for a day. Text is found in upper or lower case, an expression exactly as written.</p>
         <div class="editor">
-          <div class="field wide"><label for="qs-query">Search for</label><input type="text" id="qs-query" placeholder="an account number, a project codename, a hostname…"></div>
-          <div class="field"><label>Options</label>
-            <label class="dep-check"><input type="checkbox" id="qs-regex"> Regular expression</label></div>
-          <div class="field"><label for="qs-ext">Extensions (blank = text set)</label><input type="text" id="qs-ext"></div>
+          <div class="field"><label for="qs-kind">Look for</label><select id="qs-kind"><option value="text">Text in files</option><option value="regex">Regular expression in files</option><option value="hash">Files by SHA-256</option></select></div>
+          <div class="field wide"><label for="qs-query">Search for</label><input type="text" id="qs-query" placeholder="an account number, a project codename, a hostname…" aria-describedby="qs-hash-note">
+            <div id="qs-hash-note" hidden><small class="hint u-d-block u-mt-4">One or more hashes, separated by spaces. Files up to 8 MB of every type are compared, in the folders below. Needs agent 1.15.0.</small>
+              <label class="dep-check"><input type="checkbox" id="qs-full"> Read every file again, ignoring the endpoints' index</label></div></div>
+          <div class="field"><label for="qs-ext" id="qs-ext-label">Extensions (blank = text set)</label><input type="text" id="qs-ext"></div>
           <div class="field"><label for="qs-roots">Roots (comma-separated; blank = home directories, /etc, web roots)</label><input type="text" id="qs-roots"></div>
           <div class="field"><label for="qs-agents">Endpoints</label><select id="qs-agents" multiple size="6" aria-label="Endpoints"></select><small class="hint u-d-block u-mt-4">Nothing selected means every online endpoint.</small></div>
         </div>
         <div class="actions"><button class="primary" id="qs-go">Search</button></div>
         <div id="qs-progress" class="u-mt-12"></div>
-        <div class="table-scroll u-mt-10"><table><thead><tr><th>Endpoint</th><th>File</th><th class="num">Hits</th><th>Snippet</th></tr></thead><tbody id="qs-body"></tbody></table></div>
+        <div class="table-scroll u-mt-10"><table><thead><tr><th>Endpoint</th><th>File</th><th class="num">Hits</th><th id="qs-snippet-head">Snippet</th></tr></thead><tbody id="qs-body"></tbody></table></div>
       </div>
     </div>
 
     <div class="module-section" id="section-scans" hidden>
       <div class="panel">
         <div class="panel-header"><h2>Scans</h2><span class="scan-status" id="scans-status"></span></div>
-        <p class="hint">What each endpoint last did for each rule. Truncated means the scan hit its budget — 200,000 files or fifteen minutes — and did not see everything; its older findings are kept rather than retired. Not readable counts documents whose text could not be read, or not all of it: image-only PDFs, PDFs with older encryption, password-protected or damaged files. Nothing is known about those.</p>
+        <p class="hint">What each endpoint last did for each rule. Truncated means the scan hit its budget — 200,000 files or fifteen minutes — and did not see everything; its older findings are kept rather than retired. Not readable counts documents whose text could not be read, or not all of it: image-only PDFs, PDFs with older encryption, password-protected or damaged files. Nothing is known about those. Under Scanned, <b>read</b> counts files whose content the scan read, and <b>from index</b> unchanged files it answered from what the endpoint noted before; agents before 1.15.0 read every file.</p>
         <div class="table-scroll"><table><thead><tr><th>Rule</th><th>Endpoint</th><th>State</th><th class="num">Seen</th><th class="num">Scanned</th><th class="num">Matched</th><th class="num">Skipped</th><th class="num">Not readable</th><th>Dispatched</th><th>Took</th><th>Note</th></tr></thead><tbody id="scans-body"></tbody></table></div>
       </div>
     </div>
@@ -297,11 +298,11 @@ async function loadRules() {
         <td>${escapeHtml(r.interval_hours)}h</td>
         <td>${r.enabled ? '<span class="pill ok">enabled</span>' : '<span class="pill muted">disabled</span>'} ${running ? `<span class="pill running">${escapeHtml(running)} running</span>` : ""} ${done ? `<span class="pill muted">${escapeHtml(done)} scanned</span>` : ""}</td>
         <td class="num">${escapeHtml((confirmedByRule[r.id] || new Set()).size)}</td>
-        <td class="row-actions"><button class="tiny go" data-run="${escapeHtml(r.id)}">scan now</button></td>
+        <td class="row-actions"><button class="tiny go" data-run="${escapeHtml(r.id)}" title="Reads new and changed files. Unchanged ones are answered from the endpoint's index.">scan now</button> <button class="tiny" data-run="${escapeHtml(r.id)}" data-full title="Reads every file again and ignores the index on the endpoints. Slower.">full scan</button></td>
       </tr>`;
     }).join("");
   body.querySelectorAll(".rule-row").forEach(tr => tr.addEventListener("click", ev => { if (ev.target.tagName === "BUTTON") return; openRule(rules.find(r => r.id === tr.dataset.id)); }));
-  body.querySelectorAll("[data-run]").forEach(b => b.addEventListener("click", () => runRule(b.dataset.run)));
+  body.querySelectorAll("[data-run]").forEach(b => b.addEventListener("click", () => runRule(b.dataset.run, "full" in b.dataset)));
 }
 
 document.getElementById("rule-new").addEventListener("click", () => openRule({ id: "", name: "", description: "", enabled: true, group_ids: [], roots: { linux: ["/home"], darwin: ["/Users"], windows: ["C:\\Users"] }, exclude: [], extensions: [], max_size_bytes: 5 << 20, modified_within_days: 0, pattern_ids: [], custom_patterns: [], min_matches: 1, interval_hours: 24, snippets: true }));
@@ -424,12 +425,12 @@ document.getElementById("rl-delete").addEventListener("click", async () => {
   document.getElementById("rule-editor").hidden = true; editing = null;
   loadRules(); loadResults(); loadScans(); loadOverview();
 });
-async function runRule(id) {
-  const resp = await fetch(`/api/reveal/rules/${encodeURIComponent(id)}/run`, { method: "POST" });
+async function runRule(id, full = false) {
+  const resp = await fetch(`/api/reveal/rules/${encodeURIComponent(id)}/run`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ full }) });
   const st = document.getElementById("rules-status");
   if (!resp.ok) { st.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
   const out = await resp.json();
-  st.textContent = `scan sent to ${out.dispatched} endpoint(s)${out.skipped ? `, ${out.skipped} skipped (offline, outside the rule's groups, no roots for that OS, already scanning, or could not run it: see Scans)` : ""}`;
+  st.textContent = `${full ? "full scan" : "scan"} sent to ${out.dispatched} endpoint(s)${out.skipped ? `, ${out.skipped} skipped (offline, outside the rule's groups, no roots for that OS, already scanning, or could not run it: see Scans)` : ""}`;
   setTimeout(() => { loadScans(); loadRules(); }, 3000);
 }
 
@@ -580,10 +581,18 @@ document.getElementById("rf-export").addEventListener("click", () => {
 
 // ---- quick search ----
 
-let quickRule = null, quickTimer = null;
+let quickRule = null, quickTimer = null, quickHash = false;
+document.getElementById("qs-kind").addEventListener("change", e => {
+  const hash = e.target.value === "hash";
+  document.getElementById("qs-hash-note").hidden = !hash;
+  document.getElementById("qs-ext-label").textContent = `Extensions (blank = ${hash ? "every type" : "text set"})`;
+  document.getElementById("qs-query").placeholder = hash ? "64 hexadecimal digits" : "an account number, a project codename, a hostname…";
+});
 document.getElementById("qs-go").addEventListener("click", async () => {
   const st = document.getElementById("search-status");
-  const body = { query: document.getElementById("qs-query").value, regex: document.getElementById("qs-regex").checked,
+  const kind = document.getElementById("qs-kind").value;
+  const body = { query: document.getElementById("qs-query").value, regex: kind === "regex", hash: kind === "hash",
+    full: kind === "hash" && document.getElementById("qs-full").checked,
     agent_ids: [...document.getElementById("qs-agents").selectedOptions].map(o => o.value),
     roots: document.getElementById("qs-roots").value.split(",").map(s => s.trim()).filter(Boolean),
     extensions: document.getElementById("qs-ext").value.split(",").map(s => s.trim()).filter(Boolean) };
@@ -591,7 +600,8 @@ document.getElementById("qs-go").addEventListener("click", async () => {
   const resp = await fetch("/api/reveal/search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!resp.ok) { st.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
   const out = await resp.json();
-  quickRule = out.rule_id;
+  quickRule = out.rule_id; quickHash = body.hash;
+  document.getElementById("qs-snippet-head").textContent = quickHash ? "SHA-256" : "Snippet";
   st.textContent = `sent to ${out.dispatched} endpoint(s)`;
   document.getElementById("qs-body").innerHTML = "";
   if (quickTimer) clearInterval(quickTimer);
@@ -606,7 +616,7 @@ async function pollQuick() {
   const done = scans.filter(s => s.finished_at).length, failed = scans.filter(s => s.error).length;
   document.getElementById("qs-progress").innerHTML = `${escapeHtml(done)} of ${escapeHtml(scans.length)} endpoint(s) reported${failed ? `, ${escapeHtml(failed)} could not run it` : ""} · ${escapeHtml(rows.length)} file(s) matched`;
   document.getElementById("qs-body").innerHTML = rows.length === 0 ? `<tr><td class="empty" colspan="4">${done === scans.length && scans.length ? "nothing matched" : "waiting for endpoints…"}</td></tr>`
-    : rows.map(m => `<tr><td><a href="/endpoint/${encodeURIComponent(m.agent_id)}">${escapeHtml(m.hostname || m.agent_id)}</a></td><td class="path">${escapeHtml(m.path)}</td><td class="num">${escapeHtml(m.count)}</td><td class="snippet">${escapeHtml(m.snippet || "")}</td></tr>`).join("");
+    : rows.map(m => `<tr><td><a href="/endpoint/${encodeURIComponent(m.agent_id)}">${escapeHtml(m.hostname || m.agent_id)}</a></td><td class="path">${escapeHtml(m.path)}</td><td class="num">${escapeHtml(m.count)}</td><td class="snippet">${escapeHtml((quickHash ? m.sha256 : m.snippet) || "")}</td></tr>`).join("");
   if (scans.length && done === scans.length) { clearInterval(quickTimer); quickTimer = null; }
 }
 
@@ -623,7 +633,7 @@ async function loadScans() {
     : scans.map(s => {
       const state = (s.error || "").startsWith("not supported") ? '<span class="pill unconfirmed">not supported</span>' : s.error ? '<span class="pill confirmed">failed</span>' : (!s.finished_at ? '<span class="pill running">running</span>' : (s.truncated ? '<span class="pill unconfirmed">truncated</span>' : '<span class="pill ok">done</span>'));
       const took = s.started_at && s.finished_at ? Math.max(0, Math.round((new Date(s.finished_at) - new Date(s.started_at)) / 1000)) + "s" : "";
-      return `<tr><td>${escapeHtml(ruleName(s.rule_id))}</td><td><a href="/endpoint/${encodeURIComponent(s.agent_id)}">${escapeHtml(s.hostname || s.agent_id)}</a></td><td>${state}</td><td class="num">${escapeHtml(s.files_seen)}</td><td class="num">${escapeHtml(s.files_scanned)}</td><td class="num">${escapeHtml(s.files_matched)}</td><td class="num">${escapeHtml(s.skipped)}</td><td class="num">${s.unreadable ? `<span class="pill unconfirmed">${escapeHtml(s.unreadable)}</span>` : "0"}</td><td>${escapeHtml(fmtAgo(s.dispatched_at))}</td><td>${took}</td><td class="u-ws-normal u-maxw-280 u-fs-meta u-c-text-muted">${escapeHtml(s.error || s.note || "")}</td></tr>`;
+      return `<tr><td>${escapeHtml(ruleName(s.rule_id))}</td><td><a href="/endpoint/${encodeURIComponent(s.agent_id)}">${escapeHtml(s.hostname || s.agent_id)}</a></td><td>${state}</td><td class="num">${escapeHtml(s.files_seen)}</td><td class="num" data-sort="${escapeHtml(s.files_scanned)}">${escapeHtml(s.files_scanned)}${s.files_read || s.from_index ? `<br><small class="u-c-text-muted u-ws-nowrap">${escapeHtml(s.files_read)} read · ${escapeHtml(s.from_index)} from index</small>` : ""}</td><td class="num">${escapeHtml(s.files_matched)}</td><td class="num">${escapeHtml(s.skipped)}</td><td class="num">${s.unreadable ? `<span class="pill unconfirmed">${escapeHtml(s.unreadable)}</span>` : "0"}</td><td>${escapeHtml(fmtAgo(s.dispatched_at))}</td><td>${took}</td><td class="u-ws-normal u-maxw-280 u-fs-meta u-c-text-muted">${escapeHtml(s.error || s.note || "")}</td></tr>`;
     }).join("");
   const dt = initDataTable(body.closest("table"), { storageKey: "reveal-scans" });
   if (dt) dt.refresh();
