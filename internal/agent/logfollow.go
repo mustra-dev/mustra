@@ -24,7 +24,7 @@ import (
 
 // Event-log rules, endpoint half.
 //
-// Windows event logs and auditd hold far more than is worth sending, some of
+// Windows event logs, auditd and the Linux system log hold far more than is worth sending, some of
 // it private. So the server sends its Sigma rules about them (the
 // "follow_logs" command), and the agent opens only the logs those rules name,
 // for the event IDs they can match, evaluates the rules here and sends the
@@ -236,10 +236,17 @@ func logSources(set logSet) string {
 	if len(set) == 0 {
 		return "none"
 	}
-	if _, ok := set[sigma.Auditd]; ok {
+	if recorderOS == "windows" {
+		return "winevent"
+	}
+	_, audit := set[sigma.Auditd]
+	switch {
+	case !audit:
+		return "syslog"
+	case len(set) == 1:
 		return "auditd"
 	}
-	return "winevent"
+	return "auditd, syslog"
 }
 
 // logReader follows one log for the rules about it. follow is the
@@ -315,6 +322,13 @@ var dullLogFields = map[string]bool{"EventID": true, "Channel": true, "Computer"
 func logSummary(channel string, fields map[string]string) string {
 	var b strings.Builder
 	b.WriteString(channel)
+	if msg := fields["message"]; msg != "" && fields["program"] != "" {
+		b.WriteString(": ")
+		if fields["program"] != channel {
+			b.WriteString(truncate(fields["program"], 40) + ": ")
+		}
+		return b.String() + truncate(strings.Join(strings.Fields(truncate(msg, 1000)), " "), 300)
+	}
 	if id := fields["EventID"] + fields["type"]; id != "" {
 		b.WriteString(" " + truncate(id, 40))
 	}

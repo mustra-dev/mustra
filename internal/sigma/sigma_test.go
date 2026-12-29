@@ -164,7 +164,7 @@ func TestRefusals(t *testing.T) {
 		msg       string
 	}{
 		{"title: t\nlogsource:\n  category: antivirus\ndetection:\n  sel:\n    Image: x\n  condition: sel\n", 3, 13, "does not collect logsource category \"antivirus\""},
-		{"title: t\nlogsource:\n  product: linux\n  service: cron\ndetection:\n  sel:\n    a: x\n  condition: sel\n", 4, 12, "service \"cron\" of linux"},
+		{"title: t\nlogsource:\n  product: linux\n  service: cups\ndetection:\n  sel:\n    a: x\n  condition: sel\n", 4, 12, "service \"cups\" of linux"},
 		{"title: t\nlogsource:\n  product: linux\ndetection:\n  sel:\n    a: x\n  condition: sel\n", 3, 3, "logsource needs a category"},
 		{"title: t\nlogsource:\n  category: registry_set\n  product: linux\ndetection:\n  sel:\n    TargetObject: x\n  condition: sel\n", 4, 12, "only on windows"},
 		{"title: t\nlogsource:\n  category: process_creation\n  product: aws\ndetection:\n  sel:\n    Image: x\n  condition: sel\n", 4, 12, "not an operating system"},

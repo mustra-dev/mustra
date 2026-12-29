@@ -1687,7 +1687,7 @@ shown. Each batch names the mechanism per kind, and the console repeats it,
 because "no DNS events" from a Linux box means the agent cannot see them,
 not that there were none.
 
-Windows event logs and Linux auditd hold more, but far too much to collect,
+Windows event logs, Linux auditd and the Linux system log hold more, but far too much to collect,
 some of it private. When an enabled Sigma rule is about one of them, the
 rule itself goes to the endpoints of that system: each opens only the logs
 the rules name, for the event IDs they can match, evaluates the rules there

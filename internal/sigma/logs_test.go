@@ -97,6 +97,11 @@ func TestLogPins(t *testing.T) {
 		{"category: ps_script", "a: {EventID: 1}\n  condition: a", "no event can match"},
 		{"category: ps_script\n  service: powershell", "a: {X: y}\n  condition: a", "not both"},
 		{"product: linux\n  service: security", "a: {EventID: 1}\n  condition: a", `service "security" of linux`},
+		{"product: windows\n  service: sshd", "a: [x]\n  condition: a", `service "sshd" of windows`},
+		{"service: sshd", "a:\n    '|all': []\n  condition: a", "needs a list"},
+		{"service: sshd", "a:\n    '|all': x\n  condition: a", "needs a list"},
+		{"service: sshd", "a:\n    '|all': [x]\n    b: c\n  condition: a", "alone"},
+		{"service: sshd", "a:\n    '|re': [x]\n  condition: a", "alone"},
 		{"product: macos\n  service: auditd", "a: {type: x}\n  condition: a", "of macos"},
 	} {
 		if _, errs := Parse(logRule(c.source, c.detection)); len(errs) != 1 || !strings.Contains(errs[0].Msg, c.msg) {
@@ -152,5 +157,26 @@ func TestCountEndpoints(t *testing.T) {
 	cor = strings.Replace(cor, "field: DestinationIp", "field: Hostname", 1)
 	if r := one(t, cor); !r.Count.Endpoints || r.Count.Field != "Hostname" {
 		t.Errorf("%+v", r.Count)
+	}
+}
+
+func TestLinuxLogs(t *testing.T) {
+	r := one(t, logRule("product: linux\n  service: SSHD", "words:\n    '|all': [Failed, 'from 192.0.2.*']\n  other: [root, admin]\n  condition: words and other"))
+	if logs := r.Logs(); len(logs) != 1 || logs[0].Channel != Sshd || logs[0].IDs != nil || !r.OnProduct("linux") || r.OnProduct("windows") {
+		t.Fatalf("%+v", logs)
+	}
+	for msg, want := range map[string]bool{
+		"Failed password for root from 192.0.2.7":    true,
+		"failed password for admin from 192.0.2.7":   true,
+		"Failed password for bob from 192.0.2.7":     false,
+		"Failed password for root from 198.51.100.7": false,
+		"Accepted password for root from 192.0.2.7":  false,
+	} {
+		if got := r.Match(Event{Kind: KindLog, Op: Sshd, OS: "linux", Fields: map[string]string{"message": msg, "program": "sshd"}}); got != want {
+			t.Errorf("%s: %v", msg, got)
+		}
+	}
+	if r.Match(Event{Kind: KindLog, Op: Auth, OS: "linux", Fields: map[string]string{"message": "Failed password for root from 192.0.2.7"}}) {
+		t.Error("matched another log")
 	}
 }

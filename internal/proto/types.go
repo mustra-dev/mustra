@@ -76,7 +76,7 @@ type Facts struct {
 }
 
 // LogFollowConfig is what the server pushes with the "follow_logs" command:
-// the detection rules about event logs (Windows channels, auditd). The agent
+// the detection rules about event logs (Windows channels, auditd, the Linux system log). The agent
 // reads the logs they name and sends the events that match one.
 type LogFollowConfig struct {
 	Revision string `json:"revision"`
@@ -2106,7 +2106,8 @@ type RecorderEvent struct {
 	Process string    `json:"process,omitempty"`
 	User    string    `json:"user,omitempty"`
 	// Op: registry set|create|delete; network connect|listen; dns query;
-	// logon success|failure|logoff; log the channel, or "auditd".
+	// logon success|failure|logoff; log the channel, or on Linux the
+	// logsource service, such as "auditd" or "sshd".
 	Op      string `json:"op,omitempty"`
 	Summary string `json:"summary"`
 

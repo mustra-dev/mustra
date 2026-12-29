@@ -19,7 +19,7 @@ import (
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
-// Sigma rules about event logs (Windows channels, auditd), server half.
+// Sigma rules about event logs (Windows channels, auditd, the Linux system log), server half.
 //
 // mustra does not collect these logs. The enabled rules about them go to the
 // endpoints of their system instead, which read what the rules name and send

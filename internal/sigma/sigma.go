@@ -415,8 +415,9 @@ func categoryList() string {
 
 // search is one named search identifier: an OR of AND-groups, or keywords.
 type search struct {
-	groups   [][]fieldMatcher
-	keywords []valueMatcher
+	groups      [][]fieldMatcher
+	keywords    []valueMatcher
+	allKeywords bool // every keyword has to be there, not only one
 }
 
 type fieldMatcher struct {
@@ -431,13 +432,18 @@ type valueMatcher func(v string, present bool) bool
 func (s search) eval(fields map[string]string) bool {
 	if len(s.keywords) > 0 {
 		for _, kw := range s.keywords {
+			found := false
 			for _, v := range fields {
 				if kw(v, true) {
-					return true
+					found = true
+					break
 				}
 			}
+			if found != s.allKeywords {
+				return found
+			}
 		}
-		return false
+		return s.allKeywords
 	}
 	for _, g := range s.groups {
 		ok := true
@@ -537,22 +543,20 @@ func (p *docParser) detection(r *Rule, det *yaml.Node) {
 func (p *docParser) search(n *yaml.Node, cat category, used map[string]bool) search {
 	switch n.Kind {
 	case yaml.MappingNode:
+		// The key '|all' has no field name: keywords that must all be there.
+		if len(n.Content) == 2 && n.Content[0].Value == "|all" {
+			if n.Content[1].Kind != yaml.SequenceNode || len(n.Content[1].Content) == 0 {
+				p.fail(n.Content[1], "|all needs a list of keywords")
+			}
+			return search{keywords: p.keywords(n.Content[1]), allKeywords: true}
+		}
 		return search{groups: [][]fieldMatcher{p.group(n, cat, used)}}
 	case yaml.SequenceNode:
 		if len(n.Content) == 0 {
 			p.fail(n, "an empty list matches nothing")
 		}
 		if n.Content[0].Kind == yaml.ScalarNode {
-			var s search
-			for _, item := range n.Content {
-				if item.Kind != yaml.ScalarNode {
-					p.fail(item, "a keyword list cannot mix keywords and field maps")
-				}
-				// A keyword is a substring of any field, as it would be
-				// of the raw log line Sigma assumes.
-				s.keywords = append(s.keywords, p.value(item, "contains", nil, false, "")...)
-			}
-			return s
+			return search{keywords: p.keywords(n)}
 		}
 		var s search
 		for _, item := range n.Content {
@@ -567,6 +571,19 @@ func (p *docParser) search(n *yaml.Node, cat category, used map[string]bool) sea
 	return search{}
 }
 
+// keywords are substrings of any field, as they would be of the raw log line
+// Sigma assumes.
+func (p *docParser) keywords(list *yaml.Node) []valueMatcher {
+	var out []valueMatcher
+	for _, item := range list.Content {
+		if item.Kind != yaml.ScalarNode {
+			p.fail(item, "a keyword list cannot mix keywords and field maps")
+		}
+		out = append(out, p.value(item, "contains", nil, false, "")...)
+	}
+	return out
+}
+
 func (p *docParser) group(n *yaml.Node, cat category, used map[string]bool) []fieldMatcher {
 	var out []fieldMatcher
 	for i := 0; i+1 < len(n.Content); i += 2 {
@@ -574,7 +591,7 @@ func (p *docParser) group(n *yaml.Node, cat category, used map[string]bool) []fi
 		parts := strings.Split(k.Value, "|")
 		field := parts[0]
 		if field == "" {
-			p.fail(k, "keyword searches with modifiers are not supported; name a field")
+			p.fail(k, "the only modifier for keywords is |all, alone in its search identifier; otherwise name a field")
 		}
 		if !cat.has(field) {
 			known := make([]string, 0, len(cat.fields))

@@ -134,7 +134,7 @@
         <div class="panel-header"><h2>Detection rules</h2><span class="scan-status" id="rules-status"></span></div>
         <div class="scope-note">
           Import <b>YARA</b> rules to scan files and process memory on endpoints, and <b>Sigma</b> rules to match the events mustra already
-          collects, or Windows event logs and auditd. Every hit becomes a finding, a notification and an alert to your integrations. Rules are checked
+          collects, or Windows event logs, auditd and the Linux system log. Every hit becomes a finding, a notification and an alert to your integrations. Rules are checked
           when they are imported: a rule using something mustra cannot evaluate (the YARA cuckoo module, a Sigma logsource
           it does not collect) is refused with the line and column, never loaded to fail silently.
         </div>
@@ -863,7 +863,7 @@ const SOURCE_NOTE = {
   dns: "Windows: new entries in the DNS client cache (with Sysmon 22 where present). Linux and macOS report none — seeing queries there needs eBPF or a packet tap the agent does not carry.",
   registry: "Windows: a diff of the persistence keys every five seconds — Run, RunOnce, Winlogon, Image File Execution Options, services, scheduled tasks, LSA packages, Defender exclusions — plus Sysmon 12/13/14 where present. Linux and macOS have no registry.",
   logon: "Linux from the journal (sshd, sudo, su, login); Windows from the Security log (4624, 4625, 4648; service and machine-account logons filtered); macOS from `last`.",
-  log: "Events of Windows event logs and Linux auditd that a Sigma rule asks for. Endpoints read only the logs that enabled rules name, and send only what matches one; without such a rule nothing is read.",
+  log: "Events of Windows event logs, Linux auditd and the Linux system log that a Sigma rule asks for. Endpoints read only the logs that enabled rules name, and send only what matches one; without such a rule nothing is read.",
 };
 async function loadRecorderActivity() {
   const q = document.getElementById("act-search").value.trim();

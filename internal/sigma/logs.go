@@ -11,7 +11,7 @@ import (
 
 // Rules on event logs: a logsource service of Windows (security, system,
 // powershell and so on), the categories whose events come from Sysmon or
-// PowerShell, and auditd on Linux.
+// PowerShell, and auditd and the system logs on Linux.
 //
 // These are not events mustra collects for every endpoint. The rules
 // themselves go to the endpoints, which read the logs they name and send only
@@ -21,8 +21,31 @@ import (
 // KindLog is the event stream of these rules.
 const KindLog = "log"
 
-// Auditd is the channel of Linux audit records.
-const Auditd = "auditd"
+// The channels of Linux: audit records, and the parts of the system log that
+// Sigma rules name. They are read from the systemd journal, or from the text
+// files where there is none.
+const (
+	Auditd = "auditd"
+	Auth   = "auth"
+	Clamav = "clamav"
+	Cron   = "cron"
+	Sshd   = "sshd"
+	Sudo   = "sudo"
+	Syslog = "syslog"
+	Vsftpd = "vsftpd"
+)
+
+// linuxServices says what each logsource service of Linux is read from.
+var linuxServices = map[string]string{
+	Auditd: "/var/log/audit/audit.log",
+	Auth:   "system log: sign-ins and changes of rights (facilities auth and authpriv)",
+	Clamav: "system log: clamd and freshclam",
+	Cron:   "system log: cron",
+	Sshd:   "system log: sshd",
+	Sudo:   "system log: sudo",
+	Syslog: "system log, all of it",
+	Vsftpd: "system log: vsftpd",
+}
 
 const (
 	chSecurity   = "Security"
@@ -103,7 +126,13 @@ var logCategories = map[string]category{
 	"file_executable_detected":  winLog([]string{chSysmon}, "29"),
 }
 
-var auditdLog = category{kind: KindLog, ops: []string{Auditd}, products: []string{"linux"}, anyField: true, pin: "type"}
+func linuxLog(service string) category {
+	c := category{kind: KindLog, ops: []string{service}, products: []string{"linux"}, anyField: true}
+	if service == Auditd {
+		c.pin = "type"
+	}
+	return c
+}
 
 func init() {
 	for name, c := range logCategories {
@@ -119,7 +148,7 @@ type ServiceDoc struct {
 	// Category is true for a category.
 	Category bool   `json:"category,omitempty"`
 	Product  string `json:"product"`
-	// Channels are the logs it is read from.
+	// Channels are the logs it is read from. For Linux it is a description.
 	Channels []string `json:"channels"`
 	// EventIDs are the only events of a category; empty is all.
 	EventIDs []string `json:"event_ids,omitempty"`
@@ -134,7 +163,9 @@ var Services = func() []ServiceDoc {
 	for name, c := range logCategories {
 		out = append(out, ServiceDoc{Name: name, Category: true, Product: "windows", Channels: c.ops, EventIDs: c.ids})
 	}
-	out = append(out, ServiceDoc{Name: Auditd, Product: "linux", Channels: []string{"/var/log/audit/audit.log"}})
+	for name, from := range linuxServices {
+		out = append(out, ServiceDoc{Name: name, Product: "linux", Channels: []string{from}})
+	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Category != out[j].Category {
 			return !out[i].Category
@@ -150,14 +181,18 @@ func (p *docParser) service(n *yaml.Node, product string) category {
 	if ch, ok := windowsServices[name]; ok && (product == "" || product == "windows") {
 		return winLog(ch)
 	}
-	if name == Auditd && (product == "" || product == "linux") {
-		return auditdLog
+	if _, ok := linuxServices[name]; ok && (product == "" || product == "linux") {
+		return linuxLog(name)
 	}
-	names := []string{Auditd}
-	for s := range windowsServices {
-		names = append(names, s)
+	var names []string
+	for _, s := range Services {
+		if !s.Category && (product == "" || product == s.Product) {
+			names = append(names, s.Name)
+		}
 	}
-	sort.Strings(names)
+	if len(names) == 0 {
+		p.fail(n, "mustra reads no logs of %s for rules", product)
+	}
 	p.fail(n, "logsource service %q%s is a log mustra does not read; it reads: %s", n.Value,
 		map[bool]string{true: " of " + product}[product != ""], strings.Join(names, ", "))
 	return category{}
@@ -165,7 +200,8 @@ func (p *docParser) service(n *yaml.Node, product string) category {
 
 // LogNeed is a log that a rule is evaluated on.
 type LogNeed struct {
-	// Channel is a Windows event log channel, or Auditd.
+	// Channel is a Windows event log channel, or one of Linux (Auditd, Sshd
+	// and so on).
 	Channel string
 	// IDs are the only event IDs (for Auditd, record types) the rule can
 	// match; empty means that any could.
@@ -236,7 +272,7 @@ func (p *docParser) setPins(r *Rule, cat category, at *yaml.Node) {
 // pinned returns the plain values a field is compared with, or nil when they
 // do not say which events can match.
 func pinned(cat category, field string, mods []string, v *yaml.Node) []string {
-	if field != cat.pin || len(mods) > 0 {
+	if cat.pin == "" || field != cat.pin || len(mods) > 0 {
 		return nil
 	}
 	items := []*yaml.Node{v}

@@ -42,9 +42,10 @@ import (
 //	dns       Windows only: new entries in the DNS client cache, plus Sysmon
 //	          22 when present. Linux and macOS report none — seeing queries
 //	          there needs eBPF or a packet tap the agent does not carry.
-//	log       events of the Windows event log and Linux auditd, but only
-//	          those that a detection rule the server sent matches; without
-//	          such rules no log is opened (logfollow.go).
+//	log       events of Windows event logs and of auditd and the system
+//	          log on Linux, but only those that a detection rule the server
+//	          sent matches; without such rules no log is opened
+//	          (logfollow.go).
 //
 // The batch carries which mechanism produced each kind, so an empty feed
 // is read correctly.

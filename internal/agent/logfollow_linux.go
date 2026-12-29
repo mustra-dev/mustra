@@ -8,8 +8,12 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mustra-dev/mustra/internal/sigma"
 )
 
 const recorderOS = "linux"
@@ -39,20 +43,42 @@ func auditLogPath() string {
 }
 
 func (l *logReader) follow(ctx context.Context) {
-	t := &tail{path: auditLogPath(), skipped: func() {
-		l.r.agent.logger.Warn("the audit log grows faster than it is read; skipped to its end")
-	}}
+	if l.channel != sigma.Auditd {
+		l.followSyslog(ctx)
+		return
+	}
+	path := auditLogPath()
+	missing := errors.New("there is no " + path + ": auditd is not installed, or has not run")
+	l.followFile(ctx, func() string { return path }, missing, func(_, line string) {
+		if rec, ok := parseAuditRecord(line, l.rules.ids); ok {
+			l.see(ctx, rec.At, rec.Fields)
+		}
+	})
+}
+
+// followFile reads the lines added to a text log. where names it, or is
+// empty while there is none; once found it stays the same.
+func (l *logReader) followFile(ctx context.Context, where func() string, missing error, handle func(path, line string)) {
+	t := &tail{}
+	t.skipped = func() {
+		l.r.agent.logger.Warn("the log grows faster than it is read; skipped to its end", "path", t.path)
+	}
 	defer t.close()
 	tick := time.NewTicker(auditPoll)
 	defer tick.Stop()
 	for {
-		err := t.read(auditPerPoll, func(line string) {
-			if rec, ok := parseAuditRecord(line, l.rules.ids); ok {
-				l.see(ctx, rec.At, rec.Fields)
-			}
-		})
+		if t.path == "" {
+			t.path = where()
+		}
+		err := missing
+		if t.path != "" {
+			err = t.read(auditPerPoll, func(line string) { handle(t.path, line) })
+		} else {
+			// A log that appears later is new from its first line on.
+			t.started = true
+		}
 		if errors.Is(err, os.ErrNotExist) {
-			err = errors.New("there is no " + t.path + ": auditd is not installed, or has not run")
+			err = missing
 		}
 		l.state(ctx, err)
 		select {
@@ -61,6 +87,168 @@ func (l *logReader) follow(ctx context.Context) {
 		case <-tick.C:
 		}
 	}
+}
+
+// followSyslog reads the journal, or the text files where journald does not
+// run. A distribution that has both writes the same to each.
+func (l *logReader) followSyslog(ctx context.Context) {
+	own := strconv.Itoa(os.Getpid())
+	see := func(e syslogEntry, whole bool) {
+		// What the agent itself logs can quote a match, which would match
+		// again.
+		if e.PID != own && e.inService(l.channel, whole) {
+			l.see(ctx, e.At, e.fields())
+		}
+	}
+	_, noSocket := os.Stat("/run/systemd/journal/socket")
+	bin, noBin := exec.LookPath("journalctl")
+	if noSocket == nil && noBin == nil {
+		l.followJournal(ctx, bin, func(e syslogEntry) { see(e, false) })
+		return
+	}
+	files := syslogFiles(l.channel)
+	missing := errors.New("journald does not run here, and there is none of " + strings.Join(files, ", "))
+	l.followFile(ctx, func() string { return firstFile(files) }, missing, func(path, line string) {
+		if e, ok := parseSyslogLine(line, time.Now()); ok {
+			see(e, strings.HasSuffix(path, "/auth.log") || strings.HasSuffix(path, "/secure"))
+		}
+	})
+}
+
+// syslogFiles are the text logs a service can be in, the most specific
+// first: Debian's name, Red Hat's, and the one file of small systems.
+func syslogFiles(service string) []string {
+	general := []string{"/var/log/syslog", "/var/log/messages"}
+	switch service {
+	case sigma.Auth, sigma.Sshd, sigma.Sudo:
+		return append([]string{"/var/log/auth.log", "/var/log/secure"}, general...)
+	case sigma.Cron:
+		return append([]string{"/var/log/cron.log", "/var/log/cron"}, general...)
+	}
+	return general
+}
+
+func firstFile(paths []string) string {
+	for _, p := range paths {
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			return p
+		}
+	}
+	return ""
+}
+
+// journalMatches has journalctl choose the entries, so that a rule about a
+// quiet service costs nothing on a busy system. Values of one field are
+// alternatives.
+func journalMatches(service string) []string {
+	var out []string
+	if service == sigma.Auth {
+		return []string{"SYSLOG_FACILITY=4", "SYSLOG_FACILITY=10"}
+	}
+	for _, p := range syslogPrograms[service] {
+		out = append(out, "SYSLOG_IDENTIFIER="+p)
+	}
+	return out
+}
+
+const journalRetry = 10 * time.Second
+
+// followJournal runs journalctl for as long as the rules hold, again if it
+// ends, from the entry after the last one it gave.
+func (l *logReader) followJournal(ctx context.Context, bin string, handle func(syslogEntry)) {
+	cursor := ""
+	for ctx.Err() == nil {
+		args := []string{"--quiet", "--no-pager", "--all", "--follow", "--output=json"}
+		if cursor != "" {
+			args = append(args, "--no-tail", "--after-cursor="+cursor)
+		} else {
+			args = append(args, "--lines=0")
+		}
+		started := time.Now()
+		// Still running after a moment, it has opened the journal.
+		fine := time.AfterFunc(3*time.Second, func() { l.state(ctx, nil) })
+		last, err := journalLines(ctx, bin, append(args, journalMatches(l.channel)...), handle)
+		fine.Stop()
+		switch {
+		case last != "":
+			cursor = last
+		case time.Since(started) < 3*time.Second:
+			cursor = "" // perhaps it is what journalctl did not like
+			l.state(ctx, err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(journalRetry):
+		}
+	}
+}
+
+// journalMaxEntry is more than journald takes from syslog; a program can log
+// larger entries directly, which are left out.
+const journalMaxEntry = 1 << 20
+
+// journalLines hands on what journalctl prints until it ends, and returns
+// the cursor of the last entry.
+func journalLines(ctx context.Context, bin string, args []string, handle func(syslogEntry)) (cursor string, err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	said := &headWriter{room: 300}
+	cmd.Stderr = said
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	r := bufio.NewReaderSize(out, 64<<10)
+	var part []byte
+	long := false
+	for {
+		chunk, rerr := r.ReadSlice('\n')
+		if !long && len(part)+len(chunk) > journalMaxEntry {
+			part, long = nil, true
+		}
+		if !long {
+			part = append(part, chunk...)
+		}
+		if errors.Is(rerr, bufio.ErrBufferFull) {
+			continue
+		}
+		if rerr != nil {
+			break
+		}
+		if !long {
+			if e, at, ok := parseJournalEntry(part); ok {
+				cursor = at
+				handle(e)
+			}
+		}
+		part, long = part[:0], false
+	}
+	err = cmd.Wait()
+	if text := strings.TrimSpace(said.String()); text != "" {
+		err = errors.New("journalctl: " + text)
+	} else if err == nil {
+		err = errors.New("journalctl ended")
+	}
+	return cursor, err
+}
+
+// headWriter keeps the start of what is written to it.
+type headWriter struct {
+	strings.Builder
+	room int
+}
+
+func (w *headWriter) Write(p []byte) (int, error) {
+	keep := min(len(p), w.room)
+	w.room -= keep
+	w.Builder.Write(p[:keep])
+	return len(p), nil
 }
 
 // tail reads what is added to a file that is rotated by renaming it.

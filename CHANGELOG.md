@@ -13,6 +13,10 @@ rather than a page that can drift from it.
   read the logs these rules name and send only the events that match one; without such a rule no log is read. Threat
   Response → Rules shows how many endpoints follow them and which logs they do not have, and Live Activity has a list
   of the matches. A user who cannot manage every endpoint cannot save such a rule.
+- **Sigma rules on the Linux system log** (agent 1.14.0): the services `sshd`, `sudo`, `cron`, `auth`, `syslog`,
+  `clamav` and `vsftpd`, from the systemd journal or the text logs where there is none. The address and account of SSH
+  sign-ins, the parts of a `sudo` line and PAM's messages are fields of their own, so `count() by src_ip > 10` works.
+  Keyword lists with `'|all'` work in every Sigma rule.
 - **Sigma rules that count endpoints across the fleet**: `count(Computer) by IpAddress > 5`, or a `value_count`
   correlation on `Computer`, fires when that many different endpoints had a matching event, and lists them. It was
   refused before. Works with agents of any version for the events they already send.
@@ -29,6 +33,11 @@ rather than a page that can drift from it.
   are said to be unchecked.
 - **macOS update settings** in Apple MDM, for supervised Macs on macOS 15 and later: hide new versions for up to 90 days,
   automatic downloads and installs, and how often macOS reminds of a deadline. For one Mac or several.
+
+### Fixed
+- **SSH sign-ins on systems with OpenSSH 9.8 or later** (Debian 13, Fedora 41, current RHEL 9 and others) appear in Live
+  Activity and reach detection rules again (agent 1.14.0). A process of another name reports them there, which the
+  agent did not look for. User names with spaces are read in full too.
 
 ## 1.18.0 — 2026-12-29
 

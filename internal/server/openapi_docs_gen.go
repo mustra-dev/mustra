@@ -4226,7 +4226,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "ServiceDoc describes a supported logsource service, or a category that is certain events of a log.",
 		Fields: map[string]string{
 			"Category": "Category is true for a category.",
-			"Channels": "Channels are the logs it is read from.",
+			"Channels": "Channels are the logs it is read from. For Linux it is a description.",
 			"EventIDs": "EventIDs are the only events of a category; empty is all.",
 			"Name":     "Name is the service or category as a rule writes it.",
 		},

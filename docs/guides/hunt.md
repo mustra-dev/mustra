@@ -130,8 +130,8 @@ Regular expressions use Go's engine: backreferences and lookaround are refused, 
 A Sigma rule is matched against each event as it arrives. Supported:
 
 - logsource categories `process_creation`, `file_event`, `file_change`, `file_delete`, `file_rename`, `network_connection`, `dns_query`, and `registry_event`, `registry_set`, `registry_add` and `registry_delete` (Windows); with or without a `product` (`windows`, `linux`, `macos`);
-- Windows event logs and Linux `auditd`, by `service` or by category, as described under [Sigma rules on event logs](#sigma-rules-on-event-logs);
-- selections as maps, lists of maps and keyword lists, with `*` and `?` wildcards;
+- Windows event logs, Linux `auditd` and the Linux system log, by `service` or by category, as described under [Sigma rules on event logs](#sigma-rules-on-event-logs);
+- selections as maps, lists of maps and keyword lists (with `'|all'` when every keyword has to be there), with `*` and `?` wildcards;
 - the modifiers `contains`, `startswith`, `endswith`, `all`, `re` (with `i`, `m`, `s`), `cased`, `base64`, `base64offset`, `wide`/`utf16…`, `windash`, `cidr`, `gt`, `gte`, `lt`, `lte` and `exists`;
 - conditions with `and`, `or`, `not`, parentheses, `1 of selection*`, `all of selection*`, `N of …` and `… of them`;
 - a number of events, and different events close together, as described next.
@@ -155,7 +155,7 @@ A Sigma rule sees only what mustra collects: on Windows and macOS, processes tha
 
 ### Sigma rules on event logs
 
-A rule can also be about a Windows event log or Linux `auditd` (agent 1.14.0). mustra does not collect these logs. The rule goes to the endpoints instead: each reads only the logs that enabled rules name, checks the events there, and sends the ones that match. Nothing else in the log leaves the endpoint.
+A rule can also be about a Windows event log, Linux `auditd` or the Linux system log (agent 1.14.0). mustra does not collect these logs. The rule goes to the endpoints instead: each reads only the logs that enabled rules name, checks the events there, and sends the ones that match. Nothing else in the log leaves the endpoint.
 
 ```yaml
 title: Service installed from a temporary folder
@@ -173,9 +173,35 @@ level: high
 
 - **Windows services**: `security`, `system`, `application`, `sysmon`, `powershell`, `powershell-classic`, `windefend`, `taskscheduler`, `applocker`, `bits-client`, `wmi`, `firewall-as` and others; **What Sigma rules can read** lists them all with the logs they stand for.
 - **Categories**: `ps_script`, `ps_module`, `ps_classic_start`, and those that come from Sysmon, such as `image_load`, `driver_load`, `process_access`, `create_remote_thread`, `pipe_created` and `wmi_event`. These need Sysmon on the endpoint, set up to log the event.
-- **Linux**: `auditd`. The audit log has one record per line and a rule sees one record at a time, so name the record with `type`. Values auditd writes in hex are decoded. Whether there is anything to find depends on the audit rules of the endpoint.
+- **Linux system log**: `sshd`, `sudo`, `cron`, `clamav`, `vsftpd`, `auth` (everything about signing in and rights) and `syslog` (all of it). It is read from the systemd journal. Where journald does not run, the text files under `/var/log` are read instead, which do not name the facility, so there `auth` goes by file or by program.
+- **Linux audit log**: `auditd`. It has one record per line and a rule sees one record at a time, so name the record with `type`. Values auditd writes in hex are decoded. Whether there is anything to find depends on the audit rules of the endpoint.
 
 Fields keep the names they have in the log, so a misspelt field is not refused; it just never matches. Every Windows event also has `EventID`, `Provider_Name`, `Channel`, `Computer` and `Level`, and `Data` for values without a name. Try a rule on an event of yours under **Test** first.
+
+An entry of the Linux system log has `message` and, where known, `program`, `pid`, `hostname`, `facility`, `priority` and `unit`. Three kinds of message are taken apart as well:
+
+| Message | Fields |
+| --- | --- |
+| SSH sign-ins that were accepted or failed, and unknown users | `user`, `src_ip`, `src_port`, `auth_method` |
+| `sudo` | `user` who ran it, and `USER`, `COMMAND`, `PWD` and `TTY` as in the message |
+| PAM (`pam_unix` and others) | `pam_message`, `pam_user`, `pam_rhost`, `pam_ruser`, `pam_tty`, `pam_service`, `pam_module` |
+
+This one fires when an address fails to sign in ten times in five minutes on one endpoint:
+
+```yaml
+title: SSH password guessing
+logsource:
+  product: linux
+  service: sshd
+detection:
+  selection:
+    message|startswith: 'Failed '
+  timeframe: 5m
+  condition: selection | count() by src_ip >= 10
+level: medium
+```
+
+Any local user can write to the system log under any program's name, for example with `logger -t sshd`. Treat a finding from it as a lead, not as proof.
 
 A rule on `security` or Sysmon has to say which events it is about, with `EventID` values that every match needs. These logs are too busy to read whole, and a rule that does not is refused.
 
