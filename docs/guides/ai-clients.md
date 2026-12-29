@@ -42,6 +42,8 @@ What a token may see, the client may see, and no more: the tools answer through 
 
 Lists are limited (200 rows unless the client asks for fewer or more, up to 1,000) and say when they were cut short.
 
+Each token may make 120 tool calls a minute, and file 10 requests for approval a minute. Past that, the client is told how long to wait.
+
 ## What a client can ask for
 
 - `request_playbook_run`: run a playbook, on the endpoints it targets or on some of them.

@@ -1237,6 +1237,12 @@ var typeDocs = map[string]typeDoc{
 			"AgentIDs": "empty means every online endpoint",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.evidenceNoteRequest": {
+		Doc: "evidenceNoteRequest is the body of POST /api/evidence/{id}/notes.",
+		Fields: map[string]string{
+			"Note": "Note is what the investigator found or did, at most 4,000 characters. Like the rest of the chain of custody, it cannot be edited or removed.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.evidenceSettings": {
 		Doc: "evidenceSettings is the storage policy for collected evidence.",
 		Fields: map[string]string{

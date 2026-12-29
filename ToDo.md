@@ -14,7 +14,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Recursive `**` patterns for file collection.
 - [ ] Include evidence in server backups as an option; today the `evidence` volume is backed up separately or not at all.
 - [ ] Collect from several endpoints at once (a triage bundle from every member of a group).
-- [ ] Let an investigator add notes to an item's chain of custody after collection.
 
 ## Containers
 
@@ -38,7 +37,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] OAuth 2.1 sign-in for the MCP endpoint, so ChatGPT's connectors and Claude's custom connectors (which do not send a bearer token) can connect without a bridge.
 - [ ] A tool that asks endpoints a live question (Interact) within a time and row budget; today only cached sensor answers are offered.
 - [ ] A request to retry the failed devices of a deployment, filed for approval like the other request tools.
-- [ ] Per-token rate limits on tool calls.
 - [ ] Stream the assistant's answer as it is written, rather than waiting for the whole turn.
 - [ ] Keep assistant conversations across page loads, per user, with a retention limit.
 - [ ] Per-user limits on assistant requests, and a cost or token count per answer.

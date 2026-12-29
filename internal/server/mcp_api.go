@@ -149,6 +149,11 @@ func (s *Server) mcpDispatch(r *http.Request, req mcpRequest) (any, *mcpError) {
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			return nil, &mcpError{mcpInvalidParams, "tools/call needs params"}
 		}
+		if t, ok := mcpFindTool(params.Name); ok {
+			if refused := s.mcpOverLimit(r.Context(), t); refused != nil {
+				return refused, nil
+			}
+		}
 		return s.mcpRunTool(r.Context(), params.Name, params.Arguments)
 	}
 	return nil, &mcpError{mcpMethodNotFound, "unknown method"}

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	gonats "github.com/nats-io/nats.go"
 
@@ -769,6 +770,48 @@ func (s *Server) handleGetEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSONResponse(w, evidenceDetailResponse{Evidence: *ev, Custody: custody})
+}
+
+// evidenceNoteRequest is the body of POST /api/evidence/{id}/notes.
+type evidenceNoteRequest struct {
+	// Note is what the investigator found or did, at most 4,000 characters.
+	// Like the rest of the chain of custody, it cannot be edited or removed.
+	Note string `json:"note" api:"required"`
+}
+
+const evidenceNoteMax = 4000
+
+// handleAddEvidenceNote appends an investigator's note to an item's chain of
+// custody. The item may be deleted or expired: its record is still the case's.
+func (s *Server) handleAddEvidenceNote(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	ev := s.loadVisibleEvidence(w, r)
+	if ev == nil {
+		return
+	}
+	var req evidenceNoteRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	note := strings.TrimSpace(req.Note)
+	if note == "" || utf8.RuneCountInString(note) > evidenceNoteMax || strings.ContainsRune(note, 0) {
+		http.Error(w, "a note needs 1 to 4,000 characters of text", http.StatusBadRequest)
+		return
+	}
+	who := auth.CurrentUser(ctx).Username
+	// Not the text: the audit log has more readers, and goes to more places,
+	// than evidence does.
+	if err := s.auditStrict(ctx, auditEvent{Action: "evidence.note", Actor: who, Target: ev.Hostname, AgentID: ev.AgentID,
+		Severity: "info", Detail: map[string]any{"evidence_id": ev.ID}}); err != nil {
+		http.Error(w, "the audit log could not record this note, so it was not added", http.StatusServiceUnavailable)
+		return
+	}
+	if err := s.store.AddEvidenceEvent(ctx, ev.ID, who, "note", note, auth.ClientIP(r)); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleDownloadEvidence(w http.ResponseWriter, r *http.Request) {

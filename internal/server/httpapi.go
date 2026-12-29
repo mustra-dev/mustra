@@ -736,6 +736,7 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("PUT /api/evidence/settings", perm(auth.PermSettingsManage, hf(s.handlePutEvidenceSettings)))
 	protected.Handle("GET /api/evidence/{id}", perm(auth.PermThreatsCollect, hf(s.handleGetEvidence)))
 	protected.Handle("GET /api/evidence/{id}/download", perm(auth.PermThreatsCollect, hf(s.handleDownloadEvidence)))
+	protected.Handle("POST /api/evidence/{id}/notes", perm(auth.PermThreatsCollect, hf(s.handleAddEvidenceNote)))
 	protected.Handle("DELETE /api/evidence/{id}", perm(auth.PermThreatsCollect, hf(s.handleDeleteEvidence)))
 	protected.HandleFunc("GET /api/hunt/iocs", s.handleListIOCs)
 	protected.Handle("POST /api/hunt/iocs", perm(auth.PermSettingsManage, hf(s.handleUpsertIOC)))

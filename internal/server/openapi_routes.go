@@ -527,6 +527,7 @@ var routeDocs = map[string]routeDoc{
 	"PUT /api/evidence/settings":      {Body: evidenceSettings{}, Resp: evidenceSettings{}, Errors: []int{400, 500}},
 	"GET /api/evidence/{id}":          {Resp: evidenceDetailResponse{}, Errors: []int{403, 404, 500}},
 	"GET /api/evidence/{id}/download": {Content: "application/octet-stream", Errors: []int{403, 404, 409, 410, 500, 503}},
+	"POST /api/evidence/{id}/notes":   {Body: evidenceNoteRequest{}, Status: 204, Errors: []int{400, 403, 404, 500, 503}},
 	"DELETE /api/evidence/{id}":       {Status: 204, Errors: []int{403, 404, 500, 503}},
 
 	// hunt

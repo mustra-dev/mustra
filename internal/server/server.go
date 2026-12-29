@@ -186,6 +186,8 @@ type Server struct {
 	// sets are loaded, so only one goroutine does.
 	watchRootsGen  int
 	watchRootsLoad sync.Mutex
+	// mcpCalls counts AI clients' tool calls against their limits (mcp_limit.go).
+	mcpCalls callLimiter
 	// Group membership and action groups, for management rights and the
 	// per-module ceiling; see access.go.
 	access accessCache

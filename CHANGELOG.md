@@ -10,6 +10,11 @@ rather than a page that can drift from it.
 - **Stop a running network survey.** Surveys under Discover have a **Stop** button while they
   run; the endpoints report what they had found so far. Also
   `POST /api/discover/surveys/{id}/cancel`, for `deploy.manage`.
+- **Notes on collected evidence.** An investigator can add notes to an item's chain of custody
+  from its details. They cannot be edited or removed. Also `POST /api/evidence/{id}/notes`, for
+  `threats.collect`.
+- **Limits for AI clients.** Each API token may make 120 MCP tool calls and file 10 requests for
+  approval a minute; past that the client is told how long to wait.
 
 ### Changed
 - Devices that only a network survey found leave Discover once their survey has run again and

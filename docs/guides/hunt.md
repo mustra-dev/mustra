@@ -195,6 +195,7 @@ Pull files, a directory, a process's memory or a triage bundle off an endpoint, 
 5. Choose **Collect**. The request is written to the audit log before it is sent. If an approval policy covers the **evidence** module, the request waits for approval and runs, as you, once someone approves it.
 6. Open **Threat Response → Evidence**. The item goes from **collecting** to **uploading** to **uploaded**, or to **failed** with the reason.
 7. Choose **Details** to see both hashes, what is inside, what was left out and why, and the chain of custody. Choose **Download** to save it. Every download is recorded with who and from which address. If the audit log cannot record a download, the download is refused.
+8. To record what you found or who you handed the item to, write it under **Add a note** in **Details** and choose **Add note**. The note joins the chain of custody with your name and the time. It cannot be edited or removed, and it can still be added after the file is deleted.
 
 ### What the triage bundle contains
 
