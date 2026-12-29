@@ -4,45 +4,12 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
-
-Update the server first, then agents when it suits you; each item says what needs agent 1.19.0. An older agent keeps
-working. `nats.conf` does not change. The database changes itself when the server starts.
-
-### Fixed
-- **Scheduled exports send how a deployment or playbook run ended.** A run was sent once, when it started, so one that
-  took longer than that stayed "running" at the destination. It is now sent a second time, with the same ID, once it has
-  ended or stalled, for up to 30 days. Runs that were exported as "running" before this update are not corrected.
-- **Searching software components finds all of them.** On a large fleet the search looked at a part of the components
-  only, so a version range or **With findings** could answer that nothing matches.
-- **Vulnerable components come first in the whole result**, not only among the rows that happened to be read.
-- **An endpoint that comes back online no longer shows old data as current.** A snapshot it had kept from while it was
-  offline could arrive after the new one and replace it, for example its pending updates. Needs agent 1.19.0.
-- **Results of a job arrive also when another report cannot be delivered.** One report the message broker refused kept
-  every later result on the endpoint, so jobs stayed open. Needs agent 1.19.0.
-- **Results of Reveal and YARA scans, network surveys and web app measurements made offline are all delivered.** Only
-  the last of each kind was kept, and none for longer than 40 hours. Needs agent 1.19.0.
-- **Linux in other languages reports the right pending updates.** On a system in French, for example, the first line of
-  `apt` or `dnf` was listed as an update called "En" or "Dernière". Nothing can install that, so patch jobs failed.
-  Needs agent 1.19.0.
-- **Linux on LVM or btrfs subvolumes over LUKS counts as encrypted.** Such a system disk could be reported as not
-  encrypted. Needs agent 1.19.0.
-- **Local administrators on Linux and FreeBSD follow sudoers as sudo reads it.** An alias was listed instead of the
-  people in it, a group name with a space was cut off, and files in `sudoers.d` that sudo skips were counted. Needs
-  agent 1.19.0.
-- **SCIM provisions more than one user or group without an `externalId`.** The second one failed with an error.
-- **SCIM lookups answer what was asked.** A lookup by `externalId`, or with the attribute in other letter case, was
-  answered with every user or group, so an identity provider could take the first one for the account it asked for. A
-  filter mustra does not support is now refused. Groups made in the console are no longer in the count.
-- **SCIM does not create a second account when a user name comes in other letter case.**
-- **AI clients are told when older deployments or notifications exist.** `list_deployments` and `list_notifications`
-  hold the newest 200 and 50, and said that this was all.
-
 ## 1.25.0 — 2026-12-29
 
-Server only: agents stay on 1.18.0. `nats.conf` does not change. The database changes itself when the server starts; going
-back to 1.24.0 afterwards needs the backup from before the update, because its vulnerability scan cannot write to the
-changed table.
+Server 1.25.0 and agents 1.19.0. Update the server first, then agents when it suits you; each item says what needs agent
+1.19.0. An older agent keeps working. `nats.conf` does not change. The database changes itself when the server starts;
+going back to 1.24.0 afterwards needs the backup from before the update, because its vulnerability scan cannot write to
+the changed table.
 
 ### Fixed
 - **Two vulnerable versions of one library on an endpoint are both recorded.** Only one was, so the other version looked
@@ -72,6 +39,33 @@ changed table.
   than the newest 50, so the number could not be cleared.
 - **Alerts of backup systems are not cleared and raised again** when the server could not read its list of them.
 - **An incident's context counts vulnerabilities as the Risk page does**, without those the distribution ruled out.
+- **Scheduled exports send how a deployment or playbook run ended.** A run was sent once, when it started, so one that
+  took longer than that stayed "running" at the destination. It is now sent a second time, with the same ID, once it has
+  ended or stalled, for up to 30 days. Runs that were exported as "running" before this update are not corrected.
+- **Searching software components finds all of them.** On a large fleet the search looked at a part of the components
+  only, so a version range or **With findings** could answer that nothing matches.
+- **Vulnerable components come first in the whole result**, not only among the rows that happened to be read.
+- **An endpoint that comes back online no longer shows old data as current.** A snapshot it had kept from while it was
+  offline could arrive after the new one and replace it, for example its pending updates. Needs agent 1.19.0.
+- **Results of a job arrive also when another report cannot be delivered.** One report the message broker refused kept
+  every later result on the endpoint, so jobs stayed open. Needs agent 1.19.0.
+- **Results of Reveal and YARA scans, network surveys and web app measurements made offline are all delivered.** Only
+  the last of each kind was kept, and none for longer than 40 hours. Needs agent 1.19.0.
+- **Linux in other languages reports the right pending updates.** On a system in French, for example, the first line of
+  `apt` or `dnf` was listed as an update called "En" or "Dernière". Nothing can install that, so patch jobs failed.
+  Needs agent 1.19.0.
+- **Linux on LVM or btrfs subvolumes over LUKS counts as encrypted.** Such a system disk could be reported as not
+  encrypted. Needs agent 1.19.0.
+- **Local administrators on Linux and FreeBSD follow sudoers as sudo reads it.** An alias was listed instead of the
+  people in it, a group name with a space was cut off, and files in `sudoers.d` that sudo skips were counted. Needs
+  agent 1.19.0.
+- **SCIM provisions more than one user or group without an `externalId`.** The second one failed with an error.
+- **SCIM lookups answer what was asked.** A lookup by `externalId`, or with the attribute in other letter case, was
+  answered with every user or group, so an identity provider could take the first one for the account it asked for. A
+  filter mustra does not support is now refused. Groups made in the console are no longer in the count.
+- **SCIM does not create a second account when a user name comes in other letter case.**
+- **AI clients are told when older deployments or notifications exist.** `list_deployments` and `list_notifications`
+  hold the newest 200 and 50, and said that this was all.
 
 ## 1.24.0 — 2026-12-29
 
