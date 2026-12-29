@@ -56,9 +56,9 @@ const (
 	ExpireAfter = 24 * time.Hour
 	// minRunPoints keeps two lucky points from making a run.
 	minRunPoints = 3
-	// madScale turns a MAD into a standard-deviation estimate for
+	// MADScale turns a MAD into a standard-deviation estimate for
 	// normally distributed data.
-	madScale = 1.4826
+	MADScale = 1.4826
 )
 
 // Directions an anomaly can take.
@@ -245,7 +245,7 @@ type Band struct {
 // and severities stay comparable.
 func (m Metric) Scale(b Baseline) float64 {
 	floor := math.Max(m.Floor, m.FloorRel*math.Abs(b.Median)) / KOpen
-	return math.Max(madScale*b.MAD, math.Max(floor, 1e-9))
+	return math.Max(MADScale*b.MAD, math.Max(floor, 1e-9))
 }
 
 // Band is where this metric's values are normal for this baseline.
@@ -334,11 +334,15 @@ type Decision struct {
 	// NoData is set on a Close because the metric stopped arriving
 	// rather than because it came back.
 	NoData bool
+	// Baseline and Part are what the latest value was judged against.
+	Baseline Baseline
+	Part     Part
 }
 
-// Evaluate decides what the samples mean for one endpoint and metric.
-// open is nil when no anomaly is open.
-func Evaluate(m Metric, b Baseline, samples []Sample, open *Open, now time.Time) Decision {
+// Evaluate decides what the samples mean for one endpoint and metric. Each
+// value is judged against the part of the day it belongs to. open is nil
+// when no anomaly is open.
+func Evaluate(m Metric, pr Profile, samples []Sample, open *Open, now time.Time) Decision {
 	pts := Smooth(samples, StatWindow)
 	if len(pts) == 0 {
 		if open != nil && now.Sub(open.StartedAt) > ExpireAfter {
@@ -353,11 +357,22 @@ func Evaluate(m Metric, b Baseline, samples []Sample, open *Open, now time.Time)
 		}
 		return Decision{}
 	}
-	if !b.Ready() {
+	if !pr.Day.Ready() {
 		return Decision{}
 	}
-	band := m.Band(b)
+	bands := map[Part]Band{}
+	bandAt := func(t time.Time) Band {
+		b, part := pr.At(t)
+		bd, ok := bands[part]
+		if !ok {
+			bd = m.Band(b)
+			bands[part] = bd
+		}
+		return bd
+	}
+	b, part := pr.At(last.At)
 	dir := func(p Point) string {
+		band := bandAt(p.At)
 		switch {
 		case m.High && p.Stat > band.Hi:
 			return High
@@ -376,17 +391,20 @@ func Evaluate(m Metric, b Baseline, samples []Sample, open *Open, now time.Time)
 		if len(pts)-first < minRunPoints || last.At.Sub(pts[first].At) < m.Sustain() {
 			return Decision{}
 		}
-		pv := pts[first].Stat
+		// The peak is the value furthest out for its own time of day.
+		var pv, pz float64
 		for _, p := range pts[first:] {
-			if (d == High && p.Stat > pv) || (d == Low && p.Stat < pv) {
-				pv = p.Stat
+			pb, _ := pr.At(p.At)
+			if z := m.Z(pb, p.Stat); z > pz {
+				pv, pz = p.Stat, z
 			}
 		}
 		return Decision{Action: Start, Direction: d, At: pts[first].At, Value: last.Stat, Z: m.Z(b, last.Stat),
-			PeakValue: pv, PeakZ: m.Z(b, pv)}
+			PeakValue: pv, PeakZ: pz, Baseline: b, Part: part}
 	}
 
 	inside := func(p Point) bool {
+		band := bandAt(p.At)
 		if open.Direction == High {
 			return p.Stat <= band.InnerHi
 		}
@@ -403,6 +421,7 @@ func Evaluate(m Metric, b Baseline, samples []Sample, open *Open, now time.Time)
 		PeakValue: open.PeakValue, PeakZ: open.PeakZ}
 	// Only a value further out in the anomaly's own direction is a new
 	// peak; a high anomaly that dips does not get a "low" peak.
+	band := bandAt(last.At)
 	beyond := (open.Direction == High && last.Stat > band.Hi) || (open.Direction == Low && last.Stat < band.Lo)
 	if beyond && dec.Z > dec.PeakZ {
 		dec.PeakValue, dec.PeakZ = last.Stat, dec.Z

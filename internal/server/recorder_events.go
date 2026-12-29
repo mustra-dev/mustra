@@ -88,11 +88,11 @@ func (s *Server) handleRecorderEvents(ctx context.Context, batch proto.RecorderB
 			Process: ev.Process, Username: ev.User, Op: ev.Op, Summary: ev.Summary, Fields: fields,
 			Source: batch.Sources[ev.Kind],
 		}
-		if hit := s.matchSignals(ctx, batch.AgentID, ev.Kind, fields, ev.Summary, max(ev.Count, 1)); hit != "" {
+		if hit := s.matchSignals(ctx, batch.AgentID, ev.Kind, fields, ev.Summary, max(ev.Count, 1), ev.At); hit != "" {
 			row.MatchedSignal = hit
 		}
 		if sev, ok := recorderSigmaEvent(ev.Kind, fields); ok {
-			if hit := s.matchSigmaRules(ctx, batch.AgentID, sev, ev.Summary, max(ev.Count, 1)); hit != "" && row.MatchedSignal == "" {
+			if hit := s.matchSigmaRules(ctx, batch.AgentID, sev, ev.Summary, max(ev.Count, 1), ev.At); hit != "" && row.MatchedSignal == "" {
 				row.MatchedSignal = hit
 			}
 		}

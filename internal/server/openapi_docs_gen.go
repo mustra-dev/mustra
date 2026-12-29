@@ -624,12 +624,14 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.anomalyDetailResponse": {
 		Doc: "anomalyDetailResponse is what GET /api/anomalies/{id} answers: the anomaly, and what to draw it against.",
 		Fields: map[string]string{
-			"Band":     "Baseline is the endpoint's current baseline for the metric, and Band the normal range it gives (Ready false while learning).",
-			"Baseline": "Baseline is the endpoint's current baseline for the metric, and Band the normal range it gives (Ready false while learning).",
-			"Hours":    "Samples are the last day's five-minute values; Hours the hourly medians, lows and highs over the baseline window.",
-			"Others":   "Others are the endpoint's other open anomalies.",
-			"Ready":    "Baseline is the endpoint's current baseline for the metric, and Band the normal range it gives (Ready false while learning).",
-			"Samples":  "Samples are the last day's five-minute values; Hours the hourly medians, lows and highs over the baseline window.",
+			"Band":             "Baseline is the endpoint's current baseline for the metric, and Band the normal range it gives (Ready false while learning).",
+			"Baseline":         "Baseline is the endpoint's current baseline for the metric, and Band the normal range it gives (Ready false while learning).",
+			"Hours":            "Samples are the last day's five-minute values; Hours the hourly medians, lows and highs over the baseline window.",
+			"Others":           "Others are the endpoint's other open anomalies.",
+			"Parts":            "Parts are the quarters of the endpoint's own day that have enough history for a baseline of their own. One that is in use judges the values of its hours instead of Baseline.",
+			"Ready":            "Baseline is the endpoint's current baseline for the metric, and Band the normal range it gives (Ready false while learning).",
+			"Samples":          "Samples are the last day's five-minute values; Hours the hourly medians, lows and highs over the baseline window.",
+			"UTCOffsetSeconds": "UTCOffsetSeconds is the endpoint's clock, as the parts were split by.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.anomalyGroupView": {
@@ -656,6 +658,13 @@ var typeDocs = map[string]typeDoc{
 			"Sensor":         "empty for the endpoint's own facts",
 			"Source":         "Source says where the value comes from on each platform.",
 			"SustainMinutes": "BandWidth and SustainMinutes are how this metric is judged now: how many robust standard deviations either side of its median are normal, and how long it must stay outside before an anomaly opens.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.anomalyPartView": {
+		Doc: "anomalyPartView is one quarter of the endpoint's day.",
+		Fields: map[string]string{
+			"InUse": "InUse is false while the part's own history does not fit its band, as with a job that runs one night a week; the whole day judges it then.",
+			"Part":  "night, morning, afternoon or evening",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.anomalyPoint": {
@@ -988,14 +997,18 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.createTriageRequest": {
 		Doc: "createTriageRequest is the body of POST /api/triage/items: a new item, or an update to the one already filed under the same source and external_ref. A ServiceNow business rule sends source \"servicenow\", the record's sys_id as external_ref and its number, and whichever of agent_id, hostname and serial it knows.",
 		Fields: map[string]string{
-			"AgentID":       "AgentID, Hostname and Serial identify the endpoint; any of them, or none (the item then waits for an operator to choose).",
-			"ExternalRef":   "ExternalRef is the source's identifier; for servicenow, the sys_id.",
-			"ExternalTable": "ExternalTable is the ServiceNow table (incident when empty).",
-			"Hostname":      "AgentID, Hostname and Serial identify the endpoint; any of them, or none (the item then waits for an operator to choose).",
-			"IntegrationID": "IntegrationID chooses the ServiceNow integration resolutions are posted through, when more than one is enabled.",
-			"Note":          "Note is added to the item's timeline (a comment from the ticket).",
-			"Serial":        "AgentID, Hostname and Serial identify the endpoint; any of them, or none (the item then waits for an operator to choose).",
-			"Source":        "Source is manual (the default), api, servicenow or self_service.",
+			"AgentID":          "AgentID, Hostname and Serial identify the endpoint; any of them, or none (the item then waits for an operator to choose).",
+			"ExternalRef":      "ExternalRef is the source's identifier; for servicenow, the sys_id.",
+			"ExternalTable":    "ExternalTable is the ServiceNow table (incident when empty).",
+			"Hostname":         "AgentID, Hostname and Serial identify the endpoint; any of them, or none (the item then waits for an operator to choose).",
+			"IntegrationID":    "IntegrationID chooses the ServiceNow integration resolutions are posted through, when more than one is enabled.",
+			"Note":             "Note is added to the item's timeline (a comment from the ticket).",
+			"Serial":           "AgentID, Hostname and Serial identify the endpoint; any of them, or none (the item then waits for an operator to choose).",
+			"Source":           "Source is manual (the default), api, servicenow or self_service.",
+			"TicketActive":     "TicketActive is the ticket's active flag, which decides when neither the label nor the value is one mustra knows.",
+			"TicketState":      "TicketState is a ServiceNow ticket's state, as the table stores it (6 for a resolved incident). A ticket that becomes resolved, closed or cancelled resolves its item, unless somebody moved the item in mustra after that.",
+			"TicketStateLabel": "TicketStateLabel is the state as people see it. It decides, so an instance that renumbered its states needs nothing set in mustra.",
+			"TicketUpdatedAt":  "TicketUpdatedAt is when the ticket was last changed (sys_updated_on), in UTC, as ServiceNow stores it or as RFC 3339. Left out, the time the request arrives.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.credBody": {
@@ -1878,6 +1891,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listYaraScansResponse": {
 		Doc: "listYaraScansResponse is what GET /api/hunt/rule-scans answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.listYaraSchedulesResponse": {
+		Doc: "listYaraSchedulesResponse is what GET /api/hunt/rule-schedules answers.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.liveSummary": {
 		Doc: "liveSummary is what a live question reports alongside its answer.",
@@ -3700,10 +3716,11 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.Anomaly": {
 		Fields: map[string]string{
-			"Change":    "Change is the deployment, patch run or agent update that finished on the endpoint in the day before the anomaly began.",
-			"Direction": "high | low",
-			"NoData":    "closed because the metric stopped arriving",
-			"Severity":  "low | medium | high | critical",
+			"BaselinePart": "BaselinePart is the part of the endpoint's day that baseline is for: night, morning, afternoon or evening, or \"\" for the whole day.",
+			"Change":       "Change is the deployment, patch run or agent update that finished on the endpoint in the day before the anomaly began.",
+			"Direction":    "high | low",
+			"NoData":       "closed because the metric stopped arriving",
+			"Severity":     "low | medium | high | critical",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.AnomalyHour": {
@@ -4122,11 +4139,18 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.PlaybookTrigger": {
 		Fields: map[string]string{
-			"HasToken":   "HasToken lets the console say \"there is one\" without carrying it.",
-			"Severity":   "Event matching. Every empty field means \"any\", so a trigger with none of them set fires on everything — which is why the console makes you look at that rather than defaulting into it.",
-			"Source":     "Event matching. Every empty field means \"any\", so a trigger with none of them set fires on everything — which is why the console makes you look at that rather than defaulting into it.",
-			"TitleMatch": "Event matching. Every empty field means \"any\", so a trigger with none of them set fires on everything — which is why the console makes you look at that rather than defaulting into it.",
-			"Token":      "Token is the whole credential for a webhook trigger, chosen by the server. It is returned once, in the answer to the save that issued it: the creation of a webhook trigger, or the update that made one a webhook. Afterwards the API returns only whether one exists. Read from the database it is the SHA-256 of the token, never the token: the store hashes on write and on lookup.",
+			"CreatedBy":           "CreatedBy is who the trigger acts as: whoever saved it last.",
+			"FindingKinds":        "FindingKinds are the detections a finding trigger acts on: signal, indicator, yara and sigma. Severity and TitleMatch narrow it further, TitleMatch against the name of the rule or indicator.",
+			"HasToken":            "HasToken lets the console say \"there is one\" without carrying it.",
+			"Kind":                "event | webhook | finding",
+			"MaxEndpointsPerHour": "MaxEndpointsPerHour is how many endpoints a finding trigger may act on in an hour. A finding on one more turns the trigger off.",
+			"MinIntervalSeconds":  "MinIntervalSeconds is the cooldown: between any two starts for an event or webhook trigger, and per endpoint for a finding trigger.",
+			"Severity":            "Event matching. Every empty field means \"any\", so a trigger with none of them set fires on everything — which is why the console makes you look at that rather than defaulting into it.",
+			"Source":              "Event matching. Every empty field means \"any\", so a trigger with none of them set fires on everything — which is why the console makes you look at that rather than defaulting into it.",
+			"StoppedAt":           "StoppedAt and StoppedReason say that it turned itself off, and why. Saving the trigger enabled clears them.",
+			"StoppedReason":       "StoppedAt and StoppedReason say that it turned itself off, and why. Saving the trigger enabled clears them.",
+			"TitleMatch":          "Event matching. Every empty field means \"any\", so a trigger with none of them set fires on everything — which is why the console makes you look at that rather than defaulting into it.",
+			"Token":               "Token is the whole credential for a webhook trigger, chosen by the server. It is returned once, in the answer to the save that issued it: the creation of a webhook trigger, or the update that made one a webhook. Afterwards the API returns only whether one exists. Read from the database it is the SHA-256 of the token, never the token: the store hashes on write and on lookup.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.ProcessEvent": {
@@ -4396,6 +4420,7 @@ var typeDocs = map[string]typeDoc{
 			"EndpointMatch":  "EndpointMatch says how the endpoint was found, or why it was not.",
 			"ExternalNumber": "what people call it: INC0010023",
 			"ExternalRef":    "ExternalRef is the source's own identifier (a ServiceNow sys_id, a Guide item's id). Together with Source it is unique: the same ticket sent twice updates one item.",
+			"ExternalState":  "ExternalState is the ticket's state as its source last sent it: open, resolved, closed or cancelled, or \"\" when it never sent one.",
 			"ExternalTable":  "ExternalTable is the ServiceNow table the ticket lives in (incident when empty).",
 			"Hostname":       "Hostname is the attached endpoint's current hostname, when it still exists.",
 			"IntegrationID":  "IntegrationID names the ServiceNow integration that resolutions are posted through; empty uses the only enabled one.",
@@ -4411,7 +4436,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.TriageNote": {
 		Doc: "TriageNote is one entry in an item's timeline.",
 		Fields: map[string]string{
-			"Kind": "note | created | updated | status | assignee | endpoint | fix | similar | sync",
+			"Kind": "note | created | updated | status | assignee | endpoint | fix | similar | sync | ticket",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.TriageRollout": {
@@ -4463,6 +4488,26 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.YaraScan": {
 		Doc: "YaraScan is one scan on one endpoint.",
+		Fields: map[string]string{
+			"ScheduleID": "ScheduleID names the schedule that started the scan, if one did.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.YaraSchedule": {
+		Doc: "YaraSchedule starts the same YARA scan on a cadence.",
+		Fields: map[string]string{
+			"AgentIDs":          "AllEndpoints scans every online endpoint in the author's reach. With it off, only AgentIDs and the members GroupIDs have when the schedule fires are scanned: a deleted group has none.",
+			"AllEndpoints":      "AllEndpoints scans every online endpoint in the author's reach. With it off, only AgentIDs and the members GroupIDs have when the schedule fires are scanned: a deleted group has none.",
+			"CreatedBy":         "CreatedBy is whoever saved it last. It fires with their permission and management rights as they are then.",
+			"Exclude":           "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
+			"GroupIDs":          "AllEndpoints scans every online endpoint in the author's reach. With it off, only AgentIDs and the members GroupIDs have when the schedule fires are scanned: a deleted group has none.",
+			"Kind":              "once | daily | weekly",
+			"LastResult":        "LastResult says what the last firing did, or why it did nothing.",
+			"MaxFileBytes":      "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
+			"Paths":             "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
+			"RuleIDs":           "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
+			"TimeBudgetSeconds": "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
+			"TimeOfDay":         "HH:MM, UTC",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/version.Info": {
 		Doc: "Info is the whole build identity, for /api/about.",

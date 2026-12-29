@@ -169,12 +169,14 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"PUT /api/reveal/rule-sets/{id}": {Module: "reveal", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
 		// A YARA rule saved to scan on file change runs unattended on
 		// every endpoint that reports one (resolveRuleSave).
-		"POST /api/hunt/rules/import":    {Resolve: definition(resolveRuleSave)},
-		"PUT /api/hunt/rules/{id}":       {Resolve: definition(resolveRuleSave)},
-		"POST /api/sensors/custom":       {Resolve: definition(fleetOnly)},
-		"PUT /api/sensors/custom/{id}":   {Resolve: definition(fleetOnly)},
-		"POST /api/clients/profiles":     {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
-		"PUT /api/clients/profiles/{id}": {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"POST /api/hunt/rules/import":       {Resolve: definition(resolveRuleSave)},
+		"PUT /api/hunt/rules/{id}":          {Resolve: definition(resolveRuleSave)},
+		"POST /api/hunt/rule-schedules":     {Resolve: definition(resolveYaraScheduleSave)},
+		"PUT /api/hunt/rule-schedules/{id}": {Resolve: definition(resolveYaraScheduleSave)},
+		"POST /api/sensors/custom":          {Resolve: definition(fleetOnly)},
+		"PUT /api/sensors/custom/{id}":      {Resolve: definition(fleetOnly)},
+		"POST /api/clients/profiles":        {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"PUT /api/clients/profiles/{id}":    {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
 
 		// --- device replacement -------------------------------------------
 		// Exactly one target, the new endpoint, and one approval for the

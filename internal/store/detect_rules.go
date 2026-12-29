@@ -255,6 +255,8 @@ type YaraScan struct {
 	Matches      int        `json:"matches"`
 	Truncated    bool       `json:"truncated"`
 	Error        string     `json:"error,omitempty"`
+	// ScheduleID names the schedule that started the scan, if one did.
+	ScheduleID string `json:"schedule_id,omitempty"`
 }
 
 func (s *Store) CreateYaraScan(ctx context.Context, sc YaraScan) error {
@@ -264,9 +266,9 @@ func (s *Store) CreateYaraScan(ctx context.Context, sc YaraScan) error {
 	if sc.RuleIDs == nil {
 		sc.RuleIDs = []string{}
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO yara_scans (id, agent_id, paths, rule_ids, origin, requested_by, status, error, finished_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $7 = 'failed' THEN now() END)`,
-		sc.ID, sc.AgentID, sc.Paths, sc.RuleIDs, sc.Origin, sc.RequestedBy, sc.Status, sc.Error)
+	_, err := s.pool.Exec(ctx, `INSERT INTO yara_scans (id, agent_id, paths, rule_ids, origin, requested_by, status, error, finished_at, schedule_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $7 = 'failed' THEN now() END, $9)`,
+		sc.ID, sc.AgentID, sc.Paths, sc.RuleIDs, sc.Origin, sc.RequestedBy, sc.Status, sc.Error, sc.ScheduleID)
 	if err != nil {
 		return fmt.Errorf("create yara scan: %w", err)
 	}
@@ -318,7 +320,7 @@ func (s *Store) ListYaraScans(ctx context.Context, limit int) ([]YaraScan, error
 func (s *Store) listYaraScans(ctx context.Context, id string, limit int) ([]YaraScan, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT y.id, y.agent_id, coalesce(a.hostname, ''), y.paths, y.rule_ids, y.origin, y.requested_by, y.requested_at,
-       y.status, y.finished_at, y.files_scanned, y.files_skipped, y.bytes_scanned, y.matches, y.truncated, y.error
+       y.status, y.finished_at, y.files_scanned, y.files_skipped, y.bytes_scanned, y.matches, y.truncated, y.error, y.schedule_id
 FROM yara_scans y LEFT JOIN agents a ON a.agent_id = y.agent_id
 WHERE ($1 = '' OR y.id = $1)
 ORDER BY y.requested_at DESC LIMIT $2`, id, limit)
@@ -330,7 +332,7 @@ ORDER BY y.requested_at DESC LIMIT $2`, id, limit)
 	for rows.Next() {
 		var y YaraScan
 		if err := rows.Scan(&y.ID, &y.AgentID, &y.Hostname, &y.Paths, &y.RuleIDs, &y.Origin, &y.RequestedBy, &y.RequestedAt,
-			&y.Status, &y.FinishedAt, &y.FilesScanned, &y.FilesSkipped, &y.BytesScanned, &y.Matches, &y.Truncated, &y.Error); err != nil {
+			&y.Status, &y.FinishedAt, &y.FilesScanned, &y.FilesSkipped, &y.BytesScanned, &y.Matches, &y.Truncated, &y.Error, &y.ScheduleID); err != nil {
 			return nil, fmt.Errorf("scan yara scan: %w", err)
 		}
 		out = append(out, y)

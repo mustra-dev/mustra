@@ -1201,8 +1201,8 @@ being allowed to do the thing yourself is not an approval.
 
 #### What starts a playbook
 
-A schedule, a person, a **Guide event**, or an **outside system posting to a
-URL**. Playbooks → Triggers.
+A schedule, a person, a **Guide event**, an **outside system posting to a
+URL**, or a **detection finding** on an endpoint. Playbooks → Triggers.
 
 An event trigger matches on source, severity and a substring of the title;
 every field left empty means *any*, so a trigger with nothing set fires on
@@ -1226,6 +1226,21 @@ shown once at creation, never returned again. Every answer that is not "it
 fired" is byte-for-byte identical — `200 {"accepted": false}` — so a token
 that does not exist cannot be told apart from a real one inside its cooldown.
 A guesser who can tell those apart has just been told the token is right.
+
+A **finding trigger** answers a new signal, indicator, YARA or Sigma finding
+by running the playbook on the endpoint the finding names. It is the only
+unattended way to run a quarantine step, so its limits are not optional:
+
+- It is saved off unless told otherwise, and acts only on the finding's
+  endpoint, and only if the playbook targets that endpoint anyway.
+- One finding is acted on once, and the cooldown is per playbook and endpoint.
+  What happened before the trigger was last saved starts nothing.
+- It may act on so many endpoints an hour (5 by default, never over 100). One
+  more turns it **off** until a person turns it on again, with a Guide item: a
+  rule that suddenly matches everywhere is more likely wrong than right.
+- It runs with the rights both authors (of the trigger and of the playbook)
+  hold at that moment. Approval policies park it as the trigger author's own
+  request, and neither author may decide an approval step inside the run.
 
 #### The remediation gallery
 
@@ -1892,6 +1907,19 @@ or a quarter of the usual count, 2 failed services, 2 restarts), so a
 machine that sits at exactly 3% CPU is not "infinitely" anomalous at 5%.
 An endpoint with fewer than 48 hourly medians is **learning**: it is never
 anomalous, and the page says how many are.
+
+**Parts of the day.** A server that backs up at night and a workstation busy
+at noon are both normal, and one band wide enough for all of it hides a night
+that looks like a working day. So each metric also has a band for the night
+(00:00 to 06:00), morning, afternoon and evening, once that part has 48 hourly
+medians of its own: about eight days. The clock is the endpoint's, from the
+time zone it reports, because its load follows its users and its own
+scheduled jobs; one that reports none is taken to be on UTC. A part is used
+only when its own history fits its band, all but one hour. A job that
+runs one night a week does not fit, so that endpoint's nights stay with the
+whole-day band, and an upgrade does not open anomalies for what was always
+there. Once used, a part stays used. An endpoint that moves to another zone
+starts over. The parts are recomputed every six hours.
 
 **When one opens and closes.** The value judged is the median of the last
 hour's samples, so one spike is not a value. An anomaly opens when that

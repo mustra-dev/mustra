@@ -160,7 +160,7 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 
 	if playbookStepsQuarantine(steps) {
 		if req.ScheduleKind != "" && req.ScheduleKind != "none" {
-			http.Error(w, "a playbook that quarantines endpoints only runs when a person starts it: remove the schedule", http.StatusBadRequest)
+			http.Error(w, "a playbook that quarantines endpoints only runs when a person or a finding trigger starts it: remove the schedule", http.StatusBadRequest)
 			return
 		}
 		if id := r.PathValue("id"); id != "" {
@@ -170,8 +170,8 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, t := range triggers {
-				if t.PlaybookID == id {
-					http.Error(w, "a playbook that quarantines endpoints only runs when a person starts it: delete its triggers first", http.StatusBadRequest)
+				if t.PlaybookID == id && t.Kind != store.TriggerFinding {
+					http.Error(w, "a playbook that quarantines endpoints only runs when a person or a finding trigger starts it: delete its event and webhook triggers first", http.StatusBadRequest)
 					return
 				}
 			}

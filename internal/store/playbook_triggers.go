@@ -16,13 +16,16 @@ import (
 const (
 	TriggerEvent   = "event"
 	TriggerWebhook = "webhook"
+	// TriggerFinding runs the playbook on the one endpoint a new detection
+	// finding is about.
+	TriggerFinding = "finding"
 )
 
 type PlaybookTrigger struct {
 	ID           string `json:"id" api:"readonly"`
 	PlaybookID   string `json:"playbook_id" api:"required"`
 	PlaybookName string `json:"playbook_name,omitempty" api:"readonly"`
-	Kind         string `json:"kind" api:"required"`
+	Kind         string `json:"kind" api:"required"` // event | webhook | finding
 	Enabled      bool   `json:"enabled"`
 
 	// Event matching. Every empty field means "any", so a trigger with
@@ -42,24 +45,40 @@ type PlaybookTrigger struct {
 	// HasToken lets the console say "there is one" without carrying it.
 	HasToken bool `json:"has_token" api:"readonly"`
 
+	// FindingKinds are the detections a finding trigger acts on: signal,
+	// indicator, yara and sigma. Severity and TitleMatch narrow it further,
+	// TitleMatch against the name of the rule or indicator.
+	FindingKinds []string `json:"finding_kinds"`
+	// MaxEndpointsPerHour is how many endpoints a finding trigger may act
+	// on in an hour. A finding on one more turns the trigger off.
+	MaxEndpointsPerHour int `json:"max_endpoints_per_hour"`
+	// StoppedAt and StoppedReason say that it turned itself off, and why.
+	// Saving the trigger enabled clears them.
+	StoppedAt     *time.Time `json:"stopped_at,omitempty" api:"readonly"`
+	StoppedReason string     `json:"stopped_reason,omitempty" api:"readonly"`
+
+	// MinIntervalSeconds is the cooldown: between any two starts for an
+	// event or webhook trigger, and per endpoint for a finding trigger.
 	MinIntervalSeconds int        `json:"min_interval_seconds"`
 	LastFiredAt        *time.Time `json:"last_fired_at,omitempty" api:"readonly"`
 	LastDetail         string     `json:"last_detail,omitempty" api:"readonly"`
 	FireCount          int        `json:"fire_count" api:"readonly"`
 
 	CreatedAt time.Time `json:"created_at" api:"readonly"`
-	CreatedBy string    `json:"created_by" api:"readonly"`
+	// CreatedBy is who the trigger acts as: whoever saved it last.
+	CreatedBy string `json:"created_by" api:"readonly"`
 }
 
 const triggerColumns = `t.id, t.playbook_id, coalesce(p.name,''), t.kind, t.enabled, t.source, t.severity,
        t.title_match, t.token, t.min_interval_seconds, t.last_fired_at, t.last_detail, t.fire_count,
-       t.created_at, t.created_by`
+       t.created_at, t.created_by, t.finding_kinds, t.max_endpoints_per_hour, t.stopped_at, t.stopped_reason`
 
 func scanTrigger(row pgx.Row) (*PlaybookTrigger, error) {
 	var t PlaybookTrigger
 	if err := row.Scan(&t.ID, &t.PlaybookID, &t.PlaybookName, &t.Kind, &t.Enabled, &t.Source,
 		&t.Severity, &t.TitleMatch, &t.Token, &t.MinIntervalSeconds, &t.LastFiredAt,
-		&t.LastDetail, &t.FireCount, &t.CreatedAt, &t.CreatedBy); err != nil {
+		&t.LastDetail, &t.FireCount, &t.CreatedAt, &t.CreatedBy, &t.FindingKinds,
+		&t.MaxEndpointsPerHour, &t.StoppedAt, &t.StoppedReason); err != nil {
 		return nil, err
 	}
 	return &t, nil
@@ -130,14 +149,16 @@ WHERE t.token = $1 AND t.token_hashed`
 func (s *Store) CreatePlaybookTrigger(ctx context.Context, t PlaybookTrigger) (*PlaybookTrigger, error) {
 	const q = `
 INSERT INTO playbook_triggers (id, playbook_id, kind, enabled, source, severity, title_match,
-                               token, min_interval_seconds, created_by, token_hashed)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,true)`
+                               token, min_interval_seconds, created_by, token_hashed,
+                               finding_kinds, max_endpoints_per_hour, armed_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,true,$11,$12,now())`
 	stored := ""
 	if t.Kind == TriggerWebhook && t.Token != "" {
 		stored = HashTriggerToken(t.Token)
 	}
 	if _, err := s.pool.Exec(ctx, q, t.ID, t.PlaybookID, t.Kind, t.Enabled, t.Source, t.Severity,
-		t.TitleMatch, stored, t.MinIntervalSeconds, t.CreatedBy); err != nil {
+		t.TitleMatch, stored, t.MinIntervalSeconds, t.CreatedBy,
+		nonNilStrings(t.FindingKinds), t.MaxEndpointsPerHour); err != nil {
 		return nil, fmt.Errorf("create playbook trigger: %w", err)
 	}
 	return s.GetPlaybookTrigger(ctx, t.ID)
@@ -158,7 +179,10 @@ func (s *Store) UpdatePlaybookTrigger(ctx context.Context, t PlaybookTrigger, to
 	const q = `
 UPDATE playbook_triggers SET
   playbook_id = $2, kind = $3, enabled = $4, source = $5, severity = $6, title_match = $7,
-  min_interval_seconds = $8,
+  min_interval_seconds = $8, finding_kinds = $10, max_endpoints_per_hour = $11,
+  armed_at = now(), created_by = $12,
+  stopped_at = CASE WHEN $4 OR $3 <> 'finding' THEN NULL ELSE stopped_at END,
+  stopped_reason = CASE WHEN $4 OR $3 <> 'finding' THEN '' ELSE stopped_reason END,
   token = CASE WHEN $3 <> 'webhook' THEN ''
                WHEN kind = 'webhook' AND token <> '' THEN token
                ELSE $9 END,
@@ -171,7 +195,7 @@ RETURNING token <> '' AND token = $9`
 		stored = HashTriggerToken(token)
 	}
 	err = s.pool.QueryRow(ctx, q, t.ID, t.PlaybookID, t.Kind, t.Enabled, t.Source, t.Severity,
-		t.TitleMatch, t.MinIntervalSeconds, stored).Scan(&issued)
+		t.TitleMatch, t.MinIntervalSeconds, stored, nonNilStrings(t.FindingKinds), t.MaxEndpointsPerHour, t.CreatedBy).Scan(&issued)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}

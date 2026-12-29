@@ -4014,3 +4014,85 @@ ALTER TABLE playbooks ADD COLUMN IF NOT EXISTS wake_started_at TIMESTAMPTZ;
 ALTER TABLE device_replacements ADD COLUMN IF NOT EXISTS options JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE device_replacements ADD COLUMN IF NOT EXISTS option_results JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE device_replacements ADD COLUMN IF NOT EXISTS requested_token TEXT NOT NULL DEFAULT '';
+
+-- A YARA scan the server starts on a cadence (yara_schedules.go).
+-- all_endpoints is said outright: with it off, only the endpoints and
+-- groups named are scanned, so a deleted group leaves nothing to scan
+-- rather than the fleet.
+CREATE TABLE IF NOT EXISTS yara_schedules (
+    id                  TEXT PRIMARY KEY,
+    name                TEXT NOT NULL,
+    paths               TEXT[] NOT NULL DEFAULT '{}',
+    rule_ids            TEXT[] NOT NULL DEFAULT '{}',  -- empty: every enabled rule
+    exclude             TEXT[] NOT NULL DEFAULT '{}',
+    max_file_bytes      BIGINT NOT NULL DEFAULT 0,
+    time_budget_seconds INTEGER NOT NULL DEFAULT 0,
+    all_endpoints       BOOLEAN NOT NULL DEFAULT false,
+    agent_ids           TEXT[] NOT NULL DEFAULT '{}',
+    group_ids           TEXT[] NOT NULL DEFAULT '{}',
+    kind                TEXT NOT NULL,                 -- once | daily | weekly
+    run_at              TIMESTAMPTZ,
+    time_of_day         TEXT NOT NULL DEFAULT '',
+    weekday             INTEGER,
+    enabled             BOOLEAN NOT NULL DEFAULT true,
+    last_run_at         TIMESTAMPTZ,
+    next_run_at         TIMESTAMPTZ,
+    last_result         TEXT NOT NULL DEFAULT '',
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_by          TEXT NOT NULL DEFAULT ''
+);
+ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS schedule_id TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_yara_scans_schedule_open ON yara_scans (schedule_id, requested_at)
+    WHERE schedule_id <> '' AND finished_at IS NULL;
+
+-- A playbook trigger of kind "finding" runs its playbook on the one
+-- endpoint a new finding is about (playbook_finding_triggers.go).
+-- armed_at is when it was last saved: a finding from before then starts
+-- nothing. stopped_reason is set when the trigger turned itself off at its
+-- hourly limit, and cleared when somebody saves it again.
+ALTER TABLE playbook_triggers ADD COLUMN IF NOT EXISTS finding_kinds TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE playbook_triggers ADD COLUMN IF NOT EXISTS max_endpoints_per_hour INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE playbook_triggers ADD COLUMN IF NOT EXISTS armed_at TIMESTAMPTZ;
+ALTER TABLE playbook_triggers ADD COLUMN IF NOT EXISTS stopped_at TIMESTAMPTZ;
+ALTER TABLE playbook_triggers ADD COLUMN IF NOT EXISTS stopped_reason TEXT NOT NULL DEFAULT '';
+
+-- Every finding a trigger acted on. It outlives the trigger, so deleting
+-- and recreating one does not forget the playbook's per-endpoint cooldown.
+CREATE TABLE IF NOT EXISTS playbook_finding_runs (
+    id          TEXT PRIMARY KEY,
+    trigger_id  TEXT NOT NULL,
+    playbook_id TEXT NOT NULL,
+    agent_id    TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    finding_key TEXT NOT NULL,
+    finding     TEXT NOT NULL DEFAULT '',
+    at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    run_id      TEXT NOT NULL DEFAULT '',
+    authors     TEXT[] NOT NULL DEFAULT '{}',   -- who may not approve the run's gates
+    skipped     INTEGER NOT NULL DEFAULT 0      -- later findings its cooldown held back
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_playbook_finding_runs_key ON playbook_finding_runs (playbook_id, agent_id, finding_key);
+CREATE INDEX IF NOT EXISTS idx_playbook_finding_runs_trigger ON playbook_finding_runs (trigger_id, at DESC);
+CREATE INDEX IF NOT EXISTS idx_playbook_finding_runs_run ON playbook_finding_runs (run_id) WHERE run_id <> '';
+
+-- An endpoint's normal for one quarter of its own day (0 is 00:00-06:00
+-- local). active_since is NULL until the part's own history fits its band;
+-- until then the whole-day baseline judges it (internal/anomaly).
+CREATE TABLE IF NOT EXISTS anomaly_part_baselines (
+    agent_id     TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    metric       TEXT NOT NULL,
+    part         SMALLINT NOT NULL,
+    median       DOUBLE PRECISION NOT NULL,
+    mad          DOUBLE PRECISION NOT NULL,
+    hours        INTEGER NOT NULL,
+    utc_offset   INTEGER NOT NULL DEFAULT 0,   -- seconds, as used to split the day
+    active_since TIMESTAMPTZ,
+    computed_at  TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (agent_id, metric, part)
+);
+-- Which part of the day an anomaly was judged against; '' is the whole day.
+ALTER TABLE anomalies ADD COLUMN IF NOT EXISTS baseline_part TEXT NOT NULL DEFAULT '';
+
+-- The state of the ticket an item came from, as its source last sent it:
+-- '' (never sent) | open | resolved | closed | cancelled.
+ALTER TABLE triage_items ADD COLUMN IF NOT EXISTS external_state TEXT NOT NULL DEFAULT '';
+ALTER TABLE triage_items ADD COLUMN IF NOT EXISTS external_state_at TIMESTAMPTZ;

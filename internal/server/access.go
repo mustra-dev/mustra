@@ -667,30 +667,41 @@ func (s *Server) requireApproval(w http.ResponseWriter, r *http.Request, module,
 			pv[k] = v
 		}
 	}
-	parked, _ := json.Marshal(parkedRequest{Handler: handler, Body: raw, PathValues: pv})
-	u := auth.CurrentUser(r.Context())
-	expires := time.Now().Add(approvalWindow)
-	req := store.ApprovalRequest{
-		ID: idgen.New("apr-"), PolicyID: policy.ID, PolicyName: policy.Name, Module: module,
-		Summary: summary, Method: r.Method, Path: r.URL.Path, Body: parked,
-		AgentIDs: agentIDs, DeviceCount: len(agentIDs), RequestedBy: u.Username, ExpiresAt: &expires,
-	}
-	req.RequesterID, req.TokenID = approvalRequester(r.Context())
-	if err := s.store.CreateApprovalRequest(r.Context(), req); err != nil {
+	req, err := s.parkOperation(r.Context(), policy, module, handler, summary, r.Method, r.URL.Path, pv, agentIDs, raw)
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return true
 	}
-	s.audit(r.Context(), auditEvent{Action: module + ".approval_requested", Actor: u.Username, Target: summary,
-		Severity: "notice", Detail: map[string]any{"request_id": req.ID, "policy": policy.Name, "devices": len(agentIDs)}})
-	s.notifyRequest(r.Context(), "notice", "Approvals", u.Username+" is asking for approval: "+summary,
-		fmt.Sprintf("%s · %d endpoint(s) · policy %s", module, len(agentIDs), policy.Name), "/access#approvals", "approval", req.ID, true)
 	w.WriteHeader(http.StatusAccepted)
 	writeJSONResponse(w, map[string]any{
 		"approval_required": true, "request_id": req.ID, "policy": policy.Name,
-		"summary": summary, "devices": len(agentIDs), "expires_at": expires,
+		"summary": summary, "devices": len(agentIDs), "expires_at": req.ExpiresAt,
 		"message": "Parked for approval: " + policy.Name + ". It runs once somebody with approvals.decide approves it.",
 	})
 	return true
+}
+
+// parkOperation holds an operation for a decision, as asked for by the
+// user in ctx, and tells the people who can decide.
+func (s *Server) parkOperation(ctx context.Context, policy *store.ApprovalPolicy, module, handler, summary, method, path string,
+	pathValues map[string]string, agentIDs []string, body json.RawMessage) (store.ApprovalRequest, error) {
+	parked, _ := json.Marshal(parkedRequest{Handler: handler, Body: body, PathValues: pathValues})
+	u := auth.CurrentUser(ctx)
+	expires := time.Now().Add(approvalWindow)
+	req := store.ApprovalRequest{
+		ID: idgen.New("apr-"), PolicyID: policy.ID, PolicyName: policy.Name, Module: module,
+		Summary: summary, Method: method, Path: path, Body: parked,
+		AgentIDs: agentIDs, DeviceCount: len(agentIDs), RequestedBy: u.Username, ExpiresAt: &expires,
+	}
+	req.RequesterID, req.TokenID = approvalRequester(ctx)
+	if err := s.store.CreateApprovalRequest(ctx, req); err != nil {
+		return req, err
+	}
+	s.audit(ctx, auditEvent{Action: module + ".approval_requested", Actor: u.Username, Target: summary,
+		Severity: "notice", Detail: map[string]any{"request_id": req.ID, "policy": policy.Name, "devices": len(agentIDs)}})
+	s.notifyRequest(ctx, "notice", "Approvals", u.Username+" is asking for approval: "+summary,
+		fmt.Sprintf("%s · %d endpoint(s) · policy %s", module, len(agentIDs), policy.Name), "/access#approvals", "approval", req.ID, true)
+	return req, nil
 }
 
 // approvalRequester is who is asking, for an approval request: the person

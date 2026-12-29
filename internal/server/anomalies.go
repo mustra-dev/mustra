@@ -28,6 +28,9 @@ const (
 	// anomalyBaselineEvery: baselines are medians over two weeks, so an
 	// hour-old one is as good as a fresh one.
 	anomalyBaselineEvery = time.Hour
+	// anomalyPartsEvery: a part of the day gains hours once a day, and
+	// recomputing the parts reads as much as the whole-day baselines do.
+	anomalyPartsEvery = 6*time.Hour - anomalyBaselineEvery/2
 	// anomalyChangeWindow is how long before an anomaly a change counts
 	// as "shortly before".
 	anomalyChangeWindow = 24 * time.Hour
@@ -88,7 +91,7 @@ func (s *Server) runAnomalyPass(ctx context.Context, now time.Time, baselines bo
 		return err
 	}
 	if baselines {
-		if err := s.store.RecomputeAnomalyBaselines(ctx, now.Add(-anomaly.BaselineWindow), now); err != nil {
+		if err := s.recomputeAnomalyBaselines(ctx, now); err != nil {
 			return err
 		}
 	}
@@ -142,18 +145,94 @@ func (s *Server) sampleAnomalyMetrics(ctx context.Context, now time.Time) error 
 	return s.store.SampleReboots(ctx, now.Truncate(anomalyBucket))
 }
 
+// recomputeAnomalyBaselines refreshes the whole-day baselines and, every few
+// hours, the parts of the day, on each endpoint's own clock.
+func (s *Server) recomputeAnomalyBaselines(ctx context.Context, now time.Time) error {
+	since := now.Add(-anomaly.BaselineWindow)
+	if err := s.store.RecomputeAnomalyBaselines(ctx, since, now); err != nil {
+		return err
+	}
+	if last, err := s.store.AnomalyPartsComputedAt(ctx); err != nil {
+		return err
+	} else if last != nil && !now.Before(*last) && now.Sub(*last) < anomalyPartsEvery {
+		return nil
+	}
+	metrics, err := s.anomalyMetrics(ctx)
+	if err != nil {
+		return err
+	}
+	zones, err := s.store.AgentZones(ctx)
+	if err != nil {
+		return err
+	}
+	offsets := make(map[string]time.Duration, len(zones))
+	for id, z := range zones {
+		if off := agentUTCOffset(z, now); off != 0 {
+			offsets[id] = off
+		}
+	}
+	judged := make([]anomaly.Metric, 0, len(metrics))
+	for _, m := range metrics {
+		judged = append(judged, m)
+	}
+	return s.store.RecomputeAnomalyParts(ctx, since, now, judged, offsets)
+}
+
+// agentUTCOffset is how far an endpoint's clock is from UTC at t: its named
+// zone, else the offset it reported, else UTC. Two weeks of history are
+// split by today's offset, so for two weeks after a clock change the older
+// hours sit one hour off, well inside a six-hour part.
+func agentUTCOffset(z store.AgentZone, t time.Time) time.Duration {
+	if z.Timezone != "" {
+		if loc, err := time.LoadLocation(z.Timezone); err == nil {
+			_, off := t.In(loc).Zone()
+			return time.Duration(off) * time.Second
+		}
+	}
+	if z.UTCOffsetSeconds != nil && *z.UTCOffsetSeconds > -24*3600 && *z.UTCOffsetSeconds < 24*3600 {
+		return time.Duration(*z.UTCOffsetSeconds) * time.Second
+	}
+	return 0
+}
+
 type anomalyKey struct{ agent, metric string }
+
+// anomalyProfiles is what every endpoint, or one, is judged against.
+func (s *Server) anomalyProfiles(ctx context.Context, agentID string) (map[anomalyKey]anomaly.Profile, error) {
+	baselines, err := s.store.ListAnomalyBaselines(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	parts, err := s.store.ListAnomalyParts(ctx, agentID, true)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[anomalyKey]anomaly.Profile, len(baselines))
+	for _, b := range baselines {
+		out[anomalyKey{b.AgentID, b.Metric}] = anomaly.Profile{Day: anomaly.Baseline{Median: b.Median, MAD: b.MAD, Hours: b.Hours}}
+	}
+	for _, p := range parts {
+		k := anomalyKey{p.AgentID, p.Metric}
+		pr, ok := out[k]
+		if !ok {
+			continue
+		}
+		if pr.Parts == nil {
+			pr.Parts = map[anomaly.Part]anomaly.Baseline{}
+		}
+		pr.Parts[p.Part] = anomaly.Baseline{Median: p.Median, MAD: p.MAD, Hours: p.Hours}
+		pr.Offset = p.Offset
+		out[k] = pr
+	}
+	return out, nil
+}
 
 // detectAnomalies judges every endpoint and metric with recent samples or
 // an open anomaly, and records what changed.
 func (s *Server) detectAnomalies(ctx context.Context, now time.Time) error {
-	baselines, err := s.store.ListAnomalyBaselines(ctx, "")
+	base, err := s.anomalyProfiles(ctx, "")
 	if err != nil {
 		return err
-	}
-	base := map[anomalyKey]anomaly.Baseline{}
-	for _, b := range baselines {
-		base[anomalyKey{b.AgentID, b.Metric}] = anomaly.Baseline{Median: b.Median, MAD: b.MAD, Hours: b.Hours}
 	}
 	metrics, err := s.anomalyMetrics(ctx)
 	if err != nil {
@@ -209,10 +288,10 @@ func (s *Server) detectAnomalies(ctx context.Context, now time.Time) error {
 			st = &anomaly.Open{Direction: cur.Direction, StartedAt: cur.StartedAt, PeakValue: cur.PeakValue, PeakZ: cur.PeakZ}
 		}
 		b := base[k]
-		if isOpen && !b.Ready() {
+		if isOpen && !b.Day.Ready() {
 			// Judge an open anomaly against the baseline it opened on if
 			// the stored one has gone (pruned with the endpoint's hours).
-			b = anomaly.Baseline{Median: cur.BaselineMedian, MAD: cur.BaselineMAD, Hours: anomaly.MinBaselineHours}
+			b = anomaly.Profile{Day: anomaly.Baseline{Median: cur.BaselineMedian, MAD: cur.BaselineMAD, Hours: anomaly.MinBaselineHours}}
 		}
 		d := anomaly.Evaluate(m, b, series[k], st, now)
 		switch d.Action {
@@ -236,7 +315,7 @@ func (s *Server) detectAnomalies(ctx context.Context, now time.Time) error {
 			}
 			if _, err := s.store.OpenAnomaly(ctx, store.Anomaly{
 				ID: newID("anom-"), AgentID: k.agent, Metric: k.metric, Direction: d.Direction,
-				StartedAt: d.At, LastSeenAt: now, BaselineMedian: b.Median, BaselineMAD: b.MAD,
+				StartedAt: d.At, LastSeenAt: now, BaselineMedian: d.Baseline.Median, BaselineMAD: d.Baseline.MAD, BaselinePart: d.Part.String(),
 				Value: d.Value, PeakValue: d.PeakValue, PeakZ: d.PeakZ, Severity: level, Score: score,
 				Change: change, ChangeAt: changeAt,
 			}); err != nil {

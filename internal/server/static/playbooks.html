@@ -256,9 +256,10 @@
         <div class="panel-header"><h2>Triggers</h2><span class="scan-status" id="tg-status"></span></div>
         <p class="hint">
           Something other than a clock starting a playbook. An <b>event</b> trigger fires when a Guide item is raised
-          that matches it; a <b>webhook</b> trigger fires when something outside posts to a URL.
+          that matches it; a <b>webhook</b> trigger fires when something outside posts to a URL;
+          a <b>finding</b> trigger runs the playbook on the one endpoint a detection finding is about.
           <br><br>
-          Every matching field left empty means <b>any</b>, so a trigger with nothing set fires on everything.
+          For an event trigger, every matching field left empty means <b>any</b>, so one with nothing set fires on everything.
           That is written here rather than defaulted into quietly. Two guards are not optional and cannot be turned
           off: a Guide item raised <b>by Playbooks</b> never fires a trigger, because a playbook that raises a
           notification that starts a playbook is a loop that runs on your fleet until somebody notices; and every
@@ -276,12 +277,13 @@
       </div>
 
       <div class="panel" id="tg-form-panel">
-        <div class="panel-header"><h2>New trigger</h2><span class="scan-status" id="tg-save-status"></span></div>
+        <div class="panel-header"><h2 id="tg-form-title">New trigger</h2><span class="scan-status" id="tg-save-status"></span></div>
         <div class="form-grid">
           <div class="field"><label for="t-playbook">Playbook</label><select id="t-playbook"></select></div>
           <div class="field"><label for="t-kind">Kind</label><select id="t-kind">
             <option value="event">A Guide item is raised</option>
             <option value="webhook">Something posts to a URL</option>
+            <option value="finding">A detection finding on an endpoint</option>
           </select></div>
           <div class="field"><label for="t-cooldown">Cooldown (seconds)</label><input type="number" id="t-cooldown" min="60" value="300"></div>
         </div>
@@ -293,8 +295,30 @@
           </select></div>
           <div class="field"><label for="t-title">Title contains (blank = any)</label><input type="text" id="t-title" placeholder="failed"></div>
         </div>
+        <div id="t-finding-fields" hidden>
+          <div class="form-grid">
+            <div class="field u-gc-full" role="group" aria-labelledby="tf-kinds-label"><label id="tf-kinds-label">Findings that start it</label>
+              <div class="checks" id="tf-kinds">
+                <label><input type="checkbox" value="signal"> Signals</label>
+                <label><input type="checkbox" value="indicator"> Indicators</label>
+                <label><input type="checkbox" value="yara"> YARA matches</label>
+                <label><input type="checkbox" value="sigma"> Sigma matches</label></div></div>
+            <div class="field"><label for="tf-severity">Severity</label><select id="tf-severity">
+              <option value="critical">critical</option><option value="warning">warning</option><option value="info">info</option><option value="">any</option></select></div>
+            <div class="field"><label for="tf-title">Rule or indicator name contains (blank = any)</label><input type="text" id="tf-title"></div>
+            <div class="field"><label for="tf-max">Endpoints per hour, at most</label><input type="number" id="tf-max" min="1" max="100" value="5"></div>
+          </div>
+          <div class="checks u-mt-4"><label><input type="checkbox" id="tf-enabled"> Turn it on now</label></div>
+          <p class="hint">
+            It acts only on the endpoint the finding names, and only if the playbook targets that endpoint. Each finding counts once, findings
+            from before the trigger was turned on do not count, and the cooldown is per endpoint. A finding on one endpoint more than the hourly
+            limit turns the trigger <b>off</b>, and the Guide says so. The playbook runs as you and as whoever saved it last: both need the
+            permissions and management rights at the time, approval policies apply, and neither of you may approve the run. A playbook with a
+            quarantine step isolates machines with nobody watching.</p>
+        </div>
         <div class="panel-actions">
           <button class="primary" id="t-save">Create trigger</button>
+          <button id="t-cancel" hidden>Cancel</button>
           <span class="scan-status" id="t-token"></span>
         </div>
       </div>
@@ -649,8 +673,8 @@ function stepBody(s, i) {
       </div>
       <p class="hint">Quarantines each endpoint the run reaches and waits until it reports it is isolated, keeping its
       connection to mustra, DHCP and DNS. One already in the state asked for counts as done. A playbook with this step
-      <b>only runs when a person starts it</b>: it cannot have a schedule or triggers, because those run it on every
-      endpoint it targets. Saving and running it need <b>threats.quarantine</b>.</p>`;
+      runs only when <b>a person starts it</b>, or when a <b>finding trigger</b> does, on the endpoint the finding is about. It cannot
+      have a schedule or other triggers, because those run it on every endpoint it targets. Saving and running it need <b>threats.quarantine</b>.</p>`;
     case "notify":
       return `<div class="form-grid">
         <div class="field u-gc-full"><label>Message</label><select data-f="message_id" data-i="${escapeHtml(i)}">
@@ -910,10 +934,50 @@ let triggers = [];
 
 function wireTriggers() {
   const kind = document.getElementById("t-kind");
-  const sync = () => { document.getElementById("t-event-fields").style.display = kind.value === "event" ? "" : "none"; };
-  kind.addEventListener("change", sync);
-  sync();
+  kind.addEventListener("change", () => {
+    // An hour for a finding trigger, which counts it per endpoint.
+    document.getElementById("t-cooldown").value = kind.value === "finding" ? 3600 : 300;
+    syncTriggerKind();
+  });
+  syncTriggerKind();
   document.getElementById("t-save").addEventListener("click", saveTrigger);
+  document.getElementById("t-cancel").addEventListener("click", () => editFindingTrigger(null));
+}
+
+function syncTriggerKind() {
+  const kind = document.getElementById("t-kind").value;
+  document.getElementById("t-event-fields").hidden = kind !== "event";
+  document.getElementById("t-finding-fields").hidden = kind !== "finding";
+}
+
+const FINDING_NAMES = { signal: "signals", indicator: "indicators", yara: "YARA matches", sigma: "Sigma matches" };
+let editingTrigger = "";
+
+// Loads a finding trigger into the form, or empties it.
+function editFindingTrigger(t) {
+  const $ = id => document.getElementById(id);
+  editingTrigger = t ? t.id : "";
+  $("tg-form-title").textContent = t ? `Edit the finding trigger for ${t.playbook_name}` : "New trigger";
+  $("t-save").textContent = t ? "Save trigger" : "Create trigger";
+  $("t-cancel").hidden = !t;
+  $("t-playbook").disabled = $("t-kind").disabled = !!t;
+  if (t) { $("t-playbook").value = t.playbook_id; $("t-kind").value = "finding"; }
+  document.querySelectorAll("#tf-kinds input").forEach(c => { c.checked = !!t && t.finding_kinds.includes(c.value); });
+  $("t-cooldown").value = t ? t.min_interval_seconds : ($("t-kind").value === "finding" ? 3600 : 300);
+  $("tf-severity").value = t ? t.severity : "critical";
+  $("tf-title").value = t ? t.title_match : "";
+  $("tf-max").value = t ? t.max_endpoints_per_hour : 5;
+  $("tf-enabled").checked = !!t && t.enabled;
+  syncTriggerKind();
+  if (t) $("tg-form-panel").scrollIntoView({ block: "nearest" });
+}
+
+// Turning a finding trigger on is the moment it may act by itself.
+function confirmFindingTrigger(t) {
+  const pb = playbooks.find(p => p.id === t.playbook_id) || {};
+  const isolates = (Array.isArray(pb.steps) ? pb.steps : []).some(s => s.kind === "quarantine" && s.operation !== "release");
+  return confirm(`Run "${pb.name}" by itself on every endpoint with a new matching finding, up to ${t.max_endpoints_per_hour} an hour?` +
+    (isolates ? " It has a quarantine step: those endpoints are cut off from the network." : ""));
 }
 
 async function loadTriggers() {
@@ -926,23 +990,39 @@ async function loadTriggers() {
   document.getElementById("tg-body").innerHTML = triggers.length ? triggers.map(t => {
     const on = t.kind === "webhook"
       ? `<code>POST /hooks/playbook/&lt;token&gt;</code>${t.has_token ? "" : ' <span class="u-c-off">no token</span>'}`
+      : t.kind === "finding"
+      ? [escapeHtml((t.finding_kinds || []).map(k => FINDING_NAMES[k] || k).join(", ")), escapeHtml(t.severity || "any severity"),
+          t.title_match ? `name contains “${escapeHtml(t.title_match)}”` : "any name", `at most ${escapeHtml(t.max_endpoints_per_hour)} endpoint(s) an hour`].join(" · ") +
+        (t.stopped_at && !t.enabled ? `<div class="u-c-off">Stopped itself ${escapeHtml(fmtAgo(t.stopped_at))}: ${escapeHtml(t.stopped_reason)}</div>` : "")
       : [escapeHtml(t.source || "any source"), escapeHtml(t.severity || "any severity"), t.title_match ? `title contains “${escapeHtml(t.title_match)}”` : "any title"].join(" · ");
     return `<tr>
       <td><b>${escapeHtml(t.playbook_name || t.playbook_id)}</b>${t.enabled ? "" : ' <span class="state-pill state-not_applicable">off</span>'}</td>
       <td>${escapeHtml(t.kind)}</td>
       <td class="u-ws-normal u-fs-12">${on}</td>
-      <td>${escapeHtml(t.min_interval_seconds)}s</td>
+      <td>${escapeHtml(t.min_interval_seconds)}s${t.kind === "finding" ? " per endpoint" : ""}</td>
       <td>${escapeHtml(t.fire_count)}</td>
       <td class="u-ws-normal u-fs-12">${t.last_fired_at ? `${escapeHtml(fmtAgo(t.last_fired_at))}<div class="hint">${escapeHtml(t.last_detail || "")}</div>` : "never"}</td>
-      <td><button class="tiny" data-tg="${escapeHtml(t.id)}">Delete</button></td></tr>`;
+      <td>${t.kind === "finding" ? `<button class="tiny" data-tg-edit="${escapeHtml(t.id)}">Edit</button>
+        <button class="tiny" data-tg-toggle="${escapeHtml(t.id)}">${t.enabled ? "Turn off" : "Turn on"}</button> ` : ""}<button class="tiny" data-tg="${escapeHtml(t.id)}">Delete</button></td></tr>`;
   }).join("") : '<tr><td class="empty" colspan="7">nothing but the clock starts a playbook yet</td></tr>';
   document.querySelectorAll("#tg-body button[data-tg]").forEach(b => b.addEventListener("click", () => {
     const row = b.closest("tr"), id = b.dataset.tg;
     undoable({ text: "Trigger deleted", hide: () => row.classList.add("is-undoable"), restore: () => row.classList.remove("is-undoable"),
       commit: async () => { await fetch(`/api/playbook-triggers/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: true }); loadTriggers(); } });
   }));
-  document.getElementById("t-playbook").innerHTML =
-    playbooks.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
+  document.querySelectorAll("#tg-body button[data-tg-edit]").forEach(b => b.addEventListener("click", () =>
+    editFindingTrigger(triggers.find(t => t.id === b.dataset.tgEdit))));
+  document.querySelectorAll("#tg-body button[data-tg-toggle]").forEach(b => b.addEventListener("click", async () => {
+    const t = triggers.find(x => x.id === b.dataset.tgToggle);
+    if (!t.enabled && !confirmFindingTrigger(t)) return;
+    const r = await fetch(`/api/playbook-triggers/${encodeURIComponent(t.id)}`, { method: "PUT",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...t, enabled: !t.enabled }) });
+    if (!r.ok) showToast((await r.text()).trim(), "error");
+    loadTriggers();
+  }));
+  const sel = document.getElementById("t-playbook"), chosen = sel.value;
+  sel.innerHTML = playbooks.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
+  if (chosen) sel.value = chosen;
 }
 
 async function saveTrigger() {
@@ -956,16 +1036,27 @@ async function saveTrigger() {
     severity: document.getElementById("t-severity").value,
     title_match: document.getElementById("t-title").value.trim(),
   };
+  if (body.kind === "finding") {
+    body.source = "";
+    body.enabled = document.getElementById("tf-enabled").checked;
+    body.severity = document.getElementById("tf-severity").value;
+    body.title_match = document.getElementById("tf-title").value.trim();
+    body.finding_kinds = [...document.querySelectorAll("#tf-kinds input:checked")].map(c => c.value);
+    body.max_endpoints_per_hour = Number(document.getElementById("tf-max").value) || 5;
+  }
   if (!body.playbook_id) { status.textContent = "choose a playbook"; return; }
+  if (body.kind === "finding" && !body.finding_kinds.length) { status.textContent = "choose which findings start it"; return; }
+  if (body.kind === "finding" && body.enabled && !confirmFindingTrigger(body)) return;
   if (body.kind === "event" && !body.source && !body.severity && !body.title_match &&
       !confirm("This trigger matches every Guide item raised by anything. Create it anyway?")) return;
   status.textContent = "saving…";
-  const r = await fetch("/api/playbook-triggers", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  const r = await fetch("/api/playbook-triggers" + (editingTrigger ? "/" + encodeURIComponent(editingTrigger) : ""), {
+    method: editingTrigger ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   if (!r.ok) { status.innerHTML = `<span class="u-c-off">${escapeHtml(await r.text())}</span>`; return; }
   const out = await r.json();
-  status.innerHTML = '<span class="u-c-ok">created</span>';
+  status.innerHTML = `<span class="u-c-ok">${editingTrigger ? "saved" : "created"}${out.enabled ? "" : ", and off"}</span>`;
+  if (out.kind === "finding") editFindingTrigger(null);
   // Shown once, here, and never again — a secret that stays readable in a
   // console is a secret in every screen share it appears in.
   document.getElementById("t-token").innerHTML = out.token

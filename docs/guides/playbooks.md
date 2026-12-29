@@ -27,7 +27,7 @@ A playbook runs several steps in order on a group of endpoints: tell people, pat
 
 **Load the patch-and-reboot example** fills in a typical playbook to start from.
 
-A playbook with a **Quarantine or release** step only runs when a person starts it. It cannot have a schedule or a trigger, because those run it on every endpoint it targets, and a Guide item does not say which endpoint it is about. Saving it and running it both need **Quarantine endpoints** (`threats.quarantine`). The reason you give is recorded in the audit log for each endpoint, after the step's name.
+A playbook with a **Quarantine or release** step runs when a person starts it, or when a [finding trigger](#run-a-playbook-on-the-endpoint-a-finding-is-about) does, on the one endpoint the finding is about. It cannot have a schedule, a Guide trigger or a webhook, because those run it on every endpoint it targets. Saving it and running it both need **Quarantine endpoints** (`threats.quarantine`). The reason you give is recorded in the audit log for each endpoint, after the step's name.
 
 ## Start from the remediation gallery
 
@@ -49,9 +49,29 @@ Choose **Run now** on the playbook. **Runs** shows each run; **Open** one to see
 **Playbooks → Triggers → Create trigger** starts a playbook when:
 
 - **A Guide item is raised** (for example "critical vulnerability on this endpoint"), or
-- **Something posts to a URL**: another system calls the trigger's webhook URL. The URL contains its own secret; treat it like a password.
+- **Something posts to a URL**: another system calls the trigger's webhook URL. The URL contains its own secret; treat it like a password, or
+- **A detection finding on an endpoint**: a signal, indicator, YARA rule or Sigma rule matched. The playbook runs on that endpoint only (below).
 
 A schedule or a trigger runs as the people who set it up: whoever last saved the playbook and, for a trigger, whoever saved the trigger. Each run reaches only the endpoints within all of their management rights and the playbooks action group, as they stand when it starts. If one of them has been deleted or deactivated, the run does not start, and the audit log records why. Saving a schedule or a trigger is refused when the playbook targets endpoints outside your management rights.
+
+### Run a playbook on the endpoint a finding is about
+
+This can isolate machines with nobody watching, so it starts off and has limits you cannot remove.
+
+1. Under **Triggers**, choose the playbook and **A detection finding on an endpoint**.
+2. Tick the kinds of findings that start it. Narrow them by severity and by part of the rule's or indicator's name.
+3. Set the cooldown (per endpoint, one hour to begin with) and the most endpoints it may act on in an hour (5 to begin with, at most 100).
+4. Tick **Turn it on now**, or leave it off and choose **Turn on** in the list later.
+
+What it does and does not do:
+
+- It runs on the endpoint the finding names, and only if the playbook's own targets include that endpoint. A deleted target group means none do.
+- Each finding counts once. Another finding on the same endpoint within the cooldown starts nothing. Findings from before the trigger was last saved start nothing, even if they arrive later.
+- When a finding arrives on one endpoint more than the hourly limit, the trigger **turns itself off** and a Guide item says so. Check whether the rule is right, then choose **Turn on**.
+- It runs as whoever saved the trigger last and whoever saved the playbook last. Both must still be active, with **Deploy software and run actions**, management rights over the endpoint and, for a quarantine step, **Quarantine endpoints**. Otherwise it does not run, and the audit log says why.
+- An approval policy for playbooks, or for quarantine when the playbook has that step, holds the run under **Access → Approvals**. Neither the person who saved the trigger there, nor either of the two for an approval step inside the playbook, can approve it.
+
+Each start, refusal, cooldown and stop is in the audit log.
 
 ## Approvals
 

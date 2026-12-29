@@ -184,6 +184,8 @@ func (s *Server) huntSensor(ctx context.Context, sensor string, iocs []store.IOC
 				// a tray of real alerts becomes one nobody opens.
 				s.logger.Warn("indicator matched", "ioc", ioc.Name, "kind", ioc.Kind,
 					"host", row.Hostname, "matched", hit.value)
+				s.findingRaised(ctx, detectionFinding{Kind: "indicator", RuleID: ioc.ID, Name: ioc.Name, Severity: ioc.Severity,
+					AgentID: row.AgentID, Value: hit.value})
 				if !seenHere {
 					host := row.Hostname
 					if host == "" {

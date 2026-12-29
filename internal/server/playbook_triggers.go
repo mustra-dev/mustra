@@ -15,8 +15,9 @@ import (
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
-// What starts a playbook, other than a clock: a Guide item being raised, or
-// an outside system posting to a URL.
+// What starts a playbook, other than a clock: a Guide item being raised, an
+// outside system posting to a URL, or a detection finding on an endpoint
+// (playbook_finding_triggers.go).
 //
 // The whole difficulty here is restraint. A trigger is a loaded gun pointed
 // at the fleet by something that is not a person, so every question is
@@ -208,6 +209,7 @@ func (s *Server) handleUpsertPlaybookTrigger(w http.ResponseWriter, r *http.Requ
 	t := store.PlaybookTrigger{
 		PlaybookID: in.PlaybookID, Kind: in.Kind, Enabled: in.Enabled, Source: in.Source,
 		Severity: in.Severity, TitleMatch: in.TitleMatch, MinIntervalSeconds: in.MinIntervalSeconds,
+		FindingKinds: in.FindingKinds, MaxEndpointsPerHour: in.MaxEndpointsPerHour,
 		CreatedBy: auth.CurrentUser(r.Context()).Username,
 	}
 	if t.PlaybookID == "" {
@@ -219,14 +221,24 @@ func (s *Server) handleUpsertPlaybookTrigger(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "no such playbook", http.StatusBadRequest)
 		return
 	}
-	if err := unattendedPlaybookAllowed(*pb); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
 	switch t.Kind {
 	case store.TriggerEvent, store.TriggerWebhook:
+		t.FindingKinds, t.MaxEndpointsPerHour = nil, 0
+		if err := unattendedPlaybookAllowed(*pb); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	case store.TriggerFinding:
+		if err := checkFindingTrigger(&t); err != nil {
+			writeHTTPError(w, err)
+			return
+		}
+		if err := s.requireQuarantineToRun(r, *pb); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 	default:
-		http.Error(w, "a trigger is either an event or a webhook", http.StatusBadRequest)
+		http.Error(w, "a trigger is an event, a webhook or a finding", http.StatusBadRequest)
 		return
 	}
 	if t.MinIntervalSeconds < triggerMinCooldown {
@@ -264,7 +276,8 @@ func (s *Server) handleUpsertPlaybookTrigger(w http.ResponseWriter, r *http.Requ
 	}
 	s.audit(r.Context(), auditEvent{
 		Action: "playbook.trigger_save", Actor: t.CreatedBy, Target: pb.Name, Severity: "notice",
-		Detail: map[string]any{"kind": out.Kind, "source": out.Source, "severity": out.Severity, "token_issued": issued},
+		Detail: map[string]any{"kind": out.Kind, "source": out.Source, "severity": out.Severity, "token_issued": issued,
+			"enabled": out.Enabled, "finding_kinds": out.FindingKinds, "max_endpoints_per_hour": out.MaxEndpointsPerHour},
 	})
 	// Only ever here, and only in the answer that issued it.
 	out.HasToken = out.Token != ""
@@ -363,7 +376,8 @@ type decidePlaybookPauseResponse struct {
 // No self-approval: the person who started the run cannot wave it through,
 // which is the only thing that makes a gate different from a confirmation
 // dialog. A run started by a trigger has no person behind it, so anybody
-// with the permission may decide it.
+// with the permission may decide it, except that a run a finding started
+// may not be decided by the people it acts as (checkFindingPause).
 func (s *Server) handleDecidePlaybookPause(w http.ResponseWriter, r *http.Request) {
 	runID := r.PathValue("id")
 	var req decidePlaybookPauseRequest
@@ -383,6 +397,10 @@ func (s *Server) handleDecidePlaybookPause(w http.ResponseWriter, r *http.Reques
 	who := auth.CurrentUser(r.Context()).Username
 	if pause.RequestedBy == who {
 		http.Error(w, "the person who started a run cannot approve it", http.StatusForbidden)
+		return
+	}
+	if err := s.checkFindingPause(r.Context(), *pause, who, req.Approve); err != nil {
+		writeHTTPError(w, err)
 		return
 	}
 	state := "rejected"
