@@ -4,6 +4,13 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Changed
+- **The macOS menu bar icon is now part of the Mustra Self Service app.** Opening Self Service brings the icon back if
+  it was quit; before, it returned only at the next login. The agent stays a separate background service. Run the
+  install command again on a Mac to get this: an agent update does not change the app.
+
 ## 1.24.0 — 2026-12-29
 
 Server 1.24.0 and agents 1.18.0. Update the server first, then agents when it suits you: only signed-in users on
