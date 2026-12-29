@@ -128,6 +128,10 @@ type AgentSettings struct {
 	// RecursiveGlobs says evidence collection understands ** in a pattern.
 	// Reported, never applied.
 	RecursiveGlobs bool `json:"recursive_globs,omitempty"`
+	// YaraLevel is what the agent's YARA scans understand: 2 is the xor,
+	// base64 and base64wide string modifiers and ** in scan paths. Agents
+	// before that report nothing. Reported, never applied.
+	YaraLevel int `json:"yara_level,omitempty"`
 }
 
 // QueryKind enumerates the fixed set of safe, canned queries/sensors

@@ -576,7 +576,7 @@ func (s *Server) handleSaveClientProfile(w http.ResponseWriter, r *http.Request)
 	}
 	// What an agent reports about itself is not a setting to store or push.
 	in.Settings.Profile, in.Settings.HostSet = "", nil
-	in.Settings.NoRemoteCode, in.Settings.RecursiveGlobs = false, false
+	in.Settings.NoRemoteCode, in.Settings.RecursiveGlobs, in.Settings.YaraLevel = false, false, 0
 	if in.GroupIDs == nil {
 		in.GroupIDs = []string{}
 	}

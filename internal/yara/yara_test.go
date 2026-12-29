@@ -236,8 +236,6 @@ func TestRefusals(t *testing.T) {
 		{"rule a {\n condition: pe.is_dll()\n}", 2, 13, "modules (pe, elf, math, hash, …) are not supported"},
 		{"rule a {\n condition: other_rule\n}", 2, 13, "references to other rules"},
 		{"rule a {\n strings: $a = \"x\"\n condition: for any i in (1..#a): (@a[i] > 0)\n}", 3, 13, "for expressions are not supported"},
-		{"rule a {\n strings: $a = \"x\" xor\n condition: $a\n}", 2, 20, "xor modifier is not supported"},
-		{"rule a {\n strings: $a = \"x\" base64\n condition: $a\n}", 2, 20, "base64 modifier"},
 		{"rule a {\n strings: $a = /x/ wide\n condition: $a\n}", 2, 20, "wide regular expressions"},
 		{"rule a {\n strings: $a = { 4D 5A } nocase\n condition: $a\n}", 2, 26, "nocase modifier cannot be used on a hex string"},
 		{"rule a {\n strings: $a = /(a)\\1/\n condition: $a\n}", 2, 16, "backreferences"},
@@ -278,7 +276,7 @@ func TestRefusals(t *testing.T) {
 func TestRecoveryAfterBrokenRule(t *testing.T) {
 	src := `rule good1 { condition: true }
 rule broken {
-  strings: $a = "x" xor
+  strings: $a = "x" xor nocase
   condition: $a
 }
 rule good2 { strings: $b = "y" condition: $b }`

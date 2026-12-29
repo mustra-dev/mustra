@@ -324,7 +324,7 @@ func (p *parser) parseString() {
 			p.fail(v, "string %s is empty", id.text)
 		}
 		sd.kind, sd.text = strText, v.str
-		for _, m := range []string{"nocase", "wide", "ascii", "fullword"} {
+		for _, m := range []string{"nocase", "wide", "ascii", "fullword", "xor", "base64", "base64wide"} {
 			allowed[m] = true
 		}
 	case tHex:
@@ -349,9 +349,6 @@ func (p *parser) parseString() {
 			goto done
 		}
 		p.take()
-		if m.text == "xor" || m.text == "base64" || m.text == "base64wide" {
-			p.fail(m, "the %s modifier is not supported", m.text)
-		}
 		if !allowed[m.text] {
 			if m.text == "wide" && sd.kind == strRegex {
 				p.fail(m, "wide regular expressions are not supported")
@@ -362,11 +359,26 @@ func (p *parser) parseString() {
 			p.fail(m, "duplicate modifier %s", m.text)
 		}
 		mods[m.text] = true
+		switch m.text {
+		case "xor":
+			p.parseXorRange(sd)
+		case "base64", "base64wide":
+			p.parseAlphabet(m, sd)
+		}
 	}
 done:
+	for _, c := range illegalModifiers {
+		if mods[c[0]] && mods[c[1]] {
+			p.fail(v, "the %s and %s modifiers cannot be used together", c[0], c[1])
+		}
+	}
+	sd.xor, sd.base64, sd.base64wide = mods["xor"], mods["base64"], mods["base64wide"]
 	sd.nocase, sd.wide, sd.ascii, sd.fullword = mods["nocase"], mods["wide"], mods["ascii"], mods["fullword"]
 	if !sd.wide {
 		sd.ascii = true
+	}
+	if sd.base64 || sd.base64wide {
+		sd.patterns = sd.base64Patterns()
 	}
 	if sd.kind == strRegex {
 		if err := sd.compileRegex(); err != nil {
@@ -375,6 +387,57 @@ done:
 	}
 	p.byName[name] = len(p.strs)
 	p.strs = append(p.strs, sd)
+}
+
+// illegalModifiers are the pairs YARA refuses on one string.
+var illegalModifiers = [][2]string{
+	{"xor", "nocase"}, {"xor", "base64"}, {"xor", "base64wide"},
+	{"base64", "nocase"}, {"base64", "fullword"},
+	{"base64wide", "nocase"}, {"base64wide", "fullword"},
+}
+
+// parseXorRange reads what may follow xor: (key) or (min-max).
+func (p *parser) parseXorRange(sd *stringDef) {
+	sd.xorMin, sd.xorMax = 0, 255
+	if !p.is(tPunct, "(") {
+		return
+	}
+	p.take()
+	lo := p.expect(tInt, "")
+	hi := lo
+	if p.is(tPunct, "-") {
+		p.take()
+		hi = p.expect(tInt, "")
+	}
+	p.expect(tPunct, ")")
+	switch {
+	case lo.val < 0 || lo.val > 255:
+		p.fail(lo, "an xor key is a byte, 0 to 255; found %d", lo.val)
+	case hi.val < 0 || hi.val > 255:
+		p.fail(hi, "an xor key is a byte, 0 to 255; found %d", hi.val)
+	case lo.val > hi.val:
+		p.fail(lo, "the xor range starts above its end")
+	}
+	sd.xorMin, sd.xorMax = byte(lo.val), byte(hi.val)
+}
+
+// parseAlphabet reads the ("...") that may follow base64 and base64wide.
+// Both on one string share one alphabet, as in YARA.
+func (p *parser) parseAlphabet(m token, sd *stringDef) {
+	alphabet := base64Alphabet
+	if p.is(tPunct, "(") {
+		p.take()
+		t := p.expect(tText, "")
+		p.expect(tPunct, ")")
+		if len(t.str) != 64 {
+			p.fail(t, "a base64 alphabet is 64 bytes long; this one is %d", len(t.str))
+		}
+		alphabet = string(t.str)
+	}
+	if sd.alphabet != "" && sd.alphabet != alphabet {
+		p.fail(m, "base64 and base64wide on one string must use the same alphabet")
+	}
+	sd.alphabet = alphabet
 }
 
 // --- conditions ------------------------------------------------------------

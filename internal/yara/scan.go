@@ -39,6 +39,13 @@ type stringDef struct {
 	wide       bool
 	ascii      bool
 	fullword   bool
+	// xor matches the string under any key from xorMin to xorMax.
+	xor            bool
+	xorMin, xorMax byte
+	// base64 and base64wide search for its encodings (patterns) instead.
+	base64, base64wide bool
+	alphabet           string
+	patterns           [][]byte
 }
 
 func (s *stringDef) kindName() string {
@@ -109,6 +116,7 @@ type ScanOptions struct {
 type scanner struct {
 	data  []byte
 	lower []byte
+	delta []byte // for xor strings
 }
 
 func (sc *scanner) lowered() []byte {
@@ -139,7 +147,7 @@ func (rs *Ruleset) Scan(data []byte, opt ScanOptions) []Match {
 	if opt.MaxData <= 0 {
 		opt.MaxData = 64
 	}
-	sc := &scanner{data: data, lower: nil}
+	sc := &scanner{data: data}
 	var out []Match
 	for _, r := range rs.Rules {
 		matches := make([][]strMatch, len(r.strs))
@@ -172,16 +180,28 @@ func (rs *Ruleset) Scan(data []byte, opt ScanOptions) []Match {
 func (sc *scanner) find(s *stringDef) []strMatch {
 	switch s.kind {
 	case strText:
+		if len(s.patterns) > 0 {
+			var out []strMatch
+			for _, p := range s.patterns {
+				out = sc.findText(p, false, false, false, out)
+			}
+			return inOrder(out)
+		}
+		find := func(pat []byte, wide bool, out []strMatch) []strMatch {
+			if s.xor {
+				return sc.findXor(pat, s.xorMin, s.xorMax, s.fullword, wide, out)
+			}
+			return sc.findText(pat, s.nocase, s.fullword, wide, out)
+		}
 		var out []strMatch
 		if s.ascii {
-			out = sc.findText(s.text, s.nocase, s.fullword, false, out)
+			out = find(s.text, false, out)
 		}
 		if s.wide {
-			w := make([]byte, 0, len(s.text)*2)
-			for _, c := range s.text {
-				w = append(w, c, 0)
-			}
-			out = sc.findText(w, s.nocase, s.fullword, true, out)
+			out = find(widen(s.text), true, out)
+		}
+		if s.ascii && s.wide {
+			out = inOrder(out)
 		}
 		return out
 	case strHex:

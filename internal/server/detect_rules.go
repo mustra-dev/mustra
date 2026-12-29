@@ -369,14 +369,29 @@ func (s *Server) yaraSpecs(ctx context.Context, ids []string, onChangeOnly bool)
 // dispatchYaraScan records a scan and sends it. It returns the scan as
 // recorded, with the agent's immediate answer in its status.
 func (s *Server) dispatchYaraScan(ctx context.Context, agentID, requestedBy, scheduleID string, job proto.YaraScanJob) store.YaraScan {
+	asked := job
+	leftOut, fitErr := s.fitYaraJob(ctx, agentID, &job)
+	refused := ""
+	switch {
+	case fitErr != nil:
+		refused = fitErr.Error()
+	case leftOut != "" && (len(job.Rules) == 0 || len(job.Paths) == 0):
+		refused, leftOut, job = leftOut, "", asked
+	}
 	ids := make([]string, 0, len(job.Rules))
 	for _, r := range job.Rules {
 		ids = append(ids, r.ID)
 	}
 	sc := store.YaraScan{ID: job.ScanID, AgentID: agentID, Paths: job.Paths, RuleIDs: ids, Origin: job.Origin,
-		RequestedBy: requestedBy, Status: "dispatched", RequestedAt: time.Now().UTC(), ScheduleID: scheduleID}
+		RequestedBy: requestedBy, Status: "dispatched", RequestedAt: time.Now().UTC(), ScheduleID: scheduleID, LeftOut: leftOut}
+	if refused != "" {
+		sc.Status, sc.Error = "failed", refused
+	}
 	if err := s.store.CreateYaraScan(ctx, sc); err != nil {
 		s.logger.Warn("record yara scan", "agent_id", agentID, "error", err)
+	}
+	if refused != "" {
+		return sc
 	}
 	res, err := s.sendAgentCommand(ctx, agentID, proto.AgentCommand{Cmd: "yara_scan", Yara: &job})
 	switch {

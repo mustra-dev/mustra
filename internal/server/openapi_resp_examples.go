@@ -3239,7 +3239,7 @@ var respExamples = map[string]string{
 				"last_facts": "2026-10-20T08:40:07Z",
 				"transport": "NATS over TLS",
 				"settings": {"sensor_interval_seconds": 60, "log_level": "info", "random_delay_seconds": 30, "profile": "Web servers",
-					"container_update_checks": "off", "sbom_roots": ["/opt", "/srv"], "sbom_exclude": ["/srv/archive"], "sbom_interval_seconds": 604800, "recursive_globs": true},
+					"container_update_checks": "off", "sbom_roots": ["/opt", "/srv"], "sbom_exclude": ["/srv/archive"], "sbom_interval_seconds": 604800, "recursive_globs": true, "yara_level": 2},
 				"profile": "Web servers",
 				"profile_id": "cpf-5b9d1f3a7c2e48e6a0d4b8f2c6e1a3d7",
 				"upgrade_ring": 2,

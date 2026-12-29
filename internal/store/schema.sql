@@ -4042,6 +4042,7 @@ CREATE TABLE IF NOT EXISTS yara_schedules (
     created_by          TEXT NOT NULL DEFAULT ''
 );
 ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS schedule_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS left_out TEXT NOT NULL DEFAULT ''; -- asked for, but the agent is too old
 CREATE INDEX IF NOT EXISTS idx_yara_scans_schedule_open ON yara_scans (schedule_id, requested_at)
     WHERE schedule_id <> '' AND finished_at IS NULL;
 

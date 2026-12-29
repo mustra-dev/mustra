@@ -130,6 +130,7 @@ var typeDocs = map[string]typeDoc{
 			"SBOMExclude":           "SBOMRoots are the folders the software component scan searches instead of the platform's own; each endpoint uses the ones written for its system. SBOMExclude are paths or patterns left out in addition to the platform's and the host's own. The single entry \"default\" goes back to the platform's list.",
 			"SBOMIntervalSeconds":   "SBOMIntervalSeconds is how often the component scan runs, 3600 to 2592000; -1 turns scheduled scans off and leaves rescans on request.",
 			"SBOMRoots":             "SBOMRoots are the folders the software component scan searches instead of the platform's own; each endpoint uses the ones written for its system. SBOMExclude are paths or patterns left out in addition to the platform's and the host's own. The single entry \"default\" goes back to the platform's list.",
+			"YaraLevel":             "YaraLevel is what the agent's YARA scans understand: 2 is the xor, base64 and base64wide string modifiers and ** in scan paths. Agents before that report nothing. Reported, never applied.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.AnsiblePlaybook": {
@@ -4489,6 +4490,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.YaraScan": {
 		Doc: "YaraScan is one scan on one endpoint.",
 		Fields: map[string]string{
+			"LeftOut":    "LeftOut says which of the rules and paths asked for were not sent because the endpoint's agent is too old for them. Paths and RuleIDs hold only what was sent.",
 			"ScheduleID": "ScheduleID names the schedule that started the scan, if one did.",
 		},
 	},

@@ -206,8 +206,8 @@
         <p class="hint" id="ys-limits">Each endpoint walks the paths you give at background priority, one scan at a time, and reports
           which files matched with their SHA-256 and the matched strings.</p>
         <div class="form-grid">
-          <div class="field u-gc-full"><label for="ys-paths">Paths, directories or globs (one per line)</label>
-            <textarea id="ys-paths" class="rule-src sample" spellcheck="false" placeholder="/tmp&#10;/home/*/Downloads&#10;C:\Users\Public"></textarea></div>
+          <div class="field u-gc-full"><label for="ys-paths">Paths, directories or globs, with ** for any depth of folders (one per line)</label>
+            <textarea id="ys-paths" class="rule-src sample" spellcheck="false" placeholder="/tmp&#10;/home/*/Downloads&#10;/var/www/**/*.php&#10;C:\Users\Public"></textarea></div>
           <div class="field"><label for="ys-agents">Endpoints</label><select id="ys-agents" multiple size="6" aria-label="Endpoints"></select>
             <small class="hint u-d-block u-mt-4">Nothing selected means every online endpoint you manage.</small></div>
           <div class="field"><label for="ys-rules">Rules</label><select id="ys-rules" multiple size="6" aria-label="Rules"></select>
@@ -1635,7 +1635,9 @@ async function startYaraScan() {
   if (!resp.ok) { st.innerHTML = `<span class="u-c-off">${escapeHtml((await resp.text()).trim())}</span>`; return; }
   const d = await resp.json();
   const failed = (d.scans || []).filter(x => x.status === "failed");
+  const partial = (d.scans || []).filter(x => x.left_out);
   st.innerHTML = `<span class="u-c-ok">${escapeHtml(d.dispatched)} scan(s) started</span>` +
+    (partial.length ? ` · ${escapeHtml(partial.length)} only in part: ${escapeHtml(partial.map(x => (x.hostname || x.agent_id) + " — " + x.left_out).join("; "))}` : "") +
     (failed.length ? ` · <span class="u-c-off">${escapeHtml(failed.length)} failed: ${escapeHtml(failed.map(x => (x.hostname || x.agent_id) + " — " + x.error).join("; "))}</span>` : "");
   loadYaraScans();
   pollYaraScans(0);
@@ -1667,7 +1669,7 @@ async function loadYaraScans() {
       <td>${escapeHtml(x.origin === "file_change" ? "file change" : x.origin === "schedule" ? "schedule" : "manual")}</td>
       <td class="ioc-value u-maxw-340">${escapeHtml((x.paths || []).join(", "))}</td>
       <td><span class="sev-pill ${cls}">${escapeHtml(SCAN_STATUS[x.status] || x.status)}</span>${x.truncated ? ' <span class="kind-badge" title="stopped at a limit (time, files or matches)">partial</span>' : ""}
-        ${x.error ? `<div class="u-fs-meta u-c-off">${escapeHtml(x.error)}</div>` : ""}</td>
+        ${x.error ? `<div class="u-fs-meta u-c-off">${escapeHtml(x.error)}</div>` : ""}${x.left_out ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(x.left_out)}</div>` : ""}</td>
       <td class="num">${/* safe-html: escaped numbers and fixed markup */ files}</td>
       <td class="num">${x.finished_at ? escapeHtml(x.matches) : "—"}</td>
       <td>${canManage && !x.finished_at && x.status !== "failed" ? `<button class="tiny danger" data-scan-cancel="${escapeHtml(x.id)}">cancel</button>` : ""}</td>
