@@ -209,33 +209,38 @@ func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Comp
 			// pattern's validator.
 			hits, confirmed := map[string][][]int{}, map[string][][]int{}
 			var found []proto.RevealMatch
+			var shown, every [][]int // the match each finding shows; every match of any pattern
 			for _, p := range patterns {
 				locs := p.Re.FindAllStringIndex(text, -1)
 				if len(job.RequirePairs) > 0 {
 					hits[p.ID] = locs
 				}
+				if job.Snippets {
+					every = append(every, locs...)
+				}
 				if len(locs) == 0 || len(locs) < minMatches && len(job.PatternGroups) == 0 {
 					continue
 				}
 				m := proto.RevealMatch{Path: path, Size: info.Size(), Modified: info.ModTime().UTC().Format(time.RFC3339), PatternID: p.ID, Count: len(locs), SHA256: doc.sum}
+				var show []int
 				for _, loc := range locs {
 					if p.Valid(text[loc[0]:loc[1]], revealContext(text, loc[0], loc[1])) {
 						m.Confirmed++
 						if len(job.PatternGroups) > 0 {
 							confirmed[p.ID] = append(confirmed[p.ID], loc)
 						}
-						if job.Snippets && m.Snippet == "" {
-							m.Snippet = reveal.Snippet(text, loc[0], loc[1], revealSnippetChars)
+						if show == nil {
+							show = loc
 						}
 					}
 				}
 				if len(locs) < minMatches || m.Confirmed < minMatches && p.Validate != "" {
 					continue // matched the shape, failed the check: not a finding
 				}
-				if job.Snippets && m.Snippet == "" && len(locs) > 0 {
-					m.Snippet = reveal.Snippet(text, locs[0][0], locs[0][1], revealSnippetChars)
+				if show == nil {
+					show = locs[0]
 				}
-				found = append(found, m)
+				found, shown = append(found, m), append(shown, show)
 				matched = true
 			}
 			// A rule with groups or pairs reports nothing unless some of its
@@ -246,6 +251,11 @@ func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Comp
 				return nil
 			}
 			if matched {
+				if job.Snippets {
+					for i, at := range shown {
+						found[i].Snippet = reveal.Snippet(text, at[0], at[1], revealSnippetChars, every...)
+					}
+				}
 				report.Matches = append(report.Matches, found...)
 				report.FilesMatched++
 			}

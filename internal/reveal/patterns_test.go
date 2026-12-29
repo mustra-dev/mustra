@@ -107,6 +107,26 @@ func TestBuiltinPatternsCompileAndMatch(t *testing.T) {
 	}
 }
 
+// A finding's context must not carry another pattern's match in the clear,
+// also when the context cuts that match in half.
+func TestSnippetMasksItsNeighbours(t *testing.T) {
+	text := "card 4111 1111 1111 1234 of zoë@example.com"
+	card, mail := []int{5, 24}, []int{28, len(text)}
+	for name, c := range map[string]struct {
+		at, other []int
+		context   int
+		want      string
+	}{
+		"mail":     {mail, card, 24, "**** **** **** 1234 of ***@******e.com"},
+		"cut card": {mail, card, 14, "**** 1234 of ***@******e.com"},
+		"card":     {card, mail, 12, "card **** **** **** 1234 of ***@***"},
+	} {
+		if got := Snippet(text, c.at[0], c.at[1], c.context, c.at, c.other); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 func TestMaskAndSnippet(t *testing.T) {
 	if got := Mask("4111 1111 1111 1111"); got != "**** **** **** 1111" {
 		t.Errorf("mask: %q", got)

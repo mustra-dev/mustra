@@ -35,6 +35,8 @@ start. Each item says what needs agent 1.11.0.
   findings they did not before.
 - A custom pattern in a Reveal rule keeps its identity when the rule is saved. Before, every save made its
   findings look new.
+- A Reveal snippet now masks every match in the text it shows, not only its own: the snippet of an email address
+  next to a card number held most of that number (agent 1.11.0).
 
 ## 1.15.0 — 2026-12-29
 

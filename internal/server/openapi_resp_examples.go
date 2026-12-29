@@ -6045,7 +6045,7 @@ var respExamples = map[string]string{
 		]
 	}`,
 	// Accepted by the endpoint, which reports the outcome when it is done.
-	"POST /api/agents/{id}/reveal/files": `{"id": "act-6d0f4b8a2c1e49e3b7a5c9d1f3e8b0a2", "run_id": "run-1b5e9d3f7a0c42e8a6d4b2f8c0e6a1d7", "state": "delivered", "message": "notification shown"}`,
+	"POST /api/agents/{id}/reveal/files": `{"id": "act-6d0f4b8a2c1e49e3b7a5c9d1f3e8b0a2", "run_id": "run-1b5e9d3f7a0c42e8a6d4b2f8c0e6a1d7", "state": "delivered", "message": "the endpoint has the notification"}`,
 	"PUT /api/agents/{id}/reveal/label":  `{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "path": "/srv/finance/exports/settlements-2026-09.csv", "sha256": "3f0a9c5e7b1d2846a0c4e8f2b6d9a1c37e5b0d4f8a2c6e1b9d3f7a5c0e4b8d26", "label": "accepted", "note": "Needed until the audit ends", "set_by": "jdoe", "set_at": "2026-10-05T08:31:10Z"}`,
 	"GET /api/reveal/overview": `{
 		"endpoints": 3,

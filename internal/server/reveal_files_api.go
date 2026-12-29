@@ -343,7 +343,9 @@ func (s *Server) startRevealFile(ctx context.Context, who, agentID string, req r
 	out := revealFileResponse{ID: f.ID, RunID: f.RunID, State: store.RevealFileStarted, Message: res.Output}
 	if cmd.Notify != nil {
 		// The endpoint has the message; the person's answer closes it.
-		out.State = store.RevealFileDelivered
+		// The agent answers "shown" once it has the message, whether or not
+		// anybody is signed in to see it.
+		out.State, out.Message = store.RevealFileDelivered, "the endpoint has the notification"
 		if err := s.store.DeliveredRevealFileAction(ctx, agentID, f.ID); err != nil {
 			s.logger.Warn("record reveal notification failed", "error", err)
 		}

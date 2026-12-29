@@ -19,8 +19,8 @@
   .pill.ok { background: var(--ok-bg); color: var(--ok); }
   .pill.muted { background: var(--surface-2); color: var(--text-muted); }
   .pill.running { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
-  .snippet { font-family: var(--mono); font-size: var(--fs-meta); color: var(--text-muted); white-space: normal; max-width: 420px; word-break: break-all; }
-  .path { font-family: var(--mono); font-size: var(--fs-meta); word-break: break-all; max-width: 380px; white-space: normal; }
+  .snippet { font-family: var(--mono); font-size: var(--fs-meta); color: var(--text-muted); white-space: normal; max-width: 420px; min-width: 90px; word-break: break-all; }
+  .path { font-family: var(--mono); font-size: var(--fs-meta); word-break: break-all; max-width: 380px; min-width: 150px; white-space: normal; }
   .rule-row { cursor: pointer; } .rule-row:hover { background: var(--surface-2); }
   .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
   .editor { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px 16px; }
@@ -33,7 +33,7 @@
   .custom-row { display: grid; grid-template-columns: 1fr 2fr auto; gap: 8px; margin-bottom: 6px; }
   .near-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
   .near-row select { max-width: 220px; }
-  .near-row input { width: 90px; }
+  .editor .near-row input { width: 90px; }
   .near-row .hint { margin: 0; flex-basis: 100%; }
   .file-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 12.5px; margin: 0 0 14px; }
   .file-facts dt { color: var(--text-muted); } .file-facts dd { margin: 0; word-break: break-all; }
@@ -477,7 +477,7 @@ function fmtSize(n) { if (!n) return "0 B"; if (n < 1024) return n + " B"; if (n
 const labelSuggestions = ["accepted", "false positive", "test data", "to clean up"];
 const fileActionNames = { quarantine: "Quarantine", delete: "Delete", notify: "Notify", restore: "Restore", discard: "Delete from quarantine" };
 const fileStates = {
-  started: ["running", "waiting for the endpoint"], delivered: ["running", "shown, not answered yet"], done: ["ok", "done"],
+  started: ["running", "waiting for the endpoint"], delivered: ["running", "on the endpoint, not answered yet"], done: ["ok", "done"],
   failed: ["confirmed", "failed"], no_answer: ["unconfirmed", "no answer"],
 };
 const filePill = a => { const [cls, text] = fileStates[a.state] || ["muted", a.state]; return `<span class="pill ${escapeHtml(cls)}">${escapeHtml(text)}</span>`; };

@@ -214,17 +214,19 @@ func IBAN(s string) bool {
 	return rem == 1
 }
 
+// maskKeeps is how many characters of a match stay readable.
+const maskKeeps = 4
+
 // Mask keeps the shape of a match and the last four characters, so an
 // operator can recognise "that is the test card" without the number
 // leaving the machine. Non-alphanumerics are kept; everything else but the
 // tail becomes *.
 func Mask(s string) string {
 	runes := []rune(s)
-	keep := 4
 	seen := 0
 	for i := len(runes) - 1; i >= 0; i-- {
 		if unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) {
-			if seen >= keep {
+			if seen >= maskKeeps {
 				runes[i] = '*'
 			}
 			seen++
@@ -235,8 +237,10 @@ func Mask(s string) string {
 
 // Snippet is a little context around a match with the match itself masked:
 // enough to tell a real finding from a version string, not enough to be
-// the finding.
-func Snippet(text string, start, end int, context int) string {
+// the finding. others are the other matches in the text; the ones in the
+// context are masked too, because a card number is no less one for sitting
+// next to the address this snippet is about.
+func Snippet(text string, start, end int, context int, others ...[]int) string {
 	from := start - context
 	if from < 0 {
 		from = 0
@@ -252,14 +256,38 @@ func Snippet(text string, start, end int, context int) string {
 	for to < len(text) && !isStart(text[to]) {
 		to++
 	}
-	out := text[from:start] + Mask(text[start:end]) + text[end:to]
-	out = strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\r' || r == '\t' {
-			return ' '
+	hidden := make([]bool, to-from)
+	hide := func(start, end int) {
+		if start >= to || end <= from {
+			return
 		}
-		return r
-	}, out)
-	return strings.TrimSpace(out)
+		// Counted from the end of the whole match, wherever the context cuts it.
+		seen := 0
+		for i := end; i > start; {
+			r, n := utf8.DecodeLastRuneInString(text[start:i])
+			i -= n
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				if seen++; seen > maskKeeps && i >= from && i < to {
+					hidden[i-from] = true
+				}
+			}
+		}
+	}
+	hide(start, end)
+	for _, o := range others {
+		hide(o[0], o[1])
+	}
+	var out strings.Builder
+	for i, r := range text[from:to] {
+		switch {
+		case hidden[i]:
+			r = '*'
+		case r == '\n' || r == '\r' || r == '\t':
+			r = ' '
+		}
+		out.WriteRune(r)
+	}
+	return strings.TrimSpace(out.String())
 }
 
 func isStart(b byte) bool { return b&0xC0 != 0x80 }
