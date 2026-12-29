@@ -1013,6 +1013,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.createComplianceExceptionRequest": {
 		Doc: "createComplianceExceptionRequest is the body of POST /api/compliance/exceptions.",
+		Fields: map[string]string{
+			"PolicyID": "PolicyID limits the exception to one benchmark. Left out, it covers every benchmark that has a check with this title.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.createCredentialRequest": {
 		Fields: map[string]string{
@@ -3991,6 +3994,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.ComplianceException": {
 		Doc: "ComplianceException takes one benchmark check out of the hardening score, for every endpoint or one group, with a reason and an optional end date.",
+		Fields: map[string]string{
+			"PolicyID": "PolicyID limits it to one benchmark; empty means every benchmark that has a check with this title.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.CompliancePolicy": {
 		Doc: "CompliancePolicy is a named set of checks. Imported policies keep their source so it is always clear where a check came from.",

@@ -2806,6 +2806,8 @@ CREATE TABLE IF NOT EXISTS compliance_exceptions (
     created_by TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Limited to one benchmark; '' is every benchmark that has the check.
+ALTER TABLE compliance_exceptions ADD COLUMN IF NOT EXISTS policy_id TEXT NOT NULL DEFAULT '';
 
 -- Retirement notes (0.87.2): why a published version was retired ("Superseded
 -- by 2.0.0"), by whom and when.

@@ -2427,8 +2427,8 @@ checks a site has decided not to apply — a reinstall for separate
 partitions, a default-deny firewall on a hypervisor, audit rules inside a
 container. The
 check still runs and keeps its real result, shown as `excepted`. Exceptions
-match by title, so one covers every benchmark version with the check; a
-deleted group's exceptions apply to nobody.
+match by title, so one covers every benchmark with the check unless it is
+limited to one; a deleted group's exceptions apply to nobody.
 
 **Corrections** (Comply → Corrections) are for a check whose published rule
 is wrong, and so answers the same whatever the endpoint looks like. A
