@@ -87,6 +87,7 @@ func (a *activeNotification) visible() *proto.EndUserNotification {
 // somebody takes to look at their screen.
 func (a *Agent) showNotification(ctx context.Context, m *proto.EndUserNotification) {
 	a.notification.set(m)
+	a.savePrompts()
 	go a.nativeToast(context.WithoutCancel(ctx), m)
 	a.logger.Info("end-user notification shown", "kind", m.Kind, "title", m.Title, "run_id", m.RunID)
 }
@@ -168,16 +169,20 @@ func (a *Agent) answerNotification(ctx context.Context, action string, postponeM
 			postponeMinutes = 60
 		}
 		a.notification.postpone(time.Duration(postponeMinutes) * time.Minute)
+		a.savePrompts()
 		detail = "postponed for " + strconv.Itoa(postponeMinutes) + " minute(s)"
 	case "acknowledged":
 		a.notification.clear()
+		a.savePrompts()
 		detail = "acknowledged"
 	case "restart_now":
 		a.notification.clear()
+		a.savePrompts()
 		detail = "restart accepted by the user"
 		go a.restartNow(context.WithoutCancel(ctx))
 	case actionOpenSoftwareUpdate:
 		a.notification.clear()
+		a.savePrompts()
 		detail = "opened Software Update to install the macOS update"
 		go openSoftwareUpdate(context.WithoutCancel(ctx), a.logger)
 	default:

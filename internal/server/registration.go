@@ -64,7 +64,7 @@ func (s *Server) subscribeRegister(ctx context.Context) (*gonats.Subscription, e
 				s.logger.Debug("record legacy registration failed", "agent_id", agentID, "error", err)
 			}
 		}
-		s.completeRegistration(ctx, msg, replyLegacy, agentID, req.Info)
+		s.completeRegistration(ctx, msg, replyLegacy, agentID, req.Info, req.OpenActions)
 	})
 }
 
@@ -95,7 +95,7 @@ func (s *Server) subscribeRegisterAgent(ctx context.Context) (*gonats.Subscripti
 		mu := &registerStripes[stripeOf(agentID)]
 		mu.Lock()
 		defer mu.Unlock()
-		s.completeRegistration(ctx, msg, replyAgent, agentID, req.Info)
+		s.completeRegistration(ctx, msg, replyAgent, agentID, req.Info, req.OpenActions)
 	}))
 }
 
@@ -111,7 +111,7 @@ func stripeOf(agentID string) int {
 	return int(h.Sum32() % uint32(len(registerStripes)))
 }
 
-func (s *Server) completeRegistration(ctx context.Context, msg *gonats.Msg, kind replyKind, agentID string, info proto.AgentInfo) {
+func (s *Server) completeRegistration(ctx context.Context, msg *gonats.Msg, kind replyKind, agentID string, info proto.AgentInfo, openActions []string) {
 	info.Site = sanitizeSite(info.Site)
 	if err := s.store.UpsertOnRegister(ctx, agentID, info); err != nil {
 		s.logger.Error("upsert on register failed", "error", err, "agent_id", agentID)
@@ -125,7 +125,7 @@ func (s *Server) completeRegistration(ctx context.Context, msg *gonats.Msg, kind
 	}
 	// An agent registers once per start, so whatever it was still running
 	// died with the previous process: say so instead of "installing" forever.
-	if lost, err := s.store.InterruptAgentActions(ctx, agentID); err != nil {
+	if lost, err := s.store.InterruptAgentActions(ctx, agentID, openActions); err != nil {
 		s.logger.Warn("closing interrupted actions failed", "agent_id", agentID, "error", err)
 	} else if len(lost) > 0 {
 		kinds := make([]string, 0, len(lost))

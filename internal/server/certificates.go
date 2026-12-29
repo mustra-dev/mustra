@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -72,12 +73,19 @@ func certStatus(daysLeft int) string {
 	}
 }
 
+// certDaysLeft counts as the agent does, in whole days, but is negative as
+// soon as the certificate has expired.
+func certDaysLeft(exp, now time.Time) int {
+	return int(math.Floor(exp.Sub(now).Hours() / 24))
+}
+
 // certificateRows builds the fleet's certificate inventory from cached
 // sensor snapshots: grouped by fingerprint, sorted soonest-to-break-first,
 // with each certificate's locations attached. Both the list and the
 // single-certificate view read it, so there is one definition of what a
 // certificate row means.
 func (s *Server) certificateRows(ctx context.Context) ([]certificateRow, error) {
+	now := time.Now()
 	rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorCertificates))
 	if err != nil {
 		return nil, err
@@ -93,6 +101,11 @@ func (s *Server) certificateRows(ctx context.Context) ([]certificateRow, error) 
 			continue
 		}
 		for _, c := range certs {
+			// The reported number is from the last scan, and an endpoint that
+			// is off stops counting down. Kept when lower: see below.
+			if exp, err := time.Parse(time.RFC3339, c.NotAfter); err == nil {
+				c.DaysLeft = min(c.DaysLeft, certDaysLeft(exp, now))
+			}
 			existing, ok := byFingerprint[c.Fingerprint]
 			if !ok {
 				existing = &certificateRow{

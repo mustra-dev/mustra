@@ -164,14 +164,7 @@ func (s *Server) mdmLoop(ctx context.Context) {
 				s.mdmPushUser(ctx, u.UDID, u.UserID)
 			}
 		}
-		if devs, err := s.store.ListMDMDevices(ctx, ""); err == nil {
-			bySerial := s.mdmAgentsBySerial(ctx)
-			for _, d := range devs {
-				if want := bySerial[strings.ToUpper(d.SerialNumber)]; want != d.AgentID {
-					_ = s.store.SetMDMDeviceAgent(ctx, d.UDID, want)
-				}
-			}
-		}
+		s.mdmRelinkDevices(ctx)
 	}
 }
 

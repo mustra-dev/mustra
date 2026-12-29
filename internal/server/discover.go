@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -83,11 +84,27 @@ func (s *Server) discoverHosts(ctx context.Context) ([]discoveredHost, int, int,
 
 	managedByIP, managedByAgent := managedAddresses(agents)
 
+	out := mergeNeighborTables(rows, managedByIP, managedByAgent, func(row store.AgentSensorRow, err error) {
+		s.logger.Warn("neighbours snapshot not usable", "agent_id", row.AgentID, "error", err)
+	})
+	return out, len(rows), len(agents), nil
+}
+
+// neighborTableStale is how much older than a device's latest sighting a
+// table may be and still say which address the device has. The table of an
+// endpoint that is off stays as it was, while addresses move on.
+const neighborTableStale = 24 * time.Hour
+
+// mergeNeighborTables makes one list of devices from the endpoints' tables.
+func mergeNeighborTables(rows []store.AgentSensorRow, managedByIP, managedByAgent map[string]string, unusable func(store.AgentSensorRow, error)) []discoveredHost {
+	// Newest first: the first table that lists a device has its address.
+	rows = slices.Clone(rows)
+	slices.SortStableFunc(rows, func(a, b store.AgentSensorRow) int { return b.CollectedAt.Compare(a.CollectedAt) })
 	hosts := map[string]*discoveredHost{} // keyed by MAC
 	for _, row := range rows {
 		var neighbors []proto.NeighborInfo
 		if err := json.Unmarshal(row.Data, &neighbors); err != nil {
-			s.logger.Warn("neighbours snapshot not usable", "agent_id", row.AgentID, "error", err)
+			unusable(row, err)
 			continue
 		}
 		for _, n := range neighbors {
@@ -110,6 +127,9 @@ func (s *Server) discoverHosts(ctx context.Context) ([]discoveredHost, int, int,
 			if row.CollectedAt.After(h.LastSeen) {
 				h.LastSeen = row.CollectedAt
 			}
+			if h.LastSeen.Sub(row.CollectedAt) > neighborTableStale {
+				continue
+			}
 			if agentID, ok := managedByIP[n.IP]; ok {
 				h.Managed = true
 				h.AgentID = agentID
@@ -122,7 +142,7 @@ func (s *Server) discoverHosts(ctx context.Context) ([]discoveredHost, int, int,
 	for _, h := range hosts {
 		out = append(out, *h)
 	}
-	return out, len(rows), len(agents), nil
+	return out
 }
 
 // discoverResponse is what GET /api/discover answers.

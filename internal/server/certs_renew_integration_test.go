@@ -1,0 +1,123 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/store"
+)
+
+// managedCert is a certificate on an endpoint that refuses every command, so
+// that a renewal that is tried ends as "failed" with the endpoint's answer.
+func (f *softwareRolloutFixture) managedCert(state, approval string, expires time.Duration, attempt time.Duration) string {
+	f.t.Helper()
+	id := idgen.New("mc-")
+	if err := f.st.SaveManagedCert(context.Background(), store.ManagedCert{ID: id, AgentID: f.ids[0], Name: id, Names: []string{"web.example.com"},
+		CertPath: "/etc/ssl/" + id + ".crt", CA: "private", RenewDays: 30, Approval: approval, Enabled: true}); err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { _ = f.st.DeleteManagedCert(context.Background(), id) })
+	f.exec(`UPDATE managed_certs SET state=$2, expires_at=$3, last_attempt_at=$4 WHERE id=$1`, id, state, time.Now().Add(expires), time.Now().Add(-attempt))
+	return id
+}
+
+func (f *softwareRolloutFixture) certState(id string) store.ManagedCert {
+	f.t.Helper()
+	mc, err := f.st.GetManagedCert(context.Background(), id)
+	if err != nil || mc == nil {
+		f.t.Fatal(mc, err)
+	}
+	return *mc
+}
+
+// tried waits for the renewal the scheduler starts in the background.
+func (f *softwareRolloutFixture) tried(id string) bool {
+	f.t.Helper()
+	for range 40 {
+		if mc := f.certState(id); mc.State == "failed" && strings.Contains(mc.LastDetail, "on the endpoint") {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return false
+}
+
+func TestCertificateRenewalIsNotStuck(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	f.broker.mu.Lock()
+	f.broker.fail[f.ids[0]] = true
+	f.broker.mu.Unlock()
+	s := f.server()
+	const day = 24 * time.Hour
+	lost := f.managedCert("renewing", "auto", 10*day, 2*time.Hour)
+	lostFirst := f.managedCert("renewing", "auto", 300*day, 2*time.Hour)
+	running := f.managedCert("renewing", "auto", 10*day, time.Minute)
+	nowAuto := f.managedCert("awaiting_approval", "auto", 10*day, 2*time.Hour)
+	waiting := f.managedCert("awaiting_approval", "approve", 10*day, 2*time.Hour)
+	notDue := f.managedCert("awaiting_approval", "approve", 300*day, 2*time.Hour)
+	s.checkManagedCerts(context.Background())
+	if !f.tried(lost) {
+		t.Errorf("a renewal cut off by a server restart is not tried again: %+v", f.certState(lost))
+	}
+	if !f.tried(nowAuto) {
+		t.Errorf("a certificate that no longer needs approval still waits for it: %+v", f.certState(nowAuto))
+	}
+	for id, want := range map[string]string{lostFirst: "failed", running: "renewing", waiting: "awaiting_approval", notDue: "idle"} {
+		if got := f.certState(id); got.State != want {
+			t.Errorf("state %q (%s), want %q", got.State, got.LastDetail, want)
+		}
+	}
+}
+
+// The browser going away ends the request's context, not the renewal.
+func TestCertificateRenewalOutlivesTheRequest(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	f.broker.mu.Lock()
+	f.broker.fail[f.ids[0]] = true
+	f.broker.mu.Unlock()
+	s := f.server()
+	id := f.managedCert("idle", "auto", 10*24*time.Hour, time.Hour)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.renewManagedCert(ctx, id, "test"); err == nil || !strings.Contains(err.Error(), "on the endpoint") {
+		t.Errorf("the renewal ended with %v, want the endpoint's answer", err)
+	}
+	if mc := f.certState(id); mc.State != "failed" {
+		t.Errorf("the outcome was not recorded: %+v", mc)
+	}
+}
+
+// An endpoint that is off goes on reporting the days left of its last scan.
+func TestCertificateDaysLeftCountDown(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	s := f.server()
+	now := time.Now().UTC()
+	fp := idgen.New("fp-")
+	cert := func(name string, expires time.Duration, reported int) proto.CertificateInfo {
+		return proto.CertificateInfo{Fingerprint: fp + name, Subject: name, Path: "/etc/ssl/" + name, NotAfter: now.Add(expires).Format(time.RFC3339), DaysLeft: reported}
+	}
+	raw, _ := json.Marshal([]proto.CertificateInfo{
+		cert("expired", -5*24*time.Hour, 20), cert("soon", 84*time.Hour, 60), cert("clock ahead", 1000*time.Hour, -1),
+	})
+	if err := f.st.UpsertSensorData(context.Background(), f.ids[0], string(proto.SensorCertificates), now.Add(-60*24*time.Hour), raw); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.certificateRows(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range rows {
+		if strings.HasPrefix(r.Fingerprint, fp) {
+			got[r.Subject] = r.Status
+		}
+	}
+	if got["expired"] != "expired" || got["soon"] != "critical" || got["clock ahead"] != "expired" {
+		t.Errorf("statuses are %v", got)
+	}
+}

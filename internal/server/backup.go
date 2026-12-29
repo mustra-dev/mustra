@@ -865,10 +865,11 @@ func (s *Server) pruneBackups(keep int) {
 // backupSchedulerLoop takes the nightly backup. It checks every fifteen
 // minutes rather than sleeping until the hour, so enabling the schedule or
 // moving it takes effect without a restart, and a server that was down at
-// the appointed hour still takes one when it comes back that day.
+// the appointed hour still takes one when it comes back.
 func (s *Server) backupSchedulerLoop(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Minute)
 	defer ticker.Stop()
+	var night nightlyRun
 	for {
 		select {
 		case <-ctx.Done():
@@ -880,10 +881,8 @@ func (s *Server) backupSchedulerLoop(ctx context.Context) {
 			continue
 		}
 		now := time.Now().UTC()
-		if now.Hour() != cfg.HourUTC {
-			continue
-		}
-		if s.backupTakenOn(now) {
+		due := nightlyDue(now, cfg.HourUTC)
+		if !night.start(now, due, s.nightlyTakenSince) {
 			continue
 		}
 		rec, err := s.createBackup(ctx, "scheduled", "nightly", backupContents{PackageFiles: cfg.IncludePackageFiles, Evidence: cfg.IncludeEvidence})
@@ -892,11 +891,16 @@ func (s *Server) backupSchedulerLoop(ctx context.Context) {
 			// this whole feature exists to prevent, so it is a notification,
 			// not just a log line.
 			s.logger.Error("the scheduled backup failed", "error", err)
+			if night.announced.Equal(due) {
+				continue
+			}
+			night.announced = due
 			s.notify(ctx, "critical", "backup", "The nightly backup failed",
 				err.Error(), "/backup")
 			s.emitCompleted("backup", "The nightly backup failed", "failed", "warning", err.Error(), "nightly", "/backup", nil)
 			continue
 		}
+		night.done = due
 		s.logger.Info("scheduled backup written", "backup", rec.ID, "bytes", rec.Bytes)
 		s.emitCompleted("backup", "The nightly backup finished", "succeeded", "info",
 			fmt.Sprintf("%d MB written.", rec.Bytes>>20), "nightly", "/backup", map[string]any{"bytes": rec.Bytes, "id": rec.ID})
@@ -904,19 +908,44 @@ func (s *Server) backupSchedulerLoop(ctx context.Context) {
 	}
 }
 
-// backupTakenOn reports whether a backup already exists for today, which is
-// what keeps a fifteen-minute tick from taking four backups in the hour.
-func (s *Server) backupTakenOn(now time.Time) bool {
+// nightlyRun is what the scheduler remembers between two looks: when it last
+// tried, and which due backup it took and which failure it announced.
+type nightlyRun struct{ tried, done, announced time.Time }
+
+// start says whether to take the backup due at `due` now. A failed one is
+// tried again, but hourly: a dump every fifteen minutes would load a server
+// that is already in trouble. done is kept besides the archives, so that
+// deleting last night's does not make another at noon.
+func (n *nightlyRun) start(now, due time.Time, taken func(time.Time) bool) bool {
+	if n.done.Equal(due) || now.Sub(n.tried) < time.Hour || taken(due) {
+		return false
+	}
+	n.tried = now
+	return true
+}
+
+// nightlyDue is when the latest nightly backup was due.
+func nightlyDue(now time.Time, hourUTC int) time.Time {
+	now = now.UTC()
+	due := time.Date(now.Year(), now.Month(), now.Day(), hourUTC, 0, 0, 0, time.UTC)
+	if due.After(now) {
+		due = due.AddDate(0, 0, -1)
+	}
+	return due
+}
+
+// nightlyTakenSince reports whether the nightly backup due then was taken.
+// One somebody took by hand does not count: it may lack the package files or
+// the evidence the nightly one is set to include.
+func (s *Server) nightlyTakenSince(due time.Time) bool {
 	all, err := s.listBackups()
 	if err != nil {
 		// Erring towards "already taken" would skip the day's backup on a
 		// transient read error, which is the wrong way to be wrong.
 		return false
 	}
-	y, m, d := now.Date()
 	for _, b := range all {
-		by, bm, bd := b.CreatedAt.UTC().Date()
-		if by == y && bm == m && bd == d {
+		if b.CreatedBy == "scheduled" && !b.CreatedAt.Before(due) {
 			return true
 		}
 	}

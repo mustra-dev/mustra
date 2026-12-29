@@ -204,7 +204,9 @@ func changesFor(c proto.ContainerInfo, releases []githubRelease) ([]containerRel
 			continue
 		}
 		v, ok := releaseVersion(r.Tag)
-		if !ok || (haveFrom && compareVersions(v, from) <= 0) || (haveTo && compareVersions(v, to) > 0) {
+		// A tag such as 1.27 is every 1.27.x, so it is compared on the numbers
+		// it has.
+		if !ok || (haveFrom && compareVersions(v, from) <= 0) || (haveTo && compareVersions(v[:min(len(v), len(to))], to) > 0) {
 			continue
 		}
 		note := containerReleaseNote{Tag: r.Tag, Name: r.Name, PublishedAt: r.PublishedAt, URL: r.URL, Notes: r.Body}

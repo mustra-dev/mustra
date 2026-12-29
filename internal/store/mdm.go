@@ -938,12 +938,22 @@ WHERE state IN ('queued','sent','not_now') AND created_at < $1 AND request_type 
 	return tag.RowsAffected(), nil
 }
 
+// mdmCommandWaiting is a command c that the next session would deliver: one
+// not sent yet, or one sent since `before` ($1) without an answer, which
+// happens when the connection drops between the two. Only a new session
+// sends it again, and without a push there may be none for days. Not while a
+// restart, shutdown or erase is the one unanswered: it probably happened,
+// and a push would only repeat it.
+const mdmCommandWaiting = `(c.state = 'queued' OR (c.state = 'sent' AND c.sent_at < $1 AND NOT EXISTS (
+    SELECT 1 FROM mdm_commands p WHERE p.udid = c.udid AND p.user_id = c.user_id AND p.state = 'sent'
+      AND p.request_type IN ('RestartDevice', 'ShutDownDevice', 'EraseDevice'))))`
+
 // MDMDevicesToPush lists enrolled devices with a command waiting that
 // were last pushed before `before` (or never).
 func (s *Store) MDMDevicesToPush(ctx context.Context, before time.Time) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `SELECT d.udid FROM mdm_devices d
 WHERE d.enrolled AND d.push_token IS NOT NULL AND (d.last_push_at IS NULL OR d.last_push_at < $1)
-  AND EXISTS (SELECT 1 FROM mdm_commands c WHERE c.udid = d.udid AND c.user_id = '' AND c.state = 'queued')
+  AND EXISTS (SELECT 1 FROM mdm_commands c WHERE c.udid = d.udid AND c.user_id = '' AND `+mdmCommandWaiting+`)
 ORDER BY d.last_push_at NULLS FIRST LIMIT 500`, before)
 	if err != nil {
 		return nil, err
@@ -1070,7 +1080,7 @@ func (s *Store) SetMDMUserPushResult(ctx context.Context, udid, userID, pushErr 
 func (s *Store) MDMUsersToPush(ctx context.Context, before time.Time) ([]MDMUser, error) {
 	rows, err := s.pool.Query(ctx, `SELECT u.udid, u.user_id FROM mdm_users u JOIN mdm_devices d ON d.udid = u.udid
 WHERE d.enrolled AND (u.last_push_at IS NULL OR u.last_push_at < $1)
-  AND EXISTS (SELECT 1 FROM mdm_commands c WHERE c.udid = u.udid AND c.user_id = u.user_id AND c.state = 'queued')
+  AND EXISTS (SELECT 1 FROM mdm_commands c WHERE c.udid = u.udid AND c.user_id = u.user_id AND `+mdmCommandWaiting+`)
 ORDER BY u.last_push_at NULLS FIRST LIMIT 500`, before)
 	if err != nil {
 		return nil, fmt.Errorf("mdm users to push: %w", err)

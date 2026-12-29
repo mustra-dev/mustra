@@ -217,11 +217,22 @@ func collectPatchesDNF(ctx context.Context, mgr string, repos []string) ([]proto
 			return nil, fmt.Errorf("%s check-update: %w", mgr, err)
 		}
 	}
+	return parseDNFCheckUpdate(out)
+}
+
+// parseDNFCheckUpdate reads the updates: "name.arch  version  repository".
+// dnf 4 also prints the progress of downloading repository data there, and
+// ends with an "Obsoleting Packages" section that names each replacement
+// again and, under it, the installed package it replaces.
+func parseDNFCheckUpdate(out []byte) ([]proto.PatchInfo, error) {
 	var patches []proto.PatchInfo
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
+		if strings.HasPrefix(sc.Text(), "Obsoleting") {
+			break
+		}
 		fields := strings.Fields(sc.Text())
-		if len(fields) < 2 || strings.HasPrefix(fields[0], "Last") || strings.Contains(sc.Text(), "Obsoleting") {
+		if len(fields) != 3 || !strings.Contains(fields[0], ".") {
 			continue
 		}
 		patches = append(patches, proto.PatchInfo{Name: fields[0], NewVersion: fields[1]})

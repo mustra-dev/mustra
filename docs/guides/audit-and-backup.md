@@ -23,7 +23,7 @@ A backup is a full copy of the server's database: endpoints, packages, policies,
 - **include evidence**: the files collected under **Threat Response → Evidence**. This also needs **Collect forensic evidence** (`threats.collect`), and so does downloading such a backup, which is written into each item's chain of custody. The page shows how much it adds to every backup kept. Evidence you delete, or that expires, stays in backups already taken.
 
 1. Open **Backup** and choose **Back up now**. Add a note to say why.
-2. To back up every night, set the time under **Nightly backup** and choose **Save schedule**. Old backups are pruned automatically.
+2. To back up every night, set the time under **Nightly backup** and choose **Save schedule**. If the server was off at that time, the backup is taken when it is back, and one that fails is tried again every hour. A backup you take by hand does not replace it. Old backups are pruned automatically.
 3. Download backups and keep a copy away from the server.
 
 **Two things a backup does not carry by default**, both on the server's host: the encryption key `MUSTRA_CREDENTIAL_ENCRYPTION_KEY` in `deploy/.env` (restore with a different key and stored credentials cannot be read), and the NATS certificates in `deploy/nats/certs/` (without them, agents cannot connect). Either keep both with your backups, separately and securely, or have backups carry them encrypted:

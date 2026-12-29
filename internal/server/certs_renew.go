@@ -56,6 +56,10 @@ const (
 
 	privateLeafLifetime = 180 * 24 * time.Hour
 	certRetryAfter      = 12 * time.Hour
+	// A renewal ends within certRenewLimit; one still "renewing" after
+	// certRenewLost was cut off by a server restart.
+	certRenewLimit = 20 * time.Minute
+	certRenewLost  = 30 * time.Minute
 )
 
 var certCAs = map[string]string{
@@ -456,6 +460,12 @@ func (s *Server) agentCertCommand(ctx context.Context, agentID, cmd string, job 
 
 // renewManagedCert runs one renewal end to end and records the outcome.
 func (s *Server) renewManagedCert(ctx context.Context, id, by string) error {
+	// Closing the page does not stop it: the endpoint may already be
+	// installing, and what came of it has to be recorded. work is for the
+	// steps that wait on others, ctx for recording.
+	ctx = context.WithoutCancel(ctx)
+	work, cancel := context.WithTimeout(ctx, certRenewLimit)
+	defer cancel()
 	mc, err := s.store.GetManagedCert(ctx, id)
 	if err != nil || mc == nil {
 		return errors.New("no such managed certificate")
@@ -476,12 +486,12 @@ func (s *Server) renewManagedCert(ctx context.Context, id, by string) error {
 		return fail("the endpoint is offline")
 	}
 	if mc.CA == "tailscale" {
-		return s.renewViaTailscale(ctx, *mc, by, fail)
+		return s.renewViaTailscale(work, *mc, by, fail)
 	}
 	_ = s.store.SetManagedCertState(ctx, mc.ID, "renewing", "Asking the endpoint for a key and request", false, nil)
 	reqID := idgen.New("crq-")
 	friendly := "Mustra: " + mc.Name
-	res, err := s.agentCertCommand(ctx, mc.AgentID, "cert_csr", proto.CertJob{RequestID: reqID, Names: mc.Names, CertPath: mc.CertPath, FriendlyName: friendly}, time.Minute)
+	res, err := s.agentCertCommand(work, mc.AgentID, "cert_csr", proto.CertJob{RequestID: reqID, Names: mc.Names, CertPath: mc.CertPath, FriendlyName: friendly}, time.Minute)
 	if err != nil || !res.OK {
 		return fail("creating the key and request on the endpoint: " + firstNonEmpty(res.Error, errString(err)) + " (agent 0.57.20 or newer is needed)")
 	}
@@ -497,13 +507,13 @@ func (s *Server) renewManagedCert(ctx context.Context, id, by string) error {
 	var certPEM, chainPEM string
 	switch mc.CA {
 	case "private":
-		certPEM, chainPEM, err = s.signPrivate(ctx, csr, mc.Names)
+		certPEM, chainPEM, err = s.signPrivate(work, csr, mc.Names)
 	case "acme":
-		certPEM, chainPEM, err = s.signACME(ctx, block.Bytes, mc.Names)
+		certPEM, chainPEM, err = s.signACME(work, block.Bytes, mc.Names)
 	case "cloudflare_origin":
-		certPEM, err = s.signCloudflareOrigin(ctx, res.Output, mc.Names)
+		certPEM, err = s.signCloudflareOrigin(work, res.Output, mc.Names)
 	case "adcs":
-		certPEM, chainPEM, err = s.signADCS(ctx, res.Output)
+		certPEM, chainPEM, err = s.signADCS(work, res.Output)
 	default:
 		err = fmt.Errorf("unknown CA %q", mc.CA)
 	}
@@ -516,7 +526,7 @@ func (s *Server) renewManagedCert(ctx context.Context, id, by string) error {
 		return fail("the CA returned an unreadable certificate")
 	}
 	_ = s.store.SetManagedCertState(ctx, mc.ID, "renewing", "Installing on the endpoint and reloading", false, nil)
-	res, err = s.agentCertCommand(ctx, mc.AgentID, "cert_install", proto.CertJob{
+	res, err = s.agentCertCommand(work, mc.AgentID, "cert_install", proto.CertJob{
 		RequestID: reqID, Names: mc.Names, CertPath: mc.CertPath, KeyPath: mc.KeyPath, CertPEM: certPEM, ChainPEM: chainPEM,
 		ReloadCmd: mc.ReloadCmd, VerifyPort: mc.VerifyPort, WinBind: mc.WinBind, IISSite: mc.IISSite, FriendlyName: friendly,
 	}, 3*time.Minute)
@@ -642,13 +652,26 @@ func (s *Server) checkManagedCerts(ctx context.Context) {
 			_ = s.store.SetManagedCertExpiry(ctx, mc.ID, *exp)
 			mc.ExpiresAt = exp
 		}
+		if mc.State == "renewing" {
+			if mc.LastAttemptAt != nil && time.Since(*mc.LastAttemptAt) < certRenewLost {
+				continue
+			}
+			_ = s.store.SetManagedCertState(ctx, mc.ID, "failed", "Interrupted: the server restarted during this. Whether it was installed shows in the next certificate scan.", false, nil)
+			mc.State = "interrupted" // not a failure to wait twelve hours after
+		}
 		// An uploaded certificate is renewed by uploading; expiry alerts remind.
 		if !mc.Enabled || mc.CA == "upload" || mc.ExpiresAt == nil || time.Until(*mc.ExpiresAt) > time.Duration(mc.RenewDays)*24*time.Hour {
+			if mc.State == "awaiting_approval" {
+				_ = s.store.EndManagedCertApproval(ctx, mc.ID)
+			}
 			continue
 		}
 		switch mc.State {
-		case "renewing", "awaiting_approval":
-			continue
+		case "awaiting_approval":
+			// Unless it no longer needs one: the setting was changed since.
+			if mc.Approval == "approve" {
+				continue
+			}
 		case "failed":
 			if mc.LastAttemptAt != nil && time.Since(*mc.LastAttemptAt) < certRetryAfter {
 				continue

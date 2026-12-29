@@ -361,14 +361,17 @@ func (s *Store) OpenAgentActions(ctx context.Context, kind string) ([]AgentActio
 // too, in case one was dispatched as the agent came back. A deployment is
 // not lost either: one that was sent is in the agent's own journal, which
 // reports how it ended, and one that is queued or held has yet to be sent.
-func (s *Store) InterruptAgentActions(ctx context.Context, agentID string) ([]AgentAction, error) {
+// Nor is a message or a survey the agent says is still open; its word counts
+// for those kinds only, since nothing else survives its restart.
+func (s *Store) InterruptAgentActions(ctx context.Context, agentID string, open []string) ([]AgentAction, error) {
 	rows, err := s.pool.Query(ctx, `UPDATE agent_actions SET status = 'interrupted', finished_at = now(),
 			detail = CASE WHEN detail = '' THEN '' ELSE detail || E'\n' END ||
 				'Interrupted: the agent restarted (an agent update or a reboot) before this finished. Run it again.'
 		WHERE agent_id = $1 AND status IN ('started', 'running', 'downloading', 'installing')
 		  AND kind <> 'macos_mdm_update' AND started_at < now() - interval '30 seconds'
 		  AND NOT EXISTS (SELECT 1 FROM deploy_jobs j WHERE j.id = agent_actions.id AND NOT (j.status = ANY($2)))
-		RETURNING id, kind, run_id`, agentID, deployFinalStatuses)
+		  AND NOT (kind IN ('end_user_notification', 'survey') AND id = ANY($3))
+		RETURNING id, kind, run_id`, agentID, deployFinalStatuses, nonNilStrings(open))
 	if err != nil {
 		return nil, fmt.Errorf("interrupt agent actions: %w", err)
 	}

@@ -105,3 +105,12 @@ func TestReleaseNotesAreBoundedAndCached(t *testing.T) {
 		t.Errorf("GitHub asked %d times", calls.Load())
 	}
 }
+
+// nginx:1.26 offers 1.27, which is whatever 1.27.x is newest.
+func TestChangesUpToAShortTag(t *testing.T) {
+	releases := []githubRelease{{Tag: "v1.28.0"}, {Tag: "v1.27.3"}, {Tag: "v1.27.0"}, {Tag: "v1.25.9"}}
+	got, _, _ := changesFor(proto.ContainerInfo{Image: "app:1.26", NewerTag: "1.27"}, releases)
+	if len(got) != 2 || got[0].Tag != "v1.27.3" || got[1].Tag != "v1.27.0" {
+		t.Errorf("the changes up to 1.27 are %+v", got)
+	}
+}

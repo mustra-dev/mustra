@@ -16,7 +16,7 @@ Talk to the people using your endpoints: show them a message or a restart prompt
 4. Choose **Save message**.
 5. Under **Send a message**, choose the message and the endpoints or groups, and **Send now**.
 
-Each person's answer is recorded and shown against the message. A playbook can also send a message as one of its steps.
+Each person's answer is recorded and shown against the message. A message stays until it is answered or its deadline passes, also when the agent or the endpoint restarts (agent 1.20.0). A restart prompt counts as answered once the endpoint has restarted. A playbook can also send a message as one of its steps.
 
 ## Ask a question (Engage)
 
