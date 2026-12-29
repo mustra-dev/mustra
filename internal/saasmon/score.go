@@ -178,7 +178,7 @@ func Percentile(hist []int64, p float64) (ms float64, ok bool) {
 	if total == 0 || p <= 0 {
 		return 0, false
 	}
-	rank := p * float64(total)
+	rank := float64(p * float64(total)) // converted for the same reason as in Compute
 	var cum float64
 	for i, c := range hist {
 		if c == 0 {
@@ -268,10 +268,12 @@ func Compute(t Totals, sc Scoring) Result {
 	if r.LoadP75Ms != nil {
 		load = ramp(*r.LoadP75Ms, float64(sc.LoadGoodMs), float64(sc.LoadPoorMs))
 	}
-	share := func(percent int) float64 { return float64(percent) / 100 }
-	v := share(sc.WeightTTFB)*ttfb + share(sc.WeightLoad)*load +
-		share(sc.WeightErrors)*ramp(r.ErrorRate, sc.ErrorRateGood, sc.ErrorRatePoor) +
-		share(sc.WeightJS)*ramp(r.JSPerNav, sc.JSPerNavGood, sc.JSPerNavPoor)
+	// The conversions keep arm64 from fusing each product into the sum, which
+	// rounds differently and would score a tie one point off amd64.
+	part := func(percent int, earned float64) float64 { return float64(float64(percent) / 100 * earned) }
+	v := part(sc.WeightTTFB, ttfb) + part(sc.WeightLoad, load) +
+		part(sc.WeightErrors, ramp(r.ErrorRate, sc.ErrorRateGood, sc.ErrorRatePoor)) +
+		part(sc.WeightJS, ramp(r.JSPerNav, sc.JSPerNavGood, sc.JSPerNavPoor))
 	score := int(math.Round(100 * v))
 	r.Score = &score
 	r.Band = Band(score)
