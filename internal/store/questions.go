@@ -136,9 +136,16 @@ INSERT INTO question_history (id, text, asked_by, matched, total) VALUES ($1,$2,
 }
 
 func (s *Store) ListQuestionHistory(ctx context.Context, limit int) ([]QuestionHistory, error) {
+	return s.ListQuestionHistorySince(ctx, time.Time{}, limit)
+}
+
+// ListQuestionHistorySince is the queries asked at since or later; see
+// historyWindow for which ones when there are more than limit.
+func (s *Store) ListQuestionHistorySince(ctx context.Context, since time.Time, limit int) ([]QuestionHistory, error) {
+	window, args := historyWindow("asked_at", since, limit)
 	rows, err := s.pool.Query(ctx, `
 SELECT id, text, asked_by, asked_at, matched, total
-FROM question_history ORDER BY asked_at DESC LIMIT $1`, limit)
+FROM (SELECT * FROM question_history `+window+`) q ORDER BY asked_at DESC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list query history: %w", err)
 	}

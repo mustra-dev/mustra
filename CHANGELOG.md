@@ -4,6 +4,16 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Fixed
+- **Alerts and approval requests to Slack arrive without a public URL.** Slack refused the whole message when no public
+  URL was set, because its buttons had no full address. Slack, Teams and Discord messages now name the console page
+  instead.
+- **Exports of deployments, playbook runs and query history skip nothing.** When more than 500 deployments, 200 playbook
+  runs or 1,000 queries had been added since the last run, the older ones were never sent, and nothing said so. Reports
+  on these now cover up to 10,000 rows.
+
 ## 1.20.0 — 2026-12-29
 
 Server 1.20.0 and agents 1.15.0. Update the server first, then agents when it suits you; each item says what

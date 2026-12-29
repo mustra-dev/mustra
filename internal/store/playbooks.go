@@ -270,10 +270,28 @@ func (s *Store) ListPlaybookRuns(ctx context.Context, limit int) ([]PlaybookRun,
 	if limit <= 0 {
 		limit = 50
 	}
+	return s.ListPlaybookRunsSince(ctx, time.Time{}, limit)
+}
+
+// historyWindow is the part of a query that picks which rows of a history to
+// read when there are more than limit: the newest, or with a since the oldest
+// from there on. A reader that carries on from its last row then comes to the
+// rest the next time; the newest would have it skip what lies between.
+func historyWindow(column string, since time.Time, limit int) (string, []any) {
+	if since.IsZero() {
+		return `ORDER BY ` + column + ` DESC LIMIT $1`, []any{limit}
+	}
+	return `WHERE ` + column + ` >= $2 ORDER BY ` + column + ` LIMIT $1`, []any{limit, since}
+}
+
+// ListPlaybookRunsSince is the runs started at since or later; see
+// historyWindow for which ones when there are more than limit.
+func (s *Store) ListPlaybookRunsSince(ctx context.Context, since time.Time, limit int) ([]PlaybookRun, error) {
+	window, args := historyWindow("started_at", since, limit)
 	rows, err := s.pool.Query(ctx, `
 SELECT id, coalesce(playbook_id,''), name, steps, target_desc, agent_count, status,
        triggered_by, started_at, finished_at
-FROM playbook_runs ORDER BY started_at DESC LIMIT $1`, limit)
+FROM (SELECT * FROM playbook_runs `+window+`) r ORDER BY started_at DESC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list playbook runs: %w", err)
 	}

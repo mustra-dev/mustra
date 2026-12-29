@@ -197,6 +197,24 @@ func (s *Server) eventLink(ctx context.Context, ev integrationEvent) string {
 	return ev.Link
 }
 
+func (s *Server) hasPublicURL(ctx context.Context) bool {
+	base, _ := s.agentPublicURLOrEmpty(ctx)
+	return base != ""
+}
+
+// consolePaths says where in the console an event's links lead, for a message
+// that cannot link there.
+func consolePaths(link string, actions []eventAction) string {
+	var b strings.Builder
+	for _, a := range actions {
+		b.WriteString("\n" + a.Label + " in Mustra: " + a.Link)
+	}
+	if len(actions) == 0 && link != "" {
+		b.WriteString("\nIn Mustra: " + link)
+	}
+	return b.String()
+}
+
 func (s *Server) deliverEvent(ctx context.Context, in store.Integration, ev integrationEvent) error {
 	secret, err := s.integrationSecret(in)
 	if err != nil {
@@ -212,6 +230,13 @@ func (s *Server) deliverEvent(ctx context.Context, in store.Integration, ev inte
 		actions = append(actions, a)
 	}
 	ev.Actions = actions
+	if chat := in.Kind == "slack" || in.Kind == "discord" || in.Kind == "teams"; chat && !s.hasPublicURL(ctx) {
+		// The links are paths in the console then. Slack refuses a whole
+		// message over a button with one, and elsewhere it leads nowhere,
+		// so they are written out instead.
+		body += consolePaths(link, actions)
+		link, actions = "", nil
+	}
 	switch in.Kind {
 	case "email":
 		to, err := parseMailRecipients(in.Config["recipients"])
