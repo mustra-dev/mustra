@@ -888,10 +888,6 @@ func TestMCPOAuthClientMetadataDocument(t *testing.T) {
 	}
 }
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 // A change an OAuth client asks for is filed in the person's name, cannot be
 // approved by them, and runs as the client or not at all.
 func TestMCPOAuthRequestIsFiledForThePerson(t *testing.T) {
