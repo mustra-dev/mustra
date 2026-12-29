@@ -165,17 +165,12 @@ func (s *Store) ClaimPatchAction(ctx context.Context, a AgentAction, status, det
 		return nil, fmt.Errorf("claim patch action: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "patch-job:"+a.AgentID); err != nil {
+	busy, err = lockOpenPatchJob(ctx, tx, a.AgentID)
+	if err != nil {
 		return nil, fmt.Errorf("claim patch action: %w", err)
 	}
-	var j OpenPatchJob
-	err = tx.QueryRow(ctx, `SELECT `+openPatchJobStatus+`, started_at FROM agent_actions
-WHERE agent_id = $1 AND `+openPatchJobFilter+` ORDER BY started_at DESC LIMIT 1`, a.AgentID).Scan(&j.Status, &j.StartedAt)
-	if err == nil {
-		return &j, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("claim patch action: %w", err)
+	if busy != nil {
+		return busy, nil
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO agent_actions (id, agent_id, kind, summary, status, detail, requested_by, run_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, a.ID, a.AgentID, a.Kind, a.Summary, status, detail, a.RequestedBy, a.RunID); err != nil {
@@ -185,6 +180,24 @@ WHERE agent_id = $1 AND `+openPatchJobFilter+` ORDER BY started_at DESC LIMIT 1`
 		return nil, fmt.Errorf("claim patch action: %w", err)
 	}
 	return nil, nil
+}
+
+// lockOpenPatchJob takes the endpoint's patch job lock for the rest of the
+// transaction and returns the job it has open, nil when there is none.
+func lockOpenPatchJob(ctx context.Context, tx pgx.Tx, agentID string) (*OpenPatchJob, error) {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "patch-job:"+agentID); err != nil {
+		return nil, err
+	}
+	var j OpenPatchJob
+	err := tx.QueryRow(ctx, `SELECT `+openPatchJobStatus+`, started_at FROM agent_actions
+WHERE agent_id = $1 AND `+openPatchJobFilter+` ORDER BY started_at DESC LIMIT 1`, agentID).Scan(&j.Status, &j.StartedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &j, nil
 }
 
 // SetAgentActionProgress moves an open action between non-terminal states

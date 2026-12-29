@@ -219,6 +219,7 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("DELETE /api/patches/list-assignments/{id}", perm(auth.PermPatchesManage, hf(s.handleDeletePatchListAssignment)))
 	protected.HandleFunc("GET /api/patches/deployments", s.handleListDeployments) // a deployment record is history; readable by anyone signed in
 	protected.HandleFunc("GET /api/patches/deployments/{id}", s.handleGetDeployment)
+	protected.Handle("POST /api/patches/deployments/{id}/release", perm(auth.PermPatchesManage, hf(s.handleReleaseDeployment)))
 	protected.Handle("GET /patches", patchesPageHandler())
 	protected.Handle("GET /sensors", sensorsPageHandler())
 	protected.Handle("GET /eun", eunPageHandler())

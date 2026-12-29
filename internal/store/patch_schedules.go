@@ -46,13 +46,18 @@ type PatchSchedule struct {
 	// WakeStartedAt is set while a firing is in that wait.
 	WakeMinutes   int        `json:"wake_minutes"`
 	WakeStartedAt *time.Time `json:"wake_started_at"`
+	// HeldRunID is the run whose failed health check holds this schedule
+	// back, "" when none does. A held schedule skips its firings until
+	// that run is released (POST /api/patches/deployments/{id}/release).
+	HeldRunID  string `json:"held_run_id,omitempty"`
+	HeldReason string `json:"held_reason,omitempty"`
 }
 
-const patchScheduleColumns = `id, name, target_os, target_site, target_agent, target_agents, target_vuln_id, kind, run_at, time_of_day, weekday, enabled, last_run_at, next_run_at, created_at, created_by, plan_id, wake_minutes, wake_started_at`
+const patchScheduleColumns = `id, name, target_os, target_site, target_agent, target_agents, target_vuln_id, kind, run_at, time_of_day, weekday, enabled, last_run_at, next_run_at, created_at, created_by, plan_id, wake_minutes, wake_started_at, held_run_id, held_reason`
 
 func scanPatchSchedule(row pgx.Row) (*PatchSchedule, error) {
 	var s PatchSchedule
-	if err := row.Scan(&s.ID, &s.Name, &s.TargetOS, &s.TargetSite, &s.TargetAgent, &s.TargetAgents, &s.TargetVulnID, &s.Kind, &s.RunAt, &s.TimeOfDay, &s.Weekday, &s.Enabled, &s.LastRunAt, &s.NextRunAt, &s.CreatedAt, &s.CreatedBy, &s.PlanID, &s.WakeMinutes, &s.WakeStartedAt); err != nil {
+	if err := row.Scan(&s.ID, &s.Name, &s.TargetOS, &s.TargetSite, &s.TargetAgent, &s.TargetAgents, &s.TargetVulnID, &s.Kind, &s.RunAt, &s.TimeOfDay, &s.Weekday, &s.Enabled, &s.LastRunAt, &s.NextRunAt, &s.CreatedAt, &s.CreatedBy, &s.PlanID, &s.WakeMinutes, &s.WakeStartedAt, &s.HeldRunID, &s.HeldReason); err != nil {
 		return nil, err
 	}
 	if s.TargetAgents == nil {
@@ -178,6 +183,15 @@ func (s *Store) MarkPatchScheduleRun(ctx context.Context, id string, ranAt time.
 	const q = `UPDATE patch_schedules SET last_run_at = $2, wake_started_at = NULL, next_run_at = $3::timestamptz, enabled = (enabled AND $3::timestamptz IS NOT NULL) WHERE id = $1`
 	if _, err := s.pool.Exec(ctx, q, id, ranAt, nextRunAt); err != nil {
 		return fmt.Errorf("mark patch schedule run: %w", err)
+	}
+	return nil
+}
+
+// SkipHeldPatchSchedule moves a held schedule on to its next firing
+// without recording a run.
+func (s *Store) SkipHeldPatchSchedule(ctx context.Context, id string, nextRunAt *time.Time) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE patch_schedules SET next_run_at = $2, wake_started_at = NULL WHERE id = $1`, id, nextRunAt); err != nil {
+		return fmt.Errorf("skip held patch schedule: %w", err)
 	}
 	return nil
 }

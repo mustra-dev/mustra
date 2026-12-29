@@ -427,6 +427,21 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 		return
 	}
 	for _, sched := range due {
+		// Before waking anything: a held schedule keeps its cadence but
+		// sends nothing until its failed run is released.
+		if sched.HeldRunID != "" {
+			next, err := computeNextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, time.Now().UTC())
+			if err == nil {
+				err = s.store.SkipHeldPatchSchedule(ctx, sched.ID, next)
+			}
+			if err != nil {
+				s.logger.Warn("skip held patch schedule failed", "schedule", sched.Name, "error", err)
+			}
+			s.logger.Info("patch schedule skipped: held after a failed health check", "schedule", sched.Name, "held_run", sched.HeldRunID)
+			s.audit(ctx, auditEvent{Action: "patch_schedule.skipped", Actor: "system", Target: sched.Name, Severity: "notice",
+				Detail: map[string]any{"id": sched.ID, "held_run_id": sched.HeldRunID, "reason": sched.HeldReason}})
+			continue
+		}
 		if s.patchScheduleWaking(ctx, sched) {
 			continue
 		}

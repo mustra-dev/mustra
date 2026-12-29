@@ -2270,6 +2270,8 @@ details.dd-output summary { cursor: pointer; color: var(--accent); font-size: 12
 .dl-table td:last-child, .dl-table th:last-child { padding-right: 16px; }
 .dv-warn { margin: 0 0 14px; padding: 10px 14px; border-radius: var(--radius-md); font-size: var(--fs-small); color: var(--off);
   background: var(--off-bg); border: 1px solid color-mix(in srgb, var(--off) 35%, transparent); }
+.dv-held { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.sched-held { margin-top: 4px; font-size: var(--fs-meta); color: var(--off); }
 .dv-dev-warn { margin-top: 3px; font-size: var(--fs-meta); font-weight: 500; color: var(--off); }
 .dv-actions { white-space: nowrap; text-align: right; }
 .dv-actions .dl-btn + .dl-btn { margin-left: 6px; }

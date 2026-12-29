@@ -273,6 +273,13 @@ func (s *Server) reportPatchHealthFailure(ctx context.Context, agentID, hostname
 		s.audit(ctx, auditEvent{Action: "patch_run.held", Actor: "system", Target: runID, Severity: "warning",
 			Detail: map[string]any{"agent_id": agentID, "hostname": hostname, "held": n}})
 	}
+	if name, err := s.store.HoldPatchSchedule(ctx, runID, hostname+": "+safeTruncate(detail, 500)); err != nil {
+		s.logger.Warn("hold patch schedule", "run_id", runID, "error", err)
+	} else if name != "" {
+		body = fmt.Sprintf("Schedule %q will not fire again until the run is released. %s", name, body)
+		s.audit(ctx, auditEvent{Action: "patch_schedule.held", Actor: "system", Target: name, Severity: "warning",
+			Detail: map[string]any{"agent_id": agentID, "hostname": hostname, "run_id": runID}})
+	}
 	// A ring rollout this run belongs to stops too: the rings after it
 	// are the same updates going to more endpoints.
 	s.haltRolloutsForRun(context.WithoutCancel(ctx), runID, hostname+": "+detail)

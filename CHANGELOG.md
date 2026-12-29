@@ -8,6 +8,19 @@ rather than a page that can drift from it.
 
 Server only; agents need no update for these.
 
+### Added
+- **Release a patch run held back after a failed health check.** The run's page under Patch →
+  Deployments says how many endpoints were held and has a **Release** button; they go back to
+  waiting for their maintenance windows with the restart choice they had. It used to take a
+  new deployment. Also `POST /api/patches/deployments/{id}/release`, for `patches.manage`.
+  Runs held before the upgrade cannot be released.
+
+### Changed
+- **A failed health check now holds the patch schedule too.** The schedule the run came from
+  skips its firings, instead of sending the same updates to more endpoints the next night,
+  until the run is released. The schedule list shows it as held, and the notification names
+  it. Schedules that roll out in rings already stopped with their halted rollout.
+
 ### Fixed
 - **Two patch jobs could start on one endpoint.** Two people applying patches to the same
   endpoint at the same moment could both send them. Only one job opens now, and the other
