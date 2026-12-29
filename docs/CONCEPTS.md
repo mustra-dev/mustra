@@ -352,7 +352,9 @@ changed is preferred. Users' own engines come after the host's, with smaller
 limits.
 
 The server looks the packages up by the image's distribution and release, as it
-does those of endpoints, and shows them per image with who runs it. They
+does those of endpoints, and shows them per image with who runs it and what
+architecture it was built for (agent 1.15.0; Oracle Linux has advisories of its
+own for arm64). They
 never enter the endpoint's findings, counts or patch advice, because the fix is
 a newer image. An image that was cut short, or whose distribution has no
 vulnerability source, says so instead of reading as clean.

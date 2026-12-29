@@ -64,6 +64,7 @@ func normalizeSBOMImages(images []proto.SBOMImage) []proto.SBOMImage {
 		}
 		seen[key] = true
 		im.OSID, im.OSVersion, im.OSName = cleanLabel(im.OSID, 64), cleanLabel(im.OSVersion, 64), cleanLabel(im.OSName, 200)
+		im.Architecture = cleanLabel(im.Architecture, 32)
 		im.Incomplete = cleanLabel(im.Incomplete, 500)
 		im.Names, im.Containers = cleanLabels(im.Names), cleanLabels(im.Containers)
 		if im.ReadAt.After(time.Now().Add(5 * time.Minute)) {
@@ -127,7 +128,7 @@ func containerImagesOf(images []proto.SBOMImage) []store.ContainerImage {
 	for _, im := range images {
 		row := store.ContainerImage{Engine: im.Engine, EngineUser: im.EngineUser, ImageID: im.ID, Names: im.Names, Containers: im.Containers,
 			Incomplete: im.Incomplete, Changed: im.Changed,
-			Content: store.ContainerImageContent{OSID: im.OSID, OSVersion: im.OSVersion, OSName: im.OSName, Packages: im.Packages, Components: im.Components}}
+			Content: store.ContainerImageContent{OSID: im.OSID, OSVersion: im.OSVersion, OSName: im.OSName, Architecture: im.Architecture, Packages: im.Packages, Components: im.Components}}
 		if !im.ReadAt.IsZero() {
 			row.ReadAt = &im.ReadAt
 		}
@@ -159,7 +160,7 @@ type imageLookupPackage struct {
 }
 
 func lookupImage(c store.ContainerImageContent) imageLookup {
-	l := imageLookup{contentID: c.ID, source: distroSourceOf(c.OSID, c.OSVersion, ""), osPackages: len(c.Packages) > 0}
+	l := imageLookup{contentID: c.ID, source: distroSourceOf(c.OSID, c.OSVersion, c.Architecture), osPackages: len(c.Packages) > 0}
 	if l.source.release != "" || l.source.epel != "" {
 		apps := make([]proto.InstalledApp, 0, len(c.Packages))
 		for _, p := range c.Packages {
@@ -245,6 +246,17 @@ type containerImageEndpoint struct {
 	Online     bool     `json:"online"`
 	Engine     string   `json:"engine,omitempty"`
 	Containers []string `json:"containers"`
+	// Emulated: the image is built for another kind of processor than the
+	// endpoint has, so its containers run translated, and slower.
+	Emulated bool `json:"emulated,omitempty"`
+}
+
+// emulated reports whether an image for one architecture needs translating on
+// another. 32-bit images of the same family run as they are.
+func emulated(image, host string) bool {
+	family := map[string]string{"amd64": "x86", "386": "x86", "arm64": "arm", "arm": "arm"}
+	of, on := family[image], family[host]
+	return of != "" && on != "" && of != on
 }
 
 // containerImageRow is an image and who runs it. Endpoints that report
@@ -260,9 +272,12 @@ type containerImageRow struct {
 	Names      []string                 `json:"names"`
 	Endpoints  []containerImageEndpoint `json:"endpoints"`
 	// OS is the image's own distribution; empty when it has none.
-	OS         string `json:"os,omitempty"`
-	Packages   int    `json:"packages"`   // the distribution's
-	Components int    `json:"components"` // language packages no distribution package owns
+	OS string `json:"os,omitempty"`
+	// Architecture is what the image was built for: amd64, arm64. Empty until
+	// its endpoints have agent 1.15.0.
+	Architecture string `json:"architecture,omitempty"`
+	Packages     int    `json:"packages"`   // the distribution's
+	Components   int    `json:"components"` // language packages no distribution package owns
 	// Coverage is "complete" when everything in the image was read and looked
 	// up, "partial" when not (Notes say what is missing), and "pending" until
 	// the next vulnerability scan. Only a complete image without
@@ -423,7 +438,7 @@ func (s *Server) listContainerImages(ctx context.Context, agentID string) (conta
 			support, _ := s.osSupportFor(im.Content.OSID, im.Content.OSVersion, now)
 			coverage, notes := imageCoverage(im, support)
 			resp.Images = append(resp.Images, containerImageRow{ID: im.ID, ImageID: im.ImageID, EngineUser: im.EngineUser, Names: []string{},
-				Endpoints: []containerImageEndpoint{}, OS: cmp.Or(im.Content.OSName, strings.TrimSpace(im.Content.OSID+" "+im.Content.OSVersion)),
+				Endpoints: []containerImageEndpoint{}, OS: cmp.Or(im.Content.OSName, strings.TrimSpace(im.Content.OSID+" "+im.Content.OSVersion)), Architecture: im.Content.Architecture,
 				Packages: im.Content.PackageCount, Components: im.Content.ComponentCount, Coverage: coverage, Notes: notes,
 				Severities: map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0, "unknown": 0},
 				ReadAt:     im.ReadAt, MatchedAt: im.Content.MatchedAt, contentID: im.ContentID})
@@ -439,7 +454,7 @@ func (s *Server) listContainerImages(ctx context.Context, agentID string) (conta
 		if im.ReadAt != nil && (row.ReadAt == nil || im.ReadAt.After(*row.ReadAt)) {
 			row.ReadAt = im.ReadAt
 		}
-		row.Endpoints = append(row.Endpoints, containerImageEndpoint{AgentID: agent.AgentID, Hostname: agent.Hostname, Online: agent.Online,
+		row.Endpoints = append(row.Endpoints, containerImageEndpoint{AgentID: agent.AgentID, Hostname: agent.Hostname, Online: agent.Online, Emulated: emulated(im.Content.Architecture, agent.Arch),
 			Engine: im.Engine, Containers: nonNil(im.Containers)})
 	}
 	counts, err := s.store.CountImageVulnerabilities(ctx, contents)

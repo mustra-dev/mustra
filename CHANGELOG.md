@@ -9,6 +9,9 @@ rather than a page that can drift from it.
 ### Added
 - **Sign-ins on Linux systems without journald**, such as Alpine, in Live Activity and for detection rules (agent
   1.15.0). They are read from `/var/log/auth.log`, `secure`, `syslog` or `messages`, whichever there is first.
+- **The architecture of container images** (agent 1.15.0). Containers shows what each image was built for and which
+  endpoints run it emulated, and arm64 images of Oracle Linux are matched with the arm64 advisories. After the update an
+  agent reads each image once more.
 
 ## 1.19.0 — 2026-12-29
 

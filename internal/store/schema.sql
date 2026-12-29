@@ -4063,6 +4063,8 @@ ALTER TABLE container_image_vulnerabilities ADD COLUMN IF NOT EXISTS fixed_versi
 ALTER TABLE container_image_contents ADD COLUMN IF NOT EXISTS unmatched_reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE container_image_contents ADD COLUMN IF NOT EXISTS epel_unmatched TEXT NOT NULL DEFAULT '';
 ALTER TABLE container_image_contents ADD COLUMN IF NOT EXISTS other_vendors TEXT NOT NULL DEFAULT '';
+-- What the image was built for (amd64, arm64); empty from agents before 1.15.0.
+ALTER TABLE container_image_contents ADD COLUMN IF NOT EXISTS architecture TEXT NOT NULL DEFAULT '';
 -- What has been announced about images, as vuln_alerts is for endpoints. The
 -- key is one of an image's names or its ID (internal/server/image_alerts.go).
 -- A row without a vuln_id says that the image is known, and tier_rank then

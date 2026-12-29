@@ -2443,7 +2443,7 @@ var respExamples = map[string]string{
 			{"distribution": "debian", "name": "libexample1", "version": "2.1-3", "vulns": 1, "image_ids": [41]}
 		],
 		"images": [
-			{"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"}
+			{"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "architecture": "amd64", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"}
 		],
 		"more_image_components": false
 	}`,
@@ -2482,12 +2482,12 @@ var respExamples = map[string]string{
 	}`,
 	"GET /api/containers/images": `{
 		"images": [
-			{"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"}
+			{"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "architecture": "amd64", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"}
 		],
 		"reporting": 1
 	}`,
 	"GET /api/containers/images/{id}": `{
-		"image": {"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"},
+		"image": {"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "architecture": "amd64", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"},
 		"vulnerabilities": [
 			{"vuln_id": "GHSA-0000-0000-0000", "ecosystem": "npm", "package": "example-parser", "version": "1.4.0", "severity": "high", "summary": "Prototype pollution in example-parser", "cve_ids": ["CVE-2026-0001"], "fixed_version": "1.4.2", "suppressed": false},
 			{"vuln_id": "DEBIAN-CVE-2026-0002", "package": "libexample1", "version": "2.1-3", "severity": "low", "cve_ids": ["CVE-2026-0002"], "suppressed": true, "suppressed_reason": "Debian: no advisory — Minor issue"}

@@ -310,7 +310,7 @@ func fakeImageEngine(t *testing.T, user string, images ...fakeImage) (containerE
 		}
 		for _, im := range images {
 			if r.URL.Path == "/images/sha256:"+im.id+"/json" {
-				_ = json.NewEncoder(w).Encode(map[string]any{"Os": im.os, "Size": im.size})
+				_ = json.NewEncoder(w).Encode(map[string]any{"Os": im.os, "Architecture": "arm64", "Size": im.size})
 				return
 			}
 			for _, c := range im.container {
@@ -366,7 +366,7 @@ func TestImagesAreReadOnce(t *testing.T) {
 	if len(got) != 5 {
 		t.Fatalf("%d images", len(got))
 	}
-	if a := got["a"]; len(a.Packages) != 2 || a.Incomplete != "" || a.Changed || strings.Join(a.Containers, " ") != "111 222" || a.Names[0] != "app:a" {
+	if a := got["a"]; len(a.Packages) != 2 || a.Incomplete != "" || a.Changed || a.Architecture != "arm64" || strings.Join(a.Containers, " ") != "111 222" || a.Names[0] != "app:a" {
 		t.Errorf("a: %+v", a)
 	}
 	if got["b"].Incomplete == "" || got["c"].Incomplete == "" || got["d"].Incomplete == "" {
@@ -380,7 +380,7 @@ func TestImagesAreReadOnce(t *testing.T) {
 	}
 	// Again: only what went wrong is read again, by an agent that restarted.
 	again := &imageScanner{dir: s.dir, logger: s.logger, engines: s.engines}
-	if a := scanImages(t, again, false)["a"]; len(a.Packages) != 2 {
+	if a := scanImages(t, again, false)["a"]; len(a.Packages) != 2 || a.Architecture != "arm64" {
 		t.Errorf("remembered: %+v", a)
 	}
 	if hostReads[c2] != 1 || hostReads[c4] != 2 {

@@ -1022,6 +1022,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.containerImageEndpoint": {
 		Doc: "containerImageEndpoint is an endpoint that runs containers of an image.",
+		Fields: map[string]string{
+			"Emulated": "Emulated: the image is built for another kind of processor than the endpoint has, so its containers run translated, and slower.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.containerImageFinding": {
 		Doc: "containerImageFinding is a known vulnerability of a package in an image.",
@@ -1033,17 +1036,18 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.containerImageRow": {
 		Doc: "containerImageRow is an image and who runs it. Endpoints that report different contents for one image are listed apart.",
 		Fields: map[string]string{
-			"Components": "language packages no distribution package owns",
-			"Coverage":   "Coverage is \"complete\" when everything in the image was read and looked up, \"partial\" when not (Notes say what is missing), and \"pending\" until the next vulnerability scan. Only a complete image without vulnerabilities has none that are known.",
-			"EngineUser": "EngineUser is whose own engine it runs on; what that engine says is the user's word. Empty for the host's.",
-			"ID":         "ID names this row in GET /api/containers/images/{id}.",
-			"ImageID":    "ImageID is the engine's, sha256:<hex>.",
-			"MatchedAt":  "MatchedAt is when the vulnerability scan last looked it up.",
-			"Notes":      "Coverage is \"complete\" when everything in the image was read and looked up, \"partial\" when not (Notes say what is missing), and \"pending\" until the next vulnerability scan. Only a complete image without vulnerabilities has none that are known.",
-			"OS":         "OS is the image's own distribution; empty when it has none.",
-			"Packages":   "the distribution's",
-			"Severities": "Severities counts the open vulnerabilities (critical, high, medium, low, unknown), one in several packages once.",
-			"Suppressed": "Suppressed counts those the distribution says need no action.",
+			"Architecture": "Architecture is what the image was built for: amd64, arm64. Empty until its endpoints have agent 1.15.0.",
+			"Components":   "language packages no distribution package owns",
+			"Coverage":     "Coverage is \"complete\" when everything in the image was read and looked up, \"partial\" when not (Notes say what is missing), and \"pending\" until the next vulnerability scan. Only a complete image without vulnerabilities has none that are known.",
+			"EngineUser":   "EngineUser is whose own engine it runs on; what that engine says is the user's word. Empty for the host's.",
+			"ID":           "ID names this row in GET /api/containers/images/{id}.",
+			"ImageID":      "ImageID is the engine's, sha256:<hex>.",
+			"MatchedAt":    "MatchedAt is when the vulnerability scan last looked it up.",
+			"Notes":        "Coverage is \"complete\" when everything in the image was read and looked up, \"partial\" when not (Notes say what is missing), and \"pending\" until the next vulnerability scan. Only a complete image without vulnerabilities has none that are known.",
+			"OS":           "OS is the image's own distribution; empty when it has none.",
+			"Packages":     "the distribution's",
+			"Severities":   "Severities counts the open vulnerabilities (critical, high, medium, low, unknown), one in several packages once.",
+			"Suppressed":   "Suppressed counts those the distribution says need no action.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.containerImagesResponse": {

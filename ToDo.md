@@ -19,7 +19,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Software bill of materials
 
 - [ ] Match packages of the distributions left out so far, which are marked as not matched: Amazon Linux 2 (support ended 2026-06-30, and its advisories are spread over dozens of repositories) and CentOS Stream (publishes no advisories; nothing states fixed versions for its own builds). Packages of other vendors (Docker, Microsoft, …) are named but not matched.
-- [ ] Report the architecture of container images. Oracle Linux images are matched with the x86_64 advisories; for a few module packages the arm64 build has another number.
 - [ ] Run a live scan on real Windows and macOS endpoints (default roots, background priority, the network-drive check); only Linux was exercised end to end.
 - [ ] Check on real Windows and macOS endpoints that the copies the operating system manages are recognised (TrustedInstaller's files, the sealed system volume).
 
