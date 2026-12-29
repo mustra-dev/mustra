@@ -147,10 +147,9 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Declarative device management (the `DeclarativeManagement` check-in is refused today) and status channel reporting.
 - [ ] Apps and books from Apple Business Manager (VPP): the content token, licences, `InstallApplication`.
 - [ ] Android Enterprise and ChromeOS management.
-- [ ] Bootstrap token escrow (`SetBootstrapToken`/`GetBootstrapToken`), and with it macOS software updates through this MDM rather than Fleet (`ScheduleOSUpdate`, `AvailableOSUpdates`).
-- [ ] The macOS user channel (`UserAuthenticate` answers 410 today) and per-user profiles.
-- [ ] Test against a real Mac and Apple's real APNs, identity renewal above all: it was all tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
-- [ ] Rotate the MDM CA (issue identities from a new CA while the old one is still trusted).
+- [ ] macOS updates through this MDM on macOS 27 and later: Apple removed the update commands there, and its replacement (`com.apple.configuration.softwareupdate.enforcement.specific`) needs declarative device management first.
+- [ ] Network and mobile accounts in the macOS user channel: `UserAuthenticate` answers 410, because mustra has no directory to check their password against.
+- [ ] Test against a real Mac and Apple's real APNs, identity renewal, the bootstrap token, macOS updates, the user channel and moving to a new MDM CA above all: it was all tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
 
 ## Network surveys (Discover)
 

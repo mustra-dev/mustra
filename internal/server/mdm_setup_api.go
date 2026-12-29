@@ -53,6 +53,10 @@ const (
 func mdmPayloadAAD(uuid string) string { return "mdm_command/payload/" + uuid }
 func mdmPINAAD(uuid string) string     { return "mdm_command/pin/" + uuid }
 
+// mdmBootstrapAAD ties a bootstrap token to its Mac: moved to another
+// device's row it does not open.
+func mdmBootstrapAAD(udid string) string { return "mdm_device/bootstrap_token/" + udid }
+
 var errMDMNoVault = errors.New("Apple MDM keeps its private keys in the credential vault, and none is configured (MUSTRA_CREDENTIAL_ENCRYPTION_KEY)")
 
 // mdmSeal seals a secret, refusing rather than storing it plain.
@@ -70,17 +74,28 @@ func (s *Server) mdmOpen(aad, stored string) (string, error) {
 	return openWith(s.vault, aad, stored)
 }
 
-// mdmCA returns the MDM CA; with its key only when withKey.
-func (s *Server) mdmCA(cfg *store.MDMConfig, withKey bool) (*mdm.CA, error) {
-	if cfg.CACertPEM == "" {
-		return nil, errors.New("no MDM CA has been created")
+// mdmTrustedCAs are the CAs a device identity may come from: the current
+// one and, until it is retired, the one before it.
+func mdmTrustedCAs(cfg *store.MDMConfig) ([]*x509.Certificate, error) {
+	cert, err := mdm.ParseCertPEM(cfg.CACertPEM)
+	if err != nil {
+		return nil, err
 	}
-	if !withKey {
-		cert, err := mdm.ParseCertPEM(cfg.CACertPEM)
+	out := []*x509.Certificate{cert}
+	if cfg.OldCACertPEM != "" {
+		old, err := mdm.ParseCertPEM(cfg.OldCACertPEM)
 		if err != nil {
 			return nil, err
 		}
-		return &mdm.CA{Cert: cert}, nil
+		out = append(out, old)
+	}
+	return out, nil
+}
+
+// mdmCA returns the CA identities are issued from, with its key.
+func (s *Server) mdmCA(cfg *store.MDMConfig) (*mdm.CA, error) {
+	if cfg.CACertPEM == "" {
+		return nil, errors.New("no MDM CA has been created")
 	}
 	keyPEM, err := s.mdmOpen(mdmAADCAKey, cfg.CAKeySealed)
 	if err != nil {
@@ -163,8 +178,10 @@ type mdmSettingsResponse struct {
 	// waiting for its signed certificate.
 	PendingCSR string          `json:"pending_csr,omitempty"`
 	CA         *mdmCertSummary `json:"ca,omitempty"`
-	Signing    *mdmCertSummary `json:"signing,omitempty"`
-	Devices    int             `json:"devices"`
+	// Rotation is present while the CA before this one is still trusted.
+	Rotation *mdmCARotation  `json:"ca_rotation,omitempty"`
+	Signing  *mdmCertSummary `json:"signing,omitempty"`
+	Devices  int             `json:"devices"`
 	// CanChange says whether the caller may change the setup
 	// (integrations.manage, or an administrator).
 	CanChange bool `json:"can_change"`
@@ -184,6 +201,9 @@ func (s *Server) mdmSettingsView(ctx context.Context) (*mdmSettingsResponse, err
 		v.Missing = []string{}
 	}
 	v.Active = v.Enabled && v.Ready
+	if v.Rotation, err = s.mdmCARotationView(ctx, cfg); err != nil {
+		return nil, err
+	}
 	if base, err := s.agentPublicURL(ctx); err == nil {
 		v.CheckInURL, v.ServerURL = base+"/mdm/checkin", base+"/mdm/connect"
 	}
@@ -456,10 +476,10 @@ func (s *Server) handleMDMCreateCA(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// Replacing the CA would cut off every enrolled Mac at once, since
-	// their identities chain to it; there is no route that does that.
+	// Overwriting the CA would cut off every enrolled Mac at once, since
+	// their identities chain to it. Rotating it (mdm_ca.go) does not.
 	if cfg.CACertPEM != "" {
-		http.Error(w, "the MDM CA already exists", http.StatusConflict)
+		http.Error(w, "the MDM CA already exists; replace it with POST /api/mdm/ca/rotate", http.StatusConflict)
 		return
 	}
 	certPEM, keyPEM, err := mdm.NewCA(cfg.Organization)

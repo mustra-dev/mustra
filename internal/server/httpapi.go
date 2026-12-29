@@ -1027,6 +1027,8 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("POST /api/mdm/push-csr", perm(auth.PermSettingsManage, hf(s.handleMDMPushCSR)))
 	protected.Handle("POST /api/mdm/push-certificate", perm(auth.PermSettingsManage, hf(s.handleMDMPushCert)))
 	protected.Handle("POST /api/mdm/ca", perm(auth.PermSettingsManage, hf(s.handleMDMCreateCA)))
+	protected.Handle("POST /api/mdm/ca/rotate", perm(auth.PermSettingsManage, hf(s.handleMDMRotateCA)))
+	protected.Handle("POST /api/mdm/ca/retire", perm(auth.PermSettingsManage, hf(s.handleMDMRetireCA)))
 	protected.Handle("PUT /api/mdm/signing-identity", perm(auth.PermSettingsManage, hf(s.handleMDMSetSigning)))
 	protected.Handle("DELETE /api/mdm/signing-identity", perm(auth.PermSettingsManage, hf(s.handleMDMClearSigning)))
 	protected.Handle("GET /api/mdm/enroll-tokens", perm(auth.PermDeployManage, hf(s.handleListMDMEnrollTokens)))

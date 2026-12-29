@@ -493,6 +493,8 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/mdm/push-csr":                               {Body: mdmPushCSRRequest{}, Resp: mdmPushCSRResponse{}, Errors: []int{400, 403, 500, 503}},
 	"POST /api/mdm/push-certificate":                       {Body: mdmPushCertRequest{}, Resp: mdmSettingsResponse{}, Errors: []int{400, 403, 409, 500, 503}},
 	"POST /api/mdm/ca":                                     {NoBody: true, Resp: mdmSettingsResponse{}, Errors: []int{403, 409, 500, 503}},
+	"POST /api/mdm/ca/rotate":                              {NoBody: true, Resp: mdmSettingsResponse{}, Errors: []int{403, 409, 500, 503}},
+	"POST /api/mdm/ca/retire":                              {Body: mdmRetireCARequest{}, Resp: mdmSettingsResponse{}, Errors: []int{400, 403, 409, 500, 503}},
 	"PUT /api/mdm/signing-identity":                        {Body: mdmSigningRequest{}, Resp: mdmSettingsResponse{}, Errors: []int{400, 403, 500, 503}},
 	"DELETE /api/mdm/signing-identity":                     {Resp: mdmSettingsResponse{}, Errors: []int{403, 500}},
 	"GET /api/mdm/enroll-tokens":                           {Resp: mdmEnrollTokensResponse{}, Errors: []int{500}},

@@ -2752,11 +2752,12 @@ and read only by someone allowed to read recovery keys. What the Mac reports
 (device and security information, its apps and profiles) is kept on its
 record and shown on its page.
 
-The four queries and the two profile commands can also go to **several Macs**
-at once, chosen or by computer group, 200 at most. That is an allow-list:
-restart, lock, erase and any command added later stay one Mac at a time. A
-deleted group, or one without an enrolled Mac, is refused rather than read
-as every Mac, and each Mac is checked, audited and answered for on its own.
+The four queries, the two profile commands and the questions about macOS
+updates can also go to **several Macs** at once, chosen or by computer
+group, 200 at most. That is an allow-list: installing an update, restart,
+lock, erase and any command added later stay one Mac at a time. A deleted
+group, or one without an enrolled Mac, is refused rather than read as every
+Mac, and each Mac is checked, audited and answered for on its own.
 
 **Identities are renewed** before they expire. From 60 days out the server
 sends the Mac its enrollment profile again with a new certificate, whose key
@@ -2764,6 +2765,31 @@ is made when the Mac fetches the command and is not kept. The old identity
 stays good until the Mac has used the new one, and for a day after, so a
 renewal that fails or is never fetched changes nothing. The Guide lists the
 Macs whose identity is within 30 days of expiring.
+
+**Replacing the MDM CA** uses the same renewal. The new CA issues every
+identity from then on while the old one stays trusted, and the renewal loop
+moves the Macs over. The old CA goes only when somebody retires it naming
+how many Macs that cuts off; if the number is no longer right, nothing
+happens.
+
+**The bootstrap token** lets a Mac authorise what would otherwise need the
+password of a user who owns the disk. The Mac makes it and hands it over;
+mustra seals it in the vault under that Mac's identifier and returns it only
+to the Mac whose identity signed the request. No console answer, log line or
+audit entry holds it.
+
+**macOS updates** go to one Mac at a time, only for an update that Mac has
+listed, with the install action chosen by whoever sends it. The Mac's
+acknowledgement means it accepted the command; the update counts as installed
+once the Mac reports the new version. Apple's update commands work on macOS
+11 to 26 and were removed in 27, where the server refuses them and says why.
+
+**The user channel** is a second connection a Mac opens for the local user
+who enrolled it. Its users, commands and reported profiles are kept apart
+from the Mac's: it takes profile commands only, a command for a user the Mac
+has not named is refused rather than sent to the Mac, and what a user has
+installed never counts as installed on the Mac. Accounts from a directory are
+declined, since mustra has none to check their password against.
 
 **The profile library** remembers who changed a profile and which settings
 changed, by name and never by value. It works out which version a Mac has

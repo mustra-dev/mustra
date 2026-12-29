@@ -179,9 +179,10 @@ var (
 )
 
 // VerifyRequest authenticates a check-in or command report and returns the
-// device identity certificate that vouches for it. sigHeader is the
+// device identity certificate that vouches for it. cas are the CAs trusted
+// at the moment: two while the CA is being replaced. sigHeader is the
 // Mdm-Signature header's value; peerCerts the TLS client chain, if any.
-func VerifyRequest(ca *x509.Certificate, body []byte, sigHeader string, peerCerts []*x509.Certificate, now time.Time) (*x509.Certificate, error) {
+func VerifyRequest(cas []*x509.Certificate, body []byte, sigHeader string, peerCerts []*x509.Certificate, now time.Time) (*x509.Certificate, error) {
 	var leaf *x509.Certificate
 	switch {
 	case strings.TrimSpace(sigHeader) != "":
@@ -210,24 +211,26 @@ func VerifyRequest(ca *x509.Certificate, body []byte, sigHeader string, peerCert
 	default:
 		return nil, ErrNoIdentity
 	}
-	if err := VerifyIdentityCert(ca, leaf, now); err != nil {
+	if err := VerifyIdentityCert(cas, leaf, now); err != nil {
 		return nil, err
 	}
 	return leaf, nil
 }
 
-// VerifyIdentityCert checks a device certificate against the MDM CA.
-func VerifyIdentityCert(ca, leaf *x509.Certificate, now time.Time) error {
-	if ca == nil || leaf == nil {
+// VerifyIdentityCert checks a device certificate against the MDM CAs.
+func VerifyIdentityCert(cas []*x509.Certificate, leaf *x509.Certificate, now time.Time) error {
+	if len(cas) == 0 || leaf == nil {
 		return ErrUntrustedCert
 	}
 	// Only an end-entity issued for client authentication is a device;
 	// the CA's own certificate verifies against itself and is not one.
-	if leaf.IsCA || leaf.Equal(ca) || !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageClientAuth) {
+	if leaf.IsCA || slices.ContainsFunc(cas, leaf.Equal) || !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageClientAuth) {
 		return ErrUntrustedCert
 	}
 	roots := x509.NewCertPool()
-	roots.AddCert(ca)
+	for _, ca := range cas {
+		roots.AddCert(ca)
+	}
 	if _, err := leaf.Verify(x509.VerifyOptions{
 		Roots:       roots,
 		CurrentTime: now,

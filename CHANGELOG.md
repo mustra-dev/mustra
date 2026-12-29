@@ -4,6 +4,27 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+Server only: none of this needs a new agent. The server updates its database itself on start.
+
+### Added
+- **Bootstrap tokens** in Apple MDM. mustra keeps the token a Mac sends it, sealed in the credential vault, and gives
+  it back only to that Mac, so the Mac can authorise a macOS update without somebody typing a password. The console
+  shows whether one is held and since when, never the token. Macs enrolled before this start sending theirs after
+  their identity is renewed (**Renew identity** does it now).
+- **macOS updates** in Apple MDM, for Macs on macOS 11 to 26: see what a Mac offers, choose an update and what the Mac
+  should do with it, and follow it until the Mac reports the new version. One Mac at a time. Apple removed these
+  commands in macOS 27; the console says so on such a Mac.
+- **Profiles for one user** in Apple MDM. The local user who enrolled the Mac is listed on its page and can be sent
+  profiles of their own. Macs enrolled before this must be enrolled again for it; macOS does not let it be added.
+- **Replacing the MDM CA** without enrolling every Mac again. The old CA stays trusted while the Macs move to the new
+  one; Setup lists those still on it, and retiring it says how many it would cut off.
+
+### Fixed
+- A Mac's page showed "Bootstrap token escrowed" from a value that means something else. It now shows whether mustra
+  holds the token, and separately whether the Mac lets it authorise updates.
+
 ## 1.17.0 — 2026-12-29
 
 Server 1.17.0 and agents 1.12.0. Update the server first, then agents when it suits you; each item says what

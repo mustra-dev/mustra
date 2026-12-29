@@ -3531,6 +3531,18 @@ CREATE INDEX IF NOT EXISTS idx_mdm_identities_udid ON mdm_identities (udid) WHER
 ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS renews TEXT NOT NULL DEFAULT '';
 ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS retire_at TIMESTAMPTZ;
 ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS base_url TEXT NOT NULL DEFAULT '';
+-- ca is the fingerprint of the CA that issued the identity ('' for one
+-- issued before it was recorded, until the CA is first rotated).
+-- bootstrap_token and user_channel say which server capabilities the
+-- enrollment profile carrying the identity announced: a Mac refuses an
+-- update that adds or removes the user channel, so a renewal repeats it.
+ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS ca TEXT NOT NULL DEFAULT '';
+ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS bootstrap_token BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS user_channel BOOLEAN NOT NULL DEFAULT false;
+-- The CA before the current one, trusted until somebody retires it. Its key
+-- is not kept: nothing is issued from it any more.
+ALTER TABLE mdm_config ADD COLUMN IF NOT EXISTS old_ca_cert_pem TEXT NOT NULL DEFAULT '';
+ALTER TABLE mdm_config ADD COLUMN IF NOT EXISTS ca_rotated_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS mdm_devices (
     udid             TEXT PRIMARY KEY,
@@ -3563,6 +3575,32 @@ CREATE TABLE IF NOT EXISTS mdm_devices (
     profiles_at      TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_mdm_devices_agent ON mdm_devices (agent_id) WHERE agent_id <> '';
+-- The bootstrap token the Mac escrowed, sealed by the vault, and what it
+-- last said about software updates.
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS bootstrap_token_sealed TEXT NOT NULL DEFAULT '';
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS bootstrap_token_at TIMESTAMPTZ;
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS os_updates JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS os_updates_at TIMESTAMPTZ;
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS os_update_status JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS os_update_status_at TIMESTAMPTZ;
+
+-- The macOS user channel: the local users a Mac opened one for, each with
+-- its own push credentials and profiles, kept apart from the Mac's own.
+CREATE TABLE IF NOT EXISTS mdm_users (
+    udid            TEXT NOT NULL REFERENCES mdm_devices(udid) ON DELETE CASCADE,
+    user_id         TEXT NOT NULL,
+    short_name      TEXT NOT NULL DEFAULT '',
+    long_name       TEXT NOT NULL DEFAULT '',
+    push_token      BYTEA NOT NULL,
+    push_magic      TEXT NOT NULL,
+    since           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_push_at    TIMESTAMPTZ,
+    last_push_error TEXT NOT NULL DEFAULT '',
+    profiles        JSONB NOT NULL DEFAULT '[]',
+    profiles_at     TIMESTAMPTZ,
+    PRIMARY KEY (udid, user_id)
+);
 
 -- The per-device command queue. state: queued | sent | acknowledged | error
 -- | format_error | not_now | cancelled | expired (internal/mdm/queue.go).
@@ -3592,6 +3630,8 @@ CREATE INDEX IF NOT EXISTS idx_mdm_commands_udid ON mdm_commands (udid, created_
 CREATE INDEX IF NOT EXISTS idx_mdm_commands_pending ON mdm_commands (udid, created_at) WHERE state IN ('queued', 'sent', 'not_now');
 -- Which version of a library profile an InstallProfile carried.
 ALTER TABLE mdm_commands ADD COLUMN IF NOT EXISTS profile_sha256 TEXT NOT NULL DEFAULT '';
+-- The user whose channel the command goes to; '' for the Mac itself.
+ALTER TABLE mdm_commands ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT '';
 
 -- The profile library: configuration profiles InstallProfile sends. A
 -- profile can hold Wi-Fi passwords and certificates, so reading one takes
