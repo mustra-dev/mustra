@@ -4,10 +4,11 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.14.0 — 2026-12-29
 
-A server update only; no agent update is needed. To let ServiceNow tickets move their items, add four
-lines to your business rule (see the Triage guide).
+Server 1.14.0; agents stay on 1.9.0, and no agent update is needed. The server updates its database
+itself on start. To let ServiceNow tickets move their items, add four lines to your business rule (see
+the Triage guide).
 
 ### Added
 - **Scheduled YARA scans.** Run a scan once, daily or weekly on chosen endpoints, groups or every endpoint
