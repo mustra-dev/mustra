@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -16,7 +17,8 @@ import (
 
 const (
 	// mdmForgetDDM resets a device's declarative state (mdm_devices).
-	mdmForgetDDM = `ddm_on_at = NULL, ddm_status = '{}', ddm_status_at = NULL, ddm_fetched_token = '', ddm_want_token = ''`
+	mdmForgetDDM = `ddm_on_at = NULL, ddm_status = '{}', ddm_status_at = NULL, ddm_fetched_token = '', ddm_want_token = '',
+	ddm_settings = NULL, ddm_settings_by = '', ddm_settings_at = NULL`
 	// mdmEndUpdate ends an update nobody withdrew or replaced: the
 	// enrollment it was for is over (mdm_os_updates).
 	mdmEndUpdate = `ended_at = now(), outcome = CASE WHEN noted = 'installed' THEN 'installed' ELSE 'withdrawn' END`
@@ -43,9 +45,47 @@ func (u *MDMOSUpdate) Declared() mdm.DeclaredUpdate {
 	return mdm.DeclaredUpdate{ID: u.ID, Version: u.TargetVersion, Build: u.TargetBuild, Deadline: u.Deadline, DetailsURL: u.DetailsURL, CreatedAt: u.CreatedAt}
 }
 
+// ErrMDMDeadlineChanged says another deadline was set or withdrawn between
+// reading a Mac's deadline and replacing it.
+var ErrMDMDeadlineChanged = errors.New("this Mac's deadline was changed a moment ago; look at it again")
+
 // DeclareMDMOSUpdate makes u the update its Mac is told to install, in
-// place of the one before.
-func (s *Store) DeclareMDMOSUpdate(ctx context.Context, u MDMOSUpdate) error {
+// place of the one with the ID replaces ("" when there is none).
+func (s *Store) DeclareMDMOSUpdate(ctx context.Context, u MDMOSUpdate, replaces string) error {
+	return s.changeMDMDeclarations(ctx, u.UDID, func(tx pgx.Tx) error {
+		var current string
+		err := tx.QueryRow(ctx, `SELECT id FROM mdm_os_updates WHERE udid = $1 AND ended_at IS NULL`, u.UDID).Scan(&current)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("declare mdm os update: %w", err)
+		}
+		if current != replaces {
+			return ErrMDMDeadlineChanged
+		}
+		if _, err := endMDMOSUpdate(ctx, tx, u.UDID, mdm.UpdateReplaced, u.RequestedBy); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO mdm_os_updates (id, udid, target_version, target_build, deadline, details_url, requested_by, approval_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, u.ID, u.UDID, u.TargetVersion, u.TargetBuild, u.Deadline, u.DetailsURL, u.RequestedBy, u.ApprovalID); err != nil {
+			return fmt.Errorf("declare mdm os update: %w", err)
+		}
+		return nil
+	})
+}
+
+// SetMDMUpdateSettings makes set the software update settings a Mac is
+// told; nil takes them back.
+func (s *Store) SetMDMUpdateSettings(ctx context.Context, udid string, set *mdm.UpdateSettings, by string) error {
+	return s.changeMDMDeclarations(ctx, udid, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE mdm_devices SET ddm_settings = $2, ddm_settings_by = $3, ddm_settings_at = now() WHERE udid = $1`, udid, set, by); err != nil {
+			return fmt.Errorf("set mdm update settings: %w", err)
+		}
+		return nil
+	})
+}
+
+// changeMDMDeclarations makes one change to what an enrolled Mac is told,
+// and records which set of declarations it should have after it.
+func (s *Store) changeMDMDeclarations(ctx context.Context, udid string, change func(pgx.Tx) error) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -53,31 +93,47 @@ func (s *Store) DeclareMDMOSUpdate(ctx context.Context, u MDMOSUpdate) error {
 	defer tx.Rollback(ctx)
 	// The device's row makes two requests for one Mac take turns, and an
 	// enrollment that ends meanwhile leaves nothing declared.
-	var enrolled bool
-	err = tx.QueryRow(ctx, `SELECT enrolled FROM mdm_devices WHERE udid = $1 FOR UPDATE`, u.UDID).Scan(&enrolled)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("declare mdm os update: %w", err)
+	enrolled, err := lockMDMDevice(ctx, tx, udid)
+	if err != nil {
+		return err
 	}
 	if !enrolled {
 		return errors.New("this Mac is not enrolled any more")
 	}
-	if _, err := endMDMOSUpdate(ctx, tx, u.UDID, mdm.UpdateReplaced, u.RequestedBy); err != nil {
+	if err := change(tx); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO mdm_os_updates (id, udid, target_version, target_build, deadline, details_url, requested_by, approval_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, u.ID, u.UDID, u.TargetVersion, u.TargetBuild, u.Deadline, u.DetailsURL, u.RequestedBy, u.ApprovalID); err != nil {
-		return fmt.Errorf("declare mdm os update: %w", err)
-	}
-	d := u.Declared()
-	if err := wantMDMDeclarations(ctx, tx, u.UDID, &d); err != nil {
+	if err := wantMDMDeclarations(ctx, tx, udid); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
 
-// wantMDMDeclarations records which set of declarations the Mac should have.
-func wantMDMDeclarations(ctx context.Context, tx pgx.Tx, udid string, u *mdm.DeclaredUpdate) error {
-	if _, err := tx.Exec(ctx, `UPDATE mdm_devices SET ddm_want_token = $2 WHERE udid = $1`, udid, mdm.Declarations(u).Token()); err != nil {
+func lockMDMDevice(ctx context.Context, tx pgx.Tx, udid string) (enrolled bool, err error) {
+	err = tx.QueryRow(ctx, `SELECT enrolled FROM mdm_devices WHERE udid = $1 FOR UPDATE`, udid).Scan(&enrolled)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("lock mdm device: %w", err)
+	}
+	return enrolled, nil
+}
+
+// wantMDMDeclarations records which set of declarations the Mac should
+// have, from what it is told now. The device's row must be locked.
+func wantMDMDeclarations(ctx context.Context, tx pgx.Tx, udid string) error {
+	var settings *mdm.UpdateSettings
+	if err := tx.QueryRow(ctx, `SELECT ddm_settings FROM mdm_devices WHERE udid = $1`, udid).Scan(&settings); err != nil {
+		return fmt.Errorf("want mdm declarations: %w", err)
+	}
+	list, err := queryMDMOSUpdates(ctx, tx, ` WHERE udid = $1 AND ended_at IS NULL`, udid)
+	if err != nil {
+		return err
+	}
+	var u *mdm.DeclaredUpdate
+	if len(list) > 0 {
+		d := list[0].Declared()
+		u = &d
+	}
+	if _, err := tx.Exec(ctx, `UPDATE mdm_devices SET ddm_want_token = $2 WHERE udid = $1`, udid, mdm.Declarations(u, settings).Token()); err != nil {
 		return fmt.Errorf("want mdm declarations: %w", err)
 	}
 	return nil
@@ -100,22 +156,30 @@ func (s *Store) WithdrawMDMOSUpdate(ctx context.Context, udid, by string) (bool,
 		return false, err
 	}
 	defer tx.Rollback(ctx)
-	// First, for its lock on the device's row (see DeclareMDMOSUpdate).
-	if err := wantMDMDeclarations(ctx, tx, udid, nil); err != nil {
+	if _, err := lockMDMDevice(ctx, tx, udid); err != nil {
 		return false, err
 	}
 	ok, err := endMDMOSUpdate(ctx, tx, udid, mdm.UpdateWithdrawn, by)
 	if err != nil || !ok {
 		return false, err
 	}
-	return ok, tx.Commit(ctx)
+	if err := wantMDMDeclarations(ctx, tx, udid); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
 }
 
 // ListMDMOSUpdates lists what a Mac was told to install, newest first; the
 // first is in force when its EndedAt is nil.
 func (s *Store) ListMDMOSUpdates(ctx context.Context, udid string) ([]MDMOSUpdate, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, udid, target_version, target_build, deadline, details_url, requested_by, approval_id, created_at,
-	outcome, ended_by, ended_at FROM mdm_os_updates WHERE udid = $1 ORDER BY ended_at IS NULL DESC, created_at DESC LIMIT 50`, udid)
+	return queryMDMOSUpdates(ctx, s.pool, ` WHERE udid = $1 ORDER BY ended_at IS NULL DESC, created_at DESC LIMIT 50`, udid)
+}
+
+func queryMDMOSUpdates(ctx context.Context, q interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}, rest string, args ...any) ([]MDMOSUpdate, error) {
+	rows, err := q.Query(ctx, `SELECT id, udid, target_version, target_build, deadline, details_url, requested_by, approval_id, created_at,
+	outcome, ended_by, ended_at FROM mdm_os_updates`+rest, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list mdm os updates: %w", err)
 	}
@@ -123,6 +187,29 @@ func (s *Store) ListMDMOSUpdates(ctx context.Context, udid string) ([]MDMOSUpdat
 		err = row.Scan(&u.ID, &u.UDID, &u.TargetVersion, &u.TargetBuild, &u.Deadline, &u.DetailsURL, &u.RequestedBy, &u.ApprovalID, &u.CreatedAt,
 			&u.Outcome, &u.EndedBy, &u.EndedAt)
 		return u, err
+	})
+}
+
+// MDMDeadline is a Mac's update in force, with what tells whether the Mac
+// has it already and whether Apple offers it to that model.
+type MDMDeadline struct {
+	MDMOSUpdate
+	OSVersion, BuildVersion string
+	Status                  mdm.DeclarativeStatus
+	DeviceInfo              json.RawMessage
+}
+
+// ListMDMDeadlines lists the updates in force on every enrolled Mac.
+func (s *Store) ListMDMDeadlines(ctx context.Context) ([]MDMDeadline, error) {
+	rows, err := s.pool.Query(ctx, `SELECT u.id, u.udid, u.target_version, u.target_build, u.deadline, u.requested_by, u.created_at,
+	d.os_version, d.build_version, d.ddm_status, d.device_info FROM mdm_os_updates u JOIN mdm_devices d ON d.udid = u.udid WHERE u.ended_at IS NULL AND d.enrolled`)
+	if err != nil {
+		return nil, fmt.Errorf("list mdm deadlines: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (d MDMDeadline, err error) {
+		err = row.Scan(&d.ID, &d.UDID, &d.TargetVersion, &d.TargetBuild, &d.Deadline, &d.RequestedBy, &d.CreatedAt,
+			&d.OSVersion, &d.BuildVersion, &d.Status, &d.DeviceInfo)
+		return d, err
 	})
 }
 

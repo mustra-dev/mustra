@@ -1,7 +1,8 @@
 package server
 
 // Declarative management of a Mac: having it install a macOS version by a
-// deadline, the only way left from macOS 27 on. The console's half asks for
+// deadline, the only way left from macOS 27 on. Several Macs at once, and
+// their update settings, are mdm_os_updates.go. The console's half asks for
 // an update and takes it back; the device's half answers the Mac's
 // DeclarativeManagement check-ins and takes in its status reports. The
 // declarations themselves are internal/mdm/declarative.go.
@@ -66,8 +67,16 @@ type mdmDeclarativeView struct {
 	// asked for it.
 	Pending *mdmPendingView `json:"pending,omitempty"`
 	// Versions are macOS versions known to be on offer to this Mac, newest
-	// first: from its own list, and from its mustra agent.
-	Versions []string `json:"versions"`
+	// first: from its own list, from its mustra agent, and from Apple's list
+	// as of VersionsCheckedAt. That is absent when there is no recent list;
+	// VersionsError then says why the last fetch failed, if it did.
+	Versions          []string   `json:"versions"`
+	VersionsCheckedAt *time.Time `json:"versions_checked_at,omitempty"`
+	VersionsError     string     `json:"versions_error,omitempty"`
+	// Settings are the software update settings the Mac is told; absent when
+	// there are none. SettingsUnsupported says why it takes none.
+	Settings            *mdmSettingsView `json:"settings,omitempty"`
+	SettingsUnsupported string           `json:"settings_unsupported,omitempty"`
 	// EarliestDeadline is the soonest deadline accepted, in the Mac's local
 	// time. TimeZone is that zone as the Mac's agent reports it; when it is
 	// absent, the deadline must still be ahead in every time zone.
@@ -87,6 +96,21 @@ type mdmDeclaredView struct {
 	RequestedAt time.Time `json:"requested_at"`
 	// Acceptance is unknown (the Mac has not said), accepted, inactive (the
 	// Mac has it but it is not in force) or rejected; Reason is the Mac's.
+	Acceptance string `json:"acceptance"`
+	Reason     string `json:"reason,omitempty"`
+	// Availability says whether Apple offers the version to this Mac now:
+	// offered, not_offered (the Mac keeps the deadline and does not install
+	// it), unknown_model (the Mac has not said which model it is) or
+	// unchecked (there is no recent list). Absent once it is installed.
+	Availability string `json:"availability,omitempty"`
+}
+
+// mdmSettingsView is the software update settings a Mac is told.
+type mdmSettingsView struct {
+	mdm.UpdateSettings
+	SetBy string     `json:"set_by"`
+	SetAt *time.Time `json:"set_at"`
+	// Acceptance and Reason are as for an update.
 	Acceptance string `json:"acceptance"`
 	Reason     string `json:"reason,omitempty"`
 }
@@ -144,7 +168,16 @@ func (s *Server) mdmDeclarativeView(ctx context.Context, dev *store.MDMDevice, a
 		d := updates[0].Declared()
 		current = &d
 	}
-	v.Fetched = dev.DDMFetchedToken == mdm.Declarations(current).Token()
+	v.Fetched = dev.DDMFetchedToken == mdm.Declarations(current, dev.DDMSettings).Token()
+	versions := s.mdmVersions(ctx)
+	v.VersionsCheckedAt, v.VersionsError = versions.FetchedAt, versions.Error
+	if set := dev.DDMSettings; set != nil {
+		v.Settings = &mdmSettingsView{UpdateSettings: *set, SetBy: dev.DDMSettingsBy, SetAt: dev.DDMSettingsAt}
+		v.Settings.Acceptance, v.Settings.Reason = set.Acceptance(dev.DDMStatus)
+	}
+	if err := mdm.SettingsSupported(dev.OSVersion, mdmSupervised(dev), dev.DDMStatus); err != nil {
+		v.SettingsUnsupported = err.Error()
+	}
 	reports := mdm.DeclaredReports{OSVersion: dev.OSVersion, Build: dev.BuildVersion, Status: dev.DDMStatus, TurnedOn: dev.DDMOnAt != nil, Refused: refused}
 	rows := make([]mdmUpdateRequest, 0, len(updates))
 	for i := range updates {
@@ -162,6 +195,9 @@ func (s *Server) mdmDeclarativeView(ctx context.Context, dev *store.MDMDevice, a
 			d := mdmDeclaredView{ID: u.ID, TargetVersion: u.TargetVersion, TargetBuild: u.TargetBuild, Deadline: u.Deadline, DetailsURL: u.DetailsURL,
 				RequestedBy: u.RequestedBy, RequestedAt: u.CreatedAt}
 			d.Acceptance, d.Reason = current.Acceptance(dev.DDMStatus)
+			if row.State != mdm.UpdateInstalled {
+				d.Availability = versions.check(*current, dev)
+			}
 			v.Declared = &d
 		}
 		rows = append(rows, row)
@@ -190,17 +226,11 @@ func (s *Server) mdmDeclarativeView(ctx context.Context, dev *store.MDMDevice, a
 			return v, nil, err
 		}
 	}
-	v.Versions = slices.DeleteFunc(v.Versions, func(ver string) bool { return ver == "" || !mdm.VersionNewer(ver, dev.OSVersion) })
-	slices.SortFunc(v.Versions, func(a, b string) int {
-		switch {
-		case mdm.VersionNewer(a, b):
-			return -1
-		case mdm.VersionNewer(b, a):
-			return 1
-		}
-		return strings.Compare(a, b)
+	v.Versions = append(v.Versions, versions.Versions.For(mdmModelID(dev.DDMStatus, dev.DeviceInfo), time.Now())...)
+	v.Versions = slices.DeleteFunc(v.Versions, func(ver string) bool {
+		return ver == "" || !mdm.VersionNewer(ver, dev.OSVersion) || versions.check(mdm.DeclaredUpdate{Version: ver}, dev) == mdm.OfferNo
 	})
-	v.Versions = slices.Compact(v.Versions)
+	v.Versions = mdm.SortVersions(v.Versions)
 	earliest, _ := mdmDeadlineRange(zone, time.Now())
 	v.EarliestDeadline = earliest.Add(time.Minute).Truncate(time.Minute).Format(mdm.LocalTimeLayout)
 	if zone != nil {
@@ -276,6 +306,10 @@ type mdmOSUpdateRequest struct {
 	Deadline string `json:"deadline" api:"required"`
 	// DetailsURL is an https page the person can open to read why.
 	DetailsURL string `json:"details_url,omitempty"`
+	// AllowUnlisted sets the deadline even when Apple's list says the version
+	// is not offered to the Mac, as for a test version. The Mac installs it
+	// only once Apple offers it.
+	AllowUnlisted bool `json:"allow_unlisted,omitempty"`
 }
 
 func (q mdmOSUpdateRequest) update() mdm.DeclaredUpdate {
@@ -284,11 +318,15 @@ func (q mdmOSUpdateRequest) update() mdm.DeclaredUpdate {
 }
 
 func mdmOSUpdateSummary(u mdm.DeclaredUpdate, dev *store.MDMDevice) string {
+	return "Install " + mdmDeadlineText(u) + " on " + mdmDeviceLabel(dev)
+}
+
+func mdmDeadlineText(u mdm.DeclaredUpdate) string {
 	v := u.Version
 	if u.Build != "" {
 		v += " (" + u.Build + ")"
 	}
-	return "Install macOS " + v + " by " + strings.Replace(u.Deadline, "T", " ", 1) + " local time on " + mdmDeviceLabel(dev)
+	return "macOS " + v + " by " + strings.Replace(u.Deadline, "T", " ", 1) + " local time"
 }
 
 // resolveMDMOSUpdate is resolveMDMDevice, saying what is asked for so that
@@ -369,70 +407,115 @@ func (s *Server) handleDeclareMDMOSUpdate(w http.ResponseWriter, r *http.Request
 		http.Error(w, "no such device", http.StatusNotFound)
 		return
 	}
-	if !dev.Enrolled {
-		http.Error(w, "this Mac is not enrolled", http.StatusConflict)
+	c, err := s.mdmCheckDeclare(ctx, dev, u, req.AllowUnlisted, s.mdmVersions(ctx))
+	if err != nil {
+		writeHTTPError(w, err)
 		return
 	}
-	if err := mdmDeclarativeSupported(dev); err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
+	cmd, err := s.mdmDeclare(ctx, dev, u, c)
+	if err != nil {
+		writeHTTPError(w, err)
 		return
+	}
+	go s.mdmPush(context.WithoutCancel(ctx), dev.UDID)
+	writeJSONResponse(w, mdmOSUpdateResponse{Command: cmd, Message: strings.TrimSpace("Set. The Mac has been asked to fetch it; its answer appears here. " + mdmOfferNote[c.offer])})
+}
+
+// mdmOfferNote says what the check against Apple's list left open.
+var mdmOfferNote = map[string]string{
+	mdm.OfferUnchecked:    "The version was not checked: mustra has no recent list of what Apple offers.",
+	mdm.OfferUnknownModel: "Apple offers this version, but the Mac has not said which model it is, so mustra cannot tell whether that includes this Mac.",
+	mdm.OfferNo:           "Apple does not offer this version to this Mac now, so the Mac will not install it unless Apple does.",
+}
+
+// mdmDeclareCheck is what checking a deadline for one Mac found.
+type mdmDeclareCheck struct {
+	before *store.MDMOSUpdate // the one in force, or nil
+	zone   *time.Location     // nil when not known
+	offer  string             // mdm.OfferYes and so on
+}
+
+// mdmCheckDeclare says whether a Mac can be given this deadline. A refusal
+// is an httpError.
+func (s *Server) mdmCheckDeclare(ctx context.Context, dev *store.MDMDevice, u mdm.DeclaredUpdate, allowUnlisted bool, versions mdmVersionList) (c mdmDeclareCheck, err error) {
+	if !dev.Enrolled {
+		return c, httpError{http.StatusConflict, "this Mac is not enrolled"}
+	}
+	if c.zone, err = s.mdmZone(ctx, dev); err != nil {
+		return c, err
+	}
+	if c.before, err = s.store.CurrentMDMOSUpdate(ctx, dev.UDID); err != nil {
+		return c, err
+	}
+	c.offer = versions.check(u, dev)
+	if err := mdmDeclarativeSupported(dev); err != nil {
+		return c, httpError{http.StatusConflict, err.Error()}
 	}
 	if u.InstalledOn(dev.OSVersion, dev.BuildVersion, dev.DDMStatus.SupplementalBuild) {
-		http.Error(w, "this Mac already runs macOS "+dev.OSVersion+"; a deadline installs a newer version only", http.StatusConflict)
-		return
+		return c, httpError{http.StatusConflict, "this Mac already runs macOS " + dev.OSVersion + "; a deadline installs a newer version only"}
 	}
-	zone, err := s.mdmZone(ctx, dev)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	if err := mdmCheckDeadline(u.Deadline, c.zone, time.Now()); err != nil {
+		return c, httpError{http.StatusBadRequest, err.Error()}
 	}
-	if err := mdmCheckDeadline(u.Deadline, zone, time.Now()); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+	if c.offer == mdm.OfferNo && !allowUnlisted {
+		return c, httpError{http.StatusConflict, "Apple does not offer macOS " + u.Version + " to this Mac, so it would never be installed"}
 	}
-	before, err := s.store.CurrentMDMOSUpdate(ctx, dev.UDID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	approvalID, replaying := approvalGranted(ctx)
-	if replaying && before != nil {
-		// Whoever approved it did not agree to undo a later decision.
-		ar, err := s.store.GetApprovalRequest(ctx, approvalID)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if ar == nil || before.CreatedAt.After(ar.RequestedAt) {
-			http.Error(w, "another update was set for this Mac after approval was asked for; ask again", http.StatusConflict)
-			return
+	if c.before != nil {
+		if err := s.mdmDecidedSince(ctx, &c.before.CreatedAt, "another update was set for this Mac after approval was asked for; ask again"); err != nil {
+			return c, err
 		}
 	}
+	return c, nil
+}
+
+// mdmDecidedSince refuses to replay an approval over something set after it
+// was asked for: whoever approved did not agree to undo a later decision.
+func (s *Server) mdmDecidedSince(ctx context.Context, setAt *time.Time, refusal string) error {
+	id, replaying := approvalGranted(ctx)
+	if !replaying || setAt == nil {
+		return nil
+	}
+	ar, err := s.store.GetApprovalRequest(ctx, id)
+	if err != nil {
+		return err
+	}
+	if ar == nil || setAt.After(ar.RequestedAt) {
+		return httpError{http.StatusConflict, refusal}
+	}
+	return nil
+}
+
+// mdmDeclare sets a deadline that mdmCheckDeclare let through and queues
+// what has the Mac fetch it. The caller wakes the Mac.
+func (s *Server) mdmDeclare(ctx context.Context, dev *store.MDMDevice, u mdm.DeclaredUpdate, c mdmDeclareCheck) (*store.MDMCommand, error) {
+	approvalID, _ := approvalGranted(ctx)
 	who := auth.CurrentUser(ctx).Username
 	rec := store.MDMOSUpdate{ID: idgen.New("mdmu-"), UDID: dev.UDID, TargetVersion: u.Version, TargetBuild: u.Build, Deadline: u.Deadline,
 		DetailsURL: u.DetailsURL, RequestedBy: who, ApprovalID: approvalID}
 	detail := map[string]any{"udid": dev.UDID, "serial": dev.SerialNumber, "update": rec.ID, "target_version": u.Version, "target_build": u.Build,
-		"deadline": u.Deadline, "details_url": u.DetailsURL, "from_version": dev.OSVersion, "approval_id": approvalID}
-	if before != nil {
-		detail["replaces"] = before.TargetVersion + " by " + before.Deadline
+		"deadline": u.Deadline, "details_url": u.DetailsURL, "from_version": dev.OSVersion, "approval_id": approvalID, "apple_offers": c.offer}
+	replaces := ""
+	if c.before != nil {
+		replaces = c.before.ID
+		detail["replaces"] = c.before.TargetVersion + " by " + c.before.Deadline
 	}
 	// Recorded first, like a command: an update nobody can trace must not
 	// restart a Mac.
 	if err := s.auditStrict(ctx, auditEvent{Action: "mdm.os_update_declared", Actor: who, Target: mdmOSUpdateSummary(u, dev), AgentID: dev.AgentID,
 		Severity: "notice", Detail: detail}); err != nil {
-		http.Error(w, "the update could not be recorded in the audit log, so it was not set", http.StatusServiceUnavailable)
-		return
+		return nil, httpError{http.StatusServiceUnavailable, "the update could not be recorded in the audit log, so it was not set"}
 	}
-	if err := s.store.DeclareMDMOSUpdate(ctx, rec); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	if err := s.store.DeclareMDMOSUpdate(ctx, rec, replaces); err != nil {
+		if errors.Is(err, store.ErrMDMDeadlineChanged) {
+			return nil, httpError{http.StatusConflict, err.Error()}
+		}
+		return nil, err
 	}
-	cmd, err := s.mdmSyncDeclarations(ctx, dev, who, approvalID)
+	cmd, err := s.mdmQueueSync(ctx, dev, who, approvalID)
 	if err != nil {
-		http.Error(w, "the update is set, but the Mac could not be told to fetch it: "+err.Error(), http.StatusInternalServerError)
-		return
+		return nil, fmt.Errorf("the update is set, but the Mac could not be told to fetch it: %w", err)
 	}
-	writeJSONResponse(w, mdmOSUpdateResponse{Command: cmd, Message: "Set. The Mac has been asked to fetch it; its answer appears here."})
+	return cmd, nil
 }
 
 // DELETE /api/mdm/devices/{id}/os-update
@@ -447,43 +530,54 @@ func (s *Server) handleWithdrawMDMOSUpdate(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "no such device", http.StatusNotFound)
 		return
 	}
-	cur, err := s.store.CurrentMDMOSUpdate(ctx, dev.UDID)
+	cmd, err := s.mdmWithdraw(ctx, dev)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeHTTPError(w, err)
 		return
 	}
-	if cur == nil {
-		http.Error(w, "no update deadline is set for this Mac", http.StatusNotFound)
+	if cmd == nil {
+		writeJSONResponse(w, mdmOSUpdateResponse{Message: "Withdrawn."})
 		return
+	}
+	go s.mdmPush(context.WithoutCancel(ctx), dev.UDID)
+	writeJSONResponse(w, mdmOSUpdateResponse{Command: cmd, Message: "Withdrawn. Until the Mac has fetched the change it may still install the update."})
+}
+
+// mdmWithdraw takes a Mac's deadline back and queues what has the Mac fetch
+// the change, or nothing when the Mac has left. The caller wakes the Mac.
+func (s *Server) mdmWithdraw(ctx context.Context, dev *store.MDMDevice) (*store.MDMCommand, error) {
+	none := httpError{http.StatusNotFound, "no update deadline is set for this Mac"}
+	cur, err := s.store.CurrentMDMOSUpdate(ctx, dev.UDID)
+	if err != nil {
+		return nil, err
+	}
+	if cur == nil {
+		return nil, none
 	}
 	who := auth.CurrentUser(ctx).Username
 	ok, err := s.store.WithdrawMDMOSUpdate(ctx, dev.UDID, who)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return nil, err
 	}
 	if !ok {
-		http.Error(w, "no update deadline is set for this Mac", http.StatusNotFound)
-		return
+		return nil, none
 	}
 	s.audit(ctx, auditEvent{Action: "mdm.os_update_withdrawn", Actor: who, Target: mdmOSUpdateSummary(cur.Declared(), dev), AgentID: dev.AgentID,
 		Severity: "notice", Detail: map[string]any{"udid": dev.UDID, "serial": dev.SerialNumber, "update": cur.ID, "target_version": cur.TargetVersion, "deadline": cur.Deadline}})
 	if !dev.Enrolled {
-		writeJSONResponse(w, mdmOSUpdateResponse{Message: "Withdrawn."})
-		return
+		return nil, nil
 	}
-	cmd, err := s.mdmSyncDeclarations(ctx, dev, who, "")
+	cmd, err := s.mdmQueueSync(ctx, dev, who, "")
 	if err != nil {
-		http.Error(w, "withdrawn here, but the Mac could not be told to fetch the change and may still install it: "+err.Error(), http.StatusInternalServerError)
-		return
+		return nil, fmt.Errorf("withdrawn here, but the Mac could not be told to fetch the change and may still install it: %w", err)
 	}
-	writeJSONResponse(w, mdmOSUpdateResponse{Command: cmd, Message: "Withdrawn. Until the Mac has fetched the change it may still install the update."})
+	return cmd, nil
 }
 
-// mdmSyncDeclarations has the Mac fetch its declarations, turning
+// mdmQueueSync queues what has the Mac fetch its declarations, turning
 // declarative management on if it is not yet. One not delivered yet serves:
 // the Mac asks what is declared only once it has it.
-func (s *Server) mdmSyncDeclarations(ctx context.Context, dev *store.MDMDevice, by, approvalID string) (*store.MDMCommand, error) {
+func (s *Server) mdmQueueSync(ctx context.Context, dev *store.MDMDevice, by, approvalID string) (*store.MDMCommand, error) {
 	cmd, err := s.store.LatestMDMCommand(ctx, dev.UDID, mdm.CmdDeclarativeManagement)
 	if err != nil {
 		return nil, err
@@ -493,7 +587,6 @@ func (s *Server) mdmSyncDeclarations(ctx context.Context, dev *store.MDMDevice, 
 			return nil, err
 		}
 	}
-	go s.mdmPush(context.WithoutCancel(ctx), dev.UDID)
 	return cmd, nil
 }
 
@@ -506,9 +599,11 @@ func (s *Server) mdmResyncDeclarations(ctx context.Context) {
 		return
 	}
 	for _, udid := range udids {
-		if _, err := s.mdmSyncDeclarations(ctx, &store.MDMDevice{UDID: udid}, mdmDeviceActor, ""); err != nil {
+		if _, err := s.mdmQueueSync(ctx, &store.MDMDevice{UDID: udid}, mdmDeviceActor, ""); err != nil {
 			s.logger.Warn("apple mdm: asking for a synchronization failed", "udid", udid, "error", err)
+			continue
 		}
+		go s.mdmPush(context.WithoutCancel(ctx), udid)
 	}
 }
 
@@ -559,7 +654,7 @@ func (s *Server) mdmCheckinDeclarative(w http.ResponseWriter, r *http.Request, i
 		d := cur.Declared()
 		declared = &d
 	}
-	set := mdm.Declarations(declared)
+	set := mdm.Declarations(declared, dev.DDMSettings)
 	var body []byte
 	switch name {
 	case mdm.EndpointTokens:

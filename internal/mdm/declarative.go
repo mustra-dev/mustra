@@ -16,8 +16,8 @@ import (
 	"unicode/utf8"
 )
 
-// Declarative device management, used here for one thing: having a Mac
-// install a macOS version by a deadline.
+// Declarative device management, used here for macOS updates: having a Mac
+// install a version by a deadline, and its software update settings.
 //
 // The DeclarativeManagement command (mdm/commands/declarativemanagement.yaml)
 // turns it on and afterwards makes the Mac synchronize. The Mac then asks
@@ -27,12 +27,12 @@ import (
 // are JSON (declarative/protocol/*.yaml). Mustra speaks it on the device
 // channel only.
 //
-// The declarations are derived from the one update asked for, never stored
-// as such, so what the Mac is told cannot differ from what the console shows.
+// The declarations are derived from what was asked for, never stored as such, so what the Mac is told cannot differ from what the console shows.
 
 // Declaration types (declarative/declarations/).
 const (
 	declTypeUpdate     = "com.apple.configuration.softwareupdate.enforcement.specific"
+	declTypeSettings   = "com.apple.configuration.softwareupdate.settings"
 	declTypeStatus     = "com.apple.configuration.management.status-subscriptions"
 	declTypeActivation = "com.apple.activation.simple"
 )
@@ -40,15 +40,20 @@ const (
 // Identifiers of mustra's declarations. The update's differs from the one
 // written through Fleet (internal/server/fleetmdm_ddm.go).
 const (
-	declStatusID           = "com.mustra.mdm.status"
-	declStatusActivationID = "com.mustra.mdm.status.activation"
-	declUpdateID           = "com.mustra.mdm.update"
-	declUpdateActivationID = "com.mustra.mdm.update.activation"
+	declStatusID             = "com.mustra.mdm.status"
+	declStatusActivationID   = "com.mustra.mdm.status.activation"
+	declUpdateID             = "com.mustra.mdm.update"
+	declUpdateActivationID   = "com.mustra.mdm.update.activation"
+	declSettingsID           = "com.mustra.mdm.update-settings"
+	declSettingsActivationID = "com.mustra.mdm.update-settings.activation"
 )
 
 // declarativeFirstMajor is the first macOS with the update declaration.
 // Declarative management itself starts at 13, where mustra has no use for it.
 const declarativeFirstMajor = 14
+
+// settingsFirstMajor is the first macOS with the settings declaration.
+const settingsFirstMajor = 15
 
 // statusItems are the ones a Mac is asked to report (declarative/status/).
 // It reports management.declarations and its capabilities unasked, but only
@@ -61,6 +66,7 @@ var statusItems = []string{
 	"softwareupdate.pending-version",
 	"softwareupdate.install-state",
 	"softwareupdate.failure-reason",
+	"softwareupdate.device-id", // macOS 15; before that it is reported as an error and costs nothing else
 }
 
 // LocalTimeLayout is how TargetLocalDateTime is written: the Mac's own
@@ -183,8 +189,8 @@ type DeclarationSet struct {
 }
 
 // Declarations is the set for a Mac: the status subscription always, and
-// the update when one is asked for.
-func Declarations(u *DeclaredUpdate) DeclarationSet {
+// the update and the settings when they are asked for.
+func Declarations(u *DeclaredUpdate, settings *UpdateSettings) DeclarationSet {
 	items := make([]any, len(statusItems))
 	for i, n := range statusItems {
 		items[i] = map[string]any{"Name": n}
@@ -198,6 +204,9 @@ func Declarations(u *DeclaredUpdate) DeclarationSet {
 	add("", declStatusActivationID, Declaration{Type: declTypeStatus, Identifier: declStatusID, Payload: map[string]any{"StatusItems": items}})
 	if u != nil {
 		add(u.ID, declUpdateActivationID, UpdateDeclaration(declUpdateID, u.Version, u.Build, u.Deadline, u.DetailsURL))
+	}
+	if settings != nil {
+		add("", declSettingsActivationID, Declaration{Type: declTypeSettings, Identifier: declSettingsID, Payload: settings.payload()})
 	}
 	return s
 }
@@ -300,7 +309,11 @@ type DeclarativeStatus struct {
 	Declarations map[string]DeclarationStatus `json:"declarations,omitempty"`
 	// CanEnforce says whether the Mac lists the update declaration among
 	// what it supports; nil until it has listed anything.
-	CanEnforce        *bool      `json:"can_enforce,omitempty"`
+	CanEnforce *bool `json:"can_enforce,omitempty"`
+	// CanSet is the same for the settings declaration.
+	CanSet *bool `json:"can_set,omitempty"`
+	// DeviceID is how Apple's list of versions names this model.
+	DeviceID          string     `json:"device_id,omitempty"`
 	SupplementalBuild string     `json:"supplemental_build,omitempty"`
 	PendingVersion    string     `json:"pending_version,omitempty"`
 	PendingBuild      string     `json:"pending_build,omitempty"`
@@ -364,7 +377,7 @@ func MergeStatus(old DeclarativeStatus, data []byte) (st DeclarativeStatus, osVe
 	}
 	st = old
 	if full, _ := read[bool](rep.FullReport); full {
-		st = DeclarativeStatus{CanEnforce: old.CanEnforce}
+		st = DeclarativeStatus{CanEnforce: old.CanEnforce, CanSet: old.CanSet, DeviceID: old.DeviceID}
 	}
 	obj := func(from rawObject, key string) rawObject { o, _ := read[rawObject](from[key]); return o }
 
@@ -385,6 +398,9 @@ func MergeStatus(old DeclarativeStatus, data []byte) (st DeclarativeStatus, osVe
 		st.PendingVersion, st.PendingBuild = readText(p["os-version"], 32), readText(p["build-version"], 32)
 		st.PendingDeadline = readText(p["target-local-date-time"], 40)
 	}
+	if id, _ := read[string](update["device-id"]); deviceIDPattern.MatchString(id) {
+		st.DeviceID = id
+	}
 	if s := readText(update["install-state"], 32); s != "" {
 		st.InstallState = s
 	}
@@ -402,8 +418,8 @@ func MergeStatus(old DeclarativeStatus, data []byte) (st DeclarativeStatus, osVe
 	management := obj(root, "management")
 	if payloads := obj(obj(management, "client-capabilities"), "supported-payloads"); payloads != nil {
 		if list, ok := read[[]string](obj(payloads, "declarations")["configurations"]); ok {
-			can := slices.Contains(list, declTypeUpdate)
-			st.CanEnforce = &can
+			enforce, set := slices.Contains(list, declTypeUpdate), slices.Contains(list, declTypeSettings)
+			st.CanEnforce, st.CanSet = &enforce, &set
 		}
 	}
 	if decls, ok := read[rawObject](management["declarations"]); ok {
@@ -416,7 +432,7 @@ func MergeStatus(old DeclarativeStatus, data []byte) (st DeclarativeStatus, osVe
 			for _, raw := range list {
 				d, _ := read[rawObject](raw)
 				switch id, _ := read[string](d["identifier"]); id {
-				case declStatusID, declStatusActivationID, declUpdateID, declUpdateActivationID:
+				case declStatusID, declStatusActivationID, declUpdateID, declUpdateActivationID, declSettingsID, declSettingsActivationID:
 					active, _ := read[bool](d["active"])
 					known[id] = DeclarationStatus{Token: readText(d["server-token"], 64), Active: active,
 						Valid: readText(d["valid"], 16), Reason: reasonText(d["reasons"])}
@@ -454,9 +470,12 @@ const (
 
 // Acceptance is what the Mac said about this very request, and why.
 func (u DeclaredUpdate) Acceptance(st DeclarativeStatus) (state, reason string) {
-	set := Declarations(&u)
+	return Declarations(&u, nil).acceptance(st, declUpdateID, declUpdateActivationID)
+}
+
+func (s DeclarationSet) acceptance(st DeclarativeStatus, configurationID, activationID string) (state, reason string) {
 	state = DeclarationUnknown
-	for _, d := range []*Declaration{set.Find("configuration", declUpdateID), set.Find("activation", declUpdateActivationID)} {
+	for _, d := range []*Declaration{s.Find("configuration", configurationID), s.Find("activation", activationID)} {
 		got, ok := st.Declarations[d.Identifier]
 		if !ok || got.Token != d.ServerToken {
 			continue
@@ -464,7 +483,7 @@ func (u DeclaredUpdate) Acceptance(st DeclarativeStatus) (state, reason string) 
 		if got.Valid == "invalid" {
 			return DeclarationRejected, got.Reason
 		}
-		if d.Identifier == declUpdateID && got.Valid == "valid" {
+		if d.Identifier == configurationID && got.Valid == "valid" {
 			state, reason = DeclarationAccepted, ""
 			if !got.Active {
 				state, reason = DeclarationInactive, got.Reason

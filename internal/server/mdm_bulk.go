@@ -71,9 +71,7 @@ type mdmBulkTarget struct {
 	Device *store.MDMDevice
 }
 
-// mdmBulkTargets checks the request and resolves its Macs. It never
-// answers "all of them": naming nobody, a deleted group and a group
-// without an enrolled Mac are each refused.
+// mdmBulkTargets checks the request and resolves its Macs.
 func (s *Server) mdmBulkTargets(ctx context.Context, req mdmBulkRequest) (mdm.CommandInfo, []mdmBulkTarget, error) {
 	info, ok := mdm.LookupCommand(req.RequestType)
 	if !ok {
@@ -82,34 +80,43 @@ func (s *Server) mdmBulkTargets(ctx context.Context, req mdmBulkRequest) (mdm.Co
 	if !info.Bulk {
 		return info, nil, httpError{http.StatusBadRequest, info.Label + " is sent to one Mac at a time"}
 	}
+	out, err := s.mdmTargets(ctx, req.UDIDs, req.GroupID)
+	return info, out, err
+}
+
+// mdmTargets resolves the Macs a request names, one by one or as the
+// enrolled ones of a computer group. It never answers "all of them":
+// naming nobody, a deleted group and a group without an enrolled Mac are
+// each refused.
+func (s *Server) mdmTargets(ctx context.Context, names []string, groupID string) ([]mdmBulkTarget, error) {
 	var udids []string
 	seen := map[string]bool{}
-	for _, u := range req.UDIDs {
+	for _, u := range names {
 		if u = strings.TrimSpace(u); u != "" && !seen[u] {
 			seen[u] = true
 			udids = append(udids, u)
 		}
 	}
-	groupID := strings.TrimSpace(req.GroupID)
+	groupID = strings.TrimSpace(groupID)
 	if (len(udids) == 0) == (groupID == "") {
-		return info, nil, httpError{http.StatusBadRequest, "name either the Macs (udids) or a computer group (group_id)"}
+		return nil, httpError{http.StatusBadRequest, "name either the Macs (udids) or a computer group (group_id)"}
 	}
 	devs, err := s.store.ListMDMDevices(ctx, "")
 	if err != nil {
-		return info, nil, err
+		return nil, err
 	}
 	var out []mdmBulkTarget
 	if groupID != "" {
 		g, err := s.store.GetComputerGroup(ctx, groupID)
 		if err != nil {
-			return info, nil, err
+			return nil, err
 		}
 		if g == nil {
-			return info, nil, httpError{http.StatusNotFound, "that computer group no longer exists"}
+			return nil, httpError{http.StatusNotFound, "that computer group no longer exists"}
 		}
 		members, err := s.agentsInGroups(ctx, []string{groupID})
 		if err != nil {
-			return info, nil, err
+			return nil, err
 		}
 		for i := range devs {
 			if d := &devs[i]; d.Enrolled && d.AgentID != "" && members[d.AgentID] {
@@ -117,7 +124,7 @@ func (s *Server) mdmBulkTargets(ctx context.Context, req mdmBulkRequest) (mdm.Co
 			}
 		}
 		if len(out) == 0 {
-			return info, nil, httpError{http.StatusConflict, "no enrolled Mac is in that computer group"}
+			return nil, httpError{http.StatusConflict, "no enrolled Mac is in that computer group"}
 		}
 	} else {
 		byUDID := map[string]*store.MDMDevice{}
@@ -129,9 +136,9 @@ func (s *Server) mdmBulkTargets(ctx context.Context, req mdmBulkRequest) (mdm.Co
 		}
 	}
 	if len(out) > mdmBulkMax {
-		return info, nil, httpError{http.StatusBadRequest, fmt.Sprintf("%d Macs is more than one request may reach (%d); choose a smaller group", len(out), mdmBulkMax)}
+		return nil, httpError{http.StatusBadRequest, fmt.Sprintf("%d Macs is more than one request may reach (%d); choose a smaller group", len(out), mdmBulkMax)}
 	}
-	return info, out, nil
+	return out, nil
 }
 
 // resolveMDMBulk is the gate's view of a command to several Macs: every

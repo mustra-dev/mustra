@@ -30,8 +30,17 @@ rather than a page that can drift from it.
 - **Update deadlines** in Apple MDM, for supervised Macs on macOS 14 and later, and the only way on macOS 27. Choose a
   macOS version and a date on the Mac's clock; macOS reminds the person until then, and at the deadline restarts and
   installs it. The Mac's page shows whether the Mac accepted it and how it stands, and you can change it or take it
-  back. One Mac at a time, under your approval policies. From macOS 14 on this is offered in place of the update
+  back, under your approval policies. From macOS 14 on this is offered in place of the update
   command. It uses Apple's declarative device management, which mustra turns on when the first deadline is set.
+- **Update deadlines for several Macs at once**: the Macs of a computer group, or ones you choose. A preview shows which
+  would restart, each on its own clock, and which are left out and why. It is done once for the Macs in the preview;
+  a Mac that joins the group later gets no deadline. Changing and withdrawing work the same way.
+- **Deadlines are checked against the versions Apple offers.** The server fetches Apple's public list once a day while
+  Apple MDM is on (allow `gdmf.apple.com`), suggests versions from it, refuses one Apple does not offer to that Mac
+  unless you insist, and marks a deadline whose version Apple has dropped. Without the list, deadlines still work and
+  are said to be unchecked.
+- **macOS update settings** in Apple MDM, for supervised Macs on macOS 15 and later: hide new versions for up to 90 days,
+  automatic downloads and installs, and how often macOS reminds of a deadline. For one Mac or several.
 - **Profiles for one user** in Apple MDM. The local user who enrolled the Mac is listed on its page and can be sent
   profiles of their own. Macs enrolled before this must be enrolled again for it; macOS does not let it be added.
 - **Replacing the MDM CA** without enrolling every Mac again. The old CA stays trusted while the Macs move to the new

@@ -11,9 +11,9 @@ import (
 var testUpdate = DeclaredUpdate{ID: "u1", Version: "27.1", Deadline: "2027-01-15T18:00:00", CreatedAt: time.Date(2027, 1, 10, 9, 0, 0, 0, time.UTC)}
 
 func TestDeclarations(t *testing.T) {
-	base, u := Declarations(nil), testUpdate
-	with := Declarations(&u)
-	if base.Token() == with.Token() || with.Token() != Declarations(&u).Token() || base.Token() != Declarations(nil).Token() {
+	base, u := Declarations(nil, nil), testUpdate
+	with := Declarations(&u, nil)
+	if base.Token() == with.Token() || with.Token() != Declarations(&u, nil).Token() || base.Token() != Declarations(nil, nil).Token() {
 		t.Fatal("the token must change with the declarations and only then")
 	}
 	for name, change := range map[string]func(*DeclaredUpdate){
@@ -23,7 +23,7 @@ func TestDeclarations(t *testing.T) {
 	} {
 		v := testUpdate
 		change(&v)
-		if Declarations(&v).Token() == with.Token() {
+		if Declarations(&v, nil).Token() == with.Token() {
 			t.Errorf("%s changed and the token did not", name)
 		}
 	}
@@ -213,7 +213,7 @@ func FuzzMergeStatus(f *testing.F) {
 
 func TestDeclaredProgress(t *testing.T) {
 	u := testUpdate
-	token := Declarations(&u).Find("configuration", declUpdateID).ServerToken
+	token := Declarations(&u, nil).Find("configuration", declUpdateID).ServerToken
 	decl := func(token string, active bool, valid, reason string) map[string]DeclarationStatus {
 		return map[string]DeclarationStatus{declUpdateID: {Token: token, Active: active, Valid: valid, Reason: reason}}
 	}

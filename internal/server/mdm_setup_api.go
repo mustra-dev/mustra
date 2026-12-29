@@ -40,6 +40,9 @@ type mdmRuntime struct {
 	// apnsBase and apnsRoots point pushes at a stand-in in tests.
 	apnsBase  string
 	apnsRoots *x509.CertPool
+	// versionsURL and versionsClient do the same for Apple's list of versions.
+	versionsURL    string
+	versionsClient *http.Client
 }
 
 // The vault binds each sealed MDM secret to what it is.

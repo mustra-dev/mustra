@@ -3591,6 +3591,10 @@ ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS ddm_status_at TIMESTAMPTZ;
 ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS ddm_fetched_token TEXT NOT NULL DEFAULT '';
 -- The token the last change here made; the Mac is reminded until it has it.
 ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS ddm_want_token TEXT NOT NULL DEFAULT '';
+-- The software update settings the Mac is told, NULL when none.
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS ddm_settings JSONB;
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS ddm_settings_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS ddm_settings_at TIMESTAMPTZ;
 
 -- macOS versions Macs were told to install by a deadline. The one with no
 -- ended_at is what the Mac is told now; the rest is history. deadline is the

@@ -421,6 +421,9 @@ type MDMDevice struct {
 	DDMStatusAt     *time.Time            `json:"-"`
 	DDMFetchedToken string                `json:"-"`
 	DDMWantToken    string                `json:"-"`
+	DDMSettings     *mdm.UpdateSettings   `json:"-"`
+	DDMSettingsBy   string                `json:"-"`
+	DDMSettingsAt   *time.Time            `json:"-"`
 	// PendingCommands counts commands still waiting for the device.
 	PendingCommands int `json:"pending_commands"`
 }
@@ -440,7 +443,8 @@ func scanMDMDevice(row pgx.Row, full bool) (*MDMDevice, error) {
 		&d.AnnouncesUserChannel, &d.CutOff, &d.PendingCommands}
 	if full {
 		dest = append(dest, &d.DeviceInfo, &d.DeviceInfoAt, &d.SecurityInfo, &d.SecurityInfoAt, &d.Apps, &d.AppsAt, &d.Profiles, &d.ProfilesAt,
-			&d.OSUpdates, &d.OSUpdatesAt, &d.OSUpdateStatus, &d.OSUpdateStatusAt, &d.DDMOnAt, &d.DDMStatus, &d.DDMStatusAt, &d.DDMFetchedToken, &d.DDMWantToken)
+			&d.OSUpdates, &d.OSUpdatesAt, &d.OSUpdateStatus, &d.OSUpdateStatusAt, &d.DDMOnAt, &d.DDMStatus, &d.DDMStatusAt, &d.DDMFetchedToken, &d.DDMWantToken,
+			&d.DDMSettings, &d.DDMSettingsBy, &d.DDMSettingsAt)
 	}
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
@@ -455,7 +459,8 @@ const mdmPendingCount = `(SELECT count(*) FROM mdm_commands c WHERE c.udid = d.u
 func (s *Store) GetMDMDevice(ctx context.Context, udid string) (*MDMDevice, error) {
 	d, err := scanMDMDevice(s.pool.QueryRow(ctx, `SELECT `+mdmDeviceColumns+`, `+mdmPendingCount+`,
 	d.device_info, d.device_info_at, d.security_info, d.security_info_at, d.apps, d.apps_at, d.profiles, d.profiles_at,
-	d.os_updates, d.os_updates_at, d.os_update_status, d.os_update_status_at, d.ddm_on_at, d.ddm_status, d.ddm_status_at, d.ddm_fetched_token, d.ddm_want_token`+mdmDevicesFrom+` WHERE d.udid = $1`, udid), true)
+	d.os_updates, d.os_updates_at, d.os_update_status, d.os_update_status_at, d.ddm_on_at, d.ddm_status, d.ddm_status_at, d.ddm_fetched_token, d.ddm_want_token,
+	d.ddm_settings, d.ddm_settings_by, d.ddm_settings_at`+mdmDevicesFrom+` WHERE d.udid = $1`, udid), true)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

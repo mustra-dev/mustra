@@ -141,12 +141,11 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 - [ ] iOS and iPadOS: their commands, supervision, Lost Mode, the unlock token (TokenUpdate's `UnlockToken`, not stored today) and ClearPasscode.
 - [ ] Automated Device Enrollment through Apple Business Manager (the DEP API, its OAuth token, assigning profiles, `AwaitingConfiguration` and `DeviceConfigured`).
-- [ ] More of declarative device management, which today does macOS update deadlines for one Mac: deadlines for a computer group (with a preview of the Macs it would restart), other declarations (`softwareupdate.settings`, passcode, configuration profiles as declarations), and the user channel.
-- [ ] Check a deadline's version against what Apple offers (`https://gdmf.apple.com/v2/pmv`, at most once a day): a version Apple does not offer is accepted by the Mac and never installed. Withdraw deadlines whose version Apple no longer offers.
+- [ ] More of declarative device management, which today does macOS update deadlines and update settings: a standing policy for a computer group, which also reaches Macs that join later, other declarations (passcode, configuration profiles as declarations), the update settings left out (background security improvements, standard users, beta programs), and the user channel.
 - [ ] Apps and books from Apple Business Manager (VPP): the content token, licences, `InstallApplication`.
 - [ ] Android Enterprise and ChromeOS management.
 - [ ] Network and mobile accounts in the macOS user channel: `UserAuthenticate` answers 410, because mustra has no directory to check their password against.
-- [ ] Test against a real Mac and Apple's real APNs, identity renewal, the bootstrap token, macOS updates by command and by deadline (declarative management), the user channel and moving to a new MDM CA above all: it was all tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
+- [ ] Test against a real Mac and Apple's real APNs, identity renewal, the bootstrap token, macOS updates by command and by deadline, and the update settings (declarative management), the user channel and moving to a new MDM CA above all: it was all tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
 
 ## Network surveys (Discover)
 

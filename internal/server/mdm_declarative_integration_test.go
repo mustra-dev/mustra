@@ -382,7 +382,7 @@ func TestMDMUpdateDeadlineAccess(t *testing.T) {
 	}
 	// Somebody decides otherwise while it waits: the approval is about what
 	// was there when it was asked for.
-	if err := ts.st.DeclareMDMOSUpdate(ctx, store.MDMOSUpdate{ID: idgen.New("mdmu-"), UDID: udid, TargetVersion: "27.2", Deadline: "2027-01-15T18:00:00"}); err != nil {
+	if err := ts.st.DeclareMDMOSUpdate(ctx, store.MDMOSUpdate{ID: idgen.New("mdmu-"), UDID: udid, TargetVersion: "27.2", Deadline: "2027-01-15T18:00:00"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	replay := func() int {

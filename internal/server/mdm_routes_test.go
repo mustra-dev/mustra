@@ -37,6 +37,8 @@ func TestMDMRoutePermissions(t *testing.T) {
 		"DELETE /api/mdm/devices/{id}":                         auth.PermDeployManage,
 		mdmDeclareRoute:                                        auth.PermDeployManage,
 		mdmWithdrawRoute:                                       auth.PermDeployManage,
+		mdmUpdatesRoute:                                        auth.PermDeployManage,
+		mdmUpdatesPreviewRoute:                                 auth.PermDeployManage,
 		"POST /api/mdm/commands":                               auth.PermDeployManage,
 		"POST /api/mdm/devices/{id}/renew-identity":            auth.PermDeployManage,
 		"PUT /api/mdm/profiles/{id}":                           auth.PermDeployManage,
@@ -50,7 +52,7 @@ func TestMDMRoutePermissions(t *testing.T) {
 		"GET /mdm":                                             auth.PermFleetRead,
 	}
 	gatedRoutes := map[string]bool{mdmCommandRoute: true, "DELETE /api/mdm/devices/{id}": true,
-		mdmDeclareRoute: true, mdmWithdrawRoute: true,
+		mdmDeclareRoute: true, mdmWithdrawRoute: true, mdmUpdatesRoute: true, mdmUpdatesPreviewRoute: true,
 		"POST /api/mdm/commands": true, "POST /api/mdm/devices/{id}/renew-identity": true}
 	seen := map[string]bool{}
 	for _, e := range s.routeLog.entries {
