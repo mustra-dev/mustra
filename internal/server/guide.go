@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -226,15 +225,7 @@ func (s *Server) guideEndpoints(ctx context.Context) ([]guideItem, error) {
 		if !ok || a.OS != "darwin" {
 			continue
 		}
-		var infos []proto.PrivilegeInfo
-		if json.Unmarshal(row.Data, &infos) != nil || len(infos) == 0 {
-			var one proto.PrivilegeInfo
-			if json.Unmarshal(row.Data, &one) != nil {
-				continue
-			}
-			infos = []proto.PrivilegeInfo{one}
-		}
-		if !infos[0].FullDiskAccess {
+		if state, _ := fullDiskAccessState(row.Data); state == fdaMissing {
 			out = append(out, guideItem{key: "fda:" + a.AgentID, kind: "guidance", severity: "medium",
 				title:  a.Hostname + " is missing Full Disk Access",
 				detail: "macOS keeps Desktop, Documents, Downloads, Mail and Photos behind TCC even for root. Grant it under System Settings → Privacy & Security → Full Disk Access, or install the profile from Client Management.",

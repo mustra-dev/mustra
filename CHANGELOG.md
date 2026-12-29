@@ -10,6 +10,13 @@ Server only; agents do not need an upgrade. The server adds its new columns to t
 itself on start, and existing schedules behave as they did.
 
 ### Added
+- **An endpoint's containers and open anomalies on its page.** The **Containers** tab lists its
+  Docker and Podman containers with their update status, and says when the endpoint does not
+  report containers. The **Anomalies** tab lists what is far outside its normal range, each
+  linked to its own page.
+- **Client Management → Full Disk Access.** One list of the Macs whose agent lacks Full Disk
+  Access, with how to grant it on each, and of the Macs that have not reported it. Also
+  `GET /api/clients/full-disk-access`, for `deploy.manage`.
 - **Edit a patch schedule in place** with **edit** in its row under Patch → Deploy & Schedule,
   instead of deleting and recreating it. Also `PUT /api/patches/schedules/{id}`
   (`patches.manage`), which replaces the whole schedule.
@@ -43,6 +50,14 @@ itself on start, and existing schedules behave as they did.
   imported package, the card names their version, and **Update** and **Run** ask first.
 
 ### Changed
+- **The Patch page and the dashboards' patch panels load faster on large fleets**, most of all
+  with several people looking at once. The server keeps the endpoints' reports ready instead of
+  reading every one for each viewer. A saved question's panel can be up to three seconds old;
+  patch data is never older than the request.
+- **Less database work on large fleets.** Heartbeats are saved together once a second instead of
+  one by one, and an endpoint's software report writes only what changed.
+- `GET /api/containers` has a `reporting` count, and with `agent_id` it now answers 403 to a
+  role whose content sets leave out the containers sensor, as the endpoint's page does.
 - **Whoever saves a software schedule becomes its author**, as with patch schedules. The author
   used to stay whoever created it. The API ignores `created_by` in the request.
 - Creating a patch schedule is now in the audit log.
@@ -52,6 +67,8 @@ itself on start, and existing schedules behave as they did.
   machine's newest install is kept.
 
 ### Fixed
+- A Mac without Full Disk Access shows **not granted** on its Privileges tab. The line was
+  missing.
 - Editing a software schedule in the console kept neither the endpoints and groups picked for it
   nor the options the form does not show, so saving one aimed at a few endpoints could aim it at
   every endpoint. It also moved the time of a one-time schedule by your UTC offset. **Check the

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,52 +26,131 @@ type PresenceRow struct {
 	InstallDate      string
 	LastUsedReported time.Time // zero when the endpoint reported none
 	FirstSeen        time.Time
-	LastSeen         time.Time
+}
+
+// presenceChanges compares a rollup with what is stored for the endpoint:
+// the products to write, by key, and the keys that are gone. An executable
+// or install date the endpoint stopped reporting is no change, nor is an
+// earlier use; the upsert keeps the stored one.
+//
+// Compared here and not in SQL, where a join with 800 passed-in rows gets a
+// nested loop, 640,000 comparisons, whenever the table's statistics do not
+// know the endpoint yet.
+func presenceChanges(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, agentID string, rows []PresenceRow) (changed []PresenceRow, gone []string, err error) {
+	type storedRow struct {
+		PresenceRow
+		removed bool
+	}
+	res, err := q.Query(ctx, `
+SELECT product_key, name, vendor, version, executable, install_date, last_used_reported, removed_at IS NOT NULL
+FROM software_presence WHERE agent_id = $1`, agentID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read software presence: %w", err)
+	}
+	defer res.Close()
+	stored := map[string]storedRow{}
+	for res.Next() {
+		var p storedRow
+		var used *time.Time
+		if err := res.Scan(&p.ProductKey, &p.Name, &p.Vendor, &p.Version, &p.Executable, &p.InstallDate, &used, &p.removed); err != nil {
+			return nil, nil, fmt.Errorf("scan software presence: %w", err)
+		}
+		if used != nil {
+			p.LastUsedReported = *used
+		}
+		stored[p.ProductKey] = p
+	}
+	if err := res.Err(); err != nil {
+		return nil, nil, fmt.Errorf("read software presence: %w", err)
+	}
+	seen := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		seen[r.ProductKey] = true
+		// Postgres keeps microseconds; a finer time would look later forever.
+		r.LastUsedReported = r.LastUsedReported.Truncate(time.Microsecond)
+		p, ok := stored[r.ProductKey]
+		if !ok || p.removed || p.Name != r.Name || p.Vendor != r.Vendor || p.Version != r.Version ||
+			(r.Executable != "" && r.Executable != p.Executable) ||
+			(r.InstallDate != "" && r.InstallDate != p.InstallDate) ||
+			r.LastUsedReported.After(p.LastUsedReported) {
+			changed = append(changed, r)
+		}
+	}
+	for key, p := range stored {
+		if !p.removed && !seen[key] {
+			gone = append(gone, key)
+		}
+	}
+	slices.SortFunc(changed, func(a, b PresenceRow) int { return strings.Compare(a.ProductKey, b.ProductKey) })
+	slices.Sort(gone)
+	return changed, gone, nil
 }
 
 // UpsertPresence records the products seen on one endpoint in this
 // rollup. Everything on the endpoint that is not in rows is marked
 // removed; a product that comes back clears removed_at and keeps its
 // original first_seen, which is the point of keeping the row at all.
+//
+// Only rows that are new, changed or gone are written: an endpoint has
+// some 800, the rollup runs every fifteen minutes, and between two of them
+// almost always none has changed. So last_seen is when a row was last
+// written, not when the product was last there; a product is present while
+// removed_at is null, however old its last_seen.
 func (s *Store) UpsertPresence(ctx context.Context, agentID string, at time.Time, rows []PresenceRow) error {
-	n := len(rows)
-	keys := make([]string, n)
-	names := make([]string, n)
-	vendors := make([]string, n)
-	versions := make([]string, n)
-	exes := make([]string, n)
-	dates := make([]string, n)
-	used := make([]*time.Time, n)
-	for i, r := range rows {
-		keys[i], names[i], vendors[i], versions[i], exes[i], dates[i] = r.ProductKey, r.Name, r.Vendor, r.Version, r.Executable, r.InstallDate
-		if !r.LastUsedReported.IsZero() {
-			t := r.LastUsedReported
-			used[i] = &t
-		}
+	// The usual answer is "nothing", and it takes no transaction.
+	changed, gone, err := presenceChanges(ctx, s.pool, agentID, rows)
+	if err != nil || len(changed)+len(gone) == 0 {
+		return err
 	}
+
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if n > 0 {
+	// Locks in one order: this endpoint's rollup, its row, then its
+	// products by key. Without the first, a rollup overlapping another (two
+	// servers during an upgrade) writes from a comparison the other has
+	// made out of date, and the two can deadlock; without the second, so
+	// can a rollup and the endpoint's deletion.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('software-presence:' || $1, 0))`, agentID); err != nil {
+		return fmt.Errorf("lock software presence: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM agents WHERE agent_id = $1 FOR KEY SHARE`, agentID); err != nil {
+		return fmt.Errorf("lock endpoint for software presence: %w", err)
+	}
+	if changed, gone, err = presenceChanges(ctx, tx, agentID, rows); err != nil {
+		return err
+	}
+	if n := len(changed); n > 0 {
+		keys, names, vendors, versions := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+		exes, dates, used := make([]string, n), make([]string, n), make([]*time.Time, n)
+		for i, r := range changed {
+			keys[i], names[i], vendors[i], versions[i], exes[i], dates[i] = r.ProductKey, r.Name, r.Vendor, r.Version, r.Executable, r.InstallDate
+			if !r.LastUsedReported.IsZero() {
+				used[i] = &r.LastUsedReported
+			}
+		}
 		_, err = tx.Exec(ctx, `
 INSERT INTO software_presence (agent_id, product_key, name, vendor, version, executable, install_date, last_used_reported, first_seen, last_seen)
-SELECT $1, k, n, v, ver, e, d, u, $2, $2
-FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::timestamptz[]) AS t(k, n, v, ver, e, d, u)
+SELECT $1, t.k, t.n, t.v, t.ver, t.e, t.d, t.u, $9, $9
+FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::timestamptz[]) AS t(k, n, v, ver, e, d, u)
 ON CONFLICT (agent_id, product_key) DO UPDATE SET
   name = EXCLUDED.name, vendor = EXCLUDED.vendor, version = EXCLUDED.version,
   executable = CASE WHEN EXCLUDED.executable <> '' THEN EXCLUDED.executable ELSE software_presence.executable END,
   install_date = CASE WHEN EXCLUDED.install_date <> '' THEN EXCLUDED.install_date ELSE software_presence.install_date END,
   last_used_reported = greatest(EXCLUDED.last_used_reported, software_presence.last_used_reported),
-  last_seen = EXCLUDED.last_seen, removed_at = NULL`,
-			agentID, at, keys, names, vendors, versions, exes, dates, used)
+  last_seen = EXCLUDED.last_seen, removed_at = NULL`, agentID, keys, names, vendors, versions, exes, dates, used, at)
 		if err != nil {
 			return fmt.Errorf("upsert software presence: %w", err)
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE software_presence SET removed_at = $2 WHERE agent_id = $1 AND removed_at IS NULL AND last_seen < $2`, agentID, at); err != nil {
-		return fmt.Errorf("mark removed software: %w", err)
+	if len(gone) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE software_presence SET removed_at = $3 WHERE agent_id = $1 AND product_key = ANY($2)`, agentID, gone, at); err != nil {
+			return fmt.Errorf("mark removed software: %w", err)
+		}
 	}
 	return tx.Commit(ctx)
 }
@@ -78,7 +159,7 @@ ON CONFLICT (agent_id, product_key) DO UPDATE SET
 func (s *Store) ListPresence(ctx context.Context, staleAfter time.Duration) ([]PresenceRow, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT p.agent_id, a.hostname, a.os, coalesce(a.last_heartbeat > now() - $1::interval, false),
-       p.product_key, p.name, p.vendor, p.version, p.executable, p.install_date, p.last_used_reported, p.first_seen, p.last_seen
+       p.product_key, p.name, p.vendor, p.version, p.executable, p.install_date, p.last_used_reported, p.first_seen
 FROM software_presence p JOIN agents a ON a.agent_id = p.agent_id
 WHERE p.removed_at IS NULL
 ORDER BY p.product_key, a.hostname`, staleAfter)
@@ -90,7 +171,7 @@ ORDER BY p.product_key, a.hostname`, staleAfter)
 	for rows.Next() {
 		var r PresenceRow
 		var used *time.Time
-		if err := rows.Scan(&r.AgentID, &r.Hostname, &r.OS, &r.Online, &r.ProductKey, &r.Name, &r.Vendor, &r.Version, &r.Executable, &r.InstallDate, &used, &r.FirstSeen, &r.LastSeen); err != nil {
+		if err := rows.Scan(&r.AgentID, &r.Hostname, &r.OS, &r.Online, &r.ProductKey, &r.Name, &r.Vendor, &r.Version, &r.Executable, &r.InstallDate, &used, &r.FirstSeen); err != nil {
 			return nil, fmt.Errorf("scan software presence: %w", err)
 		}
 		if used != nil {

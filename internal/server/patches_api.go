@@ -110,35 +110,46 @@ type patchGroupEntry struct {
 type patchesSummaryResponse struct {
 	Agents  []patchAgentSummary `json:"agents"`
 	Patches []patchGroupEntry   `json:"patches"`
+	// encoded is the two as JSON. At 5,000 endpoints that is some 12 MB
+	// and costs more than building them, so viewers share it as well.
+	encoded []byte
 }
 
-// handlePatchesSummary reads every agent's cached patches sensor and
-// groups by (OS, patch name) so the console can show "this patch is
-// missing on 4 of your 6 Linux boxes" without the browser doing the
-// aggregation itself.
+func (r patchesSummaryResponse) encodedJSON() []byte { return r.encoded }
+
+// handlePatchesSummary groups every agent's pending patches by (OS, patch
+// name) so the console can show "this patch is missing on 4 of your 6 Linux
+// boxes" without the browser doing the aggregation itself. The answer is the
+// same for everybody signed in, so viewers who ask together share one.
 func (s *Server) handlePatchesSummary(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.store.ListSensorDataForSensor(r.Context(), string(proto.SensorPatches))
+	resp, err := s.patchesView.get(r.Context(), "", 0, s.patchesSummary)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	writeJSONResponse(w, resp)
+}
+
+// patchesSummary builds the Patches page's summary from every agent's last
+// patches snapshot.
+func (s *Server) patchesSummary(ctx context.Context) (patchesSummaryResponse, error) {
+	rows, err := s.patchSnapshots.list(ctx, s.store, s.logger, proto.SensorPatches)
+	if err != nil {
+		return patchesSummaryResponse{}, err
 	}
 
 	agents := make([]patchAgentSummary, 0, len(rows))
 	type groupKey struct{ os, name, version string }
 	groups := map[groupKey]*patchGroupEntry{}
 	var order []groupKey
-	seen, _ := s.store.ListPatchObservations(r.Context())
-	open, _ := s.store.OpenPatchJobs(r.Context())
-	statuses := s.patchStatuses(r.Context())
-	hotpatch := s.hotpatchStates(r.Context())
+	seen, _ := s.store.ListPatchObservations(ctx)
+	open, _ := s.store.OpenPatchJobs(ctx)
+	statuses := s.patchStatuses(ctx)
+	hotpatch := s.hotpatchStates(ctx)
 	now := time.Now()
 
 	for _, row := range rows {
-		var patches []proto.PatchInfo
-		if err := json.Unmarshal(row.Data, &patches); err != nil {
-			s.logger.Warn("skipping unparsable patches sensor row", "agent_id", row.AgentID, "error", err)
-			continue
-		}
+		patches := row.Value
 		agents = append(agents, patchAgentSummary{
 			AgentID: row.AgentID, Hostname: row.Hostname, OS: row.OS, Site: row.Site,
 			PatchCount: len(patches), CollectedAt: row.CollectedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
@@ -214,7 +225,9 @@ func (s *Server) handlePatchesSummary(w http.ResponseWriter, r *http.Request) {
 	for i := range patchList {
 		patchList[i].Superseded = flags[i].Superseded
 	}
-	writeJSONResponse(w, patchesSummaryResponse{Agents: agents, Patches: patchList})
+	resp := patchesSummaryResponse{Agents: agents, Patches: patchList}
+	resp.encoded, err = json.Marshal(resp)
+	return resp, err
 }
 
 // applyPatchesRequest is the body of POST /api/agents/{id}/apply-patches.
@@ -870,14 +883,14 @@ func (s *Server) deployPatchesAsRollout(w http.ResponseWriter, ctx context.Conte
 // the column empty rather than failing the page.
 func (s *Server) hotpatchStates(ctx context.Context) map[string]*patchHotpatchState {
 	out := map[string]*patchHotpatchState{}
-	rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorHotpatch))
+	rows, err := s.hotpatchSnapshots.list(ctx, s.store, s.logger, proto.SensorHotpatch)
 	if err != nil {
 		s.logger.Warn("reading hotpatch sensor failed", "error", err)
 		return out
 	}
 	for _, row := range rows {
-		var st []proto.HotpatchStatus
-		if json.Unmarshal(row.Data, &st) != nil || len(st) == 0 {
+		st := row.Value
+		if len(st) == 0 {
 			continue
 		}
 		out[row.AgentID] = &patchHotpatchState{Enrolled: st[0].Enrolled, Eligible: st[0].Eligible, VBS: st[0].VBS, Reasons: st[0].Reasons}

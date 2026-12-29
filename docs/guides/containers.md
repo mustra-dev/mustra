@@ -14,6 +14,7 @@ See every Docker and Podman container across your endpoints, and which images ha
 1. Open **Containers**. Containers with an update are listed first.
 2. Turn on **Only containers with an update** to hide the rest.
 3. Read the line under the status. **What changed** opens the project's release notes, when the image says where its project lives. A version tag shows what it could move to, such as the newest in its major version and the newest overall. Otherwise it says why the status is what it is.
+   To see one endpoint's containers, open its **Containers** tab.
 4. Update the container your usual way. The page catches up on the agent's next checks, up to about seven hours later.
 
 ## What each status means

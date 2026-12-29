@@ -800,6 +800,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.containersResponse": {
 		Doc: "containersResponse is what GET /api/containers answers. Counts and Hosts cover the rows answered, so a filtered request counts only its filter.",
+		Fields: map[string]string{
+			"Reporting": "Reporting is how many of the endpoints asked about have reported their containers at all, one with none included. Zero for an endpoint: it has no engine the agent can read, or its agent predates the sensor.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.controlCheck": {
 		Doc: "controlCheck is one benchmark check that provides evidence for a control, with its results across the fleet.",
@@ -1293,6 +1296,18 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Groups": "by name: IDs are not portable",
 		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.fullDiskAccessMac": {
+		Doc: "fullDiskAccessMac is one Mac and what its agent last said.",
+		Fields: map[string]string{
+			"CollectedAt": "CollectedAt is when the agent last reported its rights, null if never.",
+			"MDMEnrolled": "MDMEnrolled decides how to grant it: macOS takes the profile only from an MDM the Mac is enrolled in. Absent when State is not_reported.",
+			"Remedy":      "Remedy is the agent's own advice for this Mac, when it is missing.",
+			"State":       "State is missing, granted, or not_reported: the agent has sent nothing about its rights, or nothing about Full Disk Access.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.fullDiskAccessResponse": {
+		Doc: "fullDiskAccessResponse is what GET /api/clients/full-disk-access answers: every managed Mac, those missing it first.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.getComputerGroupMembersResponse": {
 		Doc: "getComputerGroupMembersResponse is what GET /api/groups/{id}/members answers.",
