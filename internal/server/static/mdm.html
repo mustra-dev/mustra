@@ -44,6 +44,7 @@
   .bulk-macs { border: 1px solid var(--border-input); border-radius: var(--radius-md); margin: 0 0 12px; padding: 8px 12px; }
   .bulk-macs > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px 16px; max-height: 200px; overflow: auto; }
   .bulk-macs label { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+  .check-line { display: flex; gap: 8px; align-items: center; font-size: 13px; margin: 0 0 12px; }
   .changes { margin: 0; padding-left: 16px; }
   .danger-zone { margin-top: 14px; padding-top: 12px; }
   button.danger { color: var(--off); }
@@ -81,8 +82,8 @@
         <div class="panel u-mt-14" id="bulk-panel" hidden>
           <div class="panel-header"><h2>Send to several Macs</h2></div>
           <p class="hint">
-            Queries, profile commands and update searches, to the enrolled Macs of a computer group or to Macs you choose, 200 at most.
-            Installing a macOS update, restart, lock and erase are sent from one Mac's page. A Mac without a mustra endpoint is in no group.
+            Queries, profile commands, macOS update deadlines and update settings, to the enrolled Macs of a computer group or to Macs you choose,
+            200 at most. Restart, lock and erase are sent from one Mac's page. A Mac without a mustra endpoint is in no group.
           </p>
           <div class="form-grid">
             <div><label for="bulk-type">Command</label><select id="bulk-type"></select></div>
@@ -90,6 +91,29 @@
             <div id="bulk-ident-f" hidden><label for="bulk-ident">Or its identifier</label><input id="bulk-ident" autocomplete="off" spellcheck="false" placeholder="com.example.wifi"></div>
             <div><label for="bulk-to">Send to</label><select id="bulk-to"></select></div>
           </div>
+          <div id="osu-deadline" hidden>
+            <div class="form-grid">
+              <div><label for="osu-version">macOS version</label><input id="osu-version" list="osu-versions" autocomplete="off" spellcheck="false" placeholder="27.1" aria-describedby="osu-offered"><datalist id="osu-versions"></datalist></div>
+              <div><label for="osu-at">Deadline, on each Mac's own clock</label><input id="osu-at" type="datetime-local"></div>
+              <div><label for="osu-url">Web page that explains it (optional)</label><input id="osu-url" type="url" autocomplete="off" placeholder="https://"></div>
+              <div><label for="osu-build">Build (optional, for testing)</label><input id="osu-build" autocomplete="off" spellcheck="false" placeholder="26B82"></div>
+            </div>
+            <p class="hint" id="osu-offered"></p>
+            <label class="check-line"><input type="checkbox" id="osu-unlisted"> Also when Apple does not offer this version to a Mac</label>
+          </div>
+          <div id="osu-settings" hidden>
+            <div class="form-grid">
+              <div><label for="osu-major">Hide new major versions for (days)</label><input id="osu-major" type="number" min="1" max="90" placeholder="not deferred"></div>
+              <div><label for="osu-minor">Hide new minor versions for (days)</label><input id="osu-minor" type="number" min="1" max="90" placeholder="not deferred"></div>
+              <div><label for="osu-system">Hide other updates for (days)</label><input id="osu-system" type="number" min="1" max="90" placeholder="not deferred"></div>
+              <div><label for="osu-download">Download updates by itself</label><select id="osu-download"><option value="">Leave to the Mac</option><option value="Allowed">The person decides</option><option value="AlwaysOn">Always on</option><option value="AlwaysOff">Always off</option></select></div>
+              <div><label for="osu-install">Install macOS updates by itself</label><select id="osu-install"><option value="">Leave to the Mac</option><option value="Allowed">The person decides</option><option value="AlwaysOn">Always on</option><option value="AlwaysOff">Always off</option></select></div>
+              <div><label for="osu-security">Install security updates by itself</label><select id="osu-security"><option value="">Leave to the Mac</option><option value="Allowed">The person decides</option><option value="AlwaysOn">Always on</option><option value="AlwaysOff">Always off</option></select></div>
+              <div><label for="osu-notify">Reminders of a deadline</label><select id="osu-notify"><option value="">Leave to the Mac</option><option value="true">All of them</option><option value="false">Only the last hour's</option></select></div>
+            </div>
+            <p class="hint">For supervised Macs on macOS 15 and later. These take the place of all update settings mustra set before.</p>
+          </div>
+          <label class="check-line" id="osu-replace-f" hidden><input type="checkbox" id="osu-replace"> <span id="osu-replace-text"></span></label>
           <fieldset class="bulk-macs" id="bulk-macs" hidden><legend class="muted">Macs</legend><div id="bulk-macs-list"></div></fieldset>
           <div class="actions"><button class="primary" id="bulk-send">Send</button><span class="muted" id="bulk-status" role="status"></span></div>
           <div id="bulk-result"></div>
@@ -107,6 +131,22 @@
           <section id="dev-updates" aria-labelledby="upd-title">
             <h3 id="upd-title">macOS updates</h3>
             <div id="upd-note"></div>
+            <div id="ddl"></div>
+            <div id="ddl-form" class="notebox u-mt-8" hidden>
+              <b id="ddl-form-title">Install macOS by a deadline</b>
+              <div class="form-grid u-mt-8">
+                <div><label for="ddl-version">macOS version</label><input id="ddl-version" list="ddl-versions" autocomplete="off" spellcheck="false" placeholder="27.1"><datalist id="ddl-versions"></datalist></div>
+                <div><label for="ddl-at">Deadline, on the Mac's clock</label><input id="ddl-at" type="datetime-local" aria-describedby="ddl-zone"></div>
+                <div><label for="ddl-url">Web page that explains it (optional)</label><input id="ddl-url" type="url" autocomplete="off" placeholder="https://"></div>
+                <div><label for="ddl-build">Build (optional, for testing)</label><input id="ddl-build" autocomplete="off" spellcheck="false" placeholder="26B82"></div>
+              </div>
+              <p class="hint">macOS asks the person to install it until the deadline. Then it closes every app and restarts, and unsaved work is lost.</p>
+              <p class="hint" id="ddl-zone"></p>
+              <p class="hint" id="ddl-offered"></p>
+              <label class="check-line"><input type="checkbox" id="ddl-unlisted"> Also when Apple does not offer this version to the Mac</label>
+              <div class="actions"><button class="primary" id="ddl-send">Set deadline</button><button class="secondary" id="ddl-close">Close</button><span class="muted" id="ddl-send-status" role="status"></span></div>
+            </div>
+            <div id="uset"></div>
             <div class="actions" id="upd-actions" hidden>
               <button class="secondary u-w-auto" id="upd-list">Refresh the list</button>
               <button class="secondary u-w-auto" id="upd-scan">Search for new updates</button>
@@ -307,7 +347,7 @@
 
 <script src="/static/app.js"></script>
 <script>
-let me = null, devices = [], profiles = [], current = null, commandTypes = [], users = [], updates = null;
+let me = null, offered = {}, devices = [], profiles = [], current = null, commandTypes = [], users = [], updates = null;
 const stateLabel = { queued: "Waiting for the Mac", sent: "With the Mac", acknowledged: "Done", error: "Failed",
   format_error: "Refused as malformed", not_now: "Mac said not now", cancelled: "Cancelled", expired: "Expired unanswered" };
 const can = p => hasPermission(me, p);
@@ -356,7 +396,10 @@ document.addEventListener("mustra:user", async (e) => {
 async function loadDevices() {
   let d;
   try { d = (await api("GET", "/api/mdm/devices")).data; } catch (err) { document.getElementById("dev-body").innerHTML = `<tr><td class="empty" colspan="9">${escapeHtml(err.message)}</td></tr>`; return; }
-  devices = d.devices || [];
+  devices = d.devices || []; offered = d;
+  const deadlines = Object.fromEntries((d.deadlines || []).map(x => [x.udid, x]));
+  document.getElementById("osu-versions").innerHTML = (d.offered_versions || []).map(n => `<option value="${escapeHtml(n)}"></option>`).join("");
+  document.getElementById("osu-offered").textContent = offeredText(d);
   document.getElementById("mdm-off").hidden = d.active;
   renderBulkMacs();
   const enrolled = devices.filter(x => x.enrolled).length;
@@ -370,7 +413,7 @@ async function loadDevices() {
     <td><b>${escapeHtml(x.device_name || x.udid)}</b></td>
     <td class="mono">${escapeHtml(x.serial_number || "—")}</td>
     <td>${escapeHtml(x.model_name || x.model || "—")}</td>
-    <td>${escapeHtml(x.os_version || "—")}</td>
+    <td>${escapeHtml(x.os_version || "—")}${deadlineNote(deadlines[x.udid])}</td>
     <td>${x.agent_id ? `<a href="/endpoint/${encodeURIComponent(x.agent_id)}">endpoint</a>` : '<span class="muted">no agent</span>'}</td>
     <td data-sort="${escapeHtml(x.last_seen_at)}">${escapeHtml(when(x.last_seen_at))}</td>
     <td data-sort="${escapeHtml(x.identity_expires_at || "")}">${expiryPill(x)}</td>
@@ -382,10 +425,16 @@ async function loadDevices() {
   });
 }
 
-async function openDevice(udid) {
+// A deadline in the list, marked when Apple no longer offers its version.
+const deadlineNote = x => !x ? "" : `<div class="muted">${escapeHtml(x.target_version)} by ${escapeHtml(localTime(x.deadline))}</div>${x.availability === "not_offered" ? '<span class="pill bad">Not offered by Apple</span>' : ""}`;
+const offeredText = v => v.versions_checked_at ? `Checked against the versions Apple offered on ${fmtTime(v.versions_checked_at)}.`
+  : `mustra has no recent list of what Apple offers, so the version is not checked.${v.versions_error ? " The last try failed: " + v.versions_error : ""}`;
+
+const refreshDevice = () => openDevice(current.udid, false);
+async function openDevice(udid, scroll = true) {
   let d;
   try { d = (await api("GET", "/api/mdm/devices/" + encodeURIComponent(udid))).data; } catch (err) { showToast(err.message, "error"); return; }
-  if (!current || current.udid !== d.device.udid) closeUpdateForm();
+  if (!current || current.udid !== d.device.udid) { closeUpdateForm(); document.getElementById("ddl-form").hidden = true; }
   current = d.device; commandTypes = d.command_types || []; users = d.users || []; updates = d.updates;
   document.querySelectorAll(".dev-row").forEach(tr => tr.setAttribute("aria-selected", String(tr.dataset.udid === udid)));
   const dv = current, info = parseJSON(dv.device_info, {}), sec = parseJSON(dv.security_info, {});
@@ -418,7 +467,7 @@ async function openDevice(udid) {
   renderList("dev-apps", parseJSON(dv.apps, []), a => [a.Name, a.ShortVersion || a.Version, a.Identifier], ["Name", "Version", "Bundle ID"], dv.apps_at);
   renderList("dev-profiles", parseJSON(dv.profiles, []), p => [p.PayloadDisplayName, p.PayloadIdentifier, p.PayloadOrganization], ["Name", "Identifier", "Organization"], dv.profiles_at);
   document.getElementById("dev-delete-zone").hidden = !can("deploy.manage");
-  document.getElementById("dev-panel").scrollIntoView({ block: "start", behavior: "smooth" });
+  if (scroll) document.getElementById("dev-panel").scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
 function bootstrapText(dv) {
@@ -482,8 +531,8 @@ const userName = id => { const u = users.find(x => x.user_id === id); return (u 
 // --- macOS updates ---------------------------------------------------------
 const updateState = { waiting: ["wait", "Waiting for the Mac"], cancelled: ["cancelled", "Cancelled"], failed: ["bad", "Failed"], accepted: ["wait", "Accepted by the Mac"],
   downloading: ["wait", "Downloading"], downloaded: ["wait", "Downloaded, not installed yet"], installing: ["wait", "Installing"], installed: ["ok", "Installed"],
-  gone: ["idle", "No longer offered"] };
-const updateAction = { DownloadOnly: "download only", NotifyOnly: "download and tell", InstallLater: "install later", InstallASAP: "install now", InstallForceRestart: "install, forced restart" };
+  gone: ["idle", "No longer offered"], withdrawn: ["cancelled", "Withdrawn"], replaced: ["cancelled", "Replaced"] };
+const updateAction = { DownloadOnly: "download only", NotifyOnly: "download and tell", InstallLater: "install later", InstallASAP: "install now", InstallForceRestart: "install, forced restart", Deadline: "install by a deadline" };
 const actionNotes = {
   DownloadOnly: "Nothing is installed and nobody is asked.",
   NotifyOnly: "The person is told the update is ready and installs it when they like.",
@@ -495,7 +544,9 @@ let chosenUpdate = null;
 function renderUpdates() {
   const u = updates, may = can("deploy.manage") && current.enrolled;
   const note = document.getElementById("upd-note"), needsToken = u.available.some(x => x.needs_bootstrap_token) && !current.bootstrap_token_since;
-  note.innerHTML = !u.supported ? `<div class="notebox">${escapeHtml(u.unsupported.charAt(0).toUpperCase() + u.unsupported.slice(1))}. See <a href="/help#apple-mdm">Help → Apple MDM</a> for what to do instead.</div>`
+  renderDeadline(may);
+  renderSettings(may);
+  note.innerHTML = !u.supported ? u.offer || deadlineOnly() ? "" : `<div class="notebox">${escapeHtml(u.unsupported.charAt(0).toUpperCase() + u.unsupported.slice(1))}. See <a href="/help#apple-mdm">Help → Apple MDM</a> for what to do instead.</div>`
     : needsToken ? '<div class="notebox">This Mac asks for a password before it installs updates, unless it can fetch its bootstrap token. mustra holds none for it.</div>' : "";
   document.getElementById("upd-actions").hidden = !may || !u.supported;
   document.getElementById("upd-available").innerHTML = !u.supported ? "" : !u.available_at ? '<p class="muted">The Mac has not listed its updates yet.</p>'
@@ -503,18 +554,126 @@ function renderUpdates() {
       <thead><tr><th>Update</th><th>Version</th><th>Download</th><th>Restart</th><th></th></tr></thead><tbody>${u.available.map((x, i) => `<tr>
         <td>${escapeHtml(x.name)}${x.major ? ' <span class="pill wait">Major upgrade</span>' : ""}</td><td>${escapeHtml(x.version || "—")}</td>
         <td>${escapeHtml(x.download_bytes ? (x.download_bytes / 1e9).toFixed(2) + " GB" : "—")}</td><td>${x.restart_required ? "yes" : "no"}</td>
-        <td class="actions">${may ? `<button class="secondary tiny" data-update="${i}">Install…</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : "");
+        <td class="actions">${!may ? "" : x.macos && u.offer === "deadline" ? `<button class="secondary tiny" data-deadline="${i}">Set a deadline…</button>` : `<button class="secondary tiny" data-update="${i}">Install…</button>`}</td></tr>`).join("")}</tbody></table></div>` : "");
   document.querySelectorAll("[data-update]").forEach(b => b.addEventListener("click", () => openUpdateForm(u.available[Number(b.dataset.update)])));
-  const extra = x => [x.state === "downloading" && `${x.percent}%`, x.detail, x.deferrals_left != null && `can be postponed ${x.deferrals_left} more times`,
+  document.querySelectorAll("[data-deadline]").forEach(b => b.addEventListener("click", () => openDeadlineForm(u.available[Number(b.dataset.deadline)].version)));
+  const extra = x => [x.state === "downloading" && x.percent > 0 && `${x.percent}%`, x.detail, x.deferrals_left != null && `can be postponed ${x.deferrals_left} more times`,
     x.next_install && "next attempt " + fmtTime(x.next_install), x.state === "gone" && "installed, or replaced by a newer one"].filter(Boolean).join(" · ");
   document.getElementById("upd-requested").innerHTML = u.requested.length ? `<h4 class="u-mt-14">Sent updates</h4><div class="table-scroll rows-10"><table class="table-compact">
     <thead><tr><th>Asked</th><th>Update</th><th>Action</th><th>By</th><th>State</th></tr></thead><tbody>${u.requested.map(x => {
       const [cls, text] = updateState[x.state] || ["idle", x.state];
-      return `<tr><td>${escapeHtml(fmtTime(x.requested_at))}</td><td>${escapeHtml(x.name)}</td><td>${escapeHtml(updateAction[x.install_action] || x.install_action)}</td>
+      return `<tr><td>${escapeHtml(fmtTime(x.requested_at))}</td><td>${escapeHtml(x.name)}</td><td>${escapeHtml(updateAction[x.install_action] || x.install_action)}${x.deadline ? `<div class="muted">${escapeHtml(localTime(x.deadline))}</div>` : ""}</td>
         <td>${escapeHtml(x.requested_by)}</td><td class="u-ws-normal"><span class="pill ${escapeHtml(cls)}">${escapeHtml(text)}</span> <span class="muted">${escapeHtml(extra(x))}</span></td></tr>`;
     }).join("")}</tbody></table></div>` : "";
 }
+// --- a deadline (declarative management)
+// The deadline is on the Mac's clock and has no zone, so it is shown as it
+// was written and never converted to the reader's.
+const localTime = t => { const d = new Date(t + "Z"); return isNaN(d) ? t : d.toLocaleString([], { timeZone: "UTC", dateStyle: "medium", timeStyle: "short" }); };
+const acceptText = { unknown: ["wait", "Not answered yet"], accepted: ["ok", "Accepted by the Mac"], inactive: ["wait", "Known to the Mac, not in force"], rejected: ["bad", "Rejected by the Mac"] };
+const installText = { none: "nothing under way", downloading: "downloading", prepared: "ready to install", installing: "installing", failed: "failed" };
+const deadlineOnly = () => parseInt(current.os_version, 10) >= 27;
+function renderDeadline(may) {
+  const u = updates, v = u.declarative, el = document.getElementById("ddl"), x = v.declared;
+  const sentence = t => escapeHtml(t.charAt(0).toUpperCase() + t.slice(1));
+  // An older Mac is updated with the commands, or not at all: that it takes no
+  // deadline either is no news.
+  if (v.state === "unsupported" && !x && !deadlineOnly()) { el.innerHTML = ""; document.getElementById("ddl-form").hidden = true; return; }
+  const state = v.state === "unsupported" ? `${sentence(v.reason)}. See <a href="/help#apple-mdm">Help → Apple MDM</a>.`
+    : v.state === "failed" ? `This Mac refused update deadlines (declarative management): ${escapeHtml(v.reason)}.`
+    : v.state === "waiting" ? "Waiting for the Mac to turn on update deadlines."
+    : v.state === "off" ? "Update deadlines have not been used on this Mac yet. Setting the first one turns them on."
+    : `Update deadlines are on since ${escapeHtml(fmtTime(v.since))}. ${v.reported_at ? "The Mac last reported " + escapeHtml(when(v.reported_at)) + "." : "The Mac has not reported yet."}`;
+  const [cls, text] = x ? acceptText[x.acceptance] || ["idle", x.acceptance] : [];
+  el.innerHTML = (v.state === "failed" || v.state === "unsupported" ? `<div class="notebox">${state}</div>` : `<p class="muted">${state}</p>`)
+    + (x ? `<div class="facts">${[
+        fact("Install by the deadline", "macOS " + x.target_version + (x.target_build ? ` (${x.target_build})` : "")), fact("Deadline, on the Mac's clock", localTime(x.deadline)),
+        fact("Set by", x.requested_by + ", " + fmtTime(x.requested_at)), fact("Explained at", x.details_url),
+        fact("The Mac says it is about to install", v.pending ? `macOS ${v.pending.version} · ${installText[v.pending.install_state] || v.pending.install_state || "no state given"}` : null)].join("")}</div>
+      <p><span class="pill ${escapeHtml(cls)}">${escapeHtml(text)}</span> <span class="muted">${escapeHtml([x.reason, !v.fetched && "the Mac has not fetched it yet"].filter(Boolean).join(" · "))}</span></p>${x.availability === "not_offered" ? '<div class="warnbox">Apple does not offer this version to this Mac, so the Mac will not install it. Change the deadline to a version Apple offers, or withdraw it.</div>' : ""}` : "")
+    + (may ? `<div class="actions u-mb-12">${u.offer === "deadline" ? `<button class="secondary u-w-auto" id="ddl-open">${x ? "Change the deadline…" : "Set a deadline…"}</button>` : ""}
+      ${x ? '<button class="secondary u-w-auto" id="ddl-withdraw">Withdraw</button>' : ""}
+      ${v.state === "on" || v.state === "failed" ? `<button class="secondary u-w-auto" id="ddl-sync">${v.state === "on" ? "Synchronize now" : "Try again"}</button>` : ""}
+      <span class="muted" id="ddl-status" role="status"></span></div>` : "");
+  const on = (id, f) => { const b = document.getElementById(id); if (b) b.addEventListener("click", f); };
+  on("ddl-open", () => openDeadlineForm(x ? x.target_version : v.versions[0] || "", x));
+  on("ddl-withdraw", withdrawDeadline);
+  on("ddl-sync", syncDeclarations);
+}
+function openDeadlineForm(version, x) {
+  const v = updates.declarative, el = id => document.getElementById(id);
+  closeUpdateForm();
+  el("ddl-versions").innerHTML = v.versions.map(n => `<option value="${escapeHtml(n)}"></option>`).join("");
+  el("ddl-version").value = version || "";
+  el("ddl-build").value = (x && x.target_build) || ""; el("ddl-url").value = (x && x.details_url) || "";
+  el("ddl-at").min = v.earliest_deadline.slice(0, 16);
+  el("ddl-at").value = x && x.deadline > v.earliest_deadline ? x.deadline.slice(0, 16) : "";
+  el("ddl-zone").textContent = v.time_zone ? `The Mac's time zone is ${v.time_zone}, says its mustra agent. Earliest deadline: ${localTime(v.earliest_deadline)}.`
+    : `mustra does not know this Mac's time zone, so the deadline must still be ahead everywhere. Earliest: ${localTime(v.earliest_deadline)}.`;
+  el("ddl-offered").textContent = offeredText(v); el("ddl-unlisted").checked = false;
+  el("ddl-send-status").textContent = "";
+  el("ddl-form").hidden = false;
+  el(version ? "ddl-at" : "ddl-version").focus();
+}
+const autoText = { Allowed: "the person decides", AlwaysOn: "always on", AlwaysOff: "always off" };
+const days = n => n ? `${n} day${n === 1 ? "" : "s"}` : null;
+function settingsList(x) {
+  return [["Major versions hidden for", days(x.major_deferral_days)], ["Minor versions hidden for", days(x.minor_deferral_days)], ["Other updates hidden for", days(x.system_deferral_days)],
+    ["Automatic downloads", autoText[x.download]], ["Automatic macOS updates", autoText[x.install_os]], ["Automatic security updates", autoText[x.install_security]],
+    ["Reminders of a deadline", x.notifications == null ? null : x.notifications ? "all" : "only the last hour's"]].filter(p => p[1]);
+}
+function renderSettings(may) {
+  const v = updates.declarative, x = v.settings, el = document.getElementById("uset");
+  if (!x && v.settings_unsupported) { el.innerHTML = ""; return; }
+  const [cls, text] = x ? acceptText[x.acceptance] || ["idle", x.acceptance] : [];
+  el.innerHTML = `<h4 class="u-mt-14">Update settings</h4>` + (x ? `<div class="facts">${settingsList(x).map(p => fact(p[0], p[1])).join("")}${fact("Set by", x.set_by + ", " + fmtTime(x.set_at))}</div>
+      <p><span class="pill ${escapeHtml(cls)}">${escapeHtml(text)}</span> <span class="muted">${escapeHtml(x.reason || "")}</span></p>` : '<p class="muted">mustra has set none: deferrals and automatic updates are up to the Mac.</p>')
+    + (may ? `<div class="actions u-mb-12"><button class="secondary u-w-auto" id="uset-change">${x ? "Change the settings…" : "Set update settings…"}</button>${x ? '<button class="secondary u-w-auto" id="uset-clear">Remove</button>' : ""}</div>` : "");
+  const on = (id, f) => { const b = document.getElementById(id); if (b) b.addEventListener("click", f); };
+  on("uset-change", () => settingsFor(current.udid, "set_settings", x));
+  on("uset-clear", () => settingsFor(current.udid, "clear_settings"));
+}
+const osUpdatePath = udid => `/api/mdm/devices/${encodeURIComponent(udid)}/os-update`;
+document.getElementById("ddl-close").addEventListener("click", () => {
+  document.getElementById("ddl-form").hidden = true;
+  const b = document.getElementById("ddl-open"); if (b) b.focus();
+});
+document.getElementById("ddl-send").addEventListener("click", async () => {
+  const val = id => document.getElementById(id).value.trim(), st = document.getElementById("ddl-send-status"), udid = current.udid;
+  const version = val("ddl-version"), at = val("ddl-at");
+  if (!version || !at) { st.textContent = "enter the version and the deadline"; return; }
+  const body = { target_version: version, deadline: at.length === 16 ? at + ":00" : at };
+  if (val("ddl-build")) body.target_build = val("ddl-build");
+  if (val("ddl-url")) body.details_url = val("ddl-url");
+  if (document.getElementById("ddl-unlisted").checked) body.allow_unlisted = true;
+  if (!confirm(`Install macOS ${version} on ${current.device_name || current.serial_number} by ${localTime(body.deadline)}, on the Mac's clock?\n\nAt the deadline the Mac closes every app and restarts. Unsaved work is lost.`)) return;
+  st.textContent = "sending…";
+  try {
+    const d = (await api("PUT", osUpdatePath(udid), body)).data;
+    if (d.approval_required) { st.textContent = d.message; return; }
+    document.getElementById("ddl-form").hidden = true; showToast(d.message); openDevice(udid); loadDevices();
+  } catch (err) { st.textContent = err.message; }
+});
+async function withdrawDeadline() {
+  const udid = current.udid, x = updates.declarative.declared;
+  if (!confirm(`Withdraw the deadline for macOS ${x.target_version} on ${current.device_name || current.serial_number}?\n\nUntil the Mac has fetched the change it may still install the update.`)) return;
+  document.getElementById("ddl-status").textContent = "sending…";
+  try { showToast((await api("DELETE", osUpdatePath(udid))).data.message); openDevice(udid); loadDevices(); }
+  catch (err) { document.getElementById("ddl-status").textContent = err.message; }
+}
+async function syncDeclarations() {
+  const st = document.getElementById("ddl-status"), udid = current.udid;
+  st.textContent = "sending…";
+  try {
+    const d = await sendCommand({ request_type: "DeclarativeManagement" });
+    if (d.approval_required) { st.textContent = d.message; return; }
+    await openDevice(udid);
+    document.getElementById("ddl-status").textContent = "Asked. The Mac's answer appears here when it checks in.";
+  } catch (err) { st.textContent = err.message; }
+}
+
 function openUpdateForm(x) {
+  document.getElementById("ddl-form").hidden = true;
   chosenUpdate = x;
   document.getElementById("upd-form-title").textContent = x.name;
   document.getElementById("upd-action").value = "";
@@ -656,9 +815,12 @@ const BULK = [["DeviceInformation", "Device information"], ["SecurityInfo", "Sec
   ["InstalledApplicationList", "Installed applications"], ["ProfileList", "Installed profiles"],
   ["InstallProfile", "Install a profile"], ["RemoveProfile", "Remove a profile"],
   ["ScheduleOSUpdateScan", "Search for macOS updates"], ["AvailableOSUpdates", "Available macOS updates"], ["OSUpdateStatus", "macOS update progress"]];
+const OSU = { set_deadline: ["Set a macOS update deadline", "Set the deadline on"], withdraw_deadline: ["Withdraw update deadlines", "Withdraw it from"],
+  set_settings: ["Set update settings", "Set them on"], clear_settings: ["Remove update settings", "Remove them from"] };
 const bulkChosen = new Set();
 async function loadBulk() {
-  document.getElementById("bulk-type").innerHTML = BULK.map(([v, l]) => `<option value="${escapeHtml(v)}">${escapeHtml(l)}</option>`).join("");
+  document.getElementById("bulk-type").innerHTML = BULK.map(([v, l]) => `<option value="${escapeHtml(v)}">${escapeHtml(l)}</option>`).join("")
+    + `<optgroup label="macOS updates">${Object.entries(OSU).map(([v, l]) => `<option value="${escapeHtml(v)}">${escapeHtml(l[0])}</option>`).join("")}</optgroup>`;
   let groups = [];
   try { groups = (await api("GET", "/api/groups")).data.groups || []; } catch (err) { /* Macs can still be chosen one by one */ }
   document.getElementById("bulk-to").innerHTML = '<option value="">choose…</option><option value="macs">Macs I choose</option>'
@@ -671,6 +833,106 @@ function showBulkFields() {
   document.getElementById("bulk-profile-f").hidden = t !== "InstallProfile" && t !== "RemoveProfile";
   document.getElementById("bulk-ident-f").hidden = t !== "RemoveProfile";
   document.getElementById("bulk-macs").hidden = document.getElementById("bulk-to").value !== "macs";
+  document.getElementById("osu-deadline").hidden = t !== "set_deadline";
+  document.getElementById("osu-settings").hidden = t !== "set_settings";
+  document.getElementById("osu-replace-f").hidden = t !== "set_deadline" && t !== "set_settings";
+  document.getElementById("osu-replace-text").textContent = t === "set_settings" ? "Also change Macs that have other update settings" : "Also change Macs that have another deadline";
+  document.getElementById("bulk-send").textContent = OSU[t] ? "Preview" : "Send";
+}
+// What is applied is what was previewed, so a change to the form takes the
+// preview away.
+function dropPreview() {
+  if (!osuBody) return;
+  osuBody = null; document.getElementById("bulk-result").innerHTML = ""; document.getElementById("bulk-status").textContent = "";
+}
+["input", "change"].forEach(e => document.getElementById("bulk-panel").addEventListener(e, ev => { if (!ev.target.closest("#bulk-result")) dropPreview(); }));
+let osuBody = null;
+const osuTime = v => v.length === 16 ? v + ":00" : v;
+function osuRequest(t) {
+  const val = id => document.getElementById(id).value.trim(), body = { action: t };
+  if (t === "set_deadline") {
+    if (!val("osu-version") || !val("osu-at")) throw new Error("enter the version and the deadline");
+    body.update = { target_version: val("osu-version"), deadline: osuTime(val("osu-at")) };
+    if (val("osu-build")) body.update.target_build = val("osu-build");
+    if (val("osu-url")) body.update.details_url = val("osu-url");
+    if (document.getElementById("osu-unlisted").checked) body.update.allow_unlisted = true;
+  }
+  if (t === "set_settings") {
+    body.settings = {};
+    [["major_deferral_days", "osu-major"], ["minor_deferral_days", "osu-minor"], ["system_deferral_days", "osu-system"]].forEach(([k, id]) => { if (val(id)) body.settings[k] = Number(val(id)); });
+    [["download", "osu-download"], ["install_os", "osu-install"], ["install_security", "osu-security"]].forEach(([k, id]) => { if (val(id)) body.settings[k] = val(id); });
+    if (val("osu-notify")) body.settings.notifications = val("osu-notify") === "true";
+    if (!Object.keys(body.settings).length) throw new Error("choose at least one setting");
+  }
+  if ((t === "set_deadline" || t === "set_settings") && document.getElementById("osu-replace").checked) body.replace = true;
+  return body;
+}
+function untilText(at) {
+  const h = Math.floor((new Date(at) - Date.now()) / 3600000);
+  return h < 0 ? "past" : h < 48 ? `in ${h} h` : `in ${Math.floor(h / 24)} days`;
+}
+const offerNote = { not_offered: "Apple does not offer this version to it", unknown_model: "it has not said which model it is, so Apple's list could not be checked", unchecked: "not checked against Apple's list" };
+function osuTable(d, preview) {
+  const t = osuBody.action, dl = t === "set_deadline";
+  const pill = { ready: ["ok", dl ? "Restarts by the deadline" : "Will be changed"], done: ["ok", "Done"], left_out: ["idle", "Left out"], failed: ["bad", "Failed"] };
+  const has = x => x.in_force ? `macOS ${x.in_force.target_version} by ${localTime(x.in_force.deadline)}, set by ${x.in_force.requested_by}` : x.settings ? settingsList(x.settings).map(p => p.join(": ").toLowerCase()).join(", ") : "—";
+  return `<div class="table-scroll rows-10 u-mt-14"><table class="table-compact"><thead><tr>${preview ? '<th><span class="sr-only">Include</span></th>' : ""}<th>Mac</th><th>macOS</th>${dl ? "<th>Its clock now</th>" : ""}<th>${preview ? "Has now" : "Had before"}</th><th>${preview ? "What happens" : "Result"}</th></tr></thead><tbody>${d.macs.map(x => {
+    const [cls, text] = pill[x.state] || ["idle", x.state], name = x.device_name || x.udid;
+    const note = [x.reason, x.state !== "left_out" && dl && offerNote[x.availability]].filter(Boolean).join(" · ");
+    return `<tr>${preview ? `<td>${x.state === "ready" ? `<input type="checkbox" data-osu="${escapeHtml(x.udid)}" aria-label="Include ${escapeHtml(name)}" checked>` : ""}</td>` : ""}
+      <td>${escapeHtml(name)}<div class="muted">${escapeHtml(x.serial_number || "")}</div></td><td>${escapeHtml(x.os_version || "—")}</td>
+      ${dl ? `<td>${x.time_zone ? `${escapeHtml(localTime(x.local_time))}<div class="muted">${escapeHtml(x.time_zone)}${x.state !== "left_out" && x.deadline_at ? " · deadline " + escapeHtml(untilText(x.deadline_at)) : ""}</div>` : '<span class="muted">time zone not known</span>'}</td>` : ""}
+      <td class="u-ws-normal">${escapeHtml(has(x))}</td><td class="u-ws-normal"><span class="pill ${escapeHtml(cls)}">${escapeHtml(text)}</span> <span class="muted">${escapeHtml(note)}</span></td></tr>`;
+  }).join("")}</tbody></table></div>`;
+}
+async function previewUpdates(t, who) {
+  const out = document.getElementById("bulk-result"), st = document.getElementById("bulk-status"), btn = document.getElementById("bulk-send");
+  osuBody = null; out.innerHTML = "";
+  let body;
+  try { body = osuRequest(t); } catch (err) { st.textContent = err.message; return; }
+  st.textContent = "checking each Mac…"; btn.disabled = true;
+  try {
+    const d = (await api("POST", "/api/mdm/os-updates/preview", { ...body, ...who })).data;
+    osuBody = body; st.textContent = d.message;
+    out.innerHTML = osuTable(d, true) + (d.ready ? `<p class="hint u-mt-8">${t === "set_deadline" ? "At the deadline each Mac closes every app and restarts, and unsaved work is lost. " : ""}This is done once, for the Macs ticked here. A Mac that joins the group later is not included.</p>
+      <div class="actions"><button class="primary" id="osu-apply"></button><span class="muted" id="osu-status" role="status"></span></div>` : "");
+    if (!d.ready) return;
+    const apply = document.getElementById("osu-apply"), ticked = () => [...out.querySelectorAll("[data-osu]:checked")].map(x => x.dataset.osu);
+    const label = () => { const n = ticked().length; apply.textContent = `${OSU[t][1]} ${n} Mac${n === 1 ? "" : "s"}`; apply.disabled = !n; };
+    out.querySelectorAll("[data-osu]").forEach(x => x.addEventListener("change", label));
+    apply.addEventListener("click", () => applyUpdates(t, ticked()));
+    label();
+  } catch (err) { st.textContent = err.message; }
+  finally { btn.disabled = false; }
+}
+async function applyUpdates(t, udids) {
+  const st = document.getElementById("osu-status"), apply = document.getElementById("osu-apply"), u = osuBody.update, n = `${udids.length} Mac${udids.length === 1 ? "" : "s"}`;
+  if (!confirm(t === "set_deadline" ? `Install macOS ${u.target_version} on ${n} by ${localTime(u.deadline)}, on each Mac's own clock?\n\nAt the deadline each Mac closes every app and restarts. Unsaved work is lost.`
+    : `${OSU[t][0]}: ${n}?${t === "withdraw_deadline" ? "\n\nUntil a Mac has fetched the change it may still install the update." : ""}`)) return;
+  st.textContent = "sending…"; apply.disabled = true;
+  try {
+    const d = (await api("POST", "/api/mdm/os-updates", { ...osuBody, udids })).data;
+    if (d.approval_required) { st.textContent = d.message; return; }
+    document.getElementById("bulk-status").textContent = d.message;
+    document.getElementById("bulk-result").innerHTML = osuTable(d, false);
+    loadDevices();
+    if (current && udids.includes(current.udid)) refreshDevice();
+  } catch (err) { st.textContent = err.message; apply.disabled = false; }
+}
+// From a Mac's page: the same form, for that Mac alone.
+function settingsFor(udid, action, x) {
+  const el = id => document.getElementById(id);
+  dropPreview();
+  el("bulk-type").value = action; el("bulk-to").value = "macs";
+  bulkChosen.clear(); bulkChosen.add(udid); renderBulkMacs(); showBulkFields();
+  if (action === "set_settings") {
+    x = x || {};
+    [["osu-major", x.major_deferral_days], ["osu-minor", x.minor_deferral_days], ["osu-system", x.system_deferral_days], ["osu-download", x.download],
+      ["osu-install", x.install_os], ["osu-security", x.install_security], ["osu-notify", x.notifications]].forEach(([id, v]) => { el(id).value = v == null ? "" : String(v); });
+    el("osu-replace").checked = true;
+  }
+  el("bulk-panel").scrollIntoView({ block: "start", behavior: "smooth" });
+  el(action === "set_settings" ? "osu-major" : "bulk-send").focus({ preventScroll: true });
 }
 ["bulk-type", "bulk-to"].forEach(id => document.getElementById(id).addEventListener("change", showBulkFields));
 function renderBulkMacs() {
@@ -690,6 +952,7 @@ document.getElementById("bulk-send").addEventListener("click", async () => {
   if (!to.value) { st.textContent = "choose who to send it to first"; return; }
   if (to.value === "macs") body.udids = [...bulkChosen]; else body.group_id = to.value.slice(2);
   if (body.udids && !body.udids.length) { st.textContent = "choose at least one Mac"; return; }
+  if (OSU[t]) { previewUpdates(t, body.udids ? { udids: body.udids } : { group_id: body.group_id }); return; }
   const who = body.udids ? `${body.udids.length} Mac${body.udids.length === 1 ? "" : "s"}` : `every enrolled Mac in ${to.selectedOptions[0].textContent}`;
   const what = BULK.find(b => b[0] === t)[1];
   if ((t === "InstallProfile" || t === "RemoveProfile") && !confirm(`${what} on ${who}?`)) return;
