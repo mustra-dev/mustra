@@ -170,6 +170,7 @@ var typeDocs = map[string]typeDoc{
 			"ProtectsBroker":        "ProtectsBroker says the endpoint refuses to be quarantined when it runs mustra's message broker, which would cut every other endpoint off. Reported, never applied.",
 			"RandomDelaySeconds":    "RandomDelaySeconds spreads each sensor publish over a random wait up to this long, so a thousand agents sharing an interval do not all report in the same second.",
 			"RecursiveGlobs":        "RecursiveGlobs says evidence collection understands ** in a pattern. Reported, never applied.",
+			"RevealIndex":           "RevealIndex says the endpoint holds an index of earlier Reveal scans. Reported, never applied.",
 			"RevealLevel":           "RevealLevel is what the agent's Reveal scans understand (see the RevealLevel constant). Reported, never applied.",
 			"SBOMExclude":           "SBOMRoots are the folders the software component scan searches instead of the platform's own; each endpoint uses the ones written for its system. SBOMExclude are paths or patterns left out in addition to the platform's and the host's own. The single entry \"default\" goes back to the platform's list.",
 			"SBOMIntervalSeconds":   "SBOMIntervalSeconds is how often the component scan runs, 3600 to 2592000; -1 turns scheduled scans off and leaves rescans on request.",
@@ -441,7 +442,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/proto.RevealPattern": {
 		Doc: "RevealPattern is a regular expression plus the name of a validator that confirms a match (Luhn for card numbers, the area/group/serial rules for SSNs, mod-97 for IBANs). The validator is named rather than sent so the agent runs only code it ships with.",
 		Fields: map[string]string{
-			"Validate": "\"\" | luhn | ssn | iban",
+			"Validate": "\"\" | luhn | ssn | iban | secret; sha256: the pattern is a file's hash, not an expression",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.SBOMImagePackage": {
@@ -3156,7 +3157,9 @@ var typeDocs = map[string]typeDoc{
 		Doc: "revealSearchRequest is the body of POST /api/reveal/search.",
 		Fields: map[string]string{
 			"AgentIDs": "AgentIDs and GroupIDs choose the endpoints. With neither, the search goes to every online endpoint the caller may act on.",
+			"Full":     "Full reads every file again instead of taking the hashes of unchanged files from the endpoint's index. A search for text always reads them.",
 			"GroupIDs": "AgentIDs and GroupIDs choose the endpoints. With neither, the search goes to every online endpoint the caller may act on.",
+			"Hash":     "Hash looks for whole files instead of text: Query is one or more SHA-256 hashes, up to 100, separated by spaces or commas. Files of every type are compared unless Extensions names some. Needs agent 1.15.0.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.revealSearchResponse": {
@@ -3266,6 +3269,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.runRevealRuleRequest": {
 		Doc: "runRevealRuleRequest is the body of POST /api/reveal/rules/{id}/run.",
+		Fields: map[string]string{
+			"Full": "Full reads every file again instead of taking the results of unchanged files from the endpoint's index.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.runRevealRuleResponse": {
 		Doc: "runRevealRuleResponse is what POST /api/reveal/rules/{id}/run answers.",
@@ -4940,6 +4946,8 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.RevealScan": {
 		Doc: "RevealScan is one endpoint's latest run of one rule.",
 		Fields: map[string]string{
+			"FilesRead":  "FilesRead counts files whose content was read, FromIndex unchanged files answered from the endpoint's index without reading them. Both are 0 from agents before 1.15.0, which read every file.",
+			"FromIndex":  "FilesRead counts files whose content was read, FromIndex unchanged files answered from the endpoint's index without reading them. Both are 0 from agents before 1.15.0, which read every file.",
 			"Note":       "Note is what the endpoint's agent was too old to look at.",
 			"Unreadable": "Unreadable counts documents whose text could not be read, or not all of it: encrypted or image-only PDFs, damaged files. They were not found clean.",
 		},

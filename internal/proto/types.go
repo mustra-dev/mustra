@@ -162,6 +162,9 @@ type AgentSettings struct {
 	// RevealLevel is what the agent's Reveal scans understand (see the
 	// RevealLevel constant). Reported, never applied.
 	RevealLevel int `json:"reveal_level,omitempty"`
+	// RevealIndex says the endpoint holds an index of earlier Reveal scans.
+	// Reported, never applied.
+	RevealIndex bool `json:"reveal_index,omitempty"`
 	// ProtectsBroker says the endpoint refuses to be quarantined when it
 	// runs mustra's message broker, which would cut every other endpoint
 	// off. Reported, never applied.
@@ -737,7 +740,7 @@ type RevealPattern struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Regex    string `json:"regex"`
-	Validate string `json:"validate,omitempty"` // "" | luhn | ssn | iban
+	Validate string `json:"validate,omitempty"` // "" | luhn | ssn | iban | secret; sha256: the pattern is a file's hash, not an expression
 }
 
 // RevealPair requires two patterns to appear near each other in the same
@@ -753,8 +756,13 @@ type RevealPair struct {
 
 // RevealLevel is what an agent's Reveal understands, reported in
 // AgentSettings: 1 is pattern groups, PDF text, file hashes in the report and
-// the "reveal_file" command. Agents before that report nothing.
-const RevealLevel = 1
+// the "reveal_file" command; 2 is a search for files by their hash
+// (the "sha256" validator), RevealJob.Full and the "reveal_forget" command.
+// Agents before 1 report nothing.
+const RevealLevel = 2
+
+// RevealQuickPrefix begins the rule id of a quick search.
+const RevealQuickPrefix = "quick-"
 
 // RevealGroup requires every one of its patterns to match, passing its
 // validator, within Within characters of the others, in any order. An agent
@@ -785,6 +793,9 @@ type RevealJob struct {
 	MaxFiles          int           `json:"max_files,omitempty"`
 	TimeBudgetSeconds int           `json:"time_budget_seconds,omitempty"`
 	Snippets          bool          `json:"snippets"`
+	// Full reads every file, also those the endpoint's index knows. An agent
+	// below RevealLevel 2 has no index and always does.
+	Full bool `json:"full,omitempty"`
 }
 
 // RevealMatch is one file that matched one pattern. Snippet is masked: a
@@ -816,10 +827,15 @@ type RevealReport struct {
 	// Unreadable counts documents whose text could not be read, or not all
 	// of it: encrypted, scanned images, damaged. One that was partly read
 	// is in FilesScanned as well, any other in Skipped.
-	Unreadable int           `json:"unreadable,omitempty"`
-	Truncated  bool          `json:"truncated"`
-	Error      string        `json:"error,omitempty"`
-	Matches    []RevealMatch `json:"matches"`
+	Unreadable int `json:"unreadable,omitempty"`
+	// FilesRead and FromIndex say how the scan knew: files whose content it
+	// read, and unchanged files it answered from the endpoint's index
+	// without reading them. Agents below RevealLevel 2 report neither.
+	FilesRead int           `json:"files_read,omitempty"`
+	FromIndex int           `json:"from_index,omitempty"`
+	Truncated bool          `json:"truncated"`
+	Error     string        `json:"error,omitempty"`
+	Matches   []RevealMatch `json:"matches"`
 }
 
 // CmdRevealFile acts on one file a Reveal finding names. The reply says it
@@ -829,6 +845,10 @@ const (
 	CmdRevealFile  = "reveal_file"
 	KindRevealFile = "reveal_file"
 )
+
+// CmdRevealForget deletes the endpoint's index of earlier Reveal scans, for an
+// endpoint that Reveal no longer covers.
+const CmdRevealForget = "reveal_forget"
 
 // What a RevealFileJob asks for.
 const (

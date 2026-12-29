@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -109,6 +110,7 @@ type Agent struct {
 	// the whole apply-verify-rollback, so a release cannot interleave.
 	quarantineMu sync.Mutex
 	revealFileMu sync.Mutex // one file action of a Reveal finding at a time
+	revealIndex  *revealIndex
 	// quarantineBoot is what re-applying a quarantine at start found,
 	// held until the durable publisher exists to report it.
 	quarantineBoot *proto.AgentActionResult
@@ -220,6 +222,7 @@ func New(cfg Config) *Agent {
 	}
 	defaultCommunityApps.logger = cfg.Logger
 	a := &Agent{cfg: cfg, logger: cfg.Logger, noRemoteCode: detectNoRemoteCode(), containers: newContainerCollector(!cfg.NoContainerUpdateChecks, cfg.Logger), saas: newSaaSMonitor(), sbomKick: make(chan struct{}, 1), sbomReschedule: make(chan struct{}, 1), logs: newLogFollow()}
+	a.revealIndex = &revealIndex{dir: filepath.Join(a.dataDir(), revealIndexDir), logger: a.logger}
 	if a.noRemoteCode {
 		a.logger.Info("inventory-and-patching mode: this endpoint refuses code from the server")
 		noRemoteCodeActive.Store(true)
@@ -268,6 +271,13 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.loadLogFollow()
 	a.loadBranding()
 	defer store.Close()
+	// Reveal does not run in inventory-and-patching mode, so nothing it knew
+	// stays; nor does an index that no scan has used for long.
+	if a.noRemoteCode {
+		_ = a.revealIndex.remove()
+	} else {
+		a.revealIndex.expire(time.Now())
+	}
 
 	// Expired temporary accounts are removed from here, before connecting,
 	// so an endpoint that cannot reach the control plane still cleans up.

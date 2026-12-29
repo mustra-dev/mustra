@@ -164,9 +164,14 @@ type RevealScan struct {
 	// Unreadable counts documents whose text could not be read, or not all
 	// of it: encrypted or image-only PDFs, damaged files. They were not
 	// found clean.
-	Unreadable int    `json:"unreadable"`
-	Truncated  bool   `json:"truncated"`
-	Error      string `json:"error,omitempty"`
+	Unreadable int `json:"unreadable"`
+	// FilesRead counts files whose content was read, FromIndex unchanged
+	// files answered from the endpoint's index without reading them. Both
+	// are 0 from agents before 1.15.0, which read every file.
+	FilesRead int    `json:"files_read"`
+	FromIndex int    `json:"from_index"`
+	Truncated bool   `json:"truncated"`
+	Error     string `json:"error,omitempty"`
 	// Note is what the endpoint's agent was too old to look at.
 	Note string `json:"note,omitempty"`
 }
@@ -184,7 +189,7 @@ func (s *Store) MarkRevealDispatched(ctx context.Context, ruleID, agentID, scanI
 
 func (s *Store) ListRevealScans(ctx context.Context, ruleID string) ([]RevealScan, error) {
 	rows, err := s.pool.Query(ctx, `SELECT r.rule_id, r.agent_id, coalesce(a.hostname, ''), r.scan_id, r.dispatched_at, r.started_at, r.finished_at,
-		r.files_seen, r.files_scanned, r.files_matched, r.skipped, r.unreadable, r.truncated, r.error, r.note
+		r.files_seen, r.files_scanned, r.files_matched, r.skipped, r.unreadable, r.files_read, r.from_index, r.truncated, r.error, r.note
 		FROM reveal_scans r LEFT JOIN agents a ON a.agent_id = r.agent_id WHERE ($1 = '' OR r.rule_id = $1) ORDER BY r.dispatched_at DESC`, ruleID)
 	if err != nil {
 		return nil, fmt.Errorf("list reveal scans: %w", err)
@@ -194,7 +199,7 @@ func (s *Store) ListRevealScans(ctx context.Context, ruleID string) ([]RevealSca
 	for rows.Next() {
 		var r RevealScan
 		if err := rows.Scan(&r.RuleID, &r.AgentID, &r.Hostname, &r.ScanID, &r.DispatchedAt, &r.StartedAt, &r.FinishedAt,
-			&r.FilesSeen, &r.FilesScanned, &r.FilesMatched, &r.Skipped, &r.Unreadable, &r.Truncated, &r.Error, &r.Note); err != nil {
+			&r.FilesSeen, &r.FilesScanned, &r.FilesMatched, &r.Skipped, &r.Unreadable, &r.FilesRead, &r.FromIndex, &r.Truncated, &r.Error, &r.Note); err != nil {
 			return nil, fmt.Errorf("scan reveal scan: %w", err)
 		}
 		out = append(out, r)
@@ -222,13 +227,13 @@ func (s *Store) RecordRevealReport(ctx context.Context, rep proto.RevealReport, 
 	defer tx.Rollback(ctx)
 	started, _ := time.Parse(time.RFC3339, rep.Started)
 	finished, _ := time.Parse(time.RFC3339, rep.Finished)
-	tag, err := tx.Exec(ctx, `INSERT INTO reveal_scans (rule_id, agent_id, scan_id, dispatched_at, started_at, finished_at, files_seen, files_scanned, files_matched, skipped, truncated, error, stream_at, unreadable)
-		SELECT $1,$2,$3,now(),$4,$5,$6,$7,$8,$9,$10,$11,$12::timestamptz,$13 WHERE EXISTS (SELECT 1 FROM reveal_rules WHERE id = $1)
+	tag, err := tx.Exec(ctx, `INSERT INTO reveal_scans (rule_id, agent_id, scan_id, dispatched_at, started_at, finished_at, files_seen, files_scanned, files_matched, skipped, truncated, error, stream_at, unreadable, files_read, from_index)
+		SELECT $1,$2,$3,now(),$4,$5,$6,$7,$8,$9,$10,$11,$12::timestamptz,$13,$14,$15 WHERE EXISTS (SELECT 1 FROM reveal_rules WHERE id = $1)
 		ON CONFLICT (rule_id, agent_id) DO UPDATE SET scan_id=EXCLUDED.scan_id, started_at=EXCLUDED.started_at, finished_at=EXCLUDED.finished_at,
 		files_seen=EXCLUDED.files_seen, files_scanned=EXCLUDED.files_scanned, files_matched=EXCLUDED.files_matched, skipped=EXCLUDED.skipped, unreadable=EXCLUDED.unreadable,
-		truncated=EXCLUDED.truncated, error=EXCLUDED.error, stream_at=coalesce(EXCLUDED.stream_at, reveal_scans.stream_at)
+		files_read=EXCLUDED.files_read, from_index=EXCLUDED.from_index, truncated=EXCLUDED.truncated, error=EXCLUDED.error, stream_at=coalesce(EXCLUDED.stream_at, reveal_scans.stream_at)
 		WHERE EXCLUDED.stream_at IS NULL OR NOT `+fmt.Sprintf(streamNewer, "reveal_scans.stream_at", "EXCLUDED.stream_at"),
-		rep.RuleID, rep.AgentID, rep.ScanID, started, finished, rep.FilesSeen, rep.FilesScanned, rep.FilesMatched, rep.Skipped, rep.Truncated, rep.Error, at, rep.Unreadable)
+		rep.RuleID, rep.AgentID, rep.ScanID, started, finished, rep.FilesSeen, rep.FilesScanned, rep.FilesMatched, rep.Skipped, rep.Truncated, rep.Error, at, rep.Unreadable, rep.FilesRead, rep.FromIndex)
 	if err != nil {
 		return fmt.Errorf("record reveal scan: %w", err)
 	}
@@ -493,4 +498,18 @@ func (s *Store) RevealLevels(ctx context.Context) (map[string]int, error) {
 		}
 	}
 	return out, rows.Err()
+}
+
+// RevealIndexHolders lists the endpoints that report an index of earlier Reveal
+// scans (proto.AgentSettings.RevealIndex).
+func (s *Store) RevealIndexHolders(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT agent_id FROM agents WHERE settings->'reveal_index' = 'true'::jsonb`)
+	if err != nil {
+		return nil, fmt.Errorf("reveal index holders: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("reveal index holders: %w", err)
+	}
+	return ids, nil
 }

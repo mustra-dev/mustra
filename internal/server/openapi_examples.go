@@ -1012,7 +1012,7 @@ var bodyExamples = map[string]string{
 		"interval_hours": 24,
 		"snippets": false
 	}`,
-	"POST /api/reveal/rules/{id}/run": `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"]}`,
+	"POST /api/reveal/rules/{id}/run": `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"], "full": false}`,
 	"POST /api/reveal/search": `{
 		"query": "syslog-old.corp.example.com",
 		"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"],

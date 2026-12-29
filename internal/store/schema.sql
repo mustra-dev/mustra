@@ -1602,6 +1602,10 @@ CREATE INDEX IF NOT EXISTS reveal_matches_pattern ON reveal_matches(pattern_id);
 ALTER TABLE reveal_rules ADD COLUMN IF NOT EXISTS pattern_groups JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE reveal_scans ADD COLUMN IF NOT EXISTS unreadable INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reveal_scans ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
+-- How the scan knew: files it read, and files answered from the endpoint's
+-- index. Both 0 from agents without one.
+ALTER TABLE reveal_scans ADD COLUMN IF NOT EXISTS files_read INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reveal_scans ADD COLUMN IF NOT EXISTS from_index INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reveal_matches ADD COLUMN IF NOT EXISTS sha256 TEXT NOT NULL DEFAULT '';
 -- A label is about one content of one file; seen_at is when a scan last
 -- reported that content.

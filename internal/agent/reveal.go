@@ -4,10 +4,13 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -60,16 +63,28 @@ var revealDefaultExclude = []string{
 	"Library", ".Trash", "Applications", "System", "Volumes", "private",
 }
 
-func (a *Agent) runRevealScan(ctx context.Context, job proto.RevealJob) {
+// revealReport runs a scan. An error is one in the job's patterns, and is in
+// the report as well.
+func (a *Agent) revealReport(ctx context.Context, job proto.RevealJob) (proto.RevealReport, error) {
 	report := proto.RevealReport{ScanID: job.ScanID, RuleID: job.RuleID, AgentID: a.agentID,
 		Started: time.Now().UTC().Format(time.RFC3339), Matches: []proto.RevealMatch{}}
 	patterns, err := reveal.Compile(job.Patterns)
 	if err != nil {
 		report.Error = err.Error()
 	} else {
-		scanReveal(ctx, job, patterns, &report)
+		// A quick search is asked once, and what it looks for can be the
+		// sensitive part, so what it finds is not remembered.
+		keep := !revealIsQuick(job) && !reveal.HashesOnly(patterns) && len(patterns) <= math.MaxUint16
+		index := a.revealIndex.begin(job, keep)
+		scanReveal(ctx, job, patterns, index, &report)
+		index.end(!report.Truncated)
 	}
 	report.Finished = time.Now().UTC().Format(time.RFC3339)
+	return report, err
+}
+
+func (a *Agent) runRevealScan(ctx context.Context, job proto.RevealJob) {
+	report, _ := a.revealReport(ctx, job)
 	raw, err := json.Marshal(report)
 	if err != nil {
 		a.logger.Error("marshal reveal report failed", "error", err)
@@ -81,7 +96,7 @@ func (a *Agent) runRevealScan(ctx context.Context, job proto.RevealJob) {
 		a.logger.Error("publish reveal report failed", "error", err)
 	}
 	a.logger.Info("reveal scan finished", "rule", job.RuleName, "files_scanned", report.FilesScanned,
-		"files_matched", report.FilesMatched, "matches", len(report.Matches), "truncated", report.Truncated, "error", report.Error)
+		"files_matched", report.FilesMatched, "matches", len(report.Matches), "files_read", report.FilesRead, "from_index", report.FromIndex, "truncated", report.Truncated, "error", report.Error)
 }
 
 const (
@@ -90,11 +105,17 @@ const (
 	revealSnippetChars = 24
 )
 
-func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Compiled, report *proto.RevealReport) {
-	maxSize := job.MaxSizeBytes
-	if maxSize <= 0 || maxSize > revealReadCap {
-		maxSize = revealReadCap
+func revealMaxSize(job proto.RevealJob) int64 {
+	if job.MaxSizeBytes <= 0 || job.MaxSizeBytes > revealReadCap {
+		return revealReadCap
 	}
+	return job.MaxSizeBytes
+}
+
+// scanReveal walks the job's folders. The walk and its limits are the same
+// with an index as without; index only decides whether a file has to be read.
+func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Compiled, index *revealIndexScan, report *proto.RevealReport) {
+	maxSize := revealMaxSize(job)
 	maxFiles := job.MaxFiles
 	if maxFiles <= 0 {
 		maxFiles = 100000
@@ -104,15 +125,19 @@ func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Comp
 		budget = 10 * time.Minute
 	}
 	deadline := time.Now().Add(budget)
-	minMatches := job.MinMatches
-	if minMatches <= 0 {
-		minMatches = 1
+	// A search for files by their hash looks at every kind of file unless it
+	// names some, and has no use for their text.
+	hashes := map[string]uint16{}
+	if reveal.HashesOnly(patterns) {
+		for i, p := range patterns[:min(len(patterns), math.MaxUint16)] {
+			hashes[p.Regex] = uint16(i)
+		}
 	}
 	exts := map[string]bool{}
 	for _, e := range job.Extensions {
 		exts[strings.ToLower(strings.TrimPrefix(e, "."))] = true
 	}
-	if len(exts) == 0 {
+	if len(exts) == 0 && len(hashes) == 0 {
 		for _, e := range revealDefaultExtensions {
 			exts[e] = true
 		}
@@ -178,7 +203,7 @@ func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Comp
 				time.Sleep(3 * time.Millisecond) // be a neighbour, not a load
 			}
 			ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(d.Name()), "."))
-			if !exts[ext] {
+			if !exts[ext] && len(exts) > 0 {
 				return nil
 			}
 			info, err := d.Info()
@@ -193,78 +218,140 @@ func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Comp
 			if !since.IsZero() && info.ModTime().Before(since) {
 				return nil
 			}
-			doc := revealRead(ctx, path, ext, maxSize, &buf)
-			if doc.unreadable {
-				report.Unreadable++
-			}
-			if !doc.ok {
-				report.Skipped++
+			known, have := index.lookup(path)
+			if len(hashes) > 0 {
+				sum := known.sum
+				if have {
+					report.FromIndex++
+				} else {
+					doc := revealRead(ctx, path, ext, maxSize, &buf, true)
+					if !doc.read {
+						report.Skipped++
+						return nil
+					}
+					report.FilesRead++
+					index.store(path, revealKind(ext), doc, nil)
+					sum = hexSum(doc.sum)
+				}
+				outcome := revealOutcome{ok: true}
+				if at, ok := hashes[sum]; ok {
+					outcome.found = []revealFound{{pattern: at, count: 1, confirmed: 1}}
+				}
+				addRevealOutcome(report, patterns, path, info, sum, outcome)
 				return nil
 			}
-			text := doc.text
-			report.FilesScanned++
-			matched := false
-			// Where each pattern matched, for the proximity checks below.
-			// Pairs count every match; groups only those that passed the
-			// pattern's validator.
-			hits, confirmed := map[string][][]int{}, map[string][][]int{}
-			var found []proto.RevealMatch
-			var shown, every [][]int // the match each finding shows; every match of any pattern
-			for _, p := range patterns {
-				locs := p.Re.FindAllStringIndex(text, -1)
-				if len(job.RequirePairs) > 0 {
-					hits[p.ID] = locs
+			var outcome revealOutcome // binary, or not to be read: not searched
+			sum := known.sum
+			switch {
+			case have && known.outcome != nil:
+				outcome = *known.outcome
+				report.FromIndex++
+			case have && known.binary:
+				report.FromIndex++
+			default:
+				doc := revealRead(ctx, path, ext, maxSize, &buf, false)
+				if doc.read {
+					report.FilesRead++
+					sum = hexSum(doc.sum)
 				}
-				if job.Snippets {
-					every = append(every, locs...)
+				outcome.ok, outcome.unreadable = doc.ok, doc.unreadable
+				if doc.ok {
+					outcome.found = searchReveal(doc.text, job, patterns)
 				}
-				if len(locs) == 0 || len(locs) < minMatches && len(job.PatternGroups) == 0 {
-					continue
+				if doc.final {
+					index.store(path, revealKind(ext), doc, &outcome)
+				} else {
+					index.store(path, revealKind(ext), doc, nil)
 				}
-				m := proto.RevealMatch{Path: path, Size: info.Size(), Modified: info.ModTime().UTC().Format(time.RFC3339), PatternID: p.ID, Count: len(locs), SHA256: doc.sum}
-				var show []int
-				for _, loc := range locs {
-					if p.Valid(text[loc[0]:loc[1]], revealContext(text, loc[0], loc[1])) {
-						m.Confirmed++
-						if len(job.PatternGroups) > 0 {
-							confirmed[p.ID] = append(confirmed[p.ID], loc)
-						}
-						if show == nil {
-							show = loc
-						}
-					}
-				}
-				if len(locs) < minMatches || m.Confirmed < minMatches && p.Validate != "" {
-					continue // matched the shape, failed the check: not a finding
-				}
-				if show == nil {
-					show = locs[0]
-				}
-				found, shown = append(found, m), append(shown, show)
-				matched = true
 			}
-			// A rule with groups or pairs reports nothing unless some of its
-			// patterns turned up near each other: the shapes on their own
-			// were the false positives it exists to suppress.
-			if len(job.RequirePairs)+len(job.PatternGroups) > 0 &&
-				!reveal.PairsHold(job.RequirePairs, hits) && !reveal.GroupsHold(job.PatternGroups, text, confirmed) {
-				return nil
-			}
-			if matched {
-				if job.Snippets {
-					for i, at := range shown {
-						found[i].Snippet = reveal.Snippet(text, at[0], at[1], revealSnippetChars, every...)
-					}
-				}
-				report.Matches = append(report.Matches, found...)
-				report.FilesMatched++
-			}
+			addRevealOutcome(report, patterns, path, info, sum, outcome)
 			return nil
 		})
 		if stop {
 			break
 		}
 	}
+}
+
+// addRevealOutcome puts what one file came to into the report, whether it was
+// read just now or by an earlier scan.
+func addRevealOutcome(report *proto.RevealReport, patterns []reveal.Compiled, path string, info fs.FileInfo, sum string, o revealOutcome) {
+	if o.unreadable {
+		report.Unreadable++
+	}
+	if !o.ok {
+		report.Skipped++
+		return
+	}
+	report.FilesScanned++
+	for _, f := range o.found {
+		if int(f.pattern) >= len(patterns) {
+			continue
+		}
+		report.Matches = append(report.Matches, proto.RevealMatch{Path: path, Size: info.Size(), Modified: info.ModTime().UTC().Format(time.RFC3339),
+			PatternID: patterns[f.pattern].ID, Count: int(f.count), Confirmed: int(f.confirmed), Snippet: f.snippet, SHA256: sum})
+	}
+	if len(o.found) > 0 {
+		report.FilesMatched++
+	}
+}
+
+// searchReveal is what a rule finds in one text. Nothing else than its
+// arguments may decide it: the index keeps the result (revealPrint).
+func searchReveal(text string, job proto.RevealJob, patterns []reveal.Compiled) []revealFound {
+	minMatches := max(job.MinMatches, 1)
+	// Where each pattern matched, for the proximity checks below. Pairs count
+	// every match; groups only those that passed the pattern's validator.
+	hits, confirmed := map[string][][]int{}, map[string][][]int{}
+	var found []revealFound
+	var shown, every [][]int // the match each finding shows; every match of any pattern
+	for i, p := range patterns {
+		locs := p.Re.FindAllStringIndex(text, -1)
+		if len(job.RequirePairs) > 0 {
+			hits[p.ID] = locs
+		}
+		if job.Snippets {
+			every = append(every, locs...)
+		}
+		if len(locs) == 0 || len(locs) < minMatches && len(job.PatternGroups) == 0 {
+			continue
+		}
+		valid := 0
+		var show []int
+		for _, loc := range locs {
+			if p.Valid(text[loc[0]:loc[1]], revealContext(text, loc[0], loc[1])) {
+				valid++
+				if len(job.PatternGroups) > 0 {
+					confirmed[p.ID] = append(confirmed[p.ID], loc)
+				}
+				if show == nil {
+					show = loc
+				}
+			}
+		}
+		if len(locs) < minMatches || valid < minMatches && p.Validate != "" {
+			continue // matched the shape, failed the check: not a finding
+		}
+		if show == nil {
+			show = locs[0]
+		}
+		// Both counts are bounded by the size of a file, revealReadCap.
+		found = append(found, revealFound{pattern: uint16(i), count: uint32(len(locs)), confirmed: uint32(valid)})
+		shown = append(shown, show)
+	}
+	// A rule with groups or pairs reports nothing unless some of its patterns
+	// turned up near each other: the shapes on their own were the false
+	// positives it exists to suppress.
+	if len(job.RequirePairs)+len(job.PatternGroups) > 0 &&
+		!reveal.PairsHold(job.RequirePairs, hits) && !reveal.GroupsHold(job.PatternGroups, text, confirmed) {
+		return nil
+	}
+	if job.Snippets {
+		for i, at := range shown {
+			found[i].snippet = reveal.Snippet(text, at[0], at[1], revealSnippetChars, every...)
+		}
+	}
+	return found
 }
 
 // expandRevealRoot lets a rule say ~ for every home directory on Unix and
@@ -295,11 +382,22 @@ var revealTagRe = regexp.MustCompile(`<[^>]+>`)
 // revealDoc is what reading one file came to.
 type revealDoc struct {
 	text string
-	sum  string // SHA-256 of the whole file, the bytes text came from
-	ok   bool
+	read bool     // the content was read, whatever came of it
+	sum  [32]byte // SHA-256 of the whole file, the bytes text came from
+	ok   bool     // there is text to search
 	// unreadable: a document whose text could not be read, or not all of it.
 	unreadable bool
+	binary     bool
+	// final: the same content would come to the same text again. Not so for
+	// a document that ran out of time.
+	final bool
+	// steady: the file stood still while it was read, and for long enough
+	// before, that state stands for exactly this content.
+	steady bool
+	state  revealState
 }
+
+func hexSum(sum [32]byte) string { return hex.EncodeToString(sum[:]) }
 
 // revealPDFTime bounds one PDF; the scan's own budget is only looked at
 // between files.
@@ -310,13 +408,18 @@ const revealPDFTime = 5 * time.Second
 // taken as they are, refused if they look binary. Office documents are zip
 // archives of XML; their text is the XML with the tags stripped, which is
 // enough for a pattern that is looking for a number. PDFs have an extractor of
-// their own (internal/pdftext).
-func revealRead(ctx context.Context, path, ext string, max int64, buf *[]byte) revealDoc {
+// their own (internal/pdftext). With hashOnly the text is left out.
+//
+// A change to the text it takes from a file needs a new version of the reader
+// in reveal_index.go.
+func revealRead(ctx context.Context, path, ext string, max int64, buf *[]byte, hashOnly bool) revealDoc {
 	f, err := openRegular(path)
 	if err != nil {
 		return revealDoc{}
 	}
 	defer f.Close()
+	before, changed, certain := revealOpenState(f)
+	certain = certain && time.Since(changed) >= revealSettle
 	*buf = (*buf)[:0]
 	n, err := io.ReadFull(f, (*buf)[:cap(*buf)])
 	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
@@ -333,7 +436,14 @@ func revealRead(ctx context.Context, path, ext string, max int64, buf *[]byte) r
 	if int64(len(data)) > max {
 		return revealDoc{} // grew past the limit since it was listed
 	}
-	doc := revealDoc{ok: true}
+	doc := revealDoc{ok: true, read: true, final: true, sum: sha256.Sum256(data)}
+	if certain {
+		doc.state, _, certain = revealOpenState(f)
+		doc.steady = certain && doc.state == before
+	}
+	if hashOnly {
+		return doc
+	}
 	switch ext {
 	case "docx", "xlsx", "pptx", "odt", "ods":
 		var whole bool
@@ -341,31 +451,32 @@ func revealRead(ctx context.Context, path, ext string, max int64, buf *[]byte) r
 		doc.ok, doc.unreadable = doc.text != "", !whole
 	case "pdf":
 		var partial bool
-		doc.text, partial, err = revealPDFText(ctx, data, max)
+		doc.text, partial, doc.final, err = revealPDFText(ctx, data, max)
 		doc.ok, doc.unreadable = err == nil, err != nil || partial
 	default:
 		if bytes.IndexByte(data[:min(len(data), 4096)], 0) >= 0 {
-			return revealDoc{} // binary
+			doc.ok, doc.binary = false, true
+			return doc
 		}
 		doc.text = string(data)
-	}
-	if doc.ok {
-		doc.sum = revealSum(data)
 	}
 	return doc
 }
 
 // revealPDFText is pdftext.Extract with a last line of defence: the file is
 // whatever a stranger mailed to somebody here, and the agent must outlive it.
-func revealPDFText(ctx context.Context, data []byte, max int64) (text string, partial bool, err error) {
+// final is false when the time ran out, or the scan was cancelled.
+func revealPDFText(ctx context.Context, data []byte, max int64) (text string, partial, final bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, revealPDFTime)
+	defer cancel()
 	defer func() {
 		if p := recover(); p != nil {
 			text, partial, err = "", false, fmt.Errorf("reading the PDF failed: %v", p)
 		}
+		final = ctx.Err() == nil
 	}()
-	ctx, cancel := context.WithTimeout(ctx, revealPDFTime)
-	defer cancel()
-	return pdftext.Extract(ctx, data, int(min(max, revealReadCap)))
+	text, partial, err = pdftext.Extract(ctx, data, int(min(max, revealReadCap)))
+	return text, partial, false, err
 }
 
 // revealOfficeText reports whether it could read all of the document.
