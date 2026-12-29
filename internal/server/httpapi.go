@@ -148,6 +148,13 @@ func (s *Server) routes() http.Handler {
 		wrap := func(h http.Handler) http.Handler { return s.auth.RequireAnyPermission(p1, p2)(h) }
 		return &permGuard{perms: []string{p1, p2}, check: wrap(h), next: h, wrap: wrap}
 	}
+	// permBoth asks for both keys, for what is an act under each of them.
+	permBoth := func(p1, p2 string, h http.Handler) http.Handler {
+		wrap := func(h http.Handler) http.Handler {
+			return s.auth.RequirePermission(p1)(s.auth.RequirePermission(p2)(h))
+		}
+		return &permGuard{perms: []string{p1, p2}, all: true, check: wrap(h), next: h, wrap: wrap}
+	}
 	hf := func(fn http.HandlerFunc) http.Handler { return fn }
 	// Changing a sensor's interval can silence an endpoint's telemetry, so
 	// it is an operator's action on that endpoint, not a viewer's.
@@ -805,6 +812,9 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("PUT /api/hunt/rules/{id}", perm(auth.PermSettingsManage, hf(s.handleUpdateRule)))
 	protected.Handle("DELETE /api/hunt/rules/{id}", perm(auth.PermSettingsManage, hf(s.handleDeleteRule)))
 	protected.Handle("POST /api/hunt/rules/scan", perm(auth.PermSettingsManage, hf(s.handleYaraScan)))
+	// Process memory holds secrets, and a rule is a question put to it, so
+	// asking takes the right to collect evidence as well.
+	protected.Handle("POST /api/hunt/rules/scan-memory", permBoth(auth.PermThreatsCollect, auth.PermSettingsManage, hf(s.handleYaraMemoryScan)))
 	protected.HandleFunc("GET /api/hunt/rule-schedules", s.handleListYaraSchedules)
 	protected.Handle("POST /api/hunt/rule-schedules", perm(auth.PermSettingsManage, hf(s.handleSaveYaraSchedule)))
 	protected.Handle("PUT /api/hunt/rule-schedules/{id}", perm(auth.PermSettingsManage, hf(s.handleSaveYaraSchedule)))

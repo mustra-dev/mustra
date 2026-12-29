@@ -1,0 +1,285 @@
+{
+ "base_of_code": 4096,
+ "characteristics": 8226,
+ "checksum": 4660,
+ "data_directories": [
+  {
+   "size": 117,
+   "virtual_address": 4492
+  },
+  {
+   "size": 100,
+   "virtual_address": 4392
+  },
+  {
+   "size": 400,
+   "virtual_address": 5040
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 28,
+   "virtual_address": 4656
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  }
+ ],
+ "dll_characteristics": 33120,
+ "dll_name": "test.dll",
+ "entry_point": 1040,
+ "entry_point_raw": 4112,
+ "export_details": [
+  {
+   "name": "Alpha",
+   "offset": 1040,
+   "ordinal": 5,
+   "rva": 4112
+  },
+  {
+   "offset": 1056,
+   "ordinal": 6,
+   "rva": 4128
+  },
+  {
+   "forward_name": "NTDLL.RtlFoo",
+   "name": "Fwd",
+   "ordinal": 7,
+   "rva": 4532
+  },
+  {
+   "name": "Beta",
+   "ordinal": 8,
+   "rva": 161061273
+  }
+ ],
+ "export_timestamp": 1593835520,
+ "file_alignment": 512,
+ "image_base": 268435456,
+ "image_version": {
+  "major": 0,
+  "minor": 3
+ },
+ "import_details": [
+  {
+   "functions": [
+    {
+     "name": "CreateFileA",
+     "rva": 4168
+    },
+    {
+     "name": "ExitProcess",
+     "rva": 4176
+    }
+   ],
+   "library_name": "KERNEL32.dll",
+   "number_of_functions": 2
+  },
+  {
+   "functions": [
+    {
+     "name": "accept",
+     "ordinal": 1,
+     "rva": 4248
+    },
+    {
+     "name": "WSAStartup",
+     "ordinal": 115,
+     "rva": 4256
+    },
+    {
+     "name": "ord300",
+     "ordinal": 300,
+     "rva": 4264
+    }
+   ],
+   "library_name": "WS2_32.dll",
+   "number_of_functions": 3
+  },
+  {
+   "functions": [
+    {
+     "name": "SysAllocString",
+     "ordinal": 2,
+     "rva": 4312
+    }
+   ],
+   "library_name": "oleaut32.dll",
+   "number_of_functions": 1
+  },
+  {
+   "functions": [
+    {
+     "name": "Bar",
+     "rva": 4368
+    }
+   ],
+   "library_name": "foo.ocx",
+   "number_of_functions": 1
+  }
+ ],
+ "is_pe": 1,
+ "linker_version": {
+  "major": 14,
+  "minor": 3
+ },
+ "loader_flags": 0,
+ "machine": 34404,
+ "number_of_exports": 4,
+ "number_of_imported_functions": 7,
+ "number_of_imports": 4,
+ "number_of_resources": 3,
+ "number_of_rva_and_sizes": 16,
+ "number_of_sections": 2,
+ "number_of_symbols": 1,
+ "number_of_version_infos": 3,
+ "opthdr_magic": 523,
+ "os_version": {
+  "major": 6,
+  "minor": 1
+ },
+ "overlay": {
+  "offset": 2560,
+  "size": 47
+ },
+ "pdb_path": "C:\\build\\test.pdb",
+ "pointer_to_symbol_table": 2560,
+ "resource_timestamp": 1577058304,
+ "resource_version": {
+  "major": 4,
+  "minor": 1
+ },
+ "resources": [
+  {
+   "id": 1,
+   "language": 1033,
+   "length": 4,
+   "offset": 1964,
+   "rva": 5036,
+   "type_string": "M\u0000Y\u0000R\u0000E\u0000S\u0000"
+  },
+  {
+   "id": 1,
+   "language": 1033,
+   "length": 352,
+   "offset": 1612,
+   "rva": 4684,
+   "type": 16
+  },
+  {
+   "id": 2,
+   "language": 3082,
+   "length": 4,
+   "rva": 629145,
+   "type": 24
+  }
+ ],
+ "section_alignment": 4096,
+ "sections": [
+  {
+   "characteristics": 1610612768,
+   "full_name": ".text",
+   "name": ".text",
+   "number_of_line_numbers": 0,
+   "number_of_relocations": 0,
+   "pointer_to_line_numbers": 0,
+   "pointer_to_relocations": 0,
+   "raw_data_offset": 1024,
+   "raw_data_size": 1536,
+   "virtual_address": 4096,
+   "virtual_size": 1536
+  },
+  {
+   "characteristics": 3221225600,
+   "full_name": ".longsection",
+   "name": "/4",
+   "number_of_line_numbers": 0,
+   "number_of_relocations": 0,
+   "pointer_to_line_numbers": 0,
+   "pointer_to_relocations": 0,
+   "raw_data_offset": 0,
+   "raw_data_size": 0,
+   "virtual_address": 12288,
+   "virtual_size": 256
+  }
+ ],
+ "size_of_code": 1536,
+ "size_of_headers": 1024,
+ "size_of_heap_commit": 8192,
+ "size_of_heap_reserve": 2097152,
+ "size_of_image": 12288,
+ "size_of_initialized_data": 0,
+ "size_of_optional_header": 240,
+ "size_of_stack_commit": 4096,
+ "size_of_stack_reserve": 1048576,
+ "size_of_uninitialized_data": 0,
+ "subsystem": 3,
+ "subsystem_version": {
+  "major": 6,
+  "minor": 1
+ },
+ "timestamp": 1600000000,
+ "version_info": {
+  "CompanyName": "Example Corp",
+  "Empty": "",
+  "ProductName": "T\u00e9st"
+ },
+ "version_info_list": [
+  {
+   "key": "CompanyName",
+   "value": "Example Corp"
+  },
+  {
+   "key": "ProductName",
+   "value": "T\u00e9st"
+  },
+  {
+   "key": "Empty",
+   "value": ""
+  }
+ ],
+ "win32_version_value": 0
+}

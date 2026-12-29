@@ -121,8 +121,8 @@ func TestScanYaraCancelAndLimits(t *testing.T) {
 func TestStartYaraScanRefusesBadRules(t *testing.T) {
 	a := &Agent{}
 	res := a.startYaraScan(context.Background(), &proto.YaraScanJob{ScanID: "x", Paths: []string{"/tmp"},
-		Rules: []proto.YaraRuleSpec{{ID: "r", Name: "bad", Source: `import "pe" rule a { condition: true }`}}})
-	if res.OK || !strings.Contains(res.Error, "rule bad") || !strings.Contains(res.Error, "modules are not supported") {
+		Rules: []proto.YaraRuleSpec{{ID: "r", Name: "bad", Source: `import "cuckoo" rule a { condition: true }`}}})
+	if res.OK || !strings.Contains(res.Error, "rule bad") || !strings.Contains(res.Error, "this module is not supported") {
 		t.Errorf("%+v", res)
 	}
 	if res := a.startYaraScan(context.Background(), nil); res.OK {
@@ -190,5 +190,51 @@ func TestScanYaraRecursivePaths(t *testing.T) {
 		Rules: []proto.YaraRuleSpec{{ID: "r", Name: "ok", Source: yaraTestRule}}})
 	if res.OK || !strings.Contains(res.Error, "whole folders") {
 		t.Errorf("a ** within a name: %+v", res)
+	}
+}
+
+// A rule comes with the ones it depends on; only it is reported, and what
+// it could not decide is said.
+func TestScanYaraDependenciesAndNotEvaluated(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a"), []byte(yaraTestEICAR+strings.Repeat("a", 4000)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	job := proto.YaraScanJob{ScanID: "s", Paths: []string{dir}, Rules: []proto.YaraRuleSpec{
+		{ID: "r1", Name: "main", Source: `rule helper { strings: $s = "EICAR" condition: $s } rule main { condition: helper }`},
+		{ID: "r2", Name: "endless", Source: `rule endless { condition: for all i in (1..1000000000) : ( i > 0 ) }`}}}
+	rules, err := compileYaraJob(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep proto.YaraScanReport
+	scanYara(context.Background(), job, rules, &rep)
+	if len(rep.Matches) != 1 || rep.Matches[0].Rule != "main" || rep.Matches[0].RuleID != "r1" {
+		t.Errorf("matches: %+v", rep.Matches)
+	}
+	if len(rep.NotEvaluated) != 1 || rep.NotEvaluated[0].Rule != "endless" || rep.NotEvaluated[0].Count != 1 ||
+		rep.NotEvaluated[0].Example != filepath.Join(dir, "a") {
+		t.Errorf("not evaluated: %+v", rep.NotEvaluated)
+	}
+	job.Rules[0].Name = "other"
+	if _, err := compileYaraJob(job); err == nil {
+		t.Error("a source without the rule it is for was accepted")
+	}
+}
+
+func TestStartYaraMemoryRefusals(t *testing.T) {
+	src := `import "pe" rule a { condition: pe.is_pe }`
+	job := &proto.YaraScanJob{ScanID: "m", Memory: &proto.YaraMemoryTarget{}, Rules: []proto.YaraRuleSpec{{ID: "1", Name: "a", Source: src}}}
+	rules, err := compileYaraJob(*job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = checkYaraMemoryJob(job, rules)
+	want := "pe or elf module"
+	if memoryScanSupported() != nil {
+		want = "not supported on"
+	}
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("got %v, want %q", err, want)
 	}
 }

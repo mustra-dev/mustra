@@ -781,6 +781,7 @@ var bodyExamples = map[string]string{
 	"POST /api/hunt/rules/test":               `{"kind": "sigma", "text": "title: Test command line\nlogsource:\n  category: process_creation\n  product: linux\ndetection:\n  selection:\n    CommandLine|contains: 'mustra-sigma-test'\n  condition: selection\nlevel: high", "event": {"Image": "/usr/bin/echo", "CommandLine": "echo mustra-sigma-test"}, "recent": true}`,
 	"PUT /api/hunt/rules/{id}":                `{"source": "rule EICAR_Test_File : test {\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}", "severity": "critical", "tags": ["test"], "description": "The EICAR antivirus test string", "enabled": true, "scan_on_change": false}`,
 	"POST /api/hunt/rules/scan":               `{"agent_ids": ["<agent-id>"], "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["<rule-id>"], "time_budget_seconds": 60}`,
+	"POST /api/hunt/rules/scan-memory":        `{"agent_ids": ["<agent-id>"], "processes": ["mustra-yara-test*"], "rule_ids": ["<rule-id>"], "time_budget_seconds": 60, "reason": "INC-1042: is the loader still running?"}`,
 	"POST /api/hunt/rule-schedules":           yaraScheduleExample,
 	"PUT /api/hunt/rule-schedules/{id}":       yaraScheduleExample,
 	"POST /api/hunt/rule-findings/{id}/ack":   `{"acknowledged": true}`,

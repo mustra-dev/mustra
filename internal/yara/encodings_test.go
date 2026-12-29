@@ -30,7 +30,7 @@ func check(t *testing.T, str, cond string, data []byte) bool {
 	if err != nil {
 		t.Fatalf("%s: %v", str, err)
 	}
-	return len(rs.Scan(data, ScanOptions{})) == 1
+	return len(rs.Scan(data, ScanOptions{}).Matches) == 1
 }
 
 func TestXorDocumentation(t *testing.T) {

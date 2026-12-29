@@ -1,0 +1,237 @@
+{
+ "dynamic": [
+  {
+   "type": 14,
+   "val": 6
+  },
+  {
+   "type": 1879047925,
+   "val": 344
+  },
+  {
+   "type": 5,
+   "val": 432
+  },
+  {
+   "type": 6,
+   "val": 384
+  },
+  {
+   "type": 10,
+   "val": 17
+  },
+  {
+   "type": 11,
+   "val": 24
+  },
+  {
+   "type": 0,
+   "val": 0
+  }
+ ],
+ "dynamic_section_entries": 7,
+ "dynsym": [
+  {
+   "bind": 0,
+   "name": "",
+   "shndx": 0,
+   "size": 0,
+   "type": 0,
+   "value": 0
+  },
+  {
+   "bind": 1,
+   "name": "bump",
+   "shndx": 4,
+   "size": 15,
+   "type": 2,
+   "value": 449
+  }
+ ],
+ "dynsym_entries": 2,
+ "machine": 62,
+ "number_of_sections": 11,
+ "number_of_segments": 5,
+ "ph_entry_size": 56,
+ "ph_offset": 64,
+ "sections": [
+  {
+   "address": 0,
+   "flags": 0,
+   "name": "",
+   "offset": 0,
+   "size": 0,
+   "type": 0
+  },
+  {
+   "address": 344,
+   "flags": 2,
+   "name": ".gnu.hash",
+   "offset": 344,
+   "size": 36,
+   "type": 1879048182
+  },
+  {
+   "address": 384,
+   "flags": 2,
+   "name": ".dynsym",
+   "offset": 384,
+   "size": 48,
+   "type": 11
+  },
+  {
+   "address": 432,
+   "flags": 2,
+   "name": ".dynstr",
+   "offset": 432,
+   "size": 17,
+   "type": 3
+  },
+  {
+   "address": 449,
+   "flags": 6,
+   "name": ".text",
+   "offset": 449,
+   "size": 15,
+   "type": 1
+  },
+  {
+   "address": 464,
+   "flags": 2,
+   "name": ".eh_frame",
+   "offset": 464,
+   "size": 0,
+   "type": 1
+  },
+  {
+   "address": 8000,
+   "flags": 3,
+   "name": ".dynamic",
+   "offset": 3904,
+   "size": 192,
+   "type": 6
+  },
+  {
+   "address": 8192,
+   "flags": 3,
+   "name": ".bss",
+   "offset": 4096,
+   "size": 8,
+   "type": 8
+  },
+  {
+   "address": 0,
+   "flags": 0,
+   "name": ".symtab",
+   "offset": 4096,
+   "size": 96,
+   "type": 2
+  },
+  {
+   "address": 0,
+   "flags": 0,
+   "name": ".strtab",
+   "offset": 4192,
+   "size": 23,
+   "type": 3
+  },
+  {
+   "address": 0,
+   "flags": 0,
+   "name": ".shstrtab",
+   "offset": 4215,
+   "size": 83,
+   "type": 3
+  }
+ ],
+ "segments": [
+  {
+   "alignment": 4096,
+   "file_size": 464,
+   "flags": 5,
+   "memory_size": 464,
+   "offset": 0,
+   "physical_address": 0,
+   "type": 1,
+   "virtual_address": 0
+  },
+  {
+   "alignment": 4096,
+   "file_size": 192,
+   "flags": 6,
+   "memory_size": 200,
+   "offset": 3904,
+   "physical_address": 8000,
+   "type": 1,
+   "virtual_address": 8000
+  },
+  {
+   "alignment": 8,
+   "file_size": 192,
+   "flags": 6,
+   "memory_size": 192,
+   "offset": 3904,
+   "physical_address": 8000,
+   "type": 2,
+   "virtual_address": 8000
+  },
+  {
+   "alignment": 16,
+   "file_size": 0,
+   "flags": 6,
+   "memory_size": 0,
+   "offset": 0,
+   "physical_address": 0,
+   "type": 1685382481,
+   "virtual_address": 0
+  },
+  {
+   "alignment": 1,
+   "file_size": 192,
+   "flags": 4,
+   "memory_size": 192,
+   "offset": 3904,
+   "physical_address": 8000,
+   "type": 1685382482,
+   "virtual_address": 8000
+  }
+ ],
+ "sh_entry_size": 64,
+ "sh_offset": 4304,
+ "symtab": [
+  {
+   "bind": 0,
+   "name": "",
+   "shndx": 0,
+   "size": 0,
+   "type": 0,
+   "value": 0
+  },
+  {
+   "bind": 0,
+   "name": "counter",
+   "shndx": 7,
+   "size": 4,
+   "type": 1,
+   "value": 8192
+  },
+  {
+   "bind": 0,
+   "name": "_DYNAMIC",
+   "shndx": 6,
+   "size": 0,
+   "type": 1,
+   "value": 8000
+  },
+  {
+   "bind": 1,
+   "name": "bump",
+   "shndx": 4,
+   "size": 15,
+   "type": 2,
+   "value": 449
+  }
+ ],
+ "symtab_entries": 4,
+ "type": 3
+}

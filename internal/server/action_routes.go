@@ -114,6 +114,9 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// A YARA scan reads files on the endpoints it names (else the
 		// fleet or groups in reach) and reports matched snippets back.
 		"POST /api/hunt/rules/scan": {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_ids"}, true), NarrowField: "agent_ids"},
+		// Reading process memory is gated like collecting it, and names its
+		// endpoints one by one (yara_memory.go).
+		"POST /api/hunt/rules/scan-memory": {Module: "evidence", Resolve: resolveYaraMemoryScan},
 		// Stopping work needs no approval and no action group, as with a scan.
 		"POST /api/discover/surveys/{id}/cancel": {Resolve: resolveNetSurveyCancel},
 		"POST /api/hunt/rule-scans/{id}/cancel":  {Resolve: resolveYaraScanCancel},

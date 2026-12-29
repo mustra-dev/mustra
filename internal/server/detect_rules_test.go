@@ -24,11 +24,12 @@ func TestDetectRuleKind(t *testing.T) {
 }
 
 func TestParseDetectionRulesMetadata(t *testing.T) {
-	kind, rules, errs := parseDetectionRules("", `
+	yaraText := parseDetectionRules("", `
 rule one : malware test { meta: severity = "high" description = "first" strings: $a = "x" condition: $a }
 rule two { meta: severity = "low" condition: filesize > 10 }
 rule three { condition: true }
 rule broken { condition: pe.is_dll() }`)
+	kind, rules, errs := yaraText.kind, yaraText.rules, yaraText.errs
 	if kind != store.RuleKindYARA || len(rules) != 3 || len(errs) != 1 {
 		t.Fatalf("kind %q, %d rules, errors %+v", kind, len(rules), errs)
 	}
@@ -42,14 +43,15 @@ rule broken { condition: pe.is_dll() }`)
 		t.Errorf("error: %+v", errs[0])
 	}
 
-	kind, rules, errs = parseDetectionRules("", "title: t\nlevel: medium\nlogsource:\n  category: process_creation\ndetection:\n  s:\n    Image|endswith: /sh\n  condition: s\n")
+	sigmaText := parseDetectionRules("", "title: t\nlevel: medium\nlogsource:\n  category: process_creation\ndetection:\n  s:\n    Image|endswith: /sh\n  condition: s\n")
+	kind, rules, errs = sigmaText.kind, sigmaText.rules, sigmaText.errs
 	if kind != store.RuleKindSigma || len(errs) != 0 || len(rules) != 1 || rules[0].Severity != "warning" || rules[0].Logsource != "process_creation" {
 		t.Fatalf("sigma: %q %+v %+v", kind, rules, errs)
 	}
-	if _, _, errs := parseDetectionRules("", "neither"); len(errs) != 1 || !strings.Contains(errs[0].Message, "choose the kind") {
+	if errs := parseDetectionRules("", "neither").errs; len(errs) != 1 || !strings.Contains(errs[0].Message, "choose the kind") {
 		t.Errorf("unknown kind: %+v", errs)
 	}
-	if _, _, errs := parseDetectionRules(store.RuleKindYARA, "// nothing"); len(errs) != 1 {
+	if errs := parseDetectionRules(store.RuleKindYARA, "// nothing").errs; len(errs) != 1 {
 		t.Errorf("empty yara: %+v", errs)
 	}
 }
@@ -89,5 +91,34 @@ func TestSeverityFrom(t *testing.T) {
 		if got := severityFrom(in, "x"); got != want {
 			t.Errorf("%q: %q", in, got)
 		}
+	}
+}
+
+// A private rule is stored with the rules that use it, one that nothing
+// uses is mentioned, and a stored rule can be edited as it is stored.
+func TestPrivateAndDependentRules(t *testing.T) {
+	const text = `private rule helper { strings: $a = "x" condition: $a }
+private rule spare { condition: true }
+rule main { condition: helper and filesize < 10 }
+rule plain { condition: true }`
+	p := parseDetectionRules("", text)
+	if len(p.errs) != 0 || len(p.rules) != 2 || len(p.notes) != 1 || !strings.Contains(p.notes[0], "spare") {
+		t.Fatalf("%+v", p)
+	}
+	main := p.rules[0]
+	if main.Name != "main" || !strings.Contains(main.Source, "helper") || strings.Contains(main.Source, "plain") || p.rules[1].Source != "rule plain { condition: true }" {
+		t.Errorf("sources: %q, %q", main.Source, p.rules[1].Source)
+	}
+	if got, errs := parseOneRule("yara", "main", main.Source); len(errs) != 0 || got.Name != "main" || got.Source != main.Source {
+		t.Errorf("saving it unchanged: %+v %+v", got, errs)
+	}
+	if got, errs := parseOneRule("yara", "main", strings.ReplaceAll(main.Source, "main", "renamed")); len(errs) != 0 || got.Name != "renamed" {
+		t.Errorf("renaming it: %+v %+v", got, errs)
+	}
+	if _, errs := parseOneRule("yara", "main", text); len(errs) != 1 {
+		t.Errorf("a source with other rules in it: %+v", errs)
+	}
+	if p := parseDetectionRules("yara", "private rule a { condition: true }"); len(p.errs) != 1 || !strings.Contains(p.errs[0].Message, "private") {
+		t.Errorf("only private rules: %+v", p.errs)
 	}
 }

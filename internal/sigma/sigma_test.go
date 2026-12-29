@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+	"time"
 )
 
 func one(t *testing.T, src string) *Rule {
@@ -171,8 +172,8 @@ func TestRefusals(t *testing.T) {
 		{base + "  sel:\n    Image|contains|endswith: x\n  condition: sel\n", 6, 20, "cannot be combined"},
 		{base + "  sel:\n    Image|wide: x\n  condition: sel\n", 6, 5, "only supported directly before base64"},
 		{base + "  sel:\n    Image|re: '(a)\\1'\n  condition: sel\n", 6, 15, "RE2"},
-		{base + "  sel:\n    Image: x\n  condition: sel | count() > 5\n", 7, 18, "aggregations"},
-		{base + "  sel:\n    Image: x\n  timeframe: 5m\n  condition: sel\n", 7, 3, "timeframe"},
+		{base + "  sel:\n    Image: x\n  condition: sel | count() > 5\n", 7, 14, "needs a timeframe"},
+		{base + "  sel:\n    Image: x\n  timeframe: 5m\n  condition: sel\n", 7, 14, "only for a condition that counts"},
 		{base + "  sel:\n    Image: x\n  condition: sel and other\n", 7, 22, "\"other\" is not a search identifier"},
 		{base + "  sel:\n    Image: x\n  condition: 1 of filter*\n", 7, 19, "matches no search identifier"},
 		{base + "  sel:\n    Image: x\n  condition: (sel\n", 7, 14, "unbalanced"},
@@ -223,10 +224,21 @@ func TestDocumentedMappingCoversCategories(t *testing.T) {
 
 func FuzzParse(f *testing.F) {
 	f.Add(testRule)
+	f.Add(countRule)
+	f.Add(correlationRules)
 	f.Fuzz(func(t *testing.T, src string) {
 		rules, _ := Parse(src)
 		for _, r := range rules {
-			r.Match(proc(map[string]string{"CommandLine": "x", "Image": "/bin/sh"}))
+			ev := proc(map[string]string{"CommandLine": "x", "Image": "/bin/sh"})
+			if r.Match(ev) && r.Count != nil {
+				c := NewCounter()
+				c.SetRules(map[string]*Rule{"r": r})
+				c.Add("r", "a", ev, time.Unix(1, 0), 1)
+			}
+			// What is stored is compiled again when the server starts.
+			if again, errs := Parse(r.Source); len(errs) > 0 || len(again) == 0 {
+				t.Fatalf("the source of a rule does not compile: %v\n%s", errs, r.Source)
+			}
 		}
 	})
 }

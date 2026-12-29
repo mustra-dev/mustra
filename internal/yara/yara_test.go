@@ -18,7 +18,7 @@ func mustCompile(t *testing.T, src string) *Ruleset {
 
 func matches(t *testing.T, src string, data string) bool {
 	t.Helper()
-	return len(mustCompile(t, src).Scan([]byte(data), ScanOptions{})) > 0
+	return len(mustCompile(t, src).Scan([]byte(data), ScanOptions{}).Matches) > 0
 }
 
 func TestEICAR(t *testing.T) {
@@ -42,11 +42,11 @@ rule EICAR_Test_File : test eicar {
 	if !strings.HasPrefix(r.Source, "rule EICAR_Test_File") || !strings.HasSuffix(r.Source, "}") {
 		t.Errorf("source span: %q", r.Source)
 	}
-	m := rs.Scan([]byte(eicar), ScanOptions{})
+	m := rs.Scan([]byte(eicar), ScanOptions{}).Matches
 	if len(m) != 1 || len(m[0].Strings) != 1 || m[0].Strings[0].Offset != 28 || m[0].Strings[0].ID != "$s" {
 		t.Fatalf("scan: %+v", m)
 	}
-	if len(rs.Scan([]byte(eicar+strings.Repeat("x", 300)), ScanOptions{})) != 0 {
+	if len(rs.Scan([]byte(eicar+strings.Repeat("x", 300)), ScanOptions{}).Matches) != 0 {
 		t.Error("filesize bound ignored")
 	}
 }
@@ -107,7 +107,7 @@ func TestHexStrings(t *testing.T) {
 		}
 	}
 	rs := mustCompile(t, "rule h { strings: $h = { 4D 5A [1-3] 00 } condition: $h }")
-	m := rs.Scan([]byte(data), ScanOptions{})
+	m := rs.Scan([]byte(data), ScanOptions{}).Matches
 	if len(m) != 1 || m[0].Strings[0].Length != 4 {
 		t.Errorf("shortest jump first: %+v", m)
 	}
@@ -195,7 +195,7 @@ func TestAnonymousStrings(t *testing.T) {
 	if !matches(t, src, "one two") || matches(t, src, "one") {
 		t.Error("anonymous strings")
 	}
-	m := mustCompile(t, src).Scan([]byte("one two"), ScanOptions{})
+	m := mustCompile(t, src).Scan([]byte("one two"), ScanOptions{}).Matches
 	if m[0].Strings[0].ID != "$" {
 		t.Errorf("anonymous id shown as %q", m[0].Strings[0].ID)
 	}
@@ -216,7 +216,7 @@ rule two : t {
 	if rs.Rules[1].Source != "rule two : t {\n  condition: filesize > 0\n}" || rs.Rules[1].Line != 4 {
 		t.Errorf("span: %q line %d", rs.Rules[1].Source, rs.Rules[1].Line)
 	}
-	if got := rs.Scan([]byte("x"), ScanOptions{}); len(got) != 2 {
+	if got := rs.Scan([]byte("x"), ScanOptions{}).Matches; len(got) != 2 {
 		t.Errorf("both should match: %+v", got)
 	}
 }
@@ -229,13 +229,11 @@ func TestRefusals(t *testing.T) {
 		line, col int
 		msg       string
 	}{
-		{`import "pe"` + "\nrule a { condition: true }", 1, 1, "modules are not supported"},
+		{`import "cuckoo"` + "\nrule a { condition: true }", 1, 1, "import \"cuckoo\": this module is not supported; the ones that are: elf, hash, math, pe"},
 		{`include "other.yar"`, 1, 1, "include is not supported"},
-		{`private rule a { condition: true }`, 1, 1, "private rules are not supported"},
-		{`global rule a { condition: true }`, 1, 1, "global rules"},
-		{"rule a {\n condition: pe.is_dll()\n}", 2, 13, "modules (pe, elf, math, hash, …) are not supported"},
-		{"rule a {\n condition: other_rule\n}", 2, 13, "references to other rules"},
-		{"rule a {\n strings: $a = \"x\"\n condition: for any i in (1..#a): (@a[i] > 0)\n}", 3, 13, "for expressions are not supported"},
+		{"rule a {\n condition: pe.is_dll()\n}", 2, 13, "used without import \"pe\""},
+		{"rule a {\n condition: other_rule\n}", 2, 13, "can use rules defined above it"},
+		{"rule a {\n condition: ext.field\n}", 2, 13, "ext is not a module"},
 		{"rule a {\n strings: $a = /x/ wide\n condition: $a\n}", 2, 20, "wide regular expressions"},
 		{"rule a {\n strings: $a = { 4D 5A } nocase\n condition: $a\n}", 2, 26, "nocase modifier cannot be used on a hex string"},
 		{"rule a {\n strings: $a = /(a)\\1/\n condition: $a\n}", 2, 16, "backreferences"},
@@ -258,7 +256,6 @@ func TestRefusals(t *testing.T) {
 		{"rule a {\n strings: $a = \"x\"\n condition: $a\n", 4, 1, "expected }"},
 		{"rule a { condition: true }\nrule a { condition: true }", 2, 1, "duplicate rule name"},
 		{"rule a {\n strings: $a = \"x\"\n condition: #a in (0..5)\n}", 3, 16, "in (range) is not supported"},
-		{"rule a {\n condition: defined filesize\n}", 2, 13, "defined is not supported"},
 	}
 	for _, c := range cases {
 		_, errs := Parse(c.src)
@@ -294,12 +291,12 @@ rule good2 { strings: $b = "y" condition: $b }`
 
 func TestMatchCapAndOverlap(t *testing.T) {
 	rs := mustCompile(t, `rule o { strings: $a = "aa" condition: #a == 3 }`)
-	if len(rs.Scan([]byte("aaaa"), ScanOptions{})) != 1 {
+	if len(rs.Scan([]byte("aaaa"), ScanOptions{}).Matches) != 1 {
 		t.Error("text matches should overlap as libyara's do")
 	}
 	big := strings.Repeat("a", MaxMatchesPerString+50)
 	rs = mustCompile(t, `rule o { strings: $a = "a" condition: #a == 10000 }`)
-	m := rs.Scan([]byte(big), ScanOptions{MaxStrings: 3, MaxData: 1})
+	m := rs.Scan([]byte(big), ScanOptions{MaxStrings: 3, MaxData: 1}).Matches
 	if len(m) != 1 || len(m[0].Strings) != 3 {
 		t.Errorf("cap: %+v", m)
 	}
@@ -314,10 +311,19 @@ func TestPrintable(t *testing.T) {
 func FuzzParse(f *testing.F) {
 	f.Add(`rule a { strings: $a = { 4D 5A [1-4] ( 00 | 01 ) } $b = /x+/ condition: $a and #b > 1 }`)
 	f.Add(`rule b : t { meta: x = -1 condition: uint16(0) == 0x5A4D }`)
+	f.Add("import \"pe\"\nimport \"math\"\nprivate rule p { condition: pe.is_pe }\nglobal rule g { condition: filesize < 1MB }\n" +
+		"rule c { strings: $a = \"x\" condition: p and for any i in (1..#a) : (@a[i] < 5) and math.entropy(0, filesize) > 1.5 }\n" +
+		"rule d { condition: any of (c, p*) or for any s in pe.sections : (s.name matches /t/i) }")
+	f.Add(`rule e { strings: $ = "a" condition: for all of them : (# > 1 and @[2] < 9 and $ in (0..3)) or for none s in ("a","b") : (s == "a") }`)
 	f.Fuzz(func(t *testing.T, src string) {
 		rs, _ := Parse(src)
-		if rs != nil {
-			rs.Scan([]byte("MZ\x90\x00xxxx"), ScanOptions{})
+		rs.Scan([]byte("MZ\x90\x00xxxx"), ScanOptions{})
+		for _, r := range rs.Rules {
+			// What is stored and sent to endpoints must compile there.
+			one, err := Compile(r.Source)
+			if err != nil || one.Only(r.Name) == nil || one.Only(r.Name).Rules[0].Level() != r.Level() {
+				t.Fatalf("the source of %s does not stand on its own: %v\n%s", r.Name, err, r.Source)
+			}
 		}
 	})
 }

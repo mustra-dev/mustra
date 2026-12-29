@@ -6,7 +6,22 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+The YARA additions need agent 1.11.0 on the endpoint. An older agent scans with the rules it knows, and the
+scan says which were left out. The Sigma additions are in the server and work with every agent.
+
 ### Added
+- **YARA `for` loops, rules that use other rules, and `private` and `global` rules.** A rule is stored
+  together with the rules it depends on. Needs agent 1.11.0.
+- **The YARA modules `pe`, `elf`, `math` and `hash`**, with most of their fields and functions. A rule that
+  uses a field mustra does not have (signatures, the rich header, delayed imports) is refused by name when
+  you import it. Needs agent 1.11.0.
+- **YARA scans of process memory** on Linux and Windows, under Threat Response → Rules. Results name the
+  process, its PID and where the rule matched, never what is in memory. It needs *Collect forensic evidence*
+  as well as *Manage settings*, named endpoints and a reason; approval policies for evidence apply. macOS is
+  not supported. Needs agent 1.11.0.
+- **Sigma rules that count events**: `| count()` with `by` and `timeframe`, and `event_count` and
+  `value_count` correlations. Each endpoint is counted by itself, by the time of the event, and counts
+  survive a server restart. `near` and temporal correlations are still refused.
 - **Correct a benchmark check whose published rule is wrong**, instead of excepting it: choose *correct rule*
   under Comply → Findings, write the rules to run and why. The benchmark stays as imported, and a newer
   import that changes the check takes over again. Needs *Deploy software and run actions*. Results change at
@@ -19,6 +34,11 @@ rather than a page that can drift from it.
 - **ServiceNow CMDB** as a destination in Connect: managed endpoints become or update configuration items,
   on your schedule, through the ServiceNow integration you already have. ServiceNow's identification rules
   decide what matches, and nothing there is deleted. Off until you create the export.
+
+### Changed
+- **A YARA rule that takes too much work on a file is reported as not evaluated** in Recent scans, with the
+  reason and an example. Before, a hex string with many jumps could give up and look like no match.
+- In a YARA condition, `0 of them` now means none of them, as in YARA. Before, it was always true.
 
 ### Fixed
 - **Run now** on an export in Connect says why it failed, instead of only that it did.

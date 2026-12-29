@@ -58,7 +58,7 @@ func (t *routeTable) Handle(pattern string, h http.Handler) {
 			panic("endpoint-action route " + pattern + " registered without a permission wrapper")
 		}
 		inner := t.s.gate(pattern, spec, pg.next, pg.wrap)
-		h = &permGuard{perms: pg.perms, check: pg.wrap(inner), next: inner, wrap: pg.wrap}
+		h = &permGuard{perms: pg.perms, all: pg.all, check: pg.wrap(inner), next: inner, wrap: pg.wrap}
 	}
 	t.entries = append(t.entries, routeEntry{Pattern: pattern, Handler: h})
 	t.ServeMux.Handle(pattern, h)
@@ -68,10 +68,11 @@ func (t *routeTable) HandleFunc(pattern string, f func(http.ResponseWriter, *htt
 	t.Handle(pattern, http.HandlerFunc(f))
 }
 
-// permGuard is what perm/permAny return: the permission check, labelled
+// permGuard is what perm, permAny and permBoth return: the permission check, labelled
 // with the keys it demands so the route table can be audited.
 type permGuard struct {
 	perms []string
+	all   bool         // every key is needed, not any one of them
 	check http.Handler // the wrapped auth middleware around next
 	next  http.Handler
 	wrap  func(http.Handler) http.Handler // builds check from a handler

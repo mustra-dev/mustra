@@ -2,7 +2,6 @@ package yara
 
 import (
 	"bytes"
-	"encoding/binary"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -54,18 +53,22 @@ func (s *stringDef) kindName() string {
 
 var highByteEscape = regexp.MustCompile(`\\x([89a-fA-F][0-9a-fA-F])`)
 
-func (s *stringDef) compileRegex() error {
-	if m := highByteEscape.FindStringSubmatch(s.regexSrc); m != nil {
-		return fmt.Errorf("\\x%s: bytes above 0x7F are not supported in regular expressions (RE2 matches text); use a hex string", m[1])
+func (s *stringDef) compileRegex() (err error) {
+	s.re, err = compileRegex(s.regexSrc, strings.Contains(s.regexFlags, "i") || s.nocase, strings.Contains(s.regexFlags, "s"))
+	return err
+}
+
+func compileRegex(src string, nocase, dotAll bool) (*regexp.Regexp, error) {
+	if m := highByteEscape.FindStringSubmatch(src); m != nil {
+		return nil, fmt.Errorf("\\x%s: bytes above 0x7F are not supported in regular expressions (RE2 matches text); use a hex string", m[1])
 	}
 	flags := ""
-	if strings.Contains(s.regexFlags, "i") || s.nocase {
+	if nocase {
 		flags += "i"
 	}
-	if strings.Contains(s.regexFlags, "s") {
+	if dotAll {
 		flags += "s"
 	}
-	src := s.regexSrc
 	if flags != "" {
 		src = "(?" + flags + ")" + src
 	}
@@ -75,10 +78,9 @@ func (s *stringDef) compileRegex() error {
 		if i := strings.LastIndex(msg, ": "); i >= 0 && strings.HasPrefix(msg, "error parsing regexp") {
 			msg = msg[len("error parsing regexp: "):]
 		}
-		return fmt.Errorf("%s (Go RE2 syntax: no backreferences or lookaround)", msg)
+		return nil, fmt.Errorf("%s (Go RE2 syntax: no backreferences or lookaround)", msg)
 	}
-	s.re = re
-	return nil
+	return re, nil
 }
 
 type strMatch struct {
@@ -103,23 +105,116 @@ type Match struct {
 	Strings []StringMatch `json:"strings,omitempty"`
 }
 
+// NotEvaluated is one rule whose answer is unknown, which is neither a
+// match nor the absence of one.
+type NotEvaluated struct {
+	Rule   string `json:"rule"`
+	Reason string `json:"reason"`
+}
+
+// Result is what a scan found.
+type Result struct {
+	Matches      []Match
+	NotEvaluated []NotEvaluated
+}
+
 // ScanOptions bounds what a match reports.
 type ScanOptions struct {
 	// MaxStrings is how many string occurrences a match lists (default 20).
 	MaxStrings int
 	// MaxData is how many bytes of each occurrence are kept (default 64).
 	MaxData int
+	// Stop ends the scan early when it returns true; the rules not yet
+	// decided are then reported as not evaluated.
+	Stop func() bool
 }
 
-// scanner holds per-buffer state shared by every rule: the lower-cased
-// copy for nocase strings is made at most once.
-type scanner struct {
-	data  []byte
-	lower []byte
-	delta []byte // for xor strings
+// The reasons a rule is not evaluated.
+const (
+	ReasonStopped = "the scan was stopped first"
+	reasonHex     = "a hex string with jumps takes too many steps here"
+	reasonMatches = "its strings match too many times in this process"
+	reasonHeaders = "the file's headers are too large or repetitive to read"
+	reasonSpan    = "it reads a longer stretch of memory than a scan allows"
+)
+
+type ruleState int
+
+const (
+	ruleUnknown ruleState = iota
+	ruleTrue
+	ruleFalse
+	ruleNotEvaluated
+)
+
+type ruleResult struct {
+	state  ruleState
+	reason string
+	match  *Match
 }
 
-func (sc *scanner) lowered() []byte {
+// Buffer is the content of one file, with what the rules looked at so far
+// kept for the ones that follow: the lower-cased copy, parsed headers,
+// digests, and the outcome of rules that several rules refer to.
+type Buffer struct {
+	data    []byte
+	lower   []byte
+	delta   []byte // for xor strings
+	pe      *peFile
+	elf     *elfFile
+	digests map[string]val
+	results map[string]*ruleResult
+	mem     *MemoryScan // set when this is a process, not a file
+}
+
+// NewBuffer prepares data for scanning. The data must not change while the
+// buffer is in use.
+func NewBuffer(data []byte) *Buffer { return &Buffer{data: data} }
+
+// exactly returns the n bytes at off, if they are all there.
+func (sc *Buffer) exactly(off int64, n int) ([]byte, bool) {
+	if off < 0 || n < 0 {
+		return nil, false
+	}
+	if sc.mem != nil {
+		b := make([]byte, n)
+		return b, sc.mem.read(uint64(off), b)
+	}
+	if int64(n) > int64(len(sc.data)) || off > int64(len(sc.data)-n) {
+		return nil, false
+	}
+	return sc.data[off : off+int64(n)], true
+}
+
+// span returns up to n bytes from off, for the functions that take an
+// offset and a size. As in libyara, a file cuts the size short and a
+// start outside of it is undefined.
+func (c *evalCtx) span(off, n int64) ([]byte, bool) {
+	if off < 0 || n < 0 {
+		return nil, false
+	}
+	if c.b.mem != nil {
+		if n > maxMemorySpan {
+			c.abort = reasonSpan
+			return nil, false
+		}
+		if !c.spend(1 + n/16) {
+			return nil, false
+		}
+		return c.b.exactly(off, int(n))
+	}
+	size := int64(len(c.b.data))
+	if off >= size {
+		return nil, false
+	}
+	n = min(n, size-off)
+	if !c.spend(1 + n/16) {
+		return nil, false
+	}
+	return c.b.data[off : off+n], true
+}
+
+func (sc *Buffer) lowered() []byte {
 	if sc.lower == nil {
 		sc.lower = bytes.ToLower(asciiOnly(sc.data))
 	}
@@ -139,45 +234,139 @@ func asciiOnly(b []byte) []byte {
 	return out
 }
 
-// Scan evaluates every rule against data and returns the ones that match.
-func (rs *Ruleset) Scan(data []byte, opt ScanOptions) []Match {
+// Scan evaluates the rules against data and returns the ones that match,
+// and the ones it could not decide.
+func (rs *Ruleset) Scan(data []byte, opt ScanOptions) Result {
+	return rs.ScanBuffer(NewBuffer(data), opt)
+}
+
+// ScanBuffer is Scan for data that several rulesets are matched against.
+func (rs *Ruleset) ScanBuffer(b *Buffer, opt ScanOptions) Result {
 	if opt.MaxStrings <= 0 {
 		opt.MaxStrings = 20
 	}
 	if opt.MaxData <= 0 {
 		opt.MaxData = 64
 	}
-	sc := &scanner{data: data}
-	var out []Match
-	for _, r := range rs.Rules {
-		matches := make([][]strMatch, len(r.strs))
-		for i, s := range r.strs {
-			matches[i] = sc.find(s)
-		}
-		v := r.cond.eval(&evalCtx{data: data, matches: matches})
-		if !v.def || v.i == 0 {
+	var out Result
+	// Nothing matches unless every global rule does.
+	unsure := ""
+	for _, r := range rs.all {
+		if !r.Global {
 			continue
 		}
-		m := Match{Rule: r.Name, Tags: r.Tags, Meta: r.Meta}
-		for i, s := range r.strs {
-			for _, sm := range matches[i] {
-				if len(m.Strings) >= opt.MaxStrings {
-					break
-				}
-				end := sm.off + sm.n
-				if sm.n > opt.MaxData {
-					end = sm.off + opt.MaxData
-				}
-				m.Strings = append(m.Strings, StringMatch{ID: s.display, Offset: int64(sm.off), Length: sm.n,
-					Data: append([]byte(nil), data[sm.off:end]...)})
-			}
+		switch res := b.run(r, opt); res.state {
+		case ruleFalse:
+			return out
+		case ruleNotEvaluated:
+			unsure = "the global rule " + r.Name + " could not be evaluated: " + res.reason
 		}
-		out = append(out, m)
+	}
+	for _, r := range rs.Rules {
+		res := b.run(r, opt)
+		switch {
+		case res.state == ruleNotEvaluated:
+			out.NotEvaluated = append(out.NotEvaluated, NotEvaluated{r.Name, res.reason})
+		case res.state == ruleTrue && unsure != "":
+			out.NotEvaluated = append(out.NotEvaluated, NotEvaluated{r.Name, unsure})
+		case res.state == ruleTrue:
+			out.Matches = append(out.Matches, *res.match)
+		}
 	}
 	return out
 }
 
-func (sc *scanner) find(s *stringDef) []strMatch {
+// run evaluates one rule, once per buffer.
+func (b *Buffer) run(r *Rule, opt ScanOptions) *ruleResult {
+	if res := b.results[r.key]; res != nil {
+		return res
+	}
+	res := &ruleResult{state: ruleFalse}
+	c := &evalCtx{b: b, matches: make([][]strMatch, len(r.strs)), searched: make([]bool, len(r.strs)),
+		strs: r.strs, vars: make([]val, r.slots), stop: opt.Stop, nextLook: stopEvery,
+		rule: func(dep *Rule) ruleState { return b.run(dep, opt).state }}
+	if b.mem != nil {
+		b.mem.prepare(c, r)
+	} else if opt.Stop != nil && opt.Stop() {
+		c.abort = ReasonStopped
+	}
+	ok := c.abort == "" && truth(r.cond.eval(c), r.cond.kind())
+	switch {
+	case c.abort != "":
+		res.state, res.reason = ruleNotEvaluated, c.abort
+	case ok:
+		res.state = ruleTrue
+		res.match = c.report(r, opt)
+	}
+	if b.results == nil {
+		b.results = map[string]*ruleResult{}
+	}
+	b.results[r.key] = res
+	return res
+}
+
+// report lists where the strings of a matching rule were found.
+func (c *evalCtx) report(r *Rule, opt ScanOptions) *Match {
+	m := &Match{Rule: r.Name, Tags: r.Tags, Meta: r.Meta}
+	for i, s := range r.strs {
+		if len(m.Strings) >= opt.MaxStrings {
+			break
+		}
+		for _, sm := range c.found(i) {
+			if len(m.Strings) >= opt.MaxStrings {
+				break
+			}
+			hit := StringMatch{ID: s.display, Offset: int64(sm.off), Length: sm.n}
+			if c.b.mem == nil {
+				hit.Data = append([]byte(nil), c.b.data[sm.off:sm.off+min(sm.n, opt.MaxData)]...)
+			}
+			m.Strings = append(m.Strings, hit)
+		}
+	}
+	if len(r.strs) > 0 {
+		return m
+	}
+	// A rule made only of other rules says where those matched.
+	for _, u := range r.uses {
+		dep := c.b.results[u.key]
+		if dep == nil || dep.match == nil {
+			continue
+		}
+		for _, hit := range dep.match.Strings[:min(len(dep.match.Strings), opt.MaxStrings-len(m.Strings))] {
+			if len(u.strs) > 0 {
+				hit.ID = u.Name + " " + hit.ID
+			}
+			m.Strings = append(m.Strings, hit)
+		}
+	}
+	return m
+}
+
+// found returns where a string of the rule is in the data. Strings are
+// searched for when the condition gets to them, so that a rule that first
+// asks for a file type costs nothing on other files.
+func (c *evalCtx) found(idx int) []strMatch {
+	if idx < 0 {
+		idx = c.cur
+	}
+	if !c.searched[idx] {
+		c.searched[idx] = true
+		if c.stop != nil && c.stop() {
+			c.abort = ReasonStopped
+			return nil
+		}
+		budget := hexBudget
+		c.matches[idx] = c.b.find(c.strs[idx], &budget)
+		if budget <= 0 {
+			c.abort = reasonHex
+		}
+	}
+	return c.matches[idx]
+}
+
+// find searches for one string. hexLeft is what is left of the hex string
+// budget; when it runs out the matches are incomplete.
+func (sc *Buffer) find(s *stringDef, hexLeft *int) []strMatch {
 	switch s.kind {
 	case strText:
 		if len(s.patterns) > 0 {
@@ -205,7 +394,7 @@ func (sc *scanner) find(s *stringDef) []strMatch {
 		}
 		return out
 	case strHex:
-		return sc.findHex(s.hex)
+		return sc.findHex(s.hex, hexLeft)
 	default:
 		var out []strMatch
 		for _, loc := range s.re.FindAllIndex(sc.data, MaxMatchesPerString) {
@@ -246,7 +435,7 @@ func isFullword(data []byte, start, end int, wide bool) bool {
 	return true
 }
 
-func (sc *scanner) findText(pat []byte, nocase, fullword, wide bool, out []strMatch) []strMatch {
+func (sc *Buffer) findText(pat []byte, nocase, fullword, wide bool, out []strMatch) []strMatch {
 	hay := sc.data
 	if nocase {
 		hay = sc.lowered()
@@ -266,9 +455,8 @@ func (sc *scanner) findText(pat []byte, nocase, fullword, wide bool, out []strMa
 	return out
 }
 
-func (sc *scanner) findHex(variants [][]hexTok) []strMatch {
+func (sc *Buffer) findHex(variants [][]hexTok, budget *int) []strMatch {
 	var out []strMatch
-	budget := hexBudget
 	data := sc.data
 	prefixes := make([][]byte, len(variants))
 	for i, v := range variants {
@@ -283,7 +471,7 @@ func (sc *scanner) findHex(variants [][]hexTok) []strMatch {
 		}
 	}
 	pos := 0
-	for pos < len(data) && len(out) < MaxMatchesPerString && budget > 0 {
+	for pos < len(data) && len(out) < MaxMatchesPerString && *budget > 0 {
 		if allAnchored {
 			next := -1
 			for _, p := range prefixes {
@@ -297,8 +485,7 @@ func (sc *scanner) findHex(variants [][]hexTok) []strMatch {
 			pos = next
 		}
 		for _, v := range variants {
-			budget--
-			if e := matchSeq(v, data, pos, &budget); e >= 0 {
+			if e := matchSeq(v, data, pos, budget); e >= 0 {
 				out = append(out, strMatch{pos, e - pos})
 				break
 			}
@@ -306,350 +493,6 @@ func (sc *scanner) findHex(variants [][]hexTok) []strMatch {
 		pos++
 	}
 	return out
-}
-
-// --- condition evaluation ----------------------------------------------------
-
-type exprKind int
-
-const (
-	kBool exprKind = iota
-	kInt
-)
-
-// val is a condition value. def false is YARA's "undefined": reading
-// past the end of the data, or the tenth match of a string found twice.
-type val struct {
-	i   int64
-	def bool
-}
-
-func boolVal(b bool) val {
-	if b {
-		return val{1, true}
-	}
-	return val{0, true}
-}
-
-var undef = val{}
-
-type evalCtx struct {
-	data    []byte
-	matches [][]strMatch
-}
-
-type expr interface {
-	kind() exprKind
-	eval(*evalCtx) val
-}
-
-type boolLit struct{ v bool }
-
-func (e *boolLit) kind() exprKind    { return kBool }
-func (e *boolLit) eval(*evalCtx) val { return boolVal(e.v) }
-
-type intLit struct{ v int64 }
-
-func (e *intLit) kind() exprKind    { return kInt }
-func (e *intLit) eval(*evalCtx) val { return val{e.v, true} }
-
-type filesizeExpr struct{}
-
-func (e *filesizeExpr) kind() exprKind      { return kInt }
-func (e *filesizeExpr) eval(c *evalCtx) val { return val{int64(len(c.data)), true} }
-
-type strRef struct{ idx int }
-
-func (e *strRef) kind() exprKind      { return kBool }
-func (e *strRef) eval(c *evalCtx) val { return boolVal(len(c.matches[e.idx]) > 0) }
-
-type strCount struct{ idx int }
-
-func (e *strCount) kind() exprKind      { return kInt }
-func (e *strCount) eval(c *evalCtx) val { return val{int64(len(c.matches[e.idx])), true} }
-
-type strPos struct {
-	idx    int
-	i      expr
-	length bool
-}
-
-func (e *strPos) kind() exprKind { return kInt }
-func (e *strPos) eval(c *evalCtx) val {
-	n := e.i.eval(c)
-	if !n.def || n.i < 1 || n.i > int64(len(c.matches[e.idx])) {
-		return undef
-	}
-	m := c.matches[e.idx][n.i-1]
-	if e.length {
-		return val{int64(m.n), true}
-	}
-	return val{int64(m.off), true}
-}
-
-type strAt struct {
-	idx int
-	at  expr
-}
-
-func (e *strAt) kind() exprKind { return kBool }
-func (e *strAt) eval(c *evalCtx) val {
-	at := e.at.eval(c)
-	if !at.def {
-		return undef
-	}
-	for _, m := range c.matches[e.idx] {
-		if int64(m.off) == at.i {
-			return boolVal(true)
-		}
-	}
-	return boolVal(false)
-}
-
-type strIn struct {
-	idx    int
-	lo, hi expr
-}
-
-func (e *strIn) kind() exprKind { return kBool }
-func (e *strIn) eval(c *evalCtx) val {
-	lo, hi := e.lo.eval(c), e.hi.eval(c)
-	if !lo.def || !hi.def {
-		return undef
-	}
-	for _, m := range c.matches[e.idx] {
-		if int64(m.off) >= lo.i && int64(m.off) <= hi.i {
-			return boolVal(true)
-		}
-	}
-	return boolVal(false)
-}
-
-type quant int
-
-const (
-	qN quant = iota
-	qAny
-	qAll
-	qNone
-)
-
-type ofExpr struct {
-	quant quant
-	n     expr
-	set   []int
-}
-
-func (e *ofExpr) kind() exprKind { return kBool }
-func (e *ofExpr) eval(c *evalCtx) val {
-	found := 0
-	for _, i := range e.set {
-		if len(c.matches[i]) > 0 {
-			found++
-		}
-	}
-	switch e.quant {
-	case qAny:
-		return boolVal(found > 0)
-	case qAll:
-		return boolVal(found == len(e.set))
-	case qNone:
-		return boolVal(found == 0)
-	}
-	n := e.n.eval(c)
-	if !n.def {
-		return undef
-	}
-	return boolVal(int64(found) >= n.i)
-}
-
-type notExpr struct{ x expr }
-
-func (e *notExpr) kind() exprKind { return kBool }
-func (e *notExpr) eval(c *evalCtx) val {
-	v := e.x.eval(c)
-	if !v.def {
-		return undef
-	}
-	return boolVal(v.i == 0)
-}
-
-type logicExpr struct {
-	or   bool
-	l, r expr
-}
-
-func (e *logicExpr) kind() exprKind { return kBool }
-func (e *logicExpr) eval(c *evalCtx) val {
-	l := e.l.eval(c)
-	if e.or && l.def && l.i != 0 {
-		return boolVal(true)
-	}
-	if !e.or && l.def && l.i == 0 {
-		return boolVal(false)
-	}
-	r := e.r.eval(c)
-	if e.or {
-		if r.def && r.i != 0 {
-			return boolVal(true)
-		}
-		if l.def && r.def {
-			return boolVal(false)
-		}
-		return undef
-	}
-	if r.def && r.i == 0 {
-		return boolVal(false)
-	}
-	if l.def && r.def {
-		return boolVal(true)
-	}
-	return undef
-}
-
-type cmpExpr struct {
-	op   string
-	l, r expr
-}
-
-func (e *cmpExpr) kind() exprKind { return kBool }
-func (e *cmpExpr) eval(c *evalCtx) val {
-	l, r := e.l.eval(c), e.r.eval(c)
-	if !l.def || !r.def {
-		return undef
-	}
-	if e.l.kind() == kBool {
-		// booleans compare by truth, not by representation
-		l.i, r.i = b2i(l.i != 0), b2i(r.i != 0)
-	}
-	switch e.op {
-	case "==":
-		return boolVal(l.i == r.i)
-	case "!=":
-		return boolVal(l.i != r.i)
-	case "<":
-		return boolVal(l.i < r.i)
-	case "<=":
-		return boolVal(l.i <= r.i)
-	case ">":
-		return boolVal(l.i > r.i)
-	default:
-		return boolVal(l.i >= r.i)
-	}
-}
-
-func b2i(b bool) int64 {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-type binExpr struct {
-	op   string
-	l, r expr
-}
-
-func (e *binExpr) kind() exprKind { return kInt }
-func (e *binExpr) eval(c *evalCtx) val {
-	l, r := e.l.eval(c), e.r.eval(c)
-	if !l.def || !r.def {
-		return undef
-	}
-	switch e.op {
-	case "+":
-		return val{l.i + r.i, true}
-	case "-":
-		return val{l.i - r.i, true}
-	case "*":
-		return val{l.i * r.i, true}
-	case "\\":
-		if r.i == 0 {
-			return undef
-		}
-		return val{l.i / r.i, true}
-	case "%":
-		if r.i == 0 {
-			return undef
-		}
-		return val{l.i % r.i, true}
-	case "&":
-		return val{l.i & r.i, true}
-	case "|":
-		return val{l.i | r.i, true}
-	case "^":
-		return val{l.i ^ r.i, true}
-	case "<<":
-		if r.i < 0 || r.i > 63 {
-			return val{0, true}
-		}
-		return val{l.i << uint(r.i), true}
-	default: // >>
-		if r.i < 0 || r.i > 63 {
-			return val{0, true}
-		}
-		return val{l.i >> uint(r.i), true}
-	}
-}
-
-type unaryExpr struct {
-	op string
-	x  expr
-}
-
-func (e *unaryExpr) kind() exprKind { return kInt }
-func (e *unaryExpr) eval(c *evalCtx) val {
-	v := e.x.eval(c)
-	if !v.def {
-		return undef
-	}
-	if e.op == "-" {
-		return val{-v.i, true}
-	}
-	return val{^v.i, true}
-}
-
-type readExpr struct {
-	size   int
-	signed bool
-	be     bool
-	off    expr
-}
-
-func (e *readExpr) kind() exprKind { return kInt }
-func (e *readExpr) eval(c *evalCtx) val {
-	o := e.off.eval(c)
-	if !o.def || o.i < 0 || o.i+int64(e.size) > int64(len(c.data)) {
-		return undef
-	}
-	b := c.data[o.i : o.i+int64(e.size)]
-	var u uint64
-	switch e.size {
-	case 1:
-		u = uint64(b[0])
-	case 2:
-		if e.be {
-			u = uint64(binary.BigEndian.Uint16(b))
-		} else {
-			u = uint64(binary.LittleEndian.Uint16(b))
-		}
-	default:
-		if e.be {
-			u = uint64(binary.BigEndian.Uint32(b))
-		} else {
-			u = uint64(binary.LittleEndian.Uint32(b))
-		}
-	}
-	if !e.signed {
-		return val{int64(u), true}
-	}
-	switch e.size {
-	case 1:
-		return val{int64(int8(u)), true}
-	case 2:
-		return val{int64(int16(u)), true}
-	}
-	return val{int64(int32(u)), true}
 }
 
 // Printable renders matched bytes for a report: printable ASCII as is,

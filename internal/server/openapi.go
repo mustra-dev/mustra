@@ -124,6 +124,9 @@ func (s *Server) openAPISpecFrom(docs map[string]routeDoc, examples, resps map[s
 		access := "Any signed-in user or API token."
 		if pg, ok := e.Handler.(*permGuard); ok && len(pg.perms) > 0 {
 			access = "Requires the `" + strings.Join(pg.perms, "` or `") + "` permission."
+			if pg.all {
+				access = "Requires the `" + strings.Join(pg.perms, "` and `") + "` permissions."
+			}
 		}
 		if strings.Contains(path, "/admin/") {
 			access += " Some changes also require an administrator."
