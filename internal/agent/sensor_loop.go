@@ -139,7 +139,7 @@ func setInterval(ch chan time.Duration, d time.Duration) {
 var sensorPhases = []proto.SensorKind{
 	proto.SensorInstalledApps, proto.SensorPatches, proto.SensorSecurityPosture, proto.SensorDirectory,
 	proto.SensorCertificates, proto.SensorLocalAdmins, proto.SensorServices, proto.SensorIntegrity,
-	proto.SensorContainers,
+	proto.SensorContainers, proto.SensorStability,
 }
 
 const sensorPhaseStep = 15 * time.Second

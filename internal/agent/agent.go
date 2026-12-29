@@ -84,6 +84,7 @@ var ErrRestart = errors.New("agent restart requested")
 // Agent is one running instance of the mustra endpoint agent.
 type Agent struct {
 	containers *containerCollector
+	stability  stabilityCollector // the crash and restart counts (stability.go)
 	// sbomKick asks the SBOM loop for a scan now (the sbom_scan command).
 	sbomKick chan struct{}
 	// sbomReschedule tells the loop a profile changed the interval.
@@ -415,6 +416,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		proto.SensorBackups:         make(chan time.Duration, 1),
 		proto.SensorSecurityPosture: make(chan time.Duration, 1),
 		proto.SensorSBOM:            make(chan time.Duration, 1),
+		proto.SensorStability:       make(chan time.Duration, 1),
 	}
 	// Hotpatching is Windows-only; elsewhere the sensor has no loop, and
 	// set_sensor_interval answers "unknown sensor" for it.
@@ -532,6 +534,11 @@ func (a *Agent) Run(ctx context.Context) error {
 	goRun(func() {
 		a.runSensorLoop(ctx, proto.SensorSecurityPosture, a.cfg.SensorInterval, intervalChans[proto.SensorSecurityPosture], func(ctx context.Context) (any, error) {
 			return collectSecurityPosture(ctx)
+		})
+	})
+	goRun(func() {
+		a.runSensorLoop(ctx, proto.SensorStability, a.cfg.SensorInterval, intervalChans[proto.SensorStability], func(ctx context.Context) (any, error) {
+			return a.collectStability(ctx)
 		})
 	})
 	if runtime.GOOS == "windows" {

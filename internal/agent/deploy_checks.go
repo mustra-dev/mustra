@@ -248,6 +248,8 @@ func (a *Agent) deploySensorRows(ctx context.Context, kind string, lookback int)
 		data, e = collectSecurityPosture(cctx)
 	case proto.SensorHotpatch:
 		data, e = collectHotpatch(cctx)
+	case proto.SensorStability:
+		data, e = a.collectStability(cctx)
 	default:
 		if kind == "facts" {
 			v, err := collectFacts(cctx, a.agentID, a.info, a.cfg.AgentVersion)

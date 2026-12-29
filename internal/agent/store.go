@@ -110,6 +110,27 @@ func (s *Store) SavePatchVerifications(raw []byte) error {
 	})
 }
 
+// LoadStability returns the stability sensor's position in the logs and its
+// counts, as saved by SaveStability.
+func (s *Store) LoadStability() ([]byte, error) {
+	var out []byte
+	err := s.db.View(func(tx *bolt.Tx) error {
+		if v := tx.Bucket(metaBucket).Get([]byte("stability")); v != nil {
+			out = append([]byte(nil), v...)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// SaveStability persists them, so that a restart of the agent counts
+// nothing twice.
+func (s *Store) SaveStability(raw []byte) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(metaBucket).Put([]byte("stability"), raw)
+	})
+}
+
 // LoadWatchConfig returns the last integrity watch set the server pushed.
 func (s *Store) LoadWatchConfig() ([]byte, error) {
 	var out []byte
