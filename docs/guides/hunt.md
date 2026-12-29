@@ -318,7 +318,9 @@ A tool an endpoint does not have is listed as left out; it does not fail the bun
 ### Limits
 
 - The endpoint needs an agent newer than 1.7.2, enrolled with its own credential (not the legacy shared one). An older agent answers that it does not know the command.
-- A Linux memory dump is read while the process runs, so it is not a single instant, and it has no thread registers. It covers the process's writable and anonymous memory. Read-only mappings of files (libraries, the program's code) are listed but not copied, because they are on disk. Reading another process's memory needs the agent to run as root and a ptrace policy that allows it.
+- A Linux memory dump is read while the process runs, so it is not a single instant. It covers the process's writable and anonymous memory, and pages of files that it changed in memory, such as patched code. Other read-only mappings of files (libraries, the program's code) are listed but not copied, because they are on disk.
+- Tick **With thread registers** to get a backtrace of every thread from a Linux dump in a debugger (`gdb /path/to/program file.core`). The process is stopped while the registers and the stacks in use are read, usually for a few milliseconds and at most about two seconds, and the dump says for how long. A program that does not expect to be interrupted can misbehave, so leave it off for one that must not be disturbed. Needs agent 1.13.0; the dump of an older agent says that it has none.
+- Reading another process's memory needs the agent to run as root and a ptrace policy that allows it.
 - On Windows, protected processes (for example LSASS with RunAsPPL) cannot be opened, and Microsoft Defender's rule that blocks credential stealing from LSASS stops a dump of LSASS.
 - A collection that makes no progress for 6 hours is marked failed as **no response**.
 - One collection runs at a time on each endpoint; others wait their turn.

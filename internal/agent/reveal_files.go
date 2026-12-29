@@ -51,7 +51,13 @@ type revealKept struct {
 	UID      uint32    `json:"uid"`
 	GID      uint32    `json:"gid"`
 	Modified time.Time `json:"modified"`
-	At       time.Time `json:"at"`
+	// Attrs are its extended attributes; on Windows the streams beside its
+	// content. Security is its Windows owner and access list (keptSDDL).
+	Attrs    map[string][]byte `json:"attrs,omitempty"`
+	Security string            `json:"security,omitempty"`
+	// Left says that there were attributes which are not kept here.
+	Left bool      `json:"left,omitempty"`
+	At   time.Time `json:"at"`
 }
 
 // revealBeforeTake runs between the check of a file and its removal, so a test
@@ -159,10 +165,14 @@ func revealFile(dir string, job proto.RevealFileJob) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if err := placeRevealFile(meta, data); err != nil {
+		whole, err := placeRevealFile(meta, data)
+		if err != nil {
 			return "", err
 		}
 		detail := "restored to " + meta.Path
+		if !whole || meta.Left {
+			detail += "; its access list or some of its extended attributes could not be put back"
+		}
 		if err := removeRevealKept(kept); err != nil {
 			detail += "; the copy in quarantine could not be removed: " + err.Error()
 		}

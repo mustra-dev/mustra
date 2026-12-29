@@ -80,12 +80,12 @@ func (s *Server) mcpListPendingUpdates(ctx context.Context, raw json.RawMessage)
 	agents, err := s.store.ListAgents(ctx, s.staleAfter())
 	if err != nil {
 		s.logger.Error("mcp list_pending_updates failed", "error", err)
-		return nil, &mcpError{mcpInternalError, "could not read endpoints"}
+		return nil, &mcpError{Code: mcpInternalError, Message: "could not read endpoints"}
 	}
 	rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorPatches))
 	if err != nil {
 		s.logger.Error("mcp list_pending_updates failed", "error", err)
-		return nil, &mcpError{mcpInternalError, "could not read pending updates"}
+		return nil, &mcpError{Code: mcpInternalError, Message: "could not read pending updates"}
 	}
 	patches := map[string][]proto.PatchInfo{}
 	collected := map[string]time.Time{}

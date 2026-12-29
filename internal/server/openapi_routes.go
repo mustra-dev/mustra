@@ -255,7 +255,7 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/containers":                      {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}, {Name: "update", Enum: []string{proto.ContainerUpdateAvailable, proto.ContainerUpToDate, proto.ContainerNotChecked, proto.ContainerCheckFailed}, Desc: "only containers with this update status"}}, Resp: containersResponse{}, Errors: []int{400, 403, 500}},
 
 	"GET /api/mcp":  {Errors: []int{405}},
-	"POST /api/mcp": {Body: mcpRequest{}, Resp: mcpResponse{}, Also: []int{202}, Errors: []int{400, 413}},
+	"POST /api/mcp": {Body: mcpRequest{}, Resp: mcpResponse{}, Also: []int{202}, ErrorBody: map[int]any{400: mcpResponse{}, 404: mcpResponse{}}, Errors: []int{413}},
 
 	// signing in from AI clients (mcp_oauth.go)
 	"GET /api/oauth/authorize": {Query: []queryParam{{Name: "query", Required: true, Desc: "the consent page's query string: the client's authorization request (client_id, redirect_uri, response_type, code_challenge, code_challenge_method, resource, scope, state)"}},

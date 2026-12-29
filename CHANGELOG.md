@@ -4,6 +4,38 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Added
+- **Linux memory dumps with thread registers** (agent 1.13.0). Tick *With thread registers* when collecting a
+  process's memory to get a backtrace of every thread in a debugger. The process is stopped for a moment while
+  they are read, and the dump says for how long. Off unless you choose it.
+- **Reveal reads more PDFs** (agent 1.13.0): those that are encrypted but open without a password, as documents
+  with copying or printing turned off are, and older ones with LZW compression.
+- **AI clients that speak the 2026-07-28 revision of MCP**, the one without a handshake, can connect. Clients of
+  the earlier revisions keep working at the same address.
+- **Windows versions that Microsoft holds a device back from** (agent 1.13.0). Patches → *Devices* shows *held from
+  25H2* with Microsoft's ID for the known problem, so a version that is not offered no longer looks forgotten.
+- **Wake-on-LAN on IPv6 networks that hand out addresses by DHCPv6** (agent 1.13.0 on both endpoints). Such an
+  address does not say which network it is on; the agent now reads that from the routing table.
+- **Names for more makers in network surveys** (agent 1.13.0): about 100 each for BACnet and Profinet, and 20 for
+  EtherNet/IP. The rest show their number.
+
+### Changed
+- **A file restored from Reveal's quarantine gets back** its access list and extended attributes (agent 1.13.0), on
+  Windows its owner, its access list and the mark of a downloaded file. Before, a restored file on Windows took
+  its folder's permissions. The result says so when something could not be put back.
+- **A failed Windows update says why** (agent 1.13.0): the job's result has Windows' error code and what it means,
+  such as an application that blocks the upgrade, and for a version upgrade Windows' own diagnosis.
+- **Linux memory dumps contain what a process changed of its libraries and code in memory** (agent 1.13.0), such as
+  patched functions. These pages were listed, but left out.
+- **The MAC address of an IPv6 router on Windows** is reported (agent 1.13.0), so relays behind the same router are
+  recognised there too.
+
+### Fixed
+- **A Windows version upgrade that was rolled back** counted as installed when Windows stopped offering it, or as
+  waiting for a restart when it offered it again (agent 1.13.0). The job now fails and says which version runs.
+
 ## 1.17.0 — 2026-12-29
 
 Server 1.17.0 and agents 1.12.0. Update the server first, then agents when it suits you; each item says what

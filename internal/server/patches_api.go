@@ -58,6 +58,9 @@ type patchAgentSummary struct {
 	// Hotpatch is the endpoint's hotpatch standing (the hotpatch sensor);
 	// absent for non-Windows endpoints and older agents.
 	Hotpatch *patchHotpatchState `json:"hotpatch,omitempty"`
+	// Holds are the Windows versions Microsoft holds this device back from,
+	// so they are not among its pending updates.
+	Holds []proto.FeatureHold `json:"holds,omitempty"`
 }
 
 // patchHotpatchState is the part of the hotpatch sensor the Patches page
@@ -174,6 +177,7 @@ func (s *Server) patchesSummary(ctx context.Context) (patchesSummaryResponse, er
 		if st, ok := statuses[row.AgentID]; ok && !st.OK && !st.CheckedAt.Before(row.CollectedAt) {
 			agents[len(agents)-1].applyCheckFailure(st.PatchStatus)
 		}
+		agents[len(agents)-1].Holds = statuses[row.AgentID].Holds
 		delete(statuses, row.AgentID)
 		for _, p := range patches {
 			k := groupKey{os: row.OS, name: p.Name, version: p.NewVersion}
@@ -211,6 +215,7 @@ func (s *Server) patchesSummary(ctx context.Context) (patchesSummaryResponse, er
 			Patching: open[id].Status, PatchingSince: openSince(open[id]),
 			ApplyElsewhere: patchUnsupportedReason(store.AgentRecord{Platform: st.row.Platform}),
 			Platform:       st.row.Platform, PlatformVersion: st.row.PlatformVersion, Distro: st.row.Platform}
+		a.Holds = st.Holds
 		a.applyCheckFailure(st.PatchStatus)
 		agents = append(agents, a)
 	}

@@ -2102,7 +2102,7 @@ file without the number leaving the machine. The file's contents never do.
 Office documents are read through their XML, PDFs through a small extractor
 of mustra's own, bounded in time, memory and decompression because a PDF is
 whatever a stranger sent; binaries are skipped and counted. A document whose
-text cannot be read, such as an encrypted PDF or one that is only pictures, is
+text cannot be read, such as a PDF that needs a password or is only pictures, is
 counted as not readable and never as clean. Scans are budgeted (200,000 files, fifteen minutes, 5,000
 matches) and yield between files, and the default file set is documents,
 data and configuration rather than source code, which assigns variables
@@ -2580,6 +2580,17 @@ stream and no session, and authenticated like the rest of the API. GitHub
 Copilot, Claude, ChatGPT and other MCP clients connect to it with an API
 token; Administration → API Tokens shows the endpoint and a configuration for
 each.
+
+It speaks two generations of the protocol at that one address. Clients of
+revisions 2025-03-26 to 2025-11-25 open with `initialize`. Those of 2026-07-28
+have no handshake: each request names its protocol version and method in the
+`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers as well as in the
+body, and one whose headers and body disagree is refused, so a proxy that
+filters by header cannot be shown something else than what runs.
+`server/discover` answers what the server supports. The list of tools may be
+kept for five minutes and never shared between callers, since it depends on
+the token's permissions; a tool that is no longer allowed is refused whatever a
+client remembers.
 
 **The tools come from one registry**, each with its argument schema, the
 permission it needs and its annotations. A client is offered only the tools

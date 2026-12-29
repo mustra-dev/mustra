@@ -6,10 +6,10 @@
 // everything that could not be read is said, because a search that reports
 // an unreadable file as holding nothing is worse than one that skips it.
 //
-// It is not a renderer. It unpacks FlateDecode and the ASCII filters, follows
+// It is not a renderer. It unpacks the Flate, LZW and ASCII filters, follows
 // the operators that show text, and maps codes to characters with the font's
-// ToUnicode map or encoding. Encrypted files, images of text and the older
-// LZW filter are not read.
+// ToUnicode map or encoding. An encrypted file is read if it opens without a
+// password. Images of text are not read.
 //
 // Written here rather than taken from a library: the maintained ones in Go
 // are whole PDF toolkits, with far more code for such a file to reach.
@@ -27,8 +27,8 @@ import (
 var (
 	// ErrNotPDF is a file with no PDF header.
 	ErrNotPDF = errors.New("not a PDF file")
-	// ErrEncrypted is a file that needs a password, even an empty one.
-	ErrEncrypted = errors.New("the PDF is encrypted")
+	// ErrEncrypted is a file that does not open without a password.
+	ErrEncrypted = errors.New("the PDF needs a password")
 	// ErrNoText is a file in which no text was found: scanned pages, or
 	// nothing this package can read.
 	ErrNoText = errors.New("no text could be read from the PDF")
@@ -51,7 +51,7 @@ func Extract(ctx context.Context, data []byte, maxText int) (text string, partia
 		return "", false, ErrNotPDF
 	}
 	d := open(ctx, data)
-	if d.encrypted {
+	if d == nil {
 		return "", true, ErrEncrypted
 	}
 	r := &reader{d: d, max: maxText}

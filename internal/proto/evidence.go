@@ -44,6 +44,10 @@ type EvidenceJob struct {
 	// kill_process: a PID recycled since the operator saw it is refused.
 	PID         int32  `json:"pid,omitempty"`
 	ProcessName string `json:"process_name,omitempty"`
+	// Registers asks for the registers of a Linux process's threads too,
+	// which stops the process for a moment. An agent that does not know it
+	// leaves them out, and its manifest says so.
+	Registers bool `json:"registers,omitempty"`
 	// MaxBytes caps the artifact the agent uploads: collection stops, and
 	// the job fails or is marked truncated, rather than send more.
 	MaxBytes int64 `json:"max_bytes"`

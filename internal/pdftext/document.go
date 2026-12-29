@@ -28,28 +28,47 @@ type place struct {
 	buf        []byte
 	at         int
 	start, end int // its stream, in buf; end 0 for none
+	num, gen   int // what its encryption key is made of
 }
 
 type document struct {
-	ctx       context.Context
-	data      []byte
-	objects   map[int]place
-	pages     []int
-	fields    []str // what was typed into forms, and comments
-	inflated  int
-	kept      int
-	encrypted bool
-	partial   bool // something in the file could not be read
-	fonts     map[int]*font
-	mapped    int // character map and width entries held, over all fonts
+	ctx      context.Context
+	data     []byte
+	objects  map[int]place
+	pages    []int
+	fields   []str // what was typed into forms, and comments
+	inflated int
+	kept     int
+	encrypt  any // the last encryption dictionary named, with its file's ID
+	id       any
+	crypt    *crypt // set when that was opened
+	partial  bool   // something in the file could not be read
+	fonts    map[int]*font
+	mapped   int // character map and width entries held, over all fonts
 }
 
 // open finds every object by looking for it rather than by following the
 // cross-reference table: the table is often damaged, and reading everything
 // is what a search wants anyway. Of an object written twice the later
 // counts, as it does for a reader.
+//
+// It is nil when the file is encrypted and does not open without a password.
 func open(ctx context.Context, data []byte) *document {
-	d := &document{ctx: ctx, data: data, objects: map[int]place{}, fonts: map[int]*font{}}
+	d := scan(ctx, data, nil)
+	if d.encrypt == nil {
+		return d
+	}
+	// Where the encryption is described is known only now, and the object
+	// streams could not be read without it: once more, with the key.
+	c := d.newCrypt(d.encrypt, d.id)
+	if c == nil {
+		return nil
+	}
+	return scan(ctx, data, c)
+}
+
+func scan(ctx context.Context, data []byte, c *crypt) *document {
+	d := &document{ctx: ctx, data: data, crypt: c, objects: map[int]place{}, fonts: map[int]*font{}}
 	d.findTrailers()
 	noEnd := false
 	damaged := 0
@@ -60,7 +79,7 @@ func open(ctx context.Context, data []byte) *document {
 		}
 		at := pos + i
 		pos = at + 3
-		num, ok := objectNumber(data[:at])
+		num, gen, ok := objectNumber(data[:at])
 		if !ok {
 			continue
 		}
@@ -70,7 +89,7 @@ func open(ctx context.Context, data []byte) *document {
 		}
 		l := &lexer{b: data, pos: pos}
 		v := l.value(0, true)
-		p := place{buf: data, at: pos}
+		p := place{buf: data, at: pos, num: num, gen: gen}
 		dc, isDict := v.(dict)
 		if isDict && l.hasWord("stream") {
 			start := l.pos
@@ -90,7 +109,7 @@ func open(ctx context.Context, data []byte) *document {
 		}
 		pos = max(pos, l.pos)
 		d.objects[num] = p
-		d.note(num, dc)
+		d.note(p, dc)
 		if dc["Type"] == name("ObjStm") {
 			d.unpack(dc, p)
 		}
@@ -107,7 +126,7 @@ func (d *document) stopped() bool {
 }
 
 // objectNumber reads "12 0 " backwards from the end of b.
-func objectNumber(b []byte) (int, bool) {
+func objectNumber(b []byte) (num, gen int, ok bool) {
 	i := len(b)
 	digits := func() (string, bool) {
 		j := i
@@ -121,18 +140,24 @@ func objectNumber(b []byte) (int, bool) {
 		i = k
 		return string(b[k:j]), k < j
 	}
-	if _, ok := digits(); !ok || i == 0 || !isSpace(b[i-1]) {
-		return 0, false
+	number := func(word string) (n int) {
+		for _, c := range word {
+			n = n*10 + int(c-'0')
+		}
+		return n
 	}
-	word, ok := digits()
-	if !ok || len(word) > 9 {
-		return 0, false
+	second, ok := digits()
+	if !ok || i == 0 || !isSpace(b[i-1]) {
+		return 0, 0, false
 	}
-	n := 0
-	for _, c := range word {
-		n = n*10 + int(c-'0')
+	first, ok := digits()
+	if !ok || len(first) > 9 {
+		return 0, 0, false
 	}
-	return n, true
+	if len(second) <= 5 {
+		gen = number(second)
+	}
+	return number(first), gen, true
 }
 
 // streamEnd trusts the stated length only when endstream follows it. noEnd
@@ -166,26 +191,32 @@ func (d *document) findTrailers() {
 		pos += i + len("trailer")
 		l := &lexer{b: d.data, pos: pos}
 		if t, ok := l.value(0, true).(dict); ok {
-			d.encrypted = d.encrypted || t["Encrypt"] != nil
+			d.noteEncryption(t)
 			pos = l.pos
 		}
 	}
 }
 
+func (d *document) noteEncryption(t dict) {
+	if t["Encrypt"] != nil {
+		d.encrypt, d.id = t["Encrypt"], t["ID"]
+	}
+}
+
 // note keeps what an object says that is not reached by drawing the pages.
-func (d *document) note(num int, dc dict) {
+func (d *document) note(p place, dc dict) {
 	if dc == nil {
 		return
 	}
 	switch dc["Type"] {
 	case name("Page"):
 		if len(d.pages) < maxPages {
-			d.pages = append(d.pages, num)
+			d.pages = append(d.pages, p.num)
 		} else {
 			d.partial = true
 		}
 	case name("XRef"):
-		d.encrypted = d.encrypted || dc["Encrypt"] != nil
+		d.noteEncryption(dc)
 	case name("EmbeddedFile"):
 		d.partial = true // an attachment, which is not opened
 	}
@@ -194,7 +225,16 @@ func (d *document) note(num int, dc dict) {
 		return
 	}
 	for _, key := range []name{"V", "Contents"} {
-		if s, ok := dc[key].(str); ok && s != "" {
+		s, _ := dc[key].(str)
+		// What is packed in an object stream was decrypted with it.
+		if d.crypt != nil && p.gen >= 0 {
+			b, ok := d.crypt.open(d.crypt.strings, p.num, p.gen, []byte(s))
+			if !ok {
+				d.partial = true
+			}
+			s = str(b)
+		}
+		if s != "" {
 			d.fields = append(d.fields, s)
 		}
 	}
@@ -202,7 +242,7 @@ func (d *document) note(num int, dc dict) {
 
 // unpack registers the objects packed into an object stream.
 func (d *document) unpack(dc dict, p place) {
-	body, ok := d.decode(dc, p.buf[p.start:p.end])
+	body, ok := d.decode(dc, p)
 	if !ok || d.kept+len(body) > maxKept {
 		d.partial = true
 		if !ok {
@@ -232,10 +272,10 @@ func (d *document) unpack(dc dict, p place) {
 			d.partial = true
 			return
 		}
-		q := place{buf: body, at: int(first) + int(off)}
+		q := place{buf: body, at: int(first) + int(off), num: int(num), gen: -1}
 		d.objects[int(num)] = q
 		inner, _ := (&lexer{b: body, pos: q.at}).value(0, true).(dict)
-		d.note(int(num), inner)
+		d.note(q, inner)
 	}
 }
 
@@ -279,18 +319,41 @@ func (d *document) stream(v any) (dict, []byte, bool) {
 	if !ok || p.end == 0 {
 		return nil, nil, false
 	}
-	body, ok := d.decode(dc, p.buf[p.start:p.end])
+	body, ok := d.decode(dc, p)
 	return dc, body, ok
 }
 
 // decode undoes a stream's filters within the file's allowance. What could
 // be read of a damaged or oversized stream is returned and noted as partial.
-func (d *document) decode(dc dict, raw []byte) ([]byte, bool) {
+func (d *document) decode(dc dict, p place) ([]byte, bool) {
+	raw := p.buf[p.start:p.end]
 	filters := d.list(dc["Filter"])
 	parms := d.list(dc["DecodeParms"])
 	if len(filters) > 4 {
 		d.partial = true
 		return nil, false
+	}
+	if d.crypt != nil && dc["Type"] != name("XRef") {
+		m := d.crypt.streams
+		// A stream can name its own filter; only "as it is" is in use.
+		if len(filters) > 0 && d.resolve(filters[0]) == name("Crypt") {
+			if len(parms) == 0 {
+				m = plain
+			} else if n := d.resolve(d.dict(parms[0])["Name"]); n == nil || n == name("Identity") {
+				m = plain
+			}
+		}
+		if m != plain {
+			if len(raw) > maxInflated-d.inflated {
+				d.partial = true
+				return nil, false
+			}
+			d.inflated += len(raw)
+			var ok bool
+			if raw, ok = d.crypt.open(m, p.num, p.gen, raw); !ok {
+				d.partial = true
+			}
+		}
 	}
 	for i, f := range filters {
 		room := min(maxStream, maxInflated-d.inflated)
@@ -308,6 +371,24 @@ func (d *document) decode(dc dict, raw []byte) ([]byte, bool) {
 					return nil, false
 				}
 			}
+		case name("LZWDecode"), name("LZW"):
+			var parm dict
+			if i < len(parms) {
+				parm = d.dict(parms[i])
+			}
+			early := 1
+			if d.resolve(parm["EarlyChange"]) == float64(0) {
+				early = 0
+			}
+			var ok bool
+			if raw, ok = undoLZW(raw, early, room); !ok {
+				d.partial = true
+			}
+			if raw, ok = d.unpredict(raw, parm); !ok {
+				d.partial = true
+				return nil, false
+			}
+		case name("Crypt"): // undone above
 		case name("ASCIIHexDecode"), name("AHx"):
 			raw = []byte((&lexer{b: raw}).hex())
 		case name("ASCII85Decode"), name("A85"):
