@@ -403,3 +403,13 @@ func TestPercentageRingsLeaveNobodyOut(t *testing.T) {
 		}
 	}
 }
+
+// Endpoints that join the target between two rings are the last one's.
+func TestLastPercentageRingTakesEndpointsThatJoined(t *testing.T) {
+	r := &store.RingRollout{PlanID: "plan-a", Rings: []store.RolloutRing{{Ring: store.Ring{Percent: 50}}, {Ring: store.Ring{Percent: 50}}}}
+	r.Rings[0].AgentIDs = selectRingMembers(r.Rings[0].Ring, 0, r.PlanID, agents(10), nil, nil)
+	last := selectRingMembers(r.Rings[1].Ring, percentBefore(r, 1), r.PlanID, agents(20), assignedBefore(r, 1), nil)
+	if len(r.Rings[0].AgentIDs) != 5 || len(last) != 15 {
+		t.Errorf("rings took %d and %d of 20 endpoints", len(r.Rings[0].AgentIDs), len(last))
+	}
+}

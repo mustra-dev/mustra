@@ -31,6 +31,8 @@ working. `nats.conf` and the database do not change.
   once an hour.
 - **Software on Fedora, RHEL and Arch endpoints that have `dpkg` installed** is listed (agent 1.17.0). The agent asked
   `dpkg` first, took its empty answer, and reported no software at all.
+- **Fedora, RHEL and Arch endpoints that have `apt` installed** list and install their updates (agent 1.17.0). The agent
+  asked `apt`, which knew of none, so they looked fully patched.
 
 ## 1.21.0 — 2026-12-29
 

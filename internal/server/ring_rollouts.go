@@ -118,7 +118,8 @@ func selectRingMembers(ring store.Ring, before int, seed string, target []string
 	if n < 1 && ring.Percent > 0 {
 		n = 1
 	}
-	if n > len(pool) {
+	// Also when the target has grown since the earlier rings took theirs.
+	if n > len(pool) || before+ring.Percent >= 100 {
 		n = len(pool)
 	}
 	return append([]string{}, pool[:n]...)
