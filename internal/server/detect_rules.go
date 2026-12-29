@@ -85,14 +85,24 @@ func severityFrom(word, fallback string) string {
 	return fallback
 }
 
+// parsedText is what became of a text of rules.
+type parsedText struct {
+	kind  string
+	rules []parsedRule
+	errs  []ruleError
+	// notes are remarks that stop nothing.
+	notes []string
+}
+
 // parseDetectionRules compiles text of the given kind (or the guessed
-// one) and returns the rules that compiled and the refusals.
-func parseDetectionRules(kind, text string) (string, []parsedRule, []ruleError) {
+// one).
+func parseDetectionRules(kind, text string) parsedText {
 	if kind == "" {
 		kind = detectRuleKind(text)
 	}
 	var out []parsedRule
 	var errs []ruleError
+	notes := []string{}
 	switch kind {
 	case store.RuleKindYARA:
 		rs, yerrs := yara.Parse(text)
@@ -104,8 +114,15 @@ func parseDetectionRules(kind, text string) (string, []parsedRule, []ruleError) 
 				Severity: severityFrom(r.MetaString("severity"), ""), Tags: append([]string{}, r.Tags...),
 				Description: r.MetaString("description")})
 		}
-		if len(rs.Rules) == 0 && len(yerrs) == 0 {
+		unused := rs.Unused()
+		switch {
+		case len(rs.Rules) == 0 && len(yerrs) == 0 && len(unused) > 0:
+			errs = append(errs, ruleError{Kind: kind, Line: 1, Column: 1,
+				Message: "every rule here is private, so there is none to report: a private rule is stored with the rules that use it"})
+		case len(rs.Rules) == 0 && len(yerrs) == 0:
 			errs = append(errs, ruleError{Kind: kind, Line: 1, Column: 1, Message: "no rules found"})
+		case len(unused) > 0:
+			notes = append(notes, "private rules that no other rule here uses are left out: "+safeTruncate(strings.Join(unused, ", "), 1000))
 		}
 	case store.RuleKindSigma:
 		rules, serrs := sigma.Parse(text)
@@ -123,7 +140,10 @@ func parseDetectionRules(kind, text string) (string, []parsedRule, []ruleError) 
 	if out == nil {
 		out = []parsedRule{}
 	}
-	return kind, out, errs
+	if errs == nil {
+		errs = []ruleError{}
+	}
+	return parsedText{kind: kind, rules: out, errs: errs, notes: notes}
 }
 
 // --- Sigma on live events ---------------------------------------------------
@@ -375,7 +395,7 @@ func (s *Server) dispatchYaraScan(ctx context.Context, agentID, requestedBy, sch
 	switch {
 	case fitErr != nil:
 		refused = fitErr.Error()
-	case leftOut != "" && (len(job.Rules) == 0 || len(job.Paths) == 0):
+	case leftOut != "" && job.Memory == nil && (len(job.Rules) == 0 || len(job.Paths) == 0):
 		refused, leftOut, job = leftOut, "", asked
 	}
 	ids := make([]string, 0, len(job.Rules))
@@ -384,6 +404,9 @@ func (s *Server) dispatchYaraScan(ctx context.Context, agentID, requestedBy, sch
 	}
 	sc := store.YaraScan{ID: job.ScanID, AgentID: agentID, Paths: job.Paths, RuleIDs: ids, Origin: job.Origin,
 		RequestedBy: requestedBy, Status: "dispatched", RequestedAt: time.Now().UTC(), ScheduleID: scheduleID, LeftOut: leftOut}
+	if job.Memory != nil {
+		sc.Memory, sc.Processes = true, job.Memory.Processes
+	}
 	if refused != "" {
 		sc.Status, sc.Error = "failed", refused
 	}
@@ -434,7 +457,9 @@ func (s *Server) recordYaraReport(ctx context.Context, snap proto.SensorSnapshot
 	}
 	known, err := s.store.FinishYaraScan(ctx, rep.AgentID, store.YaraScan{ID: rep.ScanID, Status: status,
 		FilesScanned: rep.FilesScanned, FilesSkipped: rep.FilesSkipped, BytesScanned: rep.BytesScanned,
-		Matches: len(rep.Matches), Truncated: rep.Truncated, Error: safeTruncate(rep.Error, 1000)})
+		Matches: len(rep.Matches) + len(rep.ProcessMatches), Truncated: rep.Truncated, Error: safeTruncate(rep.Error, 1000),
+		ProcessesScanned: rep.ProcessesScanned, ProcessesPartial: rep.ProcessesPartial, ProcessesSkipped: skippedProcesses(rep.ProcessesSkipped),
+		NotEvaluated: notEvaluatedRules(rep.NotEvaluated)})
 	if err != nil {
 		return err
 	}
@@ -487,8 +512,12 @@ func (s *Server) recordYaraReport(ctx context.Context, snap proto.SensorSnapshot
 				AgentID: rep.AgentID, Value: path + "#" + m.SHA256})
 		}
 	}
+	if sc != nil && sc.Memory {
+		s.recordProcessMatches(ctx, rep, asked)
+	}
 	s.logger.Info("yara report", "agent_id", rep.AgentID, "scan", rep.ScanID, "status", status,
-		"files_scanned", rep.FilesScanned, "matches", len(rep.Matches))
+		"files_scanned", rep.FilesScanned, "processes_scanned", rep.ProcessesScanned,
+		"matches", len(rep.Matches)+len(rep.ProcessMatches), "not_evaluated", len(rep.NotEvaluated))
 	return nil
 }
 

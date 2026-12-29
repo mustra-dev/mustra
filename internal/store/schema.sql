@@ -4043,6 +4043,13 @@ CREATE TABLE IF NOT EXISTS yara_schedules (
 );
 ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS schedule_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS left_out TEXT NOT NULL DEFAULT ''; -- asked for, but the agent is too old
+-- A scan of process memory has no paths; processes are the names asked for.
+ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS memory BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS processes TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS processes_scanned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS processes_partial INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS processes_skipped JSONB NOT NULL DEFAULT '{}'; -- why -> how many
+ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS not_evaluated JSONB NOT NULL DEFAULT '[]';     -- rules left undecided
 CREATE INDEX IF NOT EXISTS idx_yara_scans_schedule_open ON yara_scans (schedule_id, requested_at)
     WHERE schedule_id <> '' AND finished_at IS NULL;
 

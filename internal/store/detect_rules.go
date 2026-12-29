@@ -23,7 +23,8 @@ type DetectionRule struct {
 	Kind string `json:"kind" api:"readonly"`
 	// Name is the YARA rule name or the Sigma title, taken from the source.
 	Name string `json:"name" api:"readonly"`
-	// Source is the rule's text: one YARA rule, or one Sigma document.
+	// Source is the rule's text: a YARA rule or a Sigma document, preceded
+	// by the rules it depends on, if it uses any.
 	Source      string   `json:"source"`
 	Severity    string   `json:"severity"`
 	Tags        []string `json:"tags"`
@@ -261,6 +262,28 @@ type YaraScan struct {
 	// because the endpoint's agent is too old for them. Paths and RuleIDs
 	// hold only what was sent.
 	LeftOut string `json:"left_out,omitempty"`
+	// Memory is true for a scan of process memory, which has no paths.
+	// Processes are the names it was limited to; empty means all.
+	Memory    bool     `json:"memory,omitempty"`
+	Processes []string `json:"processes,omitempty"`
+	// ProcessesPartial of the ProcessesScanned were not read completely.
+	ProcessesScanned int `json:"processes_scanned,omitempty"`
+	ProcessesPartial int `json:"processes_partial,omitempty"`
+	// ProcessesSkipped counts the processes not read, by the reason.
+	ProcessesSkipped map[string]int `json:"processes_skipped,omitempty"`
+	// NotEvaluated lists the rules that could not be decided on some of the
+	// files or processes. No match there means nothing.
+	NotEvaluated []YaraNotEvaluated `json:"not_evaluated,omitempty"`
+}
+
+// YaraNotEvaluated is a rule a scan left undecided: the first reason met, on
+// how many files or processes, and one of them.
+type YaraNotEvaluated struct {
+	RuleID  string `json:"rule_id"`
+	Rule    string `json:"rule"`
+	Reason  string `json:"reason"`
+	Count   int    `json:"count"`
+	Example string `json:"example,omitempty"`
 }
 
 func (s *Store) CreateYaraScan(ctx context.Context, sc YaraScan) error {
@@ -270,9 +293,12 @@ func (s *Store) CreateYaraScan(ctx context.Context, sc YaraScan) error {
 	if sc.RuleIDs == nil {
 		sc.RuleIDs = []string{}
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO yara_scans (id, agent_id, paths, rule_ids, origin, requested_by, status, error, finished_at, schedule_id, left_out)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $7 = 'failed' THEN now() END, $9, $10)`,
-		sc.ID, sc.AgentID, sc.Paths, sc.RuleIDs, sc.Origin, sc.RequestedBy, sc.Status, sc.Error, sc.ScheduleID, sc.LeftOut)
+	if sc.Processes == nil {
+		sc.Processes = []string{}
+	}
+	_, err := s.pool.Exec(ctx, `INSERT INTO yara_scans (id, agent_id, paths, rule_ids, origin, requested_by, status, error, finished_at, schedule_id, left_out, memory, processes)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $7 = 'failed' THEN now() END, $9, $10, $11, $12)`,
+		sc.ID, sc.AgentID, sc.Paths, sc.RuleIDs, sc.Origin, sc.RequestedBy, sc.Status, sc.Error, sc.ScheduleID, sc.LeftOut, sc.Memory, sc.Processes)
 	if err != nil {
 		return fmt.Errorf("create yara scan: %w", err)
 	}
@@ -295,10 +321,18 @@ WHERE id = $1 AND finished_at IS NULL`, id, status, errText)
 // (an unknown ID from this agent) is refused, so a forged report cannot
 // manufacture a scan history.
 func (s *Store) FinishYaraScan(ctx context.Context, agentID string, sc YaraScan) (bool, error) {
+	skipped, undecided := []byte("{}"), []byte("[]")
+	if len(sc.ProcessesSkipped) > 0 {
+		skipped, _ = json.Marshal(sc.ProcessesSkipped)
+	}
+	if len(sc.NotEvaluated) > 0 {
+		undecided, _ = json.Marshal(sc.NotEvaluated)
+	}
 	tag, err := s.pool.Exec(ctx, `UPDATE yara_scans SET status = $3, finished_at = now(), files_scanned = $4,
-  files_skipped = $5, bytes_scanned = $6, matches = $7, truncated = $8, error = $9
+  files_skipped = $5, bytes_scanned = $6, matches = $7, truncated = $8, error = $9,
+  processes_scanned = $10, processes_partial = $11, processes_skipped = $12, not_evaluated = $13
 WHERE id = $1 AND agent_id = $2`, sc.ID, agentID, sc.Status, sc.FilesScanned, sc.FilesSkipped, sc.BytesScanned,
-		sc.Matches, sc.Truncated, sc.Error)
+		sc.Matches, sc.Truncated, sc.Error, sc.ProcessesScanned, sc.ProcessesPartial, skipped, undecided)
 	if err != nil {
 		return false, fmt.Errorf("finish yara scan: %w", err)
 	}
@@ -324,7 +358,8 @@ func (s *Store) ListYaraScans(ctx context.Context, limit int) ([]YaraScan, error
 func (s *Store) listYaraScans(ctx context.Context, id string, limit int) ([]YaraScan, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT y.id, y.agent_id, coalesce(a.hostname, ''), y.paths, y.rule_ids, y.origin, y.requested_by, y.requested_at,
-       y.status, y.finished_at, y.files_scanned, y.files_skipped, y.bytes_scanned, y.matches, y.truncated, y.error, y.schedule_id, y.left_out
+       y.status, y.finished_at, y.files_scanned, y.files_skipped, y.bytes_scanned, y.matches, y.truncated, y.error, y.schedule_id, y.left_out,
+       y.memory, y.processes, y.processes_scanned, y.processes_partial, y.processes_skipped, y.not_evaluated
 FROM yara_scans y LEFT JOIN agents a ON a.agent_id = y.agent_id
 WHERE ($1 = '' OR y.id = $1)
 ORDER BY y.requested_at DESC LIMIT $2`, id, limit)
@@ -335,10 +370,14 @@ ORDER BY y.requested_at DESC LIMIT $2`, id, limit)
 	out := []YaraScan{}
 	for rows.Next() {
 		var y YaraScan
+		var skipped, undecided []byte
 		if err := rows.Scan(&y.ID, &y.AgentID, &y.Hostname, &y.Paths, &y.RuleIDs, &y.Origin, &y.RequestedBy, &y.RequestedAt,
-			&y.Status, &y.FinishedAt, &y.FilesScanned, &y.FilesSkipped, &y.BytesScanned, &y.Matches, &y.Truncated, &y.Error, &y.ScheduleID, &y.LeftOut); err != nil {
+			&y.Status, &y.FinishedAt, &y.FilesScanned, &y.FilesSkipped, &y.BytesScanned, &y.Matches, &y.Truncated, &y.Error, &y.ScheduleID, &y.LeftOut,
+			&y.Memory, &y.Processes, &y.ProcessesScanned, &y.ProcessesPartial, &skipped, &undecided); err != nil {
 			return nil, fmt.Errorf("scan yara scan: %w", err)
 		}
+		_ = json.Unmarshal(skipped, &y.ProcessesSkipped)
+		_ = json.Unmarshal(undecided, &y.NotEvaluated)
 		out = append(out, y)
 	}
 	return out, rows.Err()

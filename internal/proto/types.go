@@ -129,8 +129,9 @@ type AgentSettings struct {
 	// Reported, never applied.
 	RecursiveGlobs bool `json:"recursive_globs,omitempty"`
 	// YaraLevel is what the agent's YARA scans understand: 2 is the xor,
-	// base64 and base64wide string modifiers and ** in scan paths. Agents
-	// before that report nothing. Reported, never applied.
+	// base64 and base64wide string modifiers and ** in scan paths; 3 is
+	// loops, modules, rules that use other rules, and scans of process
+	// memory. Agents before 2 report nothing. Reported, never applied.
 	YaraLevel int `json:"yara_level,omitempty"`
 	// ProtectsBroker says the endpoint refuses to be quarantined when it
 	// runs mustra's message broker, which would cut every other endpoint

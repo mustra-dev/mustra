@@ -100,6 +100,9 @@ type validateRulesResponse struct {
 	Kind   string        `json:"kind"`
 	Rules  []ruleSummary `json:"rules"`
 	Errors []ruleError   `json:"errors"`
+	// Notes are remarks that do not stop an import, such as a private
+	// YARA rule that nothing uses.
+	Notes []string `json:"notes"`
 }
 
 func validKind(kind string) bool {
@@ -135,11 +138,8 @@ func (s *Server) handleValidateRules(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "kind must be yara or sigma", http.StatusBadRequest)
 		return
 	}
-	kind, rules, errs := parseDetectionRules(req.Kind, req.Text)
-	if errs == nil {
-		errs = []ruleError{}
-	}
-	writeJSONResponse(w, validateRulesResponse{Kind: kind, Rules: s.summarise(r.Context(), rules), Errors: errs})
+	p := parseDetectionRules(req.Kind, req.Text)
+	writeJSONResponse(w, validateRulesResponse{Kind: p.kind, Rules: s.summarise(r.Context(), p.rules), Errors: p.errs, Notes: p.notes})
 }
 
 // importRulesRequest is the body of POST /api/hunt/rules/import.
@@ -168,6 +168,8 @@ type importRulesResponse struct {
 	Created []store.DetectionRule `json:"created"`
 	Updated []store.DetectionRule `json:"updated"`
 	Errors  []ruleError           `json:"errors"`
+	// Notes are remarks that did not stop the import.
+	Notes []string `json:"notes"`
 }
 
 func (s *Server) handleImportRules(w http.ResponseWriter, r *http.Request) {
@@ -184,11 +186,9 @@ func (s *Server) handleImportRules(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "kind must be yara or sigma", http.StatusBadRequest)
 		return
 	}
-	kind, rules, errs := parseDetectionRules(req.Kind, req.Text)
-	resp := importRulesResponse{Kind: kind, Created: []store.DetectionRule{}, Updated: []store.DetectionRule{}, Errors: errs}
-	if resp.Errors == nil {
-		resp.Errors = []ruleError{}
-	}
+	parsed := parseDetectionRules(req.Kind, req.Text)
+	kind, rules, errs := parsed.kind, parsed.rules, parsed.errs
+	resp := importRulesResponse{Kind: kind, Created: []store.DetectionRule{}, Updated: []store.DetectionRule{}, Errors: errs, Notes: parsed.notes}
 	if (len(errs) > 0 && !req.SkipInvalid) || len(rules) == 0 {
 		writeJSONStatus(w, http.StatusBadRequest, resp)
 		return
@@ -223,8 +223,9 @@ func (s *Server) handleImportRules(w http.ResponseWriter, r *http.Request) {
 // updateRuleRequest is the body of PUT /api/hunt/rules/{id}. Every field
 // is replaced; send them all, as read from GET /api/hunt/rules.
 type updateRuleRequest struct {
-	// Source must hold exactly one rule of the rule's kind. Renaming the
-	// rule in its source renames the rule.
+	// Source holds the rule, together with the rules it depends on and
+	// nothing else. Of several, the rule is the one with its present name,
+	// or else the last. Renaming the rule in its source renames the rule.
 	Source       string   `json:"source" api:"required"`
 	Severity     string   `json:"severity"`
 	Tags         []string `json:"tags"`
@@ -258,15 +259,11 @@ func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such rule", http.StatusNotFound)
 		return
 	}
-	_, rules, errs := parseDetectionRules(cur.Kind, req.Source)
-	if len(errs) == 0 && len(rules) != 1 {
-		errs = []ruleError{{Kind: cur.Kind, Line: 1, Column: 1, Message: "the source must hold exactly one rule; import a file of several instead"}}
-	}
+	p, errs := parseOneRule(cur.Kind, cur.Name, req.Source)
 	if len(errs) > 0 {
 		writeJSONStatus(w, http.StatusBadRequest, updateRuleErrorResponse{Errors: errs})
 		return
 	}
-	p := rules[0]
 	next := *cur
 	next.Name, next.Source, next.Logsource = p.Name, p.Source, p.Logsource
 	next.Severity = severityFrom(req.Severity, firstNonEmptyString(p.Severity, "warning"))
@@ -289,6 +286,27 @@ func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request) {
 	s.audit(r.Context(), auditEvent{Action: "hunt.rules.save", Actor: auth.CurrentUser(r.Context()).Username, Target: out.Name,
 		Severity: "notice", Detail: map[string]any{"kind": out.Kind, "enabled": out.Enabled, "severity": out.Severity, "scan_on_change": out.ScanOnChange}})
 	writeJSONResponse(w, out)
+}
+
+// parseOneRule compiles the source of the one rule called name. The rules
+// it depends on may be there too, since that is how it is stored.
+func parseOneRule(kind, name, source string) (parsedRule, []ruleError) {
+	parsed := parseDetectionRules(kind, source)
+	if len(parsed.errs) > 0 {
+		return parsedRule{}, parsed.errs
+	}
+	p := parsed.rules[len(parsed.rules)-1]
+	for _, r := range parsed.rules {
+		if r.Name == name {
+			p = r
+		}
+	}
+	// What p does not use is not in p's own source.
+	if own := parseDetectionRules(kind, p.Source); len(own.rules) != len(parsed.rules) || len(parsed.notes) > 0 {
+		return parsedRule{}, []ruleError{{Kind: kind, Line: 1, Column: 1,
+			Message: "the source must hold one rule and the rules it uses, nothing else; import a file of several rules instead"}}
+	}
+	return p, nil
 }
 
 func (s *Server) handleDeleteRule(w http.ResponseWriter, r *http.Request) {
@@ -339,6 +357,16 @@ type yaraTestMatch struct {
 	Strings []proto.YaraStringHit `json:"strings"`
 }
 
+// yaraTestUndecided is a YARA rule that could not be decided on the sample.
+type yaraTestUndecided struct {
+	Rule   string `json:"rule"`
+	Reason string `json:"reason"`
+}
+
+// yaraTestBudget is how long rules may work on a sample: this runs in the
+// server, while somebody waits.
+const yaraTestBudget = 15 * time.Second
+
 // sigmaTestHit is one stored event a Sigma rule would have matched.
 type sigmaTestHit struct {
 	Rule     string    `json:"rule"`
@@ -356,6 +384,9 @@ type testRulesResponse struct {
 	Rules int `json:"rules"`
 	// Yara lists the YARA rules that matched the sample.
 	Yara []yaraTestMatch `json:"yara"`
+	// YaraNotEvaluated lists the rules that could not be decided, which
+	// says nothing about whether they match.
+	YaraNotEvaluated []yaraTestUndecided `json:"yara_not_evaluated"`
 	// SampleBytes is the size of the scanned sample.
 	SampleBytes int `json:"sample_bytes"`
 	// SigmaEventMatches names the Sigma rules that matched Event.
@@ -379,12 +410,9 @@ func (s *Server) handleTestRules(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "kind must be yara or sigma", http.StatusBadRequest)
 		return
 	}
-	kind, _, errs := parseDetectionRules(req.Kind, req.Text)
-	resp := testRulesResponse{Kind: kind, Errors: errs, Yara: []yaraTestMatch{}, SigmaEventMatches: []string{}, Hits: []sigmaTestHit{}}
-	if resp.Errors == nil {
-		resp.Errors = []ruleError{}
-	}
-	switch kind {
+	parsed := parseDetectionRules(req.Kind, req.Text)
+	resp := testRulesResponse{Kind: parsed.kind, Errors: parsed.errs, Yara: []yaraTestMatch{}, YaraNotEvaluated: []yaraTestUndecided{}, SigmaEventMatches: []string{}, Hits: []sigmaTestHit{}}
+	switch parsed.kind {
 	case store.RuleKindYARA:
 		rs, _ := yara.Parse(req.Text)
 		resp.Rules = len(rs.Rules)
@@ -402,7 +430,14 @@ func (s *Server) handleTestRules(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resp.SampleBytes = len(data)
-		for _, m := range rs.Scan(data, yara.ScanOptions{MaxStrings: 20, MaxData: 64}) {
+		deadline := time.Now().Add(yaraTestBudget)
+		res := rs.Scan(data, yara.ScanOptions{MaxStrings: 20, MaxData: 64, Stop: func() bool {
+			return r.Context().Err() != nil || time.Now().After(deadline)
+		}})
+		for _, n := range res.NotEvaluated {
+			resp.YaraNotEvaluated = append(resp.YaraNotEvaluated, yaraTestUndecided{Rule: n.Rule, Reason: n.Reason})
+		}
+		for _, m := range res.Matches {
 			tm := yaraTestMatch{Rule: m.Rule, Tags: m.Tags, Strings: []proto.YaraStringHit{}}
 			if tm.Tags == nil {
 				tm.Tags = []string{}

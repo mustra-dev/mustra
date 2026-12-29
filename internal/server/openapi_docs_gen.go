@@ -131,7 +131,7 @@ var typeDocs = map[string]typeDoc{
 			"SBOMExclude":           "SBOMRoots are the folders the software component scan searches instead of the platform's own; each endpoint uses the ones written for its system. SBOMExclude are paths or patterns left out in addition to the platform's and the host's own. The single entry \"default\" goes back to the platform's list.",
 			"SBOMIntervalSeconds":   "SBOMIntervalSeconds is how often the component scan runs, 3600 to 2592000; -1 turns scheduled scans off and leaves rescans on request.",
 			"SBOMRoots":             "SBOMRoots are the folders the software component scan searches instead of the platform's own; each endpoint uses the ones written for its system. SBOMExclude are paths or patterns left out in addition to the platform's and the host's own. The single entry \"default\" goes back to the platform's list.",
-			"YaraLevel":             "YaraLevel is what the agent's YARA scans understand: 2 is the xor, base64 and base64wide string modifiers and ** in scan paths. Agents before that report nothing. Reported, never applied.",
+			"YaraLevel":             "YaraLevel is what the agent's YARA scans understand: 2 is the xor, base64 and base64wide string modifiers and ** in scan paths; 3 is loops, modules, rules that use other rules, and scans of process memory. Agents before 2 report nothing. Reported, never applied.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.AnsiblePlaybook": {
@@ -1584,6 +1584,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.importRulesResponse": {
 		Doc: "importRulesResponse is what POST /api/hunt/rules/import answers, also with status 400 when nothing was imported because a rule was refused.",
+		Fields: map[string]string{
+			"Notes": "Notes are remarks that did not stop the import.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.importedPatchList": {
 		Doc: "importedPatchList is one list of an export.",
@@ -3356,6 +3359,7 @@ var typeDocs = map[string]typeDoc{
 			"Scanned":           "Scanned is how many stored events Recent evaluated.",
 			"SigmaEventMatches": "SigmaEventMatches names the Sigma rules that matched Event.",
 			"Yara":              "Yara lists the YARA rules that matched the sample.",
+			"YaraNotEvaluated":  "YaraNotEvaluated lists the rules that could not be decided, which says nothing about whether they match.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.testSignalRequest": {
@@ -3566,7 +3570,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.updateRuleRequest": {
 		Doc: "updateRuleRequest is the body of PUT /api/hunt/rules/{id}. Every field is replaced; send them all, as read from GET /api/hunt/rules.",
 		Fields: map[string]string{
-			"Source": "Source must hold exactly one rule of the rule's kind. Renaming the rule in its source renames the rule.",
+			"Source": "Source holds the rule, together with the rules it depends on and nothing else. Of several, the rule is the one with its present name, or else the last. Renaming the rule in its source renames the rule.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.updateSettingsRequest": {
@@ -3613,6 +3617,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.validateRulesResponse": {
 		Doc: "validateRulesResponse is what POST /api/hunt/rules/validate answers.",
+		Fields: map[string]string{
+			"Notes": "Notes are remarks that do not stop an import, such as a private YARA rule that nothing uses.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.versionResponse": {
 		Doc: "versionResponse is what GET /api/version answers.",
@@ -3695,6 +3702,15 @@ var typeDocs = map[string]typeDoc{
 			"TimeBudgetSeconds":    "TimeBudgetSeconds is how long one scan runs at most, by default.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.yaraMemoryScanRequest": {
+		Doc: "yaraMemoryScanRequest is the body of POST /api/hunt/rules/scan-memory.",
+		Fields: map[string]string{
+			"AgentIDs":  "AgentIDs are the endpoints to scan, at most 100. They are named one by one: an empty list is refused, never every endpoint.",
+			"Processes": "Processes are process names to scan, which may contain * and ?, compared without regard to case. Left out, every process.",
+			"Reason":    "Reason is why memory is being read. It goes into the audit log.",
+			"RuleIDs":   "RuleIDs are the YARA rules to run; left out, every enabled one. Rules that use the pe or elf module read files and are not evaluated here.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.yaraScanRequest": {
 		Doc: "yaraScanRequest is the body of POST /api/hunt/rules/scan.",
 		Fields: map[string]string{
@@ -3710,6 +3726,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.yaraTestMatch": {
 		Doc: "yaraTestMatch is one YARA rule matching the sample.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.yaraTestUndecided": {
+		Doc: "yaraTestUndecided is a YARA rule that could not be decided on the sample.",
 	},
 	"github.com/mustra-dev/mustra/internal/server/backupsrc.Item": {
 		Fields: map[string]string{
@@ -3930,7 +3949,7 @@ var typeDocs = map[string]typeDoc{
 			"Logsource":    "Logsource is the Sigma category the rule reads; empty for YARA.",
 			"Name":         "Name is the YARA rule name or the Sigma title, taken from the source.",
 			"ScanOnChange": "ScanOnChange, for a YARA rule, scans each file integrity monitoring reports created or written, on the endpoint that reported it.",
-			"Source":       "Source is the rule's text: one YARA rule, or one Sigma document.",
+			"Source":       "Source is the rule's text: a YARA rule or a Sigma document, preceded by the rules it depends on, if it uses any.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.DeviceReplacement": {
@@ -4593,11 +4612,20 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.Watchlist": {
 		Doc: "Watchlist is a named set of paths and registry keys to monitor.",
 	},
+	"github.com/mustra-dev/mustra/internal/store.YaraNotEvaluated": {
+		Doc: "YaraNotEvaluated is a rule a scan left undecided: the first reason met, on how many files or processes, and one of them.",
+	},
 	"github.com/mustra-dev/mustra/internal/store.YaraScan": {
 		Doc: "YaraScan is one scan on one endpoint.",
 		Fields: map[string]string{
-			"LeftOut":    "LeftOut says which of the rules and paths asked for were not sent because the endpoint's agent is too old for them. Paths and RuleIDs hold only what was sent.",
-			"ScheduleID": "ScheduleID names the schedule that started the scan, if one did.",
+			"LeftOut":          "LeftOut says which of the rules and paths asked for were not sent because the endpoint's agent is too old for them. Paths and RuleIDs hold only what was sent.",
+			"Memory":           "Memory is true for a scan of process memory, which has no paths. Processes are the names it was limited to; empty means all.",
+			"NotEvaluated":     "NotEvaluated lists the rules that could not be decided on some of the files or processes. No match there means nothing.",
+			"Processes":        "Memory is true for a scan of process memory, which has no paths. Processes are the names it was limited to; empty means all.",
+			"ProcessesPartial": "ProcessesPartial of the ProcessesScanned were not read completely.",
+			"ProcessesScanned": "ProcessesPartial of the ProcessesScanned were not read completely.",
+			"ProcessesSkipped": "ProcessesSkipped counts the processes not read, by the reason.",
+			"ScheduleID":       "ScheduleID names the schedule that started the scan, if one did.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.YaraSchedule": {

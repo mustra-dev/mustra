@@ -313,7 +313,7 @@ func (s *Server) fireYaraSchedule(ctx context.Context, y store.YaraSchedule, now
 		}
 	}
 	if partial > 0 {
-		out += fmt.Sprintf(" · %d without the rules or paths that need agent %s", partial, yaraLevel2Agent)
+		out += fmt.Sprintf(" · %d without the rules or paths that need a newer agent", partial)
 	}
 	return out + skipped, nil
 }

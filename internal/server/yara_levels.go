@@ -2,46 +2,76 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/yara"
 )
 
-// yaraLevel2Agent is the first agent that reports AgentSettings.YaraLevel 2.
-const yaraLevel2Agent = "1.10.0"
+// The first agents that report AgentSettings.YaraLevel 2 and 3.
+const (
+	yaraLevel2Agent = "1.10.0"
+	yaraLevel3Agent = "1.11.0"
+)
 
-// yaraRuleLevel is the engine level a rule source needs. Every use of the
-// newer modifiers contains one of these words, so other rules are not
-// compiled again.
-func yaraRuleLevel(source string) int {
-	if !strings.Contains(source, "xor") && !strings.Contains(source, "base64") {
-		return 1
+// yaraRuleInfo is what the server has to know of a rule before sending it.
+type yaraRuleInfo struct {
+	level     int
+	readsFile bool // it uses the pe or elf module
+}
+
+// yaraRuleInfos remembers sources already compiled: a scan of the fleet
+// asks about every rule once per endpoint. Compiling is the only way to
+// know, since the words that would give a rule away are allowed in strings.
+var yaraRuleInfos = struct {
+	sync.Mutex
+	m map[[sha256.Size]byte]yaraRuleInfo
+}{m: map[[sha256.Size]byte]yaraRuleInfo{}}
+
+const yaraRuleInfosMax = 20000
+
+func yaraInfo(source string) yaraRuleInfo {
+	key := sha256.Sum256([]byte(source))
+	yaraRuleInfos.Lock()
+	info, ok := yaraRuleInfos.m[key]
+	yaraRuleInfos.Unlock()
+	if ok {
+		return info
 	}
 	rs, _ := yara.Parse(source)
-	level := 1
+	info.level = 1
 	if rs != nil {
+		info.readsFile = rs.ReadsFile()
 		for _, r := range rs.Rules {
-			level = max(level, r.Level())
+			info.level = max(info.level, r.Level())
 		}
 	}
-	return level
+	yaraRuleInfos.Lock()
+	defer yaraRuleInfos.Unlock()
+	if len(yaraRuleInfos.m) >= yaraRuleInfosMax {
+		clear(yaraRuleInfos.m)
+	}
+	yaraRuleInfos.m[key] = info
+	return info
 }
 
 // trimYaraJob takes out what an agent of this level cannot do and says so.
 // Such an agent refuses a whole scan over one rule it cannot compile, and
 // reads ** as *, which searches one level and reports a clean result.
 func trimYaraJob(job *proto.YaraScanJob, level int, windows bool) (leftOut string) {
-	if level >= 2 {
+	if level >= yara.Level {
 		return ""
 	}
+	level = max(level, 1)
 	var rules []proto.YaraRuleSpec
-	var names []string
+	names := map[int][]string{}
 	for _, r := range job.Rules {
-		if yaraRuleLevel(r.Source) > max(level, 1) {
-			names = append(names, r.Name)
+		if need := yaraInfo(r.Source).level; need > level {
+			names[need] = append(names[need], r.Name)
 			continue
 		}
 		rules = append(rules, r)
@@ -50,7 +80,7 @@ func trimYaraJob(job *proto.YaraScanJob, level int, windows bool) (leftOut strin
 	for _, p := range job.Paths {
 		win := proto.IsWindowsPath(p)
 		switch {
-		case !proto.RecursiveEvidencePattern(p, win):
+		case level >= 2 || !proto.RecursiveEvidencePattern(p, win):
 			paths = append(paths, p)
 		case win == windows:
 			deep = append(deep, p)
@@ -58,18 +88,26 @@ func trimYaraJob(job *proto.YaraScanJob, level int, windows bool) (leftOut strin
 		// The rest are the other platform's patterns, which match nothing here.
 	}
 	var notes []string
-	if len(names) > 0 {
-		notes = append(notes, "rules using xor or base64: "+strings.Join(names, ", "))
-		job.Rules = rules
+	if len(names[2]) > 0 {
+		notes = append(notes, "rules using xor or base64: "+strings.Join(names[2], ", "))
 	}
 	if len(deep) > 0 {
 		notes = append(notes, "paths using **: "+strings.Join(deep, ", "))
 		job.Paths = paths
 	}
-	if len(notes) == 0 {
-		return ""
+	if len(notes) > 0 {
+		leftOut = "not scanned, needs agent " + yaraLevel2Agent + ": " + strings.Join(notes, "; ")
 	}
-	return safeTruncate("not scanned, needs agent "+yaraLevel2Agent+": "+strings.Join(notes, "; "), 2000)
+	if len(names[3]) > 0 {
+		if leftOut != "" {
+			leftOut += ". "
+		}
+		leftOut += "not scanned, needs agent " + yaraLevel3Agent + ": rules using loops, modules, other rules or newer operators: " + strings.Join(names[3], ", ")
+	}
+	if len(names) > 0 {
+		job.Rules = rules
+	}
+	return safeTruncate(leftOut, 2000)
 }
 
 // fitYaraJob trims a scan to what the endpoint's agent reports it can do.
@@ -81,5 +119,8 @@ func (s *Server) fitYaraJob(ctx context.Context, agentID string, job *proto.Yara
 	}
 	var reported proto.AgentSettings
 	_ = json.Unmarshal(raw, &reported)
+	if job.Memory != nil {
+		return "", checkYaraMemoryAgent(osName, reported.YaraLevel)
+	}
 	return trimYaraJob(job, reported.YaraLevel, osName == "windows"), nil
 }
