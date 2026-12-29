@@ -70,9 +70,9 @@ func TestDistroSourceRelease(t *testing.T) {
 		{"sles", "15.6"}: "SUSE:Linux Enterprise Module for Basesystem 15 SP6", {"sles", "12.5"}: "SUSE:Linux Enterprise Server 12 SP5",
 		{"sles", "16.0"}: "SUSE:Linux Enterprise Server 16.0", {"sl-micro", "6.1"}: "SUSE:Linux Micro 6.1", {"sles", "15-SP6"}: "",
 		{"amzn", "2023"}: "Amazon Linux:2023", {"amazon", "2023.12.20261219"}: "Amazon Linux:2023", {"amzn", "2"}: "", {"amzn", "20231"}: "",
-		{"wolfi", "20230201"}: "Wolfi", {"chainguard", "20230214"}: "Chainguard", {"centos", "9"}: "", {"fedora", "42"}: "", {"", ""}: "",
+		{"wolfi", "20230201"}: "Wolfi", {"chainguard", "20230214"}: "Chainguard", {"centos", "9"}: "", {"fedora", "44"}: "Fedora:44", {"fedora", "rawhide"}: "", {"ol", "9.9"}: "Oracle Linux:9:x86_64", {"oracle", "7.9"}: "", {"centos", "10"}: "", {"", ""}: "",
 	} {
-		if got := distroSourceOf(in[0], in[1]).release; got != want {
+		if got := distroSourceOf(in[0], in[1], "").release; got != want {
 			t.Errorf("%v: %q, want %q", in, got, want)
 		}
 	}

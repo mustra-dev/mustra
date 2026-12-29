@@ -12,19 +12,25 @@ Find which endpoints have known vulnerabilities, which of those attackers are ac
   | --- | --- |
   | Debian, Ubuntu, Alpine, Wolfi | Any agent |
   | Red Hat Enterprise Linux 7 and later, Rocky Linux, AlmaLinux, SUSE Linux Enterprise 12 and later, openSUSE, Amazon Linux 2023 | Agent 1.13.0 |
+  | Oracle Linux 8, 9 and 10 (with the Unbreakable Enterprise Kernel), Fedora | Agent 1.13.0 |
+  | Packages from EPEL on Red Hat Enterprise Linux, Rocky Linux, AlmaLinux, CentOS and Oracle Linux | Agent 1.13.0 |
 
-  Not covered: CentOS, Fedora, Oracle Linux, Amazon Linux 2, and packages from EPEL or another vendor's repository.
+  Not covered, and marked so on the endpoint:
+  - **CentOS Stream's own packages.** CentOS publishes no security advisories. Red Hat's are about Red Hat's builds: Stream gets some fixes earlier and others later, under versions of its own, so comparing the two would report flaws that are fixed and miss ones that are not. Packages from EPEL are checked.
+  - **Amazon Linux 2**, whose support has ended.
+  - **Packages of other vendors**, such as Docker's or Microsoft's own repositories. They are counted and named.
 - On every platform, including Windows and macOS, the libraries found inside installed software (see [Components inside software](#components-inside-software)) are checked too. Windows and macOS endpoints show as *not scanned* in **Levels**; use [Threat briefings](threats.md) and [Patch endpoints](patching.md) for their operating system.
 
 ## Run a scan
 
 1. Open **Vulnerabilities**.
-2. Choose **Scan now**. The server compares every reported package against public advisories (OSV, and Debian's and Ubuntu's own trackers). It takes a minute or two.
+2. Choose **Scan now**. The server compares every reported package against public advisories (OSV, and Debian's, Ubuntu's, Amazon's, Oracle's and Fedora's own). It takes a minute or two. The first time a Fedora endpoint or a package from EPEL shows up, reading Fedora's advisories takes several minutes longer; until then the endpoint is marked as not matched, and a second scan starts by itself.
 3. Scans also run automatically; the page shows when the last one finished.
 
 ## Read the results
 
-- **Endpoints not fully checked** are named above the list, with the reason: no source covers the distribution or release, or the agent is too old. No findings there does not mean no vulnerabilities.
+- **Endpoints not fully checked** are named above the list, with the reason: no source covers the distribution, the release or a package's vendor, the advisories could not be fetched, or the agent is too old. No findings there does not mean no vulnerabilities.
+- An endpoint whose only gap is another vendor's packages keeps its level in **Levels**, with those packages named beside it.
 - **Vulnerabilities** lists each finding: the CVE, the package, the severity, how many endpoints have it, and two signals of real-world risk:
   - **KEV**: the U.S. CISA catalogue of vulnerabilities known to be exploited. A KEV badge means attackers use it now.
   - **EPSS**: the probability it is exploited in the next 30 days.
@@ -36,7 +42,9 @@ The count tiles above each table are filters. On **Vulnerabilities**, a severity
 
 **Refresh feeds** on **Exploitability** downloads the KEV catalogue and EPSS scores again now, instead of waiting for the next scheduled fetch.
 
-Ubuntu findings are graded by Ubuntu's own priority, which reflects how the flaw affects Ubuntu as shipped; *negligible* ones are set aside. On Red Hat Enterprise Linux, findings that extended support (EUS and the like) has already fixed for that minor release are set aside too. SUSE's take the rating of the worst CVE they fix. Of several installed kernels, only the running one counts.
+Ubuntu findings are graded by Ubuntu's own priority, which reflects how the flaw affects Ubuntu as shipped; *negligible* ones are set aside. On Red Hat Enterprise Linux, findings that extended support (EUS and the like) has already fixed for that minor release are set aside too. SUSE's take the rating of the worst CVE they fix, and so do Fedora's that have none of their own. Choose a finding to open its advisory at the distribution. Of several installed kernels, only the running one counts.
+
+**If you compare with `dnf updateinfo`:** on Fedora and for EPEL, mustra can list more. `dnf` only knows the latest update of each package, so a security update followed by an ordinary one is missing there. On Oracle Linux, advisories for a newer line of the Unbreakable Enterprise Kernel than the one installed are left out.
 
 ## Be told by email
 

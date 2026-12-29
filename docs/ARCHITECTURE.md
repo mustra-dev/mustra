@@ -498,9 +498,18 @@ in practice.
 
 **Scope**: `distroSourceOf` maps a distribution and release to where its
 packages are looked up, for hosts and container images alike. Red Hat, Rocky,
-AlmaLinux, SUSE, openSUSE and Wolfi are in OSV; Amazon Linux 2023 is not, so
-`internal/server/alas` reads the `updateinfo.xml` of its repository, the file
-`dnf` itself uses. OSV compares versions but knows nothing of rpm module
+AlmaLinux, SUSE, openSUSE and Wolfi are in OSV. The others are read by
+`internal/server/rpmadv` where they are published: Amazon Linux 2023 and Oracle
+Linux in the `updateinfo.xml` of their repositories, the file `dnf` itself uses,
+checked against the checksum in the repository's index; Fedora and EPEL in Bodhi,
+Fedora's update system. Their `updateinfo.xml` only lists the update each package
+is at now, so a security fix followed by an ordinary update disappears from it
+(in December 2026 that was so for 134 of the 558 EPEL 9 packages with security
+updates). Bodhi is slow, some twenty seconds for each hundred updates, so all of
+them are read once and then only what was pushed since. Each source is asked at
+most once a day and only while something in the fleet needs it, and what it said
+is kept in `advisory_feeds`. The scan waits a minute for them; a source that
+takes longer starts another scan when it is done. OSV compares versions but knows nothing of rpm module
 streams or Red Hat's extended-support builds, and lists a few versions wrongly,
 so `appliesTo` checks each match again with `internal/server/rpmver`, a port of
 rpm's own comparison. OSV answers for a release it has never heard of exactly

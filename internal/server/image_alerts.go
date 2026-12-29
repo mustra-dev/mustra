@@ -23,6 +23,7 @@ type alertImage struct {
 	keys    []string // what it is known by
 	name    string
 	matched bool // all of its packages could be looked up
+	epel    bool // and those from EPEL
 }
 
 // alertImageOf returns nil for an image no scan has looked up yet.
@@ -30,7 +31,7 @@ func alertImageOf(im store.ContainerImage, hostname string) *alertImage {
 	if im.Content.MatchedAt == nil {
 		return nil
 	}
-	out := &alertImage{matched: !im.Content.PackagesUnmatched && im.Content.UnmatchedReason == ""}
+	out := &alertImage{matched: !im.Content.PackagesUnmatched && im.Content.UnmatchedReason == "", epel: im.Content.EPELUnmatched == ""}
 	// What a user's own engine calls an image is the user's word: it must not
 	// be able to silence another's.
 	own, whose := "", ""
@@ -94,6 +95,13 @@ func newImageFindings(images []store.ContainerImage, hostname func(agentID strin
 			matched = 1
 		}
 		mark(a.keys, store.AlertMatched, matched)
+		epelBefore, epelKnown := highest(seen, a.keys, store.AlertMatchedEPEL)
+		quietEPEL := a.epel && (epelKnown && epelBefore == 0 || !epelKnown && known)
+		epel := 0
+		if a.epel {
+			epel = 1
+		}
+		mark(a.keys, store.AlertMatchedEPEL, epel)
 		for _, v := range byContent[im.ContentID] {
 			f := vulnFinding{AgentVulnRow: store.AgentVulnRow{AgentID: a.keys[len(a.keys)-1], Hostname: a.name, PackageName: v.PackageName,
 				PackageVersion: v.PackageVersion, VulnID: v.VulnID, Severity: v.Severity, FixedVersion: v.FixedVersion, CVEIDs: v.CVEIDs}}
@@ -103,7 +111,7 @@ func newImageFindings(images []store.ContainerImage, hostname func(agentID strin
 			f.Tier = vulnEventSeverity(v.Severity, f.KEV)
 			rank := severityRank[f.Tier]
 			mark(a.keys, v.VulnID, rank)
-			if prev, ok := highest(seen, a.keys, v.VulnID); ok && prev >= rank || quiet {
+			if prev, ok := highest(seen, a.keys, v.VulnID); ok && prev >= rank || quiet || quietEPEL && epelAdvisory(v.VulnID) {
 				continue
 			}
 			if prev, ok := highest(told, a.keys, v.VulnID); ok && prev >= rank {
