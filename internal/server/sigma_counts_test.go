@@ -124,3 +124,44 @@ func TestSigmaCountTest(t *testing.T) {
 		t.Errorf("hits: %+v", out.Hits)
 	}
 }
+
+// A temporal correlation becomes a finding that says when each rule matched.
+func TestSigmaTemporalFinding(t *testing.T) {
+	f := newMCPFixture(t)
+	user := f.user(auth.PermFleetRead, auth.PermSettingsManage)
+	marker := strings.ReplaceAll(idgen.New("m"), "-", "")
+	part := func(name string) string {
+		return "title: " + name + " " + marker + "\nname: " + name + "\nlogsource: {category: process_creation}\ndetection: {s: {CommandLine|contains: " + marker + name + "}, condition: s}\n---\n"
+	}
+	text := part("first") + part("second") + "title: both " + marker +
+		"\ncorrelation: {type: temporal_ordered, rules: [first, second], group-by: [User], timespan: 5m}\nlevel: high\n"
+	body, _ := json.Marshal(map[string]any{"text": text})
+	w := f.route(user, "POST /api/hunt/rules/import", "", string(body))
+	var imported importRulesResponse
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &imported) != nil || len(imported.Created) != 1 {
+		t.Fatalf("import: %d %s", w.Code, w.Body)
+	}
+	rule := imported.Created[0]
+	t.Cleanup(func() { _ = f.st.DeleteDetectionRule(f.ctx, rule.ID) })
+	start := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	for i, name := range []string{"second", "first", "second"} {
+		ev := proto.ProcessEvent{PID: int32(i), Name: "sh", Username: "root", Cmdline: marker + name, At: start.Add(time.Duration(i) * time.Minute)}
+		var found eventHits
+		hit := f.s.matchSigmaRules(f.ctx, &found, f.agent, processSigmaEvent(ev), "sh "+ev.Cmdline, 1, ev.At)
+		if (hit == rule.ID) != (i == 2) {
+			t.Fatalf("event %d: %q", i, hit)
+		}
+		if _, err := f.s.recordEvents(f.ctx, store.EventBatch{AgentID: f.agent, Processes: []store.ProcessEvent{{AgentID: f.agent, PID: ev.PID, Name: ev.Name, At: ev.At}}}, found); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := f.st.ListRuleFindings(f.ctx, rule.ID, 10)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%v %v", got, err)
+	}
+	want := "first " + marker + ", then second " + marker + " in 1m0s with User root; last: sh "
+	if rules, _ := got[0].Detail["rules"].([]any); !strings.HasPrefix(got[0].Context, want) || len(rules) != 2 ||
+		rules[0].(map[string]any)["at"] != start.Add(time.Minute).Format(time.RFC3339) {
+		t.Errorf("%+v", got[0])
+	}
+}

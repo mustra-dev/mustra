@@ -3020,7 +3020,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.ruleSummary": {
 		Doc: "ruleSummary is one rule that compiled.",
 		Fields: map[string]string{
-			"Counts":    "Counts says, for a Sigma rule about a number of events, how many it takes.",
+			"Counts":    "Counts says, for a Sigma rule about more than one event, what it takes.",
 			"Exists":    "Exists is true when importing would replace a rule of that name.",
 			"Fields":    "Logsource and Fields are the Sigma category and fields it reads.",
 			"Logsource": "Logsource and Fields are the Sigma category and fields it reads.",

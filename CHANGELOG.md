@@ -20,6 +20,9 @@ rather than a page that can drift from it.
   address does not say which network it is on; the agent now reads that from the routing table.
 - **Names for more makers in network surveys** (agent 1.13.0): about 100 each for BACnet and Profinet, and 20 for
   EtherNet/IP. The rest show their number.
+- **Sigma rules that relate different events**: correlations of type `temporal` and `temporal_ordered` fire when
+  several rules match on one endpoint within a time span, in any order or in the listed one, such as a web server
+  that starts a shell and a connection to an unusual port. `aliases` relate fields that are named differently.
 - **Bootstrap tokens** in Apple MDM. mustra keeps the token a Mac sends it, sealed in the credential vault, and gives
   it back only to that Mac, so the Mac can authorise a macOS update without somebody typing a password. The console
   shows whether one is held and since when, never the token. Macs enrolled before this start sending theirs after

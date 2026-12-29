@@ -116,8 +116,8 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
   refused by name at import today.
 - [ ] YARA scans of process memory on macOS, which need a debugger entitlement. The Windows scan has
   only been compiled: run it on a real machine, also next to security software.
-- [ ] Sigma `near` and temporal correlations, which relate different events in time, and counts across
-  endpoints; refused or not offered today.
+- [ ] Sigma counts and temporal correlations across endpoints, and correlations of correlations; not
+  offered or refused today.
 - [ ] Sigma logsources by `service` (auditd, sysmon, Windows Security) once the agent collects
   those logs.
 - [ ] Measure a YARA scan's background state on a real Mac: it uses the documented per-thread

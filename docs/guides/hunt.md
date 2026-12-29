@@ -125,11 +125,11 @@ A Sigma rule is matched against each event as it arrives. Supported:
 - selections as maps, lists of maps and keyword lists, with `*` and `?` wildcards;
 - the modifiers `contains`, `startswith`, `endswith`, `all`, `re` (with `i`, `m`, `s`), `cased`, `base64`, `base64offset`, `wide`/`utf16…`, `windash`, `cidr`, `gt`, `gte`, `lt`, `lte` and `exists`;
 - conditions with `and`, `or`, `not`, parentheses, `1 of selection*`, `all of selection*`, `N of …` and `… of them`;
-- a number of events, as described next.
+- a number of events, and different events close together, as described next.
 
 Matching ignores case unless the rule says `|cased`.
 
-Refused, with the reason: `near` and the aggregations `sum`, `min`, `max` and `avg`, temporal correlations, `action: global` collections, `service`-only logsources (`auditd`, `sysmon`, `security` …), categories mustra does not collect, and fields its events do not carry. **What Sigma rules can read**, at the bottom of **Rules**, lists every supported field and where it comes from, for example:
+Refused, with the reason: `near` and the aggregations `sum`, `min`, `max` and `avg`, correlations of correlations, `action: global` collections, `service`-only logsources (`auditd`, `sysmon`, `security` …), categories mustra does not collect, and fields its events do not carry. **What Sigma rules can read**, at the bottom of **Rules**, lists every supported field and where it comes from, for example:
 
 | Sigma field | mustra field |
 | --- | --- |
@@ -187,10 +187,65 @@ level: high
 
 The rules a correlation names are not imported as rules of their own, unless it says `generate: true`.
 
+### Sigma rules that relate different events
+
+A correlation of type `temporal` fires when several rules match on one endpoint within a time span, and `temporal_ordered` when they do so in the order they are listed:
+
+```yaml
+title: Shell started by a web server
+name: webshell
+logsource:
+  category: process_creation
+detection:
+  selection:
+    ParentImage|endswith: [/nginx, /php-fpm, /httpd]
+    Image|endswith: [/sh, /bash]
+  condition: selection
+---
+title: Connection to an unusual port
+name: odd_port
+logsource:
+  category: network_connection
+detection:
+  selection:
+    Initiated: 'true'
+    DestinationPort: [4444, 1337, 9001]
+  condition: selection
+---
+title: Web server shell that connects out
+correlation:
+  type: temporal
+  rules: [webshell, odd_port]
+  group-by: [User]
+  timespan: 5m
+level: high
+```
+
+The finding lists when each rule matched. With `temporal`, `condition: {gte: 2}` is enough when any two of a longer list should do.
+
+Where the same thing has a different name in each rule's events, give it an alias and group by that:
+
+```yaml
+  group-by: [program]
+  aliases:
+    program:
+      dropper: Image
+      child: ParentImage
+```
+
+- An event without a value for a `group-by` field is left out: it cannot be told whose it is.
+- `Image` is a full path in process events, but usually only a name in network and DNS events, so grouping by it across the two finds nothing. `User` works for both.
+- Network connections, and processes on Windows and macOS, are read every few seconds, so their times are that exact. Use `temporal_ordered` for steps that are further apart than that.
+- For `temporal_ordered` one event is never two steps in a row. For `temporal`, one event that matches two of the rules counts for both.
+
+### How events are counted
+
+This applies to all rules that wait for more than one event.
+
 - **Each endpoint is counted by itself.** `by ComputerName` is accepted and changes nothing. A count across endpoints is not possible.
 - Only "more than" and "at least" are supported (`>`, `>=`, `gt`, `gte`), up to 5,000 events in at most 7 days.
 - Events count by when they happened, not when they arrived, so an endpoint that was offline is counted correctly when it reports. An event that arrives twice counts once.
-- When the number is reached, the finding says how many, in what time and for which values, and the count starts over with new events.
+- When a rule has what it waits for, the finding says how many, in what time and for which values, and the rule starts over with new events.
 - Counts survive a server restart. If the server is killed, up to the last minute of counting is lost. Editing a rule's text, or disabling it, starts its count again.
 - Memory is limited: 20,000 events for one rule and 400,000 for all. Beyond that the values that have been quiet longest are forgotten, and the server log says so. Make a very common selection narrower rather than counting it.
 

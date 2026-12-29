@@ -14,12 +14,12 @@
 // "all of x*", "N of", "1 of them" and "all of them", or a list of
 // conditions (ORed). A condition may end in "| count(field) by field, ... >
 // N" (or >=) together with a timeframe, and a document may be an
-// event_count or value_count correlation of rules in the same text; Counter
-// keeps the numbers.
+// event_count, value_count, temporal or temporal_ordered correlation of
+// rules in the same text, with aliases; Counter keeps what they wait for.
 //
 // Refused with a line and column: near and the other aggregations, upper
-// limits on a count, temporal correlations, collection (action: global)
-// documents, logsource services or categories mustra does not collect, and fields
+// limits on a count, correlations of correlations, conditions that are an
+// expression over rules, collection (action: global) documents, logsource services or categories mustra does not collect, and fields
 // its events do not carry. Matching is case-insensitive unless |cased is
 // given; re is case-sensitive unless |i is given; a regular expression is
 // Go's RE2.
