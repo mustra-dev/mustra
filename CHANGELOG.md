@@ -63,6 +63,10 @@ needs agent 1.12.0. An older agent keeps working.
   message broker, but reaches it through a public address or a proxy, now refuses to be quarantined too. Needs
   agent 1.12.0.
 
+### Fixed
+- **Compiled Go sensors on endpoints where the agent runs as a system service** (agent 1.12.0). On Linux and macOS
+  such an agent found no folder for its downloads, and the sensor failed. It now uses the system's cache folder.
+
 ## 1.16.0 — 2026-12-29
 
 Server 1.16.0 and agents 1.11.0. Update the server first, then agents when it suits you; each item says what

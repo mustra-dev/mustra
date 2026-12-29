@@ -35,6 +35,23 @@ func stageGoSensor(ctx context.Context, a *proto.SensorArtifact, dst string) err
 	return os.WriteFile(dst, data, 0700)
 }
 
+// agentCacheDir is where downloads are kept. systemd and launchd start the
+// agent without HOME, which os.UserCacheDir needs, so a service uses the
+// system's own cache folder.
+func agentCacheDir() (string, error) {
+	dir, err := os.UserCacheDir()
+	if err == nil {
+		return dir, nil
+	}
+	switch runtime.GOOS {
+	case "windows":
+		return "", err
+	case "darwin":
+		return "/Library/Caches", nil
+	}
+	return "/var/cache", nil
+}
+
 // cachedDownload is a file the server named by checksum: from this kind's
 // cache, or downloaded into it. The cache keeps recent files, up to budget.
 func cachedDownload(ctx context.Context, kind string, file proto.PackageFileRef, maxBytes, budget int64) ([]byte, error) {
@@ -44,7 +61,7 @@ func cachedDownload(ctx context.Context, kind string, file proto.PackageFileRef,
 	}
 	sensorCacheMu.Lock()
 	defer sensorCacheMu.Unlock()
-	root, err := os.UserCacheDir()
+	root, err := agentCacheDir()
 	if err != nil {
 		return nil, err
 	}

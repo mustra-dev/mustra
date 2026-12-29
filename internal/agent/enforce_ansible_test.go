@@ -419,3 +419,15 @@ func TestCachedDownload(t *testing.T) {
 		t.Errorf("error %v", err)
 	}
 }
+
+// systemd starts the agent without HOME; downloads must still have a place.
+func TestAgentCacheDirWithoutHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Windows service has its own LocalAppData")
+	}
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	if dir, err := agentCacheDir(); err != nil || !filepath.IsAbs(dir) {
+		t.Fatalf("%q %v", dir, err)
+	}
+}
