@@ -79,6 +79,9 @@ func countSummary(c *sigma.Count, h *sigma.Hit, last string) string {
 	if c.Field != "" {
 		what = "different values of " + c.Field
 	}
+	if c.Endpoints {
+		what = "endpoints"
+	}
 	out := fmt.Sprintf("%d %s in %s", h.Count, what, h.Last.Sub(h.First).Round(time.Second))
 	if len(h.Rules) > 0 {
 		names := make([]string, len(h.Rules))

@@ -2050,6 +2050,9 @@ ALTER TABLE integrity_changes ADD COLUMN IF NOT EXISTS acknowledged_at TIMESTAMP
 ALTER TABLE integrity_changes ADD COLUMN IF NOT EXISTS acknowledged_by TEXT NOT NULL DEFAULT '';
 ALTER TABLE file_events ADD COLUMN IF NOT EXISTS labels TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS watch_revision TEXT NOT NULL DEFAULT '';
+-- What the agent made of the event-log rules it was sent (proto.LogFollowStatus);
+-- NULL for one too old to take any.
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS log_follow JSONB;
 
 -- The watch set each endpoint's last integrity snapshot was taken under.
 -- A path that is newly watched shows up in the next snapshot without a

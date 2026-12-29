@@ -331,6 +331,12 @@ var typeDocs = map[string]typeDoc{
 			"SourceVersion": "Source and SourceVersion are the source package a Linux package was built from (dpkg's source:Package and source:Version, apk's origin), when it differs from Name or Version or not. Security advisories for Debian, Ubuntu and Alpine are filed by source package: libssl3t64's are openssl's. Empty from older agents and other platforms; the vulnerability scan then uses Name and Version.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/proto.LogFollowStatus": {
+		Doc: "LogFollowStatus is what the agent made of a LogFollowConfig.",
+		Fields: map[string]string{
+			"Problems": "Problems says, by channel or rule, why the agent cannot follow it.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/proto.NetBootResult": {
 		Doc: "NetBootResult says how the endpoint was set to boot from the network.",
 		Fields: map[string]string{
@@ -1889,7 +1895,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.listDetectionRulesResponse": {
 		Doc: "listDetectionRulesResponse is what GET /api/hunt/rules answers.",
 		Fields: map[string]string{
+			"LogRules":        "LogRules says how far the rules about event logs have got.",
 			"SigmaCategories": "SigmaCategories is the documented mapping of Sigma logsource categories and field names onto mustra's events.",
+			"SigmaServices":   "SigmaServices are the event logs that Sigma rules can be about, by logsource service or category. Their events keep the field names of the log.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listDeviceReplacementsResponse": {
@@ -2099,6 +2107,24 @@ var typeDocs = map[string]typeDoc{
 			"Answered": "that answered every live sensor in time",
 			"Asked":    "online endpoints asked",
 			"Sensors":  "refreshed live",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.logRuleProblem": {
+		Fields: map[string]string{
+			"About":     "About is the log or the rule.",
+			"Endpoints": "Endpoints is how many report it, Hostnames the first of them.",
+			"Hostnames": "Endpoints is how many report it, Hostnames the first of them.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.logRulesStatus": {
+		Doc: "logRulesStatus is how far the rules about event logs have got.",
+		Fields: map[string]string{
+			"Error":     "Error is why no endpoint can be sent the rules.",
+			"Following": "Following is how many endpoints run the current rules, of those with a system the rules are for.",
+			"Pending":   "Pending are offline, or have not answered yet.",
+			"Problems":  "Problems are logs and rules that endpoints cannot follow.",
+			"Rules":     "Rules is how many enabled rules are about event logs.",
+			"TooOld":    "TooOld is how many need agent 1.14.0.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.loggingSettings": {
@@ -4070,6 +4096,15 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/sigma.FieldDoc": {
 		Doc: "FieldDoc is one row of the documented mapping table.",
 	},
+	"github.com/mustra-dev/mustra/internal/sigma.ServiceDoc": {
+		Doc: "ServiceDoc describes a supported logsource service, or a category that is certain events of a log.",
+		Fields: map[string]string{
+			"Category": "Category is true for a category.",
+			"Channels": "Channels are the logs it is read from.",
+			"EventIDs": "EventIDs are the only events of a category; empty is all.",
+			"Name":     "Name is the service or category as a rule writes it.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/store.AIConnection": {
 		Fields: map[string]string{
 			"Project":  "the Google Cloud project, for Vertex AI",
@@ -4117,6 +4152,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "AgentRecord is the persisted, current-state view of one agent. Online is computed at query time from LastHeartbeat, not stored.",
 		Fields: map[string]string{
 			"Attributes":    "Attributes are the operator-maintained fields for this endpoint, keyed by attribute name. Filled by callers that ask for them.",
+			"LogFollow":     "LogFollow is which event-log rules the agent reports running, and what it could not follow; absent for an agent too old for them.",
 			"Managed":       "Managed is false for an endpoint that has been quiet long enough to be retired. Its row and history stay; it simply is not part of the fleet any operation acts on until it comes back.",
 			"Settings":      "Settings is what the agent last reported it runs with (facts).",
 			"WatchRevision": "WatchRevision is the integrity watch set the agent reports running.",

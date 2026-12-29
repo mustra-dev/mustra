@@ -70,6 +70,32 @@ type Facts struct {
 	// running (see WatchConfig), so the server can tell an endpoint that
 	// took its monitors from one that has not.
 	WatchRevision string `json:"watch_revision,omitempty"`
+	// LogFollow is which event-log rules the agent runs. Agents before
+	// 1.14.0, which cannot, leave it out.
+	LogFollow *LogFollowStatus `json:"log_follow,omitempty"`
+}
+
+// LogFollowConfig is what the server pushes with the "follow_logs" command:
+// the detection rules about event logs (Windows channels, auditd). The agent
+// reads the logs they name and sends the events that match one.
+type LogFollowConfig struct {
+	Revision string `json:"revision"`
+	// Rules is a gzipped JSON list of LogRule: hundreds of rules fit in one
+	// message that way.
+	Rules []byte `json:"rules,omitempty"`
+}
+
+// LogRule is one Sigma rule as stored, with those it refers to.
+type LogRule struct {
+	Name   string `json:"name"`
+	Source string `json:"source"`
+}
+
+// LogFollowStatus is what the agent made of a LogFollowConfig.
+type LogFollowStatus struct {
+	Revision string `json:"revision,omitempty"`
+	// Problems says, by channel or rule, why the agent cannot follow it.
+	Problems map[string]string `json:"problems,omitempty"`
 }
 
 // WatchConfig is the integrity watch set the server pushes with the
@@ -959,6 +985,9 @@ type AgentCommand struct {
 
 	// Watch carries the integrity watch set for "watch".
 	Watch *WatchConfig `json:"watch,omitempty"`
+
+	// LogFollow carries the event-log rules for "follow_logs".
+	LogFollow *LogFollowConfig `json:"log_follow,omitempty"`
 
 	// Settings carries a client configuration profile for "configure".
 	// The agent applies what is set, persists it, and republishes facts so
@@ -2070,14 +2099,14 @@ type RecoveryKey struct {
 // consumer to keep in step. Kind says which fields are meaningful; Summary
 // is the one line a console row shows without knowing the kind.
 type RecorderEvent struct {
-	Kind    string    `json:"kind"` // registry | network | dns | logon
+	Kind    string    `json:"kind"` // registry | network | dns | logon | log
 	At      time.Time `json:"at"`
 	Count   int       `json:"count,omitempty"`
 	PID     int32     `json:"pid,omitempty"`
 	Process string    `json:"process,omitempty"`
 	User    string    `json:"user,omitempty"`
 	// Op: registry set|create|delete; network connect|listen; dns query;
-	// logon success|failure|logoff.
+	// logon success|failure|logoff; log the channel, or "auditd".
 	Op      string `json:"op,omitempty"`
 	Summary string `json:"summary"`
 
@@ -2099,6 +2128,9 @@ type RecorderEvent struct {
 	Source    string `json:"source,omitempty"` // where the logon came from (IP or host)
 	LogonType string `json:"logon_type,omitempty"`
 	Reason    string `json:"reason,omitempty"`
+	// log: the event's values by the names its log gives them. Only events
+	// that a rule of a LogFollowConfig matches are sent.
+	Fields map[string]string `json:"fields,omitempty"`
 }
 
 // RecorderBatch is one flush of recorder events. Sources names the

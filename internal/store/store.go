@@ -130,6 +130,9 @@ type AgentRecord struct {
 	Settings json.RawMessage `json:"settings,omitempty"`
 	// WatchRevision is the integrity watch set the agent reports running.
 	WatchRevision string `json:"watch_revision,omitempty"`
+	// LogFollow is which event-log rules the agent reports running, and what
+	// it could not follow; absent for an agent too old for them.
+	LogFollow *proto.LogFollowStatus `json:"log_follow,omitempty"`
 	// Managed is false for an endpoint that has been quiet long enough to
 	// be retired. Its row and history stay; it simply is not part of the
 	// fleet any operation acts on until it comes back.
@@ -275,8 +278,8 @@ FROM heard WHERE NOT EXISTS (SELECT 1 FROM recorded r WHERE r.agent_id = heard.a
 func (s *Store) RecordFacts(ctx context.Context, facts proto.Facts) error {
 	const q = `
 INSERT INTO agents (agent_id, hostname, os, arch, site, agent_version, platform,
-                    platform_version, kernel_version, cpu_count, mem_total_mb, ips, last_facts, settings, watch_revision, boot_time)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+                    platform_version, kernel_version, cpu_count, mem_total_mb, ips, last_facts, settings, watch_revision, boot_time, log_follow)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 ON CONFLICT (agent_id) DO UPDATE SET
     hostname = $2,
     os = $3,
@@ -293,6 +296,7 @@ ON CONFLICT (agent_id) DO UPDATE SET
     settings = $14,
     watch_revision = $15,
     boot_time = coalesce($16, agents.boot_time),
+    log_follow = $17,
     managed = true,
     retired_at = NULL,
     retired_reason = '',
@@ -311,6 +315,12 @@ ON CONFLICT (agent_id) DO UPDATE SET
 			settings = b
 		}
 	}
+	var logFollow []byte
+	if facts.LogFollow != nil {
+		if b, err := json.Marshal(facts.LogFollow); err == nil {
+			logFollow = b
+		}
+	}
 	// Uptime is whole seconds, so the boot time moves by a second between
 	// reports; it is only compared with times minutes apart.
 	var boot *time.Time
@@ -321,7 +331,7 @@ ON CONFLICT (agent_id) DO UPDATE SET
 	tag, err := s.pool.Exec(ctx, q,
 		facts.AgentID, facts.Hostname, facts.OS, facts.Arch, facts.Site, facts.AgentVer,
 		facts.Platform, facts.PlatformVer, facts.KernelVer, facts.CPUCount, int64(facts.MemTotalMB),
-		ips, facts.Timestamp, settings, facts.WatchRevision, boot,
+		ips, facts.Timestamp, settings, facts.WatchRevision, boot, logFollow,
 	)
 	if err != nil {
 		return fmt.Errorf("record facts: %w", err)
@@ -371,7 +381,7 @@ func (s *Store) AgentZones(ctx context.Context) (map[string]AgentZone, error) {
 func (s *Store) ListAgents(ctx context.Context, staleAfter time.Duration) ([]AgentRecord, error) {
 	const q = `
 SELECT agent_id, hostname, os, arch, site, agent_version, platform, platform_version,
-       kernel_version, cpu_count, mem_total_mb, ips, first_seen, last_heartbeat, last_facts, settings, watch_revision,
+       kernel_version, cpu_count, mem_total_mb, ips, first_seen, last_heartbeat, last_facts, settings, watch_revision, log_follow,
        managed, retired_at, retired_reason
 FROM agents
 ORDER BY hostname`
@@ -388,7 +398,7 @@ ORDER BY hostname`
 		var settings []byte
 		if err := rows.Scan(
 			&r.AgentID, &r.Hostname, &r.OS, &r.Arch, &r.Site, &r.AgentVersion, &r.Platform, &r.PlatformVersion,
-			&r.KernelVersion, &r.CPUCount, &r.MemTotalMB, &r.IPs, &r.FirstSeen, &r.LastHeartbeat, &r.LastFacts, &settings, &r.WatchRevision,
+			&r.KernelVersion, &r.CPUCount, &r.MemTotalMB, &r.IPs, &r.FirstSeen, &r.LastHeartbeat, &r.LastFacts, &settings, &r.WatchRevision, &r.LogFollow,
 			&r.Managed, &r.RetiredAt, &r.RetiredReason,
 		); err != nil {
 			return nil, fmt.Errorf("scan agent row: %w", err)

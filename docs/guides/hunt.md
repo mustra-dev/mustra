@@ -130,6 +130,7 @@ Regular expressions use Go's engine: backreferences and lookaround are refused, 
 A Sigma rule is matched against each event as it arrives. Supported:
 
 - logsource categories `process_creation`, `file_event`, `file_change`, `file_delete`, `file_rename`, `network_connection`, `dns_query`, and `registry_event`, `registry_set`, `registry_add` and `registry_delete` (Windows); with or without a `product` (`windows`, `linux`, `macos`);
+- Windows event logs and Linux `auditd`, by `service` or by category, as described under [Sigma rules on event logs](#sigma-rules-on-event-logs);
 - selections as maps, lists of maps and keyword lists, with `*` and `?` wildcards;
 - the modifiers `contains`, `startswith`, `endswith`, `all`, `re` (with `i`, `m`, `s`), `cased`, `base64`, `base64offset`, `wide`/`utf16…`, `windash`, `cidr`, `gt`, `gte`, `lt`, `lte` and `exists`;
 - conditions with `and`, `or`, `not`, parentheses, `1 of selection*`, `all of selection*`, `N of …` and `… of them`;
@@ -137,7 +138,7 @@ A Sigma rule is matched against each event as it arrives. Supported:
 
 Matching ignores case unless the rule says `|cased`.
 
-Refused, with the reason: `near` and the aggregations `sum`, `min`, `max` and `avg`, correlations of correlations, `action: global` collections, `service`-only logsources (`auditd`, `sysmon`, `security` …), categories mustra does not collect, and fields its events do not carry. **What Sigma rules can read**, at the bottom of **Rules**, lists every supported field and where it comes from, for example:
+Refused, with the reason: `near` and the aggregations `sum`, `min`, `max` and `avg`, correlations of correlations, `action: global` collections, services and categories mustra does not read, and fields its events do not carry. **What Sigma rules can read**, at the bottom of **Rules**, lists every supported field and where it comes from, for example:
 
 | Sigma field | mustra field |
 | --- | --- |
@@ -151,6 +152,41 @@ Refused, with the reason: `near` and the aggregations `sum`, `min`, `max` and `a
 | `TargetObject`, `Details` | registry key and value data |
 
 A Sigma rule sees only what mustra collects: on Windows and macOS, processes that live shorter than a few seconds can be missed (see [Watch live activity](#watch-live-activity)), and file rules fire only inside the integrity watch set.
+
+### Sigma rules on event logs
+
+A rule can also be about a Windows event log or Linux `auditd` (agent 1.14.0). mustra does not collect these logs. The rule goes to the endpoints instead: each reads only the logs that enabled rules name, checks the events there, and sends the ones that match. Nothing else in the log leaves the endpoint.
+
+```yaml
+title: Service installed from a temporary folder
+logsource:
+  product: windows
+  service: system
+detection:
+  selection:
+    Provider_Name: Service Control Manager
+    EventID: 7045
+    ImagePath|contains: '\Temp\'
+  condition: selection
+level: high
+```
+
+- **Windows services**: `security`, `system`, `application`, `sysmon`, `powershell`, `powershell-classic`, `windefend`, `taskscheduler`, `applocker`, `bits-client`, `wmi`, `firewall-as` and others; **What Sigma rules can read** lists them all with the logs they stand for.
+- **Categories**: `ps_script`, `ps_module`, `ps_classic_start`, and those that come from Sysmon, such as `image_load`, `driver_load`, `process_access`, `create_remote_thread`, `pipe_created` and `wmi_event`. These need Sysmon on the endpoint, set up to log the event.
+- **Linux**: `auditd`. The audit log has one record per line and a rule sees one record at a time, so name the record with `type`. Values auditd writes in hex are decoded. Whether there is anything to find depends on the audit rules of the endpoint.
+
+Fields keep the names they have in the log, so a misspelt field is not refused; it just never matches. Every Windows event also has `EventID`, `Provider_Name`, `Channel`, `Computer` and `Level`, and `Data` for values without a name. Try a rule on an event of yours under **Test** first.
+
+A rule on `security` or Sysmon has to say which events it is about, with `EventID` values that every match needs. These logs are too busy to read whole, and a rule that does not is refused.
+
+Below the list of rules, mustra shows how many endpoints follow the event-log rules, how many are offline or need a newer agent, and what could not be followed: a log an endpoint does not have, or `auditd` that is not installed. New rules reach the endpoints within seconds, others when they are next online.
+
+Things to know:
+
+- Windows only logs what its audit policy and settings ask for. `ps_script` needs PowerShell script block logging, and many `security` events are off by default.
+- Script blocks and command lines can contain passwords. An event that matches is stored like other activity and can be read by everyone who can open Threat Response.
+- An endpoint sends at most 200 matching events, and 2 MB, every five seconds. It counts what is over and says so under **Live Activity → Event logs**. Narrow a rule that matches that often.
+- Events from before the rule arrived are not looked at, nor are those while the agent was not running.
 
 ### Sigma rules that count events
 
@@ -246,11 +282,30 @@ Where the same thing has a different name in each rule's events, give it an alia
 - Network connections, and processes on Windows and macOS, are read every few seconds, so their times are that exact. Use `temporal_ordered` for steps that are further apart than that.
 - For `temporal_ordered` one event is never two steps in a row. For `temporal`, one event that matches two of the rules counts for both.
 
+### Sigma rules that count endpoints
+
+To find the same thing on many endpoints, count `Computer` (or `ComputerName`, `Hostname`):
+
+```yaml
+title: One address fails to log on to many computers
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4625
+  timeframe: 10m
+  condition: selection | count(Computer) by IpAddress >= 5
+level: high
+```
+
+This looks at the whole fleet and fires when that many different endpoints had such an event, here with the same `IpAddress`. It works for every logsource, also in a correlation of type `value_count` with `field: Computer`. The finding belongs to the endpoint that completed the number and lists the others.
+
 ### How events are counted
 
 This applies to all rules that wait for more than one event.
 
-- **Each endpoint is counted by itself.** `by ComputerName` is accepted and changes nothing. A count across endpoints is not possible.
+- **Each endpoint is counted by itself**, unless endpoints are what you count (next). `by ComputerName` is accepted and changes nothing.
 - Only "more than" and "at least" are supported (`>`, `>=`, `gt`, `gte`), up to 5,000 events in at most 7 days.
 - Events count by when they happened, not when they arrived, so an endpoint that was offline is counted correctly when it reports. An event that arrives twice counts once.
 - When a rule has what it waits for, the finding says how many, in what time and for which values, and the rule starts over with new events.
@@ -259,7 +314,7 @@ This applies to all rules that wait for more than one event.
 
 ## Watch live activity
 
-**Live Activity** shows what ran and what connected, across the fleet, as it happens. Switch between **Processes**, **Network**, **DNS**, **Registry** and **Logons**.
+**Live Activity** shows what ran and what connected, across the fleet, as it happens. Switch between **Processes**, **Network**, **DNS**, **Registry**, **Logons** and **Event logs** (what [Sigma rules on event logs](#sigma-rules-on-event-logs) matched).
 
 How much is seen depends on the platform, and the page says which mechanism each endpoint uses: on Linux every process start is seen; on Windows and macOS, processes that live longer than a few seconds. A quiet feed from a Linux endpoint means nothing ran.
 

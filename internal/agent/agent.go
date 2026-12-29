@@ -96,6 +96,7 @@ type Agent struct {
 	// once at start, from a file only an administrator on the endpoint can
 	// change.
 	noRemoteCode bool
+	logs         *logFollow
 
 	// wake relays Wake-on-LAN for the server (wake.go); its rate window
 	// lives as long as the agent.
@@ -218,7 +219,7 @@ func New(cfg Config) *Agent {
 		cfg.SensorInterval = 15 * time.Minute
 	}
 	defaultCommunityApps.logger = cfg.Logger
-	a := &Agent{cfg: cfg, logger: cfg.Logger, noRemoteCode: detectNoRemoteCode(), containers: newContainerCollector(!cfg.NoContainerUpdateChecks, cfg.Logger), saas: newSaaSMonitor(), sbomKick: make(chan struct{}, 1), sbomReschedule: make(chan struct{}, 1)}
+	a := &Agent{cfg: cfg, logger: cfg.Logger, noRemoteCode: detectNoRemoteCode(), containers: newContainerCollector(!cfg.NoContainerUpdateChecks, cfg.Logger), saas: newSaaSMonitor(), sbomKick: make(chan struct{}, 1), sbomReschedule: make(chan struct{}, 1), logs: newLogFollow()}
 	if a.noRemoteCode {
 		a.logger.Info("inventory-and-patching mode: this endpoint refuses code from the server")
 		noRemoteCodeActive.Store(true)
@@ -264,6 +265,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.watchRefresh = make(chan struct{}, 1)
 	a.historyFlush = map[string]chan chan struct{}{"file_events": make(chan chan struct{}), "process_events": make(chan chan struct{})}
 	a.loadWatchConfig()
+	a.loadLogFollow()
 	a.loadBranding()
 	defer store.Close()
 
@@ -726,6 +728,7 @@ func (a *Agent) sendFacts(ctx context.Context) {
 	}
 	facts.Settings = a.currentSettings()
 	facts.WatchRevision = currentWatch().Revision
+	facts.LogFollow = a.logs.status()
 	payload, err := json.Marshal(facts)
 	if err != nil {
 		a.logger.Error("marshal facts failed", "error", err)

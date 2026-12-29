@@ -31,6 +31,7 @@ COPY internal/reveal/ internal/reveal/
 COPY internal/saasmon/ internal/saasmon/
 COPY internal/selfservice/ internal/selfservice/
 COPY internal/sensoroutput/ internal/sensoroutput/
+COPY internal/sigma/ internal/sigma/
 COPY internal/updatesig/ internal/updatesig/
 COPY internal/wol/ internal/wol/
 COPY internal/yara/ internal/yara/

@@ -634,6 +634,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go s.swinventoryLoop(ctx)
 	go s.dashboardSampleLoop(ctx)
 	go s.watchApplyLoop(ctx)
+	go s.logFollowLoop(ctx)
 	go s.approvalExpiryLoop(ctx)
 	go s.jumpExpiryLoop(ctx)
 	go s.healthSampleLoop(ctx)

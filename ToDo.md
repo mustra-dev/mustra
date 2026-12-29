@@ -116,10 +116,12 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
   which some old signing tools wrote, are not read either.
 - [ ] YARA scans of process memory on macOS, which need a debugger entitlement. The Windows scan has
   only been compiled: run it on a real machine, also next to security software.
-- [ ] Sigma counts and temporal correlations across endpoints, and correlations of correlations; not
-  offered or refused today.
-- [ ] Sigma logsources by `service` (auditd, sysmon, Windows Security) once the agent collects
-  those logs.
+- [ ] Sigma event counts and temporal correlations across endpoints (counting different endpoints
+  works), and correlations of correlations; not offered or refused today.
+- [ ] Sigma rules on more Linux logs (`sshd`, `sudo`, `cron`, `syslog`) from the journal, and on
+  macOS. Windows analytic and debug channels cannot be subscribed to.
+- [ ] Sigma rules on auditd see one record at a time. Joining the records of one event would let a
+  rule combine EXECVE arguments with the account of the SYSCALL record.
 - [ ] Measure a YARA scan's background state on a real Mac: it uses the documented per-thread
   setpriority call, and has only been compiled.
 

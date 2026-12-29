@@ -133,7 +133,7 @@ func parseDetectionRules(kind, text string) parsedText {
 		for _, r := range rules {
 			p := parsedRule{Kind: kind, Name: r.Title, Source: r.Source,
 				Severity: severityFrom(r.Level, ""), Tags: append([]string{}, r.Tags...),
-				Description: r.Description, Logsource: r.Logsource.Category, Fields: r.Fields}
+				Description: r.Description, Logsource: r.Logsource.String(), Fields: r.Fields}
 			if r.Count != nil {
 				p.Counts = r.Count.String()
 			}
@@ -171,6 +171,10 @@ type detectCache struct {
 
 	osMu sync.Mutex
 	os   map[string]agentOSEntry
+
+	// kick has logFollowLoop look at the rules now.
+	kickOnce sync.Once
+	kick     chan struct{}
 
 	changeMu sync.Mutex
 	changes  map[string]map[string]bool // agent -> paths written since the last flush
@@ -232,6 +236,12 @@ func (s *Server) loadDetectionRules(ctx context.Context, force bool) {
 	c.mu.Lock()
 	c.sigma, c.onSave, c.at, c.counter = bySigma, onChange, time.Now(), counter
 	c.mu.Unlock()
+	if force {
+		select {
+		case c.rulesChanged() <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // agentOS is the endpoint's platform, cached: Sigma rules for one product
@@ -288,7 +298,7 @@ func (s *Server) matchSigmaRules(ctx context.Context, hits *eventHits, agentID s
 		if first == "" {
 			first = cr.ID
 		}
-		detail := map[string]any{"event": ev.Fields, "category": cr.Logsource}
+		detail := map[string]any{"event": storedFields(ev.Fields), "category": cr.Logsource}
 		if ev.Op != "" {
 			detail["op"] = ev.Op
 		}
@@ -298,12 +308,43 @@ func (s *Server) matchSigmaRules(ctx context.Context, hits *eventHits, agentID s
 			if len(hit.Rules) > 0 {
 				detail["rules"] = hit.Rules
 			}
+			if len(hit.Endpoints) > 0 {
+				detail["endpoints"] = s.countedEndpoints(ctx, hit.Endpoints)
+			}
 		}
 		hits.rules = append(hits.rules, ruleHit{rule: cr.DetectionRule, event: ev.Kind, summary: summary, at: at, counted: hit, counter: counter,
 			finding: store.RuleFinding{ID: idgen.New("rule-f-"), RuleID: cr.ID, AgentID: agentID, Context: safeTruncate(summary, 1000),
 				Detail: detail, Count: int64(max(count, 1))}})
 	}
 	return first
+}
+
+// maxFieldStored cuts the values of an event when it is kept. A script block
+// or command line can be far longer; rules see all of it.
+const maxFieldStored = 4096
+
+func storedFields(f map[string]string) map[string]string {
+	out := make(map[string]string, len(f))
+	for k, v := range f {
+		// Postgres stores no NUL in JSON.
+		out[strings.ReplaceAll(safeTruncate(k, 200), "\x00", " ")] = strings.ReplaceAll(safeTruncate(v, maxFieldStored), "\x00", " ")
+	}
+	return out
+}
+
+// countedEndpoint is one of the endpoints a rule counted.
+type countedEndpoint struct {
+	AgentID  string `json:"agent_id"`
+	Hostname string `json:"hostname"`
+}
+
+func (s *Server) countedEndpoints(ctx context.Context, ids []string) []countedEndpoint {
+	const most = 200 // of those a finding lists; it says how many there were
+	out := make([]countedEndpoint, 0, min(len(ids), most))
+	for _, id := range ids[:min(len(ids), most)] {
+		out = append(out, countedEndpoint{AgentID: id, Hostname: s.hostnameFor(ctx, id)})
+	}
+	return out
 }
 
 // notifyDetection raises the console notification and the integration

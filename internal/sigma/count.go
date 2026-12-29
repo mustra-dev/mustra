@@ -19,8 +19,11 @@ import (
 type Count struct {
 	// Field is whose different values are counted; empty counts events.
 	Field string
-	// By are the fields whose values are counted apart. Endpoints are
-	// always counted apart.
+	// Endpoints is set when Field names the endpoint: how many different
+	// ones is counted, over all of them.
+	Endpoints bool
+	// By are the fields whose values are counted apart. Unless they are what
+	// is counted, endpoints are always counted apart.
 	By []string
 	// Min is reached when that many are seen within Window.
 	Min    int
@@ -46,7 +49,8 @@ const (
 )
 
 // endpointFields are names Sigma rules use for the computer. mustra counts
-// each endpoint on its own, so grouping by one changes nothing.
+// each endpoint on its own, so grouping by one changes nothing; counting its
+// different values counts endpoints.
 var endpointFields = map[string]bool{"ComputerName": true, "Computer": true, "Hostname": true}
 
 func (c *Count) fields() []string {
@@ -65,7 +69,7 @@ func (c *Count) fields() []string {
 		}
 		add(f)
 	}
-	if c.Field != "" {
+	if c.Field != "" && !c.Endpoints {
 		add(c.Field)
 	}
 	return out
@@ -89,6 +93,9 @@ func (c *Count) String() string {
 	if c.Field != "" {
 		what = "different values of " + c.Field
 	}
+	if c.Endpoints {
+		what = "different endpoints"
+	}
 	out := fmt.Sprintf("at least %d %s", c.Min, what)
 	switch {
 	case c.Ordered:
@@ -101,7 +108,10 @@ func (c *Count) String() string {
 	if len(c.Rules) > 0 {
 		out += " (" + strings.Join(c.Rules, map[bool]string{true: ", then ", false: ", "}[c.Ordered]) + ")"
 	}
-	out += fmt.Sprintf(" within %s on one endpoint", shortDuration(c.Window))
+	out += " within " + shortDuration(c.Window)
+	if !c.Endpoints {
+		out += " on one endpoint"
+	}
 	if len(c.By) > 0 {
 		out += " with the same " + strings.Join(c.By, " and ")
 	}
@@ -184,6 +194,7 @@ func (cp *condParser) aggregation(bar ctok, cat category) *Count {
 	c := &Count{}
 	if !peek(")") {
 		c.Field = cp.countField(next("a field or )"), cat, false)
+		c.Endpoints = endpointFields[c.Field]
 	}
 	if t := next(")"); t.text != ")" {
 		cp.failTok(t, "expected ), found %q", t.text)
@@ -191,7 +202,11 @@ func (cp *condParser) aggregation(bar ctok, cat category) *Count {
 	if peek("by") {
 		next("by")
 		for {
-			if f := cp.countField(next("a field"), cat, true); f != "" && !contains(c.By, f) {
+			t := next("a field")
+			if c.Endpoints && endpointFields[t.text] {
+				cp.failTok(t, "%s", sameEndpoint)
+			}
+			if f := cp.countField(t, cat, true); f != "" && !contains(c.By, f) {
 				c.By = append(c.By, f)
 			}
 			if !peek(",") {
@@ -230,17 +245,19 @@ func (cp *condParser) countField(t ctok, cat category, by bool) string {
 	return name
 }
 
+const sameEndpoint = "endpoints cannot be counted for each endpoint: there is only ever one"
+
 // checkCountField returns the field to use, empty for one that names the
-// endpoint, or what is wrong with it.
+// endpoint after "by", or what is wrong with it.
 func checkCountField(name string, by bool, cats ...category) (string, string) {
 	if endpointFields[name] {
 		if by {
 			return "", ""
 		}
-		return "", fmt.Sprintf("mustra counts on each endpoint by itself, so there is only ever one %s", name)
+		return name, ""
 	}
 	for _, cat := range cats {
-		if !cat.fields[name] {
+		if !cat.has(name) {
 			known := make([]string, 0, len(cat.fields))
 			for f := range cat.fields {
 				known = append(known, f)
@@ -411,9 +428,9 @@ func (c *correlation) resolve(r *Rule, among []*Rule) (err *Error) {
 			continue
 		}
 		r.parts = append(r.parts, found)
-		cats = append(cats, categories[found.Logsource.Category])
-		if !contains(catNames, found.Logsource.Category) {
-			catNames = append(catNames, found.Logsource.Category)
+		cats = append(cats, found.cat)
+		if name := found.Logsource.String(); !contains(catNames, name) {
+			catNames = append(catNames, name)
 		}
 		sources = append(sources, found.Source)
 		for _, f := range found.Fields {
@@ -445,9 +462,17 @@ func (c *correlation) resolve(r *Rule, among []*Rule) (err *Error) {
 			r.Count.Rules = append(r.Count.Rules, part.Title)
 		}
 	}
+	if c.field != nil {
+		r.Count.Field = use(c.field, false)
+		r.Count.Endpoints = endpointFields[r.Count.Field]
+	}
 	aliases := c.readAliases(r, cats)
 	for _, n := range c.by {
-		if per, ok := aliases[n.Value]; ok {
+		per, ok := aliases[n.Value]
+		if r.Count.Endpoints && (ok && per == nil || !ok && endpointFields[n.Value]) {
+			c.p.fail(n, "%s", sameEndpoint)
+		}
+		if ok {
 			if per != nil && !contains(r.Count.By, n.Value) {
 				r.Count.By = append(r.Count.By, n.Value)
 				if r.Count.aliases == nil {
@@ -460,9 +485,6 @@ func (c *correlation) resolve(r *Rule, among []*Rule) (err *Error) {
 		if f := use(n, true); f != "" && !contains(r.Count.By, f) {
 			r.Count.By = append(r.Count.By, f)
 		}
-	}
-	if c.field != nil {
-		r.Count.Field = use(c.field, false)
 	}
 	for _, f := range r.Count.fields() {
 		if !contains(r.Fields, f) {

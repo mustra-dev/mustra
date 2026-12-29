@@ -4,6 +4,19 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Added
+- **Sigma rules on Windows event logs and Linux auditd** (agent 1.14.0). Rules with a logsource `service` such as
+  `security`, `system`, `powershell`, `sysmon`, `windefend` or `auditd`, and the categories `ps_script`, `image_load`,
+  `process_access`, `pipe_created` and others that come from PowerShell or Sysmon, are no longer refused. The endpoints
+  read the logs these rules name and send only the events that match one; without such a rule no log is read. Threat
+  Response → Rules shows how many endpoints follow them and which logs they do not have, and Live Activity has a list
+  of the matches. A user who cannot manage every endpoint cannot save such a rule.
+- **Sigma rules that count endpoints across the fleet**: `count(Computer) by IpAddress > 5`, or a `value_count`
+  correlation on `Computer`, fires when that many different endpoints had a matching event, and lists them. It was
+  refused before. Works with agents of any version for the events they already send.
+
 ## 1.18.0 — 2026-12-29
 
 Server 1.18.0 and agents 1.13.0. Update the server first, then agents when it suits you; each item says what

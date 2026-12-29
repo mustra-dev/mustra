@@ -5256,6 +5256,8 @@ var respExamples = map[string]string{
 	"GET /api/hunt/rules": `{
 		"rules": [{"id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "kind": "yara", "name": "EICAR_Test_File", "source": "rule EICAR_Test_File : test {\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}", "severity": "critical", "tags": ["test"], "description": "The EICAR antivirus test string", "logsource": "", "enabled": true, "scan_on_change": false, "hit_count": 1, "last_hit_at": "2026-12-23T10:15:02Z", "created_by": "admin", "created_at": "2026-12-23T10:02:11Z", "updated_at": "2026-12-23T10:02:11Z"}],
 		"sigma_categories": [{"category": "process_creation", "kind": "process", "products": ["windows", "linux", "macos"], "source": "Live Activity process starts: the kernel exec feed on Linux, process-table sampling on Windows and macOS.", "fields": [{"sigma": "CommandLine", "mustra": "process.command_line", "note": "Empty when the process exited before its command line could be read."}]}],
+		"sigma_services": [{"name": "security", "product": "windows", "channels": ["Security"]}, {"name": "ps_script", "category": true, "product": "windows", "channels": ["Microsoft-Windows-PowerShell/Operational", "PowerShellCore/Operational"], "event_ids": ["4104"]}],
+		"log_rules": {"rules": 3, "following": 12, "pending": 2, "too_old": 1, "problems": [{"about": "PowerShellCore/Operational", "problem": "this endpoint does not have the log", "endpoints": 9, "hostnames": ["web-01", "pc-14"]}]},
 		"yara_limits": {"max_file_bytes": 16777216, "max_file_bytes_cap": 67108864, "max_files": 20000, "time_budget_seconds": 300, "time_budget_cap_seconds": 1800, "max_matches_per_string": 10000}
 	}`,
 	"POST /api/hunt/rules/validate": `{
