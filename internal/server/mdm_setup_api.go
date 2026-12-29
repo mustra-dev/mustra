@@ -43,6 +43,8 @@ type mdmRuntime struct {
 	// versionsURL and versionsClient do the same for Apple's list of versions.
 	versionsURL    string
 	versionsClient *http.Client
+	// policyMu makes runs of the update policies take turns.
+	policyMu sync.Mutex
 }
 
 // The vault binds each sealed MDM secret to what it is.

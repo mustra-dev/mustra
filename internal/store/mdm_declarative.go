@@ -38,6 +38,10 @@ type MDMOSUpdate struct {
 	Outcome       string // "" while it is in force
 	EndedBy       string
 	EndedAt       *time.Time
+	// PolicyID is the update policy that set it, "" for a person;
+	// PolicyTerms are that policy's Terms at the time.
+	PolicyID    string
+	PolicyTerms string
 }
 
 // Declared is the update as the protocol package takes it.
@@ -61,11 +65,11 @@ func (s *Store) DeclareMDMOSUpdate(ctx context.Context, u MDMOSUpdate, replaces 
 		if current != replaces {
 			return ErrMDMDeadlineChanged
 		}
-		if _, err := endMDMOSUpdate(ctx, tx, u.UDID, mdm.UpdateReplaced, u.RequestedBy); err != nil {
+		if _, err := endMDMOSUpdate(ctx, tx, u.UDID, mdm.UpdateReplaced, u.RequestedBy, u.PolicyID != ""); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO mdm_os_updates (id, udid, target_version, target_build, deadline, details_url, requested_by, approval_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, u.ID, u.UDID, u.TargetVersion, u.TargetBuild, u.Deadline, u.DetailsURL, u.RequestedBy, u.ApprovalID); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO mdm_os_updates (id, udid, target_version, target_build, deadline, details_url, requested_by, approval_id, policy_id, policy_terms)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, u.ID, u.UDID, u.TargetVersion, u.TargetBuild, u.Deadline, u.DetailsURL, u.RequestedBy, u.ApprovalID, u.PolicyID, u.PolicyTerms); err != nil {
 			return fmt.Errorf("declare mdm os update: %w", err)
 		}
 		return nil
@@ -139,18 +143,18 @@ func wantMDMDeclarations(ctx context.Context, tx pgx.Tx, udid string) error {
 	return nil
 }
 
-func endMDMOSUpdate(ctx context.Context, tx pgx.Tx, udid, outcome, by string) (bool, error) {
-	tag, err := tx.Exec(ctx, `UPDATE mdm_os_updates SET ended_at = now(), ended_by = $3,
-	outcome = CASE WHEN noted = 'installed' THEN 'installed' ELSE $2 END WHERE udid = $1 AND ended_at IS NULL`, udid, outcome, by)
+func endMDMOSUpdate(ctx context.Context, tx pgx.Tx, udid, outcome, by string, byPolicy bool) (bool, error) {
+	tag, err := tx.Exec(ctx, `UPDATE mdm_os_updates SET ended_at = now(), ended_by = $3, ended_by_policy = $4,
+	outcome = CASE WHEN noted = 'installed' THEN 'installed' ELSE $2 END WHERE udid = $1 AND ended_at IS NULL`, udid, outcome, by, byPolicy)
 	if err != nil {
 		return false, fmt.Errorf("end mdm os update: %w", err)
 	}
 	return tag.RowsAffected() > 0, nil
 }
 
-// WithdrawMDMOSUpdate takes back what the Mac was told to install. It
-// reports false when there was nothing.
-func (s *Store) WithdrawMDMOSUpdate(ctx context.Context, udid, by string) (bool, error) {
+// WithdrawMDMOSUpdate takes back the update with this ID. It reports false
+// when that is not what the Mac is told to install any more.
+func (s *Store) WithdrawMDMOSUpdate(ctx context.Context, udid, id, by string, byPolicy bool) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -159,7 +163,11 @@ func (s *Store) WithdrawMDMOSUpdate(ctx context.Context, udid, by string) (bool,
 	if _, err := lockMDMDevice(ctx, tx, udid); err != nil {
 		return false, err
 	}
-	ok, err := endMDMOSUpdate(ctx, tx, udid, mdm.UpdateWithdrawn, by)
+	var current bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mdm_os_updates WHERE id = $1 AND udid = $2 AND ended_at IS NULL)`, id, udid).Scan(&current); err != nil || !current {
+		return false, err
+	}
+	ok, err := endMDMOSUpdate(ctx, tx, udid, mdm.UpdateWithdrawn, by, byPolicy)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -179,13 +187,13 @@ func queryMDMOSUpdates(ctx context.Context, q interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }, rest string, args ...any) ([]MDMOSUpdate, error) {
 	rows, err := q.Query(ctx, `SELECT id, udid, target_version, target_build, deadline, details_url, requested_by, approval_id, created_at,
-	outcome, ended_by, ended_at FROM mdm_os_updates`+rest, args...)
+	outcome, ended_by, ended_at, policy_id, policy_terms FROM mdm_os_updates`+rest, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list mdm os updates: %w", err)
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (u MDMOSUpdate, err error) {
 		err = row.Scan(&u.ID, &u.UDID, &u.TargetVersion, &u.TargetBuild, &u.Deadline, &u.DetailsURL, &u.RequestedBy, &u.ApprovalID, &u.CreatedAt,
-			&u.Outcome, &u.EndedBy, &u.EndedAt)
+			&u.Outcome, &u.EndedBy, &u.EndedAt, &u.PolicyID, &u.PolicyTerms)
 		return u, err
 	})
 }
@@ -201,13 +209,13 @@ type MDMDeadline struct {
 
 // ListMDMDeadlines lists the updates in force on every enrolled Mac.
 func (s *Store) ListMDMDeadlines(ctx context.Context) ([]MDMDeadline, error) {
-	rows, err := s.pool.Query(ctx, `SELECT u.id, u.udid, u.target_version, u.target_build, u.deadline, u.requested_by, u.created_at,
+	rows, err := s.pool.Query(ctx, `SELECT u.id, u.udid, u.target_version, u.target_build, u.deadline, u.requested_by, u.created_at, u.policy_id,
 	d.os_version, d.build_version, d.ddm_status, d.device_info FROM mdm_os_updates u JOIN mdm_devices d ON d.udid = u.udid WHERE u.ended_at IS NULL AND d.enrolled`)
 	if err != nil {
 		return nil, fmt.Errorf("list mdm deadlines: %w", err)
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (d MDMDeadline, err error) {
-		err = row.Scan(&d.ID, &d.UDID, &d.TargetVersion, &d.TargetBuild, &d.Deadline, &d.RequestedBy, &d.CreatedAt,
+		err = row.Scan(&d.ID, &d.UDID, &d.TargetVersion, &d.TargetBuild, &d.Deadline, &d.RequestedBy, &d.CreatedAt, &d.PolicyID,
 			&d.OSVersion, &d.BuildVersion, &d.Status, &d.DeviceInfo)
 		return d, err
 	})

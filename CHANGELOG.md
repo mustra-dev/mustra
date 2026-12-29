@@ -4,6 +4,15 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Added
+- **Update policies** in Apple MDM keep the supervised Macs of computer groups on the newest macOS Apple offers them,
+  without anybody setting each deadline. Choose the groups, how many days people have, the time of day and weekdays, and
+  whether newer major versions count. Macs that join later are included. A preview and each policy's page show what happens
+  to every Mac and why. A deadline a person set is never touched, and pausing or deleting a policy, or deleting its group,
+  withdraws the deadlines it set. Turning one on follows your approval policies. Needs only the server.
+
 ## 1.19.0 — 2026-12-29
 
 Server 1.19.0 and agents 1.14.0. Update the server first, then agents when it suits you; each item says what

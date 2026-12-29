@@ -2,7 +2,8 @@ package server
 
 // macOS update deadlines and update settings for several Macs at once.
 //
-// This is a one-time action on the Macs named, not a policy: a preview
+// This is a one-time action on the Macs named, not a policy (that is
+// mdm_update_policies.go): a preview
 // resolves a computer group to its Macs, and the request that follows names
 // those Macs. So what is approved is what was looked at, a group that
 // changed or was deleted meanwhile changes nothing, and a Mac that joins the
@@ -64,6 +65,16 @@ type mdmUpdatesRequest struct {
 	// Replace also changes Macs that have another deadline, or other
 	// settings, already. Without it they are left out.
 	Replace bool `json:"replace,omitempty"`
+	// policy is set when an update policy asks, not a request.
+	policy *mdmPolicyAsks
+}
+
+// mdmPolicyAsks is an update policy setting one Mac's deadline.
+type mdmPolicyAsks struct {
+	policy *store.MDMUpdatePolicy
+	// before is the ID of the deadline it decided to replace, "" for none.
+	// Another one by now is a person's decision made meanwhile.
+	before string
 }
 
 func (q mdmUpdatesRequest) validate(preview bool) error {
@@ -136,9 +147,15 @@ type mdmUpdateMac struct {
 	SerialNumber string `json:"serial_number,omitempty"`
 	OSVersion    string `json:"os_version,omitempty"`
 	// State is ready (in a preview: it would be done), done, left_out or
-	// failed; Reason says why for the last two.
+	// failed; Reason says why for the last two. For an update policy it can
+	// also be in_force (it has the policy's deadline), up_to_date, or withdraw
+	// (the policy takes its deadline back; Reason says why).
 	State  string `json:"state"`
 	Reason string `json:"reason,omitempty"`
+	// TargetVersion and Deadline, in the Mac's local time, are what an update
+	// policy sets or has set; absent for a request that names them itself.
+	TargetVersion string `json:"target_version,omitempty"`
+	Deadline      string `json:"deadline,omitempty"`
 	// LocalTime is the Mac's clock now, and DeadlineAt the moment its clock
 	// reaches the deadline. Both are absent when the Mac's time zone is not
 	// known.
@@ -274,6 +291,13 @@ func (s *Server) mdmJudgeUpdate(ctx context.Context, req mdmUpdatesRequest, t md
 		if open {
 			inForce(c.before)
 		}
+		if asks := req.policy; asks != nil {
+			c.policy = asks.policy
+			if (c.before == nil && asks.before != "") || (c.before != nil && c.before.ID != asks.before) {
+				m.Reason = store.ErrMDMDeadlineChanged.Error()
+				return m, nil, nil
+			}
+		}
 		var refused httpError
 		switch {
 		case errors.As(err, &refused):
@@ -299,7 +323,7 @@ func (s *Server) mdmJudgeUpdate(ctx context.Context, req mdmUpdatesRequest, t md
 			return m, nil, nil
 		}
 		inForce(cur)
-		act = func(ctx context.Context) error { _, err := s.mdmWithdraw(ctx, dev); return err }
+		act = func(ctx context.Context) error { _, _, err := s.mdmWithdraw(ctx, dev); return err }
 	case mdmSetSettings, mdmClearSettings:
 		m.Settings = dev.DDMSettings
 		set := req.Settings
@@ -369,10 +393,10 @@ func (s *Server) mdmSetUpdateSettings(ctx context.Context, dev *store.MDMDevice,
 	return nil
 }
 
-// mdmMacsNotEnrolled lists the Macs of a computer group that are not
+// mdmMacsNotEnrolled lists the Macs of computer groups that are not
 // enrolled, which targeting leaves out, so that a preview can say so.
-func (s *Server) mdmMacsNotEnrolled(ctx context.Context, groupID string) ([]mdmUpdateMac, error) {
-	members, err := s.agentsInGroups(ctx, []string{groupID})
+func (s *Server) mdmMacsNotEnrolled(ctx context.Context, groupIDs []string) ([]mdmUpdateMac, error) {
+	members, err := s.agentsInGroups(ctx, groupIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -446,7 +470,7 @@ func (s *Server) handlePreviewMDMOSUpdates(w http.ResponseWriter, r *http.Reques
 		out.add(m)
 	}
 	if g := strings.TrimSpace(req.GroupID); g != "" {
-		rest, err := s.mdmMacsNotEnrolled(ctx, g)
+		rest, err := s.mdmMacsNotEnrolled(ctx, []string{g})
 		if err != nil {
 			writeHTTPError(w, err)
 			return

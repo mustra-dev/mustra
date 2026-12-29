@@ -140,9 +140,12 @@ func (s *Server) mdmLoop(ctx context.Context) {
 		case <-ticker.C:
 		}
 		if s.mdmActiveConfig(ctx) == nil {
+			// They still take back what they no longer stand for.
+			s.mdmRunUpdatePolicies(ctx)
 			continue
 		}
 		s.mdmRefreshVersions(ctx)
+		s.mdmRunUpdatePolicies(ctx)
 		if n, err := s.store.ExpireMDMCommands(ctx, mdmCommandMaxAge); err == nil && n > 0 {
 			s.logger.Info("apple mdm: commands expired unanswered", "count", n)
 		}
