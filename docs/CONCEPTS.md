@@ -1895,8 +1895,8 @@ in its facts. Two come from the stability sensor, which agents have from
 1.10.0: how many programs crashed, and how many services their service
 manager restarted, in the last 24 hours. Those are sampled only when the
 endpoint could count them and has done so for the full 24 hours. A container,
-whose crashes the kernel reports to its host, or an agent that has just
-started has no sample rather than a zero, since a baseline of false zeros
+whose crashes the kernel reports to its host, or an agent that has only just
+been installed has no sample rather than a zero, since a baseline of false zeros
 would make the first real count an anomaly. A metric whose sensor a role's content sets do not grant is
 not shown to that role, and management rights bound which endpoints a
 person sees.
