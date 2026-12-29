@@ -79,8 +79,9 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"POST /api/agents/{id}/intune/{action}": {Module: "deploy", Resolve: pathAgent("id")},
 		// Apple MDM: the Mac's linked endpoint (mdm_api.go). Locking and
 		// erasing are also always parked for a second person.
-		"POST /api/mdm/devices/{id}/commands": {Module: "mdm", Resolve: resolveMDMDevice},
-		"DELETE /api/mdm/devices/{id}":        {Resolve: resolveMDMDevice},
+		"POST /api/mdm/devices/{id}/commands":                  {Module: "mdm", Resolve: resolveMDMDevice},
+		"DELETE /api/mdm/devices/{id}":                         {Resolve: resolveMDMDevice},
+		"POST /api/mdm/devices/{id}/commands/{command}/cancel": {Resolve: resolveMDMDevice},
 		// Read-only and profile commands to several Macs, never the fleet:
 		// each linked endpoint is checked as if it were named on its own.
 		"POST /api/mdm/commands":                    {Module: "mdm", Resolve: resolveMDMBulk},

@@ -3,6 +3,8 @@
 
 GitHub Copilot, Claude, ChatGPT and other AI clients that speak MCP can read your fleet through mustra and ask for changes to it. A client never changes anything itself: what it asks for waits until a person approves it.
 
+There are two ways to connect one: with a token you give it, or by signing in from the client. Use a token where the client accepts one; use signing in for those that do not, such as custom connectors in Claude and ChatGPT.
+
 ## Create a token for the client
 
 You need **Manage settings** (`settings.manage`).
@@ -30,6 +32,36 @@ Give each client and each person their own token, so one can be revoked without 
 
 Pick the client, then choose **Copy** beside the configuration. The endpoint has its own **Copy** button.
 
+## Connect by signing in
+
+An administrator turns this on once. It is off by default.
+
+1. Check the console's public URL under **Administration → Settings → Agent identity**. Clients are sent there, and it has to be https.
+2. **Administration → API Tokens → Connect an AI client**, tick **Let people connect a client by signing in**.
+
+Then each person connects their own client:
+
+1. In the client, add mustra's address, `https://mustra.example.com/api/mcp`, as a custom connector or remote MCP server. In Claude Code, run `claude mcp add --transport http mustra https://mustra.example.com/api/mcp`, then `/mcp` to sign in.
+2. The client opens mustra in the browser. Sign in as usual, with your second step if you use one.
+3. Read the page. It shows what the client calls itself, who publishes it, and where your browser goes next. **Only allow a client you started connecting yourself, just now.**
+4. Choose what it may do: **Read only**, or **Read, and ask for changes**. Then choose **Allow access**.
+
+A client connected this way:
+
+- Reaches the MCP endpoint and nothing else.
+- Never has more access than you have at that moment. If your account is disabled or a role is taken away, that counts from the client's next call.
+- Signs in again after 30 days without use, and after 180 days at the latest.
+- Appears under **Preferences → Connected AI clients**, where you can disconnect it. Administrators see and disconnect everybody's under **Connect an AI client**.
+
+Turning the setting off stops all of them at once. Turned on again, those not disconnected in the meantime work again. The audit log has every client that registered, was let in, refused or disconnected, as `mcp_oauth.*`.
+
+If it does not work:
+
+- Clients on the web (Claude, ChatGPT) connect from their own servers, so the console must be reachable from the internet. A sign-in page in front of the console, such as an access proxy, has to let `/api/mcp`, `/.well-known/oauth-*`, `/oauth/token`, `/oauth/register` and `/oauth/revoke` through.
+- Use the console's public URL in the client, not another name or address for the same server.
+- "This client is not registered here": remove the connection in the client and add it again.
+- Clients that return to a private address such as `myapp://` are not supported. Give those a token.
+
 ## What a client can read
 
 What a token may see, the client may see, and no more: the tools answer through the same routes as the console, with the same permissions and content sets.
@@ -55,7 +87,7 @@ Each one checks the request as the action would (the token's permission, your ma
 
 - The person who asked cannot approve it, through the console or any of their tokens. Approving needs **Decide approvals** (`approvals.decide`).
 - A request from a client always waits for approval, even when its token is **Approval-exempt**.
-- Approving runs it as the token that asked, with what that token may do then. A token revoked in the meantime runs nothing.
+- Approving runs it as the token that asked, with what that token may do then. A token revoked in the meantime runs nothing. The same goes for a client connected by signing in.
 - Nobody deciding within eight hours expires it.
 - A package or patch request always names its endpoints; none targets the whole fleet. A playbook whose computer group was deleted cannot be requested.
 

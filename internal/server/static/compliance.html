@@ -229,7 +229,7 @@
           A check you have decided not to apply — because it conflicts with how this site works, or needs a reinstall —
           stops counting against the hardening score. It still runs and its real result is kept; it shows as
           <span class="st excepted">excepted</span>. An exception matches the check by its title, so it covers every
-          benchmark version that has it, and applies to every endpoint or to one group. Give the reason: an exception
+          benchmark that has it unless you choose one, and applies to every endpoint or to one group. Give the reason: an exception
           nobody can explain later is just a hidden failure.
         </p>
         <div class="table-scroll">
@@ -244,6 +244,7 @@
             <label>Check title <input class="search-input" id="exc-title" placeholder="Ensure sshd PermitRootLogin is disabled."></label>
             <div class="row">
               <label>Applies to <select id="exc-group"><option value="">every endpoint</option></select></label>
+              <label>Benchmark <select id="exc-policy"><option value="">every benchmark with this check</option></select></label>
               <label>Expires (optional) <input type="date" id="exc-expires"></label>
             </div>
             <label>Reason <textarea id="exc-reason" rows="2" placeholder="Fleet tooling logs in as root with a key; root password login is off."></textarea></label>
@@ -411,7 +412,7 @@ async function loadExceptions() {
     const expired = e.expires_at && new Date(e.expires_at) <= now;
     const scope = e.group_id ? (groupNames[e.group_id] ? `group ${groupNames[e.group_id]}` : "deleted group (applies to nobody)") : "every endpoint";
     return `<tr>
-      <td>${escapeHtml(e.title)}</td>
+      <td>${escapeHtml(e.title)}${e.policy_id ? `<div class="mono u-c-text-muted">only in ${escapeHtml(benchNames[e.policy_id] || e.policy_id)}</div>` : ""}</td>
       <td>${escapeHtml(scope)}</td>
       <td class="u-ws-normal u-maxw-360">${escapeHtml(e.reason)}</td>
       <td>${e.expires_at ? (expired ? '<span class="st fail">expired</span>' : escapeHtml(new Date(new Date(e.expires_at) - 1).toLocaleDateString())) : '<span class="muted">never</span>'}</td>
@@ -432,12 +433,14 @@ async function loadExceptions() {
 function refreshAfterExceptions() { loadExceptions(); loadResults(); setTimeout(loadScores, 1500); }
 function startException(title) {
   location.hash = "exceptions";
+  document.getElementById("exc-policy").value = "";
   document.getElementById("exc-title").value = title;
   document.getElementById("exc-reason").focus();
 }
 document.getElementById("exc-save").addEventListener("click", async () => {
   const st = document.getElementById("exc-save-status");
   const body = { title: document.getElementById("exc-title").value.trim(), group_id: document.getElementById("exc-group").value,
+    policy_id: document.getElementById("exc-policy").value,
     reason: document.getElementById("exc-reason").value.trim(), expires: document.getElementById("exc-expires").value };
   const r = await fetch("/api/compliance/exceptions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) { st.innerHTML = `<span class="u-c-off">${escapeHtml(await r.text())}</span>`; return; }
@@ -531,6 +534,11 @@ async function loadPolicies() {
   if (!resp.ok) return;
   const policies = (await resp.json()).policies || [];
   benchNames = Object.fromEntries(policies.map(p => [p.id, p.name]));
+  const only = document.getElementById("exc-policy"), chosen = only.value;
+  only.innerHTML = '<option value="">every benchmark with this check</option>' + policies.map(p =>
+    `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
+  only.value = benchNames[chosen] ? chosen : "";
+  loadExceptions(); // it names the benchmarks
   if (meta.checks) renderChecks();
   document.getElementById("pol-status").textContent = policies.length ? `${policies.length} policy(ies)` : "";
   document.getElementById("pol-body").innerHTML = policies.map(p => `

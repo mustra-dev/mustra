@@ -112,6 +112,8 @@ var selfRoutes = map[string]bool{
 	"POST /api/me/mfa/enable":           true,
 	"POST /api/me/mfa/recovery-codes":   true,
 	"POST /api/me/mfa/disable":          true,
+	"GET /api/me/mcp-clients":           true,
+	"DELETE /api/me/mcp-clients/{id}":   true,
 	"GET /api/notifications":            true,
 	"GET /api/notifications/count":      true,
 	"POST /api/notifications/{id}/read": true,

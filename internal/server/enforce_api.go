@@ -192,6 +192,15 @@ func (s *Server) handleSaveEnforcePolicy(w http.ResponseWriter, r *http.Request)
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if err := s.checkAnsiblePolicy(r.Context(), settings); err != nil {
+		var he httpError
+		if asHTTPError(err, &he) {
+			http.Error(w, he.msg, http.StatusBadRequest)
+		} else {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
 	if req.GroupID != "" {
 		g, err := s.store.GetComputerGroup(r.Context(), req.GroupID)
 		if err != nil {
@@ -281,6 +290,14 @@ func (s *Server) handleSaveEnforcePolicy(w http.ResponseWriter, r *http.Request)
 	if quarantine.Enabled {
 		severity = "warning"
 		detail["quarantine_after_failures"], detail["quarantine_max_per_hour"] = quarantine.AfterFailures, quarantine.MaxPerHour
+	}
+	for _, set := range settings {
+		if set.Ansible != nil && set.Ansible.Bundle != nil {
+			detail["files_sha256"] = set.Ansible.Bundle.SHA256
+		}
+		if set.Ansible != nil && set.Ansible.VaultCredentialID != "" {
+			detail["vault_credential_id"] = set.Ansible.VaultCredentialID
+		}
 	}
 	s.audit(r.Context(), auditEvent{Action: action, Actor: who, Target: policy.Name, Severity: severity, Detail: detail})
 	// The write is done and audited; name the policy, so a client that

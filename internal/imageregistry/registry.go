@@ -141,12 +141,13 @@ type Result struct {
 	due          time.Time
 }
 
-// Login is a registry login an operator stored. It is sent to Host over
-// https and nowhere else.
+// Login is a registry login an operator stored. It is sent to Host and, when
+// they named one, SignInHost, over https and nowhere else.
 type Login struct {
-	Host     string // as image references name it: ghcr.io, registry.example.com:5000, docker.io
-	Username string
-	Secret   string
+	Host       string // as image references name it: ghcr.io, registry.example.com:5000, docker.io
+	SignInHost string // where the registry signs in, when that is another host
+	Username   string
+	Secret     string
 }
 
 // Options change how a Checker asks. The zero value is the agent's: an
@@ -192,7 +193,7 @@ func New(logger *slog.Logger, opts Options) *Checker {
 		// net/http drops Authorization for another domain but keeps it for
 		// a subdomain; neither host is the one the login was entered for.
 		if withLogin && !sameHost(req.URL, via[0].URL) {
-			return &registryError{detail: "The registry redirected to another host, which was not followed: the login is only for this one."}
+			return &registryError{detail: "The registry redirected to another host, which was not followed: the login is not for that one."}
 		}
 		return nil
 	}
@@ -219,13 +220,15 @@ func hostPort(u *url.URL) string {
 // ValidHost reports whether a registry can be named this way.
 func ValidHost(h string) bool { return len(h) <= 255 && imageDomainRe.MatchString(h) }
 
-// maySignIn reports whether the login may be sent to a sign-in service: the
-// registry's own host, or Docker Hub's, which is known to be a different
-// one. Any other is the registry's word alone, and a compromised registry
-// could name its own collector.
+// maySignIn reports whether the login may be sent to a sign-in service: on the
+// registry's own host, on the one the operator named, or Docker Hub's, which
+// is known to be a different one. Any other is the registry's word alone, and
+// a compromised registry could name its own collector.
 func (c *Checker) maySignIn(realm *url.URL) bool {
-	registry := &url.URL{Scheme: "https", Host: Ref{Domain: c.opts.Login.Host}.host()}
-	return sameHost(realm, registry) || (c.opts.Login.Host == "docker.io" && hostPort(realm) == "auth.docker.io:443")
+	login := c.opts.Login
+	return sameHost(realm, &url.URL{Host: Ref{Domain: login.Host}.host()}) ||
+		login.SignInHost != "" && sameHost(realm, &url.URL{Host: login.SignInHost}) ||
+		login.Host == "docker.io" && hostPort(realm) == "auth.docker.io:443"
 }
 
 func (c *Checker) Result(ref Ref) (Result, bool) {
@@ -477,7 +480,7 @@ func (s *registrySession) fetchToken(ctx context.Context, challenge string) erro
 	}
 	login := s.checker.opts.Login
 	if login != nil && !s.checker.maySignIn(realm) {
-		return &registryError{detail: "The registry signs in at another host, " + safeHost(realm) + ". The login is only for " + login.Host + " and was not sent."}
+		return &registryError{detail: signInElsewhere(realm)}
 	}
 	q := realm.Query()
 	if v := params["service"]; v != "" {
@@ -517,12 +520,14 @@ func (s *registrySession) fetchToken(ctx context.Context, challenge string) erro
 	return nil
 }
 
-// safeHost is a host the registry named, if it reads as one.
-func safeHost(u *url.URL) string {
-	if ValidHost(u.Host) {
-		return u.Host
+// signInElsewhere tells the operator which host the registry asked for, if
+// that reads as one, so they can decide whether the login may go there.
+func signInElsewhere(realm *url.URL) string {
+	if !ValidHost(realm.Host) {
+		return "The registry signs in at another host, whose name is not usable. The login was not sent."
 	}
-	return "which has no usable name"
+	return "The registry signs in at another host, " + strings.ToLower(realm.Host) + ", which this login is not for, so it was not sent. " +
+		"If that is where this registry's users sign in, enter the login again and name it as the sign-in host."
 }
 
 // parseBearerChallenge reads: Bearer realm="https://...",service="...",scope="..."

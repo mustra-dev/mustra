@@ -230,6 +230,7 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 	// Endpoints a ring rollout has promoted enforce while the policy is
 	// still in report mode everywhere else (ring_rollouts_drivers.go).
 	promoted := s.enforcePromoted(ctx, p)
+	ansible := s.ansibleExtrasFor(ctx, settings)
 
 	var (
 		mu        sync.Mutex
@@ -248,6 +249,7 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 
 			spec := proto.EnforcePolicySpec{ID: p.ID, Name: p.Name}
 			suppressed := map[string]bool{}
+			var held []proto.EnforceResult // not sent, with the reason
 			for _, setting := range settings {
 				out := setting
 				// The agent has no use for where a setting came from, and a
@@ -269,10 +271,21 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 				if wouldEnforce && count >= store.MaxRemediationAttempts {
 					suppressed[setting.ID] = true
 				}
+				if x, ok := ansible[setting.ID]; ok {
+					if reason := s.addAnsibleExtras(&out, x, target); reason != "" {
+						held = append(held, proto.EnforceResult{SettingID: setting.ID, Name: setting.Name, State: "unknown", Detail: reason})
+						continue
+					}
+				}
 				spec.Settings = append(spec.Settings, out)
 			}
 
-			results, err := s.dispatchEnforce(ctx, target, spec)
+			var results []proto.EnforceResult
+			var err error
+			if len(spec.Settings) > 0 {
+				results, err = s.dispatchEnforce(ctx, target, spec)
+			}
+			results = append(results, held...)
 			if err != nil {
 				mu.Lock()
 				summary.Unreached++
@@ -301,7 +314,7 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 				row, err := s.store.RecordEnforceResult(ctx, store.EnforceResult{
 					AgentID: target.AgentID, PolicyID: p.ID, SettingID: res.SettingID,
 					Name: nameFor(byID[res.SettingID], res), Severity: byID[res.SettingID].Severity,
-					State: state, Detail: detail, Output: trimOutput(res.Output),
+					State: state, Detail: detail, Output: trimOutput(res.Output), Tasks: cleanEnforceTasks(res.Tasks),
 				})
 				if err != nil {
 					s.logger.Warn("enforce: could not record result", "policy", p.Name, "error", err)

@@ -488,6 +488,60 @@ func TestLinuxFirewallFirewalldFixtures(t *testing.T) {
 	}
 }
 
+// zonesStub keeps each zone's configuration apart.
+const zonesStub = `S=@STATE@
+z=$(printf '%s\n' "$*" | sed -n 's/.*--zone=\([^ ]*\).*/\1/p')
+case "$*" in
+*--state*) echo running;;
+*--get-default-zone*) echo public;;
+*--get-active-zones*) printf 'docker\n  interfaces: docker0\ninternal\n  interfaces: eth1\npublic (default)\n  interfaces: eth0\ntrusted\n  sources: 10.88.0.0/16\n';;
+*--get-target*) cat $S/target-$z 2>/dev/null || echo default;;
+*--query-*) a=$(printf '%s\n' "$*" | sed 's/.*--query-//'); grep -qxF -- "$a" $S/allowed-$z 2>/dev/null && { echo yes; exit 0; }; echo no; exit 1;;
+*--add-*) printf '%s\n' "$*" | sed 's/.*--add-//' >> $S/allowed-$z; echo success;;
+*--set-target=*) printf '%s\n' "$*" | sed 's/.*--set-target=//' > $S/target-$z; echo success;;
+esac`
+
+func TestLinuxFirewallAllZones(t *testing.T) {
+	h := newHost(t)
+	h.stub("firewall-cmd", zonesStub)
+	systemctlStub(h, "firewalld")
+	c := lfwWeb()
+	c.Backend = "firewalld"
+	one := compileLFW(t, c)
+	for _, s := range one {
+		h.fix(s)
+	}
+	if _, err := os.Stat(filepath.Join(h.root, "state/target-internal")); err == nil {
+		t.Error("a policy for the default zone changed another one")
+	}
+
+	c.AllZones = true
+	all := compileLFW(t, c)
+	if _, line := h.check(settingNamed(t, all, "Linux firewall: allow Syslog")); line != "drift: 514/udp is not allowed in firewalld zone internal" {
+		t.Errorf("second zone: %q", line)
+	}
+	for _, s := range all {
+		h.fix(s)
+		if state, line := h.check(s); state != "ok" {
+			t.Errorf("%s after its fix: %s", s.Name, line)
+		}
+	}
+	// The networks of containers are not the policy's to close.
+	for _, z := range []string{"docker", "trusted"} {
+		for _, f := range []string{"target-", "allowed-"} {
+			if _, err := os.Stat(filepath.Join(h.root, "state", f+z)); err == nil {
+				t.Errorf("zone %s was changed", z)
+			}
+		}
+	}
+	// The setting is the same one, so turning this on keeps its history.
+	for i := range one {
+		if one[i].ID != all[i].ID {
+			t.Errorf("%s changed its ID", one[i].Name)
+		}
+	}
+}
+
 const nftChainFixture = `table inet mustra {
 	chain input {
 		type filter hook input priority filter; policy drop;

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -23,8 +25,8 @@ import (
 // are still the engine's, unchanged.
 
 // Limits on what is shipped in every run_enforce command. A playbook bigger
-// than this belongs in a role on the endpoint or a package, not in a
-// message the server sends every half hour.
+// than this belongs in roles, which the policy's files hold and an endpoint
+// downloads once, not in a message the server sends every half hour.
 const (
 	maxPlaybookBytes = 256 << 10
 	maxVarsBytes     = 64 << 10
@@ -42,11 +44,27 @@ type AnsibleConfig struct {
 	Playbook string `json:"playbook"`
 	// Vars is an optional YAML (or JSON) mapping of extra variables.
 	Vars string `json:"vars"`
+	// Files are the roles, templates and files unpacked next to the
+	// playbook, as POST /api/enforce/ansible/files answered them. Needs
+	// agent 1.12.0.
+	Files *AnsibleFiles `json:"files,omitempty"`
+	// VaultCredentialID is a stored credential of the type ansible_vault,
+	// whose password opens Ansible Vault content. Needs agent 1.12.0.
+	VaultCredentialID string `json:"vault_credential_id,omitempty"`
 	// Diff records what each changed task would change in the results.
 	Diff bool `json:"diff"`
 	// Severity is the setting's severity: low, medium, high or critical.
 	Severity string `json:"severity"`
 }
+
+// AnsibleFiles names an uploaded archive by the checksum of its contents.
+type AnsibleFiles struct {
+	SHA256 string `json:"sha256"`
+	// Name is the uploaded archive's, for people.
+	Name string `json:"name"`
+}
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // DefaultAnsible is a small, harmless example to start from.
 func DefaultAnsible() AnsibleConfig {
@@ -88,6 +106,13 @@ func compileAnsible(c AnsibleConfig) ([]proto.EnforceSetting, error) {
 	if err != nil {
 		return nil, err
 	}
+	run := &proto.AnsiblePlaybook{Playbook: playbook + "\n", Vars: vars, Diff: c.Diff, VaultCredentialID: strings.TrimSpace(c.VaultCredentialID)}
+	if c.Files != nil && c.Files.SHA256 != "" {
+		if !sha256Hex.MatchString(c.Files.SHA256) || len(c.Files.Name) > 255 {
+			return nil, fmt.Errorf("files must name an uploaded archive")
+		}
+		run.Bundle = &proto.PackageFileRef{Name: c.Files.Name, SHA256: c.Files.SHA256}
+	}
 	severity := strings.ToLower(strings.TrimSpace(c.Severity))
 	switch severity {
 	case "":
@@ -101,7 +126,7 @@ func compileAnsible(c AnsibleConfig) ([]proto.EnforceSetting, error) {
 		Name:     name,
 		Severity: severity,
 		Rules:    []string{ansibleRule},
-		Ansible:  &proto.AnsiblePlaybook{Playbook: playbook + "\n", Vars: vars, Diff: c.Diff},
+		Ansible:  run,
 	}}, nil
 }
 
@@ -140,7 +165,7 @@ func checkPlaybook(src string) (string, error) {
 		}
 		for _, k := range []string{"import_playbook", "ansible.builtin.import_playbook", "include"} {
 			if _, ok := play[k]; ok {
-				return "", fmt.Errorf("%s uses %s: only the playbook itself is sent to the endpoint, so files it imports are not there", label, k)
+				return "", fmt.Errorf("%s uses %s: put its plays into this playbook, where they can be checked; roles and task files can be sent along", label, k)
 			}
 		}
 		if err := checkHosts(play["hosts"]); err != nil {
@@ -209,6 +234,11 @@ func compileVars(src string) (string, error) {
 	if len(m) == 0 {
 		return "", nil
 	}
+	if hasVaultValue(src) {
+		// JSON has no tags, and without its tag an encrypted value is plain
+		// text to Ansible, which reads YAML from the same file.
+		return strings.TrimSpace(strings.ReplaceAll(src, "\r\n", "\n")) + "\n", nil
+	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -216,4 +246,17 @@ func compileVars(src string) (string, error) {
 		return "", fmt.Errorf("the variables cannot be passed to ansible: %v", err)
 	}
 	return strings.TrimSpace(buf.String()), nil
+}
+
+// hasVaultValue reports a value encrypted in place (key: !vault |).
+func hasVaultValue(src string) bool {
+	var doc yaml.Node
+	if yaml.Unmarshal([]byte(src), &doc) != nil {
+		return false
+	}
+	var look func(n *yaml.Node) bool
+	look = func(n *yaml.Node) bool {
+		return n.Tag == "!vault" || slices.ContainsFunc(n.Content, look)
+	}
+	return look(&doc)
 }

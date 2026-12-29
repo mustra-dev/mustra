@@ -40,7 +40,7 @@ mustra reads policies in the Wazuh SCA format, which covers CIS Benchmarks for m
 Some failures are deliberate, such as a kiosk that must auto-login.
 
 1. On the failing check, choose **add exception** (or **Comply → Exceptions → Add exception**).
-2. Choose the check, the endpoints or group, a reason, and an expiry date.
+2. Choose the check, the endpoints or group, a reason, and an expiry date. The exception covers every benchmark that has the check; choose a **Benchmark** to limit it to one.
 3. Excepted results show as **excepted**, not pass, and come back as failures when the exception expires.
 
 ## Correct a check that is wrong

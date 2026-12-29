@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -18,12 +17,8 @@ import (
 // project's packages. With node_modules beside it they are reported from the
 // packages themselves, and a lock inside node_modules belongs to a package
 // already reported, so nothing is counted twice.
-func lockIsInventory(p string) bool {
-	if fi, err := os.Stat(filepath.Join(filepath.Dir(p), "node_modules")); err == nil && fi.IsDir() {
-		return false
-	}
-	sep := string(filepath.Separator)
-	return !strings.Contains(p, sep+"node_modules"+sep)
+func (s *sbomScanner) lockIsInventory(p string) bool {
+	return !s.hasDir(filepath.Join(filepath.Dir(p), "node_modules")) && !strings.Contains(filepath.ToSlash(p), "/node_modules/")
 }
 
 // npmName is a name npm would install; a damaged lock file yields others.
@@ -89,7 +84,7 @@ func unquoteYAML(s string) string {
 // the entry's key, as the ranges that asked for it; from Yarn 2 ("berry") the
 // entry's resolution says what was installed, whatever it was asked for as.
 func (s *sbomScanner) yarnLock(p string) error {
-	if !lockIsInventory(p) {
+	if !s.lockIsInventory(p) {
 		return nil
 	}
 	data, err := s.readManifest(p)
@@ -162,7 +157,7 @@ func yarnClassicName(key string) string {
 // A package from elsewhere than the registry has a key that is its address,
 // and name and version as fields. The file can hold several documents.
 func (s *sbomScanner) pnpmLock(p string) error {
-	if !lockIsInventory(p) {
+	if !s.lockIsInventory(p) {
 		return nil
 	}
 	data, err := s.readManifest(p)
@@ -236,12 +231,11 @@ func pnpmKey(key string) (name, version string) {
 // yarnUnplugged reports a project's .yarn/unplugged folder, where Yarn
 // unpacks the few packages that cannot run from its archives. The project's
 // yarn.lock, read in the absence of node_modules, already names them.
-func yarnUnplugged(dir string) bool {
+func (s *sbomScanner) yarnUnplugged(dir string) bool {
 	yarn := filepath.Dir(dir)
 	if filepath.Base(yarn) != ".yarn" {
 		return false
 	}
 	lock := filepath.Join(filepath.Dir(yarn), "yarn.lock")
-	_, err := os.Stat(lock)
-	return err == nil && lockIsInventory(lock)
+	return s.hasFile(lock) && s.lockIsInventory(lock)
 }

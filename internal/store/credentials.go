@@ -16,7 +16,7 @@ type DeployCredential struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	Username  string    `json:"username"`
-	AuthType  string    `json:"auth_type"` // "password" | "private_key"
+	AuthType  string    `json:"auth_type"` // "password" | "private_key" | "ansible_vault"
 	CreatedAt time.Time `json:"created_at"`
 	CreatedBy string    `json:"created_by"`
 }

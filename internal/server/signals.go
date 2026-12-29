@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -79,10 +78,10 @@ func (s *Server) loadSignals(ctx context.Context, force bool) {
 }
 
 // matchSignals evaluates every enabled signal that reads this kind of
-// event and records a finding for each that fires. It returns the id of
-// the first signal that matched, for the event row. Notification is on the
-// first hit per (signal, endpoint); later hits only raise the count.
-func (s *Server) matchSignals(ctx context.Context, agentID, kind string, fields map[string]string, summary string, count int, at time.Time) string {
+// event and adds a finding to hits for each that fires. It returns the id
+// of the first signal that matched, for the event row. Notification is on
+// the first hit per (signal, endpoint); later hits only raise the count.
+func (s *Server) matchSignals(ctx context.Context, hits *eventHits, agentID, kind string, fields map[string]string, summary string, count int, at time.Time) string {
 	s.loadSignals(ctx, false)
 	s.sigs.mu.RLock()
 	rules := s.sigs.byKind[kind]
@@ -98,24 +97,9 @@ func (s *Server) matchSignals(ctx context.Context, agentID, kind string, fields 
 		if first == "" {
 			first = cs.ID
 		}
-		isNew, err := s.store.RecordSignalFinding(ctx, store.SignalFinding{
+		hits.signals = append(hits.signals, signalHit{signal: cs.Signal, at: at, finding: store.SignalFinding{
 			ID: idgen.New("sig-f-"), SignalID: cs.ID, AgentID: agentID, Kind: kind, Summary: safeTruncate(summary, 1000), Count: count,
-		})
-		if err != nil {
-			s.logger.Warn("record signal finding", "signal", cs.Name, "error", err)
-			continue
-		}
-		if isNew {
-			hostname := s.hostnameFor(ctx, agentID)
-			severity := cs.Severity
-			if severity != "critical" && severity != "info" {
-				severity = "warning"
-			}
-			s.logger.Warn("signal fired", "signal", cs.Name, "host", hostname, "kind", kind, "event", summary)
-			s.notify(ctx, severity, "Threat Response", "Signal fired: "+cs.Name,
-				fmt.Sprintf("%s on %s: %s", kind, hostname, safeTruncate(summary, 200)), "/hunt#signals")
-			s.findingRaised(ctx, detectionFinding{Kind: "signal", RuleID: cs.ID, Name: cs.Name, Severity: cs.Severity, AgentID: agentID, At: at})
-		}
+		}})
 	}
 	return first
 }

@@ -32,7 +32,8 @@ import (
 // whole policy rather than with a default deny and nothing else.
 //
 // The policy is additive on firewalld and ufw: it adds what it lists and
-// never removes rules somebody else made. On nftables it owns one table,
+// never removes rules somebody else made, unless it is told to allow only
+// what it lists (linux_firewall_only.go). On nftables it owns one table,
 // inet mustra, and replaces that table atomically; other tables are left
 // alone (a packet must be accepted by every base chain on the hook, so
 // mustra's table holds the line whatever else is loaded).
@@ -65,6 +66,12 @@ type LinuxFirewallConfig struct {
 	AllowSSH *bool                  `json:"allow_ssh,omitempty"`
 	SSHPort  int                    `json:"ssh_port,omitempty"`
 	Services []LinuxFirewallService `json:"services"`
+	// AllZones holds every firewalld zone in use to the policy, not only
+	// the default one. The zones that container and virtual machine tools
+	// fill with their own networks are left out, see fwdOwnZones.
+	AllZones bool `json:"all_zones,omitempty"`
+	// OnlyListed also removes inbound allowances the policy does not list.
+	OnlyListed bool `json:"only_listed,omitempty"`
 }
 
 // DefaultLinuxFirewall is the form a new Linux Firewall policy starts
@@ -158,7 +165,7 @@ func compileLinuxFirewall(c LinuxFirewallConfig) ([]proto.EnforceSetting, error)
 		rules = append(rules, r)
 	}
 
-	g := lfwGen{backend: backend, def: def, rules: rules}
+	g := lfwGen{backend: backend, def: def, rules: rules, allZones: c.AllZones}
 	var out []proto.EnforceSetting
 	for _, r := range rules {
 		name := "Linux firewall: allow " + r.label + " (" + r.describe() + ")"
@@ -171,6 +178,14 @@ func compileLinuxFirewall(c LinuxFirewallConfig) ([]proto.EnforceSetting, error)
 			ID: stableID(KindLinuxFirewall, "allow", r.key()), Severity: sev, Name: name,
 			Rules:          []string{g.check(g.allowCheck(r))},
 			RemediateLinux: g.fix(g.allowFix(r)),
+		})
+	}
+	if c.OnlyListed {
+		out = append(out, proto.EnforceSetting{
+			ID: stableID(KindLinuxFirewall, "only-listed"), Severity: "high",
+			Name:           "Linux firewall: nothing else is allowed in",
+			Rules:          []string{g.check(g.onlyCheck())},
+			RemediateLinux: g.fix(g.onlyFix()),
 		})
 	}
 	defName := map[string]string{"drop": "drop (discard silently)", "deny": "deny (refuse with a reset or ICMP error)"}[def]
@@ -253,6 +268,8 @@ type lfwGen struct {
 	backend string
 	def     string
 	rules   []lfwRule
+	// allZones is LinuxFirewallConfig.AllZones.
+	allZones bool
 }
 
 const (
@@ -331,6 +348,33 @@ const fwdCheckPrelude = fwdPrelude +
 const fwdFixPrelude = fwdPrelude +
 	"[ -n \"$z\" ] || { echo 'could not read the firewalld default zone' >&2; exit 1; }; "
 
+// fwdOwnZones are zones that container and virtual machine tools put their
+// networks in: Docker, libvirt and NetworkManager (a shared connection) their
+// own, Podman trusted. A default of drop there would cut off what they serve.
+const fwdOwnZones = "docker|libvirt|libvirt-routed|nm-shared|trusted"
+
+// fwdZones sets $zs to the zones to look at, the default one first. Which
+// others are in use is only known while firewalld runs. $z is one of them in
+// the functions above.
+func (g lfwGen) fwdZones() string {
+	if !g.allZones {
+		return "zs=$z; "
+	}
+	return "zs=$z; if [ \"$r\" = 1 ]; then for i in $(firewall-cmd --get-active-zones 2>/dev/null | sed -n 's/^\\([^ ][^ ]*\\).*/\\1/p'); do " +
+		"case \"$i\" in \"$z\"|" + fwdOwnZones + ") ;; *) zs=\"$zs $i\";; esac; done; fi; "
+}
+
+// fwdEachCheck runs a check, which prints its finding and exits unless all is
+// well, in every zone.
+func (g lfwGen) fwdEachCheck(body string) string {
+	return fwdCheckPrelude + g.fwdZones() + "for z in $zs; do " + body + "; done; echo ok"
+}
+
+// fwdEachFix runs a fix in every zone and stops at the first that fails.
+func (g lfwGen) fwdEachFix(body string) string {
+	return fwdFixPrelude + g.fwdZones() + "for z in $zs; do { " + body + "; } || exit 1; done"
+}
+
 // fwdQuery is the firewalld option that asks about (query), adds (add)
 // one allowance; a sourced one is a rich rule.
 func fwdOption(r lfwRule, verb string) string {
@@ -344,13 +388,13 @@ func fwdOption(r lfwRule, verb string) string {
 	return fmt.Sprintf("--%s-port=%s/%s", verb, r.port("-"), r.proto)
 }
 
-func fwdAllowCheck(r lfwRule) string {
+func (g lfwGen) fwdAllowCheck(r lfwRule) string {
 	cond := "q fwp " + fwdOption(r, "query") + " && q fwr " + fwdOption(r, "query")
 	if r.ssh && r.lo == 22 {
 		// The stock ssh service is the usual way 22 is open.
 		cond = "{ { q fwp --query-service=ssh && q fwr --query-service=ssh; } || { " + cond + "; }; }"
 	}
-	return fwdCheckPrelude + "if " + cond + "; then echo ok; else echo \"drift: " + r.describe() + " is not allowed in firewalld zone $z\"; fi"
+	return g.fwdEachCheck("if " + cond + "; then :; else echo \"drift: " + r.describe() + " is not allowed in firewalld zone $z\"; exit 0; fi")
 }
 
 func fwdAdd(r lfwRule) string {
@@ -364,7 +408,7 @@ func fwdAdd(r lfwRule) string {
 func (g lfwGen) fwdSSH() string {
 	for _, r := range g.rules {
 		if r.ssh {
-			return fwdAdd(r) + "; "
+			return fwdAdd(r) + " && "
 		}
 	}
 	return ""
@@ -525,7 +569,7 @@ const nftCheckPrelude = "nft list tables >/dev/null 2>&1 || { echo 'unknown: nft
 
 func (g lfwGen) allowCheck(r lfwRule) map[string]string {
 	return map[string]string{
-		"firewalld": fwdAllowCheck(r),
+		"firewalld": g.fwdAllowCheck(r),
 		"ufw":       ufwAllowCheck(r),
 		"nftables": nftCheckPrelude + "if printf '%s\\n' \"$c\" | grep -qF 'comment \"" + r.tag() + "\"'; then echo ok; else echo 'drift: " +
 			r.describe() + " is not allowed in the mustra nftables table'; fi",
@@ -534,7 +578,7 @@ func (g lfwGen) allowCheck(r lfwRule) map[string]string {
 
 func (g lfwGen) allowFix(r lfwRule) map[string]string {
 	return map[string]string{
-		"firewalld": fwdFixPrelude + fwdAdd(r),
+		"firewalld": g.fwdEachFix(fwdAdd(r)),
 		"ufw":       ufwAdd(r),
 		"nftables":  g.nftApply(),
 	}
@@ -554,7 +598,7 @@ func (g lfwGen) defaultCheck() map[string]string {
 		nft += "! printf '%s\\n' \"$c\" | grep -qF 'mustra-default-reject' || { echo 'drift: the mustra input chain refuses instead of dropping'; exit 0; }; "
 	}
 	return map[string]string{
-		"firewalld": fwdCheckPrelude + "t=$(fwp --get-target 2>/dev/null); case \"$t\" in " + accept + ") echo ok;; '') echo \"unknown: could not read the target of firewalld zone $z\";; *) echo \"drift: firewalld zone $z has target $t\";; esac",
+		"firewalld": g.fwdEachCheck("t=$(fwp --get-target 2>/dev/null); case \"$t\" in " + accept + ") ;; '') echo \"unknown: could not read the target of firewalld zone $z\"; exit 0;; *) echo \"drift: firewalld zone $z has target $t\"; exit 0;; esac"),
 		"ufw": ufwCheckPrelude + "p=$(grep -E '^DEFAULT_INPUT_POLICY=' /etc/default/ufw | tr -d '\"' | cut -d= -f2); " +
 			"case \"$p\" in " + file + ") echo ok;; '') echo 'unknown: /etc/default/ufw sets no DEFAULT_INPUT_POLICY';; *) echo \"drift: ufw default incoming policy is $p\";; esac",
 		"nftables": nft + "echo ok",
@@ -566,7 +610,7 @@ func (g lfwGen) defaultFix() map[string]string {
 	return map[string]string{
 		// The target is permanent-only in firewalld, so it takes a reload;
 		// --reload keeps established connections, unlike --complete-reload.
-		"firewalld": fwdFixPrelude + g.fwdSSH() + "fwp --set-target=" + g.fwdTarget() + " >/dev/null && { [ \"$r\" = 0 ] || firewall-cmd --reload >/dev/null; }",
+		"firewalld": g.fwdEachFix(g.fwdSSH()+"fwp --set-target="+g.fwdTarget()+" >/dev/null") + "; [ \"$r\" = 0 ] || firewall-cmd --reload >/dev/null",
 		"ufw":       g.ufwSSH() + "ufw default " + cmd + " incoming >/dev/null",
 		"nftables":  g.nftApply(),
 	}

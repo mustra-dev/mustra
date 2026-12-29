@@ -14,20 +14,21 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Containers
 
-- [ ] Registries whose sign-in service is on another host than the registry (GitLab's, for one): a stored login is sent only to the registry's own host, so these read "Could not check". It needs a second host the operator names with the login.
-- [ ] Per-user engine sockets on macOS (Docker Desktop without its default socket, Colima, Podman machine).
+- [ ] Run the per-user engine sockets on a real Mac with Docker Desktop, Colima and Podman machine; they are tested against sockets of our own only.
 - [ ] Run the Windows named-pipe reader against Docker Engine and Docker Desktop on a real machine; it is tested against a pipe of its own only.
 
 ## Software bill of materials
 
-- [ ] Scan container images and container filesystems; container storage is excluded today.
+- [ ] Match the distribution packages of images that are not Debian, Ubuntu or Alpine (Red Hat, SUSE, Rocky, AlmaLinux, Amazon Linux, Wolfi). They are listed and marked as not matched; the hosts' own scan has the same gap.
+- [ ] Alert on new vulnerabilities in container images, export an image's components as CycloneDX and SPDX, and find them in the Components search.
 - [ ] Run a live scan on real Windows and macOS endpoints (default roots, background priority, the network-drive check); only Linux was exercised end to end.
-- [ ] Recognise distribution-managed copies on macOS and Windows the way `/usr` is on Linux, so vendor-bundled runtimes are not matched upstream.
+- [ ] Check on real Windows and macOS endpoints that the copies the operating system manages are recognised (TrustedInstaller's files, the sealed system volume).
 
 ## AI clients (MCP)
 
-- [ ] OAuth 2.1 sign-in for the MCP endpoint, so ChatGPT's connectors and Claude's custom connectors (which do not send a bearer token) can connect without a bridge.
-- [ ] Amazon Bedrock and Vertex AI connections, which sign requests rather than sending a key.
+- [ ] Speak the 2026-07-28 revision of the protocol at the MCP endpoint (stateless requests, `server/discover`); it answers up to 2025-11-25 today. Signing in already follows the newer one.
+- [ ] Try signing in with the hosted clients themselves (Claude's and ChatGPT's connectors) and the Bedrock and Vertex AI connections against the real services; so far only local stand-ins and an MCP client library were used.
+- [ ] Vertex AI models from publishers other than Google and Anthropic, and signing in to it or to Bedrock without a stored key (workload identity, instance roles).
 
 ## Custom sensors
 
@@ -73,12 +74,8 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Hardening
 
-- [ ] Wazuh's CIS content has rules that can never pass as written (Debian "shadowed passwords" inverted, `ucredit … compare < 0` with a `(\d+)` capture, `ENCRYPT_METHOD` SHA512 *and* YESCRYPT). Consider reporting upstream, or a per-policy rule override in Mustra so a bad rule can be corrected rather than excepted.
-- [ ] Exceptions by check title cover every benchmark sharing the title; add optional per-benchmark scoping if two benchmarks ever share a title with different meaning.
-- [ ] Run the Linux Firewall Enforce policy on real firewalld, ufw and nftables hosts (Debian, Ubuntu, a RHEL family release): its checks and fixes are tested against stubs that answer like the real tools, not against the tools themselves.
-- [ ] Linux Firewall holds firewalld's default zone only; interfaces bound to another zone, and rules the policy does not list, are left alone. Consider an option to cover every active zone and to remove unlisted allowances.
-- [ ] Ansible Enforce policies send one playbook: roles, collections, templates and files it uses must already be on the endpoint, and Ansible Vault is not supported. Shipping a role bundle (as package payloads are) and a vault password from the credential store would remove both limits.
-- [ ] Ansible Enforce results list the tasks that would change as text in the result's output. Storing them as structured rows would let the console filter endpoints by task and count drift per task across the fleet.
+- [ ] Report the rules of Wazuh's CIS content that can never pass as written upstream (Debian "shadowed passwords" inverted, `ucredit … compare < 0` with a `(\d+)` capture, `ENCRYPT_METHOD` SHA512 *and* YESCRYPT). Corrections hold them here meanwhile.
+- [ ] Run the Windows Update Enforce policy on a real Windows 11 and Windows 10 client; its commands were checked on Windows Server only.
 
 ## Remote desktop
 
@@ -100,7 +97,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Windows drivers, feature updates and Hotpatch
 
 - [ ] Run the driver, feature-update and hotpatch paths on real Windows machines: a driver offered by Windows Update, a feature update (24H2 → 25H2) through to its restart and verification, and a hotpatch-enrolled Windows 11 Enterprise device. The first slice was built and tested only with recorded Windows Update output.
-- [ ] Set the Windows-side policies too (`TargetReleaseVersion`, `ExcludeWUDriversInQualityUpdate`) so Windows' own automatic updates follow the same hold and driver choices; today only mustra's runs do.
 - [ ] Choose drivers per device or hardware ID, and roll a driver back (`pnputil`), rather than only by name pattern.
 - [ ] Report a feature update's compatibility holds (safeguard holds) and setup's own result codes when it fails.
 - [ ] Read hotpatch enrolment from a documented source if Microsoft publishes one; the agent reads the PolicyManager registry location of `Update/AllowRebootlessUpdates`, which is not documented as an interface.
@@ -160,7 +156,6 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 - [ ] Profinet DCP on Windows and macOS. It needs a raw Ethernet socket (Npcap, BPF); those endpoints report Profinet as unsupported.
 - [ ] Test against real hardware: no real PLC, BACnet controller, Profinet device or managed switch has been surveyed yet, only simulators (net-snmp, pymodbus, bacpypes3, cpppo, ippeveprinter); the Profinet frame parser is tested only against a frame built from the specification.
-- [ ] BACnet `ReadProperty` (vendor name, model, firmware) of the devices that answered Who-Is; the first slice has instance and vendor ID only.
 - [ ] Larger vendor tables: ODVA (EtherNet/IP), ASHRAE (BACnet) and PI (Profinet) vendor IDs are named for a handful of vendors; the rest show as numbers.
 - [ ] Allow surveys in inventory-and-patching mode if operators ask for it; the mode refuses them now, like every command not on its list.
 
@@ -182,7 +177,6 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Check the Group Policy detection on a real domain-joined Windows endpoint. Reading the firewall's state was checked on Windows Server 2025 with no policy; a policy that overrides it was tested with documented values only.
 - [ ] Windows blocks by address only: the addresses it keeps (the broker, resolvers, DHCP servers) stay reachable on every port, not only the broker's port or DNS, and link-local IPv6 (ICMPv6 neighbour discovery) stays open. Block rules override allow rules in Windows Firewall, so per-port exceptions need the block rules split by port as well as address.
 - [x] Quarantine from a finding, a playbook step, and for several endpoints at once.
-- [ ] Recognise the broker's own host when agents reach it through another address, such as a public one in front of it. The agent refuses quarantine only when a broker address is loopback or its own.
 
 ## Wake-on-LAN
 

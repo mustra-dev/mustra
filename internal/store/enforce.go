@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/mustra-dev/mustra/internal/proto"
 )
 
 // Enforce policies and their standing per endpoint.
@@ -72,6 +74,9 @@ type EnforceResult struct {
 	RemediationCount    int        `json:"remediation_count"`
 	CheckedAt           time.Time  `json:"checked_at"`
 	LastRemediatedAt    *time.Time `json:"last_remediated_at,omitempty"`
+	// Tasks are the tasks of an Ansible playbook that would change, changed
+	// or failed. From agent 1.12.0.
+	Tasks []proto.EnforceTask `json:"tasks,omitempty"`
 }
 
 const enforcePolicyColumns = `p.id, p.name, p.description, p.os, coalesce(p.group_id,''),
@@ -202,17 +207,21 @@ func (s *Store) RecordEnforceResult(ctx context.Context, r EnforceResult) (Enfor
 	// 'failing' means nothing was tried any more — counting either would
 	// report "seven failures" for three attempts and four passes spent
 	// deliberately not touching the machine.
+	tasks := r.Tasks
+	if tasks == nil {
+		tasks = []proto.EnforceTask{}
+	}
 	row := s.pool.QueryRow(ctx, `
 INSERT INTO enforce_results (agent_id, policy_id, setting_id, name, severity, state, detail, output,
-                             consecutive_failures, remediation_count, checked_at, last_remediated_at)
+                             consecutive_failures, remediation_count, checked_at, last_remediated_at, tasks)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
         CASE WHEN $6 = 'failed' THEN 1 ELSE 0 END,
         CASE WHEN $6 = 'remediated' THEN 1 ELSE 0 END,
         now(),
-        CASE WHEN $6 = 'remediated' THEN now() ELSE NULL END)
+        CASE WHEN $6 = 'remediated' THEN now() ELSE NULL END, $9)
 ON CONFLICT (agent_id, policy_id, setting_id) DO UPDATE SET
   name = EXCLUDED.name, severity = EXCLUDED.severity, state = EXCLUDED.state,
-  detail = EXCLUDED.detail, output = EXCLUDED.output, checked_at = now(),
+  detail = EXCLUDED.detail, output = EXCLUDED.output, checked_at = now(), tasks = EXCLUDED.tasks,
   consecutive_failures = CASE
      WHEN EXCLUDED.state = 'failed' THEN enforce_results.consecutive_failures + 1
      WHEN EXCLUDED.state IN ('compliant','remediated') THEN 0
@@ -222,7 +231,7 @@ ON CONFLICT (agent_id, policy_id, setting_id) DO UPDATE SET
   last_remediated_at = CASE WHEN EXCLUDED.state = 'remediated' THEN now()
                             ELSE enforce_results.last_remediated_at END
 RETURNING consecutive_failures, remediation_count`,
-		r.AgentID, r.PolicyID, r.SettingID, r.Name, r.Severity, r.State, r.Detail, r.Output)
+		r.AgentID, r.PolicyID, r.SettingID, r.Name, r.Severity, r.State, r.Detail, r.Output, tasks)
 	if err := row.Scan(&r.ConsecutiveFailures, &r.RemediationCount); err != nil {
 		return r, fmt.Errorf("record enforce result: %w", err)
 	}
@@ -262,7 +271,7 @@ func (s *Store) ListEnforceResults(ctx context.Context, policyID string) ([]Enfo
 	rows, err := s.pool.Query(ctx, `
 SELECT r.agent_id, coalesce(a.hostname,''), r.policy_id, r.setting_id, r.name, r.severity,
        r.state, r.detail, r.output, r.consecutive_failures, r.remediation_count,
-       r.checked_at, r.last_remediated_at
+       r.checked_at, r.last_remediated_at, r.tasks
 FROM enforce_results r LEFT JOIN agents a ON a.agent_id = r.agent_id
 WHERE ($1 = '' OR r.policy_id = $1)
 ORDER BY CASE r.state WHEN 'failing' THEN 0 WHEN 'failed' THEN 1 WHEN 'drifted' THEN 2
@@ -277,7 +286,7 @@ ORDER BY CASE r.state WHEN 'failing' THEN 0 WHEN 'failed' THEN 1 WHEN 'drifted' 
 		var r EnforceResult
 		if err := rows.Scan(&r.AgentID, &r.Hostname, &r.PolicyID, &r.SettingID, &r.Name,
 			&r.Severity, &r.State, &r.Detail, &r.Output, &r.ConsecutiveFailures,
-			&r.RemediationCount, &r.CheckedAt, &r.LastRemediatedAt); err != nil {
+			&r.RemediationCount, &r.CheckedAt, &r.LastRemediatedAt, &r.Tasks); err != nil {
 			return nil, fmt.Errorf("scan enforce result: %w", err)
 		}
 		out = append(out, r)

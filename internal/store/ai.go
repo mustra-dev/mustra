@@ -15,8 +15,10 @@ import (
 type AIConnection struct {
 	ID        string    `json:"id" api:"readonly"`
 	Name      string    `json:"name" api:"required"`
-	Provider  string    `json:"provider" api:"required"` // anthropic | openai | azure_openai | gemini | openai_compatible
+	Provider  string    `json:"provider" api:"required"` // anthropic | openai | azure_openai | gemini | bedrock | vertex | openai_compatible
 	BaseURL   string    `json:"base_url"`
+	Region    string    `json:"region"`  // where Bedrock or Vertex AI runs the model
+	Project   string    `json:"project"` // the Google Cloud project, for Vertex AI
 	Model     string    `json:"model" api:"required"`
 	APIKey    string    `json:"-"`
 	MaxTokens int       `json:"max_tokens"`
@@ -25,11 +27,11 @@ type AIConnection struct {
 	UpdatedAt time.Time `json:"updated_at" api:"readonly"`
 }
 
-const aiConnectionColumns = `id, name, provider, base_url, model, api_key, max_tokens, created_by, created_at, updated_at`
+const aiConnectionColumns = `id, name, provider, base_url, region, project, model, api_key, max_tokens, created_by, created_at, updated_at`
 
 func scanAIConnection(row pgx.Row) (*AIConnection, error) {
 	var c AIConnection
-	if err := row.Scan(&c.ID, &c.Name, &c.Provider, &c.BaseURL, &c.Model, &c.APIKey, &c.MaxTokens,
+	if err := row.Scan(&c.ID, &c.Name, &c.Provider, &c.BaseURL, &c.Region, &c.Project, &c.Model, &c.APIKey, &c.MaxTokens,
 		&c.CreatedBy, &c.CreatedAt, &c.UpdatedAt); err != nil {
 		return nil, err
 	}
@@ -69,11 +71,12 @@ func (s *Store) GetAIConnection(ctx context.Context, id string) (*AIConnection, 
 // as given (already sealed).
 func (s *Store) UpsertAIConnection(ctx context.Context, c AIConnection) error {
 	_, err := s.pool.Exec(ctx, `
-INSERT INTO ai_connections (id, name, provider, base_url, model, api_key, max_tokens, created_by)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+INSERT INTO ai_connections (id, name, provider, base_url, model, api_key, max_tokens, created_by, region, project)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, provider = EXCLUDED.provider, base_url = EXCLUDED.base_url,
-  model = EXCLUDED.model, api_key = EXCLUDED.api_key, max_tokens = EXCLUDED.max_tokens, updated_at = now()`,
-		c.ID, c.Name, c.Provider, c.BaseURL, c.Model, c.APIKey, c.MaxTokens, c.CreatedBy)
+  model = EXCLUDED.model, api_key = EXCLUDED.api_key, max_tokens = EXCLUDED.max_tokens,
+  region = EXCLUDED.region, project = EXCLUDED.project, updated_at = now()`,
+		c.ID, c.Name, c.Provider, c.BaseURL, c.Model, c.APIKey, c.MaxTokens, c.CreatedBy, c.Region, c.Project)
 	if err != nil {
 		return fmt.Errorf("save ai connection: %w", err)
 	}

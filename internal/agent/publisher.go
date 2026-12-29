@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,6 +12,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/mustra-dev/mustra/internal/proto"
 )
 
 // publishTimeout bounds a single JetStream publish attempt (including the
@@ -94,16 +98,25 @@ func newDurablePublisher(nc *nats.Conn, js jetstream.JetStream, store *Store, lo
 // outage. It only returns an error if even buffering fails (disk full,
 // etc.) — that's the one case the caller can't recover from here.
 func (p *durablePublisher) Publish(ctx context.Context, subject string, payload []byte) error {
+	// The answer can get lost after the message arrived. The buffered copy
+	// then carries the same ID, so that it is not counted again.
+	id := newMessageID()
 	if p.nc.IsConnected() {
 		pctx, cancel := context.WithTimeout(ctx, publishTimeout)
-		_, err := p.js.Publish(pctx, subject, payload)
+		_, err := p.js.Publish(pctx, subject, payload, jetstream.WithMsgID(id))
 		cancel()
 		if err == nil {
 			return nil
 		}
 		p.logger.Warn("publish failed, buffering", "subject", subject, "error", err)
 	}
-	return p.store.Enqueue(BufferedMessage{Subject: subject, Payload: payload, Queued: time.Now()})
+	return p.store.Enqueue(BufferedMessage{ID: id, Subject: subject, Payload: payload, Queued: time.Now()})
+}
+
+func newMessageID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return proto.MessageIDPrefix + hex.EncodeToString(b[:])
 }
 
 // PublishLatest is Publish for a latest-wins subject: a longer attempt,
@@ -227,7 +240,7 @@ func (p *durablePublisher) flushOnce(ctx context.Context) {
 // publishBatch publishes the entries asynchronously and waits for the
 // acks. It returns how many leading entries were acked; the first that
 // was not, with its error, when one failed. Each publish carries a message
-// id derived from its outbox position, so a batch whose acks were lost on
+// id (its own, or from its outbox position when an older agent queued it), so a batch whose acks were lost on
 // the way back is deduplicated by the server when it is sent again.
 func (p *durablePublisher) publishBatch(ctx context.Context, batch []OutboxEntry) (int, *BufferedMessage, error) {
 	futures := make([]jetstream.PubAckFuture, 0, len(batch))
@@ -238,7 +251,11 @@ func (p *durablePublisher) publishBatch(ctx context.Context, batch []OutboxEntry
 			// out of order around it.
 			return i + 1, nil, nil
 		}
-		f, err := p.js.PublishAsync(e.Msg.Subject, e.Msg.Payload, jetstream.WithMsgID(fmt.Sprintf("%s/%x", e.Msg.Subject, e.Key)))
+		id := e.Msg.ID
+		if id == "" {
+			id = fmt.Sprintf("%s/%x", e.Msg.Subject, e.Key)
+		}
+		f, err := p.js.PublishAsync(e.Msg.Subject, e.Msg.Payload, jetstream.WithMsgID(id))
 		if err != nil {
 			if i == 0 {
 				return 0, &batch[0].Msg, err

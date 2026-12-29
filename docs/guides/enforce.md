@@ -20,7 +20,7 @@ Hold a setting in place: check it on a timer, and put it back when it drifts. Fo
 
 1. Open **Enforce → Policies**, then **New policy**.
 2. Choose the platform and the computer group it applies to.
-3. Choose **Add a setting**. Either pick a ready-made kind (**Windows Firewall**, **BitLocker**, **Microsoft Defender**, **AppLocker**, **Windows accounts and audit** or **Browser extensions** for Windows, **Linux Firewall**, **Browser extensions** or **Ansible playbook** for Linux) and its options, or write your own:
+3. Choose **Add a setting**. Either pick a ready-made kind (**Windows Firewall**, **BitLocker**, **Microsoft Defender**, **AppLocker**, **Windows accounts and audit**, **Windows Update** or **Browser extensions** for Windows, **Linux Firewall**, **Browser extensions** or **Ansible playbook** for Linux) and its options, or write your own:
    - **Rules** that decide whether the setting holds, in the same format Comply uses. For example `c:systemctl is-active ufw -> r:^active` runs a command and matches its output.
    - A **Fix** command per platform. Leave it empty to only report drift.
    - Or start from a benchmark check in Comply (**Findings → create Enforce setting**). Its rules become the setting's test and you write the fix. See [Compliance](compliance.md#fix-failures-automatically).
@@ -54,13 +54,16 @@ Instead of switching the whole policy to enforce at once, choose **Promote in ri
 
 ## Hold Linux endpoints to an Ansible playbook
 
-1. Install `ansible-core` on the endpoints, along with any roles or collections the playbook uses. Only the playbook itself is sent.
+1. Install `ansible-core` on the endpoints, along with any collections the playbook uses.
 2. In **Enforce → Policies**, set **Policy type** to **Ansible playbook**.
 3. Paste the playbook. Each play must be for `hosts: localhost` (or `all`): the endpoint runs it against itself.
 4. Optionally add **Extra variables** as YAML, for example `motd: Managed by mustra`.
-5. Tick **record what each task would change** to see diffs in the results. Diffs can show file contents to everyone who can read Enforce results, so mark tasks that handle secrets `no_log: true`.
-6. Save in report mode and choose **Run now**. Each endpoint runs `ansible-playbook --check`: **drifted** lists the tasks that would change (choose **what would change**), **compliant** means none would.
-7. Switch to enforce mode when the results look right. A drifted endpoint then runs the playbook and checks again.
+5. If the playbook uses roles, templates or other files, put them in one .zip or .tar.gz with folders such as `roles/` and `templates/`, and choose it under **Roles, templates and files**. At most 4 MiB. Needs agent 1.12.0.
+6. If it uses values encrypted with Ansible Vault, first add the password under **Agents → Credential Vault** with the type **Ansible Vault password**, then choose it under **Ansible Vault password**. Needs agent 1.12.0.
+7. Tick **record what each task would change** to see diffs in the results. Diffs can show file contents to everyone who can read Enforce results, so mark tasks that handle secrets `no_log: true`.
+8. Save in report mode and choose **Run now**. Each endpoint runs `ansible-playbook --check`: **drifted** lists the tasks that would change (choose **what would change**), **compliant** means none would.
+9. Under **Standing**, **Ansible tasks** counts the endpoints each task concerns. **Endpoints** shows only those.
+10. Switch to enforce mode when the results look right. A drifted endpoint then runs the playbook and checks again.
 
 A task that fails in check mode makes the result **unknown**, and an unknown endpoint is never changed. A task that needs an earlier task's change (a service from a package the play installs, say) fails in check mode; guard it with `when: not ansible_check_mode`.
 

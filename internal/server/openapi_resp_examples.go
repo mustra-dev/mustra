@@ -2369,7 +2369,8 @@ var respExamples = map[string]string{
 			"truncated": false,
 			"errors": [],
 			"roots": ["/"],
-			"trigger": "schedule"
+			"trigger": "schedule",
+			"images_read": true
 		},
 		"components": [
 			{
@@ -2460,15 +2461,30 @@ var respExamples = map[string]string{
 			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "reason": "agent 0.57.40 cannot scan for an SBOM; upgrade it"}
 		]
 	}`,
+	"GET /api/containers/images": `{
+		"images": [
+			{"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"}
+		],
+		"reporting": 1
+	}`,
+	"GET /api/containers/images/{id}": `{
+		"image": {"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"},
+		"vulnerabilities": [
+			{"vuln_id": "GHSA-0000-0000-0000", "ecosystem": "npm", "package": "example-parser", "version": "1.4.0", "severity": "high", "summary": "Prototype pollution in example-parser", "cve_ids": ["CVE-2026-0001"], "fixed_version": "1.4.2", "suppressed": false},
+			{"vuln_id": "DEBIAN-CVE-2026-0002", "package": "libexample1", "version": "2.1-3", "severity": "low", "cve_ids": ["CVE-2026-0002"], "suppressed": true, "suppressed_reason": "Debian: no advisory — Minor issue"}
+		],
+		"packages": [{"name": "libexample1", "version": "2.1-3", "source": "example", "source_version": "2.1-3"}],
+		"components": [{"ecosystem": "npm", "name": "example-parser", "version": "1.4.0", "path": "/app/node_modules/example-parser/package.json"}]
+	}`,
 	"GET /api/containers/registries": `{
 		"registries": [
-			{"host": "registry.example.com:5000", "username": "mustra-reader", "images": 6, "checked_at": "2026-10-20T08:10:02Z", "created_by": "jdoe", "updated_at": "2026-10-19T14:02:51Z"}
+			{"host": "registry.example.com:5000", "username": "mustra-reader", "sign_in_host": "gitlab.example.com", "images": 6, "checked_at": "2026-10-20T08:10:02Z", "created_by": "jdoe", "updated_at": "2026-10-19T14:02:51Z"}
 		],
 		"vault_configured": true,
 		"can_change": true
 	}`,
 	// Checked soon after: checked_at is null until then.
-	"POST /api/containers/registries": `{"host": "registry.example.com:5000", "username": "mustra-reader", "images": 0, "checked_at": null, "created_by": "jdoe", "updated_at": "2026-10-19T14:02:51Z"}`,
+	"POST /api/containers/registries": `{"host": "registry.example.com:5000", "username": "mustra-reader", "sign_in_host": "gitlab.example.com", "images": 0, "checked_at": null, "created_by": "jdoe", "updated_at": "2026-10-19T14:02:51Z"}`,
 	"GET /api/containers": `{
 		"containers": [
 			{
@@ -2498,15 +2514,20 @@ var respExamples = map[string]string{
 		"reporting": 1
 	}`,
 
-	"GET /api/ai/settings":               `{"enabled": true, "self_hosted_only": false, "conversation_days": 30, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}], "providers": {"anthropic": "Anthropic", "azure_openai": "Azure OpenAI", "gemini": "Google Gemini", "openai": "OpenAI", "openai_compatible": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)"}, "vault_configured": true}`,
-	"PUT /api/ai/settings":               `{"enabled": true, "self_hosted_only": false, "conversation_days": 30, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}], "providers": {"anthropic": "Anthropic", "azure_openai": "Azure OpenAI", "gemini": "Google Gemini", "openai": "OpenAI", "openai_compatible": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)"}, "vault_configured": true}`,
-	"POST /api/ai/connections":           `{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}`,
-	"PUT /api/ai/connections/{id}":       `{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}`,
+	"GET /api/ai/settings":               `{"enabled": true, "self_hosted_only": false, "conversation_days": 30, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "region": "", "project": "", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}], "providers": {"anthropic": "Anthropic", "azure_openai": "Azure OpenAI", "bedrock": "Amazon Bedrock", "gemini": "Google Gemini", "openai": "OpenAI", "vertex": "Google Vertex AI", "openai_compatible": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)"}, "vault_configured": true}`,
+	"PUT /api/ai/settings":               `{"enabled": true, "self_hosted_only": false, "conversation_days": 30, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "region": "", "project": "", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}], "providers": {"anthropic": "Anthropic", "azure_openai": "Azure OpenAI", "bedrock": "Amazon Bedrock", "gemini": "Google Gemini", "openai": "OpenAI", "vertex": "Google Vertex AI", "openai_compatible": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)"}, "vault_configured": true}`,
+	"POST /api/ai/connections":           `{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "region": "", "project": "", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}`,
+	"PUT /api/ai/connections/{id}":       `{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "region": "", "project": "", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}`,
 	"POST /api/ai/connections/{id}/test": `{"ok": true, "reply": "OK"}`,
 	"GET /api/ai/status":                 `{"available": true, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)", "model": "llama3.1:70b", "self_hosted": true}], "notice": "Your questions, and what the assistant's tools read about your endpoints to answer them, are sent to the model provider of the connection you choose.", "conversation_days": 30}`,
 	"POST /api/ai/chat":                  `{"reply": "Two endpoints in **Web servers** have critical vulnerabilities: web-01 (3) and web-04 (1).", "tool_calls": [{"tool": "list_vulnerabilities", "arguments": {"severity": "critical"}, "ok": true}], "connection": "Ollama on the GPU box"}`,
 	"GET /api/ai/conversations":          `{"conversations": [{"id": "aiv-7c1e5a9d3f2b48e6b0d4f8a2c6e1b3d5", "title": "Which endpoints have critical vulnerabilities?", "created_at": "2026-12-01T09:12:00Z", "updated_at": "2026-12-01T09:14:00Z"}]}`,
 	"GET /api/ai/conversations/{id}":     `{"id": "aiv-7c1e5a9d3f2b48e6b0d4f8a2c6e1b3d5", "title": "Which endpoints have critical vulnerabilities?", "created_at": "2026-12-01T09:12:00Z", "updated_at": "2026-12-01T09:14:00Z", "messages": [{"role": "user", "content": "Which endpoints have critical vulnerabilities?"}, {"role": "assistant", "content": "Two: web-01 (3) and web-04 (1).", "tool_calls": [{"tool": "list_vulnerabilities", "arguments": {"severity": "critical"}, "ok": true}], "connection": "Ollama on the GPU box", "usage": {"input_tokens": 5120, "output_tokens": 48}}]}`,
+	"GET /api/oauth/authorize":           `{"client_name": "Claude", "client_host": "claude.ai", "redirect_host": "claude.ai", "local": false, "username": "jdoe", "may_request": true, "asked_request": false, "ticket": "<consent ticket>"}`,
+	"POST /api/oauth/authorize":          `{"redirect_to": "https://claude.ai/api/mcp/auth_callback?code=<code>&iss=https%3A%2F%2Fmustra.example.com&state=abc"}`,
+	"GET /api/admin/mcp-oauth":           `{"enabled": true, "public_url": "https://mustra.example.com", "clients": [{"id": "mcpg-7a1d3f5b9c2e48e6b0d4f8a2c6e1b3d5", "client_name": "Claude", "client_host": "claude.ai", "redirect_host": "claude.ai", "username": "jdoe", "may_request": false, "created_at": "2026-11-20T09:12:00Z", "expires_at": "2027-05-19T09:12:00Z", "last_used_at": "2026-11-21T14:03:11Z"}]}`,
+	"PUT /api/admin/mcp-oauth":           `{"enabled": true, "public_url": "https://mustra.example.com", "clients": []}`,
+	"GET /api/me/mcp-clients":            `{"enabled": true, "clients": [{"id": "mcpg-7a1d3f5b9c2e48e6b0d4f8a2c6e1b3d5", "client_name": "Claude", "client_host": "claude.ai", "redirect_host": "claude.ai", "username": "jdoe", "may_request": false, "created_at": "2026-11-20T09:12:00Z", "expires_at": "2027-05-19T09:12:00Z", "last_used_at": "2026-11-21T14:03:11Z"}]}`,
 	"POST /api/mcp": `{
 		"jsonrpc": "2.0",
 		"id": 1,
@@ -3343,6 +3364,7 @@ var respExamples = map[string]string{
 				"id": "cex-4d8b2f6a0c1e47e9b3a5c7d9f1e3a5b7",
 				"title": "Ensure separate partition exists for /var/log",
 				"group_id": "cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3",
+				"policy_id": "imported-cis-ubuntu-24-04-lts-benchmark-v1-0-0",
 				"reason": "Needs a reinstall; planned with the hardware refresh in CHG-1187",
 				"expires_at": "2027-04-01T00:00:00Z",
 				"created_by": "jdoe",
@@ -3355,6 +3377,7 @@ var respExamples = map[string]string{
 		"id": "cex-4d8b2f6a0c1e47e9b3a5c7d9f1e3a5b7",
 		"title": "Ensure separate partition exists for /var/log",
 		"group_id": "cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3",
+		"policy_id": "imported-cis-ubuntu-24-04-lts-benchmark-v1-0-0",
 		"reason": "Needs a reinstall; planned with the hardware refresh in CHG-1187",
 		"expires_at": "2027-04-01T00:00:00Z",
 		"created_by": "jdoe",
@@ -4283,6 +4306,8 @@ var respExamples = map[string]string{
 	// escrowed, Defender is on (tamper protection off, as the Defender
 	// policy reports), and AppLocker only audits. The recovery keys
 	// never appear here.
+	"POST /api/enforce/ansible/files":         ansibleFilesExample,
+	"GET /api/enforce/ansible/files/{sha256}": ansibleFilesExample,
 	"GET /api/enforce/coverage": `{
 		"all": {"reporting": 2, "firewall": 2, "encrypted": 1, "antivirus": 1, "app_control": 0, "escrowed": 1},
 		"endpoints": [
@@ -4385,6 +4410,13 @@ var respExamples = map[string]string{
 				"os": "windows",
 				"description": "Password and lockout rules for local accounts, and what Windows audits, for machines that Group Policy does not reach. On a domain member the domain's Group Policy wins; domain controllers are left alone.",
 				"defaults": {"min_length": 14, "complexity": true, "history": 24, "max_age_days": 365, "min_age_days": 1, "lockout_threshold": 10, "lockout_minutes": 15, "lockout_reset_minutes": 15, "audit": {"account_lockout": "failure", "audit_policy_change": "success", "credential_validation": "both", "logon": "both", "process_creation": "success", "security_group_management": "success", "special_logon": "success", "user_account_management": "both"}}
+			},
+			{
+				"kind": "windows_update",
+				"label": "Windows Update",
+				"os": "windows",
+				"description": "Which Windows version Windows' own automatic updates may go to, and whether they include drivers, so that they follow the same choices as your patch lists. Group Policy or an MDM that sets the same wins.",
+				"defaults": {"feature_updates": "hold", "version": "24H2", "drivers": "exclude"}
 			},
 			{
 				"kind": "browser_extensions_windows",
@@ -7597,3 +7629,6 @@ const evidenceMemoryExample = `{
 	}`
 
 const evidenceSettingsExample = `{"retention_days": 30, "quota_gb": 50, "max_item_mb": 4096, "used_bytes": 41943040}`
+
+const ansibleFilesExample = `{"sha256": "9b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c2e4b6d8f1a3c5e7b9d0f2a4c6e8b1d", "name": "web-role.zip", "size": 2140,
+	"files": ["roles/web/tasks/main.yml", "roles/web/templates/site.conf.j2"], "created_at": "2026-12-29T09:12:40Z", "created_by": "alice"}`

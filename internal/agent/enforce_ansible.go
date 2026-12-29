@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/mustra-dev/mustra/internal/ansiblebundle"
 	"github.com/mustra-dev/mustra/internal/proto"
 )
 
@@ -46,6 +47,7 @@ const (
 	ansibleMaxDetail  = 500
 	ansibleMaxOutput  = 3500
 	ansibleMaxListed  = 40
+	ansibleMaxTasks   = 200
 )
 
 // Seams for tests. Production code always uses the defaults.
@@ -68,10 +70,11 @@ type ansibleVerdict struct {
 	State  string // compliant | drifted | unknown
 	Detail string
 	Report string // the tasks that would change, for the result's output
+	Tasks  []proto.EnforceTask
 }
 
-func enforceAnsible(ctx context.Context, setting proto.EnforceSetting) proto.EnforceResult {
-	res := proto.EnforceResult{SettingID: setting.ID, Name: setting.Name}
+func enforceAnsible(ctx context.Context, setting proto.EnforceSetting) (res proto.EnforceResult) {
+	res = proto.EnforceResult{SettingID: setting.ID, Name: setting.Name}
 	unknown := func(detail string) proto.EnforceResult {
 		res.State, res.Detail = "unknown", clipText(detail, ansibleMaxDetail)
 		return res
@@ -90,14 +93,21 @@ func enforceAnsible(ctx context.Context, setting proto.EnforceSetting) proto.Enf
 	if err != nil {
 		return unknown("ansible-playbook is not installed on this endpoint (install ansible-core)")
 	}
-	work, err := stageAnsible(pb)
+	var bundle []byte
+	if pb.Bundle != nil {
+		if bundle, err = fetchAnsibleBundle(ctx, *pb.Bundle); err != nil {
+			return unknown("could not get the files sent with the playbook: " + err.Error())
+		}
+	}
+	work, err := stageAnsible(pb, bundle)
 	if err != nil {
 		return unknown("could not stage the playbook: " + err.Error())
 	}
 	defer work.cleanup()
+	defer func() { scrubVaultPassword(&res, pb.VaultPassword) }()
 
 	check := func() ansibleVerdict {
-		return judgeAnsibleCheck(execAnsible(ctx, bin, work.args(true, pb.Diff), work.env(), work.dir, ansibleCheckBudget), pb.Diff)
+		return judgeAnsibleCheck(execAnsible(ctx, bin, work.args(true, pb.Diff), work.env(), work.project, ansibleCheckBudget), pb.Diff)
 	}
 	before := check()
 	switch before.State {
@@ -107,13 +117,16 @@ func enforceAnsible(ctx context.Context, setting proto.EnforceSetting) proto.Enf
 		res.State = "compliant"
 		return res
 	}
-	res.State, res.Detail, res.Output = "drifted", before.Detail, before.Report
+	res.State, res.Detail, res.Output, res.Tasks = "drifted", before.Detail, before.Report, before.Tasks
 	if !setting.Enforce {
 		return res
 	}
 
-	applied := execAnsible(ctx, bin, work.args(false, false), work.env(), work.dir, ansibleApplyBudget)
-	applyErr, applyReport := summarizeAnsibleApply(applied)
+	applied := execAnsible(ctx, bin, work.args(false, false), work.env(), work.project, ansibleApplyBudget)
+	applyErr, applyReport, applyTasks := summarizeAnsibleApply(applied)
+	if len(applyTasks) > 0 {
+		res.Tasks = applyTasks
+	}
 	res.Output = clipText(applyReport, ansibleMaxOutput)
 
 	// Re-check whatever the run reported, as for a command remediation: a
@@ -132,6 +145,10 @@ func enforceAnsible(ctx context.Context, setting proto.EnforceSetting) proto.Enf
 		res.State, res.Detail = "failed", "the playbook ran, but the re-check could not tell whether it took: "+after.Detail
 	default:
 		res.State, res.Detail = "failed", "the playbook ran, but "+after.Detail
+		if applyErr == "" {
+			// What is still to change is what somebody has to look at.
+			res.Tasks = after.Tasks
+		}
 	}
 	res.Unverified = after.State == "unknown"
 	res.Detail = clipText(res.Detail, ansibleMaxDetail)
@@ -140,17 +157,35 @@ func enforceAnsible(ctx context.Context, setting proto.EnforceSetting) proto.Enf
 
 // ansibleWork is a private directory holding one setting's run.
 type ansibleWork struct {
-	dir, playbook, vars, callbacks, tmp string
+	dir, playbook, vars, vaultPassword, callbacks, tmp string
+	// project holds the playbook with its bundle, and nothing else.
+	project string
 }
 
-func stageAnsible(pb *proto.AnsiblePlaybook) (*ansibleWork, error) {
+func stageAnsible(pb *proto.AnsiblePlaybook, bundle []byte) (*ansibleWork, error) {
 	dir, err := os.MkdirTemp("", "mustra-ansible-") // 0700
 	if err != nil {
 		return nil, err
 	}
-	w := &ansibleWork{dir: dir, playbook: filepath.Join(dir, "playbook.yml"),
+	project := filepath.Join(dir, "project")
+	w := &ansibleWork{dir: dir, project: project, playbook: filepath.Join(project, ansiblebundle.PlaybookName),
 		callbacks: filepath.Join(dir, "callbacks"), tmp: filepath.Join(dir, "tmp")}
 	fail := func(err error) (*ansibleWork, error) { w.cleanup(); return nil, err }
+	if err := os.Mkdir(project, 0o700); err != nil {
+		return fail(err)
+	}
+	if bundle != nil {
+		if err := ansiblebundle.Unpack(bundle, project); err != nil {
+			return fail(err)
+		}
+	}
+	if pb.VaultPassword != "" {
+		// Not executable: ansible would run it and take what it prints.
+		w.vaultPassword = filepath.Join(dir, "vault-password")
+		if err := os.WriteFile(w.vaultPassword, []byte(pb.VaultPassword+"\n"), 0o600); err != nil {
+			return fail(err)
+		}
+	}
 	if err := os.WriteFile(w.playbook, []byte(pb.Playbook), 0o600); err != nil {
 		return fail(err)
 	}
@@ -183,6 +218,9 @@ func (w *ansibleWork) args(check, diff bool) []string {
 	}
 	if w.vars != "" {
 		args = append(args, "-e", "@"+w.vars)
+	}
+	if w.vaultPassword != "" {
+		args = append(args, "--vault-password-file", w.vaultPassword)
 	}
 	return append(args, w.playbook)
 }
@@ -423,7 +461,7 @@ func judgeAnsibleCheck(run ansibleRun, withDiff bool) ansibleVerdict {
 		detail += ": " + strings.Join(names, "; ")
 	}
 	return ansibleVerdict{State: "drifted", Detail: clipText(detail, ansibleMaxDetail),
-		Report: clipText(changeReport(changed, withDiff), ansibleMaxOutput)}
+		Report: clipText(changeReport(changed, withDiff), ansibleMaxOutput), Tasks: taskRows(changed, "would_change")}
 }
 
 // changeReport lists the tasks that would change, one per line, each with
@@ -449,10 +487,11 @@ func changeReport(changed []ansibleTask, withDiff bool) string {
 }
 
 // summarizeAnsibleApply reads a real run. The error is "" when it finished
-// with no failed task; the report lists what changed and what failed.
-func summarizeAnsibleApply(run ansibleRun) (string, string) {
+// with no failed task; the report and the rows list what changed and what
+// failed.
+func summarizeAnsibleApply(run ansibleRun) (string, string, []proto.EnforceTask) {
 	if run.TimedOut {
-		return fmt.Sprintf("ansible-playbook did not finish within %s", run.Budget), stderrSummary(run.Stderr)
+		return fmt.Sprintf("ansible-playbook did not finish within %s", run.Budget), stderrSummary(run.Stderr), nil
 	}
 	report, err := parseAnsibleReport(run.Stdout)
 	if err != nil {
@@ -463,10 +502,11 @@ func summarizeAnsibleApply(run ansibleRun) (string, string) {
 		if why == "" {
 			why = err.Error()
 		}
-		return why, why
+		return why, why, nil
 	}
 	var b strings.Builder
 	var failed string
+	var rows []proto.EnforceTask
 	for _, t := range report.tasks() {
 		switch {
 		case t.Failed || t.Unreachable:
@@ -474,8 +514,10 @@ func summarizeAnsibleApply(run ansibleRun) (string, string) {
 			if failed == "" {
 				failed = t.Name + ": " + t.Msg
 			}
+			rows = append(rows, taskRows([]ansibleTask{t}, "failed")...)
 		case t.Changed:
 			fmt.Fprintf(&b, "changed: %s\n", t.Name)
+			rows = append(rows, taskRows([]ansibleTask{t}, "changed")...)
 		}
 	}
 	total := report.total()
@@ -486,7 +528,43 @@ func summarizeAnsibleApply(run ansibleRun) (string, string) {
 	if failed == "" && run.Err != nil {
 		failed = run.Err.Error()
 	}
-	return failed, b.String()
+	// The task that failed is the last one, and must not be cut off.
+	if len(rows) > ansibleMaxTasks {
+		rows = rows[len(rows)-ansibleMaxTasks:]
+	}
+	return failed, b.String(), rows
+}
+
+// taskRows are tasks as the server stores them, to count drift per task.
+func taskRows(tasks []ansibleTask, state string) []proto.EnforceTask {
+	if len(tasks) > ansibleMaxTasks {
+		tasks = tasks[:ansibleMaxTasks]
+	}
+	rows := make([]proto.EnforceTask, 0, len(tasks))
+	for _, t := range tasks {
+		rows = append(rows, proto.EnforceTask{Name: clipText(t.Name, 200), Action: clipText(t.Action, 100), State: state})
+	}
+	return rows
+}
+
+// scrubVaultPassword keeps the password out of the results, which every
+// console user can read, should a task or an error quote it.
+func scrubVaultPassword(res *proto.EnforceResult, password string) {
+	if password == "" {
+		return
+	}
+	hide := func(s *string) { *s = strings.ReplaceAll(*s, password, "[vault password]") }
+	hide(&res.Detail)
+	hide(&res.Output)
+	for i := range res.Tasks {
+		hide(&res.Tasks[i].Name)
+	}
+}
+
+// fetchAnsibleBundle gets the policy's files from the server, or from the
+// cache: the same policy runs every half hour. A variable for tests.
+var fetchAnsibleBundle = func(ctx context.Context, f proto.PackageFileRef) ([]byte, error) {
+	return cachedDownload(ctx, "ansible-bundles", f, ansiblebundle.MaxArchive, 64<<20)
 }
 
 // tidyDiff drops the temporary file a module rendered its new content

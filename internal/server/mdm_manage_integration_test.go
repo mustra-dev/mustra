@@ -359,6 +359,21 @@ func TestMDMBulkCommands(t *testing.T) {
 	if rec := ts.call(t, limited, route, "", `{"request_type":"ProfileList","group_id":"`+onlyA+`"}`); rec.Code != http.StatusOK {
 		t.Errorf("limited, own group: %d %s", rec.Code, rec.Body)
 	}
+	// Taking a waiting command back is theirs on A alone too.
+	if rec := ts.call(t, admin, route, "", `{"request_type":"SecurityInfo","udids":["`+mdmUDIDA+`","`+mdmUDIDB+`","`+mdmUDIDC+`"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("queue: %d %s", rec.Code, rec.Body)
+	}
+	const cancel = "POST /api/mdm/devices/{id}/commands/{command}/cancel"
+	for udid, want := range map[string]int{mdmUDIDA: http.StatusOK, mdmUDIDB: http.StatusForbidden, mdmUDIDC: http.StatusForbidden} {
+		cmds, err := ts.st.ListMDMCommands(ctx, udid, 1)
+		if err != nil || len(cmds) != 1 {
+			t.Fatal(cmds, err)
+		}
+		rec := serveGated(ts.s, cancel, "POST", "/api/mdm/devices/"+udid+"/commands/"+cmds[0].UUID+"/cancel", "", limited, map[string]string{"id": udid, "command": cmds[0].UUID})
+		if rec.Code != want {
+			t.Errorf("limited, cancel on %s: %d %s, want %d", udid, rec.Code, rec.Body, want)
+		}
+	}
 
 	// A group: its two Macs, each with its own command and audit row, and
 	// not the third Mac.

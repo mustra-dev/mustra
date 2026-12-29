@@ -194,32 +194,57 @@ type RuleFinding struct {
 // It returns true when the finding is new, which is the moment worth a
 // notification. A repeat re-opens an acknowledged finding, as a signal's
 // does: acknowledging hides it until it fires there again.
+//
+// A finding of a scan that already counted here is left as it is: the
+// report of a scan can be delivered more than once.
 func (s *Store) RecordRuleFinding(ctx context.Context, f RuleFinding) (bool, error) {
-	detail, err := json.Marshal(f.Detail)
-	if err != nil || f.Detail == nil {
-		detail = []byte("{}")
-	}
-	count := max(f.Count, 1)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("record rule finding: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	var inserted bool
-	if err := tx.QueryRow(ctx, `
+	isNew, err := recordRuleFinding(ctx, tx, f)
+	if err != nil {
+		return false, err
+	}
+	return isNew, tx.Commit(ctx)
+}
+
+func recordRuleFinding(ctx context.Context, tx pgx.Tx, f RuleFinding) (bool, error) {
+	detail, err := json.Marshal(f.Detail)
+	if err != nil || f.Detail == nil {
+		detail = []byte("{}")
+	}
+	count := max(f.Count, 1)
+	if scan, _ := f.Detail["scan_id"].(string); scan != "" {
+		var counted bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM rule_findings
+WHERE rule_id = $1 AND agent_id = $2 AND matched_value = $3 AND detail->>'scan_id' = $4)`,
+			f.RuleID, f.AgentID, f.MatchedValue, scan).Scan(&counted); err != nil {
+			return false, fmt.Errorf("record rule finding: %w", err)
+		}
+		if counted {
+			return false, nil
+		}
+	}
+	inserted, gone, err := newRow(tx.QueryRow(ctx, `
 INSERT INTO rule_findings (id, rule_id, agent_id, matched_value, context, detail, count)
-VALUES ($1,$2,$3,$4,$5,$6,$7)
+SELECT $1, id, $3, $4, $5, $6, $7 FROM detection_rules WHERE id = $2
 ON CONFLICT (rule_id, agent_id, matched_value) DO UPDATE SET
   last_seen = now(), context = EXCLUDED.context, detail = EXCLUDED.detail,
   count = rule_findings.count + EXCLUDED.count, acknowledged = false
-RETURNING (xmax = 0)`, f.ID, f.RuleID, f.AgentID, f.MatchedValue, f.Context, detail, count).Scan(&inserted); err != nil {
+RETURNING (xmax = 0)`, f.ID, f.RuleID, f.AgentID, f.MatchedValue, f.Context, detail, count))
+	if err != nil {
 		return false, fmt.Errorf("record rule finding: %w", err)
+	}
+	if gone {
+		return false, nil
 	}
 	if _, err := tx.Exec(ctx, `UPDATE detection_rules SET hit_count = hit_count + $2, last_hit_at = now() WHERE id = $1`,
 		f.RuleID, count); err != nil {
 		return false, fmt.Errorf("count rule hit: %w", err)
 	}
-	return inserted, tx.Commit(ctx)
+	return inserted, nil
 }
 
 // ListRuleFindings returns findings newest first, open ones before
