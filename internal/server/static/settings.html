@@ -1534,7 +1534,7 @@ const AI_CLOUD = {
     model: "model ID, inference profile ID or ARN", keyHint: "Of an IAM user or role allowed bedrock:InvokeModel and bedrock:InvokeModelWithResponseStream.",
     own: "Use this server's own AWS identity", ownHint: "The role of its EC2 instance, ECS task or EKS pod, or the AWS_ variables in its environment. It needs bedrock:InvokeModel and bedrock:InvokeModelWithResponseStream." },
   vertex: { region: "Location", regionHint: "Where the model is called, such as us-central1, europe-west4 or global.", key: "Service account key",
-    model: "gemini-… or claude-…", keyHint: "Paste the whole JSON key file. The service account needs the Vertex AI User role.",
+    model: "gemini-…, claude-… or publisher/model", keyHint: "Paste the whole JSON key file. The service account needs the Vertex AI User role.",
     own: "Use this server's own Google Cloud identity", ownHint: "The service account of its machine or workload, or the file GOOGLE_APPLICATION_CREDENTIALS names. It needs the Vertex AI User role." },
 };
 

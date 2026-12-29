@@ -25,7 +25,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## AI clients (MCP)
 
 - [ ] Try signing in with the hosted clients themselves (Claude's and ChatGPT's connectors) and the Bedrock and Vertex AI connections, with a key and with the server's own identity, against the real services; so far only local stand-ins and an MCP client library were used.
-- [ ] Vertex AI models from publishers other than Google and Anthropic.
 
 ## Custom sensors
 

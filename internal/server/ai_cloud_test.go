@@ -442,8 +442,11 @@ func TestVertexToolRoundTrip(t *testing.T) {
 			`{"candidates":[{"content":{"parts":[{"text":"web-01 runs Linux."}]}}]}`},
 		aiAnthropic: {`{"content":[{"type":"tool_use","id":"toolu_1","name":"list_endpoints","input":{"os":"linux"}}]}`,
 			`{"content":[{"type":"text","text":"web-01 runs Linux."}]}`},
+		aiOpenAI: {`{"choices":[{"message":{"content":null,"tool_calls":[{"id":"call_1","function":{"name":"list_endpoints","arguments":"{\"os\":\"linux\"}"}}]}}]}`,
+			`{"choices":[{"message":{"content":"web-01 runs Linux."}}]}`},
 	}
-	for format, model := range map[string]string{aiGemini: "gemini-2.5-pro", aiAnthropic: "claude-sonnet-4-5@20250929"} {
+	const llama, mistral = "meta/llama-4-maverick-17b-128e-instruct-maas", "mistralai/mistral-medium-3"
+	for model, format := range map[string]string{"gemini-2.5-pro": aiGemini, "claude-sonnet-4-5@20250929": aiAnthropic, llama: aiOpenAI, mistral: aiOpenAI} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stream=%v", model, stream), func(t *testing.T) {
 				calls := 0
@@ -470,9 +473,14 @@ func TestVertexToolRoundTrip(t *testing.T) {
 					t.Fatalf("%d requests, want one sign-in and two calls", len(si.reqs))
 				}
 				method := map[string]string{"gemini-2.5-pro/false": "google/models/gemini-2.5-pro:generateContent", "gemini-2.5-pro/true": "google/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
-					"claude-sonnet-4-5@20250929/false": "anthropic/models/claude-sonnet-4-5@20250929:rawPredict", "claude-sonnet-4-5@20250929/true": "anthropic/models/claude-sonnet-4-5@20250929:streamRawPredict"}[fmt.Sprintf("%s/%v", model, stream)]
+					"claude-sonnet-4-5@20250929/false": "anthropic/models/claude-sonnet-4-5@20250929:rawPredict", "claude-sonnet-4-5@20250929/true": "anthropic/models/claude-sonnet-4-5@20250929:streamRawPredict",
+					mistral + "/false": "mistralai/models/mistral-medium-3:rawPredict", mistral + "/true": "mistralai/models/mistral-medium-3:streamRawPredict"}[fmt.Sprintf("%s/%v", model, stream)]
+				address := "https://europe-west4-aiplatform.googleapis.com/v1/projects/example-project/locations/europe-west4/publishers/" + method
+				if model == llama {
+					address = "https://europe-west4-aiplatform.googleapis.com/v1/projects/example-project/locations/europe-west4/endpoints/openapi/chat/completions"
+				}
 				for i, r := range si.reqs[1:] {
-					if want := "https://europe-west4-aiplatform.googleapis.com/v1/projects/example-project/locations/europe-west4/publishers/" + method; r.URL.String() != want {
+					if want := address; r.URL.String() != want {
 						t.Errorf("sent to %s, want %s", r.URL, want)
 					}
 					if r.Header.Get("Authorization") != "Bearer "+testGoogleToken || r.Header.Get("X-Api-Key") != "" || r.Header.Get("X-Goog-Api-Key") != "" {
@@ -481,6 +489,9 @@ func TestVertexToolRoundTrip(t *testing.T) {
 					var body map[string]any
 					_ = json.Unmarshal([]byte(si.bodies[i+1]), &body)
 					if format == aiAnthropic && (body["anthropic_version"] != vertexAnthropicVersion || body["model"] != nil) {
+						t.Errorf("body %s", si.bodies[i+1])
+					}
+					if format == aiOpenAI && (body["model"] != strings.TrimPrefix(model, "mistralai/") || body["max_tokens"] == nil || body["stream"] != nil != stream) {
 						t.Errorf("body %s", si.bodies[i+1])
 					}
 				}
@@ -596,6 +607,7 @@ func TestCloudAIConnectionsThroughTheAPI(t *testing.T) {
 		"its own identity and a key": with(aws, map[string]any{"server_identity": true}),
 		"an identity elsewhere":      {"name": "x", "provider": "anthropic", "model": "m", "server_identity": true},
 		"an identity, no project":    {"name": "x", "provider": "vertex", "region": "global", "model": "gemini-2.5-pro", "server_identity": true},
+		"a model as path":            with(google, map[string]any{"model": "meta/../google/x"}),
 		"a project as path":          with(google, map[string]any{"project": "a/b/c"}),
 	} {
 		if _, status, answer := save("POST", "", body); status != 400 {

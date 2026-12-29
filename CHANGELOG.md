@@ -14,6 +14,8 @@ rather than a page that can drift from it.
   agent reads each image once more.
 - **Amazon Bedrock and Google Vertex AI without a stored key.** An AI connection can use the server's own identity: an
   EC2, ECS or EKS role, a Google Cloud service account, or workload identity federation.
+- **More models on Google Vertex AI**: Llama, gpt-oss, Mistral and others from its Model Garden, written with their
+  publisher, such as `meta/llama-4-maverick-17b-128e-instruct-maas`.
 - **Sigma counts and correlations over the whole fleet.** With `mustra_fleet: true`, a rule counts the events of all
   endpoints together, for example 50 failed sign-ins from one address wherever they happen, or relates events on
   different endpoints. The finding lists the endpoints that took part.

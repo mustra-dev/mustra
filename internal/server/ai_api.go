@@ -167,7 +167,9 @@ type saveAIConnectionRequest struct {
 	// Project is the Google Cloud project for Vertex AI. Empty means the
 	// service account's own.
 	Project string `json:"project"`
-	// Model is the model ID, or for Azure OpenAI the deployment name.
+	// Model is the model ID, or for Azure OpenAI the deployment name. On
+	// Vertex AI, models of others than Google and Anthropic are written
+	// with their publisher, such as mistralai/mistral-medium-3.
 	Model string `json:"model" api:"required"`
 	// APIKey replaces the stored key when set. Leave it empty to keep the
 	// current one; it is never returned. For Bedrock it is the secret

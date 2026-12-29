@@ -2708,8 +2708,8 @@ offered no tools, so it has to answer) or three minutes. Tool results reach the
 model cut to 24 KB each.
 
 **Connections** are Anthropic (Messages API), OpenAI (Chat Completions), Azure
-OpenAI, Google Gemini, Amazon Bedrock (Converse), Google Vertex AI (Gemini and
-Claude models), or any OpenAI-compatible server (Ollama, LM Studio,
+OpenAI, Google Gemini, Amazon Bedrock (Converse), Google Vertex AI (Gemini,
+Claude and, in OpenAI's format, the other publishers' models), or any OpenAI-compatible server (Ollama, LM Studio,
 vLLM, OpenRouter), each with a model ID, a base URL where the provider needs
 one, an optional answer length, and an API key sealed with the credential
 vault. The key is never returned; the API says only whether one is set, and

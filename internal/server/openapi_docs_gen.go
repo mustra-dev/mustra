@@ -3360,7 +3360,7 @@ var typeDocs = map[string]typeDoc{
 			"AccessKeyID":    "AccessKeyID goes with a Bedrock secret access key.",
 			"BaseURL":        "BaseURL is required for Azure OpenAI (the resource endpoint) and OpenAI-compatible servers; optional for the others, except Bedrock and Vertex AI, which take none.",
 			"ClearKey":       "ClearKey removes the stored key (a local server that needs none).",
-			"Model":          "Model is the model ID, or for Azure OpenAI the deployment name.",
+			"Model":          "Model is the model ID, or for Azure OpenAI the deployment name. On Vertex AI, models of others than Google and Anthropic are written with their publisher, such as mistralai/mistral-medium-3.",
 			"Project":        "Project is the Google Cloud project for Vertex AI. Empty means the service account's own.",
 			"Region":         "Region is the AWS region (Bedrock) or Google Cloud location (Vertex AI, also global, us or eu) the model is called in. Required for those two.",
 			"ServerIdentity": "ServerIdentity calls Bedrock or Vertex AI as the machine or workload mustra runs on (an instance's role, workload identity) in place of a key; a stored key is removed.",
