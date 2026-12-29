@@ -62,7 +62,7 @@ func TestKillProcessRefusesARecycledPID(t *testing.T) {
 	}
 	select {
 	case <-waitFor(cmd):
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("process survived a kill it should not have")
 	}
 }

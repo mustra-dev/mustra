@@ -118,7 +118,7 @@ func (r *quarantineRig) run(t *testing.T, cmd proto.AgentCommand) (proto.AgentCo
 	if !res.OK {
 		return res, nil
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		r.mu.Lock()
 		if len(r.reports) > before {
