@@ -1872,7 +1872,8 @@ CREATE TABLE IF NOT EXISTS client_profiles (
 -- Software Inventory & Usage (0.57.0). software_presence is the normalised
 -- product on each endpoint with when it was first and last seen, kept after
 -- it disappears (removed_at) so "first seen"/"removed" survive the sensor
--- snapshot being replaced. software_usage_days is process starts rolled up
+-- snapshot being replaced. last_seen is when the row was last written: the
+-- rollup leaves an unchanged row alone, so an old one is not a stale one. software_usage_days is process starts rolled up
 -- per (endpoint, executable, UTC day) from process_events, which is only
 -- kept for 48 hours; this table is what gives a 30-day usage history.
 CREATE TABLE IF NOT EXISTS software_presence (

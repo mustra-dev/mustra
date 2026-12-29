@@ -23,6 +23,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
+	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/server/debsec"
 	"github.com/mustra-dev/mustra/internal/server/scim"
@@ -174,6 +175,12 @@ type Server struct {
 	swinvMu       sync.Mutex
 	swinvCache    map[int]*swInventory
 	swinvRolledAt time.Time
+	// Decoded snapshots and shared views of the fleet; see fleet_cache.go.
+	patchSnapshots       fleetSensor[[]proto.PatchInfo]
+	patchStatusSnapshots fleetSensor[proto.PatchStatus]
+	hotpatchSnapshots    fleetSensor[[]proto.HotpatchStatus]
+	patchesView          sharedView[patchesSummaryResponse]
+	sourceRowsView       sharedView[[]map[string]any]
 	// Compiled integrity labels; see integrity_monitor.go.
 	labelsMu sync.Mutex
 	labels   []compiledLabel

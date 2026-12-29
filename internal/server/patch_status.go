@@ -62,21 +62,18 @@ func (s *Server) recordPatchStatus(ctx context.Context, agentID string, st proto
 // inventory columns of its sensor row.
 type patchStatusRow struct {
 	proto.PatchStatus
-	row store.AgentSensorRow
+	row store.SensorVersion
 }
 
 // patchStatuses loads every endpoint's last patch check outcome.
 func (s *Server) patchStatuses(ctx context.Context) map[string]patchStatusRow {
 	out := map[string]patchStatusRow{}
-	rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorPatchStatus))
+	rows, err := s.patchStatusSnapshots.list(ctx, s.store, s.logger, proto.SensorPatchStatus)
 	if err != nil {
 		return out
 	}
 	for _, r := range rows {
-		var st proto.PatchStatus
-		if json.Unmarshal(r.Data, &st) == nil {
-			out[r.AgentID] = patchStatusRow{st, r}
-		}
+		out[r.AgentID] = patchStatusRow{r.Value, r.SensorVersion}
 	}
 	return out
 }

@@ -751,6 +751,7 @@ func (s *Server) routes() http.Handler {
 	// permission as the page; profiles and ring upgrades change endpoints.
 	protected.Handle("GET /api/clients/status", perm(auth.PermDeployManage, hf(s.handleClientStatus)))
 	protected.Handle("GET /api/clients/health", perm(auth.PermDeployManage, hf(s.handleClientHealth)))
+	protected.Handle("GET /api/clients/full-disk-access", perm(auth.PermDeployManage, hf(s.handleFullDiskAccess)))
 	protected.Handle("GET /api/clients/profiles", perm(auth.PermDeployManage, hf(s.handleListClientProfiles)))
 	protected.Handle("POST /api/clients/profiles", perm(auth.PermDeployManage, hf(s.handleSaveClientProfile)))
 	protected.Handle("PUT /api/clients/profiles/{id}", perm(auth.PermDeployManage, hf(s.handleSaveClientProfile)))
@@ -1100,6 +1101,12 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 
 func writeJSONResponse(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	if e, ok := v.(interface{ encodedJSON() []byte }); ok {
+		if body := e.encodedJSON(); body != nil {
+			_, _ = w.Write(body)
+			return
+		}
+	}
 	json.NewEncoder(w).Encode(v)
 }
 

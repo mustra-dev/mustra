@@ -6,6 +6,31 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+Server only: agents do not need an upgrade.
+
+### Added
+- **An endpoint's containers and open anomalies on its page.** The **Containers** tab lists its
+  Docker and Podman containers with their update status, and says when the endpoint does not
+  report containers. The **Anomalies** tab lists what is far outside its normal range, each
+  linked to its own page.
+- **Client Management → Full Disk Access.** One list of the Macs whose agent lacks Full Disk
+  Access, with how to grant it on each, and of the Macs that have not reported it. Also
+  `GET /api/clients/full-disk-access`, for `deploy.manage`.
+
+### Changed
+- **The Patch page and the dashboards' patch panels load faster on large fleets**, most of all
+  with several people looking at once. The server keeps the endpoints' reports ready instead of
+  reading every one for each viewer. A saved question's panel can be up to three seconds old;
+  patch data is never older than the request.
+- **Less database work on large fleets.** Heartbeats are saved together once a second instead of
+  one by one, and an endpoint's software report writes only what changed.
+- `GET /api/containers` has a `reporting` count, and with `agent_id` it now answers 403 to a
+  role whose content sets leave out the containers sensor, as the endpoint's page does.
+
+### Fixed
+- A Mac without Full Disk Access shows **not granted** on its Privileges tab. The line was
+  missing.
+
 ## 1.9.0 — 2026-12-29
 
 Server 1.9.0; agents stay on 1.8.0 and do not need an upgrade. The server adds its new columns to

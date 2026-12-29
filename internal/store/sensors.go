@@ -131,6 +131,71 @@ ORDER BY a.hostname`
 	return out, rows.Err()
 }
 
+// SensorVersion identifies one endpoint's stored snapshot of a sensor
+// without reading it: Version changes whenever the row is written.
+type SensorVersion struct {
+	AgentID         string
+	Hostname        string
+	OS              string
+	Platform        string
+	PlatformVersion string
+	Site            string
+	CollectedAt     time.Time
+	Version         uint32
+}
+
+// ListSensorVersions is ListSensorDataForSensor without the data, for a
+// caller that keeps what it decoded and only wants to know what changed.
+func (s *Store) ListSensorVersions(ctx context.Context, sensor string) ([]SensorVersion, error) {
+	// xmin, the transaction that wrote the row, and not collected_at: that
+	// is the endpoint's clock, and two snapshots can carry the same time.
+	rows, err := s.pool.Query(ctx, `
+SELECT a.agent_id, a.hostname, a.os, a.platform, coalesce(a.platform_version, ''), a.site, d.collected_at, d.xmin
+FROM agent_sensor_data d JOIN agents a ON a.agent_id = d.agent_id
+WHERE d.sensor = $1
+ORDER BY a.hostname, a.agent_id`, sensor)
+	if err != nil {
+		return nil, fmt.Errorf("list sensor versions: %w", err)
+	}
+	defer rows.Close()
+	var out []SensorVersion
+	for rows.Next() {
+		var r SensorVersion
+		if err := rows.Scan(&r.AgentID, &r.Hostname, &r.OS, &r.Platform, &r.PlatformVersion, &r.Site, &r.CollectedAt, &r.Version); err != nil {
+			return nil, fmt.Errorf("scan sensor version: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// SensorSnapshot is a stored snapshot and the version it was read at.
+type SensorSnapshot struct {
+	CollectedAt time.Time
+	Version     uint32
+	Data        []byte
+}
+
+// SensorSnapshots reads the named endpoints' snapshots of one sensor.
+func (s *Store) SensorSnapshots(ctx context.Context, sensor string, agentIDs []string) (map[string]SensorSnapshot, error) {
+	rows, err := s.pool.Query(ctx, `SELECT agent_id, collected_at, xmin, data FROM agent_sensor_data
+WHERE sensor = $1 AND agent_id = ANY($2)`, sensor, agentIDs)
+	if err != nil {
+		return nil, fmt.Errorf("read sensor snapshots: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]SensorSnapshot, len(agentIDs))
+	for rows.Next() {
+		var id string
+		var r SensorSnapshot
+		if err := rows.Scan(&id, &r.CollectedAt, &r.Version, &r.Data); err != nil {
+			return nil, fmt.Errorf("scan sensor snapshot: %w", err)
+		}
+		out[id] = r
+	}
+	return out, rows.Err()
+}
+
 // SensorCoverageRow summarises one sensor across the whole fleet.
 type SensorCoverageRow struct {
 	Sensor string `json:"sensor"`

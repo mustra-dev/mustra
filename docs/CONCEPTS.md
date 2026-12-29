@@ -1852,7 +1852,8 @@ agent moving to a new version, in the day before it began; when at least
 two and at least half of a row's endpoints share one, the row names it —
 which is how "everything that took Contoso Sync 4.1 is now burning CPU"
 reads at a glance. Each group has a stable address (`/anomalies?group=cpu-high`)
-and each anomaly its own (`/anomalies?id=anom-…`), so they can be linked.
+and each anomaly its own (`/anomalies?id=anom-…`), so they can be linked. An
+endpoint's page lists its open ones, with the same access rules.
 
 **Acting on one.** An anomaly links to its endpoint page, to Investigate
 (the endpoint tab where the metric shows: processes, disks, services or
@@ -2085,6 +2086,9 @@ that succeeded says up to date.
 The endpoint asks rather than the server because it can already reach the
 registries its images came from. It is the one built-in sensor that contacts a
 third party; `--no-container-update-checks` stops that and keeps the inventory.
+
+An endpoint's page has the same list for that endpoint. It tells an endpoint
+with no containers from one that does not report them.
 
 mustra does not pull images or recreate containers here. Unattended image
 updates are how a working service breaks overnight, so this answers what is

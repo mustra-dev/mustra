@@ -53,6 +53,12 @@
   .ep-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
   .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 22px; }
   /* A section below the detail groups (agent version history): its own heading and a table, set off by a rule. */
+  .ep-pill { font-size: var(--fs-meta); padding: 2px 8px; border-radius: 999px; font-weight: 600; white-space: nowrap; background: var(--surface-2); color: var(--text-muted); }
+  .ep-pill.ok { background: var(--ok-bg); color: var(--ok); }
+  .ep-pill.warn { background: color-mix(in srgb, var(--viz-warning) 22%, transparent); color: var(--warn); }
+  .ep-pill.bad { background: var(--off-bg); color: var(--off); }
+  .ep-cell-sub { display: block; margin-top: 2px; font-size: var(--fs-meta); color: var(--text-muted); overflow-wrap: anywhere; }
+  .ep-image { font-family: var(--mono); font-size: var(--fs-meta); overflow-wrap: anywhere; }
   .ep-section { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--border); }
   .ep-section .panel-header h2 { font-size: 15px; }
   .detail-group h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); margin: 0 0 10px; }
@@ -148,6 +154,7 @@ const TABS = [
   { id: "overview", label: "Overview" },
   { id: "attributes", label: "Attributes" },
   { id: "activity", label: "Activity" },
+  { id: "anomalies", label: "Anomalies" },
   { id: "hardware", label: "Hardware" },
   { id: "privileges", label: "Privileges" },
   { id: "disks", label: "Disks" },
@@ -160,6 +167,7 @@ const TABS = [
   { id: "sbom", label: "Components" },
   { id: "processes", label: "Processes" },
   { id: "services", label: "Services" },
+  { id: "containers", label: "Containers" },
   { id: "patches", label: "Patches" },
   { id: "risk", label: "Risk & Compliance" },
 ];
@@ -732,6 +740,8 @@ async function renderTabContent(tab) {
   if (tab === "processes") return renderProcessTree(el);
   if (tab === "directory") return renderDirectory(el);
   if (tab === "sbom") return renderSBOM(el);
+  if (tab === "containers") return renderContainers(el);
+  if (tab === "anomalies") return renderAnomalies(el);
   return renderSensorTab(el, tab);
 }
 
@@ -1464,8 +1474,11 @@ async function renderPrivileges(el) {
     ["Service manager", p.service || "—"],
   ];
   if (p.integrity_level) rows.push(["Integrity level", p.integrity_level]);
-  if (p.full_disk_access !== undefined && agent.os === "darwin") {
-    rows.push(["Full Disk Access", p.full_disk_access ? "granted" : "not granted"]);
+  if (agent.os === "darwin") {
+    // The agent leaves the field out when it is false, and says so in its
+    // limitations; one that says neither did not measure it.
+    const denied = (p.limitations || []).some(l => l.includes("Full Disk Access"));
+    rows.push(["Full Disk Access", p.full_disk_access ? "granted" : denied ? "not granted" : "not reported"]);
     rows.push(["System Integrity Protection", p.sip_enabled ? "enabled" : "disabled"]);
     rows.push(["MDM enrolled", p.mdm_enrolled ? "yes" : "no"]);
   }
@@ -1486,6 +1499,75 @@ async function renderPrivileges(el) {
         <h3>Not held by this token</h3>
         <div class="priv-chips">${p.missing_privileges.map(x => `<span class="priv-chip off">${escapeHtml(x)}</span>`).join("")}</div>
       </div>` : ""}`;
+}
+
+// The rows of the Containers page for this endpoint.
+async function renderContainers(el) {
+  const resp = await fetch(`/api/containers?agent_id=${encodeURIComponent(agentId)}`);
+  if (!resp.ok) { el.innerHTML = `<div class="empty">couldn't load that: ${escapeHtml(await resp.text())}</div>`; return; }
+  const data = await resp.json();
+  const rows = data.containers || [];
+  if (!rows.length) {
+    el.innerHTML = `<div class="empty">${data.reporting
+      ? "No containers: the agent reached Docker or Podman here and found none."
+      : "This endpoint doesn't report containers. The agent reads them where Docker or Podman runs, on Linux and on Macs with Docker's default socket turned on."}</div>`;
+    return;
+  }
+  const label = { update_available: "Update available", up_to_date: "Up to date", check_failed: "Could not check", not_checked: "Not checked" };
+  const rank = { update_available: 0, check_failed: 1, not_checked: 2, up_to_date: 3 };
+  const cls = { update_available: "warn", check_failed: "bad", up_to_date: "ok" };
+  const detail = c => [c.newer_tag_in_major && `${c.newer_tag_in_major} in this major version`, c.newer_tag && `${c.newer_tag} newest`].filter(Boolean).join(" · ") || c.update_detail || "";
+  el.innerHTML = `
+    <p class="stale-note">Collected ${escapeHtml(fmtAgo(rows[0].collected_at))}. <a href="/containers">Every endpoint's containers</a></p>
+    <div class="table-scroll table-scroll-y rows-10">
+      <table id="ep-containers">
+        <thead><tr><th>Container</th><th>Image</th><th>State</th><th>Update</th><th>Last checked</th></tr></thead>
+        <tbody>${rows.map(c => `<tr>
+          <td><strong>${escapeHtml(c.name)}</strong>${c.compose_project ? `<span class="ep-cell-sub">${escapeHtml(c.compose_project)} / ${escapeHtml(c.compose_service || "—")}</span>` : ""}</td>
+          <td class="ep-image">${escapeHtml(c.image)}</td>
+          <td title="${escapeHtml(c.status || "")}">${escapeHtml(c.state || "—")}</td>
+          <td data-sort="${escapeHtml(rank[c.update] ?? 9)}"><span class="ep-pill ${escapeHtml(cls[c.update] || "")}">${escapeHtml(label[c.update] || c.update)}</span>${c.releases_url && c.update === "update_available" ? ` <a href="${escapeHtml(safeUrl(c.releases_url))}" target="_blank" rel="noopener noreferrer">What changed</a>` : ""}${detail(c) ? `<span class="ep-cell-sub">${escapeHtml(detail(c))}</span>` : ""}</td>
+          <td data-sort="${escapeHtml(c.checked_at || "")}">${escapeHtml(c.checked_at ? fmtAgo(c.checked_at) : "—")}</td>
+        </tr>`).join("")}</tbody>
+      </table>
+    </div>`;
+  initDataTable(document.getElementById("ep-containers"), { storageKey: "endpoint-containers" });
+}
+
+// This endpoint's open anomalies, each linked to its own page. The server
+// leaves out what the viewer's management rights or sensors don't cover.
+async function renderAnomalies(el) {
+  const resp = await fetch(`/api/anomalies?state=open&suppressed=1&agent=${encodeURIComponent(agentId)}`);
+  if (!resp.ok) { el.innerHTML = `<div class="empty">couldn't load that: ${escapeHtml(await resp.text())}</div>`; return; }
+  const data = await resp.json();
+  const rows = data.anomalies || [];
+  if (!rows.length) {
+    el.innerHTML = `<div class="empty">${!data.tracked
+      ? "Nothing to compare yet: this endpoint has reported no metrics mustra judges, or none you have access to."
+      : data.learning === data.tracked
+        ? `Still learning what is normal here. A metric is judged after ${escapeHtml(data.min_hours)} hours of readings.`
+        : `No open anomalies.${data.learning ? ` ${escapeHtml(data.learning)} of ${escapeHtml(data.tracked)} metrics are still being learned.` : " Every metric is within this endpoint's own normal range."}`}</div>`;
+    return;
+  }
+  const rank = { critical: 0, high: 1, medium: 2, low: 3 };
+  const cls = { critical: "bad", high: "bad", medium: "warn" };
+  const num = (v, unit) => `${Number(v).toLocaleString(undefined, { maximumFractionDigits: 1 })}${unit === "%" ? "%" : ""}`;
+  el.innerHTML = `
+    <p class="stale-note">Metrics far outside what is normal for this endpoint. <a href="/anomalies">Every endpoint's anomalies</a></p>
+    <div class="table-scroll table-scroll-y rows-10">
+      <table id="ep-anomalies">
+        <thead><tr><th>Anomaly</th><th>Severity</th><th>Now</th><th>Normal range</th><th>Since</th><th>State</th></tr></thead>
+        <tbody>${rows.map(a => `<tr>
+          <td><a href="/anomalies?id=${encodeURIComponent(a.id)}#anomalies">${escapeHtml(a.metric_label)} ${a.direction === "low" ? "low" : "high"}</a>${a.change ? `<span class="ep-cell-sub">after: ${escapeHtml(a.change)}</span>` : ""}</td>
+          <td data-sort="${escapeHtml(rank[a.severity] ?? 9)}"><span class="ep-pill ${escapeHtml(cls[a.severity] || "")}">${escapeHtml(a.severity)}</span></td>
+          <td data-sort="${escapeHtml(a.value)}">${escapeHtml(num(a.value, a.unit))}</td>
+          <td>${escapeHtml(num(a.band_lo, a.unit))} – ${escapeHtml(num(a.band_hi, a.unit))}</td>
+          <td data-sort="${escapeHtml(a.started_at)}" title="${escapeHtml(fmtTime(a.started_at))}">${escapeHtml(fmtAgo(a.started_at))}</td>
+          <td>${escapeHtml(a.suppressed ? "suppressed" : a.acknowledged_at ? "acknowledged" : "open")}</td>
+        </tr>`).join("")}</tbody>
+      </table>
+    </div>`;
+  initDataTable(document.getElementById("ep-anomalies"), { storageKey: "endpoint-anomalies" });
 }
 
 async function renderRisk(el) {

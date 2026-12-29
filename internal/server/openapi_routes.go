@@ -242,7 +242,7 @@ var routeDocs = map[string]routeDoc{
 		{Name: "os_packages", Enum: []string{"false"}, Desc: "false leaves installed OS packages out"},
 	}, Resp: cdxDoc{}, RespAlt: []any{spdxDoc{}}, Errors: []int{400, 413, 500}},
 	"POST /api/sbom/scan": {Body: sbomScanRequest{}, BodyOptional: true, Resp: sbomScanResponse{}, Errors: []int{400, 404, 500}},
-	"GET /api/containers": {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}, {Name: "update", Enum: []string{proto.ContainerUpdateAvailable, proto.ContainerUpToDate, proto.ContainerNotChecked, proto.ContainerCheckFailed}, Desc: "only containers with this update status"}}, Resp: containersResponse{}, Errors: []int{400, 500}},
+	"GET /api/containers": {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}, {Name: "update", Enum: []string{proto.ContainerUpdateAvailable, proto.ContainerUpToDate, proto.ContainerNotChecked, proto.ContainerCheckFailed}, Desc: "only containers with this update status"}}, Resp: containersResponse{}, Errors: []int{400, 403, 500}},
 
 	"GET /api/mcp":  {Errors: []int{405}},
 	"POST /api/mcp": {Body: mcpRequest{}, Resp: mcpResponse{}, Also: []int{202}, Errors: []int{400, 413}},
@@ -289,6 +289,7 @@ var routeDocs = map[string]routeDoc{
 
 	// clients
 	"GET /api/clients/health":           {Query: []queryParam{{Name: "group", Desc: "only endpoints in this computer group"}}, Resp: clientHealthResponse{}, Errors: []int{500}},
+	"GET /api/clients/full-disk-access": {Resp: fullDiskAccessResponse{}, Errors: []int{403, 500}},
 	"GET /api/clients/profiles":         {Resp: listClientProfilesResponse{}, Errors: []int{500}},
 	"POST /api/clients/profiles":        {Body: store.ClientProfile{}, Resp: saveClientProfileResponse{}, Errors: []int{400, 404, 500}},
 	"POST /api/clients/profiles/apply":  {NoBody: true, Query: []queryParam{{Name: "profile", Desc: "apply only this profile; all when empty"}}, Resp: applyClientProfilesResponse{}},

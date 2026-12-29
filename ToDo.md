@@ -21,7 +21,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Check private registries using registry logins the operator provides; checks are anonymous today.
 - [ ] Turn registry checks off from a client profile; today it is an agent flag per host.
 - [ ] Read Docker on Windows through its named pipe, and rootless engines' per-user sockets.
-- [ ] Show an endpoint's containers on its endpoint page.
 
 ## Software bill of materials
 
@@ -77,7 +76,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## macOS
 
-- [ ] Show which Macs are missing Full Disk Access in one place. The agent measures it now and each endpoint's Privileges tab reports it, which closed the worst of the gap — a lapsed grant used to be invisible until a sensor covering a protected path quietly returned nothing. What is still missing is the fleet-wide view: answering "which Macs need this" means opening each Mac in turn.
 - [x] Sign the agent with a Developer ID certificate and notarize it. The release pipeline does this once the certificates exist (docs/SIGNING.md); until then the binary stays ad-hoc signed.
 - [ ] Obtain the Developer ID Application certificate and App Store Connect API key, add them to the `release` environment, and set `MUSTRA_SIGN_REQUIRED=1` (docs/SIGNING.md).
 - [ ] Sign the macOS Self Service app and menu bar helper. They are built on the Mac by the installer, not in the release, so the release cannot sign them; signing them needs a pre-built, signed app bundle in the release.
@@ -91,9 +89,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Scale
 
 - [ ] Stream live-query deltas to the console instead of whole snapshots: an installed-apps query over 5,000 endpoints sends ~1.4 GB of cumulative snapshots to each viewer.
-- [ ] Cache or precompute the Patches summary and dashboard sources; both decode every endpoint's cached snapshot per view (5,000 endpoints, four viewers: Patches p50 719 ms, Security posture dashboard 597 ms).
-- [ ] Upsert software_presence by difference: every installed-apps snapshot rewrites ~800 rows (20 ms of Postgres each), which a fleet starting together pays 5,000 times at once.
-- [ ] Batch heartbeat writes (one UPDATE per second for every agent heard from) before ~10,000 endpoints: one statement and commit per heartbeat is 1,000/s there, on a single consumer.
 
 ## Fleet integrations
 

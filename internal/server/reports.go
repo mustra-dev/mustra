@@ -88,15 +88,42 @@ type aggregateRow struct {
 // as empty because nothing changed since Tuesday.
 func (s *Server) sectionRows(ctx context.Context, sec reportSection) ([]map[string]any, error) {
 	rows, err := exportRowsMemo(ctx, sec.Source, sec.SavedQuestionID, func() ([]map[string]any, error) {
-		rows, _, err := s.runExport(ctx, store.ExportConfig{
-			Source: sec.Source, SavedQuestionID: sec.SavedQuestionID,
-		})
-		return rows, err
+		return s.sharedSourceRows(ctx, sec)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return filterRows(rows, sec.FilterColumn, sec.FilterValue), nil
+}
+
+// sharedSourceRows reads a source, and for the two that go through every
+// endpoint's snapshots shares the read between viewers. No source is
+// narrowed to its reader, so there is nothing of one viewer's in it for
+// another to see; the rows are read-only, as they already are between the
+// panels of one dashboard.
+func (s *Server) sharedSourceRows(ctx context.Context, sec reportSection) ([]map[string]any, error) {
+	read := func(ctx context.Context) ([]map[string]any, error) {
+		rows, _, err := s.runExport(ctx, store.ExportConfig{Source: sec.Source, SavedQuestionID: sec.SavedQuestionID})
+		return rows, err
+	}
+	switch exportSource(sec.Source) {
+	case sourcePatches:
+		return s.sourceRowsView.get(ctx, sec.Source, 0, read)
+	case sourceQuestion:
+		// Named by what it asks as well as its ID, so an edited question is
+		// never answered with what it used to be.
+		saved, err := s.store.GetSavedQuestion(ctx, sec.SavedQuestionID)
+		if err != nil || saved == nil {
+			return read(ctx) // which says what is wrong
+		}
+		asked, err := json.Marshal(saved)
+		if err != nil {
+			return read(ctx)
+		}
+		return s.sourceRowsView.get(ctx, sec.Source+" "+string(asked), questionPanelMaxAge, read)
+	default:
+		return read(ctx)
+	}
 }
 
 // exportMemo lets the panels of one dashboard (or the sections of one

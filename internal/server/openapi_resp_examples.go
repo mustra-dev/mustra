@@ -2427,7 +2427,8 @@ var respExamples = map[string]string{
 			}
 		],
 		"counts": {"update_available": 1},
-		"hosts": 1
+		"hosts": 1,
+		"reporting": 1
 	}`,
 
 	"GET /api/ai/settings":               `{"enabled": true, "self_hosted_only": false, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}], "providers": {"anthropic": "Anthropic", "azure_openai": "Azure OpenAI", "gemini": "Google Gemini", "openai": "OpenAI", "openai_compatible": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)"}, "vault_configured": true}`,
@@ -3085,6 +3086,25 @@ var respExamples = map[string]string{
 		"serving_version": "0.57.41",
 		"total": 1,
 		"versions": {"0.57.40": 1}
+	}`,
+	"GET /api/clients/full-disk-access": `{
+		"macs": [
+			{
+				"agent_id": "agt-3c5e7a9b1d2f4a6c8e0b2d4f6a8c0e1f",
+				"hostname": "DESIGN-MBP-07",
+				"site": "hq",
+				"online": true,
+				"agent_version": "0.57.41",
+				"platform_version": "15.6",
+				"state": "missing",
+				"mdm_enrolled": true,
+				"remedy": "push the PPPC profile from Deploy Agents → Manual Install through this Mac's MDM",
+				"collected_at": "2026-10-20T08:30:00Z"
+			}
+		],
+		"missing": 1,
+		"not_reported": 0,
+		"granted": 0
 	}`,
 	"GET /api/clients/profiles": `{
 		"profiles": [
