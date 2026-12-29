@@ -591,7 +591,7 @@ func (s *Server) handleArmProvisioningMachine(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if !req.InstallNextBoot {
-		out, err := s.store.SetProvisioningArmed(ctx, m.ID, false, who, time.Time{})
+		out, err := s.store.SetProvisioningArmed(ctx, m.ID, false, who, time.Time{}, false)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -627,7 +627,7 @@ func (s *Server) handleArmProvisioningMachine(w http.ResponseWriter, r *http.Req
 		return
 	}
 	until := time.Now().Add(time.Duration(cfg.ArmHours) * time.Hour)
-	out, err := s.store.SetProvisioningArmed(ctx, m.ID, true, who, until)
+	out, err := s.store.SetProvisioningArmed(ctx, m.ID, true, who, until, false)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -635,6 +635,76 @@ func (s *Server) handleArmProvisioningMachine(w http.ResponseWriter, r *http.Req
 	s.audit(ctx, auditEvent{Action: "provisioning.machine.arm", Actor: who, Target: firstNonEmptyString(m.Name, m.MAC), Severity: "warning",
 		Detail: map[string]any{"mac": m.MAC, "image": m.ImageID, "until": until}})
 	writeJSONResponse(w, provisioningMachineRow{ProvisioningMachine: *out, Armed: true})
+}
+
+// previewHidden stands in for every secret in a previewed answer file.
+const previewHidden = "HIDDEN"
+
+// previewAnswerResponse is what GET /api/provisioning/machines/{id}/answer
+// answers.
+type previewAnswerResponse struct {
+	// File is the name the installer fetches it as.
+	File string `json:"file"`
+	// Content is the answer file with HIDDEN for passwords, their hash and
+	// the product key, and for the tokens an install gets its own of. The
+	// commands that enroll the agent are encoded in it as they would be in
+	// the real one.
+	Content string `json:"content"`
+}
+
+// GET /api/provisioning/machines/{id}/answer renders a machine's answer file
+// as its next install would get it, without its secrets and without
+// starting anything.
+func (s *Server) handlePreviewProvisioningAnswer(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	m, err := s.store.GetProvisioningMachine(ctx, r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if m == nil {
+		http.Error(w, "no such machine", http.StatusNotFound)
+		return
+	}
+	// The checks that arming makes, so what would refuse it shows here.
+	if err := s.checkMachineInstallable(ctx, m); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	im, err := s.store.GetProvisioningImage(ctx, m.ImageID)
+	if err != nil || im == nil {
+		http.Error(w, "the machine's image could not be read", http.StatusInternalServerError)
+		return
+	}
+	cfg, err := s.provisioningConfig(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	bootURL, err := normalizeBootURL(cfg.BootURL)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	base, err := s.agentPublicURL(ctx)
+	if err != nil {
+		http.Error(w, "the console's public URL (Client Management → Settings) is needed to enroll the new system: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	in := answerInstance{preview: true, hostname: hostnameFor(mergedVariables(im, m), m), statusURL: bootURL + "/boot/status/" + previewHidden, installID: "preview"}
+	in.enrollUnix, in.enrollWindows = enrollCommands(base, previewHidden, cfg.Site)
+	if len(m.AdminSecret) > 0 || len(im.AdminSecret) > 0 {
+		in.adminPassword = previewHidden
+	}
+	if len(im.SourceSecret) > 0 {
+		in.sourcePassword = previewHidden
+	}
+	content, err := buildAnswer(im, m, in)
+	if err != nil {
+		http.Error(w, "the answer file does not render: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSONResponse(w, previewAnswerResponse{File: answerFileName[im.Family], Content: string(content)})
 }
 
 // checkMachineInstallable refuses to arm a machine whose next boot would

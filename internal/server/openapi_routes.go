@@ -130,6 +130,7 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/anomalies/settings":             {Resp: anomalySettingsResponse{}, Errors: []int{500}},
 	"PUT /api/anomalies/settings":             {Body: anomalySettingsRequest{}, Resp: anomalySettingsResponse{}, Errors: []int{400, 500}},
 	"GET /api/anomalies/suppressions":         {Resp: listAnomalySuppressionsResponse{}, Errors: []int{500}},
+	"POST /api/anomalies/{id}/triage":         {NoBody: true, Resp: triageItemResponse{}, Also: []int{201}, Errors: []int{400, 404, 500}},
 	"POST /api/anomalies/suppressions":        {Body: createAnomalySuppressionRequest{}, Resp: store.AnomalySuppression{}, Status: 201, Errors: []int{400, 403, 404, 500}},
 	"DELETE /api/anomalies/suppressions/{id}": {Status: 204, Errors: []int{403, 404, 500}},
 
@@ -530,6 +531,7 @@ var routeDocs = map[string]routeDoc{
 
 	// evidence
 	"POST /api/agents/{id}/evidence":  {Body: collectEvidenceRequest{}, Resp: collectEvidenceResponse{}, Errors: []int{400, 404, 409, 500, 502, 503, 504, 507}},
+	"POST /api/evidence/bulk":         {Body: collectEvidenceBulkRequest{}, Resp: collectEvidenceBulkResponse{}, Errors: []int{400, 500, 507}},
 	"GET /api/evidence":               {Query: []queryParam{{Name: "agent_id", Desc: "only evidence from this endpoint"}}, Resp: listEvidenceResponse{}, Errors: []int{500}},
 	"GET /api/evidence/settings":      {Resp: evidenceSettings{}},
 	"PUT /api/evidence/settings":      {Body: evidenceSettings{}, Resp: evidenceSettings{}, Errors: []int{400, 500}},
@@ -717,19 +719,20 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/process-events": {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, {Name: "limit", Type: "integer", Desc: "at most this many"}, {Name: "matched", Desc: "any value: only events that matched a rule"}, {Name: "q", Desc: "search text"}}, Resp: listProcessEventsResponse{}, Errors: []int{500}},
 
 	// provisioning
-	"GET /api/provisioning/settings":           {Resp: provisioningSettingsResponse{}, Errors: []int{500}},
-	"PUT /api/provisioning/settings":           {Body: provisioningConfig{}, Resp: provisioningSettingsResponse{}, Errors: []int{400, 500}},
-	"GET /api/provisioning/images":             {Resp: listProvisioningImagesResponse{}, Errors: []int{500}},
-	"POST /api/provisioning/images":            {Body: provisioningImageRequest{}, Resp: provisioningImageRow{}, Errors: []int{400, 404, 500}},
-	"PUT /api/provisioning/images/{id}":        {Body: provisioningImageRequest{}, Resp: provisioningImageRow{}, Errors: []int{400, 404, 500}},
-	"DELETE /api/provisioning/images/{id}":     {Status: 204, Errors: []int{404, 500}},
-	"POST /api/provisioning/images/{id}/files": {Upload: []formField{{Name: "role", Required: true, Desc: "the boot file's role (kernel, initrd; wimboot, bcd, boot.sdi, boot.wim); sent before the file"}, {Name: "file", File: true, Required: true}}, Resp: provisioningImageRow{}, Errors: []int{400, 404, 500}},
-	"GET /api/provisioning/machines":           {Resp: listProvisioningMachinesResponse{}, Errors: []int{500}},
-	"POST /api/provisioning/machines":          {Body: provisioningMachineRequest{}, Resp: provisioningMachineRow{}, Errors: []int{400, 404, 409, 500}},
-	"PUT /api/provisioning/machines/{id}":      {Body: provisioningMachineRequest{}, Resp: provisioningMachineRow{}, Errors: []int{400, 404, 409, 500}},
-	"DELETE /api/provisioning/machines/{id}":   {Status: 204, Errors: []int{404, 500}},
-	"POST /api/provisioning/machines/{id}/arm": {Body: armProvisioningRequest{}, Resp: provisioningMachineRow{}, Errors: []int{400, 404, 409, 500}},
-	"GET /api/provisioning/installs":           {Resp: listProvisioningInstallsResponse{}, Errors: []int{500}},
+	"GET /api/provisioning/settings":             {Resp: provisioningSettingsResponse{}, Errors: []int{500}},
+	"PUT /api/provisioning/settings":             {Body: provisioningConfig{}, Resp: provisioningSettingsResponse{}, Errors: []int{400, 500}},
+	"GET /api/provisioning/images":               {Resp: listProvisioningImagesResponse{}, Errors: []int{500}},
+	"POST /api/provisioning/images":              {Body: provisioningImageRequest{}, Resp: provisioningImageRow{}, Errors: []int{400, 404, 500}},
+	"PUT /api/provisioning/images/{id}":          {Body: provisioningImageRequest{}, Resp: provisioningImageRow{}, Errors: []int{400, 404, 500}},
+	"DELETE /api/provisioning/images/{id}":       {Status: 204, Errors: []int{404, 500}},
+	"POST /api/provisioning/images/{id}/files":   {Upload: []formField{{Name: "role", Required: true, Desc: "the boot file's role (kernel, initrd; wimboot, bcd, boot.sdi, boot.wim); sent before the file"}, {Name: "file", File: true, Required: true}}, Resp: provisioningImageRow{}, Errors: []int{400, 404, 500}},
+	"GET /api/provisioning/machines":             {Resp: listProvisioningMachinesResponse{}, Errors: []int{500}},
+	"POST /api/provisioning/machines":            {Body: provisioningMachineRequest{}, Resp: provisioningMachineRow{}, Errors: []int{400, 404, 409, 500}},
+	"PUT /api/provisioning/machines/{id}":        {Body: provisioningMachineRequest{}, Resp: provisioningMachineRow{}, Errors: []int{400, 404, 409, 500}},
+	"DELETE /api/provisioning/machines/{id}":     {Status: 204, Errors: []int{404, 500}},
+	"GET /api/provisioning/machines/{id}/answer": {Resp: previewAnswerResponse{}, Errors: []int{400, 404, 500}},
+	"POST /api/provisioning/machines/{id}/arm":   {Body: armProvisioningRequest{}, Resp: provisioningMachineRow{}, Errors: []int{400, 404, 409, 500}},
+	"GET /api/provisioning/installs":             {Resp: listProvisioningInstallsResponse{}, Errors: []int{500}},
 
 	// query
 	"POST /api/query":            {Body: startQueryRequest{}, BodyOptional: true, Resp: startQueryResponse{}, Errors: []int{400, 403, 500}},
@@ -891,7 +894,7 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/triage/items/{id}/similar/preview": {Body: triageSimilarRequest{}, Resp: triageSimilarPreview{}, Errors: []int{400, 403, 404, 409, 500}},
 	"POST /api/triage/items/{id}/similar":         {Body: triageSimilarRequest{}, Resp: triageSimilarResponse{}, Status: 202, Errors: []int{400, 403, 404, 409, 500}},
 	"POST /api/triage/items/{id}/sync":            {NoBody: true, Resp: triageSyncResponse{}, Errors: []int{404, 409, 500}},
-	"POST /api/guide/{id}/triage":                 {NoBody: true, Resp: triageItemResponse{}, Also: []int{201}, Errors: []int{404, 500}},
+	"POST /api/guide/{id}/triage":                 {NoBody: true, Resp: triageItemResponse{}, Also: []int{201}, Errors: []int{400, 404, 500}},
 
 	// tracked-products
 	"GET /api/tracked-products":         {Resp: listTrackedProductsResponse{}, Errors: []int{500}},

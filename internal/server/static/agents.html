@@ -357,6 +357,7 @@
           <span class="u-fs-12 u-c-text-muted"><span id="cs-selected">0</span> selected</span>
           <button class="tiny" id="cs-wake" hidden>Wake</button>
           <button class="tiny" id="cs-update">Update agent</button>
+          <button class="tiny" id="cs-evidence" hidden>Collect evidence…</button>
           <button class="tiny" id="cs-push">Push profile now</button>
           <button class="tiny danger" id="cs-quarantine" hidden>Quarantine…</button>
           <button class="tiny" id="cs-release" hidden>Release quarantine…</button>
@@ -1066,6 +1067,7 @@ document.addEventListener("mustra:user", (e) => {
   ]);
   lcCanEdit = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("groups.manage")));
   document.getElementById("cs-wake").hidden = !hasPermission(e.detail, "endpoints.wake");
+  document.getElementById("cs-evidence").hidden = !hasPermission(e.detail, "threats.collect");
   loadClientStatus(); loadClientHealth(); loadFullDiskAccess(); loadProfiles(); loadLifecycle();
 });
 
@@ -1375,6 +1377,10 @@ function pickedClients() {
   const ids = new Set([...document.querySelectorAll(".cs-pick:checked")].map(c => c.value));
   return clientRows.filter(c => ids.has(c.agent_id)).map(c => ({ id: c.agent_id, hostname: c.hostname }));
 }
+document.getElementById("cs-evidence").addEventListener("click", () => {
+  const picked = pickedClients().map(c => c.id);
+  if (picked.length) openCollectEvidence({ agents: clientRows.filter(c => picked.includes(c.agent_id)) });
+});
 document.getElementById("cs-quarantine").addEventListener("click", () =>
   openQuarantineDialog({ agents: pickedClients(), onDone: loadClientStatus }));
 document.getElementById("cs-release").addEventListener("click", () =>

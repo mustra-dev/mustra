@@ -283,6 +283,34 @@ func (s *Server) handleListAnomalies(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, resp)
 }
 
+// openAnomaliesFor is one endpoint's open anomalies that the caller may see
+// and nobody suppressed.
+func (s *Server) openAnomaliesFor(ctx context.Context, agentID string) ([]anomalyView, error) {
+	access, err := s.anomalyAccess(ctx)
+	if err != nil {
+		return nil, err
+	}
+	suppressor, err := s.anomalySuppressor(ctx, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	metrics, err := s.anomalyMetrics(ctx)
+	if err != nil {
+		return nil, err
+	}
+	open, err := s.store.ListAnomalies(ctx, store.AnomalyFilter{State: "open", AgentID: agentID})
+	if err != nil {
+		return nil, err
+	}
+	out := []anomalyView{}
+	for _, a := range open {
+		if access.sees(a.AgentID, a.Metric) && suppressor(a.AgentID, a.Metric) == "" {
+			out = append(out, newAnomalyView(metrics[a.Metric], a, ""))
+		}
+	}
+	return out, nil
+}
+
 // GET /api/anomalies/{id} — one anomaly with its endpoint's recent values
 // and baseline band, for the chart.
 func (s *Server) handleGetAnomaly(w http.ResponseWriter, r *http.Request) {

@@ -42,6 +42,8 @@
                padding: 12px 14px; margin: 10px 0; background: color-mix(in srgb, var(--viz-danger, #e5484d) 6%, transparent); }
   .pv-danger strong { color: var(--viz-danger, #e5484d); }
   .pv-result { margin: 10px 0 0; font-size: 13px; line-height: 1.55; }
+  .pv-answer { max-height: 60vh; overflow: auto; margin: 0; padding: 10px; font-size: 12px; line-height: 1.5; background: var(--surface-2); border-radius: var(--radius); }
+  .pv-kept { margin: 4px 0 0; padding-left: 18px; }
   .pv-result.err { color: var(--viz-danger, #e5484d); }
   pre.pv-code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); border: 1px solid var(--border);
                 border-radius: var(--radius-md); padding: 10px 12px; overflow-x: auto; margin: 4px 0 12px; }
@@ -135,10 +137,11 @@
             <label>Image<select id="r-image"></select></label>
             <label>Hostname after install<input id="r-hostname" placeholder="blank: keep the endpoint's" autocomplete="off"></label>
             <label class="check"><input type="checkbox" id="r-restart" checked> Restart it once the next boot is set</label>
+            <label class="check" id="r-keep-l" hidden><input type="checkbox" id="r-keep"> Keep its place: give the new endpoint its groups, owner, location and approved requests, and retire the old one</label>
           </div>
           <div class="pv-danger">
             <p class="u-m-0-0-8"><strong>This erases the endpoint's disk.</strong> Everything on it is lost; the installed system
-              enrolls as a new endpoint.</p>
+              enrolls as a new endpoint, which can take over this one's place.</p>
             <label class="u-font-inherit">Type the endpoint's hostname, <b id="r-confirm-name">—</b>, to confirm
               <input id="r-confirm" autocomplete="off" spellcheck="false"></label>
           </div>
@@ -252,6 +255,9 @@ const varHelp = {
 document.addEventListener("mustra:user", (e) => {
   me = e.detail || {};
   canSettings = hasPermission(me, "settings.manage");
+  const mayKeep = hasPermission(me, "groups.manage");
+  document.getElementById("r-keep-l").hidden = !mayKeep;
+  document.getElementById("r-keep").checked = mayKeep;
   renderModuleSubnav("/provisioning", me);
   renderPageHead("pv-page-head", "/provisioning", { title: "Provisioning" });
   document.getElementById("i-new-wrap").hidden = !canSettings;
@@ -488,18 +494,30 @@ async function loadMachines() {
       <td><div class="row-actions">
         ${m.armed ? `<button class="tiny" data-disarm="${escapeHtml(m.id)}">Disarm</button>`
                   : (m.agent_id ? "" : `<button class="tiny" data-arm="${escapeHtml(m.id)}">Install next boot</button>`)}
+        ${m.image_id ? `<button class="tiny" data-preview-machine="${escapeHtml(m.id)}">Preview</button>` : ""}
         <button class="tiny" data-edit-machine="${escapeHtml(m.id)}">Edit</button>
         <button class="tiny danger" data-del-machine="${escapeHtml(m.id)}">Delete</button></div></td>
     </tr>`).join("") : '<tr><td class="empty" colspan="6">No machines yet.</td></tr>';
   body.querySelectorAll("[data-arm]").forEach(b => b.addEventListener("click", () => arm(b.dataset.arm, true)));
   body.querySelectorAll("[data-disarm]").forEach(b => b.addEventListener("click", () => arm(b.dataset.disarm, false)));
   body.querySelectorAll("[data-edit-machine]").forEach(b => b.addEventListener("click", () => openMachine(machines.find(m => m.id === b.dataset.editMachine))));
+  body.querySelectorAll("[data-preview-machine]").forEach(b => b.addEventListener("click", () => previewAnswer(machines.find(m => m.id === b.dataset.previewMachine))));
   body.querySelectorAll("[data-del-machine]").forEach(b => b.addEventListener("click", async () => {
     const m = machines.find(x => x.id === b.dataset.delMachine);
     if (!confirm(`Delete ${m.name || m.mac}? It then boots its own disk when it network-boots.`)) return;
     try { await send("DELETE", "/api/provisioning/machines/" + encodeURIComponent(m.id)); loadMachines(); }
     catch (err) { showToast(err.message, "error"); }
   }));
+}
+
+// The answer file its next install would get, with the secrets left out.
+async function previewAnswer(m) {
+  try {
+    const d = await getJSON(`/api/provisioning/machines/${encodeURIComponent(m.id)}/answer`);
+    openModal(`${d.file} for ${m.name || m.mac}`, `
+      <p class="modal-note">What the installer would fetch now. HIDDEN stands for passwords, the product key and the tokens each install gets its own of. Nothing was started.</p>
+      <pre class="pv-answer" tabindex="0">${escapeHtml(d.content)}</pre>`);
+  } catch (err) { showToast(err.message, "error"); }
 }
 
 async function arm(id, on) {
@@ -537,6 +555,14 @@ document.getElementById("m-save").addEventListener("click", async () => {
 });
 
 // --- installs ---------------------------------------------------------------
+// keptPlace says what a reimaged endpoint took over from the one it replaces.
+function keptPlace(i) {
+  if (!i.keep_place) return "";
+  if (!(i.carried || []).length) return `<div>${i.agent_id ? "Takes over the old endpoint's place once that one is offline." : "Will take over the old endpoint's place."}</div>`;
+  const list = i.carried.map(c => `<li>${escapeHtml([c.name, c.detail].filter(Boolean).join(": ") || c.kind)} <span class="muted">${escapeHtml(c.status)}</span></li>`).join("");
+  return `<details><summary>Kept its place</summary><ul class="pv-kept">${list}</ul></details>`;
+}
+
 async function loadInstalls() {
   const d = await getJSON("/api/provisioning/installs");
   installs = d.installs || [];
@@ -561,7 +587,7 @@ async function loadInstalls() {
       <td data-sort="${escapeHtml(i.state)}"><span class="pill ${escapeHtml(cls)}">${escapeHtml(label)}</span></td>
       <td>${i.answer_fetched_at ? `${escapeHtml(fmtAgo(i.answer_fetched_at))} <span class="muted">${escapeHtml(i.answer_ip)}</span>` : '<span class="muted">not yet</span>'}</td>
       <td>${i.agent_id ? `<a href="/endpoint/${escapeHtml(i.agent_id)}">${escapeHtml(i.enrolled_hostname || i.agent_id)}</a>` : '<span class="muted">—</span>'}</td>
-      <td class="muted">${escapeHtml(i.detail || (i.armed_by ? "armed by " + i.armed_by : ""))}</td>
+      <td class="muted">${escapeHtml(i.detail || (i.armed_by ? "armed by " + i.armed_by : ""))}${keptPlace(i)}</td>
     </tr>`;
   }).join("") : '<tr><td class="empty" colspan="7">No machine has network-booted an install yet.</td></tr>';
   const dt = initDataTable(body.closest("table"), { storageKey: "provisioning-installs" });
@@ -619,7 +645,7 @@ document.getElementById("r-go").addEventListener("click", async () => {
     const res = await send("POST", `/api/agents/${encodeURIComponent(a.agent_id)}/reimage`, {
       image_id: document.getElementById("r-image").value, mac: document.getElementById("r-mac").value,
       confirm_hostname: document.getElementById("r-confirm").value.trim(), variables: vars,
-      restart: document.getElementById("r-restart").checked,
+      restart: document.getElementById("r-restart").checked, keep_place: document.getElementById("r-keep").checked,
     });
     const d = res.data || {};
     if (res.status === 202) {

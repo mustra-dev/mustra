@@ -810,6 +810,22 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.clientStatusResponse": {
 		Doc: "clientStatusResponse is what GET /api/clients/status answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.collectEvidenceBulkRequest": {
+		Doc: "collectEvidenceBulkRequest is the body of POST /api/evidence/bulk.",
+		Fields: map[string]string{
+			"AgentIDs": "AgentIDs are the endpoints to collect from, at most 100. They are named one by one: an empty list is refused, never every endpoint.",
+			"Collect":  "Collect is what to collect from each, as for one endpoint, except that a process belongs to one endpoint, so memory is refused.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.collectEvidenceBulkResponse": {
+		Doc: "collectEvidenceBulkResponse is what POST /api/evidence/bulk answers: one result per endpoint, in the order asked, and the run they are listed under.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.collectEvidenceBulkResult": {
+		Doc: "collectEvidenceBulkResult is one endpoint's part of a bulk collection.",
+		Fields: map[string]string{
+			"OK": "OK means the endpoint is collecting. What becomes of it is in its own evidence record, as for one endpoint.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.collectEvidenceRequest": {
 		Doc: "collectEvidenceRequest is the body of POST /api/agents/{id}/evidence.",
 		Fields: map[string]string{
@@ -1407,6 +1423,18 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.getReportResponse": {
 		Doc: "getReportResponse is what GET /api/reports/{id} answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.guideFix": {
+		Doc: "guideFix is a remediation gallery entry that fixes what an item is about.",
+		Fields: map[string]string{
+			"Remediation": "Remediation is the gallery entry's ID, for /api/remediations.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.guideItemView": {
+		Doc: "guideItemView is one Guide item as the console shows it.",
+		Fields: map[string]string{
+			"Fix": "Fix is present when the remediation gallery has a fix for it.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.guideResponse": {
 		Doc: "guideResponse is what GET /api/guide answers.",
@@ -2178,6 +2206,13 @@ var typeDocs = map[string]typeDoc{
 			"WaitSeconds":      "kind: wait",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.previewAnswerResponse": {
+		Doc: "previewAnswerResponse is what GET /api/provisioning/machines/{id}/answer answers.",
+		Fields: map[string]string{
+			"Content": "Content is the answer file with HIDDEN for passwords, their hash and the product key, and for the tokens an install gets its own of. The commands that enroll the agent are encoded in it as they would be in the real one.",
+			"File":    "File is the name the installer fetches it as.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.previewComputerGroupResponse": {
 		Doc: "previewComputerGroupResponse is what POST /api/groups/preview answers.",
 	},
@@ -2340,6 +2375,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "reimageRequest is the body of POST /api/agents/{id}/reimage.",
 		Fields: map[string]string{
 			"ConfirmHostname": "ConfirmHostname must be the endpoint's hostname, typed.",
+			"KeepPlace":       "KeepPlace gives the endpoint that enrolls afterwards the manual computer groups, owner, location and approved Self Service requests of this one, and then retires this one. It needs groups.manage too, and runs with the requester's rights at that time.",
 			"MAC":             "MAC is the endpoint's network interface to boot from; it must be one the endpoint reports.",
 			"Restart":         "Restart, default true, restarts the endpoint once its next boot is set. False only sets it, for a restart at a time of somebody's choosing.",
 			"Variables":       "Variables override the image's defaults for this machine. The hostname defaults to the endpoint's.",
@@ -3229,6 +3265,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.triageContextResponse": {
 		Doc: "triageContextResponse is what GET /api/triage/items/{id}/context answers. Endpoint is absent while the item is unattached, and every other section with it.",
 		Fields: map[string]string{
+			"Anomalies":  "Anomalies are the endpoint's open anomalies the caller may see.",
 			"OtherItems": "OtherItems are the endpoint's other open triage items.",
 			"Restricted": "Restricted names the sensors left out because the caller's content sets do not grant them.",
 		},
@@ -4007,7 +4044,14 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.ProvisioningInstall": {
 		Fields: map[string]string{
 			"AgentID":    "From the agent that enrolled with this install's token, if any.",
+			"Carried":    "KeepPlace says the enrolled endpoint takes over the groups, owner, location and approved Self Service requests of the one reimaged, which is then retired. Carried is what came of it, once it was done.",
 			"EnrolledAt": "From the agent that enrolled with this install's token, if any.",
+			"KeepPlace":  "KeepPlace says the enrolled endpoint takes over the groups, owner, location and approved Self Service requests of the one reimaged, which is then retired. Carried is what came of it, once it was done.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.ProvisioningMachine": {
+		Fields: map[string]string{
+			"KeepPlace": "KeepPlace: the endpoint that enrolls after the install takes over from AgentID. Set by a reimage that asks for it.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.RecorderKindSummary": {

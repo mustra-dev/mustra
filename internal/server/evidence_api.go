@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -195,13 +196,137 @@ type collectEvidenceResponse struct {
 }
 
 func (s *Server) handleCollectEvidence(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	agentID := r.PathValue("id")
 	var req collectEvidenceRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
+	maxMB, err := s.checkEvidenceRequest(r.Context(), &req)
+	var out collectEvidenceResponse
+	if err == nil {
+		out, err = s.startEvidence(r.Context(), req, maxMB, r.PathValue("id"), auth.ClientIP(r), idgen.New("run-"), true)
+	}
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
+	writeJSONResponse(w, out)
+}
+
+const (
+	// evidenceBulkMax bounds one request: every endpoint may send up to the
+	// item limit, and all of it goes into one quota.
+	evidenceBulkMax = 100
+	// evidenceBulkParallel is how many endpoints are asked at once.
+	evidenceBulkParallel = 8
+)
+
+// collectEvidenceBulkRequest is the body of POST /api/evidence/bulk.
+type collectEvidenceBulkRequest struct {
+	// AgentIDs are the endpoints to collect from, at most 100. They are
+	// named one by one: an empty list is refused, never every endpoint.
+	AgentIDs []string `json:"agent_ids" api:"required"`
+	// Collect is what to collect from each, as for one endpoint, except
+	// that a process belongs to one endpoint, so memory is refused.
+	Collect collectEvidenceRequest `json:"collect" api:"required"`
+}
+
+// collectEvidenceBulkResult is one endpoint's part of a bulk collection.
+type collectEvidenceBulkResult struct {
+	AgentID string `json:"agent_id"`
+	// OK means the endpoint is collecting. What becomes of it is in its
+	// own evidence record, as for one endpoint.
+	OK         bool   `json:"ok"`
+	EvidenceID string `json:"evidence_id,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// collectEvidenceBulkResponse is what POST /api/evidence/bulk answers: one
+// result per endpoint, in the order asked, and the run they are listed
+// under.
+type collectEvidenceBulkResponse struct {
+	RunID   string                      `json:"run_id"`
+	Started int                         `json:"started"`
+	Failed  int                         `json:"failed"`
+	Results []collectEvidenceBulkResult `json:"results"`
+}
+
+// resolveEvidenceBulk names exactly the endpoints in the body.
+func resolveEvidenceBulk(s *Server, r *http.Request, body []byte) (endpointAction, error) {
+	a, err := bodyAgentsRequired("agent_ids")(s, r, body)
+	if err != nil {
+		return a, err
+	}
+	var b collectEvidenceBulkRequest
+	_ = json.Unmarshal(body, &b)
+	a.Summary = fmt.Sprintf("%s from %d endpoint(s)", evidenceLabel(store.Evidence{Kind: b.Collect.Kind, Paths: b.Collect.Paths}), len(a.Explicit))
+	return a, nil
+}
+
+// handleCollectEvidenceBulk collects the same evidence from several named
+// endpoints. The route gate has already checked every one of them, as it
+// does for one endpoint.
+func (s *Server) handleCollectEvidenceBulk(w http.ResponseWriter, r *http.Request) {
+	var req collectEvidenceBulkRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(req.Collect.Kind) == proto.EvidenceMemory {
+		http.Error(w, "process memory is collected from one endpoint at a time: a pid means nothing on another", http.StatusBadRequest)
+		return
+	}
+	var ids []string
+	for _, id := range req.AgentIDs {
+		if id = strings.TrimSpace(id); id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 || len(ids) > evidenceBulkMax {
+		http.Error(w, fmt.Sprintf("name between 1 and %d endpoints", evidenceBulkMax), http.StatusBadRequest)
+		return
+	}
+	// The caller leaving must not strand endpoints between "recorded" and
+	// "sent": finish what was started.
+	ctx := context.WithoutCancel(r.Context())
+	maxMB, err := s.checkEvidenceRequest(ctx, &req.Collect)
+	if err != nil {
+		writeHTTPError(w, err)
+		return
+	}
+	out := collectEvidenceBulkResponse{RunID: idgen.New("run-"), Results: make([]collectEvidenceBulkResult, len(ids))}
+	label := evidenceLabel(store.Evidence{Kind: req.Collect.Kind, Paths: req.Collect.Paths})
+	if err := s.store.RecordPatchJobRun(ctx, store.PatchJobRun{ID: out.RunID, TargetDesc: fmt.Sprintf("%d endpoint(s)", len(ids)),
+		AgentCount: len(ids), ScheduleName: label, TriggeredBy: auth.CurrentUser(ctx).Username}); err != nil {
+		s.logger.Warn("record evidence run failed", "error", err)
+	}
+	sem := make(chan struct{}, evidenceBulkParallel)
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			res, err := s.startEvidence(ctx, req.Collect, maxMB, id, auth.ClientIP(r), out.RunID, false)
+			out.Results[i] = collectEvidenceBulkResult{AgentID: id, OK: err == nil, EvidenceID: res.ID}
+			if err != nil {
+				out.Results[i].Error = err.Error()
+			}
+		})
+	}
+	wg.Wait()
+	for _, res := range out.Results {
+		if res.OK {
+			out.Started++
+		} else {
+			out.Failed++
+		}
+	}
+	writeJSONResponse(w, out)
+}
+
+// checkEvidenceRequest holds a request to the bounds that do not depend on
+// the endpoint, trims it, and returns its size cap in MB.
+func (s *Server) checkEvidenceRequest(ctx context.Context, req *collectEvidenceRequest) (int64, error) {
 	req.Kind = strings.TrimSpace(req.Kind)
 	req.Reason = strings.TrimSpace(req.Reason)
 	req.ProcessName = strings.TrimSpace(req.ProcessName)
@@ -212,33 +337,27 @@ func (s *Server) handleCollectEvidence(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Reason == "" {
-		http.Error(w, "a reason (the case note) is required: it is the first entry in the chain of custody", http.StatusBadRequest)
-		return
+		return 0, httpError{http.StatusBadRequest, "a reason (the case note) is required: it is the first entry in the chain of custody"}
 	}
 	if len(req.Reason) > 2000 {
-		http.Error(w, "the reason is limited to 2000 characters", http.StatusBadRequest)
-		return
+		return 0, httpError{http.StatusBadRequest, "the reason is limited to 2000 characters"}
 	}
 	defMB, ok := evidenceDefaultMB[req.Kind]
 	if !ok {
-		http.Error(w, "kind must be files, directory, memory or triage", http.StatusBadRequest)
-		return
+		return 0, httpError{http.StatusBadRequest, "kind must be files, directory, memory or triage"}
 	}
 	switch req.Kind {
 	case proto.EvidenceFiles:
 		if len(paths) == 0 || len(paths) > 64 {
-			http.Error(w, "name between 1 and 64 files or patterns", http.StatusBadRequest)
-			return
+			return 0, httpError{http.StatusBadRequest, "name between 1 and 64 files or patterns"}
 		}
 	case proto.EvidenceDirectory:
 		if len(paths) != 1 {
-			http.Error(w, "name exactly one directory", http.StatusBadRequest)
-			return
+			return 0, httpError{http.StatusBadRequest, "name exactly one directory"}
 		}
 	case proto.EvidenceMemory:
 		if req.PID <= 0 {
-			http.Error(w, "a pid is required", http.StatusBadRequest)
-			return
+			return 0, httpError{http.StatusBadRequest, "a pid is required"}
 		}
 		paths = nil
 	case proto.EvidenceTriage:
@@ -246,34 +365,13 @@ func (s *Server) handleCollectEvidence(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, p := range paths {
 		if len(p) > 1024 || strings.ContainsAny(p, "\x00\r\n") {
-			http.Error(w, "a path is too long or contains a control character", http.StatusBadRequest)
-			return
+			return 0, httpError{http.StatusBadRequest, "a path is too long or contains a control character"}
 		}
 	}
 	if req.MaxFiles < 0 || req.MaxFiles > 100000 || req.Days < 0 || req.Days > 90 || req.MaxMB < 0 {
-		http.Error(w, "max_files must be at most 100000, days at most 90, max_mb positive", http.StatusBadRequest)
-		return
+		return 0, httpError{http.StatusBadRequest, "max_files must be at most 100000, days at most 90, max_mb positive"}
 	}
-
-	hostname, err := s.store.GetAgentHostname(ctx, agentID)
-	if err != nil || hostname == "" {
-		http.Error(w, "no endpoint with that id is in inventory", http.StatusNotFound)
-		return
-	}
-	agentOS, _, _ := s.store.GetAgentOSArch(ctx, agentID)
-	if req.Kind == proto.EvidenceMemory {
-		if agentOS == "darwin" {
-			http.Error(w, "process memory collection is not supported on macOS: reading another process's memory needs a debugger entitlement the agent does not have", http.StatusBadRequest)
-			return
-		}
-		if req.ProcessName == "" {
-			req.ProcessName = s.cachedProcessName(ctx, agentID, req.PID)
-		}
-		if req.ProcessName == "" {
-			http.Error(w, "the process name is required, so the endpoint can refuse if the pid has been reused", http.StatusBadRequest)
-			return
-		}
-	}
+	req.Paths = paths
 	set := s.loadEvidenceSettings(ctx)
 	maxMB := req.MaxMB
 	if maxMB == 0 {
@@ -281,27 +379,46 @@ func (s *Server) handleCollectEvidence(w http.ResponseWriter, r *http.Request) {
 	}
 	if maxMB > int64(set.MaxItemMB) {
 		if req.MaxMB > 0 {
-			http.Error(w, fmt.Sprintf("max_mb %d is over the server's per-item limit of %d MB", req.MaxMB, set.MaxItemMB), http.StatusBadRequest)
-			return
+			return 0, httpError{http.StatusBadRequest, fmt.Sprintf("max_mb %d is over the server's per-item limit of %d MB", req.MaxMB, set.MaxItemMB)}
 		}
 		maxMB = int64(set.MaxItemMB)
 	}
 	if set.UsedBytes >= int64(set.QuotaGB)<<30 {
-		http.Error(w, fmt.Sprintf("evidence storage is full (%d MB of %d GB used); delete evidence or raise the quota", set.UsedBytes>>20, set.QuotaGB), http.StatusInsufficientStorage)
-		return
+		return 0, httpError{http.StatusInsufficientStorage, fmt.Sprintf("evidence storage is full (%d MB of %d GB used); delete evidence or raise the quota", set.UsedBytes>>20, set.QuotaGB)}
 	}
+	return maxMB, nil
+}
 
+// startEvidence asks one endpoint for evidence, as the user in ctx, after
+// checkEvidenceRequest. The error is what to tell the caller. ownRun is
+// false when the caller has recorded the run.
+func (s *Server) startEvidence(ctx context.Context, req collectEvidenceRequest, maxMB int64, agentID, clientIP, runID string, ownRun bool) (out collectEvidenceResponse, err error) {
+	hostname, err := s.store.GetAgentHostname(ctx, agentID)
+	if err != nil || hostname == "" {
+		return out, httpError{http.StatusNotFound, "no endpoint with that id is in inventory"}
+	}
+	agentOS, _, _ := s.store.GetAgentOSArch(ctx, agentID)
+	if req.Kind == proto.EvidenceMemory {
+		if agentOS == "darwin" {
+			return out, httpError{http.StatusBadRequest, "process memory collection is not supported on macOS: reading another process's memory needs a debugger entitlement the agent does not have"}
+		}
+		if req.ProcessName == "" {
+			req.ProcessName = s.cachedProcessName(ctx, agentID, req.PID)
+		}
+		if req.ProcessName == "" {
+			return out, httpError{http.StatusBadRequest, "the process name is required, so the endpoint can refuse if the pid has been reused"}
+		}
+	}
 	who := auth.CurrentUser(ctx).Username
 	tokenRaw := make([]byte, 32)
 	if _, err := rand.Read(tokenRaw); err != nil {
-		http.Error(w, "no randomness", http.StatusInternalServerError)
-		return
+		return out, httpError{http.StatusInternalServerError, "no randomness"}
 	}
 	token := hex.EncodeToString(tokenRaw)
 	ev := store.Evidence{
-		ID: idgen.New("ev-"), AgentID: agentID, Hostname: hostname, Kind: req.Kind, Paths: paths,
+		ID: idgen.New("ev-"), AgentID: agentID, Hostname: hostname, Kind: req.Kind, Paths: req.Paths,
 		PID: req.PID, ProcessName: req.ProcessName, Reason: req.Reason, RequestedBy: who,
-		RunID: idgen.New("run-"), ActionID: idgen.New("act-"), TokenHash: hashEvidenceToken(token),
+		RunID: runID, ActionID: idgen.New("act-"), TokenHash: hashEvidenceToken(token),
 		MaxBytes: maxMB << 20,
 	}
 	label := evidenceLabel(ev)
@@ -312,16 +429,17 @@ func (s *Server) handleCollectEvidence(w http.ResponseWriter, r *http.Request) {
 		Detail: map[string]any{"evidence_id": ev.ID, "kind": ev.Kind, "paths": ev.Paths, "pid": ev.PID,
 			"process": ev.ProcessName, "reason": ev.Reason, "max_bytes": ev.MaxBytes, "run_id": ev.RunID},
 	}); err != nil {
-		http.Error(w, "the audit log could not record this request, so it was not sent", http.StatusServiceUnavailable)
-		return
+		return out, httpError{http.StatusServiceUnavailable, "the audit log could not record this request, so it was not sent"}
 	}
-	if err := s.store.CreateEvidence(ctx, ev, auth.ClientIP(r)); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	if err := s.store.CreateEvidence(ctx, ev, clientIP); err != nil {
+		return out, httpError{http.StatusInternalServerError, err.Error()}
 	}
-	if err := s.store.RecordPatchJobRun(ctx, store.PatchJobRun{ID: ev.RunID, TargetDesc: "device: " + hostname,
-		AgentCount: 1, ScheduleName: label, TriggeredBy: who}); err != nil {
-		s.logger.Warn("record evidence run failed", "error", err)
+	out = collectEvidenceResponse{ID: ev.ID, RunID: ev.RunID} // it has a record from here on, also when it fails
+	if ownRun {
+		if err := s.store.RecordPatchJobRun(ctx, store.PatchJobRun{ID: ev.RunID, TargetDesc: "device: " + hostname,
+			AgentCount: 1, ScheduleName: label, TriggeredBy: who}); err != nil {
+			s.logger.Warn("record evidence run failed", "error", err)
+		}
 	}
 	if err := s.store.StartAgentAction(ctx, store.AgentAction{ID: ev.ActionID, RunID: ev.RunID, AgentID: agentID,
 		Kind: "evidence", Summary: label, RequestedBy: who}); err != nil {
@@ -332,8 +450,7 @@ func (s *Server) handleCollectEvidence(w http.ResponseWriter, r *http.Request) {
 		Evidence: &proto.EvidenceJob{ID: ev.ID, Kind: ev.Kind, Token: token, Paths: ev.Paths, PID: ev.PID,
 			ProcessName: ev.ProcessName, MaxBytes: ev.MaxBytes, MaxFiles: req.MaxFiles, Days: req.Days}})
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return out, httpError{http.StatusInternalServerError, err.Error()}
 	}
 	fail := func(reason, event string) string {
 		_, _ = s.store.SetEvidenceState(ctx, ev.ID, store.EvidenceFailed, reason)
@@ -345,26 +462,23 @@ func (s *Server) handleCollectEvidence(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(agentID), payload)
 	if err != nil {
-		http.Error(w, fail("the endpoint did not respond: "+err.Error(), "no_response"), http.StatusGatewayTimeout)
-		return
+		return out, httpError{http.StatusGatewayTimeout, fail("the endpoint did not respond: "+err.Error(), "no_response")}
 	}
 	var res proto.AgentCommandResult
 	if err := json.Unmarshal(msg.Data, &res); err != nil {
-		http.Error(w, fail("malformed response from the endpoint", "refused"), http.StatusBadGateway)
-		return
+		return out, httpError{http.StatusBadGateway, fail("malformed response from the endpoint", "refused")}
 	}
 	if !res.OK {
 		reason := res.Error
 		if strings.HasPrefix(reason, "unknown command") {
 			reason = "this endpoint's agent predates evidence collection; update the agent"
 		}
-		http.Error(w, fail(reason, "refused"), http.StatusConflict)
-		return
+		return out, httpError{http.StatusConflict, fail(reason, "refused")}
 	}
 	_, _ = s.store.SetEvidenceState(ctx, ev.ID, store.EvidenceCollecting, "", store.EvidencePending)
 	_ = s.store.AddEvidenceEvent(ctx, ev.ID, "endpoint", "collecting", res.Output, "")
-	writeJSONResponse(w, collectEvidenceResponse{ID: ev.ID, RunID: ev.RunID, State: store.EvidenceCollecting,
-		Message: "The endpoint is collecting. The evidence appears under Threat Response → Evidence once it has uploaded and its hash is verified."})
+	return collectEvidenceResponse{ID: ev.ID, RunID: ev.RunID, State: store.EvidenceCollecting,
+		Message: "The endpoint is collecting. The evidence appears under Threat Response → Evidence once it has uploaded and its hash is verified."}, nil
 }
 
 func evidenceLabel(e store.Evidence) string {

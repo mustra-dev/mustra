@@ -978,6 +978,7 @@ func (s *Server) deviceReplacementLoop(ctx context.Context) {
 			s.finishReplacementIfDone(ctx, job, false)
 		}
 		s.retireWaiting(ctx, time.Now())
+		s.settleReimages(ctx)
 	}
 }
 

@@ -73,6 +73,7 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// Forensic evidence leaves the endpoint: its own module, so an
 		// wait for a second person (evidence_api.go).
 		"POST /api/agents/{id}/evidence": {Module: "evidence", Resolve: resolveEvidenceRequest},
+		"POST /api/evidence/bulk":        {Module: "evidence", Resolve: resolveEvidenceBulk},
 		"POST /api/agents/{id}/update":   {Module: "deploy", Resolve: pathAgent("id")},
 		// Intune restarts or syncs the endpoint: an act on it, gated like one.
 		"POST /api/agents/{id}/intune/{action}": {Module: "deploy", Resolve: pathAgent("id")},

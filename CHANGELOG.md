@@ -6,6 +6,20 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+### Added
+- **The Guide warns when a system disk is nearly full** (under 5% and under 10 GB free), and links to
+  the remediation gallery's fix with the endpoint chosen. Anomalies in disk use and failed services
+  link to a fix in the same way.
+- **Send an anomaly to the triage queue**, attached to its endpoint. A triage item also lists the
+  anomalies open on its endpoint.
+- **Collect evidence from up to 100 endpoints at once**: files, a directory or a triage bundle, from
+  endpoints you choose or everyone in a group. Each keeps its own chain of custody. API clients use
+  `POST /api/evidence/bulk`.
+- **A reimaged endpoint can keep its place.** With **Keep its place** ticked, the new endpoint takes
+  over the old one's groups, owner, location and approved requests, and the old one is retired. The
+  API's `keep_place` is off unless asked for.
+- **Preview a machine's answer file** before arming it, with passwords, keys and tokens hidden.
+
 ## 1.12.0 — 2026-12-29
 
 Server 1.12.0; agents stay on 1.8.0 and do not need an upgrade. The server updates its database

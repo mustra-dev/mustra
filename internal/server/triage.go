@@ -17,7 +17,7 @@ package server
 // the resolution back to a ServiceNow ticket (triage_servicenow.go).
 //
 // Sources are a table, not a switch: anything else that finds something a
-// person should look at (anomaly detection, say) feeds the queue with
+// person should look at feeds the queue with
 // openTriageItem and a source name of its own.
 
 import (
@@ -35,7 +35,7 @@ import (
 type triageSource struct {
 	Label string
 	// Inbound sources may be named in POST /api/triage/items. The others
-	// have their own way in (alert: the Guide's "Send to triage").
+	// have their own way in: "Send to triage" on a Guide item or an anomaly.
 	Inbound bool
 }
 
@@ -47,6 +47,7 @@ var triageSources = map[string]triageSource{
 	// one can file into the queue when it does.
 	"self_service": {Label: "Self Service", Inbound: true},
 	"alert":        {Label: "Alert"},
+	"anomaly":      {Label: "Anomaly"},
 }
 
 var triageStatuses = map[string]string{

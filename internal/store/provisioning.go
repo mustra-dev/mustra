@@ -172,14 +172,17 @@ type ProvisioningMachine struct {
 	HasAdminSecret  bool              `json:"has_admin_password" api:"readonly"`
 	AgentID         string            `json:"agent_id" api:"readonly"`
 	InstallNextBoot bool              `json:"install_next_boot" api:"readonly"`
-	ArmedBy         string            `json:"armed_by" api:"readonly"`
-	ArmedAt         *time.Time        `json:"armed_at,omitempty" api:"readonly"`
-	ArmExpiresAt    *time.Time        `json:"arm_expires_at,omitempty" api:"readonly"`
-	LastBootAt      *time.Time        `json:"last_boot_at,omitempty" api:"readonly"`
-	LastBootIP      string            `json:"last_boot_ip" api:"readonly"`
-	CreatedBy       string            `json:"created_by" api:"readonly"`
-	CreatedAt       time.Time         `json:"created_at" api:"readonly"`
-	UpdatedAt       time.Time         `json:"updated_at" api:"readonly"`
+	// KeepPlace: the endpoint that enrolls after the install takes over
+	// from AgentID. Set by a reimage that asks for it.
+	KeepPlace    bool       `json:"keep_place" api:"readonly"`
+	ArmedBy      string     `json:"armed_by" api:"readonly"`
+	ArmedAt      *time.Time `json:"armed_at,omitempty" api:"readonly"`
+	ArmExpiresAt *time.Time `json:"arm_expires_at,omitempty" api:"readonly"`
+	LastBootAt   *time.Time `json:"last_boot_at,omitempty" api:"readonly"`
+	LastBootIP   string     `json:"last_boot_ip" api:"readonly"`
+	CreatedBy    string     `json:"created_by" api:"readonly"`
+	CreatedAt    time.Time  `json:"created_at" api:"readonly"`
+	UpdatedAt    time.Time  `json:"updated_at" api:"readonly"`
 }
 
 // Armed reports whether the machine installs at its next network boot.
@@ -187,13 +190,13 @@ func (m ProvisioningMachine) Armed(now time.Time) bool {
 	return m.InstallNextBoot && m.ArmExpiresAt != nil && now.Before(*m.ArmExpiresAt)
 }
 
-const provisioningMachineColumns = `id, mac, name, image_id, variables, admin_secret, agent_id, install_next_boot,
+const provisioningMachineColumns = `id, mac, name, image_id, variables, admin_secret, agent_id, install_next_boot, keep_place,
 	armed_by, armed_at, arm_expires_at, last_boot_at, last_boot_ip, created_by, created_at, updated_at`
 
 func scanProvisioningMachine(row pgx.Row) (*ProvisioningMachine, error) {
 	var m ProvisioningMachine
 	var vars []byte
-	if err := row.Scan(&m.ID, &m.MAC, &m.Name, &m.ImageID, &vars, &m.AdminSecret, &m.AgentID, &m.InstallNextBoot,
+	if err := row.Scan(&m.ID, &m.MAC, &m.Name, &m.ImageID, &vars, &m.AdminSecret, &m.AgentID, &m.InstallNextBoot, &m.KeepPlace,
 		&m.ArmedBy, &m.ArmedAt, &m.ArmExpiresAt, &m.LastBootAt, &m.LastBootIP, &m.CreatedBy, &m.CreatedAt, &m.UpdatedAt); err != nil {
 		return nil, err
 	}
@@ -277,16 +280,17 @@ RETURNING ` + provisioningMachineColumns
 }
 
 // SetProvisioningArmed sets or clears a machine's "install next boot"
-// flag. Arming records who and until when; disarming clears both.
-func (s *Store) SetProvisioningArmed(ctx context.Context, id string, armed bool, by string, until time.Time) (*ProvisioningMachine, error) {
+// flag. Arming records who, until when, and whether the installed system
+// keeps the endpoint's place; disarming clears all three.
+func (s *Store) SetProvisioningArmed(ctx context.Context, id string, armed bool, by string, until time.Time, keepPlace bool) (*ProvisioningMachine, error) {
 	var q string
 	args := []any{id}
 	if armed {
-		q = `UPDATE provisioning_machines SET install_next_boot = true, armed_by = $2, armed_at = now(), arm_expires_at = $3, updated_at = now()
+		q = `UPDATE provisioning_machines SET install_next_boot = true, armed_by = $2, armed_at = now(), arm_expires_at = $3, keep_place = $4, updated_at = now()
 WHERE id = $1 RETURNING ` + provisioningMachineColumns
-		args = append(args, by, until)
+		args = append(args, by, until, keepPlace)
 	} else {
-		q = `UPDATE provisioning_machines SET install_next_boot = false, arm_expires_at = NULL, updated_at = now()
+		q = `UPDATE provisioning_machines SET install_next_boot = false, arm_expires_at = NULL, keep_place = false, updated_at = now()
 WHERE id = $1 RETURNING ` + provisioningMachineColumns
 	}
 	m, err := scanProvisioningMachine(s.pool.QueryRow(ctx, q, args...))
@@ -360,11 +364,16 @@ type ProvisioningInstall struct {
 	// From the agent that enrolled with this install's token, if any.
 	AgentID    string     `json:"agent_id,omitempty"`
 	EnrolledAt *time.Time `json:"enrolled_at,omitempty"`
+	// KeepPlace says the enrolled endpoint takes over the groups, owner,
+	// location and approved Self Service requests of the one reimaged, which
+	// is then retired. Carried is what came of it, once it was done.
+	KeepPlace bool                            `json:"keep_place"`
+	Carried   []DeviceReplacementOptionResult `json:"carried,omitempty"`
 }
 
 const provisioningInstallColumns = `i.id, i.machine_id, i.mac, i.hostname, i.image_id, i.image_name, i.family,
 	i.answer_expires_at, i.script_ip, i.answer_fetched_at, i.answer_ip, i.enroll_token_id, i.status, i.detail,
-	i.armed_by, i.reimage_of, i.created_at, i.updated_at, COALESCE(c.agent_id, ''), c.created_at`
+	i.armed_by, i.reimage_of, i.created_at, i.updated_at, COALESCE(c.agent_id, ''), c.created_at, i.keep_place, i.carried`
 
 // The enrollment join: an install's token enrolls at most one agent.
 const provisioningInstallFrom = ` FROM provisioning_installs i
@@ -372,10 +381,16 @@ LEFT JOIN agent_credentials c ON i.enroll_token_id <> '' AND c.token_id = i.enro
 
 func scanProvisioningInstall(row pgx.Row) (*ProvisioningInstall, error) {
 	var in ProvisioningInstall
+	var carried []byte
 	if err := row.Scan(&in.ID, &in.MachineID, &in.MAC, &in.Hostname, &in.ImageID, &in.ImageName, &in.Family,
 		&in.AnswerExpiresAt, &in.ScriptIP, &in.AnswerFetchedAt, &in.AnswerIP, &in.EnrollTokenID, &in.Status, &in.Detail,
-		&in.ArmedBy, &in.ReimageOf, &in.CreatedAt, &in.UpdatedAt, &in.AgentID, &in.EnrolledAt); err != nil {
+		&in.ArmedBy, &in.ReimageOf, &in.CreatedAt, &in.UpdatedAt, &in.AgentID, &in.EnrolledAt, &in.KeepPlace, &carried); err != nil {
 		return nil, err
+	}
+	if len(carried) > 0 {
+		if err := json.Unmarshal(carried, &in.Carried); err != nil {
+			return nil, fmt.Errorf("install %s: what was carried over: %w", in.ID, err)
+		}
 	}
 	return &in, nil
 }
@@ -401,6 +416,38 @@ func (s *Store) ListProvisioningInstalls(ctx context.Context, limit int) ([]Prov
 	return out, rows.Err()
 }
 
+// ReimagesToSettle returns the reimages whose new endpoint has enrolled and
+// is in the inventory, but has not taken over the old one's place yet.
+func (s *Store) ReimagesToSettle(ctx context.Context) ([]ProvisioningInstall, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+provisioningInstallColumns+provisioningInstallFrom+`
+JOIN agents a ON a.agent_id = c.agent_id
+WHERE i.keep_place AND i.carried IS NULL AND i.reimage_of <> '' AND i.reimage_of <> c.agent_id ORDER BY i.created_at`)
+	if err != nil {
+		return nil, fmt.Errorf("list reimages to settle: %w", err)
+	}
+	defer rows.Close()
+	var out []ProvisioningInstall
+	for rows.Next() {
+		in, err := scanProvisioningInstall(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan provisioning install: %w", err)
+		}
+		out = append(out, *in)
+	}
+	return out, rows.Err()
+}
+
+// SetProvisioningCarried records what a reimaged endpoint took over, which
+// settles it.
+func (s *Store) SetProvisioningCarried(ctx context.Context, installID string, results []DeviceReplacementOptionResult) error {
+	raw, err := json.Marshal(results)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `UPDATE provisioning_installs SET carried = $2, updated_at = now() WHERE id = $1`, installID, raw)
+	return err
+}
+
 // NewProvisioningInstall is what the boot server records when it hands an
 // armed machine its installer.
 type NewProvisioningInstall struct {
@@ -408,6 +455,7 @@ type NewProvisioningInstall struct {
 	AnswerTokenHash, StatusTokenHash                         string
 	AnswerExpiresAt, StatusExpiresAt                         time.Time
 	ScriptIP, ArmedBy, ReimageOf                             string
+	KeepPlace                                                bool
 }
 
 // StartProvisioningInstall records a served boot script. Any earlier
@@ -425,10 +473,10 @@ WHERE machine_id = $1 AND status = 'script_served'`, n.MachineID); err != nil {
 		return fmt.Errorf("supersede provisioning installs: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO provisioning_installs (id, machine_id, mac, hostname, image_id, image_name, family,
-	answer_token_hash, status_token_hash, answer_expires_at, status_expires_at, script_ip, armed_by, reimage_of)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+	answer_token_hash, status_token_hash, answer_expires_at, status_expires_at, script_ip, armed_by, reimage_of, keep_place)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		n.ID, n.MachineID, n.MAC, n.Hostname, n.ImageID, n.ImageName, n.Family, n.AnswerTokenHash, n.StatusTokenHash,
-		n.AnswerExpiresAt, n.StatusExpiresAt, n.ScriptIP, n.ArmedBy, n.ReimageOf); err != nil {
+		n.AnswerExpiresAt, n.StatusExpiresAt, n.ScriptIP, n.ArmedBy, n.ReimageOf, n.KeepPlace); err != nil {
 		return fmt.Errorf("record provisioning install: %w", err)
 	}
 	return tx.Commit(ctx)

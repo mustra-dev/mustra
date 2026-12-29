@@ -197,6 +197,12 @@ Pull files, a directory, a process's memory or a triage bundle off an endpoint, 
 7. Choose **Details** to see both hashes, what is inside, what was left out and why, and the chain of custody. Choose **Download** to save it. Every download is recorded with who and from which address. If the audit log cannot record a download, the download is refused.
 8. To record what you found or who you handed the item to, write it under **Add a note** in **Details** and choose **Add note**. The note joins the chain of custody with your name and the time. It cannot be edited or removed, and it can still be added after the file is deleted.
 
+### From several endpoints at once
+
+On **Threat Response → Evidence**, choose **Collect from several endpoints…**, then choose endpoints one by one or add everyone in a computer group. You can also select endpoints under **Client Management → Client status** and choose **Collect evidence…**.
+
+Files, a directory or a triage bundle can be collected this way, from at most 100 endpoints at a time. Process memory cannot, because a PID belongs to one endpoint. Every endpoint must be inside your management rights, or nothing is collected. Each endpoint gets its own item with its own chain of custody, and the answer lists any that did not start, such as those that are offline. The size cap is per endpoint, so check the storage quota first.
+
 ### What the triage bundle contains
 
 Every bundle starts with the process list. Logs bigger than 64 MB are cut to their last 64 MB, and the details say so for each one.

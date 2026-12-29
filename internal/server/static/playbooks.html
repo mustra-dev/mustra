@@ -65,6 +65,7 @@
     background: var(--input-bg); color: var(--text); font: inherit; font-size: 13px; }
   .rg-count { font-size: var(--fs-meta); color: var(--text-muted); margin-left: auto; }
   .rg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; }
+  .rg-card.is-suggested { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   .rg-card { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); border-radius: var(--radius);
     padding: 14px 16px; background: var(--surface); min-width: 0; }
   .rg-head { display: flex; align-items: flex-start; gap: 10px; }
@@ -1043,6 +1044,7 @@ async function loadGallery() {
   const updates = rgItems.filter(i => i.imported && i.imported.update_available).length;
   document.getElementById("rg-status").textContent = `${rgItems.length} fixes · ${rgItems.filter(i => i.imported).length} imported` + (updates ? ` · ${updates} with an update` : "");
   renderGallery();
+  if (rgFix) document.getElementById("rg-c-" + rgFix)?.scrollIntoView({ block: "center" });
 }
 
 function rgMatches(i) {
@@ -1082,7 +1084,7 @@ function renderGallery() {
   grid.innerHTML = shown.map(i => {
     const imp = i.imported;
     const importLabel = !imp ? "Import" : imp.update_available ? (imp.package_id ? "Update" : "Import again") : imp.playbook_id ? "" : "Add playbook";
-    return `<article class="rg-card" aria-labelledby="rg-n-${escapeHtml(i.id)}">
+    return `<article class="rg-card${i.id === rgFix ? " is-suggested" : ""}" id="rg-c-${escapeHtml(i.id)}" aria-labelledby="rg-n-${escapeHtml(i.id)}">
       <div class="rg-head"><h3 class="rg-name" id="rg-n-${escapeHtml(i.id)}">${escapeHtml(i.name)}</h3>
         <span class="rg-risk rg-risk-${escapeHtml(i.risk)}">${escapeHtml(RG_RISK[i.risk] || i.risk)}</span></div>
       <div class="rg-meta"><span>${escapeHtml(i.category)}</span>
@@ -1122,19 +1124,23 @@ function rgParams(wrap) {
   return params;
 }
 
-// Arriving from an endpoint's page: its platform is chosen, and Run hands
-// the endpoint on to the deploy window.
+// Arriving from an endpoint's page, a Guide item or an anomaly: the platform
+// is chosen, Run hands the endpoints on to the deploy window, and the fix
+// that was suggested is marked.
 const rgFor = new URLSearchParams(location.search).get("for") || "";
+const rgFix = new URLSearchParams(location.search).get("fix") || "";
 async function loadGalleryEndpoint() {
   if (!rgFor) return;
   const resp = await fetch("/api/agents");
   if (!resp.ok) return;
-  const a = ((await resp.json()).agents || []).find(x => x.agent_id === rgFor);
-  if (!a) return;
+  const ids = new Set(rgFor.split(","));
+  const found = ((await resp.json()).agents || []).filter(x => ids.has(x.agent_id));
+  if (!found.length) return;
+  const a = found[0], one = found.length === 1;
   const box = document.getElementById("rg-for");
-  box.innerHTML = `Choosing a fix for <a href="/endpoint/${encodeURIComponent(a.agent_id)}">${escapeHtml(a.hostname)}</a>. <b>Run…</b> opens the deploy window with it selected. <a href="/playbooks#remediations">Show the whole gallery</a>`;
+  box.innerHTML = `Choosing a fix for ${one ? `<a href="/endpoint/${encodeURIComponent(a.agent_id)}">${escapeHtml(a.hostname)}</a>` : `<b>${escapeHtml(found.length)} endpoints</b>`}. <b>Run…</b> opens the deploy window with ${one ? "it" : "them"} selected. <a href="/playbooks#remediations">Show the whole gallery</a>`;
   box.hidden = false;
-  const os = document.querySelector(`#rg-os button[data-os="${CSS.escape(a.os)}"]`);
+  const os = found.every(x => x.os === a.os) && document.querySelector(`#rg-os button[data-os="${CSS.escape(a.os)}"]`);
   if (os) os.click();
 }
 

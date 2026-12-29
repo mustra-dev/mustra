@@ -255,7 +255,7 @@ func (s *Server) armedBootScript(ctx context.Context, cfg provisioningConfig, m 
 		AnswerTokenHash: hashToken(answerToken), StatusTokenHash: hashToken(statusToken),
 		AnswerExpiresAt: now.Add(time.Duration(cfg.AnswerTTLMinutes) * time.Minute),
 		StatusExpiresAt: now.Add(provisioningStatusWindow),
-		ScriptIP:        ip, ArmedBy: m.ArmedBy, ReimageOf: m.AgentID,
+		ScriptIP:        ip, ArmedBy: m.ArmedBy, ReimageOf: m.AgentID, KeepPlace: m.KeepPlace,
 	}); err != nil {
 		return "", err
 	}
@@ -414,10 +414,6 @@ func (s *Server) renderInstallAnswer(ctx context.Context, cfg provisioningConfig
 	if err != nil || im == nil {
 		return nil, errors.New("the image is gone")
 	}
-	vars, err := validateVariables(mergedVariables(im, m))
-	if err != nil {
-		return nil, err
-	}
 	adminPassword, err := s.openProvisioningSecret(m.AdminSecret, "machine-admin", m.ID)
 	if err != nil {
 		return nil, err
@@ -447,24 +443,44 @@ func (s *Server) renderInstallAnswer(ctx context.Context, cfg provisioningConfig
 	}
 	_ = s.store.SetProvisioningInstallEnrollToken(ctx, claim.InstallID, rec.ID)
 	enrollUnix, enrollWindows := enrollCommands(base, token, cfg.Site)
-	statusURL := bootURL + "/boot/status/" + statusToken
+	return buildAnswer(im, m, answerInstance{hostname: hostname, adminPassword: adminPassword, sourcePassword: sourcePassword,
+		statusURL: bootURL + "/boot/status/" + statusToken, enrollUnix: enrollUnix, enrollWindows: enrollWindows, installID: claim.InstallID})
+}
+
+// answerInstance is what an answer file holds besides the image's and the
+// machine's settings: the secrets, and what one install is issued.
+type answerInstance struct {
+	hostname, adminPassword, sourcePassword, statusURL, enrollUnix, enrollWindows, installID string
+	// preview leaves the password hash and the product key out as well.
+	preview bool
+}
+
+// buildAnswer renders a machine's answer file, for an install or a preview.
+func buildAnswer(im *store.ProvisioningImage, m *store.ProvisioningMachine, in answerInstance) ([]byte, error) {
+	vars, err := validateVariables(mergedVariables(im, m))
+	if err != nil {
+		return nil, err
+	}
 	d := answerData{
-		Hostname: hostname, Keyboard: vars["keyboard"], Timezone: vars["timezone"], Disk: vars["disk"],
-		AdminUser: firstNonEmptyString(vars["admin_user"], "localadmin"), AdminPassword: adminPassword,
+		Hostname: in.hostname, Keyboard: vars["keyboard"], Timezone: vars["timezone"], Disk: vars["disk"],
+		AdminUser: firstNonEmptyString(vars["admin_user"], "localadmin"), AdminPassword: in.adminPassword,
 		SSHKey: vars["ssh_key"], ImageIndex: firstNonEmptyString(vars["image_index"], "1"), ProductKey: vars["product_key"],
-		InstallSource: im.InstallSource, SourceUser: im.SourceUser, SourcePassword: sourcePassword,
-		StatusURL: statusURL, EnrollUnix: enrollUnix, EnrollWindows: enrollWindows,
-		FirstbootScript: firstbootScript(enrollUnix), InstallID: claim.InstallID,
+		InstallSource: im.InstallSource, SourceUser: im.SourceUser, SourcePassword: in.sourcePassword,
+		StatusURL: in.statusURL, EnrollUnix: in.enrollUnix, EnrollWindows: in.enrollWindows,
+		FirstbootScript: firstbootScript(in.enrollUnix), InstallID: in.installID,
+	}
+	if in.preview && d.ProductKey != "" {
+		d.ProductKey = previewHidden
 	}
 	locale := firstNonEmptyString(vars["locale"], "en_US.UTF-8")
 	if im.Family == "windows" {
 		d.Locale, d.LocaleTag = localeTag(locale), localeTag(locale)
 		d.Keyboard = firstNonEmptyString(d.Keyboard, d.LocaleTag)
 		d.Timezone = firstNonEmptyString(d.Timezone, "UTC")
-		if len(hostname) > 15 {
-			return nil, fmt.Errorf("the Windows computer name %q is longer than 15 characters", hostname)
+		if len(in.hostname) > 15 {
+			return nil, fmt.Errorf("the Windows computer name %q is longer than 15 characters", in.hostname)
 		}
-		if adminPassword == "" {
+		if in.adminPassword == "" {
 			return nil, errors.New("a Windows install needs an administrator password (on the machine or the image)")
 		}
 	} else {
@@ -473,8 +489,10 @@ func (s *Server) renderInstallAnswer(ctx context.Context, cfg provisioningConfig
 		d.Timezone = firstNonEmptyString(d.Timezone, "Etc/UTC")
 		d.MirrorHost, d.MirrorPath = mirrorParts(im.InstallSource)
 		switch {
-		case adminPassword != "":
-			d.AdminPasswordHash = sha512CryptRounds(adminPassword, newCryptSalt(), installerCryptRounds)
+		case in.adminPassword != "" && in.preview:
+			d.AdminPasswordHash = in.adminPassword
+		case in.adminPassword != "":
+			d.AdminPasswordHash = sha512CryptRounds(in.adminPassword, newCryptSalt(), installerCryptRounds)
 		case d.SSHKey != "":
 			// No password: the account is reachable by its SSH key only.
 			d.AdminPasswordHash = "!"

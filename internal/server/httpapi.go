@@ -519,6 +519,7 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("POST /api/triage/items/{id}/similar", perm(auth.PermAlertsTriage, hf(s.handleTriageSimilar)))
 	protected.Handle("POST /api/triage/items/{id}/sync", perm(auth.PermAlertsTriage, hf(s.handleTriageSync)))
 	protected.Handle("POST /api/guide/{id}/triage", perm(auth.PermAlertsTriage, hf(s.handleGuideToTriage)))
+	protected.Handle("POST /api/anomalies/{id}/triage", perm(auth.PermAlertsTriage, hf(s.handleAnomalyToTriage)))
 	protected.Handle("GET /triage", staticPageHandler("static/triage.html"))
 	// Help: the step-by-step guides, open to every account, roles or not.
 	protected.Handle("GET /help", helpPageHandler())
@@ -738,6 +739,7 @@ func (s *Server) routes() http.Handler {
 	// and deleting all need threats.collect; the storage policy is a
 	// server setting.
 	protected.Handle("POST /api/agents/{id}/evidence", perm(auth.PermThreatsCollect, hf(s.handleCollectEvidence)))
+	protected.Handle("POST /api/evidence/bulk", perm(auth.PermThreatsCollect, hf(s.handleCollectEvidenceBulk)))
 	protected.Handle("GET /api/evidence", perm(auth.PermThreatsCollect, hf(s.handleListEvidence)))
 	protected.Handle("GET /api/evidence/settings", permAny(auth.PermThreatsCollect, auth.PermSettingsManage, hf(s.handleGetEvidenceSettings)))
 	protected.Handle("PUT /api/evidence/settings", perm(auth.PermSettingsManage, hf(s.handlePutEvidenceSettings)))
@@ -1000,6 +1002,7 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("POST /api/provisioning/machines", perm(auth.PermDeployManage, hf(s.handleSaveProvisioningMachine)))
 	protected.Handle("PUT /api/provisioning/machines/{id}", perm(auth.PermDeployManage, hf(s.handleSaveProvisioningMachine)))
 	protected.Handle("DELETE /api/provisioning/machines/{id}", perm(auth.PermDeployManage, hf(s.handleDeleteProvisioningMachine)))
+	protected.Handle("GET /api/provisioning/machines/{id}/answer", perm(auth.PermDeployManage, hf(s.handlePreviewProvisioningAnswer)))
 	protected.Handle("POST /api/provisioning/machines/{id}/arm", perm(auth.PermDeployManage, hf(s.handleArmProvisioningMachine)))
 	protected.Handle("GET /api/provisioning/installs", perm(auth.PermDeployManage, hf(s.handleListProvisioningInstalls)))
 	protected.Handle("POST /api/agents/{id}/reimage", perm(auth.PermDeployManage, hf(s.handleReimage)))

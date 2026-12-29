@@ -338,6 +338,9 @@ func (a *driftAnalyzer) fn(fn *driftFunc, depth int, rebound bool) {
 		switch n := n.(type) {
 		case *ast.CallExpr:
 			a.call(fn.file, n, depth)
+			if a.isFunc(fn.file, n.Fun, serverPkgPath, "writeHTTPError") && len(n.Args) == 2 {
+				a.returnedErrors(fn, n.Args[1])
+			}
 		case *ast.IndexExpr: // q["key"]
 			if key, ok := stringLit(n.Index); ok && a.isQuery(fn.file, n.X) {
 				a.facts.queryKeys[key] = true
@@ -365,6 +368,39 @@ func (a *driftAnalyzer) fn(fn *driftFunc, depth int, rebound bool) {
 				}
 			}
 		}
+		return true
+	})
+}
+
+// returnedErrors records the statuses writeHTTPError(w, err) can send: those
+// of the httpError values in the functions whose results err was assigned.
+func (a *driftAnalyzer) returnedErrors(fn *driftFunc, e ast.Expr) {
+	id, ok := e.(*ast.Ident)
+	if !ok || id.Obj == nil {
+		return
+	}
+	ast.Inspect(fn.decl.Body, func(n ast.Node) bool {
+		as, ok := n.(*ast.AssignStmt)
+		if !ok || len(as.Rhs) != 1 {
+			return true
+		}
+		call, ok := as.Rhs[0].(*ast.CallExpr)
+		if !ok || !slices.ContainsFunc(as.Lhs, func(l ast.Expr) bool { l2, ok := l.(*ast.Ident); return ok && l2.Obj == id.Obj }) {
+			return true
+		}
+		callee := a.callee(fn.file, call)
+		if callee == nil || callee.file.pkg.path != serverPkgPath || callee.decl.Body == nil {
+			return true
+		}
+		ast.Inspect(callee.decl.Body, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.CompositeLit); ok && len(lit.Elts) == 2 {
+				if t, ok := lit.Type.(*ast.Ident); ok && t.Name == "httpError" {
+					code := a.status(callee.file, lit.Elts[0], 0)
+					a.facts.statuses[code], a.facts.textErrors[code] = true, true
+				}
+			}
+			return true
+		})
 		return true
 	})
 }
@@ -2253,6 +2289,10 @@ var requiredUnseen = map[string]string{
 	"store.MaintenanceWindow.start_time":                "maintenance.Window.Validate rejects it, on the copy engineWindow makes",
 	"store.MaintenanceWindow.duration_minutes":          "maintenance.Window.Validate rejects it, on the copy engineWindow makes",
 	"server.testCustomSensorRequest.sensor":             "a sensor without a script for the endpoint's platform is rejected",
+	"server.collectEvidenceRequest.kind":                "checkEvidenceRequest knows no default size for an empty kind, and rejects it",
+	"server.collectEvidenceRequest.reason":              "checkEvidenceRequest rejects it",
+	"server.collectEvidenceBulkRequest.agent_ids":       "no names left after trimming and removing duplicates is rejected",
+	"server.collectEvidenceBulkRequest.collect":         "checkEvidenceRequest rejects its empty kind",
 	"server.adoptSoftwareRequest.platforms":             "no platform, no guessed command, and a package without one is rejected",
 	"proto.DeploySettings.endpoint_logs":                "deploylog.Validate rejects zero limits, called in a loop over both blocks",
 	"proto.DeploySettings.server_logs":                  "deploylog.Validate rejects zero limits, called in a loop over both blocks",

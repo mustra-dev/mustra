@@ -13,7 +13,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Thread registers in Linux memory dumps (`NT_PRSTATUS`), which need the process briefly stopped with ptrace.
 - [ ] Recursive `**` patterns for file collection.
 - [ ] Include evidence in server backups as an option; today the `evidence` volume is backed up separately or not at all.
-- [ ] Collect from several endpoints at once (a triage bundle from every member of a group).
 
 ## Containers
 
@@ -134,7 +133,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Remediation gallery
 
 - [ ] Run each fix on real Windows, Linux (Debian/Ubuntu, RHEL-family, with systemd-networkd and NetworkManager) and macOS endpoints and record the result. The scripts were parse-checked (PowerShell) and linted (shellcheck) while writing them; the tests check their conventions, not their behaviour on those platforms.
-- [ ] Offer a fix from Guide items such as low disk space, as the endpoint page now does.
 
 ## Triage queue
 
@@ -164,7 +162,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Crash and service-restart counts as metrics. Agents report no crash events (Windows Error Reporting, systemd-coredump, macOS diagnostic reports) and only the services' state now, not how often they restarted; both need agent collection and a sensor catalog entry.
 - [ ] Time-of-day baselines, so a workstation idle at night and busy by day has a band per part of the day rather than one wide band for both.
-- [ ] Open anomalies in the triage queue (link by `/anomalies?id=`).
 - [ ] Use Telemetry's node_exporter series as a source where it is turned on (load, network, pressure stall), without making anomaly detection depend on it.
 
 ## SaaS Experience
@@ -207,13 +204,11 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Windows from an HTTP source: WinPE has no HTTP client, so the first slice installs only from an SMB share. Options: a WinPE with curl added, or staging `install.wim` through wimboot.
 - [ ] Windows on arm64, and Linux images for arm64: the built-in templates and iPXE scripts assume x86-64.
 - [ ] Report Windows progress from WinPE (it has no HTTP client); today Windows reports only `installed`, from the first sign-in.
-- [ ] Preview a machine's rendered answer file (secrets masked) before arming it, rather than only test-rendering the template with sample values on save.
 - [ ] A built-in TFTP server, or serving the iPXE binaries, for networks without one. Documented as external for now.
 - [ ] Secure Boot: document (or automate) signing iPXE with an enrolled key, or boot shim → GRUB over HTTP for Linux instead of iPXE.
 - [ ] macOS reimage (no supported way to choose a one-time network boot; Apple silicon has none).
 - [ ] BIOS endpoints: the agent cannot choose a one-time network boot there; a temporary boot-order change with automatic restore would be possible on some firmwares.
 - [ ] Tested end to end only with Debian 12 in QEMU (BIOS, iPXE ROM): install, enrollment, and an approved reimage that fell back to manual network boot. Not yet tested: Ubuntu autoinstall end to end, any Windows install, UEFI (`efibootmgr --bootnext` on a real machine), `bcdedit` on a real Windows endpoint, real hardware, Secure Boot.
-- [ ] Link the new endpoint to the one a reimage replaced (carry over its groups, attributes and history), instead of it enrolling as a new endpoint.
 
 ## Network quarantine
 
