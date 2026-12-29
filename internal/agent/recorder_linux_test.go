@@ -3,7 +3,11 @@
 package agent
 
 import (
+	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -41,5 +45,42 @@ func TestLogonFromJournal(t *testing.T) {
 		if ev, ok := logonFromJournal("sshd", msg); ok {
 			t.Errorf("%s: %+v", msg, ev)
 		}
+	}
+}
+
+func TestLogonsFromATextLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "messages")
+	if err := os.WriteFile(path, []byte("Dec 29 08:00:00 h auth.info sshd[1]: Accepted password for old from 192.0.2.1 port 1 ssh2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &recorder{agent: &Agent{logger: slog.New(slog.DiscardHandler)}, events: make(chan proto.RecorderEvent, 10), sources: map[string]string{}}
+	go r.followLogons(t.Context(), []string{path + ".missing", path})
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		r.sourcesMu.Lock()
+		source := r.sources["logon"]
+		r.sourcesMu.Unlock()
+		if source == path {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the log was not opened")
+		}
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString("Dec 29 08:00:01 h daemon.info app[2]: Accepted password for x from 192.0.2.1 port 1 ssh2\n" +
+		"Dec 29 08:00:02 h auth.info sshd-session[3]: Failed password for root from 192.0.2.9 port 7 ssh2\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-r.events:
+		if ev.Op != "failure" || ev.User != "root" || ev.Source != "192.0.2.9" {
+			t.Errorf("%+v", ev)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no event")
 	}
 }

@@ -71,7 +71,13 @@ func TestGoSensorExecution(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(built.Data) }))
 			defer srv.Close()
 			a := &proto.SensorArtifact{OS: runtime.GOOS, Arch: runtime.GOARCH, File: proto.PackageFileRef{URL: srv.URL, SHA256: fmt.Sprintf("%x", sha256.Sum256(built.Data)), Size: int64(len(built.Data))}}
-			result := executeCustomSensor(context.Background(), proto.CustomSensorDef{Artifact: a, Platform: proto.SensorPlatform{Language: "go"}, Revision: "revision", TimeoutSeconds: 2})
+			// A program just built can take long to start on a busy Windows
+			// machine, whose scanner reads it first.
+			limit := 60
+			if tc.timeout {
+				limit = 2
+			}
+			result := executeCustomSensor(context.Background(), proto.CustomSensorDef{Artifact: a, Platform: proto.SensorPlatform{Language: "go"}, Revision: "revision", TimeoutSeconds: limit})
 			if result.Revision != "revision" || result.TimedOut != tc.timeout {
 				t.Fatalf("%+v", result)
 			}

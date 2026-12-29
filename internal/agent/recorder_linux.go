@@ -18,15 +18,40 @@ import (
 )
 
 // Linux: logons from the journal. sshd, login, su and sudo all log through
-// it on every systemd distribution, and journalctl's cursor makes "only
+// it on every systemd distribution (elsewhere to a text log), and journalctl's cursor makes "only
 // what is new since last time" exact rather than time-window guesswork.
 // No registry; no DNS without eBPF.
 func startRecorderPlatform(ctx context.Context, r *recorder) {
-	if _, err := exec.LookPath("journalctl"); err != nil {
+	if journald() == "" {
+		go r.textLogons(ctx)
 		return
 	}
 	r.setSource("logon", "journal")
 	go r.journalLogons(ctx)
+}
+
+// textLogons reads the sign-ins from the text log where journald does not
+// run, such as on Alpine. The programs log the same messages there.
+func (r *recorder) textLogons(ctx context.Context) {
+	r.followLogons(ctx, syslogFiles(sigma.Auth))
+}
+
+func (r *recorder) followLogons(ctx context.Context, files []string) {
+	path := ""
+	where := func() string { path = firstFile(files); return path }
+	followFile(ctx, r.agent.logger, where, func(_, line string) {
+		e, ok := parseSyslogLine(line, time.Now())
+		if !ok {
+			return
+		}
+		if ev, ok := logonFromJournal(e.Program, e.Message); ok {
+			r.emit(ev)
+		}
+	}, func(err error) {
+		if err == nil {
+			r.setSource("logon", path)
+		}
+	})
 }
 
 var (

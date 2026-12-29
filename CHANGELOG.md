@@ -4,6 +4,12 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Added
+- **Sign-ins on Linux systems without journald**, such as Alpine, in Live Activity and for detection rules (agent
+  1.15.0). They are read from `/var/log/auth.log`, `secure`, `syslog` or `messages`, whichever there is first.
+
 ## 1.19.0 — 2026-12-29
 
 Server 1.19.0 and agents 1.14.0. Update the server first, then agents when it suits you; each item says what

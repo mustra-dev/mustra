@@ -1679,9 +1679,9 @@ apply.
 
 Process and file events say what ran and what changed. The **recorder**
 adds what it did: **network connections** (every platform, a diff of the
-connection table every five seconds), **logons** (the journal on Linux, the
-Security log on Windows, `last` on macOS), **registry changes** to the
-persistence keys on Windows, and **DNS resolutions** from the Windows client
+connection table every five seconds), **logons** (the journal on Linux, or
+the text log where there is none, the Security log on Windows, `last` on
+macOS), **registry changes** to the persistence keys on Windows, and **DNS resolutions** from the Windows client
 cache — with Sysmon's events taken as well wherever Sysmon is installed. On
 Windows the Security and Sysmon logs are followed by event log
 subscription, so each event arrives as it is written, and the DNS cache is
