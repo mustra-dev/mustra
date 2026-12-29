@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -337,6 +338,9 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 		}
 		runID := idgen.New("run-")
 		jobs := []proto.DeployJob{}
+		// An endpoint that cannot be planned for is left out, as when a
+		// person deploys: one of them must not cost the others their run.
+		skipped, why := []string{}, error(nil)
 		for _, target := range targets {
 			for _, agent := range agents {
 				if target.AgentID != agent.AgentID {
@@ -345,11 +349,21 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 				job, e := s.planDeploy(ctx, *pkg, *rev, agent, deployRequest{Operation: act.Operation, Parameters: act.Parameters,
 					AllowReboot: act.AllowReboot, ForceRemove: act.ForceRemove, ExpireSeconds: act.ExpireSeconds, OverrideWindows: act.OverrideWindows})
 				if e != nil {
-					return "", 0, e
+					skipped = append(skipped, agent.Hostname+": "+e.Error())
+					if why == nil {
+						why = e
+					}
+					continue
 				}
 				job.RunID = runID
 				jobs = append(jobs, job)
 			}
+		}
+		if len(jobs) == 0 && why != nil {
+			return "", 0, why
+		}
+		if len(skipped) > 0 {
+			s.scheduleSkipped(ctx, act, runID, skipped)
 		}
 		e = s.store.CreateDeployRun(ctx, store.PatchJobRun{ID: runID, TargetDesc: describeScheduleTarget(act), ScheduleName: act.Name, TriggeredBy: who, NotifyOnFinish: act.NotifyOnFinish}, jobs, plan != nil)
 		ids := make([]string, 0, len(jobs))
@@ -650,6 +664,16 @@ func (s *Server) runDueScheduledActions(ctx context.Context) {
 		}
 		s.logger.Info("scheduled action fired", "schedule", act.Name, "run_id", runID, "targets", targets)
 	}
+}
+
+// scheduleSkipped records the endpoints a firing left out and why. Nobody is
+// watching a schedule, and its run only lists the endpoints it has.
+func (s *Server) scheduleSkipped(ctx context.Context, act store.ScheduledAction, runID string, skipped []string) {
+	s.logger.Warn("scheduled action left endpoints out", "schedule", act.Name, "run_id", runID, "count", len(skipped))
+	s.audit(ctx, auditEvent{Action: "schedule.endpoints_skipped", Actor: "system", Target: act.Name, Severity: "warning",
+		Detail: map[string]any{"id": act.ID, "run_id": runID, "count": len(skipped), "skipped": skipped[:min(len(skipped), 50)]}})
+	s.notify(ctx, "warning", "Schedule", fmt.Sprintf("Scheduled action left out %d endpoint(s)", len(skipped)),
+		safeTruncate(act.Name+": "+strings.Join(skipped, "; "), 300), "/software?run="+url.QueryEscape(runID)+"#deployments")
 }
 
 type scheduleError string

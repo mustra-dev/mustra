@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -31,7 +32,31 @@ type deployRunner struct {
 	mu      sync.Mutex
 	err     error
 	secrets []string
+	held    []proto.DeployEvent
 }
+
+// retryStages are what every retry of a waiting job goes through before it
+// finds out whether it still has to wait.
+var retryStages = map[string]bool{"identity": true, "check": true, "action": true, "download": true}
+
+// waitRepeat keeps a long wait showing signs of life on the server.
+const waitRepeat = time.Hour
+
+// waitPort is the source port in a network error, new on every attempt.
+var waitPort = regexp.MustCompile(`:\d+`)
+
+// wait reports what the job is waiting for once, not at every retry: the
+// repeats would push the installer's own output out of the bounded log.
+func (r *deployRunner) wait(w deployWait) {
+	key := w.status + " " + waitPort.ReplaceAllString(w.message, "")
+	if key == r.st.Waiting && time.Since(r.st.WaitingAt) < waitRepeat {
+		return
+	}
+	r.held = nil
+	r.event("", "", w.status, w.status, w.message)
+	r.st.Waiting, r.st.WaitingAt = key, time.Now()
+}
+
 type deployWait struct{ status, message string }
 type deployStop struct{ status, message string }
 
@@ -53,6 +78,18 @@ func (r *deployRunner) writeEvent(pkg, step, stage, status, message string, code
 		}
 	}
 	ev := proto.DeployEvent{ExitCode: code, ID: idgen.New("evt-"), JobID: r.st.Job.ID, RunID: r.st.Job.RunID, AgentID: r.st.Job.AgentID, PackageID: pkg, StepID: step, Stage: stage, Status: status, Message: message, Timestamp: time.Now().UTC()}
+	if r.st.Waiting != "" && retryStages[stage] {
+		r.held = append(r.held, ev)
+		return
+	}
+	// Past the wait: what led here is worth keeping after all.
+	for _, held := range r.held {
+		r.record(held)
+	}
+	r.held, r.st.Waiting = nil, ""
+	r.record(ev)
+}
+func (r *deployRunner) record(ev proto.DeployEvent) {
 	if settings, err := r.a.store.loadDeploySettings(); err == nil && settings != nil {
 		if err = r.log.SetSettings(settings.EndpointLogs); err != nil {
 			r.err = err
@@ -141,7 +178,7 @@ func (a *Agent) runDeployLoop(ctx context.Context) {
 				var wait deployWait
 				if errors.As(e, &wait) {
 					st.Status = wait.status
-					r.event("", "", wait.status, wait.status, wait.message)
+					r.wait(wait)
 					_ = a.store.saveDeploy(st)
 				} else {
 					status := "failed"

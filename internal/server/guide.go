@@ -104,10 +104,6 @@ func (s *Server) evaluateGuide(ctx context.Context) {
 // A job still outstanding on an endpoint that stopped answering; what an
 // agent update that killed the agent looks like.
 func (s *Server) guideStalledJobs(ctx context.Context) ([]guideItem, error) {
-	records, err := s.store.ListDeployJobs(ctx, true, "")
-	if err != nil {
-		return nil, err
-	}
 	stale := s.staleAfter()
 	agents, _ := s.store.ListAgents(ctx, stale)
 	hosts := map[string]string{}
@@ -115,10 +111,10 @@ func (s *Server) guideStalledJobs(ctx context.Context) ([]guideItem, error) {
 		hosts[a.AgentID] = a.Hostname
 	}
 	var out []guideItem
-	for _, rec := range records {
+	err := s.store.EachActiveDeployJob(ctx, func(rec store.DeployJobRecord) error {
 		silent, stalled := deployJobStalled(rec, stale)
 		if !stalled {
-			continue
+			return nil
 		}
 		host := rec.Job.AgentID
 		if h := hosts[rec.Job.AgentID]; h != "" {
@@ -128,8 +124,9 @@ func (s *Server) guideStalledJobs(ctx context.Context) ([]guideItem, error) {
 			title:  fmt.Sprintf("%s went quiet with a %s job outstanding", host, rec.Job.Operation),
 			detail: fmt.Sprintf("Silent for %s while the job is still %s. If it was an agent update, it may have taken the agent with it; reinstalling on the endpoint is the way back.", silent.Round(time.Minute), rec.Status),
 			link:   "/deploy?job=" + rec.Job.ID + "#jobs"})
-	}
-	return out, nil
+		return nil
+	})
+	return out, err
 }
 
 func (s *Server) guideCertificates(ctx context.Context) ([]guideItem, error) {

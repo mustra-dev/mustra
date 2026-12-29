@@ -117,7 +117,7 @@ func collectHealth(ctx context.Context) []healthSample {
 			add("node_service_stale_libs_count", float64(libs))
 		}
 	}
-	if _, err := exec.LookPath("apt"); err == nil {
+	if aptPresent() {
 		out = append(out, aptHealth(ctx)...)
 	}
 	reboot := 0.0

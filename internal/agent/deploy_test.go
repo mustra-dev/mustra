@@ -210,3 +210,102 @@ func TestDeployRecoveryMarksUncertainCommandInterrupted(t *testing.T) {
 		t.Fatal("missing interrupted outcome", e)
 	}
 }
+
+func deployStages(t *testing.T, r *deployRunner) (stages []string) {
+	t.Helper()
+	raw, e := os.ReadFile(filepath.Join(filepath.Dir(r.a.cfg.DataDir), "logs", "active.log"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var ev proto.DeployEvent
+		if e := json.Unmarshal([]byte(line), &ev); e != nil {
+			t.Fatal(e)
+		}
+		stages = append(stages, ev.Stage)
+	}
+	return stages
+}
+
+// A job that waits is tried again every few seconds. The log says once what
+// it waits for, and then goes on where the wait ends.
+func TestDeployWaitIsReportedOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix shell")
+	}
+	r := deployTestRunner(t)
+	var up atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if !up.Load() {
+			// Broken off, as a dropped network does: the error names a new
+			// source port each time.
+			c, _, _ := w.(http.Hijacker).Hijack()
+			c.Close()
+			return
+		}
+		io.WriteString(w, "payload")
+	}))
+	defer server.Close()
+	sum := sha256.Sum256([]byte("payload"))
+	a := proto.DeployAction{RequireFiles: true, Steps: []proto.DeployStep{{ID: "installer", Files: []string{"f"}, Script: &proto.DeployScript{Language: "shell", Source: "true"}}}}
+	r.st.Job.Packages = []proto.DeployPackagePlan{{PackageID: "app", Operation: "install",
+		Files:   map[string]proto.PackageFileRef{"f": {Name: "payload.bin", SHA256: fmt.Sprintf("%x", sum), URL: server.URL}},
+		Variant: proto.DeployVariant{OS: runtime.GOOS, Detection: &proto.DeployCheck{Kind: "file_exists", Path: "/nonexistent"}, Actions: map[string]proto.DeployAction{"install": a}}}}
+	try := func() bool {
+		var wait deployWait
+		e := r.run(context.Background())
+		if errors.As(e, &wait) {
+			r.wait(wait)
+			return true
+		}
+		if e != nil {
+			t.Fatal(e)
+		}
+		return false
+	}
+	for range 5 {
+		if !try() {
+			t.Fatal("the job did not wait for its download")
+		}
+	}
+	first := deployStages(t, r)
+	if n := strings.Count(strings.Join(first, " "), "waiting_download"); n != 1 || strings.Count(strings.Join(first, " "), "action") != 1 {
+		t.Fatalf("five tries at the same download were logged as %v", first)
+	}
+	// Still alive, for a server that gives up on what it does not hear of.
+	r.st.WaitingAt = time.Now().Add(-2 * waitRepeat)
+	try()
+	if got := deployStages(t, r); len(got) != len(first)+1 {
+		t.Fatalf("a long wait was not repeated: %v", got)
+	}
+	up.Store(true)
+	if try() {
+		t.Fatal("the job still waits")
+	}
+	got := strings.Join(deployStages(t, r)[len(first)+1:], " ")
+	if !strings.HasPrefix(got, "action download command ") {
+		t.Fatalf("after the wait the log goes on with %q", got)
+	}
+}
+
+// The same through the loop, which reads the job back between tries.
+func TestDeployLoopRemembersTheWait(t *testing.T) {
+	r := deployTestRunner(t)
+	r.st.Waiting, r.st.WaitingAt, r.st.Status = "waiting_user x", time.Now(), "waiting_user"
+	if e := r.a.store.saveDeploy(r.st); e != nil {
+		t.Fatal(e)
+	}
+	states, e := r.a.store.deployStates()
+	if e != nil || len(states) != 1 {
+		t.Fatal(states, e)
+	}
+	r.st = &states[0]
+	r.wait(deployWait{"waiting_user", "x"})
+	if _, e := os.Stat(filepath.Join(filepath.Dir(r.a.cfg.DataDir), "logs", "active.log")); e == nil && len(deployStages(t, r)) != 0 {
+		t.Fatal("the wait was reported again after a restart")
+	}
+	r.wait(deployWait{"waiting_user", "y"})
+	if got := deployStages(t, r); len(got) != 1 {
+		t.Fatalf("another reason to wait was logged as %v", got)
+	}
+}

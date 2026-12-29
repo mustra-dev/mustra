@@ -72,23 +72,23 @@ func agents(n int) []string {
 func TestSelectRingMembersIsDeterministicAndStaysInTarget(t *testing.T) {
 	target := agents(20)
 	ring := store.Ring{Percent: 25}
-	first := selectRingMembers(ring, "plan-a", target, nil, nil)
+	first := selectRingMembers(ring, 0, "plan-a", target, nil, nil)
 	if len(first) != 5 {
 		t.Fatalf("25%% of 20 took %d endpoints, want 5", len(first))
 	}
 	reversed := slices.Clone(target)
 	slices.Reverse(reversed)
-	if again := selectRingMembers(ring, "plan-a", reversed, nil, nil); !slices.Equal(first, again) {
+	if again := selectRingMembers(ring, 0, "plan-a", reversed, nil, nil); !slices.Equal(first, again) {
 		t.Fatalf("same plan and target picked different endpoints: %v then %v", first, again)
 	}
-	if other := selectRingMembers(ring, "plan-b", target, nil, nil); slices.Equal(first, other) {
+	if other := selectRingMembers(ring, 0, "plan-b", target, nil, nil); slices.Equal(first, other) {
 		t.Fatalf("a different plan picked exactly the same canaries %v; the rank should depend on the plan", other)
 	}
 	assigned := map[string]bool{}
 	for _, id := range first {
 		assigned[id] = true
 	}
-	next := selectRingMembers(store.Ring{Percent: 100}, "plan-a", target, assigned, nil)
+	next := selectRingMembers(store.Ring{Percent: 100}, 0, "plan-a", target, assigned, nil)
 	if len(next) != 15 {
 		t.Fatalf("the rest of the target is 15 endpoints, got %d", len(next))
 	}
@@ -98,7 +98,7 @@ func TestSelectRingMembersIsDeterministicAndStaysInTarget(t *testing.T) {
 		}
 	}
 	// A non-zero share of a small target is at least one endpoint.
-	if got := selectRingMembers(store.Ring{Percent: 10}, "plan-a", agents(5), nil, nil); len(got) != 1 {
+	if got := selectRingMembers(store.Ring{Percent: 10}, 0, "plan-a", agents(5), nil, nil); len(got) != 1 {
 		t.Fatalf("10%% of 5 took %d endpoints, want 1", len(got))
 	}
 }
@@ -107,12 +107,12 @@ func TestSelectRingMembersIsDeterministicAndStaysInTarget(t *testing.T) {
 // the target does not include.
 func TestGroupRingIsIntersectedWithTarget(t *testing.T) {
 	group := map[string]bool{"agt-01": true, "agt-02": true, "agt-outside": true}
-	got := selectRingMembers(store.Ring{GroupID: "cgrp-x"}, "plan", []string{"agt-01", "agt-02", "agt-03"}, nil, group)
+	got := selectRingMembers(store.Ring{GroupID: "cgrp-x"}, 0, "plan", []string{"agt-01", "agt-02", "agt-03"}, nil, group)
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"agt-01", "agt-02"}) {
 		t.Fatalf("group ring took %v, want only the group's members in the target", got)
 	}
-	if got := selectRingMembers(store.Ring{GroupID: "cgrp-x"}, "plan", []string{"agt-03"}, nil, group); len(got) != 0 {
+	if got := selectRingMembers(store.Ring{GroupID: "cgrp-x"}, 0, "plan", []string{"agt-03"}, nil, group); len(got) != 0 {
 		t.Fatalf("a group with no member in the target took %v", got)
 	}
 }
@@ -377,5 +377,39 @@ func TestEnforceRingOutcome(t *testing.T) {
 	want := store.RingOutcome{Total: 7, Succeeded: 1, Failed: 2, Unknown: 2, NoResponse: 2}
 	if out != want {
 		t.Fatalf("got %+v, want %+v", out, want)
+	}
+}
+
+// Rings that add up to 100 % cover the whole target, however it divides.
+func TestPercentageRingsLeaveNobodyOut(t *testing.T) {
+	for _, shares := range [][]int{{33, 33, 34}, {5, 20, 75}, {10, 15, 25, 50}} {
+		for size := 1; size <= 60; size++ {
+			target := make([]string, size)
+			for i := range target {
+				target[i] = fmt.Sprintf("agt-%02d", i)
+			}
+			r := &store.RingRollout{PlanID: "plan-a"}
+			for _, share := range shares {
+				r.Rings = append(r.Rings, store.RolloutRing{Ring: store.Ring{Percent: share}})
+			}
+			taken := 0
+			for i := range r.Rings {
+				r.Rings[i].AgentIDs = selectRingMembers(r.Rings[i].Ring, percentBefore(r, i), r.PlanID, target, assignedBefore(r, i), nil)
+				taken += len(r.Rings[i].AgentIDs)
+			}
+			if taken != size {
+				t.Errorf("rings %v took %d of %d endpoints", shares, taken, size)
+			}
+		}
+	}
+}
+
+// Endpoints that join the target between two rings are the last one's.
+func TestLastPercentageRingTakesEndpointsThatJoined(t *testing.T) {
+	r := &store.RingRollout{PlanID: "plan-a", Rings: []store.RolloutRing{{Ring: store.Ring{Percent: 50}}, {Ring: store.Ring{Percent: 50}}}}
+	r.Rings[0].AgentIDs = selectRingMembers(r.Rings[0].Ring, 0, r.PlanID, agents(10), nil, nil)
+	last := selectRingMembers(r.Rings[1].Ring, percentBefore(r, 1), r.PlanID, agents(20), assignedBefore(r, 1), nil)
+	if len(r.Rings[0].AgentIDs) != 5 || len(last) != 15 {
+		t.Errorf("rings took %d and %d of 20 endpoints", len(r.Rings[0].AgentIDs), len(last))
 	}
 }

@@ -48,6 +48,21 @@ func collectPatches(ctx context.Context, nc *gonats.Conn, agentID string) ([]pro
 	}
 }
 
+// dpkgStatus is the list of what dpkg installed, empty or absent on a system
+// that is not built from .deb packages.
+var dpkgStatus = "/var/lib/dpkg/status"
+
+// aptPresent says whether apt looks after this system. Fedora and Arch offer
+// apt too, for building Debian packages; asked there, it knows of no updates
+// and the endpoint would look fully patched.
+func aptPresent() bool {
+	if _, err := exec.LookPath("apt-get"); err != nil {
+		return false
+	}
+	info, err := os.Stat(dpkgStatus)
+	return err == nil && info.Size() > 0
+}
+
 // collectPatchesLinux tries apt (Debian/Ubuntu) first, then dnf/yum
 // (Fedora/RHEL/derivatives) — whichever package manager is actually
 // present, same pattern as collectAppsLinux.
@@ -56,7 +71,7 @@ func collectPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string) (
 		return collectPatchesHAOS(ctx)
 	}
 	override := fetchPatchListOverride(ctx, nc, agentID)
-	if _, err := exec.LookPath("apt-get"); err == nil {
+	if aptPresent() {
 		var repos []string
 		if override.OSFamily == "apt" {
 			repos = override.Repos
@@ -441,7 +456,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		buf.WriteString(out)
 		return err
 	}
-	if _, err := exec.LookPath("apt-get"); err == nil {
+	if aptPresent() {
 		var scopeArgs []string
 		if override.OSFamily == "apt" && len(override.Repos) > 0 {
 			sourceFile, err := writeSourcesTempFile(override.Repos)

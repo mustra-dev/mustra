@@ -178,6 +178,10 @@ type DeployJobRecord struct {
 	// takes the agent with it. Whether that gap counts as stalled is the
 	// server's call, so only the fact is reported here.
 	LastHeartbeat *time.Time `json:"last_heartbeat,omitempty"`
+	// EndpointGone: the target was removed from the inventory, so nothing
+	// will ever answer for this job.
+	EndpointGone bool `json:"-"`
+	recordedAt   time.Time
 }
 
 func (s *Store) CreateDeployJob(ctx context.Context, j proto.DeployJob) error {
@@ -188,27 +192,65 @@ func (s *Store) CreateDeployJob(ctx context.Context, j proto.DeployJob) error {
 	_, e = s.pool.Exec(ctx, `INSERT INTO deploy_jobs(id,run_id,agent_id,package_id,revision_id,job) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING`, j.ID, j.RunID, j.AgentID, j.PackageID, j.RevisionID, raw)
 	return e
 }
+
+// LEFT JOIN: deploy_jobs deliberately has no foreign key to agents (the
+// constraint is dropped in schema.sql), so an endpoint can be removed
+// from inventory while its job records remain.
+const deployJobSelect = `SELECT j.job,j.status,j.detail,j.cancel_requested,j.force_cancel,a.last_heartbeat,a.agent_id IS NULL,j.created_at FROM deploy_jobs j LEFT JOIN agents a ON a.agent_id = j.agent_id `
+
+// deployJobActive leaves out jobs held for a later ring: they can wait for
+// days, and there is nothing to do for them until they are released.
+const deployJobActive = `j.status NOT IN ('succeeded','failed','timed_out','cancelled','interrupted','expired','skipped','unsupported') AND (j.status<>'held' OR j.cancel_requested)`
+
+// ListDeployJobs lists the jobs of one run, all of them, or with no run the
+// newest 1000 of the fleet.
 func (s *Store) ListDeployJobs(ctx context.Context, active bool, runID string) ([]DeployJobRecord, error) {
-	// LEFT JOIN: deploy_jobs deliberately has no foreign key to agents (the
-	// constraint is dropped in schema.sql), so an endpoint can be removed
-	// from inventory while its job records remain.
-	//
-	// An active listing leaves out jobs held for a later ring: they can wait
-	// for days, and counted against the limit they would crowd out queued
-	// jobs that are ready to go.
-	rows, e := s.pool.Query(ctx, `SELECT j.job,j.status,j.detail,j.cancel_requested,j.force_cancel,a.last_heartbeat FROM deploy_jobs j LEFT JOIN agents a ON a.agent_id = j.agent_id WHERE ($1=false OR j.status NOT IN ('succeeded','failed','timed_out','cancelled','interrupted','expired','skipped','unsupported')) AND ($1=false OR j.status<>'held' OR j.cancel_requested) AND ($2='' OR j.run_id=$2) ORDER BY j.created_at DESC LIMIT 1000`, active, runID)
+	rows, e := s.pool.Query(ctx, deployJobSelect+`WHERE ($1=false OR `+deployJobActive+`) AND ($2='' OR j.run_id=$2) ORDER BY j.created_at DESC LIMIT CASE WHEN $2='' THEN 1000 END`, active, runID)
 	if e != nil {
 		return nil, e
 	}
+	return scanDeployJobs(rows)
+}
+
+// EachActiveDeployJob calls fn for every job that is not over, oldest first,
+// until fn returns an error. Oldest first because an endpoint does its jobs in
+// the order it gets them: an install and a later removal must not swap. It
+// reads a page at a time, as a job carries its whole plan.
+func (s *Store) EachActiveDeployJob(ctx context.Context, fn func(DeployJobRecord) error) error {
+	const page = 200
+	var at time.Time
+	id := ""
+	for {
+		rows, e := s.pool.Query(ctx, deployJobSelect+`WHERE `+deployJobActive+` AND (j.created_at,j.id) > ($1,$2) ORDER BY j.created_at,j.id LIMIT $3`, at, id, page)
+		if e != nil {
+			return e
+		}
+		jobs, e := scanDeployJobs(rows)
+		if e != nil {
+			return e
+		}
+		for _, j := range jobs {
+			if e = fn(j); e != nil {
+				return e
+			}
+			at, id = j.recordedAt, j.Job.ID
+		}
+		if len(jobs) < page {
+			return nil
+		}
+	}
+}
+
+func scanDeployJobs(rows pgx.Rows) ([]DeployJobRecord, error) {
 	defer rows.Close()
 	out := []DeployJobRecord{}
 	for rows.Next() {
 		var r DeployJobRecord
 		var raw []byte
-		if e = rows.Scan(&raw, &r.Status, &r.Detail, &r.CancelRequested, &r.ForceCancel, &r.LastHeartbeat); e != nil {
+		if e := rows.Scan(&raw, &r.Status, &r.Detail, &r.CancelRequested, &r.ForceCancel, &r.LastHeartbeat, &r.EndpointGone, &r.recordedAt); e != nil {
 			return nil, e
 		}
-		if e = json.Unmarshal(raw, &r.Job); e != nil {
+		if e := json.Unmarshal(raw, &r.Job); e != nil {
 			return nil, e
 		}
 		out = append(out, r)
