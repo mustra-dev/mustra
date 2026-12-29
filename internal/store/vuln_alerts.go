@@ -16,6 +16,10 @@ type VulnAlertKey struct {
 // endpoint or image could be looked up: rank 1 once they were, 0 until then.
 const AlertMatched = ""
 
+// AlertMatchedEPEL is AlertMatched for its packages from EPEL, which come from
+// a source of their own.
+const AlertMatchedEPEL = "matched:epel"
+
 // ListVulnAlerts returns the highest tier each finding has been announced at.
 func (s *Store) ListVulnAlerts(ctx context.Context) (map[VulnAlertKey]int, error) {
 	return s.listVulnAlerts(ctx, `SELECT agent_id, vuln_id, tier_rank FROM vuln_alerts`)

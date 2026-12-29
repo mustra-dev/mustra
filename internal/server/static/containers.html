@@ -164,7 +164,6 @@ document.getElementById("im-body").addEventListener("click", e => {
 });
 
 const imageRowsShown = 500;
-const advisoryURL = id => id.startsWith("ALAS") ? `https://alas.aws.amazon.com/AL2023/${encodeURIComponent(id)}.html` : `https://osv.dev/vulnerability/${encodeURIComponent(id)}`;
 
 // A component found in an image (Risk & Compliance) links to #image=<id>.
 function showLinkedImage() {

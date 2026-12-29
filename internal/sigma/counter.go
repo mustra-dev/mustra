@@ -57,7 +57,8 @@ type counted struct {
 	swept  time.Time
 }
 
-// group is one endpoint and set of "by" values. E is sorted by At, and
+// group is one endpoint (all, if they are what is counted) and set of "by"
+// values. E is sorted by At, and
 // of a temporal rule by Part among events of one time.
 type group struct {
 	E     []entry
@@ -72,6 +73,7 @@ type entry struct {
 	N    int32  // how many alike the event stands for
 	Used bool   // part of a count already reported
 	Part uint8  // which rule of a temporal correlation it matched
+	V    string // the endpoint, if those are counted
 }
 
 // NewCounter returns an empty Counter.
@@ -113,6 +115,8 @@ type Hit struct {
 	First, Last time.Time
 	// By are the values of Count.By that the events share.
 	By []string
+	// Endpoints are the ones counted, first to last, if Count.Endpoints.
+	Endpoints []string
 	// Rules says when each rule of a temporal correlation matched, first
 	// to last.
 	Rules []RuleTime
@@ -142,7 +146,9 @@ func (c *Counter) Add(id, endpoint string, ev Event, at time.Time, n int) *Hit {
 		at = now
 	}
 	e := entry{At: at.UnixMicro(), N: int32(min(max(n, 1), MaxCount))}
-	if r.count.Field != "" {
+	if r.count.Endpoints {
+		e.Key, e.N, e.V = hash64(endpoint), 1, endpoint
+	} else if r.count.Field != "" {
 		v := ev.Fields[r.count.Field]
 		if v == "" {
 			return nil
@@ -160,6 +166,9 @@ func (c *Counter) Add(id, endpoint string, ev Event, at time.Time, n int) *Hit {
 		part = max(slices.IndexFunc(r.rule.Parts(), func(p *Rule) bool { return p.Match(ev) }), 0)
 	}
 	by := r.count.values(part, ev)
+	if r.count.Endpoints {
+		endpoint = "" // one group for all of them
+	}
 	hit := c.addTo(r, groupKey(endpoint, by), now, e)
 	if hit != nil {
 		hit.By = by
@@ -352,6 +361,9 @@ func (g *group) reached(t, window int64, need int) *Hit {
 				h.First = time.UnixMicro(g.E[i].At).UTC()
 			}
 			g.E[i].Used = true
+			if g.E[i].V != "" {
+				h.Endpoints = append(h.Endpoints, g.E[i].V)
+			}
 		}
 		return h
 	}

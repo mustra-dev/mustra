@@ -90,9 +90,17 @@ func Validate(fields []proto.SensorField, platforms map[string]proto.SensorPlatf
 				return fmt.Errorf("text and list formats require a single value field")
 			}
 		}
-		for name := range o.Paths {
+		nested := o.Format == "json" || o.Format == "jsonl"
+		levels, err := rowLevels(o.RowPath)
+		if nested && err != nil {
+			return err
+		}
+		for name, path := range o.Paths {
 			if !seen[name] {
 				return fmt.Errorf("mapping refers to unknown field %q", name)
+			}
+			if up, _ := above(path); nested && up > len(levels) {
+				return fmt.Errorf("field %s: %q goes up %d levels, and the row path has %d", name, path, up, len(levels))
 			}
 		}
 	}
@@ -132,6 +140,72 @@ func Lookup(v any, path string) (any, bool) {
 	}
 	return v, true
 }
+
+// rowLevels splits a row path into the arrays it goes through: hosts[].disks
+// takes a row for each disk of each host. Every "[]" is one more level inside
+// the last, so arrays that lie side by side are never combined. The last
+// array may leave its "[]" out. A JSON Pointer has no "[]", and selects as
+// it always did.
+func rowLevels(path string) ([]string, error) {
+	if strings.HasPrefix(path, "/") {
+		return []string{path}, nil
+	}
+	parts := strings.Split(strings.TrimSuffix(path, "[]"), "[]")
+	for i, p := range parts {
+		if i == 0 {
+			continue
+		}
+		rest, ok := strings.CutPrefix(p, ".")
+		if p != "" && (!ok || rest == "") {
+			return nil, fmt.Errorf("row path %q: write a dot and a name after []", path)
+		}
+		parts[i] = rest
+	}
+	return parts, nil
+}
+
+// above reads the "../" at the start of a field path: how many levels up
+// from the row it begins, and the path from there.
+func above(path string) (int, string) {
+	up := 0
+	for strings.HasPrefix(path, "../") {
+		path, up = path[3:], up+1
+	}
+	return up, path
+}
+
+// eachRow calls add for every row that levels select in v, with what the row
+// lies in: the document first, then an element of each array on the way.
+func eachRow(v any, levels []string, in []any, add func(row any, in []any) error) error {
+	found, ok := Lookup(v, levels[0])
+	last := len(levels) == 1
+	list, isList := found.([]any)
+	switch {
+	case !ok && len(in) == 0:
+		return fmt.Errorf("row path %q not found", levels[0])
+	case found == nil && len(in) == 0:
+		return fmt.Errorf("row path must select an object or array")
+	case found == nil:
+		return nil // an element without this array has no rows
+	case !isList && !last:
+		return fmt.Errorf("row path: %q is not an array", levels[0])
+	case !isList:
+		list = []any{found}
+	}
+	in = append(in[:len(in):len(in)], v)
+	for _, item := range list {
+		var err error
+		if last {
+			err = add(item, in)
+		} else {
+			err = eachRow(item, levels[1:], in, add)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
 func decode(raw string) (any, error) {
 	d := json.NewDecoder(strings.NewReader(raw))
 	d.UseNumber()
@@ -151,13 +225,17 @@ func Parse(raw string, o proto.SensorOutput, fields []proto.SensorField) ([]map[
 	}
 	fields = Fields(fields)
 	rows := make([]map[string]any, 0)
-	add := func(v any, text bool) error {
+	add := func(v any, in []any, text bool) error {
 		if len(rows) >= MaxRows {
 			return fmt.Errorf("output exceeds %d rows", MaxRows)
 		}
-		if _, ok := v.(map[string]any); !ok {
-			if len(fields) != 1 || fields[0].Name != "value" {
-				return fmt.Errorf("row %d: expected an object", len(rows)+1)
+		if _, ok := v.(map[string]any); !ok && (len(fields) != 1 || fields[0].Name != "value") {
+			// A plain value has no fields of its own: each has to say that
+			// it is the value ($), or come from above.
+			for _, f := range fields {
+				if p := o.Paths[f.Name]; in == nil || p != "$" && !strings.HasPrefix(p, "../") {
+					return fmt.Errorf("row %d: expected an object", len(rows)+1)
+				}
 			}
 		}
 		row := map[string]any{}
@@ -170,7 +248,14 @@ func Parse(raw string, o proto.SensorOutput, fields []proto.SensorField) ([]map[
 			if _, ok := v.(map[string]any); !ok && len(fields) == 1 && f.Name == "value" && o.Paths[f.Name] == "" {
 				value = v
 			} else {
-				value, _ = Lookup(v, path)
+				from := v
+				if up, rest := above(path); in != nil && up > 0 {
+					if up > len(in) {
+						return fmt.Errorf("field %s: %q goes up too far", f.Name, path)
+					}
+					from, path = in[len(in)-up], rest
+				}
+				value, _ = Lookup(from, path)
 			}
 			converted, err := scalar(value, f.Type, text)
 			if err != nil {
@@ -186,12 +271,16 @@ func Parse(raw string, o proto.SensorOutput, fields []proto.SensorField) ([]map[
 		if raw != "" {
 			lines := strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
 			for _, line := range lines {
-				if err := add(strings.TrimSuffix(line, "\r"), true); err != nil {
+				if err := add(strings.TrimSuffix(line, "\r"), nil, true); err != nil {
 					return nil, err
 				}
 			}
 		}
 	case "json", "jsonl":
+		levels, err := rowLevels(o.RowPath)
+		if err != nil {
+			return nil, err
+		}
 		docs := []string{raw}
 		if o.Format == "jsonl" {
 			docs = strings.Split(raw, "\n")
@@ -204,23 +293,8 @@ func Parse(raw string, o proto.SensorOutput, fields []proto.SensorField) ([]map[
 			if err != nil {
 				return nil, fmt.Errorf("JSON document %d: %w", i+1, err)
 			}
-			v, ok := Lookup(v, o.RowPath)
-			if !ok {
-				return nil, fmt.Errorf("row path %q not found", o.RowPath)
-			}
-			if list, ok := v.([]any); ok {
-				for _, item := range list {
-					if err := add(item, false); err != nil {
-						return nil, err
-					}
-				}
-			} else {
-				if v == nil {
-					return nil, fmt.Errorf("row path must select an object or array")
-				}
-				if err := add(v, false); err != nil {
-					return nil, err
-				}
+			if err := eachRow(v, levels, nil, func(row any, in []any) error { return add(row, in, false) }); err != nil {
+				return nil, err
 			}
 		}
 	case "delimited", "list":
@@ -242,7 +316,7 @@ func Parse(raw string, o proto.SensorOutput, fields []proto.SensorField) ([]map[
 			}
 			if o.Format == "list" {
 				for _, v := range record {
-					if err := add(v, true); err != nil {
+					if err := add(v, nil, true); err != nil {
 						return nil, err
 					}
 				}
@@ -268,7 +342,7 @@ func Parse(raw string, o proto.SensorOutput, fields []proto.SensorField) ([]map[
 			for i, n := range names {
 				v[n] = record[i]
 			}
-			if err := add(v, true); err != nil {
+			if err := add(v, nil, true); err != nil {
 				return nil, err
 			}
 		}

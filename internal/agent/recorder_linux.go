@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/sigma"
 )
 
 // Linux: logons from the journal. sshd, login, su and sudo all log through
@@ -28,9 +30,6 @@ func startRecorderPlatform(ctx context.Context, r *recorder) {
 }
 
 var (
-	sshAccepted = regexp.MustCompile(`^Accepted (\S+) for (\S+) from (\S+) port (\d+)`)
-	sshFailed   = regexp.MustCompile(`^Failed (\S+) for (?:invalid user )?(\S+) from (\S+) port (\d+)`)
-	sshInvalid  = regexp.MustCompile(`^Invalid user (\S+) from (\S+)`)
 	pamOpened   = regexp.MustCompile(`session opened for user (\S+?)(?:\(uid=\d+\))? by (\S+)?`)
 	sudoCommand = regexp.MustCompile(`^\s*(\S+) : .*COMMAND=(.*)$`)
 )
@@ -43,7 +42,11 @@ func (r *recorder) journalLogons(ctx context.Context) {
 	// was a quarter of an idle agent's allocations (#50).
 	buf := make([]byte, 64<<10)
 	for {
-		args := []string{"-o", "json", "-q", "--no-pager", "_COMM=sshd", "_COMM=sudo", "_COMM=su", "_COMM=login"}
+		args := []string{"-o", "json", "-q", "--no-pager", "_COMM=sudo", "_COMM=su", "_COMM=login"}
+		// Since OpenSSH 9.8 a process of another name answers each connection.
+		for _, p := range syslogPrograms[sigma.Sshd] {
+			args = append(args, "_COMM="+p)
+		}
 		if cursor == "" {
 			args = append(args, "--since", "-10s")
 		} else {
@@ -81,22 +84,29 @@ func (r *recorder) journalLogons(ctx context.Context) {
 }
 
 func logonFromJournal(comm, msg string) (proto.RecorderEvent, bool) {
-	ev := proto.RecorderEvent{Kind: "logon", Process: comm}
+	ev := proto.RecorderEvent{Kind: "logon"}
+	if slices.Contains(syslogPrograms[sigma.Sshd], comm) {
+		comm = "sshd"
+	}
+	ev.Process = comm
 	switch comm {
 	case "sshd":
-		if m := sshAccepted.FindStringSubmatch(msg); m != nil {
-			ev.Op, ev.User, ev.Source, ev.LogonType = "success", m[2], m[3], "ssh-"+m[1]
-			ev.Summary = "ssh " + m[2] + " from " + m[3] + " (" + m[1] + ")"
+		f := syslogEntry{Program: comm, Message: msg}.fields()
+		user, from, method := f["user"], f["src_ip"], f["auth_method"]
+		ev.User, ev.Source, ev.LogonType = user, from, "ssh-"+method
+		switch {
+		case from == "":
+		case strings.HasPrefix(msg, "Accepted "):
+			ev.Op = "success"
+			ev.Summary = "ssh " + user + " from " + from + " (" + method + ")"
 			return ev, true
-		}
-		if m := sshFailed.FindStringSubmatch(msg); m != nil {
-			ev.Op, ev.User, ev.Source, ev.LogonType, ev.Reason = "failure", m[2], m[3], "ssh-"+m[1], "failed "+m[1]
-			ev.Summary = "ssh failure for " + m[2] + " from " + m[3]
+		case strings.HasPrefix(msg, "Failed "):
+			ev.Op, ev.Reason = "failure", "failed "+method
+			ev.Summary = "ssh failure for " + user + " from " + from
 			return ev, true
-		}
-		if m := sshInvalid.FindStringSubmatch(msg); m != nil {
-			ev.Op, ev.User, ev.Source, ev.LogonType, ev.Reason = "failure", m[1], m[2], "ssh", "invalid user"
-			ev.Summary = "ssh invalid user " + m[1] + " from " + m[2]
+		case strings.HasPrefix(msg, "Invalid user "):
+			ev.Op, ev.LogonType, ev.Reason = "failure", "ssh", "invalid user"
+			ev.Summary = "ssh invalid user " + user + " from " + from
 			return ev, true
 		}
 	case "sudo":

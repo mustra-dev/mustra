@@ -130,6 +130,9 @@ func (s *Server) mdmPushUser(ctx context.Context, udid, userID string) {
 func (s *Server) mdmLoop(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Minute)
 	defer ticker.Stop()
+	if s.mdmActiveConfig(ctx) != nil {
+		s.mdmRefreshVersions(ctx)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -139,11 +142,13 @@ func (s *Server) mdmLoop(ctx context.Context) {
 		if s.mdmActiveConfig(ctx) == nil {
 			continue
 		}
+		s.mdmRefreshVersions(ctx)
 		if n, err := s.store.ExpireMDMCommands(ctx, mdmCommandMaxAge); err == nil && n > 0 {
 			s.logger.Info("apple mdm: commands expired unanswered", "count", n)
 		}
 		s.mdmRenewDue(ctx)
 		s.mdmFollowUpdates(ctx)
+		s.mdmResyncDeclarations(ctx)
 		// A device that missed its push (asleep, offline) is pushed again,
 		// at most every four hours, while something waits for it.
 		if udids, err := s.store.MDMDevicesToPush(ctx, time.Now().Add(-4*time.Hour)); err == nil {
@@ -174,6 +179,27 @@ type mdmDevicesResponse struct {
 	Devices []store.MDMDevice `json:"devices"`
 	// Active says whether the MDM is on and complete.
 	Active bool `json:"active"`
+	// Deadlines are the macOS update deadlines in force on these Macs,
+	// without those the Mac has met.
+	Deadlines []mdmDeadlineSummary `json:"deadlines"`
+	// OfferedVersions are the macOS versions Apple offers to any Mac, newest
+	// first, as of VersionsCheckedAt; empty when there is no recent list,
+	// and VersionsError then says why the last fetch failed, if it did.
+	OfferedVersions   []string   `json:"offered_versions"`
+	VersionsCheckedAt *time.Time `json:"versions_checked_at,omitempty"`
+	VersionsError     string     `json:"versions_error,omitempty"`
+}
+
+// mdmDeadlineSummary is one Mac's update deadline in the list of Macs.
+type mdmDeadlineSummary struct {
+	UDID          string `json:"udid"`
+	TargetVersion string `json:"target_version"`
+	// Deadline is the Mac's local time.
+	Deadline string `json:"deadline"`
+	// Availability says whether Apple offers the version to this Mac:
+	// offered, not_offered (the Mac will not install it), unknown_model or
+	// unchecked.
+	Availability string `json:"availability"`
 }
 
 // GET /api/mdm/devices
@@ -183,7 +209,30 @@ func (s *Server) handleListMDMDevices(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, mdmDevicesResponse{Devices: devs, Active: s.mdmActiveConfig(r.Context()) != nil})
+	deadlines, err := s.store.ListMDMDeadlines(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	versions := s.mdmVersions(r.Context())
+	out := mdmDevicesResponse{Devices: devs, Active: s.mdmActiveConfig(r.Context()) != nil, Deadlines: []mdmDeadlineSummary{},
+		OfferedVersions: versions.Versions.For("", time.Now()), VersionsCheckedAt: versions.FetchedAt, VersionsError: versions.Error}
+	if out.OfferedVersions == nil {
+		out.OfferedVersions = []string{}
+	}
+	listed := map[string]bool{}
+	for _, d := range devs {
+		listed[d.UDID] = true
+	}
+	for _, d := range deadlines {
+		if !listed[d.UDID] ||
+			d.Declared().InstalledOn(d.OSVersion, d.BuildVersion, d.Status.SupplementalBuild) {
+			continue
+		}
+		out.Deadlines = append(out.Deadlines, mdmDeadlineSummary{UDID: d.UDID, TargetVersion: d.TargetVersion, Deadline: d.Deadline,
+			Availability: versions.Versions.Check(d.TargetVersion, d.TargetBuild, mdmModelID(d.Status, d.DeviceInfo), time.Now())})
+	}
+	writeJSONResponse(w, out)
 }
 
 // mdmDeviceResponse is what GET /api/mdm/devices/{id} answers.
@@ -234,7 +283,8 @@ type mdmCommandRequest struct {
 	// RequestType is one of DeviceInformation, SecurityInfo,
 	// InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile,
 	// ScheduleOSUpdateScan, AvailableOSUpdates, OSUpdateStatus,
-	// ScheduleOSUpdate, RestartDevice, DeviceLock and EraseDevice.
+	// ScheduleOSUpdate, DeclarativeManagement, RestartDevice, DeviceLock and
+	// EraseDevice.
 	RequestType string `json:"request_type" api:"required"`
 	// UserID sends InstallProfile, RemoveProfile or ProfileList to one of
 	// the Mac's users instead of the Mac itself.
@@ -374,6 +424,19 @@ func (s *Server) handleMDMCommand(w http.ResponseWriter, r *http.Request) {
 	if info.Update {
 		if err := mdmCheckUpdate(dev, req.RequestType, &p); err != nil {
 			writeHTTPError(w, err)
+			return
+		}
+	}
+	if req.RequestType == mdm.CmdScheduleOSUpdate {
+		// Two orders about the same thing: the Mac would follow one, and the
+		// console could not say which.
+		cur, err := s.store.CurrentMDMOSUpdate(ctx, dev.UDID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if cur != nil && p.UpdateIsOS && !cur.Declared().InstalledOn(dev.OSVersion, dev.BuildVersion, dev.DDMStatus.SupplementalBuild) {
+			http.Error(w, "this Mac has a deadline to install macOS "+cur.TargetVersion+"; withdraw it before sending an update as a command", http.StatusConflict)
 			return
 		}
 	}

@@ -26,7 +26,15 @@ type category struct {
 	ops      []string // event operations the category covers; empty is all
 	products []string
 	fields   map[string]bool
+
+	// Of a log (see logs.go), whose fields are not known beforehand.
+	anyField bool
+	ids      []string // the only event IDs of the category
+	pin      string   // the field that says what kind of event it is
+	needPin  bool     // a rule has to name values of pin
 }
+
+func (c category) has(field string) bool { return c.anyField || c.fields[field] }
 
 var processFields = []FieldDoc{
 	{"Image", "process.exe", "Full path of the executable; the process name when the path could not be read before the process exited."},

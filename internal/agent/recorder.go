@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/sigma"
 )
 
 // The recorder: registry, network, DNS and logon events, endpoint half.
@@ -40,6 +42,10 @@ import (
 //	dns       Windows only: new entries in the DNS client cache, plus Sysmon
 //	          22 when present. Linux and macOS report none — seeing queries
 //	          there needs eBPF or a packet tap the agent does not carry.
+//	log       events of Windows event logs and of auditd and the system
+//	          log on Linux, but only those that a detection rule the server
+//	          sent matches; without such rules no log is opened
+//	          (logfollow.go).
 //
 // The batch carries which mechanism produced each kind, so an empty feed
 // is read correctly.
@@ -47,13 +53,23 @@ const (
 	recorderFlushInterval = 5 * time.Second
 	recorderPollInterval  = 5 * time.Second
 	maxRecorderPerBatch   = 200
+
+	// Log events carry whole script blocks, so they have limits of their own,
+	// per flush interval, and leave early when a message gets large.
+	maxLogEvents   = 200
+	maxLogBytes    = 2 << 20
+	logMessageSize = 400 << 10
 )
 
 type recorder struct {
-	agent      *Agent
-	events     chan proto.RecorderEvent
-	pending    map[string]*proto.RecorderEvent
-	order      []string
+	agent   *Agent
+	events  chan proto.RecorderEvent
+	pending map[string]*proto.RecorderEvent
+	order   []string
+	// others is how many of pending are not log events. logEvents and logBytes
+	// count those since the last tick, logPending the bytes not yet sent.
+	others, logEvents, logBytes, logPending int
+
 	suppressed int
 	// suppressedByKind splits suppressed by event kind, so the server can
 	// book a DNS or registry storm under its own kind (#123).
@@ -74,6 +90,7 @@ func (a *Agent) runRecorder(ctx context.Context) {
 	}
 	go r.networkLoop(ctx)
 	startRecorderPlatform(ctx, r)
+	go r.followLogs(ctx)
 	a.logger.Info("recorder started", "sources", r.sourceSnapshot())
 	flush := time.NewTicker(recorderFlushInterval)
 	defer flush.Stop()
@@ -83,8 +100,12 @@ func (a *Agent) runRecorder(ctx context.Context) {
 			return
 		case ev := <-r.events:
 			r.record(ev)
+			if r.logPending >= logMessageSize {
+				r.flush(ctx)
+			}
 		case <-flush.C:
 			r.flush(ctx)
+			r.logEvents, r.logBytes = 0, 0
 		}
 	}
 }
@@ -121,26 +142,47 @@ func (r *recorder) emit(ev proto.RecorderEvent) {
 
 // countSuppressed counts one event dropped, under the lock emit's
 // producers share with flush.
-func (r *recorder) countSuppressed(kind string) {
+func (r *recorder) countSuppressed(kind string) { r.countSuppressedN(kind, 1) }
+
+func (r *recorder) countSuppressedN(kind string, n int) {
 	r.sourcesMu.Lock()
 	defer r.sourcesMu.Unlock()
-	r.suppressed++
+	r.suppressed += n
 	if r.suppressedByKind == nil {
 		r.suppressedByKind = map[string]int{}
 	}
-	r.suppressedByKind[kind]++
+	r.suppressedByKind[kind] += n
 }
 
 func (r *recorder) record(ev proto.RecorderEvent) {
 	key := ev.Kind + "\x00" + ev.Summary + "\x00" + ev.Process + "\x00" + ev.User
+	size := 0
+	if ev.Kind == sigma.KindLog {
+		// Sizes are of the JSON, which is up to six times the text.
+		fields, _ := json.Marshal(ev.Fields)
+		size = len(fields)
+		sum := sha256.Sum256(fields)
+		key += "\x00" + string(sum[:])
+	}
 	if existing, ok := r.pending[key]; ok {
 		existing.Count++
 		existing.At = ev.At
 		return
 	}
-	if len(r.pending) >= maxRecorderPerBatch {
-		r.countSuppressed(ev.Kind)
-		return
+	if ev.Kind == sigma.KindLog {
+		if r.logEvents >= maxLogEvents || r.logBytes+size > maxLogBytes {
+			r.countSuppressed(ev.Kind)
+			return
+		}
+		r.logEvents++
+		r.logBytes += size
+		r.logPending += size
+	} else {
+		if r.others >= maxRecorderPerBatch {
+			r.countSuppressed(ev.Kind)
+			return
+		}
+		r.others++
 	}
 	ev.Count = 1
 	r.pending[key] = &ev
@@ -166,6 +208,7 @@ func (r *recorder) flush(ctx context.Context) {
 	batch := proto.RecorderBatch{AgentID: r.agent.agentID, Events: events, Suppressed: suppressed, SuppressedByKind: byKind, Sources: r.sourceSnapshot(), Since: r.since, Until: time.Now().UTC()}
 	r.pending = map[string]*proto.RecorderEvent{}
 	r.order = nil
+	r.others, r.logPending = 0, 0
 	r.since = batch.Until
 	payload, err := json.Marshal(batch)
 	if err != nil {

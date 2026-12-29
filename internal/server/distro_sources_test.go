@@ -35,8 +35,8 @@ func TestDistroPackages(t *testing.T) {
 		{Name: "kernel-headers", Version: "5.14.0-1.el9", Source: "kernel", SourceVersion: "5.14.0-1.el9"},
 		{Name: "", Version: "1"}, {Name: "x"},
 	}
-	rhel := distroSourceOf("redhat", "9.4")
-	packages, reason := distroPackages(rhel, apps)
+	rhel := distroSourceOf("redhat", "9.4", "amd64")
+	packages, reason, others := distroPackages(rhel, apps)
 	got := map[string]distroPackage{}
 	for _, p := range packages {
 		got[p.name] = p
@@ -46,6 +46,9 @@ func TestDistroPackages(t *testing.T) {
 	}
 	if !strings.Contains(reason, "1 of its packages") {
 		t.Errorf("a package of an unknown module stream is left out without a word: %q", reason)
+	}
+	if others != "1 installed package is not matched, because no source covers the vendor: Docker (docker-ce)." {
+		t.Errorf("another vendor's package is left out without a word: %q", others)
 	}
 	// Red Hat files by the installed package, Rocky by either, SUSE by source.
 	names := func(d distroSource) string {
@@ -57,7 +60,7 @@ func TestDistroPackages(t *testing.T) {
 		return strings.Join(slices.Compact(out), " ")
 	}
 	for platform, want := range map[[2]string]string{{"redhat", "9.4"}: "openssl-libs", {"rocky", "9.4"}: "openssl openssl-libs", {"opensuse-leap", "15.6"}: "openssl"} {
-		if got := names(distroSourceOf(platform[0], platform[1])); got != want {
+		if got := names(distroSourceOf(platform[0], platform[1], "amd64")); got != want {
 			t.Errorf("%v is asked about %q, want %q", platform, got, want)
 		}
 	}
@@ -315,7 +318,7 @@ func TestVulnScanOfRPMHosts(t *testing.T) {
 	}
 	for id, want := range map[string][2]string{
 		rhel: {"high", ""}, rocky: {"high", ""}, eus: {"medium", ""}, covered: {"no vulnerabilities", ""},
-		oldAgent: {"not scanned", "agent 1.13.0"}, centos: {"not scanned", "do not cover"}, debian: {"not scanned", "do not cover"}, amazon: {"not scanned", "could not be fetched"},
+		oldAgent: {"not scanned", "agent 1.13.0"}, centos: {"not scanned", "CentOS publishes no"}, debian: {"not scanned", "do not cover"}, amazon: {"not scanned", "have not been fetched"},
 	} {
 		if got := unmatched[id]; level[id] != want[0] || (want[1] == "") != (got == "") || !strings.Contains(got, want[1]) {
 			t.Errorf("level %q, unmatched %q, want %v", level[id], got, want)
@@ -419,6 +422,17 @@ func TestNewImageFindings(t *testing.T) {
 	pending := image("a", "f", "", true, 1, "new:1")
 	pending.Content.MatchedAt = nil
 	step("not looked up yet", "", open, pending)
+
+	// EPEL's come from a source of their own, which may answer later.
+	epel := []store.OpenImageVulnerability{{ContentID: 1, PackageName: "htop", VulnID: "FEDORA-EPEL-2026-aaaaaaaaaa", Severity: "high"}}
+	waiting := image("a", "9", "", true, 1, "epel:1")
+	waiting.Content.EPELUnmatched = "not fetched"
+	step("without EPEL's advisories", "V-1 epel:1", open, waiting)
+	step("with them", "", append(slices.Clone(open), epel...), image("a", "9", "", true, 1, "epel:1"))
+	delete(seen, store.VulnAlertKey{AgentID: "app:2", VulnID: store.AlertMatchedEPEL})
+	delete(seen, store.VulnAlertKey{AgentID: "sha256:" + strings.Repeat("a", 64), VulnID: store.AlertMatchedEPEL})
+	step("an image known before EPEL was matched", "", epel, image("a", "a", "", true, 1, "app:2"))
+	step("a new image with one", "FEDORA-EPEL-2026-aaaaaaaaaa fresh:1", epel, image("a", "8", "", true, 1, "fresh:1"))
 
 	ev := vulnDigests([]vulnFinding{{AgentVulnRow: store.AgentVulnRow{AgentID: "x", Hostname: "app:1", PackageName: "openssl", VulnID: "CVE-2026-1"}, Tier: "warning"}}, digestImages)
 	if len(ev) != 1 || ev[0].Title != "1 new high vulnerability in 1 container image" || ev[0].Link != "/containers" || ev[0].Body != "- CVE-2026-1 in openssl in image app:1" || ev[0].Detail["images"] != 1 {

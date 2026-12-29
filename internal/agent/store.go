@@ -153,6 +153,25 @@ func (s *Store) SaveWatchConfig(raw []byte) error {
 	})
 }
 
+// LoadLogFollow returns the event-log rules the server last pushed.
+func (s *Store) LoadLogFollow() ([]byte, error) {
+	var out []byte
+	err := s.db.View(func(tx *bolt.Tx) error {
+		if v := tx.Bucket(metaBucket).Get([]byte("log_follow")); v != nil {
+			out = append([]byte(nil), v...)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// SaveLogFollow persists pushed event-log rules so they survive a restart.
+func (s *Store) SaveLogFollow(raw []byte) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(metaBucket).Put([]byte("log_follow"), raw)
+	})
+}
+
 // LoadBranding returns the last Self Service branding the server sent.
 func (s *Store) LoadBranding() ([]byte, error) {
 	var out []byte

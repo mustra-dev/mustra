@@ -98,7 +98,7 @@ func TestLiveNativeCollectors(t *testing.T) {
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) && got == 0 {
 		if sub.wait(ctx, 2*time.Second) {
-			evs, err := sub.drain(500)
+			evs, _, err := sub.drain(500)
 			if err != nil {
 				t.Error(err)
 			}
@@ -145,7 +145,7 @@ func TestLiveRecorderCost(t *testing.T) {
 	known := map[dnsCacheKey]bool{}
 	for time.Now().Before(end) {
 		if sub.wait(context.Background(), time.Second) {
-			evs, _ := sub.drain(500)
+			evs, _, _ := sub.drain(500)
 			events += len(evs)
 		}
 		if time.Now().After(nextDNS) {

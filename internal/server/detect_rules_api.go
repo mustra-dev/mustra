@@ -57,7 +57,13 @@ type listDetectionRulesResponse struct {
 	// SigmaCategories is the documented mapping of Sigma logsource
 	// categories and field names onto mustra's events.
 	SigmaCategories []sigma.CategoryDoc `json:"sigma_categories"`
-	YaraLimits      yaraLimitsInfo      `json:"yara_limits"`
+	// SigmaServices are the event logs that Sigma rules can be about, by
+	// logsource service or category. Their events keep the field names of
+	// the log.
+	SigmaServices []sigma.ServiceDoc `json:"sigma_services"`
+	// LogRules says how far the rules about event logs have got.
+	LogRules   logRulesStatus `json:"log_rules"`
+	YaraLimits yaraLimitsInfo `json:"yara_limits"`
 }
 
 func (s *Server) handleListDetectionRules(w http.ResponseWriter, r *http.Request) {
@@ -71,7 +77,8 @@ func (s *Server) handleListDetectionRules(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, listDetectionRulesResponse{Rules: list, SigmaCategories: sigma.Categories, YaraLimits: yaraLimits})
+	writeJSONResponse(w, listDetectionRulesResponse{Rules: list, SigmaCategories: sigma.Categories,
+		SigmaServices: sigma.Services, LogRules: s.logRulesStatus(r.Context(), list), YaraLimits: yaraLimits})
 }
 
 // validateRulesRequest is the body of POST /api/hunt/rules/validate.
@@ -460,6 +467,9 @@ func (s *Server) handleTestRules(w http.ResponseWriter, r *http.Request) {
 		if len(req.Event) > 0 {
 			for _, sr := range rules {
 				matched := slices.ContainsFunc(sr.Parts(), func(p *sigma.Rule) bool {
+					if p.Kind == sigma.KindLog {
+						return p.Match(p.Sample(req.Event))
+					}
 					return p.Match(sigma.Event{Kind: p.Kind, Op: firstOp(p), Fields: req.Event})
 				})
 				switch {
@@ -555,7 +565,9 @@ func (s *Server) sigmaRecent(ctx context.Context, rules []*sigma.Rule) (int, []s
 		default:
 			evs, _ := s.store.ListRecorderEvents(ctx, kind, "", "", false, 1000)
 			for _, e := range evs {
-				if ev, ok := recorderSigmaEvent(e.Kind, e.Fields); ok {
+				if e.Kind == sigma.KindLog {
+					add(sigma.Event{Kind: e.Kind, Op: e.Op, Fields: e.Fields}, e.AgentID, e.Hostname, e.At, e.Summary, e.Count)
+				} else if ev, ok := recorderSigmaEvent(e.Kind, e.Fields); ok {
 					add(ev, e.AgentID, e.Hostname, e.At, e.Summary, e.Count)
 				}
 			}
@@ -798,13 +810,20 @@ func resolveYaraScanCancel(s *Server, r *http.Request, _ []byte) (endpointAction
 }
 
 // resolveRuleSave: a YARA rule that scans on change runs unattended on
-// every endpoint that reports a file event, so saving one is checked
+// every endpoint that reports a file event, and a Sigma rule about event logs
+// has every endpoint send what it matches there, so saving one is checked
 // against the whole fleet; any other rule reaches no endpoint.
 func resolveRuleSave(s *Server, _ *http.Request, body []byte) (endpointAction, error) {
 	var b struct {
-		ScanOnChange bool `json:"scan_on_change"`
+		ScanOnChange bool   `json:"scan_on_change"`
+		Text         string `json:"text"`   // of an import
+		Source       string `json:"source"` // of an update
 	}
 	_ = json.Unmarshal(body, &b)
+	rules, _ := sigma.Parse(b.Text + "\n---\n" + b.Source)
+	if slices.ContainsFunc(rules, func(r *sigma.Rule) bool { return slices.Contains(r.Kinds(), sigma.KindLog) }) {
+		return endpointAction{Fleet: s.allAgentIDs, Summary: "Sigma rule reading endpoints' event logs"}, nil
+	}
 	if !b.ScanOnChange {
 		return endpointAction{}, nil
 	}

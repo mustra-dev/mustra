@@ -90,8 +90,20 @@ For `{"services":[{"name":"example","memory":{"mb":128}}]}`, choose row path
 `memory_mb` to `memory.mb`. Dotted paths support numeric array indexes. JSON
 Pointer paths such as `/memory/mb` handle literal dots in property names;
 `~1` escapes slash and `~0` escapes tilde. `$` selects the row itself. An array
-of scalar values maps to a single `value` field. Multiple nested arrays are not
-expanded automatically; select one row collection or reshape them in the script.
+of scalar values maps to a single `value` field.
+
+**Arrays inside arrays.** Write `[]` after each array the row path goes through.
+For `{"site":"east","hosts":[{"name":"web1","disks":[{"dev":"sda"}]}]}`, the row
+path `hosts[].disks[]` gives a row for each disk of each host. A field path that
+starts with `../` begins one level above the row, and each further `../` one more:
+map `host` to `../name` and `site` to `../../site`. An element without the inner
+array gives no rows. If the rows are plain values, map the field that takes the
+value to `$`. Only arrays inside one another can be named, so two arrays side by
+side are never multiplied with each other; use two sensors, or reshape them in the
+script. In a JSON Pointer `[]` has no meaning.
+
+The server applies these paths, so they work with every agent, except in the
+checks of a software package, which agents evaluate themselves from 1.14.0 on.
 
 Missing properties become null, additional properties are ignored, and objects
 or arrays cannot silently become scalar strings. JSON must carry declared

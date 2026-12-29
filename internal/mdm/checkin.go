@@ -21,6 +21,10 @@ const (
 	// channel only, and neither carries a Topic.
 	MsgSetBootstrapToken = "SetBootstrapToken"
 	MsgGetBootstrapToken = "GetBootstrapToken"
+
+	// checkin/declarativemanagement.yaml, on the device channel only; no
+	// Topic either. See declarative.go.
+	MsgDeclarativeManagement = "DeclarativeManagement"
 )
 
 // MaxBootstrapTokenBytes bounds an escrowed token. Apple documents no size;
@@ -52,6 +56,11 @@ type CheckinMessage struct {
 
 	// SetBootstrapToken. Missing or empty asks the server to forget it.
 	BootstrapToken []byte `plist:"BootstrapToken"`
+
+	// DeclarativeManagement: what the Mac asks for or sends, and, for a
+	// status report, its JSON.
+	Endpoint string `plist:"Endpoint"`
+	Data     []byte `plist:"Data"`
 
 	// The user channel: which local user a TokenUpdate or CheckOut is about.
 	UserID        string `plist:"UserID"`
@@ -96,7 +105,7 @@ func ParseCheckin(body []byte) (*CheckinMessage, error) {
 		return nil, err
 	}
 	switch m.MessageType {
-	case MsgAuthenticate, MsgTokenUpdate, MsgCheckOut, MsgSetBootstrapToken, MsgGetBootstrapToken:
+	case MsgAuthenticate, MsgTokenUpdate, MsgCheckOut, MsgSetBootstrapToken, MsgGetBootstrapToken, MsgDeclarativeManagement:
 	case MsgUserAuthenticate:
 		return &m, ErrUserChannel
 	case "":
@@ -126,6 +135,14 @@ func ParseCheckin(body []byte) (*CheckinMessage, error) {
 	}
 	if m.MessageType == MsgTokenUpdate && (len(m.Token) == 0 || m.PushMagic == "") {
 		return nil, errors.New("TokenUpdate without Token and PushMagic")
+	}
+	if m.MessageType == MsgDeclarativeManagement {
+		if _, _, _, err := SplitEndpoint(m.Endpoint); err != nil {
+			return nil, err
+		}
+		if len(m.Data) > MaxStatusBytes {
+			return nil, errors.New("the status report is too large")
+		}
 	}
 	return &m, nil
 }

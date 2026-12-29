@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/server/rpmadv"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -145,6 +146,8 @@ type imageLookup struct {
 	// unmatched why some of them cannot be.
 	osPackages bool
 	unmatched  string
+	others     string // packages of vendors that nothing covers
+	prepared   []distroPackage
 	packages   []imageLookupPackage
 }
 
@@ -156,15 +159,14 @@ type imageLookupPackage struct {
 }
 
 func lookupImage(c store.ContainerImageContent) imageLookup {
-	l := imageLookup{contentID: c.ID, source: distroSourceOf(c.OSID, c.OSVersion), osPackages: len(c.Packages) > 0}
-	if l.source.release != "" {
+	l := imageLookup{contentID: c.ID, source: distroSourceOf(c.OSID, c.OSVersion, ""), osPackages: len(c.Packages) > 0}
+	if l.source.release != "" || l.source.epel != "" {
 		apps := make([]proto.InstalledApp, 0, len(c.Packages))
 		for _, p := range c.Packages {
 			apps = append(apps, proto.InstalledApp{Name: p.Name, Version: p.Version, Source: p.Source, SourceVersion: p.SourceVersion, Module: p.Module, Publisher: p.Vendor})
 		}
-		var packages []distroPackage
-		packages, l.unmatched = distroPackages(l.source, apps)
-		for _, p := range packages {
+		l.prepared, l.unmatched, l.others = distroPackages(l.source, apps)
+		for _, p := range l.prepared {
 			of := &p
 			if !l.source.rpm && !l.source.binary {
 				of = nil
@@ -189,7 +191,7 @@ func (s *Server) recordImageFindings(ctx context.Context, lookups []imageLookup,
 		found := []store.ImageVulnerability{}
 		seen := map[[3]string]bool{}
 		for _, p := range l.packages {
-			if p.ecosystem == "" && !covered[l.source.release] {
+			if p.ecosystem == "" && !coveredKey(covered, l.source, p.key) {
 				continue
 			}
 			for _, id := range idsByKey[p.key] {
@@ -212,12 +214,16 @@ func (s *Server) recordImageFindings(ctx context.Context, lookups []imageLookup,
 		}
 		unmatched := l.osPackages && !covered[l.source.release]
 		reason := l.unmatched
-		if unmatched && l.source.amazon {
+		if unmatched && (l.source.centos || rpmadv.Has(l.source.release)) {
 			reason = uncoveredReason(l.source)
 		} else if unmatched {
 			reason = "" // imageCoverage names the distribution
 		}
-		if err := s.store.ReplaceImageVulnerabilities(ctx, l.contentID, unmatched, reason, found); err != nil {
+		match := store.ImageMatch{PackagesUnmatched: unmatched, UnmatchedReason: reason, EPELUnmatched: epelUnmatched(l.prepared, covered), OtherVendors: l.others}
+		if note := s.feedNotes(l.source, l.prepared); note != "" && !unmatched {
+			match.UnmatchedReason = strings.TrimSpace(reason + " " + note)
+		}
+		if err := s.store.ReplaceImageVulnerabilities(ctx, l.contentID, match, found); err != nil {
 			s.logger.Warn("storing container image vulnerabilities failed", "content", l.contentID, "error", err)
 		}
 	}
@@ -340,6 +346,11 @@ func imageCoverage(im store.ContainerImage, support osSupport) (string, []string
 	} else if c.PackagesUnmatched {
 		name := cmp.Or(c.OSName, strings.TrimSpace(c.OSID+" "+c.OSVersion), "its distribution")
 		notes = append(notes, "Its distribution packages are not matched: the vulnerability sources do not cover "+name+".")
+	}
+	for _, n := range []string{c.EPELUnmatched, c.OtherVendors} {
+		if n != "" {
+			notes = append(notes, n)
+		}
 	}
 	if support.Ended {
 		// Its advisories stop, which looks like nothing new being found.

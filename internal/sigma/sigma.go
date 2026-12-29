@@ -3,7 +3,8 @@
 // registry recorder events).
 //
 // Supported: one rule per YAML document (several documents per file,
-// separated by ---); logsource categories listed in Categories; detection
+// separated by ---); logsource categories listed in Categories and the event
+// logs listed in Services; detection
 // search identifiers that are a map (fields ANDed), a list of maps (ORed)
 // or a list of keywords; values that are strings (with * and ? wildcards
 // and \ escapes), numbers, booleans and null, or lists of them (ORed, or
@@ -19,7 +20,8 @@
 //
 // Refused with a line and column: near and the other aggregations, upper
 // limits on a count, correlations of correlations, conditions that are an
-// expression over rules, collection (action: global) documents, logsource services or categories mustra does not collect, and fields
+// expression over rules, collection (action: global) documents, logsource
+// services or categories mustra does not collect, and fields
 // its events do not carry. Matching is case-insensitive unless |cased is
 // given; re is case-sensitive unless |i is given; a regular expression is
 // Go's RE2.
@@ -63,6 +65,14 @@ type Logsource struct {
 	Service  string `json:"service,omitempty"`
 }
 
+// String is the category, or product/service.
+func (l Logsource) String() string {
+	if l.Service == "" {
+		return l.Category
+	}
+	return l.Product + "/" + l.Service
+}
+
 // Rule is one compiled Sigma rule.
 type Rule struct {
 	Title       string
@@ -90,6 +100,9 @@ type Rule struct {
 	searches map[string]search
 	name     string  // what correlations call it, besides its ID
 	parts    []*Rule // of a correlation: the rules whose events it counts
+	cat      category
+	ids      []string // of a log category: its events
+	pins     []string // of a log: the event IDs that can match; see setPins
 }
 
 // Parts are the rules that match single events: the rule itself, or the
@@ -134,6 +147,9 @@ func (r *Rule) Match(ev Event) bool {
 		return false
 	}
 	if len(r.ops) > 0 && !contains(r.ops, ev.Op) {
+		return false
+	}
+	if len(r.ids) > 0 && !contains(r.ids, ev.Fields["EventID"]) {
 		return false
 	}
 	if r.product != "" && ev.OS != "" {
@@ -341,7 +357,7 @@ func parseDoc(src string, lineOffset int) (r *Rule, corr *correlation, err *Erro
 }
 
 func (p *docParser) logsource(r *Rule, ls *yaml.Node) {
-	var catNode, prodNode *yaml.Node
+	var catNode, prodNode, svcNode *yaml.Node
 	for i := 0; i+1 < len(ls.Content); i += 2 {
 		k, v := ls.Content[i], ls.Content[i+1]
 		switch k.Value {
@@ -350,24 +366,30 @@ func (p *docParser) logsource(r *Rule, ls *yaml.Node) {
 		case "product":
 			r.Logsource.Product, prodNode = strings.ToLower(v.Value), v
 		case "service":
-			r.Logsource.Service = v.Value
-			p.fail(v, "logsource service %q is a log mustra does not collect; mustra evaluates rules on these categories: %s", v.Value, categoryList())
+			r.Logsource.Service, svcNode = strings.ToLower(v.Value), v
 		case "definition":
 		default:
 			p.fail(k, "unknown logsource key %q", k.Value)
 		}
 	}
-	if catNode == nil {
-		p.fail(ls, "logsource needs a category; mustra evaluates rules on: %s", categoryList())
-	}
 	cat, ok := categories[r.Logsource.Category]
-	if !ok {
+	switch {
+	case catNode != nil && svcNode != nil:
+		p.fail(svcNode, "give a category or a service, not both")
+	case svcNode != nil:
+		cat = p.service(svcNode, r.Logsource.Product)
+	case catNode == nil:
+		p.fail(ls, "logsource needs a category or a service; mustra evaluates rules on: %s", categoryList())
+	case !ok:
 		p.fail(catNode, "mustra does not collect logsource category %q; it evaluates rules on: %s", catNode.Value, categoryList())
 	}
 	switch r.Logsource.Product {
 	case "":
 		if len(cat.products) == 1 {
 			r.product = cat.products[0]
+			if svcNode != nil {
+				r.Logsource.Product = r.product
+			}
 		}
 	case "windows", "linux", "macos":
 		if !contains(cat.products, r.Logsource.Product) {
@@ -377,7 +399,7 @@ func (p *docParser) logsource(r *Rule, ls *yaml.Node) {
 	default:
 		p.fail(prodNode, "product %q is not an operating system mustra manages (windows, linux, macos)", prodNode.Value)
 	}
-	r.Kind, r.ops = cat.kind, cat.ops
+	r.Kind, r.ops, r.cat = cat.kind, cat.ops, cat
 }
 
 func categoryList() string {
@@ -393,14 +415,16 @@ func categoryList() string {
 
 // search is one named search identifier: an OR of AND-groups, or keywords.
 type search struct {
-	groups   [][]fieldMatcher
-	keywords []valueMatcher
+	groups      [][]fieldMatcher
+	keywords    []valueMatcher
+	allKeywords bool // every keyword has to be there, not only one
 }
 
 type fieldMatcher struct {
 	field  string
 	all    bool
 	values []valueMatcher
+	pins   []string // see logs.go
 }
 
 type valueMatcher func(v string, present bool) bool
@@ -408,13 +432,18 @@ type valueMatcher func(v string, present bool) bool
 func (s search) eval(fields map[string]string) bool {
 	if len(s.keywords) > 0 {
 		for _, kw := range s.keywords {
+			found := false
 			for _, v := range fields {
 				if kw(v, true) {
-					return true
+					found = true
+					break
 				}
 			}
+			if found != s.allKeywords {
+				return found
+			}
 		}
-		return false
+		return s.allKeywords
 	}
 	for _, g := range s.groups {
 		ok := true
@@ -456,7 +485,7 @@ func (p *docParser) detection(r *Rule, det *yaml.Node) {
 	r.searches = map[string]search{}
 	var condNode, timeNode *yaml.Node
 	fieldsUsed := map[string]bool{}
-	cat := categories[r.Logsource.Category]
+	cat := r.cat
 	for i := 0; i+1 < len(det.Content); i += 2 {
 		k, v := det.Content[i], det.Content[i+1]
 		switch k.Value {
@@ -504,6 +533,7 @@ func (p *docParser) detection(r *Rule, det *yaml.Node) {
 	} else {
 		r.cond = &cOr{xs: conds}
 	}
+	p.setPins(r, cat, condNode)
 	for f := range fieldsUsed {
 		r.Fields = append(r.Fields, f)
 	}
@@ -513,22 +543,20 @@ func (p *docParser) detection(r *Rule, det *yaml.Node) {
 func (p *docParser) search(n *yaml.Node, cat category, used map[string]bool) search {
 	switch n.Kind {
 	case yaml.MappingNode:
+		// The key '|all' has no field name: keywords that must all be there.
+		if len(n.Content) == 2 && n.Content[0].Value == "|all" {
+			if n.Content[1].Kind != yaml.SequenceNode || len(n.Content[1].Content) == 0 {
+				p.fail(n.Content[1], "|all needs a list of keywords")
+			}
+			return search{keywords: p.keywords(n.Content[1]), allKeywords: true}
+		}
 		return search{groups: [][]fieldMatcher{p.group(n, cat, used)}}
 	case yaml.SequenceNode:
 		if len(n.Content) == 0 {
 			p.fail(n, "an empty list matches nothing")
 		}
 		if n.Content[0].Kind == yaml.ScalarNode {
-			var s search
-			for _, item := range n.Content {
-				if item.Kind != yaml.ScalarNode {
-					p.fail(item, "a keyword list cannot mix keywords and field maps")
-				}
-				// A keyword is a substring of any field, as it would be
-				// of the raw log line Sigma assumes.
-				s.keywords = append(s.keywords, p.value(item, "contains", nil, false, "")...)
-			}
-			return s
+			return search{keywords: p.keywords(n)}
 		}
 		var s search
 		for _, item := range n.Content {
@@ -543,6 +571,19 @@ func (p *docParser) search(n *yaml.Node, cat category, used map[string]bool) sea
 	return search{}
 }
 
+// keywords are substrings of any field, as they would be of the raw log line
+// Sigma assumes.
+func (p *docParser) keywords(list *yaml.Node) []valueMatcher {
+	var out []valueMatcher
+	for _, item := range list.Content {
+		if item.Kind != yaml.ScalarNode {
+			p.fail(item, "a keyword list cannot mix keywords and field maps")
+		}
+		out = append(out, p.value(item, "contains", nil, false, "")...)
+	}
+	return out
+}
+
 func (p *docParser) group(n *yaml.Node, cat category, used map[string]bool) []fieldMatcher {
 	var out []fieldMatcher
 	for i := 0; i+1 < len(n.Content); i += 2 {
@@ -550,9 +591,9 @@ func (p *docParser) group(n *yaml.Node, cat category, used map[string]bool) []fi
 		parts := strings.Split(k.Value, "|")
 		field := parts[0]
 		if field == "" {
-			p.fail(k, "keyword searches with modifiers are not supported; name a field")
+			p.fail(k, "the only modifier for keywords is |all, alone in its search identifier; otherwise name a field")
 		}
-		if !cat.fields[field] {
+		if !cat.has(field) {
 			known := make([]string, 0, len(cat.fields))
 			for f := range cat.fields {
 				known = append(known, f)
@@ -569,6 +610,7 @@ func (p *docParser) group(n *yaml.Node, cat category, used map[string]bool) []fi
 			}
 		}
 		fm.values = p.values(v, mods, true, k)
+		fm.pins = pinned(cat, field, mods, v)
 		out = append(out, fm)
 	}
 	if len(out) == 0 {
@@ -890,6 +932,7 @@ func globMatcher(v, compare string, cased, literal bool) valueMatcher {
 
 type cnode interface {
 	eval(map[string]search, map[string]string) bool
+	pins(map[string]search) ([]string, bool) // see logs.go
 }
 
 type cRef struct{ name string }

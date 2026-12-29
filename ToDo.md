@@ -18,7 +18,8 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Software bill of materials
 
-- [ ] Match packages of the distributions left out so far: Amazon Linux 2 (support ended 2026-06-30, and its advisories are spread over dozens of repositories), CentOS, Fedora and Oracle Linux (not in OSV), and packages from EPEL and other vendors' repositories on Red Hat-like hosts. They are marked as not matched, except single packages of other vendors, which are left out silently.
+- [ ] Match packages of the distributions left out so far, which are marked as not matched: Amazon Linux 2 (support ended 2026-06-30, and its advisories are spread over dozens of repositories) and CentOS Stream (publishes no advisories; nothing states fixed versions for its own builds). Packages of other vendors (Docker, Microsoft, …) are named but not matched.
+- [ ] Report the architecture of container images. Oracle Linux images are matched with the x86_64 advisories; for a few module packages the arm64 build has another number.
 - [ ] Run a live scan on real Windows and macOS endpoints (default roots, background priority, the network-drive check); only Linux was exercised end to end.
 - [ ] Check on real Windows and macOS endpoints that the copies the operating system manages are recognised (TrustedInstaller's files, the sealed system volume).
 
@@ -31,7 +32,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Managed, version-pinned third-party Python dependencies.
 - [ ] Python/WQL/Batch autocomplete where useful and reliable.
-- [ ] Explicit transformations for multiple nested JSON arrays; avoid implicit Cartesian products that change the meaning of records and targeting.
 - [ ] Evaluate remote WMI and event subscriptions separately from finite local inventory queries; they need distinct authorization and lifecycle semantics.
 
 ## Reveal
@@ -116,10 +116,9 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
   which some old signing tools wrote, are not read either.
 - [ ] YARA scans of process memory on macOS, which need a debugger entitlement. The Windows scan has
   only been compiled: run it on a real machine, also next to security software.
-- [ ] Sigma counts and temporal correlations across endpoints, and correlations of correlations; not
-  offered or refused today.
-- [ ] Sigma logsources by `service` (auditd, sysmon, Windows Security) once the agent collects
-  those logs.
+- [ ] Sigma event counts and temporal correlations across endpoints (counting different endpoints
+  works), and correlations of correlations; not offered or refused today.
+- [ ] Sigma rules on macOS logs. Windows analytic and debug channels cannot be subscribed to.
 - [ ] Measure a YARA scan's background state on a real Mac: it uses the documented per-thread
   setpriority call, and has only been compiled.
 
@@ -141,12 +140,11 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 - [ ] iOS and iPadOS: their commands, supervision, Lost Mode, the unlock token (TokenUpdate's `UnlockToken`, not stored today) and ClearPasscode.
 - [ ] Automated Device Enrollment through Apple Business Manager (the DEP API, its OAuth token, assigning profiles, `AwaitingConfiguration` and `DeviceConfigured`).
-- [ ] Declarative device management (the `DeclarativeManagement` check-in is refused today) and status channel reporting.
+- [ ] More of declarative device management, which today does macOS update deadlines and update settings: a standing policy for a computer group, which also reaches Macs that join later, other declarations (passcode, configuration profiles as declarations), the update settings left out (background security improvements, standard users, beta programs), and the user channel.
 - [ ] Apps and books from Apple Business Manager (VPP): the content token, licences, `InstallApplication`.
 - [ ] Android Enterprise and ChromeOS management.
-- [ ] macOS updates through this MDM on macOS 27 and later: Apple removed the update commands there, and its replacement (`com.apple.configuration.softwareupdate.enforcement.specific`) needs declarative device management first.
 - [ ] Network and mobile accounts in the macOS user channel: `UserAuthenticate` answers 410, because mustra has no directory to check their password against.
-- [ ] Test against a real Mac and Apple's real APNs, identity renewal, the bootstrap token, macOS updates, the user channel and moving to a new MDM CA above all: it was all tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
+- [ ] Test against a real Mac and Apple's real APNs, identity renewal, the bootstrap token, macOS updates by command and by deadline, and the update settings (declarative management), the user channel and moving to a new MDM CA above all: it was all tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
 
 ## Network surveys (Discover)
 
