@@ -718,6 +718,7 @@ const (
 		"custom_patterns": [],
 		"min_matches": 3,
 		"require_pairs": [],
+		"pattern_groups": [],
 		"interval_hours": 24,
 		"snippets": false,
 		"created_by": "jdoe",
@@ -6027,6 +6028,16 @@ var respExamples = map[string]string{
 	// The numbers are taken from the findings and scans below. rules
 	// counts the two rules, not the quick search; endpoints_scanned
 	// leaves out build-mac-02, whose scan never started.
+	// Every file still in quarantine, and the latest other actions, newest
+	// first.
+	"GET /api/reveal/file-actions": `{
+		"actions": [
+			{"id": "act-2c8e4a0f6b1d43e7a9c5f0b2d8e6a4c1", "run_id": "run-7e1b5d9f3a2c48e0b6d4a8f2c0e1b9d3", "agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "action": "quarantine", "path": "C:\\Users\\asmith\\Documents\\aws-setup.txt", "sha256": "b81d4f7a0c3e6925d8b1f4a7e0c3d6992f5b8e1a4d7c0f3b6a9e2d5c8f1b4e70", "file_id": "rq-5a9c1e7f3b0d42e8a6c4f2b8d0e6a3c1", "state": "done", "detail": "moved to C:\\ProgramData\\mustra\\reveal-quarantine\\rq-5a9c1e7f3b0d42e8a6c4f2b8d0e6a3c1", "requested_by": "jdoe", "requested_at": "2026-10-20T09:02:11Z", "finished_at": "2026-10-20T09:02:12Z", "in_quarantine": true}
+		]
+	}`,
+	// Accepted by the endpoint, which reports the outcome when it is done.
+	"POST /api/agents/{id}/reveal/files": `{"id": "act-6d0f4b8a2c1e49e3b7a5c9d1f3e8b0a2", "run_id": "run-1b5e9d3f7a0c42e8a6d4b2f8c0e6a1d7", "state": "delivered", "message": "notification shown"}`,
+	"PUT /api/agents/{id}/reveal/label":  `{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "path": "/srv/finance/exports/settlements-2026-09.csv", "sha256": "3f0a9c5e7b1d2846a0c4e8f2b6d9a1c37e5b0d4f8a2c6e1b9d3f7a5c0e4b8d26", "label": "accepted", "note": "Needed until the audit ends", "set_by": "jdoe", "set_at": "2026-10-05T08:31:10Z"}`,
 	"GET /api/reveal/overview": `{
 		"endpoints": 3,
 		"pattern_names": {
@@ -6087,7 +6098,12 @@ var respExamples = map[string]string{
 				"size": 48213,
 				"modified": "2026-10-01T06:00:12Z",
 				"first_seen": "2026-10-02T03:06:58Z",
-				"last_seen": "2026-10-20T03:06:58Z"
+				"last_seen": "2026-10-20T03:06:58Z",
+				"sha256": "3f0a9c5e7b1d2846a0c4e8f2b6d9a1c37e5b0d4f8a2c6e1b9d3f7a5c0e4b8d26",
+				"label": "accepted",
+				"label_note": "Needed until the audit ends",
+				"labelled_by": "jdoe",
+				"labelled_at": "2026-10-05T08:31:10Z"
 			},
 			{
 				"rule_id": "quick-5c1a9e3f7b2d4086a4e8c0f2b6d9a1e7",
@@ -6171,6 +6187,7 @@ var respExamples = map[string]string{
 				"custom_patterns": [{"id": "quick", "name": "syslog-old.corp.example.com", "regex": "(?i)syslog-old\\.corp\\.example\\.com"}],
 				"min_matches": 1,
 				"require_pairs": [],
+				"pattern_groups": [],
 				"interval_hours": 24,
 				"snippets": true,
 				"created_by": "jdoe",
@@ -6196,6 +6213,7 @@ var respExamples = map[string]string{
 				"custom_patterns": [],
 				"min_matches": 1,
 				"require_pairs": [],
+				"pattern_groups": [],
 				"interval_hours": 24,
 				"snippets": true,
 				"created_by": "jdoe",
@@ -6217,11 +6235,11 @@ var respExamples = map[string]string{
 	// scan that ran out of time is truncated.
 	"GET /api/reveal/scans": `{
 		"scans": [
-			{"rule_id": "quick-5c1a9e3f7b2d4086a4e8c0f2b6d9a1e7", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-7b3e9d1f5a2c48e6b0d4f8a2c6e1b9d3", "dispatched_at": "2026-10-20T08:12:41Z", "started_at": "2026-10-20T08:12:41Z", "finished_at": "2026-10-20T08:12:44Z", "files_seen": 1873, "files_scanned": 212, "files_matched": 1, "skipped": 3, "truncated": false},
-			{"rule_id": "rvl-3a7c1e9f5b2d48a6c0e4f8b2d6a1c9e3", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-1e5a9c3f7b0d42e8a6c4f2b8d0e6a3c1", "dispatched_at": "2026-10-20T03:05:12Z", "started_at": "2026-10-20T03:05:13Z", "finished_at": "2026-10-20T03:06:58Z", "files_seen": 2140, "files_scanned": 311, "files_matched": 1, "skipped": 0, "truncated": false},
-			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-a5f17ac9d34a0b8dd362373426b5497f", "hostname": "build-mac-02", "scan_id": "scan-9d3f7b1e5a0c46e2b8d4a6f0c2e8b1d5", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:05Z", "finished_at": "2026-10-19T15:30:05Z", "files_seen": 0, "files_scanned": 0, "files_matched": 0, "skipped": 0, "truncated": false, "error": "not started: unknown command: reveal_scan"},
-			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "scan_id": "scan-4c8a2e6f0b3d47e1a9c5f7b1d3e0a8c2", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:07Z", "finished_at": "2026-10-19T15:45:07Z", "files_seen": 148213, "files_scanned": 39874, "files_matched": 1, "skipped": 5120, "truncated": true},
-			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-6f0b4d8a2c1e49e3b7a5c9d1f3e8b0a6", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:06Z", "finished_at": "2026-10-19T15:31:52Z", "files_seen": 9412, "files_scanned": 6050, "files_matched": 1, "skipped": 211, "truncated": false}
+			{"rule_id": "quick-5c1a9e3f7b2d4086a4e8c0f2b6d9a1e7", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-7b3e9d1f5a2c48e6b0d4f8a2c6e1b9d3", "dispatched_at": "2026-10-20T08:12:41Z", "started_at": "2026-10-20T08:12:41Z", "finished_at": "2026-10-20T08:12:44Z", "files_seen": 1873, "files_scanned": 212, "files_matched": 1, "skipped": 3, "unreadable": 0, "truncated": false},
+			{"rule_id": "rvl-3a7c1e9f5b2d48a6c0e4f8b2d6a1c9e3", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-1e5a9c3f7b0d42e8a6c4f2b8d0e6a3c1", "dispatched_at": "2026-10-20T03:05:12Z", "started_at": "2026-10-20T03:05:13Z", "finished_at": "2026-10-20T03:06:58Z", "files_seen": 2140, "files_scanned": 311, "files_matched": 1, "skipped": 0, "unreadable": 0, "truncated": false},
+			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-a5f17ac9d34a0b8dd362373426b5497f", "hostname": "build-mac-02", "scan_id": "scan-9d3f7b1e5a0c46e2b8d4a6f0c2e8b1d5", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:05Z", "finished_at": "2026-10-19T15:30:05Z", "files_seen": 0, "files_scanned": 0, "files_matched": 0, "skipped": 0, "unreadable": 0, "truncated": false, "error": "not started: unknown command: reveal_scan"},
+			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "scan_id": "scan-4c8a2e6f0b3d47e1a9c5f7b1d3e0a8c2", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:07Z", "finished_at": "2026-10-19T15:45:07Z", "files_seen": 148213, "files_scanned": 39874, "files_matched": 1, "skipped": 5120, "unreadable": 0, "truncated": true, "note": "PDF files were not read; that needs agent 1.11.0"},
+			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-6f0b4d8a2c1e49e3b7a5c9d1f3e8b0a6", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:06Z", "finished_at": "2026-10-19T15:31:52Z", "files_seen": 9412, "files_scanned": 6050, "files_matched": 1, "skipped": 211, "unreadable": 4, "truncated": false}
 		]
 	}`,
 	// The search is saved as a quick rule (rule_id) and sent at once; as
@@ -6231,10 +6249,10 @@ var respExamples = map[string]string{
 	// server-set fields are empty and require_pairs is null.
 	"GET /api/reveal/templates": `{
 		"templates": [
-			{"id": "template-pci", "name": "PCI DSS — payment card numbers", "description": "Card numbers at rest in documents, spreadsheets, logs and exports. Confirmed by the Luhn check, so a version string with sixteen digits is not a finding.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users"], "linux": ["/home", "/root", "/srv", "/var/www", "/opt"], "windows": ["C:\\Users"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["credit_card"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"},
-			{"id": "template-hipaa", "name": "HIPAA / PII — identifiers", "description": "Social Security numbers, phone numbers and email addresses in the places people keep documents.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users"], "linux": ["/home", "/root", "/srv", "/var/www", "/opt"], "windows": ["C:\\Users"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["ssn_us", "phone_us", "email"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"},
-			{"id": "template-gdpr", "name": "GDPR — personal data", "description": "Email addresses, phone numbers and bank account numbers in user data.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users"], "linux": ["/home", "/root", "/srv", "/var/www", "/opt"], "windows": ["C:\\Users"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["email", "phone_us", "iban"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"},
-			{"id": "template-secrets", "name": "Secrets — keys, tokens and passwords", "description": "Private keys, cloud access keys, GitHub tokens, JWTs and passwords assigned in configuration files. Looks in /etc and web roots as well as home directories.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users", "/etc", "/opt"], "linux": ["/home", "/srv", "/var/www", "/opt", "/etc"], "windows": ["C:\\Users", "C:\\inetpub"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["private_key", "aws_access_key", "github_token", "jwt", "password_assignment"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"}
+			{"id": "template-pci", "name": "PCI DSS — payment card numbers", "description": "Card numbers at rest in documents, spreadsheets, logs and exports. Confirmed by the Luhn check, so a version string with sixteen digits is not a finding.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users"], "linux": ["/home", "/root", "/srv", "/var/www", "/opt"], "windows": ["C:\\Users"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["credit_card"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "pattern_groups": [], "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"},
+			{"id": "template-hipaa", "name": "HIPAA / PII — identifiers", "description": "Social Security numbers, phone numbers and email addresses in the places people keep documents.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users"], "linux": ["/home", "/root", "/srv", "/var/www", "/opt"], "windows": ["C:\\Users"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["ssn_us", "phone_us", "email"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "pattern_groups": [], "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"},
+			{"id": "template-gdpr", "name": "GDPR — personal data", "description": "Email addresses, phone numbers and bank account numbers in user data.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users"], "linux": ["/home", "/root", "/srv", "/var/www", "/opt"], "windows": ["C:\\Users"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["email", "phone_us", "iban"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "pattern_groups": [], "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"},
+			{"id": "template-secrets", "name": "Secrets — keys, tokens and passwords", "description": "Private keys, cloud access keys, GitHub tokens, JWTs and passwords assigned in configuration files. Looks in /etc and web roots as well as home directories.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users", "/etc", "/opt"], "linux": ["/home", "/srv", "/var/www", "/opt", "/etc"], "windows": ["C:\\Users", "C:\\inetpub"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["private_key", "aws_access_key", "github_token", "jwt", "password_assignment"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "pattern_groups": [], "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"}
 		]
 	}`,
 

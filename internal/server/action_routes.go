@@ -124,6 +124,8 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"POST /api/compliance/policies/{id}/run": {Resolve: fleetOnly},
 		"POST /api/enforce/policies/{id}/run":    {Module: "enforce", Resolve: resolveEnforceRun},
 		"POST /api/reveal/rules/{id}/run":        {Module: "reveal", Resolve: resolveRevealRun, NarrowField: "agent_ids"},
+		"POST /api/agents/{id}/reveal/files":     {Module: "reveal", Resolve: resolveRevealFile},
+		"PUT /api/agents/{id}/reveal/label":      {Resolve: pathAgent("id")},
 		"POST /api/reveal/search":                {Module: "reveal", Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_ids"}, true), NarrowField: "agent_ids"},
 		"POST /api/eun/{id}/send":                {Module: "deploy", Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, nil, true), NarrowField: "agent_ids"},
 		"POST /api/surveys/{id}/send":            {Module: "deploy", Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_id"}, false)},

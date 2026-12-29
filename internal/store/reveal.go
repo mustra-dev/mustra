@@ -34,27 +34,36 @@ type RevealRule struct {
 	MinMatches         int                   `json:"min_matches"`
 	// RequirePairs reports a file only when two of the rule's patterns
 	// matched near each other; see proto.RevealPair.
-	RequirePairs  []proto.RevealPair `json:"require_pairs"`
-	IntervalHours int                `json:"interval_hours"`
-	Snippets      bool               `json:"snippets"`
-	CreatedBy     string             `json:"created_by" api:"readonly"`
-	CreatedAt     time.Time          `json:"created_at" api:"readonly"`
-	UpdatedAt     time.Time          `json:"updated_at" api:"readonly"`
+	RequirePairs []proto.RevealPair `json:"require_pairs"`
+	// PatternGroups reports a file only when all patterns of one group
+	// matched, and passed their validators, near each other, in any order.
+	// Needs agent 1.11.0: an older one is not sent the rule and is shown as
+	// not supporting it.
+	PatternGroups []proto.RevealGroup `json:"pattern_groups"`
+	IntervalHours int                 `json:"interval_hours"`
+	Snippets      bool                `json:"snippets"`
+	CreatedBy     string              `json:"created_by" api:"readonly"`
+	CreatedAt     time.Time           `json:"created_at" api:"readonly"`
+	UpdatedAt     time.Time           `json:"updated_at" api:"readonly"`
 }
 
 const revealRuleColumns = `id, name, description, kind, enabled, group_ids, roots, exclude, extensions, max_size_bytes,
-	modified_within_days, pattern_ids, custom_patterns, min_matches, require_pairs, interval_hours, snippets, created_by, created_at, updated_at`
+	modified_within_days, pattern_ids, custom_patterns, min_matches, require_pairs, interval_hours, snippets, created_by, created_at, updated_at, pattern_groups`
 
 func scanRevealRule(row interface{ Scan(...any) error }) (RevealRule, error) {
 	var r RevealRule
-	var roots, custom, pairs []byte
+	var roots, custom, pairs, near []byte
 	if err := row.Scan(&r.ID, &r.Name, &r.Description, &r.Kind, &r.Enabled, &r.GroupIDs, &roots, &r.Exclude, &r.Extensions, &r.MaxSizeBytes,
-		&r.ModifiedWithinDays, &r.PatternIDs, &custom, &r.MinMatches, &pairs, &r.IntervalHours, &r.Snippets, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		&r.ModifiedWithinDays, &r.PatternIDs, &custom, &r.MinMatches, &pairs, &r.IntervalHours, &r.Snippets, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &near); err != nil {
 		return r, err
 	}
 	_ = json.Unmarshal(roots, &r.Roots)
 	_ = json.Unmarshal(custom, &r.CustomPatterns)
 	_ = json.Unmarshal(pairs, &r.RequirePairs)
+	_ = json.Unmarshal(near, &r.PatternGroups)
+	if r.PatternGroups == nil {
+		r.PatternGroups = []proto.RevealGroup{}
+	}
 	if r.RequirePairs == nil {
 		r.RequirePairs = []proto.RevealPair{}
 	}
@@ -104,6 +113,10 @@ func (s *Store) UpsertRevealRule(ctx context.Context, r RevealRule) error {
 	roots, _ := json.Marshal(r.Roots)
 	custom, _ := json.Marshal(r.CustomPatterns)
 	pairs, _ := json.Marshal(r.RequirePairs)
+	if r.PatternGroups == nil {
+		r.PatternGroups = []proto.RevealGroup{}
+	}
+	near, _ := json.Marshal(r.PatternGroups)
 	if r.Kind == "" {
 		r.Kind = "rule"
 	}
@@ -116,14 +129,14 @@ func (s *Store) UpsertRevealRule(ctx context.Context, r RevealRule) error {
 		}
 	}
 	_, err := s.pool.Exec(ctx, `INSERT INTO reveal_rules (`+revealRuleColumns+`)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,now(),now())
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,now(),now(),$19)
 		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, description=EXCLUDED.description, kind=EXCLUDED.kind, enabled=EXCLUDED.enabled,
 		group_ids=EXCLUDED.group_ids, roots=EXCLUDED.roots, exclude=EXCLUDED.exclude, extensions=EXCLUDED.extensions,
 		max_size_bytes=EXCLUDED.max_size_bytes, modified_within_days=EXCLUDED.modified_within_days, pattern_ids=EXCLUDED.pattern_ids,
-		custom_patterns=EXCLUDED.custom_patterns, min_matches=EXCLUDED.min_matches, require_pairs=EXCLUDED.require_pairs,
+		custom_patterns=EXCLUDED.custom_patterns, min_matches=EXCLUDED.min_matches, require_pairs=EXCLUDED.require_pairs, pattern_groups=EXCLUDED.pattern_groups,
 		interval_hours=EXCLUDED.interval_hours, snippets=EXCLUDED.snippets, updated_at=now()`,
 		r.ID, r.Name, r.Description, r.Kind, r.Enabled, r.GroupIDs, roots, r.Exclude, r.Extensions, r.MaxSizeBytes,
-		r.ModifiedWithinDays, r.PatternIDs, custom, r.MinMatches, pairs, r.IntervalHours, r.Snippets, r.CreatedBy)
+		r.ModifiedWithinDays, r.PatternIDs, custom, r.MinMatches, pairs, r.IntervalHours, r.Snippets, r.CreatedBy, near)
 	if err != nil {
 		return fmt.Errorf("upsert reveal rule: %w", err)
 	}
@@ -148,24 +161,30 @@ type RevealScan struct {
 	FilesScanned int        `json:"files_scanned"`
 	FilesMatched int        `json:"files_matched"`
 	Skipped      int        `json:"skipped"`
-	Truncated    bool       `json:"truncated"`
-	Error        string     `json:"error,omitempty"`
+	// Unreadable counts documents whose text could not be read, or not all
+	// of it: encrypted or image-only PDFs, damaged files. They were not
+	// found clean.
+	Unreadable int    `json:"unreadable"`
+	Truncated  bool   `json:"truncated"`
+	Error      string `json:"error,omitempty"`
+	// Note is what the endpoint's agent was too old to look at.
+	Note string `json:"note,omitempty"`
 }
 
 // MarkRevealDispatched records that a scan was sent, before any report
 // exists, so the console can show "running" and the scheduler does not
-// send it twice.
-func (s *Store) MarkRevealDispatched(ctx context.Context, ruleID, agentID, scanID string) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO reveal_scans (rule_id, agent_id, scan_id, dispatched_at, started_at, finished_at, error)
-		VALUES ($1,$2,$3,now(),NULL,NULL,'')
-		ON CONFLICT (rule_id, agent_id) DO UPDATE SET scan_id=EXCLUDED.scan_id, dispatched_at=now(), started_at=NULL, finished_at=NULL, error=''`,
-		ruleID, agentID, scanID)
+// send it twice. note is what the endpoint was not asked to look at.
+func (s *Store) MarkRevealDispatched(ctx context.Context, ruleID, agentID, scanID, note string) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO reveal_scans (rule_id, agent_id, scan_id, dispatched_at, started_at, finished_at, error, note)
+		VALUES ($1,$2,$3,now(),NULL,NULL,'',$4)
+		ON CONFLICT (rule_id, agent_id) DO UPDATE SET scan_id=EXCLUDED.scan_id, dispatched_at=now(), started_at=NULL, finished_at=NULL, error='', note=EXCLUDED.note`,
+		ruleID, agentID, scanID, note)
 	return err
 }
 
 func (s *Store) ListRevealScans(ctx context.Context, ruleID string) ([]RevealScan, error) {
 	rows, err := s.pool.Query(ctx, `SELECT r.rule_id, r.agent_id, coalesce(a.hostname, ''), r.scan_id, r.dispatched_at, r.started_at, r.finished_at,
-		r.files_seen, r.files_scanned, r.files_matched, r.skipped, r.truncated, r.error
+		r.files_seen, r.files_scanned, r.files_matched, r.skipped, r.unreadable, r.truncated, r.error, r.note
 		FROM reveal_scans r LEFT JOIN agents a ON a.agent_id = r.agent_id WHERE ($1 = '' OR r.rule_id = $1) ORDER BY r.dispatched_at DESC`, ruleID)
 	if err != nil {
 		return nil, fmt.Errorf("list reveal scans: %w", err)
@@ -175,7 +194,7 @@ func (s *Store) ListRevealScans(ctx context.Context, ruleID string) ([]RevealSca
 	for rows.Next() {
 		var r RevealScan
 		if err := rows.Scan(&r.RuleID, &r.AgentID, &r.Hostname, &r.ScanID, &r.DispatchedAt, &r.StartedAt, &r.FinishedAt,
-			&r.FilesSeen, &r.FilesScanned, &r.FilesMatched, &r.Skipped, &r.Truncated, &r.Error); err != nil {
+			&r.FilesSeen, &r.FilesScanned, &r.FilesMatched, &r.Skipped, &r.Unreadable, &r.Truncated, &r.Error, &r.Note); err != nil {
 			return nil, fmt.Errorf("scan reveal scan: %w", err)
 		}
 		out = append(out, r)
@@ -203,30 +222,30 @@ func (s *Store) RecordRevealReport(ctx context.Context, rep proto.RevealReport, 
 	defer tx.Rollback(ctx)
 	started, _ := time.Parse(time.RFC3339, rep.Started)
 	finished, _ := time.Parse(time.RFC3339, rep.Finished)
-	tag, err := tx.Exec(ctx, `INSERT INTO reveal_scans (rule_id, agent_id, scan_id, dispatched_at, started_at, finished_at, files_seen, files_scanned, files_matched, skipped, truncated, error, stream_at)
-		SELECT $1,$2,$3,now(),$4,$5,$6,$7,$8,$9,$10,$11,$12::timestamptz WHERE EXISTS (SELECT 1 FROM reveal_rules WHERE id = $1)
+	tag, err := tx.Exec(ctx, `INSERT INTO reveal_scans (rule_id, agent_id, scan_id, dispatched_at, started_at, finished_at, files_seen, files_scanned, files_matched, skipped, truncated, error, stream_at, unreadable)
+		SELECT $1,$2,$3,now(),$4,$5,$6,$7,$8,$9,$10,$11,$12::timestamptz,$13 WHERE EXISTS (SELECT 1 FROM reveal_rules WHERE id = $1)
 		ON CONFLICT (rule_id, agent_id) DO UPDATE SET scan_id=EXCLUDED.scan_id, started_at=EXCLUDED.started_at, finished_at=EXCLUDED.finished_at,
-		files_seen=EXCLUDED.files_seen, files_scanned=EXCLUDED.files_scanned, files_matched=EXCLUDED.files_matched, skipped=EXCLUDED.skipped,
+		files_seen=EXCLUDED.files_seen, files_scanned=EXCLUDED.files_scanned, files_matched=EXCLUDED.files_matched, skipped=EXCLUDED.skipped, unreadable=EXCLUDED.unreadable,
 		truncated=EXCLUDED.truncated, error=EXCLUDED.error, stream_at=coalesce(EXCLUDED.stream_at, reveal_scans.stream_at)
 		WHERE EXCLUDED.stream_at IS NULL OR NOT `+fmt.Sprintf(streamNewer, "reveal_scans.stream_at", "EXCLUDED.stream_at"),
-		rep.RuleID, rep.AgentID, rep.ScanID, started, finished, rep.FilesSeen, rep.FilesScanned, rep.FilesMatched, rep.Skipped, rep.Truncated, rep.Error, at)
+		rep.RuleID, rep.AgentID, rep.ScanID, started, finished, rep.FilesSeen, rep.FilesScanned, rep.FilesMatched, rep.Skipped, rep.Truncated, rep.Error, at, rep.Unreadable)
 	if err != nil {
 		return fmt.Errorf("record reveal scan: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return nil // superseded, or the rule is gone and its matches with it
 	}
-	now := time.Now()
+	now := time.Now().Truncate(time.Microsecond) // as Postgres keeps it: compared below
 	for _, m := range rep.Matches {
 		var modified *time.Time
 		if t, err := time.Parse(time.RFC3339, m.Modified); err == nil {
 			modified = &t
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO reveal_matches (rule_id, agent_id, path, pattern_id, count, confirmed, size, modified, snippet, first_seen, last_seen)
-			SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10 WHERE EXISTS (SELECT 1 FROM reveal_rules WHERE id = $1)
+		if _, err := tx.Exec(ctx, `INSERT INTO reveal_matches (rule_id, agent_id, path, pattern_id, count, confirmed, size, modified, snippet, first_seen, last_seen, sha256)
+			SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11 WHERE EXISTS (SELECT 1 FROM reveal_rules WHERE id = $1)
 			ON CONFLICT (rule_id, agent_id, path, pattern_id) DO UPDATE SET count=EXCLUDED.count, confirmed=EXCLUDED.confirmed, size=EXCLUDED.size,
-			modified=EXCLUDED.modified, snippet=EXCLUDED.snippet, last_seen=EXCLUDED.last_seen`,
-			rep.RuleID, rep.AgentID, m.Path, m.PatternID, m.Count, m.Confirmed, m.Size, modified, m.Snippet, now); err != nil {
+			modified=EXCLUDED.modified, snippet=EXCLUDED.snippet, last_seen=EXCLUDED.last_seen, sha256=EXCLUDED.sha256`,
+			rep.RuleID, rep.AgentID, m.Path, m.PatternID, m.Count, m.Confirmed, m.Size, modified, m.Snippet, now, m.SHA256); err != nil {
 			return fmt.Errorf("record reveal match: %w", err)
 		}
 	}
@@ -236,6 +255,18 @@ func (s *Store) RecordRevealReport(ctx context.Context, rep proto.RevealReport, 
 		if _, err := tx.Exec(ctx, `DELETE FROM reveal_matches WHERE rule_id = $1 AND agent_id = $2 AND last_seen < $3`, rep.RuleID, rep.AgentID, now); err != nil {
 			return fmt.Errorf("retire reveal matches: %w", err)
 		}
+	}
+	// A label is about the content it was put on. One seen again is kept
+	// alive; one whose file now has other content is dropped.
+	if _, err := tx.Exec(ctx, `UPDATE reveal_labels b SET seen_at = now() FROM reveal_matches m
+		WHERE m.rule_id = $1 AND m.agent_id = $2 AND m.last_seen = $3 AND b.agent_id = m.agent_id AND b.path = m.path AND b.sha256 = m.sha256`,
+		rep.RuleID, rep.AgentID, now); err != nil {
+		return fmt.Errorf("keep reveal labels: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM reveal_labels b USING reveal_matches m
+		WHERE m.rule_id = $1 AND m.agent_id = $2 AND m.last_seen = $3 AND m.sha256 <> '' AND b.agent_id = m.agent_id AND b.path = m.path AND b.sha256 <> m.sha256`,
+		rep.RuleID, rep.AgentID, now); err != nil {
+		return fmt.Errorf("drop reveal labels: %w", err)
 	}
 	return tx.Commit(ctx)
 }
@@ -256,6 +287,14 @@ type RevealMatch struct {
 	Snippet   string     `json:"snippet,omitempty"`
 	FirstSeen time.Time  `json:"first_seen"`
 	LastSeen  time.Time  `json:"last_seen"`
+	// SHA256 is of the file as it was searched; empty from agents before
+	// 1.11.0. A label and a file action name it, so they apply to the file
+	// that was found and no other.
+	SHA256     string     `json:"sha256,omitempty"`
+	Label      string     `json:"label,omitempty"` // an operator's classification of this file
+	LabelNote  string     `json:"label_note,omitempty"`
+	LabelledBy string     `json:"labelled_by,omitempty"`
+	LabelledAt *time.Time `json:"labelled_at,omitempty"`
 }
 
 // RevealMatchFilter narrows a listing; empty fields match everything.
@@ -270,8 +309,10 @@ func (s *Store) ListRevealMatches(ctx context.Context, f RevealMatchFilter) ([]R
 		f.Limit = 2000
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.rule_id, coalesce(r.name,''), m.agent_id, coalesce(a.hostname,''), coalesce(a.os,''), m.path, m.pattern_id,
-		m.count, m.confirmed, m.size, m.modified, m.snippet, m.first_seen, m.last_seen
+		m.count, m.confirmed, m.size, m.modified, m.snippet, m.first_seen, m.last_seen, m.sha256,
+		coalesce(b.label,''), coalesce(b.note,''), coalesce(b.set_by,''), b.set_at
 		FROM reveal_matches m LEFT JOIN reveal_rules r ON r.id = m.rule_id LEFT JOIN agents a ON a.agent_id = m.agent_id
+		LEFT JOIN reveal_labels b ON b.agent_id = m.agent_id AND b.path = m.path AND b.sha256 = m.sha256
 		WHERE ($1 = '' OR m.rule_id = $1) AND ($2 = '' OR m.agent_id = $2) AND ($3 = '' OR m.pattern_id = $3) AND ($4 = false OR m.confirmed > 0)
 		ORDER BY m.confirmed DESC, m.last_seen DESC LIMIT $5`, f.RuleID, f.AgentID, f.PatternID, f.ConfirmedOnly, f.Limit)
 	if err != nil {
@@ -281,7 +322,8 @@ func (s *Store) ListRevealMatches(ctx context.Context, f RevealMatchFilter) ([]R
 	out := []RevealMatch{}
 	for rows.Next() {
 		var m RevealMatch
-		if err := rows.Scan(&m.RuleID, &m.RuleName, &m.AgentID, &m.Hostname, &m.OS, &m.Path, &m.PatternID, &m.Count, &m.Confirmed, &m.Size, &m.Modified, &m.Snippet, &m.FirstSeen, &m.LastSeen); err != nil {
+		if err := rows.Scan(&m.RuleID, &m.RuleName, &m.AgentID, &m.Hostname, &m.OS, &m.Path, &m.PatternID, &m.Count, &m.Confirmed, &m.Size, &m.Modified, &m.Snippet, &m.FirstSeen, &m.LastSeen, &m.SHA256,
+			&m.Label, &m.LabelNote, &m.LabelledBy, &m.LabelledAt); err != nil {
 			return nil, fmt.Errorf("scan reveal match: %w", err)
 		}
 		out = append(out, m)
@@ -428,4 +470,27 @@ func (s *Store) UpsertRevealRuleSet(ctx context.Context, r RevealRuleSet) error 
 func (s *Store) DeleteRevealRuleSet(ctx context.Context, id string) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM reveal_rule_sets WHERE id = $1`, id)
 	return err
+}
+
+// RevealLevels is what each endpoint's agent reports its Reveal scans
+// understand (proto.AgentSettings.RevealLevel), for those that report it.
+func (s *Store) RevealLevels(ctx context.Context) (map[string]int, error) {
+	rows, err := s.pool.Query(ctx, `SELECT agent_id, settings->'reveal_level' FROM agents WHERE jsonb_typeof(settings->'reveal_level') = 'number'`)
+	if err != nil {
+		return nil, fmt.Errorf("reveal levels: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, fmt.Errorf("scan reveal level: %w", err)
+		}
+		var level int
+		if json.Unmarshal(raw, &level) == nil {
+			out[id] = level
+		}
+	}
+	return out, rows.Err()
 }

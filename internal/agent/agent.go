@@ -104,6 +104,7 @@ type Agent struct {
 	// quarantineMu serialises quarantine changes (quarantine.go); held for
 	// the whole apply-verify-rollback, so a release cannot interleave.
 	quarantineMu sync.Mutex
+	revealFileMu sync.Mutex // one file action of a Reveal finding at a time
 	// quarantineBoot is what re-applying a quarantine at start found,
 	// held until the durable publisher exists to report it.
 	quarantineBoot *proto.AgentActionResult

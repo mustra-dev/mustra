@@ -132,6 +132,9 @@ type AgentSettings struct {
 	// base64 and base64wide string modifiers and ** in scan paths. Agents
 	// before that report nothing. Reported, never applied.
 	YaraLevel int `json:"yara_level,omitempty"`
+	// RevealLevel is what the agent's Reveal scans understand (see the
+	// RevealLevel constant). Reported, never applied.
+	RevealLevel int `json:"reveal_level,omitempty"`
 	// ProtectsBroker says the endpoint refuses to be quarantined when it
 	// runs mustra's message broker, which would cut every other endpoint
 	// off. Reported, never applied.
@@ -696,6 +699,20 @@ type RevealPair struct {
 	Within int    `json:"within"` // characters between the two matches
 }
 
+// RevealLevel is what an agent's Reveal understands, reported in
+// AgentSettings: 1 is pattern groups, PDF text, file hashes in the report and
+// the "reveal_file" command. Agents before that report nothing.
+const RevealLevel = 1
+
+// RevealGroup requires every one of its patterns to match, passing its
+// validator, within Within characters of the others, in any order. An agent
+// below RevealLevel 1 ignores groups and would report files that do not meet
+// them, so it is never sent a rule that has any.
+type RevealGroup struct {
+	Patterns []string `json:"patterns" api:"required"` // pattern ids of the rule; two to five
+	Within   int      `json:"within" api:"required"`   // characters from the end of the first to the start of the last
+}
+
 type RevealJob struct {
 	ScanID             string          `json:"scan_id"`
 	RuleID             string          `json:"rule_id"`
@@ -709,10 +726,13 @@ type RevealJob struct {
 	MinMatches         int             `json:"min_matches,omitempty"` // per file per pattern before it is reported
 	// RequirePairs, when set, reports a file only if at least one listed
 	// pair of patterns matched within its window of each other.
-	RequirePairs      []RevealPair `json:"require_pairs,omitempty"`
-	MaxFiles          int          `json:"max_files,omitempty"`
-	TimeBudgetSeconds int          `json:"time_budget_seconds,omitempty"`
-	Snippets          bool         `json:"snippets"`
+	RequirePairs []RevealPair `json:"require_pairs,omitempty"`
+	// PatternGroups, when set, reports a file only if at least one group
+	// (or listed pair) holds in it.
+	PatternGroups     []RevealGroup `json:"pattern_groups,omitempty"`
+	MaxFiles          int           `json:"max_files,omitempty"`
+	TimeBudgetSeconds int           `json:"time_budget_seconds,omitempty"`
+	Snippets          bool          `json:"snippets"`
 }
 
 // RevealMatch is one file that matched one pattern. Snippet is masked: a
@@ -726,21 +746,57 @@ type RevealMatch struct {
 	Count     int    `json:"count"`     // raw regex matches
 	Confirmed int    `json:"confirmed"` // of those, passed the validator (equal to Count when there is none)
 	Snippet   string `json:"snippet,omitempty"`
+	// SHA256 is of the whole file as it was searched. Empty from agents
+	// before RevealLevel 1.
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 type RevealReport struct {
-	ScanID       string        `json:"scan_id"`
-	RuleID       string        `json:"rule_id"`
-	AgentID      string        `json:"agent_id"`
-	Started      string        `json:"started"`
-	Finished     string        `json:"finished"`
-	FilesSeen    int           `json:"files_seen"`    // walked
-	FilesScanned int           `json:"files_scanned"` // read and searched
-	FilesMatched int           `json:"files_matched"`
-	Skipped      int           `json:"skipped"` // binary, too large, unreadable
-	Truncated    bool          `json:"truncated"`
-	Error        string        `json:"error,omitempty"`
-	Matches      []RevealMatch `json:"matches"`
+	ScanID       string `json:"scan_id"`
+	RuleID       string `json:"rule_id"`
+	AgentID      string `json:"agent_id"`
+	Started      string `json:"started"`
+	Finished     string `json:"finished"`
+	FilesSeen    int    `json:"files_seen"`    // walked
+	FilesScanned int    `json:"files_scanned"` // read and searched
+	FilesMatched int    `json:"files_matched"`
+	Skipped      int    `json:"skipped"` // binary, too large, unreadable
+	// Unreadable counts documents whose text could not be read, or not all
+	// of it: encrypted, scanned images, damaged. One that was partly read
+	// is in FilesScanned as well, any other in Skipped.
+	Unreadable int           `json:"unreadable,omitempty"`
+	Truncated  bool          `json:"truncated"`
+	Error      string        `json:"error,omitempty"`
+	Matches    []RevealMatch `json:"matches"`
+}
+
+// CmdRevealFile acts on one file a Reveal finding names. The reply says it
+// was started; what happened comes back as an action result of kind
+// KindRevealFile.
+const (
+	CmdRevealFile  = "reveal_file"
+	KindRevealFile = "reveal_file"
+)
+
+// What a RevealFileJob asks for.
+const (
+	RevealFileQuarantine = "quarantine" // move to the agent's own folder, which only administrators can read
+	RevealFileDelete     = "delete"
+	RevealFileRestore    = "restore" // put a quarantined file back where it was
+	RevealFileDiscard    = "discard" // delete a quarantined file for good
+)
+
+// RevealFileJob names a file and the content the finding was about. The
+// endpoint acts only on a regular file that still has that content.
+type RevealFileJob struct {
+	Op string `json:"op"`
+	// ID names the quarantined copy: chosen by the server for a quarantine,
+	// and how restore and discard refer to it.
+	ID string `json:"id,omitempty"`
+	// Path is for quarantine and delete. A restore goes where the endpoint
+	// recorded the file came from, not where a command says.
+	Path   string `json:"path,omitempty"`
+	SHA256 string `json:"sha256"`
 }
 
 // SensorReveal is the snapshot kind a scan report travels on. It is not a
@@ -936,6 +992,9 @@ type AgentCommand struct {
 	// verifies its hash and runs the command there.
 	Files []PackageFileRef `json:"files,omitempty"`
 
+	// RevealFile is what to do with a file a finding names, for
+	// "reveal_file".
+	RevealFile *RevealFileJob `json:"reveal_file,omitempty"`
 	// Notify carries the message for "notify_user".
 	Notify *EndUserNotification `json:"notify,omitempty"`
 

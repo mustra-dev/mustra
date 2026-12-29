@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
+	"github.com/mustra-dev/mustra/internal/pdftext"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/reveal"
 )
@@ -37,7 +39,7 @@ import (
 var revealDefaultExtensions = []string{
 	"txt", "csv", "tsv", "log", "json", "xml", "yaml", "yml", "ini", "conf", "cfg", "toml", "env",
 	"sql", "eml", "msg", "rtf", "properties", "sh", "ps1", "bat", "pem", "key",
-	"docx", "xlsx", "pptx", "odt", "ods",
+	"docx", "xlsx", "pptx", "odt", "ods", "pdf",
 }
 
 // Directories never entered, by name, on any platform: they are large,
@@ -191,38 +193,43 @@ func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Comp
 			if !since.IsZero() && info.ModTime().Before(since) {
 				return nil
 			}
-			text, ok := revealReadText(path, ext, maxSize, &buf)
-			if !ok {
+			doc := revealRead(ctx, path, ext, maxSize, &buf)
+			if doc.unreadable {
+				report.Unreadable++
+			}
+			if !doc.ok {
 				report.Skipped++
 				return nil
 			}
+			text := doc.text
 			report.FilesScanned++
 			matched := false
-			// Where each pattern matched, for the proximity check below.
-			// Only collected when the rule asks for pairs.
-			var hits map[string][][]int
-			if len(job.RequirePairs) > 0 {
-				hits = map[string][][]int{}
-			}
+			// Where each pattern matched, for the proximity checks below.
+			// Pairs count every match; groups only those that passed the
+			// pattern's validator.
+			hits, confirmed := map[string][][]int{}, map[string][][]int{}
 			var found []proto.RevealMatch
 			for _, p := range patterns {
 				locs := p.Re.FindAllStringIndex(text, -1)
-				if hits != nil && len(locs) > 0 {
+				if len(job.RequirePairs) > 0 {
 					hits[p.ID] = locs
 				}
-				if len(locs) < minMatches {
+				if len(locs) == 0 || len(locs) < minMatches && len(job.PatternGroups) == 0 {
 					continue
 				}
-				m := proto.RevealMatch{Path: path, Size: info.Size(), Modified: info.ModTime().UTC().Format(time.RFC3339), PatternID: p.ID, Count: len(locs)}
+				m := proto.RevealMatch{Path: path, Size: info.Size(), Modified: info.ModTime().UTC().Format(time.RFC3339), PatternID: p.ID, Count: len(locs), SHA256: doc.sum}
 				for _, loc := range locs {
 					if p.Valid(text[loc[0]:loc[1]], revealContext(text, loc[0], loc[1])) {
 						m.Confirmed++
+						if len(job.PatternGroups) > 0 {
+							confirmed[p.ID] = append(confirmed[p.ID], loc)
+						}
 						if job.Snippets && m.Snippet == "" {
 							m.Snippet = reveal.Snippet(text, loc[0], loc[1], revealSnippetChars)
 						}
 					}
 				}
-				if m.Confirmed < minMatches && p.Validate != "" {
+				if len(locs) < minMatches || m.Confirmed < minMatches && p.Validate != "" {
 					continue // matched the shape, failed the check: not a finding
 				}
 				if job.Snippets && m.Snippet == "" && len(locs) > 0 {
@@ -231,10 +238,11 @@ func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Comp
 				found = append(found, m)
 				matched = true
 			}
-			// A rule with pairs reports nothing unless two of its patterns
-			// turned up near each other: the shapes on their own were the
-			// false positives it exists to suppress.
-			if len(job.RequirePairs) > 0 && !reveal.PairsHold(job.RequirePairs, hits) {
+			// A rule with groups or pairs reports nothing unless some of its
+			// patterns turned up near each other: the shapes on their own
+			// were the false positives it exists to suppress.
+			if len(job.RequirePairs)+len(job.PatternGroups) > 0 &&
+				!reveal.PairsHold(job.RequirePairs, hits) && !reveal.GroupsHold(job.PatternGroups, text, confirmed) {
 				return nil
 			}
 			if matched {
@@ -274,63 +282,112 @@ func expandRevealRoot(root string) string {
 
 var revealTagRe = regexp.MustCompile(`<[^>]+>`)
 
-// revealReadText returns a file's searchable text. Plain files are read as
-// they are, refused if they look binary. Office documents are zip archives
-// of XML; their text is the XML with the tags stripped, which is enough for
-// a pattern that is looking for a number.
-func revealReadText(path, ext string, max int64, buf *[]byte) (string, bool) {
-	f, err := os.Open(path)
+// revealDoc is what reading one file came to.
+type revealDoc struct {
+	text string
+	sum  string // SHA-256 of the whole file, the bytes text came from
+	ok   bool
+	// unreadable: a document whose text could not be read, or not all of it.
+	unreadable bool
+}
+
+// revealPDFTime bounds one PDF; the scan's own budget is only looked at
+// between files.
+const revealPDFTime = 5 * time.Second
+
+// revealRead returns a file's searchable text. The file is read whole before
+// it is searched, so no match is lost at the edge of a block. Plain files are
+// taken as they are, refused if they look binary. Office documents are zip
+// archives of XML; their text is the XML with the tags stripped, which is
+// enough for a pattern that is looking for a number. PDFs have an extractor of
+// their own (internal/pdftext).
+func revealRead(ctx context.Context, path, ext string, max int64, buf *[]byte) revealDoc {
+	f, err := openRegular(path)
 	if err != nil {
-		return "", false
+		return revealDoc{}
 	}
 	defer f.Close()
-	switch ext {
-	case "docx", "xlsx", "pptx", "odt", "ods":
-		st, err := f.Stat()
-		if err != nil {
-			return "", false
-		}
-		zr, err := zip.NewReader(f, st.Size())
-		if err != nil {
-			return "", false
-		}
-		var sb strings.Builder
-		for _, zf := range zr.File {
-			name := strings.ToLower(zf.Name)
-			if !strings.HasSuffix(name, ".xml") || strings.Contains(name, "rels") || strings.Contains(name, "theme") {
-				continue
-			}
-			rc, err := zf.Open()
-			if err != nil {
-				continue
-			}
-			data, _ := io.ReadAll(io.LimitReader(rc, max))
-			rc.Close()
-			sb.Write(revealTagRe.ReplaceAll(data, []byte(" ")))
-			if int64(sb.Len()) > max {
-				break
-			}
-		}
-		return sb.String(), sb.Len() > 0
-	}
 	*buf = (*buf)[:0]
 	n, err := io.ReadFull(f, (*buf)[:cap(*buf)])
 	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
-		return "", false
+		return revealDoc{}
 	}
 	data := (*buf)[:n]
-	if int64(n) == int64(cap(*buf)) && max > int64(n) {
-		rest, _ := io.ReadAll(io.LimitReader(f, max-int64(n)))
+	if n == cap(*buf) {
+		rest, err := io.ReadAll(io.LimitReader(f, max-int64(n)+1))
+		if err != nil {
+			return revealDoc{}
+		}
 		data = append(append([]byte{}, data...), rest...)
 	}
-	head := data
-	if len(head) > 4096 {
-		head = head[:4096]
+	if int64(len(data)) > max {
+		return revealDoc{} // grew past the limit since it was listed
 	}
-	if bytes.IndexByte(head, 0) >= 0 {
-		return "", false // binary
+	doc := revealDoc{ok: true}
+	switch ext {
+	case "docx", "xlsx", "pptx", "odt", "ods":
+		var whole bool
+		doc.text, whole = revealOfficeText(data, max)
+		doc.ok, doc.unreadable = doc.text != "", !whole
+	case "pdf":
+		var partial bool
+		doc.text, partial, err = revealPDFText(ctx, data, max)
+		doc.ok, doc.unreadable = err == nil, err != nil || partial
+	default:
+		if bytes.IndexByte(data[:min(len(data), 4096)], 0) >= 0 {
+			return revealDoc{} // binary
+		}
+		doc.text = string(data)
 	}
-	return string(data), true
+	if doc.ok {
+		doc.sum = revealSum(data)
+	}
+	return doc
+}
+
+// revealPDFText is pdftext.Extract with a last line of defence: the file is
+// whatever a stranger mailed to somebody here, and the agent must outlive it.
+func revealPDFText(ctx context.Context, data []byte, max int64) (text string, partial bool, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			text, partial, err = "", false, fmt.Errorf("reading the PDF failed: %v", p)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, revealPDFTime)
+	defer cancel()
+	return pdftext.Extract(ctx, data, int(min(max, revealReadCap)))
+}
+
+// revealOfficeText reports whether it could read all of the document.
+func revealOfficeText(data []byte, max int64) (string, bool) {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return "", false // not a zip: damaged, or encrypted with a password
+	}
+	whole := true
+	var sb strings.Builder
+	for _, zf := range zr.File {
+		name := strings.ToLower(zf.Name)
+		if !strings.HasSuffix(name, ".xml") || strings.Contains(name, "rels") || strings.Contains(name, "theme") {
+			continue
+		}
+		if int64(sb.Len()) > max {
+			whole = false
+			break
+		}
+		rc, err := zf.Open()
+		if err != nil {
+			whole = false
+			continue
+		}
+		part, err := io.ReadAll(io.LimitReader(rc, max+1))
+		rc.Close()
+		if err != nil || int64(len(part)) > max {
+			whole = false
+		}
+		sb.Write(revealTagRe.ReplaceAll(part, []byte(" ")))
+	}
+	return sb.String(), whole
 }
 
 // revealContext is the text a validator may look at around a match: the

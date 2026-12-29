@@ -128,6 +128,7 @@ var typeDocs = map[string]typeDoc{
 			"ProtectsBroker":        "ProtectsBroker says the endpoint refuses to be quarantined when it runs mustra's message broker, which would cut every other endpoint off. Reported, never applied.",
 			"RandomDelaySeconds":    "RandomDelaySeconds spreads each sensor publish over a random wait up to this long, so a thousand agents sharing an interval do not all report in the same second.",
 			"RecursiveGlobs":        "RecursiveGlobs says evidence collection understands ** in a pattern. Reported, never applied.",
+			"RevealLevel":           "RevealLevel is what the agent's Reveal scans understand (see the RevealLevel constant). Reported, never applied.",
 			"SBOMExclude":           "SBOMRoots are the folders the software component scan searches instead of the platform's own; each endpoint uses the ones written for its system. SBOMExclude are paths or patterns left out in addition to the platform's and the host's own. The single entry \"default\" goes back to the platform's list.",
 			"SBOMIntervalSeconds":   "SBOMIntervalSeconds is how often the component scan runs, 3600 to 2592000; -1 turns scheduled scans off and leaves rescans on request.",
 			"SBOMRoots":             "SBOMRoots are the folders the software component scan searches instead of the platform's own; each endpoint uses the ones written for its system. SBOMExclude are paths or patterns left out in addition to the platform's and the host's own. The single entry \"default\" goes back to the platform's list.",
@@ -168,8 +169,11 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/proto.ContainerInfo": {
 		Fields: map[string]string{
 			"CheckedAt":       "RFC 3339, when the registry last answered",
+			"Engine":          "Engine is \"docker\" or \"podman\". EngineUser is the account whose own engine the container is in; empty for the host's engine. What a user's engine says is that user's word: they can make it up.",
+			"EngineUser":      "Engine is \"docker\" or \"podman\". EngineUser is the account whose own engine the container is in; empty for the host's engine. What a user's engine says is that user's word: they can make it up.",
 			"Image":           "as configured: postgres:16.4",
 			"ImageDigest":     "the running image's digest at the registry",
+			"ImageDigests":    "ImageDigests lists them when the image has more than one in its own repository; matching any of them is being current.",
 			"ImageVersion":    "Source and ImageVersion are the image's OCI labels (org.opencontainers.image.source and .version), as the publisher set them: where to read what changed, and the version an image on a floating tag really is.",
 			"LatestDigest":    "LatestDigest is what the tag points to now, when the registry said.",
 			"NewerTag":        "NewerTag is the highest version tag of the same shape as Image's (16.4-alpine to 17.1-alpine); NewerTagInMajor is the highest with the same first number, when that is a different tag. A major upgrade is often a migration, so the two are worth telling apart.",
@@ -342,6 +346,13 @@ var typeDocs = map[string]typeDoc{
 			"Reason":       "Ready is whether a shadow request can reach the session; Reason says why not.",
 			"Service":      "Service is whether the Remote Desktop service (TermService) runs.",
 			"Source":       "Source is policy when Group Policy (or Enforce) sets the rule, default when it is the RDP-Tcp default.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/proto.RevealGroup": {
+		Doc: "RevealGroup requires every one of its patterns to match, passing its validator, within Within characters of the others, in any order. An agent below RevealLevel 1 ignores groups and would report files that do not meet them, so it is never sent a rule that has any.",
+		Fields: map[string]string{
+			"Patterns": "pattern ids of the rule; two to five",
+			"Within":   "characters from the end of the first to the start of the last",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.RevealPair": {
@@ -2654,6 +2665,33 @@ var typeDocs = map[string]typeDoc{
 			"Note": "why, kept on the version",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.revealFileActionsResponse": {
+		Doc: "revealFileActionsResponse is what GET /api/reveal/file-actions answers: every file in quarantine, and the latest other actions.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.revealFileRequest": {
+		Doc: "revealFileRequest is the body of POST /api/agents/{id}/reveal/files.",
+		Fields: map[string]string{
+			"Action":  "Action is quarantine, delete or notify for a file a finding names, and restore or discard (delete for good) for one in quarantine.",
+			"FileID":  "FileID names a file in quarantine, for restore and discard.",
+			"Message": "Title and Message are what the signed-in user is shown, for notify.",
+			"Path":    "Path and SHA256 are the finding's. The endpoint acts only if the file still has that content.",
+			"SHA256":  "Path and SHA256 are the finding's. The endpoint acts only if the file still has that content.",
+			"Title":   "Title and Message are what the signed-in user is shown, for notify.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.revealFileResponse": {
+		Doc: "revealFileResponse is what POST /api/agents/{id}/reveal/files answers when the endpoint has accepted the action. The outcome comes later: read GET /api/reveal/file-actions.",
+		Fields: map[string]string{
+			"State": "started, or delivered for a notification",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.revealLabelRequest": {
+		Doc: "revealLabelRequest is the body of PUT /api/agents/{id}/reveal/label.",
+		Fields: map[string]string{
+			"Label":  "Label is a short classification, such as \"test data\". Empty removes it.",
+			"SHA256": "SHA256 is the finding's hash: the label is for that content.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.revealOverviewResponse": {
 		Doc: "revealOverviewResponse is what GET /api/reveal/overview answers.",
 		Fields: map[string]string{
@@ -4311,15 +4349,33 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.ReportRun": {
 		Doc: "ReportRun is one rendering. HTML is omitted from list responses — a listing of thirty documents is a listing, not thirty documents.",
 	},
+	"github.com/mustra-dev/mustra/internal/store.RevealFileAction": {
+		Doc: "RevealFileAction is something done, or asked for, to a file a finding named.",
+		Fields: map[string]string{
+			"Action":       "quarantine | delete | notify | restore | discard",
+			"Detail":       "Detail is the outcome in the endpoint's words.",
+			"FileID":       "FileID names the quarantined copy, for quarantine, restore and discard.",
+			"InQuarantine": "InQuarantine marks the quarantine whose file is still there.",
+			"State":        "started | delivered | done | failed | no_answer",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.RevealLabel": {
+		Doc: "RevealLabel is an operator's classification of a file a finding names. It belongs to the file's content: it is kept across scans while the hash is the same and dropped when a scan reports another one.",
+	},
 	"github.com/mustra-dev/mustra/internal/store.RevealMatch": {
 		Doc: "RevealMatch is one finding as the console lists it.",
+		Fields: map[string]string{
+			"Label":  "an operator's classification of this file",
+			"SHA256": "SHA256 is of the file as it was searched; empty from agents before 1.11.0. A label and a file action name it, so they apply to the file that was found and no other.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.RevealRule": {
 		Doc: "RevealRule is what to look for, where, on which endpoints, how often. Roots are per OS because the places data lives are: a rule that says \"every home directory\" means /home on Linux, /Users on a Mac and C:\\Users on Windows, and the console should not make an operator spell out all three.",
 		Fields: map[string]string{
-			"Kind":         "rule | quick",
-			"RequirePairs": "RequirePairs reports a file only when two of the rule's patterns matched near each other; see proto.RevealPair.",
-			"Roots":        "os -> paths",
+			"Kind":          "rule | quick",
+			"PatternGroups": "PatternGroups reports a file only when all patterns of one group matched, and passed their validators, near each other, in any order. Needs agent 1.11.0: an older one is not sent the rule and is shown as not supporting it.",
+			"RequirePairs":  "RequirePairs reports a file only when two of the rule's patterns matched near each other; see proto.RevealPair.",
+			"Roots":         "os -> paths",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.RevealRuleSet": {
@@ -4327,6 +4383,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.RevealScan": {
 		Doc: "RevealScan is one endpoint's latest run of one rule.",
+		Fields: map[string]string{
+			"Note":       "Note is what the endpoint's agent was too old to look at.",
+			"Unreadable": "Unreadable counts documents whose text could not be read, or not all of it: encrypted or image-only PDFs, damaged files. They were not found clean.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.RevealSummary": {
 		Doc: "RevealSummary is the overview page's numbers.",

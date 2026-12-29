@@ -1592,6 +1592,45 @@ CREATE TABLE IF NOT EXISTS reveal_matches (
 CREATE INDEX IF NOT EXISTS reveal_matches_agent ON reveal_matches(agent_id, last_seen DESC);
 CREATE INDEX IF NOT EXISTS reveal_matches_pattern ON reveal_matches(pattern_id);
 
+-- Reveal pattern groups, file hashes, labels and file actions.
+-- unreadable: documents whose text could not be read. note: what the endpoint
+-- was not asked to look at, its agent being too old.
+ALTER TABLE reveal_rules ADD COLUMN IF NOT EXISTS pattern_groups JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE reveal_scans ADD COLUMN IF NOT EXISTS unreadable INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reveal_scans ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
+ALTER TABLE reveal_matches ADD COLUMN IF NOT EXISTS sha256 TEXT NOT NULL DEFAULT '';
+-- A label is about one content of one file; seen_at is when a scan last
+-- reported that content.
+CREATE TABLE IF NOT EXISTS reveal_labels (
+    agent_id TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    path     TEXT NOT NULL,
+    sha256   TEXT NOT NULL,
+    label    TEXT NOT NULL,
+    note     TEXT NOT NULL DEFAULT '',
+    set_by   TEXT NOT NULL DEFAULT '',
+    set_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (agent_id, path)
+);
+-- No reference to agents: what was done to a file outlives the endpoint's
+-- record, which may come back.
+CREATE TABLE IF NOT EXISTS reveal_file_actions (
+    id           TEXT PRIMARY KEY,                  -- the agent_actions id
+    run_id       TEXT NOT NULL,
+    agent_id     TEXT NOT NULL,
+    action       TEXT NOT NULL,                     -- quarantine | delete | notify | restore | discard
+    path         TEXT NOT NULL,
+    sha256       TEXT NOT NULL,
+    file_id      TEXT NOT NULL DEFAULT '',          -- names the quarantined copy
+    state        TEXT NOT NULL,                     -- started | delivered | done | failed | no_answer
+    detail       TEXT NOT NULL DEFAULT '',
+    requested_by TEXT NOT NULL DEFAULT '',
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS reveal_file_actions_file ON reveal_file_actions(agent_id, file_id);
+CREATE INDEX IF NOT EXISTS reveal_file_actions_at ON reveal_file_actions(requested_at DESC);
+
 -- Guide: the notification tray. One row per thing the console wants an
 -- operator to know, keyed so a condition that persists is one item, not
 -- one per evaluation. Guidance links to a fix; an observation is something

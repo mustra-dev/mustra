@@ -39,7 +39,7 @@ func revealTemplates() []store.RevealRule {
 	base := func(id, name, desc string, patterns []string, roots map[string][]string) store.RevealRule {
 		return store.RevealRule{ID: id, Name: name, Description: desc, Kind: "rule", Enabled: false, GroupIDs: []string{},
 			Roots: roots, Exclude: []string{}, Extensions: []string{}, MaxSizeBytes: 5 << 20, PatternIDs: patterns,
-			CustomPatterns: []proto.RevealPattern{}, MinMatches: 1, IntervalHours: 24, Snippets: true}
+			CustomPatterns: []proto.RevealPattern{}, PatternGroups: []proto.RevealGroup{}, MinMatches: 1, IntervalHours: 24, Snippets: true}
 	}
 	return []store.RevealRule{
 		base("template-pci", "PCI DSS — payment card numbers", "Card numbers at rest in documents, spreadsheets, logs and exports. Confirmed by the Luhn check, so a version string with sixteen digits is not a finding.", []string{"credit_card"}, home),
@@ -81,6 +81,11 @@ func (s *Server) handleRevealRules(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, revealRulesResponse{Rules: rules})
 }
 
+const (
+	revealMaxGroups = 20
+	revealMaxWithin = 10000 // characters; "near" stops meaning anything well before
+)
+
 // validateRevealRule is the server's own check, run before anything is
 // stored and again before anything is sent: a rule that cannot compile on
 // the server would not compile on the agent either, and the agent is the
@@ -107,12 +112,14 @@ func validateRevealRule(rule *store.RevealRule) error {
 	if roots == 0 {
 		return fmt.Errorf("a rule needs at least one root path for some operating system")
 	}
-	builtin := map[string]bool{}
+	known := map[string]bool{}
 	for _, p := range reveal.Builtin() {
-		builtin[p.ID] = true
+		known[p.ID] = true
 	}
+	inRule := map[string]bool{}
 	for _, id := range rule.PatternIDs {
-		if !builtin[id] {
+		inRule[id] = true
+		if !known[id] {
 			return fmt.Errorf("unknown pattern %q", id)
 		}
 	}
@@ -130,6 +137,32 @@ func validateRevealRule(rule *store.RevealRule) error {
 		}
 		if _, err := regexp.Compile(c.Regex); err != nil {
 			return fmt.Errorf("custom pattern %q: %v", c.Name, err)
+		}
+		if known[c.ID] {
+			return fmt.Errorf("custom pattern %q: another pattern has the id %q", c.Name, c.ID)
+		}
+		known[c.ID], inRule[c.ID] = true, true
+	}
+	if len(rule.PatternGroups) > revealMaxGroups {
+		return fmt.Errorf("a rule can have at most %d pattern groups", revealMaxGroups)
+	}
+	for i := range rule.PatternGroups {
+		g := &rule.PatternGroups[i]
+		if g.Within == 0 {
+			g.Within = 200
+		}
+		if g.Within < 0 || g.Within > revealMaxWithin {
+			return fmt.Errorf("pattern group %d: the distance must be between 1 and %d characters", i+1, revealMaxWithin)
+		}
+		seen := map[string]bool{}
+		for _, id := range g.Patterns {
+			if !inRule[id] {
+				return fmt.Errorf("pattern group %d names %q, which is not one of the rule's patterns", i+1, id)
+			}
+			seen[id] = true
+		}
+		if len(seen) != len(g.Patterns) || len(seen) < 2 || len(seen) > 5 {
+			return fmt.Errorf("pattern group %d needs two to five different patterns", i+1)
 		}
 	}
 	if rule.MaxSizeBytes <= 0 {
@@ -493,7 +526,7 @@ func planRevealRun(rule store.RevealRule, agents []store.AgentRecord, inGroups, 
 // before the command, so a report arriving for an unknown scan cannot
 // happen and "running" is visible at once.
 func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, only map[string]bool, force bool) (sent, skipped int, err error) {
-	if s.nc == nil {
+	if s.nc == nil && s.agentRequest == nil {
 		return 0, 0, fmt.Errorf("no message bus")
 	}
 	agents, err := s.store.ListAgents(ctx, s.staleAfter())
@@ -551,6 +584,10 @@ func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, 
 	}
 
 	send, skipped := planRevealRun(rule, agents, inGroups, only, allowed, last, force, time.Now())
+	levels, err := s.store.RevealLevels(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, revealDispatchConcurrency)
@@ -558,23 +595,45 @@ func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, 
 		a, roots := t.agent, t.roots
 		job := proto.RevealJob{ScanID: idgen.New("scan-"), RuleID: rule.ID, RuleName: rule.Name, Roots: roots, Exclude: rule.Exclude,
 			Extensions: rule.Extensions, MaxSizeBytes: rule.MaxSizeBytes, ModifiedWithinDays: rule.ModifiedWithinDays,
-			Patterns: patterns, MinMatches: rule.MinMatches, RequirePairs: rule.RequirePairs,
+			Patterns: patterns, MinMatches: rule.MinMatches, RequirePairs: rule.RequirePairs, PatternGroups: rule.PatternGroups,
 			MaxFiles: 200000, TimeBudgetSeconds: 900, Snippets: rule.Snippets}
+		job, note, refusal := revealJobFor(job, levels[a.AgentID])
 		wg.Add(1)
 		go func(a store.AgentRecord, job proto.RevealJob) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
+			// notStarted records why there will be no report.
+			notStarted := func(why string) {
+				now := time.Now().UTC().Format(time.RFC3339)
+				_ = s.store.RecordRevealReport(ctx, proto.RevealReport{ScanID: job.ScanID, RuleID: rule.ID, AgentID: a.AgentID,
+					Started: now, Finished: now, Error: why}, time.Time{})
+			}
 			payload, _ := json.Marshal(proto.AgentCommand{Cmd: "reveal_scan", Reveal: &job})
 			cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
-			if err := s.store.MarkRevealDispatched(ctx, rule.ID, a.AgentID, job.ScanID); err != nil {
+			if err := s.store.MarkRevealDispatched(ctx, rule.ID, a.AgentID, job.ScanID, note); err != nil {
 				s.logger.Warn("reveal: could not record dispatch", "rule", rule.Name, "hostname", a.Hostname, "error", err)
 			}
-			msg, err := s.nc.RequestWithContext(cctx, bnats.Cmd(a.AgentID), payload)
+			if refusal != "" {
+				notStarted(refusal)
+				mu.Lock()
+				defer mu.Unlock()
+				skipped++
+				return
+			}
+			var data []byte
+			var err error
+			if s.agentRequest != nil {
+				data, err = s.agentRequest(cctx, bnats.Cmd(a.AgentID), payload)
+			} else if msg, rerr := s.nc.RequestWithContext(cctx, bnats.Cmd(a.AgentID), payload); rerr != nil {
+				err = rerr
+			} else {
+				data = msg.Data
+			}
 			var res proto.AgentCommandResult
 			if err == nil {
-				_ = json.Unmarshal(msg.Data, &res)
+				_ = json.Unmarshal(data, &res)
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -586,8 +645,7 @@ func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, 
 				}
 				// An agent that predates reveal_scan answers "unknown
 				// command"; say so where the scans page can see it.
-				_ = s.store.RecordRevealReport(ctx, proto.RevealReport{ScanID: job.ScanID, RuleID: rule.ID, AgentID: a.AgentID,
-					Started: time.Now().UTC().Format(time.RFC3339), Finished: time.Now().UTC().Format(time.RFC3339), Error: "not started: " + detail}, time.Time{})
+				notStarted("not started: " + detail)
 				return
 			}
 			sent++
@@ -595,6 +653,40 @@ func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, 
 	}
 	wg.Wait()
 	return sent, skipped, nil
+}
+
+// revealLevel1Agent is the first agent that reports AgentSettings.RevealLevel 1.
+const revealLevel1Agent = "1.11.0"
+
+// revealJobFor is a job as an agent of that level can run it. An older agent
+// ignores pattern groups, so it would report files that do not meet them, and
+// takes a PDF's raw bytes for text: refusal is why it is not sent the job at
+// all, note what it is sent without. Neither may look like a clean result.
+func revealJobFor(job proto.RevealJob, level int) (_ proto.RevealJob, note, refusal string) {
+	if level >= proto.RevealLevel {
+		return job, "", ""
+	}
+	if len(job.PatternGroups) > 0 {
+		return job, "", "not supported: a rule with pattern groups needs agent " + revealLevel1Agent
+	}
+	note = "PDF files were not read; that needs agent " + revealLevel1Agent
+	if len(job.Extensions) == 0 {
+		return job, note, ""
+	}
+	kept := make([]string, 0, len(job.Extensions))
+	for _, e := range job.Extensions {
+		if !strings.EqualFold(strings.TrimPrefix(e, "."), "pdf") {
+			kept = append(kept, e)
+		}
+	}
+	switch len(kept) {
+	case len(job.Extensions):
+		return job, "", ""
+	case 0: // an empty list would mean the default set
+		return job, "", "not supported: reading PDF files needs agent " + revealLevel1Agent
+	}
+	job.Extensions = kept
+	return job, note, ""
 }
 
 func revealPatternsFor(rule store.RevealRule) []proto.RevealPattern {
@@ -678,6 +770,9 @@ func (s *Server) revealSchedulerLoop(ctx context.Context) {
 			lastPurge = time.Now()
 			if n, err := s.store.PurgeQuickSearches(ctx, 24*time.Hour); err == nil && n > 0 {
 				s.logger.Info("reveal: retired quick searches", "count", n)
+			}
+			if err := s.store.PurgeRevealFiles(ctx, revealFilesKept); err != nil {
+				s.logger.Warn("reveal: forgetting old labels and file actions failed", "error", err)
 			}
 		}
 	}

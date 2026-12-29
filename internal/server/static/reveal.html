@@ -31,6 +31,16 @@
   .checks label { font-size: 12px; display: flex; gap: 6px; align-items: flex-start; }
   .checks label small { color: var(--text-muted); }
   .custom-row { display: grid; grid-template-columns: 1fr 2fr auto; gap: 8px; margin-bottom: 6px; }
+  .near-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+  .near-row select { max-width: 220px; }
+  .near-row input { width: 90px; }
+  .near-row .hint { margin: 0; flex-basis: 100%; }
+  .file-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 12.5px; margin: 0 0 14px; }
+  .file-facts dt { color: var(--text-muted); } .file-facts dd { margin: 0; word-break: break-all; }
+  .file-section { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 14px; }
+  .file-section h4 { margin: 0 0 8px; font-size: 13px; }
+  .file-section textarea { width: 100%; min-height: 84px; }
+  .file-section input[type=text] { width: 100%; }
   .bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--off); }
   .rank { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 12.5px; align-items: center; }
@@ -58,7 +68,7 @@
       </div>
       <div class="panel u-mt-14">
         <div class="panel-header"><h2>How this works</h2></div>
-        <p class="hint u-m-0">A rule names patterns, roots and endpoints. The agent walks the files on the endpoint, runs the patterns there, and confirms matches with validators — the Luhn check for card numbers, the Social Security Administration's rules for SSNs, mod-97 for IBANs — so a version string with sixteen digits is not a finding. What comes back is the path, the size, the modification time and a masked snippet. The file's contents never leave the machine. Office documents (docx, xlsx, pptx, odt, ods) are read; PDFs and binaries are not.</p>
+        <p class="hint u-m-0">A rule names patterns, roots and endpoints. The agent walks the files on the endpoint, runs the patterns there, and confirms matches with validators — the Luhn check for card numbers, the Social Security Administration's rules for SSNs, mod-97 for IBANs — so a version string with sixteen digits is not a finding. What comes back is the path, the size, the modification time, the file's SHA-256 and a masked snippet. The file's contents never leave the machine. Office documents (docx, xlsx, pptx, odt, ods) and the text of PDF files are read; binaries are not. A PDF that is encrypted or only holds pictures is counted as not readable under Scans, never as clean.</p>
       </div>
     </div>
 
@@ -87,9 +97,10 @@
           <div class="field"><label for="rl-size">Largest file to read (MB)</label><input type="number" id="rl-size" min="1" max="8" value="5"></div>
           <div class="field"><label for="rl-days">Only files modified within (days; 0 = any)</label><input type="number" id="rl-days" min="0" value="0"></div>
           <div class="field"><label for="rl-min">Matches per file before it counts</label><input type="number" id="rl-min" min="1" value="1"></div>
-          <div class="field wide"><label for="rl-pairs">Require two patterns near each other (one per line: <code>patternA patternB distance</code>)</label>
-            <textarea id="rl-pairs" placeholder="card_number expiry_date 120"></textarea>
-            <small class="hint u-d-block u-mt-4">Leave blank for none. With pairs set, a file is reported only if one listed pair matched within that many characters — which is what separates a card number beside an expiry date from any sixteen digits. Distance is measured between the nearest edges, so order does not matter.</small></div>
+          <div class="field wide"><label>Only when patterns are near each other</label>
+            <div id="rl-near"></div>
+            <button class="tiny" id="rl-near-add" type="button">Add a group</button>
+            <small class="hint u-d-block u-mt-4">Without a group, any pattern on its own is a finding. With groups, a file is reported only if every pattern of one group matched, and was confirmed, within that many characters, in any order: a card number beside an expiry date, not any sixteen digits. Groups need agent 1.11.0; an older agent shows as not supported under Scans.</small></div>
           <div class="field"><label for="rl-groups">Targets</label><select id="rl-groups" multiple size="5" aria-label="Computer groups"></select><small class="hint u-d-block u-mt-4">Nothing selected means every endpoint.</small></div>
           <div class="field"><label>Options</label>
             <label class="dep-check"><input type="checkbox" id="rl-enabled" checked> Enabled — runs on its schedule</label>
@@ -149,10 +160,25 @@
           <div class="field"><label for="rf-rule">Rule</label><select id="rf-rule"><option value="">all</option></select></div>
           <div class="field"><label for="rf-pattern">Pattern</label><select id="rf-pattern"><option value="">all</option></select></div>
           <div class="field"><label for="rf-endpoint">Endpoint</label><input type="text" id="rf-endpoint" placeholder="hostname contains"></div>
+          <div class="field"><label for="rf-label">Label</label><select id="rf-label"><option value="">all</option></select></div>
           <div class="field"><label class="dep-check u-mt-18"><input type="checkbox" id="rf-confirmed" checked> Confirmed only</label></div>
           <div class="field"><button class="tiny" id="rf-export">Export CSV</button></div>
         </div>
-        <div class="table-scroll"><table><thead><tr><th>Endpoint</th><th>File</th><th>Pattern</th><th class="num">Confirmed</th><th class="num">Matched</th><th>Snippet</th><th>Modified</th><th>Seen</th></tr></thead><tbody id="results-body"></tbody></table></div>
+        <div class="table-scroll"><table><thead><tr><th>Endpoint</th><th>File</th><th>Pattern</th><th class="num">Confirmed</th><th class="num">Matched</th><th>Snippet</th><th>Label</th><th>Modified</th><th>Seen</th><th>Action</th></tr></thead><tbody id="results-body"></tbody></table></div>
+      </div>
+    </div>
+
+    <div class="module-section" id="section-files" hidden>
+      <div class="panel">
+        <div class="panel-header"><h2>In quarantine</h2><span class="scan-status" id="kept-status"></span></div>
+        <p class="hint">Files moved off their place on an endpoint into a folder there that only administrators can read. The file stays on its endpoint. Restore puts it back with its owner, permissions and date (on Windows, with the folder's permissions), and never over a file that has taken its name.</p>
+        <p class="scan-status" id="kept-msg" role="status"></p>
+        <div class="table-scroll"><table><thead><tr><th>Endpoint</th><th>File</th><th>By</th><th>When</th><th>Action</th></tr></thead><tbody id="kept-body"></tbody></table></div>
+      </div>
+      <div class="panel">
+        <div class="panel-header"><h2>File actions</h2><span class="scan-status" id="files-status"></span></div>
+        <p class="hint">What was done to files Reveal found, in the endpoint's own words. An action is done only once the endpoint has said so.</p>
+        <div class="table-scroll"><table><thead><tr><th>Endpoint</th><th>File</th><th>Action</th><th>State</th><th>Outcome</th><th>By</th><th>When</th></tr></thead><tbody id="files-body"></tbody></table></div>
       </div>
     </div>
 
@@ -177,8 +203,8 @@
     <div class="module-section" id="section-scans" hidden>
       <div class="panel">
         <div class="panel-header"><h2>Scans</h2><span class="scan-status" id="scans-status"></span></div>
-        <p class="hint">What each endpoint last did for each rule. Truncated means the scan hit its budget — 200,000 files or fifteen minutes — and did not see everything; its older findings are kept rather than retired.</p>
-        <div class="table-scroll"><table><thead><tr><th>Rule</th><th>Endpoint</th><th>State</th><th class="num">Seen</th><th class="num">Scanned</th><th class="num">Matched</th><th class="num">Skipped</th><th>Dispatched</th><th>Took</th><th>Note</th></tr></thead><tbody id="scans-body"></tbody></table></div>
+        <p class="hint">What each endpoint last did for each rule. Truncated means the scan hit its budget — 200,000 files or fifteen minutes — and did not see everything; its older findings are kept rather than retired. Not readable counts documents whose text could not be read, or not all of it: encrypted or image-only PDFs, password-protected or damaged files. Nothing is known about those.</p>
+        <div class="table-scroll"><table><thead><tr><th>Rule</th><th>Endpoint</th><th>State</th><th class="num">Seen</th><th class="num">Scanned</th><th class="num">Matched</th><th class="num">Skipped</th><th class="num">Not readable</th><th>Dispatched</th><th>Took</th><th>Note</th></tr></thead><tbody id="scans-body"></tbody></table></div>
       </div>
     </div>
 
@@ -196,6 +222,7 @@ document.addEventListener("mustra:user", async (e) => {
     { hash: "rules", label: "Rules" },
     { hash: "rulesets", label: "Rule Sets" },
     { hash: "results", label: "Results" },
+    { hash: "files", label: "Quarantine" },
     { hash: "search", label: "Quick Search" },
     { hash: "scans", label: "Scans" },
   ]);
@@ -214,7 +241,7 @@ document.addEventListener("mustra:user", async (e) => {
   document.getElementById("qs-agents").innerHTML = agents.filter(x => x.online).sort((x, y) => x.hostname.localeCompare(y.hostname)).map(x => `<option value="${escapeHtml(x.agent_id)}">${escapeHtml(x.hostname)} · ${escapeHtml(x.os)}</option>`).join("");
   document.getElementById("rule-template").innerHTML = '<option value="">Start from a template…</option>' + templates.map(x => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.name)}</option>`).join("");
   document.getElementById("rf-pattern").innerHTML = '<option value="">all</option>' + patterns.map(x => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.name)}</option>`).join("");
-  loadOverview(); loadRules(); loadResults(); loadScans(); loadRuleSets();
+  loadOverview(); loadRules().then(() => { loadResults(); loadScans(); }); loadFiles(); loadRuleSets();
 });
 
 async function loadOverview() {
@@ -252,6 +279,7 @@ async function loadRules() {
   const confirmed = resultsResp.ok ? ((await resultsResp.json()).matches || []) : [];
   const confirmedByRule = {};
   confirmed.forEach(m => { const k = m.rule_id + "|" + m.agent_id + "|" + m.path; confirmedByRule[m.rule_id] = (confirmedByRule[m.rule_id] || new Set()).add(k); });
+  rules.forEach(r => (r.custom_patterns || []).forEach(c => { patternNames[c.id] = c.name; }));
   document.getElementById("rules-status").textContent = rules.length ? `${rules.length}` : "";
   document.getElementById("rf-rule").innerHTML = '<option value="">all</option>' + rules.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}</option>`).join("");
   const body = document.getElementById("rules-body");
@@ -295,8 +323,9 @@ function openRule(r) {
   document.getElementById("rl-size").value = Math.max(1, Math.round((r.max_size_bytes || 5 << 20) / (1 << 20)));
   document.getElementById("rl-days").value = r.modified_within_days || 0;
   document.getElementById("rl-min").value = r.min_matches || 1;
-  document.getElementById("rl-pairs").value = (r.require_pairs || [])
-    .map(p => `${p.a} ${p.b} ${p.within || 200}`).join("\n");
+  document.getElementById("rl-near").innerHTML = "";
+  (r.pattern_groups || []).forEach(g => addNearRow(g));
+  (r.require_pairs || []).forEach(p => addNearRow({ patterns: [p.a, p.b], within: p.within || 200 }, p));
   document.querySelectorAll("#rl-groups option").forEach(o => o.selected = (r.group_ids || []).includes(o.value));
   document.getElementById("rl-enabled").checked = r.enabled !== false;
   document.getElementById("rl-snippets").checked = r.snippets !== false;
@@ -306,14 +335,57 @@ function openRule(r) {
 }
 function addCustomRow(c = { name: "", regex: "" }) {
   const row = document.createElement("div"); row.className = "custom-row";
+  // The id stays with the pattern: findings and groups refer to it.
+  row.dataset.id = c.id || "custom-" + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("");
   row.innerHTML = `<input type="text" placeholder="name" value="${escapeHtml(c.name || "")}"><input type="text" class="mono" placeholder="expression" value="${escapeHtml(c.regex || "")}"><button class="tiny">remove</button>`;
-  row.querySelector("button").addEventListener("click", () => row.remove());
+  row.querySelector("button").addEventListener("click", () => { row.remove(); refreshNearOptions(); });
+  row.addEventListener("input", refreshNearOptions);
   document.getElementById("rl-custom").append(row);
 }
+
+// One row per group of patterns that must be near each other. pair is set for
+// a condition saved before groups existed: it counts matches a validator
+// refused as well, and older agents understand it, so it is saved back as it
+// was unless somebody changes it.
+function addNearRow(g = { patterns: [], within: 200 }, pair = null) {
+  const row = document.createElement("div"); row.className = "near-row";
+  const n = Math.max(3, g.patterns.length);
+  row.innerHTML = Array.from({ length: n }, (_, i) => `<select aria-label="Pattern ${escapeHtml(i + 1)}" data-want="${escapeHtml(g.patterns[i] || "")}"></select>`).join("") +
+    `<span>within</span><input type="number" min="1" max="10000" aria-label="Distance in characters" value="${escapeHtml(g.within || 200)}"><span>characters</span>
+     <button class="tiny" type="button">remove</button>${pair ? '<small class="hint">Saved before groups existed: unconfirmed matches count too, and any agent can check it. Changing it makes it a group.</small>' : ""}`;
+  row.querySelector("button").addEventListener("click", () => row.remove());
+  if (pair) row.dataset.pair = JSON.stringify(pair);
+  document.getElementById("rl-near").append(row);
+  refreshNearOptions();
+  row.dataset.was = JSON.stringify(readNearRow(row));
+}
+function readNearRow(row) {
+  return { patterns: [...row.querySelectorAll("select")].map(s => s.value).filter(Boolean), within: Number(row.querySelector("input").value) || 200 };
+}
+function customPatterns() {
+  return [...document.querySelectorAll("#rl-custom .custom-row")].map(r => ({ id: r.dataset.id, name: r.children[0].value.trim(), regex: r.children[1].value.trim() })).filter(c => c.regex);
+}
+// A group picks from the rule's own patterns. One no longer ticked stays
+// visible, and saving says what is wrong.
+function refreshNearOptions() {
+  const own = [...document.querySelectorAll("#rl-patterns input:checked")].map(c => ({ id: c.value, name: patternNames[c.value] || c.value }))
+    .concat(customPatterns().map(c => ({ id: c.id, name: c.name || c.regex })));
+  document.querySelectorAll("#rl-near select").forEach(s => {
+    const value = s.dataset.want || s.value;
+    delete s.dataset.want;
+    const list = value && !own.some(p => p.id === value) ? own.concat({ id: value, name: (patternNames[value] || value) + " (not in this rule)" }) : own;
+    s.innerHTML = '<option value="">—</option>' + list.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
+    s.value = value;
+  });
+}
+document.getElementById("rl-patterns").addEventListener("change", refreshNearOptions);
+document.getElementById("rl-near-add").addEventListener("click", () => addNearRow());
 document.getElementById("rl-custom-add").addEventListener("click", () => addCustomRow());
 document.getElementById("rl-cancel").addEventListener("click", () => { document.getElementById("rule-editor").hidden = true; editing = null; });
 
 function readRule() {
+  const near = [...document.querySelectorAll("#rl-near .near-row")];
+  const untouched = r => r.dataset.pair && JSON.stringify(readNearRow(r)) === r.dataset.was;
   const csv = id => document.getElementById(id).value.split(",").map(s => s.trim()).filter(Boolean);
   const lines = id => document.getElementById(id).value.split("\n").map(s => s.trim()).filter(Boolean);
   return {
@@ -325,12 +397,10 @@ function readRule() {
     max_size_bytes: Number(document.getElementById("rl-size").value) * (1 << 20),
     modified_within_days: Number(document.getElementById("rl-days").value) || 0,
     pattern_ids: [...document.querySelectorAll("#rl-patterns input:checked")].map(c => c.value),
-    custom_patterns: [...document.querySelectorAll("#rl-custom .custom-row")].map(r => ({ name: r.children[0].value.trim(), regex: r.children[1].value.trim() })).filter(c => c.regex),
+    custom_patterns: customPatterns(),
     min_matches: Number(document.getElementById("rl-min").value) || 1,
-    require_pairs: document.getElementById("rl-pairs").value.split("\n").map(l => l.trim()).filter(Boolean).map(l => {
-      const [a, b, within] = l.split(/\s+/);
-      return { a: a || "", b: b || "", within: Number(within) || 200 };
-    }).filter(p => p.a && p.b),
+    require_pairs: near.filter(untouched).map(r => JSON.parse(r.dataset.pair)),
+    pattern_groups: near.filter(r => !untouched(r)).map(readNearRow).filter(g => g.patterns.length),
     interval_hours: Number(document.getElementById("rl-interval").value) || 24,
   };
 }
@@ -359,7 +429,7 @@ async function runRule(id) {
   const st = document.getElementById("rules-status");
   if (!resp.ok) { st.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
   const out = await resp.json();
-  st.textContent = `scan sent to ${out.dispatched} endpoint(s)${out.skipped ? `, ${out.skipped} skipped (offline, outside the rule's groups, no roots for that OS, already scanning, or refused the scan)` : ""}`;
+  st.textContent = `scan sent to ${out.dispatched} endpoint(s)${out.skipped ? `, ${out.skipped} skipped (offline, outside the rule's groups, no roots for that OS, already scanning, or could not run it: see Scans)` : ""}`;
   setTimeout(() => { loadScans(); loadRules(); }, 3000);
 }
 
@@ -376,28 +446,135 @@ async function loadResults() {
   let rows = (await resp.json()).matches || [];
   const host = document.getElementById("rf-endpoint").value.trim().toLowerCase();
   if (host) rows = rows.filter(m => (m.hostname || "").toLowerCase().includes(host));
+  const labels = [...new Set(rows.map(m => m.label).filter(Boolean))].sort(), pick = document.getElementById("rf-label"), want = pick.value;
+  pick.innerHTML = '<option value="">all</option><option value="none">without a label</option>' + labels.map(l => `<option value="=${escapeHtml(l)}">${escapeHtml(l)}</option>`).join("");
+  pick.value = want === "none" || labels.includes(want.slice(1)) ? want : "";
+  if (pick.value === "none") rows = rows.filter(m => !m.label);
+  else if (pick.value) rows = rows.filter(m => m.label === pick.value.slice(1));
   lastResults = rows;
   document.getElementById("results-status").textContent = rows.length ? `${rows.length} file(s)` : "";
   const body = document.getElementById("results-body");
-  body.innerHTML = rows.length === 0 ? '<tr><td class="empty" colspan="8">nothing matched — or nothing has been scanned yet</td></tr>'
-    : rows.map(m => `<tr>
+  body.innerHTML = rows.length === 0 ? '<tr><td class="empty" colspan="10">nothing matched — or nothing has been scanned yet</td></tr>'
+    : rows.map((m, i) => `<tr>
         <td><a href="/endpoint/${encodeURIComponent(m.agent_id)}">${escapeHtml(m.hostname || m.agent_id)}</a></td>
         <td class="path">${escapeHtml(m.path)}<br><small class="u-c-text-muted">${escapeHtml(fmtSize(m.size))}${m.rule_name ? " · " + escapeHtml(m.rule_name) : ""}</small></td>
         <td>${escapeHtml(patternNames[m.pattern_id] || m.pattern_id)}</td>
         <td class="num">${m.confirmed ? `<span class="pill confirmed">${escapeHtml(m.confirmed)}</span>` : '<span class="pill unconfirmed">0</span>'}</td>
         <td class="num">${escapeHtml(m.count)}</td>
         <td class="snippet">${escapeHtml(m.snippet || "")}</td>
+        <td>${m.label ? `<span class="pill muted" title="${escapeHtml([m.label_note, m.labelled_by && "by " + m.labelled_by].filter(Boolean).join(" — "))}">${escapeHtml(m.label)}</span>` : ""}</td>
         <td>${m.modified ? escapeHtml(fmtAgo(m.modified)) : "—"}</td>
-        <td>${escapeHtml(fmtAgo(m.last_seen))}</td></tr>`).join("");
+        <td>${escapeHtml(fmtAgo(m.last_seen))}</td>
+        <td class="row-actions"><button class="tiny" data-file="${i}" aria-label="Handle ${escapeHtml(m.path)}">Handle…</button></td></tr>`).join("");
+  body.querySelectorAll("[data-file]").forEach(b => { const m = rows[Number(b.dataset.file)]; b.addEventListener("click", () => openFile(m)); });
   const dt = initDataTable(body.closest("table"), { storageKey: "reveal-results" });
   if (dt) dt.refresh();
 }
 function fmtSize(n) { if (!n) return "0 B"; if (n < 1024) return n + " B"; if (n < 1048576) return (n / 1024).toFixed(0) + " KB"; return (n / 1048576).toFixed(1) + " MB"; }
-["rf-rule", "rf-pattern", "rf-confirmed"].forEach(id => document.getElementById(id).addEventListener("change", loadResults));
+
+// ---- a file: label it, tell the user, quarantine or delete it ----
+
+const labelSuggestions = ["accepted", "false positive", "test data", "to clean up"];
+const fileActionNames = { quarantine: "Quarantine", delete: "Delete", notify: "Notify", restore: "Restore", discard: "Delete from quarantine" };
+const fileStates = {
+  started: ["running", "waiting for the endpoint"], delivered: ["running", "shown, not answered yet"], done: ["ok", "done"],
+  failed: ["confirmed", "failed"], no_answer: ["unconfirmed", "no answer"],
+};
+const filePill = a => { const [cls, text] = fileStates[a.state] || ["muted", a.state]; return `<span class="pill ${escapeHtml(cls)}">${escapeHtml(text)}</span>`; };
+
+function openFile(m) {
+  const host = m.hostname || m.agent_id, off = m.sha256 ? "" : " disabled";
+  openModal("Handle a file", `
+    <dl class="file-facts"><dt>File</dt><dd class="mono">${escapeHtml(m.path)}</dd><dt>Endpoint</dt><dd>${escapeHtml(host)}</dd>
+      <dt>Found</dt><dd>${escapeHtml(patternNames[m.pattern_id] || m.pattern_id)}, ${escapeHtml(m.confirmed)} confirmed</dd>
+      ${m.sha256 ? `<dt>SHA-256</dt><dd class="mono">${escapeHtml(m.sha256)}</dd>` : ""}</dl>
+    ${m.sha256 ? "" : '<p class="hint">This finding does not say which content was found, so the file can only be asked about. Update the agent to 1.11.0 and scan again to label, quarantine or delete it.</p>'}
+    <p class="scan-status" id="file-status" role="status"></p>
+    <div class="file-section"><h4>Label</h4>
+      <div class="field"><label for="file-label">Label (empty removes it)</label><input type="text" id="file-label" maxlength="60" list="file-labels" value="${escapeHtml(m.label || "")}"${off}>
+        <datalist id="file-labels">${labelSuggestions.map(l => `<option value="${escapeHtml(l)}">`).join("")}</datalist></div>
+      <div class="field"><label for="file-note">Note</label><input type="text" id="file-note" maxlength="500" value="${escapeHtml(m.label_note || "")}"${off}></div>
+      <p class="hint u-mt-8">Kept while the file stays the same, dropped when its content changes.</p>
+      <div class="actions"><button id="file-label-save" type="button"${off}>Save label</button></div></div>
+    <div class="file-section"><h4>Tell the person at the endpoint</h4>
+      <div class="field"><label for="file-title">Title</label><input type="text" id="file-title" maxlength="120" value="A file on this computer needs your attention"></div>
+      <div class="field"><label for="file-message">Message</label><textarea id="file-message" maxlength="2000">${escapeHtml(`This file holds data that should not be kept here:\n${m.path}\n\nPlease move it to its proper place, or delete it if you no longer need it.`)}</textarea></div>
+      <div class="actions"><button data-do="notify" type="button">Send notification</button></div></div>
+    <div class="file-section"><h4>Take the file away</h4>
+      <p class="hint u-mt-8">The endpoint checks again that this is the file that was found. If it has changed, or is a link, nothing is done.</p>
+      <div class="actions"><button data-do="quarantine" type="button"${off}>Move to quarantine</button><button class="danger" data-do="delete" type="button"${off}>Delete for good</button></div></div>`, wrap => {
+    const st = wrap.querySelector("#file-status");
+    wrap.querySelector("#file-label-save").addEventListener("click", async () => {
+      const body = { path: m.path, sha256: m.sha256, label: wrap.querySelector("#file-label").value, note: wrap.querySelector("#file-note").value };
+      const resp = await fetch(`/api/agents/${encodeURIComponent(m.agent_id)}/reveal/label`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!resp.ok) { st.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
+      st.innerHTML = `<span class="u-c-ok">${body.label.trim() ? "Label saved" : "Label removed"}</span>`;
+      loadResults();
+    });
+    wrap.querySelectorAll("[data-do]").forEach(b => b.addEventListener("click", () => {
+      const action = b.dataset.do;
+      if (action === "delete" && !confirm(`Delete ${m.path} on ${host} for good? This cannot be undone.`)) return;
+      const body = { action, path: m.path, sha256: m.sha256 || "" };
+      if (action === "notify") { body.title = wrap.querySelector("#file-title").value; body.message = wrap.querySelector("#file-message").value; }
+      fileAction(m.agent_id, body, st, wrap.querySelectorAll("[data-do]"));
+    }));
+  });
+}
+
+// Sends one action and shows what the endpoint reports, not that it was sent.
+async function fileAction(agent, body, st, buttons) {
+  buttons.forEach(b => { b.disabled = true; });
+  st.textContent = "Asking the endpoint…";
+  const say = (cls, text) => { st.innerHTML = `<span class="${escapeHtml(cls)}">${escapeHtml(text)}</span>`; };
+  const free = () => buttons.forEach(b => { b.disabled = !body.sha256 && b.dataset.do !== "notify" && !b.dataset.kept; });
+  try {
+    const resp = await fetch(`/api/agents/${encodeURIComponent(agent)}/reveal/files`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const text = await resp.text();
+    if (!resp.ok) { say("u-c-off", text); return free(); }
+    const out = JSON.parse(text);
+    if (!out.id) { say("", out.message || "Waiting for approval"); return free(); }
+    let a = { state: out.state };
+    for (let i = 0; i < 30 && a.state === "started"; i++) {
+      await new Promise(r => setTimeout(r, 1000));
+      a = (await loadFiles()).find(x => x.id === out.id) || a;
+    }
+    const name = fileActionNames[body.action];
+    if (a.state === "done") say("u-c-ok", `${name}: ${a.detail || "done"}`);
+    else if (a.state === "delivered") say("u-c-ok", "The notification is on the endpoint. The answer will show under Quarantine.");
+    else if (a.state === "started") say("", "The endpoint has not reported yet. The outcome will show under Quarantine.");
+    else say("u-c-off", `${name} failed: ${a.detail || "no reason given"}`);
+    if (a.state !== "done") free();
+    loadFiles(); loadResults();
+  } catch (err) { say("u-c-off", "Could not reach the server: " + err.message); free(); }
+}
+
+async function loadFiles() {
+  const resp = await fetch("/api/reveal/file-actions");
+  if (!resp.ok) return [];
+  const all = (await resp.json()).actions || [], kept = all.filter(a => a.in_quarantine);
+  const host = a => `<a href="/endpoint/${encodeURIComponent(a.agent_id)}">${escapeHtml(a.hostname || a.agent_id)}</a>`;
+  const redraw = (id, rows, none, cols, render) => {
+    const body = document.getElementById(id);
+    body.innerHTML = rows.length ? rows.map(render).join("") : `<tr><td class="empty" colspan="${escapeHtml(cols)}">${escapeHtml(none)}</td></tr>`;
+    return body;
+  };
+  document.getElementById("kept-status").textContent = kept.length ? `${kept.length}` : "";
+  document.getElementById("files-status").textContent = all.length ? `${all.length}` : "";
+  redraw("kept-body", kept, "no file is in quarantine", 5, (a, i) => `<tr><td>${host(a)}</td><td class="path">${escapeHtml(a.path)}</td><td>${escapeHtml(a.requested_by)}</td><td>${escapeHtml(fmtAgo(a.requested_at))}</td>
+    <td class="row-actions"><button class="tiny" data-kept="${escapeHtml(i)}" data-do="restore">Restore</button> <button class="tiny danger" data-kept="${escapeHtml(i)}" data-do="discard">Delete for good</button></td></tr>`)
+    .querySelectorAll("[data-kept]").forEach(b => { const a = kept[Number(b.dataset.kept)]; b.addEventListener("click", () => {
+      if (b.dataset.do === "discard" && !confirm(`Delete ${a.path} from quarantine on ${a.hostname || a.agent_id} for good? This cannot be undone.`)) return;
+      fileAction(a.agent_id, { action: b.dataset.do, file_id: a.file_id }, document.getElementById("kept-msg"), b.closest("td").querySelectorAll("button"));
+    }); });
+  redraw("files-body", all, "nothing has been done to a file yet", 7, a => `<tr><td>${host(a)}</td><td class="path">${escapeHtml(a.path)}</td><td>${escapeHtml(fileActionNames[a.action] || a.action)}</td><td>${filePill(a)}</td>
+    <td class="u-ws-normal u-maxw-280 u-fs-meta u-c-text-muted">${escapeHtml(a.detail || "")}</td><td>${escapeHtml(a.requested_by)}</td><td>${escapeHtml(fmtAgo(a.requested_at))}</td></tr>`);
+  return all;
+}
+["rf-rule", "rf-pattern", "rf-label", "rf-confirmed"].forEach(id => document.getElementById(id).addEventListener("change", loadResults));
 document.getElementById("rf-endpoint").addEventListener("input", loadResults);
 document.getElementById("rf-export").addEventListener("click", () => {
-  const head = ["hostname", "path", "pattern", "confirmed", "matched", "size", "modified", "last_seen", "snippet"];
-  const lines = [csvRow(head)].concat(lastResults.map(m => csvRow([m.hostname, m.path, m.pattern_id, m.confirmed, m.count, m.size, m.modified || "", m.last_seen, m.snippet || ""])));
+  const head = ["hostname", "path", "pattern", "confirmed", "matched", "size", "modified", "last_seen", "snippet", "label", "label_note", "sha256"];
+  const lines = [csvRow(head)].concat(lastResults.map(m => csvRow([m.hostname, m.path, m.pattern_id, m.confirmed, m.count, m.size, m.modified || "", m.last_seen, m.snippet || "", m.label || "", m.label_note || "", m.sha256 || ""])));
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" })); a.download = "mustra-reveal.csv"; a.click(); URL.revokeObjectURL(a.href);
 });
 
@@ -442,16 +619,16 @@ async function loadScans() {
   document.getElementById("scans-status").textContent = scans.length ? `${scans.length}` : "";
   const ruleName = id => (rules.find(r => r.id === id) || {}).name || (id.startsWith("quick-") ? "quick search" : id);
   const body = document.getElementById("scans-body");
-  body.innerHTML = scans.length === 0 ? '<tr><td class="empty" colspan="10">no scans yet</td></tr>'
+  body.innerHTML = scans.length === 0 ? '<tr><td class="empty" colspan="11">no scans yet</td></tr>'
     : scans.map(s => {
-      const state = s.error ? '<span class="pill confirmed">failed</span>' : (!s.finished_at ? '<span class="pill running">running</span>' : (s.truncated ? '<span class="pill unconfirmed">truncated</span>' : '<span class="pill ok">done</span>'));
+      const state = (s.error || "").startsWith("not supported") ? '<span class="pill unconfirmed">not supported</span>' : s.error ? '<span class="pill confirmed">failed</span>' : (!s.finished_at ? '<span class="pill running">running</span>' : (s.truncated ? '<span class="pill unconfirmed">truncated</span>' : '<span class="pill ok">done</span>'));
       const took = s.started_at && s.finished_at ? Math.max(0, Math.round((new Date(s.finished_at) - new Date(s.started_at)) / 1000)) + "s" : "";
-      return `<tr><td>${escapeHtml(ruleName(s.rule_id))}</td><td><a href="/endpoint/${encodeURIComponent(s.agent_id)}">${escapeHtml(s.hostname || s.agent_id)}</a></td><td>${state}</td><td class="num">${escapeHtml(s.files_seen)}</td><td class="num">${escapeHtml(s.files_scanned)}</td><td class="num">${escapeHtml(s.files_matched)}</td><td class="num">${escapeHtml(s.skipped)}</td><td>${escapeHtml(fmtAgo(s.dispatched_at))}</td><td>${took}</td><td class="u-ws-normal u-maxw-280 u-fs-meta u-c-text-muted">${escapeHtml(s.error || "")}</td></tr>`;
+      return `<tr><td>${escapeHtml(ruleName(s.rule_id))}</td><td><a href="/endpoint/${encodeURIComponent(s.agent_id)}">${escapeHtml(s.hostname || s.agent_id)}</a></td><td>${state}</td><td class="num">${escapeHtml(s.files_seen)}</td><td class="num">${escapeHtml(s.files_scanned)}</td><td class="num">${escapeHtml(s.files_matched)}</td><td class="num">${escapeHtml(s.skipped)}</td><td class="num">${s.unreadable ? `<span class="pill unconfirmed">${escapeHtml(s.unreadable)}</span>` : "0"}</td><td>${escapeHtml(fmtAgo(s.dispatched_at))}</td><td>${took}</td><td class="u-ws-normal u-maxw-280 u-fs-meta u-c-text-muted">${escapeHtml(s.error || s.note || "")}</td></tr>`;
     }).join("");
   const dt = initDataTable(body.closest("table"), { storageKey: "reveal-scans" });
   if (dt) dt.refresh();
 }
-setInterval(() => { if (document.hidden) return; if (location.hash === "#scans") loadScans(); if (location.hash === "#results") loadResults(); }, 15000);
+setInterval(() => { if (document.hidden) return; if (location.hash === "#scans") loadScans(); if (location.hash === "#results") loadResults(); if (location.hash === "#files" && !document.querySelector("#kept-body button:disabled")) loadFiles(); }, 15000);
 
 
 // ---- rule sets -----------------------------------------------------------

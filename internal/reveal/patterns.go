@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -309,30 +310,82 @@ func PairsHold(pairs []proto.RevealPair, hits map[string][][]int) bool {
 		if len(as) == 0 || len(bs) == 0 {
 			continue
 		}
-		for _, a := range as {
-			for _, b := range bs {
-				// Same match cannot pair with itself; two different
-				// patterns can legitimately overlap, which counts as zero
-				// distance and therefore holds.
-				if p.A == p.B && a[0] == b[0] {
-					continue
-				}
-				if gap(a, b) <= within {
-					return true
-				}
+		if p.A != p.B {
+			// Two different patterns can legitimately overlap, which counts
+			// as no distance and therefore holds.
+			if withinSpans([][][]int{as, bs}, within) {
+				return true
+			}
+			continue
+		}
+		// A match cannot pair with itself, and the nearest other one is the
+		// next one.
+		for i := 1; i < len(as); i++ {
+			if as[i][0]-as[i-1][1] <= within {
+				return true
 			}
 		}
 	}
 	return false
 }
 
-// gap is the distance between two match spans, zero when they overlap.
-func gap(a, b []int) int {
-	if a[0] > b[0] {
-		a, b = b, a
+// GroupsHold reports whether any group has a match of each of its patterns
+// within its distance. hits maps a pattern id to the [start,end] offsets
+// where it matched and passed its validator, in the order they appear in
+// text; the distance is counted in characters, not bytes.
+func GroupsHold(groups []proto.RevealGroup, text string, hits map[string][][]int) bool {
+	spans := map[string][][]int{}
+	for _, g := range groups {
+		lists := make([][][]int, 0, len(g.Patterns))
+		for _, id := range g.Patterns {
+			if _, done := spans[id]; !done {
+				spans[id] = inCharacters(text, hits[id])
+			}
+			lists = append(lists, spans[id])
+		}
+		if len(lists) >= 2 && withinSpans(lists, g.Within) {
+			return true
+		}
 	}
-	if b[0] <= a[1] {
-		return 0
+	return false
+}
+
+func inCharacters(text string, locs [][]int) [][]int {
+	out := make([][]int, len(locs))
+	at, chars := 0, 0
+	for i, loc := range locs {
+		chars += utf8.RuneCountInString(text[at:loc[0]])
+		start := chars
+		chars += utf8.RuneCountInString(text[loc[0]:loc[1]])
+		out[i], at = []int{start, chars}, loc[1]
 	}
-	return b[0] - a[1]
+	return out
+}
+
+// withinSpans looks for one span from each list such that the last of them starts
+// no more than n after the first of them ends. A span that ends at e is the
+// first to end, so for each e the earliest span of every list that does not
+// end before e must start by e+n. Both ends of a list's spans only go up, so
+// each list is walked once: a file with a million matches is no trouble.
+func withinSpans(lists [][][]int, n int) bool {
+	next := make([]int, len(lists))
+	for {
+		first := -1
+		for i, list := range lists {
+			if next[i] == len(list) {
+				return false
+			}
+			if first < 0 || list[next[i]][1] < lists[first][next[first]][1] {
+				first = i
+			}
+		}
+		end, holds := lists[first][next[first]][1], true
+		for i, list := range lists {
+			holds = holds && list[next[i]][0]-end <= n
+		}
+		if holds {
+			return true
+		}
+		next[first]++
+	}
 }
