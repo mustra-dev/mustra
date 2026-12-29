@@ -2102,7 +2102,7 @@ file without the number leaving the machine. The file's contents never do.
 Office documents are read through their XML, PDFs through a small extractor
 of mustra's own, bounded in time, memory and decompression because a PDF is
 whatever a stranger sent; binaries are skipped and counted. A document whose
-text cannot be read, such as an encrypted PDF or one that is only pictures, is
+text cannot be read, such as a PDF that needs a password or is only pictures, is
 counted as not readable and never as clean. Scans are budgeted (200,000 files, fifteen minutes, 5,000
 matches) and yield between files, and the default file set is documents,
 data and configuration rather than source code, which assigns variables

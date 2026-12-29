@@ -39,7 +39,7 @@ A sixteen-digit number on its own is often nothing. Next to an expiry date it is
 
 - **Overview** shows confirmed findings by pattern and the endpoints with the most confirmed files.
 - **Results** lists every file, with **Export CSV** for remediation tracking.
-- **Scans** shows each scan's progress, and how many files were skipped (binaries, files over the size limit). **Not readable** counts documents whose text could not be read, or not all of it: PDFs that are encrypted or hold only pictures, and damaged or password-protected files. Nothing is known about those, so do not read them as clean.
+- **Scans** shows each scan's progress, and how many files were skipped (binaries, files over the size limit). **Not readable** counts documents whose text could not be read, or not all of it: PDFs that need a password or hold only pictures, and damaged or password-protected files. Nothing is known about those, so do not read them as clean.
 
 Scans have limits (200,000 files, 15 minutes, 5,000 matches per endpoint) so they never overwhelm an endpoint.
 
@@ -54,7 +54,7 @@ Open **Results** and choose **Handle…** beside the file.
 
 Before it moves or deletes anything, the endpoint checks that the path is still a normal file with the content that was found. If the file has changed, is a link, or has a second name (a hard link), nothing is done and the console says why. Scan again and look at the new result.
 
-**Quarantine** lists the files in quarantine, and what became of every action. **Restore** puts a file back where it was, with its owner, permissions and date; on Windows it takes the folder's permissions. It never overwrites a file that has the name now.
+**Quarantine** lists the files in quarantine, and what became of every action. **Restore** puts a file back where it was, with its owner, permissions and date. From agent 1.13.0 on also with its access list and extended attributes, on Windows with its owner, its access list and the mark of a downloaded file; before that, a file on Windows takes the folder's permissions. What could not be put back is said in the result. Special rights (setuid, file capabilities) are never put back. It never overwrites a file that has the name now.
 
 An action counts as done only when the endpoint has said so. **No answer** means the endpoint did not reply; if it did get the command, its report changes the state later.
 

@@ -918,6 +918,7 @@ var typeDocs = map[string]typeDoc{
 			"Paths":       "Paths are files or glob patterns (files), or the one directory (directory). * and ? match within one folder; ** stands for any number of folders (/var/www/**/*.php), needs a full path and an agent that knows it, and follows no links.",
 			"ProcessName": "PID and ProcessName pick the process for memory. The endpoint refuses if that PID is no longer a process of that name. Without a name, the name the endpoint last reported for the PID is used.",
 			"Reason":      "Reason is the case note: why this evidence is being taken. It goes into the chain of custody and the audit log.",
+			"Registers":   "Registers adds the registers of the threads to a Linux memory dump, for a debugger. The process is stopped for a moment to read them. A Windows dump always has them.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.collectEvidenceResponse": {

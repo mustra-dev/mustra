@@ -10,7 +10,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Evidence collection
 
 - [ ] Run memory and triage collection on real Windows and macOS endpoints; so far only Linux has been exercised live, and the Windows minidump path is cross-compiled only.
-- [ ] Thread registers in Linux memory dumps (`NT_PRSTATUS`), which need the process briefly stopped with ptrace.
 
 ## Containers
 
@@ -40,8 +39,8 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Reveal
 
 - [ ] An on-endpoint index. Every scan walks the files again; an Index hashes and indexes once and lets a rescan, a hash search and File Evidence all read the same table. It is also what would let a quick search answer in seconds on a large home directory.
-- [ ] Text in pictures (OCR), and PDFs that are encrypted or use LZW compression. They are counted as not readable today.
-- [ ] Extended attributes and access lists of a file restored from quarantine. Owner, mode and date come back on Linux and macOS; on Windows a restored file takes its folder's permissions.
+- [ ] Text in pictures (OCR). They are counted as not readable today.
+- [ ] Access lists of a file restored from quarantine on macOS, which only its own C library reads; its extended attributes come back.
 - [ ] Run quarantine, restore and delete on a real macOS and Windows desktop (`endpoint-ui-testing`): only Linux was run end to end.
 
 ## Deploy

@@ -171,7 +171,7 @@
     <div class="module-section" id="section-files" hidden>
       <div class="panel">
         <div class="panel-header"><h2>In quarantine</h2><span class="scan-status" id="kept-status"></span></div>
-        <p class="hint">Files moved off their place on an endpoint into a folder there that only administrators can read. The file stays on its endpoint. Restore puts it back with its owner, permissions and date (on Windows, with the folder's permissions), and never over a file that has taken its name.</p>
+        <p class="hint">Files moved off their place on an endpoint into a folder there that only administrators can read. The file stays on its endpoint. Restore puts it back with its owner, permissions and date (on Windows, with the folder's permissions if the agent is older than 1.13.0), and never over a file that has taken its name.</p>
         <p class="scan-status" id="kept-msg" role="status"></p>
         <div class="table-scroll"><table><thead><tr><th>Endpoint</th><th>File</th><th>By</th><th>When</th><th>Action</th></tr></thead><tbody id="kept-body"></tbody></table></div>
       </div>
@@ -203,7 +203,7 @@
     <div class="module-section" id="section-scans" hidden>
       <div class="panel">
         <div class="panel-header"><h2>Scans</h2><span class="scan-status" id="scans-status"></span></div>
-        <p class="hint">What each endpoint last did for each rule. Truncated means the scan hit its budget — 200,000 files or fifteen minutes — and did not see everything; its older findings are kept rather than retired. Not readable counts documents whose text could not be read, or not all of it: encrypted or image-only PDFs, password-protected or damaged files. Nothing is known about those.</p>
+        <p class="hint">What each endpoint last did for each rule. Truncated means the scan hit its budget — 200,000 files or fifteen minutes — and did not see everything; its older findings are kept rather than retired. Not readable counts documents whose text could not be read, or not all of it: image-only PDFs, password-protected or damaged files. Nothing is known about those.</p>
         <div class="table-scroll"><table><thead><tr><th>Rule</th><th>Endpoint</th><th>State</th><th class="num">Seen</th><th class="num">Scanned</th><th class="num">Matched</th><th class="num">Skipped</th><th class="num">Not readable</th><th>Dispatched</th><th>Took</th><th>Note</th></tr></thead><tbody id="scans-body"></tbody></table></div>
       </div>
     </div>

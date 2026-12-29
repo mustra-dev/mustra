@@ -175,6 +175,10 @@ type collectEvidenceRequest struct {
 	// name, the name the endpoint last reported for the PID is used.
 	PID         int32  `json:"pid,omitempty"`
 	ProcessName string `json:"process_name,omitempty"`
+	// Registers adds the registers of the threads to a Linux memory dump, for
+	// a debugger. The process is stopped for a moment to read them. A
+	// Windows dump always has them.
+	Registers bool `json:"registers,omitempty"`
 	// Reason is the case note: why this evidence is being taken. It goes
 	// into the chain of custody and the audit log.
 	Reason string `json:"reason" api:"required"`
@@ -365,6 +369,9 @@ func (s *Server) checkEvidenceRequest(ctx context.Context, req *collectEvidenceR
 	case proto.EvidenceTriage:
 		paths = nil
 	}
+	if req.Registers && req.Kind != proto.EvidenceMemory {
+		return 0, httpError{http.StatusBadRequest, "registers belong to a memory dump"}
+	}
 	for _, p := range paths {
 		if len(p) > 1024 || strings.ContainsAny(p, "\x00\r\n") {
 			return 0, httpError{http.StatusBadRequest, "a path is too long or contains a control character"}
@@ -434,7 +441,7 @@ func (s *Server) startEvidence(ctx context.Context, req collectEvidenceRequest, 
 	if err := s.auditStrict(ctx, auditEvent{
 		Action: "evidence.request", Actor: who, Target: hostname, AgentID: agentID, Severity: "warning",
 		Detail: map[string]any{"evidence_id": ev.ID, "kind": ev.Kind, "paths": ev.Paths, "pid": ev.PID,
-			"process": ev.ProcessName, "reason": ev.Reason, "max_bytes": ev.MaxBytes, "run_id": ev.RunID},
+			"process": ev.ProcessName, "reason": ev.Reason, "max_bytes": ev.MaxBytes, "run_id": ev.RunID, "registers": req.Registers},
 	}); err != nil {
 		return out, httpError{http.StatusServiceUnavailable, "the audit log could not record this request, so it was not sent"}
 	}
@@ -455,7 +462,7 @@ func (s *Server) startEvidence(ctx context.Context, req collectEvidenceRequest, 
 
 	payload, err := json.Marshal(proto.AgentCommand{Cmd: "collect_evidence", RunID: ev.RunID, ActionID: ev.ActionID,
 		Evidence: &proto.EvidenceJob{ID: ev.ID, Kind: ev.Kind, Token: token, Paths: ev.Paths, PID: ev.PID,
-			ProcessName: ev.ProcessName, MaxBytes: ev.MaxBytes, MaxFiles: req.MaxFiles, Days: req.Days}})
+			ProcessName: ev.ProcessName, Registers: req.Registers, MaxBytes: ev.MaxBytes, MaxFiles: req.MaxFiles, Days: req.Days}})
 	if err != nil {
 		return out, httpError{http.StatusInternalServerError, err.Error()}
 	}

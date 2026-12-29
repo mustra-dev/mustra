@@ -4,6 +4,22 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Added
+- **Linux memory dumps with thread registers** (agent 1.13.0). Tick *With thread registers* when collecting a
+  process's memory to get a backtrace of every thread in a debugger. The process is stopped for a moment while
+  they are read, and the dump says for how long. Off unless you choose it.
+- **Reveal reads more PDFs** (agent 1.13.0): those that are encrypted but open without a password, as documents
+  with copying or printing turned off are, and older ones with LZW compression.
+
+### Changed
+- **A file restored from Reveal's quarantine gets back** its access list and extended attributes (agent 1.13.0), on
+  Windows its owner, its access list and the mark of a downloaded file. Before, a restored file on Windows took
+  its folder's permissions. The result says so when something could not be put back.
+- **Linux memory dumps contain what a process changed of its libraries and code in memory** (agent 1.13.0), such as
+  patched functions. These pages were listed, but left out.
+
 ## 1.17.0 — 2026-12-29
 
 Server 1.17.0 and agents 1.12.0. Update the server first, then agents when it suits you; each item says what
