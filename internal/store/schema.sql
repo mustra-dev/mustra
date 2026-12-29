@@ -885,6 +885,9 @@ CREATE TABLE IF NOT EXISTS export_configs (
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     created_by        TEXT NOT NULL DEFAULT ''
 );
+-- The rows already sent close behind the cursor, so one that commits late
+-- is still exported, and only once.
+ALTER TABLE export_configs ADD COLUMN IF NOT EXISTS cursor_seen TEXT[] NOT NULL DEFAULT '{}';
 
 -- One detected difference between consecutive snapshots of a watched file.
 -- Detection happens on the server rather than the endpoint on purpose: an

@@ -379,7 +379,11 @@ func (s *Server) importRemediation(r *http.Request, e remediationEntry, req reme
 	}
 	if createPlaybook {
 		if req.GroupID != "" {
-			if g, err := s.store.GetComputerGroup(ctx, req.GroupID); err != nil || g == nil {
+			g, err := s.store.GetComputerGroup(ctx, req.GroupID)
+			if err != nil {
+				return resp, err
+			}
+			if g == nil {
 				return resp, errRemediationInput{errors.New("no such computer group")}
 			}
 		}
@@ -431,6 +435,10 @@ func (s *Server) importRemediation(r *http.Request, e remediationEntry, req reme
 			Params: req.Params, RunIf: "always", OnFailure: "stop",
 		}}, e.playbookOS())
 		if err != nil {
+			var lookup errStepLookup
+			if errors.As(err, &lookup) {
+				return resp, err
+			}
 			return resp, errRemediationInput{err}
 		}
 		encoded, err := json.Marshal(steps)

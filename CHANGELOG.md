@@ -6,6 +6,23 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+Server only; agents need no update for these.
+
+### Fixed
+- **Two patch jobs could start on one endpoint.** Two people applying patches to the same
+  endpoint at the same moment could both send them. Only one job opens now, and the other
+  request is refused as already patching (409; it could answer 502). When the server cannot
+  read or record patch jobs, it says so instead of patching anyway.
+- **Integrity labels' "during an open maintenance window" matched at every hour** for any
+  endpoint a window covered, so a label meant for planned work hid all of its changes. It now
+  matches only while a covering window is open, whatever kind of work the window is for, and
+  respects the window's platform. Changes such a label used to hide will start to show.
+- **Saving a playbook during a database problem** reported "no such package", "no such
+  message" or "no such computer group". It now reports the database error (500).
+- **Connect exports could miss a deployment, question or playbook run** that began at the same
+  instant as the last one sent, or just before it, but was saved after the export ran. The
+  next run now sends it, once.
+
 ## 1.8.0 — 2026-12-26
 
 Server 1.8.0, agent 1.8.0. Upgrade the server first, then the agents. Network quarantine,
