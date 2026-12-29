@@ -8,12 +8,15 @@ package osv
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -164,13 +167,31 @@ type Detail struct {
 	// ("negligible", "low", "medium", "high" or "critical"), from an
 	// UBUNTU-CVE record's severity of type "Ubuntu"; "" otherwise.
 	UbuntuPriority string
+	// Affected is set for an advisory of a distribution that numbers its own
+	// (Red Hat's, Rocky's, AlmaLinux's, SUSE's, Wolfi's): which package of
+	// which release it is about, and the first version with the fix.
+	Affected []Affected
 }
+
+// Affected is one package an advisory is about.
+type Affected struct {
+	Ecosystem string `json:"e"`
+	Name      string `json:"n"`
+	Fixed     string `json:"f,omitempty"` // empty while there is no fix
+	// Modules are the rpm module streams the fix is for, "nodejs:20", when it
+	// was built in one.
+	Modules []string `json:"m,omitempty"`
+}
+
+// ErrNotFound says OSV has no record of that ID.
+var ErrNotFound = errors.New("osv has no such record")
 
 type osvVulnResponse struct {
 	ID       string   `json:"id"`
 	Summary  string   `json:"summary"`
 	Details  string   `json:"details"`
 	Aliases  []string `json:"aliases"`
+	Upstream []string `json:"upstream"`
 	Severity []struct {
 		Type  string `json:"type"`
 		Score string `json:"score"`
@@ -180,17 +201,36 @@ type osvVulnResponse struct {
 	} `json:"database_specific"`
 	Affected []struct {
 		Package struct {
-			Name string `json:"name"`
+			Name      string `json:"name"`
+			Ecosystem string `json:"ecosystem"`
+			PURL      string `json:"purl"`
 		} `json:"package"`
 		DatabaseSpecific struct {
 			Severity string `json:"severity"`
 		} `json:"database_specific"`
-		Ranges []struct {
+		EcosystemSpecific ecosystemSpecific `json:"ecosystem_specific"`
+		Ranges            []struct {
 			Events []struct {
 				Fixed string `json:"fixed,omitempty"`
 			} `json:"events"`
 		} `json:"ranges"`
 	} `json:"affected"`
+}
+
+// ecosystemSpecific is what SUSE adds: the version of every package that came
+// with the update. Other sources put things of their own here.
+type ecosystemSpecific struct {
+	Binaries []map[string]string
+}
+
+func (e *ecosystemSpecific) UnmarshalJSON(raw []byte) error {
+	var v struct {
+		Binaries []map[string]string `json:"binaries"`
+	}
+	if json.Unmarshal(raw, &v) == nil {
+		e.Binaries = v.Binaries
+	}
+	return nil
 }
 
 var cveIDPattern = regexp.MustCompile(`^CVE-\d{4}-\d+$`)
@@ -206,6 +246,9 @@ func GetDetails(ctx context.Context, id string) (*Detail, error) {
 		return nil, fmt.Errorf("osv vuln detail request for %s: %w", id, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("%s: %w", id, ErrNotFound)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("osv vuln detail for %s returned %s", id, resp.Status)
 	}
@@ -248,12 +291,26 @@ func GetDetails(ctx context.Context, id string) (*Detail, error) {
 		}
 	}
 
+	aliases := v.Aliases
+	if DistributionAdvisory(id) {
+		// One of these fixes several CVEs, which are not its aliases, and
+		// some state their severity only at the start of the summary.
+		aliases = append(slices.Clone(aliases), v.Upstream...)
+		d.Affected = affectedOf(v)
+		if word, rest, ok := strings.Cut(d.Summary, ": "); ok && d.Severity == "" {
+			if d.Severity = normalizeSeverityString(word); d.Severity != "" {
+				d.Summary = rest
+			}
+		}
+		d.Summary = strings.TrimPrefix(d.Summary, "Red Hat Security Advisory: ")
+	}
+
 	seen := map[string]bool{}
 	if cveIDPattern.MatchString(id) {
 		d.CVEIDs = append(d.CVEIDs, id)
 		seen[id] = true
 	}
-	for _, alias := range v.Aliases {
+	for _, alias := range aliases {
 		if cveIDPattern.MatchString(alias) && !seen[alias] {
 			d.CVEIDs = append(d.CVEIDs, alias)
 			seen[alias] = true
@@ -286,11 +343,69 @@ func GetDetails(ctx context.Context, id string) (*Detail, error) {
 	return d, nil
 }
 
+var distributionAdvisoryRe = regexp.MustCompile(`^(RH[SBE]A-|R[LX]SA-|AL[SBE]A-|SUSE-|openSUSE-|CGA-)`)
+
+// DistributionAdvisory reports an ID of a distribution that numbers its own
+// advisories, each about one update and all the CVEs it fixes.
+func DistributionAdvisory(id string) bool { return distributionAdvisoryRe.MatchString(id) }
+
+// rpmModuleRe finds a module stream where it is named: "Important: nodejs:20
+// security update", "virt:rhel and virt-devel:rhel security update".
+var rpmModuleRe = regexp.MustCompile(`[A-Za-z0-9_.+-]+:[A-Za-z0-9_.+-]+`)
+
+const maxAffected = 20_000
+
+func affectedOf(v osvVulnResponse) []Affected {
+	named := rpmModuleRe.FindAllString(v.Summary, 10)
+	var out []Affected
+	seen := map[string]bool{}
+	for _, a := range v.Affected {
+		name := a.Package.Name
+		if name == "" || strings.HasSuffix(name, "-debuginfo") || strings.HasSuffix(name, "-debugsource") || len(out) == maxAffected {
+			continue
+		}
+		// SUSE names the source package, and for a few old advisories gives the
+		// version of another package built from it: 7.0, readline's, for bash.
+		own := ""
+		for _, binaries := range a.EcosystemSpecific.Binaries {
+			own = cmp.Or(binaries[name], own)
+		}
+		fixes := 0
+		for _, r := range a.Ranges {
+			for _, e := range r.Events {
+				if e.Fixed == "" {
+					continue
+				}
+				fixes++
+				x := Affected{Ecosystem: a.Package.Ecosystem, Name: name, Fixed: cmp.Or(own, e.Fixed)}
+				if strings.Contains(e.Fixed, ".module") {
+					x.Modules = named
+					// Rocky's newer records name the package's own.
+					if _, q, ok := strings.Cut(a.Package.PURL, "rpmmod="); ok {
+						if parts := strings.SplitN(q, ":", 3); len(parts) == 3 {
+							x.Modules = []string{parts[0] + ":" + parts[1]}
+						}
+					}
+				}
+				// Red Hat lists a package once per architecture.
+				if key := x.Ecosystem + "\x00" + x.Name + "\x00" + x.Fixed; !seen[key] {
+					seen[key] = true
+					out = append(out, x)
+				}
+			}
+		}
+		if fixes == 0 {
+			out = append(out, Affected{Ecosystem: a.Package.Ecosystem, Name: name})
+		}
+	}
+	return out
+}
+
 func normalizeSeverityString(s string) string {
 	switch strings.ToUpper(strings.TrimSpace(s)) {
 	case "CRITICAL":
 		return "critical"
-	case "HIGH":
+	case "HIGH", "IMPORTANT":
 		return "high"
 	case "MEDIUM", "MODERATE":
 		return "medium"

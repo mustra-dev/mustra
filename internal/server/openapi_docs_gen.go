@@ -296,9 +296,11 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/proto.InstalledApp": {
 		Doc: "InstalledApp is one row of a QueryKindInstalledApps / SensorInstalledApps result.",
 		Fields: map[string]string{
+			"Epoch":         "Epoch and Module are an rpm package's, which Version does not have: an advisory's versions start with the epoch, and are about one module stream (\"nodejs:20\"). Empty without one, and from agents before 1.13.0, which send no Source for rpm packages either.",
 			"Executable":    "Executable is the product's main binary when the platform records one (Windows DisplayIcon, the macOS bundle's CFBundleExecutable), so the server can tie the product to process starts without guessing from its display name. Lower-case base name, no path, no \".exe\".",
 			"InstallDate":   "InstallDate is YYYY-MM-DD where the platform knows it: the registry's InstallDate on Windows, the dpkg/rpm install record on Linux, the app bundle's modification time on macOS.",
 			"LastUsed":      "LastUsed is RFC 3339, from the endpoint's own record of when the program last ran (Windows Prefetch, Spotlight's kMDItemLastUsedDate). Empty where the platform keeps no such record; the server then relies on process starts alone.",
+			"Module":        "Epoch and Module are an rpm package's, which Version does not have: an advisory's versions start with the epoch, and are about one module stream (\"nodejs:20\"). Empty without one, and from agents before 1.13.0, which send no Source for rpm packages either.",
 			"Source":        "Source and SourceVersion are the source package a Linux package was built from (dpkg's source:Package and source:Version, apk's origin), when it differs from Name or Version or not. Security advisories for Debian, Ubuntu and Alpine are filed by source package: libssl3t64's are openssl's. Empty from older agents and other platforms; the vulnerability scan then uses Name and Version.",
 			"SourceVersion": "Source and SourceVersion are the source package a Linux package was built from (dpkg's source:Package and source:Version, apk's origin), when it differs from Name or Version or not. Security advisories for Debian, Ubuntu and Alpine are filed by source package: libssl3t64's are openssl's. Empty from older agents and other platforms; the vulnerability scan then uses Name and Version.",
 		},
@@ -400,6 +402,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/proto.SBOMImagePackage": {
 		Doc: "SBOMImagePackage is one distribution package in an image. Source and SourceVersion are the source package it was built from, when they differ from its own name and version.",
+		Fields: map[string]string{
+			"Module": "Module is the rpm module stream it is from, \"nodejs:20\", and Vendor who built an rpm package when that is not the distribution (agent 1.13.0).",
+			"Vendor": "Module is the rpm module stream it is from, \"nodejs:20\", and Vendor who built an rpm package when that is not the distribution (agent 1.13.0).",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.SecurityPosture": {
 		Fields: map[string]string{
@@ -2927,6 +2933,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"SeverityCounts": "critical/high/medium/low/unknown",
 			"Suppressed":     "Suppressed says how many findings the distribution's own security team accounts for — surfaced rather than silently dropped, so the number is visible and the filtering is auditable rather than the list just mysteriously shrinking.",
+			"Unmatched":      "Unmatched are the endpoints whose own packages were not, or not all, looked up. Without findings they are not shown to be free of vulnerabilities.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.riskVulnRow": {
@@ -3232,6 +3239,15 @@ var typeDocs = map[string]typeDoc{
 			"Vulnerable": "Vulnerable counts component identities with an open finding.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.sbomImageComponentView": {
+		Doc: "sbomImageComponentView is a component or distribution package that images contain.",
+		Fields: map[string]string{
+			"Distribution": "Ecosystem is empty for a package of a distribution, which Distribution then names (\"debian\", \"rhel\").",
+			"Ecosystem":    "Ecosystem is empty for a package of a distribution, which Distribution then names (\"debian\", \"rhel\").",
+			"ImageIDs":     "ImageIDs are the id of each image in Images that contains it.",
+			"Vulns":        "Vulns is how many open vulnerabilities it has.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.sbomPlaceView": {
 		Doc: "sbomPlaceView is one place a component is installed.",
 	},
@@ -3259,7 +3275,10 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.sbomSearchResponse": {
 		Doc: "sbomSearchResponse is what GET /api/sbom/components answers.",
 		Fields: map[string]string{
-			"More": "More is set when more components matched than were returned.",
+			"ImageComponents":     "ImageComponents are matches inside container images. They are not on the endpoint itself and in none of the counts above. Images are the images they name.",
+			"Images":              "ImageComponents are matches inside container images. They are not on the endpoint itself and in none of the counts above. Images are the images they name.",
+			"More":                "More is set when more components matched than were returned.",
+			"MoreImageComponents": "MoreImageComponents is set when there were more than returned.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.scanBenchmarksRequest": {
@@ -3730,6 +3749,12 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.trustRootView": {
 		Doc: "trustRootView is an entry of what GET /api/certificates/trust answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.unmatchedEndpoint": {
+		Doc: "unmatchedEndpoint is an endpoint for which no finding does not mean that it has no known vulnerabilities.",
+		Fields: map[string]string{
+			"Reason": "Reason says why its packages were not, or not all, looked up.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.unsupportedRule": {
 		Doc: "unsupportedRule is a check rule the endpoint engine will not evaluate.",

@@ -18,6 +18,37 @@ import (
 // when it was built from a source of the same name.
 type Package struct {
 	Name, Version, Source, SourceVersion string
+	// Module and Vendor are an rpm package's: the module stream it is from
+	// ("nodejs:20") and who built it.
+	Module, Vendor string
+}
+
+// DistributionVendor reports whether an rpm package's vendor is one of the
+// distributions whose advisories packages are matched against. Theirs say
+// nothing about another vendor's package of the same name.
+func DistributionVendor(vendor string) bool {
+	v := strings.ToLower(vendor)
+	if strings.HasPrefix(v, "obs://") { // anybody's project on openSUSE's build service
+		return false
+	}
+	// By part of the name: "Rocky" became "Rocky Enterprise Software
+	// Foundation", and AlmaLinux 8 still has packages by "CloudLinux".
+	for _, name := range []string{"red hat", "rocky", "almalinux", "cloudlinux", "suse", "amazon"} {
+		if strings.Contains(v, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// ModuleStream cuts a modularity label, name:stream:version:context, to its
+// first two parts.
+func ModuleStream(label string) string {
+	parts := strings.SplitN(label, ":", 3)
+	if len(parts) < 3 || parts[0] == "" || parts[1] == "" {
+		return ""
+	}
+	return parts[0] + ":" + parts[1]
 }
 
 var (

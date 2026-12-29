@@ -113,6 +113,7 @@ document.addEventListener("mustra:user", (e) => {
   renderPageHead("containers-page-head", "/containers", { title: "Containers" });
   load();
   loadImages();
+  showLinkedImage();
   if (hasPermission(e.detail, "settings.manage")) loadRegistries();
 });
 
@@ -163,6 +164,14 @@ document.getElementById("im-body").addEventListener("click", e => {
 });
 
 const imageRowsShown = 500;
+const advisoryURL = id => id.startsWith("ALAS") ? `https://alas.aws.amazon.com/AL2023/${encodeURIComponent(id)}.html` : `https://osv.dev/vulnerability/${encodeURIComponent(id)}`;
+
+// A component found in an image (Risk & Compliance) links to #image=<id>.
+function showLinkedImage() {
+  const id = /^#image=(\d+)$/.exec(window.location.hash);
+  if (id) showImage({ dataset: { image: id[1] } });
+}
+window.addEventListener("hashchange", showLinkedImage);
 
 async function showImage(button) {
   button.disabled = true;
@@ -180,7 +189,7 @@ async function showImage(button) {
   const open = [...byID.values()].filter(v => !v.suppressed), aside = [...byID.values()].filter(v => v.suppressed);
   const table = (heads, rows, all) => `<div class="table-scroll rows-10"><table class="table-compact"><thead><tr>${heads.map(h => `<th>${escapeHtml(h)}</th>`).join("")}</tr></thead>
       <tbody>${/* safe-html: callers escape their cells */ rows.join("")}</tbody></table></div>${all > rows.length ? `<p class="modal-note">The first ${escapeHtml(rows.length)} of ${escapeHtml(all)}. The API returns them all.</p>` : ""}`;
-  const finding = v => `<tr><td>${v.suppressed ? "" : `<span class="pill ${escapeHtml(v.severity)}">${escapeHtml(v.severity)}</span> `}<a class="mono" href="https://osv.dev/vulnerability/${escapeHtml(encodeURIComponent(v.vuln_id))}" target="_blank" rel="noopener noreferrer">${escapeHtml(v.cve_ids[0] || v.vuln_id)}</a></td>
+  const finding = v => `<tr><td>${v.suppressed ? "" : `<span class="pill ${escapeHtml(v.severity)}">${escapeHtml(v.severity)}</span> `}<a class="mono" href="${escapeHtml(safeUrl(advisoryURL(v.vuln_id)))}" target="_blank" rel="noopener noreferrer">${escapeHtml(v.cve_ids[0] || v.vuln_id)}</a></td>
       <td class="u-ws-normal">${v.packages.map(p => `<div class="mono">${escapeHtml(p.package)} ${escapeHtml(p.version)}${p.fixed_version ? `<span class="muted"> fixed in ${escapeHtml(p.fixed_version)}</span>` : ""}</div>`).join("")}</td>
       <td class="u-ws-normal">${escapeHtml(v.suppressed ? v.suppressed_reason : v.summary || "—")}</td></tr>`;
   const vulns = open.length ? `<p class="modal-note">Use a newer build of the image, or rebuild it, and recreate the containers. Patching the endpoint does not change it.</p>
@@ -189,6 +198,7 @@ async function showImage(button) {
   const software = [...d.packages.map(p => ["Distribution", p.name, p.version, ""]), ...d.components.map(c => [c.ecosystem, c.name, c.version, c.path])];
   openModal(imageName(im), `<div class="im-body">
     <p class="im-facts">${vulnCountsHTML(im)}<br>${escapeHtml(im.os || "No distribution")} · <span class="mono">${escapeHtml(im.image_id)}</span>${im.matched_at ? `<br>Looked up ${escapeHtml(fmtAgo(im.matched_at))}` : ""}</p>
+    <div class="u-d-flex u-gap-8 u-fw-wrap">${[["cyclonedx", "Export CycloneDX"], ["spdx", "Export SPDX"]].map(([f, label]) => `<a class="secondary button-link" download href="/api/containers/images/${encodeURIComponent(im.id)}/sbom/export?format=${escapeHtml(f)}">${escapeHtml(label)}</a>`).join("")}</div>
     ${im.notes.map(n => `<p class="modal-note">${escapeHtml(n)}</p>`).join("")}
     <h4>Runs on</h4>
     ${table(["Endpoint", "Containers"], im.endpoints.map(e => `<tr><td><a href="/endpoint/${escapeHtml(e.agent_id)}">${escapeHtml(e.hostname)}</a>${e.online ? "" : ' <span class="muted">offline</span>'}</td><td class="u-ws-normal">${escapeHtml(e.containers.join(", ") || "—")}</td></tr>`), im.endpoints.length)}

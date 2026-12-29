@@ -19,8 +19,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Software bill of materials
 
-- [ ] Match the distribution packages of images that are not Debian, Ubuntu or Alpine (Red Hat, SUSE, Rocky, AlmaLinux, Amazon Linux, Wolfi). They are listed and marked as not matched; the hosts' own scan has the same gap.
-- [ ] Alert on new vulnerabilities in container images, export an image's components as CycloneDX and SPDX, and find them in the Components search.
+- [ ] Match packages of the distributions left out so far: Amazon Linux 2 (support ended 2026-06-30, and its advisories are spread over dozens of repositories), CentOS, Fedora and Oracle Linux (not in OSV), and packages from EPEL and other vendors' repositories on Red Hat-like hosts. They are marked as not matched, except single packages of other vendors, which are left out silently.
 - [ ] Run a live scan on real Windows and macOS endpoints (default roots, background priority, the network-drive check); only Linux was exercised end to end.
 - [ ] Check on real Windows and macOS endpoints that the copies the operating system manages are recognised (TrustedInstaller's files, the sealed system volume).
 

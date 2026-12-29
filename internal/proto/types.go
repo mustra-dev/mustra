@@ -219,6 +219,12 @@ type InstalledApp struct {
 	// vulnerability scan then uses Name and Version.
 	Source        string `json:"source,omitempty"`
 	SourceVersion string `json:"source_version,omitempty"`
+	// Epoch and Module are an rpm package's, which Version does not have: an
+	// advisory's versions start with the epoch, and are about one module
+	// stream ("nodejs:20"). Empty without one, and from agents before 1.13.0,
+	// which send no Source for rpm packages either.
+	Epoch  string `json:"epoch,omitempty"`
+	Module string `json:"module,omitempty"`
 }
 
 // PatchInfo is one available (not yet applied) OS patch/update, one row of

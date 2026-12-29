@@ -4,6 +4,33 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+Red Hat, Rocky, AlmaLinux, SUSE and Amazon endpoints need agent 1.13.0 for their own packages to be matched. Everything
+else here works with the agents you have. The server updates its database itself on start.
+
+### Added
+- **Vulnerabilities of Red Hat Enterprise Linux, Rocky Linux, AlmaLinux, SUSE, openSUSE, Amazon Linux 2023 and
+  Wolfi/Chainguard packages**, on endpoints (agent 1.13.0, except Wolfi) and in container images. Each is matched
+  against the distribution's own advisories for its release, so a fix backported to an older version counts as fixed.
+  Fixes from Red Hat's extended support (EUS and the like) are set aside with the advisory that brought them. Packages
+  from other vendors' repositories, EPEL included, are not matched. Amazon Linux 2, CentOS, Fedora and Oracle Linux
+  are not covered. Amazon's advisories come from cdn.amazonlinux.com, asked only when something runs Amazon Linux 2023.
+- **Alerts on new vulnerabilities in container images**, through the integrations that take *New vulnerabilities* and
+  their minimum severity. Each is announced once per image, however many containers run it and also after a rebuild
+  under the same tag. The first scan after the upgrade, and the first that can look up an endpoint or image, only
+  take stock.
+- **Export an image's components** as CycloneDX or SPDX, from its details under Containers → *Software in images*.
+- **Components search inside container images.** Vulnerabilities → *Components* lists matches in images in a table of
+  their own, distribution packages included, with the images, endpoints and containers that have them.
+
+### Changed
+- **An endpoint whose distribution or release no source covers says so** instead of looking free of vulnerabilities:
+  above the Vulnerabilities list, on the endpoint's own tab and in Levels, with the reason. That includes Debian,
+  Ubuntu and Alpine releases without advisories. What is found on covered ones does not change.
+- Rocky Linux, AlmaLinux, Amazon Linux and openSUSE Leap releases past their support are marked **OS end of life**,
+  and an image of any release past its support no longer reads *None known*.
+
 ## 1.17.0 — 2026-12-29
 
 Server 1.17.0 and agents 1.12.0. Update the server first, then agents when it suits you; each item says what

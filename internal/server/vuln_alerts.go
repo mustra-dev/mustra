@@ -22,6 +22,8 @@ package server
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,6 +33,9 @@ import (
 
 const (
 	settingVulnAlertsBaselined = "vuln_alerts.baselined"
+	// The same first stock-taking for what mustra began to match later: the
+	// packages of rpm distributions and Wolfi.
+	settingVulnAlertsRPMBaselined = "vuln_alerts.rpm_baselined"
 	// vulnAlertForget is how long a finding must be gone before its coming
 	// back counts as new. Long enough that an endpoint offline for a month's
 	// holiday does not announce everything again on its return.
@@ -94,8 +99,21 @@ func newVulnFindings(rows []store.AgentVulnRow, intel map[string]store.ExploitIn
 	return fresh, marks
 }
 
+// digestPlaces is what a digest's findings are in. For images, a finding's
+// AgentID and Hostname hold the image's.
+type digestPlaces struct {
+	one, many, link string
+	on              string // between a package and the first place
+	count           string // the Detail field with how many
+}
+
+var (
+	digestEndpoints = digestPlaces{one: "endpoint", many: "endpoints", link: "/risk", on: " on ", count: "endpoints"}
+	digestImages    = digestPlaces{one: "container image", many: "container images", link: "/containers", on: " in image ", count: "images"}
+)
+
 // vulnDigests turns findings into one event per tier, the most severe first.
-func vulnDigests(findings []vulnFinding) []integrationEvent {
+func vulnDigests(findings []vulnFinding, places digestPlaces) []integrationEvent {
 	byTier := map[string]map[string][]vulnFinding{}
 	for _, f := range findings {
 		if byTier[f.Tier] == nil {
@@ -106,13 +124,13 @@ func vulnDigests(findings []vulnFinding) []integrationEvent {
 	var out []integrationEvent
 	for _, tier := range []string{"critical", "warning", "notice", "info"} {
 		if len(byTier[tier]) > 0 {
-			out = append(out, vulnDigest(tier, byTier[tier]))
+			out = append(out, vulnDigest(tier, byTier[tier], places))
 		}
 	}
 	return out
 }
 
-func vulnDigest(tier string, byVuln map[string][]vulnFinding) integrationEvent {
+func vulnDigest(tier string, byVuln map[string][]vulnFinding, places digestPlaces) integrationEvent {
 	ids := make([]string, 0, len(byVuln))
 	endpoints := map[string]bool{}
 	kev := 0
@@ -141,17 +159,24 @@ func vulnDigest(tier string, byVuln map[string][]vulnFinding) integrationEvent {
 	})
 	lines := make([]string, 0, vulnDigestRows+1)
 	for _, id := range ids[:min(len(ids), vulnDigestRows)] {
-		lines = append(lines, vulnDigestLine(id, byVuln[id]))
+		lines = append(lines, vulnDigestLine(id, byVuln[id], places.on))
 	}
 	if more := len(ids) - vulnDigestRows; more > 0 {
 		lines = append(lines, fmt.Sprintf("… and %d more.", more))
 	}
-	title := fmt.Sprintf("%d new %s vulnerabilit%s on %d endpoint%s", len(ids), vulnTierLabels[tier],
-		map[bool]string{true: "y", false: "ies"}[len(ids) == 1], len(endpoints), plural(len(endpoints)))
+	noun, preposition := places.many, "on"
+	if len(endpoints) == 1 {
+		noun = places.one
+	}
+	if places == digestImages {
+		preposition = "in"
+	}
+	title := fmt.Sprintf("%d new %s vulnerabilit%s %s %d %s", len(ids), vulnTierLabels[tier],
+		map[bool]string{true: "y", false: "ies"}[len(ids) == 1], preposition, len(endpoints), noun)
 	return integrationEvent{
-		Type: "vulnerability", Title: title, Severity: tier, Link: "/risk",
+		Type: "vulnerability", Title: title, Severity: tier, Link: places.link,
 		Body: strings.Join(lines, "\n"),
-		Detail: map[string]any{"kind": "new_findings", "vulnerabilities": len(ids), "endpoints": len(endpoints),
+		Detail: map[string]any{"kind": "new_findings", "vulnerabilities": len(ids), places.count: len(endpoints),
 			"kev": kev, "ids": ids[:min(len(ids), 50)], "items": vulnDigestItems(ids[:min(len(ids), 50)], byVuln)},
 	}
 }
@@ -183,7 +208,7 @@ func vulnDisplayName(id string, f vulnFinding) string {
 	return firstNonEmpty(cveFromID(id), id)
 }
 
-func vulnDigestLine(id string, fs []vulnFinding) string {
+func vulnDigestLine(id string, fs []vulnFinding, preposition string) string {
 	first := fs[0]
 	name := vulnDisplayName(id, first)
 	hosts := make([]string, 0, len(fs))
@@ -197,7 +222,7 @@ func vulnDigestLine(id string, fs []vulnFinding) string {
 	if more := len(hosts) - 3; more > 0 {
 		on += fmt.Sprintf(" and %d more", more)
 	}
-	line := fmt.Sprintf("- %s in %s on %s", name, first.PackageName, on)
+	line := fmt.Sprintf("- %s in %s%s%s", name, first.PackageName, preposition, on)
 	var notes []string
 	if first.KEV {
 		notes = append(notes, "actively exploited (CISA KEV)")
@@ -234,15 +259,64 @@ func (s *Server) announceNewVulnerabilities(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	quiet, err := s.newlyMatchedEndpoints(ctx, seen)
+	if err != nil {
+		return err
+	}
 	fresh, marks := newVulnFindings(rows, s.intelForRows(ctx, rows), seen)
+	fresh = slices.DeleteFunc(fresh, func(f vulnFinding) bool { return f.Source == "" && quiet.agents[f.AgentID] })
+	maps.Copy(marks, quiet.marks)
 	if err := s.store.RecordVulnAlerts(ctx, marks); err != nil {
+		return err
+	}
+	if err := s.store.SetSetting(ctx, settingVulnAlertsRPMBaselined, "done", "system"); err != nil {
 		return err
 	}
 	if baselined == "" {
 		return s.store.SetSetting(ctx, settingVulnAlertsBaselined, "done", "system")
 	}
-	for _, ev := range vulnDigests(fresh) {
+	for _, ev := range vulnDigests(fresh, digestEndpoints) {
 		s.emitEvent(ev)
 	}
 	return s.store.PruneVulnAlerts(ctx, time.Now().Add(-vulnAlertForget))
+}
+
+type newlyMatched struct {
+	agents map[string]bool
+	marks  map[store.VulnAlertKey]int
+}
+
+// newlyMatchedEndpoints are the ones whose own packages this scan could look
+// up for the first time: the server or the agent was upgraded, or a source
+// began to cover the release. What is found on them was there before.
+func (s *Server) newlyMatchedEndpoints(ctx context.Context, seen map[store.VulnAlertKey]int) (newlyMatched, error) {
+	out := newlyMatched{agents: map[string]bool{}, marks: map[store.VulnAlertKey]int{}}
+	status, err := s.store.ListVulnScanStatus(ctx)
+	if err != nil {
+		return out, err
+	}
+	agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	if err != nil {
+		return out, err
+	}
+	stocked, err := s.store.GetSetting(ctx, settingVulnAlertsRPMBaselined)
+	if err != nil {
+		return out, err
+	}
+	for _, a := range agents {
+		st, ok := status[a.AgentID]
+		if !ok {
+			continue
+		}
+		key := store.VulnAlertKey{AgentID: a.AgentID, VulnID: store.AlertMatched}
+		out.marks[key] = 0
+		if st.Unmatched != "" {
+			continue
+		}
+		out.marks[key] = 1
+		before, known := seen[key]
+		d := distroSourceOf(a.Platform, a.PlatformVersion)
+		out.agents[a.AgentID] = known && before == 0 || !known && stocked == "" && (d.rpm || d.binary)
+	}
+	return out, nil
 }

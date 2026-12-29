@@ -30,6 +30,8 @@ const osLifecycleBase = "https://endoflife.date/api/"
 // product its releases are listed under.
 var osLifecycleProducts = map[string]string{
 	"ubuntu": "ubuntu", "debian": "debian", "raspbian": "debian", "alpine": "alpine-linux", "darwin": "macos",
+	// Red Hat and SUSE sell support past the dates listed for their releases.
+	"rocky": "rocky-linux", "almalinux": "almalinux", "amazon": "amazon-linux", "amzn": "amazon-linux", "opensuse-leap": "opensuse",
 }
 
 var osLifecycleHTTP = &http.Client{Timeout: 30 * time.Second}
@@ -198,7 +200,7 @@ func osCycleFor(platform, version string) string {
 		return ""
 	}
 	switch platform {
-	case "debian", "raspbian":
+	case "debian", "raspbian", "rocky", "almalinux", "amazon", "amzn":
 		return parts[0]
 	case "darwin":
 		if parts[0] == "10" && len(parts) > 1 {
@@ -212,7 +214,8 @@ func osCycleFor(platform, version string) string {
 	return parts[0] + "." + parts[1]
 }
 
-var osProductLabel = map[string]string{"ubuntu": "Ubuntu", "debian": "Debian", "raspbian": "Raspberry Pi OS", "alpine": "Alpine", "darwin": "macOS"}
+var osProductLabel = map[string]string{"ubuntu": "Ubuntu", "debian": "Debian", "raspbian": "Raspberry Pi OS", "alpine": "Alpine", "darwin": "macOS",
+	"rocky": "Rocky Linux", "almalinux": "AlmaLinux", "amazon": "Amazon Linux", "amzn": "Amazon Linux", "opensuse-leap": "openSUSE Leap"}
 
 // osSupportFor reports an endpoint's release support, false when its
 // platform or release is not tracked.
@@ -244,11 +247,15 @@ func (s *Server) osSupportFor(platform, version string, now time.Time) (osSuppor
 
 // eolReason says what an ended release means for its findings.
 func (o osSupport) eolReason() string {
+	return o.endOfLife() + ": its vulnerabilities will not be fixed for this release. Upgrade the OS release."
+}
+
+func (o osSupport) endOfLife() string {
 	when := ""
 	if !o.EOL.IsZero() {
 		when = " on " + o.EOL.Format("2006-01-02")
 	}
-	return o.Release + " reached end of life" + when + ": its vulnerabilities will not be fixed for this release. Upgrade the OS release."
+	return o.Release + " reached end of life" + when
 }
 
 // daysLeft is how many days of support remain, or -1 when unknown.
