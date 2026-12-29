@@ -414,7 +414,7 @@
     <div class="module-section" id="section-profiles" hidden>
       <div class="panel">
         <div class="panel-header"><h2>Client configuration profiles</h2><div class="u-d-flex u-gap-8 u-ai-center"><span class="scan-status" id="cp-status"></span><button class="tiny" id="cp-apply">Apply all now</button></div></div>
-        <p class="hint">Settings pushed to the agents in a group: sensor interval, log level, and a random delay that spreads reports across the interval. Where several profiles cover an endpoint the highest priority wins. Profiles are re-applied every five minutes, so an agent that restarts with old flags converges. Agents older than 0.47.0 do not take profiles and show as drifted. A setting left at 0 or blank is left alone on the endpoint.</p>
+        <p class="hint">Settings pushed to the agents in a group: sensor interval, log level, a random delay that spreads reports across the interval, container update checks, and what the software component scan searches and how often. Where several profiles cover an endpoint the highest priority wins. Profiles are re-applied every five minutes, so an agent that restarts with old flags converges. Agents older than 0.47.0 do not take profiles and show as drifted. A setting left at 0 or blank is left alone on the endpoint. Container checks and the component scan need a newer agent than 1.8.0; an older one keeps its own and shows as drifted.</p>
         <div class="table-scroll">
           <table>
             <thead><tr><th>Name</th><th>Priority</th><th>Covers</th><th>Settings</th><th>Ring</th><th>State</th><th>Action</th></tr></thead>
@@ -436,6 +436,13 @@
           <div class="field"><label for="cp-delay">Random delay (seconds; 0 = none)</label><input id="cp-delay" type="number" min="0" max="3600" value="0"></div>
           <div class="field"><label for="cp-ring">Upgrade ring</label><select id="cp-ring"><option value="1">1 — first</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="0">0 — deferral (never rolled automatically)</option></select></div>
         </div>
+        <div class="form-grid">
+          <div class="field"><label for="cp-containers">Container update checks</label><select id="cp-containers"><option value="">leave alone</option><option value="off">off: ask no registry</option><option value="on">on</option></select></div>
+          <div class="field"><label for="cp-sbom-every">Component scan</label><select id="cp-sbom-every"><option value="0">leave alone</option><option value="43200">every 12 hours</option><option value="86400">every day</option><option value="604800">every week</option><option value="2592000">every 30 days</option><option value="-1">only on request</option></select></div>
+          <div class="field"><label for="cp-sbom-roots">Folders the component scan searches</label><textarea id="cp-sbom-roots" rows="3" spellcheck="false" placeholder="blank = leave alone" aria-describedby="cp-scan-hint"></textarea></div>
+          <div class="field"><label for="cp-sbom-exclude">Folders or patterns it leaves out</label><textarea id="cp-sbom-exclude" rows="3" spellcheck="false" placeholder="blank = leave alone" aria-describedby="cp-scan-hint"></textarea></div>
+        </div>
+        <p class="hint" id="cp-scan-hint">One full path per line, such as <code>/srv</code> or <code>D:\Apps</code>; each endpoint uses the ones written for its system. <code>default</code> on its own goes back to the platform's list. What an administrator set on the host with a flag wins: checks or scans switched off there stay off, and its exclusions apply beside these.</p>
         <div class="checks"><label><input type="checkbox" id="cp-enabled" checked> Enabled</label></div>
         <div class="panel-actions">
           <button class="primary" id="cp-save">Save profile</button>
@@ -1326,6 +1333,16 @@ loadOverview();
 
 // --- Client Status ---------------------------------------------------------
 let clientRows = [];
+const HOST_SET_LABELS = { container_update_checks: "container checks", sbom_roots: "scan folders", sbom_interval_seconds: "scan interval" };
+const scanEvery = n => n % 86400 === 0 ? `${n / 86400}d` : n % 3600 === 0 ? `${n / 3600}h` : `${n}s`;
+// scanSettings words the container and component scan settings of a profile
+// or an agent; the defaults (checks on, a scan a day) are left out for both.
+function scanSettings(s, all) {
+  const n = s.sbom_interval_seconds || 0, count = (list, word) => (list || []).length === 1 && list[0] === "default" ? (all ? `scan ${word}: default` : null) : (list || []).length ? `scan ${word}: ${list.length}` : null;
+  return [s.container_update_checks === "off" || (all && s.container_update_checks) ? `container checks ${s.container_update_checks}` : null,
+    n < 0 ? "component scan on request" : n && (all || n !== 86400) ? `component scan every ${scanEvery(n)}` : null,
+    count(s.sbom_roots, "folders"), count(s.sbom_exclude, "exclusions")].filter(Boolean);
+}
 async function loadClientStatus() {
   const resp = await fetch("/api/clients/status");
   if (!resp.ok) return;
@@ -1333,7 +1350,7 @@ async function loadClientStatus() {
   clientRows = d.clients || [];
   document.getElementById("cs-status").textContent = `${clientRows.length} clients · ${clientRows.filter(c => c.online).length} online · serving ${d.serving_version}`;
   const body = document.getElementById("cs-body");
-  const st = c => c.settings ? `${c.settings.sensor_interval_seconds || "?"}s · ${c.settings.log_level || "?"}${c.settings.random_delay_seconds ? " · delay " + c.settings.random_delay_seconds + "s" : ""}` : "—";
+  const st = c => c.settings ? `${c.settings.sensor_interval_seconds || "?"}s · ${c.settings.log_level || "?"}${c.settings.random_delay_seconds ? " · delay " + c.settings.random_delay_seconds + "s" : ""}${scanSettings(c.settings).map(x => " · " + x).join("")}${(c.settings.host_set || []).length ? " (set on the host: " + c.settings.host_set.map(n => HOST_SET_LABELS[n] || n).join(", ") + ")" : ""}` : "—";
   body.innerHTML = clientRows.map(c => `<tr class="${c.online ? "" : "muted"}">
     <td><input type="checkbox" class="cs-pick" value="${escapeHtml(c.agent_id)}" aria-label="Select ${escapeHtml(c.hostname || c.agent_id)}"></td>
     <td><a href="/endpoint/${escapeHtml(c.agent_id)}">${escapeHtml(c.hostname)}</a> ${c.online ? '<span class="sev-pill u-bg-ok-bg u-c-ok">online</span>' : '<span class="sev-pill none">offline</span>'}</td>
@@ -1490,7 +1507,7 @@ async function loadProfiles() {
   document.getElementById("cp-status").textContent = profilesList.length ? `${profilesList.filter(p => p.enabled).length} enabled` : "";
   const body = document.getElementById("cp-body");
   if (!profilesList.length) { body.innerHTML = '<tr><td class="empty" colspan="7">No profiles. Every agent runs the settings it started with.</td></tr>'; return; }
-  const st = s => [s.sensor_interval_seconds ? `interval ${s.sensor_interval_seconds}s` : null, s.log_level ? `log ${s.log_level}` : null, s.random_delay_seconds ? `delay ≤${s.random_delay_seconds}s` : null].filter(Boolean).join(" · ") || "nothing set";
+  const st = s => [s.sensor_interval_seconds ? `interval ${s.sensor_interval_seconds}s` : null, s.log_level ? `log ${s.log_level}` : null, s.random_delay_seconds ? `delay ≤${s.random_delay_seconds}s` : null, ...scanSettings(s, true)].filter(Boolean).join(" · ") || "nothing set";
   body.innerHTML = profilesList.map(p => `<tr class="${p.enabled ? "" : "muted"}">
     <td><b>${escapeHtml(p.name)}</b>${p.description ? `<div class="hint u-m-2-0-0">${escapeHtml(p.description)}</div>` : ""}</td>
     <td>${escapeHtml(p.priority)}</td>
@@ -1519,15 +1536,24 @@ function editProfile(p) {
   [...document.getElementById("cp-groups").options].forEach(o => o.selected = !!(p && (p.group_ids || []).includes(o.value)));
   document.getElementById("cp-interval").value = s.sensor_interval_seconds || 0; document.getElementById("cp-loglevel").value = s.log_level || "";
   document.getElementById("cp-delay").value = s.random_delay_seconds || 0; document.getElementById("cp-ring").value = p ? String(p.upgrade_ring) : "1";
+  document.getElementById("cp-containers").value = s.container_update_checks || "";
+  const every = document.getElementById("cp-sbom-every"), n = String(s.sbom_interval_seconds || 0);
+  // An interval saved through the API need not be one of the choices.
+  if (![...every.options].some(o => o.value === n)) every.add(new Option(`every ${scanEvery(Number(n))}`, n));
+  every.value = n;
+  document.getElementById("cp-sbom-roots").value = (s.sbom_roots || []).join("\n"); document.getElementById("cp-sbom-exclude").value = (s.sbom_exclude || []).join("\n");
   document.getElementById("cp-enabled").checked = !p || p.enabled; document.getElementById("cp-save-status").textContent = "";
   if (p) document.getElementById("cp-editor-title").scrollIntoView({ block: "nearest" });
 }
 document.getElementById("cp-cancel").addEventListener("click", () => editProfile(null));
 document.getElementById("cp-save").addEventListener("click", async () => {
   const status = document.getElementById("cp-save-status");
+  const lines = id => document.getElementById(id).value.split("\n").map(x => x.trim()).filter(Boolean);
   const body = { id: editingProfile || "", name: document.getElementById("cp-name").value.trim(), description: document.getElementById("cp-desc").value.trim(),
     priority: Number(document.getElementById("cp-priority").value) || 0, group_ids: [...document.getElementById("cp-groups").selectedOptions].map(o => o.value),
-    settings: { sensor_interval_seconds: Number(document.getElementById("cp-interval").value) || 0, log_level: document.getElementById("cp-loglevel").value, random_delay_seconds: Number(document.getElementById("cp-delay").value) || 0 },
+    settings: { sensor_interval_seconds: Number(document.getElementById("cp-interval").value) || 0, log_level: document.getElementById("cp-loglevel").value, random_delay_seconds: Number(document.getElementById("cp-delay").value) || 0,
+      container_update_checks: document.getElementById("cp-containers").value, sbom_interval_seconds: Number(document.getElementById("cp-sbom-every").value) || 0,
+      sbom_roots: lines("cp-sbom-roots"), sbom_exclude: lines("cp-sbom-exclude") },
     upgrade_ring: Number(document.getElementById("cp-ring").value), enabled: document.getElementById("cp-enabled").checked };
   status.textContent = "saving…";
   const resp = await fetch(editingProfile ? `/api/clients/profiles/${encodeURIComponent(editingProfile)}` : "/api/clients/profiles", { method: editingProfile ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });

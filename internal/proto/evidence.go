@@ -1,5 +1,12 @@
 package proto
 
+import (
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+)
+
 // Forensic evidence collection: files, a directory, a process's memory or a
 // predefined triage set, pulled off one endpoint with a chain of custody.
 //
@@ -142,4 +149,40 @@ type EvidenceRegion struct {
 	// UnreadablePages counts pages the kernel refused to read; they are
 	// zero-filled in the dump so offsets stay right.
 	UnreadablePages int `json:"unreadable_pages,omitempty"`
+}
+
+// evidenceSegments splits a path the way the endpoint's system does; a
+// backslash is part of a name anywhere but on Windows.
+func evidenceSegments(p string, windows bool) []string {
+	return strings.FieldsFunc(p, func(r rune) bool { return r == '/' || windows && r == '\\' })
+}
+
+// RecursiveEvidencePattern reports a pattern that uses **, which an agent
+// reports understanding (AgentSettings.RecursiveGlobs) and an older one reads
+// as a single *.
+func RecursiveEvidencePattern(p string, windows bool) bool {
+	return slices.ContainsFunc(evidenceSegments(p, windows), func(s string) bool { return strings.Contains(s, "**") })
+}
+
+// CheckEvidencePattern validates a pattern that uses **: a full path, with
+// each ** standing for whole folders. The server and the agent both apply it.
+func CheckEvidencePattern(p string, windows bool) error {
+	if !RecursiveEvidencePattern(p, windows) {
+		return nil
+	}
+	if windows && !IsWindowsPath(p) || !windows && !strings.HasPrefix(p, "/") {
+		return fmt.Errorf("%s: a pattern with ** must be a full local path", p)
+	}
+	for _, s := range evidenceSegments(p, windows) {
+		if s == ".." {
+			return fmt.Errorf("%s: a pattern with ** cannot contain ..", p)
+		}
+		if s != "**" && strings.Contains(s, "**") {
+			return fmt.Errorf("%s: ** stands for whole folders, as in /var/www/**/*.php; use * within a name", p)
+		}
+		if _, err := path.Match(s, ""); err != nil {
+			return fmt.Errorf("%s: %q is not a valid pattern", p, s)
+		}
+	}
+	return nil
 }

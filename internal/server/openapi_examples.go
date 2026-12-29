@@ -38,7 +38,8 @@ const (
 		"description": "Faster reporting for the web tier",
 		"priority": 10,
 		"group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"],
-		"settings": {"sensor_interval_seconds": 60, "log_level": "info", "random_delay_seconds": 30},
+		"settings": {"sensor_interval_seconds": 60, "log_level": "info", "random_delay_seconds": 30, "container_update_checks": "off",
+			"sbom_roots": ["/opt", "/srv"], "sbom_exclude": ["/srv/archive"], "sbom_interval_seconds": 604800},
 		"upgrade_ring": 2,
 		"enabled": true
 	}`

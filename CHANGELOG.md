@@ -10,6 +10,19 @@ The entries that say so need the new agent. Older agents keep working with this 
 agent with older servers. The server updates its database itself on start.
 
 ### Added
+- **Turn container update checks off from a client profile**, under Deploy Agents → Profiles, instead
+  of host by host. A host started with `--no-container-update-checks` stays off whatever a profile says.
+- **Set what the software component scan searches from a client profile**: its folders, what it leaves
+  out, and how often it runs (every hour to every 30 days, or only on request). `--sbom-roots` and
+  `--sbom-interval` on a host win over the profile, and the host's `--sbom-exclude` applies beside it:
+  a profile cannot scan a folder the host excludes.
+- **More software components**: PHP Composer packages, `yarn.lock` and `pnpm-lock.yaml` where nothing is
+  installed beside them, Rust programs built with `cargo auditable`, and Conda environments. All but
+  Conda are checked for vulnerabilities; OSV has no Conda advisories. The first scan after the upgrade
+  can bring new findings.
+- **Search folders recursively when collecting evidence**: `/var/www/**/*.php`. Links are not followed,
+  and the search stops at the file cap, a million files and folders, or ten minutes. The server refuses
+  `**` for an older agent, which would have read it as `*` and missed files.
 - **See whether an endpoint can be woken.** The Network tab shows if each wired card is set to wake
   the machine on a magic packet: armed, not armed or unknown. Waking an endpoint that is not armed
   shows a warning and sends the packet all the same. Needs the new agent on the endpoint.
@@ -33,7 +46,17 @@ agent with older servers. The server updates its database itself on start.
   API's `keep_place` is off unless asked for.
 - **Preview a machine's answer file** before arming it, with passwords, keys and tokens hidden.
 
+### Changed
+- **`**` in an evidence path must stand for whole folders.** `a**b`, which worked as `a*b`, is refused.
+  Applies with the new server.
+
 ### Fixed
+- **A client profile's sensor interval no longer changes how often the component scan runs.** A short
+  interval made it walk the disk every ten minutes, even on a host that had turned the scan off.
+- **A client profile, or a new sensor interval, reaches an agent that is busy collecting.** The console
+  said the endpoint did not respond, and busy sensors kept their old interval. Needs the new agent.
+- **Aliased npm packages in a `package-lock.json` are listed under their real name**, so their
+  vulnerabilities are found. Needs the new agent.
 - **A Windows quarantine that Group Policy overrides is reported as failed**, with the reason, and
   changes nothing. This covers a policy that ignores local firewall rules or turns the firewall off on
   a network profile in use. A policy that arrives during a quarantine is reported too. Needs the new

@@ -1,6 +1,9 @@
 package proto
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Software bill of materials: the components inside installed software,
 // found on disk by the agent (internal/agent/sbom*.go), where the
@@ -15,19 +18,30 @@ import "time"
 const SensorSBOM SensorKind = "sbom"
 
 // SBOM ecosystems, in OSV's vocabulary so a component can be looked up
-// there without translation.
+// there without translation. Conda is the exception: OSV has no such
+// ecosystem, so those components are inventory only (SBOMOSVEcosystem).
 const (
-	SBOMEcosystemNPM      = "npm"
-	SBOMEcosystemPyPI     = "PyPI"
-	SBOMEcosystemMaven    = "Maven"
-	SBOMEcosystemGo       = "Go"
-	SBOMEcosystemNuGet    = "NuGet"
-	SBOMEcosystemRubyGems = "RubyGems"
+	SBOMEcosystemNPM       = "npm"
+	SBOMEcosystemPyPI      = "PyPI"
+	SBOMEcosystemMaven     = "Maven"
+	SBOMEcosystemGo        = "Go"
+	SBOMEcosystemNuGet     = "NuGet"
+	SBOMEcosystemRubyGems  = "RubyGems"
+	SBOMEcosystemPackagist = "Packagist"
+	SBOMEcosystemCratesIO  = "crates.io"
+	SBOMEcosystemConda     = "Conda"
 )
 
 // SBOMEcosystems is every ecosystem the collector reports, in the order the
 // console lists them.
-var SBOMEcosystems = []string{SBOMEcosystemNPM, SBOMEcosystemPyPI, SBOMEcosystemMaven, SBOMEcosystemGo, SBOMEcosystemNuGet, SBOMEcosystemRubyGems}
+var SBOMEcosystems = []string{SBOMEcosystemNPM, SBOMEcosystemPyPI, SBOMEcosystemMaven, SBOMEcosystemGo, SBOMEcosystemNuGet, SBOMEcosystemRubyGems,
+	SBOMEcosystemPackagist, SBOMEcosystemCratesIO, SBOMEcosystemConda}
+
+// SBOMOSVEcosystem reports an ecosystem OSV files advisories under by that
+// name. OSV refuses a whole batch that names one it does not know.
+func SBOMOSVEcosystem(e string) bool {
+	return e != SBOMEcosystemConda && slices.Contains(SBOMEcosystems, e)
+}
 
 // SBOMReport is one complete scan of an endpoint, published when it ends.
 // It replaces the endpoint's previous SBOM as a whole.

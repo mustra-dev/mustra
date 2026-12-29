@@ -55,7 +55,7 @@ Mustra can email you new findings as scans find them, and a regular report of al
 
 ## Components inside software
 
-Applications bring their own libraries: a Java service ships its jars, a web app its `node_modules`, a Python tool its virtualenv, a Go program its compiled-in modules. Your package manager does not know about them, so OS patching never updates them. Each agent scans its disk once a day for them and keeps a software bill of materials (SBOM).
+Applications bring their own libraries: a Java service ships its jars, a web app its `node_modules`, a Python tool its virtualenv, a PHP site its Composer packages, a Go program its compiled-in modules. Your package manager does not know about them, so OS patching never updates them. Each agent scans its disk once a day for them and keeps a software bill of materials (SBOM).
 
 **Find which endpoints have a library**
 
@@ -80,7 +80,17 @@ Applications bring their own libraries: a Java service ships its jars, a web app
 - A scan stops after 15 minutes, 3 million files and folders or 25,000 components. The tab says so when it stopped early; narrow the roots on that endpoint if it happens every day.
 - Network drives and virtual filesystems are never scanned. On Linux, temporary folders, caches and container storage are skipped.
 - Copies the Linux distribution installed under `/usr` are listed but not checked against advisories; the distribution's own tracker covers them through the OS package.
-- What is searched is set on the agent: `--sbom-roots`, `--sbom-exclude` and `--sbom-interval` (or `MUSTRA_SBOM_ROOTS`, `MUSTRA_SBOM_EXCLUDE`, `MUSTRA_SBOM_INTERVAL`).
+- Rust programs are read only if they were built with `cargo auditable`. Conda packages are listed but not checked, because OSV has no Conda advisories.
+- PHP, Rust and Conda components, `yarn.lock` and `pnpm-lock.yaml` need an agent newer than 1.8.0.
+
+**Choose what is scanned, and how often**
+
+1. Open **Deploy Agents → Profiles** and edit or create a profile for the endpoints.
+2. Under **Component scan**, pick how often it runs, or **only on request**.
+3. List the **folders** to search and the **folders or patterns** to leave out, one full path per line. One profile can hold Linux and Windows paths; each endpoint uses its own. `default` on its own goes back to the platform's folders.
+4. Save. The next scan uses it; choose **Rescan** to see the result now.
+
+On a single host, use the agent's `--sbom-roots`, `--sbom-exclude` and `--sbom-interval` (or `MUSTRA_SBOM_ROOTS`, `MUSTRA_SBOM_EXCLUDE`, `MUSTRA_SBOM_INTERVAL`). A folder list or interval set there wins over the profile, and exclusions from both apply.
 
 ## An endpoint's operating system is out of support
 

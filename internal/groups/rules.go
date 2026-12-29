@@ -251,7 +251,7 @@ func SBOMFields() []FieldSpec {
 	return []FieldSpec{
 		{Field: "sbom.name", Label: "Software component name", Kind: "string", Ops: stringOps, Hint: "libraries and applications found by the software inventory scan, e.g. log4j-core"},
 		{Field: "sbom.version", Label: "Software component version", Kind: "string", Ops: stringOps},
-		{Field: "sbom.ecosystem", Label: "Software component ecosystem", Kind: "string", Ops: stringOps, Hint: "npm, PyPI, Maven, Go, …"},
+		{Field: "sbom.ecosystem", Label: "Software component ecosystem", Kind: "string", Ops: stringOps, Hint: "npm, PyPI, Maven, Go, Packagist, crates.io, …"},
 		{Field: "sbom.license", Label: "Software component license", Kind: "string", Ops: stringOps, Hint: "as the component declares it, e.g. MIT; often empty"},
 		{Field: "sbom.count", Label: "Software component count", Kind: "number", Ops: numberOps},
 	}

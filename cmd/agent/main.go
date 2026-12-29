@@ -42,9 +42,9 @@ func main() {
 		factsEvry       = flag.Duration("facts-interval", 60*time.Second, "facts publish interval")
 		sensorEvry      = flag.Duration("sensor-interval", 15*time.Minute, "processes/services/installed-apps sensor publish interval (default: 15m)")
 		noImageChecks   = flag.Bool("no-container-update-checks", envOr("MUSTRA_NO_CONTAINER_UPDATE_CHECKS", "") != "", "report containers without asking their registries whether images have updates")
-		sbomRoots       = flag.String("sbom-roots", envOr("MUSTRA_SBOM_ROOTS", ""), "directories the software bill of materials scan searches, separated by the path-list separator or commas (default: the platform's install locations)")
-		sbomExclude     = flag.String("sbom-exclude", envOr("MUSTRA_SBOM_EXCLUDE", ""), "paths or patterns the SBOM scan leaves out, in addition to the defaults")
-		sbomEvery       = flag.Duration("sbom-interval", envDuration("MUSTRA_SBOM_INTERVAL", 24*time.Hour), "how often the SBOM scan runs; 0 turns scheduled scans off (an operator's rescan still runs)")
+		sbomRoots       = flag.String("sbom-roots", envOr("MUSTRA_SBOM_ROOTS", ""), "directories the software bill of materials scan searches, separated by the path-list separator or commas (default: a client profile's, or the platform's install locations)")
+		sbomExclude     = flag.String("sbom-exclude", envOr("MUSTRA_SBOM_EXCLUDE", ""), "paths or patterns the SBOM scan leaves out, in addition to the defaults and a client profile's")
+		sbomEvery       = flag.Duration("sbom-interval", envDuration("MUSTRA_SBOM_INTERVAL", 24*time.Hour), "how often the SBOM scan runs; 0 turns scheduled scans off (an operator's rescan still runs). Set here, it wins over a client profile")
 		ssAddr          = flag.String("self-service-addr", envOr("MUSTRA_SELF_SERVICE_ADDR", "127.0.0.1:8137"), "loopback address for the Self Service window; empty to disable")
 		natsCA          = flag.String("nats-ca", envOr("MUSTRA_NATS_CA", ""), "CA certificate that signed the NATS server's certificate")
 		natsUser        = flag.String("nats-user", envOr("MUSTRA_NATS_USER", ""), "legacy shared NATS username (enrolled agents use their own credential)")
@@ -144,7 +144,7 @@ func main() {
 		NoContainerUpdateChecks: *noImageChecks,
 		SBOMRoots:               agent.ParseSBOMPathList(*sbomRoots),
 		SBOMExclude:             agent.ParseSBOMPathList(*sbomExclude),
-		SBOMInterval:            sbomInterval(*sbomEvery),
+		SBOMInterval:            sbomInterval(*sbomEvery, sbomIntervalSet()),
 		SelfServiceAddr:         *ssAddr,
 		NATSCreds:               bnats.Creds{CAFile: *natsCA, User: *natsUser, Password: *natsPass},
 		EnrollToken:             *enrollToken,
@@ -298,10 +298,26 @@ func envDuration(key string, def time.Duration) time.Duration {
 
 // sbomInterval maps the flag to the agent's convention: zero on the
 // command line means off, which the agent spells as a negative interval
-// (its zero means the default).
-func sbomInterval(d time.Duration) time.Duration {
+// (its zero means not set on this host).
+func sbomInterval(d time.Duration, set bool) time.Duration {
+	if !set {
+		return 0
+	}
 	if d <= 0 {
 		return -1
 	}
 	return d
+}
+
+// sbomIntervalSet reports whether this host's administrator chose the
+// interval, which then wins over a client profile, even when it is the
+// default's 24 hours. A variable that does not parse is no choice.
+func sbomIntervalSet() bool {
+	set := false
+	flag.Visit(func(f *flag.Flag) { set = set || f.Name == "sbom-interval" })
+	if v := envOr("MUSTRA_SBOM_INTERVAL", ""); v != "" {
+		_, err := time.ParseDuration(v)
+		set = set || err == nil
+	}
+	return set
 }

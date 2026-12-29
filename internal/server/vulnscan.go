@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -206,9 +205,9 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 	}
 
 	// Components the SBOM scan found inside installed software are looked
-	// up under their own ecosystem (npm, PyPI, Maven, Go, NuGet,
-	// RubyGems), on every platform: a log4j-core jar is the same jar on
-	// Windows. What the OS package manager installed is left out
+	// up under their own ecosystem (npm, PyPI, Maven, …; not Conda, which
+	// OSV does not have), on every platform: a log4j-core jar is the same
+	// jar on Windows. What the OS package manager installed is left out
 	// (ListSBOMForVulnScan): its advisories are the distribution's, and
 	// already come from the OS package above.
 	osScanned := map[string]bool{}
@@ -240,7 +239,7 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		}
 	}
 	for _, c := range sbomRows {
-		if !sbomOSVEcosystem(c.Ecosystem) || c.Version == "" {
+		if !proto.SBOMOSVEcosystem(c.Ecosystem) || c.Version == "" {
 			continue
 		}
 		if !osScanned[c.AgentID] {
@@ -429,12 +428,6 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 // vulnSourceSBOM labels a finding on a component the SBOM scan found,
 // rather than on an installed OS package.
 const vulnSourceSBOM = "sbom"
-
-// sbomOSVEcosystem reports an SBOM ecosystem OSV files advisories under by
-// that name.
-func sbomOSVEcosystem(e string) bool {
-	return slices.Contains(proto.SBOMEcosystems, e)
-}
 
 // fetchVulnDetails fetches OSV details for each ID with bounded
 // concurrency (a large fleet's first scan can turn up a few hundred

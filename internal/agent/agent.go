@@ -50,8 +50,9 @@ type Config struct {
 	// SBOMRoots are the directories the software bill of materials scan
 	// searches (sbom.go); empty means the platform's defaults. SBOMExclude
 	// adds paths or filepath.Match patterns to leave out. SBOMInterval is
-	// how often it scans: zero means daily, negative turns scheduled scans
-	// off (an operator's request still runs one).
+	// how often it scans: zero means not set on this host (daily, or what a
+	// client profile says), negative turns scheduled scans off (an operator's
+	// request still runs one). What is set here wins over a profile.
 	SBOMRoots    []string
 	SBOMExclude  []string
 	SBOMInterval time.Duration
@@ -85,6 +86,8 @@ type Agent struct {
 	containers *containerCollector
 	// sbomKick asks the SBOM loop for a scan now (the sbom_scan command).
 	sbomKick chan struct{}
+	// sbomReschedule tells the loop a profile changed the interval.
+	sbomReschedule chan struct{}
 	// noRemoteCode is inventory-and-patching mode; see noremotecode.go. Read
 	// once at start, from a file only an administrator on the endpoint can
 	// change.
@@ -209,7 +212,7 @@ func New(cfg Config) *Agent {
 		cfg.SensorInterval = 15 * time.Minute
 	}
 	defaultCommunityApps.logger = cfg.Logger
-	a := &Agent{cfg: cfg, logger: cfg.Logger, noRemoteCode: detectNoRemoteCode(), containers: newContainerCollector(!cfg.NoContainerUpdateChecks, cfg.Logger), saas: newSaaSMonitor(), sbomKick: make(chan struct{}, 1)}
+	a := &Agent{cfg: cfg, logger: cfg.Logger, noRemoteCode: detectNoRemoteCode(), containers: newContainerCollector(!cfg.NoContainerUpdateChecks, cfg.Logger), saas: newSaaSMonitor(), sbomKick: make(chan struct{}, 1), sbomReschedule: make(chan struct{}, 1)}
 	if a.noRemoteCode {
 		a.logger.Info("inventory-and-patching mode: this endpoint refuses code from the server")
 		noRemoteCodeActive.Store(true)
@@ -391,31 +394,32 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	defer unsub()
 
+	// Each holds the latest interval until its loop is free (setInterval).
 	intervalChans := map[proto.SensorKind]chan time.Duration{
-		proto.SensorProcesses:       make(chan time.Duration),
-		proto.SensorServices:        make(chan time.Duration),
-		proto.SensorInstalledApps:   make(chan time.Duration),
-		proto.SensorPatches:         make(chan time.Duration),
-		proto.SensorDisks:           make(chan time.Duration),
-		proto.SensorNetwork:         make(chan time.Duration),
-		proto.SensorUsers:           make(chan time.Duration),
-		proto.SensorHardware:        make(chan time.Duration),
-		proto.SensorPrivileges:      make(chan time.Duration),
-		proto.SensorNeighbors:       make(chan time.Duration),
-		proto.SensorCertificates:    make(chan time.Duration),
-		proto.SensorPerformance:     make(chan time.Duration),
-		proto.SensorIntegrity:       make(chan time.Duration),
-		proto.SensorLocalAdmins:     make(chan time.Duration),
-		proto.SensorContainers:      make(chan time.Duration),
-		proto.SensorDirectory:       make(chan time.Duration),
-		proto.SensorBackups:         make(chan time.Duration),
-		proto.SensorSecurityPosture: make(chan time.Duration),
-		proto.SensorSBOM:            make(chan time.Duration),
+		proto.SensorProcesses:       make(chan time.Duration, 1),
+		proto.SensorServices:        make(chan time.Duration, 1),
+		proto.SensorInstalledApps:   make(chan time.Duration, 1),
+		proto.SensorPatches:         make(chan time.Duration, 1),
+		proto.SensorDisks:           make(chan time.Duration, 1),
+		proto.SensorNetwork:         make(chan time.Duration, 1),
+		proto.SensorUsers:           make(chan time.Duration, 1),
+		proto.SensorHardware:        make(chan time.Duration, 1),
+		proto.SensorPrivileges:      make(chan time.Duration, 1),
+		proto.SensorNeighbors:       make(chan time.Duration, 1),
+		proto.SensorCertificates:    make(chan time.Duration, 1),
+		proto.SensorPerformance:     make(chan time.Duration, 1),
+		proto.SensorIntegrity:       make(chan time.Duration, 1),
+		proto.SensorLocalAdmins:     make(chan time.Duration, 1),
+		proto.SensorContainers:      make(chan time.Duration, 1),
+		proto.SensorDirectory:       make(chan time.Duration, 1),
+		proto.SensorBackups:         make(chan time.Duration, 1),
+		proto.SensorSecurityPosture: make(chan time.Duration, 1),
+		proto.SensorSBOM:            make(chan time.Duration, 1),
 	}
 	// Hotpatching is Windows-only; elsewhere the sensor has no loop, and
 	// set_sensor_interval answers "unknown sensor" for it.
 	if runtime.GOOS == "windows" {
-		intervalChans[proto.SensorHotpatch] = make(chan time.Duration)
+		intervalChans[proto.SensorHotpatch] = make(chan time.Duration, 1)
 	}
 	cmdSub, err := a.subscribeCommands(ctx, intervalChans)
 	if err != nil {

@@ -2239,7 +2239,7 @@ async function openCollectEvidence(target) {
   if (bulk) target = { ...target, os: fleet.length && fleet.every(a => a.os === fleet[0].os) ? fleet[0].os : "" };
   const isMac = target.os === "darwin";
   const kinds = [
-    { v: "files", t: "Files", h: "One or more files, or glob patterns (* matches within one folder). One file comes back as is; several as a zip." },
+    { v: "files", t: "Files", h: "One or more files, or glob patterns: * matches within one folder, ** any number of folders (needs a newer agent than 1.8.0), without following links. One file comes back as is; several as a zip." },
     { v: "directory", t: "A directory", h: "Everything under one folder, as a zip. Links are not followed." },
     { v: "memory", t: "Process memory", h: isMac ? "Not supported on macOS: the agent cannot read another process's memory there." : (target.os === "windows" ? "A full-memory minidump (MiniDumpWriteDump)." : "An ELF core of the process's writable and anonymous memory.") },
     { v: "triage", t: "Triage bundle", h: "The usual first look: shell histories, auth and event logs, scheduled tasks, autoruns, accounts, connections, processes." },
@@ -2254,7 +2254,7 @@ async function openCollectEvidence(target) {
         ${target.choose ? `<div class="field"><label for="ev-group">Add everyone in a group</label><select id="ev-group"><option value="">Choose a group…</option></select></div><div id="ev-agents" class="u-mb-12"></div>` : ""}
         <fieldset class="pa-group u-mt-0"><legend>What to collect</legend>${kinds.map(opt).join("")}</fieldset>
         <div class="field u-mt-12" id="ev-paths-f"><label for="ev-paths" id="ev-paths-l">Paths, one per line</label>
-          <textarea id="ev-paths" rows="3" spellcheck="false" placeholder="${escapeHtml(target.os === "windows" ? "C:\\Users\\*\\Downloads\\invoice.exe" : "/tmp/.x/*")}"></textarea></div>
+          <textarea id="ev-paths" rows="3" spellcheck="false" placeholder="${escapeHtml(target.os === "windows" ? "C:\\Users\\**\\invoice.exe" : "/var/www/**/*.php")}"></textarea></div>
         <div class="ev-grid u-mt-12" id="ev-proc-f">
           <div class="field"><label for="ev-pid">PID</label><input id="ev-pid" type="number" min="1" value="${escapeHtml(target.pid || "")}"></div>
           <div class="field"><label for="ev-pname">Process name</label><input id="ev-pname" value="${escapeHtml(target.name || "")}" spellcheck="false"></div>

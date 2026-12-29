@@ -186,7 +186,7 @@ Pull files, a directory, a process's memory or a triage bundle off an endpoint, 
 
 1. Open the endpoint and choose **Respond → Collect evidence…**. To take a running process's memory, use **Memory** on its row in the **Processes** tab, or **Memory…** on a row of **Live Activity**.
 2. Choose what to collect:
-   - **Files**: one path per line. `*` and `?` match within one folder (`/tmp/.x/*`, `C:\Users\*\Downloads\*.exe`); there is no `**`. One named file comes back as it is; anything else comes back as a zip.
+   - **Files**: one path per line. `*` and `?` match within one folder (`/tmp/.x/*`, `C:\Users\*\Downloads\*.exe`). `**` stands for any number of folders (`/var/www/**/*.php`, `C:\Users\**\*.lnk`); it needs a full path and an agent newer than 1.8.0, follows no links, and leaves out network and virtual filesystems unless the path starts in one. The search stops at the file cap, a million files and folders, or ten minutes, and the details say so. One named file comes back as it is; anything else comes back as a zip.
    - **A directory**: everything under one folder, as a zip. Symbolic links are listed, not followed.
    - **Process memory**: the PID and the process name. The endpoint refuses if that PID now belongs to a process with another name (the PID was reused), and fails the collection if the process exits while it is read. Linux returns an ELF core file, Windows a full-memory minidump. macOS is not supported.
    - **Triage bundle**: a fixed set per operating system, below.

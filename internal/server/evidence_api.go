@@ -166,7 +166,9 @@ type collectEvidenceRequest struct {
 	// Kind is files, directory, memory or triage.
 	Kind string `json:"kind" api:"required"`
 	// Paths are files or glob patterns (files), or the one directory
-	// (directory). Globs match one path level per *; there is no **.
+	// (directory). * and ? match within one folder; ** stands for any
+	// number of folders (/var/www/**/*.php), needs a full path and an agent
+	// that knows it, and follows no links.
 	Paths []string `json:"paths,omitempty"`
 	// PID and ProcessName pick the process for memory. The endpoint
 	// refuses if that PID is no longer a process of that name. Without a
@@ -398,6 +400,11 @@ func (s *Server) startEvidence(ctx context.Context, req collectEvidenceRequest, 
 		return out, httpError{http.StatusNotFound, "no endpoint with that id is in inventory"}
 	}
 	agentOS, _, _ := s.store.GetAgentOSArch(ctx, agentID)
+	if req.Kind == proto.EvidenceFiles {
+		if err := s.checkEvidencePatterns(ctx, agentID, agentOS, req.Paths); err != nil {
+			return out, err
+		}
+	}
 	if req.Kind == proto.EvidenceMemory {
 		if agentOS == "darwin" {
 			return out, httpError{http.StatusBadRequest, "process memory collection is not supported on macOS: reading another process's memory needs a debugger entitlement the agent does not have"}
@@ -479,6 +486,35 @@ func (s *Server) startEvidence(ctx context.Context, req collectEvidenceRequest, 
 	_ = s.store.AddEvidenceEvent(ctx, ev.ID, "endpoint", "collecting", res.Output, "")
 	return collectEvidenceResponse{ID: ev.ID, RunID: ev.RunID, State: store.EvidenceCollecting,
 		Message: "The endpoint is collecting. The evidence appears under Threat Response → Evidence once it has uploaded and its hash is verified."}, nil
+}
+
+// checkEvidencePatterns validates the patterns that use ** and refuses them
+// for an agent that would read one as *: it would search a single level and
+// return an incomplete collection that looks complete.
+func (s *Server) checkEvidencePatterns(ctx context.Context, agentID, agentOS string, paths []string) error {
+	windows := agentOS == "windows"
+	recursive := false
+	for _, p := range paths {
+		if err := proto.CheckEvidencePattern(p, windows); err != nil {
+			return httpError{http.StatusBadRequest, err.Error()}
+		}
+		recursive = recursive || proto.RecursiveEvidencePattern(p, windows)
+	}
+	if !recursive {
+		return nil
+	}
+	agent, err := s.sbomAgent(ctx, agentID)
+	if err != nil {
+		return httpError{http.StatusInternalServerError, err.Error()}
+	}
+	var reported proto.AgentSettings
+	if agent != nil {
+		_ = json.Unmarshal(agent.Settings, &reported)
+		if !reported.RecursiveGlobs {
+			return httpError{http.StatusConflict, fmt.Sprintf("agent %s does not search folders recursively (**); upgrade it, or name each level with *", agent.AgentVersion)}
+		}
+	}
+	return nil
 }
 
 func evidenceLabel(e store.Evidence) string {

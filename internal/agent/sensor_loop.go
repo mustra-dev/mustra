@@ -116,6 +116,24 @@ func (a *Agent) runSensorLoop(ctx context.Context, kind proto.SensorKind, initia
 	}
 }
 
+// setInterval leaves a loop its new interval without waiting for it: a loop
+// can be minutes into a collection, or not have started its first, and the
+// server gives up on a command long before that. A newer interval replaces
+// one not yet taken. ch must have room for one.
+func setInterval(ch chan time.Duration, d time.Duration) {
+	for {
+		select {
+		case ch <- d:
+			return
+		default:
+		}
+		select {
+		case <-ch:
+		default:
+		}
+	}
+}
+
 // sensorPhases orders the sensors that cost the most to collect; each
 // starts sensorPhaseStep after the one before it. The rest start at once.
 var sensorPhases = []proto.SensorKind{
@@ -408,14 +426,11 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 		if cmd.IntervalSeconds < 5 || cmd.IntervalSeconds > maxSensorIntervalSeconds {
 			return proto.AgentCommandResult{OK: false, Error: "interval_seconds must be between 5 and 86400"}
 		}
-		select {
-		case ch <- time.Duration(cmd.IntervalSeconds) * time.Second:
-			return proto.AgentCommandResult{OK: true}
-		case <-time.After(2 * time.Second):
-			return proto.AgentCommandResult{OK: false, Error: "sensor loop busy, try again"}
-		case <-ctx.Done():
-			return proto.AgentCommandResult{OK: false, Error: "shutting down"}
+		if cmd.Sensor == proto.SensorSBOM && a.cfg.SBOMInterval != 0 {
+			return proto.AgentCommandResult{OK: false, Error: "the component scan's interval is set on this host (--sbom-interval)"}
 		}
+		setInterval(ch, time.Duration(cmd.IntervalSeconds)*time.Second)
+		return proto.AgentCommandResult{OK: true}
 	case "apply_patches":
 		// Applying updates can genuinely take minutes (download + install,
 		// sometimes a package manager lock wait) — don't hold the

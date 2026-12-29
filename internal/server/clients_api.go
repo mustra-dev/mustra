@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -85,7 +86,60 @@ func settingsDrift(a store.AgentRecord, p *store.ClientProfile) []string {
 	if want.RandomDelaySeconds > 0 && reported.RandomDelaySeconds != want.RandomDelaySeconds {
 		drift = append(drift, fmt.Sprintf("random delay %ds (profile %ds)", reported.RandomDelaySeconds, want.RandomDelaySeconds))
 	}
+	if !knowsScanSettings(reported) {
+		return drift
+	}
+	// A setting the host decides is not drift: pushing it again would never
+	// change it. Client Status says the host set it.
+	onHost := func(name string) bool { return slices.Contains(reported.HostSet, name) }
+	if want.ContainerUpdateChecks != "" && reported.ContainerUpdateChecks != want.ContainerUpdateChecks && !onHost(proto.HostSetContainerChecks) {
+		drift = append(drift, fmt.Sprintf("container update checks %s (profile %s)", reported.ContainerUpdateChecks, want.ContainerUpdateChecks))
+	}
+	if want.SBOMIntervalSeconds != 0 && reported.SBOMIntervalSeconds != want.SBOMIntervalSeconds && !onHost(proto.HostSetSBOMInterval) {
+		drift = append(drift, fmt.Sprintf("component scan %s (profile %s)", sbomIntervalText(reported.SBOMIntervalSeconds), sbomIntervalText(want.SBOMIntervalSeconds)))
+	}
+	if len(want.SBOMRoots) > 0 && !slices.Equal(reported.SBOMRoots, want.SBOMRoots) && !onHost(proto.HostSetSBOMRoots) {
+		drift = append(drift, "component scan folders differ from the profile")
+	}
+	if len(want.SBOMExclude) > 0 && !slices.Equal(reported.SBOMExclude, want.SBOMExclude) {
+		drift = append(drift, "component scan exclusions differ from the profile")
+	}
 	return drift
+}
+
+// knowsScanSettings reports whether an agent takes the container and
+// component scan settings. One that does always reports the first.
+func knowsScanSettings(reported proto.AgentSettings) bool {
+	return reported.ContainerUpdateChecks != ""
+}
+
+// profileDifferences is settingsDrift and, for an agent too old to take some
+// of the profile's settings, a line that says so. It is separate because
+// pushing the profile again helps with the first and never with the second.
+func profileDifferences(a store.AgentRecord, p *store.ClientProfile) []string {
+	drift := settingsDrift(a, p)
+	if p == nil {
+		return drift
+	}
+	want := p.Settings
+	if want.ContainerUpdateChecks == "" && want.SBOMIntervalSeconds == 0 && len(want.SBOMRoots) == 0 && len(want.SBOMExclude) == 0 {
+		return drift
+	}
+	var reported proto.AgentSettings
+	if len(a.Settings) > 0 {
+		_ = json.Unmarshal(a.Settings, &reported)
+	}
+	if !knowsScanSettings(reported) {
+		drift = append(drift, "container check and component scan settings need a newer agent")
+	}
+	return drift
+}
+
+func sbomIntervalText(seconds int) string {
+	if seconds < 0 {
+		return "only on request"
+	}
+	return "every " + (time.Duration(seconds) * time.Second).String()
 }
 
 func orDash(s string) string {
@@ -237,7 +291,7 @@ func (s *Server) clientStatusRows(ctx context.Context) ([]clientStatusRow, error
 		}
 		if p := profiles[a.AgentID]; p != nil {
 			row.Profile, row.ProfileID, row.UpgradeRing = p.Name, p.ID, p.UpgradeRing
-			row.Drift = nonNil(settingsDrift(a, p))
+			row.Drift = nonNil(profileDifferences(a, p))
 		}
 		out = append(out, row)
 	}
@@ -260,7 +314,8 @@ func (s *Server) handleClientStatus(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="mustra-clients.csv"`)
 		cw := newSafeCSVWriter(w)
-		_ = cw.Write([]string{"hostname", "agent_id", "os", "platform", "platform_version", "arch", "site", "ips", "agent_version", "current", "online", "first_seen", "last_heartbeat", "last_facts", "transport", "profile", "upgrade_ring", "sensor_interval_seconds", "log_level", "random_delay_seconds", "drift"})
+		_ = cw.Write([]string{"hostname", "agent_id", "os", "platform", "platform_version", "arch", "site", "ips", "agent_version", "current", "online", "first_seen", "last_heartbeat", "last_facts", "transport", "profile", "upgrade_ring", "sensor_interval_seconds", "log_level", "random_delay_seconds", "drift",
+			"container_update_checks", "sbom_interval_seconds", "sbom_roots", "sbom_exclude", "host_set"})
 		for _, x := range rows {
 			ts := func(t *time.Time) string {
 				if t == nil {
@@ -274,7 +329,8 @@ func (s *Server) handleClientStatus(w http.ResponseWriter, r *http.Request) {
 			}
 			_ = cw.Write([]string{x.Hostname, x.AgentID, x.OS, x.Platform, x.PlatformVer, x.Arch, x.Site, strings.Join(x.IPs, " "), x.Version, strconv.FormatBool(x.Current), strconv.FormatBool(x.Online),
 				x.FirstSeen.UTC().Format(time.RFC3339), ts(x.LastHeartbeat), ts(x.LastFacts), x.Transport, x.Profile, strconv.Itoa(x.UpgradeRing),
-				strconv.Itoa(st.SensorIntervalSeconds), st.LogLevel, strconv.Itoa(st.RandomDelaySeconds), strings.Join(x.Drift, "; ")})
+				strconv.Itoa(st.SensorIntervalSeconds), st.LogLevel, strconv.Itoa(st.RandomDelaySeconds), strings.Join(x.Drift, "; "),
+				st.ContainerUpdateChecks, strconv.Itoa(st.SBOMIntervalSeconds), strings.Join(st.SBOMRoots, "; "), strings.Join(st.SBOMExclude, "; "), strings.Join(st.HostSet, " ")})
 		}
 		cw.Flush()
 		return
@@ -398,7 +454,7 @@ func (s *Server) handleClientHealth(w http.ResponseWriter, r *http.Request) {
 		row := clientHealthRow{AgentID: a.AgentID, Hostname: a.Hostname, OS: a.OS, Version: a.AgentVersion, Online: a.Online, Ring: 1, Drift: []string{}}
 		if p != nil {
 			row.Profile, row.Ring = p.Name, p.UpgradeRing
-			row.Drift = nonNil(settingsDrift(a, p))
+			row.Drift = nonNil(profileDifferences(a, p))
 		}
 		row.Checks = s.clientChecks(a, times[a.AgentID], now)
 		if row.Checks == nil {
@@ -510,11 +566,17 @@ func (s *Server) handleSaveClientProfile(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "random delay must be 0–3600 seconds", 400)
 		return
 	}
+	if err := in.Settings.CheckScanSettings(); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
 	if in.UpgradeRing < 0 || in.UpgradeRing > 9 {
 		http.Error(w, "upgrade ring must be 0 (deferral) to 9", 400)
 		return
 	}
-	in.Settings.Profile = ""
+	// What an agent reports about itself is not a setting to store or push.
+	in.Settings.Profile, in.Settings.HostSet = "", nil
+	in.Settings.NoRemoteCode, in.Settings.RecursiveGlobs = false, false
 	if in.GroupIDs == nil {
 		in.GroupIDs = []string{}
 	}
