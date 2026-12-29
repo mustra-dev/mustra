@@ -541,6 +541,10 @@ ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS restart_mode TEXT NOT NULL DE
 -- held for a maintenance window is narrowed the same way when it runs.
 ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS patch_only JSONB;
 ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS restart_warn_minutes INTEGER NOT NULL DEFAULT 0;
+-- Set on a waiting patch job cancelled because another endpoint of its run
+-- failed its health check: what an operator can release again. NULL on a
+-- job cancelled for any other reason.
+ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS held_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_agent_actions_run ON agent_actions (run_id) WHERE run_id <> '';
 
 -- One row per (agent, version) the moment that agent first reports it, so
@@ -730,6 +734,11 @@ CREATE INDEX IF NOT EXISTS idx_patch_schedules_next_run ON patch_schedules (next
 -- rather than folded into the CREATE so an existing database still gets
 -- the column, but placed after the table so a new one does too.
 ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS target_vuln_id TEXT NOT NULL DEFAULT '';
+-- The run whose failed health check holds this schedule back: it skips its
+-- firings until somebody releases that run. '' when it is not held. No
+-- foreign key, so a hold outlives its run's record.
+ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS held_run_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS held_reason TEXT NOT NULL DEFAULT '';
 
 -- Also added later: a schedule frozen to a named set of endpoints, which is
 -- what "Specific endpoints" in Deploy & Schedule creates. Empty means the
@@ -885,6 +894,9 @@ CREATE TABLE IF NOT EXISTS export_configs (
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     created_by        TEXT NOT NULL DEFAULT ''
 );
+-- The rows already sent close behind the cursor, so one that commits late
+-- is still exported, and only once.
+ALTER TABLE export_configs ADD COLUMN IF NOT EXISTS cursor_seen TEXT[] NOT NULL DEFAULT '{}';
 
 -- One detected difference between consecutive snapshots of a watched file.
 -- Detection happens on the server rather than the endpoint on purpose: an

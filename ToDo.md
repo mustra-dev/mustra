@@ -5,8 +5,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Security hardening
 
 - [ ] Ship the Python runtime and the Windows tray through the signed Go update path; today only the agent binary updates that way and the others need the installer re-run.
-- [ ] Replace bash-language-server's vulnerable braces/micromatch/fast-glob chain in tools/script-service once a non-breaking release exists.
-- [ ] Review the open CodeQL alerts in code scanning, fix what is real and dismiss the rest with a reason.
 - [ ] Run inventory-and-patching mode on a real Home Assistant host. The add-on has been tested with a stand-in Supervisor only.
 
 ## Evidence collection
@@ -132,10 +130,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Type the rows still built as maps inside typed responses: fields such as the jobs of `GET /api/deploy/jobs`, the plans of `POST /api/deploy/preview` and the rows of a dashboard panel are `[]map[string]any` or `map[string]any`.
 - [ ] Check the spec against the official OAS 3.2 JSON Schema in CI. validated it by hand (Python `jsonschema` with `schema-base/2026-08-30` and the 3.2 dialect); `TestOpenAPIIsStructurallyValid` covers only the rules it spells out. CI would need the schemas vendored and a draft 2020-12 validator.
 - [ ] Tag descriptions. The 81 tags come from path segments and have no `description` (Redocly's `tag-description` warning); 3.2's tag `summary` and `parent` could also nest the admin tags.
-- [ ] A patch run can still be recorded with no actions when dispatch refuses every endpoint after the run is written. Two one-off applies to the same endpoint at once both pass the handler's open-job check; the second records its run, then `deployPatchesToAgents` refuses it as already patching and the handler answers 502, not 409. A bulk **Deploy now** whose every target is already patching does the same. The handler also ignores an error from `OpenPatchJobs`. Record the run only once an action row exists, or remove it when none was written.
-- [ ] A Connect history row that starts at exactly the cursor's instant, but commits after the run that set the cursor, is never exported: the cursor skips rows at or before it. Closing that needs a tie-breaker (start plus row ID) in the cursor, not just the time.
-- [ ] Integrity labels' "during maintenance" rule asks the window gate about kind `software`, which no window applies to, so the check always passes and the rule reduces to `hasWindow`: an endpoint any enabled window covers, open or not, in effect or not, matches at every hour, and an expected label on it hides all its changes. `hasWindow` also ignores a window's platform. Both should share `windowCheck`'s covering rule and ask whether a covering window is open.
-- [ ] Playbook saves read a database error on a step's enforce policy, message or group as "no such …" and answer 400 (`validatePlaybookSteps`, `handleSavePlaybook`), as the Enforce handlers did before.
 - [ ] Revoke an approved Self Service request. Since a decision is final, so the only way to withdraw an entitlement granted by mistake is to delete the package; deciding again used to overwrite it. Revocation needs its own action, audited, and a state other than `denied` so the history shows it was granted first.
 
 ## Windows
@@ -162,8 +156,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Patch health checks
 
 - [ ] Check services after patching on Windows (automatic services that were running) and macOS (launchd daemons). Only Linux with systemd compares services today; other endpoints get the server's restart watch alone.
-- [ ] Let an operator release a run held back after a failed health check, rather than starting a new deployment for the endpoints it cancelled.
-- [ ] Hold scheduled patch runs too, not only the waiting actions of the run that failed: the schedule firing again still rolls the same kernel to more endpoints.
 - [ ] Optional application probes (an HTTP URL or TCP port per endpoint or group) for apps whose systemd unit stays active while the app is broken.
 
 ## Remediation gallery

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -112,8 +113,11 @@ func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 
 // getDeploymentResponse is what GET /api/patches/deployments/{id} answers.
 type getDeploymentResponse struct {
-	Deployment deploymentSummary           `json:"deployment"`
-	Devices    []store.AgentActionWithHost `json:"devices"`
+	Deployment deploymentSummary `json:"deployment"`
+	// Held is what a failed health check held back of a patch run, until
+	// somebody releases it; absent when nothing is held.
+	Held    *store.HeldRun              `json:"held,omitempty"`
+	Devices []store.AgentActionWithHost `json:"devices"`
 }
 
 func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
@@ -149,7 +153,13 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 	if actions == nil {
 		actions = []store.AgentActionWithHost{}
 	}
+	held, err := s.store.GetHeldRun(r.Context(), id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	writeJSONResponse(w, getDeploymentResponse{
+		Held: held,
 		Deployment: deploymentSummary{
 			PatchJobRun: *run, Outcomes: counts,
 			Status: stagedRunStatus(deploymentStatus(*run, counts), staged[id]), Kind: deploymentKind(*run),
@@ -158,6 +168,70 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 		},
 		Devices: actions,
 	})
+}
+
+// releaseDeploymentResponse is what POST
+// /api/patches/deployments/{id}/release answers.
+type releaseDeploymentResponse struct {
+	// Released are the endpoints whose jobs wait for their maintenance
+	// window again; one whose window is open starts within a minute.
+	Released []string `json:"released"`
+	// StillHeld says, by endpoint ID, why an endpoint was not released.
+	StillHeld map[string]string `json:"still_held"`
+	// Schedule is the schedule that may fire again, when one was held.
+	Schedule string `json:"schedule,omitempty"`
+}
+
+// handleReleaseDeployment lets a patch run go on after a failed health
+// check held back the rest of it: somebody has looked, and accepts the
+// updates for the endpoints that did not get them yet. It sends nothing
+// itself. The jobs go back to waiting for their maintenance window, keeping
+// the restart choice and package list they were made with.
+func (s *Server) handleReleaseDeployment(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	held, err := s.store.GetHeldRun(r.Context(), id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if held == nil {
+		http.Error(w, "nothing in this deployment is held back", http.StatusConflict)
+		return
+	}
+	// The same reach a deployment to these endpoints would need.
+	kept, dropped, err := s.narrowTargets(r.Context(), "patches", held.AgentIDs)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	who := auth.CurrentUser(r.Context()).Username
+	if dropped > 0 && len(kept) == 0 {
+		s.audit(r.Context(), auditEvent{Action: "patches.denied", Actor: who, Target: id,
+			Outcome: "denied", Severity: "warning", Detail: map[string]any{"outside_rights_or_action_group": dropped}})
+		http.Error(w, "every held endpoint is outside your management rights or the patches action group", http.StatusForbidden)
+		return
+	}
+	// Written first, like a deployment's own row: jobs whose window is
+	// open start on the next tick.
+	s.audit(r.Context(), auditEvent{Action: "patch_run.released", Actor: who, Target: id, Severity: "warning",
+		Detail: map[string]any{"endpoints": len(kept), "outside_rights_or_action_group": dropped, "schedule": held.Schedule}})
+	released, busy, err := s.store.ReleaseHeldRun(r.Context(), id, kept, "Released by "+who+"; waiting for the maintenance window check")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	resp := releaseDeploymentResponse{Released: released, StillHeld: map[string]string{}, Schedule: held.Schedule}
+	if resp.Released == nil {
+		resp.Released = []string{}
+	}
+	for _, agent := range held.AgentIDs {
+		if j, ok := busy[agent]; ok {
+			resp.StillHeld[agent] = patchBusyReason(j)
+		} else if !slices.Contains(kept, agent) {
+			resp.StillHeld[agent] = "outside your management rights or the patches action group"
+		}
+	}
+	writeJSONResponse(w, resp)
 }
 
 // deploymentActive: a run still working, whichever stage it reports.

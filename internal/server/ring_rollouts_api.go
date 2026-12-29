@@ -161,7 +161,7 @@ func (s *Server) handleAbortRollout(w http.ResponseWriter, r *http.Request) {
 	}
 	held := int64(0)
 	if ro.Kind == "patch" && ro.CurrentRing < len(ro.Rings) {
-		if n, err := s.store.HoldWaitingRunActions(r.Context(), ro.Rings[ro.CurrentRing].RunID,
+		if n, err := s.store.CancelWaitingRunActions(r.Context(), ro.Rings[ro.CurrentRing].RunID,
 			"Cancelled: "+who+" aborted the rollout this run belongs to."); err == nil {
 			held = n
 		}

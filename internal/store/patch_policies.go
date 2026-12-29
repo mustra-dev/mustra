@@ -154,6 +154,52 @@ func (s *Store) StartAgentActionWithStatus(ctx context.Context, a AgentAction, s
 	return nil
 }
 
+// ClaimPatchAction opens a patch job in the given status unless the
+// endpoint already has one open, in which case it returns that job and
+// writes nothing. The check and the insert are one step under a lock per
+// endpoint: two people applying to the same endpoint at once both read "no
+// open job", and only one of them may send the updates.
+func (s *Store) ClaimPatchAction(ctx context.Context, a AgentAction, status, detail string) (busy *OpenPatchJob, err error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("claim patch action: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	busy, err = lockOpenPatchJob(ctx, tx, a.AgentID)
+	if err != nil {
+		return nil, fmt.Errorf("claim patch action: %w", err)
+	}
+	if busy != nil {
+		return busy, nil
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO agent_actions (id, agent_id, kind, summary, status, detail, requested_by, run_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, a.ID, a.AgentID, a.Kind, a.Summary, status, detail, a.RequestedBy, a.RunID); err != nil {
+		return nil, fmt.Errorf("claim patch action: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("claim patch action: %w", err)
+	}
+	return nil, nil
+}
+
+// lockOpenPatchJob takes the endpoint's patch job lock for the rest of the
+// transaction and returns the job it has open, nil when there is none.
+func lockOpenPatchJob(ctx context.Context, tx pgx.Tx, agentID string) (*OpenPatchJob, error) {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "patch-job:"+agentID); err != nil {
+		return nil, err
+	}
+	var j OpenPatchJob
+	err := tx.QueryRow(ctx, `SELECT `+openPatchJobStatus+`, started_at FROM agent_actions
+WHERE agent_id = $1 AND `+openPatchJobFilter+` ORDER BY started_at DESC LIMIT 1`, agentID).Scan(&j.Status, &j.StartedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &j, nil
+}
+
 // SetAgentActionProgress moves an open action between non-terminal states
 // (waiting → started → downloading → installing). It never touches a
 // finished action: a late progress report must not reopen a result.
@@ -214,6 +260,13 @@ type OpenPatchJob struct {
 	StartedAt time.Time
 }
 
+// What counts as an open patch job, and the status it reads as; shared so
+// the claim and the list cannot disagree.
+const (
+	openPatchJobFilter = `kind IN ('patch_apply', 'macos_mdm_update') AND finished_at IS NULL`
+	openPatchJobStatus = `CASE WHEN kind = 'macos_mdm_update' THEN 'installing macOS' ELSE status END`
+)
+
 // OpenPatchJobs maps each endpoint with an unfinished patch job to the
 // newest one. A second job for the same endpoint is refused while one is
 // open; the abandoned-action sweep closes any that never report. A macOS
@@ -222,8 +275,8 @@ type OpenPatchJob struct {
 // send the same update again. Its status reads "installing macOS".
 func (s *Store) OpenPatchJobs(ctx context.Context) (map[string]OpenPatchJob, error) {
 	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ON (agent_id) agent_id,
-  CASE WHEN kind = 'macos_mdm_update' THEN 'installing macOS' ELSE status END, started_at
-FROM agent_actions WHERE kind IN ('patch_apply', 'macos_mdm_update') AND finished_at IS NULL
+  `+openPatchJobStatus+`, started_at
+FROM agent_actions WHERE `+openPatchJobFilter+`
 ORDER BY agent_id, started_at DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("open patch jobs: %w", err)

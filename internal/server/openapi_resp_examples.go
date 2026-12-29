@@ -5544,6 +5544,13 @@ var respExamples = map[string]string{
 			}
 		]
 	}`,
+	// Two endpoints were held after web-01 failed its check; one has been
+	// patched by another run meanwhile and that job is still open.
+	"POST /api/patches/deployments/{id}/release": `{
+		"released": ["agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9"],
+		"still_held": {"agt-2c6e0a4f8b1d47e3a9c5f1b7d3e0a8c6": "already patching (installing, began 4m ago); wait for that job to finish"},
+		"schedule": "Web servers, Wednesday night"
+	}`,
 	"GET /api/patches/history": `{"runs": [{` + patchRunFields + `}]}`,
 	// The list joins in the patch list's name.
 	"GET /api/patches/list-assignments": `{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -145,15 +146,132 @@ WHERE id = $1 AND agent_id = $2 AND status = 'verifying'`, id, agentID, note)
 // HoldWaitingRunActions stops a run's patch jobs still held for their
 // maintenance window from being released: an endpoint in the same run
 // failed its check after patching, and the same updates are not rolled to
-// more endpoints until someone has looked. Returns how many were held.
+// more endpoints until someone has looked and released them
+// (ReleaseHeldRun). Returns how many were held.
 func (s *Store) HoldWaitingRunActions(ctx context.Context, runID, reason string) (int64, error) {
 	if runID == "" {
 		return 0, nil
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE agent_actions SET status = 'cancelled', detail = $2, finished_at = now()
+	tag, err := s.pool.Exec(ctx, `UPDATE agent_actions SET status = 'cancelled', detail = $2, finished_at = now(), held_at = now()
 WHERE run_id = $1 AND kind = 'patch_apply' AND status = 'waiting'`, runID, reason)
 	if err != nil {
 		return 0, fmt.Errorf("hold waiting run actions: %w", err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+// CancelWaitingRunActions ends a run's patch jobs still held for their
+// maintenance window for good, including any HoldWaitingRunActions held
+// back earlier. Returns how many were waiting.
+func (s *Store) CancelWaitingRunActions(ctx context.Context, runID, reason string) (int64, error) {
+	if runID == "" {
+		return 0, nil
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE agent_actions SET held_at = NULL WHERE run_id = $1 AND held_at IS NOT NULL`, runID); err != nil {
+		return 0, fmt.Errorf("cancel held run actions: %w", err)
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE agent_actions SET status = 'cancelled', detail = $2, finished_at = now()
+WHERE run_id = $1 AND kind = 'patch_apply' AND status = 'waiting'`, runID, reason)
+	if err != nil {
+		return 0, fmt.Errorf("cancel waiting run actions: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// HoldPatchSchedule holds the schedule a run came from, so its next firing
+// does not send the same updates to more endpoints. It returns the
+// schedule's name, "" when there is none to hold: the run was not
+// scheduled, or the schedule rolls out in rings, whose halted rollout
+// already stops the next firing.
+func (s *Store) HoldPatchSchedule(ctx context.Context, runID, reason string) (string, error) {
+	var name string
+	err := s.pool.QueryRow(ctx, `UPDATE patch_schedules SET held_run_id = $1, held_reason = $2
+WHERE id = (SELECT schedule_id FROM patch_job_runs WHERE id = $1) AND plan_id = '' AND kind <> 'once'
+RETURNING name`, runID, reason).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("hold patch schedule: %w", err)
+	}
+	return name, nil
+}
+
+// HeldRun is what a failed health check held back of one run.
+type HeldRun struct {
+	// AgentIDs are the endpoints whose jobs were held back.
+	AgentIDs []string `json:"agent_ids"`
+	// Schedule is the name of the schedule that waits for this run's
+	// release before firing again, when it came from one.
+	Schedule string `json:"schedule,omitempty"`
+}
+
+// GetHeldRun reads what of a run is held back, nil when nothing is.
+func (s *Store) GetHeldRun(ctx context.Context, runID string) (*HeldRun, error) {
+	h := HeldRun{AgentIDs: []string{}}
+	if runID == "" {
+		return nil, nil
+	}
+	err := s.pool.QueryRow(ctx, `SELECT
+  coalesce((SELECT array_agg(agent_id ORDER BY agent_id) FROM agent_actions WHERE run_id = $1 AND held_at IS NOT NULL), '{}'),
+  coalesce((SELECT name FROM patch_schedules WHERE held_run_id = $1 LIMIT 1), '')`, runID).Scan(&h.AgentIDs, &h.Schedule)
+	if err != nil {
+		return nil, fmt.Errorf("get held run: %w", err)
+	}
+	if len(h.AgentIDs) == 0 && h.Schedule == "" {
+		return nil, nil
+	}
+	return &h, nil
+}
+
+// ReleaseHeldRun puts the given endpoints' held jobs of a run back to
+// waiting for their maintenance window, and lets the schedule the run
+// came from fire again. An endpoint that has another patch job open by now
+// stays held, and is returned in busy.
+func (s *Store) ReleaseHeldRun(ctx context.Context, runID string, agentIDs []string, detail string) (released []string, busy map[string]OpenPatchJob, err error) {
+	fail := func(err error) ([]string, map[string]OpenPatchJob, error) {
+		return nil, nil, fmt.Errorf("release held run: %w", err)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	defer tx.Rollback(ctx)
+	busy = map[string]OpenPatchJob{}
+	// Sorted, so two releases take the endpoints' locks in one order.
+	ids := slices.Clone(agentIDs)
+	slices.Sort(ids)
+	for _, id := range slices.Compact(ids) {
+		job, err := lockOpenPatchJob(ctx, tx, id)
+		if err != nil {
+			return fail(err)
+		}
+		if job != nil {
+			busy[id] = *job
+			continue
+		}
+		// started_at restarts the day a waiting job is given for its
+		// window to open.
+		tag, err := tx.Exec(ctx, `UPDATE agent_actions SET status = 'waiting', detail = $3, started_at = now(), finished_at = NULL, held_at = NULL
+WHERE run_id = $1 AND agent_id = $2 AND held_at IS NOT NULL`, runID, id, detail)
+		if err != nil {
+			return fail(err)
+		}
+		if tag.RowsAffected() > 0 {
+			released = append(released, id)
+		}
+	}
+	if len(released) > 0 {
+		// The run is under way again, so it finishes, and says so, again.
+		if _, err := tx.Exec(ctx, `UPDATE patch_job_runs SET completion_announced_at = NULL WHERE id = $1`, runID); err != nil {
+			return fail(err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE patch_schedules SET held_run_id = '', held_reason = '' WHERE held_run_id = $1`, runID); err != nil {
+		return fail(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fail(err)
+	}
+	return released, busy, nil
 }

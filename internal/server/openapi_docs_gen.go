@@ -1292,6 +1292,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.getDeploymentResponse": {
 		Doc: "getDeploymentResponse is what GET /api/patches/deployments/{id} answers.",
+		Fields: map[string]string{
+			"Held": "Held is what a failed health check held back of a patch run, until somebody releases it; absent when nothing is held.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.getEnforcePolicyResponse": {
 		Doc: "getEnforcePolicyResponse is what GET /api/enforce/policies/{id} answers.",
@@ -2224,6 +2227,14 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Instructions": "Method is how the endpoint was set to boot from the network: \"efibootmgr\", \"bcdedit\", or \"manual\" when it could not be, with Instructions.",
 			"Method":       "Method is how the endpoint was set to boot from the network: \"efibootmgr\", \"bcdedit\", or \"manual\" when it could not be, with Instructions.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.releaseDeploymentResponse": {
+		Doc: "releaseDeploymentResponse is what POST /api/patches/deployments/{id}/release answers.",
+		Fields: map[string]string{
+			"Released":  "Released are the endpoints whose jobs wait for their maintenance window again; one whose window is open starts within a minute.",
+			"Schedule":  "Schedule is the schedule that may fire again, when one was held.",
+			"StillHeld": "StillHeld says, by endpoint ID, why an endpoint was not released.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.remediationImportRequest": {
@@ -3647,6 +3658,13 @@ var typeDocs = map[string]typeDoc{
 			"Severity": "critical | high | medium | low",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/store.HeldRun": {
+		Doc: "HeldRun is what a failed health check held back of one run.",
+		Fields: map[string]string{
+			"AgentIDs": "AgentIDs are the endpoints whose jobs were held back.",
+			"Schedule": "Schedule is the name of the schedule that waits for this run's release before firing again, when it came from one.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/store.IOCFinding": {
 		Doc: "IOCFinding is one indicator seen on one endpoint.",
 		Fields: map[string]string{
@@ -3758,6 +3776,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.PatchSchedule": {
 		Doc: "PatchSchedule is one scheduled or recurring patch-deployment job — see schema.sql for the field semantics.",
 		Fields: map[string]string{
+			"HeldRunID":     "HeldRunID is the run whose failed health check holds this schedule back, \"\" when none does. A held schedule skips its firings until that run is released (POST /api/patches/deployments/{id}/release).",
 			"Kind":          "\"once\" | \"daily\" | \"weekly\"",
 			"PlanID":        "PlanID, when set, rolls each firing out ring by ring through that deployment plan instead of patching every target at once.",
 			"TargetAgents":  "TargetAgents freezes the schedule to a named set of endpoints (\"Specific endpoints\" in the console). Like every other target it is resolved at fire time against the online fleet, so a machine that is off that night is skipped rather than failing the run. Empty means the fields above decide.",

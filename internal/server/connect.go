@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -93,20 +94,21 @@ func findingRows(vulns []store.AgentVulnRow, intel map[string]store.ExploitIntel
 }
 
 // runExport produces the rows for one source. Every source answers as
-// []map[string]any so formatting is source-agnostic.
-func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[string]any, string, error) {
+// []map[string]any so formatting is source-agnostic. The cursor is nil for
+// a source that sends its whole state every time.
+func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[string]any, *exportCursor, error) {
 	switch exportSource(cfg.Source) {
 	case sourceQuestion:
 		if cfg.SavedQuestionID == "" {
-			return nil, "", fmt.Errorf("this export needs a saved query to run")
+			return nil, nil, fmt.Errorf("this export needs a saved query to run")
 		}
 		saved, err := s.store.GetSavedQuestion(ctx, cfg.SavedQuestionID)
 		if err != nil || saved == nil {
-			return nil, "", fmt.Errorf("saved query not found")
+			return nil, nil, fmt.Errorf("saved query not found")
 		}
 		devices, _, err := s.devicesForMatching(ctx)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		var where []groups.Rule
 		_ = json.Unmarshal(saved.Where, &where)
@@ -126,12 +128,12 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 			}
 			rows = append(rows, row)
 		}
-		return rows, "", nil
+		return rows, nil, nil
 
 	case sourceDeployments:
 		runs, err := s.store.ListPatchJobRuns(ctx, 500)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		ids := make([]string, 0, len(runs))
 		for _, r := range runs {
@@ -139,9 +141,9 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 		}
 		counts, _ := s.store.RunOutcomeCounts(ctx, ids)
 		rows := []map[string]any{}
-		cursor := newExportCursor(cfg.Cursor)
+		cursor := newExportCursor(cfg.Cursor, cfg.CursorSeen)
 		for _, run := range runs {
-			if !cursor.take(run.StartedAt) {
+			if !cursor.take(run.ID, run.StartedAt) {
 				continue
 			}
 			rows = append(rows, map[string]any{
@@ -152,17 +154,17 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 				"outcomes":   counts[run.ID],
 			})
 		}
-		return rows, cursor.String(), nil
+		return rows, cursor, nil
 
 	case sourceHistory:
 		history, err := s.store.ListQuestionHistory(ctx, 1000)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		rows := []map[string]any{}
-		cursor := newExportCursor(cfg.Cursor)
+		cursor := newExportCursor(cfg.Cursor, cfg.CursorSeen)
 		for _, h := range history {
-			if !cursor.take(h.AskedAt) {
+			if !cursor.take(h.ID, h.AskedAt) {
 				continue
 			}
 			rows = append(rows, map[string]any{
@@ -170,19 +172,19 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 				"asked_at": h.AskedAt.UTC().Format(time.RFC3339Nano), "matched": h.Matched, "total": h.Total,
 			})
 		}
-		return rows, cursor.String(), nil
+		return rows, cursor, nil
 
 	case sourceEndpoints:
 		agents, err := s.store.ListAgents(ctx, s.staleAfter())
 		if err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		// Operator-maintained attributes ride along as columns, which is
 		// what makes a summary report grouped by "owner" or "cost centre"
 		// possible without a second source.
 		attrs, err := s.store.AttributeValuesByAgent(ctx)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		rows := make([]map[string]any, 0, len(agents))
 		for _, a := range agents {
@@ -200,19 +202,19 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 			}
 			rows = append(rows, row)
 		}
-		return rows, "", nil
+		return rows, nil, nil
 
 	case sourceFindings:
 		vulns, err := s.store.ListAllAgentVulnerabilities(ctx)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
-		return findingRows(vulns, s.intelForRows(ctx, vulns)), "", nil
+		return findingRows(vulns, s.intelForRows(ctx, vulns)), nil, nil
 
 	case sourceCompliance:
 		results, err := s.store.ListComplianceResults(ctx)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		s.loadExceptions(ctx).apply(results)
 		rows := make([]map[string]any, 0, len(results))
@@ -224,12 +226,12 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 				"checked_at": c.CheckedAt.UTC().Format(time.RFC3339),
 			})
 		}
-		return rows, "", nil
+		return rows, nil, nil
 
 	case sourceEnforce:
 		results, err := s.store.ListEnforceResults(ctx, "")
 		if err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		rows := make([]map[string]any, 0, len(results))
 		for _, e := range results {
@@ -241,14 +243,14 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 				"checked_at":        e.CheckedAt.UTC().Format(time.RFC3339),
 			})
 		}
-		return rows, "", nil
+		return rows, nil, nil
 
 	case sourcePatches:
 		// From the cached patches sensor rather than a live sweep: a report
 		// must not wake thirty-nine machines every morning to build itself.
 		snapshots, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorPatches))
 		if err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		rows := []map[string]any{}
 		for _, snap := range snapshots {
@@ -265,17 +267,17 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 				})
 			}
 		}
-		return rows, "", nil
+		return rows, nil, nil
 
 	case sourcePlaybooks:
 		runs, err := s.store.ListPlaybookRuns(ctx, 200)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, err
 		}
 		rows := make([]map[string]any, 0, len(runs))
-		cursor := newExportCursor(cfg.Cursor)
+		cursor := newExportCursor(cfg.Cursor, cfg.CursorSeen)
 		for _, run := range runs {
-			if !cursor.take(run.StartedAt) {
+			if !cursor.take(run.ID, run.StartedAt) {
 				continue
 			}
 			rows = append(rows, map[string]any{
@@ -284,36 +286,54 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 				"by": run.TriggeredBy, "started_at": run.StartedAt.UTC().Format(time.RFC3339Nano),
 			})
 		}
-		return rows, cursor.String(), nil
+		return rows, cursor, nil
 
 	default:
-		return nil, "", fmt.Errorf("unknown export source %q", cfg.Source)
+		return nil, nil, fmt.Errorf("unknown export source %q", cfg.Source)
 	}
 }
 
+// exportCursorOverlap is how far behind its newest row a cursor still
+// looks for rows it has not sent. A row's start is stamped when its insert
+// begins but the row is visible only once that commits, so one that
+// started at, or just before, the newest row sent can appear afterwards.
+const exportCursorOverlap = time.Minute
+
 // exportCursor is a history source's incremental cursor: the start of
-// the newest row an export has sent, stored as RFC 3339 with nanoseconds.
+// the newest row an export has sent, stored as RFC 3339 with nanoseconds,
+// and the IDs of the rows sent within exportCursorOverlap of it.
 // It is compared as a time, never as a string: RFC3339Nano drops trailing
 // zeros, so "…14.5Z" sorts before "…14Z" and a row started later in the
 // cursor's second would never be sent.
 type exportCursor struct {
 	since  time.Time // zero when the export has never run
 	newest time.Time
+	sent   map[string]bool // nil for a cursor stored before IDs were kept
+	rows   map[string]time.Time
 }
 
 // newExportCursor reads a stored cursor. One that does not parse (only a
 // hand-edited row could hold one) counts as none: resending rows is
 // better than never sending them.
-func newExportCursor(stored string) *exportCursor {
+func newExportCursor(stored string, seen []string) *exportCursor {
 	since, _ := time.Parse(time.RFC3339Nano, stored)
-	return &exportCursor{since: since, newest: since}
+	c := &exportCursor{since: since, newest: since, rows: map[string]time.Time{}}
+	if len(seen) > 0 {
+		c.sent = make(map[string]bool, len(seen))
+		for _, id := range seen {
+			c.sent[id] = true
+		}
+	}
+	return c
 }
 
-// take reports whether a row started at t is new since the stored cursor,
-// and advances the cursor to the newest such row.
-func (c *exportCursor) take(t time.Time) bool {
+// take reports whether the row is new since the stored cursor, and
+// advances the cursor to the newest such row. A row behind the cursor is
+// new only when it is recent enough that its ID would have been kept.
+func (c *exportCursor) take(id string, t time.Time) bool {
+	c.rows[id] = t
 	if !c.since.IsZero() && !t.After(c.since) {
-		return false
+		return c.sent != nil && !c.sent[id] && !t.Before(c.since.Add(-exportCursorOverlap))
 	}
 	if t.After(c.newest) {
 		c.newest = t
@@ -324,10 +344,23 @@ func (c *exportCursor) take(t time.Time) bool {
 // String is the cursor to store after the run, "" (keep what is stored)
 // when there is none.
 func (c *exportCursor) String() string {
-	if c.newest.IsZero() {
+	if c == nil || c.newest.IsZero() {
 		return ""
 	}
 	return c.newest.UTC().Format(time.RFC3339Nano)
+}
+
+// seen is the IDs to store beside the cursor: every row now sent that a
+// later run would still look at again.
+func (c *exportCursor) seen() []string {
+	ids := []string{}
+	for id, t := range c.rows {
+		if !t.Before(c.newest.Add(-exportCursorOverlap)) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // ---- formats ----
@@ -814,9 +847,19 @@ func (s *Server) handleRunExport(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, runExportResponse{Rows: rows, Cursor: newCursor})
 }
 
+func (s *Server) saveExportCursor(ctx context.Context, cfg store.ExportConfig, c *exportCursor) {
+	cursor := c.String()
+	if cursor == "" {
+		return
+	}
+	if err := s.store.SetExportCursor(ctx, cfg.ID, cursor, c.seen()); err != nil {
+		s.logger.Warn("save export cursor failed; the next run sends these rows again", "export", cfg.Name, "error", err)
+	}
+}
+
 // executeExport is the shared body: gather, format, deliver, record.
 func (s *Server) executeExport(ctx context.Context, cfg store.ExportConfig) (int, string, error) {
-	rows, newCursor, err := s.runExport(ctx, cfg)
+	rows, cursor, err := s.runExport(ctx, cfg)
 	if err != nil {
 		_ = s.store.RecordExportRun(ctx, cfg.ID, 0, err.Error())
 		return 0, "", err
@@ -826,10 +869,8 @@ func (s *Server) executeExport(ctx context.Context, cfg store.ExportConfig) (int
 		// empty payload to a chat webhook every interval is how people
 		// come to hate a tool.
 		_ = s.store.RecordExportRun(ctx, cfg.ID, 0, "")
-		if newCursor != "" {
-			_ = s.store.SetExportCursor(ctx, cfg.ID, newCursor)
-		}
-		return 0, newCursor, nil
+		s.saveExportCursor(ctx, cfg, cursor)
+		return 0, cursor.String(), nil
 	}
 
 	body, contentType, err := formatRows(cfg.Format, rows, cfg)
@@ -842,12 +883,10 @@ func (s *Server) executeExport(ctx context.Context, cfg store.ExportConfig) (int
 		return 0, "", err
 	}
 	_ = s.store.RecordExportRun(ctx, cfg.ID, len(rows), "")
-	if newCursor != "" {
-		_ = s.store.SetExportCursor(ctx, cfg.ID, newCursor)
-	}
+	s.saveExportCursor(ctx, cfg, cursor)
 	s.logger.Info("export delivered", "export", cfg.Name, "source", cfg.Source,
 		"destination", cfg.Destination, "rows", len(rows))
-	return len(rows), newCursor, nil
+	return len(rows), cursor.String(), nil
 }
 
 // exportSchedulerLoop runs due exports. Deliberately the same one-minute
