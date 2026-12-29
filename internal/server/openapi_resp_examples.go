@@ -613,6 +613,7 @@ const (
 			{"id": "set-6b1e9d3a7c2f48e5a0d4b8c2f6e1a9d3", "name": "chronyd is running", "severity": "medium", "rules": ["p:chronyd"], "remediate_linux": "systemctl start chronyd"}
 		],
 		"setting_count": 1,
+		"quarantine": {"enabled": false, "after_failures": 3, "max_per_hour": 5},
 		"created_at": "2026-09-14T10:22:37Z",
 		"created_by": "jdoe"`
 
@@ -644,6 +645,7 @@ const (
 		"config": {"realtime": true, "cloud_level": "advanced", "pua": "block", "signature_max_age_hours": 48, "daily_quick_scan": true, "check_tamper_protection": true},
 		"settings": ` + defenderSettingsExample + `,
 		"setting_count": 7,
+		"quarantine": {"enabled": true, "after_failures": 3, "max_per_hour": 5, "set_by": "jdoe"},
 		"created_at": "2026-10-02T14:18:55Z",
 		"created_by": "jdoe",
 		"updated_at": "2026-10-02T14:18:55Z",
@@ -1969,6 +1971,8 @@ var respExamples = map[string]string{
 		}],
 		"can_remember": true
 	}`,
+	"GET /api/selfservice/help":      `{"enabled": true}`,
+	"PUT /api/selfservice/help":      `{"enabled": true}`,
 	"GET /api/wake/settings":         `{"server_fallback": false}`,
 	"PUT /api/wake/settings":         `{"server_fallback": false}`,
 	"POST /api/agents/{id}/evidence": `{"id": "ev-3c9e1a7f5b2d48e6a0c4f8b2d6e1a9c3", "run_id": "run-7a2c48e6b0a4c8d2f6e1a3b51f5b9d3e", "state": "collecting", "message": "The endpoint is collecting. The evidence appears under Threat Response → Evidence once it has uploaded and its hash is verified."}`,
@@ -4343,6 +4347,7 @@ var respExamples = map[string]string{
 				 "benchmark": {"policy_id": "imported-cis-debian-12", "policy_name": "CIS Debian 12", "check_id": "35600"}}
 			],
 			"setting_count": 1,
+			"quarantine": {"enabled": false, "after_failures": 3, "max_per_hour": 5},
 			"created_at": "2026-11-20T09:12:44Z",
 			"created_by": "jdoe",
 			"updated_at": "2026-11-20T09:12:44Z",
@@ -5705,6 +5710,54 @@ var respExamples = map[string]string{
 		"created_at": "2026-10-20T10:03:28Z",
 		"created_by": "jdoe"
 	}`,
+	"GET /api/patches/probes": `{"probes": [{
+		"id": "probe-7b1f0c5a9e3d4826b0f4c2d8a6e1953c",
+		"name": "Wiki answers",
+		"kind": "http",
+		"target": "http://localhost:8080/health",
+		"expect_status": 200,
+		"expect_text": "ok",
+		"allow_remote": false,
+		"enabled": true,
+		"group_ids": ["grp-5c1e9a3f7b2d46e0a8c4b6d2f0e8a1c3"],
+		"agent_ids": [],
+		"created_by": "alex",
+		"created_at": "2026-11-02T09:15:00Z",
+		"updated_at": "2026-11-02T09:15:00Z",
+		"endpoints": 12,
+		"not_supported": 1,
+		"groups_deleted": 0
+	}]}`,
+	"POST /api/patches/probes": `{
+		"id": "probe-7b1f0c5a9e3d4826b0f4c2d8a6e1953c",
+		"name": "Wiki answers",
+		"kind": "http",
+		"target": "http://localhost:8080/health",
+		"expect_status": 200,
+		"expect_text": "ok",
+		"allow_remote": false,
+		"enabled": true,
+		"group_ids": ["grp-5c1e9a3f7b2d46e0a8c4b6d2f0e8a1c3"],
+		"agent_ids": [],
+		"created_by": "alex",
+		"created_at": "2026-11-02T09:15:00Z",
+		"updated_at": "2026-11-02T09:15:00Z"
+	}`,
+	"PUT /api/patches/probes/{id}": `{
+		"id": "probe-7b1f0c5a9e3d4826b0f4c2d8a6e1953c",
+		"name": "Wiki answers",
+		"kind": "http",
+		"target": "http://localhost:8080/health",
+		"expect_status": 200,
+		"expect_text": "ok",
+		"allow_remote": false,
+		"enabled": true,
+		"group_ids": ["grp-5c1e9a3f7b2d46e0a8c4b6d2f0e8a1c3"],
+		"agent_ids": [],
+		"created_by": "alex",
+		"created_at": "2026-11-02T09:15:00Z",
+		"updated_at": "2026-11-02T09:15:00Z"
+	}`,
 	"GET /api/patches/lists": `{
 		"patch_lists": [
 			{
@@ -7040,7 +7093,8 @@ var respExamples = map[string]string{
 			{"agent_id": "agt-1a7c3e9b5d2f48a6c0e4b8d2f6a1c9e3", "hostname": "web-02", "os": "linux", "online": true},
 			{"agent_id": "agt-6e2a8c4f0b1d47e9a3c5d7f9b1e3a5c8", "hostname": "web-03", "os": "linux", "online": false}
 		],
-		"dropped": 0
+		"dropped": 0,
+		"runs": ["install jq"]
 	}`,
 	"POST /api/triage/items/{id}/similar": `{
 		"rollout": ` + triageRolloutExample + `,

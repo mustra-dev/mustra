@@ -147,6 +147,11 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// repositories their scans and patch runs then install from, as
 		// root: an action on every endpoint it matches.
 		"POST /api/patches/list-assignments": {Module: "patches", Resolve: definition(resolvePatchListAssignment)},
+		// An application probe is a connection the endpoint makes around its
+		// patch jobs, and a failing one stops the job's restart.
+		"POST /api/patches/probes":        {Module: "patches", Resolve: definition(resolvePatchProbeSave)},
+		"PUT /api/patches/probes/{id}":    {Module: "patches", Resolve: definition(resolvePatchProbeSave)},
+		"DELETE /api/patches/probes/{id}": {Module: "patches", Resolve: definition(resolvePatchProbeDelete)},
 		// A patch list (allow or block) decides what its groups' endpoints
 		// receive; one with no groups decides for every endpoint.
 		"POST /api/patch-policies":        {Module: "patches", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
@@ -210,7 +215,7 @@ func definition(inner func(*Server, *http.Request, []byte) (endpointAction, erro
 	}
 }
 
-func resolveEnforceRun(s *Server, r *http.Request, _ []byte) (endpointAction, error) {
+func resolveEnforceRun(s *Server, r *http.Request, body []byte) (endpointAction, error) {
 	p, err := s.store.GetEnforcePolicy(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return endpointAction{}, err
@@ -219,7 +224,9 @@ func resolveEnforceRun(s *Server, r *http.Request, _ []byte) (endpointAction, er
 		return endpointAction{}, httpError{http.StatusNotFound, "no such policy"}
 	}
 	pol := *p
-	return endpointAction{Summary: "enforce " + pol.Name, Fleet: func(ctx context.Context) ([]string, error) {
+	// Named endpoints are checked as named; the handler refuses a list that
+	// names none.
+	return endpointAction{Summary: "enforce " + pol.Name, Explicit: bodyStrings(body, "agent_ids"), Fleet: func(ctx context.Context) ([]string, error) {
 		agents, err := s.enforceTargets(ctx, pol)
 		if err != nil {
 			return nil, err

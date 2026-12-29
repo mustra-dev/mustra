@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -399,7 +400,7 @@ func (s *Server) handleUpdateTriage(w http.ResponseWriter, r *http.Request) {
 	if note != "" {
 		s.triageNote(ctx, it.ID, "note", who, note, nil)
 	}
-	s.audit(ctx, auditEvent{Action: "triage.update", Actor: who, Target: next.Title, AgentID: next.AgentID, Severity: "info",
+	s.audit(ctx, auditEvent{Action: "triage.update", Actor: who, Target: triageItemLabel(next), AgentID: next.AgentID, Severity: "info",
 		Detail: map[string]any{"item": it.ID, "status": next.Status, "from_status": before.Status, "assignee": next.Assignee, "agent_id": next.AgentID}})
 	updated, err := s.store.GetTriageItem(ctx, it.ID)
 	if err != nil || updated == nil {
@@ -447,7 +448,7 @@ func (s *Server) handleAddTriageNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.store.TouchTriageItem(r.Context(), it.ID)
-	s.audit(r.Context(), auditEvent{Action: "triage.note", Actor: who, Target: it.Title, AgentID: it.AgentID, Severity: "info",
+	s.audit(r.Context(), auditEvent{Action: "triage.note", Actor: who, Target: triageItemLabel(*it), AgentID: it.AgentID, Severity: "info",
 		Detail: map[string]any{"item": it.ID}})
 	notes, err := s.store.ListTriageNotes(r.Context(), it.ID)
 	if err != nil {
@@ -462,7 +463,8 @@ type triageNotesResponse struct {
 	Notes []store.TriageNote `json:"notes"`
 }
 
-// POST /api/triage/items/{id}/fix runs a package or playbook on the item's
+// POST /api/triage/items/{id}/fix runs a package, playbook or Enforce
+// policy, or installs patches, on the item's
 // endpoint and nowhere else (triage_fix.go).
 func (s *Server) handleTriageFix(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -471,8 +473,8 @@ func (s *Server) handleTriageFix(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
-	if body.Kind != "package" && body.Kind != "playbook" {
-		http.Error(w, `kind is "package" or "playbook"`, http.StatusBadRequest)
+	if _, ok := triageFixKinds[body.Kind]; !ok {
+		http.Error(w, triageFixKindsError, http.StatusBadRequest)
 		return
 	}
 	it, err := s.store.GetTriageItem(ctx, r.PathValue("id"))
@@ -510,6 +512,9 @@ func (s *Server) handleTriageFix(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, reason, rec.status)
 		return
 	}
+	// An Enforce run answers when it is done, which can outlast the browser;
+	// what it did is recorded either way.
+	ctx = context.WithoutCancel(ctx)
 	fix := store.TriageFix{ID: idgen.New("trf-"), ItemID: it.ID, Kind: body.Kind, RefID: rt.refID, Name: rt.name,
 		Request: rt.template, AgentID: it.AgentID, RequestedBy: who}
 	msg := triageFixFromAnswer(&fix, body.Kind, rec)
@@ -556,6 +561,14 @@ func (s *Server) triageFixesWithRuns(ctx context.Context, itemID string) ([]stor
 		if err != nil || req == nil || req.State != "approved" {
 			continue
 		}
+		if f.Kind == "enforce" {
+			var sum enforceRunSummary
+			if json.Unmarshal([]byte(req.Outcome), &sum) == nil && sum.Policy != "" {
+				state, detail := triageEnforceOutcome(sum)
+				changed = s.store.SetTriageFixResult(ctx, f.ID, state, detail) == nil || changed
+			}
+			continue
+		}
 		var ran struct {
 			RunID string `json:"run_id"`
 		}
@@ -596,8 +609,21 @@ func (s *Server) handleTriageSimilar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fix, pv, ok := s.triageSimilarTargets(w, r, *it, body)
-	if !ok {
+	if !ok || !s.triageCallerMayFix(w, r, u, fix.Kind) {
 		return
+	}
+	if len(body.AgentIDs) > 0 {
+		now := make([]string, 0, len(pv.Endpoints))
+		for _, e := range pv.Endpoints {
+			now = append(now, e.AgentID)
+		}
+		seen := cleanIDs(body.AgentIDs)
+		slices.Sort(now)
+		slices.Sort(seen)
+		if !slices.Equal(now, seen) {
+			http.Error(w, "the endpoints "+pv.TargetName+" matches changed since you looked; look at them again", http.StatusConflict)
+			return
+		}
 	}
 	ro, err := s.requestTriageRollout(r.Context(), *it, *fix, pv, u)
 	if err != nil {

@@ -172,6 +172,24 @@ func (s *Store) SaveBranding(raw []byte) error {
 	})
 }
 
+// LoadHelp returns what SaveHelp saved: the help requests sent from here.
+func (s *Store) LoadHelp() ([]byte, error) {
+	var out []byte
+	err := s.db.View(func(tx *bolt.Tx) error {
+		if v := tx.Bucket(metaBucket).Get([]byte("help")); v != nil {
+			out = append([]byte(nil), v...)
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) SaveHelp(raw []byte) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(metaBucket).Put([]byte("help"), raw)
+	})
+}
+
 // SaveAgentID persists the agent ID confirmed by the server.
 func (s *Store) SaveAgentID(id string) error {
 	return s.db.Update(func(tx *bolt.Tx) error {

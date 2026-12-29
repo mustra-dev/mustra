@@ -4097,3 +4097,50 @@ ALTER TABLE anomalies ADD COLUMN IF NOT EXISTS baseline_part TEXT NOT NULL DEFAU
 -- '' (never sent) | open | resolved | closed | cancelled.
 ALTER TABLE triage_items ADD COLUMN IF NOT EXISTS external_state TEXT NOT NULL DEFAULT '';
 ALTER TABLE triage_items ADD COLUMN IF NOT EXISTS external_state_at TIMESTAMPTZ;
+
+-- Quarantine as the response to an Enforce policy that keeps failing on an
+-- endpoint (enforce_quarantine.go). quarantine_by is who turned it on and
+-- whom it acts as; stopped_reason is set when it turned itself off, and
+-- cleared when somebody saves the policy's quarantine setting again.
+ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS quarantine_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS quarantine_after INTEGER NOT NULL DEFAULT 3;
+ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS quarantine_per_hour INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS quarantine_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS quarantine_stopped_at TIMESTAMPTZ;
+ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS quarantine_stopped_reason TEXT NOT NULL DEFAULT '';
+
+-- Every endpoint a policy acted on. While cleared_at is NULL the policy
+-- does not act there again, so an endpoint somebody released stays released
+-- until its settings have held once and then failed anew.
+CREATE TABLE IF NOT EXISTS enforce_quarantines (
+    id         TEXT PRIMARY KEY,
+    policy_id  TEXT NOT NULL REFERENCES enforce_policies(id) ON DELETE CASCADE,
+    agent_id   TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    setting    TEXT NOT NULL DEFAULT '',
+    at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    cleared_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_enforce_quarantines_open ON enforce_quarantines (policy_id, agent_id) WHERE cleared_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_enforce_quarantines_recent ON enforce_quarantines (policy_id, at DESC);
+
+-- Application probes around patch jobs (patch_probes.go): a URL or port the
+-- endpoint itself checks before and after. One that names neither a group
+-- nor an endpoint covers nothing.
+CREATE TABLE IF NOT EXISTS patch_probes (
+    id            TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    target        TEXT NOT NULL,
+    expect_status INTEGER NOT NULL DEFAULT 0,
+    expect_text   TEXT NOT NULL DEFAULT '',
+    allow_remote  BOOLEAN NOT NULL DEFAULT false,
+    enabled       BOOLEAN NOT NULL DEFAULT true,
+    group_ids     TEXT[] NOT NULL DEFAULT '{}',
+    agent_ids     TEXT[] NOT NULL DEFAULT '{}',
+    created_by    TEXT NOT NULL DEFAULT '',
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- How many probes a patch job was sent with. A result without any for them
+-- means they were not checked.
+ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS probes_sent INTEGER NOT NULL DEFAULT 0;

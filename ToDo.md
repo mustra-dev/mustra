@@ -116,7 +116,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Patch health checks
 
 - [ ] Run the service comparison on real Windows and macOS endpoints through a patch job and a restart. Reading and comparing the services was checked on Windows Server 2025 and macOS 27; a job was not.
-- [ ] Optional application probes (an HTTP URL or TCP port per endpoint or group) for apps whose systemd unit stays active while the app is broken.
 
 ## Remediation gallery
 
@@ -124,11 +123,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Triage queue
 
-- [ ] Self Service help requests: a "Get help" form in the Self Service window that files a
-  triage item (source `self_service`, already accepted by the queue) for the endpoint it runs
-  on. Needs an agent change, a durable message type and broker ACL; deferred from #89.
-- [ ] Apply to similar endpoints for patches and Enforce runs directly; today they go
-  through a playbook step.
+- [ ] Try "Get help" in the Self Service window on real Windows and macOS desktops, with a signed-in user and at the login screen. It was run on Linux only.
 
 ## Detection rules (YARA and Sigma)
 
@@ -195,7 +190,8 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Check the Group Policy detection on a real domain-joined Windows endpoint. Reading the firewall's state was checked on Windows Server 2025 with no policy; a policy that overrides it was tested with documented values only.
 - [ ] Windows blocks by address only: the addresses it keeps (the broker, resolvers, DHCP servers) stay reachable on every port, not only the broker's port or DNS, and link-local IPv6 (ICMPv6 neighbour discovery) stays open. Block rules override allow rules in Windows Firewall, so per-port exceptions need the block rules split by port as well as address.
 - [x] Quarantine from a finding, a playbook step, and for several endpoints at once.
-- [ ] Quarantine as an Enforce response.
+- [ ] Recognise the broker's own host when agents reach it through another address, such as a public one in front of it. The agent refuses quarantine only when a broker address is loopback or its own.
+
 ## Wake-on-LAN
 
 - [ ] IPv6-only networks where endpoints have only DHCPv6 addresses, which they report as a /128: match them on the on-link prefix from the routing table.

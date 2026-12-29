@@ -328,6 +328,48 @@
       </div>
     </div>
 
+    <div class="module-section" id="section-probes" hidden>
+      <div class="panel">
+        <h2>Application probes</h2>
+        <p class="u-fs-12 u-c-text-muted u-mt-n8 u-lh-1_55">
+          A service can stay active while the app behind it is broken. A probe is a web address or a port that the endpoint itself
+          checks before and after each patch job, and again after a restart. One that passed before and fails after marks the job
+          degraded, stops its restart and holds the rest of the run. One that already failed before is reported, not counted.
+          Agents older than 1.10.0 do not run probes: their jobs say “not checked”.
+        </p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Name</th><th>Checks</th><th>Covers</th><th>State</th><th>Action</th></tr></thead>
+            <tbody id="probe-body"><tr><td class="empty" colspan="5">loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <form class="panel" id="probe-form">
+        <h2 id="probe-title">New probe</h2>
+        <div class="form-grid">
+          <div class="field"><label for="probe-name">Name</label><input id="probe-name" maxlength="100" placeholder="Wiki answers" required></div>
+          <div class="field"><label for="probe-kind">Kind</label><select id="probe-kind"><option value="http">Web address (HTTP or HTTPS)</option><option value="tcp">TCP port</option></select></div>
+          <div class="field"><label for="probe-target" id="probe-target-label">Address, as the endpoint reaches it</label><input id="probe-target" maxlength="500" placeholder="http://localhost:8080/health" autocomplete="off" required></div>
+        </div>
+        <div class="form-grid" id="probe-http">
+          <div class="field"><label for="probe-status">Expected status (blank = any 2xx)</label><input id="probe-status" type="number" min="200" max="599" placeholder="200"></div>
+          <div class="field"><label for="probe-text">Text the page must contain (optional)</label><input id="probe-text" maxlength="200" autocomplete="off"></div>
+        </div>
+        <div class="form-grid top">
+          <div class="field"><label for="probe-groups">Groups</label><select id="probe-groups" multiple size="5"></select></div>
+          <div class="field"><label for="probe-agents">Endpoints</label><select id="probe-agents" multiple size="5"></select><div class="hint u-mt-4">Choose at least one group or endpoint.</div></div>
+        </div>
+        <div class="checks"><label><input type="checkbox" id="probe-remote"> May connect to another machine</label></div>
+        <div class="hint u-mt-4 u-fs-12 u-c-text-muted">Off, the agent connects only to its own endpoint. On, a fault elsewhere can stop this endpoint’s patching.</div>
+        <div class="checks u-mt-8"><label><input type="checkbox" id="probe-enabled" checked> Enabled</label></div>
+        <div class="panel-actions">
+          <button class="primary" type="submit">Save probe</button>
+          <button type="button" id="probe-cancel">Cancel</button>
+          <span class="scan-status" id="probe-status-line" role="status"></span>
+        </div>
+      </form>
+    </div>
+
     <div class="module-section" id="section-scanmgmt" hidden>
       <div class="panel">
         <h2>Repository lists</h2>
@@ -414,7 +456,7 @@ document.addEventListener("mustra:user", (e) => {
   const items = [{ hash: "overview", label: "Overview" }];
   // The readiness bar needs the full inventory to count devices that have
   // never reported, so this loads for every viewer, not just patchers.
-  loadFleetAgents();
+  const fleetLoaded = loadFleetAgents();
   renderDashboard();
   if (canApply) {
     items.push(
@@ -423,6 +465,7 @@ document.addEventListener("mustra:user", (e) => {
       { hash: "rollouts", label: "Rollouts" },
       { hash: "history", label: "Recent Activity" },
       { hash: "policies", label: "Patch Lists" },
+      { hash: "probes", label: "Application Probes" },
       { hash: "scanmgmt", label: "Scan Management" },
     );
     renderTargetOptions();
@@ -431,7 +474,7 @@ document.addEventListener("mustra:user", (e) => {
     loadHistory();
     loadPatchLists();
     loadPatchListAssignments();
-    loadPolicies();
+    Promise.all([loadPolicies(), fleetLoaded]).then(loadProbes);
     applyAgentHandoff();
     previewDeploy();
     mountPatchRollouts(e.detail);
@@ -1757,6 +1800,88 @@ document.getElementById("ppl-save").addEventListener("click", async () => {
   editPolicy(null);
   loadPolicies();
   previewDeploy();
+});
+// --- Application probes ----------------------------------------------
+let probes = [], editingProbe = null;
+const probeEl = id => document.getElementById("probe-" + id);
+async function loadProbes() {
+  const resp = await fetch("/api/patches/probes");
+  if (!resp.ok) { probeEl("body").innerHTML = '<tr><td class="empty" colspan="5">could not load the probes</td></tr>'; return; }
+  probes = (await resp.json()).probes || [];
+  if (!editingProbe) fillProbeTargets(null);
+  if (!probes.length) { probeEl("body").innerHTML = '<tr><td class="empty" colspan="5">No probes. Patch jobs check services only.</td></tr>'; return; }
+  const gname = id => (policyGroups.find(g => g.id === id) || {}).name || "a deleted group";
+  const aname = id => (fleetAgents.find(a => a.agent_id === id) || {}).hostname || id;
+  probeEl("body").innerHTML = probes.map(p => {
+    const expects = [p.kind === "http" ? (p.expect_status ? `status ${p.expect_status}` : "any 2xx") : "accepts a connection",
+      p.expect_text ? `contains “${p.expect_text}”` : "", p.allow_remote ? "may be another machine" : ""].filter(Boolean).join(" · ");
+    const covers = [...p.group_ids.map(gname), ...p.agent_ids.map(aname)].join(", ");
+    const notes = [`${p.endpoints} endpoint${p.endpoints === 1 ? "" : "s"} now`,
+      p.not_supported ? `${p.not_supported} not checked: agent older than 1.10.0` : ""].filter(Boolean).join(" · ");
+    return `<tr class="${p.enabled ? "" : "muted"}">
+      <td><strong>${escapeHtml(p.name)}</strong></td>
+      <td><code>${escapeHtml(p.target)}</code><div class="hint u-m-2-0-0">${escapeHtml(expects)}</div></td>
+      <td>${escapeHtml(covers)}<div class="hint u-m-2-0-0">${escapeHtml(notes)}</div></td>
+      <td>${p.enabled ? "enabled" : "disabled"}</td>
+      <td class="row-actions"><button class="tiny" data-probe-edit="${escapeHtml(p.id)}" aria-label="Edit ${escapeHtml(p.name)}">edit</button> <button class="tiny danger" data-probe-del="${escapeHtml(p.id)}" aria-label="Delete ${escapeHtml(p.name)}">delete</button></td>
+    </tr>`;
+  }).join("");
+  probeEl("body").querySelectorAll("[data-probe-edit]").forEach(b => b.addEventListener("click", () => editProbe(probes.find(p => p.id === b.dataset.probeEdit))));
+  probeEl("body").querySelectorAll("[data-probe-del]").forEach(b => b.addEventListener("click", async () => {
+    const p = probes.find(x => x.id === b.dataset.probeDel);
+    if (!confirm(`Delete the probe "${p.name}"?`)) return;
+    if (await deleteOrAlert(`/api/patches/probes/${encodeURIComponent(p.id)}`) && editingProbe === p.id) editProbe(null);
+    loadProbes();
+  }));
+}
+function fillProbeTargets(p) {
+  const fill = (sel, items, picked) => {
+    sel.innerHTML = items.map(([id, label]) => `<option value="${escapeHtml(id)}">${escapeHtml(label)}</option>`).join("");
+    [...sel.options].forEach(o => { o.selected = picked.includes(o.value); });
+  };
+  fill(probeEl("groups"), policyGroups.map(g => [g.id, `${g.name} — ${g.member_count} device(s)`]), p ? p.group_ids : []);
+  fill(probeEl("agents"), [...fleetAgents].sort((a, b) => (a.hostname || "").localeCompare(b.hostname || "")).map(a => [a.agent_id, a.hostname || a.agent_id]), p ? p.agent_ids : []);
+}
+function syncProbeKind() {
+  const http = probeEl("kind").value === "http";
+  probeEl("http").hidden = !http;
+  probeEl("target-label").textContent = http ? "Address, as the endpoint reaches it" : "Host and port, as the endpoint reaches it";
+  probeEl("target").placeholder = http ? "http://localhost:8080/health" : "localhost:5432";
+}
+function editProbe(p) {
+  editingProbe = p ? p.id : null;
+  probeEl("title").textContent = p ? `Edit ${p.name}` : "New probe";
+  probeEl("name").value = p ? p.name : "";
+  probeEl("kind").value = p ? p.kind : "http";
+  probeEl("target").value = p ? p.target : "";
+  probeEl("status").value = p && p.expect_status ? p.expect_status : "";
+  probeEl("text").value = p ? p.expect_text : "";
+  probeEl("remote").checked = !!(p && p.allow_remote);
+  probeEl("enabled").checked = !p || p.enabled;
+  probeEl("status-line").textContent = "";
+  fillProbeTargets(p);
+  syncProbeKind();
+  if (p) { probeEl("title").scrollIntoView({ block: "nearest" }); probeEl("name").focus(); }
+}
+probeEl("kind").addEventListener("change", syncProbeKind);
+probeEl("cancel").addEventListener("click", () => editProbe(null));
+probeEl("form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const http = probeEl("kind").value === "http";
+  const picked = id => [...probeEl(id).selectedOptions].map(o => o.value);
+  const body = {
+    name: probeEl("name").value.trim(), kind: probeEl("kind").value, target: probeEl("target").value.trim(),
+    expect_status: http ? Number(probeEl("status").value) || 0 : 0, expect_text: http ? probeEl("text").value : "",
+    allow_remote: probeEl("remote").checked, enabled: probeEl("enabled").checked,
+    group_ids: picked("groups"), agent_ids: picked("agents"),
+  };
+  probeEl("status-line").textContent = "saving…";
+  const resp = await fetch(editingProbe ? `/api/patches/probes/${encodeURIComponent(editingProbe)}` : "/api/patches/probes",
+    { method: editingProbe ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!resp.ok) { probeEl("status-line").textContent = (await resp.text()).trim(); return; }
+  editProbe(null);
+  probeEl("status-line").textContent = "saved";
+  loadProbes();
 });
 document.getElementById("ppl-export").addEventListener("click", async () => {
   const resp = await fetch("/api/patch-policies/export");

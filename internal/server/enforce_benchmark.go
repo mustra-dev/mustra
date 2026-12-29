@@ -644,6 +644,15 @@ func (s *Server) handleEnforceFromChecks(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	policy.Settings, policy.UpdatedBy = encoded, who
+	if policy.Quarantine, err = s.enforceQuarantineFor(ctx, nil, dest, policy.Mode); err != nil {
+		var he httpError
+		if asHTTPError(err, &he) {
+			http.Error(w, he.msg, http.StatusForbidden)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if err := s.store.UpsertEnforcePolicy(ctx, policy); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

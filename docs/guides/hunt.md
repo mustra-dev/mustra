@@ -166,6 +166,8 @@ The dialog then lists each endpoint with **started** or **not started** and why,
 
 The API route is `POST /api/quarantine/bulk`.
 
+An Enforce policy can quarantine an endpoint it keeps failing to fix; see [Enforce](enforce.md#quarantine-an-endpoint-that-keeps-failing).
+
 To isolate endpoints as one step of a runbook, add a **Quarantine or release** step to a playbook (see the Playbooks guide).
 
 ### What the endpoint does
@@ -184,6 +186,7 @@ The quarantine survives a restart: the agent applies it again when it starts. Ev
 ### Limits
 
 - **Agent version.** An agent too old to quarantine answers that it does not know the command; the page shows **Quarantine unsupported** and asks you to update the agent. Nothing is changed on it.
+- **The broker's own machine** refuses quarantine, because isolating it would cut off every other endpoint. The agent recognises it when a broker address is loopback or one of its own (agent 1.10.0). If your agents reach the broker through another address, such as a public one in front of it, it cannot tell: do not quarantine that machine.
 - **Root.** On Linux and macOS the agent must run as root to change the firewall. One that does not refuses straight away, and the endpoint is shown as not quarantined.
 - **While quarantined** the endpoint cannot download agent updates, software packages or patches, unless their source is an exception.
 - **DNS** stays open to the resolvers the endpoint was using. On a machine whose resolver is a local stub (systemd-resolved, for example) mustra allows the stub's upstream servers too.

@@ -162,7 +162,7 @@ func (s *Server) applyTicketState(ctx context.Context, it store.TriageItem, t ti
 	}
 	detail["from"], detail["to"] = it.Status, "resolved"
 	s.triageNote(ctx, it.ID, "status", actor, fmt.Sprintf("%s → %s: %s", triageStatuses[it.Status], triageStatuses["resolved"], said), detail)
-	s.audit(ctx, auditEvent{Action: "triage.ticket_state", Actor: actor, Target: it.Title, AgentID: it.AgentID, Severity: "info",
+	s.audit(ctx, auditEvent{Action: "triage.ticket_state", Actor: actor, Target: triageItemLabel(it), AgentID: it.AgentID, Severity: "info",
 		Detail: map[string]any{"item": it.ID, "ticket": firstNonEmpty(it.ExternalNumber, it.ExternalRef), "ticket_state": t.State,
 			"from_status": it.Status, "status": "resolved"}})
 	return it

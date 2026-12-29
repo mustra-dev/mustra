@@ -86,6 +86,8 @@ type healthBaseline struct {
 	// Failed were already failed; they do not count against the job.
 	Failed    []string `json:"failed,omitempty"`
 	Unchecked string   `json:"unchecked,omitempty"`
+	// Probes are the job's application probes and what each said before.
+	Probes []probeBaseline `json:"probes,omitempty"`
 }
 
 // takeBaseline notes the services to hold a patch job to.
@@ -254,7 +256,11 @@ func (a *Agent) checkPatchHealth(ctx context.Context, base healthBaseline, sameB
 		AlreadyFailed: base.Failed, Unchecked: base.Unchecked,
 		AgentConnected: a.nc != nil && a.nc.IsConnected(),
 	}
-	return h, checkUnits(ctx, h, base, sampleUnits, sleepCtx, sameBoot, runtime.GOOS)
+	err := checkUnits(ctx, h, base, sampleUnits, sleepCtx, sameBoot, runtime.GOOS)
+	// After the services have settled, which is when the apps they run can
+	// be expected to answer.
+	h.Probes = probesAfter(ctx, base.Probes, runPatchProbe, sleepCtx)
+	return h, err
 }
 
 func checkUnits(ctx context.Context, h *proto.PatchHealth, base healthBaseline, sample unitSampler, sleep func(context.Context, time.Duration) error, sameBoot bool, goos string) error {

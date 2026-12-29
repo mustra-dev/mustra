@@ -463,6 +463,9 @@ type patchPreviewEndpoint struct {
 	// Only lists the pending updates the run would install when the
 	// request names only_packages; empty there means nothing to install.
 	Only []string `json:"only,omitempty"`
+	// Updates names what the run would install, when the request names one
+	// endpoint.
+	Updates []string `json:"updates,omitempty"`
 	// Drivers and FeatureUpdates are how many of the updates the run would
 	// install are Windows drivers and Windows feature updates.
 	Drivers        int `json:"drivers,omitempty"`
@@ -530,6 +533,9 @@ func (s *Server) handlePatchDeployPreview(w http.ResponseWriter, r *http.Request
 				totals["nothing_to_update"]++
 			}
 			installs = x.Only
+		}
+		if len(req.TargetAgents) == 1 || req.TargetAgent != "" {
+			x.Updates = installs
 		}
 		x.Drivers, x.FeatureUpdates = p.countKinds(installs)
 		totals["drivers"] += x.Drivers
@@ -695,18 +701,33 @@ func (s *Server) dispatchPatchApply(ctx context.Context, a store.AgentRecord, ru
 		cmd.Patches = picked
 		cmd.IncludeDrivers, cmd.FeatureTarget = plan.IncludeDrivers, plan.FeatureTarget
 	}
+	if cmd.Probes, err = s.patchProbesFor(ctx, a.AgentID); err != nil {
+		return fail("failed", "could not read the application probes for this endpoint: "+err.Error())
+	}
+	if len(cmd.Probes) > 0 {
+		if err := s.store.SetActionProbes(ctx, actionID, len(cmd.Probes)); err != nil {
+			return fail("failed", "could not record the application probes for this job: "+err.Error())
+		}
+	}
 	payload, err := json.Marshal(cmd)
 	if err != nil {
 		return fail("failed", err.Error())
 	}
 	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(a.AgentID), payload)
+	var data []byte
+	if s.agentRequest != nil {
+		data, err = s.agentRequest(rctx, bnats.Cmd(a.AgentID), payload)
+	} else if msg, rerr := s.nc.RequestWithContext(rctx, bnats.Cmd(a.AgentID), payload); rerr != nil {
+		err = rerr
+	} else {
+		data = msg.Data
+	}
 	if err != nil {
 		return fail("failed", "did not respond: "+err.Error())
 	}
 	var result proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &result); err != nil {
+	if err := json.Unmarshal(data, &result); err != nil {
 		return fail("failed", "malformed response: "+err.Error())
 	}
 	if !result.OK {

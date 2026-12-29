@@ -6,10 +6,27 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
-What endpoints collect or scan differently here needs agent 1.10.0 on them. Older agents keep working as
-before. The server updates its database itself on start.
+Agent 1.10.0 is needed for **Get help**, application probes and quarantine from an Enforce policy; each
+item below says what an older agent does. `nats.conf` does not change. The server updates its database
+itself on start.
 
 ### Added
+- **Get help in the Self Service window.** People write what is wrong and it becomes an item in the triage
+  queue, attached to their endpoint. It sends what they wrote and their account name, and the form says so.
+  A request written offline is sent later, once. The window shows whether it was received and how it is
+  going. On by default; turn it off under Deploy → Self Service → Help requests. Needs agent 1.10.0; older
+  agents do not show the form.
+- **Application probes for patch jobs.** Name a web address or a port, for groups or single endpoints, under
+  Patch → Application Probes. The endpoint checks it before and after a patch job, and again after the
+  restart. An app that worked before and does not now marks the job degraded, stops its restart and holds
+  the rest of the run. Needs agent 1.10.0; jobs on older agents say "not checked".
+- **Install patches or run an Enforce policy straight from a triage item**, on its endpoint and then, with
+  approval, on similar ones. The item lists exactly which endpoints and what will run on each. If the group
+  changes after you looked, you are asked to look again.
+- **Quarantine as the response to an Enforce policy** that keeps failing on an endpoint. Off until you turn
+  it on, for policies in enforce mode only. It never acts on an unknown result, stops itself with a Guide
+  item at its hourly limit, and leaves release to a person. Turning it on, and saving a policy that has it
+  on, needs *Quarantine endpoints*; approval policies apply. Needs agent 1.10.0 on the endpoint.
 - **Program crashes and service restarts** are counted on every endpoint, by name, for the last 24 hours
   (agent 1.10.0). See them on the endpoint page's **Stability** tab, use them in groups, and let Anomalies
   say when an endpoint has far more than its own normal. An endpoint that cannot count them, such as a
@@ -31,6 +48,11 @@ before. The server updates its database itself on start.
   list field by field**, and groups the administration routes.
 
 ### Changed
+- **An endpoint that runs the NATS broker refuses quarantine**, also by hand: isolating it would cut off
+  every other endpoint. It recognises the broker by a loopback address or one of its own. Needs agent
+  1.10.0.
+- `POST /api/enforce/policies/{id}/run` accepts `agent_ids` to run on some of the policy's endpoints. A
+  body that is not valid JSON, or an empty list, is now refused; before, it was ignored.
 - A YARA scan of an endpoint whose agent is too old for some of its rules or paths runs the rest, and
   **Recent scans** says what was left out. Before, one rule the agent did not know made it refuse the scan.
 - YARA scans on macOS run in the background state, with the lowest CPU priority and throttled disk use

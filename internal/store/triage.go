@@ -111,6 +111,46 @@ RETURNING id, (xmax = 0)`
 	return *it, created, nil
 }
 
+// TriageItemFiled says whether a source has filed this reference already.
+func (s *Store) TriageItemFiled(ctx context.Context, source, ref string) (bool, error) {
+	var ok bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM triage_items WHERE source = $1 AND external_ref = $2)`, source, ref).Scan(&ok); err != nil {
+		return false, fmt.Errorf("look up triage item: %w", err)
+	}
+	return ok, nil
+}
+
+// HelpRequestItems is what an endpoint's Self Service window filed, newest
+// first. Its references start with the endpoint's ID, which tells them
+// from what an API caller filed as self_service.
+func (s *Store) HelpRequestItems(ctx context.Context, agentID string, limit int) ([]TriageItem, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+triageItemColumns+triageItemFrom+`
+WHERE t.source = 'self_service' AND starts_with(t.external_ref, $1 || '/') ORDER BY t.created_at DESC LIMIT $2`, agentID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list help requests: %w", err)
+	}
+	defer rows.Close()
+	var out []TriageItem
+	for rows.Next() {
+		t, err := scanTriageItem(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan help request: %w", err)
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// CountHelpRequests is how many of those were filed since a time.
+func (s *Store) CountHelpRequests(ctx context.Context, agentID string, since time.Time) (int, error) {
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM triage_items
+WHERE source = 'self_service' AND starts_with(external_ref, $1 || '/') AND created_at > $2`, agentID, since).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count help requests: %w", err)
+	}
+	return n, nil
+}
+
 // GetTriageItem returns one item, or nil.
 func (s *Store) GetTriageItem(ctx context.Context, id string) (*TriageItem, error) {
 	t, err := scanTriageItem(s.pool.QueryRow(ctx, `SELECT `+triageItemColumns+triageItemFrom+` WHERE t.id = $1`, id))
@@ -307,21 +347,22 @@ WHERE item_id = $1 ORDER BY created_at, id`, itemID)
 type TriageFix struct {
 	ID          string          `json:"id"`
 	ItemID      string          `json:"item_id"`
-	Kind        string          `json:"kind"` // package | playbook
+	Kind        string          `json:"kind"` // package | playbook | patches | enforce
 	RefID       string          `json:"ref_id"`
 	Name        string          `json:"name"`
 	Request     json.RawMessage `json:"request,omitempty"`
 	AgentID     string          `json:"agent_id"`
 	RunID       string          `json:"run_id,omitempty"`
 	ApprovalID  string          `json:"approval_id,omitempty"`
-	State       string          `json:"state"` // dispatched | parked | skipped
+	State       string          `json:"state"` // dispatched | parked | skipped; for enforce, succeeded | failed
 	Detail      string          `json:"detail,omitempty"`
 	RequestedBy string          `json:"requested_by"`
 	CreatedAt   time.Time       `json:"created_at"`
 	// Outcome is read from the run when the fix is listed: the deploy
 	// job's status for a package (queued, running, succeeded, failed,
 	// timed_out…), the playbook run's for a playbook (running, succeeded,
-	// partial, failed); empty until the run exists.
+	// partial, failed), the endpoint's patch job for patches; an Enforce
+	// run answers at once. Empty until the run exists.
 	Outcome string `json:"outcome" api:"readonly"`
 }
 
@@ -347,6 +388,9 @@ const triageFixSelect = `SELECT f.id, f.item_id, f.kind, f.ref_id, f.name, f.req
 		WHEN 'package' THEN (SELECT j.status FROM deploy_jobs j WHERE j.run_id = f.run_id AND j.agent_id = f.agent_id AND f.run_id <> ''
 		                     ORDER BY j.created_at DESC LIMIT 1)
 		WHEN 'playbook' THEN (SELECT r.status FROM playbook_runs r WHERE r.id = f.run_id AND f.run_id <> '')
+		WHEN 'patches' THEN (SELECT a.status FROM agent_actions a WHERE a.run_id = f.run_id AND a.agent_id = f.agent_id AND f.run_id <> ''
+		                     ORDER BY a.started_at DESC LIMIT 1)
+		WHEN 'enforce' THEN (CASE WHEN f.state IN ('succeeded','failed') THEN f.state END)
 	END, CASE WHEN f.approval_id <> '' THEN (SELECT 'approval_' || ar.state FROM approval_requests ar WHERE ar.id = f.approval_id) END, '')
 FROM triage_fixes f`
 
@@ -392,6 +436,15 @@ func (s *Store) SetTriageFixRun(ctx context.Context, id, runID string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE triage_fixes SET run_id = $2, state = 'dispatched' WHERE id = $1 AND run_id = ''`, id, runID)
 	if err != nil {
 		return fmt.Errorf("record triage fix run: %w", err)
+	}
+	return nil
+}
+
+// SetTriageFixResult records what a parked fix came to when its approval
+// ran it and answered at once, as an Enforce run does.
+func (s *Store) SetTriageFixResult(ctx context.Context, id, state, detail string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE triage_fixes SET state = $2, detail = $3 WHERE id = $1 AND state = 'parked'`, id, state, detail); err != nil {
+		return fmt.Errorf("record triage fix result: %w", err)
 	}
 	return nil
 }

@@ -97,6 +97,7 @@ func enforceSetting(ctx context.Context, setting proto.EnforceSetting) proto.Enf
 		res.State = "failed"
 		res.Detail = "the remediation command succeeded but the setting is still wrong: " + after.Detail
 	}
+	res.Unverified = after.State == "unknown"
 	return res
 }
 

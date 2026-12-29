@@ -39,6 +39,18 @@ Approved one by mistake? Choose **revoke** on it. That computer can no longer in
 
 They choose a package and **Install**. The window shows progress and the result, and the installation appears in **Deploy → Deployments** like any other.
 
+## Get help
+
+The window has a **Get help** form. What people write there becomes an item in your [triage queue](triage.md), attached to the computer it came from.
+
+- **What is sent:** what they wrote, which computer it is, and the name of the account signed in. The form says so. Nothing else about the person is collected.
+- **Offline:** the request waits on the computer and is sent when it reaches your server, once.
+- **What they see:** the window lists the requests sent from that computer with their state: received, being worked on, waiting or resolved. It does not show what a request said, because somebody else may use the computer next.
+- **Limits:** a subject of 120 characters and 4000 for the description; 5 requests an hour and 10 a day per computer. The server takes no more than 25 a day from one endpoint.
+- **Turn it off** under **Self Service → Help requests**. The form goes the next time a window is opened, and a request still on its way is discarded.
+
+It needs agent 1.10.0. Older agents do not show the form.
+
 ## Make it look like yours
 
 **Self Service → Self Service appearance** sets the name, logo, colours, a help link and the order of sections people see. Choose **Save and publish** to send it to endpoints, or **Discard changes**. The preview shows your own categories with example apps in them; the examples exist only in the preview. **Download appearance** and **Upload appearance…** move a look between servers.

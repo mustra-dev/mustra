@@ -161,6 +161,7 @@ func (a *Agent) currentSettings() *proto.AgentSettings {
 	out.NoRemoteCode = a.noRemoteCode
 	out.RecursiveGlobs = true
 	out.YaraLevel = yara.Level
+	out.ProtectsBroker = true
 	out.HostSet = nil
 	if a.cfg.NoContainerUpdateChecks {
 		out.HostSet = append(out.HostSet, proto.HostSetContainerChecks)
