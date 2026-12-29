@@ -1507,10 +1507,27 @@ that matches nothing, a non-Linux endpoint or one without `ansible-playbook`
 installed is `unknown`, and is never run. Results are read from a JSON
 callback the agent ships, not scraped from text. The server refuses a
 playbook that is not YAML, has plays for hosts other than `localhost` or
-`all`, or imports other playbooks; only the playbook itself is sent, so
-roles and collections it uses must already be on the endpoint. Saving one
-needs `deploy.manage`, as for every policy. Agents older than the release
-that added it report such a policy `unknown`.
+`all`, or imports other playbooks. Collections it uses must already be on
+the endpoint. Saving one needs `deploy.manage`, as for every policy. Agents
+older than the release that added it report such a policy `unknown`.
+
+Roles, templates and other files can go with the playbook: one archive per
+policy (.zip or .tar.gz, at most 4 MiB, no links), stored on the server by
+its checksum. An endpoint downloads it with a short-lived token, checks the
+checksum, keeps a copy for later passes, and unpacks it next to the playbook
+for each run. For values encrypted with **Ansible Vault**, whether whole
+files or single variables, a policy names a stored credential of the type
+*Ansible Vault password*. No other type is accepted, so a policy cannot be
+used to send another stored secret to an endpoint. The password is sent with
+each run to the endpoints the policy targets, lies in the run's private
+directory while it lasts, and is removed from what the endpoint reports.
+Values a task decrypts are not: mark such tasks `no_log: true`. Agents before
+1.12.0 are not sent a policy that has either, and show as `unknown`.
+
+Each result also carries its tasks as rows (would change, changed, failed),
+at most 200 per endpoint. The Standing tab counts them across the endpoints
+shown, so that one wrong task on forty endpoints reads as one problem, and
+narrows the list to the endpoints of a task.
 
 The **security posture** sensor reports firewall, disk encryption,
 antimalware and application control on every platform — LUKS and FileVault

@@ -38,6 +38,12 @@ Server and agents. Update the server first; an older agent keeps working, and wh
   alone.
 - **Enforce: Linux Firewall with nothing else open.** *Allow in only what this policy lists* also removes the
   inbound allowances the policy does not list, on firewalld and ufw. Report mode names them first.
+- **Enforce: roles, templates and files with an Ansible playbook** (agent 1.12.0). Upload one archive with the
+  policy, and endpoints no longer need the roles beforehand. An older agent is not sent such a policy.
+- **Enforce: Ansible Vault** (agent 1.12.0). Store the vault password as a credential of its own type and choose it
+  in the policy, for encrypted files and encrypted variables. It is removed from the endpoint after each run.
+- **Enforce: drift per Ansible task** (agent 1.12.0). Results count how many endpoints each task would change, was
+  changed on or failed on, and narrow the list to those endpoints.
 - **Benchmark exceptions for one benchmark.** An exception covers every benchmark with a check of that title, as
   before, or only the one you choose.
 - **Network surveys name BACnet devices.** After a device answers, the endpoint reads its name, vendor, model

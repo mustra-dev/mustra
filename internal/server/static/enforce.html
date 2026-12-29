@@ -1004,8 +1004,11 @@ function renderKindForm() {
 // The two parts of the Ansible form that are stored apart from the policy.
 async function wireAnsible() {
   const config = draftConfig, now = document.getElementById("ans-files-now"), input = document.getElementById("ans-files");
+  let known = null; // what the server says is in the chosen files
   const show = set => {
     const f = config.files;
+    if (set) known = set;
+    set = f && known;
     if (!f) { now.textContent = "A .zip or .tar.gz with folders such as roles/ and templates/."; return; }
     now.innerHTML = `<b>${escapeHtml(f.name || "files")}</b>${set ? ` · ${escapeHtml(set.files.length)} file${set.files.length === 1 ? "" : "s"}` : ""} <button type="button" class="tiny" id="ans-files-drop">Remove</button>`
       + (set ? `<details><summary>What is in it</summary><pre class="out-pre">${escapeHtml(set.files.join("\n"))}</pre></details>` : "");
