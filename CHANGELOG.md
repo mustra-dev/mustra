@@ -6,8 +6,9 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
-The YARA additions need agent 1.11.0 on the endpoint. An older agent scans with the rules it knows, and the
-scan says which were left out. The Sigma additions are in the server and work with every agent.
+Server 1.16.0 and agents 1.11.0. Update the server first, then agents when it suits you; each item says what
+needs agent 1.11.0. An older agent scans with the YARA rules it knows, and the scan says which were left out.
+`nats.conf` does not change. The server updates its database itself on start.
 
 ### Added
 - **Reveal: patterns near each other.** A rule can ask that two to five of its patterns occur within so many
@@ -69,6 +70,7 @@ scan says which were left out. The Sigma additions are in the server and work wi
 - **Run now** on an export in Connect says why it failed, instead of only that it did.
 - The BitLocker policy's fix for endpoints without a TPM no longer clears other BitLocker policy values
   set on the same endpoint.
+- A file event matched by a Sigma rule shows the rule's name, as process events do.
 
 ## 1.15.0 — 2026-12-29
 

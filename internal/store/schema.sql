@@ -4199,7 +4199,6 @@ CREATE TABLE IF NOT EXISTS patch_probes (
 -- means they were not checked.
 ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS probes_sent INTEGER NOT NULL DEFAULT 0;
 
-<<<<<<< HEAD
 -- Corrected benchmark checks (compliance_corrections.go): rules used in
 -- place of one check's own, while the benchmark still says what the
 -- correction was written against. Importing the benchmark again keeps them.
@@ -4215,7 +4214,8 @@ CREATE TABLE IF NOT EXISTS compliance_corrections (
     created_by         TEXT NOT NULL DEFAULT '',
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (policy_id, check_id)
-=======
+);
+
 -- Logins to container registries, for the server's own update checks of
 -- private images. One per host: the secret is sealed for that host and sent
 -- nowhere else, endpoints included.
@@ -4228,5 +4228,4 @@ CREATE TABLE IF NOT EXISTS container_registries (
     error         TEXT NOT NULL DEFAULT '',
     created_by    TEXT NOT NULL DEFAULT '',
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
->>>>>>> origin/feat/reveal-containers
 );

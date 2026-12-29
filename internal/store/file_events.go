@@ -30,7 +30,7 @@ type FileEvent struct {
 	At         time.Time `json:"at"`
 	Count      int       `json:"count"`
 	MatchedIOC string    `json:"matched_ioc,omitempty"`
-	IOCName    string    `json:"ioc_name,omitempty"` // the indicator's name, or the signal's when a signal matched
+	IOCName    string    `json:"ioc_name,omitempty"` // the indicator's name, or the signal's or detection rule's when one of those matched
 	Labels     []string  `json:"labels,omitempty"`
 }
 
@@ -72,13 +72,14 @@ func (s *Store) ListFileEvents(ctx context.Context, agentID string, matchedOnly 
 	}
 	rows, err := s.pool.Query(ctx, `
 SELECT e.id, e.agent_id, coalesce(a.hostname,''), e.path, e.op, e.at, e.count,
-       e.matched_ioc, coalesce(i.name, sg.name, ''), e.labels
+       e.matched_ioc, coalesce(i.name, sg.name, dr.name, ''), e.labels
 FROM file_events e
 LEFT JOIN agents a ON a.agent_id = e.agent_id
 LEFT JOIN iocs i ON i.id = e.matched_ioc
 -- matched_ioc holds a signal's ID when a signal matched and no
--- indicator did; its name is the signal's (#123).
+-- indicator did, or a detection rule's; its name is then that one's (#123).
 LEFT JOIN signals sg ON sg.id = e.matched_ioc
+LEFT JOIN detection_rules dr ON dr.id = e.matched_ioc
 WHERE ($1 = '' OR e.agent_id = $1) AND (NOT $2 OR e.matched_ioc <> '')
 ORDER BY e.at DESC, e.id DESC LIMIT $3`, agentID, matchedOnly, limit)
 	if err != nil {
