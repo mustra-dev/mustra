@@ -327,11 +327,35 @@ level: high
 
 This looks at the whole fleet and fires when that many different endpoints had such an event, here with the same `IpAddress`. It works for every logsource, also in a correlation of type `value_count` with `field: Computer`. The finding belongs to the endpoint that completed the number and lists the others.
 
+### Sigma rules that count over the whole fleet
+
+Many tries spread over many machines stay below any limit for one machine. To count the events of all endpoints together, add `mustra_fleet: true` to a rule that counts or to a correlation, next to `title`:
+
+```yaml
+title: One address fails to sign in 50 times anywhere
+mustra_fleet: true
+logsource:
+  product: linux
+  service: sshd
+detection:
+  selection:
+    message|startswith: 'Failed '
+  timeframe: 10m
+  condition: selection | count() by src_ip >= 50
+level: high
+```
+
+- With `value_count` or `count(field)` it counts different values over the fleet, such as accounts tried from one address.
+- With `temporal` and `temporal_ordered` the rules can match on different endpoints: a sign-in on one, then the same account on another. Give a `group-by`; without one, unrelated events on two machines are enough.
+- The finding belongs to the endpoint that completed the count and lists all that took part.
+- Endpoints' clocks differ a little, so do not depend on an order of a few seconds.
+- The key is mustra's own. Other Sigma tools ignore it. `by ComputerName` contradicts it and is refused.
+
 ### How events are counted
 
 This applies to all rules that wait for more than one event.
 
-- **Each endpoint is counted by itself**, unless endpoints are what you count (next). `by ComputerName` is accepted and changes nothing.
+- **Each endpoint is counted by itself**, unless endpoints are what you count or the rule says `mustra_fleet: true` (above). `by ComputerName` is accepted and changes nothing.
 - Only "more than" and "at least" are supported (`>`, `>=`, `gt`, `gte`), up to 5,000 events in at most 7 days.
 - Events count by when they happened, not when they arrived, so an endpoint that was offline is counted correctly when it reports. An event that arrives twice counts once.
 - When a rule has what it waits for, the finding says how many, in what time and for which values, and the rule starts over with new events.

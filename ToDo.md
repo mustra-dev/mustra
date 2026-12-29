@@ -115,8 +115,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
   which some old signing tools wrote, are not read either.
 - [ ] YARA scans of process memory on macOS, which need a debugger entitlement. The Windows scan has
   only been compiled: run it on a real machine, also next to security software.
-- [ ] Sigma event counts and temporal correlations across endpoints (counting different endpoints
-  works), and correlations of correlations; not offered or refused today.
+- [ ] Sigma correlations of correlations; refused today.
 - [ ] Sigma rules on macOS logs. Windows analytic and debug channels cannot be subscribed to.
 - [ ] Measure a YARA scan's background state on a real Mac: it uses the documented per-thread
   setpriority call, and has only been compiled.

@@ -1789,7 +1789,7 @@ async function loadRuleFindings() {
     } else {
       what = `<div class="ioc-value u-maxw-420">${escapeHtml(f.context)}</div><div class="u-fs-meta u-c-text-muted">${escapeHtml(det.category || "")}</div>
         ${det.rules ? `<ul class="hit-strings">${det.rules.slice(0, 20).map(r => `<li>${escapeHtml(fmtTime(r.at))} ${escapeHtml(r.rule)}</li>`).join("")}</ul>` : ""}
-        ${det.endpoints ? `<div class="u-fs-meta">${det.endpoints.slice(0, 20).map(x => `<a href="/endpoint/${escapeHtml(x.agent_id)}">${escapeHtml(x.hostname)}</a>`).join(", ")}${det.counted > 20 ? ` and ${escapeHtml(det.counted - Math.min(20, det.endpoints.length))} more` : ""}</div>` : ""}`;
+        ${det.endpoints ? `<div class="u-fs-meta">${det.endpoints.slice(0, 20).map(x => `<a href="/endpoint/${escapeHtml(x.agent_id)}">${escapeHtml(x.hostname)}</a>`).join(", ")}${(det.endpoint_count || det.counted) > 20 ? ` and ${escapeHtml((det.endpoint_count || det.counted) - Math.min(20, det.endpoints.length))} more` : ""}</div>` : ""}`;
     }
     return `<tr class="finding-row ${f.acknowledged ? "" : "open"}">
       <td><b>${escapeHtml(f.rule_name)}</b> ${sevPill(f.rule_severity)}<div>${ruleKindBadge(f.rule_kind)}</div></td>

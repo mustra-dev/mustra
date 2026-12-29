@@ -165,3 +165,43 @@ func TestSigmaTemporalFinding(t *testing.T) {
 		t.Errorf("%+v", got[0])
 	}
 }
+
+// A rule that counts over the whole fleet adds up what two endpoints saw,
+// and its finding names both.
+func TestSigmaFleetFinding(t *testing.T) {
+	f := newMCPFixture(t)
+	user := f.user(auth.PermFleetRead, auth.PermSettingsManage)
+	marker := strings.ReplaceAll(idgen.New("m"), "-", "")
+	body, _ := json.Marshal(map[string]any{"text": "mustra_fleet: true\n" + countingRule("fleet "+marker, marker)})
+	w := f.route(user, "POST /api/hunt/rules/import", "", string(body))
+	var imported importRulesResponse
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &imported) != nil || len(imported.Created) != 1 {
+		t.Fatalf("import: %d %s", w.Code, w.Body)
+	}
+	rule := imported.Created[0]
+	t.Cleanup(func() { _ = f.st.DeleteDetectionRule(f.ctx, rule.ID) })
+	at := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	ev := proto.ProcessEvent{PID: 7, Name: "sh", Username: "root", Cmdline: marker, At: at}
+	for i, agent := range []string{"other-" + marker, f.agent, f.agent} {
+		ev.At = at.Add(time.Duration(i/2) * time.Second)
+		var found eventHits
+		hit := f.s.matchSigmaRules(f.ctx, &found, agent, processSigmaEvent(ev), "sh "+ev.Cmdline, 1, ev.At)
+		if (hit == rule.ID) != (i == 2) {
+			t.Fatalf("event %d: %q", i, hit)
+		}
+		if hit == "" {
+			continue
+		}
+		if _, err := f.s.recordEvents(f.ctx, store.EventBatch{AgentID: agent, Processes: []store.ProcessEvent{{AgentID: agent, PID: ev.PID, Name: ev.Name, At: ev.At}}}, found); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := f.st.ListRuleFindings(f.ctx, rule.ID, 10)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%v %v", got, err)
+	}
+	list, _ := got[0].Detail["endpoints"].([]any)
+	if got[0].AgentID != f.agent || got[0].Detail["endpoint_count"] != float64(2) || len(list) != 2 {
+		t.Errorf("%+v", got[0])
+	}
+}

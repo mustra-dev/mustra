@@ -14,6 +14,9 @@ rather than a page that can drift from it.
   agent reads each image once more.
 - **Amazon Bedrock and Google Vertex AI without a stored key.** An AI connection can use the server's own identity: an
   EC2, ECS or EKS role, a Google Cloud service account, or workload identity federation.
+- **Sigma counts and correlations over the whole fleet.** With `mustra_fleet: true`, a rule counts the events of all
+  endpoints together, for example 50 failed sign-ins from one address wherever they happen, or relates events on
+  different endpoints. The finding lists the endpoints that took part.
 - **SaaS Experience times changes of view in single-page apps**, from the click to the last content, per app and
   endpoint (agent 1.15.0). It is shown next to the load time and is not part of the score. The browser extension is now
   1.1.0: pack it with your key and upload it under SaaS Experience → Setup.

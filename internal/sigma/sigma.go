@@ -341,7 +341,9 @@ func parseDoc(src string, lineOffset int) (r *Rule, corr *correlation, err *Erro
 				p.fail(d, "a correlation has no %s of its own; it counts the events of the rules it refers to", key)
 			}
 		}
-		return r, p.correlation(r, n, get("generate")), nil
+		c := p.correlation(r, n, get("generate"))
+		p.fleet(r, get(fleetKey))
+		return r, c, nil
 	}
 	ls := get("logsource")
 	if ls == nil || ls.Kind != yaml.MappingNode {
@@ -353,6 +355,7 @@ func parseDoc(src string, lineOffset int) (r *Rule, corr *correlation, err *Erro
 		p.fail(top, "a rule needs a detection mapping")
 	}
 	p.detection(r, det)
+	p.fleet(r, get(fleetKey))
 	return r, nil, nil
 }
 
