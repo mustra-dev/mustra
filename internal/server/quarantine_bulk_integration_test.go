@@ -134,8 +134,10 @@ func TestQuarantineBulkAndPlaybookStep(t *testing.T) {
 	// The step itself: release the quarantined endpoint and wait for the
 	// agent's outcome.
 	go func() {
-		time.Sleep(500 * time.Millisecond)
 		cmd := agent.last()
+		for deadline := time.Now().Add(time.Minute); cmd.Cmd != proto.CmdQuarantineRelease && time.Now().Before(deadline); cmd = agent.last() {
+			time.Sleep(20 * time.Millisecond)
+		}
 		_ = f.s.consumeQuarantineResult(f.ctx, proto.AgentActionResult{AgentID: f.agent, RunID: cmd.RunID, ActionID: cmd.ActionID,
 			Kind: proto.KindQuarantine, OK: true, Quarantine: &proto.QuarantineReport{Op: "release"}})
 	}()

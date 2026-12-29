@@ -189,7 +189,9 @@
         <div class="editor">
           <div class="field"><label for="qs-kind">Look for</label><select id="qs-kind"><option value="text">Text in files</option><option value="regex">Regular expression in files</option><option value="hash">Files by SHA-256</option></select></div>
           <div class="field wide"><label for="qs-query">Search for</label><input type="text" id="qs-query" placeholder="an account number, a project codename, a hostname…" aria-describedby="qs-hash-note">
-            <div id="qs-hash-note" hidden><small class="hint u-d-block u-mt-4">One or more hashes, separated by spaces. Files up to 8 MB of every type are compared, in the folders below. Needs agent 1.15.0.</small>
+            <div id="qs-hash-note" hidden><small class="hint u-d-block u-mt-4">One or more hashes, separated by spaces. Files of every type are compared, in the folders below. Needs agent 1.15.0.</small>
+              <label for="qs-max" class="u-d-block u-mt-8">Largest file to compare</label><select id="qs-max"><option value="8">8 MB</option><option value="100">100 MB</option><option value="500">500 MB</option><option value="2048">2 GB</option></select>
+              <small class="hint u-d-block u-mt-4" id="qs-max-note" hidden>Takes longer and reads more of each disk, the large files last. Needs agent 1.16.0; an older one stops at 8 MB.</small>
               <label class="dep-check"><input type="checkbox" id="qs-full"> Read every file again, ignoring the endpoints' index</label></div></div>
           <div class="field"><label for="qs-ext" id="qs-ext-label">Extensions (blank = text set)</label><input type="text" id="qs-ext"></div>
           <div class="field"><label for="qs-roots">Roots (comma-separated; blank = home directories, /etc, web roots)</label><input type="text" id="qs-roots"></div>
@@ -197,7 +199,7 @@
         </div>
         <div class="actions"><button class="primary" id="qs-go">Search</button></div>
         <div id="qs-progress" class="u-mt-12"></div>
-        <div class="table-scroll u-mt-10"><table><thead><tr><th>Endpoint</th><th>File</th><th class="num">Hits</th><th id="qs-snippet-head">Snippet</th></tr></thead><tbody id="qs-body"></tbody></table></div>
+        <div class="table-scroll u-mt-10"><table><thead><tr><th>Endpoint</th><th>File</th><th class="num">Hits</th><th id="qs-snippet-head">Snippet</th><th></th></tr></thead><tbody id="qs-body"></tbody></table></div>
       </div>
     </div>
 
@@ -581,18 +583,25 @@ document.getElementById("rf-export").addEventListener("click", () => {
 
 // ---- quick search ----
 
-let quickRule = null, quickTimer = null, quickHash = false;
+let quickRule = null, quickTimer = null, quickHash = false, canCollect = false;
+document.addEventListener("mustra:user", e => { canCollect = hasPermission(e.detail, "threats.collect"); });
+document.getElementById("qs-body").addEventListener("click", e => {
+  const b = e.target.closest("[data-collect]");
+  if (b) openCollectEvidence({ agentId: b.dataset.collect, hostname: b.dataset.host, paths: [b.dataset.path] });
+});
 document.getElementById("qs-kind").addEventListener("change", e => {
   const hash = e.target.value === "hash";
   document.getElementById("qs-hash-note").hidden = !hash;
   document.getElementById("qs-ext-label").textContent = `Extensions (blank = ${hash ? "every type" : "text set"})`;
   document.getElementById("qs-query").placeholder = hash ? "64 hexadecimal digits" : "an account number, a project codename, a hostname…";
 });
+document.getElementById("qs-max").addEventListener("change", e => { document.getElementById("qs-max-note").hidden = e.target.value === "8"; });
 document.getElementById("qs-go").addEventListener("click", async () => {
   const st = document.getElementById("search-status");
   const kind = document.getElementById("qs-kind").value;
   const body = { query: document.getElementById("qs-query").value, regex: kind === "regex", hash: kind === "hash",
     full: kind === "hash" && document.getElementById("qs-full").checked,
+    max_size_mb: kind === "hash" ? Number(document.getElementById("qs-max").value) : 0,
     agent_ids: [...document.getElementById("qs-agents").selectedOptions].map(o => o.value),
     roots: document.getElementById("qs-roots").value.split(",").map(s => s.trim()).filter(Boolean),
     extensions: document.getElementById("qs-ext").value.split(",").map(s => s.trim()).filter(Boolean) };
@@ -604,6 +613,7 @@ document.getElementById("qs-go").addEventListener("click", async () => {
   document.getElementById("qs-snippet-head").textContent = quickHash ? "SHA-256" : "Snippet";
   st.textContent = `sent to ${out.dispatched} endpoint(s)`;
   document.getElementById("qs-body").innerHTML = "";
+  document.getElementById("qs-progress").textContent = "";
   if (quickTimer) clearInterval(quickTimer);
   quickTimer = setInterval(pollQuick, 3000);
   pollQuick();
@@ -615,8 +625,8 @@ async function pollQuick() {
   const scans = (await sr.json()).scans || [], rows = (await rr.json()).matches || [];
   const done = scans.filter(s => s.finished_at).length, failed = scans.filter(s => s.error).length;
   document.getElementById("qs-progress").innerHTML = `${escapeHtml(done)} of ${escapeHtml(scans.length)} endpoint(s) reported${failed ? `, ${escapeHtml(failed)} could not run it` : ""} · ${escapeHtml(rows.length)} file(s) matched`;
-  document.getElementById("qs-body").innerHTML = rows.length === 0 ? `<tr><td class="empty" colspan="4">${done === scans.length && scans.length ? "nothing matched" : "waiting for endpoints…"}</td></tr>`
-    : rows.map(m => `<tr><td><a href="/endpoint/${encodeURIComponent(m.agent_id)}">${escapeHtml(m.hostname || m.agent_id)}</a></td><td class="path">${escapeHtml(m.path)}</td><td class="num">${escapeHtml(m.count)}</td><td class="snippet">${escapeHtml((quickHash ? m.sha256 : m.snippet) || "")}</td></tr>`).join("");
+  document.getElementById("qs-body").innerHTML = rows.length === 0 ? `<tr><td class="empty" colspan="5">${done === scans.length && scans.length ? "nothing matched" : "waiting for endpoints…"}</td></tr>`
+    : rows.map(m => `<tr><td><a href="/endpoint/${encodeURIComponent(m.agent_id)}">${escapeHtml(m.hostname || m.agent_id)}</a></td><td class="path">${escapeHtml(m.path)}</td><td class="num">${escapeHtml(m.count)}</td><td class="snippet">${escapeHtml((quickHash ? m.sha256 : m.snippet) || "")}</td><td>${canCollect ? `<button class="tiny" data-collect="${escapeHtml(m.agent_id)}" data-host="${escapeHtml(m.hostname || m.agent_id)}" data-path="${escapeHtml(m.path)}">Collect as evidence</button>` : ""}</td></tr>`).join("");
   if (scans.length && done === scans.length) { clearInterval(quickTimer); quickTimer = null; }
 }
 

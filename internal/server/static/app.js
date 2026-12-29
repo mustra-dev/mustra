@@ -2245,6 +2245,7 @@ function remediationLink(id, agentIds) {
 // one endpoint, how much at most, and why. target is {agentId, hostname,
 // os, kind?, pid?, name?}; a pid and name start it on process memory. The
 // endpoint checks the process is still the one named before reading it.
+// paths starts it on those files.
 // {agents: [{agent_id, hostname, os}]} collects the same from each of
 // several, and {choose: true} lets the user pick them in the dialog.
 // Resolves when the dialog closes.
@@ -2276,7 +2277,7 @@ async function openCollectEvidence(target) {
         ${target.choose ? `<div class="field"><label for="ev-group">Add everyone in a group</label><select id="ev-group"><option value="">Choose a group…</option></select></div><div id="ev-agents" class="u-mb-12"></div>` : ""}
         <fieldset class="pa-group u-mt-0"><legend>What to collect</legend>${kinds.map(opt).join("")}</fieldset>
         <div class="field u-mt-12" id="ev-paths-f"><label for="ev-paths" id="ev-paths-l">Paths, one per line</label>
-          <textarea id="ev-paths" rows="3" spellcheck="false" placeholder="${escapeHtml(target.os === "windows" ? "C:\\Users\\**\\invoice.exe" : "/var/www/**/*.php")}"></textarea></div>
+          <textarea id="ev-paths" rows="3" spellcheck="false" placeholder="${escapeHtml(target.os === "windows" ? "C:\\Users\\**\\invoice.exe" : "/var/www/**/*.php")}">${escapeHtml((target.paths || []).join("\n"))}</textarea></div>
         <div class="ev-grid u-mt-12" id="ev-proc-f">
           <div class="field"><label for="ev-pid">PID</label><input id="ev-pid" type="number" min="1" value="${escapeHtml(target.pid || "")}"></div>
           <div class="field"><label for="ev-pname">Process name</label><input id="ev-pname" value="${escapeHtml(target.name || "")}" spellcheck="false"></div>
@@ -2376,7 +2377,7 @@ async function openCollectEvidence(target) {
           go.disabled = false; go.textContent = "Collect";
         }
       });
-      (kind0 === "memory" ? $("ev-reason") : $("ev-paths")).focus();
+      (kind0 === "memory" || target.paths ? $("ev-reason") : $("ev-paths")).focus();
     });
   });
 }
@@ -3362,6 +3363,13 @@ function pctOf(value, total) {
   return Math.round(pct) + "%";
 }
 
+// Rows a DataTable filter hides stay in the page, ticked boxes included. A bulk action
+// reads its boxes through shownBoxes, so that it never reaches a row nobody
+// can see, and counts them again on the table's "dt:filter" event.
+function shownBoxes(root, selector) {
+  return [...root.querySelectorAll(selector)].filter(cb => cb.closest("tr").style.display !== "none");
+}
+
 // --- DataTable: sortable/filterable/configurable-column tables ---
 //
 // Retrofits a plain server-rendered <table> (thead + tbody, one <tr> per
@@ -3446,6 +3454,7 @@ function initDataTable(table, opts) {
       });
       row.style.display = match ? "" : "none";
     });
+    table.dispatchEvent(new Event("dt:filter"));
   }
 
   // --- sort ---
@@ -3505,7 +3514,8 @@ function initDataTable(table, opts) {
     arrow.className = "dt-sort-arrow";
     th.appendChild(arrow);
     th.addEventListener("click", (e) => {
-      if (e.target.closest(".dt-columns-btn")) return;
+      // Not on the header's own controls, such as a "select all" box.
+      if (e.target.closest(".dt-columns-btn, input")) return;
       if (state.sortCol === idx) state.sortDir *= -1; else { state.sortCol = idx; state.sortDir = 1; }
       saveState();
       refresh();

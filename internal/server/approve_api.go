@@ -7,6 +7,7 @@ package server
 // the console. Opening the link never decides anything by itself.
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -91,7 +92,7 @@ func (s *Server) handleApproveInfo(w http.ResponseWriter, r *http.Request) {
 		}
 		info = approveInfo{Title: firstNonEmpty(p.PlaybookRun, "A playbook") + " is waiting at “" + p.StepName + "”", State: p.State,
 			Pending: p.State == "pending", CanDeny: true, RequestedBy: p.RequestedBy, DecideURL: "/api/playbook-approvals/" + p.RunID,
-			ApproveBody: `{"approve":true}`, DenyBody: `{"approve":false}`, ConsoleLink: "/playbooks#approvals",
+			ApproveBody: fmt.Sprintf(`{"approve":true,"step_index":%d}`, p.StepIndex), DenyBody: fmt.Sprintf(`{"approve":false,"step_index":%d}`, p.StepIndex), ConsoleLink: "/playbooks#approvals",
 			Facts: [][2]string{{"Step", p.StepName}, {"Endpoints", strconv.Itoa(len(p.AgentIDs))}, {"Reason", firstNonEmpty(p.Reason, "—")},
 				{"Started by", p.RequestedBy}, {"Expires", fmtWhen(p.ExpiresAt)}}}
 	case "cert":

@@ -18,7 +18,7 @@ The agent searches files on the endpoint and confirms matches there (a card numb
 2. Type the text to look for, choose the endpoints, the folders to search and the file types.
 3. Choose **Search**. Results arrive as each endpoint finishes.
 
-To find a file wherever it is, set **Look for** to **Files by SHA-256** and paste one or more hashes. Files of every type up to 8 MB are compared, in the folders you name or the usual ones. Hashes the endpoint knows from earlier scans are not worked out again.
+To find a file wherever it is, set **Look for** to **Files by SHA-256** and paste one or more hashes. Files of every type are compared, in the folders you name or the usual ones, up to 8 MB each. **Largest file to compare** raises that to 2 GB, which needs agent 1.16.0: large files come last, and a search that runs out of time says *truncated* under **Scans**. **Collect as evidence** beside a result takes a copy of the file with a chain of custody. Hashes the endpoint knows from earlier scans are not worked out again.
 
 ## Scan on a schedule
 

@@ -4,6 +4,58 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.21.0 — 2026-12-29
+
+Server 1.21.0 and agents 1.16.0. Update the server first, then agents when it suits you; each item says what
+needs agent 1.16.0. An older agent keeps working.
+`nats.conf` does not change. The server updates its database itself on start. To go back to 1.20.0 afterwards, restore
+the backup from before the update: 1.20.0 cannot record a playbook's approval step in the updated database.
+
+### Added
+- **Search for large files by their SHA-256**, up to 2 GB each, such as installers and disk images (agent 1.16.0). Choose
+  **Largest file to compare** in **Reveal → Quick Search**.
+- **Collect as evidence** beside every result of a quick search, for people who may collect evidence.
+
+### Fixed
+- **Alerts and approval requests to Slack arrive without a public URL.** Slack refused the whole message when no public
+  URL was set, because its buttons had no full address. Slack, Teams and Discord messages now name the console page
+  instead.
+- **Exports of deployments, playbook runs and query history skip nothing.** When more than 500 deployments, 200 playbook
+  runs or 1,000 queries had been added since the last run, the older ones were never sent, and nothing said so. Reports
+  on these now cover up to 10,000 rows.
+- **Alerts to integrations survive a short outage.** When Slack, a webhook, a mail server or another integration cannot be
+  reached or is overloaded, mustra tries three more times over about three minutes. Until now the alert was lost.
+- **An integration that hangs no longer holds up the others.** Each has its own queue.
+- **Exports to syslog over UDP** send a message for each row. All rows went out as one packet, which collectors read as a
+  single message, and an export over 64 KB failed every time.
+- **An export switched to another source** starts that source from the beginning. It carried on from where the old source
+  had got to, and left out what was older.
+- **Failures of integrations, exports, reports and backup sources are always recorded.** An error answer cut in the
+  middle of a letter such as ü or 日 could not be stored: the integration went on looking healthy, and a failing export
+  ran again every minute instead of at its interval.
+- **Evidence can be collected from files with brackets in their name**, such as `report[1].pdf` (agent 1.16.0). The name
+  was read as a pattern, which matched nothing.
+- **A server restart no longer leaves playbook runs "running" for ever.** The step that was cut short now says
+  **interrupted**, the run is closed, and a notification says so. Runs waiting for an approval keep waiting.
+- **A playbook with two approval steps asks twice.** The second was never asked about, and the run hung there.
+- **An approval covers every endpoint in the run.** Endpoints that reached the approval step after it was approved were
+  left behind, and the run hung. An approved run also no longer says "succeeded" when an endpoint failed before the
+  approval.
+- **An approval no longer runs a playbook twice at once.** If the playbook was started again while a run waited, approving
+  that run is refused until the other one has finished.
+- **Custom sensors keep everything after a very long line** (agent 1.16.0). A line over 4,000 characters, such as JSON on
+  one line, was dropped with all that followed it, and nothing said so. It is now cut, and says so.
+- **A slow connection no longer loses queued results** (agent 1.16.0). An agent with a long queue and a slow link could
+  throw away a message it had tried only once, such as the result of a deployment.
+- **An edited custom sensor runs again within minutes** (agent 1.16.0). It waited for its old interval, up to a day, and
+  had no data until then.
+- **Queries and groups match large numbers in sensor fields.** From a million on, "equals" never matched and "does not
+  equal" always did.
+- **Drill down in Interact works for every answer.** It failed for names with brackets or quotes, such as
+  "7-Zip 24.08 (x64)", and for a field with a value filter.
+- **Bulk actions leave filtered-out rows alone.** With a column filter set, "select all" on **Patches** and **Client
+  Status** also ticked the endpoints the filter was hiding, and patched, updated or quarantined them.
+
 ## 1.20.0 — 2026-12-29
 
 Server 1.20.0 and agents 1.15.0. Update the server first, then agents when it suits you; each item says what

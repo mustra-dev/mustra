@@ -234,6 +234,9 @@ type Server struct {
 	// person can otherwise start the same one twice, concurrently. See
 	// inflight.go.
 	runs *inflight
+	// walks is what is walking endpoints through playbook runs now
+	// (playbook_runs.go).
+	walks playbookWalks
 
 	// replClose lets one goroutine at a time finish a device replacement.
 	replClose sync.Mutex
@@ -487,6 +490,9 @@ func Run(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("agent trust: %w", err)
 	}
 	defer stopTrust()
+
+	// Before anything that could start a new run.
+	s.closeInterruptedPlaybookRuns(ctx)
 
 	regSub, err := s.subscribeRegister(ctx)
 	if err != nil {

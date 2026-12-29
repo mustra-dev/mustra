@@ -288,7 +288,11 @@ type revealSearchRequest struct {
 	GroupIDs   []string `json:"group_ids"`
 	Roots      []string `json:"roots"`
 	Extensions []string `json:"extensions"`
-	MaxSizeMB  int      `json:"max_size_mb"`
+	// MaxSizeMB leaves out larger files. A search for text reads 8 MB of a
+	// file at most and looks at files up to 5 MB by default. A search by hash
+	// compares files up to 8 MB by default and up to 2048 when asked, which
+	// needs agent 1.16.0; an earlier one stays at 8.
+	MaxSizeMB int `json:"max_size_mb"`
 }
 
 // revealSearchResponse is what POST /api/reveal/search answers.
@@ -323,6 +327,10 @@ func (s *Server) handleRevealSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.MaxSizeMB <= 0 {
 			req.MaxSizeMB = revealMaxFileMB
+		}
+		if req.MaxSizeMB > proto.RevealHashMaxMB {
+			http.Error(w, fmt.Sprintf("a search by hash compares files up to %d MB", proto.RevealHashMaxMB), 400)
+			return
 		}
 	} else if !req.Regex {
 		expr = "(?i)" + regexp.QuoteMeta(req.Query)

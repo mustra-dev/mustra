@@ -277,7 +277,7 @@ func (s *Store) CreatePlaybookPause(ctx context.Context, p PlaybookPause) error 
 INSERT INTO playbook_run_pauses (run_id, playbook_id, step_index, step_name, agent_ids,
                                  state, reason, requested_by, expires_at)
 VALUES ($1,$2,$3,$4,$5,'pending',$6,$7,$8)
-ON CONFLICT (run_id) DO NOTHING`
+ON CONFLICT (run_id, step_index) DO NOTHING`
 	ids := p.AgentIDs
 	if ids == nil {
 		ids = []string{}
@@ -289,30 +289,29 @@ ON CONFLICT (run_id) DO NOTHING`
 	return nil
 }
 
-// AddPausedAgents appends endpoints to a pause that already exists. Every
-// endpoint reaches the gate separately, and they all wait on the one
-// decision.
-func (s *Store) AddPausedAgent(ctx context.Context, runID, agentID string) error {
+// AddPausedAgent appends an endpoint to the pause at an approval step. Every
+// endpoint reaches the step separately, and they all wait on the one
+// decision. It reports false when that decision has already been made: the
+// endpoint is then not waiting for anything.
+func (s *Store) AddPausedAgent(ctx context.Context, runID string, step int, agentID string) (bool, error) {
 	const q = `
 UPDATE playbook_run_pauses
-SET agent_ids = array_append(agent_ids, $2)
-WHERE run_id = $1 AND state = 'pending' AND NOT (agent_ids @> ARRAY[$2]::text[])`
-	if _, err := s.pool.Exec(ctx, q, runID, agentID); err != nil {
-		return fmt.Errorf("add paused agent: %w", err)
+SET agent_ids = CASE WHEN agent_ids @> ARRAY[$3]::text[] THEN agent_ids ELSE array_append(agent_ids, $3) END
+WHERE run_id = $1 AND step_index = $2 AND state = 'pending'`
+	tag, err := s.pool.Exec(ctx, q, runID, step, agentID)
+	if err != nil {
+		return false, fmt.Errorf("add paused agent: %w", err)
 	}
-	return nil
+	return tag.RowsAffected() == 1, nil
 }
 
 func (s *Store) ListPlaybookPauses(ctx context.Context, state string) ([]PlaybookPause, error) {
-	q := `SELECT ` + pauseColumns + ` FROM playbook_run_pauses z
-LEFT JOIN playbook_runs r ON r.id = z.run_id`
-	args := []any{}
-	if state != "" {
-		q += ` WHERE z.state = $1`
-		args = append(args, state)
-	}
-	q += ` ORDER BY z.created_at DESC LIMIT 200`
-	rows, err := s.pool.Query(ctx, q, args...)
+	return s.listPauses(ctx, `WHERE $1 = '' OR z.state = $1 ORDER BY z.created_at DESC LIMIT 200`, state)
+}
+
+func (s *Store) listPauses(ctx context.Context, where string, args ...any) ([]PlaybookPause, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+pauseColumns+` FROM playbook_run_pauses z
+LEFT JOIN playbook_runs r ON r.id = z.run_id `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list playbook pauses: %w", err)
 	}
@@ -328,28 +327,44 @@ LEFT JOIN playbook_runs r ON r.id = z.run_id`
 	return out, rows.Err()
 }
 
+// GetPlaybookPause is where a run waits: the approval step still pending, or
+// with none pending the one it reached last.
 func (s *Store) GetPlaybookPause(ctx context.Context, runID string) (*PlaybookPause, error) {
-	const q = `SELECT ` + pauseColumns + ` FROM playbook_run_pauses z
-LEFT JOIN playbook_runs r ON r.id = z.run_id WHERE z.run_id = $1`
-	p, err := scanPause(s.pool.QueryRow(ctx, q, runID))
+	return s.getPause(ctx, `WHERE z.run_id = $1 ORDER BY z.state = 'pending' DESC, z.created_at DESC LIMIT 1`, runID)
+}
+
+// GetPlaybookPauseAt is a run's pause at one approval step.
+func (s *Store) GetPlaybookPauseAt(ctx context.Context, runID string, step int) (*PlaybookPause, error) {
+	return s.getPause(ctx, `WHERE z.run_id = $1 AND z.step_index = $2`, runID, step)
+}
+
+func (s *Store) getPause(ctx context.Context, where string, args ...any) (*PlaybookPause, error) {
+	p, err := scanPause(s.pool.QueryRow(ctx, `SELECT `+pauseColumns+` FROM playbook_run_pauses z
+LEFT JOIN playbook_runs r ON r.id = z.run_id `+where, args...))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			return nil, nil
-		}
 		return nil, fmt.Errorf("get playbook pause: %w", err)
 	}
 	return p, nil
 }
 
+// PendingPlaybookPauses is every approval step a run is waiting at. There can
+// be two: an endpoint that skipped the first may already wait at the second.
+func (s *Store) PendingPlaybookPauses(ctx context.Context, runID string) ([]PlaybookPause, error) {
+	return s.listPauses(ctx, `WHERE z.run_id = $1 AND z.state = 'pending' ORDER BY z.step_index`, runID)
+}
+
 // DecidePlaybookPause records an approval or a rejection. Like the Jump
 // Gate's, it is conditional on the pause still being pending, so a second
 // decision loses rather than overwriting the first.
-func (s *Store) DecidePlaybookPause(ctx context.Context, runID, state, who, note string) (bool, error) {
+func (s *Store) DecidePlaybookPause(ctx context.Context, runID string, step int, state, who, note string) (bool, error) {
 	const q = `
 UPDATE playbook_run_pauses
-SET state = $2, decided_by = $3, note = $4, decided_at = now()
-WHERE run_id = $1 AND state = 'pending'`
-	tag, err := s.pool.Exec(ctx, q, runID, state, who, note)
+SET state = $3, decided_by = $4, note = $5, decided_at = now()
+WHERE run_id = $1 AND step_index = $2 AND state = 'pending'`
+	tag, err := s.pool.Exec(ctx, q, runID, step, state, who, note)
 	if err != nil {
 		return false, fmt.Errorf("decide playbook pause: %w", err)
 	}
@@ -358,24 +373,24 @@ WHERE run_id = $1 AND state = 'pending'`
 
 // ExpirePlaybookPauses times out gates nobody decided. An approval that
 // sat for a day is not an approval of today's fleet — the same rule the
-// operator approvals follow.
-func (s *Store) ExpirePlaybookPauses(ctx context.Context) ([]string, error) {
+// operator approvals follow. Only RunID and StepIndex are filled in.
+func (s *Store) ExpirePlaybookPauses(ctx context.Context) ([]PlaybookPause, error) {
 	const q = `
 UPDATE playbook_run_pauses SET state = 'expired', decided_at = now()
 WHERE state = 'pending' AND expires_at IS NOT NULL AND expires_at < now()
-RETURNING run_id`
+RETURNING run_id, step_index`
 	rows, err := s.pool.Query(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("expire playbook pauses: %w", err)
 	}
 	defer rows.Close()
-	var out []string
+	var out []PlaybookPause
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var p PlaybookPause
+		if err := rows.Scan(&p.RunID, &p.StepIndex); err != nil {
 			return nil, err
 		}
-		out = append(out, id)
+		out = append(out, p)
 	}
 	return out, rows.Err()
 }

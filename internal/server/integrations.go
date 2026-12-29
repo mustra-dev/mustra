@@ -24,8 +24,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -79,6 +81,8 @@ type integrationBus struct {
 	mu      sync.Mutex
 	cache   []store.Integration
 	cached  time.Time
+	// retryAfter replaces integrationRetryAfter in tests.
+	retryAfter []time.Duration
 }
 
 func (s *Server) integrations() *integrationBus {
@@ -105,8 +109,84 @@ type eventAction struct {
 	Style string `json:"style,omitempty"` // primary, danger
 }
 
+// integrationLane is one integration's own queue: a destination that hangs
+// holds up nothing but itself.
+type integrationLane struct {
+	id    string
+	queue chan integrationEvent
+}
+
+// integrationRetryAfter are the waits before a delivery that failed for now is
+// tried again.
+var integrationRetryAfter = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute}
+
+// runIntegrationLane delivers one integration's events in order.
+func (s *Server) runIntegrationLane(ctx context.Context, lane integrationLane) {
+	waits := integrationRetryAfter
+	if s.integ.retryAfter != nil {
+		waits = s.integ.retryAfter
+	}
+	down := false // the last event was given up on: the next ones get one try each, or the queue would only grow
+	for {
+		var ev integrationEvent
+		select {
+		case <-ctx.Done():
+			return
+		case ev = <-lane.queue:
+		}
+		for try := 0; ; try++ {
+			// Read again each time: somebody may have corrected or removed it.
+			list := s.cachedIntegrations(ctx)
+			i := slices.IndexFunc(list, func(in store.Integration) bool { return in.ID == lane.id && in.Enabled })
+			if i < 0 {
+				break
+			}
+			in := list[i]
+			err := s.deliverEvent(ctx, in, ev)
+			_ = s.store.RecordIntegrationResult(ctx, in.ID, err)
+			if err == nil {
+				down = false
+				break
+			}
+			again := !down && try < len(waits) && notDelivered(err)
+			s.logger.Warn("integration delivery failed", "integration", in.Name, "kind", in.Kind, "error", err, "retrying", again)
+			if !again {
+				down = notDelivered(err)
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(waits[try]):
+			}
+		}
+	}
+}
+
+// integrationStatusError is an answer other than success.
+type integrationStatusError struct {
+	code int
+	body string
+}
+
+func (e integrationStatusError) Error() string { return fmt.Sprintf("%d %s", e.code, e.body) }
+
+// notDelivered reports a failure that is worth another try and cannot have
+// got through: nothing answered, or what did is too busy or only stands in
+// front. A timeout is not one, because a second incident or message is worse.
+func notDelivered(err error) bool {
+	var status integrationStatusError
+	if errors.As(err, &status) {
+		return status.code == http.StatusTooManyRequests || status.code == http.StatusBadGateway || status.code == http.StatusServiceUnavailable
+	}
+	var dns *net.DNSError
+	var op *net.OpError
+	return errors.As(err, &dns) || errors.As(err, &op) && op.Op == "dial"
+}
+
 func (s *Server) integrationLoop(ctx context.Context) {
 	b := s.integrations()
+	lanes := map[string]integrationLane{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -131,10 +211,16 @@ func (s *Server) integrationLoop(ctx context.Context) {
 				} else if len(ev.Actions) == 0 && severityRank[ev.Severity] < severityRank[in.MinSeverity] {
 					continue
 				}
-				err := s.deliverEvent(ctx, in, ev)
-				_ = s.store.RecordIntegrationResult(ctx, in.ID, err)
-				if err != nil {
-					s.logger.Warn("integration delivery failed", "integration", in.Name, "kind", in.Kind, "error", err)
+				lane, ok := lanes[in.ID]
+				if !ok {
+					lane = integrationLane{id: in.ID, queue: make(chan integrationEvent, 1000)}
+					lanes[in.ID] = lane
+					go s.runIntegrationLane(ctx, lane)
+				}
+				select {
+				case lane.queue <- ev:
+				default:
+					b.dropped.Add(1)
 				}
 			}
 		}
@@ -197,6 +283,19 @@ func (s *Server) eventLink(ctx context.Context, ev integrationEvent) string {
 	return ev.Link
 }
 
+// consolePaths says where in the console an event's links lead, for a message
+// that cannot link there.
+func consolePaths(link string, actions []eventAction) string {
+	var b strings.Builder
+	for _, a := range actions {
+		b.WriteString("\n" + a.Label + " in Mustra: " + a.Link)
+	}
+	if len(actions) == 0 && link != "" {
+		b.WriteString("\nIn Mustra: " + link)
+	}
+	return b.String()
+}
+
 func (s *Server) deliverEvent(ctx context.Context, in store.Integration, ev integrationEvent) error {
 	secret, err := s.integrationSecret(in)
 	if err != nil {
@@ -212,6 +311,14 @@ func (s *Server) deliverEvent(ctx context.Context, in store.Integration, ev inte
 		actions = append(actions, a)
 	}
 	ev.Actions = actions
+	isPath := strings.HasPrefix(link, "/") || len(actions) > 0 && strings.HasPrefix(actions[0].Link, "/")
+	if chat := in.Kind == "slack" || in.Kind == "discord" || in.Kind == "teams"; chat && isPath {
+		// Without a public URL the links are paths in the console. Slack
+		// refuses a whole message over a button with one, and elsewhere it
+		// leads nowhere, so they are written out instead.
+		body += consolePaths(link, actions)
+		link, actions = "", nil
+	}
 	switch in.Kind {
 	case "email":
 		to, err := parseMailRecipients(in.Config["recipients"])
@@ -437,7 +544,7 @@ func integrationSend(ctx context.Context, method, target string, raw []byte, hea
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
-		return fmt.Errorf("%d %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		return integrationStatusError{resp.StatusCode, strings.TrimSpace(string(b))}
 	}
 	return nil
 }

@@ -33,7 +33,7 @@
         padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
   .st-succeeded { background: var(--ok-bg); color: var(--ok); }
   .st-running { background: var(--ok-bg); color: var(--accent); }
-  .st-failed { background: var(--off-bg); color: var(--off); }
+  .st-failed, .st-interrupted { background: var(--off-bg); color: var(--off); }
   .st-skipped, .st-pending { background: var(--surface-2); color: var(--text-muted); }
   .st-partial { background: var(--off-bg); color: var(--off); }
   .matrix td, .matrix th { vertical-align: top; }
@@ -1081,15 +1081,15 @@ async function loadApprovals() {
       ${p.decided_by ? `<div class="hint">by ${escapeHtml(p.decided_by)}</div>` : ""}</td>
     <td>${p.expires_at ? escapeHtml(fmtAgo(p.expires_at)) : "—"}</td>
     <td class="u-ws-nowrap">${p.state === "pending"
-      ? `<button class="tiny" data-ap="${escapeHtml(p.run_id)}" data-ok="1">Approve</button>
-         <button class="tiny" data-ap="${escapeHtml(p.run_id)}" data-ok="0">Reject</button>` : ""}</td></tr>`).join("")
+      ? `<button class="tiny" data-ap="${escapeHtml(p.run_id)}" data-step="${escapeHtml(p.step_index)}" data-ok="1">Approve</button>
+         <button class="tiny" data-ap="${escapeHtml(p.run_id)}" data-step="${escapeHtml(p.step_index)}" data-ok="0">Reject</button>` : ""}</td></tr>`).join("")
     : '<tr><td class="empty" colspan="7">no run has reached an approval step</td></tr>';
   document.querySelectorAll("#ap-body button[data-ap]").forEach(b => b.addEventListener("click", async () => {
     const approve = b.dataset.ok === "1";
     if (!confirm(approve ? "Approve the rest of this run?" : "Reject it? Every remaining step is recorded as skipped.")) return;
     const resp = await fetch(`/api/playbook-approvals/${encodeURIComponent(b.dataset.ap)}`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ approve, note: "" }),
+      body: JSON.stringify({ approve, note: "", step_index: Number(b.dataset.step) }),
     });
     if (!resp.ok) { alert(await resp.text()); return; }
     loadApprovals();

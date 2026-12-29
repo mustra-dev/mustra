@@ -265,7 +265,7 @@ func revealPrint(job proto.RevealJob) [16]byte {
 		Groups   []proto.RevealGroup
 		Snippets bool
 		Max      int64
-	}{revealSearchVersion, job.Patterns, max(job.MinMatches, 1), job.RequirePairs, job.PatternGroups, job.Snippets, revealMaxSize(job)})
+	}{revealSearchVersion, job.Patterns, max(job.MinMatches, 1), job.RequirePairs, job.PatternGroups, job.Snippets, revealMaxSize(job, false)})
 	return short(raw)
 }
 

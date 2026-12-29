@@ -225,7 +225,7 @@ func (s *Server) startFindingPlaybook(ctx context.Context, t store.PlaybookTrigg
 	// Claimed per endpoint, not per playbook: isolating a second machine
 	// must not wait for the first one's steps to finish.
 	runID, _, err := s.launchPlaybookClaiming(ctx, *pb, findingTriggerActor, map[string]bool{f.AgentID: true},
-		"playbook:"+pb.ID+"@"+f.AgentID)
+		playbookEndpointClaim(pb.ID, f.AgentID))
 	if err != nil {
 		refuse(err.Error())
 		return

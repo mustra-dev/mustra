@@ -312,10 +312,12 @@ func randomToken() string {
 
 // --- approval gates ---------------------------------------------------
 
-// parkForApproval stops this endpoint at the gate and makes sure the run's
-// single pending decision exists and knows about it.
+// parkForApproval stops this endpoint at the gate and makes sure the gate's
+// single pending decision exists and knows about it. When that decision has
+// already been made there is nothing to wait for: waiting is false, and status
+// and detail are what the decision makes of the step.
 func (s *Server) parkForApproval(ctx context.Context, runID string, step playbookStep,
-	index int, target store.AgentRecord, who string, row store.PlaybookStepResult) {
+	index int, target store.AgentRecord, who string, row store.PlaybookStepResult) (waiting bool, status, detail string) {
 
 	hours := step.ApprovalHours
 	if hours <= 0 {
@@ -329,19 +331,45 @@ func (s *Server) parkForApproval(ctx context.Context, runID string, step playboo
 	if reason == "" {
 		reason = "This playbook stops here until somebody approves the rest."
 	}
-	if err := s.store.CreatePlaybookPause(ctx, store.PlaybookPause{
-		RunID: runID, StepIndex: index, StepName: step.label(index),
-		Reason: reason, RequestedBy: who, ExpiresAt: &expires,
-	}); err != nil {
-		s.logger.Warn("playbook: could not park for approval", "run_id", runID, "error", err)
-	}
-	if err := s.store.AddPausedAgent(ctx, runID, target.AgentID); err != nil {
-		s.logger.Warn("playbook: could not record a parked endpoint", "run_id", runID, "error", err)
-	}
+	// Recorded as waiting before it joins the pause: the decision may come,
+	// and be written over this, the moment it has.
 	if err := s.store.StartPlaybookStep(ctx, row); err != nil {
 		s.logger.Warn("playbook: could not record the gate", "run_id", runID, "error", err)
 	}
 	_ = s.store.FinishPlaybookStep(ctx, runID, target.AgentID, index, "waiting", "waiting for approval")
+	err := s.store.CreatePlaybookPause(ctx, store.PlaybookPause{
+		RunID: runID, StepIndex: index, StepName: step.label(index),
+		Reason: reason, RequestedBy: who, ExpiresAt: &expires,
+	})
+	joined := false
+	if err == nil {
+		joined, err = s.store.AddPausedAgent(ctx, runID, index, target.AgentID)
+	}
+	if joined {
+		return true, "", ""
+	}
+	var pause *store.PlaybookPause
+	if err == nil {
+		pause, err = s.store.GetPlaybookPauseAt(ctx, runID, index)
+	}
+	if err != nil || pause == nil {
+		s.logger.Warn("playbook: could not park for approval", "run_id", runID, "error", err)
+		return false, "failed", "the approval could not be asked for"
+	}
+	status, detail = pauseStepOutcome(*pause)
+	return false, status, detail
+}
+
+// pauseStepOutcome is what a decided pause makes of its approval step.
+func pauseStepOutcome(p store.PlaybookPause) (status, detail string) {
+	switch p.State {
+	case "approved":
+		return "succeeded", "approved by " + p.DecidedBy
+	case "expired":
+		return "failed", "nobody decided the approval in time"
+	default:
+		return "failed", "the approval was rejected"
+	}
 }
 
 // listPlaybookPausesResponse is what GET /api/playbook-approvals answers.
@@ -362,6 +390,10 @@ func (s *Server) handleListPlaybookPauses(w http.ResponseWriter, r *http.Request
 type decidePlaybookPauseRequest struct {
 	Approve bool   `json:"approve"`
 	Note    string `json:"note"`
+	// StepIndex is the approval step to decide, as step_index of the pause.
+	// Omitted, it is the one the run is waiting at; a run that waits at two
+	// needs it.
+	StepIndex *int `json:"step_index,omitempty"`
 }
 
 // decidePlaybookPauseResponse is what POST /api/playbook-approvals/{id}
@@ -385,7 +417,20 @@ func (s *Server) handleDecidePlaybookPause(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
-	pause, err := s.store.GetPlaybookPause(r.Context(), runID)
+	var pause *store.PlaybookPause
+	var err error
+	if req.StepIndex != nil {
+		pause, err = s.store.GetPlaybookPauseAt(r.Context(), runID, *req.StepIndex)
+	} else {
+		var pending []store.PlaybookPause
+		if pending, err = s.store.PendingPlaybookPauses(r.Context(), runID); err == nil && len(pending) > 1 {
+			http.Error(w, "that run is waiting at more than one approval step: say which with step_index", http.StatusConflict)
+			return
+		}
+		if err == nil {
+			pause, err = s.store.GetPlaybookPause(r.Context(), runID)
+		}
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -403,16 +448,22 @@ func (s *Server) handleDecidePlaybookPause(w http.ResponseWriter, r *http.Reques
 		writeHTTPError(w, err)
 		return
 	}
-	state := "rejected"
+	state, release := "rejected", func() {}
 	if req.Approve {
 		state = "approved"
+		if release, err = s.claimApprovedRun(r.Context(), *pause); err != nil {
+			writeHTTPError(w, err)
+			return
+		}
 	}
-	decided, err := s.store.DecidePlaybookPause(r.Context(), runID, state, who, req.Note)
+	decided, err := s.store.DecidePlaybookPause(r.Context(), runID, pause.StepIndex, state, who, req.Note)
 	if err != nil {
+		release()
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if !decided {
+		release()
 		http.Error(w, "that run has already been decided", http.StatusConflict)
 		return
 	}
@@ -420,7 +471,11 @@ func (s *Server) handleDecidePlaybookPause(w http.ResponseWriter, r *http.Reques
 		Action: "playbook.approval_" + state, Actor: who, Target: pause.PlaybookRun, Severity: "notice",
 		Detail: map[string]any{"run_id": runID, "step": pause.StepName, "endpoints": len(pause.AgentIDs)},
 	})
-	go s.resumePlaybookRun(context.WithoutCancel(r.Context()), runID)
+	ctx := context.WithoutCancel(r.Context())
+	go func() {
+		defer release()
+		s.resumePlaybookRun(ctx, runID, pause.StepIndex)
+	}()
 	writeJSONResponse(w, decidePlaybookPauseResponse{State: state, Endpoints: len(pause.AgentIDs)})
 }
 
@@ -429,9 +484,10 @@ func (s *Server) handleDecidePlaybookPause(w http.ResponseWriter, r *http.Reques
 // Everything it needs comes from the database — the run's frozen steps, the
 // endpoints that were waiting, where they stopped — because the decision
 // may arrive tomorrow, after a restart, with no goroutine left to wake.
-func (s *Server) resumePlaybookRun(ctx context.Context, runID string) {
-	pause, err := s.store.GetPlaybookPause(ctx, runID)
+func (s *Server) resumePlaybookRun(ctx context.Context, runID string, step int) {
+	pause, err := s.store.GetPlaybookPauseAt(ctx, runID, step)
 	if err != nil || pause == nil {
+		s.logger.Warn("cannot resume: the approval could not be read", "run_id", runID, "error", err)
 		return
 	}
 	run, err := s.store.GetPlaybookRun(ctx, runID)
@@ -444,35 +500,6 @@ func (s *Server) resumePlaybookRun(ctx context.Context, runID string) {
 		s.logger.Warn("cannot resume: the run's steps are unreadable", "run_id", runID, "error", err)
 		return
 	}
-
-	if pause.State != "approved" {
-		// Rejected or expired. Everything after the gate is recorded as
-		// skipped with the reason, rather than left absent: "why did nobody
-		// get the reboot" is answered by a row, not by a gap.
-		why := "the approval was rejected"
-		if pause.State == "expired" {
-			why = "nobody decided the approval in time"
-		}
-		agents, _ := s.store.ListAgents(ctx, s.staleAfter())
-		byID := map[string]store.AgentRecord{}
-		for _, a := range agents {
-			byID[a.AgentID] = a
-		}
-		for _, id := range pause.AgentIDs {
-			a := byID[id]
-			_ = s.store.FinishPlaybookStep(ctx, runID, id, pause.StepIndex, "failed", why)
-			for j := pause.StepIndex + 1; j < len(steps); j++ {
-				_ = s.store.RecordSkippedPlaybookStep(ctx, store.PlaybookStepResult{
-					RunID: runID, AgentID: id, Hostname: a.Hostname,
-					StepIndex: j, StepName: steps[j].label(j), Kind: steps[j].Kind,
-				}, why)
-			}
-		}
-		_ = s.store.FinishPlaybookRun(ctx, runID, "failed")
-		s.logger.Info("playbook run closed without approval", "run_id", runID, "state", pause.State)
-		return
-	}
-
 	agents, err := s.store.ListAgents(ctx, s.staleAfter())
 	if err != nil {
 		s.logger.Warn("cannot resume: could not read the fleet", "run_id", runID, "error", err)
@@ -483,42 +510,31 @@ func (s *Server) resumePlaybookRun(ctx context.Context, runID string) {
 		byID[a.AgentID] = a
 	}
 
-	s.logger.Info("playbook run resuming after approval", "run_id", runID,
-		"from_step", pause.StepIndex+1, "endpoints", len(pause.AgentIDs), "by", pause.DecidedBy)
-
-	var okCnt, badCnt int
+	s.walks.begin(runID)
+	if err := s.store.SetPlaybookRunStatus(ctx, runID, "running"); err != nil {
+		s.logger.Warn("playbook: could not mark a run resumed", "run_id", runID, "error", err)
+	}
+	status, detail := pauseStepOutcome(*pause)
+	var targets []store.AgentRecord
 	for _, id := range pause.AgentIDs {
-		target, ok := byID[id]
-		if !ok {
-			// The endpoint went away while the gate was open. That is not a
-			// failure of the playbook and it is not silence either.
-			_ = s.store.FinishPlaybookStep(ctx, runID, id, pause.StepIndex, "skipped",
-				"this endpoint was no longer in inventory when the approval came through")
+		target, known := byID[id]
+		status, detail := status, detail
+		if status == "succeeded" && !known {
+			status, detail = "failed", "this endpoint was no longer in inventory when the approval came through"
+		}
+		_ = s.store.FinishPlaybookStep(ctx, runID, id, step, status, detail)
+		if status == "succeeded" {
+			targets = append(targets, target)
 			continue
 		}
-		_ = s.store.FinishPlaybookStep(ctx, runID, id, pause.StepIndex, "succeeded",
-			"approved by "+pause.DecidedBy)
-		done, waiting := s.walkPlaybook(ctx, runID, steps, target, pause.RequestedBy, pause.StepIndex+1)
-		switch {
-		case waiting:
-			// A second gate further down the same playbook. It parks again,
-			// which is the right answer: two gates means two decisions.
-			return
-		case done:
-			okCnt++
-		default:
-			badCnt++
-		}
+		s.skipPlaybookSteps(ctx, runID, steps, id, target.Hostname, step+1, detail)
 	}
-	status := playbookRunStatus(okCnt, badCnt)
-	if err := s.store.FinishPlaybookRun(ctx, runID, status); err != nil {
-		s.logger.Warn("playbook: could not finish a resumed run", "run_id", runID, "error", err)
-	}
-	s.logger.Info("playbook run finished after approval", "run_id", runID, "status", status)
+	s.logger.Info("playbook run resuming after a decision", "run_id", runID, "state", pause.State,
+		"from_step", step+1, "endpoints", len(targets), "by", pause.DecidedBy)
+	s.walkEndpoints(ctx, runID, run.Name, steps, targets, pause.RequestedBy, step+1)
 }
 
-// playbookPauseExpiryLoop closes gates nobody decided, and picks up any
-// decision that was made while this process was not running.
+// playbookPauseExpiryLoop closes gates nobody decided.
 func (s *Server) playbookPauseExpiryLoop(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
@@ -533,9 +549,9 @@ func (s *Server) playbookPauseExpiryLoop(ctx context.Context) {
 			s.logger.Warn("expiring playbook approvals failed", "error", err)
 			continue
 		}
-		for _, runID := range expired {
-			s.logger.Info("playbook approval expired", "run_id", runID)
-			s.resumePlaybookRun(ctx, runID)
+		for _, p := range expired {
+			s.logger.Info("playbook approval expired", "run_id", p.RunID)
+			s.resumePlaybookRun(ctx, p.RunID, p.StepIndex)
 		}
 	}
 }

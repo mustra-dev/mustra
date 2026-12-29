@@ -130,7 +130,10 @@ ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name, source = EXCLUDED.source, saved_question_id = EXCLUDED.saved_question_id,
   format = EXCLUDED.format, destination = EXCLUDED.destination, target = EXCLUDED.target,
   webhook_style = EXCLUDED.webhook_style, headers = EXCLUDED.headers,
-  interval_minutes = EXCLUDED.interval_minutes, enabled = EXCLUDED.enabled
+  interval_minutes = EXCLUDED.interval_minutes, enabled = EXCLUDED.enabled,
+  -- How far one source was sent says nothing about another.
+  cursor = CASE WHEN export_configs.source = EXCLUDED.source THEN export_configs.cursor ELSE '' END,
+  cursor_seen = CASE WHEN export_configs.source = EXCLUDED.source THEN export_configs.cursor_seen ELSE '{}' END
 RETURNING ` + exportColumns
 	out, err := scanExport(s.pool.QueryRow(ctx, q, c.ID, c.Name, c.Source, c.SavedQuestionID,
 		c.Format, c.Destination, c.Target, c.WebhookStyle, headers, c.IntervalMinutes,
@@ -154,7 +157,7 @@ func (s *Store) DeleteExportConfig(ctx context.Context, id string) error {
 func (s *Store) RecordExportRun(ctx context.Context, id string, rowCount int, errText string) error {
 	_, err := s.pool.Exec(ctx, `
 UPDATE export_configs SET last_run_at = now(), last_row_count = $2, last_error = $3 WHERE id = $1`,
-		id, rowCount, errText)
+		id, rowCount, failureText(errText, 2000))
 	return err
 }
 

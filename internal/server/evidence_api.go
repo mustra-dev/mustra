@@ -627,10 +627,7 @@ func (s *Server) handleEvidenceUpload(ctx context.Context, agentID string, data 
 	}
 	switch up.Op {
 	case "fail":
-		reason := strings.TrimSpace(up.Name)
-		if len(reason) > 2000 {
-			reason = reason[:2000]
-		}
+		reason := safeTruncate(strings.TrimSpace(up.Name), 2000)
 		if moved, _ := s.store.SetEvidenceState(ctx, ev.ID, store.EvidenceFailed, reason,
 			store.EvidencePending, store.EvidenceCollecting, store.EvidenceUploading); moved {
 			_ = s.store.AddEvidenceEvent(ctx, ev.ID, "endpoint", "failed", reason, "")
@@ -759,6 +756,11 @@ func (s *Server) evidenceFinish(ctx context.Context, ev *store.Evidence) proto.E
 		return evidenceAbort("this evidence is %s", ev.State)
 	}
 	part := evidencePart(ev.ID)
+	if _, err := os.Stat(evidencePath(ev.ID)); err == nil {
+		// Stored by an earlier finish that could not record it: the agent
+		// was told to try again.
+		part = evidencePath(ev.ID)
+	}
 	f, err := os.Open(part)
 	if err != nil {
 		return proto.EvidenceUploadReply{Error: "nothing has been received yet"}
@@ -837,9 +839,7 @@ func (s *Server) evidenceActionResult(ctx context.Context, res proto.AgentAction
 		if reason == "" {
 			reason = "the endpoint reported a failure"
 		}
-		if len(reason) > 2000 {
-			reason = reason[:2000]
-		}
+		reason = safeTruncate(reason, 2000)
 		s.failEvidence(ctx, ev.ID, reason)
 	}
 	return nil

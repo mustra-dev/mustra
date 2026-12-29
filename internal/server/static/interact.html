@@ -382,7 +382,8 @@ function splitGetList(text) {
 function rulesText(rules, all) {
   return rules.flatMap(r => r.op === "same_row" ? JSON.parse(r.value) : [r]).map(r => {
     if (r.op === "group") { const g = JSON.parse(r.value); return `(${rulesText(g.rules, g.all)})`; }
-    const v = /[\s()]/.test(r.value || "") && !/^(in|not_in)$/.test(r.op) ? `"${r.value}"` : (r.value || "");
+    let v = r.value || "";
+    if (!/^(in|not_in)$/.test(r.op) && /[\s()"']|^(and|or)$/i.test(v)) v = v.includes('"') ? `'${v}'` : `"${v}"`;
     return `${r.field} ${r.op}${v ? " " + v : ""}`;
   }).join(all ? " and " : " or ");
 }
@@ -727,9 +728,15 @@ document.getElementById("q-drill").addEventListener("click", () => {
   if (lastResult.counting) {
     const values = [...picked].map(i => lastResult.rows[i].values[0]).filter(v => v !== "[no result]");
     if (values.length === 0) return;
-    const field = lastResult.get[0];
-    const conds = values.map(v => `${field} equals ${v}`).join(" or ");
-    input.value = `get hostname and ${field} from all machines with ${conds}`;
+    const asked = lastResult.get[0];
+    // A condition takes the field without its [value filter].
+    const field = asked.split("[")[0].trim();
+    // An empty answer, one with both kinds of quotes or one with a run of
+    // spaces cannot be written as a condition: name its endpoints instead.
+    const writable = values.every(v => v && !(v.includes('"') && v.includes("'")) && !/\s\s|[^\S ]/.test(v));
+    const conds = writable ? rulesText(values.map(value => ({ field, op: "equals", value })), false)
+      : `agent_id in ${pickedAgents().join(",")}`;
+    input.value = `get hostname and ${asked} from all machines with ${conds}`;
   } else {
     const ids = pickedAgents();
     if (ids.length === 0) return;
