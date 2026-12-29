@@ -420,6 +420,23 @@ var typeDocs = map[string]typeDoc{
 			"Score": "Score is 0-100; nil when there were fewer than MinNavigations loads.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/saasmon.Scoring": {
+		Doc: "Scoring is what one app's score is computed with. Each measure earns its whole weight at or below good, nothing at or above poor, and a share in between. It is replaced whole.",
+		Fields: map[string]string{
+			"ErrorRateGood": "ErrorRateGood and ErrorRatePoor are fractions, 0-1: 0.01 is 1%.",
+			"ErrorRatePoor": "ErrorRateGood and ErrorRatePoor are fractions, 0-1: 0.01 is 1%.",
+			"JSPerNavGood":  "JSPerNavGood and JSPerNavPoor are script errors per page load, 0-100.",
+			"JSPerNavPoor":  "JSPerNavGood and JSPerNavPoor are script errors per page load, 0-100.",
+			"LoadGoodMs":    "LoadGoodMs and LoadPoorMs judge the 75th percentile of load time the same way.",
+			"LoadPoorMs":    "LoadGoodMs and LoadPoorMs judge the 75th percentile of load time the same way.",
+			"TTFBGoodMs":    "TTFBGoodMs and TTFBPoorMs judge the 75th percentile of time to first byte, in milliseconds, 1-20000; good is below poor.",
+			"TTFBPoorMs":    "TTFBGoodMs and TTFBPoorMs judge the 75th percentile of time to first byte, in milliseconds, 1-20000; good is below poor.",
+			"WeightErrors":  "The weights are percentages that add up to 100; 0 leaves a measure out of the score.",
+			"WeightJS":      "The weights are percentages that add up to 100; 0 leaves a measure out of the score.",
+			"WeightLoad":    "The weights are percentages that add up to 100; 0 leaves a measure out of the score.",
+			"WeightTTFB":    "The weights are percentages that add up to 100; 0 leaves a measure out of the score.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.BackupManifest": {
 		Doc: "BackupManifest describes an archive well enough to refuse a bad one before any of it is applied.",
 		Fields: map[string]string{
@@ -984,6 +1001,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.deleteComputerGroupResponse": {
 		Doc: "deleteComputerGroupResponse is what DELETE /api/groups/{id} answers.",
+		Fields: map[string]string{
+			"SaaSMonitoring": "SaaSMonitoring says SaaS monitoring was limited to this group; the endpoints it held are no longer measured.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.deleteDeployDraftResponse": {
 		Doc: "deleteDeployDraftResponse is what DELETE /api/deploy/revisions/{revision} answers.",
@@ -2550,6 +2570,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Domains": "Domains belong to the app with their subdomains: slack.com covers app.slack.com. Each may belong to only one app.",
 			"ID":      "ID is chosen on creation (lower-case letters, digits, - and _), or derived from the name when empty; it cannot change.",
+			"Scoring": "Scoring replaces the app's score thresholds and weights, whole. Left out, a new app gets the defaults and an existing one keeps its own. Past periods are scored with it too: scores are computed when read.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saasAppScore": {
@@ -2557,16 +2578,26 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.saasAppsResponse": {
 		Doc: "saasAppsResponse is what GET /api/saas/apps answers.",
+		Fields: map[string]string{
+			"DefaultScoring": "DefaultScoring is what an app without thresholds of its own is scored with.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saasEndpointScore": {
 		Doc: "saasEndpointScore is one endpoint's row in an app's drill-down.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.saasGroup": {
+		Doc: "saasGroup is a computer group monitoring is limited to.",
+		Fields: map[string]string{
+			"Deleted": "Deleted means the group no longer exists. It has no members, so it covers no endpoint until it is replaced.",
+			"Name":    "Name is empty when the group was deleted.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saasOverviewResponse": {
 		Doc: "saasOverviewResponse is what GET /api/saas/overview answers.",
 		Fields: map[string]string{
 			"Apps":      "Apps, worst score first; apps without enough data last.",
 			"Endpoints": "Endpoints is how many endpoints reported in the period.",
-			"Fleet":     "Fleet is every app's page loads together.",
+			"Fleet":     "Fleet is every app's page loads together, scored with the default thresholds: apps' own do not apply to a mix of apps.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saasPolicies": {
@@ -2580,10 +2611,11 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.saasSettings": {
 		Doc: "saasSettings is GET/PUT /api/saas/settings's configuration.",
 		Fields: map[string]string{
-			"Enabled":       "Enabled turns monitoring on for every endpoint whose browser has the extension.",
+			"Enabled":       "Enabled turns monitoring on for every endpoint whose browser has the extension, or those in GroupIDs.",
 			"ExtensionID":   "ExtensionID is the extension's ID when it is not the uploaded package's: one packed and hosted elsewhere. An uploaded package's ID wins.",
+			"GroupIDs":      "GroupIDs limits monitoring to these computer groups; empty means every endpoint. A group deleted since stays in the list and has no members, so losing a group never widens monitoring. Left out of a PUT, it keeps its current value; a group ID that is neither known nor already in the list is refused.",
 			"MinPageLoads":  "MinPageLoads is how many page loads the last hour needs, from at least two endpoints, to be judged at all, 10-100000; default 30.",
-			"RetentionDays": "RetentionDays is how long five-minute aggregates are kept, 1-365; default 30.",
+			"RetentionDays": "RetentionDays is how long measurements are kept, 1-365; default 30.",
 			"ScoreAlerts":   "ScoreAlerts tells you when an app's score falls, across the fleet or at one site; on unless turned off. Left out of a PUT, this and the two below keep their current values.",
 			"ScoreDrop":     "ScoreDrop is how many points below its score over the week before counts as fallen, 5-80; default 20. It clears after winning half back.",
 		},
@@ -2595,6 +2627,8 @@ var typeDocs = map[string]typeDoc{
 			"EffectiveExtensionID": "EffectiveExtensionID is the ID agents admit: the package's, else the configured one.",
 			"Endpoints":            "Endpoints is how many endpoints have reported within retention.",
 			"Extension":            "Extension is the uploaded package, null when none is.",
+			"GroupDeleted":         "GroupDeleted says a chosen group was deleted: the endpoints it held are no longer measured.",
+			"Groups":               "Groups describes settings.group_ids.",
 			"Policies":             "Policies are filled when both the ID and the update URL are known.",
 			"UpdateURL":            "UpdateURL is the update manifest browsers are pointed at; empty until the console's public URL is set.",
 		},
@@ -4027,6 +4061,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "SaaSApp is one app of the library.",
 		Fields: map[string]string{
 			"Builtin": "Builtin marks an app the server seeded; it can be edited and deleted like any other.",
+			"Scoring": "Scoring is the thresholds and weights the app is scored with.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.SaaSExtension": {

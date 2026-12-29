@@ -16,6 +16,7 @@ import (
 	"github.com/mustra-dev/mustra/internal/anomaly"
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/saasmon"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -456,11 +457,11 @@ func TestSaaSScoreAlerts(t *testing.T) {
 	for _, a := range agents {
 		load(a, now.Add(-48*time.Hour), 200, fast)
 	}
-	usual, err := s.saasScopeScores(ctx, now.Add(-saasAlertBaseline), now.Add(-saasAlertWindow))
+	usual, err := s.saasScopeTotals(ctx, "", now.Add(-saasAlertBaseline), now.Add(-saasAlertWindow))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u := usual[saasScope{App: app}]; u.Score == nil || *u.Score != 100 || u.Endpoints != 4 || usual[saasScope{app, site}].Endpoints != 2 {
+	if u := usual[saasScope{App: app}].score(saasmon.DefaultScoring); u.Score == nil || *u.Score != 100 || u.Endpoints != 4 || usual[saasScope{app, site}].Endpoints != 2 {
 		t.Fatalf("the week before: %+v", usual)
 	}
 	pass := func(at time.Time) []string {
@@ -580,5 +581,121 @@ func TestSaaSScoreSettingsAndHysteresis(t *testing.T) {
 		if code, _ := put(bad); code != 400 {
 			t.Errorf("%s: %d, want 400", bad, code)
 		}
+	}
+}
+
+// Changing an app's thresholds moves the hour and the week it is compared
+// with together, and restates an open alert: it raises no alert, and
+// announces no recovery, by itself.
+func TestSaaSThresholdChangesRaiseNoAlert(t *testing.T) {
+	s, st, first, app := saasFixture(t)
+	ctx := context.Background()
+	setSaaS(t, st, saasSettings{Enabled: true})
+	second := idgen.New("agt-")
+	if err := st.UpsertOnRegister(ctx, second, proto.AgentInfo{Hostname: "saas-2", OS: "linux"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteAgent(context.Background(), second) })
+	load := func(at time.Time, bucket int) {
+		t.Helper()
+		for _, a := range []string{first, second} {
+			if _, err := st.RecordSaaSBatch(ctx, a, idgen.New("b-"), "1", []proto.SaaSAggregate{agg(app, at.Truncate(5*time.Minute), 200, bucket)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	now := time.Now().UTC()
+	usualAt := func(at time.Time) map[saasScope]saasScopeSums {
+		t.Helper()
+		u, err := s.saasScopeTotals(ctx, "", at.Add(-saasAlertBaseline), at.Add(-saasAlertWindow))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	pass := func(at time.Time, usual map[saasScope]saasScopeSums) (out []string) {
+		t.Helper()
+		if err := s.checkSaaSScores(ctx, at, usual); err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range alertsFrom(s, saasAlertSource) {
+			if strings.HasPrefix(ev.Title, "Integration "+app) {
+				out = append(out, strings.TrimPrefix(ev.Title, "Integration "+app))
+			}
+		}
+		return out
+	}
+	tune := func(good, poor int) {
+		t.Helper()
+		a, err := st.GetSaaSApp(ctx, app)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.Scoring = saasmon.DefaultScoring
+		a.Scoring.TTFBGoodMs, a.Scoring.TTFBPoorMs, a.Scoring.LoadGoodMs, a.Scoring.LoadPoorMs = good, poor, good, poor
+		if _, err := st.UpdateSaaSApp(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func() *store.SaaSScoreAlert {
+		t.Helper()
+		all, err := st.ListSaaSScoreAlerts(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range all {
+			if all[i].AppID == app {
+				return &all[i]
+			}
+		}
+		return nil
+	}
+
+	// The app is as it always was; the week's sums were read before the
+	// thresholds became far stricter (100 to 40).
+	load(now.Add(-48*time.Hour), 2)
+	load(now.Add(-10*time.Minute), 2)
+	usual := usualAt(now)
+	if got := pass(now, usual); len(got) != 0 {
+		t.Fatalf("a steady app: %v", got)
+	}
+	tune(50, 100)
+	later := time.Now().UTC().Add(saasAlertWindow + time.Minute)
+	load(later.Add(-10*time.Minute), 2)
+	for _, at := range []time.Time{time.Now().UTC(), later} {
+		if got := pass(at, usual); len(got) != 0 {
+			t.Fatalf("stricter thresholds alone raised %v", got)
+		}
+	}
+
+	// A little slower is no fall by the thresholds then in force. Ones that
+	// make it a fall judge only an hour measured wholly under them.
+	tune(1000, 20000)
+	hour := time.Now().UTC().Add(5 * time.Hour)
+	load(hour.Add(-10*time.Minute), 4)
+	usual = usualAt(hour)
+	if got := pass(hour, usual); len(got) != 0 {
+		t.Fatalf("not a fall: %v", got)
+	}
+	tune(300, 500)
+	if got := pass(time.Now().UTC().Add(saasAlertWindow-time.Minute), usual); len(got) != 0 {
+		t.Fatalf("an hour from before the change was judged by it: %v", got)
+	}
+	if got := pass(hour, usual); !slices.Equal(got, []string{"'s score fell to 40 across the fleet"}) {
+		t.Fatalf("a fall by the new thresholds: %v", got)
+	}
+
+	// Open alert, thresholds changed: restated, not recovered.
+	tune(100, 1000)
+	if got := pass(hour.Add(time.Minute), usual); len(got) != 0 {
+		t.Fatalf("changing the thresholds under an open alert announced %v", got)
+	}
+	if a := open(); a == nil || a.Usual == 100 || a.Scoring.TTFBPoorMs != 1000 || a.Score >= a.Usual {
+		t.Fatalf("the open alert was not restated: %+v", a)
+	}
+	// By lenient ones there never was a fall: gone, without a word.
+	tune(1000, 20000)
+	if got := pass(hour.Add(2*time.Minute), usual); len(got) != 0 || open() != nil {
+		t.Fatalf("lenient thresholds: %v, open %+v", got, open())
 	}
 }

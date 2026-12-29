@@ -6,6 +6,22 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+Server only; agents do not need an upgrade. The server updates its database itself on start, and
+sums up existing SaaS measurements per hour in the background. Scores are right meanwhile.
+
+### Added
+- **Limit SaaS monitoring to computer groups**, under SaaS Experience → Setup. Other endpoints are
+  told monitoring is off, and nothing they send is kept. Without groups it covers every endpoint, as
+  before. Deleting a chosen group stops measuring its endpoints and never widens monitoring; Setup
+  shows that the group is gone.
+- **Score thresholds and weights per app**, in the App Library. The defaults are unchanged. An app's
+  own are used for all its scores, past periods included, and for score alerts; changing them raises
+  no alert by itself. The fleet score keeps using the defaults.
+
+### Changed
+- **SaaS Experience loads long periods faster.** A 30-day overview adds up hourly sums instead of
+  every five-minute row, with the same result.
+
 ## 1.11.0 — 2026-12-29
 
 Server 1.11.0; agents stay on 1.8.0 and do not need an upgrade. The server updates its database

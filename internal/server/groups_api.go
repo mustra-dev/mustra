@@ -324,6 +324,7 @@ func (s *Server) handleUpsertComputerGroup(w http.ResponseWriter, r *http.Reques
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.invalidateAccess()
 	s.logger.Info("computer group saved", "group", g.Name, "kind", g.Kind, "rules", len(g.Rules), "saved_by", u.Username)
 	s.audit(r.Context(), auditEvent{
 		Action: "group.save", Actor: u.Username, Target: g.Name,
@@ -337,6 +338,9 @@ type deleteComputerGroupResponse struct {
 	Deleted                 string `json:"deleted"`
 	DisabledEnforcePolicies int    `json:"disabled_enforce_policies"`
 	DisabledPlaybooks       int    `json:"disabled_playbooks"`
+	// SaaSMonitoring says SaaS monitoring was limited to this group; the
+	// endpoints it held are no longer measured.
+	SaaSMonitoring bool `json:"saas_monitoring"`
 }
 
 func (s *Server) handleDeleteComputerGroup(w http.ResponseWriter, r *http.Request) {
@@ -357,17 +361,21 @@ func (s *Server) handleDeleteComputerGroup(w http.ResponseWriter, r *http.Reques
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if policies > 0 || playbooks > 0 {
+	s.invalidateAccess()
+	// SaaS monitoring keeps the ID of a deleted group, which then covers
+	// nobody, so it needs no change; but say it lost the group.
+	saas := slices.Contains(s.saasSettings(r.Context()).GroupIDs, id)
+	if policies > 0 || playbooks > 0 || saas {
 		who := auth.CurrentUser(r.Context()).Username
 		s.logger.Warn("computer group deleted; targeting disabled", "group_id", id,
-			"enforce_policies", policies, "playbooks", playbooks, "deleted_by", who)
+			"enforce_policies", policies, "playbooks", playbooks, "saas_monitoring", saas, "deleted_by", who)
 		s.audit(r.Context(), auditEvent{
 			Action: "group.delete.orphaned", Actor: who, Target: id, Severity: "warning",
-			Detail: map[string]any{"enforce_policies": policies, "playbooks": playbooks},
+			Detail: map[string]any{"enforce_policies": policies, "playbooks": playbooks, "saas_monitoring": saas},
 		})
 	}
 	writeJSONResponse(w, deleteComputerGroupResponse{
-		Deleted: id, DisabledEnforcePolicies: policies, DisabledPlaybooks: playbooks,
+		Deleted: id, DisabledEnforcePolicies: policies, DisabledPlaybooks: playbooks, SaaSMonitoring: saas,
 	})
 }
 

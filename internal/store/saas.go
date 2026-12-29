@@ -23,7 +23,12 @@ type SaaSApp struct {
 	Domains []string `json:"domains"`
 	// Builtin marks an app the server seeded; it can be edited and
 	// deleted like any other.
-	Builtin   bool      `json:"builtin" api:"readonly"`
+	Builtin bool `json:"builtin" api:"readonly"`
+	// Scoring is the thresholds and weights the app is scored with.
+	Scoring saasmon.Scoring `json:"scoring"`
+	// ScoringChangedAt is when Scoring was last edited; nil if never.
+	ScoringChangedAt *time.Time `json:"-"`
+
 	CreatedAt time.Time `json:"created_at" api:"readonly"`
 	UpdatedAt time.Time `json:"updated_at" api:"readonly"`
 }
@@ -31,11 +36,29 @@ type SaaSApp struct {
 // ErrSaaSAppNotFound is an app ID the library does not have.
 var ErrSaaSAppNotFound = errors.New("no such app")
 
-const saasAppColumns = `id, name, domains, builtin, created_at, updated_at`
+const saasAppColumns = `id, name, domains, builtin, scoring, scoring_changed_at, created_at, updated_at`
+
+// saasScoringArg is a scoring as its column holds it: NULL for the defaults,
+// so an app nobody tuned follows them. The zero value means the defaults too.
+func saasScoringArg(sc saasmon.Scoring) any {
+	if sc == (saasmon.Scoring{}) || sc == saasmon.DefaultScoring {
+		return nil
+	}
+	return sc
+}
+
+func saasScoringOrDefault(sc *saasmon.Scoring) saasmon.Scoring {
+	if sc == nil {
+		return saasmon.DefaultScoring
+	}
+	return *sc
+}
 
 func scanSaaSApp(row pgx.Row) (SaaSApp, error) {
 	var a SaaSApp
-	err := row.Scan(&a.ID, &a.Name, &a.Domains, &a.Builtin, &a.CreatedAt, &a.UpdatedAt)
+	var sc *saasmon.Scoring
+	err := row.Scan(&a.ID, &a.Name, &a.Domains, &a.Builtin, &sc, &a.ScoringChangedAt, &a.CreatedAt, &a.UpdatedAt)
+	a.Scoring = saasScoringOrDefault(sc)
 	if a.Domains == nil {
 		a.Domains = []string{}
 	}
@@ -72,15 +95,17 @@ func (s *Store) GetSaaSApp(ctx context.Context, id string) (SaaSApp, error) {
 // CreateSaaSApp adds an app. It fails if the ID is taken.
 func (s *Store) CreateSaaSApp(ctx context.Context, a SaaSApp) (SaaSApp, error) {
 	return scanSaaSApp(s.pool.QueryRow(ctx, `
-INSERT INTO saas_apps (id, name, domains) VALUES ($1, $2, $3)
-RETURNING `+saasAppColumns, a.ID, a.Name, a.Domains))
+INSERT INTO saas_apps (id, name, domains, scoring) VALUES ($1, $2, $3, $4)
+RETURNING `+saasAppColumns, a.ID, a.Name, a.Domains, saasScoringArg(a.Scoring)))
 }
 
-// UpdateSaaSApp replaces an app's name and domains.
+// UpdateSaaSApp replaces an app's name, domains and scoring.
 func (s *Store) UpdateSaaSApp(ctx context.Context, a SaaSApp) (SaaSApp, error) {
 	out, err := scanSaaSApp(s.pool.QueryRow(ctx, `
-UPDATE saas_apps SET name = $2, domains = $3, updated_at = now() WHERE id = $1
-RETURNING `+saasAppColumns, a.ID, a.Name, a.Domains))
+UPDATE saas_apps SET name = $2, domains = $3, updated_at = now(), scoring = $4,
+    scoring_changed_at = CASE WHEN scoring IS DISTINCT FROM $4 THEN now() ELSE scoring_changed_at END
+ WHERE id = $1
+RETURNING `+saasAppColumns, a.ID, a.Name, a.Domains, saasScoringArg(a.Scoring)))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, ErrSaaSAppNotFound
 	}
@@ -105,6 +130,9 @@ func (s *Store) DeleteSaaSApp(ctx context.Context, id string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM saas_samples WHERE app_id = $1`, id); err != nil {
 		return fmt.Errorf("delete saas samples: %w", err)
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM saas_hourly WHERE app_id = $1`, id); err != nil {
+		return fmt.Errorf("delete saas hourly sums: %w", err)
+	}
 	return tx.Commit(ctx)
 }
 
@@ -117,25 +145,30 @@ func int32s(v []int) []int32 {
 }
 
 // histSum is an element-wise sum of two equal-length int arrays.
-const histSum = `ARRAY(SELECT coalesce(a, 0) + coalesce(b, 0) FROM unnest(saas_samples.%[1]s, EXCLUDED.%[1]s) WITH ORDINALITY AS t(a, b, i) ORDER BY i)`
+const histSum = `ARRAY(SELECT coalesce(a, 0) + coalesce(b, 0) FROM unnest(cur.%[1]s, EXCLUDED.%[1]s) WITH ORDINALITY AS t(a, b, i) ORDER BY i)`
 
-var saasUpsert = `
-INSERT INTO saas_samples (agent_id, app_id, browser, window_start, navigations, ttfb_hist, dcl_hist, load_hist,
+// saasUpsert adds one aggregate into saas_samples or saas_hourly.
+func saasUpsert(table string) string {
+	return `
+INSERT INTO ` + table + ` AS cur (agent_id, app_id, browser, window_start, navigations, ttfb_hist, dcl_hist, load_hist,
                           nav_4xx, nav_5xx, nav_failed, requests, req_4xx, req_5xx, req_failed, js_errors)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 ON CONFLICT (agent_id, app_id, browser, window_start) DO UPDATE SET
-    navigations = saas_samples.navigations + EXCLUDED.navigations,
+    navigations = cur.navigations + EXCLUDED.navigations,
     ttfb_hist   = ` + fmt.Sprintf(histSum, "ttfb_hist") + `,
     dcl_hist    = ` + fmt.Sprintf(histSum, "dcl_hist") + `,
     load_hist   = ` + fmt.Sprintf(histSum, "load_hist") + `,
-    nav_4xx     = saas_samples.nav_4xx + EXCLUDED.nav_4xx,
-    nav_5xx     = saas_samples.nav_5xx + EXCLUDED.nav_5xx,
-    nav_failed  = saas_samples.nav_failed + EXCLUDED.nav_failed,
-    requests    = saas_samples.requests + EXCLUDED.requests,
-    req_4xx     = saas_samples.req_4xx + EXCLUDED.req_4xx,
-    req_5xx     = saas_samples.req_5xx + EXCLUDED.req_5xx,
-    req_failed  = saas_samples.req_failed + EXCLUDED.req_failed,
-    js_errors   = saas_samples.js_errors + EXCLUDED.js_errors`
+    nav_4xx     = cur.nav_4xx + EXCLUDED.nav_4xx,
+    nav_5xx     = cur.nav_5xx + EXCLUDED.nav_5xx,
+    nav_failed  = cur.nav_failed + EXCLUDED.nav_failed,
+    requests    = cur.requests + EXCLUDED.requests,
+    req_4xx     = cur.req_4xx + EXCLUDED.req_4xx,
+    req_5xx     = cur.req_5xx + EXCLUDED.req_5xx,
+    req_failed  = cur.req_failed + EXCLUDED.req_failed,
+    js_errors   = cur.js_errors + EXCLUDED.js_errors`
+}
+
+var saasUpsertSample, saasUpsertHour = saasUpsert("saas_samples"), saasUpsert("saas_hourly")
 
 // RecordSaaSBatch adds a batch of validated aggregates. A batch already
 // recorded (a redelivery after the ack was lost) changes nothing; applied
@@ -157,9 +190,15 @@ func (s *Store) RecordSaaSBatch(ctx context.Context, agentID, batchID, extVersio
 	}
 	batch := &pgx.Batch{}
 	for _, a := range aggs {
-		batch.Queue(saasUpsert, agentID, a.App, a.Browser, a.WindowStart.UTC(), a.Navigations,
-			int32s(a.TTFBHist), int32s(a.DCLHist), int32s(a.LoadHist),
-			a.Nav4xx, a.Nav5xx, a.NavFailed, a.Requests, a.Req4xx, a.Req5xx, a.ReqFailed, a.JSErrors)
+		// The hour is added to here rather than summed up later, so a report
+		// that arrives days late is in it like any other.
+		add := func(sql string, at time.Time) {
+			batch.Queue(sql, agentID, a.App, a.Browser, at, a.Navigations,
+				int32s(a.TTFBHist), int32s(a.DCLHist), int32s(a.LoadHist),
+				a.Nav4xx, a.Nav5xx, a.NavFailed, a.Requests, a.Req4xx, a.Req5xx, a.ReqFailed, a.JSErrors)
+		}
+		add(saasUpsertSample, a.WindowStart.UTC())
+		add(saasUpsertHour, a.WindowStart.UTC().Truncate(time.Hour))
 	}
 	batch.Queue(`
 INSERT INTO saas_endpoints (agent_id, extension_version, last_report_at) VALUES ($1, $2, now())
@@ -206,6 +245,8 @@ type SaaSRollupRow struct {
 
 // SaaSRollup sums histograms and counters per group, in the database: the
 // histograms are added element by element by unnesting them side by side.
+// Whole hours come from saas_hourly and the ends of the period from the
+// five-minute rows; the sums are the same as from five-minute rows alone.
 func (s *Store) SaaSRollup(ctx context.Context, q SaaSRollupQuery) ([]SaaSRollupRow, error) {
 	var key, join string
 	switch q.GroupBy {
@@ -226,33 +267,63 @@ func (s *Store) SaaSRollup(ctx context.Context, q SaaSRollupQuery) ([]SaaSRollup
 		return nil, fmt.Errorf("unknown grouping %q", q.GroupBy)
 	}
 	bucket := `to_timestamp(floor(extract(epoch FROM s.window_start) / $5) * $5)`
-	sql := `
-SELECT ` + key + `, ` + bucket + ` AS bucket, h.i,
-       count(DISTINCT s.agent_id),
-       coalesce(sum(s.navigations) FILTER (WHERE h.i = 1), 0),
-       coalesce(sum(s.nav_4xx) FILTER (WHERE h.i = 1), 0),
-       coalesce(sum(s.nav_5xx) FILTER (WHERE h.i = 1), 0),
-       coalesce(sum(s.nav_failed) FILTER (WHERE h.i = 1), 0),
-       coalesce(sum(s.requests) FILTER (WHERE h.i = 1), 0),
-       coalesce(sum(s.req_4xx) FILTER (WHERE h.i = 1), 0),
-       coalesce(sum(s.req_5xx) FILTER (WHERE h.i = 1), 0),
-       coalesce(sum(s.req_failed) FILTER (WHERE h.i = 1), 0),
-       coalesce(sum(s.js_errors) FILTER (WHERE h.i = 1), 0),
-       coalesce(sum(h.t), 0), coalesce(sum(h.d), 0), coalesce(sum(h.l), 0)
-  FROM saas_samples s
-  JOIN saas_apps a ON a.id = s.app_id ` + join + `,
-       unnest(s.ttfb_hist, s.dcl_hist, s.load_hist) WITH ORDINALITY AS h(t, d, l, i)
- WHERE s.window_start >= $1 AND s.window_start < $2
-   AND ($3 = '' OR s.app_id = $3)
-   AND ($4 = '' OR s.agent_id = $4)
- GROUP BY 1, 2, 3
- ORDER BY 1, 2, 3`
 	bucketSeconds := q.BucketSeconds
 	if q.GroupBy != SaaSByBucket {
 		// One bucket covering the whole range.
 		bucketSeconds = int(q.Until.Sub(time.Unix(0, 0)).Seconds()) + 1
 	}
-	rows, err := s.pool.Query(ctx, sql, q.Since, q.Until, q.AppID, q.AgentID, bucketSeconds)
+	// Hours are summed from hoursFrom to hoursTo; equal means none.
+	hoursFrom, hoursTo := q.Until, q.Until
+	if q.GroupBy != SaaSByBucket || bucketSeconds%3600 == 0 {
+		complete, ok, err := s.saasHourlyFrom(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			from := q.Since
+			if complete.After(from) {
+				from = complete
+			}
+			from = from.UTC().Add(time.Hour - 1).Truncate(time.Hour)
+			if to := q.Until.UTC().Truncate(time.Hour); from.Before(to) {
+				hoursFrom, hoursTo = from, to
+			}
+		}
+	}
+	part := func(table, from, to string) string {
+		return `SELECT agent_id, app_id, window_start, ttfb_hist, dcl_hist, load_hist,
+       navigations, nav_4xx, nav_5xx, nav_failed, requests, req_4xx, req_5xx, req_failed, js_errors
+  FROM ` + table + ` WHERE window_start >= ` + from + ` AND window_start < ` + to + `
+   AND ($3 = '' OR app_id = $3) AND ($4 = '' OR agent_id = $4)`
+	}
+	// Summed per endpoint first, then over them: counting distinct endpoints
+	// in one step would sort every row sixteen times over, on disk.
+	var inner, outer string
+	for i, c := range []string{"navigations", "nav_4xx", "nav_5xx", "nav_failed", "requests", "req_4xx", "req_5xx", "req_failed", "js_errors"} {
+		if i > 0 {
+			inner, outer = inner+", ", outer+", "
+		}
+		inner += `sum(s.` + c + `) FILTER (WHERE h.i = 1) AS ` + c
+		outer += `coalesce(sum(` + c + `), 0)::bigint`
+	}
+	inner += `, sum(h.t) AS t, sum(h.d) AS d, sum(h.l) AS l`
+	outer += `, coalesce(sum(t), 0)::bigint, coalesce(sum(d), 0)::bigint, coalesce(sum(l), 0)::bigint`
+	sql := `
+WITH s AS (
+` + part("saas_samples", "$1", "$6") + `
+UNION ALL
+` + part("saas_hourly", "$6", "$7") + `
+UNION ALL
+` + part("saas_samples", "$7", "$2") + `)
+SELECT k, bucket, i, count(*), ` + outer + `
+  FROM (SELECT ` + key + ` AS k, ` + bucket + ` AS bucket, h.i, s.agent_id, ` + inner + `
+          FROM s
+          JOIN saas_apps a ON a.id = s.app_id ` + join + `,
+               unnest(s.ttfb_hist, s.dcl_hist, s.load_hist) WITH ORDINALITY AS h(t, d, l, i)
+         GROUP BY 1, 2, 3, 4) x
+ GROUP BY 1, 2, 3
+ ORDER BY 1, 2, 3`
+	rows, err := s.pool.Query(ctx, sql, q.Since, q.Until, q.AppID, q.AgentID, bucketSeconds, hoursFrom, hoursTo)
 	if err != nil {
 		return nil, fmt.Errorf("saas rollup: %w", err)
 	}
@@ -298,6 +369,98 @@ SELECT ` + key + `, ` + bucket + ` AS bucket, h.i,
 	return out, rows.Err()
 }
 
+// settingSaaSHourly says which hours of saas_hourly are whole: those from
+// this time on, or saasHourlyAll. Absent until the first hour is filled.
+const (
+	settingSaaSHourly = "migration.saas_hourly"
+	saasHourlyAll     = "all"
+)
+
+// saasHourlyFrom is the first hour saas_hourly can be read for; ok is false
+// while there is none.
+func (s *Store) saasHourlyFrom(ctx context.Context) (from time.Time, ok bool, err error) {
+	v, err := s.GetSetting(ctx, settingSaaSHourly)
+	if err != nil || v == "" {
+		return from, false, err
+	}
+	if v == saasHourlyAll {
+		return from, true, nil
+	}
+	from, err = time.Parse(time.RFC3339, v)
+	return from, err == nil, err
+}
+
+// BackfillSaaSHour sums the newest hour that has five-minute rows from
+// before saas_hourly existed, and reports done once none is left. Newest
+// first, since those are the hours people look at.
+func (s *Store) BackfillSaaSHour(ctx context.Context) (done bool, err error) {
+	if v, err := s.GetSetting(ctx, settingSaaSHourly); err != nil || v == saasHourlyAll {
+		return err == nil, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	// Reports wait for this one hour: one landing between the sum and its
+	// insert would be counted twice or not at all. Readers do not wait.
+	// Compiling the query would take longer than running it, with the lock held.
+	for _, set := range []string{`SET LOCAL lock_timeout = '5s'`, `SET LOCAL jit = off`} {
+		if _, err := tx.Exec(ctx, set); err != nil {
+			return false, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `LOCK TABLE saas_samples IN SHARE MODE`); err != nil {
+		return false, fmt.Errorf("lock saas samples: %w", err)
+	}
+	var newest *time.Time
+	if err := tx.QueryRow(ctx, `
+SELECT max(window_start) FROM saas_samples
+ WHERE window_start < coalesce((SELECT value::timestamptz FROM settings WHERE key = $1 AND value NOT IN ('', $2)), 'infinity')`,
+		settingSaaSHourly, saasHourlyAll).Scan(&newest); err != nil {
+		return false, fmt.Errorf("find saas hour: %w", err)
+	}
+	mark := saasHourlyAll
+	if newest != nil {
+		hour := newest.UTC().Truncate(time.Hour)
+		mark = hour.Format(time.RFC3339)
+		// Late reports may have started the hour's row; the five-minute rows
+		// have those too.
+		if _, err := tx.Exec(ctx, `DELETE FROM saas_hourly WHERE window_start = $1`, hour); err != nil {
+			return false, fmt.Errorf("clear saas hour: %w", err)
+		}
+		if _, err := tx.Exec(ctx, saasFillHour, hour, hour.Add(time.Hour)); err != nil {
+			return false, fmt.Errorf("sum saas hour: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+INSERT INTO settings (key, value, updated_by) VALUES ($1, $2, 'schema')
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, settingSaaSHourly, mark); err != nil {
+		return false, fmt.Errorf("mark saas hour: %w", err)
+	}
+	return newest == nil, tx.Commit(ctx)
+}
+
+// saasFillHour sums $1 to $2 into its hour. Sums are capped at the column's
+// size: one endpoint's absurd counts must not stop every hour before it.
+var saasFillHour = func() string {
+	counters := []string{"navigations", "nav_4xx", "nav_5xx", "nav_failed", "requests", "req_4xx", "req_5xx", "req_failed", "js_errors"}
+	var sums, firsts string
+	for _, c := range counters {
+		sums += `, sum(s.` + c + `) AS ` + c
+		firsts += `, least(max(` + c + `), 2147483647)`
+	}
+	hist := func(c string) string { return `array_agg(least(` + c + `, 2147483647)::int ORDER BY i)` }
+	return `
+INSERT INTO saas_hourly (agent_id, app_id, browser, window_start, ttfb_hist, dcl_hist, load_hist, ` + strings.Join(counters, ", ") + `)
+SELECT agent_id, app_id, browser, $1, ` + hist("t") + `, ` + hist("d") + `, ` + hist("l") + firsts + `
+  FROM (SELECT s.agent_id, s.app_id, s.browser, h.i, sum(h.t) AS t, sum(h.d) AS d, sum(h.l) AS l` + sums + `
+          FROM saas_samples s, unnest(s.ttfb_hist, s.dcl_hist, s.load_hist) WITH ORDINALITY AS h(t, d, l, i)
+         WHERE s.window_start >= $1 AND s.window_start < $2
+         GROUP BY 1, 2, 3, 4) x
+ GROUP BY agent_id, app_id, browser`
+}()
+
 // SaaSEndpoint is one endpoint's extension as its last report described it.
 type SaaSEndpoint struct {
 	AgentID          string    `json:"agent_id"`
@@ -326,9 +489,14 @@ func (s *Store) ListSaaSEndpoints(ctx context.Context) ([]SaaSEndpoint, error) {
 // PruneSaaS deletes samples older than before, the batch IDs that only
 // matter while a redelivery is possible, and endpoints silent since before.
 func (s *Store) PruneSaaS(ctx context.Context, before time.Time) (int64, error) {
+	// Whole hours only, so an hour's sum never outlives part of its rows.
+	before = before.UTC().Truncate(time.Hour)
 	tag, err := s.pool.Exec(ctx, `DELETE FROM saas_samples WHERE window_start < $1`, before)
 	if err != nil {
 		return 0, fmt.Errorf("prune saas samples: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM saas_hourly WHERE window_start < $1`, before); err != nil {
+		return 0, fmt.Errorf("prune saas hourly sums: %w", err)
 	}
 	if _, err := s.pool.Exec(ctx, `DELETE FROM saas_batches WHERE received_at < $1`, before); err != nil {
 		return 0, fmt.Errorf("prune saas batches: %w", err)

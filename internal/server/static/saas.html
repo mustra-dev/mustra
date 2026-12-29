@@ -46,6 +46,8 @@
   .kv dt { color: var(--text-muted); }
   .kv dd { margin: 0; overflow-wrap: anywhere; }
   .app-form textarea { width: 100%; min-height: 90px; font-family: var(--mono); font-size: var(--fs-small); }
+  .scoring-table input { width: 84px; }
+  .scoring-table { margin: 0 0 8px; }
   .policy-head { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
   .policy-head h3 { font-size: 13px; margin: 0; }
 </style>
@@ -74,10 +76,11 @@
         <div class="panel">
           <div class="panel-header"><h2>Apps, worst experience first</h2></div>
           <p class="hint">
-            Each score is 0–100 from every page load of the app in the period: 30% time to first byte (p75, good at
+            Each score is 0–100 from every page load of the app in the period. By default that is 30% time to first byte (p75, good at
             800 ms, poor at 1.8 s), 30% load time (p75, good at 3 s, poor at 8 s), 30% error rate (5xx and failed
             loads and requests, good at 1%, poor at 10%) and 10% JavaScript errors per page load (good at 1, poor at
-            5). Fewer than 5 page loads is no score, not a good one. Pick an app for its trend and its endpoints.
+            5); an app marked “own thresholds” is scored with the ones set in the App Library, and the fleet score always
+            uses the defaults. Fewer than 5 page loads is no score, not a good one. Pick an app for its trend and its endpoints.
           </p>
           <div class="table-scroll">
             <table class="table-compact">
@@ -129,7 +132,20 @@
           </p>
           <div class="form-grid">
             <div class="field"><label><input type="checkbox" id="saas-enabled"> Measure the apps in the library</label></div>
-            <div class="field"><label for="saas-retention">Keep five-minute data for (days)</label>
+            <div class="field"><label for="saas-scope">Which endpoints</label>
+              <select id="saas-scope"><option value="all">Every endpoint</option><option value="groups">Endpoints in chosen computer groups</option></select></div>
+          </div>
+          <div id="saas-scope-groups" class="u-mb-12" hidden>
+            <div class="scope-note warn" id="saas-scope-gone" role="status" hidden></div>
+            <div id="saas-groups"></div>
+            <p class="hint u-mt-8">
+              Endpoints outside these groups are told monitoring is off, and nothing they send is kept. What was
+              measured of them before stays until it is too old. Deleting a group stops measuring its endpoints; it never
+              turns monitoring on for the others.
+            </p>
+          </div>
+          <div class="form-grid">
+            <div class="field"><label for="saas-retention">Keep measurements for (days)</label>
               <input type="number" id="saas-retention" min="1" max="365"></div>
             <div class="field"><label for="saas-extid">Extension ID (only for a package hosted elsewhere)</label>
               <input id="saas-extid" placeholder="32 letters a–p" maxlength="32" autocomplete="off"></div>
@@ -177,6 +193,7 @@
 <script src="/static/app.js"></script>
 <script>
 let canManage = false;
+let defaultScoring = null;
 let settingsView = null;
 let selectedApp = new URLSearchParams(location.search).get("app") || "";
 const periodSel = document.getElementById("saas-period");
@@ -188,7 +205,8 @@ document.addEventListener("mustra:user", () => {
     { hash: "apps", label: "App Library" },
     { hash: "setup", label: "Setup" },
   ]);
-  loadSettings().then(() => { loadOverview(); loadLibrary(); });
+  // The library first: the overview marks the apps with their own thresholds.
+  loadSettings().then(loadLibrary).then(loadOverview);
 });
 periodSel.addEventListener("change", () => { loadOverview(); if (selectedApp) loadDetail(selectedApp); });
 
@@ -211,7 +229,11 @@ async function loadSettings() {
   if (!settingsView) return;
   canManage = !!settingsView.can_manage;
   const off = document.getElementById("saas-off");
-  if (!settingsView.settings.enabled) {
+  const groups = settingsView.groups || [];
+  if (settingsView.settings.enabled && groups.length && groups.every(g => g.deleted)) {
+    off.hidden = false;
+    off.textContent = "SaaS monitoring measures no endpoint: every computer group it was limited to has been deleted. Choose others under Setup.";
+  } else if (!settingsView.settings.enabled) {
     off.hidden = false;
     off.textContent = "SaaS monitoring is off: endpoints measure nothing until it is turned on under Setup.";
   } else if (!settingsView.effective_extension_id) {
@@ -248,7 +270,7 @@ async function loadOverview() {
     return;
   }
   body.innerHTML = apps.map(a => `<tr data-app="${escapeHtml(a.app_id)}"${a.app_id === selectedApp ? ' class="selected"' : ""}>
-      <td><button class="linklike" data-pick="${escapeHtml(a.app_id)}">${escapeHtml(a.name)}</button><span class="sub app-domains">${escapeHtml((a.domains || []).join(", "))}</span></td>
+      <td><button class="linklike" data-pick="${escapeHtml(a.app_id)}">${escapeHtml(a.name)}</button>${ownScoring(a.app_id) ? ' <span class="sub">own thresholds</span>' : ""}<span class="sub app-domains">${escapeHtml((a.domains || []).join(", "))}</span></td>
       ${scoreCell(a)}
       <td>${bandPill(a.band)}</td>
       <td class="num" data-sort="${escapeHtml(a.ttfb_p75_ms ?? -1)}">${escapeHtml(fmtMs(a.ttfb_p75_ms))}</td>
@@ -350,11 +372,12 @@ async function loadLibrary() {
   }
   if (!d) return;
   library = d.apps || [];
+  defaultScoring = d.default_scoring;
   const add = document.getElementById("saas-add-app");
   add.hidden = !canManage;
   const body = document.getElementById("saas-library-body");
   body.innerHTML = library.map(a => `<tr>
-      <td>${escapeHtml(a.name)}${a.builtin ? ' <span class="sub">default</span>' : ""}</td>
+      <td>${escapeHtml(a.name)}${a.builtin ? ' <span class="sub">default</span>' : ""}${ownScoring(a.id) ? ' <span class="sub">own thresholds</span>' : ""}</td>
       <td class="domains">${escapeHtml(a.domains.join(", "))}</td>
       <td class="sub">${escapeHtml(a.id)}</td>
       <td>${canManage ? `<button class="tiny" data-edit="${escapeHtml(a.id)}">Edit</button> <button class="tiny danger" data-del="${escapeHtml(a.id)}">Delete</button>` : ""}</td>
@@ -364,26 +387,71 @@ async function loadLibrary() {
 }
 document.getElementById("saas-add-app").addEventListener("click", () => editApp(null));
 
+// What a score is made of. scale turns the stored value into the one shown:
+// rates are fractions in the API and percentages on the page.
+const SCORING = [
+  { label: "Time to first byte, p75 (ms)", good: "ttfb_good_ms", poor: "ttfb_poor_ms", weight: "weight_ttfb", scale: 1, step: 1, min: 1, max: 20000 },
+  { label: "Load time, p75 (ms)", good: "load_good_ms", poor: "load_poor_ms", weight: "weight_load", scale: 1, step: 1, min: 1, max: 20000 },
+  { label: "Error rate (%)", good: "error_rate_good", poor: "error_rate_poor", weight: "weight_errors", scale: 100, step: "any", min: 0, max: 100 },
+  { label: "Script errors per page load", good: "js_errors_good", poor: "js_errors_poor", weight: "weight_js_errors", scale: 1, step: "any", min: 0, max: 100 },
+];
+const sameScoring = (a, b) => SCORING.every(m => [m.good, m.poor, m.weight].every(k => a[k] === b[k]));
+function ownScoring(id) {
+  const a = library.find(x => x.id === id);
+  return !!(a && defaultScoring && !sameScoring(a.scoring, defaultScoring));
+}
+// Rounded, so 0.07 shows as 7 rather than 7.000000000000001.
+const shown = (v, m) => Number((v * m.scale).toFixed(6));
+
+function scoringFields(sc) {
+  const input = (m, key, name, value, min, max, step) => `<td><input type="number" required data-k="${escapeHtml(key)}" min="${escapeHtml(min)}" max="${escapeHtml(max)}"
+      step="${escapeHtml(step)}" value="${escapeHtml(value)}" aria-label="${escapeHtml(m.label + ": " + name)}"></td>`;
+  return `<div class="table-scroll"><table class="table-compact scoring-table">
+      <thead><tr><th>Measure</th><th>Good at or below</th><th>Poor at or above</th><th>Weight (%)</th></tr></thead>
+      <tbody>${SCORING.map(m => `<tr><td>${escapeHtml(m.label)}</td>${input(m, m.good, "good", shown(sc[m.good], m), m.min, m.max, m.step)}
+        ${input(m, m.poor, "poor", shown(sc[m.poor], m), m.min, m.max, m.step)}${input(m, m.weight, "weight", sc[m.weight], 0, 100, 1)}</tr>`).join("")}</tbody>
+    </table></div>`;
+}
+function readScoring(wrap) {
+  const v = k => Number(wrap.querySelector(`[data-k="${k}"]`).value);
+  const out = {};
+  for (const m of SCORING) {
+    out[m.good] = Number((v(m.good) / m.scale).toFixed(8));
+    out[m.poor] = Number((v(m.poor) / m.scale).toFixed(8));
+    out[m.weight] = v(m.weight);
+  }
+  return out;
+}
+
 function editApp(app) {
   openModal(app ? "Edit " + app.name : "Add an app", `
     <form class="app-form" id="saas-app-form">
       <div class="field"><label for="app-name">Name</label><input id="app-name" required maxlength="100" value="${escapeHtml(app ? app.name : "")}"></div>
       ${app ? "" : `<div class="field"><label for="app-id">ID (optional; from the name when empty)</label><input id="app-id" maxlength="64" pattern="[a-z0-9][a-z0-9_-]*"></div>`}
       <div class="field"><label for="app-domains">Domains, one per line (subdomains included)</label><textarea id="app-domains" required>${escapeHtml(app ? app.domains.join("\n") : "")}</textarea></div>
+      <span class="checklist-title">Score</span>
+      <p class="modal-note u-mb-12">Each measure earns its whole weight when good, nothing when poor, and a share in between. The weights add
+        up to 100. Past periods are scored with these too, and an alert for this app waits an hour after a change.</p>
+      ${scoringFields(app ? app.scoring : defaultScoring)}
+      <button type="button" class="tiny" id="app-scoring-defaults">Use the defaults</button>
       <p class="sub" id="app-error" role="alert"></p>
       <div class="panel-actions"><button class="primary" type="submit">Save</button></div>
     </form>`, wrap => {
+    wrap.querySelector("#app-scoring-defaults").addEventListener("click", () => {
+      for (const m of SCORING) for (const k of [m.good, m.poor, m.weight])
+        wrap.querySelector(`[data-k="${k}"]`).value = k === m.weight ? defaultScoring[k] : shown(defaultScoring[k], m);
+    });
     wrap.querySelector("#saas-app-form").addEventListener("submit", async ev => {
       ev.preventDefault();
       const body = { name: wrap.querySelector("#app-name").value,
-        domains: wrap.querySelector("#app-domains").value.split(/[\s,]+/).filter(Boolean) };
+        domains: wrap.querySelector("#app-domains").value.split(/[\s,]+/).filter(Boolean), scoring: readScoring(wrap) };
       if (!app) body.id = wrap.querySelector("#app-id").value.trim();
       const r = await fetch(app ? "/api/saas/apps/" + encodeURIComponent(app.id) : "/api/saas/apps", {
         method: app ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       if (!r.ok) { wrap.querySelector("#app-error").textContent = (await r.text()).trim(); return; }
       wrap.remove();
       showToast(app ? "App saved" : "App added", "ok");
-      loadLibrary(); loadOverview();
+      loadLibrary().then(loadOverview);
     });
   });
 }
@@ -397,6 +465,39 @@ async function deleteApp(app) {
 }
 
 // --- setup ------------------------------------------------------------------
+const groupList = mountChecklist(document.getElementById("saas-groups"), {
+  label: "Computer groups", searchPlaceholder: "Search computer groups", noneText: "choose at least one",
+  emptyHTML: 'No computer groups yet. <a href="/groups">Create a group</a>.',
+});
+const scopeSel = document.getElementById("saas-scope");
+scopeSel.addEventListener("change", () => { document.getElementById("saas-scope-groups").hidden = scopeSel.value !== "groups"; });
+
+async function renderScope() {
+  const chosen = settingsView.groups || [];
+  const gone = chosen.filter(g => g.deleted);
+  scopeSel.value = chosen.length ? "groups" : "all";
+  document.getElementById("saas-scope-groups").hidden = !chosen.length;
+  const note = document.getElementById("saas-scope-gone");
+  note.hidden = !gone.length;
+  note.textContent = gone.length === chosen.length
+    ? "Every group chosen here has been deleted, so no endpoint is measured. Choose other groups, or every endpoint."
+    : `${gone.length} chosen group${gone.length === 1 ? " has" : "s have"} been deleted. The endpoints in ${gone.length === 1 ? "it" : "them"} are no longer measured.`;
+  // A deleted group stays listed until it is unticked, so what was chosen is
+  // visible and saving something else does not turn it into every endpoint.
+  const goneItems = gone.map(g => ({ value: g.id, label: "Deleted group", hint: g.id + ": covers no endpoint" }));
+  const show = list => { groupList.setItems(goneItems.concat(list)); groupList.setValues(chosen.map(g => g.id)); lockScope(); };
+  // From the settings until the list is here, so a save meanwhile keeps them.
+  show(chosen.filter(g => !g.deleted).map(g => ({ value: g.id, label: g.name })));
+  try {
+    const d = await getJSON("/api/groups");
+    if (d) show((d.groups || []).map(g => ({ value: g.id, label: g.name, hint: g.description || "" })));
+  } catch (e) { showToast("Could not load the computer groups: " + e.message, "error"); }
+}
+function lockScope() {
+  scopeSel.disabled = !canManage;
+  if (!canManage) document.querySelectorAll("#saas-groups input[type=checkbox], #saas-groups button").forEach(el => { el.disabled = true; });
+}
+
 function renderSetup() {
   const v = settingsView;
   const s = v.settings;
@@ -405,6 +506,7 @@ function renderSetup() {
   en.checked = !!s.enabled; ret.value = s.retention_days; ext.value = s.extension_id || "";
   al.checked = s.score_alerts !== false; drop.value = s.score_drop; loads.value = s.min_page_loads;
   for (const el of [en, ret, ext, al, drop, loads, document.getElementById("saas-save"), document.getElementById("saas-crx")]) el.disabled = !canManage;
+  renderScope();
   const e = v.extension;
   document.getElementById("saas-ext-info").innerHTML = e ? [
     ["Extension", e.name + " " + e.version], ["Extension ID", e.extension_id], ["SHA-256", e.sha256],
@@ -444,8 +546,12 @@ function renderSetup() {
 document.getElementById("saas-save").addEventListener("click", async () => {
   const status = document.getElementById("saas-save-status");
   status.textContent = "";
+  const groupIDs = scopeSel.value === "groups" ? groupList.values() : [];
+  // An empty list means every endpoint, which has to be chosen as such.
+  if (scopeSel.value === "groups" && !groupIDs.length) { status.textContent = "Choose at least one computer group, or every endpoint."; return; }
   const r = await fetch("/api/saas/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
     enabled: document.getElementById("saas-enabled").checked,
+    group_ids: groupIDs,
     retention_days: Number(document.getElementById("saas-retention").value) || 30,
     extension_id: document.getElementById("saas-extid").value.trim(),
     score_alerts: document.getElementById("saas-alerts").checked,
