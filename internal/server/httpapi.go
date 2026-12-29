@@ -1037,6 +1037,8 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/mdm/devices", s.handleListMDMDevices)
 	protected.HandleFunc("GET /api/mdm/devices/{id}", s.handleGetMDMDevice)
 	protected.Handle("POST /api/mdm/devices/{id}/commands", perm(auth.PermDeployManage, hf(s.handleMDMCommand)))
+	protected.Handle("PUT /api/mdm/devices/{id}/os-update", perm(auth.PermDeployManage, hf(s.handleDeclareMDMOSUpdate)))
+	protected.Handle("DELETE /api/mdm/devices/{id}/os-update", perm(auth.PermDeployManage, hf(s.handleWithdrawMDMOSUpdate)))
 	protected.Handle("POST /api/mdm/commands", perm(auth.PermDeployManage, hf(s.handleMDMBulkCommand)))
 	protected.Handle("POST /api/mdm/devices/{id}/renew-identity", perm(auth.PermDeployManage, hf(s.handleRenewMDMIdentity)))
 	protected.Handle("POST /api/mdm/devices/{id}/commands/{command}/cancel", perm(auth.PermDeployManage, hf(s.handleCancelMDMCommand)))

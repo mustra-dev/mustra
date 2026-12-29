@@ -503,6 +503,8 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/mdm/devices":                                 {Query: []queryParam{{Name: "agent_id", Desc: "only the Mac linked to this endpoint"}}, Resp: mdmDevicesResponse{}, Errors: []int{500}},
 	"GET /api/mdm/devices/{id}":                            {Resp: mdmDeviceResponse{}, Errors: []int{404, 500}},
 	"POST /api/mdm/devices/{id}/commands":                  {Body: mdmCommandRequest{}, Resp: mdmCommandResponse{}, RespAlt: []any{mdmParkedResponse{}}, Also: []int{202}, Errors: []int{400, 403, 404, 409, 500, 503}},
+	"PUT /api/mdm/devices/{id}/os-update":                  {Body: mdmOSUpdateRequest{}, Resp: mdmOSUpdateResponse{}, Errors: []int{400, 404, 409, 500, 503}},
+	"DELETE /api/mdm/devices/{id}/os-update":               {Resp: mdmOSUpdateResponse{}, Errors: []int{404, 500}},
 	"POST /api/mdm/devices/{id}/commands/{command}/cancel": {NoBody: true, Resp: mdmCancelResponse{}, Errors: []int{409, 500}},
 	"DELETE /api/mdm/devices/{id}":                         {Resp: mdmDeleteResponse{}, Errors: []int{404, 500}},
 	"POST /api/mdm/commands/{id}/reveal-pin":               {NoBody: true, Resp: mdmPINResponse{}, Errors: []int{404, 500, 503}},

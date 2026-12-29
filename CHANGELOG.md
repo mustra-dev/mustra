@@ -26,7 +26,12 @@ rather than a page that can drift from it.
   their identity is renewed (**Renew identity** does it now).
 - **macOS updates** in Apple MDM, for Macs on macOS 11 to 26: see what a Mac offers, choose an update and what the Mac
   should do with it, and follow it until the Mac reports the new version. One Mac at a time. Apple removed these
-  commands in macOS 27; the console says so on such a Mac.
+  commands in macOS 27; there you set a deadline instead.
+- **Update deadlines** in Apple MDM, for supervised Macs on macOS 14 and later, and the only way on macOS 27. Choose a
+  macOS version and a date on the Mac's clock; macOS reminds the person until then, and at the deadline restarts and
+  installs it. The Mac's page shows whether the Mac accepted it and how it stands, and you can change it or take it
+  back. One Mac at a time, under your approval policies. From macOS 14 on this is offered in place of the update
+  command. It uses Apple's declarative device management, which mustra turns on when the first deadline is set.
 - **Profiles for one user** in Apple MDM. The local user who enrolled the Mac is listed on its page and can be sent
   profiles of their own. Macs enrolled before this must be enrolled again for it; macOS does not let it be added.
 - **Replacing the MDM CA** without enrolling every Mac again. The old CA stays trusted while the Macs move to the new

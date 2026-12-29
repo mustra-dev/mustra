@@ -236,6 +236,8 @@ func (s *Server) handleMDMCheckin(w http.ResponseWriter, r *http.Request) {
 	switch msg.MessageType {
 	case mdm.MsgSetBootstrapToken, mdm.MsgGetBootstrapToken:
 		s.mdmCheckinBootstrapToken(w, r, ident, msg)
+	case mdm.MsgDeclarativeManagement:
+		s.mdmCheckinDeclarative(w, r, ident, msg)
 	case mdm.MsgAuthenticate:
 		s.mdmCheckinAuthenticate(w, r, cfg, ident, msg)
 	case mdm.MsgTokenUpdate:
@@ -464,6 +466,7 @@ func (s *Server) mdmTakeReport(ctx context.Context, dev *store.MDMDevice, rep *m
 			if json.Unmarshal(result, &info) == nil && info.SerialNumber != "" {
 				s.mdmLinkAgent(ctx, dev.UDID, info.SerialNumber)
 			}
+			s.mdmNoteOSUpdate(ctx, dev.UDID)
 		}
 	}
 	if !info.Query && mdm.Final(updated.State) {
@@ -482,6 +485,11 @@ func (s *Server) mdmTakeReport(ctx context.Context, dev *store.MDMDevice, rep *m
 		if (cmd.RequestType == mdm.CmdInstallProfile || cmd.RequestType == mdm.CmdRemoveProfile || cmd.RequestType == mdm.CmdRenewIdentity) && updated.State == mdm.StateAcknowledged {
 			if _, err := s.mdmEnqueue(ctx, dev, mdm.CmdProfileList, mdm.CommandParams{UserID: cmd.UserID}, "", mdmDeviceActor, ""); err != nil {
 				s.logger.Warn("apple mdm: queueing a profile list refresh failed", "udid", dev.UDID, "error", err)
+			}
+		}
+		if cmd.RequestType == mdm.CmdDeclarativeManagement && updated.State == mdm.StateAcknowledged {
+			if err := s.store.SetMDMDeclarativeOn(ctx, dev.UDID); err != nil {
+				s.logger.Warn("apple mdm: recording declarative management failed", "udid", dev.UDID, "error", err)
 			}
 		}
 		// "Acknowledged" only says the Mac scheduled the update. Ask how it

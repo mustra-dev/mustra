@@ -365,6 +365,16 @@ func (s *Store) AgentZones(ctx context.Context) (map[string]AgentZone, error) {
 	return out, rows.Err()
 }
 
+// GetAgentZone returns one agent's OS and reported time zone, or a zero one.
+func (s *Store) GetAgentZone(ctx context.Context, agentID string) (AgentZone, error) {
+	var z AgentZone
+	err := s.pool.QueryRow(ctx, `SELECT os, timezone, utc_offset_seconds FROM agents WHERE agent_id = $1`, agentID).Scan(&z.OS, &z.Timezone, &z.UTCOffsetSeconds)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return z, fmt.Errorf("agent zone: %w", err)
+	}
+	return z, nil
+}
+
 // ListAgents returns every agent, newest-hostname-first is not guaranteed —
 // callers needing an order should sort. Online is computed as
 // last_heartbeat within staleAfter of now.

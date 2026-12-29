@@ -85,6 +85,8 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// each linked endpoint is checked as if it were named on its own.
 		"POST /api/mdm/commands":                    {Module: "mdm", Resolve: resolveMDMBulk},
 		"POST /api/mdm/devices/{id}/renew-identity": {Module: "mdm", Resolve: resolveMDMDevice},
+		mdmDeclareRoute:                             {Module: "mdm", Resolve: resolveMDMOSUpdate},
+		mdmWithdrawRoute:                            {Module: "mdm", Resolve: resolveMDMWithdraw},
 		"POST /api/sensors/custom/test":             {Module: "deploy", Resolve: bodyAgentsOrFleet([]string{"agent_id"}, nil, false)},
 		// The endpoint's own record and settings: management rights only.
 		"POST /api/agents/{id}/sensor-interval": {Resolve: pathAgent("id")},

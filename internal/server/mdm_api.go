@@ -144,6 +144,7 @@ func (s *Server) mdmLoop(ctx context.Context) {
 		}
 		s.mdmRenewDue(ctx)
 		s.mdmFollowUpdates(ctx)
+		s.mdmResyncDeclarations(ctx)
 		// A device that missed its push (asleep, offline) is pushed again,
 		// at most every four hours, while something waits for it.
 		if udids, err := s.store.MDMDevicesToPush(ctx, time.Now().Add(-4*time.Hour)); err == nil {
@@ -234,7 +235,8 @@ type mdmCommandRequest struct {
 	// RequestType is one of DeviceInformation, SecurityInfo,
 	// InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile,
 	// ScheduleOSUpdateScan, AvailableOSUpdates, OSUpdateStatus,
-	// ScheduleOSUpdate, RestartDevice, DeviceLock and EraseDevice.
+	// ScheduleOSUpdate, DeclarativeManagement, RestartDevice, DeviceLock and
+	// EraseDevice.
 	RequestType string `json:"request_type" api:"required"`
 	// UserID sends InstallProfile, RemoveProfile or ProfileList to one of
 	// the Mac's users instead of the Mac itself.
@@ -367,6 +369,19 @@ func (s *Server) handleMDMCommand(w http.ResponseWriter, r *http.Request) {
 	if info.Update {
 		if err := mdmCheckUpdate(dev, req.RequestType, &p); err != nil {
 			writeHTTPError(w, err)
+			return
+		}
+	}
+	if req.RequestType == mdm.CmdScheduleOSUpdate {
+		// Two orders about the same thing: the Mac would follow one, and the
+		// console could not say which.
+		cur, err := s.store.CurrentMDMOSUpdate(ctx, dev.UDID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if cur != nil && p.UpdateIsOS && !cur.Declared().InstalledOn(dev.OSVersion, dev.BuildVersion, dev.DDMStatus.SupplementalBuild) {
+			http.Error(w, "this Mac has a deadline to install macOS "+cur.TargetVersion+"; withdraw it before sending an update as a command", http.StatusConflict)
 			return
 		}
 	}

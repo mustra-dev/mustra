@@ -115,7 +115,7 @@ var typeDocs = map[string]typeDoc{
 			"Destructive": "Destructive commands need a second person's approval every time, whatever approval policies say, and run on one device at a time.",
 			"NeedsPIN":    "NeedsPIN commands carry a six-digit PIN the server generates when the command is queued (after any approval), seals in the vault and shows only to someone allowed to read recovery secrets.",
 			"Query":       "Query commands only read; their responses are kept on the device.",
-			"Update":      "Update commands work on some macOS versions only (UpdatesSupported).",
+			"Update":      "Update commands work on some macOS versions only (UpdatesSupported, and DeclarativeSupported for DeclarativeManagement).",
 			"User":        "User commands may also be sent on a user's channel. Everything else is about the whole Mac.",
 		},
 	},
@@ -2220,12 +2220,34 @@ var typeDocs = map[string]typeDoc{
 			"PhoneNumber":      "Message and PhoneNumber are shown on a locked Mac's screen.",
 			"ProductKey":       "ProductKey names the update ScheduleOSUpdate is about, as the Mac last listed it.",
 			"ProfileID":        "ProfileID names a library profile: the one InstallProfile installs, or the one whose identifier RemoveProfile removes.",
-			"RequestType":      "RequestType is one of DeviceInformation, SecurityInfo, InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile, ScheduleOSUpdateScan, AvailableOSUpdates, OSUpdateStatus, ScheduleOSUpdate, RestartDevice, DeviceLock and EraseDevice.",
+			"RequestType":      "RequestType is one of DeviceInformation, SecurityInfo, InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile, ScheduleOSUpdateScan, AvailableOSUpdates, OSUpdateStatus, ScheduleOSUpdate, DeclarativeManagement, RestartDevice, DeviceLock and EraseDevice.",
 			"UserID":           "UserID sends InstallProfile, RemoveProfile or ProfileList to one of the Mac's users instead of the Mac itself.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmCommandResponse": {
 		Doc: "mdmCommandResponse is what POST /api/mdm/devices/{id}/commands answers when the command is queued.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmDeclarativeView": {
+		Doc: "mdmDeclarativeView is declarative management on one Mac.",
+		Fields: map[string]string{
+			"Declared":         "Declared is the update in force; absent when there is none.",
+			"EarliestDeadline": "EarliestDeadline is the soonest deadline accepted, in the Mac's local time. TimeZone is that zone as the Mac's agent reports it; when it is absent, the deadline must still be ahead in every time zone.",
+			"Fetched":          "Fetched says whether the Mac has fetched what is declared now. Until it has, it goes by what it fetched before.",
+			"Pending":          "Pending is the update the Mac says it is about to install, whoever asked for it.",
+			"Reason":           "State is unsupported (this Mac cannot be given an update deadline; Reason says why), off (it was never turned on), waiting (the Mac has not answered yet), failed (the Mac refused; Reason says why) or on.",
+			"ReportedAt":       "ReportedAt is when the Mac last sent a status report.",
+			"State":            "State is unsupported (this Mac cannot be given an update deadline; Reason says why), off (it was never turned on), waiting (the Mac has not answered yet), failed (the Mac refused; Reason says why) or on.",
+			"TimeZone":         "EarliestDeadline is the soonest deadline accepted, in the Mac's local time. TimeZone is that zone as the Mac's agent reports it; when it is absent, the deadline must still be ahead in every time zone.",
+			"Versions":         "Versions are macOS versions known to be on offer to this Mac, newest first: from its own list, and from its mustra agent.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmDeclaredView": {
+		Doc: "mdmDeclaredView is the update a Mac is told to install.",
+		Fields: map[string]string{
+			"Acceptance": "Acceptance is unknown (the Mac has not said), accepted, inactive (the Mac has it but it is not in force) or rejected; Reason is the Mac's.",
+			"Deadline":   "Deadline is the Mac's local time.",
+			"Reason":     "Acceptance is unknown (the Mac has not said), accepted, inactive (the Mac has it but it is not in force) or rejected; Reason is the Mac's.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmDeleteResponse": {
 		Doc: "mdmDeleteResponse is what DELETE /api/mdm/devices/{id} answers.",
@@ -2250,11 +2272,33 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.mdmEnrollTokensResponse": {
 		Doc: "mdmEnrollTokensResponse is what GET /api/mdm/enroll-tokens answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.mdmOSUpdateRequest": {
+		Doc: "mdmOSUpdateRequest is the body of PUT /api/mdm/devices/{id}/os-update.",
+		Fields: map[string]string{
+			"Deadline":      "Deadline is when macOS installs it whether or not the person agreed, restarting the Mac and closing what is open: the Mac's local time without a zone, such as 2027-01-15T18:00:00, at least an hour and at most 90 days ahead.",
+			"DetailsURL":    "DetailsURL is an https page the person can open to read why.",
+			"TargetBuild":   "TargetBuild names one build of it. Apple means it for testing.",
+			"TargetVersion": "TargetVersion is the macOS version to install, as Apple writes it with its minor number: 27.0 or 27.1.2. It must be newer than the Mac's.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmOSUpdateResponse": {
+		Doc: "mdmOSUpdateResponse is what declaring or withdrawing an update answers.",
+		Fields: map[string]string{
+			"Command": "Command is what has the Mac fetch the change; absent when withdrawing from a Mac that was never told.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mdmPINResponse": {
 		Doc: "mdmPINResponse is what POST /api/mdm/commands/{id}/reveal-pin answers.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmParkedResponse": {
 		Doc: "mdmParkedResponse is the 202 answer when a lock or erase waits for approval.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmPendingView": {
+		Doc: "mdmPendingView is a pending update as the Mac reports it.",
+		Fields: map[string]string{
+			"Deadline":     "Deadline is the Mac's local time, when the update is enforced.",
+			"InstallState": "InstallState is none, downloading, prepared, installing or failed.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmProfileHistoryResponse": {
 		Doc: "mdmProfileHistoryResponse is what GET /api/mdm/profiles/{id}/history answers.",
@@ -2335,12 +2379,20 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmUpdateRequest": {
 		Doc: "mdmUpdateRequest is a macOS update somebody asked for and how it stands.",
+		Fields: map[string]string{
+			"CommandUUID":   "CommandUUID and ProductKey are set for one sent as a command, DeclarationID and Deadline (the Mac's local time) for one set with a deadline.",
+			"Deadline":      "CommandUUID and ProductKey are set for one sent as a command, DeclarationID and Deadline (the Mac's local time) for one set with a deadline.",
+			"DeclarationID": "CommandUUID and ProductKey are set for one sent as a command, DeclarationID and Deadline (the Mac's local time) for one set with a deadline.",
+			"ProductKey":    "CommandUUID and ProductKey are set for one sent as a command, DeclarationID and Deadline (the Mac's local time) for one set with a deadline.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmUpdatesView": {
 		Doc: "mdmUpdatesView is what is known about a Mac's software updates.",
 		Fields: map[string]string{
 			"Available":   "Available is the Mac's last answer to AvailableOSUpdates.",
-			"Requested":   "Requested holds the newest request for each update, newest first. Its state is waiting, cancelled, failed, accepted, downloading, downloaded, installing, installed, or gone (the Mac no longer offers it: installed, or replaced by a newer one).",
+			"Declarative": "Declarative is about update deadlines.",
+			"Offer":       "Offer is how the console offers to install macOS itself on this Mac: deadline, command, or empty when neither works.",
+			"Requested":   "Requested holds the newest command for each update, and the updates set with a deadline, newest first. The state is waiting, cancelled, failed, accepted, downloading, downloaded, installing, installed, gone (the Mac no longer offers it: installed, or replaced by a newer one), and for a deadline also withdrawn or replaced.",
 			"Supported":   "Supported says whether the Mac's macOS takes update commands; Unsupported is the reason when it does not.",
 			"Unsupported": "Supported says whether the Mac's macOS takes update commands; Unsupported is the reason when it does not.",
 		},

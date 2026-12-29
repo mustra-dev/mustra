@@ -91,7 +91,44 @@ Approval policies and action groups can also name the **mdm** module, like any o
 
 ## Update macOS
 
-A Mac's page has a **macOS updates** section, for Macs on **macOS 11 to 26**.
+A Mac's page has a **macOS updates** section. What it offers depends on the macOS the Mac runs now:
+
+| The Mac runs | macOS itself | Safari and other updates |
+| --- | --- | --- |
+| macOS 11 to 13 | A command | A command |
+| macOS 14 to 26 | A deadline | A command |
+| macOS 27 and later | A deadline | Install them on the Mac |
+
+Either way it is one Mac at a time, needs `deploy.manage`, and follows your management rights and approval policies.
+
+**Why a deadline from macOS 14 on, when the commands work up to 26?** Apple deprecated the commands in macOS 26 and removed them in 27, so the deadline is the way that keeps working when the Mac is upgraded. It also gives the person a date to plan for, and the Mac reports its progress by itself. If a Mac on macOS 14 to 26 refuses it, the page offers the command again. The two are never in force together: while a deadline is set, mustra refuses to send a command for macOS itself.
+
+### Set a deadline
+
+This uses Apple's declarative device management. The Mac must be **supervised**, which enrolling with a link makes it; its page says so under **Supervised**.
+
+1. Choose **Set a deadline…**.
+2. Enter the **macOS version** in full, such as `27.1` or `27.1.2`. The versions the Mac or its mustra agent has seen on offer are suggested. The Mac installs exactly that version, and only while Apple still offers it. mustra does not check that with Apple.
+3. Enter the **deadline**, on the Mac's own clock: at least an hour and at most 90 days ahead. If the Mac has no mustra agent, mustra does not know its time zone, and the deadline must still be ahead everywhere in the world, about 15 hours.
+4. Optionally add a web page that explains it, which macOS shows to the person, and a build number, which Apple means for testing.
+5. Choose **Set deadline** and confirm.
+
+**At the deadline the Mac closes every app and restarts, and unsaved work is lost.** Until then macOS reminds the person, who can install it at a better moment. A Mac that is off at the deadline installs it about an hour after it starts.
+
+The first deadline turns declarative management on for that Mac. The page tells these apart:
+
+- **Not used on this Mac yet**, or **Waiting for the Mac**: nothing is known to be wrong. The Mac answers when it is next awake and online.
+- **This Mac takes no deadline**: it runs macOS 13 or earlier, is not supervised, or says it does not support it. The page gives the reason.
+- **This Mac refused**: it answered with an error, which is shown. **Try again** asks once more.
+- **On**: the page shows what is declared, whether the Mac accepted it, and what it says it is about to install.
+
+Follow it under **Sent updates**. **Accepted by the Mac** means the Mac will enforce it, and **Installed** that the Mac reports that version or a newer one. **Failed** comes with the Mac's reason; the deadline stays in force until you withdraw it, so the Mac may still try again.
+
+**Change the deadline…** replaces it. **Withdraw** takes it back, and needs no approval, because it only stops a restart. The Mac learns of either when it next checks in: until the page stops saying that it has not fetched the change, it may still go by the old deadline. mustra reminds it every 4 hours.
+
+A deadline ends when the Mac leaves or enrolls again.
+
+### Send an update as a command
 
 1. Choose **Search for new updates**, and a few minutes later **Refresh the list**. The Mac searches in the background.
 2. Choose **Install…** on an update, then what the Mac should do:
@@ -102,11 +139,7 @@ A Mac's page has a **macOS updates** section, for Macs on **macOS 11 to 26**.
    - **Install now and force the restart**: unsaved work is lost.
 3. Confirm, and follow it under **Sent updates**. mustra asks the Mac how it stands every 4 hours for 7 days; **Refresh the list** asks now.
 
-**Accepted by the Mac** means only that. An update counts as **Installed** when the Mac itself reports the new macOS version.
-
-Only an update the Mac has listed can be sent, and only to one Mac at a time. It needs `deploy.manage` and follows your approval policies like the other commands.
-
-**macOS 27 and later cannot be updated this way.** Apple removed the commands there and replaced them with declarative device management, which mustra does not have yet. Install the update on the Mac, or see [macOS updates](https://github.com/mustra-dev/mustra/blob/main/docs/MACOS-UPDATES.md).
+Here **Accepted by the Mac** means only that. An update counts as **Installed** when the Mac itself reports the new macOS version. Only an update the Mac has listed can be sent.
 
 ### The bootstrap token
 
@@ -151,4 +184,4 @@ Retiring cannot be undone. If the number of Macs changed while you were reading,
 
 ## Not in this release
 
-iPhone and iPad, Automated Device Enrollment (Apple Business Manager), declarative device management (and with it updates for macOS 27 and later), and apps from Apple Business Manager are not supported yet.
+iPhone and iPad, Automated Device Enrollment (Apple Business Manager), declarative management of anything but macOS updates, update deadlines for a group of Macs, and apps from Apple Business Manager are not supported yet.

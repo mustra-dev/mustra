@@ -82,7 +82,7 @@
           <div class="panel-header"><h2>Send to several Macs</h2></div>
           <p class="hint">
             Queries, profile commands and update searches, to the enrolled Macs of a computer group or to Macs you choose, 200 at most.
-            Installing a macOS update, restart, lock and erase are sent from one Mac's page. A Mac without a mustra endpoint is in no group.
+            Installing macOS, restart, lock and erase are sent from one Mac's page. A Mac without a mustra endpoint is in no group.
           </p>
           <div class="form-grid">
             <div><label for="bulk-type">Command</label><select id="bulk-type"></select></div>
@@ -107,6 +107,19 @@
           <section id="dev-updates" aria-labelledby="upd-title">
             <h3 id="upd-title">macOS updates</h3>
             <div id="upd-note"></div>
+            <div id="ddl"></div>
+            <div id="ddl-form" class="notebox u-mt-8" hidden>
+              <b id="ddl-form-title">Install macOS by a deadline</b>
+              <div class="form-grid u-mt-8">
+                <div><label for="ddl-version">macOS version</label><input id="ddl-version" list="ddl-versions" autocomplete="off" spellcheck="false" placeholder="27.1"><datalist id="ddl-versions"></datalist></div>
+                <div><label for="ddl-at">Deadline, on the Mac's clock</label><input id="ddl-at" type="datetime-local" aria-describedby="ddl-zone"></div>
+                <div><label for="ddl-url">Web page that explains it (optional)</label><input id="ddl-url" type="url" autocomplete="off" placeholder="https://"></div>
+                <div><label for="ddl-build">Build (optional, for testing)</label><input id="ddl-build" autocomplete="off" spellcheck="false" placeholder="26B82"></div>
+              </div>
+              <p class="hint">macOS asks the person to install it until the deadline. Then it closes every app and restarts, and unsaved work is lost.</p>
+              <p class="hint" id="ddl-zone"></p>
+              <div class="actions"><button class="primary" id="ddl-send">Set deadline</button><button class="secondary" id="ddl-close">Close</button><span class="muted" id="ddl-send-status" role="status"></span></div>
+            </div>
             <div class="actions" id="upd-actions" hidden>
               <button class="secondary u-w-auto" id="upd-list">Refresh the list</button>
               <button class="secondary u-w-auto" id="upd-scan">Search for new updates</button>
@@ -385,7 +398,7 @@ async function loadDevices() {
 async function openDevice(udid) {
   let d;
   try { d = (await api("GET", "/api/mdm/devices/" + encodeURIComponent(udid))).data; } catch (err) { showToast(err.message, "error"); return; }
-  if (!current || current.udid !== d.device.udid) closeUpdateForm();
+  if (!current || current.udid !== d.device.udid) { closeUpdateForm(); document.getElementById("ddl-form").hidden = true; }
   current = d.device; commandTypes = d.command_types || []; users = d.users || []; updates = d.updates;
   document.querySelectorAll(".dev-row").forEach(tr => tr.setAttribute("aria-selected", String(tr.dataset.udid === udid)));
   const dv = current, info = parseJSON(dv.device_info, {}), sec = parseJSON(dv.security_info, {});
@@ -482,8 +495,8 @@ const userName = id => { const u = users.find(x => x.user_id === id); return (u 
 // --- macOS updates ---------------------------------------------------------
 const updateState = { waiting: ["wait", "Waiting for the Mac"], cancelled: ["cancelled", "Cancelled"], failed: ["bad", "Failed"], accepted: ["wait", "Accepted by the Mac"],
   downloading: ["wait", "Downloading"], downloaded: ["wait", "Downloaded, not installed yet"], installing: ["wait", "Installing"], installed: ["ok", "Installed"],
-  gone: ["idle", "No longer offered"] };
-const updateAction = { DownloadOnly: "download only", NotifyOnly: "download and tell", InstallLater: "install later", InstallASAP: "install now", InstallForceRestart: "install, forced restart" };
+  gone: ["idle", "No longer offered"], withdrawn: ["cancelled", "Withdrawn"], replaced: ["cancelled", "Replaced"] };
+const updateAction = { DownloadOnly: "download only", NotifyOnly: "download and tell", InstallLater: "install later", InstallASAP: "install now", InstallForceRestart: "install, forced restart", Deadline: "install by a deadline" };
 const actionNotes = {
   DownloadOnly: "Nothing is installed and nobody is asked.",
   NotifyOnly: "The person is told the update is ready and installs it when they like.",
@@ -495,7 +508,8 @@ let chosenUpdate = null;
 function renderUpdates() {
   const u = updates, may = can("deploy.manage") && current.enrolled;
   const note = document.getElementById("upd-note"), needsToken = u.available.some(x => x.needs_bootstrap_token) && !current.bootstrap_token_since;
-  note.innerHTML = !u.supported ? `<div class="notebox">${escapeHtml(u.unsupported.charAt(0).toUpperCase() + u.unsupported.slice(1))}. See <a href="/help#apple-mdm">Help → Apple MDM</a> for what to do instead.</div>`
+  renderDeadline(may);
+  note.innerHTML = !u.supported ? u.offer || deadlineOnly() ? "" : `<div class="notebox">${escapeHtml(u.unsupported.charAt(0).toUpperCase() + u.unsupported.slice(1))}. See <a href="/help#apple-mdm">Help → Apple MDM</a> for what to do instead.</div>`
     : needsToken ? '<div class="notebox">This Mac asks for a password before it installs updates, unless it can fetch its bootstrap token. mustra holds none for it.</div>' : "";
   document.getElementById("upd-actions").hidden = !may || !u.supported;
   document.getElementById("upd-available").innerHTML = !u.supported ? "" : !u.available_at ? '<p class="muted">The Mac has not listed its updates yet.</p>'
@@ -503,18 +517,106 @@ function renderUpdates() {
       <thead><tr><th>Update</th><th>Version</th><th>Download</th><th>Restart</th><th></th></tr></thead><tbody>${u.available.map((x, i) => `<tr>
         <td>${escapeHtml(x.name)}${x.major ? ' <span class="pill wait">Major upgrade</span>' : ""}</td><td>${escapeHtml(x.version || "—")}</td>
         <td>${escapeHtml(x.download_bytes ? (x.download_bytes / 1e9).toFixed(2) + " GB" : "—")}</td><td>${x.restart_required ? "yes" : "no"}</td>
-        <td class="actions">${may ? `<button class="secondary tiny" data-update="${i}">Install…</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : "");
+        <td class="actions">${!may ? "" : x.macos && u.offer === "deadline" ? `<button class="secondary tiny" data-deadline="${i}">Set a deadline…</button>` : `<button class="secondary tiny" data-update="${i}">Install…</button>`}</td></tr>`).join("")}</tbody></table></div>` : "");
   document.querySelectorAll("[data-update]").forEach(b => b.addEventListener("click", () => openUpdateForm(u.available[Number(b.dataset.update)])));
-  const extra = x => [x.state === "downloading" && `${x.percent}%`, x.detail, x.deferrals_left != null && `can be postponed ${x.deferrals_left} more times`,
+  document.querySelectorAll("[data-deadline]").forEach(b => b.addEventListener("click", () => openDeadlineForm(u.available[Number(b.dataset.deadline)].version)));
+  const extra = x => [x.state === "downloading" && x.percent > 0 && `${x.percent}%`, x.detail, x.deferrals_left != null && `can be postponed ${x.deferrals_left} more times`,
     x.next_install && "next attempt " + fmtTime(x.next_install), x.state === "gone" && "installed, or replaced by a newer one"].filter(Boolean).join(" · ");
   document.getElementById("upd-requested").innerHTML = u.requested.length ? `<h4 class="u-mt-14">Sent updates</h4><div class="table-scroll rows-10"><table class="table-compact">
     <thead><tr><th>Asked</th><th>Update</th><th>Action</th><th>By</th><th>State</th></tr></thead><tbody>${u.requested.map(x => {
       const [cls, text] = updateState[x.state] || ["idle", x.state];
-      return `<tr><td>${escapeHtml(fmtTime(x.requested_at))}</td><td>${escapeHtml(x.name)}</td><td>${escapeHtml(updateAction[x.install_action] || x.install_action)}</td>
+      return `<tr><td>${escapeHtml(fmtTime(x.requested_at))}</td><td>${escapeHtml(x.name)}</td><td>${escapeHtml(updateAction[x.install_action] || x.install_action)}${x.deadline ? `<div class="muted">${escapeHtml(localTime(x.deadline))}</div>` : ""}</td>
         <td>${escapeHtml(x.requested_by)}</td><td class="u-ws-normal"><span class="pill ${escapeHtml(cls)}">${escapeHtml(text)}</span> <span class="muted">${escapeHtml(extra(x))}</span></td></tr>`;
     }).join("")}</tbody></table></div>` : "";
 }
+// --- a deadline (declarative management)
+// The deadline is on the Mac's clock and has no zone, so it is shown as it
+// was written and never converted to the reader's.
+const localTime = t => { const d = new Date(t + "Z"); return isNaN(d) ? t : d.toLocaleString([], { timeZone: "UTC", dateStyle: "medium", timeStyle: "short" }); };
+const acceptText = { unknown: ["wait", "Not answered yet"], accepted: ["ok", "Accepted by the Mac"], inactive: ["wait", "Known to the Mac, not in force"], rejected: ["bad", "Rejected by the Mac"] };
+const installText = { none: "nothing under way", downloading: "downloading", prepared: "ready to install", installing: "installing", failed: "failed" };
+const deadlineOnly = () => parseInt(current.os_version, 10) >= 27;
+function renderDeadline(may) {
+  const u = updates, v = u.declarative, el = document.getElementById("ddl"), x = v.declared;
+  const sentence = t => escapeHtml(t.charAt(0).toUpperCase() + t.slice(1));
+  // An older Mac is updated with the commands, or not at all: that it takes no
+  // deadline either is no news.
+  if (v.state === "unsupported" && !x && !deadlineOnly()) { el.innerHTML = ""; document.getElementById("ddl-form").hidden = true; return; }
+  const state = v.state === "unsupported" ? `${sentence(v.reason)}. See <a href="/help#apple-mdm">Help → Apple MDM</a>.`
+    : v.state === "failed" ? `This Mac refused update deadlines (declarative management): ${escapeHtml(v.reason)}.`
+    : v.state === "waiting" ? "Waiting for the Mac to turn on update deadlines."
+    : v.state === "off" ? "Update deadlines have not been used on this Mac yet. Setting the first one turns them on."
+    : `Update deadlines are on since ${escapeHtml(fmtTime(v.since))}. ${v.reported_at ? "The Mac last reported " + escapeHtml(when(v.reported_at)) + "." : "The Mac has not reported yet."}`;
+  const [cls, text] = x ? acceptText[x.acceptance] || ["idle", x.acceptance] : [];
+  el.innerHTML = (v.state === "failed" || v.state === "unsupported" ? `<div class="notebox">${state}</div>` : `<p class="muted">${state}</p>`)
+    + (x ? `<div class="facts">${[
+        fact("Install by the deadline", "macOS " + x.target_version + (x.target_build ? ` (${x.target_build})` : "")), fact("Deadline, on the Mac's clock", localTime(x.deadline)),
+        fact("Set by", x.requested_by + ", " + fmtTime(x.requested_at)), fact("Explained at", x.details_url),
+        fact("The Mac says it is about to install", v.pending ? `macOS ${v.pending.version} · ${installText[v.pending.install_state] || v.pending.install_state || "no state given"}` : null)].join("")}</div>
+      <p><span class="pill ${escapeHtml(cls)}">${escapeHtml(text)}</span> <span class="muted">${escapeHtml([x.reason, !v.fetched && "the Mac has not fetched it yet"].filter(Boolean).join(" · "))}</span></p>` : "")
+    + (may ? `<div class="actions u-mb-12">${u.offer === "deadline" ? `<button class="secondary u-w-auto" id="ddl-open">${x ? "Change the deadline…" : "Set a deadline…"}</button>` : ""}
+      ${x ? '<button class="secondary u-w-auto" id="ddl-withdraw">Withdraw</button>' : ""}
+      ${v.state === "on" || v.state === "failed" ? `<button class="secondary u-w-auto" id="ddl-sync">${v.state === "on" ? "Synchronize now" : "Try again"}</button>` : ""}
+      <span class="muted" id="ddl-status" role="status"></span></div>` : "");
+  const on = (id, f) => { const b = document.getElementById(id); if (b) b.addEventListener("click", f); };
+  on("ddl-open", () => openDeadlineForm(x ? x.target_version : v.versions[0] || "", x));
+  on("ddl-withdraw", withdrawDeadline);
+  on("ddl-sync", syncDeclarations);
+}
+function openDeadlineForm(version, x) {
+  const v = updates.declarative, el = id => document.getElementById(id);
+  closeUpdateForm();
+  el("ddl-versions").innerHTML = v.versions.map(n => `<option value="${escapeHtml(n)}"></option>`).join("");
+  el("ddl-version").value = version || "";
+  el("ddl-build").value = (x && x.target_build) || ""; el("ddl-url").value = (x && x.details_url) || "";
+  el("ddl-at").min = v.earliest_deadline.slice(0, 16);
+  el("ddl-at").value = x && x.deadline > v.earliest_deadline ? x.deadline.slice(0, 16) : "";
+  el("ddl-zone").textContent = v.time_zone ? `The Mac's time zone is ${v.time_zone}, says its mustra agent. Earliest deadline: ${localTime(v.earliest_deadline)}.`
+    : `mustra does not know this Mac's time zone, so the deadline must still be ahead everywhere. Earliest: ${localTime(v.earliest_deadline)}.`;
+  el("ddl-send-status").textContent = "";
+  el("ddl-form").hidden = false;
+  el(version ? "ddl-at" : "ddl-version").focus();
+}
+const osUpdatePath = udid => `/api/mdm/devices/${encodeURIComponent(udid)}/os-update`;
+document.getElementById("ddl-close").addEventListener("click", () => {
+  document.getElementById("ddl-form").hidden = true;
+  const b = document.getElementById("ddl-open"); if (b) b.focus();
+});
+document.getElementById("ddl-send").addEventListener("click", async () => {
+  const val = id => document.getElementById(id).value.trim(), st = document.getElementById("ddl-send-status"), udid = current.udid;
+  const version = val("ddl-version"), at = val("ddl-at");
+  if (!version || !at) { st.textContent = "enter the version and the deadline"; return; }
+  const body = { target_version: version, deadline: at.length === 16 ? at + ":00" : at };
+  if (val("ddl-build")) body.target_build = val("ddl-build");
+  if (val("ddl-url")) body.details_url = val("ddl-url");
+  if (!confirm(`Install macOS ${version} on ${current.device_name || current.serial_number} by ${localTime(body.deadline)}, on the Mac's clock?\n\nAt the deadline the Mac closes every app and restarts. Unsaved work is lost.`)) return;
+  st.textContent = "sending…";
+  try {
+    const d = (await api("PUT", osUpdatePath(udid), body)).data;
+    if (d.approval_required) { st.textContent = d.message; return; }
+    document.getElementById("ddl-form").hidden = true; showToast(d.message); openDevice(udid); loadDevices();
+  } catch (err) { st.textContent = err.message; }
+});
+async function withdrawDeadline() {
+  const udid = current.udid, x = updates.declarative.declared;
+  if (!confirm(`Withdraw the deadline for macOS ${x.target_version} on ${current.device_name || current.serial_number}?\n\nUntil the Mac has fetched the change it may still install the update.`)) return;
+  document.getElementById("ddl-status").textContent = "sending…";
+  try { showToast((await api("DELETE", osUpdatePath(udid))).data.message); openDevice(udid); loadDevices(); }
+  catch (err) { document.getElementById("ddl-status").textContent = err.message; }
+}
+async function syncDeclarations() {
+  const st = document.getElementById("ddl-status"), udid = current.udid;
+  st.textContent = "sending…";
+  try {
+    const d = await sendCommand({ request_type: "DeclarativeManagement" });
+    if (d.approval_required) { st.textContent = d.message; return; }
+    await openDevice(udid);
+    document.getElementById("ddl-status").textContent = "Asked. The Mac's answer appears here when it checks in.";
+  } catch (err) { st.textContent = err.message; }
+}
+
 function openUpdateForm(x) {
+  document.getElementById("ddl-form").hidden = true;
   chosenUpdate = x;
   document.getElementById("upd-form-title").textContent = x.name;
   document.getElementById("upd-action").value = "";

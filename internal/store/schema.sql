@@ -3583,6 +3583,36 @@ ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS os_updates JSONB NOT NULL DEFAU
 ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS os_updates_at TIMESTAMPTZ;
 ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS os_update_status JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS os_update_status_at TIMESTAMPTZ;
+-- Declarative management: since when the Mac answers it, what is kept of
+-- its status reports, and the token of the declarations it last fetched.
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS ddm_on_at TIMESTAMPTZ;
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS ddm_status JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS ddm_status_at TIMESTAMPTZ;
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS ddm_fetched_token TEXT NOT NULL DEFAULT '';
+-- The token the last change here made; the Mac is reminded until it has it.
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS ddm_want_token TEXT NOT NULL DEFAULT '';
+
+-- macOS versions Macs were told to install by a deadline. The one with no
+-- ended_at is what the Mac is told now; the rest is history. deadline is the
+-- Mac's local time, which has no zone. noted is the last outcome written to
+-- the audit log.
+CREATE TABLE IF NOT EXISTS mdm_os_updates (
+    id             TEXT PRIMARY KEY,
+    udid           TEXT NOT NULL REFERENCES mdm_devices(udid) ON DELETE CASCADE,
+    target_version TEXT NOT NULL,
+    target_build   TEXT NOT NULL DEFAULT '',
+    deadline       TEXT NOT NULL,
+    details_url    TEXT NOT NULL DEFAULT '',
+    requested_by   TEXT NOT NULL DEFAULT '',
+    approval_id    TEXT NOT NULL DEFAULT '',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    noted          TEXT NOT NULL DEFAULT '',
+    outcome        TEXT NOT NULL DEFAULT '', -- installed | withdrawn | replaced
+    ended_by       TEXT NOT NULL DEFAULT '',
+    ended_at       TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_mdm_os_updates_udid ON mdm_os_updates (udid, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mdm_os_updates_current ON mdm_os_updates (udid) WHERE ended_at IS NULL;
 
 -- The macOS user channel: the local users a Mac opened one for, each with
 -- its own push credentials and profiles, kept apart from the Mac's own.

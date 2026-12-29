@@ -28,6 +28,10 @@ const (
 	CmdAvailableOSUpdates = "AvailableOSUpdates"
 	CmdScheduleOSUpdate   = "ScheduleOSUpdate"
 	CmdOSUpdateStatus     = "OSUpdateStatus"
+
+	// Turns declarative management on, and afterwards has the Mac fetch its
+	// declarations again (declarative.go).
+	CmdDeclarativeManagement = "DeclarativeManagement"
 )
 
 // CmdRenewIdentity is mustra's own name for the InstallProfile that carries
@@ -57,7 +61,8 @@ type CommandInfo struct {
 	// User commands may also be sent on a user's channel. Everything else
 	// is about the whole Mac.
 	User bool `json:"user"`
-	// Update commands work on some macOS versions only (UpdatesSupported).
+	// Update commands work on some macOS versions only (UpdatesSupported,
+	// and DeclarativeSupported for DeclarativeManagement).
 	Update bool `json:"update"`
 }
 
@@ -74,6 +79,9 @@ var Commands = []CommandInfo{
 	{RequestType: CmdAvailableOSUpdates, Label: "Available macOS updates", Query: true, Bulk: true, Update: true},
 	{RequestType: CmdOSUpdateStatus, Label: "macOS update progress", Query: true, Bulk: true, Update: true},
 	{RequestType: CmdScheduleOSUpdate, Label: "Install a macOS update", Update: true},
+	// Without the optional Data the Mac asks for the tokens itself, so a
+	// command that waited for weeks never carries old ones.
+	{RequestType: CmdDeclarativeManagement, Label: "Synchronize declarations", Update: true},
 	{RequestType: CmdRestartDevice, Label: "Restart"},
 	{RequestType: CmdDeviceLock, Label: "Lock with a PIN", Destructive: true, NeedsPIN: true},
 	{RequestType: CmdEraseDevice, Label: "Erase", Destructive: true, NeedsPIN: true},

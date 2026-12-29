@@ -748,6 +748,7 @@ var bodyExamples = map[string]string{
 	"POST /api/mdm/enroll-tokens":         `{"label": "Finance laptops", "max_uses": 10, "ttl_hours": 72}`,
 	"POST /api/mdm/devices/{id}/commands": `{"request_type": "DeviceInformation"}`,
 	"POST /api/mdm/commands":              `{"request_type": "ProfileList", "udids": ["6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E", "0A2B4C6D-8E1F-5A3B-9C5D-7E9F1A3B5C7D"]}`,
+	"PUT /api/mdm/devices/{id}/os-update": `{"target_version": "27.1", "deadline": "2027-01-15T18:00:00", "details_url": "https://intranet.example.com/macos-27-1"}`,
 	"PUT /api/mdm/profiles/{id}":          `{"name": "Screen saver after 10 minutes", "content": "<.mobileconfig file, base64>"}`,
 	"POST /api/mdm/profiles":              `{"name": "Screen saver after 5 minutes", "content": "<.mobileconfig file, base64>"}`,
 
