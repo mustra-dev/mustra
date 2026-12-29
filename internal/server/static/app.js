@@ -2192,7 +2192,7 @@ function openWakeDialog(opts) {
           <label>SecureOn password (optional)<input id="wake-secure" type="text" placeholder="${saved.length ? "saved" : "aa:bb:cc:dd:ee:ff"}" autocomplete="off" spellcheck="false" value="${escapeHtml(secureOn)}"></label>
         </div>
         ${data.can_remember ? `<label class="modal-note"><input id="wake-remember" type="checkbox"${remember ? " checked" : ""}> Remember this SecureOn password for these endpoints, so schedules can wake them too</label>` : ""}
-        ${saved.length ? `<p class="modal-note">${escapeHtml(saved.length)} of them ${saved.length === 1 ? "has" : "have"} a saved SecureOn password, used when the box is empty. <button class="tiny" id="wake-forget" type="button">Forget</button></p>` : ""}
+        ${saved.length ? `<p class="modal-note">${ts.length === 1 ? "Its" : `For ${escapeHtml(saved.length)} of them the`} SecureOn password is saved, and used when the box is empty. <button class="tiny" id="wake-forget" type="button">Forget</button></p>` : ""}
         <p class="modal-note">The machine's firmware and network card must have Wake-on-LAN turned on, and it must be asleep or shut down on mains power, not unplugged. <a href="/help#wake-on-lan">How Wake-on-LAN works</a></p>
         <div class="modal-actions u-d-flex u-gap-8 u-mt-16">
           <button class="primary" id="wake-go" type="button"${wakeable ? "" : " disabled"}>${!wakeable ? "Nothing to wake" : wakeable === 1 ? "Wake 1 endpoint" : `Wake ${escapeHtml(wakeable)} endpoints`}</button>
