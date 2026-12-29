@@ -231,6 +231,7 @@
 
         <div class="ss-preview">
           <div class="ss-preview-bar" id="ss-preview-tabs"></div>
+          <p class="hint">The apps are examples and exist only in this preview; the categories are your own.</p>
           <iframe id="ss-frame" title="Self Service preview" src="/selfservice/preview"></iframe>
         </div>
       </div>
@@ -408,6 +409,7 @@ async function loadCategories() {
   categories = data.categories || [];
   categoryIcons = data.icons || [];
   renderCategories();
+  ssPostCategories();
   renderItems();
 }
 
@@ -755,6 +757,14 @@ function ssChanged() {
   status.textContent = ssSame(b, ssSaved) ? "" : "unsaved changes";
 }
 
+// The preview files its example packages under this server's own categories,
+// including those no package is in yet.
+function ssPostCategories() {
+  const frame = document.getElementById("ss-frame");
+  if (frame.contentWindow) frame.contentWindow.postMessage({ type: "mustra-categories",
+    categories: categories.map(c => ({ id: c.id, name: c.name, icon: c.icon })) }, location.origin);
+}
+
 async function loadAppearance() {
   const resp = await fetch("/api/selfservice/branding");
   if (!resp.ok) { document.getElementById("ss-status").textContent = "couldn't load the current appearance"; return; }
@@ -919,6 +929,7 @@ document.getElementById("section-appearance").addEventListener("click", (e) => {
 window.addEventListener("message", (ev) => {
   if (ev.origin !== location.origin || !ev.data || ev.data.type !== "mustra-preview-ready") return;
   ssChanged();
+  ssPostCategories();
 });
 
 async function ssSave(b) {

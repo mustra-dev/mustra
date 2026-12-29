@@ -81,7 +81,11 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// erasing are also always parked for a second person.
 		"POST /api/mdm/devices/{id}/commands": {Module: "mdm", Resolve: resolveMDMDevice},
 		"DELETE /api/mdm/devices/{id}":        {Resolve: resolveMDMDevice},
-		"POST /api/sensors/custom/test":       {Module: "deploy", Resolve: bodyAgentsOrFleet([]string{"agent_id"}, nil, false)},
+		// Read-only and profile commands to several Macs, never the fleet:
+		// each linked endpoint is checked as if it were named on its own.
+		"POST /api/mdm/commands":                    {Module: "mdm", Resolve: resolveMDMBulk},
+		"POST /api/mdm/devices/{id}/renew-identity": {Module: "mdm", Resolve: resolveMDMDevice},
+		"POST /api/sensors/custom/test":             {Module: "deploy", Resolve: bodyAgentsOrFleet([]string{"agent_id"}, nil, false)},
 		// The endpoint's own record and settings: management rights only.
 		"POST /api/agents/{id}/sensor-interval": {Resolve: pathAgent("id")},
 		// Reimaging erases the endpoint: exactly the one in the URL, and the

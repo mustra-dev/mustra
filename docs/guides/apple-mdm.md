@@ -66,12 +66,41 @@ The commands:
 - **Restart**, optionally letting the person signed in postpone it.
 - **Lock with a PIN** and **Erase** always wait for a second person's approval under **Access → Approvals**, whatever approval policies say, and an API token cannot ask for them. Erase works on one Mac at a time and asks you to type its serial number. mustra makes a six-digit PIN when the command is queued; choose **Show PIN** in the command history to read it (recorded in the audit log).
 
+### Send to several Macs
+
+**Send to several Macs**, on the same page, sends one command to the enrolled Macs of a computer group, or to Macs you choose.
+
+1. Choose the command: one of the four queries, **Install a profile** or **Remove a profile**. Restart, lock, erase and everything else are sent to one Mac at a time; the server refuses them here.
+2. Choose the group or the Macs: 200 at most.
+3. Choose **Send**. The table shows a result for each Mac, and each has its own entry in the audit log.
+
+A group that was deleted, or that has no enrolled Mac in it, is refused; it never means every Mac. If you may not act on one of the Macs, nothing is sent to any.
+
+### Who may send
+
 Approval policies and action groups can also name the **mdm** module, like any other module. A Mac not linked to a mustra endpoint is in no computer group, so only an account whose management rights cover the whole fleet can act on it.
 
 ## The profile library
 
 Under **Profile Library**, add `.mobileconfig` files, signed or unsigned. A profile with an MDM payload is refused: it would move the Mac to another server. Profiles can hold Wi-Fi passwords and certificates, so the library is visible only with `deploy.manage`.
 
+Choose **Macs and history** on a profile to see:
+
+- **Macs**: which have this version, which have an older one, which were sent it and have not confirmed, and how many never reported their profiles. It is what each Mac last reported: send **Installed profiles** to refresh it.
+- **History**: who added or changed the profile, when, and the names of the settings that changed. Values are never shown, because a profile can hold passwords. Earlier versions of the file are not kept.
+
+To change a profile, use **Upload a new version** there. It must have the same identifier. Macs keep the version they have until you install the profile on them again. An install that was waiting for approval when the profile changed has to be asked for again.
+
+## Identity certificates
+
+Each Mac proves who it is with a certificate that lasts about 13 months. Its expiry is on the **Macs** page. mustra renews it by itself from 60 days before, by sending the Mac its enrollment profile again with a new certificate and key, and tries again every 7 days if that fails.
+
+- The Mac keeps using the old certificate until it has used the new one, so a renewal that fails leaves the Mac managed.
+- **Renew identity** on a Mac's page renews it now.
+- The Guide lists a Mac whose certificate expires within 30 days, or has expired. That usually means the Mac has been off for weeks, or that the renewal failed: its command history says why.
+- A Mac whose certificate has expired can no longer talk to mustra. Remove the enrollment profile on the Mac and enroll it again with a new link.
+- Keep the console's public URL and the push certificate's topic as they were when the Mac enrolled: macOS refuses a renewal that changes either.
+
 ## Not in this release
 
-iPhone and iPad, Automated Device Enrollment (Apple Business Manager), declarative device management, apps from Apple Business Manager, bootstrap tokens and macOS updates through this MDM are not supported yet (use Fleet for macOS updates). An enrolled Mac's identity certificate lasts about 13 months; re-enroll it before then.
+iPhone and iPad, Automated Device Enrollment (Apple Business Manager), declarative device management, apps from Apple Business Manager, bootstrap tokens and macOS updates through this MDM are not supported yet (use Fleet for macOS updates).

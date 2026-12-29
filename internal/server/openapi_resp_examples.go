@@ -1660,16 +1660,18 @@ const (
 	mdmDeviceFields = `"udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E", "serial_number": "C02ZK1EXMD6R", "model": "Mac14,2",
 		"model_name": "MacBook Air", "product_name": "Mac14,2", "os_version": "15.1", "build_version": "24B83", "device_name": "build-mac-02",
 		"has_push_token": true, "agent_id": "agt-a5f17ac9d34a0b8dd362373426b5497f", "enrolled": true,
-		"enrolled_at": "2026-10-02T11:04:19Z", "last_seen_at": "2026-10-20T08:12:44Z", "last_push_at": "2026-10-20T08:12:40Z"`
+		"enrolled_at": "2026-10-02T11:04:19Z", "last_seen_at": "2026-10-20T08:12:44Z", "last_push_at": "2026-10-20T08:12:40Z",
+		"identity_expires_at": "2027-11-03T10:04:19Z"`
 
 	mdmCommandExample = `{"uuid": "9F2C4A6E-1B3D-4F5A-8C7E-0D2B4F6A8C1E", "udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E",
 		"request_type": "DeviceInformation", "params": {}, "has_pin": false, "state": "queued", "deliveries": 0,
 		"requested_by": "alice", "created_at": "2026-10-20T08:12:39Z", "updated_at": "2026-10-20T08:12:39Z", "error_chain": []}`
 
-	mdmProfileExample = `{"id": "mdmp-7c2e9a4f1b3d", "name": "Screen saver after 5 minutes", "identifier": "com.example.screensaver",
+	mdmProfileFields = `"id": "mdmp-7c2e9a4f1b3d", "name": "Screen saver after 5 minutes", "identifier": "com.example.screensaver",
 		"display_name": "Screen saver", "description": "", "organization": "Example Corp", "payload_types": ["com.apple.screensaver"],
 		"signed": false, "size": 1184, "sha256": "4d7f1a3c5e8b0d2f6a9c1e3b5d7f9a0c2e4b6d8f1a3c5e7b9d0f2a4c6e8b1d3f",
-		"created_by": "alice", "created_at": "2026-10-19T15:30:02Z"}`
+		"created_by": "alice", "created_at": "2026-10-19T15:30:02Z"`
+	mdmProfileExample = `{` + mdmProfileFields + `}`
 
 	mdmEnrollTokenFields = `"id": "mdmt-4e8c2a6f1d3b", "label": "Finance laptops", "max_uses": 10, "uses": 3,
 		"expires_at": "2026-10-23T08:00:00Z", "created_by": "alice", "created_at": "2026-10-20T08:00:00Z"`
@@ -4545,15 +4547,32 @@ var respExamples = map[string]string{
 		"device_info": {"DeviceName": "build-mac-02", "OSVersion": "15.1", "SerialNumber": "C02ZK1EXMD6R", "IsSupervised": false},
 		"device_info_at": "2026-10-20T08:12:45Z"},
 		"commands": [` + mdmCommandExample + `],
-		"command_types": [{"request_type": "DeviceInformation", "label": "Device information", "destructive": false, "needs_pin": false, "query": true},
-			{"request_type": "EraseDevice", "label": "Erase", "destructive": true, "needs_pin": true, "query": false}]}`,
+		"command_types": [{"request_type": "DeviceInformation", "label": "Device information", "destructive": false, "needs_pin": false, "query": true, "bulk": true},
+			{"request_type": "EraseDevice", "label": "Erase", "destructive": true, "needs_pin": true, "query": false, "bulk": false}]}`,
 	"POST /api/mdm/devices/{id}/commands":                  `{"command": ` + mdmCommandExample + `, "message": "Queued; the Mac has been asked to check in."}`,
 	"POST /api/mdm/devices/{id}/commands/{command}/cancel": `{"cancelled": true}`,
 	"DELETE /api/mdm/devices/{id}":                         `{"deleted": true}`,
 	"POST /api/mdm/commands/{id}/reveal-pin":               `{"command": "9F2C4A6E-1B3D-4F5A-8C7E-0D2B4F6A8C1E", "request_type": "DeviceLock", "pin": "<six-digit PIN>"}`,
 	"GET /api/mdm/profiles":                                `{"profiles": [` + mdmProfileExample + `]}`,
 	"POST /api/mdm/profiles":                               mdmProfileExample,
-	"DELETE /api/mdm/profiles/{id}":                        `{"deleted": true}`,
+	"PUT /api/mdm/profiles/{id}":                           `{` + mdmProfileFields + `, "updated_by": "bob", "updated_at": "2026-11-02T09:41:00Z"}`,
+	"GET /api/mdm/profiles/{id}/history": `{"changes": [
+		{"at": "2026-11-02T09:41:00Z", "actor": "bob", "action": "replaced", "sha256": "4d7f1a3c5e8b0d2f6a9c1e3b5d7f9a0c2e4b6d8f1a3c5e7b9d0f2a4c6e8b1d3f",
+			"changes": ["com.apple.screensaver: changed idleTime; added askForPassword"]},
+		{"at": "2026-10-19T15:30:02Z", "actor": "alice", "action": "added", "sha256": "9b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c2e4b6d8f1a3c5e7b9d0f2a4c6e8b1d", "changes": []}]}`,
+	"GET /api/mdm/profiles/{id}/macs": `{"macs": [{"udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E", "device_name": "build-mac-02", "serial_number": "C02ZK1EXMD6R",
+		"agent_id": "agt-a5f17ac9d34a0b8dd362373426b5497f", "version": "older", "reported_at": "2026-11-02T09:30:11Z", "unconfirmed": true,
+		"sent_state": "queued", "sent_at": "2026-11-02T09:42:00Z", "sent_by": "bob"}], "without": 3, "not_reported": 1}`,
+	"POST /api/mdm/commands": `{"queued": 1, "failed": 1, "results": [
+		{"udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E", "device_name": "build-mac-02", "serial_number": "C02ZK1EXMD6R", "queued": true,
+			"command_uuid": "9F2C4A6E-1B3D-4F5A-8C7E-0D2B4F6A8C1E"},
+		{"udid": "0A2B4C6D-8E1F-5A3B-9C5D-7E9F1A3B5C7D", "device_name": "build-mac-03", "serial_number": "C02ZK2EXMD6R", "queued": false,
+			"error": "this Mac is not enrolled"}]}`,
+	"POST /api/mdm/devices/{id}/renew-identity": `{"command": {"uuid": "3B5D7F9A-1C2E-4A6B-8D0F-2A4C6E8B1D3F", "udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E",
+		"request_type": "RenewIdentity", "params": {}, "has_pin": false, "state": "queued", "deliveries": 0,
+		"requested_by": "alice", "created_at": "2026-10-20T08:12:39Z", "updated_at": "2026-10-20T08:12:39Z", "error_chain": []},
+		"message": "Queued. The Mac keeps its current identity until it has used the new one."}`,
+	"DELETE /api/mdm/profiles/{id}": `{"deleted": true}`,
 
 	// enrollment-tokens
 	"GET /api/enrollment-tokens": `{"tokens": [{` + enrollTokenRecordFields + `, "usable": true}]}`,

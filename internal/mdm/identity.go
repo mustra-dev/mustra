@@ -52,8 +52,8 @@ type CA struct {
 }
 
 // identityValidity is how long a device identity lasts. A device whose
-// identity expires stops being able to check in and must re-enroll;
-// renewing it in place is listed as follow-up work (ToDo.md).
+// identity expires stops being able to check in and must re-enroll, so the
+// server replaces it before then (internal/server/mdm_renew.go).
 const identityValidity = 397 * 24 * time.Hour
 
 // NewCA creates an MDM CA, returned with its certificate and PKCS#8 key as

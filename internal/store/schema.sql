@@ -3482,6 +3482,14 @@ CREATE TABLE IF NOT EXISTS mdm_identities (
     revoked_at  TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_mdm_identities_udid ON mdm_identities (udid) WHERE udid <> '';
+-- renews is the identity a renewal was issued to replace. retire_at is when
+-- a replaced identity stops working: a little after the device used the new
+-- one, so a message it had already signed is not refused. base_url is the
+-- console URL the enrollment profile named; a device rejects an update that
+-- names another ('' for identities issued before it was recorded).
+ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS renews TEXT NOT NULL DEFAULT '';
+ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS retire_at TIMESTAMPTZ;
+ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS base_url TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS mdm_devices (
     udid             TEXT PRIMARY KEY,
@@ -3541,6 +3549,8 @@ CREATE TABLE IF NOT EXISTS mdm_commands (
 );
 CREATE INDEX IF NOT EXISTS idx_mdm_commands_udid ON mdm_commands (udid, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_mdm_commands_pending ON mdm_commands (udid, created_at) WHERE state IN ('queued', 'sent', 'not_now');
+-- Which version of a library profile an InstallProfile carried.
+ALTER TABLE mdm_commands ADD COLUMN IF NOT EXISTS profile_sha256 TEXT NOT NULL DEFAULT '';
 
 -- The profile library: configuration profiles InstallProfile sends. A
 -- profile can hold Wi-Fi passwords and certificates, so reading one takes
@@ -3559,6 +3569,30 @@ CREATE TABLE IF NOT EXISTS mdm_profiles (
     created_by    TEXT NOT NULL DEFAULT '',
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE mdm_profiles ADD COLUMN IF NOT EXISTS updated_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE mdm_profiles ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
+
+-- What happened to each library profile: who, when, and which settings
+-- changed by name. Neither a value nor an earlier version's content is
+-- kept, because either can be a password. payload_uuid is what a Mac that
+-- has that version reports ('' for a profile added before this table, until
+-- its content is read).
+CREATE TABLE IF NOT EXISTS mdm_profile_history (
+    id           BIGSERIAL PRIMARY KEY,
+    profile_id   TEXT NOT NULL,
+    at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actor        TEXT NOT NULL DEFAULT '',
+    action       TEXT NOT NULL, -- added | replaced | renamed | deleted
+    identifier   TEXT NOT NULL DEFAULT '',
+    payload_uuid TEXT NOT NULL DEFAULT '',
+    sha256       TEXT NOT NULL DEFAULT '',
+    changes      TEXT[] NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_mdm_profile_history_profile ON mdm_profile_history (profile_id, at DESC);
+CREATE INDEX IF NOT EXISTS idx_mdm_profile_history_identifier ON mdm_profile_history (identifier);
+INSERT INTO mdm_profile_history (profile_id, at, actor, action, identifier, sha256)
+SELECT p.id, p.created_at, p.created_by, 'added', p.identifier, p.sha256 FROM mdm_profiles p
+WHERE NOT EXISTS (SELECT 1 FROM mdm_profile_history h WHERE h.profile_id = p.id);
 
 -- Network surveys (Discover): opt-in, read-only identification probes
 -- (SNMP, IPP, Modbus 43/14, BACnet Who-Is, EtherNet/IP ListIdentity,

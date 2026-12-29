@@ -91,6 +91,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/mdm.CommandInfo": {
 		Doc: "CommandInfo describes one request type for the server and the console.",
 		Fields: map[string]string{
+			"Bulk":        "Bulk commands may be sent to several devices at once. It is set per command, so one added later stays one device at a time until somebody decides otherwise.",
 			"Destructive": "Destructive commands need a second person's approval every time, whatever approval policies say, and run on one device at a time.",
 			"NeedsPIN":    "NeedsPIN commands carry a six-digit PIN the server generates when the command is queued (after any approval), seals in the vault and shows only to someone allowed to read recovery secrets.",
 			"Query":       "Query commands only read; their responses are kept on the device.",
@@ -1900,6 +1901,26 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.mcpResponse": {
 		Doc: "mcpResponse is a JSON-RPC 2.0 response: a result or an error.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.mdmBulkRequest": {
+		Doc: "mdmBulkRequest is the body of POST /api/mdm/commands.",
+		Fields: map[string]string{
+			"GroupID":     "GroupID sends to the enrolled Macs in a computer group. A group that was deleted or holds no enrolled Mac is refused.",
+			"Identifier":  "Identifier is the PayloadIdentifier RemoveProfile removes, for a profile not in the library.",
+			"ProfileID":   "ProfileID names a library profile: the one InstallProfile installs, or the one whose identifier RemoveProfile removes.",
+			"RequestType": "RequestType is one of DeviceInformation, SecurityInfo, InstalledApplicationList, ProfileList, InstallProfile and RemoveProfile. Every other command is sent to one Mac at a time.",
+			"UDIDs":       "UDIDs are the Macs, at most 200. Either these or GroupID.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmBulkResponse": {
+		Doc: "mdmBulkResponse is what POST /api/mdm/commands answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmBulkResult": {
+		Doc: "mdmBulkResult is what happened for one Mac.",
+		Fields: map[string]string{
+			"CommandUUID": "CommandUUID is the queued command, in the Mac's command history.",
+			"Error":       "Error says why nothing was queued for this Mac.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mdmCancelResponse": {
 		Doc: "mdmCancelResponse is what POST /api/mdm/devices/{id}/commands/{command}/cancel answers.",
 	},
@@ -1948,6 +1969,29 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.mdmParkedResponse": {
 		Doc: "mdmParkedResponse is the 202 answer when a lock or erase waits for approval.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.mdmProfileHistoryResponse": {
+		Doc: "mdmProfileHistoryResponse is what GET /api/mdm/profiles/{id}/history answers.",
+		Fields: map[string]string{
+			"Changes": "Changes are the newest 200, newest first.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmProfileMac": {
+		Doc: "mdmProfileMac is one enrolled Mac a library profile concerns.",
+		Fields: map[string]string{
+			"ReportedAt":  "ReportedAt is when the Mac last sent its profile list; absent when it never has.",
+			"SentState":   "SentState is the state of the last install command for it, with when it was asked for and by whom.",
+			"Unconfirmed": "Unconfirmed says the profile was sent and no profile list since then has confirmed it.",
+			"Version":     "Version is what the Mac's last profile list says it has: current, older (an earlier version from this library), different (the same identifier, but no version this library has held), unknown (it is there, but its versions share one PayloadUUID and mustra did not install it) or none.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmProfileMacsResponse": {
+		Doc: "mdmProfileMacsResponse is what GET /api/mdm/profiles/{id}/macs answers.",
+		Fields: map[string]string{
+			"Macs":        "Macs are the enrolled Macs that have the profile or were sent it.",
+			"NotReported": "Without counts the enrolled Macs whose profile list lacks it and that were not sent it; NotReported those that never sent a list.",
+			"Without":     "Without counts the enrolled Macs whose profile list lacks it and that were not sent it; NotReported those that never sent a list.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mdmProfilesResponse": {
 		Doc: "mdmProfilesResponse is what GET /api/mdm/profiles answers.",
 	},
@@ -1965,6 +2009,13 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"P12":          "P12 is a base64 PKCS#12 file, as Keychain Access exports it.",
 			"ReplaceTopic": "ReplaceTopic accepts a certificate for a different topic while Macs are enrolled under the current one. Those Macs can no longer be pushed to and must enroll again.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmReplaceProfileRequest": {
+		Doc: "mdmReplaceProfileRequest is the body of PUT /api/mdm/profiles/{id}.",
+		Fields: map[string]string{
+			"Content": "Content is the new .mobileconfig, signed or not, base64. It must have the same PayloadIdentifier. Leave it out to rename only.",
+			"Name":    "Name is the library's new name for it; unchanged when empty.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmRevokeResponse": {
@@ -3931,7 +3982,8 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.MDMDevice": {
 		Doc: "MDMDevice is an enrolled (or formerly enrolled) device.",
 		Fields: map[string]string{
-			"PendingCommands": "PendingCommands counts commands still waiting for the device.",
+			"IdentityExpiresAt": "IdentityExpiresAt is when the certificate the Mac signs its messages with runs out; past it the Mac must enroll again.",
+			"PendingCommands":   "PendingCommands counts commands still waiting for the device.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.MDMEnrollToken": {
@@ -3939,6 +3991,17 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.MDMProfile": {
 		Doc: "MDMProfile is a library profile. Content is loaded only by GetMDMProfile.",
+		Fields: map[string]string{
+			"UpdatedAt": "UpdatedBy and UpdatedAt are who last replaced or renamed it, and when.",
+			"UpdatedBy": "UpdatedBy and UpdatedAt are who last replaced or renamed it, and when.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.MDMProfileChange": {
+		Doc: "MDMProfileChange is one entry of a library profile's history.",
+		Fields: map[string]string{
+			"Action":  "Action is added, replaced, renamed or deleted.",
+			"Changes": "Changes names what differs from the version before: payload types and setting names, never a setting's value.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.MaintenanceWindow": {
 		Fields: map[string]string{

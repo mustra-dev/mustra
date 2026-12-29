@@ -6,6 +6,8 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -19,6 +21,11 @@ import (
 // avoids re-enrolling every Mac when a later command needs another,
 // since a right cannot be added to an installed enrollment.
 const AccessRightsAll = 8191
+
+// EnrollmentIdentifier is the enrollment profile's PayloadIdentifier, the
+// same on every one this server makes: installing another replaces it, and
+// removing it unenrolls the Mac.
+const EnrollmentIdentifier = "com.mustra.mdm.enrollment"
 
 // EnrollmentOptions describe one enrollment profile.
 type EnrollmentOptions struct {
@@ -53,7 +60,7 @@ func EnrollmentProfile(o EnrollmentOptions) ([]byte, error) {
 		return nil, errors.New("the push topic must start with com.apple.mgmt.")
 	}
 	if o.Identifier == "" {
-		o.Identifier = "com.mustra.mdm.enrollment"
+		o.Identifier = EnrollmentIdentifier
 	}
 	org := o.Organization
 	if org == "" {
@@ -122,6 +129,9 @@ type ProfileInfo struct {
 	Description  string   `json:"description,omitempty"`
 	PayloadTypes []string `json:"payload_types"`
 	Signed       bool     `json:"signed"`
+	// UUID is the profile's PayloadUUID, which a Mac reports back in
+	// ProfileList: how one version of a profile is told from another.
+	UUID string `json:"uuid,omitempty"`
 }
 
 // MaxProfileBytes bounds a library profile. Profiles carrying certificates
@@ -138,24 +148,14 @@ func ParseProfile(data []byte) (*ProfileInfo, error) {
 	if len(data) > MaxProfileBytes {
 		return nil, fmt.Errorf("profile larger than %d bytes", MaxProfileBytes)
 	}
-	content, signed := data, false
-	trimmed := bytes.TrimSpace(data)
-	if !bytes.HasPrefix(trimmed, []byte("<?xml")) && !bytes.HasPrefix(trimmed, []byte("<plist")) && !bytes.HasPrefix(data, []byte("bplist")) {
-		p7, err := pkcs7.Parse(data)
-		if err != nil {
-			return nil, errors.New("not a property list or a signed profile")
-		}
-		if len(p7.Content) == 0 {
-			return nil, errors.New("the signed profile has no content")
-		}
-		if err := p7.Verify(); err != nil {
-			return nil, errors.New("the profile's signature does not verify")
-		}
-		content, signed = p7.Content, true
+	content, signed, err := profileContent(data)
+	if err != nil {
+		return nil, err
 	}
 	var top struct {
 		PayloadType         string           `plist:"PayloadType"`
 		PayloadIdentifier   string           `plist:"PayloadIdentifier"`
+		PayloadUUID         string           `plist:"PayloadUUID"`
 		PayloadDisplayName  string           `plist:"PayloadDisplayName"`
 		PayloadOrganization string           `plist:"PayloadOrganization"`
 		PayloadDescription  string           `plist:"PayloadDescription"`
@@ -170,8 +170,12 @@ func ParseProfile(data []byte) (*ProfileInfo, error) {
 	if !validIdentifier(top.PayloadIdentifier) {
 		return nil, errors.New("the profile has no usable PayloadIdentifier")
 	}
+	if top.PayloadIdentifier == EnrollmentIdentifier {
+		// Installing it would replace the enrollment itself.
+		return nil, errors.New("the profile uses the identifier of mustra's own enrollment profile")
+	}
 	info := &ProfileInfo{Identifier: top.PayloadIdentifier, DisplayName: top.PayloadDisplayName,
-		Organization: top.PayloadOrganization, Description: top.PayloadDescription, Signed: signed}
+		Organization: top.PayloadOrganization, Description: top.PayloadDescription, Signed: signed, UUID: top.PayloadUUID}
 	for _, p := range top.PayloadContent {
 		t, _ := p["PayloadType"].(string)
 		if t == "com.apple.mdm" {
@@ -187,4 +191,148 @@ func ParseProfile(data []byte) (*ProfileInfo, error) {
 		info.DisplayName = info.Identifier
 	}
 	return info, nil
+}
+
+// profileContent returns a profile's property list, taken out of its
+// signature when it has one.
+func profileContent(data []byte) (content []byte, signed bool, err error) {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.HasPrefix(trimmed, []byte("<?xml")) || bytes.HasPrefix(trimmed, []byte("<plist")) || bytes.HasPrefix(data, []byte("bplist")) {
+		return data, false, nil
+	}
+	p7, err := pkcs7.Parse(data)
+	if err != nil {
+		return nil, false, errors.New("not a property list or a signed profile")
+	}
+	if len(p7.Content) == 0 {
+		return nil, false, errors.New("the signed profile has no content")
+	}
+	if err := p7.Verify(); err != nil {
+		return nil, false, errors.New("the profile's signature does not verify")
+	}
+	return p7.Content, true, nil
+}
+
+// maxChangedKeys bounds the setting names one payload's change lists.
+const maxChangedKeys = 20
+
+// ProfileChanges says what differs between two versions of a profile, for
+// its change history. It names payload types and the settings directly in
+// them, never a value: a profile holds Wi-Fi passwords and private keys,
+// and which setting is a secret cannot be known for every payload type.
+func ProfileChanges(before, after []byte) ([]string, error) {
+	a, aSigned, err := decodeProfile(before)
+	if err != nil {
+		return nil, err
+	}
+	b, bSigned, err := decodeProfile(after)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	if keys := changedKeys(a, b); keys != "" {
+		out = append(out, "Profile: "+keys)
+	}
+	pa, orderA := payloadsByKey(a)
+	pb, orderB := payloadsByKey(b)
+	for _, k := range orderB {
+		old, ok := pa[k]
+		if !ok {
+			out = append(out, "Added payload "+payloadType(pb[k]))
+		} else if keys := changedKeys(old, pb[k]); keys != "" {
+			out = append(out, payloadType(pb[k])+": "+keys)
+		}
+	}
+	for _, k := range orderA {
+		if _, ok := pb[k]; !ok {
+			out = append(out, "Removed payload "+payloadType(pa[k]))
+		}
+	}
+	if aSigned != bSigned {
+		out = append(out, map[bool]string{true: "Now signed", false: "No longer signed"}[bSigned])
+	}
+	if len(out) == 0 {
+		out = append(out, "No setting changed")
+	}
+	return out, nil
+}
+
+func decodeProfile(data []byte) (map[string]any, bool, error) {
+	content, signed, err := profileContent(data)
+	if err != nil {
+		return nil, false, err
+	}
+	var top map[string]any
+	if err := Decode(content, &top); err != nil {
+		return nil, false, err
+	}
+	return top, signed, nil
+}
+
+// payloadsByKey indexes a profile's payloads by what stays the same from
+// one version to the next: type and identifier, and a count for repeats.
+func payloadsByKey(top map[string]any) (map[string]payload, []string) {
+	out, order := map[string]payload{}, []string{}
+	list, _ := top["PayloadContent"].([]any)
+	for _, e := range list {
+		p, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		id, _ := p["PayloadIdentifier"].(string)
+		base := payloadType(p) + "\x00" + id
+		k := base
+		for n := 2; out[k] != nil; n++ {
+			k = fmt.Sprintf("%s\x00%d", base, n)
+		}
+		out[k] = p
+		order = append(order, k)
+	}
+	return out, order
+}
+
+func payloadType(p payload) string {
+	if t, _ := p["PayloadType"].(string); t != "" {
+		return t
+	}
+	return "of unknown type"
+}
+
+// changedKeys names the keys that were added, removed or changed, sorted;
+// "" when none were. The payload UUID is left out, as tools make a new one
+// on every export, and so are the payloads, compared one by one.
+func changedKeys(a, b map[string]any) string {
+	var added, removed, changed []string
+	for k, v := range b {
+		old, ok := a[k]
+		switch {
+		case k == "PayloadUUID", k == "PayloadContent" && b["PayloadType"] == "Configuration":
+		case !ok:
+			added = append(added, k)
+		case !reflect.DeepEqual(old, v):
+			changed = append(changed, k)
+		}
+	}
+	for k := range a {
+		if _, ok := b[k]; !ok && k != "PayloadUUID" {
+			removed = append(removed, k)
+		}
+	}
+	var parts []string
+	for _, c := range []struct {
+		verb string
+		keys []string
+	}{{"changed", changed}, {"added", added}, {"removed", removed}} {
+		if len(c.keys) == 0 {
+			continue
+		}
+		slices.Sort(c.keys)
+		more := ""
+		if len(c.keys) > maxChangedKeys {
+			more = fmt.Sprintf(" and %d more", len(c.keys)-maxChangedKeys)
+			c.keys = c.keys[:maxChangedKeys]
+		}
+		parts = append(parts, c.verb+" "+strings.Join(c.keys, ", ")+more)
+	}
+	return strings.Join(parts, "; ")
 }
