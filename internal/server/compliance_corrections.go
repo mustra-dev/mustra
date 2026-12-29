@@ -207,6 +207,22 @@ type saveComplianceCorrectionRequest struct {
 	Reason    string   `json:"reason" api:"required"`
 }
 
+// mayAuthorRules reports whether the caller may write rules that run
+// wherever a benchmark is scanned. That is every endpoint it was written
+// for, on a schedule too, so it takes management rights over all of them.
+func (s *Server) mayAuthorRules(w http.ResponseWriter, r *http.Request) bool {
+	scope, err := s.endpointScope(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return false
+	}
+	if scope != nil {
+		http.Error(w, "a benchmark's rules run on every endpoint it is scanned on, and your management rights cover only some", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
 // correctedRules checks the rules of a correction and trims them.
 func correctedRules(rules []string, platform string) ([]string, error) {
 	var out []string
@@ -237,6 +253,9 @@ func correctedRules(rules []string, platform string) ([]string, error) {
 
 // PUT /api/compliance/policies/{id}/checks/{check}/correction
 func (s *Server) handleSaveComplianceCorrection(w http.ResponseWriter, r *http.Request) {
+	if !s.mayAuthorRules(w, r) {
+		return
+	}
 	var body saveComplianceCorrectionRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<19)).Decode(&body); err != nil {
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
@@ -292,6 +311,9 @@ func (s *Server) handleSaveComplianceCorrection(w http.ResponseWriter, r *http.R
 
 // DELETE /api/compliance/policies/{id}/checks/{check}/correction
 func (s *Server) handleDeleteComplianceCorrection(w http.ResponseWriter, r *http.Request) {
+	if !s.mayAuthorRules(w, r) {
+		return
+	}
 	c, err := s.store.DeleteComplianceCorrection(r.Context(), r.PathValue("id"), r.PathValue("check"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

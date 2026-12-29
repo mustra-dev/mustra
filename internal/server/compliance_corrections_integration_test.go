@@ -66,6 +66,9 @@ func TestCorrectedChecksReplaceTheBenchmarksRules(t *testing.T) {
 	if w := call(patcher, put, "7", good); w.Code != 403 {
 		t.Fatalf("without deploy.manage: %d", w.Code)
 	}
+	if w := call(f.scopedUser(f.staticGroup(f.agent), auth.PermFleetRead, auth.PermDeployManage), put, "7", good); w.Code != 403 {
+		t.Fatalf("with rights over one group only: %d", w.Code)
+	}
 	for body, want := range map[string]string{
 		`{"rules":["f:/etc/right"]}`:                         "reason",
 		`{"rules":[" "],"reason":"x"}`:                       "at least one rule",

@@ -312,8 +312,8 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/compliance/exceptions":                                {Body: createComplianceExceptionRequest{}, Resp: store.ComplianceException{}, Errors: []int{400, 500}},
 	"GET /api/compliance/corrections":                                {Resp: listComplianceCorrectionsResponse{}, Errors: []int{500}},
 	"GET /api/compliance/policies/{id}/checks/{check}":               {Resp: benchmarkCheckResponse{}, Errors: []int{404, 500}},
-	"PUT /api/compliance/policies/{id}/checks/{check}/correction":    {Body: saveComplianceCorrectionRequest{}, Resp: correctionView{}, Errors: []int{400, 404, 500}},
-	"DELETE /api/compliance/policies/{id}/checks/{check}/correction": {Status: 204, Errors: []int{404, 500}},
+	"PUT /api/compliance/policies/{id}/checks/{check}/correction":    {Body: saveComplianceCorrectionRequest{}, Resp: correctionView{}, Errors: []int{400, 403, 404, 500}},
+	"DELETE /api/compliance/policies/{id}/checks/{check}/correction": {Status: 204, Errors: []int{403, 404, 500}},
 	"DELETE /api/compliance/exceptions/{id}":                         {Status: 204, Errors: []int{404, 500}},
 	"POST /api/compliance/import": {
 		Raw: "application/yaml",

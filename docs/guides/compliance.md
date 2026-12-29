@@ -45,7 +45,7 @@ Some failures are deliberate, such as a kiosk that must auto-login.
 
 ## Correct a check that is wrong
 
-Some published rules can never pass, for example because they read a file your distribution keeps elsewhere. An exception would only hide that. Correct the rule instead. This needs **Deploy software and run actions** (`deploy.manage`), because a rule can run a command on the endpoint.
+Some published rules can never pass, for example because they read a file your distribution keeps elsewhere. An exception would only hide that. Correct the rule instead. This needs **Deploy software and run actions** (`deploy.manage`), because a rule can run a command on the endpoint, and management rights over the whole fleet, because the benchmark runs on every endpoint it matches.
 
 1. Under **Findings**, choose **correct rule** beside the check.
 2. Change the rules, one on each line, and choose when the check passes: every rule holds, at least one does, or none does.
