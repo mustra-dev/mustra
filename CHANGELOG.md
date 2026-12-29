@@ -4,6 +4,30 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+Server and agents. Update the server first; an older agent keeps working, and what needs the new one says so.
+`nats.conf` does not change. The server updates its database itself on start.
+
+### Added
+- **Enforce: Windows Update policy.** Hold Windows' own automatic updates at a Windows version and leave drivers
+  out of them, so that they follow the same choices as your patch lists. Those bind only mustra's own runs.
+- **Enforce: Linux Firewall in every firewalld zone.** *Every zone in use* holds each zone that has an interface
+  or a source, not only the default one. The zones Docker, libvirt and Podman use for their own networks are left
+  alone.
+- **Benchmark exceptions for one benchmark.** An exception covers every benchmark with a check of that title, as
+  before, or only the one you choose.
+- **Network surveys name BACnet devices.** After a device answers, the endpoint reads its name, vendor, model
+  and firmware. Nothing else is read and nothing is written. Needs the new agent.
+
+### Changed
+- **A message that arrives twice is counted once.** When the broker delivers events again, because the server
+  restarted or an answer got lost, signals, Sigma rules, YARA scans and the event lists no longer count them a
+  second time. A finding and the events it came from are now saved together or not at all.
+- **Quarantine recognises the broker's own machine behind another address.** An endpoint that runs mustra's
+  message broker, but reaches it through a public address or a proxy, now refuses to be quarantined too. Needs
+  the new agent.
+
 ## 1.16.0 — 2026-12-29
 
 Server 1.16.0 and agents 1.11.0. Update the server first, then agents when it suits you; each item says what

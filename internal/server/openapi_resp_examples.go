@@ -4389,6 +4389,13 @@ var respExamples = map[string]string{
 				"defaults": {"min_length": 14, "complexity": true, "history": 24, "max_age_days": 365, "min_age_days": 1, "lockout_threshold": 10, "lockout_minutes": 15, "lockout_reset_minutes": 15, "audit": {"account_lockout": "failure", "audit_policy_change": "success", "credential_validation": "both", "logon": "both", "process_creation": "success", "security_group_management": "success", "special_logon": "success", "user_account_management": "both"}}
 			},
 			{
+				"kind": "windows_update",
+				"label": "Windows Update",
+				"os": "windows",
+				"description": "Which Windows version Windows' own automatic updates may go to, and whether they include drivers, so that they follow the same choices as your patch lists. Group Policy or an MDM that sets the same wins.",
+				"defaults": {"feature_updates": "hold", "version": "24H2", "drivers": "exclude"}
+			},
+			{
 				"kind": "browser_extensions_windows",
 				"label": "Browser extensions (Windows)",
 				"os": "windows",

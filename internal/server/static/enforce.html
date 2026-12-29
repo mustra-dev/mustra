@@ -876,6 +876,11 @@ function renderKindForm() {
       <p class="hint">Leave a number blank to leave it out of the policy. A stricter value already on the endpoint passes. These rules cover local accounts; a domain controller reads unknown and is never changed.</p>
       <h4 class="u-fs-12 u-c-text-muted u-m-12-0-6">Audit events</h4>
       <div class="form-grid">${auditSubcategories.map(a => kindField(a.label, sel("audit." + a.id, c.audit[a.id] || "", [["", "not checked"], ["success", "success"], ["failure", "failure"], ["both", "success and failure"], ["none", "no auditing"]]))).join("")}</div>`;
+  } else if (draftKind === "windows_update") {
+    const held = c.feature_updates === "hold";
+    html += `<div class="form-grid u-ai-end">${kindField("Feature updates", sel("feature_updates", c.feature_updates || "", [["hold", "hold at a version"], ["any", "must not be held"], ["", "not checked"]]))}${held ? kindField("Windows version", `<input data-k="version" value="${escapeHtml(c.version || "")}" placeholder="24H2" spellcheck="false">`) : ""}${kindField("Drivers", sel("drivers", c.drivers || "", [["exclude", "leave out"], ["include", "include"], ["", "not checked"]]))}</div>
+      ${held ? `<div class="scope-note">Windows Update also takes machines on an older release up to this version. Use the version of the hold in your patch lists.</div>` : ""}
+      <p class="hint">For machines where Windows installs updates by itself, next to mustra's patch jobs. Windows 10 is held at 22H2, its last release, when the version is a later one. Windows ends a hold some weeks after the version goes out of support. Windows Home follows neither setting, and Windows Server has no feature updates to hold: both read unknown and are never changed. Deleting the policy does not undo it; to end a hold, choose "must not be held".</p>`;
   } else if (draftKind === "browser_extensions_windows" || draftKind === "browser_extensions_linux") {
     if (!Array.isArray(c.extensions)) c.extensions = [];
     const browsers = [["chrome", "Chrome"], ["edge", "Edge"]].concat(draftKind === "browser_extensions_linux" ? [["chromium", "Chromium"]] : []);
@@ -909,6 +914,7 @@ function renderKindForm() {
     if (el.dataset.k === "allow_ssh") { renderKindForm(); return; }
     // Zones are firewalld's only.
     if (draftKind === "linux_firewall" && el.dataset.k === "backend") { renderKindForm(); return; }
+    if (draftKind === "windows_update" && el.dataset.k === "feature_updates") { renderKindForm(); return; }
     // The lockout times mean nothing without the lockout.
     if (el.dataset.k === "lockout_threshold") { renderKindForm(); return; }
     // The diff warning comes and goes with the box.

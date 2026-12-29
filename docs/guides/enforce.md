@@ -20,7 +20,7 @@ Hold a setting in place: check it on a timer, and put it back when it drifts. Fo
 
 1. Open **Enforce → Policies**, then **New policy**.
 2. Choose the platform and the computer group it applies to.
-3. Choose **Add a setting**. Either pick a ready-made kind (**Windows Firewall**, **BitLocker**, **Microsoft Defender**, **AppLocker**, **Windows accounts and audit** or **Browser extensions** for Windows, **Linux Firewall**, **Browser extensions** or **Ansible playbook** for Linux) and its options, or write your own:
+3. Choose **Add a setting**. Either pick a ready-made kind (**Windows Firewall**, **BitLocker**, **Microsoft Defender**, **AppLocker**, **Windows accounts and audit**, **Windows Update** or **Browser extensions** for Windows, **Linux Firewall**, **Browser extensions** or **Ansible playbook** for Linux) and its options, or write your own:
    - **Rules** that decide whether the setting holds, in the same format Comply uses. For example `c:systemctl is-active ufw -> r:^active` runs a command and matches its output.
    - A **Fix** command per platform. Leave it empty to only report drift.
    - Or start from a benchmark check in Comply (**Findings → create Enforce setting**). Its rules become the setting's test and you write the fix. See [Compliance](compliance.md#fix-failures-automatically).
