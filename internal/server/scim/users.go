@@ -157,12 +157,21 @@ func (s *Server) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	ops, err := req.changes(userSchemaPrefix)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	var lastUser *store.User
-	for _, op := range req.Operations {
+	for _, op := range ops {
 		switch op.Path {
 		case "active":
-			active, _ := op.Value.(bool)
+			active, ok := boolValue(op.Value)
+			if !ok || op.Op == "remove" {
+				writeError(w, http.StatusBadRequest, "active must be set to true or false")
+				return
+			}
 			u, err := s.store.SetUserActive(r.Context(), id, active)
 			if err != nil {
 				s.logger.Error("scim patch user active failed", "error", err)

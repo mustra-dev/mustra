@@ -89,13 +89,22 @@ func cleanEUNButtons(m store.EUNMessage) ([]proto.EUNButton, error) {
 	return out, nil
 }
 
+// withoutShell takes the command substitution out of text an endpoint shows as
+// a notification. Agents before 1.19.0 on macOS and Linux put it into a root
+// shell's script, where $(...) and backticks run. It is sent to newer agents
+// the same way: the text stays readable, and it cannot depend on which version
+// an endpoint last reported.
+func withoutShell(s string) string {
+	return strings.NewReplacer("`", "'", "$(", "$ (").Replace(s)
+}
+
 // eunToProto is the one place a stored message becomes a wire notification.
 // It was written twice, in the send handler and in the playbook step, and a
 // field added to one of them reached endpoints from one path and not the
 // other.
 func eunToProto(msg store.EUNMessage) proto.EndUserNotification {
 	return proto.EndUserNotification{
-		ID: msg.ID, Kind: msg.Kind, Title: msg.Title, Body: msg.Body,
+		ID: msg.ID, Kind: msg.Kind, Title: withoutShell(msg.Title), Body: withoutShell(msg.Body),
 		Deadline: msg.DeadlineAt, AllowPostpone: msg.AllowPostpone,
 		CountdownMinutes: msg.CountdownMinutes, GentleMinutes: msg.GentleMinutes,
 		PostponeMinutes: msg.PostponeMinutes, Buttons: msg.Buttons,

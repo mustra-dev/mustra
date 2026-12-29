@@ -7,7 +7,11 @@
 // shapes real IdP provisioning clients actually send are handled).
 package scim
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 const (
 	schemaUser          = "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -86,4 +90,65 @@ type patchOperation struct {
 	Op    string `json:"op"`
 	Path  string `json:"path"`
 	Value any    `json:"value"`
+}
+
+const (
+	userSchemaPrefix  = "urn:ietf:params:scim:schemas:core:2.0:user:"
+	groupSchemaPrefix = "urn:ietf:params:scim:schemas:core:2.0:group:"
+)
+
+// changes returns the operations with op and path in the one spelling the
+// handlers read. Neither has a letter case in SCIM (RFC 7643, 2.1; Entra ID
+// sends "Remove"), the path may carry the schema's URN, and without a path the
+// value holds the attributes (RFC 7644, 3.5.2). An operation read as unknown
+// for any of these was skipped and answered with success, so a person taken
+// out of a group or deactivated at the identity provider kept their access.
+func (p patchOp) changes(schemaPrefix string) ([]patchOperation, error) {
+	path := func(s string) string {
+		s = strings.TrimSpace(s)
+		if len(s) > len(schemaPrefix) && strings.EqualFold(s[:len(schemaPrefix)], schemaPrefix) {
+			s = s[len(schemaPrefix):]
+		}
+		for _, known := range []string{"active", "members", "displayName"} {
+			if strings.EqualFold(s, known) {
+				return known
+			}
+		}
+		return s
+	}
+	var out []patchOperation
+	for _, op := range p.Operations {
+		op.Op = strings.ToLower(strings.TrimSpace(op.Op))
+		if op.Op != "add" && op.Op != "remove" && op.Op != "replace" {
+			return nil, fmt.Errorf("unknown op %q", op.Op)
+		}
+		if op.Path = path(op.Path); op.Path != "" {
+			out = append(out, op)
+			continue
+		}
+		attrs, ok := op.Value.(map[string]any)
+		if !ok || op.Op == "remove" {
+			return nil, fmt.Errorf("%s needs a path", op.Op)
+		}
+		for name, v := range attrs {
+			out = append(out, patchOperation{Op: op.Op, Path: path(name), Value: v})
+		}
+	}
+	return out, nil
+}
+
+// boolValue reads a boolean, which Entra ID also sends as text.
+func boolValue(v any) (value, ok bool) {
+	switch v := v.(type) {
+	case bool:
+		return v, true
+	case string:
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "true":
+			return true, true
+		case "false":
+			return false, true
+		}
+	}
+	return false, false
 }

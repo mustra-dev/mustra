@@ -164,13 +164,6 @@ func consoleUserID() string {
 	return uid
 }
 
-// appleScriptString quotes a Go string as an AppleScript literal. The text
-// includes a filesystem path, and a stray quote would turn a notification
-// into a syntax error nobody would ever see.
-func appleScriptString(s string) string {
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
-}
-
 // mdmEnrollFile holds the MDM enrollment page the console offers, written by
 // install.sh beside the agent; absent when the offer is off.
 const mdmEnrollFile = "mdm-enroll.url"

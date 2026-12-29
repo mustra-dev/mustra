@@ -7,6 +7,15 @@ rather than a page that can drift from it.
 ## Unreleased
 
 ### Security
+- **Text of a notification can no longer run commands on macOS and Linux.** The agent put the title and message of an
+  end-user notification into a root shell's script, where `$(...)` and backticks run. Reveal's *Notify* fills in the
+  path of the file it found, so somebody with an ordinary account on an endpoint could choose a file name that runs as
+  root once an operator sends the notification. Agent 1.19.0 fixes it, and an updated server already takes such text
+  apart for older agents. Update the server first, then the agents.
+- **What an identity provider takes away over SCIM is taken away.** Removals and deactivations written in another
+  accepted form, such as Entra ID's `Remove` and `"False"`, a list of members to replace, or an operation without a path,
+  were ignored and answered with success, so people kept their access. What mustra cannot read is now refused, so the
+  identity provider reports it. Run a full sync there once after the update.
 - **Importing a benchmark needs *Deploy software and run actions***, and management rights over the whole
   fleet. Its rules can run commands as root or SYSTEM, and *Manage patches* was enough before. Give the
   permission to anyone who imports benchmarks and is not an administrator.

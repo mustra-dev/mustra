@@ -1,9 +1,11 @@
 package scim
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"strings"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -143,10 +145,10 @@ func (s *Server) handleReplaceGroup(w http.ResponseWriter, r *http.Request) {
 
 var memberRemoveFilterRE = regexp.MustCompile(`(?i)^members\[value eq "([^"]+)"\]$`)
 
-// handlePatchGroup handles what real IdP group-sync clients send:
-// {"op":"add","path":"members","value":[{"value":"<user-id>"}, ...]} and
+// handlePatchGroup handles what real IdP group-sync clients send: add, remove
+// and replace of members with a list of {"value":"<user-id>"}, and
 // {"op":"remove","path":"members[value eq \"<user-id>\"]"} (a single
-// member's removal, addressed via a filter expression in the path itself —
+// member's removal, addressed via a filter expression in the path itself:
 // the one SCIM PATCH path-filter shape implemented here).
 func (s *Server) handlePatchGroup(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSCIMGroup(w, r) {
@@ -159,35 +161,36 @@ func (s *Server) handlePatchGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 
-	for _, op := range req.Operations {
+	ops, err := req.changes(groupSchemaPrefix)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	for _, op := range ops {
 		switch {
-		case op.Path == "members" && op.Op == "add":
-			for _, uid := range s.scimMembers(r.Context(), extractMemberValues(op.Value)) {
-				if err := s.store.AddGroupMember(r.Context(), id, uid); err != nil {
-					s.logger.Error("scim add group member failed", "error", err)
+		case strings.HasPrefix(strings.ToLower(op.Path), "members"):
+			ids, all := extractMemberValues(op.Value)
+			switch m := memberRemoveFilterRE.FindStringSubmatch(op.Path); {
+			case m != nil && op.Op == "remove":
+				ids = []string{m[1]}
+			case op.Path == "members" && op.Op == "remove" && op.Value == nil:
+				if ids, err = s.store.ListGroupMemberIDs(r.Context(), id); err != nil {
+					s.logger.Error("scim list group members failed", "error", err)
 					writeError(w, http.StatusInternalServerError, "internal error")
 					return
 				}
+			case op.Path != "members" || !all:
+				// Refused, not skipped: what cannot be read may be the
+				// removal of somebody's access.
+				writeError(w, http.StatusBadRequest, "unsupported change of members")
+				return
 			}
-		case op.Path == "members" && op.Op == "remove":
-			for _, uid := range extractMemberValues(op.Value) {
-				if err := s.store.RemoveGroupMember(r.Context(), id, uid); err != nil {
-					s.logger.Error("scim remove group member failed", "error", err)
-					writeError(w, http.StatusInternalServerError, "internal error")
-					return
-				}
+			if err := s.changeMembers(r.Context(), id, op.Op, ids); err != nil {
+				s.logger.Error("scim change group members failed", "op", op.Op, "error", err)
+				writeError(w, http.StatusInternalServerError, "internal error")
+				return
 			}
-		case op.Op == "remove":
-			if m := memberRemoveFilterRE.FindStringSubmatch(op.Path); m != nil {
-				if err := s.store.RemoveGroupMember(r.Context(), id, m[1]); err != nil {
-					s.logger.Error("scim remove group member (filter path) failed", "error", err)
-					writeError(w, http.StatusInternalServerError, "internal error")
-					return
-				}
-			} else {
-				s.logger.Debug("scim patch group: unsupported path ignored", "path", op.Path)
-			}
-		case op.Path == "displayName":
+		case op.Path == "displayName" && op.Op != "remove":
 			if name, ok := op.Value.(string); ok {
 				if _, err := s.store.RenameGroup(r.Context(), id, name); err != nil {
 					s.logger.Error("scim rename group failed", "error", err)
@@ -224,23 +227,40 @@ func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// extractMemberValues pulls user IDs out of a PATCH op's value, which per
-// spec is an array of {"value": "<id>"} objects but arrives here as
-// unmarshaled JSON (any), so it needs a type-switch rather than a struct.
-func extractMemberValues(v any) []string {
+func (s *Server) changeMembers(ctx context.Context, groupID, op string, ids []string) error {
+	switch op {
+	case "replace":
+		return s.store.ReplaceGroupMembers(ctx, groupID, s.scimMembers(ctx, ids))
+	case "add":
+		for _, uid := range s.scimMembers(ctx, ids) {
+			if err := s.store.AddGroupMember(ctx, groupID, uid); err != nil {
+				return err
+			}
+		}
+	case "remove":
+		for _, uid := range ids {
+			if err := s.store.RemoveGroupMember(ctx, groupID, uid); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// extractMemberValues reads the user IDs of a members value, a list or a single
+// entry, and reports whether all of it could be read.
+func extractMemberValues(v any) (ids []string, all bool) {
 	arr, ok := v.([]any)
 	if !ok {
-		return nil
+		arr = []any{v}
 	}
-	var out []string
 	for _, item := range arr {
-		obj, ok := item.(map[string]any)
-		if !ok {
-			continue
+		obj, _ := item.(map[string]any)
+		id, _ := obj["value"].(string)
+		if id == "" {
+			return nil, false
 		}
-		if id, ok := obj["value"].(string); ok && id != "" {
-			out = append(out, id)
-		}
+		ids = append(ids, id)
 	}
-	return out
+	return ids, true
 }
