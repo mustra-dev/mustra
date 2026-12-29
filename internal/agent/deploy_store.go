@@ -25,6 +25,10 @@ type deployState struct {
 	Cancel               bool            `json:"cancel"`
 	RebootAt             uint64          `json:"reboot_at,omitempty"`
 	Updated              time.Time       `json:"updated"`
+	// Waiting is the wait last reported, and WaitingAt when: a waiting job is
+	// tried again every few seconds.
+	Waiting   string    `json:"waiting,omitempty"`
+	WaitingAt time.Time `json:"waiting_at,omitempty"`
 }
 
 func (s *Store) acceptDeploy(j proto.DeployJob) error {

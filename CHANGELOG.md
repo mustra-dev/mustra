@@ -4,6 +4,34 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+Update the server first, then agents when it suits you; each item says what needs agent 1.17.0. An older agent keeps
+working. `nats.conf` and the database do not change.
+
+### Fixed
+- **Deploy now with no endpoint ticked deploys to nobody.** In a package's panel under **Software**, it went to every
+  endpoint that could take the package. That also happened when you came from an Interact result and none of the chosen
+  endpoints needed it. The panel now asks you to tick some.
+- **Rollouts reach every endpoint of their target.** Rings by percentage were each rounded down, so with rings of 33, 33
+  and 34 % one endpoint of ten was never deployed to, and the rollout still said completed.
+- **Software deployments waiting for their turn are no longer closed early.** One that was held for a later ring, queued
+  for an endpoint that was off, or waiting for a user or a restart was marked **interrupted** when the agent restarted,
+  or **timed out** after a day. It still ran later, but its rollout had already halted or moved on without it.
+- **Deployments go out in the order you asked for them.** An endpoint that came back online got the newest first, so an
+  install followed by a removal could end with the software installed. With more than 1,000 deployments open, the oldest
+  were never sent, cancelled or expired.
+- **One endpoint no longer stops a scheduled deployment for all.** When an endpoint cannot take it, for example because
+  another package there needs the one being removed, the schedule leaves it out, and a notification and the audit log say
+  which and why.
+- **Deployments to an endpoint you removed are closed** as cancelled. They stayed open for ever, and the run never
+  finished.
+- **A deployment that waits says so once** (agent 1.17.0). Waiting for a user, a restart or a download was logged every
+  three seconds, which filled the deployment's log and pushed out the installer's own output. It is now repeated only
+  once an hour.
+- **Software on Fedora, RHEL and Arch endpoints that have `dpkg` installed** is listed (agent 1.17.0). The agent asked
+  `dpkg` first, took its empty answer, and reported no software at all.
+
 ## 1.21.0 — 2026-12-29
 
 Server 1.21.0 and agents 1.16.0. Update the server first, then agents when it suits you; each item says what

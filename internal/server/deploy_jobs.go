@@ -721,89 +721,109 @@ func (s *Server) deployDispatchLoop(ctx context.Context) {
 			s.maintainDeployLogs(ctx)
 			lastMaintenance = time.Now()
 		}
-		jobs, e := s.store.ListDeployJobs(ctx, true, "")
+		s.dispatchDeployJobs(ctx)
+	}
+}
+
+// dispatchDeployJobs takes every deployment that is not over one step on.
+func (s *Server) dispatchDeployJobs(ctx context.Context) {
+	silent := map[string]bool{} // endpoints that did not answer in this pass
+	if e := s.store.EachActiveDeployJob(ctx, func(record store.DeployJobRecord) error {
+		s.dispatchDeployJob(ctx, record, silent)
+		return ctx.Err()
+	}); e != nil && ctx.Err() == nil {
+		s.logger.Warn("read deployment queue", "error", e)
+	}
+}
+
+func (s *Server) dispatchDeployJob(ctx context.Context, record store.DeployJobRecord, silent map[string]bool) {
+	j := record.Job
+	end := func(status, detail string) {
+		_ = s.store.UpdateDeployJob(ctx, j.ID, j.AgentID, status, detail)
+		_ = s.store.FinishAgentAction(ctx, j.AgentID, j.ID, status, detail)
+		s.notifyRunFinished(ctx, j.RunID)
+	}
+	if record.EndpointGone {
+		end("cancelled", "The endpoint was removed from the inventory")
+		return
+	}
+	// A held job only leaves here cancelled: its expiry starts counting
+	// when its ring releases it.
+	if record.CancelRequested && (record.Status == "queued" || record.Status == "held") ||
+		record.Status == "queued" && !j.ExpiresAt.IsZero() && time.Now().After(j.ExpiresAt) {
+		status, detail := "expired", "Deployment expired before endpoint acceptance"
+		if record.CancelRequested {
+			status, detail = "cancelled", "Cancelled before dispatch"
+		}
+		end(status, detail)
+		return
+	}
+	if record.Status == "held" {
+		return
+	}
+	// A queued job outside every maintenance window that covers its
+	// endpoint stays queued, with the reason on the job so the
+	// Deployment Progress view says what it is waiting for. The
+	// expiry above still applies: a window that never opens before
+	// the job expires is an expired job, not a silently dropped one.
+	if record.Status == "queued" && !record.CancelRequested && !j.OverrideWindows {
+		if v := s.windowCheck(ctx, j.AgentID, "deploy", time.Now()); !v.Allowed {
+			if record.Detail != v.Reason {
+				_ = s.store.UpdateDeployJob(ctx, j.ID, j.AgentID, "queued", v.Reason)
+			}
+			return
+		}
+	}
+	// An endpoint that comes back between two of its jobs must not get the
+	// later one first.
+	if silent[j.AgentID] {
+		return
+	}
+	if settings, e := s.deploySettings(ctx); e == nil {
+		j.Settings = settings
+	}
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	command := proto.AgentCommand{Cmd: "run_deploy", Deploy: &j}
+	if record.CancelRequested {
+		command = proto.AgentCommand{Cmd: "cancel_deploy", ActionID: j.ID, Force: record.ForceCancel}
+	}
+	if record.Status == "queued" && !record.CancelRequested {
+		capBytes, _ := json.Marshal(proto.AgentCommand{Cmd: "deploy_capabilities"})
+		message, e := s.nc.RequestWithContext(cctx, bnats.Cmd(j.AgentID), capBytes)
 		if e != nil {
-			s.logger.Warn("read deployment queue", "error", e)
-			continue
-		}
-		for _, record := range jobs {
-			j := record.Job
-			// A held job only leaves here cancelled: its expiry starts counting
-			// when its ring releases it.
-			if record.CancelRequested && (record.Status == "queued" || record.Status == "held") ||
-				record.Status == "queued" && !j.ExpiresAt.IsZero() && time.Now().After(j.ExpiresAt) {
-				status, detail := "expired", "Deployment expired before endpoint acceptance"
-				if record.CancelRequested {
-					status, detail = "cancelled", "Cancelled before dispatch"
-				}
-				_ = s.store.UpdateDeployJob(ctx, j.ID, j.AgentID, status, detail)
-				_ = s.store.FinishAgentAction(ctx, j.AgentID, j.ID, status, detail)
-				s.notifyRunFinished(ctx, j.RunID)
-				continue
-			}
-			if record.Status == "held" {
-				continue
-			}
-			// A queued job outside every maintenance window that covers its
-			// endpoint stays queued, with the reason on the job so the
-			// Deployment Progress view says what it is waiting for. The
-			// expiry above still applies: a window that never opens before
-			// the job expires is an expired job, not a silently dropped one.
-			if record.Status == "queued" && !record.CancelRequested && !j.OverrideWindows {
-				if v := s.windowCheck(ctx, j.AgentID, "deploy", time.Now()); !v.Allowed {
-					if record.Detail != v.Reason {
-						_ = s.store.UpdateDeployJob(ctx, j.ID, j.AgentID, "queued", v.Reason)
-					}
-					continue
-				}
-			}
-			if settings, e := s.deploySettings(ctx); e == nil {
-				j.Settings = settings
-			}
-			cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			command := proto.AgentCommand{Cmd: "run_deploy", Deploy: &j}
-			if record.CancelRequested {
-				command = proto.AgentCommand{Cmd: "cancel_deploy", ActionID: j.ID, Force: record.ForceCancel}
-			}
-			if record.Status == "queued" && !record.CancelRequested {
-				capBytes, _ := json.Marshal(proto.AgentCommand{Cmd: "deploy_capabilities"})
-				message, e := s.nc.RequestWithContext(cctx, bnats.Cmd(j.AgentID), capBytes)
-				if e != nil {
-					cancel()
-					continue
-				}
-				var caps proto.AgentCommandResult
-				if json.Unmarshal(message.Data, &caps) != nil || caps.DeployVersion < deploy.RequiredVersion(j) {
-					cancel()
-					_ = s.store.UpdateDeployJob(ctx, j.ID, j.AgentID, "unsupported", "Agent upgrade required for Deploy")
-					_ = s.store.FinishAgentAction(ctx, j.AgentID, j.ID, "failed", "Agent upgrade required for Deploy")
-					s.notifyRunFinished(ctx, j.RunID)
-					continue
-				}
-			}
-			bytes, _ := json.Marshal(command)
-			message, e := s.nc.RequestWithContext(cctx, bnats.Cmd(j.AgentID), bytes)
 			cancel()
-			if e != nil {
-				continue
-			}
-			var reply proto.AgentCommandResult
-			if json.Unmarshal(message.Data, &reply) != nil {
-				continue
-			}
-			if status, detail, refused := refusedDeploy(reply, record.CancelRequested); refused {
-				_ = s.store.UpdateDeployJob(ctx, j.ID, j.AgentID, status, detail)
-				_ = s.store.FinishAgentAction(ctx, j.AgentID, j.ID, status, detail)
-				s.notifyRunFinished(ctx, j.RunID)
-				continue
-			}
-			if !reply.OK {
-				continue
-			}
-			if record.Status == "queued" {
-				_ = s.store.UpdateDeployJob(ctx, j.ID, j.AgentID, "accepted", "Endpoint accepted and persisted the job")
-			}
+			silent[j.AgentID] = true
+			return
 		}
+		var caps proto.AgentCommandResult
+		if json.Unmarshal(message.Data, &caps) != nil || caps.DeployVersion < deploy.RequiredVersion(j) {
+			cancel()
+			_ = s.store.UpdateDeployJob(ctx, j.ID, j.AgentID, "unsupported", "Agent upgrade required for Deploy")
+			_ = s.store.FinishAgentAction(ctx, j.AgentID, j.ID, "failed", "Agent upgrade required for Deploy")
+			s.notifyRunFinished(ctx, j.RunID)
+			return
+		}
+	}
+	bytes, _ := json.Marshal(command)
+	message, e := s.nc.RequestWithContext(cctx, bnats.Cmd(j.AgentID), bytes)
+	cancel()
+	if e != nil {
+		silent[j.AgentID] = true
+		return
+	}
+	var reply proto.AgentCommandResult
+	if json.Unmarshal(message.Data, &reply) != nil {
+		return
+	}
+	if status, detail, refused := refusedDeploy(reply, record.CancelRequested); refused {
+		end(status, detail)
+		return
+	}
+	if !reply.OK {
+		return
+	}
+	if record.Status == "queued" {
+		_ = s.store.UpdateDeployJob(ctx, j.ID, j.AgentID, "accepted", "Endpoint accepted and persisted the job")
 	}
 }
 

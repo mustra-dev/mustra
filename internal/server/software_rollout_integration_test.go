@@ -35,6 +35,8 @@ type commandBroker struct {
 	fail map[string]bool
 	// mute endpoints take the command and never answer.
 	mute map[string]bool
+	// deployVersion is what every endpoint says it supports.
+	deployVersion int
 }
 
 func newCommandBroker(t *testing.T) *commandBroker {
@@ -96,6 +98,9 @@ func (b *commandBroker) serve(c net.Conn) {
 				continue
 			}
 			res := proto.AgentCommandResult{OK: !fail, Error: map[bool]string{true: "exit status 1"}[fail]}
+			if cmd.Cmd == "deploy_capabilities" {
+				res.DeployVersion = b.deployVersion
+			}
 			if cmd.Wake != nil && !fail {
 				res.Wake = &proto.WakeResult{}
 				for _, t := range cmd.Wake.Targets {

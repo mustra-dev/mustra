@@ -1480,7 +1480,7 @@ function renderDrawer(counts) {
           <option value="update">Update (${escapeHtml(counts.update_eligible || 0)} eligible)</option>
           <option value="remove">Remove (${escapeHtml(counts.installed || 0)} installed)</option>`}
       </select>
-      <span id="dep-scope" class="u-c-text-muted">to every eligible endpoint</span>
+      <span id="dep-scope" class="u-c-text-muted"></span>
       <span id="dep-eligible" class="u-c-text-muted u-fs-12"></span>
       <button class="primary u-w-auto" id="dep-go">Deploy now</button>
       <span class="scan-status" id="dep-msg"></span>
@@ -1547,7 +1547,7 @@ function renderDrawer(counts) {
   function refreshScope() {
     const n = picks().length;
     document.getElementById("dep-scope").textContent =
-      n === 0 ? "to every endpoint that needs it" : `to ${n} selected endpoint(s)`;
+      n === 0 ? "no endpoint selected" : `to ${n} selected endpoint(s)`;
   }
   document.getElementById("dep-all").addEventListener("change", e => {
     // Select-all means all the *selectable* ones. Ticking a disabled box
@@ -1562,17 +1562,16 @@ function renderDrawer(counts) {
     const op = document.getElementById("dep-op").value;
     const agents = picks();
     const msg = document.getElementById("dep-msg");
-    // The server refuses this too. Checked here as well so the operator is
-    // told before a dispatch rather than by a rejected one.
-    if (drawerPackage.require_explicit_targets && !agents.length) {
-      msg.innerHTML = `<span class="u-c-off">${escapeHtml(drawerPackage.name)} must be run against endpoints you select — tick the ones you mean.</span>`;
+    // The API takes an empty list as every eligible endpoint, which is the
+    // opposite of what a list with nothing ticked says.
+    if (!agents.length) {
+      msg.innerHTML = `<span class="u-c-off">No endpoint is selected. Tick the ones to ${escapeHtml(op)} ${escapeHtml(drawerPackage.name)} on.</span>`;
       return;
     }
-    const scope = agents.length ? `${agents.length} endpoint(s)` : "every eligible endpoint";
     const warning = drawerPackage.require_explicit_targets
       ? "\n\nThese endpoints will stop reporting to this console. Getting them back means installing the agent on each one by hand."
       : "";
-    if (!confirm(`${op} ${drawerPackage.name} on ${scope}?${warning}`)) return;
+    if (!confirm(`${op} ${drawerPackage.name} on ${agents.length} endpoint(s)?${warning}`)) return;
     msg.textContent = "starting…";
     const resp = await fetch("/api/software/deploy", {
       method: "POST", headers: { "Content-Type": "application/json" },

@@ -231,10 +231,17 @@ func collectInstalledApps(ctx context.Context) ([]proto.InstalledApp, error) {
 	}
 }
 
+// collectAppsLinux asks each package tool in turn. One with no packages is
+// not the system's own: Fedora and Arch ship dpkg, and Debian rpm, for
+// building packages for the other.
 func collectAppsLinux(ctx context.Context) ([]proto.InstalledApp, error) {
+	empty := false
 	if out, err := exec.CommandContext(ctx, "dpkg-query", "-W",
 		"-f=${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n").Output(); err == nil {
-		return parseDpkgApps(out), nil
+		if apps := parseDpkgApps(out); len(apps) > 0 {
+			return apps, nil
+		}
+		empty = true
 	}
 	if out, err := exec.CommandContext(ctx, "rpm", "-qa", "--qf", rpmAppsFormat+rpmModuleFormat).Output(); err == nil {
 		// An rpm that does not know module streams (SUSE's) says so for each
@@ -244,13 +251,19 @@ func collectAppsLinux(ctx context.Context) ([]proto.InstalledApp, error) {
 		}
 	}
 	if out, err := exec.CommandContext(ctx, "rpm", "-qa", "--qf", rpmAppsFormat+"\n").Output(); err == nil {
-		return parseRPMApps(out), nil
+		if apps := parseRPMApps(out); len(apps) > 0 {
+			return apps, nil
+		}
+		empty = true
 	}
 	if apkPresent() {
 		return collectAppsAPK()
 	}
 	if pacmanPresent() {
 		return collectAppsPacman()
+	}
+	if empty {
+		return nil, nil
 	}
 	return nil, fmt.Errorf("no supported package manager found (tried dpkg-query, rpm, apk, pacman)")
 }
