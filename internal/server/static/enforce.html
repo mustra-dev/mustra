@@ -97,6 +97,15 @@
             <option value="unknown">Unknown</option>
           </select>
         </div>
+        <div id="enf-tasks" class="u-mb-14" hidden>
+          <h3 class="u-fs-13 u-m-0">Ansible tasks, by how many endpoints they concern</h3>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Task</th><th>Policy</th><th class="num">Would change</th><th class="num">Changed</th><th class="num">Failed</th><th>Action</th></tr></thead>
+              <tbody id="enf-tasks-body"></tbody>
+            </table>
+          </div>
+        </div>
         <div class="table-scroll table-scroll-y">
           <table>
             <thead><tr><th>Endpoint</th><th>Policy</th><th>Setting</th><th>State</th><th>What happened</th>
@@ -421,21 +430,62 @@ function renderFilters() {
   sel.innerHTML = `<option value="">Every policy</option>` +
     policies.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
   sel.value = keep;
-  sel.onchange = renderResults;
-  document.getElementById("enf-filter-state").onchange = renderResults;
+  const changed = () => { taskFilter = null; renderResults(); };
+  sel.onchange = changed;
+  document.getElementById("enf-filter-state").onchange = changed;
+}
+
+// The task the results are narrowed to ({policy, name}), or null.
+let taskFilter = null;
+
+// Drift per task over the results shown: one task that is wrong on forty
+// endpoints is one problem, not forty.
+function renderTasks(shown) {
+  const byTask = new Map();
+  for (const r of shown) {
+    const seen = new Set();
+    for (const t of r.tasks || []) {
+      const key = JSON.stringify([r.policy_id, t.name]);
+      if (!byTask.has(key)) byTask.set(key, { policy: r.policy_id, name: t.name, action: t.action || "", would_change: 0, changed: 0, failed: 0 });
+      if (seen.has(key + t.state)) continue; // a loop or a role run twice
+      seen.add(key + t.state);
+      byTask.get(key)[t.state]++;
+    }
+  }
+  const rows = [...byTask.values()].sort((a, b) => (b.failed + b.would_change) - (a.failed + a.would_change) || b.changed - a.changed || a.name.localeCompare(b.name));
+  document.getElementById("enf-tasks").hidden = rows.length === 0;
+  const names = Object.fromEntries(policies.map(p => [p.id, p.name]));
+  const body = document.getElementById("enf-tasks-body");
+  const on = t => taskFilter && taskFilter.policy === t.policy && taskFilter.name === t.name;
+  body.innerHTML = rows.slice(0, 50).map((t, i) => `<tr>
+      <td class="detail-cell"><b>${escapeHtml(t.name)}</b>${t.action && t.action !== t.name ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(t.action)}</div>` : ""}</td>
+      <td>${escapeHtml(names[t.policy] || t.policy)}</td>
+      <td class="num">${escapeHtml(t.would_change)}</td><td class="num">${escapeHtml(t.changed)}</td><td class="num">${escapeHtml(t.failed)}</td>
+      <td><button class="tiny" type="button" data-task="${i}" aria-pressed="${on(t) ? "true" : "false"}">${on(t) ? "Show all" : "Endpoints"}</button></td></tr>`).join("")
+    + (rows.length > 50 ? `<tr><td class="empty" colspan="6">and ${escapeHtml(rows.length - 50)} more tasks; choose a policy to see fewer</td></tr>` : "");
+  body.querySelectorAll("[data-task]").forEach(b => b.addEventListener("click", () => {
+    const t = rows[Number(b.dataset.task)];
+    taskFilter = on(t) ? null : { policy: t.policy, name: t.name };
+    renderResults();
+    const again = document.querySelector(`#enf-tasks-body [data-task="${CSS.escape(b.dataset.task)}"]`);
+    if (again) again.focus();
+  }));
 }
 
 function renderResults() {
   const wantPolicy = document.getElementById("enf-filter-policy").value;
   const wantState = document.getElementById("enf-filter-state").value;
-  const shown = results.filter(r => {
+  const matching = results.filter(r => {
     if (wantPolicy && r.policy_id !== wantPolicy) return false;
     if (!wantState) return true;
     if (wantState === "problem") return ["drifted", "failed", "failing"].includes(r.state);
     return r.state === wantState;
   });
+  renderTasks(matching);
+  const shown = !taskFilter ? matching
+    : matching.filter(r => r.policy_id === taskFilter.policy && (r.tasks || []).some(t => t.name === taskFilter.name));
   document.getElementById("enf-results-status").textContent =
-    `${shown.length} of ${results.length}`;
+    `${shown.length} of ${results.length}` + (taskFilter ? `, with the task “${taskFilter.name}”` : "");
   const body = document.getElementById("enf-results-body");
   if (shown.length === 0) {
     body.innerHTML = `<tr><td class="empty" colspan="7">nothing matches — which for "needs attention" is the good answer</td></tr>`;
@@ -903,11 +953,20 @@ function renderKindForm() {
         <div class="field u-gc-full"><label for="ans-vars">Extra variables (YAML mapping, optional — passed with <code>-e</code>)</label>
           <textarea id="ans-vars" class="vars-input" data-k="vars" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="motd: Managed by mustra">${escapeHtml(c.vars || "")}</textarea></div>
       </div>
+      <div class="form-grid">
+        <div class="field"><label for="ans-files">Roles, templates and files (optional)</label>
+          <input type="file" id="ans-files" accept=".zip,.tar,.gz,.tgz">
+          <div class="hint u-m-4-0-0" id="ans-files-now" aria-live="polite"></div></div>
+        <div class="field"><label for="ans-vault">Ansible Vault password (optional)</label>
+          <select id="ans-vault" data-k="vault_credential_id"><option value="">None</option></select>
+          <div class="hint u-m-4-0-0">Stored encrypted under <a href="/agents#vault">Agents → Credential Vault</a>. It is sent to the endpoints this policy runs on, and removed there after each run.</div></div>
+      </div>
       <div class="form-grid u-ai-end">${kindField("Severity", sel("severity", c.severity || "medium", [["low", "low"], ["medium", "medium"], ["high", "high"], ["critical", "critical"]]))}${kindField("Diffs", chk("diff", !!c.diff, "record what each task would change (--diff)"))}</div>
       ${c.diff ? `<div class="scope-note warn">Diffs show file contents, and every console user who can read Enforce results can read them. Mark tasks that handle secrets <code>no_log: true</code>.</div>` : ""}
-      <p class="hint">Every pass the endpoint runs the check below against itself: no task to change is <b>compliant</b>, tasks to change are <b>drifted</b>. Enforce mode runs the playbook, then checks again. A task failing in check mode, a playbook that does not parse, or no <code>ansible-playbook</code> on the endpoint reads <b>unknown</b> and is never run. Only this playbook is sent, so roles and collections must already be installed.</p>`;
+      <p class="hint">Every pass the endpoint runs the check below against itself: no task to change is <b>compliant</b>, tasks to change are <b>drifted</b>. Enforce mode runs the playbook, then checks again. A task failing in check mode, a playbook that does not parse, or no <code>ansible-playbook</code> on the endpoint reads <b>unknown</b> and is never run. Files are unpacked next to the playbook, so <code>roles/web</code> in the archive is the role <code>web</code>; at most 4 MB, without links. Roles and collections that are not sent must already be installed. Files and a vault password need agent 1.12.0.</p>`;
   }
   host.innerHTML = html;
+  if (draftKind === "ansible") wireAnsible();
   const setPath = (path, value) => { const parts = path.split("."); let o = draftConfig; for (let i = 0; i < parts.length - 1; i++) o = o[parts[i]]; o[parts[parts.length - 1]] = value; };
   host.querySelectorAll("[data-k]").forEach(el => el.addEventListener("change", () => {
     setPath(el.dataset.k, el.type === "checkbox" ? el.checked : ("optional" in el.dataset && el.value === "" ? null : el.type === "number" ? Number(el.value) : el.value));
@@ -942,6 +1001,43 @@ function renderKindForm() {
   if (!canManage) host.querySelectorAll("input, select, textarea, button").forEach(el => { el.disabled = true; });
   compilePreview();
 }
+// The two parts of the Ansible form that are stored apart from the policy.
+async function wireAnsible() {
+  const config = draftConfig, now = document.getElementById("ans-files-now"), input = document.getElementById("ans-files");
+  const show = set => {
+    const f = config.files;
+    if (!f) { now.textContent = "A .zip or .tar.gz with folders such as roles/ and templates/."; return; }
+    now.innerHTML = `<b>${escapeHtml(f.name || "files")}</b>${set ? ` · ${escapeHtml(set.files.length)} file${set.files.length === 1 ? "" : "s"}` : ""} <button type="button" class="tiny" id="ans-files-drop">Remove</button>`
+      + (set ? `<details><summary>What is in it</summary><pre class="out-pre">${escapeHtml(set.files.join("\n"))}</pre></details>` : "");
+    const drop = document.getElementById("ans-files-drop");
+    drop.disabled = !canManage;
+    drop.addEventListener("click", () => { delete config.files; input.value = ""; show(); compilePreview(); input.focus(); });
+  };
+  show();
+  input.addEventListener("change", async () => {
+    if (!input.files[0]) return;
+    const form = new FormData();
+    form.append("file", input.files[0]);
+    now.textContent = "Uploading…";
+    const r = await fetch("/api/enforce/ansible/files", { method: "POST", body: form });
+    if (!r.ok) { const why = (await r.text()).trim(); input.value = ""; show(); showToast(why, "error"); return; }
+    const set = await r.json();
+    config.files = { sha256: set.sha256, name: set.name };
+    show(set);
+    compilePreview();
+  });
+  if (!canManage) return;
+  if (config.files) {
+    const r = await fetch("/api/enforce/ansible/files/" + encodeURIComponent(config.files.sha256));
+    if (r.ok) show(await r.json());
+  }
+  const pick = document.getElementById("ans-vault");
+  const r = await fetch("/api/deploy/credentials");
+  if (r.ok) for (const c of ((await r.json()).credentials || []).filter(c => c.auth_type === "ansible_vault")) pick.add(new Option(c.name, c.id));
+  const chosen = config.vault_credential_id || "";
+  if (chosen && ![...pick.options].some(o => o.value === chosen)) pick.add(new Option("A credential that was deleted", chosen));
+  pick.value = chosen;
+}
 async function compilePreview() {
   const host = document.getElementById("p-settings");
   const resp = await fetch("/api/enforce/compile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: draftKind, config: draftConfig }) });
@@ -949,8 +1045,8 @@ async function compilePreview() {
   if (!resp.ok) { host.innerHTML = `<div class="scope-note warn">${escapeHtml(text.trim())}</div>`; draftSettings = []; return; }
   draftSettings = JSON.parse(text).settings || [];
   host.innerHTML = draftSettings.map(s => s.ansible ? `<div class="setting-card"><div class="setting-card-head"><b>${escapeHtml(s.name)}</b><span class="spacer"></span><span class="sev-pill none">${escapeHtml(s.severity || "medium")}</span></div>
-    <div class="u-fs-12 u-c-text-muted">Check</div><pre class="u-ws-pre u-fs-meta u-m-4-0-8">ansible-playbook -c local -i localhost, --check${s.ansible.diff ? " --diff" : ""}${s.ansible.vars ? " -e @vars.json" : ""} playbook.yml</pre>
-    <div class="u-fs-12 u-c-text-muted">Fix (enforce mode only)</div><pre class="u-ws-pre u-fs-meta u-m-4-0-0">ansible-playbook -c local -i localhost,${s.ansible.vars ? " -e @vars.json" : ""} playbook.yml</pre></div>` : `<div class="setting-card"><div class="setting-card-head"><b>${escapeHtml(s.name)}</b><span class="spacer"></span><span class="sev-pill none">${escapeHtml(s.severity || "medium")}</span></div>
+    <div class="u-fs-12 u-c-text-muted">Check</div><pre class="u-ws-pre u-fs-meta u-m-4-0-8">ansible-playbook -c local -i localhost, --check${s.ansible.diff ? " --diff" : ""}${s.ansible.vars ? " -e @vars.json" : ""}${s.ansible.vault_credential_id ? " --vault-password-file …" : ""} playbook.yml</pre>
+    <div class="u-fs-12 u-c-text-muted">Fix (enforce mode only)</div><pre class="u-ws-pre u-fs-meta u-m-4-0-0">ansible-playbook -c local -i localhost,${s.ansible.vars ? " -e @vars.json" : ""}${s.ansible.vault_credential_id ? " --vault-password-file …" : ""} playbook.yml</pre></div>` : `<div class="setting-card"><div class="setting-card-head"><b>${escapeHtml(s.name)}</b><span class="spacer"></span><span class="sev-pill none">${escapeHtml(s.severity || "medium")}</span></div>
     <div class="u-fs-12 u-c-text-muted">Checks</div><pre class="u-ws-pre u-fs-meta u-m-4-0-8">${escapeHtml((s.rules || []).join("\n"))}</pre>
     ${s.remediate_windows ? `<div class="u-fs-12 u-c-text-muted">Fix (PowerShell)</div><pre class="u-ws-pre u-fs-meta u-m-4-0-0">${escapeHtml(s.remediate_windows)}</pre>` : ""}
     ${s.remediate_linux ? `<div class="u-fs-12 u-c-text-muted">Fix (shell)</div><pre class="u-ws-pre u-fs-meta u-m-4-0-0">${escapeHtml(s.remediate_linux)}</pre>` : ""}

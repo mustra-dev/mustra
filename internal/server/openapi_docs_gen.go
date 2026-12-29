@@ -149,9 +149,12 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/proto.AnsiblePlaybook": {
 		Doc: "AnsiblePlaybook is an Ansible playbook held as an Enforce setting on a Linux endpoint. The agent writes it to a private temporary file and runs it against the endpoint itself (connection local, inventory localhost).",
 		Fields: map[string]string{
-			"Diff":     "Diff records what each changed task would change (--diff). Diffs can show file contents, and results are readable by every console user.",
-			"Playbook": "Playbook is the playbook's YAML.",
-			"Vars":     "Vars is a JSON object of extra variables, passed with -e @file.",
+			"Bundle":            "Bundle is the archive of roles, templates and files unpacked next to the playbook. The server adds its address when it sends the policy.",
+			"Diff":              "Diff records what each changed task would change (--diff). Diffs can show file contents, and results are readable by every console user.",
+			"Playbook":          "Playbook is the playbook's YAML.",
+			"Vars":              "Vars is a JSON object of extra variables, passed with -e @file.",
+			"VaultCredentialID": "VaultCredentialID names the stored Ansible Vault password. It stays on the server, which sends VaultPassword in its place.",
+			"VaultPassword":     "VaultPassword is set only in the command sent to an endpoint, never in a stored policy.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.AppControlCollection": {
@@ -270,6 +273,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Output":     "Output of the remediation command, when one ran. Kept even on success: \"what did that command actually print on my domain controller\" is not a question to answer by running it again.",
 			"State":      "compliant | drifted | remediated | failed | unknown",
+			"Tasks":      "Tasks are an Ansible playbook's tasks that would change, changed or failed, the first 200. Agents before 1.12.0 never send them.",
 			"Unverified": "Unverified marks a \"failed\" whose re-check could not tell whether the setting is right. Agents before 1.10.0 never set it.",
 		},
 	},
@@ -280,6 +284,13 @@ var typeDocs = map[string]typeDoc{
 			"Benchmark": "Benchmark names the hardening check this setting was created from, when it was (Comply's \"Create Enforce setting\"). The server uses it to link a second request for the same check to this setting rather than copy it; it is not sent to agents.",
 			"Condition": "all (default) | any | none",
 			"Enforce":   "Enforce is decided per (endpoint, setting) by the server and sent with the command, rather than being a property of the policy the agent reads for itself. The server is the only party that knows this remediation has already failed three times in a row on this machine, and a remediation that has failed three times will fail a fourth — while still running, every half hour, forever. False here means \"check it and report; do not touch it\".",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/proto.EnforceTask": {
+		Doc: "EnforceTask is what one task of an Ansible playbook did, or would do.",
+		Fields: map[string]string{
+			"Action": "the module",
+			"State":  "would_change | changed | failed",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.InstalledApp": {
@@ -1061,9 +1072,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.createCredentialRequest": {
 		Fields: map[string]string{
-			"AuthType":   "\"password\" | \"private_key\"",
+			"AuthType":   "AuthType is password, private_key or ansible_vault. The last is for Ansible Enforce policies only, which send it to their endpoints; the others never leave the server.",
 			"Passphrase": "optional: only for a passphrase-protected private_key",
 			"Secret":     "password, or PEM private key contents",
+			"Username":   "Username signs in with a password or a private_key; an ansible_vault password has none.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.createEnrollTokenRequest": {
@@ -4034,6 +4046,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.AnomalySuppression": {
 		Doc: "AnomalySuppression hides one metric's anomalies on one computer group, or on every endpoint when GroupID is empty.",
 	},
+	"github.com/mustra-dev/mustra/internal/store.AnsibleFileSet": {
+		Doc: "AnsibleFileSet is an uploaded archive an Ansible policy sends with its playbook: roles, templates, files. It is named by its checksum, so the same files are stored once. It is a few megabytes at most and lives in the database, where a backup of the policies has it too.",
+	},
 	"github.com/mustra-dev/mustra/internal/store.AppCredConnection": {
 		Doc: "AppCredConnection is an API login to one identity provider.",
 		Fields: map[string]string{
@@ -4151,7 +4166,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.DeployCredential": {
 		Doc: "DeployCredential is the metadata for one stored SSH credential — never carries the decrypted secret; that only ever exists transiently in internal/server/vault, decrypted just-in-time for an SSH connection.",
 		Fields: map[string]string{
-			"AuthType": "\"password\" | \"private_key\"",
+			"AuthType": "\"password\" | \"private_key\" | \"ansible_vault\"",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.DeploymentPlan": {
@@ -4272,6 +4287,11 @@ var typeDocs = map[string]typeDoc{
 			"SetBy":         "SetBy is who saved the policy with this on. The quarantine acts as them, and their permissions are checked again each time.",
 			"StoppedAt":     "StoppedAt and StoppedReason say when and why it turned itself off.",
 			"StoppedReason": "StoppedAt and StoppedReason say when and why it turned itself off.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.EnforceResult": {
+		Fields: map[string]string{
+			"Tasks": "Tasks are the tasks of an Ansible playbook that would change, changed or failed. From agent 1.12.0.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.EnrollmentToken": {

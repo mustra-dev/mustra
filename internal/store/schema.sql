@@ -4338,3 +4338,15 @@ ALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS project TEXT NOT NULL DEFAUL
 -- Where the registry signs in, when that is another host. The secret is
 -- sealed for the two together.
 ALTER TABLE container_registries ADD COLUMN IF NOT EXISTS sign_in_host TEXT NOT NULL DEFAULT '';
+
+-- What an Ansible Enforce policy sends with its playbook (enforce_files.go),
+-- and the tasks its last run on an endpoint named.
+CREATE TABLE IF NOT EXISTS enforce_ansible_files (
+    sha256     TEXT PRIMARY KEY,
+    name       TEXT NOT NULL DEFAULT '',
+    files      TEXT[] NOT NULL DEFAULT '{}',
+    data       BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_by TEXT NOT NULL DEFAULT ''
+);
+ALTER TABLE enforce_results ADD COLUMN IF NOT EXISTS tasks JSONB NOT NULL DEFAULT '[]';

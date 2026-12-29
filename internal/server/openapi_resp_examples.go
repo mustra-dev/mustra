@@ -4306,6 +4306,8 @@ var respExamples = map[string]string{
 	// escrowed, Defender is on (tamper protection off, as the Defender
 	// policy reports), and AppLocker only audits. The recovery keys
 	// never appear here.
+	"POST /api/enforce/ansible/files":         ansibleFilesExample,
+	"GET /api/enforce/ansible/files/{sha256}": ansibleFilesExample,
 	"GET /api/enforce/coverage": `{
 		"all": {"reporting": 2, "firewall": 2, "encrypted": 1, "antivirus": 1, "app_control": 0, "escrowed": 1},
 		"endpoints": [
@@ -7627,3 +7629,6 @@ const evidenceMemoryExample = `{
 	}`
 
 const evidenceSettingsExample = `{"retention_days": 30, "quota_gb": 50, "max_item_mb": 4096, "used_bytes": 41943040}`
+
+const ansibleFilesExample = `{"sha256": "9b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c2e4b6d8f1a3c5e7b9d0f2a4c6e8b1d", "name": "web-role.zip", "size": 2140,
+	"files": ["roles/web/tasks/main.yml", "roles/web/templates/site.conf.j2"], "created_at": "2026-12-29T09:12:40Z", "created_by": "alice"}`

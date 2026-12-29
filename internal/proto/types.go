@@ -1579,6 +1579,22 @@ type AnsiblePlaybook struct {
 	// Diff records what each changed task would change (--diff). Diffs can
 	// show file contents, and results are readable by every console user.
 	Diff bool `json:"diff,omitempty"`
+	// Bundle is the archive of roles, templates and files unpacked next to
+	// the playbook. The server adds its address when it sends the policy.
+	Bundle *PackageFileRef `json:"bundle,omitempty"`
+	// VaultCredentialID names the stored Ansible Vault password. It stays
+	// on the server, which sends VaultPassword in its place.
+	VaultCredentialID string `json:"vault_credential_id,omitempty"`
+	// VaultPassword is set only in the command sent to an endpoint, never
+	// in a stored policy.
+	VaultPassword string `json:"vault_password,omitempty" api:"readonly"`
+}
+
+// EnforceTask is what one task of an Ansible playbook did, or would do.
+type EnforceTask struct {
+	Name   string `json:"name"`
+	Action string `json:"action,omitempty"` // the module
+	State  string `json:"state"`            // would_change | changed | failed
 }
 
 // EnforceResult is one setting's outcome on one endpoint.
@@ -1595,6 +1611,9 @@ type EnforceResult struct {
 	// success: "what did that command actually print on my domain
 	// controller" is not a question to answer by running it again.
 	Output string `json:"output,omitempty"`
+	// Tasks are an Ansible playbook's tasks that would change, changed or
+	// failed, the first 200. Agents before 1.12.0 never send them.
+	Tasks []EnforceTask `json:"tasks,omitempty"`
 	// Unverified marks a "failed" whose re-check could not tell whether the
 	// setting is right. Agents before 1.10.0 never set it.
 	Unverified bool `json:"unverified,omitempty"`

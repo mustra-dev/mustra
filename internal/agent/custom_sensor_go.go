@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -26,43 +28,58 @@ func stageGoSensor(ctx context.Context, a *proto.SensorArtifact, dst string) err
 	if a == nil || a.OS != runtime.GOOS || a.Arch != runtime.GOARCH {
 		return fmt.Errorf("missing or incompatible Go sensor artifact")
 	}
-	hash, err := hex.DecodeString(a.File.SHA256)
-	if err != nil || len(hash) != sha256.Size || a.File.Size <= 0 || a.File.Size > proto.MaxSensorArtifactBytes {
-		return fmt.Errorf("invalid Go sensor artifact metadata")
+	data, err := cachedDownload(ctx, "go-sensors", a.File, proto.MaxSensorArtifactBytes, 128<<20)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, data, 0700)
+}
+
+// cachedDownload is a file the server named by checksum: from this kind's
+// cache, or downloaded into it. The cache keeps recent files, up to budget.
+func cachedDownload(ctx context.Context, kind string, file proto.PackageFileRef, maxBytes, budget int64) ([]byte, error) {
+	hash, err := hex.DecodeString(file.SHA256)
+	if err != nil || len(hash) != sha256.Size || file.Size <= 0 || file.Size > maxBytes {
+		return nil, fmt.Errorf("invalid file metadata")
 	}
 	sensorCacheMu.Lock()
 	defer sensorCacheMu.Unlock()
 	root, err := os.UserCacheDir()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	root = filepath.Join(root, "mustra", "go-sensors")
+	root = filepath.Join(root, "mustra", kind)
 	if err = os.MkdirAll(root, 0700); err != nil {
-		return err
+		return nil, err
 	}
-	path := filepath.Join(root, strings.ToLower(a.File.SHA256))
-	data, err := readSensorCache(path, a.File.Size)
-	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != strings.ToLower(a.File.SHA256) {
-		req, err := http.NewRequestWithContext(ctx, "GET", a.File.URL, nil)
+	path := filepath.Join(root, strings.ToLower(file.SHA256))
+	data, err := readSensorCache(path, file.Size)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != strings.ToLower(file.SHA256) {
+		req, err := http.NewRequestWithContext(ctx, "GET", file.URL, nil)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		client := http.Client{Timeout: 60 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 		resp, err := client.Do(req)
 		if err != nil {
-			return err
+			// The address carries the download's token; the reason does not.
+			var ue *url.Error
+			if errors.As(err, &ue) {
+				err = ue.Err
+			}
+			return nil, err
 		}
-		data, err = io.ReadAll(io.LimitReader(resp.Body, a.File.Size+1))
+		data, err = io.ReadAll(io.LimitReader(resp.Body, file.Size+1))
 		resp.Body.Close()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if resp.StatusCode != 200 || int64(len(data)) != a.File.Size || fmt.Sprintf("%x", sha256.Sum256(data)) != strings.ToLower(a.File.SHA256) {
-			return fmt.Errorf("Go sensor download failed checksum or size verification")
+		if resp.StatusCode != 200 || int64(len(data)) != file.Size || fmt.Sprintf("%x", sha256.Sum256(data)) != strings.ToLower(file.SHA256) {
+			return nil, fmt.Errorf("download failed checksum or size verification")
 		}
 		f, err := os.CreateTemp(root, ".download-")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		name := f.Name()
 		_, err = f.Write(data)
@@ -76,7 +93,7 @@ func stageGoSensor(ctx context.Context, a *proto.SensorArtifact, dst string) err
 		}
 		os.Remove(name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	now := time.Now()
@@ -96,7 +113,7 @@ func stageGoSensor(ctx context.Context, a *proto.SensorArtifact, dst string) err
 	}
 	sort.Slice(infos, func(i, j int) bool { return infos[i].ModTime().Before(infos[j].ModTime()) })
 	for _, i := range infos {
-		if total <= 128<<20 {
+		if total <= budget {
 			break
 		}
 		if filepath.Join(root, i.Name()) != path {
@@ -105,8 +122,9 @@ func stageGoSensor(ctx context.Context, a *proto.SensorArtifact, dst string) err
 			}
 		}
 	}
-	return os.WriteFile(dst, data, 0700)
+	return data, nil
 }
+
 func readSensorCache(path string, size int64) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {

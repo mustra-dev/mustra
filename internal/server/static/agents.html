@@ -291,11 +291,12 @@
         <h3 class="u-fs-12 u-c-text-muted u-tt-upper u-ls-006em u-m-18-0-10">Add credential</h3>
         <div class="form-grid">
           <div class="field"><label for="cred-name">Name</label><input id="cred-name" placeholder="root key for the lab"></div>
-          <div class="field"><label for="cred-username">Username</label><input id="cred-username" placeholder="root"></div>
+          <div class="field" id="cred-username-field"><label for="cred-username">Username</label><input id="cred-username" placeholder="root"></div>
           <div class="field"><label for="cred-type">Type</label>
             <select id="cred-type">
               <option value="password">Password</option>
               <option value="private_key">Private key (PEM)</option>
+              <option value="ansible_vault">Ansible Vault password</option>
             </select>
           </div>
           <div class="field u-gc-full">
@@ -638,7 +639,7 @@ function renderCredentials() {
   }
   body.innerHTML = credentials.map(c => `
     <tr>
-      <td>${escapeHtml(c.name)}</td><td>${escapeHtml(c.username)}</td><td>${escapeHtml(c.auth_type)}</td>
+      <td>${escapeHtml(c.name)}</td><td>${escapeHtml(c.username || "—")}</td><td>${escapeHtml(c.auth_type)}</td>
       <td>${fmtAgo(c.created_at)}</td><td>${escapeHtml(c.created_by || "—")}</td>
       <td class="row-actions">
         ${c.auth_type === "private_key" ? `<button class="secondary u-w-auto u-p-6-10 u-fs-12" data-pubkey="${escapeHtml(c.id)}">Public key</button>` : ""}
@@ -683,6 +684,8 @@ document.getElementById("cred-secret-file").addEventListener("change", (e) => {
 function syncPassphraseField() {
   document.getElementById("cred-passphrase-field").hidden =
     document.getElementById("cred-type").value !== "private_key";
+  document.getElementById("cred-username-field").hidden =
+    document.getElementById("cred-type").value === "ansible_vault";
 }
 document.getElementById("cred-type").addEventListener("change", syncPassphraseField);
 syncPassphraseField();
@@ -810,7 +813,7 @@ document.querySelectorAll("th[data-scan-sort]").forEach(th => th.addEventListene
 // whichever account is chosen, so the operator picks one on purpose rather
 // than inheriting the first in the vault.
 function renderScanCredentialOptions() {
-  return `<option value="" selected>Select one…</option>` + credentials.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join("");
+  return `<option value="" selected>Select one…</option>` + credentials.filter(c => c.auth_type !== "ansible_vault").map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join("");
 }
 
 function renderScanResults() {

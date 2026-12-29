@@ -115,3 +115,27 @@ func TestAnsibleKindIsLinux(t *testing.T) {
 		t.Fatal("ansible is not a valid kind")
 	}
 }
+
+// Values encrypted in place keep the tag that says so, and the files and the
+// vault password are carried by name only.
+func TestAnsibleFilesAndVault(t *testing.T) {
+	cfg := AnsibleConfig{Playbook: "- hosts: localhost\n  roles: [web]\n",
+		Vars:              "port: 80\npassword: !vault |\n  $ANSIBLE_VAULT;1.1;AES256\n  3132\n",
+		Files:             &AnsibleFiles{SHA256: strings.Repeat("a", 64), Name: "site.zip"},
+		VaultCredentialID: "cred-1"}
+	settings, err := compileAnsible(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := settings[0].Ansible
+	if !strings.Contains(a.Vars, "password: !vault |\n  $ANSIBLE_VAULT") {
+		t.Errorf("vars %q", a.Vars)
+	}
+	if a.Bundle == nil || a.Bundle.SHA256 != cfg.Files.SHA256 || a.Bundle.URL != "" || a.VaultCredentialID != "cred-1" || a.VaultPassword != "" {
+		t.Errorf("%+v", a)
+	}
+	cfg.Files.SHA256 = "../../etc/passwd"
+	if _, err := compileAnsible(cfg); err == nil {
+		t.Error("a checksum that is none was accepted")
+	}
+}

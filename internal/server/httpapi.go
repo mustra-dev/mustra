@@ -78,6 +78,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /deploy-files/{job}/{file}", s.handleDeployFile)
 	mux.HandleFunc("GET /deploy-artifacts/{job}/{key}", s.handleDeployArtifact)
 	mux.HandleFunc("GET /sensor-artifacts/{key}", s.handleGoSensorArtifact)
+	mux.HandleFunc("GET /enforce-files/{sha256}", s.handleDownloadAnsibleFiles)
 	mux.HandleFunc("GET /install.sh", s.handleInstallSh)
 	mux.HandleFunc("GET /install.ps1", s.handleInstallPs1)
 	mux.HandleFunc("GET /ca.crt", s.handleCACert)
@@ -864,6 +865,8 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("POST /api/enforce/policies/{id}/run", perm(auth.PermDeployManage, hf(s.handleRunEnforcePolicy)))
 	protected.Handle("POST /api/enforce/policies/{id}/reset", perm(auth.PermDeployManage, hf(s.handleResetEnforcePolicy)))
 	protected.HandleFunc("GET /api/enforce/results", s.handleListEnforceResults)
+	protected.Handle("POST /api/enforce/ansible/files", perm(auth.PermDeployManage, hf(s.handleUploadAnsibleFiles)))
+	protected.Handle("GET /api/enforce/ansible/files/{sha256}", perm(auth.PermDeployManage, hf(s.handleGetAnsibleFiles)))
 	protected.HandleFunc("GET /api/enforce/kinds", s.handleEnforceKinds)
 	protected.Handle("POST /api/enforce/compile", perm(auth.PermDeployManage, hf(s.handleEnforceCompile)))
 	// Settings made from hardening checks are Enforce settings with

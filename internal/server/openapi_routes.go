@@ -465,6 +465,8 @@ var routeDocs = map[string]routeDoc{
 
 	// enforce
 	"POST /api/enforce/compile":                            {Body: enforceCompileRequest{}, Resp: enforceCompileResponse{}, Errors: []int{400}},
+	"POST /api/enforce/ansible/files":                      {Upload: []formField{{Name: "file", File: true, Required: true}}, Resp: store.AnsibleFileSet{}, Errors: []int{400, 500}},
+	"GET /api/enforce/ansible/files/{sha256}":              {Resp: store.AnsibleFileSet{}, Errors: []int{404, 500}},
 	"GET /api/enforce/coverage":                            {Resp: enforceCoverageResponse{}, Errors: []int{500}},
 	"POST /api/enforce/from-checks":                        {Body: enforceFromChecksRequest{}, Resp: enforceFromChecksResponse{}, Errors: []int{400, 404, 500}},
 	"POST /api/enforce/from-checks/preview":                {Body: enforceFromChecksPreviewRequest{}, Resp: enforceFromChecksPreviewResponse{}, Errors: []int{400, 404, 500}},
