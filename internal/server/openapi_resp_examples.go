@@ -5707,6 +5707,54 @@ var respExamples = map[string]string{
 		"created_at": "2026-10-20T10:03:28Z",
 		"created_by": "jdoe"
 	}`,
+	"GET /api/patches/probes": `{"probes": [{
+		"id": "probe-7b1f0c5a9e3d4826b0f4c2d8a6e1953c",
+		"name": "Wiki answers",
+		"kind": "http",
+		"target": "http://localhost:8080/health",
+		"expect_status": 200,
+		"expect_text": "ok",
+		"allow_remote": false,
+		"enabled": true,
+		"group_ids": ["grp-5c1e9a3f7b2d46e0a8c4b6d2f0e8a1c3"],
+		"agent_ids": [],
+		"created_by": "alex",
+		"created_at": "2026-11-02T09:15:00Z",
+		"updated_at": "2026-11-02T09:15:00Z",
+		"endpoints": 12,
+		"not_supported": 1,
+		"groups_deleted": 0
+	}]}`,
+	"POST /api/patches/probes": `{
+		"id": "probe-7b1f0c5a9e3d4826b0f4c2d8a6e1953c",
+		"name": "Wiki answers",
+		"kind": "http",
+		"target": "http://localhost:8080/health",
+		"expect_status": 200,
+		"expect_text": "ok",
+		"allow_remote": false,
+		"enabled": true,
+		"group_ids": ["grp-5c1e9a3f7b2d46e0a8c4b6d2f0e8a1c3"],
+		"agent_ids": [],
+		"created_by": "alex",
+		"created_at": "2026-11-02T09:15:00Z",
+		"updated_at": "2026-11-02T09:15:00Z"
+	}`,
+	"PUT /api/patches/probes/{id}": `{
+		"id": "probe-7b1f0c5a9e3d4826b0f4c2d8a6e1953c",
+		"name": "Wiki answers",
+		"kind": "http",
+		"target": "http://localhost:8080/health",
+		"expect_status": 200,
+		"expect_text": "ok",
+		"allow_remote": false,
+		"enabled": true,
+		"group_ids": ["grp-5c1e9a3f7b2d46e0a8c4b6d2f0e8a1c3"],
+		"agent_ids": [],
+		"created_by": "alex",
+		"created_at": "2026-11-02T09:15:00Z",
+		"updated_at": "2026-11-02T09:15:00Z"
+	}`,
 	"GET /api/patches/lists": `{
 		"patch_lists": [
 			{

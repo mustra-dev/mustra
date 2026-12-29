@@ -93,7 +93,7 @@ function deploymentStatusPill(status, detail) {
     case "skipped": return pill("none", "skipped", "Nothing was permitted to run");
     case "pending restart": return pill("warn", "pending restart");
     case "verifying": return pill("live", "verifying", "Restarted; watching that the endpoint stays healthy");
-    case "degraded": return pill("bad", "degraded", "Installed, but services that were running stopped");
+    case "degraded": return pill("bad", "degraded", "Installed, but services or applications that worked before no longer do");
     case "cancelled": return pill("bad", "cancelled", detail || "");
     case "waiting": return pill("none", "waiting for window", detail || "");
     case "downloading": case "installing": return pill("live", status + suffix);

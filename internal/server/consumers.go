@@ -363,7 +363,7 @@ func (s *Server) consumeActionResults(ctx context.Context) (jetstream.ConsumeCon
 		if status == "succeeded" && s.restartScheduled(ctx, res) {
 			status = "pending_restart"
 		}
-		detail := res.Detail
+		detail := s.uncheckedProbesNote(ctx, res) + res.Detail
 		if res.Attempt > 1 {
 			detail = fmt.Sprintf("Retry %d.\n%s", res.Attempt-1, detail)
 		}

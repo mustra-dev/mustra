@@ -1793,6 +1793,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.listPatchPoliciesResponse": {
 		Doc: "listPatchPoliciesResponse is what GET /api/patch-policies answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.listPatchProbesResponse": {
+		Doc: "listPatchProbesResponse is what GET /api/patches/probes answers.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.listPatchSchedulesResponse": {
 		Doc: "listPatchSchedulesResponse is what GET /api/patches/schedules answers.",
 	},
@@ -2269,6 +2272,14 @@ var typeDocs = map[string]typeDoc{
 			"FeatureUpdates": "Drivers and FeatureUpdates are how many of the updates the run would install are Windows drivers and Windows feature updates.",
 			"Only":           "Only lists the pending updates the run would install when the request names only_packages; empty there means nothing to install.",
 			"Updates":        "Updates names what the run would install, when the request names one endpoint.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.patchProbeView": {
+		Doc: "patchProbeView is an entry of what GET /api/patches/probes answers.",
+		Fields: map[string]string{
+			"Endpoints":     "Endpoints is how many endpoints the probe covers now.",
+			"GroupsDeleted": "GroupsDeleted is how many of its groups no longer exist.",
+			"NotSupported":  "NotSupported is how many of them run an agent that does not know probes; their patch jobs say \"not checked\".",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.patchRescanResponse": {
@@ -2908,6 +2919,17 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.savePatchPolicyResponse": {
 		Doc: "savePatchPolicyResponse is what POST /api/patch-policies and PUT /api/patch-policies/{id} answer.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.savePatchProbeRequest": {
+		Doc: "savePatchProbeRequest is the body of POST /api/patches/probes and PUT /api/patches/probes/{id}. At least one group or endpoint is required.",
+		Fields: map[string]string{
+			"AllowRemote":  "AllowRemote lets the probe reach another machine. Without it the agent connects only to its own endpoint's addresses.",
+			"Enabled":      "Enabled is true when omitted.",
+			"ExpectStatus": "ExpectStatus is the HTTP status that passes; 0 or omitted is any 2xx.",
+			"ExpectText":   "ExpectText has to appear in the first 1 MiB of the HTTP response.",
+			"Kind":         "Kind is http or tcp.",
+			"Target":       "Target is an http or https URL without credentials, or host:port for tcp, as the endpoint itself reaches it: http://localhost:8080/health.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveRemoteConfigRequest": {
 		Doc: "saveRemoteConfigRequest is the body of POST /api/admin/remote.",
@@ -4149,6 +4171,16 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.PatchPolicy": {
 		Doc: "PatchPolicy is a patch list (Kind \"allow\") or a block list (Kind \"block\"); see internal/patchpolicy for how the rules resolve.",
+	},
+	"github.com/mustra-dev/mustra/internal/store.PatchProbe": {
+		Doc: "PatchProbe is an application check around patch jobs, on the endpoints it names and those in its groups. It always names at least one: a group deleted since then covers nothing, never every endpoint.",
+		Fields: map[string]string{
+			"AllowRemote":  "AllowRemote lets the probe reach another machine. Without it only the endpoint's own addresses are.",
+			"ExpectStatus": "ExpectStatus is the HTTP status that passes; 0 is any 2xx.",
+			"ExpectText":   "ExpectText has to appear in the first 1 MiB of the HTTP response.",
+			"Kind":         "Kind is http or tcp.",
+			"Target":       "Target is an http or https URL, or host:port for tcp, as the endpoint itself reaches it.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.PatchSchedule": {
 		Doc: "PatchSchedule is one scheduled or recurring patch-deployment job — see schema.sql for the field semantics.",

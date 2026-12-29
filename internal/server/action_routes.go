@@ -147,6 +147,11 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// repositories their scans and patch runs then install from, as
 		// root: an action on every endpoint it matches.
 		"POST /api/patches/list-assignments": {Module: "patches", Resolve: definition(resolvePatchListAssignment)},
+		// An application probe is a connection the endpoint makes around its
+		// patch jobs, and a failing one stops the job's restart.
+		"POST /api/patches/probes":        {Module: "patches", Resolve: definition(resolvePatchProbeSave)},
+		"PUT /api/patches/probes/{id}":    {Module: "patches", Resolve: definition(resolvePatchProbeSave)},
+		"DELETE /api/patches/probes/{id}": {Module: "patches", Resolve: definition(resolvePatchProbeDelete)},
 		// A patch list (allow or block) decides what its groups' endpoints
 		// receive; one with no groups decides for every endpoint.
 		"POST /api/patch-policies":        {Module: "patches", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},

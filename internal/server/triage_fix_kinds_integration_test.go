@@ -99,6 +99,15 @@ func TestTriageEnforceFixThenSimilar(t *testing.T) {
 	if to := f.enforced(); !reached(to, b) || !reached(to, c) {
 		t.Errorf("ran on %v", to)
 	}
+	// The policy runs once at a time, and the approved run is still
+	// recording what it got.
+	eventually(t, "the approved run to end", func() bool {
+		if !f.s.runs.claim("enforce:" + p.ID) {
+			return false
+		}
+		f.s.runs.release("enforce:" + p.ID)
+		return true
+	})
 	f.sent.take()
 
 	// What cannot fix anything is refused before it runs.

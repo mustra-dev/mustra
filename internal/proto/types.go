@@ -799,6 +799,8 @@ type AgentCommand struct {
 	// MacOSViaMDM tells a Mac agent that the server hands macOS updates to
 	// an MDM after this job, so a skipped one is not left to the user.
 	MacOSViaMDM bool `json:"macos_via_mdm,omitempty"`
+	// Probes are the applications "apply_patches" checks before and after.
+	Probes []PatchProbe `json:"probes,omitempty"`
 	// IncludeDrivers lets "apply_patches" install Windows driver updates;
 	// FeatureTarget lets it install the one feature update that moves
 	// Windows to that version ("24H2"). Both are set only for what a patch
@@ -1275,6 +1277,9 @@ type PatchHealth struct {
 	// AgentConnected is whether the agent had its broker connection when
 	// the check ran.
 	AgentConnected bool `json:"agent_connected"`
+	// Probes are the application probes sent with the job. An agent before
+	// 1.10.0 does not run them and leaves this out.
+	Probes []PatchProbeResult `json:"probes,omitempty"`
 }
 
 // UnitRegression is one service a patch job left worse than it found it.

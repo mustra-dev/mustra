@@ -624,6 +624,7 @@ const NAV_TREE = [
       { label: "Rollouts", hash: "rollouts", perm: "patches.manage", icon: "rocket", desc: "Patch runs going out ring by ring, with a threshold and soak per ring; resume or abort a halted one." },
       { label: "Recent Activity", hash: "history", perm: "patches.manage", icon: "clock", desc: "History of every patch job that's run, scheduled or ad-hoc." },
       { label: "Patch Lists", hash: "policies", perm: "patches.manage", icon: "list", desc: "Patch lists say what may be applied, block lists what may not; rules over severity, OS, name and age." },
+      { label: "Application Probes", hash: "probes", perm: "patches.manage", icon: "radar", desc: "Check that an app still answers after its endpoint is patched." },
       { label: "Scan Management", hash: "scanmgmt", perm: "patches.manage", icon: "folder", desc: "Define named repo lists and assign them to hosts, sites, or platforms." },
     ] },
 

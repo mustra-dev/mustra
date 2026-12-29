@@ -4121,3 +4121,25 @@ CREATE TABLE IF NOT EXISTS enforce_quarantines (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_enforce_quarantines_open ON enforce_quarantines (policy_id, agent_id) WHERE cleared_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_enforce_quarantines_recent ON enforce_quarantines (policy_id, at DESC);
+
+-- Application probes around patch jobs (patch_probes.go): a URL or port the
+-- endpoint itself checks before and after. One that names neither a group
+-- nor an endpoint covers nothing.
+CREATE TABLE IF NOT EXISTS patch_probes (
+    id            TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    target        TEXT NOT NULL,
+    expect_status INTEGER NOT NULL DEFAULT 0,
+    expect_text   TEXT NOT NULL DEFAULT '',
+    allow_remote  BOOLEAN NOT NULL DEFAULT false,
+    enabled       BOOLEAN NOT NULL DEFAULT true,
+    group_ids     TEXT[] NOT NULL DEFAULT '{}',
+    agent_ids     TEXT[] NOT NULL DEFAULT '{}',
+    created_by    TEXT NOT NULL DEFAULT '',
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- How many probes a patch job was sent with. A result without any for them
+-- means they were not checked.
+ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS probes_sent INTEGER NOT NULL DEFAULT 0;
