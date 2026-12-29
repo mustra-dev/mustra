@@ -4,7 +4,7 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.25.0 — 2026-12-29
 
 Server only: agents stay on 1.18.0. `nats.conf` does not change. The database changes itself when the server starts; going
 back to 1.24.0 afterwards needs the backup from before the update, because its vulnerability scan cannot write to the
@@ -34,6 +34,9 @@ changed table.
 - **Report sections and dashboard tables without chosen columns show what they are about.** Compliance had no check name
   and no state, Enforce had no setting, patches had no severity, and endpoints with custom attributes could lack their
   name.
+- **"Mark all read" is there whenever the bell shows a number.** It was missing when the unread notifications were older
+  than the newest 50, so the number could not be cleared.
+- **Alerts of backup systems are not cleared and raised again** when the server could not read its list of them.
 - **An incident's context counts vulnerabilities as the Risk page does**, without those the distribution ruled out.
 
 ## 1.24.0 — 2026-12-29

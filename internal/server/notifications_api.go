@@ -80,7 +80,14 @@ func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	items, unread, err := s.store.ListNotifications(r.Context(), u.ID, 50)
+	items, _, err := s.store.ListNotifications(r.Context(), u.ID, 50)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// All of them, like the badge: counted in the list alone, older unread
+	// ones left a badge that nothing in the menu could clear.
+	unread, err := s.store.UnreadNotificationCount(r.Context(), u.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
