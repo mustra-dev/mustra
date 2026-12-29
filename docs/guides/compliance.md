@@ -43,6 +43,17 @@ Some failures are deliberate, such as a kiosk that must auto-login.
 2. Choose the check, the endpoints or group, a reason, and an expiry date.
 3. Excepted results show as **excepted**, not pass, and come back as failures when the exception expires.
 
+## Correct a check that is wrong
+
+Some published rules can never pass, for example because they read a file your distribution keeps elsewhere. An exception would only hide that. Correct the rule instead. This needs **Deploy software and run actions** (`deploy.manage`), because a rule can run a command on the endpoint, and management rights over the whole fleet, because the benchmark runs on every endpoint it matches.
+
+1. Under **Findings**, choose **correct rule** beside the check.
+2. Change the rules, one on each line, and choose when the check passes: every rule holds, at least one does, or none does.
+3. Write what is wrong with the published rule, then **Save correction**.
+4. Choose **Scan now** under **Hardening Scores**. Results change with the scan.
+
+The check is marked **corrected rule**, and **Corrections** lists every one with its reason. The benchmark itself is not edited. If you import a newer version that changes the check, the correction shows as **outdated** and the benchmark's own rules run: open it, compare, and save it again or remove it. Deleting the benchmark deletes its corrections.
+
 ## Fix failures automatically
 
 Comply reports; it changes nothing. To put a setting right and keep it right, create an **Enforce** policy. See [Enforce settings](enforce.md).

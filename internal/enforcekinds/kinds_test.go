@@ -17,6 +17,11 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 
 func TestDefaultsCompile(t *testing.T) {
 	for _, k := range Kinds() {
+		if c, ok := k.Defaults.(BrowserExtensionsConfig); ok {
+			// Which extension to install has no sensible default.
+			c.Extensions = []BrowserExtension{{Name: "Example", ID: "abcdefghijklmnopabcdefghijklmnop"}}
+			k.Defaults = c
+		}
 		settings, err := Compile(k.Kind, mustJSON(t, k.Defaults))
 		if err != nil {
 			t.Fatalf("%s defaults do not compile: %v", k.Kind, err)

@@ -501,6 +501,13 @@ var bodyExamples = map[string]string{
 	"PUT /api/clients/profiles/{id}": clientProfileExample,
 
 	// compliance
+	// Names a benchmark and check in the path, so nothing changes until both
+	// are filled in.
+	"PUT /api/compliance/policies/{id}/checks/{check}/correction": `{
+		"condition": "all",
+		"rules": ["f:/etc/ssh/sshd_config -> r:^\\s*PermitRootLogin\\s+no"],
+		"reason": "The benchmark reads a file this distribution does not have."
+	}`,
 	"POST /api/compliance/exceptions": `{
 		"title": "Ensure separate partition exists for /var/log",
 		"reason": "Needs a reinstall; planned with the hardware refresh in CHG-1187",
@@ -510,6 +517,9 @@ var bodyExamples = map[string]string{
 	"POST /api/compliance/scan": `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"]}`,
 	// sbom: rescanning reads manifests on disk and runs nothing.
 	"POST /api/sbom/scan": `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"]}`,
+
+	// containers
+	"POST /api/containers/registries": `{"host": "registry.example.com:5000", "username": "mustra-reader", "secret": "<read-only token>"}`,
 
 	// connect
 	"POST /api/connect/exports":     exportConfigExample,
@@ -774,6 +784,7 @@ var bodyExamples = map[string]string{
 	"POST /api/hunt/rules/test":               `{"kind": "sigma", "text": "title: Test command line\nlogsource:\n  category: process_creation\n  product: linux\ndetection:\n  selection:\n    CommandLine|contains: 'mustra-sigma-test'\n  condition: selection\nlevel: high", "event": {"Image": "/usr/bin/echo", "CommandLine": "echo mustra-sigma-test"}, "recent": true}`,
 	"PUT /api/hunt/rules/{id}":                `{"source": "rule EICAR_Test_File : test {\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}", "severity": "critical", "tags": ["test"], "description": "The EICAR antivirus test string", "enabled": true, "scan_on_change": false}`,
 	"POST /api/hunt/rules/scan":               `{"agent_ids": ["<agent-id>"], "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["<rule-id>"], "time_budget_seconds": 60}`,
+	"POST /api/hunt/rules/scan-memory":        `{"agent_ids": ["<agent-id>"], "processes": ["mustra-yara-test*"], "rule_ids": ["<rule-id>"], "time_budget_seconds": 60, "reason": "INC-1042: is the loader still running?"}`,
 	"POST /api/hunt/rule-schedules":           yaraScheduleExample,
 	"PUT /api/hunt/rule-schedules/{id}":       yaraScheduleExample,
 	"POST /api/hunt/rule-findings/{id}/ack":   `{"acknowledged": true}`,
@@ -956,6 +967,19 @@ var bodyExamples = map[string]string{
 	"PUT /api/reports/{id}": reportExample,
 
 	// reveal
+	"POST /api/agents/{id}/reveal/files": `{
+		"action": "notify",
+		"path": "/srv/finance/exports/settlements-2026-09.csv",
+		"sha256": "3f0a9c5e7b1d2846a0c4e8f2b6d9a1c37e5b0d4f8a2c6e1b9d3f7a5c0e4b8d26",
+		"title": "A file on this computer holds card numbers",
+		"message": "Please move /srv/finance/exports/settlements-2026-09.csv to the finance share, or delete it if you no longer need it."
+	}`,
+	"PUT /api/agents/{id}/reveal/label": `{
+		"path": "/srv/finance/exports/settlements-2026-09.csv",
+		"sha256": "3f0a9c5e7b1d2846a0c4e8f2b6d9a1c37e5b0d4f8a2c6e1b9d3f7a5c0e4b8d26",
+		"label": "accepted",
+		"note": "Needed until the audit ends"
+	}`,
 	"POST /api/reveal/rule-sets":     revealRuleSetExample,
 	"PUT /api/reveal/rule-sets/{id}": revealRuleSetExample,
 	"POST /api/reveal/rules": `{
@@ -968,6 +992,8 @@ var bodyExamples = map[string]string{
 		"extensions": ["csv", "txt"],
 		"modified_within_days": 90,
 		"pattern_ids": ["credit_card"],
+		"custom_patterns": [{"id": "custom-expiry", "name": "Expiry date", "regex": "\\b(0[1-9]|1[0-2])/[0-9]{2}\\b"}],
+		"pattern_groups": [{"patterns": ["credit_card", "custom-expiry"], "within": 120}],
 		"min_matches": 3,
 		"interval_hours": 24,
 		"snippets": false

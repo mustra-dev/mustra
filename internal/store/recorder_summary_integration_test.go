@@ -70,3 +70,28 @@ func TestFileEventMatchedBySignalHasItsName(t *testing.T) {
 		t.Fatalf("events %+v, want one named after the signal", evs)
 	}
 }
+
+// One a detection rule matched names the rule.
+func TestFileEventMatchedByRuleHasItsName(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	run := idgen.New("")[:12]
+	agent, rule := "agt-fevr-"+run, "rule-"+run
+	if err := s.UpsertOnRegister(ctx, agent, proto.AgentInfo{Hostname: agent, OS: "linux", Arch: "amd64"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO detection_rules (id, kind, name, source) VALUES ($1,'sigma',$2,'x')`, rule, "Web shell written "+run); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = s.pool.Exec(context.Background(), `DELETE FROM detection_rules WHERE id = $1`, rule) })
+	if err := s.InsertFileEvents(ctx, []FileEvent{{AgentID: agent, Path: "/var/www/x.php", Op: "write", At: time.Now().UTC(), Count: 1, MatchedIOC: rule}}); err != nil {
+		t.Fatal(err)
+	}
+	evs, err := s.ListFileEvents(ctx, agent, true, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(evs) != 1 || evs[0].IOCName != "Web shell written "+run {
+		t.Fatalf("events %+v, want one named after the rule", evs)
+	}
+}

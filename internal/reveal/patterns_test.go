@@ -1,7 +1,9 @@
 package reveal
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -105,6 +107,26 @@ func TestBuiltinPatternsCompileAndMatch(t *testing.T) {
 	}
 }
 
+// A finding's context must not carry another pattern's match in the clear,
+// also when the context cuts that match in half.
+func TestSnippetMasksItsNeighbours(t *testing.T) {
+	text := "card 4111 1111 1111 1234 of zoë@example.com"
+	card, mail := []int{5, 24}, []int{28, len(text)}
+	for name, c := range map[string]struct {
+		at, other []int
+		context   int
+		want      string
+	}{
+		"mail":     {mail, card, 24, "**** **** **** 1234 of ***@******e.com"},
+		"cut card": {mail, card, 14, "**** 1234 of ***@******e.com"},
+		"card":     {card, mail, 12, "card **** **** **** 1234 of ***@***"},
+	} {
+		if got := Snippet(text, c.at[0], c.at[1], c.context, c.at, c.other); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 func TestMaskAndSnippet(t *testing.T) {
 	if got := Mask("4111 1111 1111 1111"); got != "**** **** **** 1111" {
 		t.Errorf("mask: %q", got)
@@ -162,5 +184,69 @@ func TestPairsHold(t *testing.T) {
 	once := map[string][][]int{"a": {{0, 4}}}
 	if PairsHold([]proto.RevealPair{{A: "a", B: "a", Within: 1000}}, once) {
 		t.Error("a single occurrence must not pair with itself")
+	}
+}
+
+func TestGroupsHold(t *testing.T) {
+	text := strings.Repeat("é", 1000)
+	at := func(spans ...int) (out [][]int) { // in characters; é is two bytes
+		for i := 0; i < len(spans); i += 2 {
+			out = append(out, []int{2 * spans[i], 2 * spans[i+1]})
+		}
+		return out
+	}
+	hits := map[string][][]int{
+		"name": at(10, 20, 500, 510),
+		"ssn":  at(100, 111, 530, 541),
+		"date": at(560, 570),
+		"iban": at(900, 920),
+	}
+	cases := []struct {
+		patterns []string
+		within   int
+		want     bool
+	}{
+		{[]string{"name", "ssn"}, 20, true}, // 510 to 530
+		{[]string{"name", "ssn"}, 19, false},
+		{[]string{"ssn", "name"}, 20, true}, // either order
+		{[]string{"name", "ssn", "date"}, 50, true},
+		{[]string{"name", "ssn", "date"}, 49, false},
+		{[]string{"date", "name", "ssn"}, 50, true},
+		{[]string{"name", "iban"}, 389, false},
+		{[]string{"name", "iban"}, 390, true},
+		{[]string{"name", "absent"}, 100000, false},
+		{[]string{"name"}, 100000, false},
+	}
+	for _, c := range cases {
+		if got := GroupsHold([]proto.RevealGroup{{Patterns: c.patterns, Within: c.within}}, text, hits); got != c.want {
+			t.Errorf("%v within %d: %v", c.patterns, c.within, got)
+		}
+	}
+	if GroupsHold(nil, text, hits) {
+		t.Error("no groups held")
+	}
+	if !GroupsHold([]proto.RevealGroup{{Patterns: []string{"name", "absent"}, Within: 1}, {Patterns: []string{"name", "ssn"}, Within: 20}}, text, hits) {
+		t.Error("one group that holds is enough")
+	}
+	if !GroupsHold([]proto.RevealGroup{{Patterns: []string{"a", "b"}, Within: 0}}, text, map[string][][]int{"a": at(1, 9), "b": at(3, 5)}) {
+		t.Error("overlapping matches are no distance apart")
+	}
+}
+
+// Many matches of both patterns, never near each other: the case that made
+// comparing every match with every other take minutes.
+func TestGroupsHoldIsLinear(t *testing.T) {
+	var a, b [][]int
+	for i := range 300_000 {
+		a = append(a, []int{i * 10, i*10 + 1})
+		b = append(b, []int{i*10 + 5, i*10 + 6})
+	}
+	text := strings.Repeat("x", 3_000_010)
+	began := time.Now()
+	if GroupsHold([]proto.RevealGroup{{Patterns: []string{"a", "b"}, Within: 3}}, text, map[string][][]int{"a": a, "b": b}) {
+		t.Error("held")
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("took %s", took)
 	}
 }

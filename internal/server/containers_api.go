@@ -118,6 +118,7 @@ func (s *Server) listContainers(ctx context.Context, filter containerFilter) (co
 		}
 		resp.Reporting++
 		for _, c := range list {
+			s.concludeFromRegistry(&c)
 			// Nothing but a verified answer may read as a conclusion.
 			if _, known := containerUpdateRank[c.Update]; !known {
 				c.Update = proto.ContainerNotChecked

@@ -20,7 +20,7 @@ Hold a setting in place: check it on a timer, and put it back when it drifts. Fo
 
 1. Open **Enforce → Policies**, then **New policy**.
 2. Choose the platform and the computer group it applies to.
-3. Choose **Add a setting**. Either pick a ready-made kind (**Windows Firewall**, **BitLocker**, **Microsoft Defender** or **AppLocker** for Windows, **Ansible playbook** for Linux) and its options, or write your own:
+3. Choose **Add a setting**. Either pick a ready-made kind (**Windows Firewall**, **BitLocker**, **Microsoft Defender**, **AppLocker**, **Windows accounts and audit** or **Browser extensions** for Windows, **Linux Firewall**, **Browser extensions** or **Ansible playbook** for Linux) and its options, or write your own:
    - **Rules** that decide whether the setting holds, in the same format Comply uses. For example `c:systemctl is-active ufw -> r:^active` runs a command and matches its output.
    - A **Fix** command per platform. Leave it empty to only report drift.
    - Or start from a benchmark check in Comply (**Findings → create Enforce setting**). Its rules become the setting's test and you write the fix. See [Compliance](compliance.md#fix-failures-automatically).
@@ -63,6 +63,22 @@ Instead of switching the whole policy to enforce at once, choose **Promote in ri
 7. Switch to enforce mode when the results look right. A drifted endpoint then runs the playbook and checks again.
 
 A task that fails in check mode makes the result **unknown**, and an unknown endpoint is never changed. A task that needs an earlier task's change (a service from a package the play installs, say) fails in check mode; guard it with `when: not ansible_check_mode`.
+
+## Set password, lockout and audit rules without a domain
+
+1. Choose **Windows accounts and audit** as the policy type.
+2. Fill in the values you want. Leave a number blank to leave it out. A stricter value already on the endpoint passes.
+3. For each audit event, choose success, failure or both, or leave it at **not checked**.
+
+The rules cover local accounts. On a domain member the domain's Group Policy wins, and domain controllers report *unknown* and are never changed.
+
+## Install browser extensions
+
+1. Choose **Browser extensions (Windows)** or **Browser extensions (Linux)**.
+2. Tick the browsers.
+3. Choose **Add an extension** and enter its 32-letter ID. Leave the update address blank for the Chrome Web Store.
+
+Everyone on the endpoint gets the extension and cannot remove it. On Windows, an extension from outside the browsers' stores installs only on machines joined to a domain or managed by an MDM. Taking an extension out of the policy does not uninstall it.
 
 ## Read the results
 

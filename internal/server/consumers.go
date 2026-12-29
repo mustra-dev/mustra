@@ -12,6 +12,7 @@ import (
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // maxRedeliveries bounds how many times a message the server could not
@@ -104,6 +105,9 @@ func (s *Server) ingestSensorMessage(ctx context.Context, it *ingestItem) error 
 		s.logger.Warn("discarding sensor snapshot that does not match its type", "agent_id", id,
 			"sensor", snap.Sensor, "error", err)
 		return errDiscard
+	}
+	if snap.Sensor == proto.SensorContainers {
+		normalized = s.concludeContainers(normalized)
 	}
 	snap.Data = normalized
 	if err := s.recordSnapshot(ctx, snap, it.at); err != nil {
@@ -260,6 +264,14 @@ func (s *Server) consumeActionResults(ctx context.Context) (jetstream.ConsumeCon
 			msg.Ack()
 			return
 		}
+		if res.Kind == proto.KindRevealFile {
+			if err := s.consumeRevealFileResult(ctx, res); err != nil {
+				s.retryOrTerm(msg, "reveal file result", err)
+				return
+			}
+			msg.Ack()
+			return
+		}
 		// A help request names no action of ours: it files a triage item.
 		if res.Kind == proto.KindHelpRequest {
 			if err := s.consumeHelpRequest(ctx, res); err != nil {
@@ -380,6 +392,18 @@ func (s *Server) consumeActionResults(ctx context.Context) (jetstream.ConsumeCon
 			s.logger.Warn("finish action from result failed", "action_id", res.ActionID, "error", err)
 			s.retryOrTerm(msg, "action result", err)
 			return
+		}
+		// The answer to a notification about a Reveal finding closes that
+		// too; for any other message there is nothing to close.
+		if res.Kind == "end_user_notification" {
+			state := store.RevealFileDone
+			if !res.OK {
+				state = store.RevealFileFailed
+			}
+			if _, err := s.store.FinishRevealFileAction(ctx, res.AgentID, res.ActionID, state, safeTruncate(res.Detail, 2000)); err != nil {
+				s.retryOrTerm(msg, "reveal notification answer", err)
+				return
+			}
 		}
 		if err := s.watchPatchRestart(ctx, res, status); err != nil {
 			s.logger.Warn("watching patch restart failed", "action_id", res.ActionID, "error", err)

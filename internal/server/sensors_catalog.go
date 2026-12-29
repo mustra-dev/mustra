@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/mustra-dev/mustra/internal/store"
 	"net/http"
+	"path"
 
 	"github.com/mustra-dev/mustra"
 
@@ -237,18 +238,18 @@ func sensorCatalog() []sensorDoc {
 		{
 			Kind:    string(proto.SensorContainers),
 			Name:    "Containers",
-			Summary: "What the host's Docker or Podman engine runs, and which images have an update.",
+			Summary: "What the Docker and Podman engines on a host run, users' own engines included, and which images have an update.",
 			Answers: "Which containers are behind, on which hosts, and what would they move to. It reports and never pulls or recreates anything.",
-			Returns: "id, name, image, image_digest, state, status, compose_project, compose_service, compose_file, source, image_version, update, update_detail, latest_digest, newer_tag, newer_tag_in_major, checked_at",
+			Returns: "id, name, image, image_digest, image_digests, engine, engine_user, state, status, compose_project, compose_service, compose_file, source, image_version, update, update_detail, latest_digest, newer_tag, newer_tag_in_major, checked_at",
 			Mechanism: []sensorMechanism{
-				{OS: "linux", How: "GET requests to the engine's API on /var/run/docker.sock, then /run/podman/podman.sock: the container list and each image's digests and its source and version labels. For each image in use, a HEAD request to its registry for the tag's current digest and, for a version tag such as 16.4, the repository's tag list. Environment variables, commands and mounts are never read."},
+				{OS: "linux", How: "GET requests to the engine's API on /var/run/docker.sock and /run/podman/podman.sock, and on /run/user/<uid>/docker.sock and /run/user/<uid>/podman/podman.sock of each signed-in user: the container list and each image's digests and its source and version labels. For each image in use, a HEAD request to its registry for the tag's current digest and, for a version tag such as 16.4, the repository's tag list. Environment variables, commands and mounts are never read. A user's socket is used only if it is a real socket that user owns; what it answers is that user's claim, limited in size and time and labelled with the user's name."},
 				{OS: "darwin", How: "The same, where /var/run/docker.sock exists. Docker Desktop only creates it with its default-socket setting on; a per-user socket is not read."},
-				{OS: "windows", How: "Not collected (reports nothing): Docker on Windows has no socket at these paths."},
+				{OS: "windows", How: "The same requests on Docker's named pipe, \\\\.\\pipe\\docker_engine (Docker Engine and Docker Desktop). When the pipe was not made by the system or an administrator, the containers are labelled with the account that made it."},
 			},
 			Interval: "the agent's sensor interval (15 minutes by default); each registry is asked about an image every 6 to 7 hours",
 			Timeout:  "2.5 minutes; images the time did not reach are checked on the next run",
 			Cost:     "A few local API calls, plus one or two HTTPS requests per image when its check is due. This is the only built-in sensor that contacts a third party: the registries the host's images came from. Turn it off in a client profile, or run the agent with --no-container-update-checks, which a profile cannot undo.",
-			Caveat:   "Registry checks are anonymous, so private images report check_failed rather than up to date. Plain-http registries and registries with a private certificate authority fail the same way. Rootless engines are not read. A locally built image named like a public one is compared with the public one. Version tags are compared only with tags of the same shape.",
+			Caveat:   "An endpoint's registry checks are anonymous. For a private registry, store its login under Containers: the server then checks those images itself, and the login never goes to an endpoint. Private images without one report check_failed rather than up to date. Plain-http registries and registries with a private certificate authority fail the same way. A user's own engine is read only while its socket exists, which on Linux usually means while the user is signed in; per-user sockets on macOS are not read. A locally built image named like a public one is compared with the public one. Version tags are compared only with tags of the same shape.",
 		},
 		{
 			Kind:    string(proto.SensorSBOM),
@@ -487,7 +488,7 @@ func sensorSourceFiles(kind string) []string {
 	case proto.SensorBackups:
 		return []string{"backups.go"}
 	case proto.SensorContainers:
-		return []string{"containers.go", "container_updates.go"}
+		return []string{"containers.go", "containers_engines_linux.go", "containers_engines_windows.go", "../imageregistry/registry.go"}
 	case proto.SensorSBOM:
 		return []string{"sbom.go", "sbom_parsers.go", "sbom_linux.go", "sbom_darwin.go", "sbom_windows.go"}
 	case proto.SensorSaaS:
@@ -519,12 +520,13 @@ func (s *Server) handleSensorSource(w http.ResponseWriter, r *http.Request) {
 	}
 	sources := []sensorSourceFile{}
 	for _, name := range append(files, "sensor_loop.go") {
-		data, err := mustra.SensorSources.ReadFile("internal/agent/" + name)
+		name = path.Join("internal/agent", name)
+		data, err := mustra.SensorSources.ReadFile(name)
 		if err != nil {
 			http.Error(w, "collector source unavailable", 500)
 			return
 		}
-		sources = append(sources, sensorSourceFile{Name: "internal/agent/" + name, Code: string(data)})
+		sources = append(sources, sensorSourceFile{Name: name, Code: string(data)})
 	}
 	writeJSONResponse(w, sensorSourceResponse{Sources: sources})
 }

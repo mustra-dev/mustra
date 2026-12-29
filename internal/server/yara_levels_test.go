@@ -17,6 +17,8 @@ func TestTrimYaraJob(t *testing.T) {
 	plain := proto.YaraRuleSpec{ID: "1", Name: "plain", Source: `rule plain { strings: $a = "base64 or xor" condition: $a }`}
 	xor := proto.YaraRuleSpec{ID: "2", Name: "hidden", Source: `rule hidden { strings: $a = "evil" xor(1-9) condition: $a }`}
 	b64 := proto.YaraRuleSpec{ID: "3", Name: "encoded", Source: `rule encoded { strings: $a = "evil" base64wide condition: $a }`}
+	loop := proto.YaraRuleSpec{ID: "4", Name: "looping", Source: `rule looping { strings: $a = "evil" condition: for all of them : ( # > 1 ) }`}
+	module := proto.YaraRuleSpec{ID: "5", Name: "header", Source: `import "pe" rule header { condition: pe.is_pe }`}
 	for _, c := range []struct {
 		name            string
 		level           int
@@ -26,7 +28,12 @@ func TestTrimYaraJob(t *testing.T) {
 		wantRules, want []string
 		note            string
 	}{
-		{"a current agent gets all of it", 2, false, []proto.YaraRuleSpec{plain, xor}, []string{"/srv/**"}, []string{"plain", "hidden"}, []string{"/srv/**"}, ""},
+		{"a current agent gets all of it", 3, false, []proto.YaraRuleSpec{plain, xor, loop, module}, []string{"/srv/**"},
+			[]string{"plain", "hidden", "looping", "header"}, []string{"/srv/**"}, ""},
+		{"a 1.10 agent", 2, false, []proto.YaraRuleSpec{plain, xor, loop, module}, []string{"/srv/**"}, []string{"plain", "hidden"}, []string{"/srv/**"},
+			"not scanned, needs agent 1.11.0: rules using loops, modules, other rules or newer operators: looping, header"},
+		{"both gaps", 0, false, []proto.YaraRuleSpec{plain, xor, loop}, []string{"/tmp"}, []string{"plain"}, []string{"/tmp"},
+			"not scanned, needs agent 1.10.0: rules using xor or base64: hidden. not scanned, needs agent 1.11.0: rules using loops, modules, other rules or newer operators: looping"},
 		{"an older one, nothing new asked", 0, false, []proto.YaraRuleSpec{plain}, []string{"/srv/*"}, []string{"plain"}, []string{"/srv/*"}, ""},
 		{"an older one", 0, false, []proto.YaraRuleSpec{plain, xor, b64}, []string{"/tmp", "/srv/**"}, []string{"plain"}, []string{"/tmp"},
 			"not scanned, needs agent 1.10.0: rules using xor or base64: hidden, encoded; paths using **: /srv/**"},

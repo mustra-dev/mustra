@@ -59,7 +59,7 @@ var (
 		sourceHistory: true, sourceEndpoints: true, sourceCompliance: true, sourceEnforce: true,
 		sourcePatches: true, sourcePlaybooks: true, sourceComponents: true}
 	exportFormats      = map[string]bool{"json": true, "ndjson": true, "csv": true, "cef": true, "syslog": true}
-	exportDestinations = map[string]bool{"webhook": true, "file": true, "syslog": true}
+	exportDestinations = map[string]bool{"webhook": true, "file": true, "syslog": true, destinationCMDB: true}
 )
 
 // findingRows is the findings source, the worst first: a report shows its
@@ -782,8 +782,19 @@ func (s *Server) handleUpsertExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !exportDestinations[body.Destination] {
-		http.Error(w, "destination must be webhook, file or syslog", http.StatusBadRequest)
+		http.Error(w, "destination must be webhook, file, syslog or servicenow_cmdb", http.StatusBadRequest)
 		return
+	}
+	if body.Destination == destinationCMDB {
+		if exportSource(body.Source) != sourceEndpoints {
+			http.Error(w, "the ServiceNow CMDB takes endpoints only", http.StatusBadRequest)
+			return
+		}
+		body.Target = firstNonEmpty(strings.TrimSpace(body.Target), cmdbDataSource)
+		if len(body.Target) > 40 {
+			http.Error(w, "the ServiceNow data source is at most 40 characters", http.StatusBadRequest)
+			return
+		}
 	}
 	if body.Format == "" {
 		body.Format = "json" // what the form preselects; an empty one failed every run
@@ -884,6 +895,21 @@ func (s *Server) saveExportCursor(ctx context.Context, cfg store.ExportConfig, c
 
 // executeExport is the shared body: gather, format, deliver, record.
 func (s *Server) executeExport(ctx context.Context, cfg store.ExportConfig) (int, string, error) {
+	if cfg.Destination == destinationCMDB {
+		// The run is many requests: one started from the console finishes,
+		// and is recorded, whether or not the browser waited for it.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmdbRunLimit)
+		defer cancel()
+		taken, err := s.exportCMDB(ctx, cfg)
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		}
+		if err := s.store.RecordExportRun(context.WithoutCancel(ctx), cfg.ID, taken, msg); err != nil {
+			s.logger.Warn("record export run failed", "export", cfg.Name, "error", err)
+		}
+		return taken, "", err
+	}
 	rows, cursor, err := s.runExport(ctx, cfg)
 	if err != nil {
 		_ = s.store.RecordExportRun(ctx, cfg.ID, 0, err.Error())

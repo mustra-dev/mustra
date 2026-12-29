@@ -86,6 +86,10 @@ func SettingAAD(key string) string { return "setting/" + key }
 // survey: copied onto another survey's row, they do not open.
 func NetworkSurveyAAD(surveyID string) string { return "network_survey/snmp/" + surveyID }
 
+// ContainerRegistryAAD binds a registry login's secret to the registry's
+// host: it does not open for another one.
+func ContainerRegistryAAD(host string) string { return "container_registry/" + host }
+
 // Seal encrypts plaintext bound to aad (version 2). The same aad must be
 // given to Open.
 func (v *Vault) Seal(plaintext, aad string) ([]byte, error) {

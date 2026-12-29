@@ -1009,7 +1009,7 @@ created: every group targeting it would break silently. Define them under
 Client Management → Assets; set them per machine on the endpoint's
 Attributes tab.
 
-## Reveal rule sets and pattern pairs
+## Reveal rule sets and pattern groups
 
 A **rule set** is a compliance regime as an operator works in it: a few
 rules aimed at a few computer groups, enabled or disabled as one thing.
@@ -1018,12 +1018,16 @@ names, so the Rules tab never disagrees with it and there is still one
 answer to where a rule runs. Deleting a set disables the rules it turned
 on, because a scan nobody remembers asking for is worse than no scan.
 
-**Pattern pairs** require two of a rule's patterns to match near each other
-in the same file before it reports anything. A sixteen-digit number is a
-coincidence; a sixteen-digit number a hundred characters from an expiry
-date is a card. Distance is measured between the nearest edges of the two
-matches, so order does not matter, and two occurrences of one pattern can
-pair with each other. A rule with no pairs behaves exactly as before.
+**Pattern groups** require two to five of a rule's patterns to match near
+each other in the same file before it reports anything. A sixteen-digit
+number is a coincidence; a sixteen-digit number a hundred characters from
+an expiry date is a card. Distance is counted in characters, from the end of
+the first match to the start of the last, so order does not matter, and only
+matches their validator confirmed count. A rule with no groups reports every
+pattern on its own. An agent before 1.11.0 would ignore groups and report too
+much, so it is not sent the rule and its scan reads *not supported*. **Pattern
+pairs**, which groups replaced, still work in rules that have them: they count
+unconfirmed matches too, and any agent understands them.
 
 mustra does not build an on-endpoint file index. Each scan walks the files
 it is pointed at, which is slower on a rescan than an indexed model
@@ -1095,6 +1099,18 @@ cached sensor, like everything else.
 being able to say what the fleet looked like on the first; re-running today's
 query against today's data answers a different question. The last 30 of each
 are retained and older ones pruned — a shelf, not an archive.
+
+Connect has one destination that is not a file of rows: **ServiceNow CMDB**
+turns managed endpoints into configuration items through ServiceNow's
+Identification and Reconciliation API, on the enabled ServiceNow
+integration's instance and account. mustra sends what it knows, with the
+agent ID as the item's native key, and ServiceNow's own rules decide which
+item that is and whose value wins; nothing is written to CMDB tables
+directly and nothing is deleted. Endpoints that share a name are held back
+unless exactly one of them is online, because ServiceNow falls back to the
+name and would merge them. ServiceNow answers success for items it refused,
+so the answer is read item by item and a refusal makes the run fail with the
+reason.
 
 Delivery reuses Connect's destinations, with one difference that matters: a
 **file** destination gets the full standalone HTML document (styles inlined,
@@ -1377,9 +1393,9 @@ orphaned by a deleted group ends or halts the promotion with that reason.
 
 #### Typed policies, posture, and recovery keys
 
-Five policy types come with their own editor — **Windows Firewall**,
-**BitLocker**, **Microsoft Defender**, **AppLocker** and **Linux
-Firewall** — because the settings that matter are the same on every machine
+Several policy types come with their own editor — **Windows Firewall**,
+**BitLocker**, **Microsoft Defender**, **AppLocker**, **Linux Firewall**,
+**Windows accounts and audit** and **Browser extensions** — because the settings that matter are the same on every machine
 of a kind and nobody should have to type `Get-NetFirewallProfile` into a
 rule box. Each form
 compiles into ordinary settings (the editor shows them, read-only), so the
@@ -1417,6 +1433,24 @@ the nftables service's main file; the service is enabled for boot but not
 restarted, because restarting it would flush every other table on the host.
 Choose nftables only where nothing else manages the firewall: its table
 drops whatever it doesn't allow, whatever another table says.
+
+A **Windows accounts and audit** policy holds password and lockout rules for
+local accounts and the advanced audit subcategories, on machines no Group
+Policy reaches. It reads what `secedit` and `auditpol` export, which is the
+same in every display language, and passes a value stricter than the one
+asked for. A number left blank is not checked. A fix writes only the values
+that failed. On a domain member the domain's Group Policy still wins; a
+domain controller reads `unknown` and is never changed, because there these
+are the domain's own rules.
+
+A **Browser extensions** policy, one for Windows and one for Linux, adds
+extensions to the browsers' `ExtensionInstallForcelist`, which installs them
+for everyone and keeps users from removing them. It leaves other entries
+alone. On Linux browsers do not join lists from two files, so where another
+file already sets the list the endpoint reads `unknown` and is not changed.
+Deleting the policy, or taking an extension out of it, does not uninstall
+anything. macOS browsers accept the list only from an MDM profile, so there
+is no policy type for it.
 
 An **Ansible playbook** policy holds a Linux endpoint to a playbook you
 paste in, with optional extra variables. It is the one typed policy that
@@ -2005,11 +2039,14 @@ bare run of digits, a word like *card* or *visa* nearby), the Social
 Security Administration's structural rules for SSNs, mod-97 for IBANs. A
 version string with sixteen digits is not a finding.
 
-What comes back is the path, the size, the modification time and a masked
-snippet — `card: **** **** **** 1111` — so an operator can recognise a
+What comes back is the path, the size, the modification time, the file's
+SHA-256 and a masked snippet — `card: **** **** **** 1111` — so an operator can recognise a
 file without the number leaving the machine. The file's contents never do.
-Office documents are read through their XML; binaries and PDFs are skipped
-and counted. Scans are budgeted (200,000 files, fifteen minutes, 5,000
+Office documents are read through their XML, PDFs through a small extractor
+of mustra's own, bounded in time, memory and decompression because a PDF is
+whatever a stranger sent; binaries are skipped and counted. A document whose
+text cannot be read, such as an encrypted PDF or one that is only pictures, is
+counted as not readable and never as clean. Scans are budgeted (200,000 files, fifteen minutes, 5,000
 matches) and yield between files, and the default file set is documents,
 data and configuration rather than source code, which assigns variables
 called `password` all day long.
@@ -2019,6 +2056,18 @@ nothing an operator writes can run in exponential time on an endpoint),
 four templates to start from — PCI, HIPAA/PII, GDPR, Secrets — a Results
 view with CSV export, a Scans view per endpoint, and a **Quick Search**
 that sends one string or expression to chosen endpoints now.
+
+A finding is something to act on. An operator can **label** the file, which
+lasts while its content stays the same; **notify** the signed-in user; move it
+to a **quarantine** folder on its endpoint that only administrators can read,
+and restore it; or **delete** it. These run as root in folders their users
+control, so the endpoint does not trust the path: it opens the file without
+following links, requires a regular file with one name and exactly the content
+that was found, and removes it in a way that cannot hit another file swapped
+into its place in between. Anything unexpected leaves the file alone and is
+reported as a failure. They pass the same gate as every endpoint action
+(management rights, the Reveal action group, approvals), are audited before
+they are sent, and are done only when the endpoint reports it.
 
 ## Impact — who can reach what
 
@@ -2189,8 +2238,11 @@ on their list.
 
 ## Containers — what's behind, and nothing changed for you
 
-The Containers sensor reads the host's Docker or Podman API over its local
-socket, with GET requests only. It takes each container's name, image, state
+The Containers sensor reads the Docker and Podman APIs over their local
+sockets (on Windows, Docker's named pipe), with GET requests only. On Linux that
+includes the engines users run for themselves. Such a socket is under that
+user's control, so the agent connects only to a real socket the user owns,
+bounds what it reads, and labels the containers with the user's name. It takes each container's name, image, state
 and Compose labels. It never reads environment variables, commands or mounts,
 because that is where containers keep their secrets.
 
@@ -2214,6 +2266,13 @@ The endpoint asks rather than the server because it can already reach the
 registries its images came from. It is the one built-in sensor that contacts a
 third party; a client profile or `--no-container-update-checks` stops that and
 keeps the inventory.
+
+Private registries are the exception. For one an operator stored a login for,
+the server asks, and its answer replaces the endpoint's. On the endpoints the
+login would be readable by whoever takes over any one of them. It is sealed in
+the credential vault for that registry's host and sent only there, over https:
+not to a host a redirect names, nor to a sign-in service elsewhere, which is why
+registries built that way are not supported yet.
 
 An endpoint's page has the same list for that endpoint. It tells an endpoint
 with no containers from one that does not report them.
@@ -2366,10 +2425,22 @@ trend, and results export as CSV per endpoint or for the fleet.
 endpoint or one group, with a reason and an optional expiry. They are for
 checks a site has decided not to apply — a reinstall for separate
 partitions, a default-deny firewall on a hypervisor, audit rules inside a
-container — and for checks that are wrong in the published benchmark. The
+container. The
 check still runs and keeps its real result, shown as `excepted`. Exceptions
 match by title, so one covers every benchmark version with the check; a
 deleted group's exceptions apply to nobody.
+
+**Corrections** (Comply → Corrections) are for a check whose published rule
+is wrong, and so answers the same whatever the endpoint looks like. A
+correction replaces the condition and rules of one check in one benchmark,
+with a reason. Scans run the corrected rules, and Enforce settings made from
+the check afterwards copy them; settings made earlier keep theirs. The
+benchmark stays stored as imported, and the correction keeps the rules it
+replaced: when a newer import changes the check, the correction is
+*outdated*, is no longer applied, and says so until it is saved again or
+removed. Only rules the endpoint engine can read are accepted. A rule can
+run a command, so correcting one needs `deploy.manage`. Results change at
+the next scan.
 
 **The rule dialect** is Wazuh's SCA dialect, with its semantics: a matcher
 holds on one line of a file or command output, and `&&` joins terms that
@@ -2745,7 +2816,8 @@ leaves their machine. The server takes the uploaded `.crx` only after
 checking its signatures, and serves it with an update manifest at
 `/saas-extension/update.xml` (unauthenticated: a browser installing a policy
 has no session). Setup shows `ExtensionInstallForcelist` policies for
-Windows, Linux and macOS with the real ID and URL. Chrome and Edge honour a
+Windows, Linux and macOS with the real ID and URL, and a **Browser
+extensions** Enforce policy can install it on Windows and Linux. Chrome and Edge honour a
 force-install from outside their stores only on domain-joined or
 MDM-managed Windows, on macOS only from an MDM profile, and anywhere on
 Linux. Store publishing is not done.

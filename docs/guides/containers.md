@@ -6,8 +6,8 @@ See every Docker and Podman container across your endpoints, and which images ha
 ## Before you start
 
 - Reading needs **See the fleet**.
-- Install the agent on each container host, and upgrade existing agents. Containers are read on Linux, and on Macs where Docker's default socket is turned on.
-- Each host needs HTTPS access to the registries its images came from.
+- Install the agent on each container host, and upgrade existing agents. Containers are read on Linux, on Windows (Docker, agent 1.11.0), and on Macs where Docker's default socket is turned on.
+- Each host needs HTTPS access to the registries its images came from. For a private registry, the mustra server needs it instead.
 
 ## Find what needs updating
 
@@ -23,8 +23,30 @@ See every Docker and Podman container across your endpoints, and which images ha
 | --- | --- |
 | **Update available** | The tag now points to a different image, or a newer version tag exists. |
 | **Up to date** | The registry confirmed the image is current, and no newer version tag exists. |
-| **Could not check** | The registry refused or did not answer. Private images show this, because checks are anonymous. |
+| **Could not check** | The registry refused or did not answer. Private images show this until you [store a login](#check-a-private-registry). |
 | **Not checked** | There is nothing to compare: the image was built locally or is pinned by digest, the first check has not run, or checks are off. |
+
+## Check a private registry
+
+Endpoints ask registries without a login. Store one, and the mustra server checks that registry's images itself. The login never goes to an endpoint.
+
+1. Create a user or token at the registry that can only read.
+2. Open **Containers → Registry logins**. You need **Manage settings** and **Manage integrations**.
+3. Enter the registry as your image names give it, such as `registry.example.com:5000`, `ghcr.io` or `docker.io`, with the user name and the password or token.
+4. Choose **Save login**. The first check starts at once, and its result shows in the list.
+
+If the check fails, the reason is beside the registry:
+
+- **Internal address:** add the registry's host under **Administration → Network Allowlists**.
+- **Certificate:** the server has to trust the registry's certificate. Registries without HTTPS are not checked.
+- **Signs in at another host:** the login is only ever sent to the registry you entered it for (and, for `docker.io`, to Docker's own sign-in service). Registries that sign in elsewhere, such as GitLab's, are not supported yet.
+- **Login refused:** save it again with the right one. After a refusal the server waits an hour before it tries again, so it does not lock the account.
+
+The password is stored encrypted and cannot be read back. Deleting the login stops its use at once.
+
+## Containers people run themselves
+
+With agent 1.11.0, Linux hosts also list containers in users' own engines (rootless Docker and Podman), while that user's engine is running. The row names the user. Treat those rows as that user's word: they control the engine, so they can make it say anything.
 
 ## Use the data elsewhere
 

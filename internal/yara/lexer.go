@@ -19,17 +19,29 @@
 //     jumps [n] [n-m] [n-] [-] and alternatives ( AB | CD ?? )
 //   - regular expression strings /.../is with nocase, ascii, fullword and
 //     private, evaluated by Go's RE2 engine (see below)
-//   - conditions: and, or, not, parentheses, true, false, integer
-//     arithmetic (+ - * \ % & | ^ << >> ~ and unary minus), comparisons,
-//     $a, #a, @a[i], !a[i], $a at n, $a in (lo..hi), filesize,
+//   - conditions: and, or, not, defined, parentheses, true, false, integer
+//     and decimal arithmetic (+ - * \ % & | ^ << >> ~ and unary minus),
+//     comparisons, $a, #a, @a[i], !a[i], $a at n, $a in (lo..hi), filesize,
 //     N/any/all/none of them, N/any/all/none of ($a*, $b), and
 //     uint8/16/32, int8/16/32 and their "be" variants
+//   - loops: for N/any/all/none of ($a*, $b) : ( $ at 0 ... # @ ! ), and
+//     for N/any/all/none x in a range, a list of numbers or texts, or an
+//     array or dictionary of a module
+//   - texts, from modules and literals: comparisons, contains, startswith,
+//     endswith, iequals, matches /.../ and the forms that ignore case
+//   - references to rules defined earlier in the same text, one by one or
+//     as N/any/all/none of (Rule*, other); private and global rules
+//   - import of the math and hash modules, and of pe and elf except the
+//     fields listed as missing in peModule and elfModule
 //
-// Refused, with a reason: import (modules such as pe, elf, math), include,
-// private and global rules, references to other rules, for loops,
-// entrypoint, defined, string operators (contains, matches, ...) which
-// only make sense on module fields, wide regular expressions, percentages
-// in "of" expressions and hex bytes above 0x7F in regular expressions.
+// Refused, with a reason: include, other modules and module fields, sets
+// with "in" or "at" after them, entrypoint, #a in a range, external
+// variables, wide regular expressions, percentages in "of" expressions and
+// hex bytes above 0x7F in regular expressions.
+//
+// A condition that needs more than stepBudget steps on some file is
+// abandoned there and the rule reported as not evaluated. It is never
+// reported as not matching.
 //
 // Differences from libyara worth knowing: regular expressions use RE2, so
 // backreferences and lookaround do not compile and are refused; RE2
@@ -41,6 +53,7 @@ package yara
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -59,15 +72,17 @@ const (
 	tHex      // { ... } in the strings section
 	tRegex    // /.../flags
 	tInt
+	tFloat
 	tPunct
 )
 
 type token struct {
 	kind tokKind
-	text string // identifier, keyword, punctuation, raw hex body, regex body
-	val  int64  // tInt
-	str  []byte // decoded tText
-	flag string // regex flags
+	text string  // identifier, keyword, punctuation, raw hex body, regex body
+	val  int64   // tInt
+	fval float64 // tFloat
+	str  []byte  // decoded tText
+	flag string  // regex flags
 	line int
 	col  int
 	off  int // byte offset in the source
@@ -204,9 +219,6 @@ func (l *lexer) next() (token, *Error) {
 		case '!':
 			t.kind, t.text = tLength, "$"+name
 		}
-		if c != '$' && name == "" {
-			return t, l.errAt(t.line, t.col, "%c must be followed by a string name", c)
-		}
 		l.advance(i - l.pos)
 	case isIdentStart(c):
 		i := l.pos
@@ -219,6 +231,14 @@ func (l *lexer) next() (token, *Error) {
 			t.kind = tKeyword
 		}
 		l.advance(i - l.pos)
+	case c >= '0' && c <= '9' && decimal.MatchString(l.src[l.pos:]):
+		lit := decimal.FindString(l.src[l.pos:])
+		v, err := strconv.ParseFloat(lit, 64)
+		if err != nil {
+			return t, l.errAt(t.line, t.col, "invalid number %q", lit)
+		}
+		t.kind, t.fval = tFloat, v
+		l.advance(len(lit))
 	case c >= '0' && c <= '9':
 		v, n, err := l.readInt()
 		if err != nil {
@@ -248,6 +268,9 @@ func (l *lexer) next() (token, *Error) {
 	return t, nil
 }
 
+// decimal is a number such as 7.5; "1..3" is a range.
+var decimal = regexp.MustCompile(`^[0-9]+\.[0-9]+`)
+
 func (l *lexer) readInt() (int64, int, *Error) {
 	s := l.src[l.pos:]
 	i := 0
@@ -268,12 +291,16 @@ func (l *lexer) readInt() (int64, int, *Error) {
 	if err != nil {
 		return 0, 0, l.errAt(l.line, l.col, "invalid number %q", s[:i])
 	}
+	unit, plain := int64(1), v
 	if base == 10 && strings.HasPrefix(s[i:], "KB") {
-		v *= 1024
+		v, unit = v*1024, 1024
 		i += 2
 	} else if base == 10 && strings.HasPrefix(s[i:], "MB") {
-		v *= 1024 * 1024
+		v, unit = v*1024*1024, 1024*1024
 		i += 2
+	}
+	if v/unit != plain {
+		return 0, 0, l.errAt(l.line, l.col, "the number %s is too large", s[:i])
 	}
 	if i < len(s) && isIdentChar(s[i]) {
 		return 0, 0, l.errAt(l.line, l.col, "invalid number %q", s[:i+1])

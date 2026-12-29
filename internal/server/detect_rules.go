@@ -54,6 +54,7 @@ type parsedRule struct {
 	Description string
 	Logsource   string
 	Fields      []string
+	Counts      string // of a Sigma rule about a number of events, in words
 }
 
 var (
@@ -85,14 +86,24 @@ func severityFrom(word, fallback string) string {
 	return fallback
 }
 
+// parsedText is what became of a text of rules.
+type parsedText struct {
+	kind  string
+	rules []parsedRule
+	errs  []ruleError
+	// notes are remarks that stop nothing.
+	notes []string
+}
+
 // parseDetectionRules compiles text of the given kind (or the guessed
-// one) and returns the rules that compiled and the refusals.
-func parseDetectionRules(kind, text string) (string, []parsedRule, []ruleError) {
+// one).
+func parseDetectionRules(kind, text string) parsedText {
 	if kind == "" {
 		kind = detectRuleKind(text)
 	}
 	var out []parsedRule
 	var errs []ruleError
+	notes := []string{}
 	switch kind {
 	case store.RuleKindYARA:
 		rs, yerrs := yara.Parse(text)
@@ -104,8 +115,15 @@ func parseDetectionRules(kind, text string) (string, []parsedRule, []ruleError) 
 				Severity: severityFrom(r.MetaString("severity"), ""), Tags: append([]string{}, r.Tags...),
 				Description: r.MetaString("description")})
 		}
-		if len(rs.Rules) == 0 && len(yerrs) == 0 {
+		unused := rs.Unused()
+		switch {
+		case len(rs.Rules) == 0 && len(yerrs) == 0 && len(unused) > 0:
+			errs = append(errs, ruleError{Kind: kind, Line: 1, Column: 1,
+				Message: "every rule here is private, so there is none to report: a private rule is stored with the rules that use it"})
+		case len(rs.Rules) == 0 && len(yerrs) == 0:
 			errs = append(errs, ruleError{Kind: kind, Line: 1, Column: 1, Message: "no rules found"})
+		case len(unused) > 0:
+			notes = append(notes, "private rules that no other rule here uses are left out: "+safeTruncate(strings.Join(unused, ", "), 1000))
 		}
 	case store.RuleKindSigma:
 		rules, serrs := sigma.Parse(text)
@@ -113,9 +131,13 @@ func parseDetectionRules(kind, text string) (string, []parsedRule, []ruleError) 
 			errs = append(errs, ruleError{Kind: kind, Rule: e.Title, Doc: e.Doc, Line: e.Line, Column: e.Col, Message: e.Msg})
 		}
 		for _, r := range rules {
-			out = append(out, parsedRule{Kind: kind, Name: r.Title, Source: r.Source,
+			p := parsedRule{Kind: kind, Name: r.Title, Source: r.Source,
 				Severity: severityFrom(r.Level, ""), Tags: append([]string{}, r.Tags...),
-				Description: r.Description, Logsource: r.Logsource.Category, Fields: r.Fields})
+				Description: r.Description, Logsource: r.Logsource.Category, Fields: r.Fields}
+			if r.Count != nil {
+				p.Counts = r.Count.String()
+			}
+			out = append(out, p)
 		}
 	default:
 		errs = append(errs, ruleError{Line: 1, Column: 1, Message: "could not tell whether this is YARA or Sigma; choose the kind"})
@@ -123,7 +145,10 @@ func parseDetectionRules(kind, text string) (string, []parsedRule, []ruleError) 
 	if out == nil {
 		out = []parsedRule{}
 	}
-	return kind, out, errs
+	if errs == nil {
+		errs = []ruleError{}
+	}
+	return parsedText{kind: kind, rules: out, errs: errs, notes: notes}
 }
 
 // --- Sigma on live events ---------------------------------------------------
@@ -134,6 +159,11 @@ type compiledSigma struct {
 }
 
 type detectCache struct {
+	// loadMu has one load run at a time, so that an older list does not
+	// replace a newer one.
+	loadMu  sync.Mutex
+	counter *sigma.Counter // see sigma_counts.go; set by the first load
+
 	mu     sync.RWMutex
 	at     time.Time
 	sigma  map[string][]compiledSigma // event kind -> rules
@@ -159,11 +189,20 @@ func (s *Server) loadDetectionRules(ctx context.Context, force bool) {
 	if fresh {
 		return
 	}
+	c.loadMu.Lock()
+	defer c.loadMu.Unlock()
+	c.mu.RLock()
+	fresh = !force && time.Since(c.at) < time.Minute
+	c.mu.RUnlock()
+	if fresh {
+		return // loaded while this waited
+	}
 	list, err := s.store.ListDetectionRules(ctx, "")
 	if err != nil {
 		s.logger.Warn("load detection rules", "error", err)
 		return
 	}
+	counting := map[string]*sigma.Rule{}
 	bySigma := map[string][]compiledSigma{}
 	onChange := false
 	for _, r := range list {
@@ -175,14 +214,23 @@ func (s *Server) loadDetectionRules(ctx context.Context, force bool) {
 			continue
 		}
 		rules, errs := sigma.Parse(r.Source)
-		if len(errs) > 0 || len(rules) != 1 {
+		// A correlation can come with rules that stand alone as well.
+		i := len(rules) - 1
+		for i > 0 && rules[i].Title != r.Name {
+			i--
+		}
+		if len(errs) > 0 || i < 0 {
 			s.logger.Warn("sigma rule does not compile; skipped", "rule", r.Name)
 			continue
 		}
-		bySigma[rules[0].Kind] = append(bySigma[rules[0].Kind], compiledSigma{DetectionRule: r, rule: rules[0]})
+		for _, kind := range rules[i].Kinds() {
+			bySigma[kind] = append(bySigma[kind], compiledSigma{DetectionRule: r, rule: rules[i]})
+		}
+		counting[r.ID] = rules[i]
 	}
+	counter := s.sigmaCounter(ctx, counting)
 	c.mu.Lock()
-	c.sigma, c.onSave, c.at = bySigma, onChange, time.Now()
+	c.sigma, c.onSave, c.at, c.counter = bySigma, onChange, time.Now(), counter
 	c.mu.Unlock()
 }
 
@@ -218,7 +266,7 @@ func (s *Server) agentOS(ctx context.Context, agentID string) string {
 func (s *Server) matchSigmaRules(ctx context.Context, agentID string, ev sigma.Event, summary string, count int, at time.Time) string {
 	s.loadDetectionRules(ctx, false)
 	s.detect.mu.RLock()
-	rules := s.detect.sigma[ev.Kind]
+	rules, counter := s.detect.sigma[ev.Kind], s.detect.counter
 	s.detect.mu.RUnlock()
 	if len(rules) == 0 {
 		return ""
@@ -229,6 +277,14 @@ func (s *Server) matchSigmaRules(ctx context.Context, agentID string, ev sigma.E
 		if !cr.rule.Match(ev) {
 			continue
 		}
+		summary, count := summary, count
+		var hit *sigma.Hit
+		if cr.rule.Count != nil {
+			if hit = counter.Add(cr.ID, agentID, ev, at, count); hit == nil {
+				continue
+			}
+			summary, count = countSummary(cr.rule.Count, hit, ev, summary), 1
+		}
 		if first == "" {
 			first = cr.ID
 		}
@@ -236,12 +292,19 @@ func (s *Server) matchSigmaRules(ctx context.Context, agentID string, ev sigma.E
 		if ev.Op != "" {
 			detail["op"] = ev.Op
 		}
+		if hit != nil {
+			detail["counted"], detail["first"], detail["last"] = hit.Count, hit.First, hit.Last
+			detail["count"] = cr.rule.Count.String()
+		}
 		isNew, err := s.store.RecordRuleFinding(ctx, store.RuleFinding{
 			ID: idgen.New("rule-f-"), RuleID: cr.ID, AgentID: agentID, Context: safeTruncate(summary, 1000),
 			Detail: detail, Count: int64(max(count, 1)),
 		})
 		if err != nil {
 			s.logger.Warn("record sigma finding", "rule", cr.Name, "error", err)
+			if hit != nil {
+				counter.Undo(hit)
+			}
 			continue
 		}
 		if isNew {
@@ -375,7 +438,7 @@ func (s *Server) dispatchYaraScan(ctx context.Context, agentID, requestedBy, sch
 	switch {
 	case fitErr != nil:
 		refused = fitErr.Error()
-	case leftOut != "" && (len(job.Rules) == 0 || len(job.Paths) == 0):
+	case leftOut != "" && job.Memory == nil && (len(job.Rules) == 0 || len(job.Paths) == 0):
 		refused, leftOut, job = leftOut, "", asked
 	}
 	ids := make([]string, 0, len(job.Rules))
@@ -384,6 +447,9 @@ func (s *Server) dispatchYaraScan(ctx context.Context, agentID, requestedBy, sch
 	}
 	sc := store.YaraScan{ID: job.ScanID, AgentID: agentID, Paths: job.Paths, RuleIDs: ids, Origin: job.Origin,
 		RequestedBy: requestedBy, Status: "dispatched", RequestedAt: time.Now().UTC(), ScheduleID: scheduleID, LeftOut: leftOut}
+	if job.Memory != nil {
+		sc.Memory, sc.Processes = true, job.Memory.Processes
+	}
 	if refused != "" {
 		sc.Status, sc.Error = "failed", refused
 	}
@@ -434,7 +500,9 @@ func (s *Server) recordYaraReport(ctx context.Context, snap proto.SensorSnapshot
 	}
 	known, err := s.store.FinishYaraScan(ctx, rep.AgentID, store.YaraScan{ID: rep.ScanID, Status: status,
 		FilesScanned: rep.FilesScanned, FilesSkipped: rep.FilesSkipped, BytesScanned: rep.BytesScanned,
-		Matches: len(rep.Matches), Truncated: rep.Truncated, Error: safeTruncate(rep.Error, 1000)})
+		Matches: len(rep.Matches) + len(rep.ProcessMatches), Truncated: rep.Truncated, Error: safeTruncate(rep.Error, 1000),
+		ProcessesScanned: rep.ProcessesScanned, ProcessesPartial: rep.ProcessesPartial, ProcessesSkipped: skippedProcesses(rep.ProcessesSkipped),
+		NotEvaluated: notEvaluatedRules(rep.NotEvaluated)})
 	if err != nil {
 		return err
 	}
@@ -487,8 +555,12 @@ func (s *Server) recordYaraReport(ctx context.Context, snap proto.SensorSnapshot
 				AgentID: rep.AgentID, Value: path + "#" + m.SHA256})
 		}
 	}
+	if sc != nil && sc.Memory {
+		s.recordProcessMatches(ctx, rep, asked)
+	}
 	s.logger.Info("yara report", "agent_id", rep.AgentID, "scan", rep.ScanID, "status", status,
-		"files_scanned", rep.FilesScanned, "matches", len(rep.Matches))
+		"files_scanned", rep.FilesScanned, "processes_scanned", rep.ProcessesScanned,
+		"matches", len(rep.Matches)+len(rep.ProcessMatches), "not_evaluated", len(rep.NotEvaluated))
 	return nil
 }
 

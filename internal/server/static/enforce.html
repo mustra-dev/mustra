@@ -778,12 +778,16 @@ async function deletePolicy(id) {
 // shows the compiled settings read-only so the author sees exactly what
 // the endpoint will check and run. Kind and config are what get saved.
 let kinds = [];
+let auditSubcategories = [], saasExtension = null;
 let draftKind = "";
 let draftConfig = null;
 async function loadKinds() {
   const resp = await fetch("/api/enforce/kinds");
   if (!resp.ok) return;
-  kinds = (await resp.json()).kinds || [];
+  const known = await resp.json();
+  kinds = known.kinds || [];
+  auditSubcategories = known.audit_subcategories || [];
+  saasExtension = known.saas_extension || null;
   const sel = document.getElementById("p-kind");
   sel.innerHTML = `<option value="">Custom — rules and fixes you write</option>` +
     kinds.map(k => `<option value="${escapeHtml(k.kind)}">${escapeHtml(k.label)}</option>`).join("");
@@ -798,6 +802,8 @@ async function loadKinds() {
 function kindField(label, /* html-param: callers pass form controls they built */ inner) { return `<div class="field"><label>${escapeHtml(label)}</label>${inner}</div>`; }
 function chk(id, checked, label) { return `<label class="u-d-flex u-ai-center u-gap-6 u-fs-12_5"><input type="checkbox" data-k="${escapeHtml(id)}" ${checked ? "checked" : ""}> ${escapeHtml(label)}</label>`; }
 function sel(id, value, options) { return `<select data-k="${escapeHtml(id)}">${options.map(([v, l]) => `<option value="${escapeHtml(v)}"${v === value ? " selected" : ""}>${escapeHtml(l)}</option>`).join("")}</select>`; }
+// A number that may be left out: blank is "not checked", which is not 0.
+function optNum(id, value, min, max) { return `<input type="number" data-k="${escapeHtml(id)}" data-optional min="${Number(min)}" max="${Number(max)}" value="${value == null ? "" : Number(value)}" placeholder="not checked">`; }
 function renderKindForm() {
   const host = document.getElementById("p-kind-form");
   const settingsTitle = document.getElementById("p-settings-title");
@@ -859,6 +865,29 @@ function renderKindForm() {
         ${kindField("Source (optional)", `<input data-s="${i}" data-f="source" value="${escapeHtml(r.source || "")}" placeholder="10.0.0.0/8 — blank for anywhere">`)}
         ${kindField("", `<button class="tiny danger" data-rmsvc="${i}">remove</button>`)}
       </div>`).join("") + `</div><div class="panel-actions"><button class="tiny" id="lfw-add">Add a service</button></div>`;
+  } else if (draftKind === "windows_accounts") {
+    if (!c.audit) c.audit = {};
+    const threshold = c.lockout_threshold != null;
+    html += `<h4 class="u-fs-12 u-c-text-muted u-m-12-0-6">Passwords</h4>
+      <div class="form-grid u-ai-end">${kindField("Minimum length (1 to 14)", optNum("min_length", c.min_length, 1, 14))}${kindField("Passwords remembered (1 to 24)", optNum("history", c.history, 1, 24))}${kindField("Complexity", chk("complexity", c.complexity, "must be required"))}</div>
+      <div class="form-grid">${kindField("Expires after (days; 0 = must never expire)", optNum("max_age_days", c.max_age_days, 0, 999))}${kindField("May be changed after (days)", optNum("min_age_days", c.min_age_days, 1, 998))}</div>
+      <h4 class="u-fs-12 u-c-text-muted u-m-12-0-6">Lockout</h4>
+      <div class="form-grid">${kindField("Lock after wrong passwords (1 to 999)", optNum("lockout_threshold", c.lockout_threshold, 1, 999))}${kindField("Locked for (minutes; 0 = until an administrator unlocks)", `<input type="number" data-k="lockout_minutes" min="0" max="99999" value="${Number(c.lockout_minutes) || 0}"${threshold ? "" : " disabled"}>`)}${kindField("Count starts again after (minutes)", `<input type="number" data-k="lockout_reset_minutes" min="1" max="99999" value="${Number(c.lockout_reset_minutes) || 0}"${threshold ? "" : " disabled"}>`)}</div>
+      <p class="hint">Leave a number blank to leave it out of the policy. A stricter value already on the endpoint passes. These rules cover local accounts; a domain controller reads unknown and is never changed.</p>
+      <h4 class="u-fs-12 u-c-text-muted u-m-12-0-6">Audit events</h4>
+      <div class="form-grid">${auditSubcategories.map(a => kindField(a.label, sel("audit." + a.id, c.audit[a.id] || "", [["", "not checked"], ["success", "success"], ["failure", "failure"], ["both", "success and failure"], ["none", "no auditing"]]))).join("")}</div>`;
+  } else if (draftKind === "browser_extensions_windows" || draftKind === "browser_extensions_linux") {
+    if (!Array.isArray(c.extensions)) c.extensions = [];
+    const browsers = [["chrome", "Chrome"], ["edge", "Edge"]].concat(draftKind === "browser_extensions_linux" ? [["chromium", "Chromium"]] : []);
+    html += `<div class="form-grid">${kindField("Browsers", browsers.map(([v, l]) => `<label class="u-mr-10"><input type="checkbox" data-browser="${escapeHtml(v)}" ${(c.browsers || []).includes(v) ? "checked" : ""}> ${escapeHtml(l)}</label>`).join(""))}</div>
+      <h4 class="u-fs-12 u-c-text-muted u-m-12-0-6">Extensions to install</h4><div id="ext-list">` +
+      c.extensions.map((x, i) => `<div class="form-grid u-ai-end u-bt-1-solid-border u-pt-8">
+        ${kindField("Name", `<input data-x="${i}" data-f="name" value="${escapeHtml(x.name || "")}" placeholder="Password manager">`)}
+        ${kindField("Extension ID", `<input data-x="${i}" data-f="id" value="${escapeHtml(x.id || "")}" placeholder="32 letters, a to p" spellcheck="false">`)}
+        ${kindField("Update address (optional)", `<input data-x="${i}" data-f="update_url" value="${escapeHtml(x.update_url || "")}" placeholder="blank for the Chrome Web Store" spellcheck="false">`)}
+        ${kindField("", `<button type="button" class="tiny danger" data-rmext="${i}">remove</button>`)}
+      </div>`).join("") + `</div><div class="panel-actions"><button type="button" class="tiny" id="ext-add">Add an extension</button>${saasExtension && !c.extensions.some(x => x.id === saasExtension.id) ? ' <button type="button" class="tiny" id="ext-saas">Add the SaaS Experience extension</button>' : ""}</div>
+      <p class="hint">The browser installs these for everyone on the endpoint, and users cannot remove them. Extensions other policies install are left alone. Taking one out of this policy, or deleting the policy, does not uninstall it.</p>`;
   } else if (draftKind === "ansible") {
     html += `<div class="form-grid">
         <div class="field u-gc-full"><label for="ans-playbook">Playbook (YAML) — each play for <code>hosts: localhost</code> or <code>all</code></label>
@@ -875,9 +904,11 @@ function renderKindForm() {
   host.innerHTML = html;
   const setPath = (path, value) => { const parts = path.split("."); let o = draftConfig; for (let i = 0; i < parts.length - 1; i++) o = o[parts[i]]; o[parts[parts.length - 1]] = value; };
   host.querySelectorAll("[data-k]").forEach(el => el.addEventListener("change", () => {
-    setPath(el.dataset.k, el.type === "checkbox" ? el.checked : (el.type === "number" ? Number(el.value) : el.value));
+    setPath(el.dataset.k, el.type === "checkbox" ? el.checked : ("optional" in el.dataset && el.value === "" ? null : el.type === "number" ? Number(el.value) : el.value));
     // Turning SSH off changes the form itself: the warning and the port.
     if (el.dataset.k === "allow_ssh") { renderKindForm(); return; }
+    // The lockout times mean nothing without the lockout.
+    if (el.dataset.k === "lockout_threshold") { renderKindForm(); return; }
     // The diff warning comes and goes with the box.
     if (draftKind === "ansible" && el.dataset.k === "diff") { renderKindForm(); return; }
     compilePreview();
@@ -885,6 +916,13 @@ function renderKindForm() {
   host.querySelectorAll("[data-s]").forEach(el => el.addEventListener("change", () => { draftConfig.services[Number(el.dataset.s)][el.dataset.f] = el.value; compilePreview(); }));
   host.querySelectorAll("[data-rmsvc]").forEach(b => b.addEventListener("click", () => { draftConfig.services.splice(Number(b.dataset.rmsvc), 1); renderKindForm(); }));
   const lfwAdd = document.getElementById("lfw-add"); if (lfwAdd) lfwAdd.addEventListener("click", () => { draftConfig.services.push({ name: "", protocol: "tcp", port: "", source: "" }); renderKindForm(); });
+  host.querySelectorAll("[data-browser]").forEach(el => el.addEventListener("change", () => {
+    draftConfig.browsers = [...host.querySelectorAll("[data-browser]:checked")].map(x => x.dataset.browser); compilePreview();
+  }));
+  host.querySelectorAll("[data-x]").forEach(el => el.addEventListener("change", () => { draftConfig.extensions[Number(el.dataset.x)][el.dataset.f] = el.value.trim(); compilePreview(); }));
+  host.querySelectorAll("[data-rmext]").forEach(b => b.addEventListener("click", () => { draftConfig.extensions.splice(Number(b.dataset.rmext), 1); renderKindForm(); }));
+  const extAdd = document.getElementById("ext-add"); if (extAdd) extAdd.addEventListener("click", () => { draftConfig.extensions.push({ name: "", id: "", update_url: "" }); renderKindForm(); });
+  const extSaaS = document.getElementById("ext-saas"); if (extSaaS) extSaaS.addEventListener("click", () => { draftConfig.extensions.push({ ...saasExtension }); renderKindForm(); });
   host.querySelectorAll("[data-r]").forEach(el => el.addEventListener("change", () => { draftConfig.rules[Number(el.dataset.r)][el.dataset.f] = el.value; compilePreview(); }));
   host.querySelectorAll("[data-col]").forEach(el => el.addEventListener("change", () => {
     draftConfig.collections = [...host.querySelectorAll("[data-col]:checked")].map(x => x.dataset.col); compilePreview();

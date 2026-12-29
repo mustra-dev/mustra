@@ -20,7 +20,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -255,12 +254,12 @@ func (s *Server) scanBenchmarks(ctx context.Context, only map[string]bool, maxAg
 	counts := map[string]int{}
 	for id, targets := range byPolicy {
 		// The list carries no checks; load the policy itself.
-		full, err := s.store.GetCompliancePolicy(ctx, id)
-		if err != nil || full == nil {
+		full, checks, err := s.benchmark(ctx, id)
+		if err != nil {
+			s.logger.Warn("benchmark not scanned", "policy", id, "error", err)
 			continue
 		}
-		var checks []proto.ComplianceCheck
-		if json.Unmarshal(full.Checks, &checks) != nil || len(checks) == 0 {
+		if full == nil || len(checks) == 0 {
 			continue
 		}
 		counts[full.Name] = len(targets)

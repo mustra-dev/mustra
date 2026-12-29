@@ -67,7 +67,7 @@
           <div class="field" id="sq-field" hidden><label for="e-saved">Saved query</label>
             <select id="e-saved"></select>
           </div>
-          <div class="field"><label for="e-format">Format</label>
+          <div class="field" id="format-field"><label for="e-format">Format</label>
             <select id="e-format">
               <option value="json">JSON</option>
               <option value="ndjson">NDJSON — one object per line (Loki, Vector)</option>
@@ -83,19 +83,26 @@
               <option value="webhook">HTTP webhook</option>
               <option value="file">File on the server</option>
               <option value="syslog">Syslog socket</option>
+              <option value="servicenow_cmdb">ServiceNow CMDB</option>
             </select>
           </div>
-          <div class="field"><label for="e-style">Webhook style</label>
+          <div class="field" id="style-field"><label for="e-style">Webhook style</label>
             <select id="e-style">
               <option value="">Plain — POST the body as-is</option>
               <option value="discord">Discord</option>
               <option value="slack">Slack</option>
             </select>
           </div>
-          <div class="field"><label for="e-target">Target</label><input id="e-target" placeholder="https://discord.com/api/webhooks/…"></div>
+          <div class="field"><label for="e-target" id="e-target-label">Target</label><input id="e-target" placeholder="https://discord.com/api/webhooks/…"></div>
           <div class="field"><label for="e-interval">Run every (minutes)</label><input id="e-interval" type="number" min="0" value="0" placeholder="0 = manual only"></div>
         </div>
-        <p class="hint">
+        <p class="hint" id="cmdb-hint" hidden>
+          Sends every managed endpoint as a configuration item, through the ServiceNow integration under
+          <a href="/settings#integrations">Administration → Integrations</a>. ServiceNow's identification rules decide which
+          existing item it is; nothing is ever deleted there. The data source must be a choice of the
+          <code>discovery_source</code> field in ServiceNow, and the account needs the <code>itil</code> role.
+        </p>
+        <p class="hint" id="target-hint">
           A file target that's a directory gets a timestamped filename, so runs don't overwrite each other.
           A syslog target is <code>udp://host:514</code> or <code>tcp://host:514</code> — a Loki receiver
           accepts the former.
@@ -117,11 +124,24 @@
 let exports_ = [], savedQueries = [], editingID = null;
 
 document.addEventListener("mustra:user", () => {
-  renderPageHead("connect-page-head", "/connect", { title: "Connect" }); loadSaved(); load(); });
+  renderPageHead("connect-page-head", "/connect", { title: "Connect" }); syncFields(); loadSaved(); load(); });
 
-document.getElementById("e-source").addEventListener("change", e => {
-  document.getElementById("sq-field").hidden = e.target.value !== "question";
-});
+// Which fields apply depends on the destination: the CMDB takes endpoints
+// and nothing else, in a format of its own.
+function syncFields() {
+  const dest = document.getElementById("e-dest").value, cmdb = dest === "servicenow_cmdb";
+  const source = document.getElementById("e-source"), target = document.getElementById("e-target");
+  if (cmdb) source.value = "endpoints";
+  source.disabled = cmdb;
+  document.getElementById("sq-field").hidden = source.value !== "question";
+  document.getElementById("format-field").hidden = cmdb;
+  document.getElementById("style-field").hidden = dest !== "webhook";
+  document.getElementById("cmdb-hint").hidden = !cmdb;
+  document.getElementById("target-hint").hidden = cmdb;
+  document.getElementById("e-target-label").textContent = cmdb ? "Data source in ServiceNow" : "Target";
+  target.placeholder = cmdb ? "Mustra" : "https://discord.com/api/webhooks/…";
+}
+["e-source", "e-dest"].forEach(id => document.getElementById(id).addEventListener("change", syncFields));
 
 async function loadSaved() {
   const resp = await fetch("/api/interact/saved");
@@ -149,7 +169,7 @@ function render() {
       <tr>
         <td><strong>${escapeHtml(x.name)}</strong></td>
         <td>${escapeHtml(x.source)}</td>
-        <td>${escapeHtml(x.format)}</td>
+        <td>${escapeHtml(x.destination === "servicenow_cmdb" ? "—" : x.format)}</td>
         <td class="mono u-ws-normal u-maxw-240">${escapeHtml(shortTarget(x))}</td>
         <td>${escapeHtml(x.interval_minutes > 0 ? x.interval_minutes + " min" : "manual")}</td>
         <td data-sort="${escapeHtml(x.last_run_at || "")}">${x.last_run_at ? fmtAgo(x.last_run_at) + ` · ${escapeHtml(x.last_row_count)} rows` : "never"}</td>
@@ -166,9 +186,11 @@ function render() {
   body.querySelectorAll("[data-run]").forEach(b => b.addEventListener("click", async () => {
     b.disabled = true; b.textContent = "running…";
     const resp = await fetch(`/api/connect/exports/${b.dataset.run}/run`, { method: "POST" });
-    const txt = resp.ok ? `sent ${(await resp.json()).rows} row(s)` : await resp.text();
-    alert(txt);
-    load();
+    const sent = resp.ok ? (await resp.json()).rows : 0, failure = resp.ok ? "" : await resp.text();
+    await load();
+    // The run's own record says why it failed; the answer only that it did.
+    const x = exports_.find(e => e.id === b.dataset.run);
+    alert(resp.ok ? `sent ${sent} row(s)` : "The export failed: " + ((x && x.last_error) || failure.trim()));
   }));
   body.querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => edit(b.dataset.edit)));
   body.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", () => {
@@ -181,6 +203,7 @@ function render() {
 }
 
 function shortTarget(x) {
+  if (x.destination === "servicenow_cmdb") return `ServiceNow CMDB (${x.target})`;
   if (x.destination !== "webhook") return x.target;
   // Never render a full webhook URL: the path is the credential.
   try {
@@ -197,13 +220,13 @@ function edit(id) {
   document.getElementById("e-name").value = x.name;
   document.getElementById("e-source").value = x.source;
   document.getElementById("e-saved").value = x.saved_question_id || "";
-  document.getElementById("sq-field").hidden = x.source !== "question";
   document.getElementById("e-format").value = x.format;
   document.getElementById("e-dest").value = x.destination;
   document.getElementById("e-style").value = x.webhook_style || "";
   document.getElementById("e-target").value = x.target;
   document.getElementById("e-interval").value = x.interval_minutes;
   document.getElementById("e-enabled").checked = x.enabled;
+  syncFields();
   window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
 }
 
@@ -214,6 +237,7 @@ function reset() {
   document.getElementById("e-interval").value = 0;
   document.getElementById("e-enabled").checked = true;
   document.getElementById("e-status").textContent = "";
+  syncFields();
 }
 document.getElementById("e-cancel").addEventListener("click", reset);
 
@@ -230,7 +254,7 @@ document.getElementById("e-save").addEventListener("click", async () => {
     interval_minutes: Number(document.getElementById("e-interval").value) || 0,
     enabled: document.getElementById("e-enabled").checked,
   };
-  if (!body.name || !body.target) { status.textContent = "name and target are required"; return; }
+  if (!body.name || (!body.target && body.destination !== "servicenow_cmdb")) { status.textContent = "name and target are required"; return; }
   status.textContent = "saving…";
   const resp = await fetch(editingID ? `/api/connect/exports/${editingID}` : "/api/connect/exports", {
     method: editingID ? "PUT" : "POST",

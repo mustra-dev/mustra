@@ -253,6 +253,24 @@
       </div>
     </div>
 
+    <div class="module-section" id="section-corrections" hidden>
+      <div class="panel">
+        <div class="panel-header"><h2>Corrected checks</h2><span class="scan-status" id="cor-status" role="status"></span></div>
+        <p class="hint">
+          A check whose published rule is wrong gives the same wrong answer everywhere. Correct it here by choosing
+          <strong>correct rule</strong> beside the check under <a href="#findings">Findings</a>: endpoints then run your rules
+          for that check in that benchmark. The benchmark itself stays as imported. If you import a version that changes the
+          check, the correction is <strong>outdated</strong> and the benchmark's own rules run until you save it again.
+        </p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Check</th><th>Benchmark</th><th>State</th><th>Reason</th><th>Saved</th><th></th></tr></thead>
+            <tbody id="cor-body"><tr><td class="empty" colspan="6">loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
     <div class="module-section" id="section-policies" hidden>
       <div class="panel">
         <div class="panel-header"><h2>Policies</h2><span class="scan-status" id="pol-status"></span></div>
@@ -309,8 +327,10 @@ document.addEventListener("mustra:user", (e) => {
     { hash: "controls", label: "Controls" },
     { hash: "policies", label: "Policies" },
     { hash: "exceptions", label: "Exceptions" },
+    { hash: "corrections", label: "Corrections" },
   ]);
   loadExceptions();
+  loadCorrections();
   loadScores();
   loadResults();
   loadPolicies();
@@ -461,14 +481,16 @@ function renderChecks() {
       <tr>
         ${canEnforce ? `<td><input type="checkbox" class="bench-check" data-bench="${escapeHtml(c.policy_id || "")}" data-check="${escapeHtml(c.check_id)}"
           data-fail="${escapeHtml(c.fail || 0)}" aria-label="Select ${escapeHtml(c.title || c.check_id)}"${picked.has(pickKey(c.policy_id, c.check_id)) ? " checked" : ""}${c.policy_id ? "" : " disabled"}></td>` : ""}
-        <td>${escapeHtml(c.title || c.check_id)}<div class="mono u-c-text-muted">${escapeHtml(benchNames[c.policy_id] || c.policy_id || "")} · ${escapeHtml(c.check_id)}</div></td>
+        <td>${escapeHtml(c.title || c.check_id)}<div class="mono u-c-text-muted">${escapeHtml(benchNames[c.policy_id] || c.policy_id || "")} · ${escapeHtml(c.check_id)}</div>
+          ${corrected.has(pickKey(c.policy_id, c.check_id)) ? '<a class="bench-tag" href="#corrections">corrected rule</a>' : ""}</td>
         <td>${c.severity ? `<span class="sev ${escapeHtml(c.severity)}">${escapeHtml(c.severity)}</span>` : "—"}</td>
         <td class="num" data-sort="${escapeHtml(c.fail || 0)}"${sx(`color:${(c.fail||0) ? "var(--off)" : "inherit"}`)}>${escapeHtml(c.fail || 0)}</td>
         <td class="num" data-sort="${escapeHtml(c.pass || 0)}">${escapeHtml(c.pass || 0)}</td>
         <td class="num" data-sort="${escapeHtml(c.unknown || 0)}">${escapeHtml(c.unknown || 0)}</td>
         <td class="num" data-sort="${escapeHtml(c.excepted || 0)}">${escapeHtml(c.excepted || 0)}</td>
         <td class="row-actions">${canRun && (c.fail || 0) ? `<button class="tiny" data-except="${escapeHtml(c.title || c.check_id)}">add exception</button>` : ""}
-          ${canEnforce && c.policy_id ? `<button class="tiny" data-enforce-bench="${escapeHtml(c.policy_id)}" data-enforce-check="${escapeHtml(c.check_id)}">create Enforce setting</button>` : ""}</td>
+          ${canEnforce && c.policy_id ? `<button class="tiny" data-enforce-bench="${escapeHtml(c.policy_id)}" data-enforce-check="${escapeHtml(c.check_id)}">create Enforce setting</button>
+            <button class="tiny" data-correct-bench="${escapeHtml(c.policy_id)}" data-correct-check="${escapeHtml(c.check_id)}">correct rule</button>` : ""}</td>
       </tr>`).join("");
   document.querySelectorAll("[data-except]").forEach(b => b.addEventListener("click", () => startException(b.dataset.except)));
   document.querySelectorAll("#checks-body .bench-check").forEach(b => b.addEventListener("change", () => {
@@ -661,6 +683,81 @@ function controlCheckHTML(k) {
     <span class="ctl-check-meta">${escapeHtml(k.policy_name)} · check ${escapeHtml(k.check_id)}${k.severity ? ` · ${escapeHtml(k.severity)}` : ""}</span>
     ${failing.length ? `<span class="ctl-hosts">Fails on ${/* safe-html: built from escaped values above */ hosts}${failing.length > 12 ? ` and ${escapeHtml(failing.length - 12)} more` : ""}</span>` : ""}
   </div>`;
+}
+
+// --- Corrected checks ---------------------------------------------------
+// Keys of the checks whose correction is in use, to mark them in Findings.
+const corrected = new Set();
+async function loadCorrections() {
+  const status = document.getElementById("cor-status"), body = document.getElementById("cor-body");
+  const r = await fetch("/api/compliance/corrections");
+  if (!r.ok) { status.textContent = ""; body.innerHTML = `<tr><td class="empty" colspan="6">Could not load the corrections: ${escapeHtml((await r.text()).trim())}</td></tr>`; return; }
+  const list = (await r.json()).corrections || [];
+  corrected.clear();
+  list.filter(c => c.applied).forEach(c => corrected.add(pickKey(c.policy_id, c.check_id)));
+  if (meta.checks) renderChecks();
+  const outdated = list.filter(c => !c.applied).length;
+  status.textContent = list.length ? `${list.length} corrected${outdated ? `, ${outdated} outdated` : ""}` : "";
+  body.innerHTML = list.map(c => `<tr>
+      <td class="u-ws-normal">${escapeHtml(c.title || c.check_id)}<ul class="bench-rules">${c.rules.map(x => `<li>${escapeHtml(x)}</li>`).join("")}</ul></td>
+      <td>${escapeHtml(c.policy_name || c.policy_id)}<div class="mono u-c-text-muted">${escapeHtml(c.check_id)}</div></td>
+      <td>${c.applied ? "in use" : '<span class="bench-tag warn" title="The benchmark no longer says what this replaced, so its own rules run.">outdated</span>'}</td>
+      <td class="u-ws-normal u-maxw-360">${escapeHtml(c.reason)}</td>
+      <td data-sort="${escapeHtml(c.created_at)}">${fmtAgo(c.created_at)} <span class="muted">by ${escapeHtml(c.created_by)}</span></td>
+      <td class="row-actions">${canEnforce ? `<button class="tiny" data-correct-bench="${escapeHtml(c.policy_id)}" data-correct-check="${escapeHtml(c.check_id)}">edit</button>
+        <button class="tiny danger" data-uncorrect-bench="${escapeHtml(c.policy_id)}" data-uncorrect-check="${escapeHtml(c.check_id)}">remove</button>` : ""}</td>
+    </tr>`).join("") || '<tr><td class="empty" colspan="6">no corrections — every check runs as published</td></tr>';
+}
+const correctionPath = (bench, check) => `/api/compliance/policies/${encodeURIComponent(bench)}/checks/${encodeURIComponent(check)}`;
+document.querySelector("main").addEventListener("click", e => {
+  const edit = e.target.closest("[data-correct-check]"), drop = e.target.closest("[data-uncorrect-check]");
+  if (edit) openCorrection(edit.dataset.correctBench, edit.dataset.correctCheck);
+  if (!drop) return;
+  const row = drop.closest("tr"), path = correctionPath(drop.dataset.uncorrectBench, drop.dataset.uncorrectCheck) + "/correction";
+  undoable({ text: "Correction removed. The benchmark's own rules run from the next scan.", hide: () => row.classList.add("is-undoable"), restore: () => row.classList.remove("is-undoable"),
+    commit: async () => {
+      const r = await fetch(path, { method: "DELETE", keepalive: true });
+      if (!r.ok) { row.classList.remove("is-undoable"); showToast("Removing the correction failed: " + (await r.text()).trim(), "error"); return; }
+      loadCorrections();
+    } });
+});
+async function openCorrection(bench, check) {
+  const resp = await fetch(correctionPath(bench, check));
+  if (!resp.ok) { showToast("Could not read that check: " + (await resp.text()).trim(), "error"); return; }
+  const d = await resp.json(), c = d.correction, own = d.check;
+  const why = Object.fromEntries((d.unsupported || []).map(u => [u.rule, u.reason]));
+  const condition = c ? c.condition : own.condition, ownRules = own.rules || [];
+  openModal("Correct a check", `
+    <p class="u-mt-0"><b>${escapeHtml(own.title)}</b> <span class="bench-tag">${escapeHtml(d.policy_name)} · ${escapeHtml(own.id)}</span></p>
+    ${c && !c.applied ? '<p class="bench-note warn">The benchmark has changed since this correction was written, so it is not in use. Compare it with the rules below, then save it again or remove it.</p>' : ""}
+    <div class="bench-item-body u-p-0">
+      <div><div class="bench-label">As published — ${escapeHtml(CONDITION_TEXT[own.condition] || CONDITION_TEXT.all)}</div>
+        <ul class="bench-rules">${ownRules.map(r => why[r] ? `<li class="no">${escapeHtml(r)}<span class="why">Can't be read here: ${escapeHtml(why[r])}</span></li>` : `<li>${escapeHtml(r)}</li>`).join("")}</ul></div>
+      <label class="bench-field">It passes when <select id="cor-condition">${Object.entries(CONDITION_TEXT).map(([v, l]) => `<option value="${escapeHtml(v)}"${v === condition ? " selected" : ""}>${escapeHtml(l)}</option>`).join("")}</select></label>
+      <label class="bench-field">Rules to run instead, one on each line <textarea id="cor-rules" spellcheck="false" autocapitalize="off">${escapeHtml((c ? c.rules : ownRules).join("\n"))}</textarea></label>
+      <label class="bench-field">What is wrong with the published rule <input id="cor-reason" maxlength="2000" value="${escapeHtml(c ? c.reason : "")}"></label>
+      <p class="modal-note">A rule that starts with c: runs its command with the agent's rights on every endpoint this benchmark is scanned on. Results change at the next scan. Enforce settings already made from this check keep the rules they have.</p>
+    </div>
+    <div class="bench-foot">
+      <button class="primary u-w-auto" id="cor-save" type="button">Save correction</button>
+      <button class="tiny" id="cor-cancel" type="button">Cancel</button>
+      <span id="cor-msg" role="status" class="u-fs-12"></span>
+    </div>`, wrap => {
+    wrap.querySelector(".modal").classList.add("bench-modal");
+    wrap.querySelector("#cor-cancel").addEventListener("click", () => wrap.remove());
+    const save = wrap.querySelector("#cor-save"), msg = wrap.querySelector("#cor-msg");
+    save.addEventListener("click", async () => {
+      save.disabled = true; msg.textContent = "saving…";
+      const r = await fetch(correctionPath(bench, check) + "/correction", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+        condition: wrap.querySelector("#cor-condition").value, reason: wrap.querySelector("#cor-reason").value,
+        rules: wrap.querySelector("#cor-rules").value.split("\n").map(x => x.trim()).filter(Boolean) }) });
+      save.disabled = false;
+      if (!r.ok) { msg.innerHTML = `<span class="u-c-off">${escapeHtml((await r.text()).trim())}</span>`; return; }
+      wrap.remove();
+      showToast("Correction saved. Scan again to see the new results.", "ok");
+      loadCorrections();
+    });
+  });
 }
 
 // --- Enforce settings from checks ----------------------------------------

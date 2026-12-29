@@ -148,6 +148,13 @@ func (s *Server) routes() http.Handler {
 		wrap := func(h http.Handler) http.Handler { return s.auth.RequireAnyPermission(p1, p2)(h) }
 		return &permGuard{perms: []string{p1, p2}, check: wrap(h), next: h, wrap: wrap}
 	}
+	// permBoth asks for both keys, for what is an act under each of them.
+	permBoth := func(p1, p2 string, h http.Handler) http.Handler {
+		wrap := func(h http.Handler) http.Handler {
+			return s.auth.RequirePermission(p1)(s.auth.RequirePermission(p2)(h))
+		}
+		return &permGuard{perms: []string{p1, p2}, all: true, check: wrap(h), next: h, wrap: wrap}
+	}
 	hf := func(fn http.HandlerFunc) http.Handler { return fn }
 	// Changing a sensor's interval can silence an endpoint's telemetry, so
 	// it is an operator's action on that endpoint, not a viewer's.
@@ -369,6 +376,11 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/compliance/exceptions", s.handleListComplianceExceptions)
 	protected.Handle("POST /api/compliance/exceptions", perm(auth.PermPatchesManage, hf(s.handleCreateComplianceException)))
 	protected.Handle("DELETE /api/compliance/exceptions/{id}", perm(auth.PermPatchesManage, hf(s.handleDeleteComplianceException)))
+	protected.HandleFunc("GET /api/compliance/corrections", s.handleListComplianceCorrections)
+	// A rule can run a command as root, so correcting one is authoring code.
+	protected.Handle("GET /api/compliance/policies/{id}/checks/{check}", perm(auth.PermDeployManage, hf(s.handleGetBenchmarkCheck)))
+	protected.Handle("PUT /api/compliance/policies/{id}/checks/{check}/correction", perm(auth.PermDeployManage, hf(s.handleSaveComplianceCorrection)))
+	protected.Handle("DELETE /api/compliance/policies/{id}/checks/{check}/correction", perm(auth.PermDeployManage, hf(s.handleDeleteComplianceCorrection)))
 	protected.Handle("POST /api/compliance/settings", perm(auth.PermSettingsManage, hf(s.handleComplianceSettings)))
 	protected.Handle("POST /api/compliance/policies/{id}/run", perm(auth.PermPatchesManage, hf(s.handleRunCompliance)))
 	protected.Handle("POST /api/compliance/import", perm(auth.PermPatchesManage, hf(s.handleImportPolicy)))
@@ -477,6 +489,9 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("POST /api/reveal/search", perm(auth.PermDeployManage, hf(s.handleRevealSearch)))
 	protected.Handle("GET /api/reveal/results", perm(auth.PermDeployManage, hf(s.handleRevealResults)))
 	protected.Handle("GET /api/reveal/scans", perm(auth.PermDeployManage, hf(s.handleRevealScans)))
+	protected.Handle("GET /api/reveal/file-actions", perm(auth.PermDeployManage, hf(s.handleRevealFileActions)))
+	protected.Handle("PUT /api/agents/{id}/reveal/label", perm(auth.PermDeployManage, hf(s.handleSetRevealLabel)))
+	protected.Handle("POST /api/agents/{id}/reveal/files", perm(auth.PermDeployManage, hf(s.handleRevealFile)))
 	protected.Handle("GET /reveal", perm(auth.PermDeployManage, revealPageHandler()))
 	// Maintenance windows and deployment templates: both shape when and
 	// how deployments run, so they share deploy.manage. Overriding a window
@@ -535,6 +550,9 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/openapi.yaml", s.handleOpenAPIYAML)
 	protected.Handle("GET /api-docs", staticPageHandler("static/api-docs.html"))
 	protected.HandleFunc("GET /api/containers", s.handleContainers)
+	protected.Handle("GET /api/containers/registries", perm(auth.PermSettingsManage, hf(s.handleListContainerRegistries)))
+	protected.Handle("POST /api/containers/registries", perm(auth.PermSettingsManage, hf(s.handleSaveContainerRegistry)))
+	protected.Handle("DELETE /api/containers/registries/{host}", perm(auth.PermSettingsManage, hf(s.handleDeleteContainerRegistry)))
 	// Software bill of materials (sbom_api.go): reading and exporting are
 	// fleet reads like the rest of inventory; a rescan asks endpoints to
 	// walk their disks, so it goes through the action gate.
@@ -800,6 +818,9 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("PUT /api/hunt/rules/{id}", perm(auth.PermSettingsManage, hf(s.handleUpdateRule)))
 	protected.Handle("DELETE /api/hunt/rules/{id}", perm(auth.PermSettingsManage, hf(s.handleDeleteRule)))
 	protected.Handle("POST /api/hunt/rules/scan", perm(auth.PermSettingsManage, hf(s.handleYaraScan)))
+	// Process memory holds secrets, and a rule is a question put to it, so
+	// asking takes the right to collect evidence as well.
+	protected.Handle("POST /api/hunt/rules/scan-memory", permBoth(auth.PermThreatsCollect, auth.PermSettingsManage, hf(s.handleYaraMemoryScan)))
 	protected.HandleFunc("GET /api/hunt/rule-schedules", s.handleListYaraSchedules)
 	protected.Handle("POST /api/hunt/rule-schedules", perm(auth.PermSettingsManage, hf(s.handleSaveYaraSchedule)))
 	protected.Handle("PUT /api/hunt/rule-schedules/{id}", perm(auth.PermSettingsManage, hf(s.handleSaveYaraSchedule)))

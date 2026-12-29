@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -54,13 +55,19 @@ type yaraState struct {
 }
 
 func (a *Agent) startYaraScan(ctx context.Context, job *proto.YaraScanJob) proto.AgentCommandResult {
-	if job == nil || job.ScanID == "" || len(job.Rules) == 0 || len(job.Paths) == 0 {
+	if job == nil || job.ScanID == "" || len(job.Rules) == 0 || (len(job.Paths) == 0 && job.Memory == nil) {
 		return proto.AgentCommandResult{Error: "yara_scan needs a scan id, rules and paths"}
 	}
 	// Refuse here rather than after the queue: a rule this agent cannot
 	// compile is an answer the operator should get now.
-	if _, err := compileYaraJob(*job); err != nil {
+	rules, err := compileYaraJob(*job)
+	if err != nil {
 		return proto.AgentCommandResult{Error: err.Error()}
+	}
+	if job.Memory != nil {
+		if err := checkYaraMemoryJob(job, rules); err != nil {
+			return proto.AgentCommandResult{Error: err.Error()}
+		}
 	}
 	for _, p := range job.Paths {
 		if err := proto.CheckEvidencePattern(p, runtime.GOOS == "windows"); err != nil && yaraPathIsOurs(p) {
@@ -124,8 +131,8 @@ func (a *Agent) cancelYaraScan(ctx context.Context, scanID string) proto.AgentCo
 }
 
 type compiledYaraRule struct {
-	id string
-	rs *yara.Ruleset
+	id, name string
+	rs       *yara.Ruleset
 }
 
 func compileYaraJob(job proto.YaraScanJob) ([]compiledYaraRule, error) {
@@ -135,7 +142,13 @@ func compileYaraJob(job proto.YaraScanJob) ([]compiledYaraRule, error) {
 		if err != nil {
 			return nil, &yaraRuleError{name: r.Name, err: err}
 		}
-		out = append(out, compiledYaraRule{id: r.ID, rs: rs})
+		// The source may bring other rules along that this one depends on.
+		if len(rs.Rules) > 1 {
+			if rs = rs.Only(r.Name); rs == nil {
+				return nil, &yaraRuleError{name: r.Name, err: errors.New("the rule is not in the source that came with it")}
+			}
+		}
+		out = append(out, compiledYaraRule{id: r.ID, name: rs.Rules[0].Name, rs: rs})
 	}
 	return out, nil
 }
@@ -159,7 +172,8 @@ func (a *Agent) publishYaraReport(ctx context.Context, report proto.YaraScanRepo
 		a.logger.Error("publish yara report failed", "error", err)
 	}
 	a.logger.Info("yara scan finished", "scan", report.ScanID, "origin", report.Origin, "files_scanned", report.FilesScanned,
-		"matches", len(report.Matches), "truncated", report.Truncated, "cancelled", report.Cancelled, "error", report.Error)
+		"processes_scanned", report.ProcessesScanned,
+		"matches", len(report.Matches)+len(report.ProcessMatches), "not_evaluated", len(report.NotEvaluated), "truncated", report.Truncated, "cancelled", report.Cancelled, "error", report.Error)
 }
 
 func (a *Agent) runYaraScan(ctx context.Context, job proto.YaraScanJob) proto.YaraScanReport {
@@ -177,7 +191,11 @@ func (a *Agent) runYaraScan(ctx context.Context, job proto.YaraScanJob) proto.Ya
 			defer close(done)
 			runtime.LockOSThread()
 			lowerThreadPriority()
-			scanYara(ctx, job, rules, &report)
+			if job.Memory != nil {
+				scanYaraMemory(ctx, job, rules, &report)
+			} else {
+				scanYara(ctx, job, rules, &report)
+			}
 		}()
 		<-done
 	}
@@ -190,6 +208,8 @@ type yaraLimits struct {
 	maxBytes int64
 	maxFiles int
 	deadline time.Time
+	// interrupted ends the rules' work on one file or process.
+	interrupted func() bool
 }
 
 func yaraLimitsFor(job proto.YaraScanJob) yaraLimits {
@@ -291,6 +311,8 @@ func scanYara(ctx context.Context, job proto.YaraScanJob, rules []compiledYaraRu
 		}
 		return false
 	}
+	// Within a file, only time and a cancellation end the work.
+	lim.interrupted = func() bool { return ctx.Err() != nil || time.Now().After(lim.deadline) }
 	for _, requested := range job.Paths {
 		for _, root := range expandYaraPath(requested, walk) {
 			if stop() {
@@ -364,8 +386,11 @@ func scanYaraFile(path string, size int64, lim yaraLimits, rules []compiledYaraR
 	report.FilesScanned++
 	report.BytesScanned += int64(len(data))
 	var sum string
+	buf := yara.NewBuffer(data)
 	for _, r := range rules {
-		for _, m := range r.rs.Scan(data, yara.ScanOptions{MaxStrings: 10, MaxData: 64}) {
+		res := r.rs.ScanBuffer(buf, yara.ScanOptions{MaxStrings: 10, MaxData: 64, Stop: lim.interrupted})
+		noteNotEvaluated(report, r, res, path)
+		for _, m := range res.Matches {
 			if sum == "" {
 				h := sha256.Sum256(data)
 				sum = hex.EncodeToString(h[:])
@@ -382,4 +407,28 @@ func scanYaraFile(path string, size int64, lim yaraLimits, rules []compiledYaraR
 	// Give back as much time as the file took, so a scan uses at most
 	// about half of one core however large the tree.
 	time.Sleep(min(time.Since(start), yaraMaxPause))
+}
+
+// noteNotEvaluated adds what a rule could not decide to the report, one
+// entry per rule.
+func noteNotEvaluated(report *proto.YaraScanReport, r compiledYaraRule, res yara.Result, where string) {
+	for _, n := range res.NotEvaluated {
+		if n.Reason == yara.ReasonStopped {
+			// The end of the scan, not something about the rule; the report
+			// says cancelled as well when that is why.
+			report.Truncated = true
+			continue
+		}
+		addNotEvaluated(report, proto.YaraNotEvaluated{RuleID: r.id, Rule: r.name, Reason: n.Reason, Count: 1, Example: where})
+	}
+}
+
+func addNotEvaluated(report *proto.YaraScanReport, n proto.YaraNotEvaluated) {
+	for i := range report.NotEvaluated {
+		if report.NotEvaluated[i].RuleID == n.RuleID {
+			report.NotEvaluated[i].Count += n.Count
+			return
+		}
+	}
+	report.NotEvaluated = append(report.NotEvaluated, n)
 }

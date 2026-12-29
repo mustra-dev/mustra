@@ -14,6 +14,17 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/anomaly.Baseline": {
 		Doc: "Baseline is one endpoint's normal for one metric: the median of its hourly medians over BaselineWindow, their MAD, and how many hours that covers.",
 	},
+	"github.com/mustra-dev/mustra/internal/enforcekinds.AuditSubcategory": {
+		Doc: "AuditSubcategory is one entry of the audit form.",
+	},
+	"github.com/mustra-dev/mustra/internal/enforcekinds.BrowserExtension": {
+		Doc: "BrowserExtension is one extension to install.",
+		Fields: map[string]string{
+			"ID":        "ID is the extension's 32-letter ID.",
+			"Name":      "Name labels the setting; it never reaches a command.",
+			"UpdateURL": "UpdateURL is where the browser fetches it; blank is the Chrome Web Store.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/enforcekinds.Info": {
 		Doc: "Info describes a kind for the editor.",
 	},
@@ -128,10 +139,11 @@ var typeDocs = map[string]typeDoc{
 			"ProtectsBroker":        "ProtectsBroker says the endpoint refuses to be quarantined when it runs mustra's message broker, which would cut every other endpoint off. Reported, never applied.",
 			"RandomDelaySeconds":    "RandomDelaySeconds spreads each sensor publish over a random wait up to this long, so a thousand agents sharing an interval do not all report in the same second.",
 			"RecursiveGlobs":        "RecursiveGlobs says evidence collection understands ** in a pattern. Reported, never applied.",
+			"RevealLevel":           "RevealLevel is what the agent's Reveal scans understand (see the RevealLevel constant). Reported, never applied.",
 			"SBOMExclude":           "SBOMRoots are the folders the software component scan searches instead of the platform's own; each endpoint uses the ones written for its system. SBOMExclude are paths or patterns left out in addition to the platform's and the host's own. The single entry \"default\" goes back to the platform's list.",
 			"SBOMIntervalSeconds":   "SBOMIntervalSeconds is how often the component scan runs, 3600 to 2592000; -1 turns scheduled scans off and leaves rescans on request.",
 			"SBOMRoots":             "SBOMRoots are the folders the software component scan searches instead of the platform's own; each endpoint uses the ones written for its system. SBOMExclude are paths or patterns left out in addition to the platform's and the host's own. The single entry \"default\" goes back to the platform's list.",
-			"YaraLevel":             "YaraLevel is what the agent's YARA scans understand: 2 is the xor, base64 and base64wide string modifiers and ** in scan paths. Agents before that report nothing. Reported, never applied.",
+			"YaraLevel":             "YaraLevel is what the agent's YARA scans understand: 2 is the xor, base64 and base64wide string modifiers and ** in scan paths; 3 is loops, modules, rules that use other rules, and scans of process memory. Agents before 2 report nothing. Reported, never applied.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.AnsiblePlaybook": {
@@ -159,6 +171,13 @@ var typeDocs = map[string]typeDoc{
 			"Type":          "qemu, lxc",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/proto.ComplianceCheck": {
+		Doc: "Self Service: the window a person opens on their own machine. The agent asks the server what this device may install and what has been done to it; the server owns every authorization decision, so the local UI can never talk the agent into installing something it isn't entitled to. ComplianceCheck is one benchmark item, sent from the control plane so a new benchmark is a data change rather than a fleet-wide agent upgrade.\n\nThe rule syntax is Wazuh's SCA dialect, deliberately: it lets mustra read the CIS policies Wazuh publishes as YAML without running Wazuh's stack alongside this one or putting a second agent on every endpoint.",
+		Fields: map[string]string{
+			"Condition": "all (default) | any | none",
+			"Controls":  "Controls maps a framework (\"nist_800_53\", \"nist_800_171\", \"cmmc\", \"hipaa\"…) to the control IDs this check provides evidence for, as the benchmark's `compliance:` block states them. Server-side reporting only; agents ignore it.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/proto.ComplianceResult": {
 		Doc: "ComplianceResult is one check's outcome on one endpoint. \"unknown\" is a first-class state: a check whose rules couldn't be evaluated must not read as a pass, because a false assurance is the one failure mode compliance tooling cannot have.",
 		Fields: map[string]string{
@@ -168,8 +187,11 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/proto.ContainerInfo": {
 		Fields: map[string]string{
 			"CheckedAt":       "RFC 3339, when the registry last answered",
+			"Engine":          "Engine is \"docker\" or \"podman\". EngineUser is the account whose own engine the container is in; empty for the host's engine. What a user's engine says is that user's word: they can make it up.",
+			"EngineUser":      "Engine is \"docker\" or \"podman\". EngineUser is the account whose own engine the container is in; empty for the host's engine. What a user's engine says is that user's word: they can make it up.",
 			"Image":           "as configured: postgres:16.4",
 			"ImageDigest":     "the running image's digest at the registry",
+			"ImageDigests":    "ImageDigests lists them when the image has more than one in its own repository; matching any of them is being current.",
 			"ImageVersion":    "Source and ImageVersion are the image's OCI labels (org.opencontainers.image.source and .version), as the publisher set them: where to read what changed, and the version an image on a floating tag really is.",
 			"LatestDigest":    "LatestDigest is what the tag points to now, when the registry said.",
 			"NewerTag":        "NewerTag is the highest version tag of the same shape as Image's (16.4-alpine to 17.1-alpine); NewerTagInMajor is the highest with the same first number, when that is a different tag. A major upgrade is often a migration, so the two are worth telling apart.",
@@ -342,6 +364,13 @@ var typeDocs = map[string]typeDoc{
 			"Reason":       "Ready is whether a shadow request can reach the session; Reason says why not.",
 			"Service":      "Service is whether the Remote Desktop service (TermService) runs.",
 			"Source":       "Source is policy when Group Policy (or Enforce) sets the rule, default when it is the RDP-Tcp default.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/proto.RevealGroup": {
+		Doc: "RevealGroup requires every one of its patterns to match, passing its validator, within Within characters of the others, in any order. An agent below RevealLevel 1 ignores groups and would report files that do not meet them, so it is never sent a rule that has any.",
+		Fields: map[string]string{
+			"Patterns": "pattern ids of the rule; two to five",
+			"Within":   "characters from the end of the first to the start of the last",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.RevealPair": {
@@ -779,6 +808,13 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.benchmarkCheckRef": {
 		Doc: "benchmarkCheckRef names one check in one benchmark (compliance policy).",
 	},
+	"github.com/mustra-dev/mustra/internal/server.benchmarkCheckResponse": {
+		Doc: "benchmarkCheckResponse is one check of a benchmark as published, with its correction when there is one.",
+		Fields: map[string]string{
+			"Check":       "Check is the benchmark's own, before any correction.",
+			"Unsupported": "Unsupported are the benchmark's own rules the endpoint engine cannot read.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.benchmarkSettingDraft": {
 		Doc: "benchmarkSettingDraft is the setting a check would become.",
 		Fields: map[string]string{
@@ -913,6 +949,20 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.confidenceResponse": {
 		Doc: "confidenceResponse is what GET /api/confidence answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.containerRegistriesResponse": {
+		Doc: "containerRegistriesResponse is what GET /api/containers/registries answers.",
+		Fields: map[string]string{
+			"CanChange":       "whether the caller may save and delete",
+			"VaultConfigured": "VaultConfigured is false when the server has no key to store a secret with, so no login can be saved.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.containerRegistryRequest": {
+		Doc: "containerRegistryRequest is the body of POST /api/containers/registries.",
+		Fields: map[string]string{
+			"Host":   "Host is the registry as image names give it, with a port if they have one: registry.example.com:5000, ghcr.io, docker.io.",
+			"Secret": "Secret is a password or, better, a token that can only read. It is stored encrypted and never returned.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.containerRow": {
 		Doc: "containerRow is a container and the endpoint it runs on.",
 		Fields: map[string]string{
@@ -930,6 +980,12 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.convertActionResponse": {
 		Doc: "convertActionResponse is what POST /api/deploy/packages/{id}/convert-action answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.correctionView": {
+		Doc: "correctionView is a correction and whether it is in use.",
+		Fields: map[string]string{
+			"Applied": "Applied is false when the benchmark no longer says what the correction replaced, or no longer has the check: its own rules are used until the correction is saved again or removed.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.createAPITokenRequest": {
 		Fields: map[string]string{
@@ -1370,6 +1426,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.enforceKindsResponse": {
 		Doc: "enforceKindsResponse is what GET /api/enforce/kinds answers.",
+		Fields: map[string]string{
+			"AuditSubcategories": "AuditSubcategories are what a Windows accounts policy can audit.",
+			"SaaSExtension":      "SaaSExtension is the SaaS Experience extension as an entry of a browser extensions policy, once it can be installed.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.enforceOverview": {
 		Doc: "enforceOverview is the per-policy roll-up the console lists.",
@@ -1584,6 +1644,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.importRulesResponse": {
 		Doc: "importRulesResponse is what POST /api/hunt/rules/import answers, also with status 400 when nothing was imported because a rule was refused.",
+		Fields: map[string]string{
+			"Notes": "Notes are remarks that did not stop the import.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.importedPatchList": {
 		Doc: "importedPatchList is one list of an export.",
@@ -2654,6 +2717,33 @@ var typeDocs = map[string]typeDoc{
 			"Note": "why, kept on the version",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.revealFileActionsResponse": {
+		Doc: "revealFileActionsResponse is what GET /api/reveal/file-actions answers: every file in quarantine, and the latest other actions.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.revealFileRequest": {
+		Doc: "revealFileRequest is the body of POST /api/agents/{id}/reveal/files.",
+		Fields: map[string]string{
+			"Action":  "Action is quarantine, delete or notify for a file a finding names, and restore or discard (delete for good) for one in quarantine.",
+			"FileID":  "FileID names a file in quarantine, for restore and discard.",
+			"Message": "Title and Message are what the signed-in user is shown, for notify.",
+			"Path":    "Path and SHA256 are the finding's. The endpoint acts only if the file still has that content.",
+			"SHA256":  "Path and SHA256 are the finding's. The endpoint acts only if the file still has that content.",
+			"Title":   "Title and Message are what the signed-in user is shown, for notify.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.revealFileResponse": {
+		Doc: "revealFileResponse is what POST /api/agents/{id}/reveal/files answers when the endpoint has accepted the action. The outcome comes later: read GET /api/reveal/file-actions.",
+		Fields: map[string]string{
+			"State": "started, or delivered for a notification",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.revealLabelRequest": {
+		Doc: "revealLabelRequest is the body of PUT /api/agents/{id}/reveal/label.",
+		Fields: map[string]string{
+			"Label":  "Label is a short classification, such as \"test data\". Empty removes it.",
+			"SHA256": "SHA256 is the finding's hash: the label is for that content.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.revealOverviewResponse": {
 		Doc: "revealOverviewResponse is what GET /api/reveal/overview answers.",
 		Fields: map[string]string{
@@ -2751,6 +2841,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.ruleSummary": {
 		Doc: "ruleSummary is one rule that compiled.",
 		Fields: map[string]string{
+			"Counts":    "Counts says, for a Sigma rule about a number of events, how many it takes.",
 			"Exists":    "Exists is true when importing would replace a rule of that name.",
 			"Fields":    "Logsource and Fields are the Sigma category and fields it reads.",
 			"Logsource": "Logsource and Fields are the Sigma category and fields it reads.",
@@ -2910,6 +3001,12 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveClientProfileResponse": {
 		Doc: "saveClientProfileResponse is what POST /api/clients/profiles and PUT /api/clients/profiles/{id} answer.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.saveComplianceCorrectionRequest": {
+		Doc: "saveComplianceCorrectionRequest is the body of PUT /api/compliance/policies/{id}/checks/{check}/correction.",
+		Fields: map[string]string{
+			"Condition": "Condition is all (the default), any or none.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveDashboardAlertRequest": {
 		Doc: "saveDashboardAlertRequest is the body of POST /api/dashboard-alerts and PUT /api/dashboard-alerts/{id}. A PUT replaces the whole alert: a field it leaves out takes its empty value, and enabled left out switches the alert off. Send every field, as read from GET /api/dashboard-alerts.",
@@ -3354,8 +3451,10 @@ var typeDocs = map[string]typeDoc{
 			"Rules":             "Rules is how many rules compiled and were tried.",
 			"SampleBytes":       "SampleBytes is the size of the scanned sample.",
 			"Scanned":           "Scanned is how many stored events Recent evaluated.",
+			"SigmaEventCounted": "SigmaEventCounted names the rules about a number of events that would count Event as one.",
 			"SigmaEventMatches": "SigmaEventMatches names the Sigma rules that matched Event.",
 			"Yara":              "Yara lists the YARA rules that matched the sample.",
+			"YaraNotEvaluated":  "YaraNotEvaluated lists the rules that could not be decided, which says nothing about whether they match.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.testSignalRequest": {
@@ -3566,7 +3665,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.updateRuleRequest": {
 		Doc: "updateRuleRequest is the body of PUT /api/hunt/rules/{id}. Every field is replaced; send them all, as read from GET /api/hunt/rules.",
 		Fields: map[string]string{
-			"Source": "Source must hold exactly one rule of the rule's kind. Renaming the rule in its source renames the rule.",
+			"Source": "Source holds the rule, together with the rules it depends on and nothing else. Of several, the rule is the one with its present name, or else the last. Renaming the rule in its source renames the rule.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.updateSettingsRequest": {
@@ -3613,6 +3712,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.validateRulesResponse": {
 		Doc: "validateRulesResponse is what POST /api/hunt/rules/validate answers.",
+		Fields: map[string]string{
+			"Notes": "Notes are remarks that do not stop an import, such as a private YARA rule that nothing uses.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.versionResponse": {
 		Doc: "versionResponse is what GET /api/version answers.",
@@ -3695,6 +3797,15 @@ var typeDocs = map[string]typeDoc{
 			"TimeBudgetSeconds":    "TimeBudgetSeconds is how long one scan runs at most, by default.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.yaraMemoryScanRequest": {
+		Doc: "yaraMemoryScanRequest is the body of POST /api/hunt/rules/scan-memory.",
+		Fields: map[string]string{
+			"AgentIDs":  "AgentIDs are the endpoints to scan, at most 100. They are named one by one: an empty list is refused, never every endpoint.",
+			"Processes": "Processes are process names to scan, which may contain * and ?, compared without regard to case. Left out, every process.",
+			"Reason":    "Reason is why memory is being read. It goes into the audit log.",
+			"RuleIDs":   "RuleIDs are the YARA rules to run; left out, every enabled one. Rules that use the pe or elf module read files and are not evaluated here.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.yaraScanRequest": {
 		Doc: "yaraScanRequest is the body of POST /api/hunt/rules/scan.",
 		Fields: map[string]string{
@@ -3710,6 +3821,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.yaraTestMatch": {
 		Doc: "yaraTestMatch is one YARA rule matching the sample.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.yaraTestUndecided": {
+		Doc: "yaraTestUndecided is a YARA rule that could not be decided on the sample.",
 	},
 	"github.com/mustra-dev/mustra/internal/server/backupsrc.Item": {
 		Fields: map[string]string{
@@ -3868,6 +3982,13 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.ClientProfile": {
 		Doc: "ClientProfile is a set of runtime settings and an upgrade ring for the agents in some groups. UpgradeRing 0 is the deferral ring: those agents are never upgraded by a fleet roll unless the operator says so.",
 	},
+	"github.com/mustra-dev/mustra/internal/store.ComplianceCorrection": {
+		Fields: map[string]string{
+			"Condition":         "all | any | none",
+			"OriginalCondition": "OriginalCondition and OriginalRules are what it replaced.",
+			"OriginalRules":     "OriginalCondition and OriginalRules are what it replaced.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/store.ComplianceException": {
 		Doc: "ComplianceException takes one benchmark check out of the hardening score, for every endpoint or one group, with a reason and an optional end date.",
 	},
@@ -3888,6 +4009,14 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Kind":      "\"dynamic\" | \"static\"",
 			"MatchMode": "\"all\" | \"any\"",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.ContainerRegistry": {
+		Doc: "ContainerRegistry is a stored login to one container registry, without its secret, and how the server's last check with it went.",
+		Fields: map[string]string{
+			"CheckedAt": "CheckedAt is when the server last looked for updates there; null when it has not yet.",
+			"Error":     "Error is why the last check could not answer for some image.",
+			"Images":    "Images is how many different images the endpoints run from it.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.ContentSet": {
@@ -3930,7 +4059,7 @@ var typeDocs = map[string]typeDoc{
 			"Logsource":    "Logsource is the Sigma category the rule reads; empty for YARA.",
 			"Name":         "Name is the YARA rule name or the Sigma title, taken from the source.",
 			"ScanOnChange": "ScanOnChange, for a YARA rule, scans each file integrity monitoring reports created or written, on the endpoint that reported it.",
-			"Source":       "Source is the rule's text: one YARA rule, or one Sigma document.",
+			"Source":       "Source is the rule's text: a YARA rule or a Sigma document, preceded by the rules it depends on, if it uses any.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.DeviceReplacement": {
@@ -4061,13 +4190,15 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.ExportConfig": {
 		Fields: map[string]string{
+			"Destination":     "Destination is webhook, file, syslog or servicenow_cmdb. The last takes the endpoints source only, ignores the format, and sends through the enabled ServiceNow integration.",
 			"IntervalMinutes": "0 = manual only",
+			"Target":          "Target is the URL, path or address to deliver to; for servicenow_cmdb, the data source items are recorded under (Mustra when empty).",
 			"WebhookStyle":    "\"\", \"discord\", \"slack\"",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.FileEvent": {
 		Fields: map[string]string{
-			"IOCName": "the indicator's name, or the signal's when a signal matched",
+			"IOCName": "the indicator's name, or the signal's or detection rule's when one of those matched",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.FileEventSummary": {
@@ -4311,15 +4442,33 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.ReportRun": {
 		Doc: "ReportRun is one rendering. HTML is omitted from list responses — a listing of thirty documents is a listing, not thirty documents.",
 	},
+	"github.com/mustra-dev/mustra/internal/store.RevealFileAction": {
+		Doc: "RevealFileAction is something done, or asked for, to a file a finding named.",
+		Fields: map[string]string{
+			"Action":       "quarantine | delete | notify | restore | discard",
+			"Detail":       "Detail is the outcome in the endpoint's words.",
+			"FileID":       "FileID names the quarantined copy, for quarantine, restore and discard.",
+			"InQuarantine": "InQuarantine marks the quarantine whose file is still there.",
+			"State":        "started | delivered | done | failed | no_answer",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.RevealLabel": {
+		Doc: "RevealLabel is an operator's classification of a file a finding names. It belongs to the file's content: it is kept across scans while the hash is the same and dropped when a scan reports another one.",
+	},
 	"github.com/mustra-dev/mustra/internal/store.RevealMatch": {
 		Doc: "RevealMatch is one finding as the console lists it.",
+		Fields: map[string]string{
+			"Label":  "an operator's classification of this file",
+			"SHA256": "SHA256 is of the file as it was searched; empty from agents before 1.11.0. A label and a file action name it, so they apply to the file that was found and no other.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.RevealRule": {
 		Doc: "RevealRule is what to look for, where, on which endpoints, how often. Roots are per OS because the places data lives are: a rule that says \"every home directory\" means /home on Linux, /Users on a Mac and C:\\Users on Windows, and the console should not make an operator spell out all three.",
 		Fields: map[string]string{
-			"Kind":         "rule | quick",
-			"RequirePairs": "RequirePairs reports a file only when two of the rule's patterns matched near each other; see proto.RevealPair.",
-			"Roots":        "os -> paths",
+			"Kind":          "rule | quick",
+			"PatternGroups": "PatternGroups reports a file only when all patterns of one group matched, and passed their validators, near each other, in any order. Needs agent 1.11.0: an older one is not sent the rule and is shown as not supporting it.",
+			"RequirePairs":  "RequirePairs reports a file only when two of the rule's patterns matched near each other; see proto.RevealPair.",
+			"Roots":         "os -> paths",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.RevealRuleSet": {
@@ -4327,6 +4476,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.RevealScan": {
 		Doc: "RevealScan is one endpoint's latest run of one rule.",
+		Fields: map[string]string{
+			"Note":       "Note is what the endpoint's agent was too old to look at.",
+			"Unreadable": "Unreadable counts documents whose text could not be read, or not all of it: encrypted or image-only PDFs, damaged files. They were not found clean.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.RevealSummary": {
 		Doc: "RevealSummary is the overview page's numbers.",
@@ -4593,11 +4746,20 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.Watchlist": {
 		Doc: "Watchlist is a named set of paths and registry keys to monitor.",
 	},
+	"github.com/mustra-dev/mustra/internal/store.YaraNotEvaluated": {
+		Doc: "YaraNotEvaluated is a rule a scan left undecided: the first reason met, on how many files or processes, and one of them.",
+	},
 	"github.com/mustra-dev/mustra/internal/store.YaraScan": {
 		Doc: "YaraScan is one scan on one endpoint.",
 		Fields: map[string]string{
-			"LeftOut":    "LeftOut says which of the rules and paths asked for were not sent because the endpoint's agent is too old for them. Paths and RuleIDs hold only what was sent.",
-			"ScheduleID": "ScheduleID names the schedule that started the scan, if one did.",
+			"LeftOut":          "LeftOut says which of the rules and paths asked for were not sent because the endpoint's agent is too old for them. Paths and RuleIDs hold only what was sent.",
+			"Memory":           "Memory is true for a scan of process memory, which has no paths. Processes are the names it was limited to; empty means all.",
+			"NotEvaluated":     "NotEvaluated lists the rules that could not be decided on some of the files or processes. No match there means nothing.",
+			"Processes":        "Memory is true for a scan of process memory, which has no paths. Processes are the names it was limited to; empty means all.",
+			"ProcessesPartial": "ProcessesPartial of the ProcessesScanned were not read completely.",
+			"ProcessesScanned": "ProcessesPartial of the ProcessesScanned were not read completely.",
+			"ProcessesSkipped": "ProcessesSkipped counts the processes not read, by the reason.",
+			"ScheduleID":       "ScheduleID names the schedule that started the scan, if one did.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.YaraSchedule": {

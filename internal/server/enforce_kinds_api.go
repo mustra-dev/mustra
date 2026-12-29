@@ -23,10 +23,23 @@ import (
 // enforceKindsResponse is what GET /api/enforce/kinds answers.
 type enforceKindsResponse struct {
 	Kinds []enforcekinds.Info `json:"kinds"`
+	// AuditSubcategories are what a Windows accounts policy can audit.
+	AuditSubcategories []enforcekinds.AuditSubcategory `json:"audit_subcategories"`
+	// SaaSExtension is the SaaS Experience extension as an entry of a
+	// browser extensions policy, once it can be installed.
+	SaaSExtension *enforcekinds.BrowserExtension `json:"saas_extension,omitempty"`
 }
 
 func (s *Server) handleEnforceKinds(w http.ResponseWriter, r *http.Request) {
-	writeJSONResponse(w, enforceKindsResponse{Kinds: enforcekinds.Kinds()})
+	out := enforceKindsResponse{Kinds: enforcekinds.Kinds(), AuditSubcategories: enforcekinds.AuditSubcategories}
+	// Only an offer in the form, so not being able to read it costs no more
+	// than the offer.
+	if v, err := s.saasSettingsView(r.Context()); err != nil {
+		s.logger.Warn("SaaS Experience extension not offered in Enforce", "error", err)
+	} else if v.EffectiveExtensionID != "" && v.UpdateURL != "" {
+		out.SaaSExtension = &enforcekinds.BrowserExtension{Name: "SaaS Experience", ID: v.EffectiveExtensionID, UpdateURL: v.UpdateURL}
+	}
+	writeJSONResponse(w, out)
 }
 
 // enforceCompileRequest is the body of POST /api/enforce/compile.

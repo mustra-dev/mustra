@@ -9,18 +9,13 @@ import (
 // Level is what this build's engine understands. It is raised when a rule
 // that used to be refused is accepted, so that a server can tell which
 // endpoints would refuse it: 2 added the xor, base64 and base64wide string
-// modifiers.
-const Level = 2
+// modifiers; 3 added loops, references between rules, private and global
+// rules, modules, text operators, decimal numbers and "defined".
+const Level = 3
 
-// Level is the lowest engine level that evaluates the rule.
-func (r *Rule) Level() int {
-	for _, s := range r.strs {
-		if s.xor || s.base64 || s.base64wide {
-			return 2
-		}
-	}
-	return 1
-}
+// Level is the lowest engine level that evaluates the rule, together with
+// the rules it uses.
+func (r *Rule) Level() int { return r.level }
 
 const base64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
@@ -99,7 +94,7 @@ func deltas(b []byte) []byte {
 	return out
 }
 
-func (sc *scanner) deltas() []byte {
+func (sc *Buffer) deltas() []byte {
 	if sc.delta == nil {
 		sc.delta = deltas(sc.data)
 	}
@@ -110,7 +105,7 @@ func (sc *scanner) deltas() []byte {
 // neighbouring bytes cancels the key, so one search over the deltas finds
 // every key at once; searching for up to 256 encoded patterns would read
 // each file that many times.
-func (sc *scanner) findXor(pat []byte, lo, hi byte, fullword, wide bool, out []strMatch) []strMatch {
+func (sc *Buffer) findXor(pat []byte, lo, hi byte, fullword, wide bool, out []strMatch) []strMatch {
 	hay, needle := sc.deltas(), deltas(pat)
 	for from := 0; from <= len(sc.data)-len(pat) && len(out) < MaxMatchesPerString; {
 		i := bytes.Index(hay[from:], needle)

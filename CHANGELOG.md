@@ -4,6 +4,74 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.16.0 — 2026-12-29
+
+Server 1.16.0 and agents 1.11.0. Update the server first, then agents when it suits you; each item says what
+needs agent 1.11.0. An older agent scans with the YARA rules it knows, and the scan says which were left out.
+`nats.conf` does not change. The server updates its database itself on start.
+
+### Added
+- **Reveal: patterns near each other.** A rule can ask that two to five of its patterns occur within so many
+  characters of each other, in any order: a name next to a social security number, a card number next to an
+  expiry date. Only confirmed matches count. Needs agent 1.11.0; an older agent is not sent such a rule and
+  shows as *not supported* under Reveal → Scans. Pattern pairs saved before keep working as they did.
+- **Reveal reads PDF files** (agent 1.11.0). A PDF that is encrypted, only holds pictures or could not be read
+  to its end is counted as *not readable* under Scans, as are damaged and password-protected Office files. An
+  older agent's scan says that PDFs were not read.
+- **Do something about a file Reveal found:** label it, tell the signed-in user, move it to a quarantine folder
+  on its endpoint that only administrators can read, put it back, or delete it. The endpoint first checks that
+  the file is still the one that was found and does nothing otherwise, and the console shows what the endpoint
+  did. Needs *Deploy software and run actions*; the Reveal action group and approval policies apply, and every
+  action is in the audit log. Labels are kept while the file's content stays the same. Needs agent 1.11.0,
+  except telling the user.
+- **Container updates in private registries.** Store a login under Containers → Registry logins and the server
+  checks that registry's images itself. The login is encrypted, goes only to that registry over https, and
+  never to an endpoint. Works with any agent version. A registry on an internal address has to be on the network
+  allowlist, and one that signs in through another host (GitLab's) is not supported yet.
+- **Containers in users' own engines** (rootless Docker and Podman on Linux) **and Docker on Windows** are
+  listed, a user's own marked with the user's name (agent 1.11.0).
+- **YARA `for` loops, rules that use other rules, and `private` and `global` rules.** A rule is stored
+  together with the rules it depends on. Needs agent 1.11.0.
+- **The YARA modules `pe`, `elf`, `math` and `hash`**, with most of their fields and functions. A rule that
+  uses a field mustra does not have (signatures, the rich header, delayed imports) is refused by name when
+  you import it. Needs agent 1.11.0.
+- **YARA scans of process memory** on Linux and Windows, under Threat Response → Rules. Results name the
+  process, its PID and where the rule matched, never what is in memory. It needs *Collect forensic evidence*
+  as well as *Manage settings*, named endpoints and a reason; approval policies for evidence apply. macOS is
+  not supported. Needs agent 1.11.0.
+- **Sigma rules that count events**: `| count()` with `by` and `timeframe`, and `event_count` and
+  `value_count` correlations. Each endpoint is counted by itself, by the time of the event, and counts
+  survive a server restart. `near` and temporal correlations are still refused.
+- **Correct a benchmark check whose published rule is wrong**, instead of excepting it: choose *correct rule*
+  under Comply → Findings, write the rules to run and why. The benchmark stays as imported, and a newer
+  import that changes the check takes over again. Needs *Deploy software and run actions*. Results change at
+  the next scan; agents do not need an update.
+- **Enforce policy for Windows accounts and audit**: password length, age, history and complexity, account
+  lockout, and which events Windows audits, for machines outside a domain. Domain controllers are never
+  changed.
+- **Enforce policies for browser extensions** on Windows (Chrome, Edge) and Linux (Chrome, Edge, Chromium).
+  They add to the list already there, and can install the SaaS Experience extension for you.
+- **ServiceNow CMDB** as a destination in Connect: managed endpoints become or update configuration items,
+  on your schedule, through the ServiceNow integration you already have. ServiceNow's identification rules
+  decide what matches, and nothing there is deleted. Off until you create the export.
+
+### Changed
+- Reveal's default file types now include PDF, so scheduled rules that use them read more files and can report
+  findings they did not before.
+- A custom pattern in a Reveal rule keeps its identity when the rule is saved. Before, every save made its
+  findings look new.
+- A Reveal snippet now masks every match in the text it shows, not only its own: the snippet of an email address
+  next to a card number held most of that number (agent 1.11.0).
+- **A YARA rule that takes too much work on a file is reported as not evaluated** in Recent scans, with the
+  reason and an example. Before, a hex string with many jumps could give up and look like no match.
+- In a YARA condition, `0 of them` now means none of them, as in YARA. Before, it was always true.
+
+### Fixed
+- **Run now** on an export in Connect says why it failed, instead of only that it did.
+- The BitLocker policy's fix for endpoints without a TPM no longer clears other BitLocker policy values
+  set on the same endpoint.
+- A file event matched by a Sigma rule shows the rule's name, as process events do.
+
 ## 1.15.0 — 2026-12-29
 
 Server 1.15.0 and agents 1.10.0. Each item below says what an older agent does, so update agents when it

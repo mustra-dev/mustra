@@ -21,6 +21,20 @@ Send mustra's answers to another system on a schedule: your full inventory to a 
 5. Choose the **Destination**: **HTTP webhook** (plain, Discord or Slack style), **File on the server**, or **Syslog socket**, and enter the **Target** (a URL, a file name or a host and port).
 6. Set **Run every (minutes)** and choose **Save export**.
 
+## Keep the ServiceNow CMDB up to date
+
+Every managed endpoint becomes, or updates, a configuration item in ServiceNow.
+
+1. In ServiceNow, add **Mustra** as a choice of the **Discovery source** (`discovery_source`) field on the Configuration Item table. Give the integration's account the `itil` role.
+2. In mustra, set up the ServiceNow integration under **Administration → Integrations**, if you have not. Exactly one may be enabled.
+3. In **Connect**, create an export with the destination **ServiceNow CMDB**. Leave the data source blank for **Mustra**, or enter the name you added.
+4. Set **Run every (minutes)**, for example 1440 for once a day, and choose **Save export**.
+5. Choose **run now**. The row shows how many items ServiceNow accepted.
+
+What is sent: name, serial number, operating system and version, memory, processor cores, whether it is virtual, and the IPv4 address when there is only one. Windows servers and Linux servers get their own classes; everything else is a computer.
+
+ServiceNow's own identification and reconciliation rules decide which existing item an endpoint is and whose values win. mustra never deletes an item, and never changes one to a more general or unrelated class. Retired endpoints and containers are not sent. If two endpoints have the same name and it is not clear which is current, neither is sent and the export says so.
+
 ## Check it worked
 
 Choose **run now** on the export. Its row shows when it last ran and whether it succeeded; a failure says why (for example a refused connection or a destination not on the allowlist).

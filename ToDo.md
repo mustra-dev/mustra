@@ -14,8 +14,9 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Containers
 
-- [ ] Check private registries using registry logins the operator provides; checks are anonymous today.
-- [ ] Read Docker on Windows through its named pipe, and rootless engines' per-user sockets.
+- [ ] Registries whose sign-in service is on another host than the registry (GitLab's, for one): a stored login is sent only to the registry's own host, so these read "Could not check". It needs a second host the operator names with the login.
+- [ ] Per-user engine sockets on macOS (Docker Desktop without its default socket, Colima, Podman machine).
+- [ ] Run the Windows named-pipe reader against Docker Engine and Docker Desktop on a real machine; it is tested against a pipe of its own only.
 
 ## Software bill of materials
 
@@ -38,9 +39,9 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Reveal
 
 - [ ] An on-endpoint index. Every scan walks the files again; an Index hashes and indexes once and lets a rescan, a hash search and File Evidence all read the same table. It is also what would let a quick search answer in seconds on a large home directory.
-- [ ] Pattern groups: two patterns within N characters of each other (a name next to an SSN) as one rule condition, which is how a false positive rate is actually driven down.
-- [ ] Labels on matched files and an action from a finding (quarantine, delete, notify the owner), so a result is something to do rather than something to read.
-- [ ] PDF text. Everything else people keep numbers in is read.
+- [ ] Text in pictures (OCR), and PDFs that are encrypted or use LZW compression. They are counted as not readable today.
+- [ ] Extended attributes and access lists of a file restored from quarantine. Owner, mode and date come back on Linux and macOS; on Windows a restored file takes its folder's permissions.
+- [ ] Run quarantine, restore and delete on a real macOS and Windows desktop (`endpoint-ui-testing`): only Linux was run end to end.
 
 ## Deploy
 
@@ -69,7 +70,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Warranty lookup from vendor APIs (Dell TechDirect, Lenovo, HP) instead of a hand-entered warranty end; needs per-vendor API keys.
 - [ ] Interactive Slack/Teams buttons that decide in the chat itself (needs a registered app and a signed callback endpoint); today's buttons open /approve.
 - [ ] Verify the Rubrik Security Cloud provider against a live account (it follows Rubrik's documentation and passes against a stand-in server).
-- [ ] ServiceNow CMDB sync (configuration items from endpoints); today ServiceNow receives incidents only.
 
 ## Hardening
 
@@ -79,7 +79,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Linux Firewall holds firewalld's default zone only; interfaces bound to another zone, and rules the policy does not list, are left alone. Consider an option to cover every active zone and to remove unlisted allowances.
 - [ ] Ansible Enforce policies send one playbook: roles, collections, templates and files it uses must already be on the endpoint, and Ansible Vault is not supported. Shipping a role bundle (as package payloads are) and a vault password from the credential store would remove both limits.
 - [ ] Ansible Enforce results list the tasks that would change as text in the result's output. Storing them as structured rows would let the console filter endpoints by task and count drift per task across the fleet.
-- [ ] Windows account policy (password length, lockout) and advanced audit subcategories can only come from Group Policy; a typed Enforce kind for `auditpol`/`secedit` would let Mustra hold them on workgroup machines.
 
 ## Remote desktop
 
@@ -91,7 +90,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## API reference
 
-- [ ] Check the spec against the official OAS 3.2 JSON Schema in CI. validated it by hand (Python `jsonschema` with `schema-base/2026-08-30` and the 3.2 dialect); `TestOpenAPIIsStructurallyValid` covers only the rules it spells out. CI would need the schemas vendored and a draft 2020-12 validator.
 
 ## Windows
 
@@ -121,11 +119,12 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Detection rules (YARA and Sigma)
 
-- [ ] YARA process memory scanning; scans read files only.
-- [ ] YARA modules (pe, elf, math, hash), `for` loops and rule references; all refused at import
-  today.
-- [ ] Sigma aggregations (`| count()`, `near`), `timeframe` and correlation rules, which need
-  state across events; refused at import today.
+- [ ] YARA `pe` signatures, rich header and delayed imports, `elf.telfhash` and `elf.import_md5`;
+  refused by name at import today.
+- [ ] YARA scans of process memory on macOS, which need a debugger entitlement. The Windows scan has
+  only been compiled: run it on a real machine, also next to security software.
+- [ ] Sigma `near` and temporal correlations, which relate different events in time, and counts across
+  endpoints; refused or not offered today.
 - [ ] Sigma logsources by `service` (auditd, sysmon, Windows Security) once the agent collects
   those logs.
 - [ ] Measure a YARA scan's background state on a real Mac: it uses the documented per-thread
@@ -139,7 +138,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## SaaS Experience
 
 - [ ] Publish the extension to the Chrome Web Store and Edge Add-ons, so it can be force-installed on Windows and macOS machines that are not domain-joined or MDM-managed.
-- [ ] An Enforce policy kind that sets `ExtensionInstallForcelist` (registry on Windows, managed policy file on Linux) instead of copying the policy from Setup.
 - [ ] Time single-page-app route changes (soft navigations), not only full page loads.
 - [ ] Firefox and Safari.
 - [ ] Run the extension and the native host on real Windows and macOS desktops with Chrome and Edge installed by policy; tested so far in headless Chromium on Linux with a stand-in agent listener.

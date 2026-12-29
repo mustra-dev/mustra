@@ -718,6 +718,7 @@ const (
 		"custom_patterns": [],
 		"min_matches": 3,
 		"require_pairs": [],
+		"pattern_groups": [],
 		"interval_hours": 24,
 		"snippets": false,
 		"created_by": "jdoe",
@@ -2459,6 +2460,15 @@ var respExamples = map[string]string{
 			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "reason": "agent 0.57.40 cannot scan for an SBOM; upgrade it"}
 		]
 	}`,
+	"GET /api/containers/registries": `{
+		"registries": [
+			{"host": "registry.example.com:5000", "username": "mustra-reader", "images": 6, "checked_at": "2026-10-20T08:10:02Z", "created_by": "jdoe", "updated_at": "2026-10-19T14:02:51Z"}
+		],
+		"vault_configured": true,
+		"can_change": true
+	}`,
+	// Checked soon after: checked_at is null until then.
+	"POST /api/containers/registries": `{"host": "registry.example.com:5000", "username": "mustra-reader", "images": 0, "checked_at": null, "created_by": "jdoe", "updated_at": "2026-10-19T14:02:51Z"}`,
 	"GET /api/containers": `{
 		"containers": [
 			{
@@ -3244,7 +3254,7 @@ var respExamples = map[string]string{
 				"last_facts": "2026-10-20T08:40:07Z",
 				"transport": "NATS over TLS",
 				"settings": {"sensor_interval_seconds": 60, "log_level": "info", "random_delay_seconds": 30, "profile": "Web servers",
-					"container_update_checks": "off", "sbom_roots": ["/opt", "/srv"], "sbom_exclude": ["/srv/archive"], "sbom_interval_seconds": 604800, "recursive_globs": true, "yara_level": 2},
+					"container_update_checks": "off", "sbom_roots": ["/opt", "/srv"], "sbom_exclude": ["/srv/archive"], "sbom_interval_seconds": 604800, "recursive_globs": true, "yara_level": 3},
 				"profile": "Web servers",
 				"profile_id": "cpf-5b9d1f3a7c2e48e6a0d4b8f2c6e1a3d7",
 				"upgrade_ring": 2,
@@ -3264,6 +3274,65 @@ var respExamples = map[string]string{
 		"targets": 1
 	}`,
 
+	// One check whose published rule reads the wrong file.
+	"GET /api/compliance/corrections": `{
+		"corrections": [{
+			"policy_id": "imported-cis-debian-13",
+			"check_id": "36123",
+			"title": "Ensure sshd PermitRootLogin is disabled.",
+			"condition": "all",
+			"rules": ["f:/etc/ssh/sshd_config -> r:^\\s*PermitRootLogin\\s+no"],
+			"original_condition": "all",
+			"original_rules": ["f:/etc/sshd_config -> r:^PermitRootLogin no"],
+			"reason": "The benchmark reads a file this distribution does not have.",
+			"created_by": "alice",
+			"created_at": "2027-01-04T09:12:44Z",
+			"policy_name": "CIS Debian 13",
+			"applied": true
+		}]
+	}`,
+	// The check as published, and the correction in use instead.
+	"GET /api/compliance/policies/{id}/checks/{check}": `{
+		"policy_id": "imported-cis-debian-13",
+		"policy_name": "CIS Debian 13",
+		"os": "linux",
+		"check": {
+			"id": "36123",
+			"title": "Ensure sshd PermitRootLogin is disabled.",
+			"severity": "medium",
+			"condition": "all",
+			"rules": ["f:/etc/sshd_config -> r:^PermitRootLogin no"]
+		},
+		"unsupported": [],
+		"correction": {
+			"policy_id": "imported-cis-debian-13",
+			"check_id": "36123",
+			"title": "Ensure sshd PermitRootLogin is disabled.",
+			"condition": "all",
+			"rules": ["f:/etc/ssh/sshd_config -> r:^\\s*PermitRootLogin\\s+no"],
+			"original_condition": "all",
+			"original_rules": ["f:/etc/sshd_config -> r:^PermitRootLogin no"],
+			"reason": "The benchmark reads a file this distribution does not have.",
+			"created_by": "alice",
+			"created_at": "2027-01-04T09:12:44Z",
+			"policy_name": "CIS Debian 13",
+			"applied": true
+		}
+	}`,
+	"PUT /api/compliance/policies/{id}/checks/{check}/correction": `{
+			"policy_id": "imported-cis-debian-13",
+			"check_id": "36123",
+			"title": "Ensure sshd PermitRootLogin is disabled.",
+			"condition": "all",
+			"rules": ["f:/etc/ssh/sshd_config -> r:^\\s*PermitRootLogin\\s+no"],
+			"original_condition": "all",
+			"original_rules": ["f:/etc/sshd_config -> r:^PermitRootLogin no"],
+			"reason": "The benchmark reads a file this distribution does not have.",
+			"created_by": "alice",
+			"created_at": "2027-01-04T09:12:44Z",
+			"policy_name": "CIS Debian 13",
+			"applied": true
+		}`,
 	// compliance: web-01 is scored against an imported CIS benchmark
 	// for its Ubuntu release, with the /var/log partition check excepted
 	// for the Web servers group, and also runs the built-in policy.
@@ -4311,6 +4380,27 @@ var respExamples = map[string]string{
 				"defaults": {"mode": "audit", "collections": ["exe", "msi", "script"], "default_rules": true, "rules": []}
 			},
 			{
+				"kind": "windows_accounts",
+				"label": "Windows accounts and audit",
+				"os": "windows",
+				"description": "Password and lockout rules for local accounts, and what Windows audits, for machines that Group Policy does not reach. On a domain member the domain's Group Policy wins; domain controllers are left alone.",
+				"defaults": {"min_length": 14, "complexity": true, "history": 24, "max_age_days": 365, "min_age_days": 1, "lockout_threshold": 10, "lockout_minutes": 15, "lockout_reset_minutes": 15, "audit": {"account_lockout": "failure", "audit_policy_change": "success", "credential_validation": "both", "logon": "both", "process_creation": "success", "security_group_management": "success", "special_logon": "success", "user_account_management": "both"}}
+			},
+			{
+				"kind": "browser_extensions_windows",
+				"label": "Browser extensions (Windows)",
+				"os": "windows",
+				"description": "Extensions Chrome and Edge install for every user, added to the list that is already there. Extensions from outside the browsers' own stores also need the machine to be joined to a domain or managed by an MDM.",
+				"defaults": {"browsers": ["chrome", "edge"], "extensions": []}
+			},
+			{
+				"kind": "browser_extensions_linux",
+				"label": "Browser extensions (Linux)",
+				"os": "linux",
+				"description": "Extensions Chrome, Edge and Chromium install for every user. Where another policy file already sets the list, the endpoint reports unknown and is not changed.",
+				"defaults": {"browsers": ["chrome", "edge"], "extensions": []}
+			},
+			{
 				"kind": "linux_firewall",
 				"label": "Linux Firewall",
 				"os": "linux",
@@ -4324,7 +4414,30 @@ var respExamples = map[string]string{
 				"description": "A playbook the endpoint runs against itself: checked with ansible-playbook --check, and applied only in enforce mode. Needs ansible-core installed on the endpoint.",
 				"defaults": {"playbook": "- name: Message of the day\n  hosts: localhost\n  gather_facts: false\n  tasks:\n    - name: /etc/motd says this machine is managed\n      ansible.builtin.copy:\n        dest: /etc/motd\n        content: \"This machine is managed by mustra.\\n\"\n        owner: root\n        group: root\n        mode: \"0644\"\n", "vars": "", "diff": false, "severity": "medium"}
 			}
-		]
+		],
+		"audit_subcategories": [
+			{"id": "credential_validation", "label": "Credential Validation"},
+			{"id": "user_account_management", "label": "User Account Management"},
+			{"id": "security_group_management", "label": "Security Group Management"},
+			{"id": "computer_account_management", "label": "Computer Account Management"},
+			{"id": "logon", "label": "Logon"},
+			{"id": "logoff", "label": "Logoff"},
+			{"id": "account_lockout", "label": "Account Lockout"},
+			{"id": "special_logon", "label": "Special Logon"},
+			{"id": "other_logon_logoff", "label": "Other Logon/Logoff Events"},
+			{"id": "process_creation", "label": "Process Creation"},
+			{"id": "plug_and_play", "label": "Plug and Play Events"},
+			{"id": "file_share", "label": "File Share"},
+			{"id": "removable_storage", "label": "Removable Storage"},
+			{"id": "other_object_access", "label": "Other Object Access Events"},
+			{"id": "audit_policy_change", "label": "Audit Policy Change"},
+			{"id": "authentication_policy_change", "label": "Authentication Policy Change"},
+			{"id": "sensitive_privilege_use", "label": "Sensitive Privilege Use"},
+			{"id": "security_state_change", "label": "Security State Change"},
+			{"id": "security_system_extension", "label": "Security System Extension"},
+			{"id": "system_integrity", "label": "System Integrity"}
+		],
+		"saas_extension": {"name": "SaaS Experience", "id": "abcdefghijklmnopabcdefghijklmnop", "update_url": "https://mustra.example.com/saas-extension/update.xml"}
 	}`,
 	// One check made into a setting in a new report-mode policy.
 	"POST /api/enforce/from-checks": `{
@@ -5076,23 +5189,28 @@ var respExamples = map[string]string{
 	"POST /api/hunt/rules/validate": `{
 		"kind": "yara",
 		"rules": [{"kind": "yara", "name": "EICAR_Test_File", "severity": "critical", "tags": ["test"], "exists": false}],
-		"errors": []
+		"errors": [],
+		"notes": []
 	}`,
 	"POST /api/hunt/rules/import": `{
 		"kind": "yara",
 		"created": [{"id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "kind": "yara", "name": "EICAR_Test_File", "source": "rule EICAR_Test_File : test {\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}", "severity": "critical", "tags": ["test"], "description": "The EICAR antivirus test string", "logsource": "", "enabled": true, "scan_on_change": false, "hit_count": 1, "last_hit_at": "2026-12-23T10:15:02Z", "created_by": "admin", "created_at": "2026-12-23T10:02:11Z", "updated_at": "2026-12-23T10:02:11Z"}],
 		"updated": [],
-		"errors": []
+		"errors": [],
+		"notes": []
 	}`,
 	"POST /api/hunt/rules/test": `{
-		"kind": "sigma", "errors": [], "rules": 1, "yara": [], "sample_bytes": 0,
+		"kind": "sigma", "errors": [], "rules": 1, "yara": [], "yara_not_evaluated": [], "sample_bytes": 0,
 		"sigma_event_matches": ["Test command line"],
+		"sigma_event_counted": [],
 		"scanned": 1000,
 		"hits": [{"rule": "Test command line", "hostname": "web-01", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "at": "2026-12-23T10:20:41Z", "summary": "echo echo mustra-sigma-test"}]
 	}`,
-	"PUT /api/hunt/rules/{id}":              `{"id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "kind": "yara", "name": "EICAR_Test_File", "source": "rule EICAR_Test_File : test {\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}", "severity": "critical", "tags": ["test"], "description": "The EICAR antivirus test string", "logsource": "", "enabled": true, "scan_on_change": false, "hit_count": 1, "last_hit_at": "2026-12-23T10:15:02Z", "created_by": "admin", "created_at": "2026-12-23T10:02:11Z", "updated_at": "2026-12-23T10:02:11Z"}`,
-	"POST /api/hunt/rules/scan":             `{"dispatched": 1, "failed": 0, "scans": [{"id": "yscan-4f1a8c2e6b9d4a7e8c3f1b5d9a2e6c0f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2026-12-23T10:14:58Z", "status": "dispatched", "files_scanned": 0, "files_skipped": 0, "bytes_scanned": 0, "matches": 0, "truncated": false}]}`,
-	"GET /api/hunt/rule-scans":              `{"scans": [{"id": "yscan-4f1a8c2e6b9d4a7e8c3f1b5d9a2e6c0f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2026-12-23T10:14:58Z", "status": "finished", "finished_at": "2026-12-23T10:15:02Z", "files_scanned": 3, "files_skipped": 0, "bytes_scanned": 212, "matches": 1, "truncated": false}]}`,
+	"PUT /api/hunt/rules/{id}":         `{"id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "kind": "yara", "name": "EICAR_Test_File", "source": "rule EICAR_Test_File : test {\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}", "severity": "critical", "tags": ["test"], "description": "The EICAR antivirus test string", "logsource": "", "enabled": true, "scan_on_change": false, "hit_count": 1, "last_hit_at": "2026-12-23T10:15:02Z", "created_by": "admin", "created_at": "2026-12-23T10:02:11Z", "updated_at": "2026-12-23T10:02:11Z"}`,
+	"POST /api/hunt/rules/scan":        `{"dispatched": 1, "failed": 0, "scans": [{"id": "yscan-4f1a8c2e6b9d4a7e8c3f1b5d9a2e6c0f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2026-12-23T10:14:58Z", "status": "dispatched", "files_scanned": 0, "files_skipped": 0, "bytes_scanned": 0, "matches": 0, "truncated": false}]}`,
+	"POST /api/hunt/rules/scan-memory": `{"dispatched": 1, "failed": 0, "scans": [{"id": "yscan-9c3e7a1f5b2d4c8e6a0f4b8d1e7c3a5b", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": [], "memory": true, "processes": ["mustra-yara-test*"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2027-01-04T10:14:58Z", "status": "dispatched", "files_scanned": 0, "files_skipped": 0, "bytes_scanned": 0, "matches": 0, "truncated": false}]}`,
+	"GET /api/hunt/rule-scans": `{"scans": [{"id": "yscan-4f1a8c2e6b9d4a7e8c3f1b5d9a2e6c0f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2026-12-23T10:14:58Z", "status": "finished", "finished_at": "2026-12-23T10:15:02Z", "files_scanned": 3, "files_skipped": 0, "bytes_scanned": 212, "matches": 1, "truncated": false},
+		{"id": "yscan-9c3e7a1f5b2d4c8e6a0f4b8d1e7c3a5b", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": [], "memory": true, "processes": ["mustra-yara-test*"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2027-01-04T10:14:58Z", "status": "finished", "finished_at": "2027-01-04T10:15:01Z", "files_scanned": 0, "files_skipped": 0, "bytes_scanned": 18350080, "matches": 1, "truncated": false, "processes_scanned": 1, "processes_partial": 1, "processes_skipped": {"protected by the operating system": 2}, "not_evaluated": [{"rule_id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "rule": "EICAR_Test_File", "reason": "the work allowed for one rule on one file was used up", "count": 1, "example": "mustra-yara-test (pid 4711)"}]}]}`,
 	"GET /api/hunt/rule-schedules":          `{"schedules": [{"id": "ysch-6a1e9c4f7b2d48e3a0c5d8b1f6e2a9c4", "name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "exclude": [], "max_file_bytes": 0, "time_budget_seconds": 300, "all_endpoints": false, "agent_ids": [], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "enabled": true, "last_run_at": "2027-01-03T03:00:21Z", "next_run_at": "2027-01-10T03:00:00Z", "last_result": "11 scan(s) started · 1 offline", "created_at": "2026-12-30T09:12:44Z", "created_by": "jdoe"}]}`,
 	"POST /api/hunt/rule-schedules":         `{"id": "ysch-6a1e9c4f7b2d48e3a0c5d8b1f6e2a9c4", "name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "exclude": [], "max_file_bytes": 0, "time_budget_seconds": 300, "all_endpoints": false, "agent_ids": [], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "enabled": true, "next_run_at": "2027-01-10T03:00:00Z", "last_result": "", "created_at": "2027-01-04T09:12:44Z", "created_by": "jdoe"}`,
 	"PUT /api/hunt/rule-schedules/{id}":     `{"id": "ysch-6a1e9c4f7b2d48e3a0c5d8b1f6e2a9c4", "name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "exclude": [], "max_file_bytes": 0, "time_budget_seconds": 300, "all_endpoints": false, "agent_ids": [], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "enabled": true, "last_run_at": "2027-01-03T03:00:21Z", "next_run_at": "2027-01-10T03:00:00Z", "last_result": "11 scan(s) started · 1 offline", "created_at": "2026-12-30T09:12:44Z", "created_by": "jdoe"}`,
@@ -6027,6 +6145,16 @@ var respExamples = map[string]string{
 	// The numbers are taken from the findings and scans below. rules
 	// counts the two rules, not the quick search; endpoints_scanned
 	// leaves out build-mac-02, whose scan never started.
+	// Every file still in quarantine, and the latest other actions, newest
+	// first.
+	"GET /api/reveal/file-actions": `{
+		"actions": [
+			{"id": "act-2c8e4a0f6b1d43e7a9c5f0b2d8e6a4c1", "run_id": "run-7e1b5d9f3a2c48e0b6d4a8f2c0e1b9d3", "agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "action": "quarantine", "path": "C:\\Users\\asmith\\Documents\\aws-setup.txt", "sha256": "b81d4f7a0c3e6925d8b1f4a7e0c3d6992f5b8e1a4d7c0f3b6a9e2d5c8f1b4e70", "file_id": "rq-5a9c1e7f3b0d42e8a6c4f2b8d0e6a3c1", "state": "done", "detail": "moved to C:\\ProgramData\\mustra\\reveal-quarantine\\rq-5a9c1e7f3b0d42e8a6c4f2b8d0e6a3c1", "requested_by": "jdoe", "requested_at": "2026-10-20T09:02:11Z", "finished_at": "2026-10-20T09:02:12Z", "in_quarantine": true}
+		]
+	}`,
+	// Accepted by the endpoint, which reports the outcome when it is done.
+	"POST /api/agents/{id}/reveal/files": `{"id": "act-6d0f4b8a2c1e49e3b7a5c9d1f3e8b0a2", "run_id": "run-1b5e9d3f7a0c42e8a6d4b2f8c0e6a1d7", "state": "delivered", "message": "the endpoint has the notification"}`,
+	"PUT /api/agents/{id}/reveal/label":  `{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "path": "/srv/finance/exports/settlements-2026-09.csv", "sha256": "3f0a9c5e7b1d2846a0c4e8f2b6d9a1c37e5b0d4f8a2c6e1b9d3f7a5c0e4b8d26", "label": "accepted", "note": "Needed until the audit ends", "set_by": "jdoe", "set_at": "2026-10-05T08:31:10Z"}`,
 	"GET /api/reveal/overview": `{
 		"endpoints": 3,
 		"pattern_names": {
@@ -6087,7 +6215,12 @@ var respExamples = map[string]string{
 				"size": 48213,
 				"modified": "2026-10-01T06:00:12Z",
 				"first_seen": "2026-10-02T03:06:58Z",
-				"last_seen": "2026-10-20T03:06:58Z"
+				"last_seen": "2026-10-20T03:06:58Z",
+				"sha256": "3f0a9c5e7b1d2846a0c4e8f2b6d9a1c37e5b0d4f8a2c6e1b9d3f7a5c0e4b8d26",
+				"label": "accepted",
+				"label_note": "Needed until the audit ends",
+				"labelled_by": "jdoe",
+				"labelled_at": "2026-10-05T08:31:10Z"
 			},
 			{
 				"rule_id": "quick-5c1a9e3f7b2d4086a4e8c0f2b6d9a1e7",
@@ -6171,6 +6304,7 @@ var respExamples = map[string]string{
 				"custom_patterns": [{"id": "quick", "name": "syslog-old.corp.example.com", "regex": "(?i)syslog-old\\.corp\\.example\\.com"}],
 				"min_matches": 1,
 				"require_pairs": [],
+				"pattern_groups": [],
 				"interval_hours": 24,
 				"snippets": true,
 				"created_by": "jdoe",
@@ -6196,6 +6330,7 @@ var respExamples = map[string]string{
 				"custom_patterns": [],
 				"min_matches": 1,
 				"require_pairs": [],
+				"pattern_groups": [],
 				"interval_hours": 24,
 				"snippets": true,
 				"created_by": "jdoe",
@@ -6217,11 +6352,11 @@ var respExamples = map[string]string{
 	// scan that ran out of time is truncated.
 	"GET /api/reveal/scans": `{
 		"scans": [
-			{"rule_id": "quick-5c1a9e3f7b2d4086a4e8c0f2b6d9a1e7", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-7b3e9d1f5a2c48e6b0d4f8a2c6e1b9d3", "dispatched_at": "2026-10-20T08:12:41Z", "started_at": "2026-10-20T08:12:41Z", "finished_at": "2026-10-20T08:12:44Z", "files_seen": 1873, "files_scanned": 212, "files_matched": 1, "skipped": 3, "truncated": false},
-			{"rule_id": "rvl-3a7c1e9f5b2d48a6c0e4f8b2d6a1c9e3", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-1e5a9c3f7b0d42e8a6c4f2b8d0e6a3c1", "dispatched_at": "2026-10-20T03:05:12Z", "started_at": "2026-10-20T03:05:13Z", "finished_at": "2026-10-20T03:06:58Z", "files_seen": 2140, "files_scanned": 311, "files_matched": 1, "skipped": 0, "truncated": false},
-			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-a5f17ac9d34a0b8dd362373426b5497f", "hostname": "build-mac-02", "scan_id": "scan-9d3f7b1e5a0c46e2b8d4a6f0c2e8b1d5", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:05Z", "finished_at": "2026-10-19T15:30:05Z", "files_seen": 0, "files_scanned": 0, "files_matched": 0, "skipped": 0, "truncated": false, "error": "not started: unknown command: reveal_scan"},
-			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "scan_id": "scan-4c8a2e6f0b3d47e1a9c5f7b1d3e0a8c2", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:07Z", "finished_at": "2026-10-19T15:45:07Z", "files_seen": 148213, "files_scanned": 39874, "files_matched": 1, "skipped": 5120, "truncated": true},
-			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-6f0b4d8a2c1e49e3b7a5c9d1f3e8b0a6", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:06Z", "finished_at": "2026-10-19T15:31:52Z", "files_seen": 9412, "files_scanned": 6050, "files_matched": 1, "skipped": 211, "truncated": false}
+			{"rule_id": "quick-5c1a9e3f7b2d4086a4e8c0f2b6d9a1e7", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-7b3e9d1f5a2c48e6b0d4f8a2c6e1b9d3", "dispatched_at": "2026-10-20T08:12:41Z", "started_at": "2026-10-20T08:12:41Z", "finished_at": "2026-10-20T08:12:44Z", "files_seen": 1873, "files_scanned": 212, "files_matched": 1, "skipped": 3, "unreadable": 0, "truncated": false},
+			{"rule_id": "rvl-3a7c1e9f5b2d48a6c0e4f8b2d6a1c9e3", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-1e5a9c3f7b0d42e8a6c4f2b8d0e6a3c1", "dispatched_at": "2026-10-20T03:05:12Z", "started_at": "2026-10-20T03:05:13Z", "finished_at": "2026-10-20T03:06:58Z", "files_seen": 2140, "files_scanned": 311, "files_matched": 1, "skipped": 0, "unreadable": 0, "truncated": false},
+			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-a5f17ac9d34a0b8dd362373426b5497f", "hostname": "build-mac-02", "scan_id": "scan-9d3f7b1e5a0c46e2b8d4a6f0c2e8b1d5", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:05Z", "finished_at": "2026-10-19T15:30:05Z", "files_seen": 0, "files_scanned": 0, "files_matched": 0, "skipped": 0, "unreadable": 0, "truncated": false, "error": "not started: unknown command: reveal_scan"},
+			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "scan_id": "scan-4c8a2e6f0b3d47e1a9c5f7b1d3e0a8c2", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:07Z", "finished_at": "2026-10-19T15:45:07Z", "files_seen": 148213, "files_scanned": 39874, "files_matched": 1, "skipped": 5120, "unreadable": 0, "truncated": true, "note": "PDF files were not read; that needs agent 1.11.0"},
+			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-6f0b4d8a2c1e49e3b7a5c9d1f3e8b0a6", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:06Z", "finished_at": "2026-10-19T15:31:52Z", "files_seen": 9412, "files_scanned": 6050, "files_matched": 1, "skipped": 211, "unreadable": 4, "truncated": false}
 		]
 	}`,
 	// The search is saved as a quick rule (rule_id) and sent at once; as
@@ -6231,10 +6366,10 @@ var respExamples = map[string]string{
 	// server-set fields are empty and require_pairs is null.
 	"GET /api/reveal/templates": `{
 		"templates": [
-			{"id": "template-pci", "name": "PCI DSS — payment card numbers", "description": "Card numbers at rest in documents, spreadsheets, logs and exports. Confirmed by the Luhn check, so a version string with sixteen digits is not a finding.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users"], "linux": ["/home", "/root", "/srv", "/var/www", "/opt"], "windows": ["C:\\Users"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["credit_card"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"},
-			{"id": "template-hipaa", "name": "HIPAA / PII — identifiers", "description": "Social Security numbers, phone numbers and email addresses in the places people keep documents.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users"], "linux": ["/home", "/root", "/srv", "/var/www", "/opt"], "windows": ["C:\\Users"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["ssn_us", "phone_us", "email"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"},
-			{"id": "template-gdpr", "name": "GDPR — personal data", "description": "Email addresses, phone numbers and bank account numbers in user data.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users"], "linux": ["/home", "/root", "/srv", "/var/www", "/opt"], "windows": ["C:\\Users"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["email", "phone_us", "iban"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"},
-			{"id": "template-secrets", "name": "Secrets — keys, tokens and passwords", "description": "Private keys, cloud access keys, GitHub tokens, JWTs and passwords assigned in configuration files. Looks in /etc and web roots as well as home directories.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users", "/etc", "/opt"], "linux": ["/home", "/srv", "/var/www", "/opt", "/etc"], "windows": ["C:\\Users", "C:\\inetpub"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["private_key", "aws_access_key", "github_token", "jwt", "password_assignment"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"}
+			{"id": "template-pci", "name": "PCI DSS — payment card numbers", "description": "Card numbers at rest in documents, spreadsheets, logs and exports. Confirmed by the Luhn check, so a version string with sixteen digits is not a finding.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users"], "linux": ["/home", "/root", "/srv", "/var/www", "/opt"], "windows": ["C:\\Users"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["credit_card"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "pattern_groups": [], "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"},
+			{"id": "template-hipaa", "name": "HIPAA / PII — identifiers", "description": "Social Security numbers, phone numbers and email addresses in the places people keep documents.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users"], "linux": ["/home", "/root", "/srv", "/var/www", "/opt"], "windows": ["C:\\Users"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["ssn_us", "phone_us", "email"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "pattern_groups": [], "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"},
+			{"id": "template-gdpr", "name": "GDPR — personal data", "description": "Email addresses, phone numbers and bank account numbers in user data.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users"], "linux": ["/home", "/root", "/srv", "/var/www", "/opt"], "windows": ["C:\\Users"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["email", "phone_us", "iban"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "pattern_groups": [], "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"},
+			{"id": "template-secrets", "name": "Secrets — keys, tokens and passwords", "description": "Private keys, cloud access keys, GitHub tokens, JWTs and passwords assigned in configuration files. Looks in /etc and web roots as well as home directories.", "kind": "rule", "enabled": false, "group_ids": [], "roots": {"darwin": ["/Users", "/etc", "/opt"], "linux": ["/home", "/srv", "/var/www", "/opt", "/etc"], "windows": ["C:\\Users", "C:\\inetpub"]}, "exclude": [], "extensions": [], "max_size_bytes": 5242880, "modified_within_days": 0, "pattern_ids": ["private_key", "aws_access_key", "github_token", "jwt", "password_assignment"], "custom_patterns": [], "min_matches": 1, "require_pairs": null, "pattern_groups": [], "interval_hours": 24, "snippets": true, "created_by": "", "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"}
 		]
 	}`,
 

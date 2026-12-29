@@ -1592,6 +1592,45 @@ CREATE TABLE IF NOT EXISTS reveal_matches (
 CREATE INDEX IF NOT EXISTS reveal_matches_agent ON reveal_matches(agent_id, last_seen DESC);
 CREATE INDEX IF NOT EXISTS reveal_matches_pattern ON reveal_matches(pattern_id);
 
+-- Reveal pattern groups, file hashes, labels and file actions.
+-- unreadable: documents whose text could not be read. note: what the endpoint
+-- was not asked to look at, its agent being too old.
+ALTER TABLE reveal_rules ADD COLUMN IF NOT EXISTS pattern_groups JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE reveal_scans ADD COLUMN IF NOT EXISTS unreadable INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reveal_scans ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
+ALTER TABLE reveal_matches ADD COLUMN IF NOT EXISTS sha256 TEXT NOT NULL DEFAULT '';
+-- A label is about one content of one file; seen_at is when a scan last
+-- reported that content.
+CREATE TABLE IF NOT EXISTS reveal_labels (
+    agent_id TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    path     TEXT NOT NULL,
+    sha256   TEXT NOT NULL,
+    label    TEXT NOT NULL,
+    note     TEXT NOT NULL DEFAULT '',
+    set_by   TEXT NOT NULL DEFAULT '',
+    set_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (agent_id, path)
+);
+-- No reference to agents: what was done to a file outlives the endpoint's
+-- record, which may come back.
+CREATE TABLE IF NOT EXISTS reveal_file_actions (
+    id           TEXT PRIMARY KEY,                  -- the agent_actions id
+    run_id       TEXT NOT NULL,
+    agent_id     TEXT NOT NULL,
+    action       TEXT NOT NULL,                     -- quarantine | delete | notify | restore | discard
+    path         TEXT NOT NULL,
+    sha256       TEXT NOT NULL,
+    file_id      TEXT NOT NULL DEFAULT '',          -- names the quarantined copy
+    state        TEXT NOT NULL,                     -- started | delivered | done | failed | no_answer
+    detail       TEXT NOT NULL DEFAULT '',
+    requested_by TEXT NOT NULL DEFAULT '',
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS reveal_file_actions_file ON reveal_file_actions(agent_id, file_id);
+CREATE INDEX IF NOT EXISTS reveal_file_actions_at ON reveal_file_actions(requested_at DESC);
+
 -- Guide: the notification tray. One row per thing the console wants an
 -- operator to know, keyed so a condition that persists is one item, not
 -- one per evaluation. Guidance links to a fix; an observation is something
@@ -1744,8 +1783,8 @@ CREATE TABLE IF NOT EXISTS patch_restart_watches (
 CREATE INDEX IF NOT EXISTS idx_patch_restart_watches_open ON patch_restart_watches (agent_id) WHERE closed_at IS NULL;
 
 -- Typed Enforce policies. kind is '' for a hand-written policy, else one
--- of internal/enforcekinds (windows_firewall, bitlocker, defender,
--- applocker); config is that kind's form, and settings is what it compiled
+-- of internal/enforcekinds (windows_firewall, bitlocker and so on);
+-- config is that kind's form, and settings is what it compiled
 -- to -- the engine only ever reads settings.
 ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT '';
 ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS config JSONB NOT NULL DEFAULT '{}';
@@ -4043,8 +4082,23 @@ CREATE TABLE IF NOT EXISTS yara_schedules (
 );
 ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS schedule_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS left_out TEXT NOT NULL DEFAULT ''; -- asked for, but the agent is too old
+-- A scan of process memory has no paths; processes are the names asked for.
+ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS memory BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS processes TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS processes_scanned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS processes_partial INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS processes_skipped JSONB NOT NULL DEFAULT '{}'; -- why -> how many
+ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS not_evaluated JSONB NOT NULL DEFAULT '[]';     -- rules left undecided
 CREATE INDEX IF NOT EXISTS idx_yara_scans_schedule_open ON yara_scans (schedule_id, requested_at)
     WHERE schedule_id <> '' AND finished_at IS NULL;
+
+-- What Sigma rules about a number of events have counted so far
+-- (sigma_counts.go), so that a restart does not begin again from nothing.
+CREATE TABLE IF NOT EXISTS sigma_counts (
+    rule_id  TEXT PRIMARY KEY REFERENCES detection_rules(id) ON DELETE CASCADE,
+    state    BYTEA NOT NULL,
+    saved_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 -- A playbook trigger of kind "finding" runs its playbook on the one
 -- endpoint a new finding is about (playbook_finding_triggers.go).
@@ -4144,3 +4198,34 @@ CREATE TABLE IF NOT EXISTS patch_probes (
 -- How many probes a patch job was sent with. A result without any for them
 -- means they were not checked.
 ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS probes_sent INTEGER NOT NULL DEFAULT 0;
+
+-- Corrected benchmark checks (compliance_corrections.go): rules used in
+-- place of one check's own, while the benchmark still says what the
+-- correction was written against. Importing the benchmark again keeps them.
+CREATE TABLE IF NOT EXISTS compliance_corrections (
+    policy_id          TEXT NOT NULL REFERENCES compliance_policies(id) ON DELETE CASCADE,
+    check_id           TEXT NOT NULL,
+    title              TEXT NOT NULL DEFAULT '',
+    condition          TEXT NOT NULL,
+    rules              JSONB NOT NULL,
+    original_condition TEXT NOT NULL DEFAULT '',
+    original_rules     JSONB NOT NULL,
+    reason             TEXT NOT NULL,
+    created_by         TEXT NOT NULL DEFAULT '',
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (policy_id, check_id)
+);
+
+-- Logins to container registries, for the server's own update checks of
+-- private images. One per host: the secret is sealed for that host and sent
+-- nowhere else, endpoints included.
+CREATE TABLE IF NOT EXISTS container_registries (
+    host          TEXT PRIMARY KEY,                 -- as image references name it
+    username      TEXT NOT NULL,
+    secret_cipher BYTEA NOT NULL,
+    images        INTEGER NOT NULL DEFAULT 0,
+    checked_at    TIMESTAMPTZ,
+    error         TEXT NOT NULL DEFAULT '',
+    created_by    TEXT NOT NULL DEFAULT '',
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
