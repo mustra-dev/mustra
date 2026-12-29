@@ -32,6 +32,7 @@ package server
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -185,8 +186,8 @@ func wakeTargetNICs(nics []wakeNIC) []wakeNIC {
 }
 
 // wakeNICsFromSnapshot reads the networks out of a network sensor snapshot,
-// skipping host-only, loopback and link-local ones. A single address (an
-// IPv6 lease is often reported as a /128) names no network to match on.
+// skipping host-only, loopback and link-local ones. A single address, as an
+// IPv6 lease is (/128), names no network: OnLink does.
 func wakeNICsFromSnapshot(ifaces []proto.NetworkInterfaceInfo) []wakeNIC {
 	var out []wakeNIC
 	seen := map[string]bool{}
@@ -200,7 +201,7 @@ func wakeNICsFromSnapshot(ifaces []proto.NetworkInterfaceInfo) []wakeNIC {
 			mac = m.String()
 		}
 		gateways := gatewayIdentity(ifc.Gateways)
-		for _, a := range ifc.Addresses {
+		for _, a := range slices.Concat(ifc.Addresses, ifc.OnLink) {
 			p, err := netip.ParsePrefix(a)
 			if err != nil {
 				continue

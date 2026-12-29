@@ -293,6 +293,13 @@ var typeDocs = map[string]typeDoc{
 			"State":  "would_change | changed | failed",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/proto.FeatureHold": {
+		Doc: "FeatureHold is one safeguard hold: a known problem between a Windows version and something in or on this device.",
+		Fields: map[string]string{
+			"IDs":     "IDs are Microsoft's numbers for the problem, listed on the Windows release health page. Empty when Windows does not say.",
+			"Version": "\"24H2\"",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/proto.InstalledApp": {
 		Doc: "InstalledApp is one row of a QueryKindInstalledApps / SensorInstalledApps result.",
 		Fields: map[string]string{
@@ -2443,6 +2450,7 @@ var typeDocs = map[string]typeDoc{
 			"Distro":            "Distro is every device's actual system (debian, raspbian, ubuntu, darwin, the Windows edition), for the overview charts; Platform above stays limited to what the Devices table's OS column should name.",
 			"Drivers":           "Drivers, FeatureUpdates and Hotpatches count the pending Windows driver updates, feature updates and hotpatches among PatchCount. Zero from agents that do not classify Windows updates.",
 			"FeatureUpdates":    "Drivers, FeatureUpdates and Hotpatches count the pending Windows driver updates, feature updates and hotpatches among PatchCount. Zero from agents that do not classify Windows updates.",
+			"Holds":             "Holds are the Windows versions Microsoft holds this device back from, so they are not among its pending updates.",
 			"Hotpatch":          "Hotpatch is the endpoint's hotpatch standing (the hotpatch sensor); absent for non-Windows endpoints and older agents.",
 			"Hotpatches":        "Drivers, FeatureUpdates and Hotpatches count the pending Windows driver updates, feature updates and hotpatches among PatchCount. Zero from agents that do not classify Windows updates.",
 			"Patching":          "Patching is the status of a patch job still open on this endpoint (\"installing\", \"waiting\"…), empty when none is.",

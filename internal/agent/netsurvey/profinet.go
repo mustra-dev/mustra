@@ -147,10 +147,8 @@ func (d dcpDevice) device() proto.NetSurveyDevice {
 	if d.IP.IsValid() && !d.IP.IsUnspecified() {
 		out.IP = d.IP.String()
 	}
-	if d.VendorID == 0x002A {
-		out.Vendor = "Siemens"
-	} else if d.VendorID != 0 {
-		out.Vendor = fmt.Sprintf("PI vendor 0x%04x", d.VendorID)
+	if d.VendorID != 0 {
+		out.Vendor = vendorName(profinetVendors, d.VendorID, "PI vendor 0x%04x")
 	}
 	return out
 }

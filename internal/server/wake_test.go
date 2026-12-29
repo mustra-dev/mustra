@@ -167,6 +167,20 @@ func TestPlanWakeOnAnIPv6OnlyNetwork(t *testing.T) {
 	if p.Status != "no_relay" || !strings.Contains(p.Reason, "needs a newer agent") {
 		t.Errorf("plan = %+v", p)
 	}
+	// DHCPv6 leases are single addresses; what matches is the network each
+	// agent read from its routes.
+	lease := func(ifc proto.NetworkInterfaceInfo, onLink ...string) proto.NetworkInterfaceInfo {
+		ifc.OnLink = onLink
+		return ifc
+	}
+	leased := wakeEP("leased", "", false, now, lease(nic("eth0", mac, "2001:db8:1::a/128"), "2001:db8:1::/64"))
+	p = planWake([]wakeEndpoint{leased}, []wakeEndpoint{leased,
+		wakeEP("relay", "", true, now, lease(nic6("eth0", "aa:00:00:00:00:06", true, "2001:db8:1::b/128"), "2001:db8:1::/64")),
+		wakeEP("unread", "", true, now, nic6("eth0", "aa:00:00:00:00:07", true, "2001:db8:1::c/128")),
+	}, nil, nil)[0]
+	if p.Status != "ready" || len(p.Candidates) != 1 || p.Candidates[0].AgentID != "relay" || p.Candidates[0].Targets[0].Subnet != "2001:db8:1::/64" {
+		t.Errorf("DHCPv6 leases: %+v", p)
+	}
 	// A card that also has IPv4 is woken on that, by any agent.
 	both := wakeEP("both", "", false, now, nic("eth0", mac, "192.0.2.17/24", "2001:db8:1::17/64"))
 	fleet = []wakeEndpoint{both, wakeEP("v4", "", true, now, nic("eth0", "aa:00:00:00:00:04", "192.0.2.30/24")),

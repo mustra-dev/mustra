@@ -59,4 +59,22 @@ func TestPatchCheckFailuresAreKeptAndShown(t *testing.T) {
 	if a := summary(); a.CheckError != "" {
 		t.Fatalf("recovered device still flagged: %+v", a)
 	}
+
+	// A hold is the agent's to report; Rescan now does not lose it, and the
+	// agent's next answer without one ends it.
+	publish := func(at time.Time, holds ...proto.FeatureHold) {
+		raw, _ := json.Marshal(proto.PatchStatus{OK: true, CheckedAt: at, Holds: holds})
+		if err := st.UpsertSensorData(ctx, agent, string(proto.SensorPatchStatus), at, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish(t0.Add(40*time.Minute), proto.FeatureHold{Version: "25H2", IDs: []string{"12345678"}})
+	record(t0.Add(45*time.Minute), true)
+	if a := summary(); len(a.Holds) != 1 || a.Holds[0].Version != "25H2" || a.CheckError != "" {
+		t.Fatalf("held device: %+v", a)
+	}
+	publish(t0.Add(50 * time.Minute))
+	if a := summary(); len(a.Holds) != 0 {
+		t.Fatalf("the hold was lifted: %+v", a)
+	}
 }
