@@ -248,6 +248,17 @@ func resolveMDMDevice(s *Server, r *http.Request, _ []byte) (endpointAction, err
 	if scope != nil {
 		return endpointAction{}, httpError{http.StatusForbidden, mdmUnlinkedOutOfScope}
 	}
+	// The gate checks the module's action group by endpoint, and here there
+	// is none to check. Forgetting a record reaches no Mac, so it is exempt.
+	if r.Method != http.MethodDelete {
+		ceiling, err := s.actionCeiling(r.Context(), "mdm")
+		if err != nil {
+			return endpointAction{}, err
+		}
+		if ceiling != nil {
+			return endpointAction{}, httpError{http.StatusForbidden, "this Mac is not linked to a mustra endpoint, so it is outside the mdm action group"}
+		}
+	}
 	return endpointAction{Summary: summary}, nil
 }
 

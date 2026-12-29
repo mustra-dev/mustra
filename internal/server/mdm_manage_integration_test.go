@@ -395,6 +395,22 @@ func TestMDMBulkCommands(t *testing.T) {
 	if rec.Code != http.StatusOK || got.Queued != 1 || got.Failed != 1 || got.Results[1].Error != "no such device" {
 		t.Fatalf("named: %d %s", rec.Code, rec.Body)
 	}
+
+	// With an action group on the module, a Mac no endpoint is linked to is
+	// in none of its computer groups, sent to alone or with others.
+	if _, err := ts.st.UpsertActionGroup(ctx, store.ActionGroup{Module: "mdm", GroupIDs: []string{both}, Enabled: true, UpdatedBy: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ts.st.DeleteActionGroup(context.Background(), "mdm") })
+	ts.s.invalidateAccess()
+	before = count()
+	const one = "POST /api/mdm/devices/{id}/commands"
+	if rec := ts.call(t, admin, one, mdmUDIDC, `{"request_type":"ProfileList"}`); rec.Code != http.StatusForbidden || count() != before {
+		t.Errorf("an unlinked Mac outside the action group: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ts.call(t, admin, one, mdmUDIDA, `{"request_type":"ProfileList"}`); rec.Code != http.StatusOK {
+		t.Errorf("a Mac inside the action group: %d %s", rec.Code, rec.Body)
+	}
 }
 
 func mdmTestProfile(uuid, password string) []byte {
