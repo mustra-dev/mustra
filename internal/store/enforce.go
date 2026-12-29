@@ -221,7 +221,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
         CASE WHEN $6 = 'remediated' THEN now() ELSE NULL END, $9)
 ON CONFLICT (agent_id, policy_id, setting_id) DO UPDATE SET
   name = EXCLUDED.name, severity = EXCLUDED.severity, state = EXCLUDED.state,
-  detail = EXCLUDED.detail, output = EXCLUDED.output, checked_at = now(), tasks = EXCLUDED.tasks,
+  detail = EXCLUDED.detail, output = EXCLUDED.output, checked_at = now(), tasks = EXCLUDED.tasks, out_of_scope = false,
   consecutive_failures = CASE
      WHEN EXCLUDED.state = 'failed' THEN enforce_results.consecutive_failures + 1
      WHEN EXCLUDED.state IN ('compliant','remediated') THEN 0
@@ -273,7 +273,7 @@ SELECT r.agent_id, coalesce(a.hostname,''), r.policy_id, r.setting_id, r.name, r
        r.state, r.detail, r.output, r.consecutive_failures, r.remediation_count,
        r.checked_at, r.last_remediated_at, r.tasks
 FROM enforce_results r LEFT JOIN agents a ON a.agent_id = r.agent_id
-WHERE ($1 = '' OR r.policy_id = $1)
+WHERE ($1 = '' OR r.policy_id = $1) AND NOT r.out_of_scope
 ORDER BY CASE r.state WHEN 'failing' THEN 0 WHEN 'failed' THEN 1 WHEN 'drifted' THEN 2
                       WHEN 'unknown' THEN 3 WHEN 'remediated' THEN 4 ELSE 5 END,
          lower(coalesce(a.hostname,'')), r.name`, policyID)
@@ -292,6 +292,25 @@ ORDER BY CASE r.state WHEN 'failing' THEN 0 WHEN 'failed' THEN 1 WHEN 'drifted' 
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// KeepEnforceResultsOf takes a policy's results for every endpoint not in
+// agentIDs, the ones it targets, out of the lists and counts. Nothing checks
+// the others for it any more, so what they last answered would be counted as
+// their standing for ever. The rows stay for their failure counts: a
+// playbook may still run the policy there, and an endpoint may come back,
+// and neither starts the limit on failed fixes over.
+func (s *Store) KeepEnforceResultsOf(ctx context.Context, policyID string, agentIDs []string) error {
+	agentIDs = nonNilStrings(agentIDs)
+	if _, err := s.pool.Exec(ctx, `UPDATE enforce_results SET out_of_scope = true WHERE policy_id = $1 AND agent_id <> ALL($2) AND NOT out_of_scope`, policyID, agentIDs); err != nil {
+		return fmt.Errorf("set aside enforce results out of scope: %w", err)
+	}
+	// As in ClearEnforceResultsForPolicy: failing after coming back is news.
+	if _, err := s.pool.Exec(ctx, `
+UPDATE enforce_quarantines SET cleared_at = now() WHERE policy_id = $1 AND agent_id <> ALL($2) AND cleared_at IS NULL`, policyID, agentIDs); err != nil {
+		return fmt.Errorf("clear enforce quarantines out of scope: %w", err)
+	}
+	return nil
 }
 
 // ClearEnforceResultsForPolicy drops a policy's history. Called when its

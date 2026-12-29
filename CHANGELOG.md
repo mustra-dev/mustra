@@ -21,6 +21,72 @@ rather than a page that can drift from it.
   under another name in Slack, Discord and Teams.
 - The compliance and hardware lifecycle CSV files no longer let a hostname or chassis type start a spreadsheet formula.
 
+## 1.20.0 — 2026-12-29
+
+Server 1.20.0 and agents 1.15.0. Update the server first, then agents when it suits you; each item says what
+needs agent 1.15.0. An older agent keeps working.
+`nats.conf` does not change. The server updates its database itself on start.
+
+### Added
+- **Reveal rescans read only the files that changed** (agent 1.15.0). An endpoint notes what each rule found in each
+  file, and a rescan with the same rule reads only new and changed files, with the same result as reading everything. On
+  a test folder of 30,000 files a rescan took under a second instead of 50. **Reveal → Scans** shows how many files were
+  read and how many came from the index. A file whose date was set back is still noticed; **full scan** beside a rule
+  reads every file regardless. The index holds no file names and no text beyond the masked snippets the console shows,
+  only administrators can read it, and it is deleted when no rule covers the endpoint any more.
+- **Search for files by their SHA-256** in **Reveal → Quick Search** (agent 1.15.0), up to 100 hashes at once, in files
+  up to 8 MB. Hashes known from earlier scans are not worked out again.
+- **Sign-ins on Linux systems without journald**, such as Alpine, in Live Activity and for detection rules (agent
+  1.15.0). They are read from `/var/log/auth.log`, `secure`, `syslog` or `messages`, whichever there is first.
+- **The architecture of container images** (agent 1.15.0). Containers shows what each image was built for and which
+  endpoints run it emulated, and arm64 images of Oracle Linux are matched with the arm64 advisories. After the update an
+  agent reads each image once more.
+- **Amazon Bedrock and Google Vertex AI without a stored key.** An AI connection can use the server's own identity: an
+  EC2, ECS or EKS role, a Google Cloud service account, or workload identity federation.
+- **More models on Google Vertex AI**: Llama, gpt-oss, Mistral and others from its Model Garden, written with their
+  publisher, such as `meta/llama-4-maverick-17b-128e-instruct-maas`.
+- **Sigma counts and correlations over the whole fleet.** With `mustra_fleet: true`, a rule counts the events of all
+  endpoints together, for example 50 failed sign-ins from one address wherever they happen, or relates events on
+  different endpoints. The finding lists the endpoints that took part.
+- **SaaS Experience times changes of view in single-page apps**, from the click to the last content, per app and
+  endpoint (agent 1.15.0). It is shown next to the load time and is not part of the score. The browser extension is now
+  1.1.0: pack it with your key and upload it under SaaS Experience → Setup.
+- **Update policies** in Apple MDM keep the supervised Macs of computer groups on the newest macOS Apple offers them,
+  without anybody setting each deadline. Choose the groups, how many days people have, the time of day and weekdays, and
+  whether newer major versions count. Macs that join later are included. A preview and each policy's page show what happens
+  to every Mac and why. A deadline a person set is never touched, and pausing or deleting a policy, or deleting its group,
+  withdraws the deadlines it set. Turning one on follows your approval policies. Needs only the server.
+
+### Fixed
+Only the first of these needs an agent update.
+- **An agent on macOS that hangs while stopping** no longer keeps the next one from starting (agent 1.15.0). After an
+  update, a process that macOS could not end held the agent's database, so neither the new build nor the previous one
+  could open it, and the endpoint stayed offline until a restart. An agent that has not stopped in time now lets go of the
+  database and logs what it was still doing. The update to 1.15.0 itself still stops the older agent the old way.
+- **A scheduled report changed while others are being sent** is no longer sent as it was. Pausing, rescheduling or
+  deleting it takes effect at once, and a failed delivery no longer puts back the schedule it had before.
+- **A one-time software schedule or YARA scan that has run** no longer runs again at once when it is enabled with its old
+  date. It asks for a time still to come, as patch schedules do.
+- **Editing a software schedule** no longer switches it to the first package in the list when you visit another section
+  in between, and changing its target keeps the parameter values you filled in.
+- **Enforce no longer counts endpoints that left a policy.** Their last results stayed on the page, in reports and in
+  dashboards for as long as the policy existed. They now go at the next run, or at once when the group is deleted. An endpoint
+  that comes back keeps its count of failed fixes.
+- **Enforce applies no fix when it cannot read how often earlier ones failed.** It only reports in that run; before, it
+  could go past the limit of three failed fixes.
+- **Remove unused leaves out endpoints mustra has not watched.** Software on an endpoint that reports no process starts,
+  because the sensor is off, counted as unused, so removing unused software could remove what somebody uses. It now
+  reads *unknown*. An endpoint must have reported starts since before the window began and within the last week.
+- The notice about Apple MDM's push certificate says in its title what expires.
+- **Imported benchmarks with similar names** no longer replace each other, such as two long names that differ only at the
+  end, or names in a non-Latin script. Importing the same name again still updates it. A benchmark that was replaced has
+  to be imported again.
+- **Attributes in computer groups**: the rule editor offers the attributes you defined, and a group that already has a
+  rule on one, or on a field or comparison the editor does not list, can be edited and saved again.
+- **Rules on attributes made of digits**, such as an asset tag, work with contains, starts with, ends with, is in and
+  regular expressions. They never matched before, so **check groups that use one**: they may gain endpoints.
+- **CEF exports** keep an event on one line when a value, such as a compliance check's detail, has several.
+
 ## 1.19.0 — 2026-12-29
 
 Server 1.19.0 and agents 1.14.0. Update the server first, then agents when it suits you; each item says what

@@ -19,14 +19,12 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Software bill of materials
 
 - [ ] Match packages of the distributions left out so far, which are marked as not matched: Amazon Linux 2 (support ended 2026-06-30, and its advisories are spread over dozens of repositories) and CentOS Stream (publishes no advisories; nothing states fixed versions for its own builds). Packages of other vendors (Docker, Microsoft, …) are named but not matched.
-- [ ] Report the architecture of container images. Oracle Linux images are matched with the x86_64 advisories; for a few module packages the arm64 build has another number.
 - [ ] Run a live scan on real Windows and macOS endpoints (default roots, background priority, the network-drive check); only Linux was exercised end to end.
 - [ ] Check on real Windows and macOS endpoints that the copies the operating system manages are recognised (TrustedInstaller's files, the sealed system volume).
 
 ## AI clients (MCP)
 
-- [ ] Try signing in with the hosted clients themselves (Claude's and ChatGPT's connectors) and the Bedrock and Vertex AI connections against the real services; so far only local stand-ins and an MCP client library were used.
-- [ ] Vertex AI models from publishers other than Google and Anthropic, and signing in to it or to Bedrock without a stored key (workload identity, instance roles).
+- [ ] Try signing in with the hosted clients themselves (Claude's and ChatGPT's connectors) and the Bedrock and Vertex AI connections, with a key and with the server's own identity, against the real services; so far only local stand-ins and an MCP client library were used.
 
 ## Custom sensors
 
@@ -37,7 +35,11 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Reveal
 
 - [ ] Read PDFs that open without a password but are encrypted with RC4 or AES-128. RC4 is part of all the methods before AES-256, and CodeQL reports any use of it as a weak algorithm (`go/weak-cryptographic-algorithm`), also for reading. A reader with tests is in commit 97504a8; it needs that alert dismissed for the file.
-- [ ] An on-endpoint index. Every scan walks the files again; an Index hashes and indexes once and lets a rescan, a hash search and File Evidence all read the same table. It is also what would let a quick search answer in seconds on a large home directory.
+- [ ] File Evidence has no search by hash; it only collects files by path. The Reveal index on the endpoint knows the hashes, and Reveal's quick search by hash uses it; a **Collect as evidence** action on such a result would join the two.
+- [ ] A quick search for text still reads every text file, because the index holds no text. Answering it in seconds on a large home directory would need a word index, which is the text again in another form: decide whether that is acceptable on an endpoint at all.
+- [ ] A search by hash stops at 8 MB a file, like every Reveal read. Larger files need hashing in pieces, and quarantine and delete refuse them today.
+- [ ] Run a rescan on a real Windows and macOS endpoint. The Windows index relies on the volume's change journal (`reveal_index_windows.go`); only its compilation was checked.
+- [ ] Reveal scans run at normal priority, YARA scans at background priority. Lowering it for scheduled rules is one call (`lowerThreadPriority`), but a scan has 15 minutes and would be cut short more often on a busy endpoint: measure that first.
 - [ ] Text in pictures (OCR). They are counted as not readable today.
 - [ ] Access lists of a file restored from quarantine on macOS, which only its own C library reads; its extended attributes come back.
 - [ ] Run quarantine, restore and delete on a real macOS and Windows desktop (`endpoint-ui-testing`): only Linux was run end to end.
@@ -116,8 +118,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
   which some old signing tools wrote, are not read either.
 - [ ] YARA scans of process memory on macOS, which need a debugger entitlement. The Windows scan has
   only been compiled: run it on a real machine, also next to security software.
-- [ ] Sigma event counts and temporal correlations across endpoints (counting different endpoints
-  works), and correlations of correlations; not offered or refused today.
+- [ ] Sigma correlations of correlations; refused today.
 - [ ] Sigma rules on macOS logs. Windows analytic and debug channels cannot be subscribed to.
 - [ ] Measure a YARA scan's background state on a real Mac: it uses the documented per-thread
   setpriority call, and has only been compiled.
@@ -130,7 +131,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## SaaS Experience
 
 - [ ] Publish the extension to the Chrome Web Store and Edge Add-ons, so it can be force-installed on Windows and macOS machines that are not domain-joined or MDM-managed.
-- [ ] Time single-page-app route changes (soft navigations), not only full page loads.
+- [ ] Consider changes of view inside a page for the score, once enough endpoints run extension 1.1.0 to judge typical values.
 - [ ] Firefox and Safari.
 - [ ] Run the extension and the native host on real Windows and macOS desktops with Chrome and Edge installed by policy; tested so far in headless Chromium on Linux with a stand-in agent listener.
 
@@ -140,11 +141,11 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 - [ ] iOS and iPadOS: their commands, supervision, Lost Mode, the unlock token (TokenUpdate's `UnlockToken`, not stored today) and ClearPasscode.
 - [ ] Automated Device Enrollment through Apple Business Manager (the DEP API, its OAuth token, assigning profiles, `AwaitingConfiguration` and `DeviceConfigured`).
-- [ ] More of declarative device management, which today does macOS update deadlines and update settings: a standing policy for a computer group, which also reaches Macs that join later, other declarations (passcode, configuration profiles as declarations), the update settings left out (background security improvements, standard users, beta programs), and the user channel.
+- [ ] More of declarative device management, which today does macOS update deadlines, standing update policies and update settings: other declarations (passcode, configuration profiles as declarations), the update settings left out (background security improvements, standard users, beta programs), and the user channel.
 - [ ] Apps and books from Apple Business Manager (VPP): the content token, licences, `InstallApplication`.
 - [ ] Android Enterprise and ChromeOS management.
 - [ ] Network and mobile accounts in the macOS user channel: `UserAuthenticate` answers 410, because mustra has no directory to check their password against.
-- [ ] Test against a real Mac and Apple's real APNs, identity renewal, the bootstrap token, macOS updates by command and by deadline, and the update settings (declarative management), the user channel and moving to a new MDM CA above all: it was all tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
+- [ ] Test against a real Mac and Apple's real APNs, identity renewal, the bootstrap token, macOS updates by command, by deadline and by policy, and the update settings (declarative management), the user channel and moving to a new MDM CA above all: it was all tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
 
 ## Network surveys (Discover)
 

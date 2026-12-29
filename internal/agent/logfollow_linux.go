@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strconv"
@@ -50,17 +51,19 @@ func (l *logReader) follow(ctx context.Context) {
 	path := auditLogPath()
 	missing := errors.New("there is no " + path + ": auditd is not installed, or has not run")
 	join := &auditJoiner{types: l.rules.ids, handle: func(rec auditRecord) { l.see(ctx, rec.At, rec.Fields) }}
-	l.followFile(ctx, func() string { return path }, missing,
-		func(_, line string) { join.add(line, time.Now()) }, func() { join.flush(time.Now()) })
+	followFile(ctx, l.r.agent.logger, func() string { return path }, func(_, line string) { join.add(line, time.Now()) }, func(err error) {
+		l.state(ctx, orMissing(err, missing))
+		join.flush(time.Now())
+	})
 }
 
 // followFile reads the lines added to a text log. where names it, or is
-// empty while there is none; once found it stays the same. after, if given,
-// follows each look at the log.
-func (l *logReader) followFile(ctx context.Context, where func() string, missing error, handle func(path, line string), after func()) {
+// empty while there is none; once found it stays the same. looked is called
+// after each look at the log, with what was wrong.
+func followFile(ctx context.Context, logger *slog.Logger, where func() string, handle func(path, line string), looked func(error)) {
 	t := &tail{}
 	t.skipped = func() {
-		l.r.agent.logger.Warn("the log grows faster than it is read; skipped to its end", "path", t.path)
+		logger.Warn("the log grows faster than it is read; skipped to its end", "path", t.path)
 	}
 	defer t.close()
 	tick := time.NewTicker(auditPoll)
@@ -69,26 +72,36 @@ func (l *logReader) followFile(ctx context.Context, where func() string, missing
 		if t.path == "" {
 			t.path = where()
 		}
-		err := missing
+		err := os.ErrNotExist
 		if t.path != "" {
 			err = t.read(auditPerPoll, func(line string) { handle(t.path, line) })
 		} else {
 			// A log that appears later is new from its first line on.
 			t.started = true
 		}
-		if errors.Is(err, os.ErrNotExist) {
-			err = missing
-		}
-		l.state(ctx, err)
-		if after != nil {
-			after()
-		}
+		looked(err)
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		}
 	}
+}
+
+func orMissing(err, missing error) error {
+	if errors.Is(err, os.ErrNotExist) {
+		return missing
+	}
+	return err
+}
+
+// journald gives the path of journalctl, or "" where journald does not run.
+func journald() string {
+	if _, err := os.Stat("/run/systemd/journal/socket"); err != nil {
+		return ""
+	}
+	bin, _ := exec.LookPath("journalctl")
+	return bin
 }
 
 // followSyslog reads the journal, or the text files where journald does not
@@ -102,19 +115,17 @@ func (l *logReader) followSyslog(ctx context.Context) {
 			l.see(ctx, e.At, e.fields())
 		}
 	}
-	_, noSocket := os.Stat("/run/systemd/journal/socket")
-	bin, noBin := exec.LookPath("journalctl")
-	if noSocket == nil && noBin == nil {
+	if bin := journald(); bin != "" {
 		l.followJournal(ctx, bin, func(e syslogEntry) { see(e, false) })
 		return
 	}
 	files := syslogFiles(l.channel)
 	missing := errors.New("journald does not run here, and there is none of " + strings.Join(files, ", "))
-	l.followFile(ctx, func() string { return firstFile(files) }, missing, func(path, line string) {
+	followFile(ctx, l.r.agent.logger, func() string { return firstFile(files) }, func(path, line string) {
 		if e, ok := parseSyslogLine(line, time.Now()); ok {
 			see(e, strings.HasSuffix(path, "/auth.log") || strings.HasSuffix(path, "/secure"))
 		}
-	}, nil)
+	}, func(err error) { l.state(ctx, orMissing(err, missing)) })
 }
 
 // syslogFiles are the text logs a service can be in, the most specific

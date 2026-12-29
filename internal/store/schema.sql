@@ -1602,6 +1602,10 @@ CREATE INDEX IF NOT EXISTS reveal_matches_pattern ON reveal_matches(pattern_id);
 ALTER TABLE reveal_rules ADD COLUMN IF NOT EXISTS pattern_groups JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE reveal_scans ADD COLUMN IF NOT EXISTS unreadable INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reveal_scans ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '';
+-- How the scan knew: files it read, and files answered from the endpoint's
+-- index. Both 0 from agents without one.
+ALTER TABLE reveal_scans ADD COLUMN IF NOT EXISTS files_read INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reveal_scans ADD COLUMN IF NOT EXISTS from_index INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reveal_matches ADD COLUMN IF NOT EXISTS sha256 TEXT NOT NULL DEFAULT '';
 -- A label is about one content of one file; seen_at is when a scan last
 -- reported that content.
@@ -3450,6 +3454,11 @@ CREATE TABLE IF NOT EXISTS saas_hourly (
 );
 CREATE INDEX IF NOT EXISTS idx_saas_hourly_window ON saas_hourly (window_start);
 CREATE INDEX IF NOT EXISTS idx_saas_hourly_app_window ON saas_hourly (app_id, window_start);
+-- Changes of view inside a page; an empty histogram is one without any.
+ALTER TABLE saas_samples ADD COLUMN IF NOT EXISTS route_changes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE saas_samples ADD COLUMN IF NOT EXISTS route_hist INTEGER[] NOT NULL DEFAULT '{}';
+ALTER TABLE saas_hourly ADD COLUMN IF NOT EXISTS route_changes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE saas_hourly ADD COLUMN IF NOT EXISTS route_hist INTEGER[] NOT NULL DEFAULT '{}';
 
 CREATE TABLE IF NOT EXISTS saas_batches (
     agent_id    TEXT NOT NULL,
@@ -3640,6 +3649,48 @@ CREATE TABLE IF NOT EXISTS mdm_os_updates (
 );
 CREATE INDEX IF NOT EXISTS idx_mdm_os_updates_udid ON mdm_os_updates (udid, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mdm_os_updates_current ON mdm_os_updates (udid) WHERE ended_at IS NULL;
+-- Set for a deadline an update policy set: which, and the policy's terms it
+-- was worked out from. ended_by_policy tells a policy taking its own back
+-- from a person who did, whom the policy then does not overrule.
+ALTER TABLE mdm_os_updates ADD COLUMN IF NOT EXISTS policy_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE mdm_os_updates ADD COLUMN IF NOT EXISTS policy_terms TEXT NOT NULL DEFAULT '';
+ALTER TABLE mdm_os_updates ADD COLUMN IF NOT EXISTS ended_by_policy BOOLEAN NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS idx_mdm_os_updates_policy ON mdm_os_updates (udid) WHERE policy_id <> '';
+
+-- Standing update policies: the Macs of computer groups are kept on the
+-- newest macOS version Apple offers them (mdm_update_policies.go). There is
+-- always a group: group_ids is never read as "every Mac", and deleting one of
+-- the groups pauses the policy and sets group_deleted. It acts with the
+-- rights of updated_by, who saved it last.
+CREATE TABLE IF NOT EXISTS mdm_update_policies (
+    id             TEXT PRIMARY KEY,
+    name           TEXT NOT NULL,
+    group_ids      TEXT[] NOT NULL DEFAULT '{}',
+    group_deleted  BOOLEAN NOT NULL DEFAULT false,
+    major_upgrades BOOLEAN NOT NULL DEFAULT false,
+    days           INTEGER NOT NULL,
+    time_of_day    TEXT NOT NULL,                -- HH:MM on the Mac's clock
+    weekdays       INTEGER[] NOT NULL DEFAULT '{}', -- 0 is Sunday; empty: any day
+    details_url    TEXT NOT NULL DEFAULT '',
+    enabled        BOOLEAN NOT NULL DEFAULT false,
+    approval_id    TEXT NOT NULL DEFAULT '',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_by     TEXT NOT NULL DEFAULT '',
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_by     TEXT NOT NULL DEFAULT '',
+    last_run_at    TIMESTAMPTZ,
+    last_result    TEXT NOT NULL DEFAULT '',
+    last_error     TEXT NOT NULL DEFAULT ''
+);
+
+-- When a version was first on offer to a Mac under a policy: its deadline
+-- counts from then, also across restarts.
+CREATE TABLE IF NOT EXISTS mdm_versions_seen (
+    udid    TEXT NOT NULL REFERENCES mdm_devices(udid) ON DELETE CASCADE,
+    version TEXT NOT NULL,
+    seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (udid, version)
+);
 
 -- The macOS user channel: the local users a Mac opened one for, each with
 -- its own push credentials and profiles, kept apart from the Mac's own.
@@ -4063,6 +4114,8 @@ ALTER TABLE container_image_vulnerabilities ADD COLUMN IF NOT EXISTS fixed_versi
 ALTER TABLE container_image_contents ADD COLUMN IF NOT EXISTS unmatched_reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE container_image_contents ADD COLUMN IF NOT EXISTS epel_unmatched TEXT NOT NULL DEFAULT '';
 ALTER TABLE container_image_contents ADD COLUMN IF NOT EXISTS other_vendors TEXT NOT NULL DEFAULT '';
+-- What the image was built for (amd64, arm64); empty from agents before 1.15.0.
+ALTER TABLE container_image_contents ADD COLUMN IF NOT EXISTS architecture TEXT NOT NULL DEFAULT '';
 -- What has been announced about images, as vuln_alerts is for endpoints. The
 -- key is one of an image's names or its ID (internal/server/image_alerts.go).
 -- A row without a vuln_id says that the image is known, and tier_rank then
@@ -4449,6 +4502,9 @@ CREATE INDEX IF NOT EXISTS idx_mcp_oauth_secrets_grant ON mcp_oauth_secrets (gra
 -- Google Cloud project. Empty for every other provider.
 ALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS region TEXT NOT NULL DEFAULT '';
 ALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS project TEXT NOT NULL DEFAULT '';
+-- Whether it is called as the machine or workload the server runs on, with no
+-- key of its own.
+ALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS server_identity BOOLEAN NOT NULL DEFAULT false;
 
 -- Where the registry signs in, when that is another host. The secret is
 -- sealed for the two together.
@@ -4465,3 +4521,5 @@ CREATE TABLE IF NOT EXISTS enforce_ansible_files (
     created_by TEXT NOT NULL DEFAULT ''
 );
 ALTER TABLE enforce_results ADD COLUMN IF NOT EXISTS tasks JSONB NOT NULL DEFAULT '[]';
+-- Set for an endpoint the policy no longer targets: kept for its failure count only.
+ALTER TABLE enforce_results ADD COLUMN IF NOT EXISTS out_of_scope BOOLEAN NOT NULL DEFAULT false;

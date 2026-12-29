@@ -731,7 +731,24 @@ func (s *Server) handleUpdatePatchSchedule(w http.ResponseWriter, r *http.Reques
 // to be the one it is set for: a schedule that used to repeat, or was given
 // a new time, ran before that time.
 func patchScheduleSpent(sched *store.PatchSchedule) bool {
-	return sched.Kind == "once" && sched.LastRunAt != nil && (sched.RunAt == nil || !sched.LastRunAt.Before(*sched.RunAt))
+	return onceSpent(sched.Kind, sched.RunAt, sched.LastRunAt)
+}
+
+func onceSpent(kind string, runAt, lastRunAt *time.Time) bool {
+	return kind == "once" && lastRunAt != nil && (runAt == nil || !lastRunAt.Before(*runAt))
+}
+
+// onceNextRun is the next run of a one-time schedule saved with runAt. spent
+// says it has run already: armed again with a time gone by it would run at
+// once, so that is refused, and saved disabled it has no next run.
+func onceNextRun(spent, enabled bool, runAt *time.Time) (*time.Time, error) {
+	if !spent || runAt.After(time.Now()) {
+		return runAt, nil
+	}
+	if enabled {
+		return nil, httpError{http.StatusBadRequest, "this one-time schedule has already run; give it a time still to come"}
+	}
+	return nil, nil
 }
 
 type setScheduleEnabledRequest struct {

@@ -90,7 +90,14 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		mdmWithdrawRoute:                            {Module: "mdm", Resolve: resolveMDMWithdraw},
 		mdmUpdatesRoute:                             {Module: "mdm", Resolve: resolveMDMUpdates(false)},
 		mdmUpdatesPreviewRoute:                      {Module: "mdm", Resolve: resolveMDMUpdates(true)},
-		"POST /api/sensors/custom/test":             {Module: "deploy", Resolve: bodyAgentsOrFleet([]string{"agent_id"}, nil, false)},
+		// A standing policy restarts Macs with nobody watching, so unlike the
+		// definitions below, putting one to work waits for approval. The
+		// module is the resolver's: deleting one needs none.
+		mdmPolicyCreateRoute:            {Resolve: resolveMDMPolicy},
+		mdmPolicyPreviewRoute:           {Resolve: resolveMDMPolicy},
+		mdmPolicyUpdateRoute:            {Resolve: resolveMDMPolicy},
+		mdmPolicyDeleteRoute:            {Resolve: resolveMDMPolicy},
+		"POST /api/sensors/custom/test": {Module: "deploy", Resolve: bodyAgentsOrFleet([]string{"agent_id"}, nil, false)},
 		// The endpoint's own record and settings: management rights only.
 		"POST /api/agents/{id}/sensor-interval": {Resolve: pathAgent("id")},
 		// Reimaging erases the endpoint: exactly the one in the URL, and the

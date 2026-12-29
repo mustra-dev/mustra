@@ -65,7 +65,7 @@ const (
 
 	// imageCacheFormat changes when images should be read again because the
 	// agent recognises more in them.
-	imageCacheFormat = 2
+	imageCacheFormat = 3
 )
 
 // imageLimits bounds the reading of one image.
@@ -372,12 +372,14 @@ func (s *imageScanner) read(ctx context.Context, w *imageWork, lim imageLimits, 
 	client := newEngineClient(w.engine)
 	defer client.http.CloseIdleConnections()
 	var about struct {
-		Os   string `json:"Os"`
-		Size int64  `json:"Size"`
+		Os           string `json:"Os"`
+		Architecture string `json:"Architecture"`
+		Size         int64  `json:"Size"`
 	}
 	if err := client.get(ctx, "/images/"+url.PathEscape(w.ref)+"/json", &about); err != nil {
 		return fail("The container engine did not describe it.", true)
 	}
+	im.Architecture = about.Architecture
 	if about.Os == "windows" {
 		return fail("Windows images are not read.", false)
 	}

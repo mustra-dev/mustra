@@ -162,7 +162,7 @@ func (s *Server) saasConfigFor(ctx context.Context, agentID string) proto.SaaSCo
 		}
 		cfg.Enabled = true
 		cfg.ExtensionID = s.saasExtensionID(ctx, t)
-		cfg.WindowSeconds = proto.SaaSWindowSeconds
+		cfg.WindowSeconds, cfg.RouteChanges = proto.SaaSWindowSeconds, true
 		for _, a := range apps {
 			cfg.Apps = append(cfg.Apps, proto.SaaSApp{ID: a.ID, Name: a.Name, Domains: a.Domains})
 		}
@@ -182,6 +182,7 @@ type saasEndpointRow struct {
 	Navigations int      `json:"navigations"`
 	TTFBP75Ms   *float64 `json:"ttfb_p75_ms"`
 	LoadP75Ms   *float64 `json:"load_p75_ms"`
+	RouteP75Ms  *float64 `json:"route_p75_ms"`
 	Errors      int      `json:"errors"`
 	JSErrors    int      `json:"js_errors"`
 }
@@ -252,7 +253,7 @@ func (s *Server) recordSaaSReport(ctx context.Context, snap proto.SensorSnapshot
 		tot.Add(a)
 		r := saasmon.Compute(tot, saasmon.DefaultScoring) // for its percentiles; no score is kept
 		rows = append(rows, saasEndpointRow{App: a.App, Browser: a.Browser, WindowStart: a.WindowStart.UTC().Format(time.RFC3339),
-			Navigations: a.Navigations, TTFBP75Ms: r.TTFBP75Ms, LoadP75Ms: r.LoadP75Ms,
+			Navigations: a.Navigations, TTFBP75Ms: r.TTFBP75Ms, LoadP75Ms: r.LoadP75Ms, RouteP75Ms: r.RouteP75Ms,
 			Errors: a.Nav5xx + a.NavFailed + a.Req5xx + a.ReqFailed, JSErrors: a.JSErrors})
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -934,6 +935,7 @@ func addTotals(into *saasmon.Totals, t saasmon.Totals) {
 		return a
 	}
 	into.TTFBHist, into.DCLHist, into.LoadHist = add(into.TTFBHist, t.TTFBHist), add(into.DCLHist, t.DCLHist), add(into.LoadHist, t.LoadHist)
+	into.RouteChanges, into.RouteHist = into.RouteChanges+t.RouteChanges, add(into.RouteHist, t.RouteHist)
 }
 
 // saasEndpointScore is one endpoint's row in an app's drill-down.

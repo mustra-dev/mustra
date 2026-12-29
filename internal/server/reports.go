@@ -537,8 +537,14 @@ func (s *Server) runDueReports(ctx context.Context) {
 		// Booked before the work, matching runDuePlaybooks. Marking
 		// afterwards meant a restart mid-render left next_run_at in the
 		// past, so the report re-ran and re-delivered on startup.
-		if err := s.store.MarkReportRun(ctx, rep.ID, time.Now().UTC(), next, ""); err != nil {
+		booked, err := s.store.BookReportRun(ctx, rep.ID, rep.NextRunAt, time.Now().UTC(), next)
+		if err != nil {
 			s.logger.Warn("reports: could not update the schedule", "report", rep.Name, "error", err)
+			continue
+		}
+		if !booked {
+			// Edited, paused or deleted while an earlier report was sent.
+			continue
 		}
 		run, runErr := s.runReport(ctx, rep, "scheduler", false)
 		errText := ""
@@ -548,7 +554,7 @@ func (s *Server) runDueReports(ctx context.Context) {
 			errText = run.Error
 		}
 		if errText != "" {
-			if err := s.store.MarkReportRun(ctx, rep.ID, time.Now().UTC(), next, errText); err != nil {
+			if err := s.store.SetReportError(ctx, rep.ID, errText); err != nil {
 				s.logger.Warn("reports: could not record the failure", "report", rep.Name, "error", err)
 			}
 		}

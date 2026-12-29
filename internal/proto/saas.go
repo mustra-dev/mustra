@@ -50,9 +50,13 @@ type SaaSConfig struct {
 	// ExtensionID is the Chrome/Edge extension ID the native messaging host
 	// admits (its allowed_origins). Empty: the host is not registered,
 	// because a host that admits any extension is not one to install.
-	ExtensionID   string    `json:"extension_id,omitempty"`
-	WindowSeconds int       `json:"window_seconds,omitempty"`
-	Apps          []SaaSApp `json:"apps"`
+	ExtensionID   string `json:"extension_id,omitempty"`
+	WindowSeconds int    `json:"window_seconds,omitempty"`
+	// RouteChanges says that the server, and the agent passing this on, take
+	// SaaSAggregate's route fields. An older agent drops it, and refuses a
+	// report that has them, so without it the extension sends none.
+	RouteChanges bool      `json:"route_changes,omitempty"`
+	Apps         []SaaSApp `json:"apps"`
 }
 
 // SaaSAggregate is one app's measurements in one browser over one window.
@@ -86,6 +90,13 @@ type SaaSAggregate struct {
 	// JSErrors counts uncaught errors and unhandled promise rejections on
 	// the app's pages. Counted only: no message or stack is kept.
 	JSErrors int `json:"js_errors"`
+
+	// RouteChanges are the changes of view inside a loaded page (a
+	// single-page app's) the extension timed, and RouteHist from the click to
+	// the last content that arrived for it, over SaaSBucketsMs. Absent from
+	// an extension before 1.1.0.
+	RouteChanges int   `json:"route_changes,omitempty"`
+	RouteHist    []int `json:"route_hist,omitempty"`
 }
 
 // SaaSReport is the saas_experience snapshot's data: a batch of aggregates.

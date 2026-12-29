@@ -7,9 +7,13 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+
+	gonats "github.com/nats-io/nats.go"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	bnats "github.com/mustra-dev/mustra/internal/nats"
@@ -138,6 +142,9 @@ func validateRevealRule(rule *store.RevealRule) error {
 		if _, err := regexp.Compile(c.Regex); err != nil {
 			return fmt.Errorf("custom pattern %q: %v", c.Name, err)
 		}
+		if c.Validate == reveal.FileHash && rule.Kind != "quick" {
+			return fmt.Errorf("custom pattern %q: only a quick search can look for a file by its hash", c.Name)
+		}
 		if known[c.ID] {
 			return fmt.Errorf("custom pattern %q: another pattern has the id %q", c.Name, c.ID)
 		}
@@ -186,6 +193,7 @@ func (s *Server) handleSaveRevealRule(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid rule: "+err.Error(), 400)
 		return
 	}
+	rule.Kind = "rule"
 	if err := validateRevealRule(&rule); err != nil {
 		http.Error(w, err.Error(), 400)
 		return
@@ -195,7 +203,6 @@ func (s *Server) handleSaveRevealRule(w http.ResponseWriter, r *http.Request) {
 		rule.ID = idgen.New("rvl-")
 		rule.CreatedBy = who
 	}
-	rule.Kind = "rule"
 	if err := s.store.UpsertRevealRule(r.Context(), rule); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -219,6 +226,9 @@ func (s *Server) handleDeleteRevealRule(w http.ResponseWriter, r *http.Request) 
 // runRevealRuleRequest is the body of POST /api/reveal/rules/{id}/run.
 type runRevealRuleRequest struct {
 	AgentIDs []string `json:"agent_ids"`
+	// Full reads every file again instead of taking the results of unchanged
+	// files from the endpoint's index.
+	Full bool `json:"full"`
 }
 
 // runRevealRuleResponse is what POST /api/reveal/rules/{id}/run answers.
@@ -249,14 +259,14 @@ func (s *Server) handleRunRevealRule(w http.ResponseWriter, r *http.Request) {
 			only[id] = true
 		}
 	}
-	sent, skipped, err := s.dispatchRevealRule(r.Context(), *rule, only, true)
+	sent, skipped, err := s.dispatchRevealRule(r.Context(), *rule, only, true, req.Full)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	s.announceRevealScan(r.Context(), *rule, sent, skipped)
 	s.audit(r.Context(), auditEvent{Action: "reveal.scan", Actor: who, Target: rule.ID, Severity: "notice",
-		Detail: map[string]any{"name": rule.Name, "dispatched": sent, "skipped": skipped, "endpoints": req.AgentIDs}})
+		Detail: map[string]any{"name": rule.Name, "dispatched": sent, "skipped": skipped, "endpoints": req.AgentIDs, "full": req.Full}})
 	writeJSONResponse(w, runRevealRuleResponse{Dispatched: sent, Skipped: skipped})
 }
 
@@ -264,6 +274,14 @@ func (s *Server) handleRunRevealRule(w http.ResponseWriter, r *http.Request) {
 type revealSearchRequest struct {
 	Query string `json:"query" api:"required"`
 	Regex bool   `json:"regex"`
+	// Hash looks for whole files instead of text: Query is one or more
+	// SHA-256 hashes, up to 100, separated by spaces or commas. Files of
+	// every type are compared unless Extensions names some. Needs agent
+	// 1.15.0.
+	Hash bool `json:"hash"`
+	// Full reads every file again instead of taking the hashes of unchanged
+	// files from the endpoint's index. A search for text always reads them.
+	Full bool `json:"full"`
 	// AgentIDs and GroupIDs choose the endpoints. With neither, the search
 	// goes to every online endpoint the caller may act on.
 	AgentIDs   []string `json:"agent_ids"`
@@ -291,12 +309,22 @@ func (s *Server) handleRevealSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Query = strings.TrimSpace(req.Query)
+	var hashes []proto.RevealPattern
 	if len(req.Query) < 3 {
 		http.Error(w, "the search needs at least three characters", 400)
 		return
 	}
 	expr := req.Query
-	if !req.Regex {
+	if req.Hash {
+		var err error
+		if hashes, err = revealHashPatterns(req.Query); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		if req.MaxSizeMB <= 0 {
+			req.MaxSizeMB = revealMaxFileMB
+		}
+	} else if !req.Regex {
 		expr = "(?i)" + regexp.QuoteMeta(req.Query)
 	} else if _, err := regexp.Compile(expr); err != nil {
 		http.Error(w, "not a valid expression: "+err.Error(), 400)
@@ -309,10 +337,16 @@ func (s *Server) handleRevealSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	who := auth.CurrentUser(r.Context()).Username
-	rule := store.RevealRule{ID: idgen.New("quick-"), Name: "Quick search: " + req.Query, Kind: "quick", Enabled: false,
+	rule := store.RevealRule{ID: idgen.New(proto.RevealQuickPrefix), Name: "Quick search: " + req.Query, Kind: "quick", Enabled: false,
 		GroupIDs: req.GroupIDs, Roots: roots, Exclude: []string{}, Extensions: req.Extensions, MaxSizeBytes: int64(req.MaxSizeMB) << 20,
 		PatternIDs: []string{}, CustomPatterns: []proto.RevealPattern{{ID: "quick", Name: req.Query, Regex: expr}},
 		MinMatches: 1, IntervalHours: 24, Snippets: true, CreatedBy: who}
+	if req.Hash {
+		rule.Name, rule.CustomPatterns = "Quick search: "+hashes[0].Regex, hashes
+		if len(hashes) > 1 {
+			rule.Name += fmt.Sprintf(" and %d more", len(hashes)-1)
+		}
+	}
 	if rule.GroupIDs == nil {
 		rule.GroupIDs = []string{}
 	}
@@ -332,15 +366,42 @@ func (s *Server) handleRevealSearch(w http.ResponseWriter, r *http.Request) {
 	for _, id := range req.AgentIDs {
 		only[id] = true
 	}
-	sent, skipped, err := s.dispatchRevealRule(r.Context(), rule, only, true)
+	sent, skipped, err := s.dispatchRevealRule(r.Context(), rule, only, true, req.Full)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	s.announceRevealScan(r.Context(), rule, sent, skipped)
 	s.audit(r.Context(), auditEvent{Action: "reveal.search", Actor: who, Target: rule.ID, Severity: "notice",
-		Detail: map[string]any{"query": req.Query, "regex": req.Regex, "dispatched": sent}})
+		Detail: map[string]any{"query": req.Query, "regex": req.Regex, "hash": req.Hash, "full": req.Full, "dispatched": sent}})
 	writeJSONResponse(w, revealSearchResponse{RuleID: rule.ID, Dispatched: sent, Skipped: skipped})
+}
+
+const (
+	revealMaxHashes = 100
+	revealMaxFileMB = 8 // what an agent reads of one file at the most
+)
+
+var revealHashRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// revealHashPatterns turns the hashes somebody typed into patterns of a search
+// for whole files (reveal.FileHash).
+func revealHashPatterns(query string) ([]proto.RevealPattern, error) {
+	var out []proto.RevealPattern
+	seen := map[string]bool{}
+	for _, h := range strings.FieldsFunc(strings.ToLower(query), func(r rune) bool { return unicode.IsSpace(r) || r == ',' || r == ';' }) {
+		if !revealHashRe.MatchString(h) {
+			return nil, fmt.Errorf("%q is not a SHA-256 hash (64 hexadecimal digits); MD5 and SHA-1 are not supported", safeTruncate(h, 80))
+		}
+		if !seen[h] {
+			seen[h] = true
+			out = append(out, proto.RevealPattern{ID: fmt.Sprintf("quick-%d", len(out)+1), Name: h, Regex: h, Validate: reveal.FileHash})
+		}
+	}
+	if len(out) == 0 || len(out) > revealMaxHashes {
+		return nil, fmt.Errorf("a search takes 1 to %d hashes", revealMaxHashes)
+	}
+	return out, nil
 }
 
 // revealResultsResponse is what GET /api/reveal/results answers.
@@ -525,7 +586,7 @@ func planRevealRun(rule store.RevealRule, agents []store.AgentRecord, inGroups, 
 // endpoint that refuses it is skipped as well. The scan record is written
 // before the command, so a report arriving for an unknown scan cannot
 // happen and "running" is visible at once.
-func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, only map[string]bool, force bool) (sent, skipped int, err error) {
+func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, only map[string]bool, force, full bool) (sent, skipped int, err error) {
 	if s.nc == nil && s.agentRequest == nil {
 		return 0, 0, fmt.Errorf("no message bus")
 	}
@@ -596,7 +657,7 @@ func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, 
 		job := proto.RevealJob{ScanID: idgen.New("scan-"), RuleID: rule.ID, RuleName: rule.Name, Roots: roots, Exclude: rule.Exclude,
 			Extensions: rule.Extensions, MaxSizeBytes: rule.MaxSizeBytes, ModifiedWithinDays: rule.ModifiedWithinDays,
 			Patterns: patterns, MinMatches: rule.MinMatches, RequirePairs: rule.RequirePairs, PatternGroups: rule.PatternGroups,
-			MaxFiles: 200000, TimeBudgetSeconds: 900, Snippets: rule.Snippets}
+			MaxFiles: 200000, TimeBudgetSeconds: 900, Snippets: rule.Snippets, Full: full}
 		job, note, refusal := revealJobFor(job, levels[a.AgentID])
 		wg.Add(1)
 		go func(a store.AgentRecord, job proto.RevealJob) {
@@ -609,7 +670,6 @@ func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, 
 				_ = s.store.RecordRevealReport(ctx, proto.RevealReport{ScanID: job.ScanID, RuleID: rule.ID, AgentID: a.AgentID,
 					Started: now, Finished: now, Error: why}, time.Time{})
 			}
-			payload, _ := json.Marshal(proto.AgentCommand{Cmd: "reveal_scan", Reveal: &job})
 			cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
 			if err := s.store.MarkRevealDispatched(ctx, rule.ID, a.AgentID, job.ScanID, note); err != nil {
@@ -622,19 +682,7 @@ func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, 
 				skipped++
 				return
 			}
-			var data []byte
-			var err error
-			if s.agentRequest != nil {
-				data, err = s.agentRequest(cctx, bnats.Cmd(a.AgentID), payload)
-			} else if msg, rerr := s.nc.RequestWithContext(cctx, bnats.Cmd(a.AgentID), payload); rerr != nil {
-				err = rerr
-			} else {
-				data = msg.Data
-			}
-			var res proto.AgentCommandResult
-			if err == nil {
-				_ = json.Unmarshal(data, &res)
-			}
+			res, err := s.askRevealAgent(cctx, a.AgentID, proto.AgentCommand{Cmd: "reveal_scan", Reveal: &job})
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil || !res.OK {
@@ -655,15 +703,38 @@ func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, 
 	return sent, skipped, nil
 }
 
-// revealLevel1Agent is the first agent that reports AgentSettings.RevealLevel 1.
-const revealLevel1Agent = "1.11.0"
+func (s *Server) askRevealAgent(ctx context.Context, agentID string, cmd proto.AgentCommand) (res proto.AgentCommandResult, err error) {
+	payload, _ := json.Marshal(cmd)
+	var data []byte
+	if s.agentRequest != nil {
+		data, err = s.agentRequest(ctx, bnats.Cmd(agentID), payload)
+	} else {
+		var msg *gonats.Msg
+		if msg, err = s.nc.RequestWithContext(ctx, bnats.Cmd(agentID), payload); err == nil {
+			data = msg.Data
+		}
+	}
+	if err == nil {
+		_ = json.Unmarshal(data, &res)
+	}
+	return res, err
+}
+
+// The first agents that report AgentSettings.RevealLevel 1 and 2.
+const (
+	revealLevel1Agent = "1.11.0"
+	revealLevel2Agent = "1.15.0"
+)
 
 // revealJobFor is a job as an agent of that level can run it. An older agent
 // ignores pattern groups, so it would report files that do not meet them, and
 // takes a PDF's raw bytes for text: refusal is why it is not sent the job at
 // all, note what it is sent without. Neither may look like a clean result.
 func revealJobFor(job proto.RevealJob, level int) (_ proto.RevealJob, note, refusal string) {
-	if level >= proto.RevealLevel {
+	if level < 2 && slices.ContainsFunc(job.Patterns, func(p proto.RevealPattern) bool { return p.Validate == reveal.FileHash }) {
+		return job, "", "not supported: a search for a file by its hash needs agent " + revealLevel2Agent
+	}
+	if level >= 1 {
 		return job, "", ""
 	}
 	if len(job.PatternGroups) > 0 {
@@ -726,6 +797,82 @@ func (s *Server) recordRevealReport(ctx context.Context, snap proto.SensorSnapsh
 	return nil
 }
 
+// forgetRevealIndexes has the index deleted on endpoints Reveal no longer
+// covers: no enabled rule would be sent to them now, by its groups, its folders,
+// its author's rights and the Reveal action group, and nobody has scanned them
+// for a day. An endpoint that is offline is asked when it is back; one that never
+// is deletes the index itself after a while.
+func (s *Server) forgetRevealIndexes(ctx context.Context) error {
+	if s.nc == nil && s.agentRequest == nil {
+		return nil
+	}
+	holders, err := s.store.RevealIndexHolders(ctx)
+	if err != nil || len(holders) == 0 {
+		return err
+	}
+	agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	if err != nil {
+		return err
+	}
+	osOf := map[string]string{} // of the endpoints not covered so far
+	for _, a := range agents {
+		if a.Online && slices.Contains(holders, a.AgentID) {
+			osOf[a.AgentID] = a.OS
+		}
+	}
+	scans, err := s.store.ListRevealScans(ctx, "")
+	if err != nil {
+		return err
+	}
+	for _, sc := range scans {
+		if time.Since(sc.DispatchedAt) < 24*time.Hour {
+			delete(osOf, sc.AgentID)
+		}
+	}
+	rules, err := s.store.ListRevealRules(ctx)
+	if err != nil {
+		return err
+	}
+	for _, rule := range rules {
+		if rule.Kind != "rule" || !rule.Enabled || len(osOf) == 0 {
+			continue
+		}
+		pctx, ok := s.endpointActionPrincipal(ctx, rule.CreatedBy)
+		if !ok {
+			continue
+		}
+		var inGroups map[string]bool
+		if len(rule.GroupIDs) > 0 {
+			if inGroups, err = s.agentsInGroups(ctx, rule.GroupIDs); err != nil {
+				return err
+			}
+		}
+		var in []string
+		for id, os := range osOf {
+			if revealInScope(id, inGroups, nil) && len(rule.Roots[os]) > 0 {
+				in = append(in, id)
+			}
+		}
+		if in, _, err = s.narrowTargets(pctx, "reveal", in); err != nil {
+			return err
+		}
+		for _, id := range in {
+			delete(osOf, id)
+		}
+	}
+	for id := range osOf {
+		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		res, err := s.askRevealAgent(cctx, id, proto.AgentCommand{Cmd: proto.CmdRevealForget})
+		cancel()
+		if err != nil || !res.OK {
+			s.logger.Warn("reveal: an endpoint did not delete its index", "agent_id", id, "error", err, "detail", res.Error)
+			continue
+		}
+		s.logger.Info("reveal: index deleted on an endpoint no rule covers", "agent_id", id)
+	}
+	return nil
+}
+
 // revealSchedulerLoop re-runs every enabled rule on its interval and
 // retires day-old quick searches.
 func (s *Server) revealSchedulerLoop(ctx context.Context) {
@@ -746,7 +893,7 @@ func (s *Server) revealSchedulerLoop(ctx context.Context) {
 			if rule.Kind != "rule" || !rule.Enabled {
 				continue
 			}
-			sent, skipped, err := s.dispatchRevealRule(ctx, rule, nil, false)
+			sent, skipped, err := s.dispatchRevealRule(ctx, rule, nil, false, false)
 			if errors.Is(err, errRevealAuthorGone) {
 				// Paused rather than warned about every minute: it runs
 				// again once somebody with an account saves it.
@@ -770,6 +917,9 @@ func (s *Server) revealSchedulerLoop(ctx context.Context) {
 			lastPurge = time.Now()
 			if n, err := s.store.PurgeQuickSearches(ctx, 24*time.Hour); err == nil && n > 0 {
 				s.logger.Info("reveal: retired quick searches", "count", n)
+			}
+			if err := s.forgetRevealIndexes(ctx); err != nil {
+				s.logger.Warn("reveal: removing the index of endpoints no longer covered failed", "error", err)
 			}
 			if err := s.store.PurgeRevealFiles(ctx, revealFilesKept); err != nil {
 				s.logger.Warn("reveal: forgetting old labels and file actions failed", "error", err)

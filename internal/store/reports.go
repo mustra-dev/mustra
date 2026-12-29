@@ -181,11 +181,26 @@ FROM reports WHERE enabled AND next_run_at IS NOT NULL AND next_run_at <= $1`, n
 	return out, rows.Err()
 }
 
-func (s *Store) MarkReportRun(ctx context.Context, id string, ranAt time.Time, next *time.Time, errText string) error {
-	_, err := s.pool.Exec(ctx,
-		`UPDATE reports SET last_run_at = $2, next_run_at = $3, last_error = $4 WHERE id = $1`,
-		id, ranAt, next, errText)
-	return err
+// BookReportRun books the run that was due at firedFor and sets the next
+// one, as MarkScheduledActionRun does: false, changing nothing, when the
+// report was edited, paused or deleted since it was read.
+func (s *Store) BookReportRun(ctx context.Context, id string, firedFor *time.Time, ranAt time.Time, next *time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+UPDATE reports SET last_run_at = $2, next_run_at = $3, last_error = ''
+WHERE id = $1 AND enabled AND next_run_at = $4::timestamptz`, id, ranAt, next, firedFor)
+	if err != nil {
+		return false, fmt.Errorf("book report run: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// SetReportError records why the last run failed. It leaves the schedule
+// alone, which somebody may have changed while the report ran.
+func (s *Store) SetReportError(ctx context.Context, id, errText string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE reports SET last_error = $2 WHERE id = $1`, id, errText); err != nil {
+		return fmt.Errorf("set report error: %w", err)
+	}
+	return nil
 }
 
 // SaveReportRun stores one rendering and prunes the oldest beyond

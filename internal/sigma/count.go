@@ -22,8 +22,10 @@ type Count struct {
 	// Endpoints is set when Field names the endpoint: how many different
 	// ones is counted, over all of them.
 	Endpoints bool
-	// By are the fields whose values are counted apart. Unless they are what
-	// is counted, endpoints are always counted apart.
+	// Fleet counts the events of all endpoints together (fleetKey).
+	Fleet bool
+	// By are the fields whose values are counted apart. Without Fleet, and
+	// unless they are what is counted, endpoints are always counted apart.
 	By []string
 	// Min is reached when that many are seen within Window.
 	Min    int
@@ -37,6 +39,8 @@ type Count struct {
 	// aliases gives, for a name in By that is no field itself, the field
 	// each rule of the correlation has it in.
 	aliases map[string][]string
+	// byEndpoint is the name for the endpoint that was given after "by".
+	byEndpoint string
 }
 
 const (
@@ -52,6 +56,30 @@ const (
 // each endpoint on its own, so grouping by one changes nothing; counting its
 // different values counts endpoints.
 var endpointFields = map[string]bool{"ComputerName": true, "Computer": true, "Hostname": true}
+
+// fleetKey is mustra's own key of a rule. Sigma has nothing to say whether a
+// count is for each computer; here it is, and this one says otherwise.
+const fleetKey = "mustra_fleet"
+
+// fleet reads fleetKey of a rule whose condition is known.
+func (p *docParser) fleet(r *Rule, n *yaml.Node) {
+	if n == nil {
+		return
+	}
+	on, err := strconv.ParseBool(n.Value)
+	switch {
+	case n.Kind != yaml.ScalarNode || err != nil:
+		p.fail(n, "%s is true or false", fleetKey)
+	case on && r.Count == nil:
+		p.fail(n, "%s is for a rule that counts events or relates them; this one matches single events", fleetKey)
+	case on && r.Count.byEndpoint != "":
+		p.fail(n, byInFleet, r.Count.byEndpoint)
+	case on:
+		r.Count.Fleet = true
+	}
+}
+
+const byInFleet = "with " + fleetKey + " the events of all endpoints are counted together, so not by %s; leave one of the two out"
 
 func (c *Count) fields() []string {
 	var out []string
@@ -109,7 +137,10 @@ func (c *Count) String() string {
 		out += " (" + strings.Join(c.Rules, map[bool]string{true: ", then ", false: ", "}[c.Ordered]) + ")"
 	}
 	out += " within " + shortDuration(c.Window)
-	if !c.Endpoints {
+	switch {
+	case c.Fleet && !c.Endpoints:
+		out += " over all endpoints"
+	case !c.Endpoints:
 		out += " on one endpoint"
 	}
 	if len(c.By) > 0 {
@@ -205,6 +236,9 @@ func (cp *condParser) aggregation(bar ctok, cat category) *Count {
 			t := next("a field")
 			if c.Endpoints && endpointFields[t.text] {
 				cp.failTok(t, "%s", sameEndpoint)
+			}
+			if endpointFields[t.text] {
+				c.byEndpoint = t.text
 			}
 			if f := cp.countField(t, cat, true); f != "" && !contains(c.By, f) {
 				c.By = append(c.By, f)
@@ -473,6 +507,9 @@ func (c *correlation) resolve(r *Rule, among []*Rule) (err *Error) {
 			c.p.fail(n, "%s", sameEndpoint)
 		}
 		if ok {
+			if per == nil && r.Count.Fleet {
+				c.p.fail(n, byInFleet, n.Value)
+			}
 			if per != nil && !contains(r.Count.By, n.Value) {
 				r.Count.By = append(r.Count.By, n.Value)
 				if r.Count.aliases == nil {
@@ -481,6 +518,9 @@ func (c *correlation) resolve(r *Rule, among []*Rule) (err *Error) {
 				r.Count.aliases[n.Value] = per
 			}
 			continue
+		}
+		if r.Count.Fleet && endpointFields[n.Value] {
+			c.p.fail(n, byInFleet, n.Value)
 		}
 		if f := use(n, true); f != "" && !contains(r.Count.By, f) {
 			r.Count.By = append(r.Count.By, f)

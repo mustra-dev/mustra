@@ -66,8 +66,8 @@ var (
 const rhelMinors = 11
 
 // distroSourceOf finds the source for a distribution, by its ID in os-release
-// or the agent's name for the platform. arch is the endpoint's, as Go names it;
-// empty for an image, which does not say.
+// or the agent's name for the platform. arch is the endpoint's or image's, as Go
+// names it; empty for an image whose agent does not say.
 func distroSourceOf(id, version, arch string) distroSource {
 	d := distroRelease(id, version, arch)
 	d.centos = strings.EqualFold(id, "centos")

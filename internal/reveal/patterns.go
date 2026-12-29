@@ -10,6 +10,7 @@
 package reveal
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"unicode"
@@ -66,6 +67,12 @@ func Compile(ps []proto.RevealPattern) ([]Compiled, error) {
 		if _, ok := validators[p.Validate]; !ok {
 			return nil, &PatternError{ID: p.ID, Err: errUnknownValidator(p.Validate)}
 		}
+		if (p.Validate == FileHash) != (ps[0].Validate == FileHash) {
+			return nil, &PatternError{ID: p.ID, Err: errors.New("file hashes and expressions cannot be in one search")}
+		}
+		if p.Validate == FileHash && !fileHash.MatchString(p.Regex) {
+			return nil, &PatternError{ID: p.ID, Err: errors.New("not a SHA-256 in lower-case hexadecimal")}
+		}
 		out = append(out, Compiled{RevealPattern: p, Re: re})
 	}
 	return out, nil
@@ -83,6 +90,15 @@ type errUnknownValidator string
 
 func (e errUnknownValidator) Error() string { return "unknown validator " + string(e) }
 
+// FileHash is the validator of a pattern that is not an expression but the
+// SHA-256 of a whole file. An agent that does not know it refuses the job.
+const FileHash = "sha256"
+
+var fileHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// HashesOnly reports whether a compiled search is for files by their hash.
+func HashesOnly(ps []Compiled) bool { return len(ps) > 0 && ps[0].Validate == FileHash }
+
 // Validators confirm a regex match, given the match and a little of the
 // text around it. A missing name means "no validation": every match is
 // confirmed.
@@ -92,6 +108,7 @@ var validators = map[string]func(match, context string) bool{
 	"ssn":    func(m, _ string) bool { return SSN(m) },
 	"iban":   func(m, _ string) bool { return IBAN(m) },
 	"secret": func(m, _ string) bool { return Secret(m) },
+	FileHash: func(string, string) bool { return false }, // never run on text
 }
 
 // Valid reports whether a match passes its pattern's validator. Context is

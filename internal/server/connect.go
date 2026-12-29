@@ -492,7 +492,8 @@ func cefLine(source string, row map[string]any) string {
 		s = strings.ReplaceAll(s, `\`, `\\`)
 		s = strings.ReplaceAll(s, "|", `\|`)
 		s = strings.ReplaceAll(s, "=", `\=`)
-		return s
+		// An event is one line; a check's detail is often several.
+		return strings.NewReplacer("\r\n", `\n`, "\n", `\n`, "\r", `\n`).Replace(s)
 	}
 	var ext strings.Builder
 	for _, k := range columnsOf([]map[string]any{row}) {

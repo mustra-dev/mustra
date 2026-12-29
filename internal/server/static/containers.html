@@ -149,7 +149,7 @@ async function loadImages() {
     return `<tr>
       <td><strong class="mono">${escapeHtml(imageName(im))}</strong>${im.names.length > 1 ? `<span class="muted ct-sub">and ${escapeHtml(plural(im.names.length - 1, "more name"))}</span>` : ""}${im.engine_user ? `<span class="muted ct-sub" title="This user's own engine reports it; the user controls what it says">${escapeHtml(im.engine_user)}'s own engine</span>` : ""}</td>
       <td class="u-ws-normal" data-sort="${escapeHtml(worst)}">${vulnCountsHTML(im)}${im.notes.map(n => `<span class="muted ct-sub">${escapeHtml(n)}</span>`).join("")}</td>
-      <td class="u-ws-normal">${escapeHtml(im.os || "—")}</td>
+      <td class="u-ws-normal">${escapeHtml(im.os || "—")}${im.architecture ? `<span class="muted ct-sub">${escapeHtml(im.architecture)}${im.endpoints.some(e => e.emulated) ? ", emulated on some endpoints" : ""}</span>` : ""}</td>
       <td class="num">${escapeHtml(im.packages + im.components)}</td>
       <td class="u-ws-normal">${hosts}${im.endpoints.length > 3 ? ` and ${escapeHtml(im.endpoints.length - 3)} more` : ""}</td>
       <td data-sort="${escapeHtml(im.read_at || "")}">${im.read_at ? escapeHtml(fmtAgo(im.read_at)) : "—"}</td>
@@ -196,11 +196,11 @@ async function showImage(button) {
     : `<p class="modal-note">${im.coverage === "complete" ? "None known." : im.coverage === "pending" ? "Not looked up yet. The next vulnerability scan does; Risk &amp; Compliance can start one." : "None found in what could be checked, which is not everything."}</p>`;
   const software = [...d.packages.map(p => ["Distribution", p.name, p.version, ""]), ...d.components.map(c => [c.ecosystem, c.name, c.version, c.path])];
   openModal(imageName(im), `<div class="im-body">
-    <p class="im-facts">${vulnCountsHTML(im)}<br>${escapeHtml(im.os || "No distribution")} · <span class="mono">${escapeHtml(im.image_id)}</span>${im.matched_at ? `<br>Looked up ${escapeHtml(fmtAgo(im.matched_at))}` : ""}</p>
+    <p class="im-facts">${vulnCountsHTML(im)}<br>${escapeHtml(im.os || "No distribution")}${im.architecture ? ` · ${escapeHtml(im.architecture)}` : ""} · <span class="mono">${escapeHtml(im.image_id)}</span>${im.matched_at ? `<br>Looked up ${escapeHtml(fmtAgo(im.matched_at))}` : ""}</p>
     <div class="u-d-flex u-gap-8 u-fw-wrap">${[["cyclonedx", "Export CycloneDX"], ["spdx", "Export SPDX"]].map(([f, label]) => `<a class="secondary button-link" download href="/api/containers/images/${encodeURIComponent(im.id)}/sbom/export?format=${escapeHtml(f)}">${escapeHtml(label)}</a>`).join("")}</div>
     ${im.notes.map(n => `<p class="modal-note">${escapeHtml(n)}</p>`).join("")}
     <h4>Runs on</h4>
-    ${table(["Endpoint", "Containers"], im.endpoints.map(e => `<tr><td><a href="/endpoint/${escapeHtml(e.agent_id)}">${escapeHtml(e.hostname)}</a>${e.online ? "" : ' <span class="muted">offline</span>'}</td><td class="u-ws-normal">${escapeHtml(e.containers.join(", ") || "—")}</td></tr>`), im.endpoints.length)}
+    ${table(["Endpoint", "Containers"], im.endpoints.map(e => `<tr><td><a href="/endpoint/${escapeHtml(e.agent_id)}">${escapeHtml(e.hostname)}</a>${e.online ? "" : ' <span class="muted">offline</span>'}${e.emulated ? `<span class="muted ct-sub">Has another kind of processor: runs ${escapeHtml(im.architecture)} emulated, and slower</span>` : ""}</td><td class="u-ws-normal">${escapeHtml(e.containers.join(", ") || "—")}</td></tr>`), im.endpoints.length)}
     <h4>Known vulnerabilities</h4>
     ${vulns}
     ${aside.length ? `<details><summary>${escapeHtml(aside.length)} the distribution says need no action</summary>${table(["Vulnerability", "Package", "Why"], aside.slice(0, imageRowsShown).map(finding), aside.length)}</details>` : ""}

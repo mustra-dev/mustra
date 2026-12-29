@@ -2443,7 +2443,7 @@ var respExamples = map[string]string{
 			{"distribution": "debian", "name": "libexample1", "version": "2.1-3", "vulns": 1, "image_ids": [41]}
 		],
 		"images": [
-			{"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"}
+			{"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "architecture": "amd64", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"}
 		],
 		"more_image_components": false
 	}`,
@@ -2482,12 +2482,12 @@ var respExamples = map[string]string{
 	}`,
 	"GET /api/containers/images": `{
 		"images": [
-			{"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"}
+			{"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "architecture": "amd64", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"}
 		],
 		"reporting": 1
 	}`,
 	"GET /api/containers/images/{id}": `{
-		"image": {"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"},
+		"image": {"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "architecture": "amd64", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"},
 		"vulnerabilities": [
 			{"vuln_id": "GHSA-0000-0000-0000", "ecosystem": "npm", "package": "example-parser", "version": "1.4.0", "severity": "high", "summary": "Prototype pollution in example-parser", "cve_ids": ["CVE-2026-0001"], "fixed_version": "1.4.2", "suppressed": false},
 			{"vuln_id": "DEBIAN-CVE-2026-0002", "package": "libexample1", "version": "2.1-3", "severity": "low", "cve_ids": ["CVE-2026-0002"], "suppressed": true, "suppressed_reason": "Debian: no advisory — Minor issue"}
@@ -2549,10 +2549,10 @@ var respExamples = map[string]string{
 		"reporting": 1
 	}`,
 
-	"GET /api/ai/settings":               `{"enabled": true, "self_hosted_only": false, "conversation_days": 30, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "region": "", "project": "", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}], "providers": {"anthropic": "Anthropic", "azure_openai": "Azure OpenAI", "bedrock": "Amazon Bedrock", "gemini": "Google Gemini", "openai": "OpenAI", "vertex": "Google Vertex AI", "openai_compatible": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)"}, "vault_configured": true}`,
-	"PUT /api/ai/settings":               `{"enabled": true, "self_hosted_only": false, "conversation_days": 30, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "region": "", "project": "", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}], "providers": {"anthropic": "Anthropic", "azure_openai": "Azure OpenAI", "bedrock": "Amazon Bedrock", "gemini": "Google Gemini", "openai": "OpenAI", "vertex": "Google Vertex AI", "openai_compatible": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)"}, "vault_configured": true}`,
-	"POST /api/ai/connections":           `{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "region": "", "project": "", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}`,
-	"PUT /api/ai/connections/{id}":       `{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "region": "", "project": "", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}`,
+	"GET /api/ai/settings":               `{"enabled": true, "self_hosted_only": false, "conversation_days": 30, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "region": "", "project": "", "server_identity": false, "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}], "providers": {"anthropic": "Anthropic", "azure_openai": "Azure OpenAI", "bedrock": "Amazon Bedrock", "gemini": "Google Gemini", "openai": "OpenAI", "vertex": "Google Vertex AI", "openai_compatible": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)"}, "vault_configured": true}`,
+	"PUT /api/ai/settings":               `{"enabled": true, "self_hosted_only": false, "conversation_days": 30, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "region": "", "project": "", "server_identity": false, "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}], "providers": {"anthropic": "Anthropic", "azure_openai": "Azure OpenAI", "bedrock": "Amazon Bedrock", "gemini": "Google Gemini", "openai": "OpenAI", "vertex": "Google Vertex AI", "openai_compatible": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)"}, "vault_configured": true}`,
+	"POST /api/ai/connections":           `{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "region": "", "project": "", "server_identity": false, "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}`,
+	"PUT /api/ai/connections/{id}":       `{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "region": "", "project": "", "server_identity": false, "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}`,
 	"POST /api/ai/connections/{id}/test": `{"ok": true, "reply": "OK"}`,
 	"GET /api/ai/status":                 `{"available": true, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)", "model": "llama3.1:70b", "self_hosted": true}], "notice": "Your questions, and what the assistant's tools read about your endpoints to answer them, are sent to the model provider of the connection you choose.", "conversation_days": 30}`,
 	"POST /api/ai/chat":                  `{"reply": "Two endpoints in **Web servers** have critical vulnerabilities: web-01 (3) and web-04 (1).", "tool_calls": [{"tool": "list_vulnerabilities", "arguments": {"severity": "critical"}, "ok": true}], "connection": "Ollama on the GPU box"}`,
@@ -4789,6 +4789,35 @@ var respExamples = map[string]string{
 			"os_version": "27.0", "state": "left_out", "reason": "another deadline is in force: macOS 27.1 by 2027-01-12 18:00 local time",
 			"local_time": "2027-01-08T13:12:00", "time_zone": "America/New_York", "deadline_at": "2027-01-15T23:00:00Z", "availability": "offered",
 			"in_force": {"target_version": "27.1", "deadline": "2027-01-12T18:00:00", "requested_by": "bob", "requested_at": "2027-01-04T09:15:20Z"}}]}`,
+	"GET /api/mdm/update-policies": `{"policies": [{"id": "mdmp-3f9a1c5e7b2d", "name": "Office Macs", "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "group_deleted": false,
+		"major_upgrades": false, "days": 14, "time_of_day": "18:00", "weekdays": [1, 2, 3, 4], "details_url": "https://intranet.example.com/macos-updates",
+		"enabled": true, "created_at": "2027-01-04T09:15:20Z", "created_by": "alice", "updated_at": "2027-01-04T09:15:20Z", "updated_by": "alice", "last_run_at": "2027-01-08T10:15:02Z",
+		"last_result": "1 given a deadline · 12 with one already · 40 up to date · 1 left out", "deadlines": 13}],
+		"active": true, "versions_checked_at": "2027-01-08T06:00:12Z"}`,
+	"GET /api/mdm/update-policies/{id}": `{"policy": {"id": "mdmp-3f9a1c5e7b2d", "name": "Office Macs", "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "group_deleted": false,
+		"major_upgrades": false, "days": 14, "time_of_day": "18:00", "weekdays": [1, 2, 3, 4], "details_url": "https://intranet.example.com/macos-updates",
+		"enabled": true, "created_at": "2027-01-04T09:15:20Z", "created_by": "alice", "updated_at": "2027-01-04T09:15:20Z", "updated_by": "alice", "last_run_at": "2027-01-08T10:15:02Z",
+		"last_result": "1 given a deadline · 12 with one already · 40 up to date · 1 left out"}, "versions_checked_at": "2027-01-08T06:00:12Z", "macs": [{"udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E", "agent_id": "agt-2f8c1d5e7a9b", "device_name": "finance-mbp-04", "serial_number": "C02XG1ZTHX87",
+			"os_version": "27.0", "state": "ready", "target_version": "27.1", "deadline": "2027-01-25T18:00:00", "local_time": "2027-01-08T10:12:00",
+			"time_zone": "America/Los_Angeles", "deadline_at": "2027-01-26T02:00:00Z", "availability": "offered"},
+			{"udid": "0A2B4C6D-8E1F-5A3B-9C5D-7E9F1A3B5C7D", "agent_id": "agt-7b3e9f1c5d2a", "device_name": "finance-mbp-11", "serial_number": "C02YK2ABCD12",
+			"os_version": "27.0", "state": "left_out", "reason": "somebody set another deadline for it, which a policy does not change",
+			"in_force": {"target_version": "27.1", "deadline": "2027-01-12T18:00:00", "requested_by": "bob", "requested_at": "2027-01-04T09:15:20Z"}}]}`,
+	"POST /api/mdm/update-policies/preview": `{"policy": {"id": "mdmp-3f9a1c5e7b2d", "name": "Office Macs", "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "group_deleted": false,
+		"major_upgrades": false, "days": 14, "time_of_day": "18:00", "weekdays": [1, 2, 3, 4], "details_url": "https://intranet.example.com/macos-updates",
+		"enabled": true, "created_at": "2027-01-04T09:15:20Z", "created_by": "alice", "updated_at": "2027-01-04T09:15:20Z", "updated_by": "alice"}, "versions_checked_at": "2027-01-08T06:00:12Z", "macs": [{"udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E", "agent_id": "agt-2f8c1d5e7a9b", "device_name": "finance-mbp-04", "serial_number": "C02XG1ZTHX87",
+			"os_version": "27.0", "state": "ready", "target_version": "27.1", "deadline": "2027-01-25T18:00:00", "local_time": "2027-01-08T10:12:00",
+			"time_zone": "America/Los_Angeles", "deadline_at": "2027-01-26T02:00:00Z", "availability": "offered"},
+			{"udid": "0A2B4C6D-8E1F-5A3B-9C5D-7E9F1A3B5C7D", "agent_id": "agt-7b3e9f1c5d2a", "device_name": "finance-mbp-11", "serial_number": "C02YK2ABCD12",
+			"os_version": "27.0", "state": "left_out", "reason": "somebody set another deadline for it, which a policy does not change",
+			"in_force": {"target_version": "27.1", "deadline": "2027-01-12T18:00:00", "requested_by": "bob", "requested_at": "2027-01-04T09:15:20Z"}}]}`,
+	"POST /api/mdm/update-policies": `{"policy": {"id": "mdmp-3f9a1c5e7b2d", "name": "Office Macs", "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "group_deleted": false,
+		"major_upgrades": false, "days": 14, "time_of_day": "18:00", "weekdays": [1, 2, 3, 4], "details_url": "https://intranet.example.com/macos-updates",
+		"enabled": true, "created_at": "2027-01-04T09:15:20Z", "created_by": "alice", "updated_at": "2027-01-04T09:15:20Z", "updated_by": "alice"}, "message": "Saved. The policy is being applied to its Macs now, and again every 15 minutes."}`,
+	"PUT /api/mdm/update-policies/{id}": `{"policy": {"id": "mdmp-3f9a1c5e7b2d", "name": "Office Macs", "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "group_deleted": false,
+		"major_upgrades": false, "days": 14, "time_of_day": "18:00", "weekdays": [1, 2, 3, 4], "details_url": "https://intranet.example.com/macos-updates",
+		"enabled": true, "created_at": "2027-01-04T09:15:20Z", "created_by": "alice", "updated_at": "2027-01-04T09:15:20Z", "updated_by": "alice"}, "message": "Saved. The policy is being applied to its Macs now, and again every 15 minutes."}`,
+	"DELETE /api/mdm/update-policies/{id}": `{"deleted": true}`,
 	"DELETE /api/mdm/devices/{id}/os-update": `{"message": "Withdrawn. Until the Mac has fetched the change it may still install the update.",
 		"command": ` + mdmSyncCommandExample + `}`,
 	"DELETE /api/mdm/devices/{id}":           `{"deleted": true}`,
@@ -4971,7 +5000,7 @@ var respExamples = map[string]string{
 	"POST /api/groups":             `{` + webServersGroupFields + `}`,
 	"POST /api/groups/preview":     `{"matched": 1, "members": [` + agentWeb01Example + `], "total": 2}`,
 	"PUT /api/groups/{id}":         `{` + webServersGroupFields + `}`,
-	"DELETE /api/groups/{id}":      `{"deleted": "cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3", "disabled_enforce_policies": 1, "disabled_playbooks": 0, "saas_monitoring": false}`,
+	"DELETE /api/groups/{id}":      `{"deleted": "cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3", "disabled_enforce_policies": 1, "disabled_playbooks": 0, "saas_monitoring": false, "disabled_mdm_update_policies": 0}`,
 	"GET /api/groups/{id}/members": `{"group": {` + webServersGroupFields + `}, "members": [` + agentWeb01Example + `]}`,
 
 	// guide
@@ -6461,11 +6490,11 @@ var respExamples = map[string]string{
 	// scan that ran out of time is truncated.
 	"GET /api/reveal/scans": `{
 		"scans": [
-			{"rule_id": "quick-5c1a9e3f7b2d4086a4e8c0f2b6d9a1e7", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-7b3e9d1f5a2c48e6b0d4f8a2c6e1b9d3", "dispatched_at": "2026-10-20T08:12:41Z", "started_at": "2026-10-20T08:12:41Z", "finished_at": "2026-10-20T08:12:44Z", "files_seen": 1873, "files_scanned": 212, "files_matched": 1, "skipped": 3, "unreadable": 0, "truncated": false},
-			{"rule_id": "rvl-3a7c1e9f5b2d48a6c0e4f8b2d6a1c9e3", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-1e5a9c3f7b0d42e8a6c4f2b8d0e6a3c1", "dispatched_at": "2026-10-20T03:05:12Z", "started_at": "2026-10-20T03:05:13Z", "finished_at": "2026-10-20T03:06:58Z", "files_seen": 2140, "files_scanned": 311, "files_matched": 1, "skipped": 0, "unreadable": 0, "truncated": false},
-			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-a5f17ac9d34a0b8dd362373426b5497f", "hostname": "build-mac-02", "scan_id": "scan-9d3f7b1e5a0c46e2b8d4a6f0c2e8b1d5", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:05Z", "finished_at": "2026-10-19T15:30:05Z", "files_seen": 0, "files_scanned": 0, "files_matched": 0, "skipped": 0, "unreadable": 0, "truncated": false, "error": "not started: unknown command: reveal_scan"},
-			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "scan_id": "scan-4c8a2e6f0b3d47e1a9c5f7b1d3e0a8c2", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:07Z", "finished_at": "2026-10-19T15:45:07Z", "files_seen": 148213, "files_scanned": 39874, "files_matched": 1, "skipped": 5120, "unreadable": 0, "truncated": true, "note": "PDF files were not read; that needs agent 1.11.0"},
-			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-6f0b4d8a2c1e49e3b7a5c9d1f3e8b0a6", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:06Z", "finished_at": "2026-10-19T15:31:52Z", "files_seen": 9412, "files_scanned": 6050, "files_matched": 1, "skipped": 211, "unreadable": 4, "truncated": false}
+			{"rule_id": "quick-5c1a9e3f7b2d4086a4e8c0f2b6d9a1e7", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-7b3e9d1f5a2c48e6b0d4f8a2c6e1b9d3", "dispatched_at": "2026-10-20T08:12:41Z", "started_at": "2026-10-20T08:12:41Z", "finished_at": "2026-10-20T08:12:44Z", "files_seen": 1873, "files_scanned": 212, "files_matched": 1, "skipped": 3, "unreadable": 0, "files_read": 209, "from_index": 6, "truncated": false},
+			{"rule_id": "rvl-3a7c1e9f5b2d48a6c0e4f8b2d6a1c9e3", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-1e5a9c3f7b0d42e8a6c4f2b8d0e6a3c1", "dispatched_at": "2026-10-20T03:05:12Z", "started_at": "2026-10-20T03:05:13Z", "finished_at": "2026-10-20T03:06:58Z", "files_seen": 2140, "files_scanned": 311, "files_matched": 1, "skipped": 0, "unreadable": 0, "files_read": 3, "from_index": 308, "truncated": false},
+			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-a5f17ac9d34a0b8dd362373426b5497f", "hostname": "build-mac-02", "scan_id": "scan-9d3f7b1e5a0c46e2b8d4a6f0c2e8b1d5", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:05Z", "finished_at": "2026-10-19T15:30:05Z", "files_seen": 0, "files_scanned": 0, "files_matched": 0, "skipped": 0, "unreadable": 0, "files_read": 0, "from_index": 0, "truncated": false, "error": "not started: unknown command: reveal_scan"},
+			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "scan_id": "scan-4c8a2e6f0b3d47e1a9c5f7b1d3e0a8c2", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:07Z", "finished_at": "2026-10-19T15:45:07Z", "files_seen": 148213, "files_scanned": 39874, "files_matched": 1, "skipped": 5120, "unreadable": 0, "files_read": 0, "from_index": 0, "truncated": true, "note": "PDF files were not read; that needs agent 1.11.0"},
+			{"rule_id": "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4", "agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "scan_id": "scan-6f0b4d8a2c1e49e3b7a5c9d1f3e8b0a6", "dispatched_at": "2026-10-19T15:30:05Z", "started_at": "2026-10-19T15:30:06Z", "finished_at": "2026-10-19T15:31:52Z", "files_seen": 9412, "files_scanned": 6050, "files_matched": 1, "skipped": 211, "unreadable": 4, "files_read": 142, "from_index": 6119, "truncated": false}
 		]
 	}`,
 	// The search is saved as a quick rule (rule_id) and sent at once; as
@@ -7643,21 +7672,21 @@ const saasAppExample = `{"id": "salesforce", "name": "Salesforce", "domains": ["
 
 const saasOverviewExample = `{
 	"enabled": true, "since": "2026-11-24T14:03:00Z", "until": "2026-11-25T14:03:00Z", "hours": 24,
-	"fleet": {"score": 81, "band": "fair", "ttfb_p75_ms": 612, "dcl_p75_ms": 1490, "load_p75_ms": 3380, "error_rate": 0.012,
+	"fleet": {"score": 81, "band": "fair", "ttfb_p75_ms": 612, "dcl_p75_ms": 1490, "load_p75_ms": 3380, "route_p75_ms": 540, "route_changes": 120400, "error_rate": 0.012,
 		"js_errors_per_navigation": 0.4, "navigations": 48210, "requests": 1922040, "nav_4xx": 210, "nav_5xx": 96, "nav_failed": 41,
 		"req_4xx": 18220, "req_5xx": 22150, "req_failed": 940, "js_errors": 19284},
 	"endpoints": 214,
 	"apps": [
 		{"app_id": "salesforce", "name": "Salesforce", "domains": ["force.com", "salesforce.com"], "endpoints": 96,
-			"score": 58, "band": "poor", "ttfb_p75_ms": 1410, "dcl_p75_ms": 3020, "load_p75_ms": 6890, "error_rate": 0.031,
+			"score": 58, "band": "poor", "ttfb_p75_ms": 1410, "dcl_p75_ms": 3020, "load_p75_ms": 6890, "route_p75_ms": 1310, "route_changes": 30200, "error_rate": 0.031,
 			"js_errors_per_navigation": 1.6, "navigations": 9120, "requests": 410200, "nav_4xx": 12, "nav_5xx": 30, "nav_failed": 8,
 			"req_4xx": 3120, "req_5xx": 12400, "req_failed": 210, "js_errors": 14592},
 		{"app_id": "slack", "name": "Slack", "domains": ["slack.com"], "endpoints": 201,
-			"score": 97, "band": "good", "ttfb_p75_ms": 240, "dcl_p75_ms": 820, "load_p75_ms": 2110, "error_rate": 0.002,
+			"score": 97, "band": "good", "ttfb_p75_ms": 240, "dcl_p75_ms": 820, "load_p75_ms": 2110, "route_p75_ms": 260, "route_changes": 88100, "error_rate": 0.002,
 			"js_errors_per_navigation": 0.1, "navigations": 20410, "requests": 980300, "nav_4xx": 3, "nav_5xx": 2, "nav_failed": 11,
 			"req_4xx": 9800, "req_5xx": 1500, "req_failed": 400, "js_errors": 2041},
 		{"app_id": "workday", "name": "Workday", "domains": ["myworkday.com"], "endpoints": 2,
-			"score": null, "band": "no_data", "ttfb_p75_ms": 700, "dcl_p75_ms": 1800, "load_p75_ms": 2900, "error_rate": 0,
+			"score": null, "band": "no_data", "ttfb_p75_ms": 700, "dcl_p75_ms": 1800, "load_p75_ms": 2900, "route_p75_ms": null, "route_changes": 0, "error_rate": 0,
 			"js_errors_per_navigation": 0, "navigations": 3, "requests": 40, "nav_4xx": 0, "nav_5xx": 0, "nav_failed": 0,
 			"req_4xx": 0, "req_5xx": 0, "req_failed": 0, "js_errors": 0}
 	]
@@ -7666,13 +7695,13 @@ const saasOverviewExample = `{
 const saasEndpointsExample = `{
 	"app": ` + saasAppExample + `,
 	"since": "2026-11-24T14:03:00Z", "until": "2026-11-25T14:03:00Z", "hours": 24,
-	"fleet": {"score": 58, "band": "poor", "ttfb_p75_ms": 1410, "dcl_p75_ms": 3020, "load_p75_ms": 6890, "error_rate": 0.031,
+	"fleet": {"score": 58, "band": "poor", "ttfb_p75_ms": 1410, "dcl_p75_ms": 3020, "load_p75_ms": 6890, "route_p75_ms": 1310, "route_changes": 30200, "error_rate": 0.031,
 		"js_errors_per_navigation": 1.6, "navigations": 9120, "requests": 410200, "nav_4xx": 12, "nav_5xx": 30, "nav_failed": 8,
 		"req_4xx": 3120, "req_5xx": 12400, "req_failed": 210, "js_errors": 14592},
 	"endpoints": [
 		{"agent_id": "agt-0123456789abcdef0123456789abcdef", "hostname": "lt-sales-07", "os": "windows", "extension_version": "1.0.0",
 			"last_report_at": "2026-11-25T14:00:12Z", "score": 31, "band": "poor", "ttfb_p75_ms": 1790, "dcl_p75_ms": 4100,
-			"load_p75_ms": 9020, "error_rate": 0.06, "js_errors_per_navigation": 2.1, "navigations": 412, "requests": 18200,
+			"load_p75_ms": 9020, "route_p75_ms": 1980, "route_changes": 1204, "error_rate": 0.06, "js_errors_per_navigation": 2.1, "navigations": 412, "requests": 18200,
 			"nav_4xx": 0, "nav_5xx": 4, "nav_failed": 3, "req_4xx": 140, "req_5xx": 1100, "req_failed": 20, "js_errors": 865}
 	]
 }`
@@ -7681,10 +7710,10 @@ const saasTrendExample = `{
 	"app_id": "salesforce", "since": "2026-11-24T14:03:00Z", "until": "2026-11-25T14:03:00Z", "hours": 24, "bucket_seconds": 3600,
 	"points": [
 		{"at": "2026-11-25T12:00:00Z", "endpoints": 61, "score": 64, "band": "fair", "ttfb_p75_ms": 1190, "dcl_p75_ms": 2600,
-			"load_p75_ms": 5900, "error_rate": 0.02, "js_errors_per_navigation": 1.4, "navigations": 620, "requests": 27100,
+			"load_p75_ms": 5900, "route_p75_ms": 1180, "route_changes": 2100, "error_rate": 0.02, "js_errors_per_navigation": 1.4, "navigations": 620, "requests": 27100,
 			"nav_4xx": 1, "nav_5xx": 2, "nav_failed": 0, "req_4xx": 210, "req_5xx": 520, "req_failed": 12, "js_errors": 868},
 		{"at": "2026-11-25T13:00:00Z", "endpoints": 70, "score": 52, "band": "poor", "ttfb_p75_ms": 1520, "dcl_p75_ms": 3300,
-			"load_p75_ms": 7400, "error_rate": 0.04, "js_errors_per_navigation": 1.8, "navigations": 701, "requests": 30200,
+			"load_p75_ms": 7400, "route_p75_ms": 1420, "route_changes": 2310, "error_rate": 0.04, "js_errors_per_navigation": 1.8, "navigations": 701, "requests": 30200,
 			"nav_4xx": 0, "nav_5xx": 6, "nav_failed": 2, "req_4xx": 240, "req_5xx": 1180, "req_failed": 30, "js_errors": 1262}
 	]
 }`

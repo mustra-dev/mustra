@@ -51,4 +51,8 @@ func TestExpiryIntegrationFilter(t *testing.T) {
 	if got := expiryTitle(it, 30); got != "App credential rotation due in 30 day(s): Grafana · Client secret" {
 		t.Errorf("title %q", got)
 	}
+	it = expiringItem{Type: "apple_mdm_push_certificate", Name: "Apple MDM push certificate"}
+	if got := expiryTitle(it, 30); got != "Certificate expires in 30 day(s): Apple MDM push certificate" {
+		t.Errorf("title %q", got)
+	}
 }

@@ -48,7 +48,7 @@ func TestRevealScanFindsConfirmedMatchesOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	var report proto.RevealReport
-	scanReveal(context.Background(), job, patterns, &report)
+	scanReveal(context.Background(), job, patterns, nil, &report)
 
 	got := map[string]proto.RevealMatch{}
 	for _, m := range report.Matches {
@@ -87,7 +87,7 @@ func TestRevealScanBudgets(t *testing.T) {
 	job := proto.RevealJob{Roots: []string{dir}, Patterns: reveal.Builtin(), MaxFiles: 10}
 	patterns, _ := reveal.Compile(job.Patterns)
 	var report proto.RevealReport
-	scanReveal(context.Background(), job, patterns, &report)
+	scanReveal(context.Background(), job, patterns, nil, &report)
 	if !report.Truncated || report.FilesSeen > 10 {
 		t.Errorf("file budget not honoured: truncated=%v seen=%d", report.Truncated, report.FilesSeen)
 	}
@@ -100,7 +100,7 @@ func scanWith(t *testing.T, job proto.RevealJob) proto.RevealReport {
 		t.Fatal(err)
 	}
 	var report proto.RevealReport
-	scanReveal(context.Background(), job, patterns, &report)
+	scanReveal(context.Background(), job, patterns, nil, &report)
 	return report
 }
 

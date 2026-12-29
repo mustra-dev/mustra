@@ -244,6 +244,31 @@ GROUP BY agent_id, exe`, windowDays)
 	return out, rows.Err()
 }
 
+// UsageSpan is the first and last day an endpoint reported a process start.
+type UsageSpan struct{ First, Last time.Time }
+
+// UsageSpans is the span of every endpoint that has reported any. One that
+// has none was never watched: nothing can be said about what it does not use.
+func (s *Store) UsageSpans(ctx context.Context) (map[string]UsageSpan, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT agent_id, min(day)::timestamp AT TIME ZONE 'UTC', max(day)::timestamp AT TIME ZONE 'UTC'
+FROM software_usage_days GROUP BY agent_id`)
+	if err != nil {
+		return nil, fmt.Errorf("usage spans: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]UsageSpan{}
+	for rows.Next() {
+		var id string
+		var u UsageSpan
+		if err := rows.Scan(&id, &u.First, &u.Last); err != nil {
+			return nil, fmt.Errorf("scan usage span: %w", err)
+		}
+		out[id] = u
+	}
+	return out, rows.Err()
+}
+
 // UsageHistoryDays is how many days of rollup exist at all — the most any
 // window can really cover. 0 before the first rollup.
 func (s *Store) UsageHistoryDays(ctx context.Context) (int, error) {

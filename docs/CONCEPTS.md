@@ -264,8 +264,13 @@ annual cost; cost × unused is the estimated waste. **Remove unused** hands
 the endpoints where a product has sat unused for the window to that
 package's remove command as an ordinary software deployment — applicability,
 maintenance windows, the override permission and per-endpoint results all
-apply — after a preview. Endpoints first seen inside the window are skipped:
-mustra has not watched them long enough to call anything unused.
+apply — after a preview. Skipped are endpoints where the product was first seen
+inside the window, and those that began to report process starts inside it or
+have reported none for a week: mustra has not watched them long enough to call
+anything unused. A last use that the operating system itself reports (Windows
+Prefetch, Spotlight) is enough without that. An endpoint that reported no
+process start in the window, such as one with the sensor off, has its products
+*unknown*.
 
 The rollup runs a minute after the server starts and every 15 minutes; the
 Refresh button runs it now. The table exports as CSV.
@@ -352,7 +357,9 @@ changed is preferred. Users' own engines come after the host's, with smaller
 limits.
 
 The server looks the packages up by the image's distribution and release, as it
-does those of endpoints, and shows them per image with who runs it. They
+does those of endpoints, and shows them per image with who runs it and what
+architecture it was built for (agent 1.15.0; Oracle Linux has advisories of its
+own for arm64). They
 never enter the endpoint's findings, counts or patch advice, because the fix is
 a newer image. An image that was cut short, or whose distribution has no
 vulnerability source, says so instead of reading as clean.
@@ -1679,9 +1686,9 @@ apply.
 
 Process and file events say what ran and what changed. The **recorder**
 adds what it did: **network connections** (every platform, a diff of the
-connection table every five seconds), **logons** (the journal on Linux, the
-Security log on Windows, `last` on macOS), **registry changes** to the
-persistence keys on Windows, and **DNS resolutions** from the Windows client
+connection table every five seconds), **logons** (the journal on Linux, or
+the text log where there is none, the Security log on Windows, `last` on
+macOS), **registry changes** to the persistence keys on Windows, and **DNS resolutions** from the Windows client
 cache — with Sysmon's events taken as well wherever Sysmon is installed. On
 Windows the Security and Sysmon logs are followed by event log
 subscription, so each event arrives as it is written, and the DNS cache is
@@ -2151,7 +2158,21 @@ Ten built-in patterns, custom expressions in RE2 syntax (no lookahead, so
 nothing an operator writes can run in exponential time on an endpoint),
 four templates to start from — PCI, HIPAA/PII, GDPR, Secrets — a Results
 view with CSV export, a Scans view per endpoint, and a **Quick Search**
-that sends one string or expression to chosen endpoints now.
+that sends one string or expression, or the SHA-256 of a file, to chosen
+endpoints now.
+
+Nearly all the time of a scan goes into matching expressions, so the agent
+keeps an **index**: for each file, its state, its hash and what each rule came
+to. A rescan walks everything, and reads only files whose size, modification
+time, change time or inode differ (on Windows also the volume's change journal
+number). The kernel sets the change time and offers no call to set it back, so
+a changed file with its old date is still read; only an administrator can hide
+one, and a **full scan** ignores the index. File systems that do not vouch for
+their times, such as FUSE, NFS, SMB, FAT and tmpfs, are always read. An edited rule,
+or a new version of a text reader, makes unknown only what depends on it. The
+index is separate from the agent's outbox database, holds salted hashes instead
+of file names and no text beyond the masked snippets a report has, is bounded
+at 200,000 files, and is discarded and rebuilt if its checksum does not match.
 
 A finding is something to act on. An operator can **label** the file, which
 lasts while its content stays the same; **notify** the signed-in user; move it
@@ -2706,8 +2727,8 @@ offered no tools, so it has to answer) or three minutes. Tool results reach the
 model cut to 24 KB each.
 
 **Connections** are Anthropic (Messages API), OpenAI (Chat Completions), Azure
-OpenAI, Google Gemini, Amazon Bedrock (Converse), Google Vertex AI (Gemini and
-Claude models), or any OpenAI-compatible server (Ollama, LM Studio,
+OpenAI, Google Gemini, Amazon Bedrock (Converse), Google Vertex AI (Gemini,
+Claude and, in OpenAI's format, the other publishers' models), or any OpenAI-compatible server (Ollama, LM Studio,
 vLLM, OpenRouter), each with a model ID, a base URL where the provider needs
 one, an optional answer length, and an API key sealed with the credential
 vault. The key is never returned; the API says only whether one is set, and
@@ -2722,6 +2743,11 @@ Bedrock access key signs each request (AWS Signature Version 4). A Vertex AI
 service-account key signs a statement that Google exchanges for an access token
 of an hour, kept in memory; of a pasted key file only the account, its key and
 its project are stored, and one whose token address is not Google's is refused.
+Either can instead use the server's own identity in that cloud
+(`internal/server/ai_identity.go`): variables, web identity, the container's or
+the EC2 instance's role for AWS, the metadata server or workload identity
+federation for Google. The metadata addresses come from the server's
+environment only; a connection says no more than that it wants this.
 
 **Off until configured.** The assistant needs an administrator's switch and a
 connection, and using it needs `ai.use`. It runs every tool as the signed-in
@@ -2927,7 +2953,8 @@ Setup.
 **What measures.** A Manifest V3 browser extension for Chrome, Edge and
 Chromium (`extension/saas-monitor`), force-installed by policy. On the pages
 of library apps only, it reads each top-level page load's Navigation Timing
-(time to first byte, DOMContentLoaded, load), counts uncaught script errors,
+(time to first byte, DOMContentLoaded, load), times changes of view inside the
+page (below), counts uncaught script errors,
 and counts main-frame and XHR/fetch responses by status class with the
 observe-only webRequest API. It aggregates in the browser per app, browser
 and five-minute window into timing histograms over fixed buckets and
@@ -3025,8 +3052,20 @@ days by default (1-365). Scores, trends and drill-downs need fleet.read; the lib
 switch and the package need settings.manage, and each change is audited.
 Deleting an app deletes what was measured of it.
 
-**Limits.** Only full page loads are timed, not single-page-app route
-changes. Requests count toward the app whose page made them. Only Chromium
+**Changes of view.** A single-page app loads once and then swaps its content.
+The extension (1.1.0, with agent 1.15.0) times each such change from the click
+or key press that led to a new history entry, or from the browser's back
+button, to the last element the page added for it: when none has been added for
+a second and no request begun since is open. Left out are changes that add
+nothing, that another one follows first, whose tab is not visible, or that do
+not come to rest in 20 seconds, so an app that streams all the time has none.
+Neither the address nor the content is read. The 75th percentile is shown per
+app, endpoint and period; it is not in the score, since only some endpoints
+report it and its end is an estimate. The server announces that it takes the
+two fields in the configuration it gives agents; an older agent does not pass
+that on, and the extension then sends none.
+
+**Limits.** Requests count toward the app whose page made them. Only Chromium
 browsers. The host needs the Self Service listener.
 
 ## OS provisioning — network boot and reimaging

@@ -195,7 +195,7 @@ func TestAIStreamErrors(t *testing.T) {
 		want   string
 		text   string
 	}{
-		"bad key":     {func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no "+aiTestKey, 401) }, "refused the API key", ""},
+		"bad key":     {func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no "+aiTestKey, 401) }, "refused the credentials", ""},
 		"rate limit":  {func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "slow", 429) }, "rate limiting", ""},
 		"unavailable": {func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "down", 503) }, "HTTP 503", ""},
 		"mid-stream": {func(w http.ResponseWriter, _ *http.Request) {

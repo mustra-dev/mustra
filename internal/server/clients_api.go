@@ -578,6 +578,7 @@ func (s *Server) handleSaveClientProfile(w http.ResponseWriter, r *http.Request)
 	in.Settings.Profile, in.Settings.HostSet = "", nil
 	in.Settings.NoRemoteCode, in.Settings.RecursiveGlobs = false, false
 	in.Settings.YaraLevel, in.Settings.RevealLevel, in.Settings.ProtectsBroker = 0, 0, false
+	in.Settings.RevealIndex = false
 	if in.GroupIDs == nil {
 		in.GroupIDs = []string{}
 	}

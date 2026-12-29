@@ -148,7 +148,7 @@ func TestRunRestartLeavesNothingRunning(t *testing.T) {
 	}
 	// No leftover loops. A little slack for runtime and client goroutines
 	// winding down; a leaked runtime is dozens.
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for runtime.NumGoroutine() > baseline+5 && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
 	}

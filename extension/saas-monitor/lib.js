@@ -39,7 +39,7 @@
   // whatever it was told would be the weakest link.
   function sanitizeConfig(c) {
     if (!c || typeof c !== "object") return null;
-    const out = { enabled: c.enabled === true, revision: typeof c.revision === "string" ? c.revision.slice(0, 64) : "", apps: [] };
+    const out = { enabled: c.enabled === true, revision: typeof c.revision === "string" ? c.revision.slice(0, 64) : "", route_changes: c.route_changes === true, apps: [] };
     if (!Array.isArray(c.apps)) return out;
     for (const a of c.apps.slice(0, 500)) {
       if (!a || !APP_ID.test(a.id) || !Array.isArray(a.domains)) continue;
@@ -130,6 +130,18 @@
     return true;
   }
 
+  // recordRouteChange adds one timed change of view inside a page. The
+  // fields exist only once there is one: an older agent refuses them.
+  function recordRouteChange(pending, match, browser, nowMs, ms) {
+    if (!finite(ms)) return false;
+    const a = aggregateFor(pending, match, browser, nowMs);
+    if (!a || (a.route_changes || 0) >= MAX_NAVIGATIONS) return false;
+    if (!a.route_hist) { a.route_changes = 0; a.route_hist = emptyHist(); }
+    a.route_changes++;
+    a.route_hist[bucketIndex(ms)]++;
+    return true;
+  }
+
   // recordResponse counts a main-frame or XHR/fetch outcome: status is the
   // HTTP status, or 0 for a request that failed without one.
   function recordResponse(pending, match, browser, nowMs, kind, status) {
@@ -180,7 +192,7 @@
 
   // empty reports whether an aggregate has nothing worth sending.
   function empty(a) {
-    return !a.navigations && !a.requests && !a.nav_4xx && !a.nav_5xx && !a.nav_failed && !a.js_errors;
+    return !a.navigations && !a.route_changes && !a.requests && !a.nav_4xx && !a.nav_5xx && !a.nav_failed && !a.js_errors;
   }
 
   // buildReport is the native host's "report" message for these keys.
@@ -209,6 +221,6 @@
   return {
     BUCKETS_MS, HIST_LEN, WINDOW_SECONDS, MAX_PENDING, MAX_AGE_MS,
     sanitizeConfig, matchApp, hostOf, bucketIndex, windowStart, rfc3339,
-    recordNavigation, recordResponse, recordJSErrors, closed, prune, buildReport, browserName, contentScriptMatches,
+    recordNavigation, recordRouteChange, recordResponse, recordJSErrors, closed, prune, buildReport, browserName, contentScriptMatches,
   };
 });

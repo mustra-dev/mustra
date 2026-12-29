@@ -40,6 +40,8 @@ type OSVersion struct {
 	Build   string `json:"build"`
 	// Expires is the last day it is offered (2006-01-02), "" when not said.
 	Expires string `json:"expires,omitempty"`
+	// Posted is the day Apple released it (2006-01-02), "" when not said.
+	Posted string `json:"posted,omitempty"`
 	// Supplemental marks a background security improvement: it adds to its
 	// version and does not install it.
 	Supplemental bool     `json:"supplemental,omitempty"`
@@ -100,6 +102,32 @@ func (l OSVersions) For(deviceID string, now time.Time) []string {
 	return SortVersions(out)
 }
 
+// Newest is the newest version offered to the Mac with this device ID that
+// can be given as a deadline, and the day Apple released it, "" when the list
+// does not say. major limits it to one major version, 0 to none. It is "" for
+// a Mac whose device ID is not known: another model's version is no answer.
+func (l OSVersions) Newest(deviceID string, major int, now time.Time) (version, posted string) {
+	if deviceID == "" {
+		return "", ""
+	}
+	for _, v := range l.For(deviceID, now) {
+		if major == 0 || Major(v) == major {
+			version = v
+			break
+		}
+	}
+	for _, v := range l {
+		// Released again as another build: the later day counts.
+		if v.Version == version && !v.Supplemental && v.offeredTo(deviceID, now) && v.Posted > posted {
+			posted = v.Posted
+		}
+	}
+	return version, posted
+}
+
+// Major is the major version of a macOS version, 0 when it is not one.
+func Major(version string) int { return macOSMajor(version) }
+
 // SortVersions sorts newest first and drops repeats.
 func SortVersions(list []string) []string {
 	slices.SortFunc(list, func(a, b string) int {
@@ -143,6 +171,10 @@ func ParseOSVersions(data []byte) (OSVersions, error) {
 			if _, err := time.Parse(time.DateOnly, v.Expires); err != nil {
 				v.Expires = ""
 			}
+			v.Posted, _ = read[string](e["PostingDate"])
+			if _, err := time.Parse(time.DateOnly, v.Posted); err != nil {
+				v.Posted = ""
+			}
 			devices, _ := read[[]json.RawMessage](e["SupportedDevices"])
 			for _, d := range devices[:min(len(devices), maxVersionDevices)] {
 				if id, _ := read[string](d); deviceIDPattern.MatchString(id) {
@@ -155,6 +187,7 @@ func ParseOSVersions(data []byte) (OSVersions, error) {
 			// The public list repeats what the full one has.
 			key := v.Version + " " + v.Build + " " + v.Expires
 			if i, ok := at[key]; ok {
+				out[i].Posted = max(out[i].Posted, v.Posted)
 				for _, d := range v.Devices {
 					if len(out[i].Devices) < maxVersionDevices && !slices.Contains(out[i].Devices, d) {
 						out[i].Devices = append(out[i].Devices, d)

@@ -41,7 +41,7 @@ To let mustra do this on Windows and Linux, create an Enforce policy of the type
 ## Read the scores
 
 1. **Overview** ranks the apps, worst experience first, for the last 24 hours, 7 days or 30 days.
-2. A score is 0 to 100: 30% time to first byte, 30% load time (both at the 75th percentile), 30% error rate (5xx responses and failed loads and requests) and 10% script errors per page load. 85 and above is good, 60 to 84 fair, below 60 poor. Fewer than 5 page loads gives no score.
+2. A score is 0 to 100: 30% time to first byte, 30% load time (both at the 75th percentile), 30% error rate (5xx responses and failed loads and requests) and 10% script errors per page load. 85 and above is good, 60 to 84 fair, below 60 poor. Fewer than 5 page loads gives no score. **View change p75** is how long a single-page app takes to show another view after a click. It needs extension 1.1.0 and agent 1.15.0, and is not in the score.
 3. The fleet score covers every app's page loads together and always uses these thresholds, also when an app has its own.
 4. Pick an app for its trend and its endpoints, worst first, to tell an app that is slow for everyone from one that is slow on some machines.
 

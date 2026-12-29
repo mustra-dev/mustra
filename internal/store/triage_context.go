@@ -48,13 +48,13 @@ ORDER BY CASE r.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium'
 // (compliant, drifted, remediated, failed, failing, unknown) and lists
 // those not compliant.
 func (s *Store) EndpointEnforceSummary(ctx context.Context, agentID string, limit int) ([]StateCount, []EndpointFinding, error) {
-	counts, err := s.stateCounts(ctx, `SELECT state, count(*) FROM enforce_results WHERE agent_id = $1 GROUP BY state ORDER BY state`, agentID)
+	counts, err := s.stateCounts(ctx, `SELECT state, count(*) FROM enforce_results WHERE agent_id = $1 AND NOT out_of_scope GROUP BY state ORDER BY state`, agentID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("enforce summary: %w", err)
 	}
 	rows, err := s.pool.Query(ctx, `SELECT coalesce(p.name, r.policy_id), r.name, r.severity, r.state, r.checked_at
 FROM enforce_results r LEFT JOIN enforce_policies p ON p.id = r.policy_id
-WHERE r.agent_id = $1 AND r.state NOT IN ('compliant', 'remediated')
+WHERE r.agent_id = $1 AND NOT r.out_of_scope AND r.state NOT IN ('compliant', 'remediated')
 ORDER BY CASE r.state WHEN 'failing' THEN 0 WHEN 'failed' THEN 1 WHEN 'drifted' THEN 2 ELSE 3 END, r.name LIMIT $2`, agentID, limit)
 	if err != nil {
 		return nil, nil, fmt.Errorf("enforce findings: %w", err)

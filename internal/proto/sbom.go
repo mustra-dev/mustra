@@ -83,10 +83,13 @@ type SBOMImage struct {
 	Containers []string `json:"containers,omitempty"`
 	// OSID and OSVersion are the image's own distribution: ID and VERSION_ID
 	// in its os-release, not the host's. Empty for an image without one.
-	OSID      string    `json:"os_id,omitempty"`
-	OSVersion string    `json:"os_version,omitempty"`
-	OSName    string    `json:"os_name,omitempty"`
-	ReadAt    time.Time `json:"read_at,omitzero"`
+	OSID      string `json:"os_id,omitempty"`
+	OSVersion string `json:"os_version,omitempty"`
+	OSName    string `json:"os_name,omitempty"`
+	// Architecture is what the image was built for, as its engine names it:
+	// amd64, arm64 (agent 1.15.0).
+	Architecture string    `json:"architecture,omitempty"`
+	ReadAt       time.Time `json:"read_at,omitzero"`
 	// Incomplete is why the lists are not everything in the image; empty when
 	// it was read to its end.
 	Incomplete string `json:"incomplete,omitempty"`

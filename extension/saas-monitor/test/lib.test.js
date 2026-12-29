@@ -139,3 +139,25 @@ test("the report's aggregates skip empty ones and carry a valid version", () => 
   assert.strictEqual(L.buildReport(p, Object.keys(p), "1.0.0").report.aggregates.length, 0);
   assert.strictEqual(L.buildReport(p, Object.keys(p), "x<y").report.extension_version, undefined);
 });
+
+test("a change of view is counted only when there is one, and never carries more than its bucket", () => {
+  const p = {}, m = L.matchApp("app.slack.com", apps);
+  L.recordNavigation(p, m, "chrome", T0, { ttfb: 100, dcl: 200, load: 300 });
+  const a = Object.values(p)[0];
+  assert.ok(!("route_changes" in a) && !("route_hist" in a), "an older agent refuses the fields");
+  assert.ok(L.recordRouteChange(p, m, "chrome", T0, 640));
+  assert.ok(L.recordRouteChange(p, m, "chrome", T0, 90000));
+  for (const bad of [NaN, -1, "9", undefined]) assert.ok(!L.recordRouteChange(p, m, "chrome", T0, bad));
+  assert.strictEqual(a.route_changes, 2);
+  assert.strictEqual(a.route_hist[L.bucketIndex(640)], 1);
+  assert.strictEqual(a.route_hist[L.HIST_LEN - 1], 1);
+  const only = {};
+  L.recordRouteChange(only, m, "chrome", T0, 10);
+  assert.strictEqual(L.buildReport(only, Object.keys(only), "1.1.0").report.aggregates.length, 1);
+});
+
+test("changes of view are measured only when the agent says it takes them", () => {
+  assert.strictEqual(L.sanitizeConfig({ enabled: true, apps }).route_changes, false);
+  assert.strictEqual(L.sanitizeConfig({ enabled: true, route_changes: "yes", apps }).route_changes, false);
+  assert.strictEqual(L.sanitizeConfig({ enabled: true, route_changes: true, apps }).route_changes, true);
+});
