@@ -140,13 +140,10 @@ func (s *Server) selfServiceState(ctx context.Context, agentID string) proto.Sel
 	// package model stamps "contains" on every item it moves, so precisely
 	// those were reported as not installed and offered again on machines
 	// that already had them.
-	installed := map[string]string{}
+	var installed agentApps
 	if rec, err := s.store.GetSensorData(ctx, agentID, string(proto.SensorInstalledApps)); err == nil && rec != nil {
-		var apps []proto.InstalledApp
-		if json.Unmarshal(rec.Data, &apps) == nil {
-			for _, a := range apps {
-				installed[strings.ToLower(a.Name)] = a.Version
-			}
+		if _, apps, err := parseAgentApps(rec.Data); err == nil {
+			installed = apps
 		}
 	}
 
@@ -203,7 +200,7 @@ func (s *Server) selfServiceState(ctx context.Context, agentID string) proto.Sel
 			ID: it.ID, Name: it.Name, Description: it.Description, Category: first, CategoryIDs: ids,
 			Icon: it.Icon, Package: pkg, Entitled: entitled, Pending: pending,
 			CanRequest: !entitled && !pending && it.AllowRequests,
-			Installed:  matchInstalled(it.Detect, it.Name, installed) != "",
+			Installed:  selfServiceInstalled(it, *me, installed),
 		})
 	}
 
@@ -218,6 +215,21 @@ func (s *Server) selfServiceState(ctx context.Context, agentID string) proto.Sel
 		}
 	}
 	return out
+}
+
+// selfServiceInstalled says whether the endpoint already has an item. A
+// versioned package is asked by its own detection check, which may name
+// another app or a minimum version; where the inventory cannot answer that
+// one, and for every other package, the app's name decides.
+func selfServiceInstalled(it store.SoftwarePackage, me store.AgentRecord, apps agentApps) bool {
+	if it.DeployDefinition != nil {
+		if v, err := deploy.SelectVariant(*it.DeployDefinition, me.OS, me.Arch, me.Platform, me.PlatformVersion); err == nil {
+			if installed, _, ok := detectFromInventory(v.Detection, apps.rows); ok {
+				return installed
+			}
+		}
+	}
+	return matchInstalled(it.Detect, it.Name, apps.byName) != ""
 }
 
 // categoryFiler files the window's items under the operator's categories:

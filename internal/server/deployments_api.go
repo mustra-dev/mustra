@@ -268,7 +268,12 @@ func deploymentStatus(run store.PatchJobRun, counts map[string]int) string {
 	// is called out on its own when it is all a run has to show.
 	successes := counts["succeeded"] + counts["skipped"] + counts["pending_restart"]
 	open := counts["started"] + counts["running"] + counts["pending"] + counts["downloading"] + counts["installing"]
-	stale := time.Since(run.StartedAt) > deploymentStallAfter
+	// Jobs held for a maintenance window start long after their run did.
+	since := run.StartedAt
+	if run.OpenSince != nil && run.OpenSince.After(since) {
+		since = *run.OpenSince
+	}
+	stale := time.Since(since) > deploymentStallAfter
 	switch {
 	case total == 0 && stale:
 		return "no response"

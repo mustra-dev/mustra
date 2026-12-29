@@ -926,7 +926,7 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/surveys/{id}":       {Resp: surveyDetailResponse{}, Errors: []int{404, 500}},
 	"PUT /api/surveys/{id}":       {Body: store.Survey{}, Resp: store.Survey{}, Errors: []int{400, 404, 409, 500}},
 	"DELETE /api/surveys/{id}":    {Status: 204, Errors: []int{500}},
-	"POST /api/surveys/{id}/send": {Body: sendSurveyRequest{}, BodyOptional: true, Resp: sendSurveyResponse{}, Errors: []int{400, 404, 500}},
+	"POST /api/surveys/{id}/send": {Body: sendSurveyRequest{}, BodyOptional: true, Resp: sendSurveyResponse{}, Errors: []int{400, 404, 409, 500}},
 
 	// tokens
 	"GET /api/admin/tokens":              {Resp: listAPITokensResponse{}, Errors: []int{500}},

@@ -280,7 +280,9 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 	pctx := ctx
 	if auth.CurrentUser(ctx) == nil {
 		var ok bool
-		if pctx, ok = s.endpointActionPrincipal(ctx, act.CreatedBy); !ok {
+		if pctx, ok, err = s.endpointActionAuthor(ctx, act.CreatedBy); err != nil {
+			return "", 0, err
+		} else if !ok {
 			return "", 0, scheduleError("The schedule's author no longer exists or is inactive; save it again under an active account")
 		}
 	}

@@ -171,7 +171,10 @@ func (s *Server) checkSoftwareRollout(ctx context.Context, r *store.RingRollout,
 		}
 		scope.author = actx
 	} else {
-		actx, ok := s.endpointActionPrincipal(context.Background(), r.CreatedBy)
+		actx, ok, err := s.endpointActionAuthor(context.Background(), r.CreatedBy)
+		if err != nil {
+			return scope, "", err
+		}
 		if !ok {
 			return scope, "the rollout's author no longer exists or is inactive", nil
 		}

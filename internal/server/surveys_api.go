@@ -460,6 +460,12 @@ func (s *Server) handleSendSurvey(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such survey", http.StatusNotFound)
 		return
 	}
+	// Endpoints do not show a survey past its deadline, so people would be
+	// told of one that is not there.
+	if sv.DeadlineAt != nil && !sv.DeadlineAt.After(time.Now()) {
+		http.Error(w, "this survey's deadline has passed; set a later one to send it again", http.StatusConflict)
+		return
+	}
 	var req sendSurveyRequest
 	if r.ContentLength != 0 {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {

@@ -120,7 +120,18 @@ func (s *Server) telemetrySendLoop(ctx context.Context) {
 	backoff := time.Second
 	for {
 		h := s.telemetry
-		t := s.telemetrySettings(ctx)
+		t, err := s.readTelemetrySettings(ctx)
+		if err != nil {
+			// Not known to be off: what is queued waits for an answer.
+			s.logger.Warn("read telemetry settings failed", "error", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			backoff = min(backoff*2, time.Minute)
+			continue
+		}
 		on := t.Metrics.Enabled && t.RemoteWrite.Enabled && t.RemoteWrite.URL != ""
 		h.mu.Lock()
 		h.enabled = on
@@ -134,10 +145,14 @@ func (s *Server) telemetrySendLoop(ctx context.Context) {
 		h.mu.Unlock()
 		if on && (len(batch) > 0 || upDue) {
 			secret := ""
-			if stored, _ := s.store.GetSetting(ctx, settingTelemetryRemoteWriteSecret); stored != "" {
+			stored, err := s.store.GetSetting(ctx, settingTelemetryRemoteWriteSecret)
+			if stored != "" {
 				secret, _ = s.openSetting(settingTelemetryRemoteWriteSecret, stored)
 			}
-			endpoints := s.telemetryEndpoints(ctx, t)
+			var endpoints map[string]telemetryEndpoint
+			if err == nil {
+				endpoints, err = s.telemetryEndpoints(ctx, t)
+			}
 			var series []telemetrySeries
 			if upDue {
 				series = upSeries(endpoints, h.lastReceived(), time.Now())
@@ -147,7 +162,11 @@ func (s *Server) telemetrySendLoop(ctx context.Context) {
 					series = append(series, expandBatch(e.Batch, ep.Labels, t.Metrics.SystemdFailedOnly)...)
 				}
 			}
-			err := s.remoteWrite(ctx, t.RemoteWrite.URL, t.RemoteWrite.Username, secret, series)
+			if err == nil {
+				err = s.remoteWrite(ctx, t.RemoteWrite.URL, t.RemoteWrite.Username, secret, series)
+			} else {
+				err = remoteWriteError{msg: "reading the endpoints: " + err.Error()} // retried like an unreachable receiver
+			}
 			now := time.Now().UTC()
 			h.mu.Lock()
 			if err == nil {

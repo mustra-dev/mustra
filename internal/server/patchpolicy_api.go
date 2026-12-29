@@ -578,51 +578,57 @@ func (s *Server) patchWaitLoop(ctx context.Context) {
 				s.logger.Info("closed abandoned actions", "count", n)
 			}
 		}
-		waiting, err := s.store.WaitingAgentActions(ctx, "patch_apply")
+		s.releaseWaitingPatches(ctx)
+	}
+}
+
+// releaseWaitingPatches dispatches the held patch actions whose window is
+// open, and expires those that waited too long.
+func (s *Server) releaseWaitingPatches(ctx context.Context) {
+	waiting, err := s.store.WaitingAgentActions(ctx, "patch_apply")
+	if err != nil {
+		s.logger.Warn("list waiting patch actions", "error", err)
+		return
+	}
+	if len(waiting) == 0 {
+		return
+	}
+	agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	if err != nil {
+		return
+	}
+	byID := map[string]store.AgentRecord{}
+	for _, a := range agents {
+		byID[a.AgentID] = a
+	}
+	now := time.Now()
+	for _, act := range waiting {
+		if now.Sub(act.StartedAt) > patchWaitLimit {
+			_ = s.store.FinishAgentAction(ctx, act.AgentID, act.ID, "expired", "Maintenance window did not open within 24 hours")
+			continue
+		}
+		if v := s.windowCheck(ctx, act.AgentID, "patch", now); !v.Allowed {
+			if act.Detail != v.Reason {
+				_ = s.store.SetAgentActionProgress(ctx, act.AgentID, act.ID, "waiting", v.Reason)
+			}
+			continue
+		}
+		a, ok := byID[act.AgentID]
+		if !ok || !a.Online {
+			continue // the next tick will try again while the window stays open
+		}
+		var restart patchRestart
+		if mode, warn, err := s.store.ActionRestart(ctx, act.ID); err == nil {
+			restart = patchRestart{Mode: mode, WarnMinutes: warn}
+		}
+		only, err := s.store.ActionPatchOnly(ctx, act.ID)
 		if err != nil {
-			s.logger.Warn("list waiting patch actions", "error", err)
+			// Not knowing which packages it was for, the job must not
+			// fall back to patching everything.
+			_ = s.store.FinishAgentAction(ctx, act.AgentID, act.ID, "failed", "could not read which packages to update: "+err.Error())
 			continue
 		}
-		if len(waiting) == 0 {
-			continue
-		}
-		agents, err := s.store.ListAgents(ctx, s.staleAfter())
-		if err != nil {
-			continue
-		}
-		byID := map[string]store.AgentRecord{}
-		for _, a := range agents {
-			byID[a.AgentID] = a
-		}
-		now := time.Now()
-		for _, act := range waiting {
-			if now.Sub(act.StartedAt) > patchWaitLimit {
-				_ = s.store.FinishAgentAction(ctx, act.AgentID, act.ID, "expired", "Maintenance window did not open within 24 hours")
-				continue
-			}
-			if v := s.windowCheck(ctx, act.AgentID, "patch", now); !v.Allowed {
-				if act.Detail != v.Reason {
-					_ = s.store.SetAgentActionProgress(ctx, act.AgentID, act.ID, "waiting", v.Reason)
-				}
-				continue
-			}
-			a, ok := byID[act.AgentID]
-			if !ok || !a.Online {
-				continue // the next tick will try again while the window stays open
-			}
-			var restart patchRestart
-			if mode, warn, err := s.store.ActionRestart(ctx, act.ID); err == nil {
-				restart = patchRestart{Mode: mode, WarnMinutes: warn}
-			}
-			only, err := s.store.ActionPatchOnly(ctx, act.ID)
-			if err != nil {
-				// Not knowing which packages it was for, the job must not
-				// fall back to patching everything.
-				_ = s.store.FinishAgentAction(ctx, act.AgentID, act.ID, "failed", "could not read which packages to update: "+err.Error())
-				continue
-			}
-			s.dispatchPatchApply(ctx, a, act.RunID, act.ID, restart, only)
-		}
+		s.dispatchPatchApply(ctx, a, act.RunID, act.ID, restart, only)
 	}
 }
 

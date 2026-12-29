@@ -108,8 +108,16 @@ var telemetryCollectorNames = []string{"cpu", "memory", "load", "filesystem", "d
 	"pressure", "vmstat", "netstat", "sockstat", "timex", "conntrack", "zfs", "cpufreq", "os", "thermal", "entropy", "arp", "systemd", "netclass"}
 
 func (s *Server) telemetrySettings(ctx context.Context) telemetrySettings {
+	t, _ := s.readTelemetrySettings(ctx)
+	return t
+}
+
+// readTelemetrySettings is telemetrySettings for a caller that must not
+// take settings it could not read for telemetry being off.
+func (s *Server) readTelemetrySettings(ctx context.Context) (telemetrySettings, error) {
 	var t telemetrySettings
-	if raw, err := s.store.GetSetting(ctx, settingTelemetry); err == nil && raw != "" {
+	raw, err := s.store.GetSetting(ctx, settingTelemetry)
+	if err == nil && raw != "" {
 		_ = json.Unmarshal([]byte(raw), &t)
 	}
 	if t.Metrics.IntervalSeconds == 0 {
@@ -122,7 +130,7 @@ func (s *Server) telemetrySettings(ctx context.Context) telemetrySettings {
 		t.RemoteWrite.SecretSet = true
 	}
 	t.RemoteWrite.Secret, t.RemoteWrite.ClearSecret = "", false
-	return t
+	return t, err
 }
 
 // telemetryConfigFor is what one agent is told to collect.
@@ -132,7 +140,8 @@ func (s *Server) telemetryConfigFor(ctx context.Context, agentID string) proto.T
 	if t.Metrics.Enabled {
 		in := true
 		if len(t.Metrics.GroupIDs) > 0 {
-			in = s.telemetryMembers(ctx, t.Metrics.GroupIDs)[agentID]
+			ids, _ := s.telemetryMembers(ctx, t.Metrics.GroupIDs)
+			in = ids[agentID]
 		}
 		if in {
 			cfg.Metrics = proto.MetricsConfig{Enabled: true, IntervalSeconds: t.Metrics.IntervalSeconds, Collectors: t.Metrics.Collectors}
@@ -262,19 +271,24 @@ type telemetryEndpoint struct {
 
 // telemetryEndpoints resolves the labels of every endpoint, with group
 // memberships (computed from rules, which is not free) cached briefly
-// since this runs for every send.
-func (s *Server) telemetryEndpoints(ctx context.Context, t telemetrySettings) map[string]telemetryEndpoint {
+// since this runs for every send. An error means that the endpoints, or
+// which of them are in scope, are not known.
+func (s *Server) telemetryEndpoints(ctx context.Context, t telemetrySettings) (map[string]telemetryEndpoint, error) {
 	agents, err := s.store.ListAgents(ctx, s.staleAfter())
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var scope map[string]bool
 	if len(t.Metrics.GroupIDs) > 0 {
-		scope = s.telemetryMembers(ctx, t.Metrics.GroupIDs)
+		if scope, err = s.telemetryMembers(ctx, t.Metrics.GroupIDs); err != nil {
+			return nil, err
+		}
 	}
 	groupMembers := make([]map[string]bool, len(t.Labels.Groups))
 	for i, g := range t.Labels.Groups {
-		groupMembers[i] = s.telemetryMembers(ctx, []string{g.GroupID})
+		if groupMembers[i], err = s.telemetryMembers(ctx, []string{g.GroupID}); err != nil {
+			return nil, err
+		}
 	}
 	var guests map[string]map[string]string
 	if t.Labels.ProxmoxGuests {
@@ -305,7 +319,7 @@ func (s *Server) telemetryEndpoints(ctx context.Context, t telemetrySettings) ma
 			InScope: scope == nil || scope[a.AgentID],
 		}
 	}
-	return out
+	return out, nil
 }
 
 // telemetryProxmoxLabels maps the agent ID of each endpoint that is a
@@ -339,19 +353,23 @@ func (s *Server) telemetryProxmoxLabels(ctx context.Context) map[string]map[stri
 // telemetryMembers is agentsInGroups cached for a minute per group set. A
 // group that no longer exists has no members: its labels stop applying,
 // and a collection scope naming only deleted groups collects nothing
-// rather than turning fleet-wide.
-func (s *Server) telemetryMembers(ctx context.Context, groupIDs []string) map[string]bool {
+// rather than turning fleet-wide. An error means there is no answer, not
+// even an earlier one.
+func (s *Server) telemetryMembers(ctx context.Context, groupIDs []string) (map[string]bool, error) {
 	key := strings.Join(groupIDs, ",")
 	h := s.telemetry
 	h.mu.Lock()
 	c, ok := h.members[key]
 	h.mu.Unlock()
 	if ok && time.Since(c.at) < time.Minute {
-		return c.ids
+		return c.ids, nil
 	}
 	ids, err := s.agentsInGroups(ctx, groupIDs)
+	if err != nil && ok {
+		return c.ids, nil // keep the last answer through a passing error
+	}
 	if err != nil {
-		return c.ids // keep the last answer through a passing error
+		return nil, err
 	}
 	if ids == nil {
 		ids = map[string]bool{}
@@ -359,7 +377,7 @@ func (s *Server) telemetryMembers(ctx context.Context, groupIDs []string) map[st
 	h.mu.Lock()
 	h.members[key] = telemetryMembership{ids: ids, at: time.Now()}
 	h.mu.Unlock()
-	return ids
+	return ids, nil
 }
 
 // endpointLabels are the labels the server puts on every series of one
@@ -523,12 +541,20 @@ func (s *Server) handleEndpointMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	t := s.telemetrySettings(ctx)
+	t, err := s.readTelemetrySettings(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if !t.Scrape.Enabled {
 		http.Error(w, "endpoint metrics are not served for scraping; turn it on under Administration → Telemetry", http.StatusNotFound)
 		return
 	}
-	endpoints := s.telemetryEndpoints(ctx, t)
+	endpoints, err := s.telemetryEndpoints(ctx, t)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	h := s.telemetry
 	h.mu.Lock()
 	entries := make([]telemetryEntry, 0, len(h.latest))

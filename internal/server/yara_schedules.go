@@ -262,7 +262,10 @@ func (s *Server) runDueYaraSchedules(ctx context.Context, now time.Time) {
 // permission and management rights they hold now. An error means nothing
 // was sent.
 func (s *Server) fireYaraSchedule(ctx context.Context, y store.YaraSchedule, now time.Time) (string, error) {
-	pctx, ok := s.endpointActionPrincipal(ctx, y.CreatedBy)
+	pctx, ok, err := s.endpointActionAuthor(ctx, y.CreatedBy)
+	if err != nil {
+		return "", err
+	}
 	if !ok {
 		return "", scheduleError("its author no longer exists or is inactive; save it again under an active account")
 	}

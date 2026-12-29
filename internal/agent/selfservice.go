@@ -153,7 +153,7 @@ func (a *Agent) runSelfService(ctx context.Context, addr string) {
 			writeLocalJSON(w, map[string]any{"ok": false, "error": "bad request"})
 			return
 		}
-		body.User = localUser()
+		body.User = windowUser()
 		if problem := a.answerSurvey(context.WithoutCancel(r.Context()), body); problem != "" {
 			writeLocalJSON(w, map[string]any{"ok": false, "error": problem})
 			return
@@ -163,7 +163,7 @@ func (a *Agent) runSelfService(ctx context.Context, addr string) {
 
 	mux.HandleFunc("POST /api/update-agent", func(w http.ResponseWriter, r *http.Request) {
 		auth := a.askServer(r.Context(), proto.SelfServiceRequest{
-			Action: "update_agent", User: localUser(),
+			Action: "update_agent", User: windowUser(),
 		})
 		if !auth.OK {
 			writeLocalJSON(w, map[string]any{"ok": false,
@@ -179,7 +179,7 @@ func (a *Agent) runSelfService(ctx context.Context, addr string) {
 			writeLocalJSON(w, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		a.logger.Info("agent self-update started", "detail", out, "user", localUser())
+		a.logger.Info("agent self-update started", "detail", out, "user", windowUser())
 		writeLocalJSON(w, map[string]any{"ok": true,
 			"message": out + " — this window will disconnect for a moment while the agent restarts"})
 	})
@@ -194,7 +194,7 @@ func (a *Agent) runSelfService(ctx context.Context, addr string) {
 			return
 		}
 		reply := a.askServer(r.Context(), proto.SelfServiceRequest{
-			Action: "request", ItemID: body.ItemID, Reason: body.Reason, User: localUser(),
+			Action: "request", ItemID: body.ItemID, Reason: body.Reason, User: windowUser(),
 		})
 		writeLocalJSON(w, map[string]any{"ok": reply.OK, "message": reply.Message, "error": reply.Error})
 	})
@@ -270,11 +270,14 @@ func (a *Agent) checkInNow(ctx context.Context) {
 	}
 }
 
+// signedInUser is a variable so a test can sign somebody in.
+var signedInUser = interactiveUser
+
 // windowUser names the person the window greets: whoever is signed in at
 // the computer, falling back to the agent's own account when nobody is
 // (a server, or a login screen).
 func windowUser() string {
-	if u := interactiveUser(); u != "" {
+	if u := signedInUser(); u != "" {
 		return u
 	}
 	return localUser()
@@ -330,7 +333,7 @@ func (a *Agent) handleSelfServiceInstall(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	auth := a.askServer(r.Context(), proto.SelfServiceRequest{
-		Action: "install", ItemID: body.ItemID, User: localUser(),
+		Action: "install", ItemID: body.ItemID, User: windowUser(),
 	})
 	if auth.OK && auth.Deploy != nil {
 		if err := a.store.acceptDeploy(*auth.Deploy); err != nil {
@@ -356,7 +359,9 @@ func (a *Agent) handleSelfServiceInstall(w http.ResponseWriter, r *http.Request)
 	}
 	// Self Service installs use the agent's default budget: the server
 	// hands back a package name to run, not the package's own timeout.
-	out, err := runSoftwareCommand(r.Context(), auth.Package, 0)
+	// It runs to its end when the window is closed: a package manager
+	// killed half way leaves a broken package behind.
+	out, err := runSoftwareCommand(context.WithoutCancel(r.Context()), auth.Package, 0)
 	result := proto.SelfServiceRequest{
 		Action: "install_result", RunID: auth.RunID, OK: err == nil, Detail: out,
 	}

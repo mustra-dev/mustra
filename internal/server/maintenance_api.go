@@ -64,6 +64,10 @@ func (s *Server) refreshWindowGate(ctx context.Context) error {
 	if time.Since(g.at) < g.cacheTTL {
 		return g.lastErr
 	}
+	// The answer is kept for every caller, so a request that asked first
+	// and went away must not leave its cancellation behind as the answer.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	windows, err := s.store.ListMaintenanceWindows(ctx)
 	if err != nil {
 		g.lastErr = err

@@ -394,6 +394,9 @@ func (s *Server) handleUpdateTriage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The item has changed: its history and the ticket's answer follow
+	// whether or not the page is still open.
+	ctx = context.WithoutCancel(ctx)
 	for _, c := range changes {
 		s.triageNote(ctx, it.ID, c.kind, who, c.body, c.detail)
 	}
@@ -688,6 +691,7 @@ func (s *Server) handleTriageSync(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	ctx = context.WithoutCancel(ctx) // the ticket may have it before the page closes
 	s.syncTriageResolution(ctx, *it, auth.CurrentUser(ctx).Username, note)
 	updated, err := s.store.GetTriageItem(ctx, it.ID)
 	if err != nil || updated == nil {

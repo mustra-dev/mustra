@@ -37,6 +37,8 @@ type commandBroker struct {
 	mute map[string]bool
 	// deployVersion is what every endpoint says it supports.
 	deployVersion int
+	// received is called with every command before it is answered.
+	received func()
 }
 
 func newCommandBroker(t *testing.T) *commandBroker {
@@ -92,8 +94,11 @@ func (b *commandBroker) serve(c net.Conn) {
 			_ = json.Unmarshal(body[:n], &cmd)
 			b.mu.Lock()
 			b.sent[agentID] = append(b.sent[agentID], cmd)
-			fail, mute := b.fail[agentID], b.mute[agentID]
+			fail, mute, received := b.fail[agentID], b.mute[agentID], b.received
 			b.mu.Unlock()
+			if received != nil {
+				received()
+			}
 			if mute {
 				continue
 			}

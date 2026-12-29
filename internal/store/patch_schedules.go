@@ -274,19 +274,25 @@ type PatchJobRun struct {
 	AgentCount   int       `json:"agent_count"`
 	TriggeredBy  string    `json:"triggered_by"`
 	StartedAt    time.Time `json:"started_at"`
+	// OpenSince is when the latest of the run's unfinished jobs began, nil
+	// when none is open.
+	OpenSince *time.Time `json:"-"`
 	// NotifyOnFinish asks for one console notification when the run's last
 	// job reaches a final state (ClaimFinishedRun).
 	NotifyOnFinish bool `json:"notify_on_finish,omitempty"`
 }
+
+// runOpenSince is PatchJobRun.OpenSince of the run r.
+const runOpenSince = `(SELECT max(a.started_at) FROM agent_actions a WHERE a.run_id = r.id AND a.finished_at IS NULL)`
 
 // GetPatchJobRun loads one deployment by ID. Returns nil when there is no
 // such run.
 func (s *Store) GetPatchJobRun(ctx context.Context, id string) (*PatchJobRun, error) {
 	var r PatchJobRun
 	err := s.pool.QueryRow(ctx, `
-SELECT id, coalesce(schedule_id, ''), schedule_name, target_desc, agent_count, triggered_by, started_at
-FROM patch_job_runs WHERE id = $1`, id).Scan(&r.ID, &r.ScheduleID, &r.ScheduleName,
-		&r.TargetDesc, &r.AgentCount, &r.TriggeredBy, &r.StartedAt)
+SELECT id, coalesce(schedule_id, ''), schedule_name, target_desc, agent_count, triggered_by, started_at, `+runOpenSince+`
+FROM patch_job_runs r WHERE id = $1`, id).Scan(&r.ID, &r.ScheduleID, &r.ScheduleName,
+		&r.TargetDesc, &r.AgentCount, &r.TriggeredBy, &r.StartedAt, &r.OpenSince)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -315,7 +321,7 @@ func (s *Store) ListPatchJobRuns(ctx context.Context, limit int) ([]PatchJobRun,
 func (s *Store) ListPatchJobRunsSince(ctx context.Context, since time.Time, limit int) ([]PatchJobRun, error) {
 	window, args := historyWindow("started_at", since, limit)
 	rows, err := s.pool.Query(ctx, `
-SELECT id, coalesce(schedule_id, ''), schedule_name, target_desc, agent_count, triggered_by, started_at
+SELECT id, coalesce(schedule_id, ''), schedule_name, target_desc, agent_count, triggered_by, started_at, `+runOpenSince+`
 FROM (SELECT * FROM patch_job_runs `+window+`) r ORDER BY started_at DESC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list patch job runs: %w", err)
@@ -324,7 +330,7 @@ FROM (SELECT * FROM patch_job_runs `+window+`) r ORDER BY started_at DESC`, args
 	var out []PatchJobRun
 	for rows.Next() {
 		var r PatchJobRun
-		if err := rows.Scan(&r.ID, &r.ScheduleID, &r.ScheduleName, &r.TargetDesc, &r.AgentCount, &r.TriggeredBy, &r.StartedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.ScheduleID, &r.ScheduleName, &r.TargetDesc, &r.AgentCount, &r.TriggeredBy, &r.StartedAt, &r.OpenSince); err != nil {
 			return nil, fmt.Errorf("scan patch job run: %w", err)
 		}
 		out = append(out, r)
