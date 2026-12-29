@@ -227,9 +227,9 @@ func (s *Server) deliverEvent(ctx context.Context, in store.Integration, ev inte
 	ev.Actions = actions
 	isPath := strings.HasPrefix(link, "/") || len(actions) > 0 && strings.HasPrefix(actions[0].Link, "/")
 	if chat := in.Kind == "slack" || in.Kind == "discord" || in.Kind == "teams"; chat && isPath {
-		// Without a public URL the links are paths in the console. Slack refuses a whole
-		// message over a button with one, and elsewhere it leads nowhere,
-		// so they are written out instead.
+		// Without a public URL the links are paths in the console. Slack
+		// refuses a whole message over a button with one, and elsewhere it
+		// leads nowhere, so they are written out instead.
 		body += consolePaths(link, actions)
 		link, actions = "", nil
 	}
