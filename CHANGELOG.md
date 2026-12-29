@@ -4,7 +4,7 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.16.0 — 2026-12-29
 
 Server 1.16.0 and agents 1.11.0. Update the server first, then agents when it suits you; each item says what
 needs agent 1.11.0. An older agent scans with the YARA rules it knows, and the scan says which were left out.
