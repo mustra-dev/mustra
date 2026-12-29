@@ -47,9 +47,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Check the Self Service category column on a real Windows and macOS desktop (`endpoint-ui-testing`): it was tested in the console's preview frame only, at desktop and narrow widths, in both themes.
 - [ ] Decide whether catalog package names should be unique. Nothing prevents two packages with the same name, which is how four entries called ShareX happened; the causes of that are fixed, but the shape is still possible. Uniqueness is not obviously right — the same application from two vendors is a real case — so this is a decision, not a fix.
 
-## Device replacement
-
-
 ## Sensor examples
 
 - [ ] Expand standalone examples to typed schemas and closer built-in parity where useful. Current examples use text records and explicitly document omitted fields, agent state, and integrations; they are not exact collector copies.
@@ -65,9 +62,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] A macOS equivalent. The gap there is smaller — the agent already reaches the console user's session through `osascript`, so notifications are native — but there is no menu-bar item. A real `NSStatusItem` needs Cocoa, so cgo, so a darwin-only build path separate from the `CGO_ENABLED=0` matrix the other five targets are cross-compiled from.
 - [ ] Let the toast carry a deadline countdown that updates in place. Windows supports it, and a restart prompt that silently goes stale is the kind of thing people learn to ignore.
-
-## Scale
-
 
 ## Fleet integrations
 
