@@ -19,6 +19,8 @@ rather than a page that can drift from it.
   needed approval and were not affected.
 - **Text from endpoints cannot act in chat messages.** A crafted hostname could notify a whole channel or show a link
   under another name in Slack, Discord and Teams.
+- **The Reveal overview counts only endpoints you manage.** It showed people with management rights over some computer
+  groups the counts of all endpoints, and the hostnames of up to twelve with confirmed findings.
 - The compliance and hardware lifecycle CSV files no longer let a hostname or chassis type start a spreadsheet formula.
 
 ## 1.21.0 — 2026-12-29

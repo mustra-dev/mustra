@@ -281,7 +281,7 @@ func fullSystemDisk(goos string, disks []proto.DiskInfo) *proto.DiskInfo {
 }
 
 func (s *Server) guideReveal(ctx context.Context) ([]guideItem, error) {
-	sum, err := s.store.RevealSummary(ctx)
+	sum, err := s.store.RevealSummary(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
