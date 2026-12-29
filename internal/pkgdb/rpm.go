@@ -32,10 +32,12 @@ const (
 	rpmTagVersion    = 1001
 	rpmTagRelease    = 1002
 	rpmTagEpoch      = 1003
+	rpmTagVendor     = 1011
 	rpmTagSourceRPM  = 1044
 	rpmTagDirIndexes = 1116
 	rpmTagBasenames  = 1117
 	rpmTagDirNames   = 1118
+	rpmTagModularity = 5096
 
 	rpmTypeInt32       = 4
 	rpmTypeString      = 6
@@ -56,7 +58,7 @@ func (c *collector) rpmHeader(h []byte) error {
 		return errDamaged
 	}
 	index, data := h[8:8+count*16], h[8+count*16:8+count*16+size]
-	var name, version, release, epoch, source string
+	var name, version, release, epoch, source, vendor, module string
 	var dirIndexes []byte
 	var baseNames, dirNames []string
 	seen := map[uint32]bool{}
@@ -64,7 +66,7 @@ func (c *collector) rpmHeader(h []byte) error {
 		tag, typ := binary.BigEndian.Uint32(index), binary.BigEndian.Uint32(index[4:])
 		off, n := uint64(binary.BigEndian.Uint32(index[8:])), uint64(binary.BigEndian.Uint32(index[12:]))
 		if tag != rpmTagName && tag != rpmTagVersion && tag != rpmTagRelease && tag != rpmTagEpoch && tag != rpmTagSourceRPM &&
-			tag != rpmTagDirIndexes && tag != rpmTagBasenames && tag != rpmTagDirNames {
+			tag != rpmTagDirIndexes && tag != rpmTagBasenames && tag != rpmTagDirNames && tag != rpmTagVendor && tag != rpmTagModularity {
 			continue
 		}
 		if off > size || seen[tag] {
@@ -87,6 +89,10 @@ func (c *collector) rpmHeader(h []byte) error {
 				release = string(s)
 			case rpmTagSourceRPM:
 				source = string(s)
+			case rpmTagVendor:
+				vendor = string(s)
+			case rpmTagModularity:
+				module = ModuleStream(string(s))
 			}
 		case typ == rpmTypeInt32 && (tag == rpmTagEpoch || tag == rpmTagDirIndexes):
 			if n*4 > uint64(len(value)) {
@@ -130,11 +136,11 @@ func (c *collector) rpmHeader(h []byte) error {
 			c.own(dirNames[d] + base)
 		}
 	}
-	p := Package{Name: name, Version: version}
+	p := Package{Name: name, Version: version, Module: module, Vendor: vendor}
 	if release != "" {
 		p.Version += "-" + release
 	}
-	p.Source, p.SourceVersion = sourceRPM(source)
+	p.Source, p.SourceVersion = SourceRPM(source)
 	if epoch != "" && epoch != "0" {
 		p.Version = epoch + ":" + p.Version
 		if p.SourceVersion != "" {
@@ -147,8 +153,8 @@ func (c *collector) rpmHeader(h []byte) error {
 	return c.add(p)
 }
 
-// sourceRPM splits openssl-3.0.7-27.el9.src.rpm.
-func sourceRPM(file string) (name, version string) {
+// SourceRPM splits openssl-3.0.7-27.el9.src.rpm.
+func SourceRPM(file string) (name, version string) {
 	s, ok := strings.CutSuffix(file, ".src.rpm")
 	if !ok {
 		return "", ""

@@ -6,7 +6,15 @@ Find which endpoints have known vulnerabilities, which of those attackers are ac
 ## Before you start
 
 - Reading findings needs **See the fleet**. Scanning and deploying fixes needs **Manage patches** (`patches.manage`).
-- The operating-system scan covers **Debian, Ubuntu and Alpine** packages. On every platform, including Windows and macOS, the libraries found inside installed software (see [Components inside software](#components-inside-software)) are checked too. Windows and macOS endpoints show as *not scanned* in **Levels**; use [Threat briefings](threats.md) and [Patch endpoints](patching.md) for their operating system.
+- The operating-system scan covers the packages of these distributions:
+
+  | Distribution | Needs |
+  | --- | --- |
+  | Debian, Ubuntu, Alpine, Wolfi | Any agent |
+  | Red Hat Enterprise Linux 7 and later, Rocky Linux, AlmaLinux, SUSE Linux Enterprise 12 and later, openSUSE, Amazon Linux 2023 | Agent 1.13.0 |
+
+  Not covered: CentOS, Fedora, Oracle Linux, Amazon Linux 2, and packages from EPEL or another vendor's repository.
+- On every platform, including Windows and macOS, the libraries found inside installed software (see [Components inside software](#components-inside-software)) are checked too. Windows and macOS endpoints show as *not scanned* in **Levels**; use [Threat briefings](threats.md) and [Patch endpoints](patching.md) for their operating system.
 
 ## Run a scan
 
@@ -16,6 +24,7 @@ Find which endpoints have known vulnerabilities, which of those attackers are ac
 
 ## Read the results
 
+- **Endpoints not fully checked** are named above the list, with the reason: no source covers the distribution or release, or the agent is too old. No findings there does not mean no vulnerabilities.
 - **Vulnerabilities** lists each finding: the CVE, the package, the severity, how many endpoints have it, and two signals of real-world risk:
   - **KEV**: the U.S. CISA catalogue of vulnerabilities known to be exploited. A KEV badge means attackers use it now.
   - **EPSS**: the probability it is exploited in the next 30 days.
@@ -27,7 +36,7 @@ The count tiles above each table are filters. On **Vulnerabilities**, a severity
 
 **Refresh feeds** on **Exploitability** downloads the KEV catalogue and EPSS scores again now, instead of waiting for the next scheduled fetch.
 
-Ubuntu findings are graded by Ubuntu's own priority, which reflects how the flaw affects Ubuntu as shipped; *negligible* ones are set aside.
+Ubuntu findings are graded by Ubuntu's own priority, which reflects how the flaw affects Ubuntu as shipped; *negligible* ones are set aside. On Red Hat Enterprise Linux, findings that extended support (EUS and the like) has already fixed for that minor release are set aside too. SUSE's take the rating of the worst CVE they fix. Of several installed kernels, only the running one counts.
 
 ## Be told by email
 
@@ -43,7 +52,7 @@ Mustra can email you new findings as scans find them, and a regular report of al
    | **notice** | Medium and above, and anything not rated yet |
    | **info** | Everything |
 
-   Each scan sends at most one digest per severity level, and each finding is announced once per endpoint, and again only if it becomes more severe. The first scan after upgrading takes stock of what is already there without sending anything. An actively exploited vulnerability that [Threat briefings](threats.md) finds in the fleet is sent as well, as critical. To change the wording, see [Customize your emails](administration.md#customize-your-emails).
+   Each scan sends at most one digest per severity level, and each finding is announced once per endpoint, and again only if it becomes more severe. The first scan after upgrading takes stock of what is already there without sending anything, and so does the first one that can look up an endpoint. New findings in [container images](containers.md#find-vulnerable-software-inside-images) come in digests of their own, once per image. An actively exploited vulnerability that [Threat briefings](threats.md) finds in the fleet is sent as well, as critical. To change the wording, see [Customize your emails](administration.md#customize-your-emails).
 3. **For a regular list:** under **Reports**, add a section with the **Vulnerabilities** source and set **Deliver to** to **Email**. To keep it to the worst, filter on `severity` containing `critical`, or `kev` containing `true`.
 
 ## Fix them
@@ -63,6 +72,8 @@ Applications bring their own libraries: a Java service ships its jars, a web app
 2. Type the name in **Component**, for example `log4j-core`.
 3. Optionally narrow it: an **Ecosystem**, a **Version** range such as `<2.17.1` or `>=2.0 <2.17.1`, a computer group under **Endpoints**, or **With findings** for vulnerable ones only.
 4. Choose **Search**. Choose a row to see every endpoint and path it was found at, and its open findings.
+
+**In container images** below lists what the same search finds inside the images of running containers, with the endpoints and containers that run them. Here the images' distribution packages, such as `openssl`, are searched too. None of it is installed on the endpoint itself: choose the image to see what to do.
 
 **See one endpoint's components:** open the endpoint and choose the **Components** tab. *Part of* tells you which application, archive or virtualenv to update.
 

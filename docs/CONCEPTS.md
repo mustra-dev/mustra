@@ -351,15 +351,18 @@ An image is read once per image ID, and a container whose software was not
 changed is preferred. Users' own engines come after the host's, with smaller
 limits.
 
-The server looks the packages up by the image's distribution and release
-(Debian, Ubuntu and Alpine), and shows them per image with who runs it. They
+The server looks the packages up by the image's distribution and release, as it
+does those of endpoints, and shows them per image with who runs it. They
 never enter the endpoint's findings, counts or patch advice, because the fix is
 a newer image. An image that was cut short, or whose distribution has no
 vulnerability source, says so instead of reading as clean.
-`--no-container-image-scan` turns the reading off.
+`--no-container-image-scan` turns the reading off. New findings go to the
+integrations as those of endpoints do, once per image: an image is known by its
+names and its ID, so a rebuild under the same tag repeats nothing. The component
+search answers for images in a list of its own.
 
-**Exports.** CycloneDX 1.5 and SPDX 2.3 JSON, for one endpoint or for a
-group or the whole fleet, with OS packages included by default
+**Exports.** CycloneDX 1.5 and SPDX 2.3 JSON, for one endpoint, for one
+container image, or for a group or the whole fleet, with OS packages included by default
 (`os_packages=false` leaves them out). The CycloneDX document carries the
 open findings as `vulnerabilities`, so a scanner that reads it gets mustra's
 verdicts with it.
@@ -1585,8 +1588,9 @@ them keeps its own and is shown as needing a newer one.
 
 ## Exploitability, levels, and remediation
 
-Findings come from the packages each Debian, Ubuntu and Alpine endpoint
-reports. Their distributions file security advisories by **source
+Findings come from the packages each Linux endpoint reports: Debian,
+Ubuntu, Alpine, Red Hat Enterprise Linux, Rocky, AlmaLinux, SUSE, openSUSE,
+Amazon Linux 2023 and Wolfi. Their distributions file security advisories by **source
 package** (`openssl`, not `libssl3t64`; `glibc`, not `libc6`), so the scan
 looks each package up by the source package and version it was built from,
 and records the finding against every installed package built from it,
@@ -1606,10 +1610,28 @@ kernel (headers, `linux-libc-dev`, `bpftool`) are not matched against the
 kernel's advisories, which concern the running kernel; the kernel image
 itself is.
 
+The rpm distributions differ in how they file: Red Hat and AlmaLinux by the
+installed package, SUSE by its source, Rocky by either, and Amazon only in its
+own repository. Versions are compared as rpm does, epoch first (agents before
+1.13.0 do not report it, so their packages are not matched), and only within a
+package's own module stream: nodejs 18 does not need the fix for nodejs 20. Red
+Hat's main advisories also match a package that extended support has fixed
+under a lower version; those findings are set aside, naming the advisory.
+Of several installed kernels the running one counts. SUSE's advisories carry no
+severity here, so the worst of the CVEs they fix gives it. A package another
+vendor built is left out, because the distribution's advisories are not about
+it.
+
+**Not matched is not clean.** Each release in use is first asked about packages
+so old that every covered release has advisories for them. If there are none,
+the release is not covered, and its endpoints and images say so with the
+reason, instead of reading as free of vulnerabilities.
+
 **OS end of life.** A release its vendor no longer supports shows as
 hundreds of findings that will never be fixed for it (Ubuntu marks them
 "ignored: end of life"): a patching backlog in appearance, an OS upgrade in
-fact. Support dates for Ubuntu, Debian, Alpine and macOS come from
+fact. Support dates for Ubuntu, Debian, Alpine, Rocky, AlmaLinux,
+Amazon Linux, openSUSE Leap and macOS come from
 endoflife.date, refreshed daily and kept across restarts; the end is the
 end of security support, so a Debian release past its regular support but
 covered by Debian LTS is not flagged. Risk → Levels shows each endpoint's
@@ -1635,8 +1657,8 @@ the fleet is a Guide item, critical when it is used in ransomware.
 defines it, freshness included: the worst actionable severity from a scan
 under thirty days old; *no vulnerabilities* for a clean fresh scan; *not
 scored* when findings have no severity; *not scanned* for anything older,
-never scanned, or on a platform the scanner does not cover (it covers
-Debian, Ubuntu and Alpine packages). A level from a stale scan is a guess
+never scanned, or on a platform or release no source covers, with the
+reason. A level from a stale scan is a guess
 wearing a label, so it is not stated.
 
 **Remediation** groups findings by the package that fixes them: the

@@ -35,9 +35,9 @@ Version: 12.4+deb12u11
 func TestDpkg(t *testing.T) {
 	got, err := Dpkg([]byte(dpkgStatus), 100)
 	want := []Package{
-		{"libssl3", "3.0.17-1~deb12u2", "openssl", "3.0.17-1~deb12u2"},
-		{"libgcc-s1", "12.2.0-14+deb12u1", "gcc-12", "12.2.0-14+deb12u1"},
-		{"base-files", "12.4+deb12u11", "base-files", "12.4+deb12u11"},
+		{Name: "libssl3", Version: "3.0.17-1~deb12u2", Source: "openssl", SourceVersion: "3.0.17-1~deb12u2"},
+		{Name: "libgcc-s1", Version: "12.2.0-14+deb12u1", Source: "gcc-12", SourceVersion: "12.2.0-14+deb12u1"},
+		{Name: "base-files", Version: "12.4+deb12u11", Source: "base-files", SourceVersion: "12.4+deb12u11"},
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("%v\n%v", err, got)
@@ -62,7 +62,7 @@ func TestApk(t *testing.T) {
 	var files []string
 	got, err := Apk([]byte("P:musl\nV:1.2.5-r1\nF:lib\nR:ld-musl-x86_64.so.1\n\nP:libcrypto3\nV:3.3.7-r0\no:openssl\nF:usr/lib\nR:libcrypto.so.3\nx\n"), 10,
 		func(p string) { files = append(files, p) })
-	want := []Package{{"musl", "1.2.5-r1", "musl", "1.2.5-r1"}, {"libcrypto3", "3.3.7-r0", "openssl", "3.3.7-r0"}}
+	want := []Package{{Name: "musl", Version: "1.2.5-r1", Source: "musl", SourceVersion: "1.2.5-r1"}, {Name: "libcrypto3", Version: "3.3.7-r0", Source: "openssl", SourceVersion: "3.3.7-r0"}}
 	if err != nil || !slices.Equal(got, want) || strings.Join(files, " ") != "/lib/ld-musl-x86_64.so.1 /usr/lib/libcrypto.so.3" {
 		t.Errorf("%v %v %v", got, files, err)
 	}
@@ -248,8 +248,8 @@ func rpmDBs() map[string][]byte {
 }
 
 func TestRpm(t *testing.T) {
-	want := []Package{{"small", "1.2-3.el9", "small-src", "1.2-3.el9"}, {"large", "2:1.2-3.el9", "large-src", "2:1.2-3.el9"},
-		{"last", "1.2-3.el9", "last-src", "1.2-3.el9"}}
+	want := []Package{{Name: "small", Version: "1.2-3.el9", Source: "small-src", SourceVersion: "1.2-3.el9"}, {Name: "large", Version: "2:1.2-3.el9", Source: "large-src", SourceVersion: "2:1.2-3.el9"},
+		{Name: "last", Version: "1.2-3.el9", Source: "last-src", SourceVersion: "1.2-3.el9"}}
 	for name, db := range rpmDBs() {
 		files := map[string]bool{}
 		got, err := Rpm(db, 10, func(p string) { files[p] = true })
@@ -322,4 +322,21 @@ func FuzzText(f *testing.F) {
 		DpkgFiles(data, false, own)
 		DpkgFiles(data, true, own)
 	})
+}
+
+func TestDistributionVendor(t *testing.T) {
+	for vendor, want := range map[string]bool{"Red Hat, Inc.": true, "Rocky Enterprise Software Foundation": true, "AlmaLinux": true, "CloudLinux": true, "Amazon Linux": true,
+		"SUSE LLC <https://www.suse.com/>": true, "openSUSE": true, "Docker": false, "Fedora Project": false, "obs://build.opensuse.org/home:someone": false, "NVIDIA": false, "": false} {
+		if got := DistributionVendor(vendor); got != want {
+			t.Errorf("%q: %v", vendor, got)
+		}
+	}
+}
+
+func TestModuleStream(t *testing.T) {
+	for label, want := range map[string]string{"nodejs:18:8090020240509091909:9edba152": "nodejs:18", "": "", "nodejs": "", "::": ""} {
+		if got := ModuleStream(label); got != want {
+			t.Errorf("%q: %q, want %q", label, got, want)
+		}
+	}
 }

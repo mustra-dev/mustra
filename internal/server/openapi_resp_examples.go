@@ -2410,6 +2410,7 @@ var respExamples = map[string]string{
 	// Abridged: a CycloneDX 1.5 document. format=spdx answers SPDX 2.3.
 	"GET /api/agents/{id}/sbom/export": sbomCycloneDXExample,
 	"GET /api/sbom/export":             sbomCycloneDXExample,
+	// libexample1 is in an image, not on docker-01 itself.
 	"GET /api/sbom/components": `{
 		"summary": {
 			"endpoints": 42,
@@ -2433,7 +2434,14 @@ var respExamples = map[string]string{
 				"vulns": 4
 			}
 		],
-		"more": false
+		"more": false,
+		"image_components": [
+			{"distribution": "debian", "name": "libexample1", "version": "2.1-3", "vulns": 1, "image_ids": [41]}
+		],
+		"images": [
+			{"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"}
+		],
+		"more_image_components": false
 	}`,
 	"GET /api/sbom/components/{id}/endpoints": `{
 		"component": {
@@ -2482,6 +2490,22 @@ var respExamples = map[string]string{
 		],
 		"packages": [{"name": "libexample1", "version": "2.1-3", "source": "example", "source_version": "2.1-3"}],
 		"components": [{"ecosystem": "npm", "name": "example-parser", "version": "1.4.0", "path": "/app/node_modules/example-parser/package.json"}]
+	}`,
+	"GET /api/containers/images/{id}/sbom/export": `{
+		"bomFormat": "CycloneDX",
+		"specVersion": "1.5",
+		"serialNumber": "urn:uuid:5c1f7c0e-8a53-4d4e-9a0b-2f6f0f2f7a11",
+		"version": 1,
+		"metadata": {
+			"timestamp": "2026-12-20T08:45:00Z",
+			"tools": {"components": [{"type": "application", "name": "mustra", "version": "1.17.0"}]},
+			"component": {"type": "container", "bom-ref": "endpoint", "name": "ghcr.io/example/billing:2.3", "version": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+				"properties": [{"name": "mustra:coverage", "value": "complete"}, {"name": "mustra:platform", "value": "Debian GNU/Linux 12 (bookworm)"}, {"name": "mustra:image_name", "value": "ghcr.io/example/billing:2.3"}]}
+		},
+		"components": [
+			{"type": "library", "bom-ref": "os-package-0", "name": "libexample1", "version": "2.1-3", "purl": "pkg:deb/debian/libexample1@2.1-3?distro=debian-12", "properties": [{"name": "mustra:source", "value": "container image"}]}
+		],
+		"dependencies": [{"ref": "endpoint", "dependsOn": ["os-package-0"]}]
 	}`,
 	"GET /api/containers/registries": `{
 		"registries": [
@@ -6525,7 +6549,10 @@ var respExamples = map[string]string{
 		"agents": [
 			{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "os": "linux", "site": "dc-east", "vuln_count": 7, "critical_count": 1, "high_count": 2}
 		],
-		"suppressed": 212
+		"suppressed": 212,
+		"unmatched": [
+			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "reason": "Its installed programs are not matched: only the packages of Linux distributions are, and the libraries inside applications."}
+		]
 	}`,
 	"POST /api/risk/criticality": `{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "level": "critical"}`,
 	"GET /api/risk/exploitability": `{
@@ -6572,12 +6599,12 @@ var respExamples = map[string]string{
 		]
 	}`,
 	"POST /api/risk/intel/refresh": exploitIntelFeedsExample,
-	// The scanner covers Debian, Ubuntu and Alpine packages, so a Windows
+	// The scanner covers the packages of Linux distributions, so a Windows
 	// laptop is never scanned.
 	"GET /api/risk/levels": `{
 		"counts": {"critical": 3, "high": 8, "low": 3, "medium": 12, "no vulnerabilities": 4, "not scanned": 12},
 		"endpoints": [
-			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "os": "windows", "platform": "Microsoft Windows 11 Pro", "level": "not scanned", "reason": "platform not covered by the scanner (Debian, Ubuntu and Alpine packages only)", "supported": false, "findings": 0, "actionable": 0},
+			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "os": "windows", "platform": "Microsoft Windows 11 Pro", "level": "not scanned", "reason": "platform not covered by the scanner (Linux distribution packages only)", "supported": false, "findings": 0, "actionable": 0},
 			{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "os": "linux", "platform": "ubuntu", "level": "critical", "supported": true, "scanned_at": "2026-10-20T06:00:09Z", "findings": 31, "actionable": 7, "os_release": "Ubuntu 24.04", "os_end_of_life": "2029-05-31"},
 			{"agent_id": "agt-0c6e2a8f4b1d47e3a9c5d7f1b3e8a2c4", "hostname": "build-02", "os": "linux", "platform": "ubuntu", "level": "high", "reason": "Ubuntu 25.10 reached end of life on 2026-07-01: its vulnerabilities will not be fixed for this release. Upgrade the OS release.", "supported": true, "scanned_at": "2026-10-20T06:00:09Z", "findings": 460, "actionable": 460, "os_release": "Ubuntu 25.10", "os_end_of_life": "2026-07-01", "os_unsupported": true}
 		],

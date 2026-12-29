@@ -4,9 +4,26 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.18.0 — 2026-12-29
+
+Server 1.18.0 and agents 1.13.0. Update the server first, then agents when it suits you; each item says what
+needs agent 1.13.0. An older agent keeps working.
+`nats.conf` does not change. The server updates its database itself on start.
 
 ### Added
+- **Vulnerabilities of Red Hat Enterprise Linux, Rocky Linux, AlmaLinux, SUSE, openSUSE, Amazon Linux 2023 and
+  Wolfi/Chainguard packages**, on endpoints (agent 1.13.0, except Wolfi) and in container images. Each is matched
+  against the distribution's own advisories for its release, so a fix backported to an older version counts as fixed.
+  Fixes from Red Hat's extended support (EUS and the like) are set aside with the advisory that brought them. Packages
+  from other vendors' repositories, EPEL included, are not matched. Amazon Linux 2, CentOS, Fedora and Oracle Linux
+  are not covered. Amazon's advisories come from cdn.amazonlinux.com, asked only when something runs Amazon Linux 2023.
+- **Alerts on new vulnerabilities in container images**, through the integrations that take *New vulnerabilities* and
+  their minimum severity. Each is announced once per image, however many containers run it and also after a rebuild
+  under the same tag. The first scan after the upgrade, and the first that can look up an endpoint or image, only
+  take stock.
+- **Export an image's components** as CycloneDX or SPDX, from its details under Containers → *Software in images*.
+- **Components search inside container images.** Vulnerabilities → *Components* lists matches in images in a table of
+  their own, distribution packages included, with the images, endpoints and containers that have them.
 - **Linux memory dumps with thread registers** (agent 1.13.0). Tick *With thread registers* when collecting a
   process's memory to get a backtrace of every thread in a debugger. The process is stopped for a moment while
   they are read, and the dump says for how long. Off unless you choose it.
@@ -48,6 +65,11 @@ rather than a page that can drift from it.
   patched functions. These pages were listed, but left out.
 - **The MAC address of an IPv6 router on Windows** is reported (agent 1.13.0), so relays behind the same router are
   recognised there too.
+- **An endpoint whose distribution or release no source covers says so** instead of looking free of vulnerabilities:
+  above the Vulnerabilities list, on the endpoint's own tab and in Levels, with the reason. That includes Debian,
+  Ubuntu and Alpine releases without advisories. What is found on covered ones does not change.
+- Rocky Linux, AlmaLinux, Amazon Linux and openSUSE Leap releases past their support are marked **OS end of life**,
+  and an image of any release past its support no longer reads *None known*.
 
 ### Fixed
 - **A Windows version upgrade that was rolled back** counted as installed when Windows stopped offering it, or as

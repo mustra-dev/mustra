@@ -88,7 +88,7 @@ func TestVulnDigestsAreOnePerTierAndBounded(t *testing.T) {
 	for i := range vulnDigestRows + 5 {
 		add("a1", "CVE-H"+strings.Repeat("x", i), "warning", false, 0)
 	}
-	evs := vulnDigests(findings)
+	evs := vulnDigests(findings, digestEndpoints)
 	if len(evs) != 3 || evs[0].Severity != "critical" || evs[1].Severity != "warning" || evs[2].Severity != "info" {
 		t.Fatalf("tiers: %+v", evs)
 	}
@@ -148,7 +148,7 @@ func TestAnnounceNewVulnerabilitiesAgainstTheStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	s := &Server{store: st, logger: slog.Default()}
+	s := &Server{store: st, logger: slog.Default(), live: &liveConfig{staleAfter: time.Hour}}
 	if err := st.SetSetting(ctx, settingVulnAlertsBaselined, "", "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -228,12 +228,12 @@ func TestAnnounceNewVulnerabilitiesAgainstTheStore(t *testing.T) {
 
 func TestVulnDigestLineReadsLikeACVE(t *testing.T) {
 	f := vulnFinding{AgentVulnRow: store.AgentVulnRow{Hostname: "web", PackageName: "curl"}, EPSS: 0.004}
-	line := vulnDigestLine("DEBIAN-CVE-2026-1001", []vulnFinding{f})
+	line := vulnDigestLine("DEBIAN-CVE-2026-1001", []vulnFinding{f}, " on ")
 	if line != "- CVE-2026-1001 in curl on web" {
 		t.Errorf("line %q", line)
 	}
 	f.EPSS, f.FixedVersion = 0.42, "8.1"
-	line = vulnDigestLine("DEBIAN-CVE-2026-1001", []vulnFinding{f})
+	line = vulnDigestLine("DEBIAN-CVE-2026-1001", []vulnFinding{f}, " on ")
 	if !strings.HasSuffix(line, ": EPSS 42%, fixed in 8.1") {
 		t.Errorf("line %q", line)
 	}
