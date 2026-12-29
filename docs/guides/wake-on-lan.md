@@ -31,7 +31,7 @@ When you wake an endpoint whose card is not armed, the dialog warns you and send
 
 1. Open the endpoint's page. While it is offline, a **Wake** button is shown.
 2. Choose **Wake**. The dialog shows whether it can be woken, which online endpoints will relay the packet, and on which network. If it cannot be woken, it says why.
-3. Optionally change **Relays per endpoint** (default 2), **Count as not woken after** (default 10 minutes) and a **SecureOn password** if the network card is set to require one.
+3. Optionally change **Relays per endpoint** (default 2), **Count as not woken after** (default 10 minutes) and a **SecureOn password** if the network card is set to require one. Tick **Remember** to keep it, encrypted, for these endpoints: later wakes use it when the box is empty, and so do schedules that wake endpoints first. **Forget** removes it. Remembering needs `MUSTRA_CREDENTIAL_ENCRYPTION_KEY`.
 4. Choose **Wake 1 endpoint**. The dialog follows the result until the endpoint checks in or the time runs out.
 
 The endpoint's page then shows its last wake: who asked, when, and what happened. **Details** opens the full result.

@@ -734,6 +734,7 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/wake/runs", s.handleListWakeRuns)
 	protected.HandleFunc("GET /api/wake/runs/{id}", s.handleGetWakeRun)
 	protected.HandleFunc("GET /api/wake/settings", s.handleWakeSettings)
+	protected.Handle("DELETE /api/agents/{id}/wake-password", perm(auth.PermEndpointsWake, hf(s.handleForgetWakePassword)))
 	protected.Handle("PUT /api/wake/settings", perm(auth.PermSettingsManage, hf(s.handleWakeSettings)))
 	// Forensic evidence (evidence_api.go). Requesting, reading, downloading
 	// and deleting all need threats.collect; the storage policy is a
@@ -772,6 +773,7 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/risk/exploitability", s.handleExploitability)
 	protected.HandleFunc("GET /api/risk/levels", s.handleVulnLevels)
 	protected.HandleFunc("GET /api/risk/remediation", s.handleRemediation)
+	protected.HandleFunc("GET /api/risk/remediation/applications", s.handleRemediationApplications)
 	protected.Handle("POST /api/risk/intel/refresh", perm(auth.PermPatchesManage, hf(s.handleExploitIntelRefresh)))
 	// Signals are operator-written detection rules; authoring shares the
 	// indicators' permission, reading is open like every other report.
@@ -794,6 +796,10 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("PUT /api/hunt/rules/{id}", perm(auth.PermSettingsManage, hf(s.handleUpdateRule)))
 	protected.Handle("DELETE /api/hunt/rules/{id}", perm(auth.PermSettingsManage, hf(s.handleDeleteRule)))
 	protected.Handle("POST /api/hunt/rules/scan", perm(auth.PermSettingsManage, hf(s.handleYaraScan)))
+	protected.HandleFunc("GET /api/hunt/rule-schedules", s.handleListYaraSchedules)
+	protected.Handle("POST /api/hunt/rule-schedules", perm(auth.PermSettingsManage, hf(s.handleSaveYaraSchedule)))
+	protected.Handle("PUT /api/hunt/rule-schedules/{id}", perm(auth.PermSettingsManage, hf(s.handleSaveYaraSchedule)))
+	protected.Handle("DELETE /api/hunt/rule-schedules/{id}", perm(auth.PermSettingsManage, hf(s.handleDeleteYaraSchedule)))
 	protected.HandleFunc("GET /api/hunt/rule-scans", s.handleListYaraScans)
 	protected.Handle("POST /api/hunt/rule-scans/{id}/cancel", perm(auth.PermSettingsManage, hf(s.handleCancelYaraScan)))
 	protected.HandleFunc("GET /api/hunt/rule-findings", s.handleListRuleFindings)
@@ -978,12 +984,17 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/mdm/devices", s.handleListMDMDevices)
 	protected.HandleFunc("GET /api/mdm/devices/{id}", s.handleGetMDMDevice)
 	protected.Handle("POST /api/mdm/devices/{id}/commands", perm(auth.PermDeployManage, hf(s.handleMDMCommand)))
+	protected.Handle("POST /api/mdm/commands", perm(auth.PermDeployManage, hf(s.handleMDMBulkCommand)))
+	protected.Handle("POST /api/mdm/devices/{id}/renew-identity", perm(auth.PermDeployManage, hf(s.handleRenewMDMIdentity)))
 	protected.Handle("POST /api/mdm/devices/{id}/commands/{command}/cancel", perm(auth.PermDeployManage, hf(s.handleCancelMDMCommand)))
 	protected.Handle("DELETE /api/mdm/devices/{id}", perm(auth.PermDeployManage, hf(s.handleDeleteMDMDevice)))
 	protected.Handle("POST /api/mdm/commands/{id}/reveal-pin", perm(auth.PermRecoveryKeys, hf(s.handleRevealMDMPIN)))
 	protected.Handle("GET /api/mdm/profiles", perm(auth.PermDeployManage, hf(s.handleListMDMProfiles)))
 	protected.Handle("POST /api/mdm/profiles", perm(auth.PermDeployManage, hf(s.handleUploadMDMProfile)))
 	protected.Handle("GET /api/mdm/profiles/{id}/download", perm(auth.PermDeployManage, hf(s.handleDownloadMDMProfile)))
+	protected.Handle("PUT /api/mdm/profiles/{id}", perm(auth.PermDeployManage, hf(s.handleReplaceMDMProfile)))
+	protected.Handle("GET /api/mdm/profiles/{id}/history", perm(auth.PermDeployManage, hf(s.handleMDMProfileHistory)))
+	protected.Handle("GET /api/mdm/profiles/{id}/macs", perm(auth.PermDeployManage, hf(s.handleMDMProfileMacs)))
 	protected.Handle("DELETE /api/mdm/profiles/{id}", perm(auth.PermDeployManage, hf(s.handleDeleteMDMProfile)))
 	protected.Handle("GET /mdm", mdmPageHandler())
 

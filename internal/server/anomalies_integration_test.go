@@ -266,3 +266,69 @@ func TestAnomalyDetectionEndToEnd(t *testing.T) {
 		t.Fatalf("closed anomaly: %+v %v", closed, err)
 	}
 }
+
+// Two weeks of nights at 60% and days at 10%, on an endpoint eight hours
+// behind UTC: 60% in its afternoon is an anomaly judged against the
+// afternoon, and the same endpoint's night is not.
+func TestAnomalyJudgedByPartOfTheEndpointsDay(t *testing.T) {
+	f := newMCPFixture(t)
+	offset := -8 * 3600
+	if err := f.st.RecordFacts(f.ctx, proto.Facts{AgentID: f.agent, Timestamp: time.Now(), Hostname: f.host, OS: "linux", UTCOffsetSeconds: &offset}); err != nil {
+		t.Fatal(err)
+	}
+	local := time.FixedZone("local", offset)
+	day := time.Now().In(local).AddDate(0, 0, 1)
+	at := func(hour int) time.Time { return time.Date(day.Year(), day.Month(), day.Day(), hour, 0, 0, 0, local) }
+	normal := func(x time.Time) float64 {
+		if h := x.In(local).Hour(); h < 6 {
+			return 60
+		}
+		return 10
+	}
+	judge := func(now time.Time, hot float64) *store.Anomaly {
+		t.Helper()
+		var samples []store.AnomalySample
+		for x := now.Add(-anomaly.BaselineWindow); !x.After(now); x = x.Add(20 * time.Minute) {
+			v := normal(x)
+			if x.After(now.Add(-4 * time.Hour)) {
+				v = hot
+			}
+			samples = append(samples, store.AnomalySample{AgentID: f.agent, Metric: "cpu", At: x, Value: v})
+		}
+		if err := f.st.InsertAnomalySamples(f.ctx, samples); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.st.RollUpAnomalyHours(f.ctx, now.Add(-anomaly.BaselineWindow), now.Add(-4*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.recomputeAnomalyBaselines(f.ctx, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.detectAnomalies(f.ctx, now); err != nil {
+			t.Fatal(err)
+		}
+		open, err := f.st.ListAnomalies(f.ctx, store.AnomalyFilter{State: "open", AgentID: f.agent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(open) == 0 {
+			return nil
+		}
+		return &open[0]
+	}
+	if a := judge(at(5), 60); a != nil {
+		t.Fatalf("the endpoint's ordinary night is an anomaly: %+v", a)
+	}
+	a := judge(at(17), 60)
+	if a == nil || a.BaselinePart != "afternoon" || a.BaselineMedian != 10 {
+		t.Fatalf("the night's load in the afternoon: %+v", a)
+	}
+	r := httptest.NewRequest("GET", "/api/anomalies/"+a.ID, nil)
+	r.SetPathValue("id", a.ID)
+	w := httptest.NewRecorder()
+	f.s.handleGetAnomaly(w, r.WithContext(auth.WithUser(f.ctx, &store.User{ID: "usr-anom-admin", Username: "anom-admin", IsAdmin: true})))
+	var det anomalyDetailResponse
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &det) != nil || len(det.Parts) != 4 || det.UTCOffsetSeconds != offset || !det.Parts[2].InUse {
+		t.Fatalf("detail: %d %+v", w.Code, det.Parts)
+	}
+}

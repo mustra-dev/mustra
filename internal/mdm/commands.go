@@ -24,6 +24,13 @@ const (
 	CmdEraseDevice              = "EraseDevice"
 )
 
+// CmdRenewIdentity is mustra's own name for the InstallProfile that carries
+// a device's enrollment profile again with a new identity. It is not in
+// Commands: the profile holds a private key, so it is made while the
+// device is asking for it (internal/server/mdm_renew.go), never from a
+// caller's parameters.
+const CmdRenewIdentity = "RenewIdentity"
+
 // CommandInfo describes one request type for the server and the console.
 type CommandInfo struct {
 	RequestType string `json:"request_type"`
@@ -37,17 +44,21 @@ type CommandInfo struct {
 	NeedsPIN bool `json:"needs_pin"`
 	// Query commands only read; their responses are kept on the device.
 	Query bool `json:"query"`
+	// Bulk commands may be sent to several devices at once. It is set per
+	// command, so one added later stays one device at a time until
+	// somebody decides otherwise.
+	Bulk bool `json:"bulk"`
 }
 
 // Commands is every request type this server can send, in the order the
 // console lists them.
 var Commands = []CommandInfo{
-	{RequestType: CmdDeviceInformation, Label: "Device information", Query: true},
-	{RequestType: CmdSecurityInfo, Label: "Security information", Query: true},
-	{RequestType: CmdInstalledApplicationList, Label: "Installed applications", Query: true},
-	{RequestType: CmdProfileList, Label: "Installed profiles", Query: true},
-	{RequestType: CmdInstallProfile, Label: "Install a profile"},
-	{RequestType: CmdRemoveProfile, Label: "Remove a profile"},
+	{RequestType: CmdDeviceInformation, Label: "Device information", Query: true, Bulk: true},
+	{RequestType: CmdSecurityInfo, Label: "Security information", Query: true, Bulk: true},
+	{RequestType: CmdInstalledApplicationList, Label: "Installed applications", Query: true, Bulk: true},
+	{RequestType: CmdProfileList, Label: "Installed profiles", Query: true, Bulk: true},
+	{RequestType: CmdInstallProfile, Label: "Install a profile", Bulk: true},
+	{RequestType: CmdRemoveProfile, Label: "Remove a profile", Bulk: true},
 	{RequestType: CmdRestartDevice, Label: "Restart"},
 	{RequestType: CmdDeviceLock, Label: "Lock with a PIN", Destructive: true, NeedsPIN: true},
 	{RequestType: CmdEraseDevice, Label: "Erase", Destructive: true, NeedsPIN: true},
@@ -210,4 +221,10 @@ func BuildCommand(commandUUID, requestType string, p CommandParams, pin string) 
 		cmd["PIN"] = pin
 	}
 	return Encode(commandEnvelope{CommandUUID: commandUUID, Command: cmd})
+}
+
+// WrapInstallProfile encodes the InstallProfile command that carries
+// profile, for one the server makes itself.
+func WrapInstallProfile(commandUUID string, profile []byte) ([]byte, error) {
+	return BuildCommand(commandUUID, CmdInstallProfile, CommandParams{Profile: profile}, "")
 }

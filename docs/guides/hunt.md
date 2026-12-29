@@ -61,6 +61,15 @@ The endpoint scans at background priority (lowest CPU and disk priority on Linux
 
 A file that matches is reported with the rule, the file's SHA-256 and size, and the matched strings with their offsets (the first few, each cut short). One finding is kept per rule per file version, so a rescan of the same file counts again rather than adding rows.
 
+### Scan on a schedule
+
+1. Fill in **Scan endpoints with YARA** as above, then choose **Schedule it…**.
+2. Give it a name, and choose **Daily**, **Weekly** or **Once**. Times are UTC.
+3. Select endpoints, computer groups or both, or tick **Scan every endpoint you manage**. With none of these it cannot be saved.
+4. Choose **Save schedule**. **Scheduled scans** shows the next run and what the last one did.
+
+Each run uses the rules that are enabled at the time. It runs as whoever saved the schedule last, with the permission and management rights they have then; if they no longer have them, it does not run and you are notified. An endpoint is left out of a run when it is offline, still running the last scan from the same schedule, or outside its deployment maintenance window. A group that is deleted later is scanned nowhere, never everywhere.
+
 ### Scan files as they change
 
 Tick **Scan files when integrity monitoring sees them change** on a YARA rule. Files that change inside an endpoint's integrity watch set (see [Integrity monitoring](integrity.md)) are then scanned with every such rule, batched every 30 seconds. Files outside the watch set are not seen; use a scheduled or manual scan for those.

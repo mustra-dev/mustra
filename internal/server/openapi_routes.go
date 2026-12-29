@@ -110,6 +110,7 @@ var routeDocs = map[string]routeDoc{
 		{Name: "limit", Desc: "at most this many runs, newest first (default 100, at most 500)"},
 	}, Resp: wakeRunsResponse{}, Errors: []int{500}},
 	"GET /api/wake/runs/{id}":                 {Resp: wakeRunResponse{}, Errors: []int{404, 500}},
+	"DELETE /api/agents/{id}/wake-password":   {Status: 204, Errors: []int{500}},
 	"GET /api/wake/settings":                  {Resp: wakeSettings{}, Errors: []int{500}},
 	"PUT /api/wake/settings":                  {Body: wakeSettings{}, Resp: wakeSettings{}, Errors: []int{400, 500}},
 	"POST /api/agents/{id}/managed":           {Body: setAgentManagedRequest{}, Resp: setAgentManagedResponse{}, Errors: []int{400, 500}},
@@ -186,16 +187,16 @@ var routeDocs = map[string]routeDoc{
 
 	// backups
 	"GET /api/backups":  {Resp: listBackupsResponse{}, Errors: []int{500}},
-	"POST /api/backups": {Body: createBackupRequest{}, BodyOptional: true, Resp: BackupRecord{}, Errors: []int{500}},
+	"POST /api/backups": {Body: createBackupRequest{}, BodyOptional: true, Resp: BackupRecord{}, Errors: []int{403, 500}},
 	"POST /api/backups/restore": {Upload: []formField{{Name: "file", File: true, Desc: "a backup archive (.tar.gz), when not restoring one on the server by id"}}, BodyOptional: true,
 		Query: []queryParam{
 			{Name: "confirm", Required: true, Enum: []string{"replace-everything"}, Desc: "a restore replaces the whole database"},
 			{Name: "id", Desc: "restore this backup, already on the server, instead of an upload"},
 			flag("external", "the archive was not made by this server (administrators only)"),
 		}, Resp: RestoreResult{}, Errors: []int{400, 403, 422, 428, 500, 503}},
-	"PUT /api/backups/settings":      {Body: BackupSettings{}, Resp: BackupSettings{}, Errors: []int{400, 500}},
+	"PUT /api/backups/settings":      {Body: BackupSettings{}, Resp: BackupSettings{}, Errors: []int{400, 403, 500}},
 	"DELETE /api/backups/{id}":       {Resp: deleteBackupResponse{}, Errors: []int{404, 500}},
-	"GET /api/backups/{id}/download": {Content: "application/gzip", Errors: []int{404}},
+	"GET /api/backups/{id}/download": {Content: "application/gzip", Errors: []int{403, 404, 503}},
 
 	// branding
 	"POST /api/admin/branding": {Body: updateBrandingRequest{}, Resp: updateBrandingResponse{}, Errors: []int{400, 500}},
@@ -485,6 +486,11 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/mdm/profiles":                                {Resp: mdmProfilesResponse{}, Errors: []int{500}},
 	"POST /api/mdm/profiles":                               {Body: mdmUploadProfileRequest{}, Resp: store.MDMProfile{}, Status: 201, Errors: []int{400, 500}},
 	"GET /api/mdm/profiles/{id}/download":                  {Content: "application/x-apple-aspen-config", Errors: []int{404, 500}},
+	"POST /api/mdm/commands":                               {Body: mdmBulkRequest{}, Resp: mdmBulkResponse{}, Errors: []int{400, 404, 409, 500}},
+	"POST /api/mdm/devices/{id}/renew-identity":            {NoBody: true, Resp: mdmCommandResponse{}, Errors: []int{404, 409, 500, 503}},
+	"PUT /api/mdm/profiles/{id}":                           {Body: mdmReplaceProfileRequest{}, Resp: store.MDMProfile{}, Errors: []int{400, 404, 409, 500}},
+	"GET /api/mdm/profiles/{id}/history":                   {Resp: mdmProfileHistoryResponse{}, Errors: []int{404, 500}},
+	"GET /api/mdm/profiles/{id}/macs":                      {Resp: mdmProfileMacsResponse{}, Errors: []int{404, 500}},
 	"DELETE /api/mdm/profiles/{id}":                        {Resp: mdmDeleteResponse{}, Errors: []int{404, 500}},
 
 	// entra
@@ -563,6 +569,10 @@ var routeDocs = map[string]routeDoc{
 	"DELETE /api/hunt/rules/{id}":             {Status: 204, Errors: []int{404, 500}},
 	"POST /api/hunt/rules/scan":               {Body: yaraScanRequest{}, Resp: yaraScanResponse{}, Errors: []int{400, 500}},
 	"GET /api/hunt/rule-scans":                {Query: []queryParam{{Name: "limit", Type: "integer", Desc: "at most this many (default 100, at most 500)"}}, Resp: listYaraScansResponse{}, Errors: []int{500}},
+	"GET /api/hunt/rule-schedules":            {Resp: listYaraSchedulesResponse{}, Errors: []int{500}},
+	"POST /api/hunt/rule-schedules":           {Body: store.YaraSchedule{}, Resp: store.YaraSchedule{}, Errors: []int{400, 404, 500}},
+	"PUT /api/hunt/rule-schedules/{id}":       {Body: store.YaraSchedule{}, Resp: store.YaraSchedule{}, Errors: []int{400, 404, 500}},
+	"DELETE /api/hunt/rule-schedules/{id}":    {Status: 204, Errors: []int{404, 500}},
 	"POST /api/hunt/rule-scans/{id}/cancel":   {NoBody: true, Resp: cancelYaraScanResponse{}, Errors: []int{404, 409, 500, 502, 504}},
 	"GET /api/hunt/rule-findings":             {Query: []queryParam{{Name: "rule_id", Type: "string", Desc: "only this rule's findings"}, {Name: "limit", Type: "integer", Desc: "at most this many (default 500)"}}, Resp: listRuleFindingsResponse{}, Errors: []int{500}},
 	"POST /api/hunt/rule-findings/{id}/ack":   {Body: ackRuleFindingRequest{}, BodyOptional: true, Status: 204, Errors: []int{400, 404, 500}},
@@ -686,8 +696,8 @@ var routeDocs = map[string]routeDoc{
 
 	// playbook-triggers
 	"GET /api/playbook-triggers":         {Resp: listPlaybookTriggersResponse{}, Errors: []int{500}},
-	"POST /api/playbook-triggers":        {Body: store.PlaybookTrigger{}, Resp: store.PlaybookTrigger{}, Errors: []int{400, 404, 500}},
-	"PUT /api/playbook-triggers/{id}":    {Body: store.PlaybookTrigger{}, Resp: store.PlaybookTrigger{}, Errors: []int{400, 404, 500}},
+	"POST /api/playbook-triggers":        {Body: store.PlaybookTrigger{}, Resp: store.PlaybookTrigger{}, Errors: []int{400, 403, 404, 500}},
+	"PUT /api/playbook-triggers/{id}":    {Body: store.PlaybookTrigger{}, Resp: store.PlaybookTrigger{}, Errors: []int{400, 403, 404, 500}},
 	"DELETE /api/playbook-triggers/{id}": {Status: 204, Errors: []int{500}},
 
 	// playbooks
@@ -775,14 +785,15 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/reveal/templates":         {Resp: revealTemplatesResponse{}},
 
 	// risk
-	"GET /api/risk":                {Resp: riskSummaryResponse{}, Errors: []int{500}},
-	"POST /api/risk/criticality":   {Body: setCriticalityRequest{}, Resp: setCriticalityResponse{}, Errors: []int{400, 404, 500}},
-	"GET /api/risk/exploitability": {Resp: exploitabilityResponse{}, Errors: []int{500}},
-	"POST /api/risk/intel/refresh": {NoBody: true, Resp: exploitIntelFeeds{}},
-	"GET /api/risk/levels":         {Resp: vulnLevelsResponse{}, Errors: []int{500}},
-	"GET /api/risk/remediation":    {Resp: remediationResponse{}, Errors: []int{500}},
-	"POST /api/risk/scan":          {NoBody: true, Resp: riskScanNowResponse{}, Errors: []int{500}},
-	"GET /api/risk/scores":         {Resp: riskScoresResponse{}, Errors: []int{500}},
+	"GET /api/risk":                          {Resp: riskSummaryResponse{}, Errors: []int{500}},
+	"POST /api/risk/criticality":             {Body: setCriticalityRequest{}, Resp: setCriticalityResponse{}, Errors: []int{400, 404, 500}},
+	"GET /api/risk/exploitability":           {Resp: exploitabilityResponse{}, Errors: []int{500}},
+	"POST /api/risk/intel/refresh":           {NoBody: true, Resp: exploitIntelFeeds{}},
+	"GET /api/risk/levels":                   {Resp: vulnLevelsResponse{}, Errors: []int{500}},
+	"GET /api/risk/remediation":              {Resp: remediationResponse{}, Errors: []int{500}},
+	"GET /api/risk/remediation/applications": {Query: []queryParam{{Name: "package", Desc: "the component's name, as GET /api/risk/remediation lists it", Required: true}}, Resp: remediationApplicationsResponse{}, Errors: []int{400, 500}},
+	"POST /api/risk/scan":                    {NoBody: true, Resp: riskScanNowResponse{}, Errors: []int{500}},
+	"GET /api/risk/scores":                   {Resp: riskScoresResponse{}, Errors: []int{500}},
 
 	// roles
 	"GET /api/admin/roles":         {Resp: listRolesResponse{}, Errors: []int{500}},

@@ -11,7 +11,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Run memory and triage collection on real Windows and macOS endpoints; so far only Linux has been exercised live, and the Windows minidump path is cross-compiled only.
 - [ ] Thread registers in Linux memory dumps (`NT_PRSTATUS`), which need the process briefly stopped with ptrace.
-- [ ] Include evidence in server backups as an option; today the `evidence` volume is backed up separately or not at all.
 
 ## Containers
 
@@ -23,7 +22,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Scan container images and container filesystems; container storage is excluded today.
 - [ ] Run a live scan on real Windows and macOS endpoints (default roots, background priority, the network-drive check); only Linux was exercised end to end.
 - [ ] Recognise distribution-managed copies on macOS and Windows the way `/usr` is on Linux, so vendor-bundled runtimes are not matched upstream.
-- [ ] Report a component's upgrade advice per owner (which application to update to which version), not only the fixed library version.
 
 ## AI clients (MCP)
 
@@ -47,7 +45,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Deploy
 
 - [ ] Check the Self Service category column on a real Windows and macOS desktop (`endpoint-ui-testing`): it was tested in the console's preview frame only, at desktop and narrow widths, in both themes.
-- [ ] Let the Appearance preview show the server's own Self Service categories. It shows sample categories today, because the sample packages would have to be filed under real ones to mean anything.
 - [ ] Decide whether catalog package names should be unique. Nothing prevents two packages with the same name, which is how four entries called ShareX happened; the causes of that are fixed, but the shape is still possible. Uniqueness is not obviously right — the same application from two vendors is a real case — so this is a decision, not a fix.
 
 ## Device replacement
@@ -135,8 +132,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Self Service help requests: a "Get help" form in the Self Service window that files a
   triage item (source `self_service`, already accepted by the queue) for the endpoint it runs
   on. Needs an agent change, a durable message type and broker ACL; deferred from #89.
-- [ ] ServiceNow state changes into mustra: a ticket closed or cancelled in ServiceNow does
-  not move its item yet; the inbound API only refreshes the text and adds notes.
 - [ ] Apply to similar endpoints for patches and Enforce runs directly; today they go
   through a playbook step.
 
@@ -151,13 +146,10 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
   those logs.
 - [ ] Lower a YARA scan's I/O priority on macOS (Linux uses nice and idle I/O, Windows its
   background mode) and support `**` globs in scan paths.
-- [ ] Scheduled YARA scans (today a scan is started by hand, or by a file change inside the
-  integrity watch set).
 
 ## Anomalies
 
 - [ ] Crash and service-restart counts as metrics. Agents report no crash events (Windows Error Reporting, systemd-coredump, macOS diagnostic reports) and only the services' state now, not how often they restarted; both need agent collection and a sensor catalog entry.
-- [ ] Time-of-day baselines, so a workstation idle at night and busy by day has a band per part of the day rather than one wide band for both.
 - [ ] Use Telemetry's node_exporter series as a source where it is turned on (load, network, pressure stall), without making anomaly detection depend on it.
 
 ## SaaS Experience
@@ -178,11 +170,8 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Apps and books from Apple Business Manager (VPP): the content token, licences, `InstallApplication`.
 - [ ] Android Enterprise and ChromeOS management.
 - [ ] Bootstrap token escrow (`SetBootstrapToken`/`GetBootstrapToken`), and with it macOS software updates through this MDM rather than Fleet (`ScheduleOSUpdate`, `AvailableOSUpdates`).
-- [ ] Renew a device identity before it expires (about 13 months): an ACME or SCEP payload, or a re-enrollment command, instead of re-enrolling by hand. Show identities that expire soon.
 - [ ] The macOS user channel (`UserAuthenticate` answers 410 today) and per-user profiles.
-- [ ] Commands to groups and filters rather than one Mac at a time, for the read-only and profile commands (never for erase).
-- [ ] Profile library: per-profile change history, and showing which Macs have each profile from ProfileList.
-- [ ] Test against a real Mac and Apple's real APNs: the slice was tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
+- [ ] Test against a real Mac and Apple's real APNs, identity renewal above all: it was all tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
 - [ ] Use the Apple sandbox APNs for development push certificates (`UseDevelopmentAPNS`).
 - [ ] Rotate the MDM CA (issue identities from a new CA while the old one is still trusted).
 
@@ -213,12 +202,10 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Check the Group Policy detection on a real domain-joined Windows endpoint. Reading the firewall's state was checked on Windows Server 2025 with no policy; a policy that overrides it was tested with documented values only.
 - [ ] Windows blocks by address only: the addresses it keeps (the broker, resolvers, DHCP servers) stay reachable on every port, not only the broker's port or DNS, and link-local IPv6 (ICMPv6 neighbour discovery) stays open. Block rules override allow rules in Windows Firewall, so per-port exceptions need the block rules split by port as well as address.
 - [x] Quarantine from a finding, a playbook step, and for several endpoints at once.
-- [ ] Quarantine as an Enforce response, and a playbook trigger that runs on the endpoint a finding is about (Guide items carry no endpoint today, which is why a quarantine playbook cannot have triggers).
+- [ ] Quarantine as an Enforce response.
 ## Wake-on-LAN
 
 - [ ] IPv6-only networks where endpoints have only DHCPv6 addresses, which they report as a /128: match them on the on-link prefix from the routing table.
 - [ ] Check the readiness signal against real wired cards on Linux and Windows. macOS was checked on a real Mac; Windows only on a virtual machine, whose card answers unknown.
-- [ ] Honour **Ignore maintenance windows** on a software schedule without a rollout plan whose package has no published version. Such a run always respects windows, and skips an endpoint outside its own; with a plan it is honoured.
 - [ ] Use the default gateway, which the network sensor does not report yet, to tell apart identical private networks at different places when no site is set.
-- [ ] Remember a per-endpoint SecureOn password (sealed) instead of asking for it at each wake.
 - [ ] Tested live only on Linux with two agents on one host (packets captured on the wire); relaying from Windows and macOS agents and waking real sleeping hardware are not yet tested.

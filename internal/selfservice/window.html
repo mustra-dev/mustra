@@ -1378,6 +1378,24 @@ $('#checkin-side').addEventListener('click', e => checkIn(e.currentTarget));
 // In the console's Appearance editor this page is framed with sample data,
 // and the editor posts each change to it. Only the console's own origin is
 // listened to; the page is served from there in preview and nowhere else.
+// The server's own Self Service categories, posted by the editor.
+let previewCategories = [];
+// Made-up packages, one or more in each category so that every one shows,
+// as on an endpoint that is offered something from each. They exist only in
+// this page; under real categories they are named as examples, because a
+// product's name there would read as a package somebody filed.
+function sampleCatalog(categories){
+  const actions = [{ entitled: true }, { entitled: true, installed: true }, { can_request: true }, { entitled: true }, { pending: true }];
+  if (!categories.length) {
+    const apps = [['Zoom Workplace', 'Video meetings and team chat.'], ['Google Chrome', 'Web browser.'], ['Microsoft Visio', 'Diagrams and flowcharts. Needs a licence.'],
+      ['Adobe Acrobat Reader', 'View, print and sign PDF files.'], ['Visual Studio Code', 'Code editor.'], ['7-Zip', 'Open and create compressed archives.']];
+    return { categories: [], items: apps.map(([name, description], i) => ({ id: 'p' + i, name, description, ...actions[i % actions.length] })) };
+  }
+  const n = Math.max(6, categories.length);
+  const items = Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'Example app ' + (i + 1),
+    description: 'An example, shown only in this preview.', category_ids: [categories[i % categories.length].id], ...actions[i % actions.length] }));
+  return { categories, items };
+}
 function sampleState(){
   const ago = m => new Date(Date.now() - m * 60000).toISOString();
   return {
@@ -1385,22 +1403,7 @@ function sampleState(){
     agent_version: '0.51.0', latest_version: '0.52.0', hostname: 'FIN-LT-0142', os: 'windows',
     site: 'Headquarters', user: 'jsmith', notification: null, survey: null,
     reply: {
-      categories: [
-        { id: 'c1', name: 'Browsers', icon: 'globe' },
-        { id: 'c2', name: 'Productivity', icon: 'book' },
-        { id: 'c3', name: 'Communication', icon: 'chat' },
-        { id: 'c4', name: 'Developer tools', icon: 'terminal' },
-        { id: 'c5', name: 'Utilities', icon: 'sliders' },
-      ],
-      items: [
-        { id: 'p1', name: 'Zoom Workplace', description: 'Video meetings and team chat.', category: 'Communication', category_ids: ['c3'], entitled: true },
-        { id: 'p2', name: 'Google Chrome', description: 'Web browser.', category: 'Browsers', category_ids: ['c1'], entitled: true, installed: true },
-        { id: 'p3', name: 'Adobe Acrobat Reader', description: 'View, print and sign PDF files.', category: 'Productivity', category_ids: ['c2'], entitled: true },
-        { id: 'p4', name: '7-Zip', description: 'Open and create compressed archives.', category: 'Utilities', category_ids: ['c5'], entitled: true },
-        { id: 'p5', name: 'Microsoft Visio', description: 'Diagrams and flowcharts. Needs a licence.', category: 'Productivity', category_ids: ['c2'], can_request: true },
-        { id: 'p6', name: 'Visual Studio Code', description: 'Code editor.', category: 'Developer tools', category_ids: ['c4', 'c5'], pending: true },
-        { id: 'p7', name: 'Company VPN', description: 'Connect to the office network from anywhere.', entitled: true },
-      ],
+      ...sampleCatalog(previewCategories),
       activity: [
         { kind: 'package', summary: 'Install YubiKey Manager', status: 'running', started_at: ago(1) },
         { kind: 'patch_apply', summary: 'Apply pending patches', status: 'installing', detail: '3 of 7: 2026-10 Cumulative Update for Windows 11 Version 24H2 (KB5050001)', started_at: ago(6), by: 'Patch policy' },
@@ -1417,6 +1420,9 @@ if (PREVIEW) {
   window.addEventListener('message', ev => {
     if (ev.origin !== location.origin || !ev.data) return;
     if (ev.data.type === 'mustra-branding') { applyBranding(ev.data.branding); render(); }
+    if (ev.data.type === 'mustra-categories' && Array.isArray(ev.data.categories)) {
+      previewCategories = ev.data.categories; state = sampleState(); render();
+    }
     if (ev.data.type === 'mustra-tab' && TAB_ICONS[ev.data.tab]) show(ev.data.tab);
   });
 }

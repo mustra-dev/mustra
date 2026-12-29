@@ -109,10 +109,10 @@ func (s *Server) handleProcessEvents(ctx context.Context, batch proto.ProcessEve
 		if ev.Cmdline != "" {
 			what = ev.Name + " " + ev.Cmdline
 		}
-		if sig := s.matchSignals(ctx, batch.AgentID, "process", processFields(ev), what, max(ev.Count, 1)); sig != "" && row.MatchedIOC == "" {
+		if sig := s.matchSignals(ctx, batch.AgentID, "process", processFields(ev), what, max(ev.Count, 1), ev.At); sig != "" && row.MatchedIOC == "" {
 			row.MatchedIOC = sig
 		}
-		if rule := s.matchSigmaRules(ctx, batch.AgentID, processSigmaEvent(ev), what, max(ev.Count, 1)); rule != "" && row.MatchedIOC == "" {
+		if rule := s.matchSigmaRules(ctx, batch.AgentID, processSigmaEvent(ev), what, max(ev.Count, 1), ev.At); rule != "" && row.MatchedIOC == "" {
 			row.MatchedIOC = rule
 		}
 		rows = append(rows, row)
@@ -171,6 +171,8 @@ func (s *Server) handleProcessEvents(ctx context.Context, batch proto.ProcessEve
 			"Indicator ran: "+ioc.Name,
 			fmt.Sprintf("%s started on %s, caught at exec.", ioc.Value, hostname),
 			"/hunt#activity")
+		s.findingRaised(ctx, detectionFinding{Kind: "indicator", RuleID: ioc.ID, Name: ioc.Name, Severity: ioc.Severity,
+			AgentID: batch.AgentID, Value: ioc.Value, At: evs[len(evs)-1].At})
 	}
 	return nil
 }

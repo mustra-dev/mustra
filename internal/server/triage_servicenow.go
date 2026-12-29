@@ -7,6 +7,9 @@ package server
 // Whether it got there is recorded on the item and in its timeline, so a
 // resolution that never reached the ticket is visible and can be sent again.
 //
+// The other way, a ticket that is resolved, closed or cancelled over there
+// resolves its item here (triage_ticket_state.go).
+//
 // Nothing polls ServiceNow. Tickets arrive because a business rule or flow
 // in ServiceNow calls POST /api/triage/items with an API token; see
 // docs/guides/triage.md for that side.

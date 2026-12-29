@@ -70,6 +70,8 @@ func (s *Server) evaluateGuide(ctx context.Context) {
 		"alerts":          s.guideAlerts,
 		"anomalies":       s.guideAnomalies,
 		"saas":            s.guideSaaS,
+		"mdm":             s.guideMDM,
+		"playbooks":       s.guidePlaybookTriggers,
 	}
 	for source, eval := range evaluators {
 		items, err := eval(ctx)

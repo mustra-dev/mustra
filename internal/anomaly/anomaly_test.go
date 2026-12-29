@@ -75,11 +75,11 @@ func TestLearningIsNotAnomalous(t *testing.T) {
 	young := quiet
 	young.Hours = MinBaselineHours - 1
 	s := series(t0, 6*time.Hour, func(time.Duration) float64 { return 99 })
-	if d := Evaluate(cpu(), young, s, nil, s[len(s)-1].At); d.Action != None {
+	if d := Evaluate(cpu(), Profile{Day: young}, s, nil, s[len(s)-1].At); d.Action != None {
 		t.Fatalf("a learning endpoint was judged: %+v", d)
 	}
 	young.Hours = MinBaselineHours
-	if d := Evaluate(cpu(), young, s, nil, s[len(s)-1].At); d.Action != Start {
+	if d := Evaluate(cpu(), Profile{Day: young}, s, nil, s[len(s)-1].At); d.Action != Start {
 		t.Fatalf("a ready baseline was not judged: %+v", d)
 	}
 }
@@ -111,7 +111,7 @@ func TestOpensOnlyWhenSustained(t *testing.T) {
 		want Action
 	}{{time.Hour, None}, {2 * time.Hour, None}, {2*time.Hour + 20*time.Minute, None}, {2*time.Hour + 40*time.Minute, Start}} {
 		now := spike.Add(c.at)
-		d := Evaluate(cpu(), quiet, upTo(now), nil, now)
+		d := Evaluate(cpu(), Profile{Day: quiet}, upTo(now), nil, now)
 		if d.Action != c.want {
 			t.Fatalf("%v after the spike: action %v, want %v (%+v)", c.at, d.Action, c.want, d)
 		}
@@ -136,7 +136,7 @@ func TestSingleSpikeAndFlappingNeverOpen(t *testing.T) {
 		return 20
 	})
 	for i := 1; i <= len(s); i++ {
-		if d := Evaluate(cpu(), quiet, s[:i], nil, s[i-1].At); d.Action != None {
+		if d := Evaluate(cpu(), Profile{Day: quiet}, s[:i], nil, s[i-1].At); d.Action != None {
 			t.Fatalf("spikes opened an anomaly at %v: %+v", s[i-1].At, d)
 		}
 	}
@@ -149,7 +149,7 @@ func TestSingleSpikeAndFlappingNeverOpen(t *testing.T) {
 		return 20
 	})
 	for i := 1; i <= len(s); i++ {
-		if d := Evaluate(cpu(), quiet, s[:i], nil, s[i-1].At); d.Action != None {
+		if d := Evaluate(cpu(), Profile{Day: quiet}, s[:i], nil, s[i-1].At); d.Action != None {
 			t.Fatalf("a flapping value opened an anomaly at %v: %+v", s[i-1].At, d)
 		}
 	}
@@ -161,12 +161,12 @@ func TestClosesWithHysteresis(t *testing.T) {
 	open := &Open{Direction: High, StartedAt: t0, PeakValue: 90, PeakZ: 18.7}
 	band := cpu().Band(quiet) // hi 35, inner hi 31.25
 	hover := series(t0, 5*time.Hour, func(time.Duration) float64 { return (band.Hi + band.InnerHi) / 2 })
-	if d := Evaluate(cpu(), quiet, hover, open, hover[len(hover)-1].At); d.Action != Update {
+	if d := Evaluate(cpu(), Profile{Day: quiet}, hover, open, hover[len(hover)-1].At); d.Action != Update {
 		t.Fatalf("hovering at the edge: %+v, want it kept open", d)
 	}
 	// Nor does hovering reopen anything when nothing is open: it is inside
 	// the outer band.
-	if d := Evaluate(cpu(), quiet, hover, nil, hover[len(hover)-1].At); d.Action != None {
+	if d := Evaluate(cpu(), Profile{Day: quiet}, hover, nil, hover[len(hover)-1].At); d.Action != None {
 		t.Fatalf("hovering opened: %+v", d)
 	}
 	back := t0.Add(4 * time.Hour)
@@ -185,10 +185,10 @@ func TestClosesWithHysteresis(t *testing.T) {
 		}
 		return out
 	}
-	if d := Evaluate(cpu(), quiet, at(time.Hour), open, back.Add(time.Hour)); d.Action != Update {
+	if d := Evaluate(cpu(), Profile{Day: quiet}, at(time.Hour), open, back.Add(time.Hour)); d.Action != Update {
 		t.Fatalf("an hour after it came back (smoothed for half of it): %+v, want still open", d)
 	}
-	d := Evaluate(cpu(), quiet, at(100*time.Minute), open, back.Add(100*time.Minute))
+	d := Evaluate(cpu(), Profile{Day: quiet}, at(100*time.Minute), open, back.Add(100*time.Minute))
 	if d.Action != Close || d.NoData {
 		t.Fatalf("well after it came back: %+v, want closed", d)
 	}
@@ -200,12 +200,12 @@ func TestClosesWithHysteresis(t *testing.T) {
 func TestPeakFollowsDirection(t *testing.T) {
 	open := &Open{Direction: High, StartedAt: t0, PeakValue: 50, PeakZ: cpu().Z(quiet, 50)}
 	s := series(t0, 3*time.Hour, func(time.Duration) float64 { return 80 })
-	d := Evaluate(cpu(), quiet, s, open, s[len(s)-1].At)
+	d := Evaluate(cpu(), Profile{Day: quiet}, s, open, s[len(s)-1].At)
 	if d.Action != Update || d.PeakValue != 80 {
 		t.Fatalf("%+v, want peak raised to 80", d)
 	}
 	s = series(t0, 3*time.Hour, func(time.Duration) float64 { return 40 })
-	d = Evaluate(cpu(), quiet, s, &Open{Direction: High, StartedAt: t0, PeakValue: 80, PeakZ: cpu().Z(quiet, 80)}, s[len(s)-1].At)
+	d = Evaluate(cpu(), Profile{Day: quiet}, s, &Open{Direction: High, StartedAt: t0, PeakValue: 80, PeakZ: cpu().Z(quiet, 80)}, s[len(s)-1].At)
 	if d.Action != Update || d.PeakValue != 80 {
 		t.Fatalf("%+v, want peak kept at 80", d)
 	}
@@ -214,18 +214,18 @@ func TestPeakFollowsDirection(t *testing.T) {
 func TestStaleDataNeitherOpensNorCloses(t *testing.T) {
 	s := series(t0, 6*time.Hour, func(time.Duration) float64 { return 95 })
 	last := s[len(s)-1].At
-	if d := Evaluate(cpu(), quiet, s, nil, last.Add(3*time.Hour)); d.Action != None {
+	if d := Evaluate(cpu(), Profile{Day: quiet}, s, nil, last.Add(3*time.Hour)); d.Action != None {
 		t.Fatalf("judged old data: %+v", d)
 	}
 	open := &Open{Direction: High, StartedAt: t0, PeakValue: 95, PeakZ: 20}
-	if d := Evaluate(cpu(), quiet, s, open, last.Add(3*time.Hour)); d.Action != None {
+	if d := Evaluate(cpu(), Profile{Day: quiet}, s, open, last.Add(3*time.Hour)); d.Action != None {
 		t.Fatalf("an open anomaly changed on old data: %+v", d)
 	}
-	d := Evaluate(cpu(), quiet, s, open, last.Add(ExpireAfter+time.Minute))
+	d := Evaluate(cpu(), Profile{Day: quiet}, s, open, last.Add(ExpireAfter+time.Minute))
 	if d.Action != Close || !d.NoData || !d.At.Equal(last) {
 		t.Fatalf("a day without data: %+v, want closed for no data at the last sample", d)
 	}
-	if d := Evaluate(cpu(), quiet, nil, open, t0.Add(ExpireAfter+time.Hour)); d.Action != Close || !d.NoData {
+	if d := Evaluate(cpu(), Profile{Day: quiet}, nil, open, t0.Add(ExpireAfter+time.Hour)); d.Action != Close || !d.NoData {
 		t.Fatalf("no samples at all: %+v", d)
 	}
 }
@@ -234,16 +234,16 @@ func TestDirectionsAMetricIgnores(t *testing.T) {
 	disk, _ := Lookup("disk")
 	b := Baseline{Median: 70, MAD: 1, Hours: 200}
 	s := series(t0, 6*time.Hour, func(time.Duration) float64 { return 10 }) // a big clean-up
-	if d := Evaluate(disk, b, s, nil, s[len(s)-1].At); d.Action != None {
+	if d := Evaluate(disk, Profile{Day: b}, s, nil, s[len(s)-1].At); d.Action != None {
 		t.Fatalf("a disk emptying opened: %+v", d)
 	}
 	s = series(t0, 6*time.Hour, func(time.Duration) float64 { return 99 })
-	if d := Evaluate(disk, b, s, nil, s[len(s)-1].At); d.Action != Start || d.Direction != High {
+	if d := Evaluate(disk, Profile{Day: b}, s, nil, s[len(s)-1].At); d.Action != Start || d.Direction != High {
 		t.Fatalf("a disk filling: %+v", d)
 	}
 	// CPU falling to nothing is judged: a service that died stops using it.
 	s = series(t0, 6*time.Hour, func(time.Duration) float64 { return 0 })
-	if d := Evaluate(cpu(), Baseline{Median: 60, MAD: 3, Hours: 200}, s, nil, s[len(s)-1].At); d.Action != Start || d.Direction != Low {
+	if d := Evaluate(cpu(), Profile{Day: Baseline{Median: 60, MAD: 3, Hours: 200}}, s, nil, s[len(s)-1].At); d.Action != Start || d.Direction != Low {
 		t.Fatalf("CPU falling: %+v", d)
 	}
 }
@@ -254,7 +254,7 @@ func TestGapBreaksRun(t *testing.T) {
 	a := series(t0, 70*time.Minute, func(time.Duration) float64 { return 95 })
 	b := series(t0.Add(5*time.Hour), 70*time.Minute, func(time.Duration) float64 { return 95 })
 	s := append(a, b...)
-	if d := Evaluate(cpu(), quiet, s, nil, s[len(s)-1].At); d.Action != None {
+	if d := Evaluate(cpu(), Profile{Day: quiet}, s, nil, s[len(s)-1].At); d.Action != None {
 		t.Fatalf("two short runs either side of a gap opened: %+v", d)
 	}
 }
@@ -353,7 +353,7 @@ func TestTuning(t *testing.T) {
 		{"default, too short", Tuning{}, time.Hour, None},
 		{"shorter wait", Tuning{Sustain: 30 * time.Minute}, time.Hour, Start},
 	} {
-		if got := Evaluate(m.Tuned(c.t), b, hot(c.d, 45), nil, now); got.Action != c.want {
+		if got := Evaluate(m.Tuned(c.t), Profile{Day: b}, hot(c.d, 45), nil, now); got.Action != c.want {
 			t.Errorf("%s: action %v, want %v", c.name, got.Action, c.want)
 		}
 	}

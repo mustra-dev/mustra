@@ -26,6 +26,15 @@ type listBackupsResponse struct {
 	// Config says whether backups carry the deployment's configuration,
 	// encrypted to the operator's age keys, and why not when they don't.
 	Config backupConfigStatus `json:"config"`
+	// Evidence is what collected evidence would add to a backup now.
+	// Allowed is false for an account without threats.collect.
+	Evidence backupEvidenceStatus `json:"evidence"`
+}
+
+// backupEvidenceStatus sizes the evidence option before it is chosen.
+type backupEvidenceStatus struct {
+	Bytes   int64 `json:"bytes"`
+	Allowed bool  `json:"allowed"`
 }
 
 func (s *Server) handleListBackups(w http.ResponseWriter, r *http.Request) {
@@ -48,21 +57,33 @@ func (s *Server) handleListBackups(w http.ResponseWriter, r *http.Request) {
 		// Carried, but only as ciphertext only the holder of the age key opens.
 		excluded = nil
 	}
-	writeJSONResponse(w, listBackupsResponse{Backups: all, Settings: cfg, Excluded: excluded, Config: conf})
+	stored, err := s.store.EvidenceStoredBytes(r.Context(), "")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSONResponse(w, listBackupsResponse{Backups: all, Settings: cfg, Excluded: excluded, Config: conf,
+		Evidence: backupEvidenceStatus{Bytes: stored, Allowed: s.callerMayChange(r.Context(), auth.PermThreatsCollect)}})
 }
 
 // createBackupRequest is the body of POST /api/backups.
 type createBackupRequest struct {
 	Note                string `json:"note"`
 	IncludePackageFiles bool   `json:"include_package_files"`
+	// IncludeEvidence adds collected forensic evidence. It needs
+	// threats.collect too.
+	IncludeEvidence bool `json:"include_evidence"`
 }
 
 func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 	var body createBackupRequest
 	_ = json.NewDecoder(r.Body).Decode(&body)
 
+	if body.IncludeEvidence && !s.requireAdminOr(w, r, auth.PermThreatsCollect, "put collected evidence in a backup") {
+		return
+	}
 	u := auth.CurrentUser(r.Context())
-	rec, err := s.createBackup(r.Context(), u.Username, body.Note, body.IncludePackageFiles)
+	rec, err := s.createBackup(r.Context(), u.Username, body.Note, backupContents{PackageFiles: body.IncludePackageFiles, Evidence: body.IncludeEvidence})
 	if err != nil {
 		s.logger.Error("backup failed", "error", err)
 		s.emitCompleted("backup", "A backup failed", "failed", "warning", err.Error(), firstNonEmpty(body.Note, "manual"), "/backup", map[string]any{"by": u.Username})
@@ -73,7 +94,7 @@ func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 		firstNonEmpty(body.Note, "manual"), "/backup", map[string]any{"bytes": rec.Bytes, "id": rec.ID, "by": u.Username})
 	s.audit(r.Context(), auditEvent{
 		Action: "backup.create", Actor: u.Username, Target: rec.ID, Severity: "notice",
-		Detail: map[string]any{"bytes": rec.Bytes, "package_files": rec.IncludesPackageFiles},
+		Detail: map[string]any{"bytes": rec.Bytes, "package_files": rec.IncludesPackageFiles, "evidence_files": rec.EvidenceFiles},
 	})
 	s.pruneBackups(s.backupSettings(r.Context()).Keep)
 	writeJSONResponse(w, rec)
@@ -86,18 +107,34 @@ func (s *Server) handleDownloadBackup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
+	rec, err := readBackupRecord(path)
+	if err != nil {
+		http.Error(w, "no such backup", http.StatusNotFound)
+		return
+	}
+	if rec.EvidenceFiles > 0 && !s.requireAdminOr(w, r, auth.PermThreatsCollect, "download a backup that carries collected evidence") {
+		return
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		http.Error(w, "no such backup", http.StatusNotFound)
 		return
 	}
 	defer f.Close()
+	if rec.EvidenceFiles > 0 {
+		if err := s.recordEvidenceExport(r.Context(), path, id, auth.ClientIP(r)); err != nil {
+			s.logger.Error("evidence custody of a backup download failed", "backup", id, "error", err)
+			http.Error(w, "the chain of custody could not record this download, so it was refused", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	u := auth.CurrentUser(r.Context())
 	// Downloading a backup takes every credential-bearing row in the
 	// database off this machine, so it is audited like any other export of
 	// the whole estate.
 	s.audit(r.Context(), auditEvent{
 		Action: "backup.download", Actor: u.Username, Target: id, Severity: "notice",
+		Detail: map[string]any{"evidence_files": rec.EvidenceFiles},
 	})
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", "attachment; filename=\""+id+".tar.gz\"")
@@ -141,12 +178,17 @@ func (s *Server) handleUpdateBackupSettings(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "keep between 1 and 365 backups", http.StatusBadRequest)
 		return
 	}
+	if body.IncludeEvidence && !s.backupSettings(r.Context()).IncludeEvidence &&
+		!s.requireAdminOr(w, r, auth.PermThreatsCollect, "put collected evidence in backups") {
+		return
+	}
 	u := auth.CurrentUser(r.Context())
 	for key, value := range map[string]string{
 		settingBackupScheduleEnabled: boolText(body.Enabled),
 		settingBackupHourUTC:         fmt.Sprint(body.HourUTC),
 		settingBackupKeep:            fmt.Sprint(body.Keep),
 		settingBackupIncludePackages: boolText(body.IncludePackageFiles),
+		settingBackupIncludeEvidence: boolText(body.IncludeEvidence),
 	} {
 		if err := s.store.SetSetting(r.Context(), key, value, u.Username); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -155,7 +197,7 @@ func (s *Server) handleUpdateBackupSettings(w http.ResponseWriter, r *http.Reque
 	}
 	s.audit(r.Context(), auditEvent{
 		Action: "backup.settings", Actor: u.Username, Target: "schedule", Severity: "notice",
-		Detail: map[string]any{"enabled": body.Enabled, "hour_utc": body.HourUTC, "keep": body.Keep},
+		Detail: map[string]any{"enabled": body.Enabled, "hour_utc": body.HourUTC, "keep": body.Keep, "evidence": body.IncludeEvidence},
 	})
 	writeJSONResponse(w, body)
 }
@@ -221,7 +263,7 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		// replaced, so this row, written to the restored one, says when.
 		Detail: map[string]any{
 			"taken_at": result.Manifest.CreatedAt, "applied": true,
-			"package_files": result.PackageFiles, "requested_at": requestedAt, "external": external,
+			"package_files": result.PackageFiles, "evidence_files": result.EvidenceFiles, "warnings": result.Warnings, "requested_at": requestedAt, "external": external,
 		},
 	})
 	writeJSONResponse(w, result)

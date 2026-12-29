@@ -48,6 +48,12 @@ The request names the endpoints you saw. If the group is deleted or changes whil
 
 When you resolve an item that came from ServiceNow, mustra writes a work note on the ticket: who resolved it, your note, the endpoint, what was run on it, and a link to the item. The item says whether it arrived; if it did not, **Send it again**. mustra does not change the ticket's state, so a rule in ServiceNow can close it when the note arrives.
 
+The other way round, a ticket that is resolved, closed or cancelled in ServiceNow resolves its item, when the business rule sends the ticket's state (step 4 below). The item's timeline says the change came from the ticket.
+
+- An item somebody has moved in mustra since the ticket changed stays as it is; the timeline says why.
+- A ticket going from resolved to closed changes nothing more, so an item reopened here in between stays open.
+- A ticket reopened in ServiceNow does not reopen its item. The timeline mentions it.
+
 ### Set it up
 
 1. In ServiceNow, create an integration account with REST access that may read and write the tables your tickets live in (incident, or a request table).
@@ -71,11 +77,19 @@ When you resolve an item that came from ServiceNow, mustra writes a work note on
     title: current.getValue('short_description'),
     description: current.getValue('description'),
     hostname: current.cmdb_ci.getDisplayValue(),
-    serial: current.cmdb_ci.serial_number.toString()
+    serial: current.cmdb_ci.serial_number.toString(),
+    ticket_state: current.getValue('state'),
+    ticket_state_label: current.getDisplayValue('state'),
+    ticket_active: current.getValue('active') == '1',
+    ticket_updated_at: current.getValue('sys_updated_on')   // UTC
   }));
   r.executeAsync();
 })(current, previous);
 ```
+
+A rule that sends none of the four `ticket_` lines keeps working; add them for the item to follow the ticket.
+
+mustra reads the state's label first (Resolved, Closed, Closed Complete, Canceled and so on), so an instance with its own state numbers needs no setting. When the label is in another language or a name of your own, the ticket counts as closed once it is no longer active. To say it outright, send `ticket_state_label: 'Resolved'` from the rule for the states you mean.
 
 `external_ref` must be the record's sys_id. When more than one ServiceNow integration is enabled, add `integration_id` with the one resolutions go through.
 

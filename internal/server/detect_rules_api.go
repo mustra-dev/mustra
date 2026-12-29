@@ -532,24 +532,38 @@ type yaraScanResponse struct {
 	Scans      []store.YaraScan `json:"scans"`
 }
 
+var errNoScanPaths = httpError{http.StatusBadRequest, "name at least one path, directory or glob to scan"}
+
+// yaraScanPaths checks the paths of a scan started by hand or on a schedule.
+func yaraScanPaths(in []string) ([]string, error) {
+	paths := []string{}
+	for _, p := range in {
+		if p = strings.TrimSpace(p); p != "" {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		return nil, errNoScanPaths
+	}
+	if len(paths) > 100 {
+		return nil, httpError{http.StatusBadRequest, "at most 100 paths per scan"}
+	}
+	return paths, nil
+}
+
 func (s *Server) handleYaraScan(w http.ResponseWriter, r *http.Request) {
 	var req yaraScanRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
-	paths := []string{}
-	for _, p := range req.Paths {
-		if p = strings.TrimSpace(p); p != "" {
-			paths = append(paths, p)
-		}
-	}
-	if len(paths) == 0 {
-		http.Error(w, "name at least one path, directory or glob to scan", http.StatusBadRequest)
+	if len(req.Paths) == 0 {
+		http.Error(w, errNoScanPaths.Error(), http.StatusBadRequest)
 		return
 	}
-	if len(paths) > 100 {
-		http.Error(w, "at most 100 paths per scan", http.StatusBadRequest)
+	paths, err := yaraScanPaths(req.Paths)
+	if err != nil {
+		writeHTTPError(w, err)
 		return
 	}
 	specs, err := s.yaraSpecs(r.Context(), req.RuleIDs, false)
@@ -598,20 +612,25 @@ func (s *Server) handleYaraScan(w http.ResponseWriter, r *http.Request) {
 	// having even if no endpoint answers.
 	s.audit(r.Context(), auditEvent{Action: "hunt.yara.scan", Actor: who, Target: strconv.Itoa(len(targets)) + " endpoint(s)",
 		Severity: "notice", Detail: map[string]any{"agent_ids": targets, "paths": paths, "rules": names}})
-	ctx := context.WithoutCancel(r.Context())
+	writeJSONResponse(w, s.fanOutYaraScan(context.WithoutCancel(r.Context()), targets, who, "", proto.YaraScanJob{
+		Rules: specs, Paths: paths, Exclude: req.Exclude, MaxFileBytes: req.MaxFileBytes, TimeBudgetSeconds: budget, Origin: "manual"}))
+}
+
+// fanOutYaraScan sends the same scan to every target, a few at a time, and
+// waits for each endpoint's immediate answer.
+func (s *Server) fanOutYaraScan(ctx context.Context, targets []string, who, scheduleID string, job proto.YaraScanJob) yaraScanResponse {
 	resp := yaraScanResponse{Scans: make([]store.YaraScan, 0, len(targets))}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 16)
 	for _, id := range targets {
-		job := proto.YaraScanJob{ScanID: idgen.New("yscan-"), Rules: specs, Paths: paths, Exclude: req.Exclude,
-			MaxFileBytes: req.MaxFileBytes, TimeBudgetSeconds: budget, Origin: "manual"}
+		job.ScanID = idgen.New("yscan-")
 		wg.Add(1)
-		go func(id string) {
+		go func(id string, job proto.YaraScanJob) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			sc := s.dispatchYaraScan(ctx, id, who, job)
+			sc := s.dispatchYaraScan(ctx, id, who, scheduleID, job)
 			sc.Hostname = s.hostnameFor(ctx, id)
 			mu.Lock()
 			defer mu.Unlock()
@@ -621,11 +640,11 @@ func (s *Server) handleYaraScan(w http.ResponseWriter, r *http.Request) {
 				resp.Dispatched++
 			}
 			resp.Scans = append(resp.Scans, sc)
-		}(id)
+		}(id, job)
 	}
 	wg.Wait()
 	sort.Slice(resp.Scans, func(i, j int) bool { return resp.Scans[i].Hostname < resp.Scans[j].Hostname })
-	writeJSONResponse(w, resp)
+	return resp
 }
 
 // listYaraScansResponse is what GET /api/hunt/rule-scans answers.

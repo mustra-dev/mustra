@@ -565,6 +565,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go s.huntLoop(ctx)
 	go s.evidenceRetentionLoop(ctx)
 	go s.yaraOnChangeLoop(ctx)
+	go s.yaraScheduleLoop(ctx)
 	go s.enforceLoop(ctx)
 	go s.rolloutLoop(ctx)
 	go s.osLifecycleLoop(ctx)

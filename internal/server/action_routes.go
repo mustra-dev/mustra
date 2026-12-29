@@ -81,15 +81,20 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// erasing are also always parked for a second person.
 		"POST /api/mdm/devices/{id}/commands": {Module: "mdm", Resolve: resolveMDMDevice},
 		"DELETE /api/mdm/devices/{id}":        {Resolve: resolveMDMDevice},
-		"POST /api/sensors/custom/test":       {Module: "deploy", Resolve: bodyAgentsOrFleet([]string{"agent_id"}, nil, false)},
+		// Read-only and profile commands to several Macs, never the fleet:
+		// each linked endpoint is checked as if it were named on its own.
+		"POST /api/mdm/commands":                    {Module: "mdm", Resolve: resolveMDMBulk},
+		"POST /api/mdm/devices/{id}/renew-identity": {Module: "mdm", Resolve: resolveMDMDevice},
+		"POST /api/sensors/custom/test":             {Module: "deploy", Resolve: bodyAgentsOrFleet([]string{"agent_id"}, nil, false)},
 		// The endpoint's own record and settings: management rights only.
 		"POST /api/agents/{id}/sensor-interval": {Resolve: pathAgent("id")},
 		// Reimaging erases the endpoint: exactly the one in the URL, and the
 		// handler always parks it for approval (provisioning_reimage.go).
-		"POST /api/agents/{id}/reimage":   {Module: "provisioning", Resolve: resolveReimage},
-		"DELETE /api/agents/{id}":         {Resolve: pathAgent("id")},
-		"POST /api/agents/{id}/managed":   {Resolve: pathAgent("id")},
-		"PUT /api/agents/{id}/attributes": {Resolve: pathAgent("id")},
+		"POST /api/agents/{id}/reimage":         {Module: "provisioning", Resolve: resolveReimage},
+		"DELETE /api/agents/{id}":               {Resolve: pathAgent("id")},
+		"POST /api/agents/{id}/managed":         {Resolve: pathAgent("id")},
+		"PUT /api/agents/{id}/attributes":       {Resolve: pathAgent("id")},
+		"DELETE /api/agents/{id}/wake-password": {Resolve: pathAgent("id")},
 		// Revoking a credential cuts the endpoint off the bus until it is
 		// re-enrolled, and criticality reweights its risk for everyone: both
 		// are acts on that endpoint, so both stay inside management rights.
@@ -164,12 +169,14 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"PUT /api/reveal/rule-sets/{id}": {Module: "reveal", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
 		// A YARA rule saved to scan on file change runs unattended on
 		// every endpoint that reports one (resolveRuleSave).
-		"POST /api/hunt/rules/import":    {Resolve: definition(resolveRuleSave)},
-		"PUT /api/hunt/rules/{id}":       {Resolve: definition(resolveRuleSave)},
-		"POST /api/sensors/custom":       {Resolve: definition(fleetOnly)},
-		"PUT /api/sensors/custom/{id}":   {Resolve: definition(fleetOnly)},
-		"POST /api/clients/profiles":     {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
-		"PUT /api/clients/profiles/{id}": {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"POST /api/hunt/rules/import":       {Resolve: definition(resolveRuleSave)},
+		"PUT /api/hunt/rules/{id}":          {Resolve: definition(resolveRuleSave)},
+		"POST /api/hunt/rule-schedules":     {Resolve: definition(resolveYaraScheduleSave)},
+		"PUT /api/hunt/rule-schedules/{id}": {Resolve: definition(resolveYaraScheduleSave)},
+		"POST /api/sensors/custom":          {Resolve: definition(fleetOnly)},
+		"PUT /api/sensors/custom/{id}":      {Resolve: definition(fleetOnly)},
+		"POST /api/clients/profiles":        {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"PUT /api/clients/profiles/{id}":    {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
 
 		// --- device replacement -------------------------------------------
 		// Exactly one target, the new endpoint, and one approval for the

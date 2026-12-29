@@ -48,7 +48,12 @@ type wakeRequest struct {
 	WaitMinutes int `json:"wait_minutes"`
 	// SecureOn is an optional six-byte SecureOn password, as
 	// aa:bb:cc:dd:ee:ff, for network cards configured to require one.
+	// Left out, an endpoint's remembered password is used, if it has one.
 	SecureOn string `json:"secure_on"`
+	// RememberSecureOn keeps the password, sealed, for these endpoints'
+	// later wakes, scheduled ones included. It needs the credential
+	// encryption key to be set. Ignored by a preview.
+	RememberSecureOn bool `json:"remember_secure_on"`
 }
 
 // wakePlanRelay is a relay in a preview.
@@ -79,12 +84,18 @@ type wakePreviewTarget struct {
 	// a magic packet, as its agent last reported: yes, no or unknown. "no"
 	// is a warning; the endpoint is woken all the same.
 	WakeReady string `json:"wake_ready"`
+	// SecureOnSaved is true when the endpoint's SecureOn password is
+	// remembered.
+	SecureOnSaved bool `json:"secure_on_saved"`
 }
 
 // wakePreviewResponse is what POST /api/wake/preview answers.
 type wakePreviewResponse struct {
 	Targets        []wakePreviewTarget `json:"targets"`
 	ServerFallback bool                `json:"server_fallback"`
+	// CanRemember is false when there is no credential encryption key to
+	// seal a SecureOn password with.
+	CanRemember bool `json:"can_remember"`
 }
 
 // wakeRunResponse is a run with its targets: what POST /api/wake and
@@ -283,12 +294,18 @@ func (s *Server) handleWakePreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	saved, err := s.store.WakePasswords(r.Context(), ids)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	fallback := s.wakeServerFallback(r.Context())
-	out := wakePreviewResponse{Targets: make([]wakePreviewTarget, 0, len(plan)), ServerFallback: fallback}
+	out := wakePreviewResponse{Targets: make([]wakePreviewTarget, 0, len(plan)), ServerFallback: fallback, CanRemember: s.vault != nil}
 	for _, p := range plan {
 		t := wakePreviewTarget{AgentID: p.AgentID, Hostname: p.Hostname, Status: p.Status, Reason: p.Reason,
 			MACs: nonNilStringSlice(p.MACs), Subnets: nonNilStringSlice(p.Subnets), Relays: []wakePlanRelay{},
 			WakeReady: firstNonEmptyString(p.WakeReady, proto.WakeArmedUnknown)}
+		t.SecureOnSaved = saved[p.AgentID] != ""
 		for i, c := range p.Candidates {
 			if i == req.RelaysPerTarget {
 				break
@@ -306,6 +323,20 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 	req, ids, ok := s.readWakeRequest(w, r)
 	if !ok {
 		return
+	}
+	if req.RememberSecureOn {
+		if req.SecureOn == "" {
+			http.Error(w, "enter the SecureOn password to remember", http.StatusBadRequest)
+			return
+		}
+		if s.vault == nil {
+			http.Error(w, "a password can only be remembered with a credential encryption key (MUSTRA_CREDENTIAL_ENCRYPTION_KEY)", http.StatusBadRequest)
+			return
+		}
+		if err := s.rememberWakePassword(r.Context(), ids, req.SecureOn); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	who := auth.CurrentUser(r.Context()).Username
 	source := "console"
@@ -343,7 +374,7 @@ func (s *Server) wake(ctx context.Context, who, source string, ids []string, req
 	s.audit(ctx, auditEvent{Action: "endpoint.wake", Actor: who, Target: run.Summary,
 		Detail: map[string]any{"run_id": run.ID, "targets": len(plan), "with_relays": ready,
 			"relays_per_target": req.RelaysPerTarget, "wait_minutes": req.WaitMinutes,
-			"secure_on": req.SecureOn != "", "source": source, "agent_ids": ids}})
+			"secure_on": req.SecureOn != "", "secure_on_remembered": req.RememberSecureOn, "source": source, "agent_ids": ids}})
 
 	targets := s.dispatchWake(ctx, plan, req)
 	now := time.Now().UTC()
@@ -381,6 +412,7 @@ func (s *Server) dispatchWake(ctx context.Context, plan []wakePlanTarget, req wa
 			MACs: p.MACs, Subnets: p.Subnets, Relays: []store.WakeRelayUse{},
 			WakeReady: firstNonEmptyString(p.WakeReady, proto.WakeArmedUnknown)}
 	}
+	secure := s.wakePasswords(ctx, plan, req.SecureOn)
 	// Two rounds: the first asks relays_per_target relays per target; the
 	// second asks as many again for targets with no successful send,
 	// covering relays too old to know the command or briefly unreachable.
@@ -398,7 +430,7 @@ func (s *Server) dispatchWake(ctx context.Context, plan []wakePlanTarget, req wa
 		if len(batch) == 0 {
 			break
 		}
-		for _, r := range s.sendWakeBatch(ctx, batch, req.SecureOn) {
+		for _, r := range s.sendWakeBatch(ctx, batch, secure) {
 			out[r.target].Relays = append(out[r.target].Relays, r.use)
 			if r.use.Sent > 0 {
 				sentOK[r.target]++
@@ -415,7 +447,7 @@ func (s *Server) dispatchWake(ctx context.Context, plan []wakePlanTarget, req wa
 			continue
 		}
 		if fallback && len(p.Wakeable) > 0 {
-			use := s.serverWake(p.Wakeable, req.SecureOn)
+			use := s.serverWake(p.Wakeable, secure[i])
 			out[i].Relays = append(out[i].Relays, use...)
 			for _, u := range use {
 				if u.Sent > 0 {
@@ -448,7 +480,7 @@ type wakeSendResult struct {
 
 // sendWakeBatch groups assignments by relay into wake_on_lan commands and
 // sends them in parallel, a few at a time.
-func (s *Server) sendWakeBatch(ctx context.Context, batch []wakeAssignment, secureOn string) []wakeSendResult {
+func (s *Server) sendWakeBatch(ctx context.Context, batch []wakeAssignment, secure []string) []wakeSendResult {
 	type relayJob struct {
 		relay wakeCandidate
 		items []wakeAssignment
@@ -509,7 +541,7 @@ func (s *Server) sendWakeBatch(ctx context.Context, batch []wakeAssignment, secu
 		}
 		for _, it := range j.items {
 			for _, t := range it.relay.Targets {
-				t.SecureOn = secureOn
+				t.SecureOn = secure[it.target]
 				cmdTargets = append(cmdTargets, t)
 				owners = append(owners, it.target)
 				if len(cmdTargets) == proto.WakeMaxTargets {

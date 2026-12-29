@@ -1,7 +1,8 @@
 package server
 
 // Apple MDM in the console: enrolled devices, their command queues and
-// history, the profile library, and the page. Reading devices is open to
+// history, and the page (the profile library is mdm_profiles_api.go, a
+// command to several Macs mdm_bulk.go). Reading devices is open to
 // anyone who can see the fleet; sending a command is deploy.manage and
 // goes through the endpoint-action gate (module "mdm") like every other
 // act on an endpoint. Locking and erasing a Mac additionally always wait
@@ -9,9 +10,6 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -53,6 +51,9 @@ func (s *Server) mdmEnqueue(ctx context.Context, dev *store.MDMDevice, requestTy
 	params, _ := json.Marshal(p)
 	c := store.MDMCommand{UUID: uuid, UDID: dev.UDID, RequestType: requestType, Params: params, ProfileID: profileID,
 		Payload: payload, RequestedBy: requestedBy, ApprovalID: approvalID}
+	if len(p.Profile) > 0 {
+		c.ProfileSHA256 = profileSHA256(p.Profile)
+	}
 	if pin != "" {
 		sealedPayload, err := s.mdmSeal(mdmPayloadAAD(uuid), string(payload))
 		if err != nil {
@@ -116,6 +117,7 @@ func (s *Server) mdmLoop(ctx context.Context) {
 		if n, err := s.store.ExpireMDMCommands(ctx, mdmCommandMaxAge); err == nil && n > 0 {
 			s.logger.Info("apple mdm: commands expired unanswered", "count", n)
 		}
+		s.mdmRenewDue(ctx)
 		// A device that missed its push (asleep, offline) is pushed again,
 		// at most every four hours, while something waits for it.
 		if udids, err := s.store.MDMDevicesToPush(ctx, time.Now().Add(-4*time.Hour)); err == nil {
@@ -220,6 +222,8 @@ type mdmParkedResponse struct {
 	Message          string    `json:"message"`
 }
 
+const mdmUnlinkedOutOfScope = "this Mac is not linked to a mustra endpoint, so it is in none of the computer groups your management rights cover"
+
 // resolveMDMDevice is the gate's view of an MDM command: the endpoint the
 // Mac is linked to. A Mac with no mustra agent belongs to no computer
 // group, so somebody whose management rights are limited to groups may
@@ -242,7 +246,18 @@ func resolveMDMDevice(s *Server, r *http.Request, _ []byte) (endpointAction, err
 		return endpointAction{}, err
 	}
 	if scope != nil {
-		return endpointAction{}, httpError{http.StatusForbidden, "this Mac is not linked to a mustra endpoint, so it is in none of the computer groups your management rights cover"}
+		return endpointAction{}, httpError{http.StatusForbidden, mdmUnlinkedOutOfScope}
+	}
+	// The gate checks the module's action group by endpoint, and here there
+	// is none to check. Forgetting a record reaches no Mac, so it is exempt.
+	if r.Method != http.MethodDelete {
+		ceiling, err := s.actionCeiling(r.Context(), "mdm")
+		if err != nil {
+			return endpointAction{}, err
+		}
+		if ceiling != nil {
+			return endpointAction{}, httpError{http.StatusForbidden, "this Mac is not linked to a mustra endpoint, so it is outside the mdm action group"}
+		}
 	}
 	return endpointAction{Summary: summary}, nil
 }
@@ -283,30 +298,9 @@ func (s *Server) handleMDMCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	p := mdm.CommandParams{Identifier: strings.TrimSpace(req.Identifier), Message: strings.TrimSpace(req.Message),
 		PhoneNumber: strings.TrimSpace(req.PhoneNumber), NotifyUser: req.NotifyUser}
-	profileName := ""
-	if req.ProfileID != "" {
-		if req.RequestType != mdm.CmdInstallProfile && req.RequestType != mdm.CmdRemoveProfile {
-			http.Error(w, "only InstallProfile and RemoveProfile take a profile_id", http.StatusBadRequest)
-			return
-		}
-		prof, err := s.store.GetMDMProfile(ctx, req.ProfileID)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if prof == nil {
-			http.Error(w, "no such profile in the library", http.StatusNotFound)
-			return
-		}
-		profileName = prof.Name
-		if req.RequestType == mdm.CmdInstallProfile {
-			p.Profile = prof.Content
-		} else if p.Identifier == "" {
-			p.Identifier = prof.Identifier
-		}
-	}
-	if err := p.Validate(req.RequestType); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	profileName, err := s.mdmProfileParams(ctx, req.RequestType, req.ProfileID, &p)
+	if err != nil {
+		writeHTTPError(w, err)
 		return
 	}
 	if req.RequestType == mdm.CmdEraseDevice {
@@ -344,6 +338,45 @@ func (s *Server) handleMDMCommand(w http.ResponseWriter, r *http.Request) {
 		msg += " Its PIN can be read on the device's page by someone with enforce.recovery_keys."
 	}
 	writeJSONResponse(w, mdmCommandResponse{Command: *cmd, Message: msg})
+}
+
+// mdmProfileParams fills in the parameters a library profile gives a
+// command, checks them all, and returns the profile's library name.
+func (s *Server) mdmProfileParams(ctx context.Context, requestType, profileID string, p *mdm.CommandParams) (string, error) {
+	name := ""
+	if profileID != "" {
+		if requestType != mdm.CmdInstallProfile && requestType != mdm.CmdRemoveProfile {
+			return "", httpError{http.StatusBadRequest, "only InstallProfile and RemoveProfile take a profile_id"}
+		}
+		prof, err := s.store.GetMDMProfile(ctx, profileID)
+		if err != nil {
+			return "", err
+		}
+		if prof == nil {
+			return "", httpError{http.StatusNotFound, "no such profile in the library"}
+		}
+		name = prof.Name
+		if requestType == mdm.CmdInstallProfile {
+			// Whoever approved the request agreed to the profile as it was
+			// then; a version uploaded since is another request.
+			if id, replaying := approvalGranted(ctx); replaying && prof.UpdatedAt != nil {
+				ar, err := s.store.GetApprovalRequest(ctx, id)
+				if err != nil {
+					return "", err
+				}
+				if ar == nil || prof.UpdatedAt.After(ar.RequestedAt) {
+					return "", httpError{http.StatusConflict, "the profile was changed after approval was asked for; ask again"}
+				}
+			}
+			p.Profile = prof.Content
+		} else if p.Identifier == "" {
+			p.Identifier = prof.Identifier
+		}
+	}
+	if err := p.Validate(requestType); err != nil {
+		return "", httpError{http.StatusBadRequest, err.Error()}
+	}
+	return name, nil
 }
 
 // mdmApprovalPolicyID names the built-in rule on approval requests: lock
@@ -479,114 +512,6 @@ func (s *Server) handleDeleteMDMDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(ctx, auditEvent{Action: "mdm.device_deleted", Actor: auth.CurrentUser(ctx).Username, Target: mdmDeviceLabel(dev), AgentID: dev.AgentID,
 		Severity: "warning", Detail: map[string]any{"udid": dev.UDID, "was_enrolled": dev.Enrolled}})
-	writeJSONResponse(w, mdmDeleteResponse{Deleted: true})
-}
-
-// --- profile library --------------------------------------------------------
-
-// mdmProfilesResponse is what GET /api/mdm/profiles answers.
-type mdmProfilesResponse struct {
-	Profiles []store.MDMProfile `json:"profiles"`
-}
-
-// GET /api/mdm/profiles
-func (s *Server) handleListMDMProfiles(w http.ResponseWriter, r *http.Request) {
-	ps, err := s.store.ListMDMProfiles(r.Context())
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	writeJSONResponse(w, mdmProfilesResponse{Profiles: ps})
-}
-
-// mdmUploadProfileRequest is the body of POST /api/mdm/profiles.
-type mdmUploadProfileRequest struct {
-	// Name is the library's name for it; the profile's own display name
-	// when empty.
-	Name string `json:"name"`
-	// Content is the .mobileconfig, signed or not, base64.
-	Content string `json:"content" api:"required"`
-}
-
-// POST /api/mdm/profiles
-func (s *Server) handleUploadMDMProfile(w http.ResponseWriter, r *http.Request) {
-	var req mdmUploadProfileRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2*mdm.MaxProfileBytes)).Decode(&req); err != nil {
-		http.Error(w, "invalid JSON body", http.StatusBadRequest)
-		return
-	}
-	if strings.TrimSpace(req.Content) == "" {
-		http.Error(w, "content is required", http.StatusBadRequest)
-		return
-	}
-	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.Content))
-	if err != nil {
-		http.Error(w, "content is not base64", http.StatusBadRequest)
-		return
-	}
-	info, err := mdm.ParseProfile(data)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	name := strings.TrimSpace(firstNonEmptyString(req.Name, info.DisplayName))
-	if len(name) > 200 {
-		http.Error(w, "the name is limited to 200 characters", http.StatusBadRequest)
-		return
-	}
-	sum := sha256.Sum256(data)
-	ctx := r.Context()
-	p := store.MDMProfile{ID: newID("mdmp-"), Name: name, Identifier: info.Identifier, DisplayName: info.DisplayName,
-		Description: info.Description, Organization: info.Organization, PayloadTypes: info.PayloadTypes, Signed: info.Signed,
-		Content: data, SHA256: hex.EncodeToString(sum[:]), Size: len(data), CreatedBy: auth.CurrentUser(ctx).Username, CreatedAt: time.Now()}
-	if err := s.store.CreateMDMProfile(ctx, p); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	s.audit(ctx, auditEvent{Action: "mdm.profile_added", Actor: p.CreatedBy, Target: p.Name, Severity: "notice",
-		Detail: map[string]any{"id": p.ID, "identifier": p.Identifier, "payload_types": p.PayloadTypes, "sha256": p.SHA256}})
-	w.WriteHeader(http.StatusCreated)
-	writeJSONResponse(w, p)
-}
-
-// GET /api/mdm/profiles/{id}/download
-func (s *Server) handleDownloadMDMProfile(w http.ResponseWriter, r *http.Request) {
-	p, err := s.store.GetMDMProfile(r.Context(), r.PathValue("id"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if p == nil {
-		http.Error(w, "no such profile", http.StatusNotFound)
-		return
-	}
-	w.Header().Set("Content-Type", "application/x-apple-aspen-config")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+mdmSafeFilename(p.Identifier)+`.mobileconfig"`)
-	_, _ = w.Write(p.Content)
-}
-
-func mdmSafeFilename(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '.' || r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
-			return r
-		}
-		return '_'
-	}, s)
-}
-
-// DELETE /api/mdm/profiles/{id}
-func (s *Server) handleDeleteMDMProfile(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	ok, err := s.store.DeleteMDMProfile(ctx, r.PathValue("id"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if !ok {
-		http.Error(w, "no such profile", http.StatusNotFound)
-		return
-	}
-	s.audit(ctx, auditEvent{Action: "mdm.profile_deleted", Actor: auth.CurrentUser(ctx).Username, Target: r.PathValue("id"), Severity: "notice"})
 	writeJSONResponse(w, mdmDeleteResponse{Deleted: true})
 }
 

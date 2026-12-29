@@ -2430,6 +2430,7 @@ details.dd-output summary { cursor: pointer; color: var(--accent); font-size: 12
   display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 13.5px; color: var(--text); cursor: pointer;
 }
 .form-grid.top { align-items: start; }
+.form-grid[hidden] { display: none; }
 .form-grid textarea { width: 100%; padding: 8px 10px; border-radius: var(--radius-md); border: 1px solid var(--border-input);
   background: var(--input-bg); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
 .form-grid .field > .hint { font-size: var(--fs-meta); color: var(--text-muted); }

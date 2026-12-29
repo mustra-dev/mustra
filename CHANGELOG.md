@@ -4,6 +4,57 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.14.0 — 2026-12-29
+
+Server 1.14.0; agents stay on 1.9.0, and no agent update is needed. The server updates its database
+itself on start. To let ServiceNow tickets move their items, add four lines to your business rule (see
+the Triage guide).
+
+### Added
+- **Scheduled YARA scans.** Run a scan once, daily or weekly on chosen endpoints, groups or every endpoint
+  you manage, under Threat Response → Rules. It respects maintenance windows and skips an endpoint that is
+  still running the last one. A deleted group is scanned nowhere.
+- **Run a playbook on the endpoint a finding is about**, for example to quarantine a machine where a YARA
+  rule matches. Off until you turn it on. It acts on that one endpoint, once per finding, with a cooldown
+  per endpoint, and turns itself off with a Guide item when it reaches its hourly limit of endpoints.
+  Approval policies and the permissions of the people who set it up apply each time.
+- **Anomalies know the time of day.** With about eight days of history, an endpoint's night, morning,
+  afternoon and evening are each judged against their own normal, on the endpoint's own clock. Until then,
+  and for parts of the day that vary too much, the single band is used as before.
+- **ServiceNow tickets move their triage items.** A ticket resolved, closed or cancelled in ServiceNow
+  resolves its item, unless somebody has moved the item in mustra since. The item's timeline says so.
+- **Evidence in backups**, as an option for a backup taken by hand and for the nightly one. Choosing it
+  and downloading such a backup need *Collect forensic evidence*, and a download is written into each
+  item's chain of custody. A restore checks each file against the hash recorded when it was collected.
+- **Which application to update** for a vulnerable library inside other software: **Applications** on
+  Risk → Remediation names the software that carries it, its version, and a newer one if the endpoint's
+  pending updates or your catalog have it. Also `GET /api/risk/remediation/applications`.
+- **Remember an endpoint's SecureOn password**, encrypted, so later wakes and schedules that wake
+  endpoints first can use it.
+- **Mac identities renew themselves.** A Mac enrolled in Apple MDM no longer has to be enrolled again
+  every 13 months: from 60 days before its certificate expires, mustra sends it a new one. The old one
+  keeps working until the Mac has used the new one, so a failed renewal leaves the Mac managed. The Macs
+  page shows each expiry and has **Renew identity**; the Guide lists Macs within 30 days of expiring.
+- **Send an Apple MDM command to several Macs**, chosen or by computer group, 200 at most: the queries,
+  and installing or removing a profile. Restart, lock and erase stay one Mac at a time. Each Mac has its
+  own result and audit entry.
+- **See which Macs have a library profile**, which have an older version and which have not confirmed it,
+  with a history of who changed the profile and which settings. Values are never shown. A profile can now
+  be replaced by a new version instead of deleted and added again.
+
+### Changed
+- **The Self Service appearance preview shows your own categories**, with example apps that exist only in
+  the preview.
+- An approved profile install is refused if the profile changed after the approval was asked for. Ask again.
+- **An edited playbook trigger acts as whoever edited it last**, like schedules do. Guide and webhook
+  triggers kept acting as the person who first made them.
+
+### Fixed
+- **Restoring a backup that includes package files works in the standard Docker deployment.** The
+  database was restored, then the package files failed with an error and the server did not restart.
+- **Override maintenance windows applies to every software schedule.** One without a rollout plan, for a
+  package with no published version, skipped endpoints outside their window.
+
 ## 1.13.0 — 2026-12-29
 
 Server 1.13.0 and agents 1.9.0. The entries that say so need the new agent; agents on 1.8.0 keep

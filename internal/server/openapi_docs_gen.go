@@ -91,6 +91,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/mdm.CommandInfo": {
 		Doc: "CommandInfo describes one request type for the server and the console.",
 		Fields: map[string]string{
+			"Bulk":        "Bulk commands may be sent to several devices at once. It is set per command, so one added later stays one device at a time until somebody decides otherwise.",
 			"Destructive": "Destructive commands need a second person's approval every time, whatever approval policies say, and run on one device at a time.",
 			"NeedsPIN":    "NeedsPIN commands carry a six-digit PIN the server generates when the command is queued (after any approval), seals in the vault and shows only to someone allowed to read recovery secrets.",
 			"Query":       "Query commands only read; their responses are kept on the device.",
@@ -448,6 +449,9 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"ConfigSHA256":         "ConfigSHA256 covers config.tar.age, the deployment's configuration encrypted to the operator's age keys (internal/configsnap), when the backup carries one; ConfigTakenAt is when that snapshot was made.",
 			"ConfigTakenAt":        "ConfigSHA256 covers config.tar.age, the deployment's configuration encrypted to the operator's age keys (internal/configsnap), when the backup carries one; ConfigTakenAt is when that snapshot was made.",
+			"EvidenceBytes":        "EvidenceFiles and EvidenceBytes are the forensic evidence the backup carries, when it was asked to; EvidenceSHA256 covers its list, evidence.json, which holds each file's own hash.",
+			"EvidenceFiles":        "EvidenceFiles and EvidenceBytes are the forensic evidence the backup carries, when it was asked to; EvidenceSHA256 covers its list, evidence.json, which holds each file's own hash.",
+			"EvidenceSHA256":       "EvidenceFiles and EvidenceBytes are the forensic evidence the backup carries, when it was asked to; EvidenceSHA256 covers its list, evidence.json, which holds each file's own hash.",
 			"IncludesPackageFiles": "IncludesPackageFiles records what the operator chose, so a restore can say what it is about to put back rather than guessing from the tar.",
 			"Note":                 "Note carries the operator's own reason for taking it.",
 			"PackageFilesSHA256":   "PackageFilesSHA256 covers every package-file member, in archive order, so they are as tamper-evident as the dump.",
@@ -458,10 +462,16 @@ var typeDocs = map[string]typeDoc{
 		Doc: "BackupRecord is a manifest plus what is true of the file on disk.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.BackupSettings": {
-		Doc: "BackupSettings is the schedule as the console edits it. PUT /api/backups/settings replaces all of it: enabled or include_package_files left out is false, and hour_utc left out is midnight.",
+		Doc: "BackupSettings is the schedule as the console edits it. PUT /api/backups/settings replaces all of it: enabled, include_package_files or include_evidence left out is false, and hour_utc left out is midnight.",
+		Fields: map[string]string{
+			"IncludeEvidence": "IncludeEvidence adds collected forensic evidence. Turning it on needs threats.collect too.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.RestoreResult": {
 		Doc: "RestoreResult is what the operator is told happened.",
+		Fields: map[string]string{
+			"Warnings": "Warnings are files that could not be put back. The database is restored all the same.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.ScanResult": {
 		Doc: "ScanResult is one host found reachable during a subnet scan. AgentInstalled/AgentVersion are filled in by the caller (see deploy_api.go's annotateWithKnownAgents), not scanSubnet itself — this package only does the TCP-22 sweep and has no store access.",
@@ -614,12 +624,14 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.anomalyDetailResponse": {
 		Doc: "anomalyDetailResponse is what GET /api/anomalies/{id} answers: the anomaly, and what to draw it against.",
 		Fields: map[string]string{
-			"Band":     "Baseline is the endpoint's current baseline for the metric, and Band the normal range it gives (Ready false while learning).",
-			"Baseline": "Baseline is the endpoint's current baseline for the metric, and Band the normal range it gives (Ready false while learning).",
-			"Hours":    "Samples are the last day's five-minute values; Hours the hourly medians, lows and highs over the baseline window.",
-			"Others":   "Others are the endpoint's other open anomalies.",
-			"Ready":    "Baseline is the endpoint's current baseline for the metric, and Band the normal range it gives (Ready false while learning).",
-			"Samples":  "Samples are the last day's five-minute values; Hours the hourly medians, lows and highs over the baseline window.",
+			"Band":             "Baseline is the endpoint's current baseline for the metric, and Band the normal range it gives (Ready false while learning).",
+			"Baseline":         "Baseline is the endpoint's current baseline for the metric, and Band the normal range it gives (Ready false while learning).",
+			"Hours":            "Samples are the last day's five-minute values; Hours the hourly medians, lows and highs over the baseline window.",
+			"Others":           "Others are the endpoint's other open anomalies.",
+			"Parts":            "Parts are the quarters of the endpoint's own day that have enough history for a baseline of their own. One that is in use judges the values of its hours instead of Baseline.",
+			"Ready":            "Baseline is the endpoint's current baseline for the metric, and Band the normal range it gives (Ready false while learning).",
+			"Samples":          "Samples are the last day's five-minute values; Hours the hourly medians, lows and highs over the baseline window.",
+			"UTCOffsetSeconds": "UTCOffsetSeconds is the endpoint's clock, as the parts were split by.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.anomalyGroupView": {
@@ -646,6 +658,13 @@ var typeDocs = map[string]typeDoc{
 			"Sensor":         "empty for the endpoint's own facts",
 			"Source":         "Source says where the value comes from on each platform.",
 			"SustainMinutes": "BandWidth and SustainMinutes are how this metric is judged now: how many robust standard deviations either side of its median are normal, and how long it must stay outside before an anomaly opens.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.anomalyPartView": {
+		Doc: "anomalyPartView is one quarter of the endpoint's day.",
+		Fields: map[string]string{
+			"InUse": "InUse is false while the part's own history does not fit its band, as with a job that runs one night a week; the whole day judges it then.",
+			"Part":  "night, morning, afternoon or evening",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.anomalyPoint": {
@@ -712,6 +731,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.backupConfigStatus": {
 		Doc: "backupConfigStatus is the configuration snapshot as the backup page shows it: whether backups carry the configuration, and why not when they don't.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.backupEvidenceStatus": {
+		Doc: "backupEvidenceStatus sizes the evidence option before it is chosen.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.backupGuestsResponse": {
 		Doc: "backupGuestsResponse is what GET /api/backup-status?agent_id= answers: that endpoint's guests alone.",
@@ -923,6 +945,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.createBackupRequest": {
 		Doc: "createBackupRequest is the body of POST /api/backups.",
+		Fields: map[string]string{
+			"IncludeEvidence": "IncludeEvidence adds collected forensic evidence. It needs threats.collect too.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.createComplianceExceptionRequest": {
 		Doc: "createComplianceExceptionRequest is the body of POST /api/compliance/exceptions.",
@@ -972,14 +997,18 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.createTriageRequest": {
 		Doc: "createTriageRequest is the body of POST /api/triage/items: a new item, or an update to the one already filed under the same source and external_ref. A ServiceNow business rule sends source \"servicenow\", the record's sys_id as external_ref and its number, and whichever of agent_id, hostname and serial it knows.",
 		Fields: map[string]string{
-			"AgentID":       "AgentID, Hostname and Serial identify the endpoint; any of them, or none (the item then waits for an operator to choose).",
-			"ExternalRef":   "ExternalRef is the source's identifier; for servicenow, the sys_id.",
-			"ExternalTable": "ExternalTable is the ServiceNow table (incident when empty).",
-			"Hostname":      "AgentID, Hostname and Serial identify the endpoint; any of them, or none (the item then waits for an operator to choose).",
-			"IntegrationID": "IntegrationID chooses the ServiceNow integration resolutions are posted through, when more than one is enabled.",
-			"Note":          "Note is added to the item's timeline (a comment from the ticket).",
-			"Serial":        "AgentID, Hostname and Serial identify the endpoint; any of them, or none (the item then waits for an operator to choose).",
-			"Source":        "Source is manual (the default), api, servicenow or self_service.",
+			"AgentID":          "AgentID, Hostname and Serial identify the endpoint; any of them, or none (the item then waits for an operator to choose).",
+			"ExternalRef":      "ExternalRef is the source's identifier; for servicenow, the sys_id.",
+			"ExternalTable":    "ExternalTable is the ServiceNow table (incident when empty).",
+			"Hostname":         "AgentID, Hostname and Serial identify the endpoint; any of them, or none (the item then waits for an operator to choose).",
+			"IntegrationID":    "IntegrationID chooses the ServiceNow integration resolutions are posted through, when more than one is enabled.",
+			"Note":             "Note is added to the item's timeline (a comment from the ticket).",
+			"Serial":           "AgentID, Hostname and Serial identify the endpoint; any of them, or none (the item then waits for an operator to choose).",
+			"Source":           "Source is manual (the default), api, servicenow or self_service.",
+			"TicketActive":     "TicketActive is the ticket's active flag, which decides when neither the label nor the value is one mustra knows.",
+			"TicketState":      "TicketState is a ServiceNow ticket's state, as the table stores it (6 for a resolved incident). A ticket that becomes resolved, closed or cancelled resolves its item, unless somebody moved the item in mustra after that.",
+			"TicketStateLabel": "TicketStateLabel is the state as people see it. It decides, so an instance that renumbered its states needs nothing set in mustra.",
+			"TicketUpdatedAt":  "TicketUpdatedAt is when the ticket was last changed (sys_updated_on), in UTC, as ServiceNow stores it or as RFC 3339. Left out, the time the request arrives.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.credBody": {
@@ -1631,7 +1660,8 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.listBackupsResponse": {
 		Doc: "listBackupsResponse is what GET /api/backups answers.",
 		Fields: map[string]string{
-			"Config": "Config says whether backups carry the deployment's configuration, encrypted to the operator's age keys, and why not when they don't.",
+			"Config":   "Config says whether backups carry the deployment's configuration, encrypted to the operator's age keys, and why not when they don't.",
+			"Evidence": "Evidence is what collected evidence would add to a backup now. Allowed is false for an account without threats.collect.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listClientProfilesResponse": {
@@ -1862,6 +1892,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.listYaraScansResponse": {
 		Doc: "listYaraScansResponse is what GET /api/hunt/rule-scans answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.listYaraSchedulesResponse": {
+		Doc: "listYaraSchedulesResponse is what GET /api/hunt/rule-schedules answers.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.liveSummary": {
 		Doc: "liveSummary is what a live question reports alongside its answer.",
 		Fields: map[string]string{
@@ -1899,6 +1932,26 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.mcpResponse": {
 		Doc: "mcpResponse is a JSON-RPC 2.0 response: a result or an error.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmBulkRequest": {
+		Doc: "mdmBulkRequest is the body of POST /api/mdm/commands.",
+		Fields: map[string]string{
+			"GroupID":     "GroupID sends to the enrolled Macs in a computer group. A group that was deleted or holds no enrolled Mac is refused.",
+			"Identifier":  "Identifier is the PayloadIdentifier RemoveProfile removes, for a profile not in the library.",
+			"ProfileID":   "ProfileID names a library profile: the one InstallProfile installs, or the one whose identifier RemoveProfile removes.",
+			"RequestType": "RequestType is one of DeviceInformation, SecurityInfo, InstalledApplicationList, ProfileList, InstallProfile and RemoveProfile. Every other command is sent to one Mac at a time.",
+			"UDIDs":       "UDIDs are the Macs, at most 200. Either these or GroupID.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmBulkResponse": {
+		Doc: "mdmBulkResponse is what POST /api/mdm/commands answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmBulkResult": {
+		Doc: "mdmBulkResult is what happened for one Mac.",
+		Fields: map[string]string{
+			"CommandUUID": "CommandUUID is the queued command, in the Mac's command history.",
+			"Error":       "Error says why nothing was queued for this Mac.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmCancelResponse": {
 		Doc: "mdmCancelResponse is what POST /api/mdm/devices/{id}/commands/{command}/cancel answers.",
@@ -1948,6 +2001,29 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.mdmParkedResponse": {
 		Doc: "mdmParkedResponse is the 202 answer when a lock or erase waits for approval.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.mdmProfileHistoryResponse": {
+		Doc: "mdmProfileHistoryResponse is what GET /api/mdm/profiles/{id}/history answers.",
+		Fields: map[string]string{
+			"Changes": "Changes are the newest 200, newest first.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmProfileMac": {
+		Doc: "mdmProfileMac is one enrolled Mac a library profile concerns.",
+		Fields: map[string]string{
+			"ReportedAt":  "ReportedAt is when the Mac last sent its profile list; absent when it never has.",
+			"SentState":   "SentState is the state of the last install command for it, with when it was asked for and by whom.",
+			"Unconfirmed": "Unconfirmed says the profile was sent and no profile list since then has confirmed it.",
+			"Version":     "Version is what the Mac's last profile list says it has: current, older (an earlier version from this library), different (the same identifier, but no version this library has held), unknown (it is there, but its versions share one PayloadUUID and mustra did not install it) or none.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmProfileMacsResponse": {
+		Doc: "mdmProfileMacsResponse is what GET /api/mdm/profiles/{id}/macs answers.",
+		Fields: map[string]string{
+			"Macs":        "Macs are the enrolled Macs that have the profile or were sent it.",
+			"NotReported": "Without counts the enrolled Macs whose profile list lacks it and that were not sent it; NotReported those that never sent a list.",
+			"Without":     "Without counts the enrolled Macs whose profile list lacks it and that were not sent it; NotReported those that never sent a list.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mdmProfilesResponse": {
 		Doc: "mdmProfilesResponse is what GET /api/mdm/profiles answers.",
 	},
@@ -1965,6 +2041,13 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"P12":          "P12 is a base64 PKCS#12 file, as Keychain Access exports it.",
 			"ReplaceTopic": "ReplaceTopic accepts a certificate for a different topic while Macs are enrolled under the current one. Those Macs can no longer be pushed to and must enroll again.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmReplaceProfileRequest": {
+		Doc: "mdmReplaceProfileRequest is the body of PUT /api/mdm/profiles/{id}.",
+		Fields: map[string]string{
+			"Content": "Content is the new .mobileconfig, signed or not, base64. It must have the same PayloadIdentifier. Leave it out to rename only.",
+			"Name":    "Name is the library's new name for it; unchanged when empty.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmRevokeResponse": {
@@ -2402,6 +2485,23 @@ var typeDocs = map[string]typeDoc{
 			"StillHeld": "StillHeld says, by endpoint ID, why an endpoint was not released.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.remediationApplication": {
+		Doc: "remediationApplication is one application, or folder, that carries it.",
+		Fields: map[string]string{
+			"CatalogPackages":   "CatalogPackages are packages of that name in the software catalog.",
+			"ComponentVersions": "ComponentVersions are the vulnerable versions found in it.",
+			"Installed":         "Installed is true when Name is software the endpoints list as installed; otherwise it is the folder or file the component is in.",
+			"Path":              "Path is one place it was found.",
+			"UpdateVersion":     "UpdateVersion is a newer version of the application that an endpoint's pending updates offer now.",
+			"Versions":          "Versions are the installed versions of the application.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.remediationApplicationsResponse": {
+		Doc: "remediationApplicationsResponse is what GET /api/risk/remediation/applications answers.",
+		Fields: map[string]string{
+			"More": "More is set when there were more places than were read.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.remediationImportRequest": {
 		Doc: "remediationImportRequest is the body of POST /api/remediations/{id}/import. Every field is optional.",
 		Fields: map[string]string{
@@ -2439,6 +2539,7 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.remediationRow": {
 		Fields: map[string]string{
+			"Component":            "Component is true when it was found inside installed software. It is fixed by updating what carries it, which GET /api/risk/remediation/applications names.",
 			"PatchPending":         "PatchPending: endpoints whose patches sensor lists an update for this package right now, so \"Deploy now\" would fix it.",
 			"PatchPendingAgentIDs": "PatchPendingAgentIDs: the agent IDs of those endpoints, parallel to patch_pending. Deploy pending patches targets these, not hostnames, which two endpoints can share.",
 		},
@@ -3451,11 +3552,15 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.wakePreviewResponse": {
 		Doc: "wakePreviewResponse is what POST /api/wake/preview answers.",
+		Fields: map[string]string{
+			"CanRemember": "CanRemember is false when there is no credential encryption key to seal a SecureOn password with.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.wakePreviewTarget": {
 		Doc: "wakePreviewTarget is one target in POST /api/wake/preview.",
 		Fields: map[string]string{
 			"Relays":         "Relays are the relays that would be asked, best first.",
+			"SecureOnSaved":  "SecureOnSaved is true when the endpoint's SecureOn password is remembered.",
 			"ServerFallback": "ServerFallback is true when no relay is available but the server would send a directed broadcast itself (Wake-on-LAN settings).",
 			"Status":         "Status is ready, already_online or no_relay.",
 			"WakeReady":      "WakeReady is whether the endpoint's network card is set to wake it on a magic packet, as its agent last reported: yes, no or unknown. \"no\" is a warning; the endpoint is woken all the same.",
@@ -3464,11 +3569,12 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.wakeRequest": {
 		Doc: "wakeRequest is the body of POST /api/wake and POST /api/wake/preview.",
 		Fields: map[string]string{
-			"AgentIDs":        "AgentIDs are the endpoints to wake. Either these or GroupID.",
-			"GroupID":         "GroupID wakes the members of a computer group. A group that no longer exists wakes nothing.",
-			"RelaysPerTarget": "RelaysPerTarget is how many online endpoints send for each target (1-5, default 2). More than one survives a relay that is on the subnet but cannot broadcast (a firewall, a VPN client).",
-			"SecureOn":        "SecureOn is an optional six-byte SecureOn password, as aa:bb:cc:dd:ee:ff, for network cards configured to require one.",
-			"WaitMinutes":     "WaitMinutes is how long a target has to check in before it counts as not woken (1-60, default 10).",
+			"AgentIDs":         "AgentIDs are the endpoints to wake. Either these or GroupID.",
+			"GroupID":          "GroupID wakes the members of a computer group. A group that no longer exists wakes nothing.",
+			"RelaysPerTarget":  "RelaysPerTarget is how many online endpoints send for each target (1-5, default 2). More than one survives a relay that is on the subnet but cannot broadcast (a firewall, a VPN client).",
+			"RememberSecureOn": "RememberSecureOn keeps the password, sealed, for these endpoints' later wakes, scheduled ones included. It needs the credential encryption key to be set. Ignored by a preview.",
+			"SecureOn":         "SecureOn is an optional six-byte SecureOn password, as aa:bb:cc:dd:ee:ff, for network cards configured to require one. Left out, an endpoint's remembered password is used, if it has one.",
+			"WaitMinutes":      "WaitMinutes is how long a target has to check in before it counts as not woken (1-60, default 10).",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.wakeRunResponse": {
@@ -3610,10 +3716,11 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.Anomaly": {
 		Fields: map[string]string{
-			"Change":    "Change is the deployment, patch run or agent update that finished on the endpoint in the day before the anomaly began.",
-			"Direction": "high | low",
-			"NoData":    "closed because the metric stopped arriving",
-			"Severity":  "low | medium | high | critical",
+			"BaselinePart": "BaselinePart is the part of the endpoint's day that baseline is for: night, morning, afternoon or evening, or \"\" for the whole day.",
+			"Change":       "Change is the deployment, patch run or agent update that finished on the endpoint in the day before the anomaly began.",
+			"Direction":    "high | low",
+			"NoData":       "closed because the metric stopped arriving",
+			"Severity":     "low | medium | high | critical",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.AnomalyHour": {
@@ -3931,7 +4038,8 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.MDMDevice": {
 		Doc: "MDMDevice is an enrolled (or formerly enrolled) device.",
 		Fields: map[string]string{
-			"PendingCommands": "PendingCommands counts commands still waiting for the device.",
+			"IdentityExpiresAt": "IdentityExpiresAt is when the certificate the Mac signs its messages with runs out; past it the Mac must enroll again.",
+			"PendingCommands":   "PendingCommands counts commands still waiting for the device.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.MDMEnrollToken": {
@@ -3939,6 +4047,17 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.MDMProfile": {
 		Doc: "MDMProfile is a library profile. Content is loaded only by GetMDMProfile.",
+		Fields: map[string]string{
+			"UpdatedAt": "UpdatedBy and UpdatedAt are who last replaced or renamed it, and when.",
+			"UpdatedBy": "UpdatedBy and UpdatedAt are who last replaced or renamed it, and when.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.MDMProfileChange": {
+		Doc: "MDMProfileChange is one entry of a library profile's history.",
+		Fields: map[string]string{
+			"Action":  "Action is added, replaced, renamed or deleted.",
+			"Changes": "Changes names what differs from the version before: payload types and setting names, never a setting's value.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.MaintenanceWindow": {
 		Fields: map[string]string{
@@ -4020,11 +4139,18 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.PlaybookTrigger": {
 		Fields: map[string]string{
-			"HasToken":   "HasToken lets the console say \"there is one\" without carrying it.",
-			"Severity":   "Event matching. Every empty field means \"any\", so a trigger with none of them set fires on everything — which is why the console makes you look at that rather than defaulting into it.",
-			"Source":     "Event matching. Every empty field means \"any\", so a trigger with none of them set fires on everything — which is why the console makes you look at that rather than defaulting into it.",
-			"TitleMatch": "Event matching. Every empty field means \"any\", so a trigger with none of them set fires on everything — which is why the console makes you look at that rather than defaulting into it.",
-			"Token":      "Token is the whole credential for a webhook trigger, chosen by the server. It is returned once, in the answer to the save that issued it: the creation of a webhook trigger, or the update that made one a webhook. Afterwards the API returns only whether one exists. Read from the database it is the SHA-256 of the token, never the token: the store hashes on write and on lookup.",
+			"CreatedBy":           "CreatedBy is who the trigger acts as: whoever saved it last.",
+			"FindingKinds":        "FindingKinds are the detections a finding trigger acts on: signal, indicator, yara and sigma. Severity and TitleMatch narrow it further, TitleMatch against the name of the rule or indicator.",
+			"HasToken":            "HasToken lets the console say \"there is one\" without carrying it.",
+			"Kind":                "event | webhook | finding",
+			"MaxEndpointsPerHour": "MaxEndpointsPerHour is how many endpoints a finding trigger may act on in an hour. A finding on one more turns the trigger off.",
+			"MinIntervalSeconds":  "MinIntervalSeconds is the cooldown: between any two starts for an event or webhook trigger, and per endpoint for a finding trigger.",
+			"Severity":            "Event matching. Every empty field means \"any\", so a trigger with none of them set fires on everything — which is why the console makes you look at that rather than defaulting into it.",
+			"Source":              "Event matching. Every empty field means \"any\", so a trigger with none of them set fires on everything — which is why the console makes you look at that rather than defaulting into it.",
+			"StoppedAt":           "StoppedAt and StoppedReason say that it turned itself off, and why. Saving the trigger enabled clears them.",
+			"StoppedReason":       "StoppedAt and StoppedReason say that it turned itself off, and why. Saving the trigger enabled clears them.",
+			"TitleMatch":          "Event matching. Every empty field means \"any\", so a trigger with none of them set fires on everything — which is why the console makes you look at that rather than defaulting into it.",
+			"Token":               "Token is the whole credential for a webhook trigger, chosen by the server. It is returned once, in the answer to the save that issued it: the creation of a webhook trigger, or the update that made one a webhook. Afterwards the API returns only whether one exists. Read from the database it is the SHA-256 of the token, never the token: the store hashes on write and on lookup.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.ProcessEvent": {
@@ -4294,6 +4420,7 @@ var typeDocs = map[string]typeDoc{
 			"EndpointMatch":  "EndpointMatch says how the endpoint was found, or why it was not.",
 			"ExternalNumber": "what people call it: INC0010023",
 			"ExternalRef":    "ExternalRef is the source's own identifier (a ServiceNow sys_id, a Guide item's id). Together with Source it is unique: the same ticket sent twice updates one item.",
+			"ExternalState":  "ExternalState is the ticket's state as its source last sent it: open, resolved, closed or cancelled, or \"\" when it never sent one.",
 			"ExternalTable":  "ExternalTable is the ServiceNow table the ticket lives in (incident when empty).",
 			"Hostname":       "Hostname is the attached endpoint's current hostname, when it still exists.",
 			"IntegrationID":  "IntegrationID names the ServiceNow integration that resolutions are posted through; empty uses the only enabled one.",
@@ -4309,7 +4436,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.TriageNote": {
 		Doc: "TriageNote is one entry in an item's timeline.",
 		Fields: map[string]string{
-			"Kind": "note | created | updated | status | assignee | endpoint | fix | similar | sync",
+			"Kind": "note | created | updated | status | assignee | endpoint | fix | similar | sync | ticket",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.TriageRollout": {
@@ -4361,6 +4488,26 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.YaraScan": {
 		Doc: "YaraScan is one scan on one endpoint.",
+		Fields: map[string]string{
+			"ScheduleID": "ScheduleID names the schedule that started the scan, if one did.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.YaraSchedule": {
+		Doc: "YaraSchedule starts the same YARA scan on a cadence.",
+		Fields: map[string]string{
+			"AgentIDs":          "AllEndpoints scans every online endpoint in the author's reach. With it off, only AgentIDs and the members GroupIDs have when the schedule fires are scanned: a deleted group has none.",
+			"AllEndpoints":      "AllEndpoints scans every online endpoint in the author's reach. With it off, only AgentIDs and the members GroupIDs have when the schedule fires are scanned: a deleted group has none.",
+			"CreatedBy":         "CreatedBy is whoever saved it last. It fires with their permission and management rights as they are then.",
+			"Exclude":           "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
+			"GroupIDs":          "AllEndpoints scans every online endpoint in the author's reach. With it off, only AgentIDs and the members GroupIDs have when the schedule fires are scanned: a deleted group has none.",
+			"Kind":              "once | daily | weekly",
+			"LastResult":        "LastResult says what the last firing did, or why it did nothing.",
+			"MaxFileBytes":      "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
+			"Paths":             "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
+			"RuleIDs":           "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
+			"TimeBudgetSeconds": "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
+			"TimeOfDay":         "HH:MM, UTC",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/version.Info": {
 		Doc: "Info is the whole build identity, for /api/about.",

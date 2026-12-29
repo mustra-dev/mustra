@@ -285,11 +285,14 @@ type Anomaly struct {
 	NoData         bool       `json:"no_data"` // closed because the metric stopped arriving
 	BaselineMedian float64    `json:"baseline_median"`
 	BaselineMAD    float64    `json:"baseline_mad"`
-	Value          float64    `json:"value"`
-	PeakValue      float64    `json:"peak_value"`
-	PeakZ          float64    `json:"peak_z"`
-	Severity       string     `json:"severity"` // low | medium | high | critical
-	Score          float64    `json:"score"`
+	// BaselinePart is the part of the endpoint's day that baseline is for:
+	// night, morning, afternoon or evening, or "" for the whole day.
+	BaselinePart string  `json:"baseline_part"`
+	Value        float64 `json:"value"`
+	PeakValue    float64 `json:"peak_value"`
+	PeakZ        float64 `json:"peak_z"`
+	Severity     string  `json:"severity"` // low | medium | high | critical
+	Score        float64 `json:"score"`
 	// Change is the deployment, patch run or agent update that finished
 	// on the endpoint in the day before the anomaly began.
 	Change         string     `json:"change"`
@@ -301,13 +304,13 @@ type Anomaly struct {
 
 const anomalyCols = `n.id, n.agent_id, a.hostname, a.os, n.metric, n.direction, n.started_at, n.last_seen_at, n.ended_at, n.no_data,
   n.baseline_median, n.baseline_mad, n.value, n.peak_value, n.peak_z, n.severity, n.score, n.change, n.change_at,
-  n.acknowledged_at, n.acknowledged_by, n.ack_note`
+  n.acknowledged_at, n.acknowledged_by, n.ack_note, n.baseline_part`
 
 func scanAnomaly(row pgx.Row) (Anomaly, error) {
 	var x Anomaly
 	err := row.Scan(&x.ID, &x.AgentID, &x.Hostname, &x.OS, &x.Metric, &x.Direction, &x.StartedAt, &x.LastSeenAt, &x.EndedAt, &x.NoData,
 		&x.BaselineMedian, &x.BaselineMAD, &x.Value, &x.PeakValue, &x.PeakZ, &x.Severity, &x.Score, &x.Change, &x.ChangeAt,
-		&x.AcknowledgedAt, &x.AcknowledgedBy, &x.AckNote)
+		&x.AcknowledgedAt, &x.AcknowledgedBy, &x.AckNote, &x.BaselinePart)
 	return x, err
 }
 
@@ -366,11 +369,11 @@ SELECT `+anomalyCols+` FROM anomalies n JOIN agents a ON a.agent_id = n.agent_id
 func (s *Store) OpenAnomaly(ctx context.Context, x Anomaly) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `
 INSERT INTO anomalies (id, agent_id, metric, direction, started_at, last_seen_at, baseline_median, baseline_mad,
-  value, peak_value, peak_z, severity, score, change, change_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+  value, peak_value, peak_z, severity, score, change, change_at, baseline_part)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 ON CONFLICT (agent_id, metric) WHERE ended_at IS NULL DO NOTHING`,
 		x.ID, x.AgentID, x.Metric, x.Direction, x.StartedAt, x.LastSeenAt, x.BaselineMedian, x.BaselineMAD,
-		x.Value, x.PeakValue, x.PeakZ, x.Severity, x.Score, x.Change, x.ChangeAt)
+		x.Value, x.PeakValue, x.PeakZ, x.Severity, x.Score, x.Change, x.ChangeAt, x.BaselinePart)
 	if err != nil {
 		return false, fmt.Errorf("open anomaly: %w", err)
 	}
@@ -464,6 +467,7 @@ func (s *Store) PruneAnomalyData(ctx context.Context, now time.Time, keep Anomal
 		{`DELETE FROM anomaly_hourly WHERE hour < $1`, keep.Hours},
 		// Not recomputed for as long as hours are kept: it has none left.
 		{`DELETE FROM anomaly_baselines WHERE computed_at < $1`, keep.Hours},
+		{`DELETE FROM anomaly_part_baselines WHERE computed_at < $1`, keep.Hours},
 		{`DELETE FROM anomaly_boots WHERE at < $1`, keep.Boots},
 		{`DELETE FROM anomalies WHERE ended_at IS NOT NULL AND ended_at < $1`, keep.Closed},
 		{`DELETE FROM anomaly_suppressions WHERE expires_at IS NOT NULL AND expires_at < $1`, keep.ExpiredSuppressions},

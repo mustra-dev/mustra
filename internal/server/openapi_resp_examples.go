@@ -192,7 +192,9 @@ const (
 		"enabled": true,
 		"source": "",
 		"severity": "",
-		"title_match": ""`
+		"title_match": "",
+		"finding_kinds": [],
+		"max_endpoints_per_hour": 0`
 	playbookTriggerCreated = `"created_at": "2026-10-07T11:05:42Z",
 		"created_by": "jdoe"`
 
@@ -1130,7 +1132,7 @@ const (
 	}`
 
 	// Nightly at 03:00 UTC, the last seven kept, without package files.
-	backupSettingsExample = `{"enabled": true, "hour_utc": 3, "keep": 7, "include_package_files": false}`
+	backupSettingsExample = `{"enabled": true, "hour_utc": 3, "keep": 7, "include_package_files": false, "include_evidence": false}`
 
 	// The impact analysis reads a fleet of 42: the twelve web servers,
 	// 28 Windows workstations, the domain controller dc01 and the Mac
@@ -1521,7 +1523,9 @@ const (
 		"ref_serial": "VMW-42-1c-8e-4a-2f-6b-9d",
 		"endpoint_match": "matched by serial number and hostname",
 		"created_by": "token:servicenow",
-		"created_at": "2026-10-20T07:58:12Z"`
+		"created_at": "2026-10-20T07:58:12Z",
+		"external_state": "open",
+		"external_state_at": "2026-10-20T07:58:10Z"`
 
 	// The fix run from it: jq installed on web-01 alone.
 	triageFixExample = `{
@@ -1573,6 +1577,7 @@ const (
 		"no_data": false,
 		"baseline_median": 18,
 		"baseline_mad": 2.5,
+		"baseline_part": "",
 		"value": 87,
 		"peak_value": 92,
 		"peak_z": 19.733333333333334,
@@ -1601,6 +1606,7 @@ const (
 		"no_data": false,
 		"baseline_median": 12,
 		"baseline_mad": 4,
+		"baseline_part": "",
 		"value": 71,
 		"peak_value": 78,
 		"peak_z": 11.129,
@@ -1660,16 +1666,18 @@ const (
 	mdmDeviceFields = `"udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E", "serial_number": "C02ZK1EXMD6R", "model": "Mac14,2",
 		"model_name": "MacBook Air", "product_name": "Mac14,2", "os_version": "15.1", "build_version": "24B83", "device_name": "build-mac-02",
 		"has_push_token": true, "agent_id": "agt-a5f17ac9d34a0b8dd362373426b5497f", "enrolled": true,
-		"enrolled_at": "2026-10-02T11:04:19Z", "last_seen_at": "2026-10-20T08:12:44Z", "last_push_at": "2026-10-20T08:12:40Z"`
+		"enrolled_at": "2026-10-02T11:04:19Z", "last_seen_at": "2026-10-20T08:12:44Z", "last_push_at": "2026-10-20T08:12:40Z",
+		"identity_expires_at": "2027-11-03T10:04:19Z"`
 
 	mdmCommandExample = `{"uuid": "9F2C4A6E-1B3D-4F5A-8C7E-0D2B4F6A8C1E", "udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E",
 		"request_type": "DeviceInformation", "params": {}, "has_pin": false, "state": "queued", "deliveries": 0,
 		"requested_by": "alice", "created_at": "2026-10-20T08:12:39Z", "updated_at": "2026-10-20T08:12:39Z", "error_chain": []}`
 
-	mdmProfileExample = `{"id": "mdmp-7c2e9a4f1b3d", "name": "Screen saver after 5 minutes", "identifier": "com.example.screensaver",
+	mdmProfileFields = `"id": "mdmp-7c2e9a4f1b3d", "name": "Screen saver after 5 minutes", "identifier": "com.example.screensaver",
 		"display_name": "Screen saver", "description": "", "organization": "Example Corp", "payload_types": ["com.apple.screensaver"],
 		"signed": false, "size": 1184, "sha256": "4d7f1a3c5e8b0d2f6a9c1e3b5d7f9a0c2e4b6d8f1a3c5e7b9d0f2a4c6e8b1d3f",
-		"created_by": "alice", "created_at": "2026-10-19T15:30:02Z"}`
+		"created_by": "alice", "created_at": "2026-10-19T15:30:02Z"`
+	mdmProfileExample = `{` + mdmProfileFields + `}`
 
 	mdmEnrollTokenFields = `"id": "mdmt-4e8c2a6f1d3b", "label": "Finance laptops", "max_uses": 10, "uses": 3,
 		"expires_at": "2026-10-23T08:00:00Z", "created_by": "alice", "created_at": "2026-10-20T08:00:00Z"`
@@ -1955,8 +1963,10 @@ var respExamples = map[string]string{
 				{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0098", "seen_mac": true, "same_site": true},
 				{"agent_id": "agt-2d6f0b4a8c1e47d3a9e5c7b1d3f5a0c2", "hostname": "FIN-PR-01", "seen_mac": false, "same_site": true}
 			],
-			"wake_ready": "no"
-		}]
+			"wake_ready": "no",
+			"secure_on_saved": false
+		}],
+		"can_remember": true
 	}`,
 	"GET /api/wake/settings":         `{"server_fallback": false}`,
 	"PUT /api/wake/settings":         `{"server_fallback": false}`,
@@ -2090,6 +2100,10 @@ var respExamples = map[string]string{
 		"baseline": {"median": 18, "mad": 2.5, "hours": 336},
 		"band": {"lo": 3, "hi": 33, "inner_lo": 6.75, "inner_hi": 29.25, "scale": 3.75},
 		"ready": true,
+		"parts": [
+			{"part": "night", "from_hour": 0, "to_hour": 6, "baseline": {"median": 6, "mad": 1, "hours": 84}, "band": {"lo": 0, "hi": 21, "inner_lo": 0, "inner_hi": 17.25, "scale": 3.75}, "in_use": true}
+		],
+		"utc_offset_seconds": 7200,
 		"samples": [
 			{"at": "2026-10-20T08:30:00Z", "value": 88.4},
 			{"at": "2026-10-20T08:35:00Z", "value": 85.1}
@@ -2285,7 +2299,8 @@ var respExamples = map[string]string{
 			"The NATS certificates in deploy/nats/certs/, also on the host."
 		],
 		"settings": ` + backupSettingsExample + `,
-		"config": {"included": false}
+		"config": {"included": false},
+		"evidence": {"bytes": 734003200, "allowed": true}
 	}`,
 	"POST /api/backups": backupManualRecordExample,
 	// ?confirm=replace-everything&id= last night's backup, which this
@@ -2294,6 +2309,7 @@ var respExamples = map[string]string{
 	"POST /api/backups/restore": `{
 		"manifest": {` + backupNightlyManifestFields + `},
 		"package_files_restored": 0,
+		"evidence_files_restored": 0,
 		"restarting_now": true
 	}`,
 	// The settings as sent: the handler answers with its body.
@@ -4545,15 +4561,32 @@ var respExamples = map[string]string{
 		"device_info": {"DeviceName": "build-mac-02", "OSVersion": "15.1", "SerialNumber": "C02ZK1EXMD6R", "IsSupervised": false},
 		"device_info_at": "2026-10-20T08:12:45Z"},
 		"commands": [` + mdmCommandExample + `],
-		"command_types": [{"request_type": "DeviceInformation", "label": "Device information", "destructive": false, "needs_pin": false, "query": true},
-			{"request_type": "EraseDevice", "label": "Erase", "destructive": true, "needs_pin": true, "query": false}]}`,
+		"command_types": [{"request_type": "DeviceInformation", "label": "Device information", "destructive": false, "needs_pin": false, "query": true, "bulk": true},
+			{"request_type": "EraseDevice", "label": "Erase", "destructive": true, "needs_pin": true, "query": false, "bulk": false}]}`,
 	"POST /api/mdm/devices/{id}/commands":                  `{"command": ` + mdmCommandExample + `, "message": "Queued; the Mac has been asked to check in."}`,
 	"POST /api/mdm/devices/{id}/commands/{command}/cancel": `{"cancelled": true}`,
 	"DELETE /api/mdm/devices/{id}":                         `{"deleted": true}`,
 	"POST /api/mdm/commands/{id}/reveal-pin":               `{"command": "9F2C4A6E-1B3D-4F5A-8C7E-0D2B4F6A8C1E", "request_type": "DeviceLock", "pin": "<six-digit PIN>"}`,
 	"GET /api/mdm/profiles":                                `{"profiles": [` + mdmProfileExample + `]}`,
 	"POST /api/mdm/profiles":                               mdmProfileExample,
-	"DELETE /api/mdm/profiles/{id}":                        `{"deleted": true}`,
+	"PUT /api/mdm/profiles/{id}":                           `{` + mdmProfileFields + `, "updated_by": "bob", "updated_at": "2026-11-02T09:41:00Z"}`,
+	"GET /api/mdm/profiles/{id}/history": `{"changes": [
+		{"at": "2026-11-02T09:41:00Z", "actor": "bob", "action": "replaced", "sha256": "4d7f1a3c5e8b0d2f6a9c1e3b5d7f9a0c2e4b6d8f1a3c5e7b9d0f2a4c6e8b1d3f",
+			"changes": ["com.apple.screensaver: changed idleTime; added askForPassword"]},
+		{"at": "2026-10-19T15:30:02Z", "actor": "alice", "action": "added", "sha256": "9b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c2e4b6d8f1a3c5e7b9d0f2a4c6e8b1d", "changes": []}]}`,
+	"GET /api/mdm/profiles/{id}/macs": `{"macs": [{"udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E", "device_name": "build-mac-02", "serial_number": "C02ZK1EXMD6R",
+		"agent_id": "agt-a5f17ac9d34a0b8dd362373426b5497f", "version": "older", "reported_at": "2026-11-02T09:30:11Z", "unconfirmed": true,
+		"sent_state": "queued", "sent_at": "2026-11-02T09:42:00Z", "sent_by": "bob"}], "without": 3, "not_reported": 1}`,
+	"POST /api/mdm/commands": `{"queued": 1, "failed": 1, "results": [
+		{"udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E", "device_name": "build-mac-02", "serial_number": "C02ZK1EXMD6R", "queued": true,
+			"command_uuid": "9F2C4A6E-1B3D-4F5A-8C7E-0D2B4F6A8C1E"},
+		{"udid": "0A2B4C6D-8E1F-5A3B-9C5D-7E9F1A3B5C7D", "device_name": "build-mac-03", "serial_number": "C02ZK2EXMD6R", "queued": false,
+			"error": "this Mac is not enrolled"}]}`,
+	"POST /api/mdm/devices/{id}/renew-identity": `{"command": {"uuid": "3B5D7F9A-1C2E-4A6B-8D0F-2A4C6E8B1D3F", "udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E",
+		"request_type": "RenewIdentity", "params": {}, "has_pin": false, "state": "queued", "deliveries": 0,
+		"requested_by": "alice", "created_at": "2026-10-20T08:12:39Z", "updated_at": "2026-10-20T08:12:39Z", "error_chain": []},
+		"message": "Queued. The Mac keeps its current identity until it has used the new one."}`,
+	"DELETE /api/mdm/profiles/{id}": `{"deleted": true}`,
 
 	// enrollment-tokens
 	"GET /api/enrollment-tokens": `{"tokens": [{` + enrollTokenRecordFields + `, "usable": true}]}`,
@@ -5054,6 +5087,9 @@ var respExamples = map[string]string{
 	"PUT /api/hunt/rules/{id}":              `{"id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "kind": "yara", "name": "EICAR_Test_File", "source": "rule EICAR_Test_File : test {\n  strings:\n    $s = \"EICAR-STANDARD-ANTIVIRUS-TEST-FILE\"\n  condition:\n    $s and filesize < 256\n}", "severity": "critical", "tags": ["test"], "description": "The EICAR antivirus test string", "logsource": "", "enabled": true, "scan_on_change": false, "hit_count": 1, "last_hit_at": "2026-12-23T10:15:02Z", "created_by": "admin", "created_at": "2026-12-23T10:02:11Z", "updated_at": "2026-12-23T10:02:11Z"}`,
 	"POST /api/hunt/rules/scan":             `{"dispatched": 1, "failed": 0, "scans": [{"id": "yscan-4f1a8c2e6b9d4a7e8c3f1b5d9a2e6c0f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2026-12-23T10:14:58Z", "status": "dispatched", "files_scanned": 0, "files_skipped": 0, "bytes_scanned": 0, "matches": 0, "truncated": false}]}`,
 	"GET /api/hunt/rule-scans":              `{"scans": [{"id": "yscan-4f1a8c2e6b9d4a7e8c3f1b5d9a2e6c0f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2026-12-23T10:14:58Z", "status": "finished", "finished_at": "2026-12-23T10:15:02Z", "files_scanned": 3, "files_skipped": 0, "bytes_scanned": 212, "matches": 1, "truncated": false}]}`,
+	"GET /api/hunt/rule-schedules":          `{"schedules": [{"id": "ysch-6a1e9c4f7b2d48e3a0c5d8b1f6e2a9c4", "name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "exclude": [], "max_file_bytes": 0, "time_budget_seconds": 300, "all_endpoints": false, "agent_ids": [], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "enabled": true, "last_run_at": "2027-01-03T03:00:21Z", "next_run_at": "2027-01-10T03:00:00Z", "last_result": "11 scan(s) started · 1 offline", "created_at": "2026-12-30T09:12:44Z", "created_by": "jdoe"}]}`,
+	"POST /api/hunt/rule-schedules":         `{"id": "ysch-6a1e9c4f7b2d48e3a0c5d8b1f6e2a9c4", "name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "exclude": [], "max_file_bytes": 0, "time_budget_seconds": 300, "all_endpoints": false, "agent_ids": [], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "enabled": true, "next_run_at": "2027-01-10T03:00:00Z", "last_result": "", "created_at": "2027-01-04T09:12:44Z", "created_by": "jdoe"}`,
+	"PUT /api/hunt/rule-schedules/{id}":     `{"id": "ysch-6a1e9c4f7b2d48e3a0c5d8b1f6e2a9c4", "name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "exclude": [], "max_file_bytes": 0, "time_budget_seconds": 300, "all_endpoints": false, "agent_ids": [], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "enabled": true, "last_run_at": "2027-01-03T03:00:21Z", "next_run_at": "2027-01-10T03:00:00Z", "last_result": "11 scan(s) started · 1 offline", "created_at": "2026-12-30T09:12:44Z", "created_by": "jdoe"}`,
 	"POST /api/hunt/rule-scans/{id}/cancel": `{"output": "scan cancelled"}`,
 	"GET /api/hunt/rule-findings": `{
 		"findings": [{"id": "rule-f-2b7e4c9a1f3d4a6e8b0c5d2f7a1e9c3b", "rule_id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01",
@@ -5791,9 +5827,7 @@ var respExamples = map[string]string{
 		"fire_count": 0,
 		` + playbookTriggerCreated + `
 	}`,
-	// A webhook trigger that stays one keeps its token, so the answer
-	// does not show it again.
-	"PUT /api/playbook-triggers/{id}": playbookTriggerFiredExample,
+	"PUT /api/playbook-triggers/{id}": `{"id": "pbt-8b2f6e1a3c7d48e6a0c4d5c9e3a7f1b2", "playbook_id": "pb-61a3b2f60a1ace8deee382700533b5a5", "playbook_name": "Weekly patching for web servers", "kind": "finding", "enabled": false, "source": "", "severity": "critical", "title_match": "", "finding_kinds": ["yara"], "max_endpoints_per_hour": 5, "has_token": false, "min_interval_seconds": 3600, "fire_count": 0, ` + playbookTriggerCreated + `}`,
 
 	// playbook-approvals
 	// Newest first. The run's two canary web servers reached the gate
@@ -6314,6 +6348,22 @@ var respExamples = map[string]string{
 	}`,
 	// Both fixes are already offered by the endpoints' patches sensor,
 	// so Deploy now on the patch would close them.
+	"GET /api/risk/remediation/applications": `{
+		"package": "org.apache.logging.log4j:log4j-core",
+		"fixed_versions": ["2.17.1"],
+		"applications": [{
+			"name": "Example Reporting Server",
+			"installed": true,
+			"versions": ["8.1.2"],
+			"component_versions": ["2.14.1"],
+			"path": "C:\\Program Files\\Example Reporting Server\\lib\\log4j-core-2.14.1.jar",
+			"endpoints": ["FIN-LT-0142"],
+			"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"],
+			"update_version": "8.3.0",
+			"catalog_packages": ["Example Reporting Server"]
+		}],
+		"more": false
+	}`,
 	"GET /api/risk/remediation": `{
 		"packages": [
 			{
@@ -6328,7 +6378,8 @@ var respExamples = map[string]string{
 				"patch_pending_agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "agt-c3e7a1f5b9d24e86a0c4d8b2f6e1a3c5"],
 				"patch_version": "1.9.15p5-3ubuntu5.24.04.1",
 				"catalog_packages": [],
-				"vuln_ids": ["UBUNTU-CVE-2025-32463"]
+				"vuln_ids": ["UBUNTU-CVE-2025-32463"],
+				"component": false
 			},
 			{
 				"package": "openssl",
@@ -6342,7 +6393,8 @@ var respExamples = map[string]string{
 				"patch_pending_agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"],
 				"patch_version": "3.0.13-0ubuntu3.5",
 				"catalog_packages": [],
-				"vuln_ids": ["UBUNTU-CVE-2025-9230"]
+				"vuln_ids": ["UBUNTU-CVE-2025-9230"],
+				"component": false
 			}
 		]
 	}`,

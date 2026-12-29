@@ -215,7 +215,37 @@
           <div class="field"><label for="ys-exclude">Skip directories (comma-separated)</label><input id="ys-exclude" placeholder="node_modules, .git">
             <label for="ys-budget" class="u-mt-12">Time budget per endpoint (seconds)</label><input id="ys-budget" type="number" min="10" max="1800" value="300"></div>
         </div>
-        <div class="panel-actions"><button class="primary" id="ys-go">Start scan</button><span class="scan-status" id="ys-go-status"></span></div>
+        <div id="yq-form" hidden>
+          <h3 class="u-mt-12" id="yq-form-title">Repeat this scan</h3>
+          <div class="form-grid">
+            <div class="field"><label for="yq-name">Name</label><input id="yq-name" maxlength="200" placeholder="Nightly scan of /tmp"></div>
+            <div class="field"><label for="yq-kind">Runs</label><select id="yq-kind">
+              <option value="daily">Daily</option><option value="weekly">Weekly</option><option value="once">Once</option></select></div>
+            <div class="field" id="yq-weekday-field"><label for="yq-weekday">On</label><select id="yq-weekday"></select></div>
+            <div class="field" id="yq-time-field"><label for="yq-time">At (UTC)</label><input id="yq-time" type="time" value="03:00"></div>
+            <div class="field" id="yq-runat-field"><label for="yq-runat">Date and time (UTC)</label><input id="yq-runat" type="datetime-local"></div>
+            <div class="field u-gc-full"><label for="yq-groups">Computer groups (besides the endpoints selected above)</label><select id="yq-groups" multiple size="4"></select></div>
+          </div>
+          <div class="checks u-mt-4"><label><input type="checkbox" id="yq-all"> Scan every endpoint you manage instead of the ones selected</label>
+            <label><input type="checkbox" id="yq-enabled" checked> Enabled</label></div>
+          <p class="hint">It runs with your permission and management rights as they are at that time. An endpoint that is offline, still
+            running the last scan, or outside its maintenance window is left out of that run. A group that is deleted later has no members.</p>
+        </div>
+        <div class="panel-actions"><button class="primary" id="ys-go">Start scan</button>
+          <button id="yq-open">Schedule it…</button>
+          <button class="primary" id="yq-save" hidden>Save schedule</button>
+          <button id="yq-cancel" hidden>Cancel</button>
+          <span class="scan-status" id="ys-go-status" role="status"></span></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header"><h2>Scheduled scans</h2><span class="scan-status" id="yq-status"></span></div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Name</th><th>Runs</th><th>Endpoints</th><th>Paths</th><th>Next</th><th>Last run</th><th>Action</th></tr></thead>
+            <tbody id="yq-body"><tr><td class="empty" colspan="7">loading…</td></tr></tbody>
+          </table>
+        </div>
       </div>
 
       <div class="panel">
@@ -1209,14 +1239,16 @@ function initRules() {
   document.getElementById("rt-run").addEventListener("click", runRuleTest);
   document.getElementById("ys-go").addEventListener("click", startYaraScan);
   document.getElementById("ys-refresh").addEventListener("click", loadYaraScans);
+  initYaraSchedules();
   if (!canManage) {
-    ["re-save", "re-validate", "rt-run", "ys-go"].forEach(id => { document.getElementById(id).disabled = true; });
+    ["re-save", "re-validate", "rt-run", "ys-go", "yq-open"].forEach(id => { document.getElementById(id).disabled = true; });
     document.getElementById("re-save-status").textContent = "Importing, testing and scanning need the settings.manage permission.";
   }
   syncEditorKind("");
   loadRules();
   loadYaraScans();
   fetch("/api/agents").then(r => r.ok ? r.json() : { agents: [] }).then(d => {
+    (d.agents || d || []).forEach(x => { agentNames[x.agent_id] = x.hostname; });
     const agents = (d.agents || d || []).filter(x => x.online).sort((x, y) => (x.hostname || "").localeCompare(y.hostname || ""));
     document.getElementById("ys-agents").innerHTML = agents.map(x => `<option value="${escapeHtml(x.agent_id)}">${escapeHtml(x.hostname)} · ${escapeHtml(x.os)}</option>`).join("");
   }).catch(() => {});
@@ -1452,6 +1484,143 @@ async function runRuleTest() {
   out.innerHTML = html;
 }
 
+// ---- scheduled YARA scans -----------------------------------------------
+// The schedule is saved from the scan form, so what repeats is what
+// "Start scan" would have done.
+const YQ_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const agentNames = {};
+let yaraSchedules = [], yqEditing = "";
+const picked = id => [...document.getElementById(id).selectedOptions].map(o => o.value);
+const commaList = v => v.split(",").map(x => x.trim()).filter(Boolean);
+
+function initYaraSchedules() {
+  const $ = id => document.getElementById(id);
+  $("yq-weekday").innerHTML = YQ_DAYS.map((d, i) => `<option value="${i}">${escapeHtml(d)}</option>`).join("");
+  $("yq-kind").addEventListener("change", syncScheduleKind);
+  $("yq-open").addEventListener("click", () => openSchedule(null));
+  $("yq-cancel").addEventListener("click", closeSchedule);
+  $("yq-save").addEventListener("click", saveSchedule);
+  syncScheduleKind();
+  fetch("/api/groups").then(r => r.ok ? r.json() : { groups: [] }).then(d => {
+    $("yq-groups").innerHTML = (d.groups || []).map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join("");
+  }).catch(() => {}).finally(loadYaraSchedules);
+}
+
+function syncScheduleKind() {
+  const kind = document.getElementById("yq-kind").value;
+  document.getElementById("yq-weekday-field").hidden = kind !== "weekly";
+  document.getElementById("yq-time-field").hidden = kind === "once";
+  document.getElementById("yq-runat-field").hidden = kind !== "once";
+}
+
+function showScheduleForm(on) {
+  for (const [id, shown] of [["yq-form", on], ["yq-save", on], ["yq-cancel", on], ["ys-go", !on], ["yq-open", !on]]) {
+    document.getElementById(id).hidden = !shown;
+  }
+  document.getElementById("ys-go-status").textContent = "";
+}
+
+function closeSchedule() { yqEditing = ""; showScheduleForm(false); }
+
+// Selects the given values. One the list does not offer (an offline
+// endpoint, a deleted group) is added, or saving would drop it.
+function selectValues(id, values, name) {
+  const el = document.getElementById(id), want = new Set(values || []);
+  [...el.options].forEach(o => { o.selected = want.delete(o.value); });
+  want.forEach(v => el.add(new Option(name(v), v, true, true)));
+}
+
+function openSchedule(y) {
+  const $ = id => document.getElementById(id);
+  yqEditing = y ? y.id : "";
+  showScheduleForm(true);
+  $("yq-form-title").textContent = y ? `Edit “${y.name}”` : "Repeat this scan";
+  if (y) {
+    $("ys-paths").value = y.paths.join("\n");
+    $("ys-exclude").value = y.exclude.join(", ");
+    $("ys-budget").value = y.time_budget_seconds || 300;
+    selectValues("ys-agents", y.agent_ids, v => (agentNames[v] || v) + " · offline");
+    selectValues("ys-rules", y.rule_ids, v => v + " (deleted)");
+    selectValues("yq-groups", y.group_ids, v => v + " (deleted)");
+  }
+  $("yq-name").value = y ? y.name : "";
+  $("yq-kind").value = y ? y.kind : "daily";
+  $("yq-time").value = (y && y.time_of_day) || "03:00";
+  $("yq-weekday").value = String((y && y.weekday) || 0);
+  $("yq-runat").value = y && y.run_at ? new Date(y.run_at).toISOString().slice(0, 16) : "";
+  $("yq-all").checked = !!(y && y.all_endpoints);
+  $("yq-enabled").checked = y ? y.enabled : true;
+  syncScheduleKind();
+  $("yq-name").focus();
+}
+
+async function saveSchedule() {
+  const $ = id => document.getElementById(id), st = $("ys-go-status"), all = $("yq-all").checked;
+  const kind = $("yq-kind").value, runAt = $("yq-runat").value;
+  const old = yaraSchedules.find(y => y.id === yqEditing);
+  const body = { name: $("yq-name").value.trim(), paths: $("ys-paths").value.split("\n").map(x => x.trim()).filter(Boolean),
+    rule_ids: picked("ys-rules"), exclude: commaList($("ys-exclude").value), time_budget_seconds: Number($("ys-budget").value) || 300,
+    max_file_bytes: old ? old.max_file_bytes : 0, all_endpoints: all, agent_ids: all ? [] : picked("ys-agents"), group_ids: all ? [] : picked("yq-groups"),
+    kind, time_of_day: kind === "once" ? "" : $("yq-time").value, weekday: kind === "weekly" ? Number($("yq-weekday").value) : null,
+    run_at: kind === "once" && runAt ? new Date(runAt + "Z").toISOString() : null, enabled: $("yq-enabled").checked };
+  st.textContent = "saving…";
+  if (!await putSchedule(yqEditing, body, msg => { st.innerHTML = `<span class="u-c-off">${escapeHtml(msg)}</span>`; })) return;
+  closeSchedule();
+  showToast("Schedule saved");
+}
+
+async function putSchedule(id, body, fail) {
+  const resp = await fetch("/api/hunt/rule-schedules" + (id ? "/" + encodeURIComponent(id) : ""), { method: id ? "PUT" : "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!resp.ok) { fail((await resp.text()).trim()); return false; }
+  // Under an approval policy a save is parked, not done.
+  if (resp.status === 202) { fail("sent for approval"); return false; }
+  await loadYaraSchedules();
+  return true;
+}
+
+function scheduleWhen(y) {
+  if (y.kind === "once") return "once";
+  return (y.kind === "weekly" ? `${YQ_DAYS[y.weekday || 0]}s` : "daily") + ` at ${y.time_of_day} UTC`;
+}
+
+function scheduleTargets(y) {
+  if (y.all_endpoints) return "every endpoint";
+  const names = Object.fromEntries([...document.getElementById("yq-groups").options].map(o => [o.value, o.text]));
+  const parts = y.group_ids.map(g => names[g] || "a deleted group");
+  if (y.agent_ids.length) parts.push(`${y.agent_ids.length} endpoint(s)`);
+  return parts.join(", ");
+}
+
+async function loadYaraSchedules() {
+  const resp = await fetch("/api/hunt/rule-schedules"), body = document.getElementById("yq-body");
+  if (!resp.ok) { body.innerHTML = '<tr><td class="empty" colspan="7">couldn\'t load schedules</td></tr>'; return; }
+  yaraSchedules = (await resp.json()).schedules || [];
+  document.getElementById("yq-status").textContent = yaraSchedules.length ? `${yaraSchedules.length} schedule(s)` : "";
+  if (!yaraSchedules.length) { body.innerHTML = '<tr><td class="empty" colspan="7">No scan is scheduled. Fill in the form above and choose “Schedule it…”.</td></tr>'; return; }
+  body.innerHTML = yaraSchedules.map(y => `<tr class="${y.enabled ? "" : "muted"}">
+      <td><b>${escapeHtml(y.name)}</b>${y.enabled ? "" : ' <span class="kind-badge">off</span>'}<div class="u-fs-meta u-c-text-muted">as ${escapeHtml(y.created_by)}</div></td>
+      <td>${escapeHtml(scheduleWhen(y))}</td>
+      <td class="u-ws-normal">${escapeHtml(scheduleTargets(y))}</td>
+      <td class="ioc-value u-maxw-340">${escapeHtml(y.paths.join(", "))}</td>
+      <td>${y.enabled && y.next_run_at ? escapeHtml(fmtTime(y.next_run_at)) : "—"}</td>
+      <td class="u-ws-normal">${y.last_run_at ? `${escapeHtml(fmtAgo(y.last_run_at))}<div class="u-fs-meta u-c-text-muted">${escapeHtml(y.last_result)}</div>` : "never"}</td>
+      <td>${canManage ? `<button class="tiny" data-yq="edit" data-id="${escapeHtml(y.id)}">Edit</button>
+        ${y.kind === "once" && !y.enabled ? "" : `<button class="tiny" data-yq="toggle" data-id="${escapeHtml(y.id)}">${y.enabled ? "Turn off" : "Turn on"}</button>`}
+        <button class="tiny danger" data-yq="delete" data-id="${escapeHtml(y.id)}">Delete</button>` : ""}</td>
+    </tr>`).join("");
+  body.querySelectorAll("[data-yq]").forEach(b => b.addEventListener("click", async () => {
+    const y = yaraSchedules.find(x => x.id === b.dataset.id);
+    if (b.dataset.yq === "edit") { openSchedule(y); return; }
+    if (b.dataset.yq === "toggle") { await putSchedule(y.id, { ...y, enabled: !y.enabled }, msg => showToast(msg, "error")); return; }
+    if (!confirm(`Delete the schedule "${y.name}"? Scans it already started carry on.`)) return;
+    const resp = await fetch(`/api/hunt/rule-schedules/${encodeURIComponent(y.id)}`, { method: "DELETE" });
+    if (!resp.ok) showToast((await resp.text()).trim(), "error");
+    if (yqEditing === y.id) closeSchedule();
+    loadYaraSchedules();
+  }));
+}
+
 async function startYaraScan() {
   const st = document.getElementById("ys-go-status");
   const paths = document.getElementById("ys-paths").value.split("\n").map(x => x.trim()).filter(Boolean);
@@ -1495,7 +1664,7 @@ async function loadYaraScans() {
     return `<tr>
       <td data-sort="${escapeHtml(x.requested_at)}">${fmtAgo(x.requested_at)}<div class="u-fs-meta u-c-text-muted">${escapeHtml(x.requested_by)}</div></td>
       <td><a href="/endpoint/${escapeHtml(x.agent_id)}">${escapeHtml(x.hostname || x.agent_id)}</a></td>
-      <td>${escapeHtml(x.origin === "file_change" ? "file change" : "manual")}</td>
+      <td>${escapeHtml(x.origin === "file_change" ? "file change" : x.origin === "schedule" ? "schedule" : "manual")}</td>
       <td class="ioc-value u-maxw-340">${escapeHtml((x.paths || []).join(", "))}</td>
       <td><span class="sev-pill ${cls}">${escapeHtml(SCAN_STATUS[x.status] || x.status)}</span>${x.truncated ? ' <span class="kind-badge" title="stopped at a limit (time, files or matches)">partial</span>' : ""}
         ${x.error ? `<div class="u-fs-meta u-c-off">${escapeHtml(x.error)}</div>` : ""}</td>
