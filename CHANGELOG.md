@@ -27,8 +27,9 @@ needs agent 1.13.0. An older agent keeps working.
 - **Linux memory dumps with thread registers** (agent 1.13.0). Tick *With thread registers* when collecting a
   process's memory to get a backtrace of every thread in a debugger. The process is stopped for a moment while
   they are read, and the dump says for how long. Off unless you choose it.
-- **Reveal reads more PDFs** (agent 1.13.0): those that are encrypted but open without a password, as documents
-  with copying or printing turned off are, and older ones with LZW compression.
+- **Reveal reads more PDFs** (agent 1.13.0): those encrypted with AES-256 that open without a password, as documents
+  with copying or printing turned off are, and older ones with LZW compression. PDFs with older encryption count as
+  not readable, as before.
 - **AI clients that speak the 2026-07-28 revision of MCP**, the one without a handshake, can connect. Clients of
   the earlier revisions keep working at the same address.
 - **Windows versions that Microsoft holds a device back from** (agent 1.13.0). Patches → *Devices* shows *held from

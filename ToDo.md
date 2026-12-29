@@ -36,6 +36,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Reveal
 
+- [ ] Read PDFs that open without a password but are encrypted with RC4 or AES-128. RC4 is part of all the methods before AES-256, and CodeQL reports any use of it as a weak algorithm (`go/weak-cryptographic-algorithm`), also for reading. A reader with tests is in commit 97504a8; it needs that alert dismissed for the file.
 - [ ] An on-endpoint index. Every scan walks the files again; an Index hashes and indexes once and lets a rescan, a hash search and File Evidence all read the same table. It is also what would let a quick search answer in seconds on a large home directory.
 - [ ] Text in pictures (OCR). They are counted as not readable today.
 - [ ] Access lists of a file restored from quarantine on macOS, which only its own C library reads; its extended attributes come back.

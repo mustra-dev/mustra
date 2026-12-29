@@ -68,7 +68,7 @@
       </div>
       <div class="panel u-mt-14">
         <div class="panel-header"><h2>How this works</h2></div>
-        <p class="hint u-m-0">A rule names patterns, roots and endpoints. The agent walks the files on the endpoint, runs the patterns there, and confirms matches with validators — the Luhn check for card numbers, the Social Security Administration's rules for SSNs, mod-97 for IBANs — so a version string with sixteen digits is not a finding. What comes back is the path, the size, the modification time, the file's SHA-256 and a masked snippet. The file's contents never leave the machine. Office documents (docx, xlsx, pptx, odt, ods) and the text of PDF files are read; binaries are not. A PDF that is encrypted or only holds pictures is counted as not readable under Scans, never as clean.</p>
+        <p class="hint u-m-0">A rule names patterns, roots and endpoints. The agent walks the files on the endpoint, runs the patterns there, and confirms matches with validators — the Luhn check for card numbers, the Social Security Administration's rules for SSNs, mod-97 for IBANs — so a version string with sixteen digits is not a finding. What comes back is the path, the size, the modification time, the file's SHA-256 and a masked snippet. The file's contents never leave the machine. Office documents (docx, xlsx, pptx, odt, ods) and the text of PDF files are read; binaries are not. A PDF that needs a password, has older encryption than AES-256 or only holds pictures is counted as not readable under Scans, never as clean.</p>
       </div>
     </div>
 
@@ -203,7 +203,7 @@
     <div class="module-section" id="section-scans" hidden>
       <div class="panel">
         <div class="panel-header"><h2>Scans</h2><span class="scan-status" id="scans-status"></span></div>
-        <p class="hint">What each endpoint last did for each rule. Truncated means the scan hit its budget — 200,000 files or fifteen minutes — and did not see everything; its older findings are kept rather than retired. Not readable counts documents whose text could not be read, or not all of it: image-only PDFs, password-protected or damaged files. Nothing is known about those.</p>
+        <p class="hint">What each endpoint last did for each rule. Truncated means the scan hit its budget — 200,000 files or fifteen minutes — and did not see everything; its older findings are kept rather than retired. Not readable counts documents whose text could not be read, or not all of it: image-only PDFs, PDFs with older encryption, password-protected or damaged files. Nothing is known about those.</p>
         <div class="table-scroll"><table><thead><tr><th>Rule</th><th>Endpoint</th><th>State</th><th class="num">Seen</th><th class="num">Scanned</th><th class="num">Matched</th><th class="num">Skipped</th><th class="num">Not readable</th><th>Dispatched</th><th>Took</th><th>Note</th></tr></thead><tbody id="scans-body"></tbody></table></div>
       </div>
     </div>

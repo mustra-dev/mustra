@@ -28,7 +28,7 @@ type place struct {
 	buf        []byte
 	at         int
 	start, end int // its stream, in buf; end 0 for none
-	num, gen   int // what its encryption key is made of
+	num, gen   int // gen is negative in an object stream
 }
 
 type document struct {
@@ -39,8 +39,7 @@ type document struct {
 	fields   []str // what was typed into forms, and comments
 	inflated int
 	kept     int
-	encrypt  any // the last encryption dictionary named, with its file's ID
-	id       any
+	encrypt  any    // the last encryption dictionary named
 	crypt    *crypt // set when that was opened
 	partial  bool   // something in the file could not be read
 	fonts    map[int]*font
@@ -60,7 +59,7 @@ func open(ctx context.Context, data []byte) *document {
 	}
 	// Where the encryption is described is known only now, and the object
 	// streams could not be read without it: once more, with the key.
-	c := d.newCrypt(d.encrypt, d.id)
+	c := d.newCrypt(d.encrypt)
 	if c == nil {
 		return nil
 	}
@@ -199,7 +198,7 @@ func (d *document) findTrailers() {
 
 func (d *document) noteEncryption(t dict) {
 	if t["Encrypt"] != nil {
-		d.encrypt, d.id = t["Encrypt"], t["ID"]
+		d.encrypt = t["Encrypt"]
 	}
 }
 
@@ -227,8 +226,8 @@ func (d *document) note(p place, dc dict) {
 	for _, key := range []name{"V", "Contents"} {
 		s, _ := dc[key].(str)
 		// What is packed in an object stream was decrypted with it.
-		if d.crypt != nil && p.gen >= 0 {
-			b, ok := d.crypt.open(d.crypt.strings, p.num, p.gen, []byte(s))
+		if d.crypt != nil && d.crypt.strings && p.gen >= 0 {
+			b, ok := d.crypt.open([]byte(s))
 			if !ok {
 				d.partial = true
 			}
@@ -334,23 +333,23 @@ func (d *document) decode(dc dict, p place) ([]byte, bool) {
 		return nil, false
 	}
 	if d.crypt != nil && dc["Type"] != name("XRef") {
-		m := d.crypt.streams
+		encrypted := d.crypt.streams
 		// A stream can name its own filter; only "as it is" is in use.
 		if len(filters) > 0 && d.resolve(filters[0]) == name("Crypt") {
 			if len(parms) == 0 {
-				m = plain
+				encrypted = false
 			} else if n := d.resolve(d.dict(parms[0])["Name"]); n == nil || n == name("Identity") {
-				m = plain
+				encrypted = false
 			}
 		}
-		if m != plain {
+		if encrypted {
 			if len(raw) > maxInflated-d.inflated {
 				d.partial = true
 				return nil, false
 			}
 			d.inflated += len(raw)
 			var ok bool
-			if raw, ok = d.crypt.open(m, p.num, p.gen, raw); !ok {
+			if raw, ok = d.crypt.open(raw); !ok {
 				d.partial = true
 			}
 		}

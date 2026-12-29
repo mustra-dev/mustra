@@ -8,8 +8,8 @@
 //
 // It is not a renderer. It unpacks the Flate, LZW and ASCII filters, follows
 // the operators that show text, and maps codes to characters with the font's
-// ToUnicode map or encoding. An encrypted file is read if it opens without a
-// password. Images of text are not read.
+// ToUnicode map or encoding. A file encrypted with AES-256 is read if it
+// opens without a password. Images of text are not read.
 //
 // Written here rather than taken from a library: the maintained ones in Go
 // are whole PDF toolkits, with far more code for such a file to reach.
@@ -27,8 +27,9 @@ import (
 var (
 	// ErrNotPDF is a file with no PDF header.
 	ErrNotPDF = errors.New("not a PDF file")
-	// ErrEncrypted is a file that does not open without a password.
-	ErrEncrypted = errors.New("the PDF needs a password")
+	// ErrEncrypted is a file that does not open without a password, or is
+	// encrypted in one of the ways from before AES-256.
+	ErrEncrypted = errors.New("the PDF is encrypted, with a password or an older method")
 	// ErrNoText is a file in which no text was found: scanned pages, or
 	// nothing this package can read.
 	ErrNoText = errors.New("no text could be read from the PDF")

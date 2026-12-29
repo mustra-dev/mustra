@@ -39,7 +39,7 @@ A sixteen-digit number on its own is often nothing. Next to an expiry date it is
 
 - **Overview** shows confirmed findings by pattern and the endpoints with the most confirmed files.
 - **Results** lists every file, with **Export CSV** for remediation tracking.
-- **Scans** shows each scan's progress, and how many files were skipped (binaries, files over the size limit). **Not readable** counts documents whose text could not be read, or not all of it: PDFs that need a password or hold only pictures, and damaged or password-protected files. Nothing is known about those, so do not read them as clean.
+- **Scans** shows each scan's progress, and how many files were skipped (binaries, files over the size limit). **Not readable** counts documents whose text could not be read, or not all of it: PDFs that need a password, have older encryption than AES-256 or hold only pictures, and damaged or password-protected files. Nothing is known about those, so do not read them as clean.
 
 Scans have limits (200,000 files, 15 minutes, 5,000 matches per endpoint) so they never overwhelm an endpoint.
 

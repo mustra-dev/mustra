@@ -20,17 +20,17 @@ func testFile(t testing.TB, name string) []byte {
 	return data
 }
 
-// The files are qpdf's: RC4, AES-128 and AES-256, the last two with packed
-// objects, and one that asks for a password.
+// The files are qpdf's: one with AES-256 and packed objects, one that asks for
+// a password, and two with the older methods.
 func TestEncryptedWithoutAPassword(t *testing.T) {
-	for _, kind := range []string{"rc4", "aes128", "aes256"} {
-		text, partial, err := extract(t, testFile(t, "encrypted-"+kind+".pdf"))
-		if err != nil || partial || !strings.Contains(text, "card 4111 1111 1111 1111") || !strings.Contains(text, "a note on the page") {
-			t.Errorf("%s: %q partial=%v err=%v", kind, text, partial, err)
-		}
+	text, partial, err := extract(t, testFile(t, "encrypted-aes256.pdf"))
+	if err != nil || partial || !strings.Contains(text, "card 4111 1111 1111 1111") || !strings.Contains(text, "a note on the page") {
+		t.Errorf("%q partial=%v err=%v", text, partial, err)
 	}
-	if text, _, err := extract(t, testFile(t, "encrypted-password.pdf")); !errors.Is(err, ErrEncrypted) || text != "" {
-		t.Errorf("one with a password: %q %v", text, err)
+	for _, kind := range []string{"password", "rc4", "aes128"} {
+		if text, _, err := extract(t, testFile(t, "encrypted-"+kind+".pdf")); !errors.Is(err, ErrEncrypted) || text != "" {
+			t.Errorf("%s: %q %v", kind, text, err)
+		}
 	}
 }
 
