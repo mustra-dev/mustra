@@ -247,6 +247,8 @@ var routeDocs = map[string]routeDoc{
 		{Name: "os_packages", Enum: []string{"false"}, Desc: "false leaves installed OS packages out"},
 	}, Resp: cdxDoc{}, RespAlt: []any{spdxDoc{}}, Errors: []int{400, 413, 500}},
 	"POST /api/sbom/scan":                      {Body: sbomScanRequest{}, BodyOptional: true, Resp: sbomScanResponse{}, Errors: []int{400, 404, 500}},
+	"GET /api/containers/images":               {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}}, Resp: containerImagesResponse{}, Errors: []int{403, 500}},
+	"GET /api/containers/images/{id}":          {Resp: containerImageDetail{}, Errors: []int{400, 404, 500}},
 	"GET /api/containers/registries":           {Resp: containerRegistriesResponse{}, Errors: []int{500}},
 	"POST /api/containers/registries":          {Body: containerRegistryRequest{}, Resp: store.ContainerRegistry{}, Errors: []int{400, 403, 500, 503}},
 	"DELETE /api/containers/registries/{host}": {Status: 204, Errors: []int{403, 404, 500}},

@@ -1550,7 +1550,7 @@ async function renderContainers(el) {
   if (!rows.length) {
     el.innerHTML = `<div class="empty">${data.reporting
       ? "No containers: the agent reached Docker or Podman here and found none."
-      : "This endpoint doesn't report containers. The agent reads them where Docker or Podman runs, on Linux and on Macs with Docker's default socket turned on."}</div>`;
+      : "This endpoint doesn't report containers. The agent reads them where Docker or Podman runs, on Linux, Windows (Docker) and macOS."}</div>`;
     return;
   }
   const label = { update_available: "Update available", up_to_date: "Up to date", check_failed: "Could not check", not_checked: "Not checked" };
@@ -1558,7 +1558,7 @@ async function renderContainers(el) {
   const cls = { update_available: "warn", check_failed: "bad", up_to_date: "ok" };
   const detail = c => [c.newer_tag_in_major && `${c.newer_tag_in_major} in this major version`, c.newer_tag && `${c.newer_tag} newest`].filter(Boolean).join(" · ") || c.update_detail || "";
   el.innerHTML = `
-    <p class="stale-note">Collected ${escapeHtml(fmtAgo(rows[0].collected_at))}. <a href="/containers">Every endpoint's containers</a></p>
+    <p class="stale-note">Collected ${escapeHtml(fmtAgo(rows[0].collected_at))}. <a href="/containers">Every endpoint's containers, and the software in their images</a></p>
     <div class="table-scroll table-scroll-y rows-10">
       <table id="ep-containers">
         <thead><tr><th>Container</th><th>Image</th><th>State</th><th>Update</th><th>Last checked</th></tr></thead>
@@ -1566,7 +1566,7 @@ async function renderContainers(el) {
           <td><strong>${escapeHtml(c.name)}</strong>${c.compose_project ? `<span class="ep-cell-sub">${escapeHtml(c.compose_project)} / ${escapeHtml(c.compose_service || "—")}</span>` : ""}</td>
           <td class="ep-image">${escapeHtml(c.image)}</td>
           <td title="${escapeHtml(c.status || "")}">${escapeHtml(c.state || "—")}</td>
-          <td data-sort="${escapeHtml(rank[c.update] ?? 9)}"><span class="ep-pill ${escapeHtml(cls[c.update] || "")}">${escapeHtml(label[c.update] || c.update)}</span>${c.releases_url && c.update === "update_available" ? ` <a href="${escapeHtml(safeUrl(c.releases_url))}" target="_blank" rel="noopener noreferrer">What changed</a>` : ""}${detail(c) ? `<span class="ep-cell-sub">${escapeHtml(detail(c))}</span>` : ""}</td>
+          <td class="u-ws-normal" data-sort="${escapeHtml(rank[c.update] ?? 9)}"><span class="ep-pill ${escapeHtml(cls[c.update] || "")}">${escapeHtml(label[c.update] || c.update)}</span>${c.releases_url && c.update === "update_available" ? ` <a href="${escapeHtml(safeUrl(c.releases_url))}" target="_blank" rel="noopener noreferrer">What changed</a>` : ""}${detail(c) ? `<span class="ep-cell-sub">${escapeHtml(detail(c))}</span>` : ""}</td>
           <td data-sort="${escapeHtml(c.checked_at || "")}">${escapeHtml(c.checked_at ? fmtAgo(c.checked_at) : "—")}</td>
         </tr>`).join("")}</tbody>
       </table>

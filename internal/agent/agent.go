@@ -47,6 +47,9 @@ type Config struct {
 	// NoContainerUpdateChecks keeps this agent from contacting container
 	// registries. It still reports which containers run.
 	NoContainerUpdateChecks bool
+	// NoContainerImageScan leaves the software inside the images of running
+	// containers out of the component scan.
+	NoContainerImageScan bool
 	// SBOMRoots are the directories the software bill of materials scan
 	// searches (sbom.go); empty means the platform's defaults. SBOMExclude
 	// adds paths or filepath.Match patterns to leave out. SBOMInterval is

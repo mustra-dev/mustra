@@ -550,6 +550,8 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/openapi.yaml", s.handleOpenAPIYAML)
 	protected.Handle("GET /api-docs", staticPageHandler("static/api-docs.html"))
 	protected.HandleFunc("GET /api/containers", s.handleContainers)
+	protected.HandleFunc("GET /api/containers/images", s.handleContainerImages)
+	protected.HandleFunc("GET /api/containers/images/{id}", s.handleContainerImage)
 	protected.Handle("GET /api/containers/registries", perm(auth.PermSettingsManage, hf(s.handleListContainerRegistries)))
 	protected.Handle("POST /api/containers/registries", perm(auth.PermSettingsManage, hf(s.handleSaveContainerRegistry)))
 	protected.Handle("DELETE /api/containers/registries/{host}", perm(auth.PermSettingsManage, hf(s.handleDeleteContainerRegistry)))

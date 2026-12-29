@@ -4,6 +4,32 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+Update the server first; it updates its database itself on start. `nats.conf` does not change. Agents need 1.12.0
+where an item says so.
+
+### Added
+- **Software inside container images** (agent 1.12.0). Containers → *Software in images* lists what is installed in
+  the images of running containers and its known vulnerabilities, with the containers and endpoints that run each.
+  Debian, Ubuntu and Alpine packages are looked up for the image's own release, and npm, Python, Java, Go, .NET,
+  Ruby, PHP and Rust packages as everywhere else. Packages of Red Hat, SUSE and other distributions are listed but
+  not matched yet, and the image says so, as does one that could not be read completely. None of it counts as the
+  endpoint's own: the fix is a newer image. Images are read with the daily software scan, each once; turn it off on
+  a host with `--no-container-image-scan`.
+- **Registries that sign in at another host**, such as GitLab's. Name that host with the login; it is sent to those
+  two only, over https. When a registry asks for a host you did not name, nothing is sent and the console says
+  which one it was. Changing a host takes the password or token again. Works with any agent version.
+- **Docker Desktop, Colima and Podman machine on Macs** (agent 1.12.0). Containers in a user's own engine are listed
+  with the user's name, also without Docker Desktop's default socket.
+
+### Changed
+- **Software that macOS and Windows manage themselves** is listed but no longer matched against upstream versions
+  (agent 1.12.0), as with `/usr` on Linux: on a Mac the sealed system volume, on Windows files that only
+  Windows' own installer service can write. Findings on those copies disappear after the next software scan.
+- On a Mac whose default Docker socket leads to a user's Docker Desktop, the containers now carry that user's name,
+  and that engine gets the smaller limits of a user's own (agent 1.12.0).
+
 ## 1.16.0 — 2026-12-29
 
 Server 1.16.0 and agents 1.11.0. Update the server first, then agents when it suits you; each item says what

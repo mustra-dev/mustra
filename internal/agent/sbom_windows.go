@@ -5,6 +5,8 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -53,9 +55,58 @@ func sbomDefaultExcludes() []string {
 	}
 }
 
-// sbomManagedBy: Windows has no distribution whose advisories cover what
-// applications bundle, so nothing is set aside.
-func sbomManagedBy(string) string { return "" }
+// trustedInstaller is the account of Windows' own servicing, which installs
+// and updates the system's components and nobody else's.
+const trustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+
+// sbomManagedBy marks what Windows itself installed and updates: a file that
+// belongs to TrustedInstaller and that its permissions let nobody else write.
+// The folder says nothing here. Administrators can add files to System32, and
+// Windows' own programs share Program Files with everybody else's.
+//
+// Programs installed by an MSI, .NET and PowerShell among them, belong to
+// SYSTEM or Administrators, and Store apps are their publishers': both are
+// matched like any other software.
+func sbomManagedBy(p string) string {
+	p, _, _ = strings.Cut(p, "!/") // inside an archive: the archive's file
+	if onlyWindowsWrites(p) {
+		return "os"
+	}
+	return ""
+}
+
+func onlyWindowsWrites(p string) bool {
+	sd, err := windows.GetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return false
+	}
+	owner, _, err := sd.Owner()
+	if err != nil || owner == nil || owner.String() != trustedInstaller {
+		return false
+	}
+	acl, _, err := sd.DACL()
+	if err != nil || acl == nil { // no list at all lets everybody in
+		return false
+	}
+	const fileWriteData, fileAppendData = 0x2, 0x4
+	const write = fileWriteData | fileAppendData | windows.DELETE | windows.WRITE_DAC | windows.WRITE_OWNER | windows.GENERIC_WRITE | windows.GENERIC_ALL
+	for i := range uint32(acl.AceCount) {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if windows.GetAce(acl, i, &ace) != nil {
+			return false
+		}
+		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 || ace.Header.AceType == windows.ACCESS_DENIED_ACE_TYPE {
+			continue
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE { // a conditional grant: not read, so not trusted
+			return false
+		}
+		if ace.Mask&write != 0 && (*windows.SID)(unsafe.Pointer(&ace.SidStart)).String() != trustedInstaller {
+			return false
+		}
+	}
+	return true
+}
 
 // sbomMountFilter refuses a root on a network drive. Junctions and mount
 // folders inside a root are reparse points, which the walk does not

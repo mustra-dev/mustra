@@ -14,15 +14,15 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Containers
 
-- [ ] Registries whose sign-in service is on another host than the registry (GitLab's, for one): a stored login is sent only to the registry's own host, so these read "Could not check". It needs a second host the operator names with the login.
-- [ ] Per-user engine sockets on macOS (Docker Desktop without its default socket, Colima, Podman machine).
+- [ ] Run the per-user engine sockets on a real Mac with Docker Desktop, Colima and Podman machine; they are tested against sockets of our own only.
 - [ ] Run the Windows named-pipe reader against Docker Engine and Docker Desktop on a real machine; it is tested against a pipe of its own only.
 
 ## Software bill of materials
 
-- [ ] Scan container images and container filesystems; container storage is excluded today.
+- [ ] Match the distribution packages of images that are not Debian, Ubuntu or Alpine (Red Hat, SUSE, Rocky, AlmaLinux, Amazon Linux, Wolfi). They are listed and marked as not matched; the hosts' own scan has the same gap.
+- [ ] Alert on new vulnerabilities in container images, export an image's components as CycloneDX and SPDX, and find them in the Components search.
 - [ ] Run a live scan on real Windows and macOS endpoints (default roots, background priority, the network-drive check); only Linux was exercised end to end.
-- [ ] Recognise distribution-managed copies on macOS and Windows the way `/usr` is on Linux, so vendor-bundled runtimes are not matched upstream.
+- [ ] Check on real Windows and macOS endpoints that the copies the operating system manages are recognised (TrustedInstaller's files, the sealed system volume).
 
 ## AI clients (MCP)
 
