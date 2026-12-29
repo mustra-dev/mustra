@@ -18,6 +18,9 @@ rather than a page that can drift from it.
 - **Exports of deployments, playbook runs and query history skip nothing.** When more than 500 deployments, 200 playbook
   runs or 1,000 queries had been added since the last run, the older ones were never sent, and nothing said so. Reports
   on these now cover up to 10,000 rows.
+- **Alerts to integrations survive a short outage.** When Slack, a webhook, a mail server or another integration cannot be
+  reached or is overloaded, mustra tries three more times over about three minutes. Until now the alert was lost.
+- **An integration that hangs no longer holds up the others.** Each has its own queue.
 - **Exports to syslog over UDP** send a message for each row. All rows went out as one packet, which collectors read as a
   single message, and an export over 64 KB failed every time.
 - **An export switched to another source** starts that source from the beginning. It carried on from where the old source
