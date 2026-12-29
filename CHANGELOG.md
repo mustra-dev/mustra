@@ -46,6 +46,38 @@ Server 1.25.0 and agents 1.19.0. Update the server first, then agents when it su
 going back to 1.24.0 afterwards needs the backup from before the update, because its vulnerability scan cannot write to
 the changed table.
 
+### Security
+- **Text of a notification can no longer run commands on macOS and Linux.** The agent put the title and message of an
+  end-user notification into a root shell's script, where `$(...)` and backticks run. Reveal's *Notify* fills in the
+  path of the file it found, so somebody with an ordinary account on an endpoint could choose a file name that runs as
+  root once an operator sends the notification. Agent 1.19.0 fixes it, and an updated server already takes such text
+  apart for older agents. Update the server first, then the agents.
+- **What an identity provider takes away over SCIM is taken away.** Removals and deactivations written in another
+  accepted form, such as Entra ID's `Remove` and `"False"`, a list of members to replace, or an operation without a path,
+  were ignored and answered with success, so people kept their access. What mustra cannot read is now refused, so the
+  identity provider reports it. Run a full sync there once after the update.
+- **Importing a benchmark needs *Deploy software and run actions***, and management rights over the whole
+  fleet. Its rules can run commands as root or SYSTEM, and *Manage patches* was enough before. Give the
+  permission to anyone who imports benchmarks and is not an administrator.
+- A model provider, backup server or download address that redirects to another host no longer passes the
+  connection's key on to that host, whichever header carries it.
+- Cancelling a waiting MDM command needs management rights over that Mac, like sending one.
+- **Approval policies and action groups of the *mdm* module hold for Macs without a mustra agent.** Such Macs were not
+  counted, so a policy that asks for approval from a number of devices on, even one, was skipped for them, and a
+  command to several Macs could include one while an action group limits the module. Locking and erasing always
+  needed approval and were not affected.
+- **Text from endpoints cannot act in chat messages.** A crafted hostname could notify a whole channel or show a link
+  under another name in Slack, Discord and Teams.
+- **The Reveal overview counts only endpoints you manage.** It showed people with management rights over some computer
+  groups the counts of all endpoints, and the hostnames of up to twelve with confirmed findings.
+- **A role no longer loses its limits by accident.** Editing a role whose computer group had been deleted dropped that
+  group, and a role without groups covers the whole fleet. Deleting a content set also took it away from its roles, and
+  a role without a set may use all content; a set that a role is limited to can no longer be deleted. A role that names
+  an unknown content set is refused instead of being created without a limit. If you ever deleted a content set or a
+  computer group that a role was limited to, check that role in Administration.
+- Someone who is limited to content sets can no longer change or delete a set that limits roles, their own included.
+- The compliance and hardware lifecycle CSV files no longer let a hostname or chassis type start a spreadsheet formula.
+
 ### Fixed
 - **Two vulnerable versions of one library on an endpoint are both recorded.** Only one was, so the other version looked
   clean on its page in the software bill of materials. The Risk page, reports, alerts and AI clients still count one

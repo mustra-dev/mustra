@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -97,6 +99,9 @@ func (s *Server) handleSaveContentSet(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no such content set", http.StatusNotFound)
 			return
 		}
+		if !s.allowContentSetChange(w, r, existing, "content_set.save") {
+			return
+		}
 		in.ID, in.CreatedBy = existing.ID, existing.CreatedBy
 	} else {
 		in.ID, in.CreatedBy = idgen.New("cs-"), u.Username
@@ -120,12 +125,76 @@ func (s *Server) handleDeleteContentSet(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "no such content set", http.StatusNotFound)
 		return
 	}
-	if err := s.store.DeleteContentSet(r.Context(), existing.ID); err != nil {
+	if !s.allowContentSetChange(w, r, existing, "content_set.delete") {
+		return
+	}
+	err = s.store.DeleteContentSet(r.Context(), existing.ID)
+	if errors.Is(err, store.ErrContentSetInUse) {
+		names, _ := s.store.ContentSetRoles(r.Context(), existing.ID)
+		http.Error(w, fmt.Sprintf("roles are limited to this content set (%s), and a role without one may use all content; give them another set first",
+			strings.Join(names, ", ")), http.StatusConflict)
+		return
+	}
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	s.audit(r.Context(), auditEvent{Action: "content_set.delete", Actor: auth.CurrentUser(r.Context()).Username, Target: existing.Name, Severity: "notice"})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// allowContentSetChange refuses a caller who is limited to content sets
+// themselves and changes a set some role is limited to: theirs may be one of
+// them, and adding to it would lift their own limit.
+func (s *Server) allowContentSetChange(w http.ResponseWriter, r *http.Request, set *store.ContentSet, action string) bool {
+	ctx := r.Context()
+	principal, _, ok := accessPrincipal(ctx)
+	if !ok {
+		http.Error(w, "no identity to change a content set from", http.StatusForbidden)
+		return false
+	}
+	_, unrestricted, err := s.store.ContentSetIDsForUser(ctx, principal)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return false
+	}
+	if unrestricted {
+		return true
+	}
+	names, err := s.store.ContentSetRoles(ctx, set.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return false
+	}
+	if len(names) == 0 {
+		return true
+	}
+	msg := fmt.Sprintf("%q limits roles (%s), so only someone who may use all content can change or delete it", set.Name, strings.Join(names, ", "))
+	s.audit(ctx, auditEvent{Action: action + ".denied", Actor: auth.CurrentUser(ctx).Username, Target: set.Name,
+		Outcome: "denied", Severity: "warning", Detail: map[string]any{"reason": msg}})
+	http.Error(w, msg, http.StatusForbidden)
+	return false
+}
+
+// requireKnownContentSets answers 400 when one of ids names no content set.
+// It runs before the role is written: a role saved without the sets it was
+// meant to have may use all content.
+func (s *Server) requireKnownContentSets(w http.ResponseWriter, r *http.Request, ids []string) bool {
+	if len(ids) == 0 {
+		return true
+	}
+	sets, err := s.store.ListContentSets(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return false
+	}
+	for _, id := range ids {
+		if !slices.ContainsFunc(sets, func(c store.ContentSet) bool { return c.ID == id }) {
+			http.Error(w, "no such content set: "+id, http.StatusBadRequest)
+			return false
+		}
+	}
+	return true
 }
 
 func contains(list []string, v string) bool {

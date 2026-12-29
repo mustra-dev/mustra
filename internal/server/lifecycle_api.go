@@ -202,8 +202,8 @@ func (s *Server) handleLifecycleCSV(w http.ResponseWriter, r *http.Request) {
 		if x.WarrantyDays != nil {
 			days = strconv.Itoa(*x.WarrantyDays)
 		}
-		_ = cw.Write([]string{x.Hostname, x.OS, csvSafe(x.Manufacturer), csvSafe(x.Model), csvSafe(x.Serial), x.Chassis, x.BIOSDate, x.PurchaseDate,
-			f(x.AgeYears), x.WarrantyEnd, days, csvSafe(x.Owner), x.State, csvSafe(x.Location), x.Cost})
+		_ = cw.Write([]string{csvSafe(x.Hostname), x.OS, csvSafe(x.Manufacturer), csvSafe(x.Model), csvSafe(x.Serial), csvSafe(x.Chassis), csvSafe(x.BIOSDate), x.PurchaseDate,
+			f(x.AgeYears), x.WarrantyEnd, days, csvSafe(x.Owner), x.State, csvSafe(x.Location), csvSafe(x.Cost)})
 	}
 	cw.Flush()
 }

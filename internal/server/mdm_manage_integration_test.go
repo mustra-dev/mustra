@@ -359,6 +359,21 @@ func TestMDMBulkCommands(t *testing.T) {
 	if rec := ts.call(t, limited, route, "", `{"request_type":"ProfileList","group_id":"`+onlyA+`"}`); rec.Code != http.StatusOK {
 		t.Errorf("limited, own group: %d %s", rec.Code, rec.Body)
 	}
+	// Taking a waiting command back is theirs on A alone too.
+	if rec := ts.call(t, admin, route, "", `{"request_type":"SecurityInfo","udids":["`+mdmUDIDA+`","`+mdmUDIDB+`","`+mdmUDIDC+`"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("queue: %d %s", rec.Code, rec.Body)
+	}
+	const cancel = "POST /api/mdm/devices/{id}/commands/{command}/cancel"
+	for udid, want := range map[string]int{mdmUDIDA: http.StatusOK, mdmUDIDB: http.StatusForbidden, mdmUDIDC: http.StatusForbidden} {
+		cmds, err := ts.st.ListMDMCommands(ctx, udid, 1)
+		if err != nil || len(cmds) != 1 {
+			t.Fatal(cmds, err)
+		}
+		rec := serveGated(ts.s, cancel, "POST", "/api/mdm/devices/"+udid+"/commands/"+cmds[0].UUID+"/cancel", "", limited, map[string]string{"id": udid, "command": cmds[0].UUID})
+		if rec.Code != want {
+			t.Errorf("limited, cancel on %s: %d %s, want %d", udid, rec.Code, rec.Body, want)
+		}
+	}
 
 	// A group: its two Macs, each with its own command and audit row, and
 	// not the third Mac.
@@ -408,8 +423,41 @@ func TestMDMBulkCommands(t *testing.T) {
 	if rec := ts.call(t, admin, one, mdmUDIDC, `{"request_type":"ProfileList"}`); rec.Code != http.StatusForbidden || count() != before {
 		t.Errorf("an unlinked Mac outside the action group: %d %s", rec.Code, rec.Body)
 	}
+	if rec := ts.call(t, admin, route, "", `{"request_type":"ProfileList","udids":["`+mdmUDIDA+`","`+mdmUDIDC+`"]}`); rec.Code != http.StatusForbidden || count() != before {
+		t.Errorf("an unlinked Mac outside the action group, with another: %d %s", rec.Code, rec.Body)
+	}
 	if rec := ts.call(t, admin, one, mdmUDIDA, `{"request_type":"ProfileList"}`); rec.Code != http.StatusOK {
 		t.Errorf("a Mac inside the action group: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A policy that asks from a number of devices on counts the Macs no
+// endpoint is linked to.
+func TestMDMApprovalCountsUnlinkedMacs(t *testing.T) {
+	ts := newMDMTestServer(t)
+	ctx := context.Background()
+	ts.enrolled(t, mdmUDIDA)
+	ts.enrolled(t, mdmUDIDB)
+	op := ts.user(t, nil, auth.PermDeployManage, auth.PermFleetRead)
+	pol := store.ApprovalPolicy{ID: idgen.New("pol-"), Name: idgen.New("mdm-"), Module: "mdm", MinDevices: 1, Enabled: true}
+	t.Cleanup(func() { _ = ts.st.DeleteApprovalPolicy(context.Background(), pol.ID) })
+	for _, c := range []struct {
+		min             int
+		route, id, body string
+		want            int
+	}{
+		{1, "POST /api/mdm/devices/{id}/commands", mdmUDIDA, `{"request_type":"ProfileList"}`, http.StatusAccepted},
+		{2, "POST /api/mdm/devices/{id}/commands", mdmUDIDA, `{"request_type":"ProfileList"}`, http.StatusOK},
+		{2, "POST /api/mdm/commands", "", `{"request_type":"ProfileList","udids":["` + mdmUDIDA + `","` + mdmUDIDB + `"]}`, http.StatusAccepted},
+		{3, "POST /api/mdm/commands", "", `{"request_type":"ProfileList","udids":["` + mdmUDIDA + `","` + mdmUDIDB + `"]}`, http.StatusOK},
+	} {
+		pol.MinDevices = c.min
+		if err := ts.st.UpsertApprovalPolicy(ctx, pol); err != nil {
+			t.Fatal(err)
+		}
+		if rec := ts.call(t, op, c.route, c.id, c.body); rec.Code != c.want {
+			t.Errorf("from %d devices on, %s: %d %s, want %d", c.min, c.route, rec.Code, rec.Body, c.want)
+		}
 	}
 }
 

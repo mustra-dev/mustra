@@ -319,6 +319,9 @@ type importPolicyResponse struct {
 // than bundling keeps someone else's GPLv2 content out of this AGPL-3.0
 // repository while still letting their benchmark work here.
 func (s *Server) handleImportPolicy(w http.ResponseWriter, r *http.Request) {
+	if !s.mayAuthorRules(w, r) {
+		return
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
 	if err != nil {
 		http.Error(w, "could not read the policy", http.StatusBadRequest)

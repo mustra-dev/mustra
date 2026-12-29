@@ -5,7 +5,7 @@ Check endpoints against a security baseline such as the CIS Benchmarks, see a ha
 
 ## Before you start
 
-- Reading results needs **See the fleet**. Importing policies and running scans needs **Manage patches** (`patches.manage`).
+- Reading results needs **See the fleet**. Running scans needs **Manage patches** (`patches.manage`). Importing a policy needs **Deploy software and run actions** (`deploy.manage`) and management rights over the whole fleet, because its rules can run commands on every endpoint it matches.
 
 ## How it works
 

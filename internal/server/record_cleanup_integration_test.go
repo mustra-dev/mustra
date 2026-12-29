@@ -65,14 +65,14 @@ func TestDeletedEndpointsLeaveReveal(t *testing.T) {
 		FilesMatched: 1, Matches: []proto.RevealMatch{{Path: "/home/a/keys", PatternID: "aws_access_key", Count: 1, Confirmed: 1}}}, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	before, err := f.st.RevealSummary(ctx)
+	before, err := f.st.RevealSummary(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := f.st.DeleteAgent(ctx, agent); err != nil {
 		t.Fatal(err)
 	}
-	after, err := f.st.RevealSummary(ctx)
+	after, err := f.st.RevealSummary(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
