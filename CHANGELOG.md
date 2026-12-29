@@ -6,7 +6,17 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+**Before you upgrade:** the server now keeps conversations with the assistant for 30 days, where it
+kept none before. To keep none, set **Administration → AI → Keep conversations for (days)** to 0.
+
 ### Added
+- **The assistant keeps your conversations**, so you can come back to one, go on with it, rename it
+  or delete it. Nobody else can open yours, not even an administrator. If you lose a permission an
+  answer was read with, that conversation locks until you have it again. API tokens keep none.
+- **The assistant's answers appear as they are written**, with each tool call as it happens. This
+  works with Anthropic, OpenAI, Azure OpenAI, Gemini and OpenAI-compatible connections; one that
+  cannot stream still shows its answer all at once. API clients can ask for it with `stream` in
+  `POST /api/ai/chat`.
 - **Play a remote session's recording in the console.** Access → Sessions → Remote desktop has a
   Play button beside the download, with pause and seeking. Playing one is audited like a download.
 - **Ask questions about software components.** Interact has `sbom.name`, `sbom.version`,
@@ -24,6 +34,11 @@ rather than a page that can drift from it.
 - **A replaced endpoint that is still online is retired later**, once it has been offline for 24
   hours, instead of being retired at once and coming back at its next report. The replacement's
   report says that it is waiting. An endpoint still in use after 30 days stays managed.
+
+### Fixed
+- **Closing the assistant's page or starting a new conversation stops the answer** being written,
+  and with it the provider's bill for it.
+- **A very long answer no longer blocks the next question** in the same conversation.
 
 ## 1.11.0 — 2026-12-29
 

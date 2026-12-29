@@ -2454,7 +2454,25 @@ the page, and lists each tool call with its arguments.
 **Privacy.** What the tools return is endpoint data, and it goes to the
 provider of the connection in use. Settings says so, and **Only self-hosted
 connections** restricts the assistant to OpenAI-compatible connections, which
-an operator runs. The conversation is kept by the page, not the server.
+an operator runs.
+
+**Streaming.** The page asks for the answer as server-sent events (`stream` in
+`POST /api/ai/chat`): text as it is written and each tool call as it starts and
+ends, then the whole answer. A client that does not ask gets the whole answer
+as JSON. A provider or proxy that refuses to stream, or answers with something
+else, is asked for the whole turn instead. The same limits hold either way, and
+closing the page cancels the provider call.
+
+**Kept conversations.** A turn sent with `keep` is stored for its user under
+`/api/ai/conversations`: the question, the answer and the tool calls with their
+arguments, not what the tools read. Only the owner can list, open, rename or
+delete one; anybody else, an administrator included, gets a 404. Answers repeat
+what the asker could read at the time, so a conversation remembers the
+permissions its tools needed and opens only while its owner holds them all.
+Losing one locks it instead of deleting it. They are pruned hourly by days since
+the last answer (Administration → AI, 30 by default, 0 keeps none and deletes
+all), and bounded to 50 a user, each to 200 messages and 256 KB. They go with
+the account. API tokens keep none.
 
 ## Microsoft Entra ID and Intune
 

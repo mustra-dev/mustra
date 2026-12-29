@@ -10,7 +10,26 @@
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/theme.js"></script>
 <style>
-  .as-wrap { max-width: 920px; }
+  .as-wrap { max-width: 1160px; }
+  .as-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .as-cols[hidden] { display: none; }
+  .as-cols.kept { grid-template-columns: 230px minmax(0, 1fr); }
+  .as-side { border-right: 1px solid var(--border); padding-right: 12px; }
+  .as-stay { position: sticky; top: 96px; }
+  .as-side h2 { font-size: 13px; margin: 0 0 8px; }
+  .as-list { list-style: none; margin: 0; padding: 0; max-height: 70vh; overflow-y: auto; }
+  .as-list button { display: block; width: 100%; min-height: 0; text-align: left; background: none; border: 0; border-radius: var(--radius-md); padding: 7px 9px; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+  .as-list button:hover { background: var(--surface-2); }
+  .as-list button[aria-current] { background: var(--surface-2); font-weight: 600; }
+  .as-list .as-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .as-list .as-when { display: block; font-size: var(--fs-meta); font-weight: 400; color: var(--text-muted); }
+  .as-none { font-size: var(--fs-meta); color: var(--text-muted); line-height: 1.5; margin: 0; }
+  @media (max-width: 900px) {
+    .as-cols.kept { grid-template-columns: minmax(0, 1fr); }
+    .as-side { border-right: 0; border-bottom: 1px solid var(--border); padding: 0 0 12px; }
+    .as-stay { position: static; }
+    .as-list { max-height: 180px; }
+  }
   .as-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
   .as-bar label { font-size: var(--fs-meta); color: var(--text-muted); }
   .as-bar select { padding: 6px 10px; border-radius: var(--radius-md); border: 1px solid var(--border-input); background: var(--input-bg); color: var(--text); font: inherit; font-size: 13px; }
@@ -44,6 +63,7 @@
   .as-tool pre { grid-column: 1 / -1; margin: 0; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; color: var(--text-muted); }
   .as-tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; justify-self: start; }
   .as-tag.ok { background: var(--ok-bg); color: var(--ok); }
+  .as-tag.run { background: var(--surface-2); color: var(--text-muted); }
   .as-tag.bad { background: var(--off-bg); color: var(--off); }
   .as-tag.ask { background: color-mix(in srgb, var(--viz-warning) 22%, transparent); color: var(--warn); }
   .as-stopped { margin-top: 6px; font-size: var(--fs-meta); color: var(--warn); }
@@ -63,11 +83,21 @@
       <div id="assistant-page-head"></div>
       <div class="panel as-wrap" id="as-panel">
         <div class="as-off" id="as-loading">loading…</div>
-        <div id="as-main" hidden>
+        <div id="as-main" class="as-cols" hidden>
+          <aside class="as-side" id="as-side" aria-labelledby="as-side-title" hidden>
+            <div class="as-stay">
+              <h2 id="as-side-title">Your conversations</h2>
+              <ul class="as-list" id="as-list"></ul>
+              <p class="as-none" id="as-none" hidden>None yet. Your first question starts one.</p>
+            </div>
+          </aside>
+          <div>
           <div class="as-bar">
             <label for="as-conn">Model</label>
             <select id="as-conn"></select>
             <span class="as-spacer"></span>
+            <button class="tiny" type="button" id="as-rename" hidden>Rename</button>
+            <button class="tiny danger" type="button" id="as-delete" hidden>Delete</button>
             <button class="tiny" type="button" id="as-new">New conversation</button>
           </div>
           <p class="as-notice" id="as-notice"></p>
@@ -78,6 +108,7 @@
             <button class="primary" type="submit" id="as-send">Send</button>
           </form>
           <div class="as-status" id="as-status" role="status"></div>
+          </div>
         </div>
       </div>
     </main>
@@ -85,11 +116,15 @@
 
 <script src="/static/app.js"></script>
 <script>
-// The conversation lives in this page only: closing it ends it. Each turn
-// sends the whole text conversation; the server runs the model and its tool
-// calls and answers with the reply and which tools it called.
+// Each turn sends the whole text conversation; the server runs the model and
+// its tool calls, streams the answer as it is written, and keeps the turn in
+// this person's conversations unless an administrator turned that off. The
+// open conversation's ID is in the address, so a reload opens it again.
 let convo = [];
-let busy = false;
+let convoID = "";
+let conversations = [];
+let keepDays = 0;
+let asking = null; // the AbortController of the question being answered
 const log = document.getElementById("as-log");
 
 const EXAMPLES = [
@@ -108,78 +143,238 @@ document.addEventListener("mustra:user", async () => {
   if (!st.available) { loading.textContent = st.reason || "The assistant is not available."; return; }
   loading.hidden = true;
   document.getElementById("as-main").hidden = false;
+  keepDays = st.conversation_days || 0;
   document.getElementById("as-notice").textContent = st.notice +
-    " Tools run with your own permissions. Anything it asks to change waits for somebody else to approve it.";
+    " Tools run with your own permissions. Anything it asks to change waits for somebody else to approve it. " +
+    (keepDays > 0
+      ? `Your conversations are kept on this server for ${keepDays} day${keepDays === 1 ? "" : "s"} after their last answer. Only you can open them, and you can delete them here.`
+      : "Conversations are not kept: closing this page ends them.");
   const sel = document.getElementById("as-conn");
   sel.innerHTML = st.connections.map(c =>
     `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} · ${escapeHtml(c.model)}${c.self_hosted ? " (self-hosted)" : ""}</option>`).join("");
+  document.getElementById("as-side").hidden = keepDays === 0;
+  document.getElementById("as-main").classList.toggle("kept", keepDays > 0);
   renderLog();
+  if (keepDays === 0) return;
+  await loadConversations();
+  const id = decodeURIComponent(location.hash.slice(1));
+  if (id && !asking && convo.length === 0) openConversation(id);
 });
 
-document.getElementById("as-new").addEventListener("click", () => { convo = []; renderLog(); document.getElementById("as-input").focus(); });
+document.getElementById("as-new").addEventListener("click", () => { newConversation(); document.getElementById("as-input").focus(); });
 document.getElementById("as-form").addEventListener("submit", e => { e.preventDefault(); send(); });
 document.getElementById("as-input").addEventListener("keydown", e => {
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
+document.getElementById("as-rename").addEventListener("click", async () => {
+  const id = convoID;
+  const cur = conversations.find(c => c.id === id);
+  const title = prompt("Name for this conversation:", cur ? cur.title : "");
+  if (title === null || !title.trim()) return;
+  const r = await fetch(`/api/ai/conversations/${encodeURIComponent(id)}`, { method: "PUT",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) });
+  if (!r.ok) showToast((await r.text()).trim(), "error");
+  loadConversations();
+});
+document.getElementById("as-delete").addEventListener("click", async () => {
+  const id = convoID;
+  if (!confirm("Delete this conversation? This cannot be undone.")) return;
+  const r = await fetch(`/api/ai/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!r.ok && r.status !== 404) { showToast((await r.text()).trim(), "error"); return; }
+  if (convoID === id) newConversation();
+  showToast("Conversation deleted");
+  loadConversations();
+});
+
+// newConversation also stops a question still being answered: its answer
+// belongs to the conversation being left.
+function newConversation() {
+  stopAsking();
+  convo = [];
+  setConversation("");
+  renderLog();
+}
+
+function stopAsking() {
+  if (!asking) return;
+  asking.abort();
+  asking = null;
+  document.getElementById("as-send").disabled = false;
+  document.getElementById("as-status").textContent = "";
+}
+
+function setConversation(id) {
+  convoID = id;
+  history.replaceState(null, "", location.pathname + location.search + (id ? "#" + encodeURIComponent(id) : ""));
+  renderConversations();
+}
+
+async function loadConversations() {
+  const r = await fetch("/api/ai/conversations");
+  if (!r.ok) return;
+  conversations = (await r.json()).conversations;
+  renderConversations();
+}
+
+function renderConversations() {
+  const list = document.getElementById("as-list");
+  list.innerHTML = conversations.map(c => `<li><button type="button" data-convo="${escapeHtml(c.id)}"${c.id === convoID ? ' aria-current="true"' : ""} title="${escapeHtml(c.title)}">
+    <span class="as-title">${escapeHtml(c.title)}</span><span class="as-when">${escapeHtml(fmtTime(c.updated_at))}</span></button></li>`).join("");
+  list.querySelectorAll("[data-convo]").forEach(b => b.addEventListener("click", () => openConversation(b.dataset.convo, true)));
+  document.getElementById("as-none").hidden = conversations.length > 0;
+  document.getElementById("as-rename").hidden = document.getElementById("as-delete").hidden = !convoID;
+}
+
+async function openConversation(id, focus) {
+  if (id === convoID && convo.length) return;
+  newConversation();
+  setConversation(id);
+  const r = await fetch(`/api/ai/conversations/${encodeURIComponent(id)}`);
+  const body = r.ok ? await r.json() : (await r.text()).trim();
+  if (convoID !== id || asking) return; // left meanwhile
+  if (r.ok) {
+    convo = body.messages.map(m => m.role === "user" ? m : { ...m, tools: m.tool_calls });
+  } else {
+    convo = [{ role: "error", content: body }];
+    if (r.status === 404) setConversation("");
+  }
+  renderLog();
+  if (focus) focusConversation(id);
+}
+
+// The list was drawn again, which dropped the focus of the button pressed.
+function focusConversation(id) {
+  const b = document.querySelector(`[data-convo="${CSS.escape(id)}"]`);
+  if (b) b.focus();
+}
 
 async function send(text) {
   const input = document.getElementById("as-input");
   const q = (text || input.value).trim();
-  if (!q || busy) return;
-  busy = true;
+  if (!q || asking) return;
+  const ask = asking = new AbortController();
   input.value = "";
   convo.push({ role: "user", content: q });
-  renderLog();
+  const messages = convo.filter(m => m.role === "user" || m.role === "assistant").map(m => ({ role: m.role, content: m.content }));
   const status = document.getElementById("as-status");
   const btn = document.getElementById("as-send");
   btn.disabled = true;
   status.textContent = "Thinking… the assistant may call several tools.";
+  const live = { role: "assistant", content: "", tools: [], live: true };
+  convo.push(live);
+  renderLog();
+  let end;
   try {
     const r = await fetch("/api/ai/chat", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ connection_id: document.getElementById("as-conn").value,
-        messages: convo.filter(m => m.role === "user" || m.role === "assistant").map(m => ({ role: m.role, content: m.content })) }),
+      method: "POST", headers: { "Content-Type": "application/json" }, signal: ask.signal,
+      body: JSON.stringify({ connection_id: document.getElementById("as-conn").value, messages,
+        stream: true, keep: keepDays > 0, conversation_id: convoID }),
     });
     if (!r.ok) {
-      convo.push({ role: "error", content: (await r.text()).trim() || ("HTTP " + r.status) });
+      end = { role: "error", content: (await r.text()).trim() || ("HTTP " + r.status) };
+      if (r.status === 404 && convoID) {
+        end.content = "This conversation was deleted. Ask again to start a new one with it.";
+        setConversation("");
+        loadConversations();
+      }
     } else {
-      const data = await r.json();
-      convo.push({ role: "assistant", content: data.reply || "(no answer)", tools: data.tool_calls || [], stopped: data.stopped || "", connection: data.connection, usage: data.usage });
+      end = await readAnswer(r, live);
     }
   } catch (err) {
-    convo.push({ role: "error", content: "Could not reach the server: " + err });
+    end = { role: "error", content: "Could not reach the server: " + err };
   }
-  busy = false;
+  if (asking !== ask) return; // another conversation was opened meanwhile
+  asking = null;
   btn.disabled = false;
-  status.textContent = "";
+  convo[convo.length - 1] = end;
+  let note = "";
+  if (end.role === "assistant" && keepDays > 0) {
+    if (end.conversation_id) setConversation(end.conversation_id);
+    else note = "This answer was not kept on the server.";
+    loadConversations();
+  }
+  status.textContent = note;
   renderLog();
   input.focus();
 }
 
+// readAnswer follows the answer's events, showing it in live as it grows,
+// and returns the finished message.
+async function readAnswer(r, live) {
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { role: "error", content: "The connection was lost before the answer was complete." };
+    buf += dec.decode(value, { stream: true });
+    let at;
+    while ((at = buf.indexOf("\n\n")) >= 0) {
+      const line = buf.slice(0, at);
+      buf = buf.slice(at + 2);
+      if (!line.startsWith("data: ")) continue; // a sign of life
+      const ev = JSON.parse(line.slice(6));
+      if (ev.type === "done") {
+        const a = ev.answer;
+        return { role: "assistant", content: a.reply || "(no answer)", tools: a.tool_calls || [], stopped: a.stopped || "",
+          connection: a.connection, usage: a.usage, conversation_id: a.conversation_id };
+      }
+      if (ev.type === "error") return { role: "error", content: ev.error };
+      if (ev.type === "text") live.content += ev.text;
+      if (ev.type === "tool") {
+        // What the model said before a tool call is not part of the answer.
+        live.content = "";
+        live.tools.push({ ...ev.call, running: true });
+      }
+      if (ev.type === "tool_result") live.tools[live.tools.length - 1] = ev.call;
+      drawLive(live);
+    }
+  }
+}
+
+// drawLive redraws only the growing answer, at most once a frame.
+let liveFrame = 0;
+function drawLive(live) {
+  if (liveFrame) return;
+  liveFrame = requestAnimationFrame(() => {
+    liveFrame = 0;
+    const el = log.lastElementChild;
+    if (!asking || !el || convo[convo.length - 1] !== live) return;
+    // Follow the text only for a reader who is at its end.
+    const follow = el.getBoundingClientRect().bottom <= window.innerHeight + 80;
+    el.outerHTML = messageHTML(live);
+    if (follow) log.lastElementChild.scrollIntoView({ block: "nearest" });
+  });
+}
+
 function renderLog() {
+  // A screen reader hears the finished answer, not every piece of it.
+  log.setAttribute("aria-busy", asking ? "true" : "false");
   if (convo.length === 0) {
     log.innerHTML = `<div class="as-empty">Ask a question about your fleet. For example:<ul>${EXAMPLES.map(x =>
       `<li><button type="button" data-example="${escapeHtml(x)}">${escapeHtml(x)}</button></li>`).join("")}</ul></div>`;
     log.querySelectorAll("[data-example]").forEach(b => b.addEventListener("click", () => send(b.dataset.example)));
     return;
   }
-  log.innerHTML = convo.map(m => {
-    if (m.role === "user") return `<div class="as-msg user"><span class="as-who">You</span>${escapeHtml(m.content)}</div>`;
-    if (m.role === "error") return `<div class="as-msg error" role="alert"><span class="as-who">Error</span>${escapeHtml(m.content)}</div>`;
-    return `<div class="as-msg assistant"><span class="as-who">Assistant${m.connection ? " · " + escapeHtml(m.connection) : ""}</span>
-      <div class="as-md">${/* safe-html: renderMarkdown escapes every character first */ renderMarkdown(m.content)}</div>
-      ${m.stopped ? `<div class="as-stopped">Stopped: ${escapeHtml(m.stopped)}</div>` : ""}
-      ${toolsHTML(m.tools)}
-      ${m.usage ? `<div class="u-fs-meta u-c-text-muted u-mt-8">${escapeHtml(Number(m.usage.input_tokens).toLocaleString())} tokens in, ${escapeHtml(Number(m.usage.output_tokens).toLocaleString())} out</div>` : ""}</div>`;
-  }).join("");
+  log.innerHTML = convo.map(messageHTML).join("");
   log.lastElementChild.scrollIntoView({ block: "nearest" });
 }
 
-function toolsHTML(tools) {
+function messageHTML(m) {
+  if (m.role === "user") return `<div class="as-msg user"><span class="as-who">You</span>${escapeHtml(m.content)}</div>`;
+  if (m.role === "error") return `<div class="as-msg error" role="alert"><span class="as-who">Error</span>${escapeHtml(m.content)}</div>`;
+  return `<div class="as-msg assistant"><span class="as-who">Assistant${m.connection ? " · " + escapeHtml(m.connection) : ""}</span>
+      <div class="as-md">${/* safe-html: renderMarkdown escapes every character first */ renderMarkdown(m.content)}</div>
+      ${m.stopped ? `<div class="as-stopped">Stopped: ${escapeHtml(m.stopped)}</div>` : ""}
+      ${toolsHTML(m.tools, m.live)}
+      ${m.usage ? `<div class="u-fs-meta u-c-text-muted u-mt-8">${escapeHtml(Number(m.usage.input_tokens).toLocaleString())} tokens in, ${escapeHtml(Number(m.usage.output_tokens).toLocaleString())} out</div>` : ""}</div>`;
+}
+
+function toolsHTML(tools, live) {
   if (!tools || tools.length === 0) return "";
   const asked = tools.filter(t => t.action && t.ok).length;
-  return `<details class="as-tools"${asked ? " open" : ""}><summary>${/* safe-html: a number */ tools.length} tool call${tools.length === 1 ? "" : "s"}${/* safe-html: a number and fixed words */ asked ? ` · ${asked} approval request${asked === 1 ? "" : "s"} filed` : ""}</summary>
-    ${tools.map(t => `<div class="as-tool"><b>${escapeHtml(t.tool)}</b>${t.ok
+  return `<details class="as-tools"${asked || live ? " open" : ""}><summary>${/* safe-html: a number */ tools.length} tool call${tools.length === 1 ? "" : "s"}${/* safe-html: a number and fixed words */ asked ? ` · ${asked} approval request${asked === 1 ? "" : "s"} filed` : ""}</summary>
+    ${tools.map(t => `<div class="as-tool"><b>${escapeHtml(t.tool)}</b>${t.running ? '<span class="as-tag run">running</span>' : t.ok
       ? (t.action ? '<span class="as-tag ask">approval requested</span>' : '<span class="as-tag ok">ok</span>')
       : '<span class="as-tag bad">refused</span>'}
       <pre>${escapeHtml(JSON.stringify(t.arguments || {}))}${t.error ? "\n" + escapeHtml(t.error) : ""}</pre></div>`).join("")}</details>`;

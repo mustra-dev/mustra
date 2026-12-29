@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -28,11 +29,13 @@ import (
 //
 // What the tools return is endpoint data, and it goes to the provider.
 // Settings says so, and can restrict the assistant to self-hosted
-// (OpenAI-compatible) connections.
+// (OpenAI-compatible) connections. Streaming is in ai_stream.go, keeping
+// conversations in ai_conversations.go.
 
 const (
 	settingAIEnabled         = "ai.enabled"
 	settingAISelfHostedOnly  = "ai.self_hosted_only"
+	settingAIKeepDays        = "ai.conversation_days"
 	aiMaxSteps               = 8
 	aiChatTimeout            = 3 * time.Minute
 	aiMaxHistory             = 40
@@ -63,8 +66,11 @@ type aiSettingsResponse struct {
 	Enabled bool `json:"enabled"`
 	// SelfHostedOnly restricts the assistant to OpenAI-compatible
 	// connections, which an operator runs themselves.
-	SelfHostedOnly bool               `json:"self_hosted_only"`
-	Connections    []aiConnectionView `json:"connections"`
+	SelfHostedOnly bool `json:"self_hosted_only"`
+	// ConversationDays is how long a conversation is kept after its last
+	// answer, for its owner only. 0 keeps none.
+	ConversationDays int                `json:"conversation_days"`
+	Connections      []aiConnectionView `json:"connections"`
 	// Providers names each provider type.
 	Providers map[string]string `json:"providers"`
 	// VaultConfigured says whether API keys can be stored: they are
@@ -88,7 +94,8 @@ func (s *Server) handleGetAISettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	enabled, selfHosted := s.aiSettings(r.Context())
-	out := aiSettingsResponse{Enabled: enabled, SelfHostedOnly: selfHosted, Connections: []aiConnectionView{},
+	out := aiSettingsResponse{Enabled: enabled, SelfHostedOnly: selfHosted,
+		ConversationDays: s.aiKeepDays(r.Context()), Connections: []aiConnectionView{},
 		Providers: aiProviders, VaultConfigured: s.vault != nil}
 	for _, c := range conns {
 		out.Connections = append(out.Connections, viewAIConnection(c))
@@ -100,6 +107,9 @@ func (s *Server) handleGetAISettings(w http.ResponseWriter, r *http.Request) {
 type putAISettingsRequest struct {
 	Enabled        bool `json:"enabled"`
 	SelfHostedOnly bool `json:"self_hosted_only"`
+	// ConversationDays is how many days conversations are kept, up to 365;
+	// left out, it stays as it is. 0 keeps none, and deletes everybody's.
+	ConversationDays *int `json:"conversation_days"`
 }
 
 func (s *Server) handlePutAISettings(w http.ResponseWriter, r *http.Request) {
@@ -108,17 +118,35 @@ func (s *Server) handlePutAISettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
+	days, err := s.aiKeepDaysSetting(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if req.ConversationDays != nil {
+		days = *req.ConversationDays
+	}
+	if days < 0 || days > aiMaxKeepDays {
+		http.Error(w, fmt.Sprintf("conversation_days must be between 0 (keep none) and %d", aiMaxKeepDays), http.StatusBadRequest)
+		return
+	}
 	u := auth.CurrentUser(r.Context())
 	if err := s.auditStrict(r.Context(), auditEvent{Action: "settings.ai", Actor: u.Username, Target: "AI assistant",
-		Severity: "notice", Detail: map[string]any{"enabled": req.Enabled, "self_hosted_only": req.SelfHostedOnly}}); err != nil {
+		Severity: "notice", Detail: map[string]any{"enabled": req.Enabled, "self_hosted_only": req.SelfHostedOnly, "conversation_days": days}}); err != nil {
 		http.Error(w, "the change could not be recorded in the audit log, so it was not made", http.StatusServiceUnavailable)
 		return
 	}
-	for k, v := range map[string]bool{settingAIEnabled: req.Enabled, settingAISelfHostedOnly: req.SelfHostedOnly} {
+	for k, v := range map[string]any{settingAIEnabled: req.Enabled, settingAISelfHostedOnly: req.SelfHostedOnly, settingAIKeepDays: days} {
 		if err := s.store.SetSetting(r.Context(), k, fmt.Sprint(v), u.Username); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+	}
+	// At once rather than at the next hourly pass: whoever turned keeping
+	// off expects nothing to be left.
+	if _, err := s.pruneAIConversations(r.Context(), time.Now()); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	s.handleGetAISettings(w, r)
 }
@@ -322,6 +350,9 @@ type aiStatusResponse struct {
 	Connections []aiConnectionPick `json:"connections"`
 	// Provider data notice, for the page to show.
 	Notice string `json:"notice"`
+	// ConversationDays is how long the caller's conversations are kept
+	// after their last answer; 0 when they are not, as for an API token.
+	ConversationDays int `json:"conversation_days"`
 }
 
 type aiConnectionPick struct {
@@ -366,7 +397,8 @@ func (s *Server) handleAIStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	out := aiStatusResponse{Available: len(conns) > 0, Reason: reason, Connections: []aiConnectionPick{}, Notice: aiNotice}
+	out := aiStatusResponse{Available: len(conns) > 0, Reason: reason, Connections: []aiConnectionPick{}, Notice: aiNotice,
+		ConversationDays: s.aiKeepDaysFor(r.Context())}
 	for _, c := range conns {
 		out.Connections = append(out.Connections, aiConnectionPick{ID: c.ID, Name: c.Name, Provider: aiProviders[c.Provider],
 			Model: c.Model, SelfHosted: c.Provider == aiOpenAICompatible})
@@ -380,6 +412,20 @@ type aiChatRequest struct {
 	// ConnectionID picks the connection; empty means the first usable one.
 	ConnectionID string          `json:"connection_id"`
 	Messages     []aiChatMessage `json:"messages" api:"required"`
+	// Stream asks for the answer as it is written, as server-sent events:
+	// each one's data is a JSON object whose type is text (more of the
+	// answer, in text), tool or tool_result (a tool call starts or ended,
+	// in call), done (answer holds what the request answers without
+	// stream) or error (in error). Text before a tool call is not part of
+	// the answer. A question refused before the first event gets an
+	// ordinary error status.
+	Stream bool `json:"stream"`
+	// Keep stores the question and its answer on the server for the
+	// caller: in ConversationID, or in a new conversation when that is
+	// empty. API tokens keep none, and nothing is kept while an
+	// administrator has keeping turned off.
+	Keep           bool   `json:"keep"`
+	ConversationID string `json:"conversation_id"`
 }
 
 type aiChatMessage struct {
@@ -400,6 +446,9 @@ type aiChatResponse struct {
 	// Usage is the tokens the provider counted for this answer, over all
 	// the calls it took. Absent when the provider does not say.
 	Usage *aiUsage `json:"usage,omitempty"`
+	// ConversationID is the conversation the turn was kept in. Absent when
+	// it was not kept.
+	ConversationID string `json:"conversation_id,omitempty"`
 }
 
 // aiToolCallView is one tool the model called, as the page lists it.
@@ -418,6 +467,9 @@ func (s *Server) handleAIChat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
+	// A connection's end is noticed only once its request is read to the
+	// end, and closing the page has to stop the provider call.
+	_, _ = io.Copy(io.Discard, r.Body)
 	if len(req.Messages) == 0 || req.Messages[len(req.Messages)-1].Role != "user" {
 		http.Error(w, "messages must end with the user's turn", http.StatusBadRequest)
 		return
@@ -431,7 +483,10 @@ func (s *Server) handleAIChat(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "a message's role must be user or assistant", http.StatusBadRequest)
 			return
 		}
-		if len(m.Content) > aiMaxMessageBytes {
+		if m.Role == "assistant" {
+			// A long answer of the model's own must not end the conversation.
+			m.Content = clip(m.Content, aiMaxMessageBytes)
+		} else if len(m.Content) > aiMaxMessageBytes {
 			http.Error(w, fmt.Sprintf("a message is longer than %d bytes", aiMaxMessageBytes), http.StatusBadRequest)
 			return
 		}
@@ -464,6 +519,12 @@ func (s *Server) handleAIChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	keep := req.Keep && s.aiKeepDaysFor(r.Context()) > 0
+	if keep && req.ConversationID != "" {
+		if c, _ := s.openAIConversation(w, r, req.ConversationID); c == nil {
+			return
+		}
+	}
 	client, err := s.aiClientFor(r.Context(), conn)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
@@ -481,13 +542,47 @@ func (s *Server) handleAIChat(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), aiChatTimeout)
 	defer cancel()
 	tools := s.mcpToolsFor(ctx)
+	var events *aiEventWriter
+	stopPings := func() {}
+	if req.Stream {
+		setSSEHeaders(w)
+		// nginx holds a response back until its buffer fills unless told.
+		w.Header().Set("X-Accel-Buffering", "no")
+		events, stopPings = newAIEventWriter(w, cancel, aiStreamPing)
+		defer stopPings()
+		client.onText = func(text string) { events.send(aiChatEvent{Type: "text", Text: text}) }
+	}
+	var used []string
 	run := func(ctx context.Context, call aiToolCall) (string, bool) {
-		return s.aiRunTool(ctx, conn, call)
+		if events != nil {
+			events.send(aiChatEvent{Type: "tool", Call: &aiToolCallView{Tool: call.Name, Arguments: call.Args}})
+		}
+		// The answer holds what this tool may read, so opening it again
+		// takes the same permission.
+		if t, ok := mcpFindTool(call.Name); ok && t.Permission != "" && s.mcpMayUse(ctx, t) {
+			used = append(used, t.Permission)
+		}
+		text, ok := s.aiRunTool(ctx, conn, call)
+		if events != nil {
+			view := aiViewToolCall(call, text, ok)
+			events.send(aiChatEvent{Type: "tool_result", Call: &view})
+		}
+		return text, ok
 	}
 	out, err := aiConverse(ctx, client, aiSystemPrompt(u.DisplayName, u.Username), msgs, aiToolSpecs(tools), run)
 	out.Connection = conn.Name
+	stopPings()
+	if errors.Is(ctx.Err(), context.Canceled) {
+		// The page was closed: nobody is there to answer, and an answer
+		// nobody saw is not kept.
+		return
+	}
 	if err != nil {
 		s.logger.Warn("assistant: provider call failed", "connection", conn.Name, "provider", conn.Provider, "error", err)
+		if events != nil && events.begun() {
+			events.send(aiChatEvent{Type: "error", Error: err.Error()})
+			return
+		}
 		var pe *aiProviderError
 		if errors.As(err, &pe) && pe.Status == http.StatusTooManyRequests {
 			if pe.RetryAfter != "" {
@@ -499,7 +594,25 @@ func (s *Server) handleAIChat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	if keep {
+		question := aiKeptMessage{Role: "user", Content: req.Messages[len(req.Messages)-1].Content}
+		out.ConversationID = s.keepAITurn(r.Context(), req.ConversationID, question, out, used)
+	}
+	if events != nil {
+		events.send(aiChatEvent{Type: "done", Answer: &out})
+		return
+	}
 	writeJSONResponse(w, out)
+}
+
+// aiViewToolCall is a finished tool call as the page lists it: what was
+// asked and why it failed, never what it read.
+func aiViewToolCall(call aiToolCall, text string, ok bool) aiToolCallView {
+	v := aiToolCallView{Tool: call.Name, Arguments: call.Args, OK: ok, Action: strings.HasPrefix(call.Name, "request_")}
+	if !ok {
+		v.Error = clip(text, 300)
+	}
+	return v
 }
 
 func aiSystemPrompt(display, username string) string {
@@ -560,11 +673,7 @@ func aiConverse(ctx context.Context, client *aiClient, system string, msgs []aiM
 		results := aiMessage{Role: "tool"}
 		for _, call := range reply.ToolCalls {
 			text, ok := run(ctx, call)
-			view := aiToolCallView{Tool: call.Name, Arguments: call.Args, OK: ok, Action: strings.HasPrefix(call.Name, "request_")}
-			if !ok {
-				view.Error = clip(text, 300)
-			}
-			out.ToolCalls = append(out.ToolCalls, view)
+			out.ToolCalls = append(out.ToolCalls, aiViewToolCall(call, text, ok))
 			results.Results = append(results.Results, aiToolResult{CallID: call.ID, Name: call.Name, Content: text, IsError: !ok})
 		}
 		msgs = append(msgs, results)

@@ -2988,6 +2988,22 @@ CREATE TABLE IF NOT EXISTS ai_connections (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Conversations people had with the assistant, each readable only by its
+-- owner and deleted with their account. messages is JSON kept as TEXT: a
+-- model may write a NUL, which JSONB refuses. permissions are those of the
+-- tools whose results went into the answers; the owner must still hold all
+-- of them to open the conversation again.
+CREATE TABLE IF NOT EXISTS ai_conversations (
+    id          TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title       TEXT NOT NULL,
+    messages    TEXT NOT NULL DEFAULT '[]',
+    permissions TEXT[] NOT NULL DEFAULT '{}',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ai_conversations_user ON ai_conversations (user_id, updated_at DESC);
+
 -- Remediation gallery: which curated fix was imported, at which gallery
 -- version, and the action package and playbook it became. The gallery
 -- itself lives in the server binary; this row is what lets a later
