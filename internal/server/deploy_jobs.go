@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/deploy"
@@ -840,6 +841,31 @@ func refusedDeploy(reply proto.AgentCommandResult, cancelRequested bool) (status
 	return "failed", reply.Error, true
 }
 
+func appendDeployLog(dir string, limits proto.DeployLogSettings, line []byte) error {
+	log, err := deploylog.Open(dir, limits)
+	if err != nil {
+		return err
+	}
+	_, err = log.Write(line)
+	return err
+}
+
+// everySoOften limits how often something that repeats is said.
+type everySoOften struct {
+	mu   sync.Mutex
+	last time.Time
+}
+
+func (e *everySoOften) due(every time.Duration) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.last.IsZero() && time.Since(e.last) < every {
+		return false
+	}
+	e.last = time.Now()
+	return true
+}
+
 func (s *Server) consumeDeployEvent(ctx context.Context, event proto.DeployEvent) error {
 	record, e := s.store.GetDeployJob(ctx, event.JobID)
 	if e != nil {
@@ -856,16 +882,14 @@ func (s *Server) consumeDeployEvent(ctx context.Context, event proto.DeployEvent
 	if e != nil {
 		return e
 	}
-	log, e := deploylog.Open(logDir, logs.ServerLogs)
-	if e != nil {
-		return e
-	}
 	raw, e := json.Marshal(event)
 	if e != nil {
 		return e
 	}
-	if _, e = log.Write(append(raw, '\n')); e != nil {
-		return e
+	// The outcome is recorded whether or not the log can be: with a full disk
+	// every deployment would otherwise stay "accepted" for ever.
+	if e = appendDeployLog(logDir, logs.ServerLogs, append(raw, '\n')); e != nil && s.deployLogWarned.due(time.Minute) {
+		s.logger.Error("cannot write deployment logs; outcomes are still recorded", "error", e)
 	}
 	// A job that ends badly is recorded with why (deploy_failure.go), not
 	// just the final event's "exit status 100".

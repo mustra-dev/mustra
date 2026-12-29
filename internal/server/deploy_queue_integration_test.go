@@ -231,3 +231,24 @@ func TestScheduleLeavesOutOnlyTheEndpointThatCannot(t *testing.T) {
 		t.Errorf("no endpoint could take it, yet it fired %q: %v", runID, err)
 	}
 }
+
+// With no room for the deployment log, how a deployment ended is recorded all
+// the same.
+func TestDeployOutcomeWithoutItsLog(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	notADir := t.TempDir() + "/file"
+	if err := os.WriteFile(notADir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MUSTRA_PACKAGE_FILE_DIR", notADir)
+	for _, status := range []string{"succeeded", "failed"} {
+		j := f.queueJob(f.ids[0], "accepted", time.Minute, nil)
+		if err := f.server().consumeDeployEvent(context.Background(), proto.DeployEvent{ID: idgen.New("evt-"), JobID: j.ID, RunID: j.RunID, AgentID: j.AgentID,
+			Status: status, Stage: "result", Message: "exit status 7", Timestamp: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		if got, detail := f.jobStatus(j.ID); got != status || !strings.Contains(detail, "exit status 7") {
+			t.Errorf("job is %q (%s), want %s", got, detail, status)
+		}
+	}
+}

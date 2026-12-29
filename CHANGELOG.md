@@ -25,6 +25,8 @@ needs agent 1.17.0. An older agent keeps working.
 - **One endpoint no longer stops a scheduled deployment for all.** When an endpoint cannot take it, for example because
   another package there needs the one being removed, the schedule leaves it out, and a notification and the audit log say
   which and why.
+- **How a deployment ended is recorded even when its log cannot be written**, for example because the server's disk is
+  full. Such deployments stayed "accepted" for ever. The server's own log says when it happens.
 - **Deployments to an endpoint you removed are closed** as cancelled. They stayed open for ever, and the run never
   finished.
 - **A deployment that waits says so once** (agent 1.17.0). Waiting for a user, a restart or a download was logged every
