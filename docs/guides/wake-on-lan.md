@@ -68,8 +68,12 @@ When the schedule fires, mustra wakes its offline targets, waits the chosen numb
 A relay must be online and on exactly the same network as the sleeping endpoint (the same network address and prefix length). Container bridges, hypervisor networks, VPN tunnels and loopback are ignored, so two machines that both run Docker are not mistaken for neighbours. Among the candidates mustra prefers, in order:
 
 1. an endpoint that has the sleeping machine's MAC in its own neighbour (ARP) table, which proves they share a network segment;
-2. an endpoint at the same site, because the same private network range at two offices is not the same network;
-3. the endpoint heard from most recently.
+2. an endpoint behind the same router, because the same private network range at two offices is not the same network. Routers are compared by MAC address, since many networks have the same router address, and both endpoints need agent 1.10.0;
+3. an endpoint at the same site;
+4. an endpoint that is not known to be behind another router;
+5. the endpoint heard from most recently.
+
+An endpoint behind another router is asked last rather than left out, because the router may have been replaced while the machine slept. Routers that share one MAC address across many networks, such as VRRP pairs and hypervisor NAT, are not compared.
 
 If the first relays cannot send, mustra asks the next ones. You can only use endpoints you manage as relays.
 

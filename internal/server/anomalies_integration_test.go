@@ -332,3 +332,54 @@ func TestAnomalyJudgedByPartOfTheEndpointsDay(t *testing.T) {
 		t.Fatalf("detail: %d %+v", w.Code, det.Parts)
 	}
 }
+
+// The crash and restart counts reach the samples from the snapshots, once,
+// and only where the endpoint had them.
+func TestStabilityIsSampledFromSnapshots(t *testing.T) {
+	dsn := os.Getenv("MUSTRA_TEST_DEPLOY_DSN")
+	if dsn == "" {
+		t.Skip("set MUSTRA_TEST_DEPLOY_DSN to a disposable Postgres database")
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	s := &Server{logger: slog.Default(), store: st, live: &liveConfig{}, syslog: &syslogSink{}}
+	now := time.Now()
+	agent := func(data string) string {
+		id := idgen.New("agt-stab-")
+		if err := st.UpsertOnRegister(ctx, id, proto.AgentInfo{Hostname: id, OS: "linux"}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.DeleteAgent(context.Background(), id) })
+		if data != "" {
+			clean, err := normalizeSnapshotData(proto.SensorStability, []byte(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpsertSensorData(ctx, id, string(proto.SensorStability), now.Add(-time.Minute), clean); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	full := agent(`[{"crashes":3,"crashes_hours":24,"service_restarts":0,"restarts_hours":24}]`)
+	container := agent(`[{"crashes_unavailable":"this is a container","service_restarts":2,"restarts_hours":5}]`)
+	old := agent("")
+	for range 2 {
+		if err := s.sampleAnomalyMetrics(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		id, metric string
+		want       []float64
+	}{{full, "crashes", []float64{3}}, {full, "service_restarts", []float64{0}}, {container, "crashes", nil}, {container, "service_restarts", nil}, {old, "crashes", nil}} {
+		xs, err := st.ListAnomalySamples(ctx, now.Add(-time.Hour), c.id, c.metric)
+		if err != nil || len(xs) != len(c.want) || len(xs) == 1 && xs[0].Value != c.want[0] {
+			t.Errorf("%s: %+v %v, want %v", c.metric, xs, err, c.want)
+		}
+	}
+}

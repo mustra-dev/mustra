@@ -53,11 +53,11 @@ With a rule in the editor, use **Test** on the right. Nothing is saved or record
 
 ### Scan endpoints with YARA
 
-1. Under **Scan endpoints with YARA**, list the paths to scan, one per line. Globs work in the last parts of a path (`/home/*/Downloads`, `C:\Users\*\AppData\Local\Temp`); `**` does not.
+1. Under **Scan endpoints with YARA**, list the paths to scan, one per line. Globs work in the last parts of a path (`/home/*/Downloads`, `C:\Users\*\AppData\Local\Temp`). `**` stands for any number of folders, as in evidence paths: `/var/www/**/*.php` is every PHP file below `/var/www`, and `/home/**/Downloads/**` is every file in or below any Downloads folder. Such a search does not follow links out of the folder it starts in. It needs agent 1.10.0.
 2. Choose the endpoints (none means every online endpoint you manage) and the rules (none means every enabled YARA rule). Add exclusions if needed: a bare name (`node_modules`) skips it anywhere, a path skips that tree.
 3. Choose **Start scan**. The request is audited before it is sent.
 
-The endpoint scans at background priority (lowest CPU and disk priority on Linux, background mode on Windows), one scan at a time with a short queue behind it, and pauses between files. Limits: files over 16 MiB are skipped (the API's `max_file_bytes` raises it per scan, up to 64 MiB), at most 20,000 files are visited, and a scan stops at its time budget (5 minutes unless you set one, at most 30). `/proc`, `/sys`, `/dev` and `/run` are never walked into. **Recent scans** shows each scan's progress and result; **Cancel** stops a running scan.
+The endpoint scans at background priority (lowest CPU and disk priority on Linux, background mode on Windows, the background state on macOS from agent 1.10.0), one scan at a time with a short queue behind it, and pauses between files. Limits: files over 16 MiB are skipped (the API's `max_file_bytes` raises it per scan, up to 64 MiB), at most 20,000 files are visited, and a scan stops at its time budget (5 minutes unless you set one, at most 30). `/proc`, `/sys`, `/dev` and `/run` are never walked into. **Recent scans** shows each scan's progress and result; **Cancel** stops a running scan. If an endpoint's agent is too old for some of the rules or paths, it scans with the rest, and the scan's row says what was left out and which agent version it needs.
 
 A file that matches is reported with the rule, the file's SHA-256 and size, and the matched strings with their offsets (the first few, each cut short). One finding is kept per rule per file version, so a rescan of the same file counts again rather than adding rows.
 
@@ -79,11 +79,12 @@ Tick **Scan files when integrity monitoring sees them change** on a YARA rule. F
 mustra runs its own YARA engine, so it works on every endpoint without extra libraries. It covers the part of the language that file rules use:
 
 - text strings with `nocase`, `wide`, `ascii`, `fullword` and `private`;
+- text strings with `xor` (every key, or a range as in `xor(0x01-0x7f)`), `base64` and `base64wide` (with your own 64-character alphabet if the malware uses one), on endpoints with agent 1.10.0 or later. As in YARA, `xor` cannot be combined with `nocase` or `base64`, and `base64` not with `nocase` or `fullword`;
 - hex strings with wildcards (`??`, `A?`), `~` negation, jumps (`[4]`, `[2-8]`, `[-]`) and alternatives;
 - regular expressions (`/…/is`);
 - conditions with `and`, `or`, `not`, arithmetic, comparisons, `#a`, `@a[i]`, `!a[i]`, `$a at n`, `$a in (a..b)`, `filesize`, `any/all/none/N of them` or of a set, and `uint8/16/32` (and `int`, and the `be` forms).
 
-Refused, with the reason: modules (`import "pe"`, `pe.…`, `math.…`, `hash.…`), `include`, `private` and `global` rules, rules that refer to other rules, `for` loops, `entrypoint`, `defined`, the `xor` and `base64` modifiers, wide regular expressions and percentages in `of`.
+Refused, with the reason: modules (`import "pe"`, `pe.…`, `math.…`, `hash.…`), `include`, `private` and `global` rules, rules that refer to other rules, `for` loops, `entrypoint`, `defined`, wide regular expressions and percentages in `of`.
 
 Regular expressions use Go's engine: backreferences and lookaround are refused, and `#a` for a regular expression can be lower than YARA's own count, because matches do not overlap.
 

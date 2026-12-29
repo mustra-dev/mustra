@@ -160,6 +160,10 @@ var Metrics = []Metric{
 		Source: "Linux: systemd units in the failed state. Windows: automatic-start services that are stopped. macOS: not available (launchctl does not say whether a job failed), so it stays at zero."},
 	{Key: "reboots", Label: "Restarts in 24 hours", Unit: "/24h", Floor: 2, High: true,
 		Source: "Boot times from the agent's facts, counted over the last 24 hours, on every platform. A machine that restarts on its own keeps showing up here."},
+	{Key: "crashes", Label: "Program crashes in 24 hours", Unit: "/24h", Sensor: "stability", Floor: 4, FloorRel: 0.5, High: true,
+		Source: "Linux: what systemd-coredump recorded, or without it the kernel's log of faults. Windows: Application Error events. macOS: crash reports. An endpoint that cannot count them, as in a container, is not judged on them. Needs agent 1.10.0."},
+	{Key: "service_restarts", Label: "Service restarts in 24 hours", Unit: "/24h", Sensor: "stability", Floor: 4, FloorRel: 0.5, High: true,
+		Source: "Services the system restarted because they had ended. Linux: systemd's restart counts. Windows: Service Control Manager events. macOS: the daemons in /Library/LaunchDaemons that launchd keeps running. An endpoint that cannot count them is not judged on them. Needs agent 1.10.0."},
 }
 
 // Lookup returns the metric with this key.

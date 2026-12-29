@@ -14,33 +14,33 @@ import (
 // file only moves numbers in and out. See schema.sql for why storage is
 // tiered.
 
-// PerfSnapshot is one endpoint's latest performance summary, for sampling.
+// SensorSummary is one endpoint's latest one-row snapshot, for sampling.
 // Data is the summary object alone (the sensor stores a one-element list).
-type PerfSnapshot struct {
+type SensorSummary struct {
 	AgentID     string
 	CollectedAt time.Time
 	Data        json.RawMessage
 }
 
-// RecentPerformance is every performance summary collected since since.
+// RecentSummaries is every snapshot of a one-row sensor collected since since.
 // Parsing is left to the caller: a malformed or hostile number in one
 // endpoint's JSON must cost that endpoint its sample, not stop the whole
 // fleet's sampling the way a failed cast inside one SQL statement would.
-func (s *Store) RecentPerformance(ctx context.Context, since time.Time) ([]PerfSnapshot, error) {
+func (s *Store) RecentSummaries(ctx context.Context, sensor string, since time.Time) ([]SensorSummary, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT agent_id, collected_at, data->0
 FROM agent_sensor_data
-WHERE sensor = 'performance' AND collected_at > $1 AND jsonb_typeof(data) = 'array'`, since)
+WHERE sensor = $1 AND collected_at > $2 AND jsonb_typeof(data) = 'array'`, sensor, since)
 	if err != nil {
-		return nil, fmt.Errorf("recent performance: %w", err)
+		return nil, fmt.Errorf("recent %s: %w", sensor, err)
 	}
 	defer rows.Close()
-	var out []PerfSnapshot
+	var out []SensorSummary
 	for rows.Next() {
-		var p PerfSnapshot
+		var p SensorSummary
 		var raw []byte
 		if err := rows.Scan(&p.AgentID, &p.CollectedAt, &raw); err != nil {
-			return nil, fmt.Errorf("scan performance: %w", err)
+			return nil, fmt.Errorf("scan %s: %w", sensor, err)
 		}
 		p.Data = raw
 		out = append(out, p)

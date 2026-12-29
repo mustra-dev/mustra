@@ -40,6 +40,7 @@ func TestEverySensorIsDocumented(t *testing.T) {
 		proto.SensorPatchStatus,
 		proto.SensorContainers,
 		proto.SensorHotpatch,
+		proto.SensorStability,
 		proto.SensorSaaS,
 		proto.SensorSBOM,
 	}

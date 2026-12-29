@@ -314,6 +314,25 @@ func sensorCatalog() []sensorDoc {
 			Caveat:   "The licence (Windows 11 Enterprise E3/E5, Education A3/A5, Microsoft 365 Business Premium and the like) and whether the device is on the current quarterly baseline cannot be seen on the device, so an eligible, enrolled endpoint can still be offered the ordinary update that needs a restart. Microsoft documents the AllowRebootlessUpdates policy by name, not the registry location the agent reads it from, so enrolment through some other route may read as not enrolled. Windows Server hotpatching also needs Azure or Azure Arc, which the agent does not check.",
 		},
 		{
+			Kind:    string(proto.SensorStability),
+			Name:    "Stability",
+			Summary: "How many programs crashed and how many services were restarted by the service manager in the last 24 hours.",
+			Answers: "Which machines have a program that keeps crashing or a service that keeps falling over, before somebody reports it. Anomalies compares each endpoint with its own normal; the counts can also be used in groups.",
+			Returns: "crashes and service_restarts, each with the hours it covers, its source and the ten names with the most; or, instead of a count, why it is not available. crashes_capped and restarts_capped mark a count that is a lower bound",
+			Mechanism: []sensorMechanism{
+				{OS: "linux", How: "Crashes: what systemd-coredump logged to the journal, read with journalctl. On a host without it, the kernel's own log lines about programs it killed (segfault, general protection, invalid opcode), which miss programs that abort, and which the kernel drops when there are many. Not available in a container, whose crashes the kernel reports to the host, without root, or without a systemd journal."},
+				{OS: "linux", How: "Service restarts: the rise of systemd's NRestarts since the last look, for every service. It counts restarts made by a unit's Restart= setting, not a person's systemctl restart. Not available without systemd, or on versions before 235."},
+				{OS: "windows", How: "Crashes: Application Error event 1000 in the Application log. Hangs and Windows Error Reporting's other reports are not counted."},
+				{OS: "windows", How: "Service restarts: Service Control Manager event 7031 in the System log, where the recovery action was to restart the service. A service that is not set to restart logs another event and is not counted."},
+				{OS: "darwin", How: "Crashes: the crash reports in /Library/Logs/DiagnosticReports and in each user's own, by the first line of each file only. macOS keeps a limited number for each program, so a program that crashes all day can be counted low."},
+				{OS: "darwin", How: "Service restarts: how often launchd has run each daemon in /Library/LaunchDaemons that it is told to keep alive (runs in launchctl print), at most 64. Apple's own daemons are not covered, and Apple does not promise the format of that output."},
+			},
+			Interval: "the agent's sensor interval (15 minutes by default)",
+			Timeout:  "30 seconds",
+			Cost:     "Cheap: it reads what was logged since the last time, at most 5,000 events, and asks the service manager once (on macOS once per daemon).",
+			Caveat:   "Program and service names and counts only: never a dump, an argument or a path. Restarts from before the agent first looked have no time, so that count starts then and covers 24 hours a day later. An endpoint is only judged for anomalies on counts that cover the full 24 hours. Agents before 1.10.0 do not report this.",
+		},
+		{
 			Kind:    string(proto.SensorHardware),
 			Name:    "Hardware",
 			Summary: "CPU, memory and machine model.",
@@ -449,6 +468,8 @@ func sensorSourceFiles(kind string) []string {
 		return []string{"patches.go", "winupdate.go", "patchlist.go", "freebsd.go", "communityscripts.go"}
 	case proto.SensorHotpatch:
 		return []string{"hotpatch.go", "hotpatch_windows.go"}
+	case proto.SensorStability:
+		return []string{"stability.go", "stability_linux.go", "stability_windows.go", "stability_darwin.go", "stability_unix.go"}
 	case proto.SensorPrivileges:
 		return []string{"privileges_linux.go", "privileges_darwin.go", "privileges_windows.go"}
 	case proto.SensorNeighbors:

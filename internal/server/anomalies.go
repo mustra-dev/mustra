@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/anomaly"
+	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -108,7 +109,7 @@ func (s *Server) runAnomalyPass(ctx context.Context, now time.Time, baselines bo
 // the last pass carries.
 func (s *Server) sampleAnomalyMetrics(ctx context.Context, now time.Time) error {
 	since := now.Add(-anomalyLookback)
-	perf, err := s.store.RecentPerformance(ctx, since)
+	perf, err := s.store.RecentSummaries(ctx, string(proto.SensorPerformance), since)
 	if err != nil {
 		return err
 	}
@@ -136,6 +137,15 @@ func (s *Server) sampleAnomalyMetrics(ctx context.Context, now time.Time) error 
 			}
 		}
 	}
+	stability, err := s.store.RecentSummaries(ctx, string(proto.SensorStability), since)
+	if err != nil {
+		return err
+	}
+	for _, p := range stability {
+		if !p.CollectedAt.After(now.Add(5 * time.Minute)) {
+			samples = append(samples, stabilitySamples(p)...)
+		}
+	}
 	if err := s.store.InsertAnomalySamples(ctx, samples); err != nil {
 		return err
 	}
@@ -143,6 +153,31 @@ func (s *Server) sampleAnomalyMetrics(ctx context.Context, now time.Time) error 
 		return err
 	}
 	return s.store.SampleReboots(ctx, now.Truncate(anomalyBucket))
+}
+
+// stabilitySamples reads the crash and restart counts out of a snapshot. A
+// count that was not available, or that does not cover the whole 24 hours
+// yet, is no sample: as a low number it would teach the endpoint a normal
+// it does not have.
+func stabilitySamples(p store.SensorSummary) []store.AnomalySample {
+	var v proto.StabilityInfo
+	if json.Unmarshal(p.Data, &v) != nil {
+		return nil
+	}
+	var out []store.AnomalySample
+	add := func(key string, n *int, hours int) {
+		if n == nil || hours < 24 {
+			return
+		}
+		if m, ok := anomaly.Lookup(key); ok {
+			if clean, ok := m.Clean(float64(*n)); ok {
+				out = append(out, store.AnomalySample{AgentID: p.AgentID, Metric: key, At: p.CollectedAt.Truncate(anomalyBucket), Value: clean})
+			}
+		}
+	}
+	add("crashes", v.Crashes, v.CrashesHours)
+	add("service_restarts", v.ServiceRestarts, v.RestartsHours)
+	return out
 }
 
 // recomputeAnomalyBaselines refreshes the whole-day baselines and, every few

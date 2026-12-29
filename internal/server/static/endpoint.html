@@ -167,6 +167,7 @@ const TABS = [
   { id: "sbom", label: "Components" },
   { id: "processes", label: "Processes" },
   { id: "services", label: "Services" },
+  { id: "stability", label: "Stability" },
   { id: "containers", label: "Containers" },
   { id: "patches", label: "Patches" },
   { id: "risk", label: "Risk & Compliance" },
@@ -979,8 +980,27 @@ const SENSOR_COLUMNS = {
   disks: [["mountpoint", "Mount point"], ["device", "Device"], ["fstype", "Filesystem"], ["total_gb", "Size (GB)"], ["free_gb", "Free (GB)"], ["used_percent", "Used %"]],
   network: [["name", "Interface"], ["mac", "MAC"], ["addresses", "Addresses"], ["gateways", "Gateway"], ["mtu", "MTU"], ["up", "Up"], ["wake_on_lan", "Wake-on-LAN"]],
   users: [["user", "User"], ["terminal", "Terminal"], ["host", "From"], ["started", "Since"]],
+  stability: [["what", "What"], ["count", "Last 24 hours"], ["names", "Most often"], ["how", "How it is counted"]],
   local_admins: [["name", "Name"], ["domain", "Domain"], ["kind", "Kind"], ["source", "Source"], ["via", "Via"], ["sid", "SID"]],
 };
+
+// The stability sensor is one row with two counts. A count that is not there
+// was not available, which must not read as none.
+function stabilityRows(data) {
+  const s = (data || [])[0];
+  if (!s) return [];
+  const row = (what, n, hours, capped, names, source, why) => ({
+    what,
+    count: n == null ? "Not available"
+      : (capped ? "At least " : "") + n + ((hours || 0) < 24 ? ` (counting for ${hours || 0} of 24 hours)` : ""),
+    names: (names || []).map(x => `${x.name} (${x.count})`).join(", ") || undefined,
+    how: n == null ? why : source,
+  });
+  return [
+    row("Program crashes", s.crashes, s.crashes_hours, s.crashes_capped, s.crash_programs, s.crash_source, s.crashes_unavailable),
+    row("Service restarts", s.service_restarts, s.restarts_hours, s.restarts_capped, s.restarted_services, s.restart_source, s.restarts_unavailable),
+  ];
+}
 
 // Hardware is a single row of properties rather than a list, so it reads
 // better as label/value pairs than as a one-row table.
@@ -1065,7 +1085,7 @@ async function renderSensorTab(el, kind) {
     return;
   }
 
-  const rows = payload.data || [];
+  const rows = kind === "stability" ? stabilityRows(payload.data) : payload.data || [];
   if (kind === "patches") rows.forEach(r => { r.kind = patchKindLabel(r); });
   // Only wired cards answer; the rest show a dash.
   if (kind === "network") rows.forEach(r => {
