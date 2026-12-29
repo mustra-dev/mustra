@@ -127,7 +127,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Patch health checks
 
-- [ ] Run the service comparison on real Windows and macOS endpoints, through a restart: it was tested with documented output only.
+- [ ] Run the service comparison on real Windows and macOS endpoints through a patch job and a restart. Reading and comparing the services was checked on Windows Server 2025 and macOS 27; a job was not.
 - [ ] Optional application probes (an HTTP URL or TCP port per endpoint or group) for apps whose systemd unit stays active while the app is broken.
 
 ## Remediation gallery
@@ -214,14 +214,14 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 - [ ] Run quarantine on real Windows and macOS endpoints, and on a Linux endpoint without `nft` (the iptables fallback): apply (including whether connections already open are cut, which Windows leaves to WFP re-authorising existing flows), the reachability check and its roll-back, a restart while quarantined, and release putting the firewall back as it was. Only the Linux nftables path was run, in a container; the others were tested with their generated rules.
 - [ ] FreeBSD: a pf anchor like macOS's. The agent answers that quarantine is unsupported there today.
-- [ ] Check the Group Policy detection on a real domain-joined Windows endpoint: it was tested with documented values only.
+- [ ] Check the Group Policy detection on a real domain-joined Windows endpoint. Reading the firewall's state was checked on Windows Server 2025 with no policy; a policy that overrides it was tested with documented values only.
 - [ ] Windows blocks by address only: the addresses it keeps (the broker, resolvers, DHCP servers) stay reachable on every port, not only the broker's port or DNS, and link-local IPv6 (ICMPv6 neighbour discovery) stays open. Block rules override allow rules in Windows Firewall, so per-port exceptions need the block rules split by port as well as address.
 - [x] Quarantine from a finding, a playbook step, and for several endpoints at once.
 - [ ] Quarantine as an Enforce response, and a playbook trigger that runs on the endpoint a finding is about (Guide items carry no endpoint today, which is why a quarantine playbook cannot have triggers).
 ## Wake-on-LAN
 
 - [ ] IPv6-only networks where endpoints have only DHCPv6 addresses, which they report as a /128: match them on the on-link prefix from the routing table.
-- [ ] Check the readiness signal against real wired cards on Linux, Windows and macOS: it was tested with documented output only.
+- [ ] Check the readiness signal against real wired cards on Linux and Windows. macOS was checked on a real Mac; Windows only on a virtual machine, whose card answers unknown.
 - [ ] Honour **Ignore maintenance windows** on a software schedule without a rollout plan whose package has no published version. Such a run always respects windows, and skips an endpoint outside its own; with a plan it is honoured.
 - [ ] Use the default gateway, which the network sensor does not report yet, to tell apart identical private networks at different places when no site is set.
 - [ ] Remember a per-endpoint SecureOn password (sealed) instead of asking for it at each wake.
