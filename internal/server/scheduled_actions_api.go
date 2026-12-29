@@ -149,18 +149,29 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if id := r.PathValue("id"); id != "" {
+		body.ID = id
+	}
 	if body.Kind == "once" {
 		if body.RunAt == nil {
 			http.Error(w, "a one-off schedule needs a date and time", http.StatusBadRequest)
 			return
 		}
-		next = body.RunAt
+		var old *store.ScheduledAction
+		if body.ID != "" {
+			if old, err = s.store.GetScheduledAction(r.Context(), body.ID); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+		next, err = onceNextRun(old != nil && onceSpent(old.Kind, old.RunAt, old.LastRunAt), body.Enabled, body.RunAt)
+		if err != nil {
+			writeHTTPError(w, err)
+			return
+		}
 	}
 	body.NextRunAt = next
 
-	if id := r.PathValue("id"); id != "" {
-		body.ID = id
-	}
 	if body.ID == "" {
 		body.ID = idgen.New("sch-")
 	}

@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"maps"
@@ -350,8 +352,13 @@ func (s *Server) handleImportPolicy(w http.ResponseWriter, r *http.Request) {
 	if osTarget == "" {
 		osTarget = inferPolicyOS(name, checks)
 	}
+	id, err := s.importedPolicyID(r.Context(), name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	policy := store.CompliancePolicy{
-		ID: "imported-" + slugify(name), Name: name, OS: osTarget, Source: "imported",
+		ID: id, Name: name, OS: osTarget, Source: "imported",
 		Checks: encoded, CreatedBy: auth.CurrentUser(r.Context()).Username,
 	}
 	if err := s.store.UpsertCompliancePolicy(r.Context(), policy); err != nil {
@@ -366,6 +373,30 @@ func (s *Server) handleImportPolicy(w http.ResponseWriter, r *http.Request) {
 		Detail: map[string]any{"checks": len(checks), "os": osTarget},
 	})
 	writeJSONResponse(w, importPolicyResponse{PolicyID: policy.ID, Checks: len(checks)})
+}
+
+// importedPolicyID is the ID a benchmark is stored under. The same name
+// finds the same one again, which is how a newer file updates it. A slug
+// drops what is not a–z or 0–9 and ends at 60 characters, so two names can
+// share one: the second gets a hash of its name after it.
+func (s *Server) importedPolicyID(ctx context.Context, name string) (string, error) {
+	id := "imported-" + slugify(name)
+	sum := sha256.Sum256([]byte(strings.ToLower(name)))
+	own := id + "-" + hex.EncodeToString(sum[:4])
+	// First, for a name that got its own ID and outlived the other one.
+	if p, err := s.store.GetCompliancePolicy(ctx, own); err != nil {
+		return "", err
+	} else if p != nil {
+		return own, nil
+	}
+	p, err := s.store.GetCompliancePolicy(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if p != nil && !strings.EqualFold(p.Name, name) {
+		return own, nil
+	}
+	return id, nil
 }
 
 func (s *Server) handleDeletePolicy(w http.ResponseWriter, r *http.Request) {

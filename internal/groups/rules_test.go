@@ -331,3 +331,38 @@ func TestSBOMFieldsAreForQuestions(t *testing.T) {
 		t.Error("a question on an unknown sensor was accepted")
 	}
 }
+
+// Asset tags, room numbers and cost centres are attributes made of digits.
+// The text operators work on them as on any other attribute.
+func TestNumericAttributeMatchesTextOperators(t *testing.T) {
+	d := Device{AgentID: "a", Attributes: map[string]string{"tag": "10432", "room": "007", "owner": "Nan"}}
+	for _, c := range []struct {
+		field, op, value string
+		want             bool
+	}{
+		{"attr.tag", OpStartsWith, "104", true},
+		{"attr.tag", OpStartsWith, "204", false},
+		{"attr.tag", OpEndsWith, "32", true},
+		{"attr.tag", OpContains, "043", true},
+		{"attr.tag", OpNotContain, "043", false},
+		{"attr.tag", OpNotContain, "999", true},
+		{"attr.tag", OpIn, "10431, 10432", true},
+		{"attr.tag", OpIn, "10431", false},
+		{"attr.tag", OpNotIn, "10431", true},
+		{"attr.tag", OpNotIn, "10432", false},
+		{"attr.tag", OpRegex, "^10[0-9]{3}$", true},
+		{"attr.tag", OpNotEquals, "none", true},
+		{"attr.tag", OpNotEquals, "10432", false},
+		{"attr.tag", OpEquals, "10432.0", true},
+		{"attr.tag", OpGT, "9999", true},
+		{"attr.room", OpEquals, "7", true},
+		{"attr.room", OpStartsWith, "00", true},
+		// A name the number parser takes for "not a number".
+		{"attr.owner", OpEquals, "nan", true},
+		{"attr.owner", OpNotEquals, "nan", false},
+	} {
+		if got := Matches(d, []Rule{{Field: c.field, Op: c.op, Value: c.value}}, true); got != c.want {
+			t.Errorf("%s %s %q = %v, want %v", c.field, c.op, c.value, got, c.want)
+		}
+	}
+}

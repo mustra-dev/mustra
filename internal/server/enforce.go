@@ -72,6 +72,12 @@ func (s *Server) runAllEnforcePolicies(ctx context.Context) {
 		return
 	}
 	for _, p := range policies {
+		if p.GroupDeleted {
+			// It targets nothing, and is not run to find that out.
+			if err := s.store.KeepEnforceResultsOf(ctx, p.ID, nil); err != nil {
+				s.logger.Warn("enforce: could not set old results aside", "policy", p.Name, "error", err)
+			}
+		}
 		if !p.Enabled {
 			continue
 		}
@@ -109,7 +115,11 @@ type enforceRunSummary struct {
 // surprise an enforcement engine must never spring.
 func (s *Server) enforceTargets(ctx context.Context, p store.EnforcePolicy) ([]store.AgentRecord, error) {
 	all, err := s.enforceScope(ctx, p)
-	return slices.DeleteFunc(all, func(a store.AgentRecord) bool { return !a.Online }), err
+	return onlineOnly(all), err
+}
+
+func onlineOnly(agents []store.AgentRecord) []store.AgentRecord {
+	return slices.DeleteFunc(agents, func(a store.AgentRecord) bool { return !a.Online })
 }
 
 // enforceScope is enforceTargets with the endpoints that are offline.
@@ -165,11 +175,21 @@ func (s *Server) runEnforcePolicyOn(ctx context.Context, p store.EnforcePolicy, 
 	}
 	defer s.runs.release("enforce:" + p.ID)
 
-	targets, err := s.enforceTargets(ctx, p)
+	targets, err := s.enforceScope(ctx, p)
 	if err != nil {
 		s.emitCompleted("enforce", "Enforce run failed: "+p.Name, "failed", "warning", err.Error(), p.Name, "/enforce", nil)
 		return enforceRunSummary{Policy: p.Name, Mode: p.Mode}, err
 	}
+	if only == nil {
+		ids := make([]string, len(targets))
+		for i, a := range targets {
+			ids[i] = a.AgentID
+		}
+		if err := s.store.KeepEnforceResultsOf(ctx, p.ID, ids); err != nil {
+			s.logger.Warn("enforce: could not set old results aside", "policy", p.Name, "error", err)
+		}
+	}
+	targets = onlineOnly(targets)
 	if only != nil {
 		targets = slices.DeleteFunc(targets, func(a store.AgentRecord) bool { return !slices.Contains(only, a.AgentID) })
 		if len(targets) == 0 {
@@ -224,8 +244,8 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 	if err != nil {
 		s.logger.Warn("enforce: could not read failure history; running in report mode",
 			"policy", p.Name, "error", err)
-		failures = map[string]map[string]int{}
 	}
+	historyKnown := err == nil
 
 	// Endpoints a ring rollout has promoted enforce while the policy is
 	// still in report mode everywhere else (ring_rollouts_drivers.go).
@@ -267,7 +287,7 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 				// whether this particular pass is going to.
 				enforcing := p.Mode == "enforce" || promoted[target.AgentID]
 				wouldEnforce := enforcing || p.Mode == dryRunMode
-				out.Enforce = enforcing && count < store.MaxRemediationAttempts
+				out.Enforce = enforcing && historyKnown && count < store.MaxRemediationAttempts
 				if wouldEnforce && count >= store.MaxRemediationAttempts {
 					suppressed[setting.ID] = true
 				}

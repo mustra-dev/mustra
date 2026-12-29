@@ -204,6 +204,14 @@ func (s *Server) handleListComputerGroups(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), 500)
 		return
 	}
+	attrs, err := s.store.ListAssetAttributes(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	for _, a := range attrs {
+		fields = append(fields, groups.AttributeField(a.Name, a.Label, a.Kind))
+	}
 	writeJSONResponse(w, listComputerGroupsResponse{Groups: out, Fields: fields})
 }
 

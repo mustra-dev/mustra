@@ -4517,3 +4517,5 @@ CREATE TABLE IF NOT EXISTS enforce_ansible_files (
     created_by TEXT NOT NULL DEFAULT ''
 );
 ALTER TABLE enforce_results ADD COLUMN IF NOT EXISTS tasks JSONB NOT NULL DEFAULT '[]';
+-- Set for an endpoint the policy no longer targets: kept for its failure count only.
+ALTER TABLE enforce_results ADD COLUMN IF NOT EXISTS out_of_scope BOOLEAN NOT NULL DEFAULT false;

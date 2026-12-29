@@ -152,6 +152,11 @@ WHERE group_id = $1`, id)
 		return 0, 0, fmt.Errorf("orphan enforce policies: %w", err)
 	}
 	policies = int(tag.RowsAffected())
+	// They target nothing now, so no endpoint has a standing under them.
+	if _, err := tx.Exec(ctx, `
+UPDATE enforce_results SET out_of_scope = true WHERE policy_id IN (SELECT id FROM enforce_policies WHERE group_id = $1)`, id); err != nil {
+		return 0, 0, fmt.Errorf("set aside results of orphaned enforce policies: %w", err)
+	}
 
 	tag, err = tx.Exec(ctx, `
 UPDATE playbooks SET enabled = false, group_deleted = true, next_run_at = NULL, updated_at = now()

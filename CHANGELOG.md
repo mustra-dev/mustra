@@ -28,6 +28,28 @@ rather than a page that can drift from it.
   to every Mac and why. A deadline a person set is never touched, and pausing or deleting a policy, or deleting its group,
   withdraws the deadlines it set. Turning one on follows your approval policies. Needs only the server.
 
+### Fixed
+None of these needs an agent update.
+- **A scheduled report changed while others are being sent** is no longer sent as it was. Pausing, rescheduling or
+  deleting it takes effect at once, and a failed delivery no longer puts back the schedule it had before.
+- **A one-time software schedule or YARA scan that has run** no longer runs again at once when it is enabled with its old
+  date. It asks for a time still to come, as patch schedules do.
+- **Editing a software schedule** no longer switches it to the first package in the list when you visit another section
+  in between, and changing its target keeps the parameter values you filled in.
+- **Enforce no longer counts endpoints that left a policy.** Their last results stayed on the page, in reports and in
+  dashboards for as long as the policy existed. They now go at the next run, or at once when the group is deleted. An endpoint
+  that comes back keeps its count of failed fixes.
+- **Enforce applies no fix when it cannot read how often earlier ones failed.** It only reports in that run; before, it
+  could go past the limit of three failed fixes.
+- **Imported benchmarks with similar names** no longer replace each other, such as two long names that differ only at the
+  end, or names in a non-Latin script. Importing the same name again still updates it. A benchmark that was replaced has
+  to be imported again.
+- **Attributes in computer groups**: the rule editor offers the attributes you defined, and a group that already has a
+  rule on one, or on a field or comparison the editor does not list, can be edited and saved again.
+- **Rules on attributes made of digits**, such as an asset tag, work with contains, starts with, ends with, is in and
+  regular expressions. They never matched before, so **check groups that use one**: they may gain endpoints.
+- **CEF exports** keep an event on one line when a value, such as a compliance check's detail, has several.
+
 ## 1.19.0 — 2026-12-29
 
 Server 1.19.0 and agents 1.14.0. Update the server first, then agents when it suits you; each item says what
