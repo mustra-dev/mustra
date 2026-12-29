@@ -112,7 +112,7 @@ func (s *Server) handleSaveYaraSchedule(w http.ResponseWriter, r *http.Request) 
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if y.NextRunAt, err = onceNextRun(old != nil && onceSpent(old.Kind, old.RunAt, old.LastRunAt), y.Enabled, y.RunAt); err != nil {
+		if y.NextRunAt, err = onceNextRun(old != nil && onceSpent(old.Kind, old.RunAt, old.LastRunAt), old != nil && !old.Enabled, y.Enabled, y.RunAt); err != nil {
 			writeHTTPError(w, err)
 			return
 		}

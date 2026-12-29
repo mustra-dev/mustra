@@ -145,7 +145,12 @@ func (s *Server) resolveGroupMembers(ctx context.Context, g store.ComputerGroup)
 // names no computer group, or 500 if the groups can't be read, and reports
 // whether the save may go on. A mistyped or deleted ID would leave the
 // record scoped to nothing while the console calls it saved.
-func (s *Server) requireKnownGroups(w http.ResponseWriter, r *http.Request, ids []string) bool {
+//
+// stored is what the record names already. A group deleted since may stay
+// there: refusing it would leave the record impossible to edit or switch
+// off, and dropping it could empty the list, which means every endpoint.
+func (s *Server) requireKnownGroups(w http.ResponseWriter, r *http.Request, ids, stored []string) bool {
+	ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(stored, id) })
 	if len(ids) == 0 {
 		return true
 	}

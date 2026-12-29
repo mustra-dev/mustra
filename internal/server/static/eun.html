@@ -431,7 +431,7 @@ function edit(id) {
   document.getElementById("e-name").value = m.name || "";
   document.getElementById("e-title").value = m.title || "";
   document.getElementById("e-body").value = m.body || "";
-  document.getElementById("e-deadline").value = m.deadline_at ? m.deadline_at.slice(0, 16) : "";
+  document.getElementById("e-deadline").value = localInputValue(m.deadline_at);
   document.getElementById("e-postpone").checked = !!m.allow_postpone;
   document.getElementById("e-countdown").value = m.countdown_minutes || 15;
   document.getElementById("e-gentle").value = m.gentle_minutes || 60;

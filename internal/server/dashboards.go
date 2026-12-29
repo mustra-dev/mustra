@@ -222,9 +222,13 @@ func (s *Server) evaluatePanel(ctx context.Context, dashboardID string, p dashbo
 		d.Error = err.Error()
 		return d
 	}
-	if len(p.GroupIDs) > 0 || len(groupIDs) > 0 {
-		rows, err = s.rowsInGroups(ctx, rows, append(append([]string{}, p.GroupIDs...), groupIDs...))
-		if err != nil {
+	// One after the other: asked together, a panel about the servers would
+	// gain the laptops of a viewer who filters by laptops.
+	for _, ids := range [][]string{p.GroupIDs, groupIDs} {
+		if len(ids) == 0 {
+			continue
+		}
+		if rows, err = s.rowsInGroups(ctx, rows, ids); err != nil {
 			d.Error = err.Error()
 			return d
 		}

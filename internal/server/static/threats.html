@@ -264,6 +264,10 @@ async function loadAutoRemediation() {
 
 function editAutoRemediation(c) {
   const days = [0, 1, 2, 3, 7, 14, 30];
+  // The API can set a delay or a warning this form has no choice for; both are
+  // shown and kept.
+  if (!days.includes(c.after_days || 0)) days.push(c.after_days);
+  const warn = (c.restart_mode && c.restart_warn_minutes) || 15;
   openModal("Automatic remediation", `
     <p class="modal-note">For endpoints the vulnerability scan confirms as vulnerable to a briefing (never "product present"): install the
       pending updates for the vulnerable packages and nothing else, within maintenance windows and the patch lists, at most
@@ -273,7 +277,7 @@ function editAutoRemediation(c) {
     <div class="ar-row"><label for="ar-days">Wait</label>
       <select id="ar-days">${days.map(n => `<option value="${escapeHtml(n)}"${n === (c.after_days || 0) ? " selected" : ""}>${escapeHtml(n ? `${n} day${n === 1 ? "" : "s"} after it is found` : "no, patch at the next hourly check")}</option>`).join("")}</select></div>
     <div class="ar-row"><label for="ar-restart">Afterwards</label>
-      <select id="ar-restart"><option value="">Don't restart</option><option value="if_required"${c.restart_mode === "if_required" ? " selected" : ""}>Restart if the updates need it (15-minute warning)</option></select></div>
+      <select id="ar-restart"><option value="">Don't restart</option><option value="if_required"${c.restart_mode === "if_required" ? " selected" : ""}>Restart if the updates need it (${escapeHtml(warn)}-minute warning)</option></select></div>
     <label class="pa-opt"><input type="checkbox" id="ar-overdue"${c.overdue_alerts ? " checked" : ""}><span><b>Alert for endpoints still vulnerable after CISA's due date</b><span class="pa-hint">One notification per endpoint and briefing.</span></span></label>
     <div class="modal-actions u-d-flex u-gap-8 u-mt-16">
       <button class="primary" id="ar-save" type="button">Save</button><button class="tiny" id="ar-cancel" type="button">Cancel</button>
@@ -282,7 +286,7 @@ function editAutoRemediation(c) {
     wrap.querySelector("#ar-save").addEventListener("click", async () => {
       const restart = wrap.querySelector("#ar-restart").value;
       const body = { enabled: wrap.querySelector("#ar-enabled").checked, after_days: Number(wrap.querySelector("#ar-days").value),
-        restart_mode: restart, restart_warn_minutes: restart ? 15 : 0, overdue_alerts: wrap.querySelector("#ar-overdue").checked };
+        restart_mode: restart, restart_warn_minutes: restart ? warn : 0, overdue_alerts: wrap.querySelector("#ar-overdue").checked };
       if (body.enabled && !c.enabled && !confirm("Turn on automatic patching? Vulnerable endpoints will be patched without anyone pressing a button.")) return;
       const r = await fetch("/api/threat-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       if (!r.ok) { wrap.querySelector("#ar-status").textContent = (await r.text()).trim(); return; }

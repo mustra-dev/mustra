@@ -165,6 +165,7 @@ func (s *Server) handleSavePatchProbe(w http.ResponseWriter, r *http.Request) {
 	p := store.PatchProbe{ID: idgen.New("probe-"), Name: strings.TrimSpace(req.Name), Kind: req.Kind, Target: strings.TrimSpace(req.Target),
 		ExpectStatus: req.ExpectStatus, ExpectText: req.ExpectText, AllowRemote: req.AllowRemote,
 		Enabled: req.Enabled == nil || *req.Enabled, GroupIDs: cleanIDs(req.GroupIDs), AgentIDs: cleanIDs(req.AgentIDs), CreatedBy: u.Username}
+	var stored []string
 	if id := r.PathValue("id"); id != "" {
 		old, err := s.store.GetPatchProbe(ctx, id)
 		if err != nil {
@@ -175,7 +176,7 @@ func (s *Server) handleSavePatchProbe(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no such probe", http.StatusNotFound)
 			return
 		}
-		p.ID = old.ID
+		p.ID, stored = old.ID, old.GroupIDs
 	} else if all, err := s.store.ListPatchProbes(ctx); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -187,7 +188,7 @@ func (s *Server) handleSavePatchProbe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if !s.requireKnownGroups(w, r, p.GroupIDs) {
+	if !s.requireKnownGroups(w, r, p.GroupIDs, stored) {
 		return
 	}
 	for _, id := range p.AgentIDs {

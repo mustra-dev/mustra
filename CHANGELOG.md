@@ -29,6 +29,41 @@ rather than a page that can drift from it.
 - Someone who is limited to content sets can no longer change or delete a set that limits roles, their own included.
 - The compliance and hardware lifecycle CSV files no longer let a hostname or chassis type start a spreadsheet formula.
 
+## 1.24.0 — 2026-12-29
+
+Server 1.24.0 and agents 1.18.0. Update the server first, then agents when it suits you: only signed-in users on
+Windows in other languages need agent 1.18.0. `nats.conf` and the database do not change.
+
+### Fixed
+- **Editing something whose computer group was deleted no longer makes it cover every endpoint.** The form did not show
+  the deleted group and saved the rest, and no group means every endpoint. This affected Enforce policies, playbooks,
+  patch lists, client profiles, software packages, Reveal rules and rule sets, integrity labels, approval policies and
+  the endpoints that send telemetry. The deleted group now stays listed until you unselect it, and an Enforce policy or
+  a playbook asks you to choose its targets first.
+- **Maintenance windows, client profiles, patch lists and application probes whose group was deleted can be edited and
+  switched off again.** Saving them was refused, and the button in the list did nothing without saying why.
+- **What you create disabled stays disabled.** New client profiles, patch lists, maintenance windows, integrity
+  monitors, integrity labels and hunting signals were always enabled, so a profile was sent to its endpoints at once.
+- **A one-time schedule that was paused past its time no longer runs the moment it is switched on again.** This applies
+  to patch schedules, software schedules and YARA schedules. It now asks for a new time.
+- **Editing the agent update package keeps its version check.** Without it the update was offered to every endpoint for
+  ever, also to those already up to date. The package editor also keeps the icon and the choice to follow the latest
+  revision, and "require explicit targets" no longer carries over to the next new package.
+- **A dashboard's group filter narrows panels that have a group of their own.** It added the endpoints of the chosen
+  groups instead.
+- **Survey questions can be replaced.** Removing a question and adding another was refused with "two questions share the
+  id", or showed the new question the answers given to the old one.
+- **The deadline of a message or survey no longer moves when you edit it.** Each save shifted it by the time difference
+  between the browser and the server.
+- **The action group form shows a module's current ceiling.** It started empty, so saving it to add one computer group
+  removed the others.
+- **Changing automatic remediation keeps a restart warning and a delay set through the API.** The form put the warning
+  back to 15 minutes and a delay it does not offer back to none.
+- **Notes on a tracked product are kept** when you edit its price or its package.
+- **Running a compliance policy on the fleet says that it started.** The button stayed on "running…".
+- **Windows in other languages reports who is signed in.** Only the English version of `quser` was understood, so
+  nobody was ever signed in anywhere else. Needs agent 1.18.0.
+
 ## 1.23.0 — 2026-12-29
 
 Server only: agents stay on 1.17.0. `nats.conf` and the database do not change.

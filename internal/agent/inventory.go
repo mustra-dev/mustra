@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -216,53 +217,81 @@ func round2(f float64) float64 {
 //	 USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME
 //	>alex                  console             1  Active      none   10/17/2026 9:02 PM
 //	 bob                                       2  Disc        1:05   10/16/2026 8:10 AM
+//
+// Windows translates the header and the state, and writes the time its own
+// way, so nothing here reads a word: a row is a name in a column of fixed
+// width, then a session name unless it is disconnected, then the numeric ID.
 func parseQuser(out string, loc *time.Location) []proto.LoggedInUser {
+	const nameWidth = 22 // the current-session mark and the user name
 	users := []proto.LoggedInUser{}
 	lines := strings.Split(strings.ReplaceAll(out, "\r", ""), "\n")
-	if len(lines) == 0 {
-		return users
-	}
-	head := lines[0]
-	sess, id, logon := strings.Index(head, "SESSIONNAME"), strings.Index(head, " ID "), strings.Index(head, "LOGON TIME")
-	state, idle := strings.Index(head, "STATE"), strings.Index(head, "IDLE TIME")
-	if sess < 0 || id < 0 || logon < 0 {
-		return users
-	}
-	col := func(line string, from, to int) string {
-		if from >= len(line) {
-			return ""
-		}
-		if to > len(line) || to < 0 {
-			to = len(line)
-		}
-		return strings.TrimSpace(line[from:to])
-	}
 	for _, line := range lines[1:] {
-		if strings.TrimSpace(line) == "" {
+		if len(line) <= nameWidth {
 			continue
 		}
-		name := strings.TrimLeft(col(line, 0, sess), "> ")
-		if name == "" {
+		name := strings.TrimSpace(strings.TrimLeft(line[:nameWidth], "> "))
+		f := strings.Fields(line[nameWidth:])
+		terminal := "disconnected"
+		if len(f) > 0 && !isDigits(f[0]) {
+			terminal, f = f[0], f[1:]
+		}
+		if name == "" || len(f) < 2 || !isDigits(f[0]) {
 			continue
 		}
-		terminal := col(line, sess, id)
-		if terminal == "" {
-			terminal = "disconnected"
+		u := proto.LoggedInUser{User: name, Terminal: terminal, State: "Active"}
+		if terminal == "disconnected" {
+			u.State = "Disc"
 		}
-		started := ""
-		if t, err := time.ParseInLocation("1/2/2006 3:04 PM", col(line, logon, -1), loc); err == nil {
-			started = t.UTC().Format(time.RFC3339)
-		}
-		u := proto.LoggedInUser{User: name, Terminal: terminal, Started: started}
-		// The ID column is right-aligned under " ID ", so it may start
-		// before the header's column; the number ends where STATE begins.
-		if state > 0 {
-			u.SessionID, _ = strconv.Atoi(col(line, id, state))
-			if idle > state {
-				u.State = col(line, state, idle)
+		u.SessionID, _ = strconv.Atoi(f[0])
+		// The time is the end of the row, from its date on; the idle time
+		// before it ("1:05", "3+02:10", "none", ".") is never a date.
+		for i := 2; i < len(f); i++ {
+			if quserDate.MatchString(f[i]) {
+				u.Started = quserTime(f[i:], loc)
+				break
 			}
 		}
 		users = append(users, u)
 	}
 	return users
+}
+
+func isDigits(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
+}
+
+var quserDate = regexp.MustCompile(`^\d{1,4}([./-])\d{1,2}[./-]\d{1,4}\.?$`)
+
+// quserTime reads a logon time as RFC 3339 in UTC, or "" when it cannot be
+// told what the time means: 03/04/2026 is April in London and March in New
+// York, and only a 12-hour clock or a day above 12 says which.
+func quserTime(f []string, loc *time.Location) string {
+	date, clock := strings.TrimSuffix(f[0], "."), strings.ToUpper(strings.Join(f[1:], " "))
+	var dates []string
+	switch {
+	case len(date) > 4 && isDigits(date[:4]):
+		date = strings.NewReplacer("/", "-", ".", "-").Replace(date)
+		dates = []string{"2006-1-2"}
+	case strings.ContainsAny(date, ".-"):
+		date = strings.ReplaceAll(date, "-", ".")
+		dates = []string{"2.1.2006"}
+	case strings.HasSuffix(clock, "M"):
+		dates = []string{"1/2/2006", "2/1/2006"} // the United States first, as before
+	default:
+		dates = []string{"1/2/2006", "2/1/2006"}
+		if _, err := time.Parse(dates[0], date); err == nil {
+			d, err := time.Parse(dates[1], date)
+			if m, _ := time.Parse(dates[0], date); err == nil && !m.Equal(d) {
+				return ""
+			}
+		}
+	}
+	for _, d := range dates {
+		for _, c := range []string{"3:04 PM", "15:04"} {
+			if t, err := time.ParseInLocation(d+" "+c, date+" "+clock, loc); err == nil {
+				return t.UTC().Format(time.RFC3339)
+			}
+		}
+	}
+	return ""
 }

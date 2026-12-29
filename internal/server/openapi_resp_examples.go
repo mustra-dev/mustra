@@ -1227,6 +1227,7 @@ const (
 		"est_annual_cents": 3000,
 		"est_waste_cents": 1500,
 		"package_id": "sw-7d3b9f1a5e2c48b6a0d4f8e2c6b1a9d5",
+		"notes": "Licensed per seat; renews in March",
 		"in_catalog": true
 	}`
 

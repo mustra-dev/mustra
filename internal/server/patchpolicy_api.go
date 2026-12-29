@@ -252,7 +252,9 @@ type savePatchPolicyResponse struct {
 }
 
 func (s *Server) handleSavePatchPolicy(w http.ResponseWriter, r *http.Request) {
-	var in store.PatchPolicy
+	// A new list is on unless the body says otherwise.
+	in := store.PatchPolicy{Enabled: r.PathValue("id") == ""}
+	var stored []string
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
 		http.Error(w, "invalid list", 400)
 		return
@@ -262,7 +264,6 @@ func (s *Server) handleSavePatchPolicy(w http.ResponseWriter, r *http.Request) {
 	isNew := r.PathValue("id") == ""
 	if isNew {
 		in.ID = idgen.New("ppl-")
-		in.Enabled = true
 	} else {
 		old, err := s.store.GetPatchPolicy(r.Context(), r.PathValue("id"))
 		if err != nil {
@@ -273,13 +274,13 @@ func (s *Server) handleSavePatchPolicy(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no such list", 404)
 			return
 		}
-		in.ID = old.ID
+		in.ID, stored = old.ID, old.GroupIDs
 	}
 	if err := validatePatchPolicy(&in); err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
-	if !s.requireKnownGroups(w, r, in.GroupIDs) {
+	if !s.requireKnownGroups(w, r, in.GroupIDs, stored) {
 		return
 	}
 	in.CreatedBy = auth.CurrentUser(r.Context()).Username

@@ -2376,8 +2376,13 @@ async function loadTelemetry() {
   if (!resp.ok) return;
   const g = await fetch("/api/groups").then(r => r.ok ? r.json() : { groups: [] }).catch(() => ({ groups: [] }));
   telComputerGroups = g.groups || [];
-  telGroupList.setItems(telComputerGroups.map(x => ({ value: x.id, label: x.name, hint: x.description || "" })));
-  renderTelemetry(await resp.json());
+  const d = await resp.json();
+  // A deleted group stays listed until it is unticked: dropped, an emptied
+  // list would collect from every endpoint.
+  const gone = (d.settings.metrics.group_ids || []).filter(id => !telComputerGroups.some(x => x.id === id));
+  telGroupList.setItems([...gone.map(id => ({ value: id, label: "Deleted group", hint: id + ": covers no endpoint" })),
+    ...telComputerGroups.map(x => ({ value: x.id, label: x.name, hint: x.description || "" }))]);
+  renderTelemetry(d);
 }
 async function saveTelemetry(extra) {
   const status = document.getElementById("tel-save-status");

@@ -310,6 +310,7 @@ func (s *Server) handleUpsertSurvey(w http.ResponseWriter, r *http.Request) {
 	// ID minted here, whatever the body says, and a PUT updates the one it
 	// names. A body ID once let a create rewrite an existing survey,
 	// questions and anonymity included.
+	var was []proto.SurveyQuestion
 	if id := r.PathValue("id"); id != "" {
 		old, err := s.store.GetSurvey(r.Context(), id)
 		if err != nil {
@@ -336,7 +337,7 @@ func (s *Server) handleUpsertSurvey(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		sv.ID = id
+		sv.ID, was = id, old.Questions
 	} else {
 		sv.ID = idgen.New("svy-")
 	}
@@ -346,7 +347,7 @@ func (s *Server) handleUpsertSurvey(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a survey needs a name and a title", http.StatusBadRequest)
 		return
 	}
-	if problem := validateQuestions(sv.Questions); problem != "" {
+	if problem := validateQuestions(sv.Questions, was); problem != "" {
 		http.Error(w, problem, http.StatusBadRequest)
 		return
 	}
@@ -367,19 +368,33 @@ func (s *Server) handleUpsertSurvey(w http.ResponseWriter, r *http.Request) {
 // sent to anybody, rather than after. An empty option list on a choice
 // question renders as a question with no way to answer it, which somebody
 // then has to be told to ignore.
-func validateQuestions(qs []proto.SurveyQuestion) string {
+//
+// A question without an ID is given one. was is what the survey asked before:
+// a question it already had keeps its ID, and a new one never takes over an ID
+// that was used, or it would be shown the answers to another question.
+func validateQuestions(qs, was []proto.SurveyQuestion) string {
 	if len(qs) == 0 {
 		return "a survey needs at least one question"
 	}
 	if len(qs) > 12 {
 		return "twelve questions is already more than most people will answer"
 	}
+	named := map[string]bool{}
+	for i := range qs {
+		qs[i].ID = strings.TrimSpace(qs[i].ID)
+		named[qs[i].ID] = true
+	}
 	seen := map[string]bool{}
 	for i := range qs {
 		q := &qs[i]
-		q.ID = strings.TrimSpace(q.ID)
 		if q.ID == "" {
-			q.ID = "q" + strconv.Itoa(i+1)
+			q.ID = idgen.New("q-")
+			for _, o := range was {
+				if !named[o.ID] && o.Kind == q.Kind && o.Text == q.Text {
+					q.ID, named[o.ID] = o.ID, true
+					break
+				}
+			}
 		}
 		if seen[q.ID] {
 			return "two questions share the id " + q.ID
