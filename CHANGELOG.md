@@ -18,6 +18,9 @@ rather than a page that can drift from it.
 - **Exports of deployments, playbook runs and query history skip nothing.** When more than 500 deployments, 200 playbook
   runs or 1,000 queries had been added since the last run, the older ones were never sent, and nothing said so. Reports
   on these now cover up to 10,000 rows.
+- **Failures of integrations, exports, reports and backup sources are always recorded.** An error answer cut in the
+  middle of a letter such as ü or 日 could not be stored: the integration went on looking healthy, and a failing export
+  ran again every minute instead of at its interval.
 - **Evidence can be collected from files with brackets in their name**, such as `report[1].pdf` (agent 1.16.0). The name
   was read as a pattern, which matched nothing.
 

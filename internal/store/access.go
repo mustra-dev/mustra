@@ -302,7 +302,7 @@ func (s *Store) DecideApprovalRequest(ctx context.Context, id, state, who, note 
 }
 
 func (s *Store) SetApprovalOutcome(ctx context.Context, id, state, outcome string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE approval_requests SET state = $2, outcome = $3 WHERE id = $1`, id, state, outcome)
+	_, err := s.pool.Exec(ctx, `UPDATE approval_requests SET state = $2, outcome = $3 WHERE id = $1`, id, state, failureText(outcome, 4000))
 	return err
 }
 

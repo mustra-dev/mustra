@@ -218,7 +218,7 @@ func (s *Store) ListEvidenceEvents(ctx context.Context, id string) ([]EvidenceEv
 // for a failed item and cleared otherwise.
 func (s *Store) SetEvidenceState(ctx context.Context, id, state, failure string, from ...string) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE evidence SET state = $2, failure = $3, updated_at = now()
-		WHERE id = $1 AND (COALESCE(cardinality($4::text[]), 0) = 0 OR state = ANY($4))`, id, state, failure, from)
+		WHERE id = $1 AND (COALESCE(cardinality($4::text[]), 0) = 0 OR state = ANY($4))`, id, state, failureText(failure, 4000), from)
 	if err != nil {
 		return false, fmt.Errorf("set evidence state: %w", err)
 	}

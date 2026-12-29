@@ -99,7 +99,7 @@ func (s *Store) RecordBackupSourcePoll(ctx context.Context, id string, result []
 	if pollErr == "" {
 		_, err = s.pool.Exec(ctx, `UPDATE backup_sources SET last_polled_at = now(), last_ok_at = now(), last_error = '', last_result = $2 WHERE id = $1`, id, result)
 	} else {
-		_, err = s.pool.Exec(ctx, `UPDATE backup_sources SET last_polled_at = now(), last_error = $2 WHERE id = $1`, id, pollErr)
+		_, err = s.pool.Exec(ctx, `UPDATE backup_sources SET last_polled_at = now(), last_error = $2 WHERE id = $1`, id, failureText(pollErr, 2000))
 	}
 	if err != nil {
 		return fmt.Errorf("record backup source poll: %w", err)

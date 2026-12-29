@@ -154,7 +154,7 @@ func (s *Store) DeleteExportConfig(ctx context.Context, id string) error {
 func (s *Store) RecordExportRun(ctx context.Context, id string, rowCount int, errText string) error {
 	_, err := s.pool.Exec(ctx, `
 UPDATE export_configs SET last_run_at = now(), last_row_count = $2, last_error = $3 WHERE id = $1`,
-		id, rowCount, errText)
+		id, rowCount, failureText(errText, 2000))
 	return err
 }
 
