@@ -15,6 +15,8 @@ Server and agents. Update the server first; an older agent keeps working, and wh
 - **Enforce: Linux Firewall in every firewalld zone.** *Every zone in use* holds each zone that has an interface
   or a source, not only the default one. The zones Docker, libvirt and Podman use for their own networks are left
   alone.
+- **Enforce: Linux Firewall with nothing else open.** *Allow in only what this policy lists* also removes the
+  inbound allowances the policy does not list, on firewalld and ufw. Report mode names them first.
 - **Benchmark exceptions for one benchmark.** An exception covers every benchmark with a check of that title, as
   before, or only the one you choose.
 - **Network surveys name BACnet devices.** After a device answers, the endpoint reads its name, vendor, model

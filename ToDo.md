@@ -74,9 +74,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Hardening
 
 - [ ] Report the rules of Wazuh's CIS content that can never pass as written upstream (Debian "shadowed passwords" inverted, `ucredit … compare < 0` with a `(\d+)` capture, `ENCRYPT_METHOD` SHA512 *and* YESCRYPT). Corrections hold them here meanwhile.
-- [ ] Run the Linux Firewall Enforce policy on a real RHEL family release. On Debian 12 it was run against real firewalld, ufw and nftables.
 - [ ] Run the Windows Update Enforce policy on a real Windows 11 and Windows 10 client; its commands were checked on Windows Server only.
-- [ ] Let the Linux Firewall policy remove allowances it does not list, if asked to.
 - [ ] Ansible Enforce policies send one playbook: roles, collections, templates and files it uses must already be on the endpoint, and Ansible Vault is not supported. Shipping a role bundle (as package payloads are) and a vault password from the credential store would remove both limits.
 - [ ] Ansible Enforce results list the tasks that would change as text in the result's output. Storing them as structured rows would let the console filter endpoints by task and count drift per task across the fleet.
 

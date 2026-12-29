@@ -1427,7 +1427,9 @@ its default it adds SSH, and activation puts every allowed service in place
 first. On firewalld it holds the default zone, or every zone in use if you
 choose that; the zones Docker, libvirt and Podman use for their own networks
 are left alone. On firewalld and ufw the policy adds what it lists and removes
-nothing; changing firewalld's zone target takes a `--reload`,
+nothing, unless you choose to allow only what it lists: then it first adds
+that and next removes every other inbound allowance, and names them in report
+mode. Rules that refuse something, routed traffic and DHCPv6 stay; changing firewalld's zone target takes a `--reload`,
 which keeps established connections. On nftables it owns one table,
 `inet mustra`, written to `/etc/nftables.d/mustra.nft`, checked with
 `nft -c` before it replaces the old one, loaded atomically and included from

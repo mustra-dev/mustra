@@ -32,7 +32,8 @@ import (
 // whole policy rather than with a default deny and nothing else.
 //
 // The policy is additive on firewalld and ufw: it adds what it lists and
-// never removes rules somebody else made. On nftables it owns one table,
+// never removes rules somebody else made, unless it is told to allow only
+// what it lists (linux_firewall_only.go). On nftables it owns one table,
 // inet mustra, and replaces that table atomically; other tables are left
 // alone (a packet must be accepted by every base chain on the hook, so
 // mustra's table holds the line whatever else is loaded).
@@ -69,6 +70,8 @@ type LinuxFirewallConfig struct {
 	// the default one. The zones that container and virtual machine tools
 	// fill with their own networks are left out, see fwdOwnZones.
 	AllZones bool `json:"all_zones,omitempty"`
+	// OnlyListed also removes inbound allowances the policy does not list.
+	OnlyListed bool `json:"only_listed,omitempty"`
 }
 
 // DefaultLinuxFirewall is the form a new Linux Firewall policy starts
@@ -175,6 +178,14 @@ func compileLinuxFirewall(c LinuxFirewallConfig) ([]proto.EnforceSetting, error)
 			ID: stableID(KindLinuxFirewall, "allow", r.key()), Severity: sev, Name: name,
 			Rules:          []string{g.check(g.allowCheck(r))},
 			RemediateLinux: g.fix(g.allowFix(r)),
+		})
+	}
+	if c.OnlyListed {
+		out = append(out, proto.EnforceSetting{
+			ID: stableID(KindLinuxFirewall, "only-listed"), Severity: "high",
+			Name:           "Linux firewall: nothing else is allowed in",
+			Rules:          []string{g.check(g.onlyCheck())},
+			RemediateLinux: g.fix(g.onlyFix()),
 		})
 	}
 	defName := map[string]string{"drop": "drop (discard silently)", "deny": "deny (refuse with a reset or ICMP error)"}[def]
