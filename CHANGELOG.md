@@ -4,10 +4,15 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.13.0 — 2026-12-29
 
-The entries that say so need the new agent. Older agents keep working with this server, and the new
-agent with older servers. The server updates its database itself on start.
+Server 1.13.0 and agents 1.9.0. The entries that say so need the new agent; agents on 1.8.0 keep
+working with this server, and 1.9.0 agents with older servers. The server updates its database itself
+on start.
+
+**Before you upgrade:** the first software component scan after an agent's upgrade can bring new
+vulnerability findings, because it reads more kinds of software. In evidence collection, `a**b` in a
+path is now refused.
 
 ### Added
 - **Turn container update checks off from a client profile**, under Deploy Agents → Profiles, instead
@@ -15,24 +20,24 @@ agent with older servers. The server updates its database itself on start.
 - **Set what the software component scan searches from a client profile**: its folders, what it leaves
   out, and how often it runs (every hour to every 30 days, or only on request). `--sbom-roots` and
   `--sbom-interval` on a host win over the profile, and the host's `--sbom-exclude` applies beside it:
-  a profile cannot scan a folder the host excludes.
+  a profile cannot scan a folder the host excludes. Both profile settings need agent 1.9.0.
 - **More software components**: PHP Composer packages, `yarn.lock` and `pnpm-lock.yaml` where nothing is
   installed beside them, Rust programs built with `cargo auditable`, and Conda environments. All but
   Conda are checked for vulnerabilities; OSV has no Conda advisories. The first scan after the upgrade
-  can bring new findings.
+  can bring new findings. Needs agent 1.9.0.
 - **Search folders recursively when collecting evidence**: `/var/www/**/*.php`. Links are not followed,
-  and the search stops at the file cap, a million files and folders, or ten minutes. The server refuses
-  `**` for an older agent, which would have read it as `*` and missed files.
+  and the search stops at the file cap, a million files and folders, or ten minutes. Needs
+  agent 1.9.0: the server refuses `**` for an older one, which would have read it as `*` and missed files.
 - **See whether an endpoint can be woken.** The Network tab shows if each wired card is set to wake
   the machine on a magic packet: armed, not armed or unknown. Waking an endpoint that is not armed
-  shows a warning and sends the packet all the same. Needs the new agent on the endpoint.
+  shows a warning and sends the packet all the same. Needs agent 1.9.0 on the endpoint.
 - **Wake endpoints on IPv6-only networks**, through an online endpoint on the same network. Needs
-  the new agent on that endpoint.
+  agent 1.9.0 on that endpoint.
 - **Service checks after patching on Windows and macOS**, as on Linux with systemd. A job after which
   a service no longer runs is *degraded*, named, and does not restart the endpoint; services are
   checked again after a restart. Windows compares automatic services, except delayed, trigger-started
   and per-user ones; macOS compares launchd daemons meant to stay running. Services that cannot be
-  read are reported as not checked. Needs the new agent.
+  read are reported as not checked. Needs agent 1.9.0.
 - **The Guide warns when a system disk is nearly full** (under 5% and under 10 GB free), and links to
   the remediation gallery's fix with the endpoint chosen. Anomalies in disk use and failed services
   link to a fix in the same way.
@@ -52,15 +57,16 @@ agent with older servers. The server updates its database itself on start.
 
 ### Fixed
 - **A client profile's sensor interval no longer changes how often the component scan runs.** A short
-  interval made it walk the disk every ten minutes, even on a host that had turned the scan off.
+  interval made it walk the disk every ten minutes, even on a host that had turned the scan off. Needs
+  agent 1.9.0.
 - **A client profile, or a new sensor interval, reaches an agent that is busy collecting.** The console
-  said the endpoint did not respond, and busy sensors kept their old interval. Needs the new agent.
+  said the endpoint did not respond, and busy sensors kept their old interval. Needs agent 1.9.0.
 - **Aliased npm packages in a `package-lock.json` are listed under their real name**, so their
-  vulnerabilities are found. Needs the new agent.
+  vulnerabilities are found. Needs agent 1.9.0.
 - **A Windows quarantine that Group Policy overrides is reported as failed**, with the reason, and
   changes nothing. This covers a policy that ignores local firewall rules or turns the firewall off on
-  a network profile in use. A policy that arrives during a quarantine is reported too. Needs the new
-  agent.
+  a network profile in use. A policy that arrives during a quarantine is reported too. Needs agent
+  1.9.0.
 
 ## 1.12.0 — 2026-12-29
 
