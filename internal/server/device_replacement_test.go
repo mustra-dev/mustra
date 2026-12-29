@@ -142,6 +142,50 @@ func TestPlanReplacement(t *testing.T) {
 	}
 }
 
+// From Windows to a Mac, a product is matched to the Mac's package by name
+// and vendor when no detection finds it; a package's own variant for the old
+// system still decides first, and an unknown vendor matches nothing.
+func TestPlanReplacementAcrossOperatingSystems(t *testing.T) {
+	oldA := store.AgentRecord{AgentID: "agt-old", OS: "windows", Arch: "amd64", Managed: true}
+	newA := store.AgentRecord{AgentID: "agt-new", OS: "darwin", Arch: "arm64", Managed: true}
+	oldInv := replInv(t, []proto.InstalledApp{
+		{Name: "Mozilla Firefox (x64 en-US)", Version: "127.0", Publisher: "Mozilla"},
+		{Name: "Slack", Version: "4.40", Publisher: "Slack Technologies Inc."},
+		{Name: "Zoom Workplace (64-bit)", Version: "6.2", Publisher: "Zoom Video Communications, Inc."},
+		{Name: "Figma", Version: "124.0", Publisher: "Figma, Inc."},
+		{Name: "Payroll", Version: "3.0", Publisher: "Contoso"},
+	})
+	newInv := replInv(t, []proto.InstalledApp{{Name: "Firefox", Version: "128.0"}})
+	pkg := func(id, name, vendor, os, detect string) replacementCandidate {
+		return replacementCandidate{pkg: store.SoftwarePackage{ID: id, Kind: store.KindSoftware, Name: name, Vendor: vendor, Enabled: true,
+			Commands: map[string]store.SoftwareOps{os: {Install: "install"}}, Detect: store.SoftwareDetect{AppName: detect, Match: "contains"}}}
+	}
+	both := pkg("sw-figma", "Design tool", "", "darwin", "figma")
+	plan := planReplacement(oldA, newA, oldInv, newInv, []replacementCandidate{
+		pkg("sw-slack-mac", "Slack for Mac", "Slack", "darwin", "slack.app"),
+		pkg("sw-slack-win", "Slack", "Slack", "windows", "slack"),
+		pkg("sw-zoom-mac", "zoom.us", "", "darwin", "zoom.us"),
+		pkg("sw-payroll-mac", "Payroll", "", "darwin", "payroll.app"),
+		both,
+	})
+	got := map[string]string{}
+	for _, it := range plan.WillInstall {
+		got[it.PackageID] = it.Detail
+	}
+	if len(got) != 3 || !strings.Contains(got["sw-slack-mac"], "name and vendor") || !strings.Contains(got["sw-zoom-mac"], "name and vendor") {
+		t.Errorf("will install %+v", plan.WillInstall)
+	}
+	if d, ok := got["sw-figma"]; !ok || strings.Contains(d, "name and vendor") {
+		t.Errorf("a detection match should win and not claim to be one by name: %q", d)
+	}
+	if p := findProduct(plan.AlreadyPresent, "Mozilla Firefox"); p == nil || p.NewVersion != "128.0" {
+		t.Errorf("Firefox is on the Mac: %+v", plan.AlreadyPresent)
+	}
+	if got := names(plan.NoMatch); !slices.Equal(got, []string{"Payroll"}) {
+		t.Errorf("a package without a vendor must not match by name: %v", got)
+	}
+}
+
 // A device named by hostname or serial must be exactly one endpoint.
 func TestResolveReplacementDevice(t *testing.T) {
 	agents := []store.AgentRecord{

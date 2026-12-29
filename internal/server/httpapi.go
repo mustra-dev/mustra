@@ -1293,7 +1293,8 @@ func (s *Server) handleStartQuery(w http.ResponseWriter, r *http.Request) {
 	w.Write(payload)
 }
 
-// handleQueryStream streams live results for one query as they arrive.
+// handleQueryStream streams live results for one query as they arrive: each
+// message holds every result so far or, with ?changes=1, only the new ones.
 func (s *Server) handleQueryStream(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	aq, ok := s.queryMgr.Get(id)
@@ -1309,31 +1310,42 @@ func (s *Server) handleQueryStream(w http.ResponseWriter, r *http.Request) {
 	}
 	setSSEHeaders(w)
 
-	if payload, err := json.Marshal(aq.snapshot()); err == nil {
+	next := func() any { return aq.snapshot() }
+	if r.URL.Query().Get("changes") == "1" {
+		sent := 0
+		next = func() any {
+			c := aq.changes(sent)
+			sent = c.Responded
+			return c
+		}
+	}
+
+	// Subscribed before the first message is built, so a result that arrives
+	// between the two still causes another one.
+	ch := aq.hub.Subscribe()
+	defer aq.hub.Unsubscribe(ch)
+	if payload, err := json.Marshal(next()); err == nil {
 		writeSSE(w, payload)
 		flusher.Flush()
 	}
-
-	ch := aq.hub.Subscribe()
-	defer aq.hub.Unsubscribe(ch)
-	streamQuerySnapshots(r.Context(), aq, ch, queryStreamInterval, func(payload []byte) {
+	streamQueryUpdates(r.Context(), ch, queryStreamInterval, next, func(payload []byte) {
 		writeSSE(w, payload)
 		flusher.Flush()
 	})
 }
 
 // queryStreamInterval is the most often a live query's stream sends a new
-// snapshot. Each snapshot carries every result so far, so sending one per
+// message. Each snapshot carries every result so far, so sending one per
 // arriving result made a query's stream O(fleet²) bytes; a few a second is
 // as live as the console's counter needs to be.
 const queryStreamInterval = 250 * time.Millisecond
 
-// streamQuerySnapshots sends aq's current snapshot after each notification
-// on ch, at most once per interval, until ctx ends. Notifications that pile
-// up meanwhile — or are dropped by the hub because ch is full — are all
-// covered by the next snapshot, which is read after they are drained, so
-// the last result to arrive is always sent.
-func streamQuerySnapshots(ctx context.Context, aq *activeQuery, ch <-chan []byte, interval time.Duration, send func([]byte)) {
+// streamQueryUpdates sends what next returns after each notification on ch,
+// at most once per interval, until ctx ends. Notifications that pile up
+// meanwhile — or are dropped by the hub because ch is full — are all covered
+// by the next message, which is built after they are drained, so the last
+// result to arrive is always sent.
+func streamQueryUpdates(ctx context.Context, ch <-chan []byte, interval time.Duration, next func() any, send func([]byte)) {
 	last := time.Now()
 	for {
 		select {
@@ -1356,7 +1368,7 @@ func streamQuerySnapshots(ctx context.Context, aq *activeQuery, ch <-chan []byte
 				break drain
 			}
 		}
-		payload, err := json.Marshal(aq.snapshot())
+		payload, err := json.Marshal(next())
 		if err != nil {
 			continue
 		}

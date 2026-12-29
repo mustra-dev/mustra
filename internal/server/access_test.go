@@ -1,7 +1,10 @@
 package server
 
 import (
+	"context"
+	"maps"
 	"testing"
+	"time"
 
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -43,7 +46,7 @@ func TestPolicyTouchesAnyCoveredEndpoint(t *testing.T) {
 }
 
 func TestValidModule(t *testing.T) {
-	for _, m := range []string{"deploy", "patches", "playbooks", "shell", "enforce", "reveal"} {
+	for _, m := range []string{"deploy", "patches", "playbooks", "shell", "enforce", "reveal", "discover"} {
 		if !validModule(m) {
 			t.Errorf("%q should be a module", m)
 		}
@@ -67,6 +70,61 @@ func TestEveryGateableModuleHasAReplayHandler(t *testing.T) {
 			t.Errorf("module %q is gateable but %q has no replay handler", module, handler)
 		}
 	}
+}
+
+// Surveys were part of Deploy: until Discover has a rule of its own, a rule
+// written for Deploy must keep covering them.
+func TestPolicyModuleFallsBackToItsParent(t *testing.T) {
+	dep := store.ApprovalPolicy{Module: "deploy", Enabled: true}
+	own := store.ApprovalPolicy{Module: "discover", Enabled: true}
+	off := store.ApprovalPolicy{Module: "discover"}
+	for _, c := range []struct {
+		policies []store.ApprovalPolicy
+		module   string
+		want     string
+	}{
+		{nil, "discover", "deploy"},
+		{[]store.ApprovalPolicy{dep, off}, "discover", "deploy"},
+		{[]store.ApprovalPolicy{dep, own}, "discover", "discover"},
+		{[]store.ApprovalPolicy{own}, "deploy", "deploy"},
+		{[]store.ApprovalPolicy{dep}, "patches", "patches"},
+	} {
+		if got := policyModule(c.policies, c.module); got != c.want {
+			t.Errorf("policyModule(%+v, %q) = %q, want %q", c.policies, c.module, got, c.want)
+		}
+	}
+	for child, parent := range moduleParent {
+		if !validModule(child) || !validModule(parent) || moduleParent[parent] != "" {
+			t.Errorf("%q → %q: both must be modules, one level deep", child, parent)
+		}
+	}
+}
+
+func TestActionCeilingFallsBackToItsParent(t *testing.T) {
+	s := &Server{}
+	set := func(ags ...store.ActionGroup) {
+		s.access.members = map[string]map[string]bool{"g1": {"a": true}, "g2": {"b": true}}
+		s.access.actionGs, s.access.at = ags, time.Now()
+	}
+	deploy := store.ActionGroup{Module: "deploy", Enabled: true, GroupIDs: []string{"g1"}}
+	discover := store.ActionGroup{Module: "discover", Enabled: true, GroupIDs: []string{"g2"}}
+	check := func(module string, want map[string]bool) {
+		t.Helper()
+		got, err := s.actionCeiling(context.Background(), module)
+		if err != nil || !maps.Equal(got, want) || (got == nil) != (want == nil) {
+			t.Errorf("ceiling of %s = %v (%v), want %v", module, got, err, want)
+		}
+	}
+	set()
+	check("discover", nil)
+	set(deploy)
+	check("discover", map[string]bool{"a": true})
+	check("patches", nil)
+	set(deploy, discover)
+	check("discover", map[string]bool{"b": true})
+	check("deploy", map[string]bool{"a": true})
+	set(discover)
+	check("deploy", nil)
 }
 
 func TestCaptureWriterRecordsStatusAndBody(t *testing.T) {

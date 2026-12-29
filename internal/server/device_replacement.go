@@ -418,6 +418,18 @@ func planReplacement(oldA, newA store.AgentRecord, oldInv, newInv replacementInv
 			newVersions[k] = app.Version
 		}
 	}
+	// Between operating systems a product goes by another name and its
+	// package's detection reads the wrong inventory, so what neither finds
+	// is matched by name and vendor. A detection match always wins.
+	crossOS := oldA.OS != newA.OS
+	presentAcrossOS := func(p swinventory.Product) (version string, ok bool) {
+		for _, app := range newInv.apps {
+			if strings.TrimSpace(app.Name) != "" && swinventory.SameAcrossOS(p, swinventory.Normalize(app.Name, app.Publisher, newA.OS)) {
+				return app.Version, true
+			}
+		}
+		return "", false
+	}
 
 	// Published packages first, then by name: when two packages detect the
 	// same product, the choice is the same on every preview.
@@ -466,26 +478,45 @@ func planReplacement(oldA, newA store.AgentRecord, oldInv, newInv replacementInv
 			plan.AlreadyPresent = append(plan.AlreadyPresent, rec)
 			continue
 		}
-		var chosen *replacementCandidate
-		var verdict replacementVerdict
-		for i := range cands {
-			c := &cands[i]
-			if !packageDetectsRows(c.pkg, oldA, oldInv, op.rows) {
+		if crossOS {
+			if v, ok := presentAcrossOS(op.p); ok {
+				rec.NewVersion = v
+				rec.Reason = "In the new endpoint's inventory, matched by name and vendor"
+				plan.AlreadyPresent = append(plan.AlreadyPresent, rec)
 				continue
 			}
+		}
+		var chosen *replacementCandidate
+		var verdict replacementVerdict
+		consider := func(c *replacementCandidate) (installs bool) {
 			v := verdictFor(*c)
 			// The first that installs wins; otherwise the first that says
 			// it is already there; otherwise the first refusal explains.
 			if chosen == nil || rank(v.kind) < rank(verdict.kind) {
 				chosen, verdict = c, v
 			}
-			if v.kind == "install" {
+			return v.kind == "install"
+		}
+		for i := range cands {
+			if packageDetectsRows(cands[i].pkg, oldA, oldInv, op.rows) && consider(&cands[i]) {
+				break
+			}
+		}
+		if crossOS && verdict.kind != "install" && verdict.kind != "present" {
+			for i := range cands {
+				if !swinventory.SameAcrossOS(op.p, swinventory.Normalize(cands[i].pkg.Name, cands[i].pkg.Vendor, newA.OS)) || !consider(&cands[i]) {
+					continue
+				}
+				verdict.reason = strings.TrimSuffix("Matched by name and vendor, across operating systems. "+verdict.reason, " ")
 				break
 			}
 		}
 		switch {
 		case chosen == nil:
 			rec.Reason = "No catalog package detects it"
+			if crossOS {
+				rec.Reason = "No catalog package detects it, or has its name and vendor"
+			}
 			plan.NoMatch = append(plan.NoMatch, rec)
 		case verdict.kind == "present":
 			rec.PackageID, rec.PackageName = chosen.pkg.ID, chosen.pkg.Name

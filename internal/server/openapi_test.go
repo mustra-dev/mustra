@@ -606,9 +606,10 @@ func TestOpenAPISchemasAdmitEncodedValues(t *testing.T) {
 func TestOpenAPITagsAreDescribed(t *testing.T) {
 	s := &Server{logger: slog.Default()}
 	s.routes()
-	used := map[string]bool{}
+	used, parents := map[string]bool{}, map[string]string{}
 	for _, tag := range s.openAPISpec()["tags"].([]map[string]string) {
 		used[tag["name"]] = true
+		parents[tag["name"]] = tag["parent"]
 		if tag["description"] == "" {
 			t.Errorf("tag %q has no description; add it to tagDescriptions", tag["name"])
 		}
@@ -617,5 +618,9 @@ func TestOpenAPITagsAreDescribed(t *testing.T) {
 		if !used[name] {
 			t.Errorf("tagDescriptions has %q, which no route uses", name)
 		}
+	}
+	// "groups" is also computer groups, outside /api/admin/.
+	if parents["users"] != "admin" || parents["groups"] != "" || parents["agents"] != "" || parents["admin"] != "" {
+		t.Errorf("parents %v", parents)
 	}
 }

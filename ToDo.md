@@ -49,7 +49,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Device replacement
 
-- [ ] Match products to packages across operating systems by vendor and name when replacing a Windows laptop with a Mac (or back): today a package matches only through a variant for the old endpoint's OS.
 
 ## Sensor examples
 
@@ -69,7 +68,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Scale
 
-- [ ] Stream live-query deltas to the console instead of whole snapshots: an installed-apps query over 5,000 endpoints sends ~1.4 GB of cumulative snapshots to each viewer.
 
 ## Fleet integrations
 
@@ -78,7 +76,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Interactive Slack/Teams buttons that decide in the chat itself (needs a registered app and a signed callback endpoint); today's buttons open /approve.
 - [ ] Verify the Rubrik Security Cloud provider against a live account (it follows Rubrik's documentation and passes against a stand-in server).
 - [ ] ServiceNow CMDB sync (configuration items from endpoints); today ServiceNow receives incidents only.
-- [ ] Request/response schemas in the OpenAPI document; today bodies are described as JSON objects.
 
 ## Hardening
 
@@ -100,9 +97,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## API reference
 
-- [ ] Type the rows still built as maps inside typed responses: fields such as the jobs of `GET /api/deploy/jobs`, the plans of `POST /api/deploy/preview` and the rows of a dashboard panel are `[]map[string]any` or `map[string]any`.
 - [ ] Check the spec against the official OAS 3.2 JSON Schema in CI. validated it by hand (Python `jsonschema` with `schema-base/2026-08-30` and the 3.2 dialect); `TestOpenAPIIsStructurallyValid` covers only the rules it spells out. CI would need the schemas vendored and a draft 2020-12 validator.
-- [ ] Nest the admin tags with OpenAPI 3.2's tag `parent`.
 
 ## Windows
 
@@ -172,7 +167,6 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Bootstrap token escrow (`SetBootstrapToken`/`GetBootstrapToken`), and with it macOS software updates through this MDM rather than Fleet (`ScheduleOSUpdate`, `AvailableOSUpdates`).
 - [ ] The macOS user channel (`UserAuthenticate` answers 410 today) and per-user profiles.
 - [ ] Test against a real Mac and Apple's real APNs, identity renewal above all: it was all tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
-- [ ] Use the Apple sandbox APNs for development push certificates (`UseDevelopmentAPNS`).
 - [ ] Rotate the MDM CA (issue identities from a new CA while the old one is still trusted).
 
 ## Network surveys (Discover)
@@ -181,7 +175,6 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Test against real hardware: no real PLC, BACnet controller, Profinet device or managed switch has been surveyed yet, only simulators (net-snmp, pymodbus, bacpypes3, cpppo, ippeveprinter); the Profinet frame parser is tested only against a frame built from the specification.
 - [ ] BACnet `ReadProperty` (vendor name, model, firmware) of the devices that answered Who-Is; the first slice has instance and vendor ID only.
 - [ ] Larger vendor tables: ODVA (EtherNet/IP), ASHRAE (BACnet) and PI (Profinet) vendor IDs are named for a handful of vendors; the rest show as numbers.
-- [ ] A separate `discover` access module, so action groups and approval policies can treat surveys apart from deployments (they use `deploy` today).
 - [ ] Allow surveys in inventory-and-patching mode if operators ask for it; the mode refuses them now, like every command not on its list.
 
 ## OS provisioning

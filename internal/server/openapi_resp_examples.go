@@ -1756,7 +1756,7 @@ var respExamples = map[string]string{
 
 	// access
 	"GET /api/access/me": `{
-		"action_group_endpoints": {"deploy": 12},
+		"action_group_endpoints": {"deploy": 12, "discover": 12},
 		"content_sets": ["cs-3b7f1d5a9c2e48e6b0a4d8c2f6e1b3a5"],
 		"content_unrestricted": false,
 		"endpoints": 1,
@@ -1774,7 +1774,8 @@ var respExamples = map[string]string{
 			{"module": "deploy", "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "enabled": true, "updated_by": "jdoe", "updated_at": "2026-09-02T13:40:18Z"},
 			{"module": "shell", "group_ids": ["cgrp-6ea76dc9c2fb40e65159fc3cbda2a266"], "enabled": false, "updated_by": "jdoe", "updated_at": "2026-09-02T13:44:51Z"}
 		],
-		"modules": ["deploy", "patches", "playbooks", "shell", "enforce", "reveal"],
+		"covered_by": {"discover": "deploy"},
+		"modules": ["deploy", "patches", "playbooks", "shell", "enforce", "reveal", "mdm", "provisioning", "evidence", "discover"],
 		"resolved": {"deploy": 12},
 		"total_endpoints": 42
 	}`,
@@ -2156,7 +2157,7 @@ var respExamples = map[string]string{
 	// for 25 endpoints; the older one gates any deploy operation that
 	// touches a web server, and holds the pending request below.
 	"GET /api/approval-policies": `{
-		"modules": ["deploy", "patches", "playbooks"],
+		"modules": ["deploy", "patches", "playbooks", "evidence", "discover"],
 		"policies": [
 			{` + approvalPolicyLargeDeployFields + `, "updated_at": "2026-10-20T09:24:16Z"},
 			{

@@ -479,21 +479,25 @@ async function loadActionGroups() {
   const d = await r.json();
   actionGroups = d.action_groups || []; modules = d.modules || [];
   const resolved = d.resolved || {}, total = d.total_endpoints || 0;
+  const isCapped = m => { const a = actionGroups.find(x => x.module === m); return !!(a && a.enabled && a.group_ids.length); };
   document.getElementById("g-module").innerHTML = modules.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
   document.getElementById("ag-status").textContent = `${actionGroups.filter(a => a.enabled && a.group_ids.length).length} of ${modules.length} module(s) capped`;
   document.getElementById("ag-body").innerHTML = modules.map(m => {
     const a = actionGroups.find(x => x.module === m);
     const capped = a && a.enabled && a.group_ids.length;
+    // A module with no cap of its own may be covered by another's.
+    const parent = (d.covered_by || {})[m], covered = !capped && parent && isCapped(parent) ? parent : "";
     return `<tr>
       <td><b>${escapeHtml(m)}</b></td>
-      <td>${capped ? a.group_ids.map(gName).map(escapeHtml).join(", ") : '<span class="hint">whole fleet</span>'}</td>
-      <td>${capped ? `${escapeHtml(resolved[m] || 0)} of ${escapeHtml(total)}` : escapeHtml(total)}</td>
+      <td>${capped ? a.group_ids.map(gName).map(escapeHtml).join(", ") : `<span class="hint">${covered ? `as ${escapeHtml(covered)}, until it has its own` : "whole fleet"}</span>`}</td>
+      <td>${capped || covered ? `${escapeHtml(resolved[covered || m] || 0)} of ${escapeHtml(total)}` : escapeHtml(total)}</td>
       <td>${capped ? '<span class="state-pill state-approved">capped</span>' : "—"}</td>
       <td>${a ? escapeHtml(a.updated_by || "") : ""}</td>
       <td class="u-ws-nowrap">${capped ? `<button class="tiny danger" data-gdel="${escapeHtml(m)}">Remove cap</button>` : ""}</td></tr>`;
   }).join("");
   document.querySelectorAll("[data-gdel]").forEach(b => b.addEventListener("click", async () => {
-    if (!confirm(`Remove the ${b.dataset.gdel} ceiling? That module will reach the whole fleet again.`)) return;
+    const parent = (d.covered_by || {})[b.dataset.gdel];
+    if (!confirm(`Remove the ${b.dataset.gdel} ceiling? That module will ${parent && isCapped(parent) ? `follow the ${parent} ceiling` : "reach the whole fleet"} again.`)) return;
     await fetch(`/api/action-groups/${encodeURIComponent(b.dataset.gdel)}`, { method: "DELETE" }); loadActionGroups();
   }));
 }

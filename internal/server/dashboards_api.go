@@ -39,9 +39,22 @@ func (s *Server) isAdmin(r *http.Request) bool {
 // listDashboardsResponse is what GET /api/dashboards answers.
 type listDashboardsResponse struct {
 	CanManageAlerts bool                  `json:"can_manage_alerts"`
-	Dashboards      []map[string]any      `json:"dashboards"`
+	Dashboards      []dashboardSummary    `json:"dashboards"`
 	Questions       []store.SavedQuestion `json:"questions"`
 	Sources         []map[string]string   `json:"sources"`
+}
+
+// dashboardSummary is one dashboard in the list, without its panels.
+type dashboardSummary struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	PanelCount  int       `json:"panel_count"`
+	Shared      bool      `json:"shared"`
+	CreatedBy   string    `json:"created_by"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	// Editable is whether the caller may change it.
+	Editable bool `json:"editable"`
 }
 
 // GET /api/dashboards
@@ -65,7 +78,7 @@ func (s *Server) handleListDashboards(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	out := make([]map[string]any, 0, len(list))
+	out := make([]dashboardSummary, 0, len(list))
 	for _, d := range list {
 		if !d.Shared && d.CreatedBy != u.Username && !admin {
 			continue
@@ -73,8 +86,8 @@ func (s *Server) handleListDashboards(w http.ResponseWriter, r *http.Request) {
 		if !dashAllowed(d.ID) {
 			continue
 		}
-		out = append(out, map[string]any{"id": d.ID, "name": d.Name, "description": d.Description, "panel_count": d.PanelCount, "shared": d.Shared,
-			"created_by": d.CreatedBy, "updated_at": d.UpdatedAt, "editable": d.CreatedBy == u.Username || admin})
+		out = append(out, dashboardSummary{ID: d.ID, Name: d.Name, Description: d.Description, PanelCount: d.PanelCount, Shared: d.Shared,
+			CreatedBy: d.CreatedBy, UpdatedAt: d.UpdatedAt, Editable: d.CreatedBy == u.Username || admin})
 	}
 	all, _ := s.store.ListSavedQuestions(r.Context())
 	questions := make([]store.SavedQuestion, 0, len(all))

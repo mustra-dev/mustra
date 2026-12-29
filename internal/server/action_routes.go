@@ -133,7 +133,7 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"POST /api/catalog/requests/{id}/revoke": {Module: "deploy", Resolve: resolveCatalogDecision},
 		// A network survey's run puts probes on the network from each of
 		// its endpoints.
-		"POST /api/discover/surveys/{id}/run": {Module: "deploy", Resolve: resolveNetSurveyRun},
+		"POST /api/discover/surveys/{id}/run": {Module: "discover", Resolve: resolveNetSurveyRun},
 
 		// --- definitions the server runs later, unattended ----------------
 		// Saving one is checked against what it targets now; no approval
@@ -194,8 +194,8 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 
 		// A survey names its endpoints explicitly (never a group, so a
 		// deleted group cannot widen it) and runs on them unattended.
-		"POST /api/discover/surveys":     {Module: "deploy", Resolve: definition(resolveNetSurveySave)},
-		"PUT /api/discover/surveys/{id}": {Module: "deploy", Resolve: definition(resolveNetSurveySave)},
+		"POST /api/discover/surveys":     {Module: "discover", Resolve: definition(resolveNetSurveySave)},
+		"PUT /api/discover/surveys/{id}": {Module: "discover", Resolve: definition(resolveNetSurveySave)},
 	}
 }
 

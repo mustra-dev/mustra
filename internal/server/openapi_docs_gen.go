@@ -876,6 +876,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.completeCustomSensorScriptResponse": {
 		Doc: "completeCustomSensorScriptResponse is what POST /api/sensors/custom/complete answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.complianceCheckSummary": {
+		Doc: "complianceCheckSummary counts the endpoints in each state for one check of one benchmark.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.complianceControl": {
 		Doc: "complianceControl is one control and the evidence for it. State is \"fail\" when a mapped check fails anywhere, \"unknown\" when none fails but one could not be evaluated, \"pass\" when every result passed, and \"untested\" when its checks have not run on any endpoint yet. An exception neither passes nor fails a control.",
 		Fields: map[string]string{
@@ -1042,6 +1045,12 @@ var typeDocs = map[string]typeDoc{
 			"Width":     "Width is 1 (a third), 2 (two thirds) or 3 (full).",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.dashboardSummary": {
+		Doc: "dashboardSummary is one dashboard in the list, without its panels.",
+		Fields: map[string]string{
+			"Editable": "Editable is whether the caller may change it.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.decideApprovalRequest": {
 		Doc: "decideApprovalRequest is the body of POST /api/approvals/{id}/decide.",
 	},
@@ -1096,6 +1105,21 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.deployAutoScanResponse": {
 		Doc: "deployAutoScanResponse is what POST /api/deploy/autoscan answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.deployJobPackageView": {
+		Doc: "deployJobPackageView is one package of a job as the API shows it: the names of its files, never its parameters or credentials.",
+		Fields: map[string]string{
+			"Files":    "Files are the names of the files sent along.",
+			"Identity": "Identity is the account the commands run as, and Username which one when it is a named account.",
+			"Username": "Identity is the account the commands run as, and Username which one when it is a named account.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.deployJobView": {
+		Doc: "deployJobView is one endpoint's part of a run.",
+		Fields: map[string]string{
+			"SilentSeconds": "Stalled is present and true when the job is unfinished and its endpoint has stopped answering, for SilentSeconds so far.",
+			"Stalled":       "Stalled is present and true when the job is unfinished and its endpoint has stopped answering, for SilentSeconds so far.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.deployJobsResponse": {
 		Doc: "deployJobsResponse is what GET /api/deploy/jobs answers.",
 	},
@@ -1128,6 +1152,9 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"RolloutID": "RolloutID is set when the run goes out through a rollout plan: RunID is then its first ring's run, and Started and Failed that ring's.",
 		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.deployPlanView": {
+		Doc: "deployPlanView is what a run would send to one endpoint.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.deployPreviewResponse": {
 		Doc: "deployPreviewResponse is what POST /api/deploy/preview answers: the jobs a run would send, without sending them.",
@@ -1617,6 +1644,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listActionGroupsResponse": {
 		Doc: "listActionGroupsResponse is what GET /api/action-groups answers.",
+		Fields: map[string]string{
+			"CoveredBy": "CoveredBy names, for a module with no action group of its own, the module whose action group covers it until it has one.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listAgentDeploymentsResponse": {
 		Doc: "listAgentDeploymentsResponse is what GET /api/deploy/deployments answers.",

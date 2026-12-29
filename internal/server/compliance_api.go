@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,10 +74,23 @@ func (s *Server) handleListPolicies(w http.ResponseWriter, r *http.Request) {
 
 // complianceResultsResponse is what GET /api/compliance/results answers.
 type complianceResultsResponse struct {
-	Checks             []map[string]any         `json:"checks"`
+	Checks             []complianceCheckSummary `json:"checks"`
 	EndpointsReporting int                      `json:"endpoints_reporting"`
 	Results            []store.ComplianceResult `json:"results"`
 	States             map[string]int           `json:"states"`
+}
+
+// complianceCheckSummary counts the endpoints in each state for one check of
+// one benchmark.
+type complianceCheckSummary struct {
+	PolicyID string `json:"policy_id"`
+	CheckID  string `json:"check_id"`
+	Title    string `json:"title"`
+	Severity string `json:"severity"`
+	Pass     int    `json:"pass"`
+	Fail     int    `json:"fail"`
+	Unknown  int    `json:"unknown"`
+	Excepted int    `json:"excepted"`
 }
 
 func (s *Server) handleComplianceResults(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +108,7 @@ func (s *Server) handleComplianceResults(w http.ResponseWriter, r *http.Request)
 	// worth having without scrolling: how bad is it, and which check is
 	// failing most widely.
 	states := map[string]int{"pass": 0, "fail": 0, "unknown": 0, stateExcepted: 0}
-	byCheck := map[string]map[string]any{}
+	byCheck := map[string]*complianceCheckSummary{}
 	hosts := map[string]bool{}
 	for _, r := range results {
 		states[r.State]++
@@ -104,15 +119,23 @@ func (s *Server) handleComplianceResults(w http.ResponseWriter, r *http.Request)
 		key := r.PolicyID + "\x00" + r.CheckID
 		c, ok := byCheck[key]
 		if !ok {
-			c = map[string]any{"policy_id": r.PolicyID, "check_id": r.CheckID, "title": r.Title,
-				"severity": r.Severity, "fail": 0, "pass": 0, "unknown": 0, stateExcepted: 0}
+			c = &complianceCheckSummary{PolicyID: r.PolicyID, CheckID: r.CheckID, Title: r.Title, Severity: r.Severity}
 			byCheck[key] = c
 		}
-		c[r.State] = c[r.State].(int) + 1
+		switch r.State {
+		case "pass":
+			c.Pass++
+		case "fail":
+			c.Fail++
+		case stateExcepted:
+			c.Excepted++
+		default:
+			c.Unknown++
+		}
 	}
-	checks := make([]map[string]any, 0, len(byCheck))
-	for _, c := range byCheck {
-		checks = append(checks, c)
+	checks := make([]complianceCheckSummary, 0, len(byCheck))
+	for _, key := range slices.Sorted(maps.Keys(byCheck)) {
+		checks = append(checks, *byCheck[key])
 	}
 
 	writeJSONResponse(w, complianceResultsResponse{
