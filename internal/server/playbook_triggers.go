@@ -448,16 +448,22 @@ func (s *Server) handleDecidePlaybookPause(w http.ResponseWriter, r *http.Reques
 		writeHTTPError(w, err)
 		return
 	}
-	state := "rejected"
+	state, release := "rejected", func() {}
 	if req.Approve {
 		state = "approved"
+		if release, err = s.claimApprovedRun(r.Context(), *pause); err != nil {
+			writeHTTPError(w, err)
+			return
+		}
 	}
 	decided, err := s.store.DecidePlaybookPause(r.Context(), runID, pause.StepIndex, state, who, req.Note)
 	if err != nil {
+		release()
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if !decided {
+		release()
 		http.Error(w, "that run has already been decided", http.StatusConflict)
 		return
 	}
@@ -465,7 +471,11 @@ func (s *Server) handleDecidePlaybookPause(w http.ResponseWriter, r *http.Reques
 		Action: "playbook.approval_" + state, Actor: who, Target: pause.PlaybookRun, Severity: "notice",
 		Detail: map[string]any{"run_id": runID, "step": pause.StepName, "endpoints": len(pause.AgentIDs)},
 	})
-	go s.resumePlaybookRun(context.WithoutCancel(r.Context()), runID, pause.StepIndex)
+	ctx := context.WithoutCancel(r.Context())
+	go func() {
+		defer release()
+		s.resumePlaybookRun(ctx, runID, pause.StepIndex)
+	}()
 	writeJSONResponse(w, decidePlaybookPauseResponse{State: state, Endpoints: len(pause.AgentIDs)})
 }
 

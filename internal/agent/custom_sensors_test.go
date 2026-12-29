@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -36,6 +37,26 @@ func TestSplitSensorLinesBoundsOutput(t *testing.T) {
 		}
 		if !strings.Contains(got[len(got)-1], "truncated") {
 			t.Errorf("truncation was not announced, last line is %q", got[len(got)-1])
+		}
+	})
+
+	t.Run("cuts a long line and keeps the ones after it", func(t *testing.T) {
+		got := splitSensorLines([]byte("first\n" + strings.Repeat("é", maxCustomSensorLine) + "\n\nlast"))
+		if len(got) != 4 || got[0] != "first" || got[2] != "" || got[3] != "last" {
+			t.Fatalf("got %d lines", len(got))
+		}
+		if !strings.HasSuffix(got[1], "é… (truncated)") || !utf8.ValidString(got[1]) || len(got[1]) > maxCustomSensorLine+20 {
+			t.Errorf("long line is %d bytes, ending %q", len(got[1]), got[1][len(got[1])-20:])
+		}
+		// An odd cut falls inside a letter.
+		if got := splitSensorLines([]byte("x" + strings.Repeat("é", maxCustomSensorLine))); !utf8.ValidString(got[0]) {
+			t.Error("cut in the middle of a letter")
+		}
+	})
+
+	t.Run("exactly as many lines as allowed is not truncated", func(t *testing.T) {
+		if got := splitSensorLines([]byte(strings.Repeat("line\n", maxCustomSensorLines))); len(got) != maxCustomSensorLines {
+			t.Errorf("got %d lines", len(got))
 		}
 	})
 

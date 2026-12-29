@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"strings"
@@ -167,18 +166,16 @@ func (a *Agent) collectCustomSensor(ctx context.Context, def proto.CustomSensorD
 // said" -- which is most of them.
 func splitSensorLines(out []byte) []string {
 	var lines []string
-	sc := bufio.NewScanner(strings.NewReader(string(out)))
-	sc.Buffer(make([]byte, 0, 64*1024), maxCustomSensorLine)
-	for sc.Scan() {
-		line := strings.TrimRight(sc.Text(), "\r")
+	for raw := range strings.Lines(string(out)) {
+		if len(lines) == maxCustomSensorLines {
+			return append(lines, "… (output truncated)")
+		}
+		line := strings.TrimRight(raw, "\r\n")
 		if len(line) > maxCustomSensorLine {
-			line = line[:maxCustomSensorLine] + "… (truncated)"
+			// Not in the middle of a letter.
+			line = strings.ToValidUTF8(line[:maxCustomSensorLine], "") + "… (truncated)"
 		}
 		lines = append(lines, line)
-		if len(lines) >= maxCustomSensorLines {
-			lines = append(lines, "… (output truncated)")
-			break
-		}
 	}
 	return lines
 }

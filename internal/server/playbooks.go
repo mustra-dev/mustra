@@ -223,7 +223,7 @@ func (s *Server) namedPlaybookTargets(ctx context.Context, pb store.Playbook, id
 // no access checks of its own: Run now is checked against the caller, and
 // a schedule or trigger goes through launchUnattendedPlaybook.
 func (s *Server) launchPlaybookOn(ctx context.Context, pb store.Playbook, who string, only map[string]bool) (string, int, error) {
-	return s.launchPlaybookClaiming(ctx, pb, who, only, "playbook:"+pb.ID)
+	return s.launchPlaybookClaiming(ctx, pb, who, only, playbookClaim(pb.ID))
 }
 
 // launchPlaybookClaiming is launchPlaybookOn under a chosen claim: no
@@ -261,11 +261,11 @@ func (s *Server) launchPlaybookClaiming(ctx context.Context, pb store.Playbook, 
 	// means the same endpoint gets it twice, concurrently. The claim is held
 	// until the walk finishes, which is why it is released by executePlaybook
 	// rather than here — this function returns as soon as the run exists.
-	if !s.runs.claim(claim) {
+	runID := idgen.New("pbr-")
+	if !s.runs.claimFor(claim, runID) {
 		return "", 0, fmt.Errorf("%q is already running", pb.Name)
 	}
 
-	runID := idgen.New("pbr-")
 	s.walks.begin(runID)
 	if err := s.store.StartPlaybookRun(ctx, store.PlaybookRun{
 		ID: runID, PlaybookID: pb.ID, Name: pb.Name, Steps: pb.Steps,

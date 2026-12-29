@@ -131,3 +131,23 @@ func TestInflightIsSafeUnderConcurrency(t *testing.T) {
 		t.Fatalf("%d goroutines claimed the same id, want exactly 1", got)
 	}
 }
+
+// An approved run may go on while its other endpoints are at earlier steps;
+// another run may not.
+func TestInflightOwnerHoldsTwice(t *testing.T) {
+	f := newInflight()
+	if !f.claimFor("p", "a") || !f.claimFor("p", "a") {
+		t.Fatal("the owner was refused")
+	}
+	if f.claimFor("p", "b") || f.claim("p") {
+		t.Fatal("somebody else was let in")
+	}
+	f.release("p")
+	if !f.running("p") || f.claim("p") {
+		t.Fatal("one release let go of both")
+	}
+	f.release("p")
+	if f.running("p") || !f.claimFor("p", "b") {
+		t.Fatal("not free after both releases")
+	}
+}

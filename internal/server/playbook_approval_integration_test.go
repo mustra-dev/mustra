@@ -2,6 +2,7 @@ package server
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,6 +126,32 @@ func TestPlaybookEndpointReachingAnApprovedStepGoesOn(t *testing.T) {
 		if got := f.stepStates(run, id); !slices.Equal(got, []string{"succeeded", "succeeded", "succeeded"}) {
 			t.Errorf("%s: %v", id, got)
 		}
+	}
+}
+
+// While a run waits, its playbook can be started again. Approving the first one
+// then would take endpoints through both at once, so it has to wait.
+func TestApprovalWaitsForAnotherRunOfThePlaybook(t *testing.T) {
+	f := newFindingFixture(t)
+	pb := f.playbook(f.staticGroup(f.agent), "["+gateStep+","+quickStep+"]")
+	first := f.launch(pb)
+	f.waitingAt(first, 0, 1)
+	pb.Steps = []byte(`[{"kind":"wait","wait_seconds":2},` + quickStep + `]`)
+	second := f.launch(pb)
+	w := f.route(f.approver, "POST /api/playbook-approvals/{id}", first, `{"approve":true}`)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "started again") {
+		t.Fatalf("approved into a running playbook: %d %s", w.Code, w.Body)
+	}
+	f.waitingAt(first, 0, 1) // still to be decided
+	f.ended(second)
+	for deadline := time.Now().Add(10 * time.Second); f.s.runs.running(playbookClaim(pb.ID)) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if code := f.decide(first, `{"approve":true}`); code != 200 {
+		t.Fatalf("approval once it had finished: %d", code)
+	}
+	if got := f.ended(first); got.Status != "succeeded" {
+		t.Errorf("run is %q", got.Status)
 	}
 }
 

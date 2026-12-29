@@ -41,6 +41,10 @@ the backup from before the update: 1.20.0 cannot record a playbook's approval st
 - **An approval covers every endpoint in the run.** Endpoints that reached the approval step after it was approved were
   left behind, and the run hung. An approved run also no longer says "succeeded" when an endpoint failed before the
   approval.
+- **An approval no longer runs a playbook twice at once.** If the playbook was started again while a run waited, approving
+  that run is refused until the other one has finished.
+- **Custom sensors keep everything after a very long line** (agent 1.16.0). A line over 4,000 characters, such as JSON on
+  one line, was dropped with all that followed it, and nothing said so. It is now cut, and says so.
 - **A slow connection no longer loses queued results** (agent 1.16.0). An agent with a long queue and a slow link could
   throw away a message it had tried only once, such as the result of a deployment.
 - **An edited custom sensor runs again within minutes** (agent 1.16.0). It waited for its old interval, up to a day, and

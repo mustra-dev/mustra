@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"sync"
 
@@ -47,6 +48,36 @@ func (w *playbookWalks) end(runID string, settle func() (announce func())) {
 		announce = settle()
 	}()
 	announce()
+}
+
+// playbookClaim is what a playbook's run holds in s.runs while it walks.
+func playbookClaim(playbookID string) string { return "playbook:" + playbookID }
+
+// playbookEndpointClaim is that of a run a finding started, which is about
+// one endpoint: several may go on at once.
+func playbookEndpointClaim(playbookID, agentID string) string {
+	return playbookClaim(playbookID) + "@" + agentID
+}
+
+// claimApprovedRun takes a run's claim again for the steps after an approval:
+// the run let go of it while it waited, and another may have started since.
+func (s *Server) claimApprovedRun(ctx context.Context, p store.PlaybookPause) (release func(), err error) {
+	run, err := s.store.GetPlaybookRun(ctx, p.RunID)
+	if err != nil {
+		return nil, err
+	}
+	if run == nil {
+		return nil, httpError{code: http.StatusNotFound, msg: "no such parked run"}
+	}
+	claim := playbookClaim(run.PlaybookID)
+	if run.TriggeredBy == findingTriggerActor && len(p.AgentIDs) == 1 {
+		claim = playbookEndpointClaim(run.PlaybookID, p.AgentIDs[0])
+	}
+	if !s.runs.claimFor(claim, run.ID) {
+		return nil, httpError{code: http.StatusConflict,
+			msg: run.Name + " has been started again and is still running: approve this run when that one has finished"}
+	}
+	return func() { s.runs.release(claim) }, nil
 }
 
 // stepInterrupted is the status of a step a server restart cut short. It
