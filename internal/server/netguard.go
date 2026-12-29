@@ -132,9 +132,16 @@ func guardedHTTPClient(allowed map[string]bool, timeout time.Duration) *http.Cli
 		if next.URL.Scheme != "https" {
 			return fmt.Errorf("redirect must remain HTTPS")
 		}
-		// Credentials stay with the host they were meant for.
+		// Credentials stay with the host they were meant for. Which header
+		// holds one differs per service, so only those that never do go on.
 		if !strings.EqualFold(next.URL.Host, via[0].URL.Host) {
-			next.Header.Del("Authorization")
+			for name := range next.Header {
+				switch name {
+				case "Accept", "Accept-Language", "Content-Type", "User-Agent":
+				default:
+					delete(next.Header, name)
+				}
+			}
 		}
 		return nil
 	}}

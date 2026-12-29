@@ -10,6 +10,8 @@ rather than a page that can drift from it.
 - **Importing a benchmark needs *Deploy software and run actions***, and management rights over the whole
   fleet. Its rules can run commands as root or SYSTEM, and *Manage patches* was enough before. Give the
   permission to anyone who imports benchmarks and is not an administrator.
+- A model provider, backup server or download address that redirects to another host no longer passes the
+  connection's key on to that host, whichever header carries it.
 
 ## 1.16.0 — 2026-12-29
 

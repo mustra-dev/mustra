@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -110,5 +111,40 @@ func TestExistingInternalDestinationsAreAllowlistedOnce(t *testing.T) {
 	s.allowlistExistingInternalDestinations(ctx)
 	if s.webhookAllowedHosts(ctx)["10.99.0.1"] {
 		t.Fatal("ran again: a host configured after the migration was allowlisted without an administrator")
+	}
+}
+
+// A redirect to another host carries no credential, whichever header holds
+// it; one on the same host keeps them all.
+func TestGuardedClientKeepsCredentialsWithTheirHost(t *testing.T) {
+	check := guardedHTTPClient(nil, time.Second).CheckRedirect
+	for _, c := range []struct {
+		to   string
+		kept bool
+	}{{"https://api.example/v2", true}, {"https://API.example/v2", true}, {"https://api.example:8443/v2", false}, {"https://other.example/v1", false}} {
+		first, err := http.NewRequest(http.MethodGet, "https://api.example/v1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := http.NewRequest(http.MethodGet, c.to, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secrets := []string{"Authorization", "x-api-key", "api-key", "x-goog-api-key", "Cookie", "X-Vendor-Token"}
+		for _, h := range secrets {
+			next.Header.Set(h, "secret")
+		}
+		next.Header.Set("Accept", "application/json")
+		if err := check(next, []*http.Request{first}); err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range secrets {
+			if got := next.Header.Get(h) != ""; got != c.kept {
+				t.Errorf("to %s: %s kept=%v, want %v", c.to, h, got, c.kept)
+			}
+		}
+		if next.Header.Get("Accept") == "" {
+			t.Errorf("to %s: Accept was dropped", c.to)
+		}
 	}
 }
