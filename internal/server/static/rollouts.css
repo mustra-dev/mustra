@@ -1,5 +1,5 @@
 /* Ring rollouts (rollouts.js): a card per rollout with one row per ring,
-   and the deployment plan editor. Shared by Patch and Enforce. Colour
+   and the deployment plan editor. Shared by Patch, Enforce and Deploy. Colour
    only says state: a halted rollout and a failed ring are the only red. */
 
 .rollout-list { display: flex; flex-direction: column; gap: 12px; }

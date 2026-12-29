@@ -38,6 +38,9 @@ type SBOMScan struct {
 	Errors          []string
 	Roots           []string
 	Trigger         string
+	// StreamAt is when the report entered the agent stream; an older report
+	// than the stored one is ignored. Zero when unknown.
+	StreamAt time.Time
 }
 
 // ReplaceAgentSBOM replaces one endpoint's components with a new scan's,
@@ -54,6 +57,17 @@ func (s *Store) ReplaceAgentSBOM(ctx context.Context, scan SBOMScan, rows []SBOM
 	// between upserting that identity and linking to it.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtext($1))`, sbomIdentityLock); err != nil {
 		return fmt.Errorf("sbom identity lock: %w", err)
+	}
+
+	if !scan.StreamAt.IsZero() {
+		var superseded bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sbom_scans WHERE agent_id = $1 AND `+
+			fmt.Sprintf(streamNewer, "stream_at", "$2::timestamptz")+`)`, scan.AgentID, scan.StreamAt).Scan(&superseded); err != nil {
+			return fmt.Errorf("sbom superseded: %w", err)
+		}
+		if superseded {
+			return nil // a late redelivery; the newer scan stands
+		}
 	}
 
 	n := len(rows)
@@ -87,16 +101,20 @@ JOIN sbom_components c ON c.ecosystem = t.e AND c.name = t.n AND c.version = t.v
 ON CONFLICT DO NOTHING`, scan.AgentID, eco, name, ver, path, owner, kind, managed); err != nil {
 		return fmt.Errorf("insert agent sbom: %w", err)
 	}
+	var streamAt *time.Time
+	if !scan.StreamAt.IsZero() {
+		streamAt = &scan.StreamAt
+	}
 	errs, _ := json.Marshal(nonNilStrings(scan.Errors))
 	roots, _ := json.Marshal(nonNilStrings(scan.Roots))
 	if _, err := tx.Exec(ctx, `
-INSERT INTO sbom_scans (agent_id, scanned_at, received_at, duration_ms, files_examined, components, truncated, truncated_reason, errors, roots, trigger)
-VALUES ($1, $2, now(), $3, $4, $5, $6, $7, $8, $9, $10)
+INSERT INTO sbom_scans (agent_id, scanned_at, received_at, duration_ms, files_examined, components, truncated, truncated_reason, errors, roots, trigger, stream_at)
+VALUES ($1, $2, now(), $3, $4, $5, $6, $7, $8, $9, $10, $11)
 ON CONFLICT (agent_id) DO UPDATE SET scanned_at = EXCLUDED.scanned_at, received_at = now(), duration_ms = EXCLUDED.duration_ms,
   files_examined = EXCLUDED.files_examined, components = EXCLUDED.components, truncated = EXCLUDED.truncated,
-  truncated_reason = EXCLUDED.truncated_reason, errors = EXCLUDED.errors, roots = EXCLUDED.roots, trigger = EXCLUDED.trigger`,
+  truncated_reason = EXCLUDED.truncated_reason, errors = EXCLUDED.errors, roots = EXCLUDED.roots, trigger = EXCLUDED.trigger, stream_at = EXCLUDED.stream_at`,
 		scan.AgentID, scan.ScannedAt, scan.DurationMS, scan.FilesExamined, len(rows), scan.Truncated, scan.TruncatedReason,
-		errs, roots, scan.Trigger); err != nil {
+		errs, roots, scan.Trigger, streamAt); err != nil {
 		return fmt.Errorf("record sbom scan: %w", err)
 	}
 	return tx.Commit(ctx)

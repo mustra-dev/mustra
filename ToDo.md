@@ -5,8 +5,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Security hardening
 
 - [ ] Ship the Python runtime and the Windows tray through the signed Go update path; today only the agent binary updates that way and the others need the installer re-run.
-- [ ] Replace bash-language-server's vulnerable braces/micromatch/fast-glob chain in tools/script-service once a non-breaking release exists.
-- [ ] Review the open CodeQL alerts in code scanning, fix what is real and dismiss the rest with a reason.
 - [ ] Run inventory-and-patching mode on a real Home Assistant host. The add-on has been tested with a stand-in Supervisor only.
 
 ## Evidence collection
@@ -92,7 +90,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Scale
 
-- [ ] Ingest sensor snapshots in parallel by agent (ordered per agent). The consumer is one goroutine, latency-bound at ~330 snapshots/s: a fleet starting together drains its first snapshots in 71 s at 2,000 endpoints and 148 s at 5,000. Steady state (15-minute interval) needs ~80/s at 5,000 and ~160/s at 10,000. Watch patch-observation upserts for lock ordering when it is parallel.
 - [ ] Stream live-query deltas to the console instead of whole snapshots: an installed-apps query over 5,000 endpoints sends ~1.4 GB of cumulative snapshots to each viewer.
 - [ ] Cache or precompute the Patches summary and dashboard sources; both decode every endpoint's cached snapshot per view (5,000 endpoints, four viewers: Patches p50 719 ms, Security posture dashboard 597 ms).
 - [ ] Upsert software_presence by difference: every installed-apps snapshot rewrites ~800 rows (20 ms of Postgres each), which a fleet starting together pays 5,000 times at once.
@@ -109,6 +106,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Hardening
 
+- [ ] Record integrity changes and the snapshot they were diffed from in one transaction. They are separate writes, with the watch baseline a third, so a snapshot whose own write fails after its changes were recorded is diffed again on the retry: the changes are recorded twice, and files under a newly watched root are reported as added.
 - [ ] Wazuh's CIS content has rules that can never pass as written (Debian "shadowed passwords" inverted, `ucredit … compare < 0` with a `(\d+)` capture, `ENCRYPT_METHOD` SHA512 *and* YESCRYPT). Consider reporting upstream, or a per-policy rule override in Mustra so a bad rule can be corrected rather than excepted.
 - [ ] Exceptions by check title cover every benchmark sharing the title; add optional per-benchmark scoping if two benchmarks ever share a title with different meaning.
 - [ ] Run the Linux Firewall Enforce policy on real firewalld, ufw and nftables hosts (Debian, Ubuntu, a RHEL family release): its checks and fixes are tested against stubs that answer like the real tools, not against the tools themselves.
@@ -144,7 +142,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Edit a patch schedule's rollout plan in place. Schedules can only be created and deleted today, so changing the plan means recreating the schedule.
 - [ ] Restart choice and override-windows on scheduled patch rollouts. Scheduled firings, like scheduled runs without rings, patch without a restart.
-- [ ] Software deployments still run their plans in one goroutine, drawing percentages at random and sleeping between rings, so a restart loses the rollout. Move them onto the persistent ring rollouts (resume, abort, halts) used by patching and Enforce.
+- [ ] Rollout plans on software schedules. A schedule still deploys to all its targets at once; a plan can only be chosen when deploying now.
 
 ## Windows drivers, feature updates and Hotpatch
 
@@ -158,8 +156,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Patch health checks
 
 - [ ] Check services after patching on Windows (automatic services that were running) and macOS (launchd daemons). Only Linux with systemd compares services today; other endpoints get the server's restart watch alone.
-- [ ] Let an operator release a run held back after a failed health check, rather than starting a new deployment for the endpoints it cancelled.
-- [ ] Hold scheduled patch runs too, not only the waiting actions of the run that failed: the schedule firing again still rolls the same kernel to more endpoints.
 - [ ] Optional application probes (an HTTP URL or TCP port per endpoint or group) for apps whose systemd unit stays active while the app is broken.
 
 ## Remediation gallery

@@ -541,6 +541,10 @@ ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS restart_mode TEXT NOT NULL DE
 -- held for a maintenance window is narrowed the same way when it runs.
 ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS patch_only JSONB;
 ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS restart_warn_minutes INTEGER NOT NULL DEFAULT 0;
+-- Set on a waiting patch job cancelled because another endpoint of its run
+-- failed its health check: what an operator can release again. NULL on a
+-- job cancelled for any other reason.
+ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS held_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_agent_actions_run ON agent_actions (run_id) WHERE run_id <> '';
 
 -- One row per (agent, version) the moment that agent first reports it, so
@@ -646,6 +650,10 @@ CREATE TABLE IF NOT EXISTS agent_sensor_data (
 -- with agent_id and cannot serve them, so each scanned every kind of every
 -- endpoint: 75,000 rows at 5,000 endpoints, 137 ms where this takes 36.
 CREATE INDEX IF NOT EXISTS idx_agent_sensor_data_sensor ON agent_sensor_data (sensor, agent_id);
+-- When the stored snapshot entered the agent stream, by the broker's clock:
+-- a message delivered again after a newer one was stored must not replace
+-- it. NULL for rows stored before this column or by a live answer.
+ALTER TABLE agent_sensor_data ADD COLUMN IF NOT EXISTS stream_at TIMESTAMPTZ;
 
 -- Runtime-editable configuration (the admin Settings tab). Seeded from
 -- env/flags on first boot (see server.go's settings-seed step), then the
@@ -730,6 +738,11 @@ CREATE INDEX IF NOT EXISTS idx_patch_schedules_next_run ON patch_schedules (next
 -- rather than folded into the CREATE so an existing database still gets
 -- the column, but placed after the table so a new one does too.
 ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS target_vuln_id TEXT NOT NULL DEFAULT '';
+-- The run whose failed health check holds this schedule back: it skips its
+-- firings until somebody releases that run. '' when it is not held. No
+-- foreign key, so a hold outlives its run's record.
+ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS held_run_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS held_reason TEXT NOT NULL DEFAULT '';
 
 -- Also added later: a schedule frozen to a named set of endpoints, which is
 -- what "Specific endpoints" in Deploy & Schedule creates. Empty means the
@@ -1557,6 +1570,8 @@ CREATE TABLE IF NOT EXISTS reveal_scans (
     error         TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (rule_id, agent_id)
 );
+-- As agent_sensor_data.stream_at, for the report that set the row.
+ALTER TABLE reveal_scans ADD COLUMN IF NOT EXISTS stream_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS reveal_matches (
     rule_id    TEXT NOT NULL REFERENCES reveal_rules(id) ON DELETE CASCADE,
     agent_id   TEXT NOT NULL,
@@ -2985,15 +3000,16 @@ CREATE TABLE IF NOT EXISTS remediation_imports (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Staged rollouts of a patch run or an Enforce promotion, ring by ring
+-- Staged rollouts of a patch run, an Enforce promotion or a software
+-- deployment, ring by ring
 -- (server/ring_rollouts.go). The plan's rings are copied in when the rollout
 -- starts, with each ring's state and the endpoints it took, so editing or
 -- deleting the plan mid-rollout changes nothing already under way and a
 -- restarted server picks the rollout up where it was.
 CREATE TABLE IF NOT EXISTS ring_rollouts (
     id           TEXT PRIMARY KEY,
-    kind         TEXT NOT NULL,                     -- patch | enforce
-    source_id    TEXT NOT NULL DEFAULT '',          -- patch schedule or enforce policy; '' for a Deploy now
+    kind         TEXT NOT NULL,                     -- patch | enforce | software
+    source_id    TEXT NOT NULL DEFAULT '',          -- patch schedule or enforce policy; '' for a Deploy now or a software deployment
     source_name  TEXT NOT NULL DEFAULT '',
     plan_id      TEXT NOT NULL DEFAULT '',
     plan_name    TEXT NOT NULL DEFAULT '',
@@ -3014,6 +3030,10 @@ CREATE INDEX IF NOT EXISTS idx_ring_rollouts_status ON ring_rollouts (status, cr
 -- last rollout is halted must not start a second one past the halt.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ring_rollouts_open_source ON ring_rollouts (kind, source_id)
     WHERE status IN ('running', 'halted') AND source_id <> '';
+-- What a software rollout needs to start a later ring and the API must not
+-- show: the endpoints it was authorized for and, for a command package, the
+-- package as it was and its sealed parameter values. Emptied when it ends.
+ALTER TABLE ring_rollouts ADD COLUMN IF NOT EXISTS payload JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 -- A patch schedule that rolls out through a plan instead of all at once.
 ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS plan_id TEXT NOT NULL DEFAULT '';
@@ -3707,6 +3727,8 @@ CREATE TABLE IF NOT EXISTS sbom_scans (
     roots            JSONB NOT NULL DEFAULT '[]'::jsonb,
     trigger          TEXT NOT NULL DEFAULT ''
 );
+-- As agent_sensor_data.stream_at.
+ALTER TABLE sbom_scans ADD COLUMN IF NOT EXISTS stream_at TIMESTAMPTZ;
 
 -- Where a vulnerability finding came from: '' for an installed OS package
 -- (installed_apps), 'sbom' for a component the SBOM scan found inside

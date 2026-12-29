@@ -99,6 +99,9 @@ func applySchema(ctx context.Context, pool *pgxpool.Pool) error {
 // Close releases the connection pool.
 func (s *Store) Close() { s.pool.Close() }
 
+// MaxConns is the size of the connection pool.
+func (s *Store) MaxConns() int { return int(s.pool.Config().MaxConns) }
+
 // Ping reports whether Postgres is answering. Used by /healthz: a server
 // process that is up but cannot reach its database is not serving, and a
 // container healthcheck that only proves the port is open would say it is.

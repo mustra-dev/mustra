@@ -6,7 +6,62 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
-Server only; agents need no update for these.
+## 1.9.0 — 2026-12-29
+
+Server 1.9.0; agents stay on 1.8.0 and do not need an upgrade. The server adds its new columns to
+the database itself on start. **Let staged software deployments finish first, or expect to
+redeploy them:** one that is between rings when you upgrade cannot be continued, because the old
+server kept it only in memory. Its remaining endpoints are cancelled, with the reason, a few
+minutes after the new server starts.
+
+### Security
+- Dependencies are updated, including `semver` and `minimatch` in the script editor's
+  language service, which had denial-of-service advisories (one medium, one low). The bundled
+  Postgres stays on version 18; do not change its image to 19 by hand, which cannot read the
+  existing data.
+
+### Added
+- **Release a patch run held back after a failed health check.** The run's page under Patch →
+  Deployments says how many endpoints were held and has a **Release** button; they go back to
+  waiting for their maintenance windows with the restart choice they had. It used to take a
+  new deployment. Also `POST /api/patches/deployments/{id}/release`, for `patches.manage`.
+  Runs held before the upgrade cannot be released.
+- **Deploy → Rollouts.** Software deployments that use a rollout plan are listed with each
+  ring's progress, and can be resumed or aborted there, as patch and Enforce rollouts already
+  could; rollout plans can be edited there too. The API has
+  `POST /api/software/rollouts/{id}/resume` and `/abort` (`deploy.manage`),
+  `GET /api/rollouts?kind=software`, and a `rollout_id` in the answer to a deployment that has a
+  `plan_id`.
+
+### Changed
+- **A failed health check now holds the patch schedule too.** The schedule the run came from
+  skips its firings, instead of sending the same updates to more endpoints the next night,
+  until the run is released. The schedule list shows it as held, and the notification names
+  it. Schedules that roll out in rings already stopped with their halted rollout.
+- **Software rollouts survive a server restart.** They now run on the same persistent ring
+  rollouts as patching and Enforce: a restart or upgrade continues where it was, and never sends
+  an endpoint the deployment twice. What is different from before:
+  - A percentage ring takes the same endpoints each time a plan runs over the same targets,
+    instead of drawing them at random.
+  - A ring that misses its threshold **halts** the rollout and notifies you; the remaining
+    endpoints wait for you to resume or abort instead of being cancelled at once.
+  - The threshold is checked again when a ring's soak ends, and a ring in which no endpoint
+    answered never passes. A ring waits at most 27 hours for its results; anything still open
+    then counts as no response.
+  - A ring whose computer group was deleted halts the rollout instead of being skipped.
+  - Before each ring the server checks that whoever started the rollout may still deploy the
+    package to those endpoints, and halts if not.
+  - A package's expiry counts from when an endpoint's ring starts, not from when the rollout did.
+  - Packages without a published version honour **Ignore maintenance windows** in a rollout, and
+    otherwise wait for the window instead of skipping the endpoint. Their parameter values are
+    stored encrypted until the rollout ends; without `MUSTRA_CREDENTIAL_ENCRYPTION_KEY` they are
+    kept in memory only, and a restart halts such a rollout.
+- **Sensor snapshots are stored in parallel.** The server wrote them one at a time, so after a
+  fleet started together, or the server had been down, the console took minutes to catch up at a
+  few thousand endpoints. It now writes for several endpoints at once, each endpoint's snapshots
+  still in order. It uses at most half of the Postgres connection pool (8 of the default 16), so
+  the console keeps the rest; `pool_max_conns` in `MUSTRA_POSTGRES_DSN` changes both, up to 16
+  writers.
 
 ### Fixed
 - **Two patch jobs could start on one endpoint.** Two people applying patches to the same
@@ -22,6 +77,13 @@ Server only; agents need no update for these.
 - **Connect exports could miss a deployment, question or playbook run** that began at the same
   instant as the last one sent, or just before it, but was saved after the export ran. The
   next run now sends it, once.
+- **An older snapshot no longer replaces a newer one.** A snapshot the server had to try again, or
+  had not finished when it was restarted, could be stored after the endpoint's next one: the
+  console showed the older state, and file integrity reported changes that had not happened.
+- A stopping server finishes the snapshots it is writing and hands the others back to the broker
+  at once.
+- A patch list naming the same update twice was left out of the record of when each patch was
+  first seen.
 
 ## 1.8.0 — 2026-12-26
 

@@ -103,12 +103,21 @@ type PatchObservationKey struct{ OS, Name, NewVersion string }
 // RecordPatchObservations notes every patch in a snapshot, keeping the
 // first time each was seen. One statement per snapshot rather than per
 // patch: a Windows box can report a hundred pending updates.
+//
+// Endpoints on the same OS report largely the same patches and are recorded
+// in parallel, so the statement takes its row locks in one order (two
+// snapshots listing the same patches differently would otherwise deadlock),
+// and leaves rows seen within the hour alone, so that endpoints do not queue
+// for the same rows to move last_seen by seconds.
 func (s *Store) RecordPatchObservations(ctx context.Context, os string, names, versions []string, at time.Time) error {
 	if len(names) == 0 {
 		return nil
 	}
 	_, err := s.pool.Exec(ctx, `INSERT INTO patch_observations (os, name, new_version, first_seen, last_seen)
-		SELECT $1, n, v, $4, $4 FROM unnest($2::text[], $3::text[]) AS t(n, v)
+		SELECT DISTINCT $1::text, n, v, $4::timestamptz, $4::timestamptz FROM unnest($2::text[], $3::text[]) AS t(n, v)
+		WHERE NOT EXISTS (SELECT 1 FROM patch_observations o WHERE o.os = $1 AND o.name = n AND o.new_version = v
+			AND o.last_seen > $4::timestamptz - interval '1 hour')
+		ORDER BY n, v
 		ON CONFLICT (os, name, new_version) DO UPDATE SET last_seen = GREATEST(patch_observations.last_seen, EXCLUDED.last_seen)`,
 		os, names, versions, at)
 	if err != nil {
@@ -165,17 +174,12 @@ func (s *Store) ClaimPatchAction(ctx context.Context, a AgentAction, status, det
 		return nil, fmt.Errorf("claim patch action: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "patch-job:"+a.AgentID); err != nil {
+	busy, err = lockOpenPatchJob(ctx, tx, a.AgentID)
+	if err != nil {
 		return nil, fmt.Errorf("claim patch action: %w", err)
 	}
-	var j OpenPatchJob
-	err = tx.QueryRow(ctx, `SELECT `+openPatchJobStatus+`, started_at FROM agent_actions
-WHERE agent_id = $1 AND `+openPatchJobFilter+` ORDER BY started_at DESC LIMIT 1`, a.AgentID).Scan(&j.Status, &j.StartedAt)
-	if err == nil {
-		return &j, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("claim patch action: %w", err)
+	if busy != nil {
+		return busy, nil
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO agent_actions (id, agent_id, kind, summary, status, detail, requested_by, run_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, a.ID, a.AgentID, a.Kind, a.Summary, status, detail, a.RequestedBy, a.RunID); err != nil {
@@ -185,6 +189,24 @@ WHERE agent_id = $1 AND `+openPatchJobFilter+` ORDER BY started_at DESC LIMIT 1`
 		return nil, fmt.Errorf("claim patch action: %w", err)
 	}
 	return nil, nil
+}
+
+// lockOpenPatchJob takes the endpoint's patch job lock for the rest of the
+// transaction and returns the job it has open, nil when there is none.
+func lockOpenPatchJob(ctx context.Context, tx pgx.Tx, agentID string) (*OpenPatchJob, error) {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "patch-job:"+agentID); err != nil {
+		return nil, err
+	}
+	var j OpenPatchJob
+	err := tx.QueryRow(ctx, `SELECT `+openPatchJobStatus+`, started_at FROM agent_actions
+WHERE agent_id = $1 AND `+openPatchJobFilter+` ORDER BY started_at DESC LIMIT 1`, agentID).Scan(&j.Status, &j.StartedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &j, nil
 }
 
 // SetAgentActionProgress moves an open action between non-terminal states

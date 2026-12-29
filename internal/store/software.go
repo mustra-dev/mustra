@@ -88,26 +88,24 @@ type SoftwareParameter struct {
 }
 
 type SoftwarePackage struct {
-	PreparedDeployJobs      map[string]proto.DeployJob `json:"-"`
-	SelfServiceRevision     string                     `json:"self_service_revision,omitempty"`
-	SelfServiceFollowLatest bool                       `json:"self_service_follow_latest"`
-	DeployDefinition        *proto.DeployDefinition    `json:"deploy_definition,omitempty"`
-	DeployParameters        map[string]string          `json:"-"`
-	DeployRevision          string                     `json:"deploy_revision,omitempty"`
-	ID                      string                     `json:"id"`
-	Kind                    string                     `json:"kind"`
-	Name                    string                     `json:"name" api:"required"`
-	Vendor                  string                     `json:"vendor"`
-	Version                 string                     `json:"version"`
-	Description             string                     `json:"description"`
-	Category                string                     `json:"category"`
-	Icon                    string                     `json:"icon"`
-	Commands                map[string]SoftwareOps     `json:"commands" api:"required"`
-	Detect                  SoftwareDetect             `json:"detect"`
-	Requirements            SoftwareRequirements       `json:"requirements"`
-	GroupIDs                []string                   `json:"group_ids"`
-	SelfService             bool                       `json:"self_service"`
-	AllowRequests           bool                       `json:"allow_requests"`
+	SelfServiceRevision     string                  `json:"self_service_revision,omitempty"`
+	SelfServiceFollowLatest bool                    `json:"self_service_follow_latest"`
+	DeployDefinition        *proto.DeployDefinition `json:"deploy_definition,omitempty"`
+	DeployRevision          string                  `json:"deploy_revision,omitempty"`
+	ID                      string                  `json:"id"`
+	Kind                    string                  `json:"kind"`
+	Name                    string                  `json:"name" api:"required"`
+	Vendor                  string                  `json:"vendor"`
+	Version                 string                  `json:"version"`
+	Description             string                  `json:"description"`
+	Category                string                  `json:"category"`
+	Icon                    string                  `json:"icon"`
+	Commands                map[string]SoftwareOps  `json:"commands" api:"required"`
+	Detect                  SoftwareDetect          `json:"detect"`
+	Requirements            SoftwareRequirements    `json:"requirements"`
+	GroupIDs                []string                `json:"group_ids"`
+	SelfService             bool                    `json:"self_service"`
+	AllowRequests           bool                    `json:"allow_requests"`
 	// RequireExplicitTargets refuses a fleet-wide run. The operator has to
 	// name the endpoints. For a package that removes the agent, "all online
 	// endpoints" is one mis-click away from a fleet nobody can manage

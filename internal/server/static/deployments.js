@@ -18,6 +18,9 @@
 // onClick } -- a button always opens something. opts.create, when given,
 // is { label, href } for the page's primary "deploy something" action.
 //
+// opts.release(deployment), when given, lets a run held back after a failed
+// health check go on; it resolves to whether it did.
+//
 // opts.deviceLink(device, deployment), when a page has more to show about
 // one endpoint's run, returns { href, label } for a link beside it.
 //
@@ -66,7 +69,7 @@ const DEPLOYMENT_GROUP_COLORS = {
 };
 
 // A run still working, whichever stage it reports (see deploymentStatus).
-const deploymentActive = s => s === "running" || s === "downloading" || s === "installing";
+const deploymentActive = s => s === "running" || s === "downloading" || s === "installing" || s === "halted";
 
 function deploymentGroupFor(status) {
   return DEPLOYMENT_STATUS_GROUPS.find(g => g.has(status)) || null;
@@ -95,6 +98,7 @@ function deploymentStatusPill(status, detail) {
     case "waiting": return pill("none", "waiting for window", detail || "");
     case "downloading": case "installing": return pill("live", status + suffix);
     case "running": return pill("live", "running");
+    case "halted": return pill("bad", "halted", "Its rollout stopped at a ring and waits for someone to resume or abort it");
     case "expired": case "failed": case "stalled": return pill("bad", status);
     case "partial": case "timed out": return pill("warn", status);
     case "no response": return pill("none", status, "The agent was not connected, so nothing ran");
@@ -524,6 +528,8 @@ function mountDeploymentDashboard(root, opts) {
       ${warned.length ? `<div class="dv-warn" role="status">${escapeHtml(warned.length === 1
         ? `${warned[0].name || "One endpoint"} has stopped checking in while its job is still open. If this was an agent update, the update may have taken the agent with it.`
         : `${warned.length} endpoints have stopped checking in while their jobs are still open. If these were agent updates, the updates may have taken those agents with them.`)}</div>` : ""}
+      ${d.held ? `<div class="dv-warn dv-held" role="status"><span>${escapeHtml(heldText(d.held))}</span>
+        ${opts.release ? `<button type="button" class="dl-btn" data-dv-release>${d.held.agent_ids.length ? "Release" : "Release schedule"}</button>` : ""}</div>` : ""}
       <div class="dv-head">
         <div>
           <h1>${escapeHtml(d.title || opts.title)}</h1>
@@ -619,6 +625,11 @@ function mountDeploymentDashboard(root, opts) {
       if (action) action.onClick(dev, d, extraEl());
     }));
     detailEl.querySelector("[data-dv-back2]").addEventListener("click", close);
+    const releaseBtn = detailEl.querySelector("[data-dv-release]");
+    if (releaseBtn) releaseBtn.addEventListener("click", async () => {
+      releaseBtn.disabled = true;
+      try { if (await opts.release(d)) reload(); } finally { refresh(d.id); }
+    });
     detailEl.querySelector("[data-dv-refresh]").addEventListener("click", () => refresh(d.id));
     detailEl.querySelectorAll("[data-dv-pick]").forEach(b => b.addEventListener("click", () => {
       groupPick = b.dataset.dvPick;
@@ -671,6 +682,16 @@ function mountDeploymentDashboard(root, opts) {
   }
 
   return { reload, open, openLinked, render, refreshOpen: () => liveID && refresh(liveID), slot: extraEl };
+}
+
+// heldText says what a failed health check stopped, and what goes on once
+// somebody releases it.
+function heldText(held) {
+  const n = held.agent_ids.length;
+  const parts = [];
+  if (n) parts.push(`${n} endpoint${n === 1 ? " was" : "s were"} held back because another endpoint in this run failed its check after patching.`);
+  if (held.schedule) parts.push(`The schedule “${held.schedule}” does not fire again until this run is released.`);
+  return parts.join(" ");
 }
 
 // Run IDs are long and random; the list shows enough to tell them apart,
@@ -730,7 +751,7 @@ async function loadRunDeploymentDetail(id, fallbackTitle) {
   if (!resp.ok) throw new Error(await resp.text() || "could not load this deployment");
   const data = await resp.json();
   return {
-    deployment: runDeploymentFromAPI(data.deployment, fallbackTitle),
+    deployment: { ...runDeploymentFromAPI(data.deployment, fallbackTitle), held: data.held || null },
     devices: (data.devices || []).map(a => ({
       id: a.id, name: a.hostname || a.agent_id, status: a.status, detail: a.detail, finished_at: a.finished_at,
     })),

@@ -219,6 +219,7 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("DELETE /api/patches/list-assignments/{id}", perm(auth.PermPatchesManage, hf(s.handleDeletePatchListAssignment)))
 	protected.HandleFunc("GET /api/patches/deployments", s.handleListDeployments) // a deployment record is history; readable by anyone signed in
 	protected.HandleFunc("GET /api/patches/deployments/{id}", s.handleGetDeployment)
+	protected.Handle("POST /api/patches/deployments/{id}/release", perm(auth.PermPatchesManage, hf(s.handleReleaseDeployment)))
 	protected.Handle("GET /patches", patchesPageHandler())
 	protected.Handle("GET /sensors", sensorsPageHandler())
 	protected.Handle("GET /eun", eunPageHandler())
@@ -854,13 +855,16 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("POST /api/deployment-plans", perm(auth.PermDeployManage, hf(s.handleUpsertPlan)))
 	protected.Handle("PUT /api/deployment-plans/{id}", perm(auth.PermDeployManage, hf(s.handleUpsertPlan)))
 	protected.Handle("DELETE /api/deployment-plans/{id}", perm(auth.PermDeployManage, hf(s.handleDeletePlan)))
-	// Ring rollouts of patch runs and Enforce promotions. Reading is open
+	// Ring rollouts of patch runs, Enforce promotions and software
+	// deployments. Reading is open
 	// like deployment history; resuming or aborting takes the permission of
 	// what the rollout does, so each kind has its own routes.
 	protected.HandleFunc("GET /api/rollouts", s.handleListRollouts)
 	protected.HandleFunc("GET /api/rollouts/{id}", s.handleGetRollout)
 	protected.Handle("POST /api/patches/rollouts/{id}/resume", perm(auth.PermPatchesManage, hf(s.handleResumeRollout)))
 	protected.Handle("POST /api/patches/rollouts/{id}/abort", perm(auth.PermPatchesManage, hf(s.handleAbortRollout)))
+	protected.Handle("POST /api/software/rollouts/{id}/resume", perm(auth.PermDeployManage, hf(s.handleResumeRollout)))
+	protected.Handle("POST /api/software/rollouts/{id}/abort", perm(auth.PermDeployManage, hf(s.handleAbortRollout)))
 	protected.Handle("POST /api/enforce/rollouts/{id}/resume", perm(auth.PermDeployManage, hf(s.handleResumeRollout)))
 	protected.Handle("POST /api/enforce/rollouts/{id}/abort", perm(auth.PermDeployManage, hf(s.handleAbortRollout)))
 	protected.Handle("POST /api/enforce/policies/{id}/rollout", perm(auth.PermDeployManage, hf(s.handleStartEnforceRollout)))

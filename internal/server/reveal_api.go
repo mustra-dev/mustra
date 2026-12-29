@@ -587,7 +587,7 @@ func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, 
 				// An agent that predates reveal_scan answers "unknown
 				// command"; say so where the scans page can see it.
 				_ = s.store.RecordRevealReport(ctx, proto.RevealReport{ScanID: job.ScanID, RuleID: rule.ID, AgentID: a.AgentID,
-					Started: time.Now().UTC().Format(time.RFC3339), Finished: time.Now().UTC().Format(time.RFC3339), Error: "not started: " + detail})
+					Started: time.Now().UTC().Format(time.RFC3339), Finished: time.Now().UTC().Format(time.RFC3339), Error: "not started: " + detail}, time.Time{})
 				return
 			}
 			sent++
@@ -613,7 +613,7 @@ func revealPatternsFor(rule store.RevealRule) []proto.RevealPattern {
 
 // recordRevealReport is the consumer's half: a report published by an
 // agent as a "reveal" snapshot.
-func (s *Server) recordRevealReport(ctx context.Context, snap proto.SensorSnapshot) error {
+func (s *Server) recordRevealReport(ctx context.Context, snap proto.SensorSnapshot, streamAt time.Time) error {
 	var rep proto.RevealReport
 	if err := json.Unmarshal(snap.Data, &rep); err != nil {
 		return fmt.Errorf("malformed reveal report: %w", err)
@@ -622,9 +622,10 @@ func (s *Server) recordRevealReport(ctx context.Context, snap proto.SensorSnapsh
 		rep.AgentID = snap.AgentID
 	}
 	if rep.AgentID != snap.AgentID {
-		return fmt.Errorf("reveal report for %s arrived from %s", rep.AgentID, snap.AgentID)
+		s.logger.Warn("discarding a reveal report that names another endpoint", "agent_id", snap.AgentID, "claimed", rep.AgentID)
+		return errDiscard
 	}
-	if err := s.store.RecordRevealReport(ctx, rep); err != nil {
+	if err := s.store.RecordRevealReport(ctx, rep, streamAt); err != nil {
 		return err
 	}
 	if len(rep.Matches) > 0 {

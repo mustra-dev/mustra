@@ -76,6 +76,16 @@ Start-Process msiexec.exe -Wait -ArgumentList '/i', "$env:MUSTRA_PACKAGE_DIR\app
 
 **Package Confidence** shows how often each package succeeds across your fleet, and how endpoints' health changed in the day after. A package with little history says **not enough history** rather than a score.
 
+## Go out ring by ring
+
+Choose a **Rollout plan** when you deploy to send a package to a few computers first and stop if it goes badly. Create plans under **Deploy → Rollouts** (they are the same plans Patch and Enforce use): each ring is a computer group or a percentage of the targets, with a **Must succeed (%)** threshold and a **Soak** time. End with a 100% ring, or computers in no ring are left alone.
+
+1. The first ring starts at once. When its results are in and enough succeeded (a computer that did not answer counts as not succeeded), it soaks, is checked again, and the next ring starts.
+2. Follow it under **Deploy → Rollouts**. A server restart or upgrade does not lose it.
+3. A ring that misses its threshold **halts** the rollout and notifies you. **Resume** accepts that ring as it stands and starts the next; **Abort** ends the rollout and cancels computers that have not accepted their job yet.
+
+A rollout also halts if a ring's computer group is deleted, if the package is deleted or its version retired, or if the account that started it is disabled or loses the permission to deploy.
+
 ## Repeat it on a schedule
 
 Choose **Once**, **Daily** or **Weekly** under **When** in the deploy dialog, or fill in **Deploy → Schedules → New schedule**, for example "update Chrome on all laptops every Tuesday night". A schedule goes through the same checks as deploying by hand each time it runs; endpoints that are offline when it fires are skipped, and groups are re-read every run.

@@ -192,7 +192,11 @@ func (s *Store) ListDeployJobs(ctx context.Context, active bool, runID string) (
 	// LEFT JOIN: deploy_jobs deliberately has no foreign key to agents (the
 	// constraint is dropped in schema.sql), so an endpoint can be removed
 	// from inventory while its job records remain.
-	rows, e := s.pool.Query(ctx, `SELECT j.job,j.status,j.detail,j.cancel_requested,j.force_cancel,a.last_heartbeat FROM deploy_jobs j LEFT JOIN agents a ON a.agent_id = j.agent_id WHERE ($1=false OR j.status NOT IN ('succeeded','failed','timed_out','cancelled','interrupted','expired','skipped','unsupported')) AND ($2='' OR j.run_id=$2) ORDER BY j.created_at DESC LIMIT 1000`, active, runID)
+	//
+	// An active listing leaves out jobs held for a later ring: they can wait
+	// for days, and counted against the limit they would crowd out queued
+	// jobs that are ready to go.
+	rows, e := s.pool.Query(ctx, `SELECT j.job,j.status,j.detail,j.cancel_requested,j.force_cancel,a.last_heartbeat FROM deploy_jobs j LEFT JOIN agents a ON a.agent_id = j.agent_id WHERE ($1=false OR j.status NOT IN ('succeeded','failed','timed_out','cancelled','interrupted','expired','skipped','unsupported')) AND ($1=false OR j.status<>'held' OR j.cancel_requested) AND ($2='' OR j.run_id=$2) ORDER BY j.created_at DESC LIMIT 1000`, active, runID)
 	if e != nil {
 		return nil, e
 	}
@@ -298,10 +302,58 @@ func initialDeployStatus(held []bool) string {
 	}
 	return "queued"
 }
-func (s *Store) ReleaseDeployJob(ctx context.Context, id string) error {
-	_, e := s.pool.Exec(ctx, `UPDATE deploy_jobs SET status='queued',updated_at=now() WHERE id=$1 AND status='held' AND cancel_requested=false`, id)
-	return e
+
+// ReleaseDeployJobs queues the held jobs of a run for these endpoints: one
+// ring of a staged deployment. Only a held job moves, so releasing a ring
+// again after a restart changes nothing. An expiry is counted from here
+// rather than from when the rollout began, or a ring that starts after days
+// of soaking would find its jobs already expired.
+func (s *Store) ReleaseDeployJobs(ctx context.Context, runID string, agentIDs []string) error {
+	_, e := s.pool.Exec(ctx, `UPDATE deploy_jobs SET status='queued', updated_at=now(),
+  job = CASE WHEN (job->>'expires_at')::timestamptz > (job->>'created_at')::timestamptz
+    THEN jsonb_set(job, '{expires_at}', to_jsonb(now() + ((job->>'expires_at')::timestamptz - (job->>'created_at')::timestamptz)))
+    ELSE job END
+WHERE run_id=$1 AND agent_id=ANY($2) AND status='held' AND cancel_requested=false`, runID, agentIDs)
+	if e != nil {
+		return fmt.Errorf("release deploy jobs: %w", e)
+	}
+	return nil
 }
+
+// CancelQueuedDeployJobs asks for every job of a run that no endpoint has
+// accepted yet to be cancelled, and returns how many there were. The
+// dispatcher finishes them, as it does a single job's cancellation.
+func (s *Store) CancelQueuedDeployJobs(ctx context.Context, runID string) (int64, error) {
+	tag, e := s.pool.Exec(ctx, `UPDATE deploy_jobs SET cancel_requested=true, updated_at=now() WHERE run_id=$1 AND status='queued' AND NOT cancel_requested`, runID)
+	if e != nil {
+		return 0, fmt.Errorf("cancel queued deploy jobs: %w", e)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// OrphanedHeldRuns lists the runs with jobs held for a rollout that is not
+// open: one that ended as the server stopped, or a staged deployment from
+// before rollouts were kept in the database. Runs younger than before are
+// left out, because a run is recorded a moment before its rollout.
+func (s *Store) OrphanedHeldRuns(ctx context.Context, before time.Time) ([]string, error) {
+	rows, e := s.pool.Query(ctx, `SELECT DISTINCT j.run_id FROM deploy_jobs j
+WHERE j.status='held' AND j.created_at < $1
+  AND NOT EXISTS (SELECT 1 FROM ring_rollouts r WHERE r.kind='software' AND r.status IN ('running','halted') AND r.params->>'run_id' = j.run_id)`, before)
+	if e != nil {
+		return nil, fmt.Errorf("orphaned held runs: %w", e)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if e := rows.Scan(&id); e != nil {
+			return nil, e
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) CancelHeldDeployJobs(ctx context.Context, runID, detail string) error {
 	_, e := s.pool.Exec(ctx, `WITH cancelled AS (UPDATE deploy_jobs SET status='cancelled',detail=$2,updated_at=now() WHERE run_id=$1 AND status='held' RETURNING id) UPDATE agent_actions SET status='cancelled',detail=$2,finished_at=now() WHERE id IN (SELECT id FROM cancelled)`, runID, detail)
 	return e

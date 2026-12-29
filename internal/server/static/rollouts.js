@@ -1,7 +1,7 @@
-// Ring rollouts (ring_rollouts.go): a patch run or an Enforce promotion
-// going out ring by ring through a deployment plan. This draws each
+// Ring rollouts (ring_rollouts.go): a patch run, an Enforce promotion or a
+// software deployment going out ring by ring through a deployment plan. This draws each
 // rollout's progress per ring with Resume and Abort, and edits the plans.
-// Shared by Patch and Enforce; needs app.js (escapeHtml, sx, fmtTime,
+// Shared by Patch, Enforce and Deploy; needs app.js (escapeHtml, sx, fmtTime,
 // fmtAgo, showToast) and rollouts.css.
 const Rollouts = (() => {
   let groupsCache = null;
@@ -101,6 +101,8 @@ const Rollouts = (() => {
     const when = [];
     if (st === "soaking" && ring.soak_until) when.push(`soaking until ${fmtTime(ring.soak_until)}`);
     else if (ring.started_at) when.push(`started ${fmtTime(ring.started_at)}`);
+    // Each patch ring is its own deployment; a software rollout is one, linked
+    // from the card.
     const run = r.kind === "patch" && ring.run_id
       ? `<a href="/patches?run=${encodeURIComponent(ring.run_id)}#deployments">deployment</a>` : "";
     const members = (ring.agent_ids || []);
@@ -127,15 +129,18 @@ const Rollouts = (() => {
 
   function card(r, opts, gmap, names) {
     const open = r.status === "running" || r.status === "halted";
-    const title = r.source_name || (r.kind === "patch" ? "Patch deployment" : "Enforce promotion");
-    const what = r.kind === "enforce" ? "Promotion to enforce" : (r.source_id ? "Scheduled patching" : "Deploy now");
+    const title = r.source_name || ({ patch: "Patch deployment", software: "Software deployment" }[r.kind] || "Enforce promotion");
+    const what = r.kind === "enforce" ? "Promotion to enforce" : r.kind === "software" ? "Software deployment"
+      : (r.source_id ? "Scheduled patching" : "Deploy now");
     const meta = [`${what} through ${r.plan_name || "a plan"}`, `started ${fmtTime(r.created_at)} by ${r.created_by || "—"}`];
     if (r.finished_at) meta.push(`ended ${fmtTime(r.finished_at)}`);
     if (r.status === "completed" && r.untouched > 0) {
       meta.push(r.kind === "enforce"
         ? `${r.untouched} endpoint(s) in no ring switched to enforce with the policy`
-        : `${r.untouched} endpoint(s) in no ring were not patched`);
+        : `${r.untouched} endpoint(s) in no ring were not ${r.kind === "software" ? "deployed to" : "patched"}`);
     }
+    const runID = r.kind === "software" && r.params ? r.params.run_id : "";
+    const runLink = runID ? ` · <a href="/software?run=${encodeURIComponent(runID)}#deployments">see each endpoint's result</a>` : "";
     const actions = opts.canAct && open ? `<div class="rollout-actions">
         ${r.status === "halted" ? `<button class="tiny" type="button" data-rollout-act="resume" data-id="${escapeHtml(r.id)}">Resume</button>` : ""}
         <button class="tiny danger" type="button" data-rollout-act="abort" data-id="${escapeHtml(r.id)}">Abort</button>
@@ -147,7 +152,7 @@ const Rollouts = (() => {
       <div class="rollout-head">
         <div>
           <div class="rollout-title">${escapeHtml(title)} <span class="rollout-status st-${escapeHtml(r.status)}">${escapeHtml(r.status)}</span></div>
-          <div class="rollout-meta">${escapeHtml(meta.join(" · "))}</div>
+          <div class="rollout-meta">${escapeHtml(meta.join(" · "))}${runLink}</div>
         </div>
         ${actions}
       </div>
@@ -185,11 +190,13 @@ const Rollouts = (() => {
       const btn = e.target.closest("[data-rollout-act]");
       if (!btn) return;
       const act = btn.dataset.rolloutAct;
-      const base = opts.kind === "enforce" ? "/api/enforce/rollouts/" : "/api/patches/rollouts/";
+      const base = { enforce: "/api/enforce/rollouts/", software: "/api/software/rollouts/" }[opts.kind] || "/api/patches/rollouts/";
       const question = act === "resume"
         ? "Resume this rollout? The ring it halted on is accepted as it stands and the next ring starts within a minute."
         : (opts.kind === "enforce"
           ? "Abort this rollout? No further ring is promoted, and every endpoint goes back to report mode."
+          : opts.kind === "software"
+          ? "Abort this rollout? No further ring starts, and endpoints that have not accepted their job yet are cancelled. Ones already running finish."
           : "Abort this rollout? No further ring starts, and endpoints of the current ring still waiting for their maintenance window are cancelled.");
       if (!window.confirm(question)) return;
       btn.disabled = true;

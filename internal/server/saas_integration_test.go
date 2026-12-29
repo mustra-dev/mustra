@@ -126,7 +126,7 @@ func TestSaaSReportsAreScored(t *testing.T) {
 
 	// Off: discarded.
 	setSaaS(t, st, saasSettings{})
-	if err := s.recordSaaSReport(ctx, saasSnapshot(t, agent, "off-"+app, agg(app, w, 50, 2))); err != nil {
+	if err := s.recordSaaSReport(ctx, saasSnapshot(t, agent, "off-"+app, agg(app, w, 50, 2)), w); err != nil {
 		t.Fatal(err)
 	}
 	setSaaS(t, st, saasSettings{Enabled: true, RetentionDays: 7})
@@ -135,7 +135,7 @@ func TestSaaSReportsAreScored(t *testing.T) {
 	snap := saasSnapshot(t, agent, "on-"+app, agg(app, w, 20, 2), agg("not-in-library-"+app[3:], w, 9, 2),
 		agg(app, time.Now().UTC().Truncate(5*time.Minute).AddDate(0, 0, -8), 7, 2))
 	for i := 0; i < 2; i++ {
-		if err := s.recordSaaSReport(ctx, snap); err != nil {
+		if err := s.recordSaaSReport(ctx, snap, w); err != nil {
 			t.Fatal(err)
 		}
 	}

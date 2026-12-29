@@ -182,6 +182,10 @@ type Server struct {
 	watchRootsMu sync.Mutex
 	watchRoots   map[string]*effectiveWatch
 	watchRootsAt time.Time
+	// watchRootsGen counts invalidations; watchRootsLoad is held while the
+	// sets are loaded, so only one goroutine does.
+	watchRootsGen  int
+	watchRootsLoad sync.Mutex
 	// Group membership and action groups, for management rights and the
 	// per-module ceiling; see access.go.
 	access accessCache
@@ -212,6 +216,9 @@ type Server struct {
 	// rolloutPasses remembers which Enforce rollout rings have had their
 	// first pass since being promoted (ring_rollouts_drivers.go).
 	rolloutPasses sync.Map
+	// rolloutValues holds the parameter values of software rollouts on a
+	// server with no key to store them with (software_rollout.go).
+	rolloutValues sync.Map
 	// debsec holds Debian's own verdict on each (package, CVE, release),
 	// which is what separates a live finding from a CVE the distribution
 	// already backported a fix for. Refreshed daily in the background.

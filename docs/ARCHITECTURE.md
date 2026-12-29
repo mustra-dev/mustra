@@ -131,6 +131,19 @@ retention lets multiple independent consumers read the same messages (the
 staleness tracker today, a metrics writer later) without one consumer's ack
 deleting a message another still needs.
 
+**Sensor snapshots are written in parallel, in order per agent**
+(`internal/server/sensor_ingest.go`). Each agent has its own line, worked by
+one worker at a time; the workers are half the Postgres pool, at most 16.
+A snapshot that fails is retried at the head of its line, up to five
+deliveries, so an agent's newer snapshots wait for it and other agents do
+not. Messages held in memory are bounded in number (the consumer's
+`MaxAckPending`) and bytes, and reported as in progress until answered. What
+a stopped server had not finished goes back to the broker, and can come back
+after newer messages: `stream_at`, the broker's time for the stored
+snapshot, is what keeps the older one from replacing it. Writes reachable
+from here run concurrently, so a statement touching rows that agents share
+has to lock them in one order.
+
 **Staleness is computed at read time**, not written: `ListAgents` compares
 `last_heartbeat` against a threshold (`StaleAfter`, default 30s — a small
 multiple of the agent's heartbeat interval) on every query, rather than
