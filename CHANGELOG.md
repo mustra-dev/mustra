@@ -6,6 +6,23 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+**Before you upgrade:** the server now keeps conversations with the assistant for 30 days, where it
+kept none before. To keep none, set **Administration → AI → Keep conversations for (days)** to 0.
+
+### Added
+- **The assistant keeps your conversations**, so you can come back to one, go on with it, rename it
+  or delete it. Nobody else can open yours, not even an administrator. If you lose a permission an
+  answer was read with, that conversation locks until you have it again. API tokens keep none.
+- **The assistant's answers appear as they are written**, with each tool call as it happens. This
+  works with Anthropic, OpenAI, Azure OpenAI, Gemini and OpenAI-compatible connections; one that
+  cannot stream still shows its answer all at once. API clients can ask for it with `stream` in
+  `POST /api/ai/chat`.
+
+### Fixed
+- **Closing the assistant's page or starting a new conversation stops the answer** being written,
+  and with it the provider's bill for it.
+- **A very long answer no longer blocks the next question** in the same conversation.
+
 ## 1.11.0 — 2026-12-29
 
 Server 1.11.0; agents stay on 1.8.0 and do not need an upgrade. The server updates its database

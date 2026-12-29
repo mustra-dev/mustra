@@ -19,13 +19,27 @@ Your questions, and what the assistant's tools read to answer them (hostnames, i
 
 ## Ask
 
-Open **Assistant** from the Tools menu, type a question and press Enter. Under each answer, **tool calls** lists what the assistant looked at and with which arguments.
+Open **Assistant** from the Tools menu, type a question and press Enter. The answer appears as it is written, with each tool call as it happens; a provider that cannot stream shows it all at once. Under each answer, **tool calls** lists what the assistant looked at and with which arguments.
 
 - It reads with **your** permissions. If a tool needs a permission you lack, it says so.
 - It can ask to run a playbook, deploy a package or apply patches if you hold the permission for it. That files an approval request, the same as from an AI client: somebody else approves it under **Access → Approvals**, and you cannot approve your own.
 - Every tool call is in the audit log under your name, as `ai.tool_call`.
 - Under each answer is how many tokens the provider counted for it, over every call it took. A provider that does not say shows nothing.
 - You can ask 10 questions a minute. Past that, the answer says how long to wait.
-- The conversation lives in the page. Closing it ends it, and nothing of it is stored on the server.
+- Closing the page, or starting a new conversation, stops an answer still being written. It is not kept.
+
+## Your conversations
+
+Your conversations are kept on the server and listed beside the chat. Open one to read it or go on with it, and use **Rename** or **Delete** above it. The page says for how long they are kept.
+
+- Only you can open, rename or delete them. An administrator cannot open them in the console or over the API. Like the rest of mustra's data they are in its database and its backups, so somebody who can read those can read them.
+- What is kept is what the page shows: your questions, the answers, and which tools were called with which arguments. What the tools read is not kept, except for what the answer repeats.
+- If you lose a permission that an answer was read with, its conversation locks. You can still delete it, and it opens again if the permission comes back.
+- The last 50 are kept, the least recently used going first. A long conversation loses its oldest questions past 200 messages or 256 KB.
+- They are deleted with your account. API tokens keep none.
+
+### How long they are kept (administrators)
+
+**Administration → AI → Keep conversations for (days)** counts from a conversation's last answer. The default is 30 days and the most is 365. **0** keeps none and at once deletes everybody's. A backup made before that still holds them until the backup itself is deleted.
 
 Answers come from a model and can be wrong. Check what matters on the page the answer is about before acting on it.

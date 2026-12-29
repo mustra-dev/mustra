@@ -552,6 +552,10 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("POST /api/ai/connections/{id}/test", perm(auth.PermSettingsManage, hf(s.handleTestAIConnection)))
 	protected.Handle("GET /api/ai/status", perm(auth.PermAIUse, hf(s.handleAIStatus)))
 	protected.Handle("POST /api/ai/chat", perm(auth.PermAIUse, hf(s.handleAIChat)))
+	protected.Handle("GET /api/ai/conversations", perm(auth.PermAIUse, hf(s.handleListAIConversations)))
+	protected.Handle("GET /api/ai/conversations/{id}", perm(auth.PermAIUse, hf(s.handleGetAIConversation)))
+	protected.Handle("PUT /api/ai/conversations/{id}", perm(auth.PermAIUse, hf(s.handleRenameAIConversation)))
+	protected.Handle("DELETE /api/ai/conversations/{id}", perm(auth.PermAIUse, hf(s.handleDeleteAIConversation)))
 	protected.Handle("GET /assistant", perm(auth.PermAIUse, staticPageHandler("static/assistant.html")))
 	protected.Handle("GET /containers", staticPageHandler("static/containers.html"))
 	// SaaS experience monitoring (saas_api.go). Scores are fleet telemetry,

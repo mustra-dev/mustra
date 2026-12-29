@@ -44,4 +44,9 @@ func (s *Server) pruneRecords(ctx context.Context, now time.Time) {
 			s.logger.Info("pruned old records", "what", p.what, "count", n)
 		}
 	}
+	if n, err := s.pruneAIConversations(ctx, now); err != nil {
+		s.logger.Warn("pruning old records failed", "what", "assistant conversations", "error", err)
+	} else if n > 0 {
+		s.logger.Info("pruned old records", "what", "assistant conversations", "count", n)
+	}
 }

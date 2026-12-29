@@ -524,34 +524,56 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.aiChatRequest": {
 		Doc: "aiChatRequest is the body of POST /api/ai/chat: the conversation so far, as the page keeps it, oldest first, ending with the user's turn.",
 		Fields: map[string]string{
-			"ConnectionID": "ConnectionID picks the connection; empty means the first usable one.",
+			"ConnectionID":   "ConnectionID picks the connection; empty means the first usable one.",
+			"ConversationID": "Keep stores the question and its answer on the server for the caller: in ConversationID, or in a new conversation when that is empty. API tokens keep none, and nothing is kept while an administrator has keeping turned off.",
+			"Keep":           "Keep stores the question and its answer on the server for the caller: in ConversationID, or in a new conversation when that is empty. API tokens keep none, and nothing is kept while an administrator has keeping turned off.",
+			"Stream":         "Stream asks for the answer as it is written, as server-sent events: each one's data is a JSON object whose type is text (more of the answer, in text), tool or tool_result (a tool call starts or ended, in call), done (answer holds what the request answers without stream) or error (in error). Text before a tool call is not part of the answer. A question refused before the first event gets an ordinary error status.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.aiChatResponse": {
 		Doc: "aiChatResponse is what POST /api/ai/chat answers.",
 		Fields: map[string]string{
-			"Reply":   "Reply is the model's answer, in Markdown. The page renders it with every character escaped and no HTML passed through.",
-			"Stopped": "Stopped says why the answer is incomplete, when it is: the step limit or the time limit.",
-			"Usage":   "Usage is the tokens the provider counted for this answer, over all the calls it took. Absent when the provider does not say.",
+			"ConversationID": "ConversationID is the conversation the turn was kept in. Absent when it was not kept.",
+			"Reply":          "Reply is the model's answer, in Markdown. The page renders it with every character escaped and no HTML passed through.",
+			"Stopped":        "Stopped says why the answer is incomplete, when it is: the step limit or the time limit.",
+			"Usage":          "Usage is the tokens the provider counted for this answer, over all the calls it took. Absent when the provider does not say.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.aiConnectionView": {
 		Doc: "aiConnectionView is a connection as the API shows it: never the key, only whether one is stored.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.aiConversationResponse": {
+		Doc: "aiConversationResponse is what GET /api/ai/conversations/{id} answers.",
+		Fields: map[string]string{
+			"Messages": "Messages are oldest first. The oldest are dropped once a conversation grows past its bounds.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.aiKeptMessage": {
+		Doc: "aiKeptMessage is one message of a kept conversation: what the page showed, without what the tools read.",
+		Fields: map[string]string{
+			"Connection": "The rest is an answer's, as POST /api/ai/chat gave it.",
+			"Role":       "user | assistant",
+			"Stopped":    "The rest is an answer's, as POST /api/ai/chat gave it.",
+			"ToolCalls":  "The rest is an answer's, as POST /api/ai/chat gave it.",
+			"Usage":      "The rest is an answer's, as POST /api/ai/chat gave it.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.aiSettingsResponse": {
 		Doc: "aiSettingsResponse is what GET /api/ai/settings answers.",
 		Fields: map[string]string{
-			"Enabled":         "Enabled is the administrator's switch; the assistant also needs a connection.",
-			"Providers":       "Providers names each provider type.",
-			"SelfHostedOnly":  "SelfHostedOnly restricts the assistant to OpenAI-compatible connections, which an operator runs themselves.",
-			"VaultConfigured": "VaultConfigured says whether API keys can be stored: they are sealed with the credential encryption key.",
+			"ConversationDays": "ConversationDays is how long a conversation is kept after its last answer, for its owner only. 0 keeps none.",
+			"Enabled":          "Enabled is the administrator's switch; the assistant also needs a connection.",
+			"Providers":        "Providers names each provider type.",
+			"SelfHostedOnly":   "SelfHostedOnly restricts the assistant to OpenAI-compatible connections, which an operator runs themselves.",
+			"VaultConfigured":  "VaultConfigured says whether API keys can be stored: they are sealed with the credential encryption key.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.aiStatusResponse": {
 		Doc: "aiStatusResponse is what GET /api/ai/status answers: whether the assistant can be used, and with which connections.",
 		Fields: map[string]string{
-			"Notice": "Provider data notice, for the page to show.",
-			"Reason": "Reason says why not, when it cannot.",
+			"ConversationDays": "ConversationDays is how long the caller's conversations are kept after their last answer; 0 when they are not, as for an API token.",
+			"Notice":           "Provider data notice, for the page to show.",
+			"Reason":           "Reason says why not, when it cannot.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.aiTestResponse": {
@@ -1501,6 +1523,12 @@ var typeDocs = map[string]typeDoc{
 			"AgeFrom": "purchase, firmware",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.listAIConversationsResponse": {
+		Doc: "listAIConversationsResponse is what GET /api/ai/conversations answers.",
+		Fields: map[string]string{
+			"Conversations": "Conversations are the caller's own, last used first.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.listAPITokensResponse": {
 		Doc: "listAPITokensResponse is what GET /api/admin/tokens answers.",
 	},
@@ -2204,6 +2232,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.putAISettingsRequest": {
 		Doc: "putAISettingsRequest is the body of PUT /api/ai/settings.",
+		Fields: map[string]string{
+			"ConversationDays": "ConversationDays is how many days conversations are kept, up to 365; left out, it stays as it is. 0 keeps none, and deletes everybody's.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.putAgentTrustRequest": {
 		Doc: "putAgentTrustRequest is the body of PUT /api/agent-trust. A field left out keeps its current value.",
@@ -2362,6 +2393,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.removeUnusedSoftwareResponse": {
 		Doc: "removeUnusedSoftwareResponse is what POST /api/software-inventory/product/{key}/remove-unused answers with dry_run: the endpoints it would remove the package from.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.renameAIConversationRequest": {
+		Doc: "renameAIConversationRequest is the body of PUT /api/ai/conversations/{id}.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.replacementEndpoint": {
 		Doc: "replacementEndpoint is one side of a device replacement.",
@@ -3444,6 +3478,12 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.AIConnection": {
 		Fields: map[string]string{
 			"Provider": "anthropic | openai | azure_openai | gemini | openai_compatible",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.AIConversation": {
+		Doc: "AIConversation is a kept conversation with the assistant, without its messages.",
+		Fields: map[string]string{
+			"UpdatedAt": "UpdatedAt is when its last answer was kept.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.APIToken": {

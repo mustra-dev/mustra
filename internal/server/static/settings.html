@@ -793,6 +793,8 @@
         </div>
         <label class="pa-opt"><input type="checkbox" id="ai-enabled"><span><b>Turn the assistant on</b><span class="pa-hint">Off, nobody can use it, whatever connections exist.</span></span></label>
         <label class="pa-opt"><input type="checkbox" id="ai-selfhosted"><span><b>Only self-hosted connections</b><span class="pa-hint">The assistant uses OpenAI-compatible connections only; Anthropic, OpenAI, Azure OpenAI and Gemini connections are kept but not used.</span></span></label>
+        <div class="field"><label for="ai-keep-days">Keep conversations for (days)</label><input id="ai-keep-days" class="u-w-180" type="number" min="0" max="365" required>
+          <span class="pa-hint">Counted from a conversation's last answer. Only the person who had it can open it; administrators cannot. 0 keeps none and deletes everybody's.</span></div>
         <div class="save-row">
           <button class="primary" type="button" id="ai-save">Save</button>
           <span class="save-status" id="ai-status"></span>
@@ -1485,6 +1487,7 @@ async function loadAI() {
   aiState = await r.json();
   document.getElementById("ai-enabled").checked = aiState.enabled;
   document.getElementById("ai-selfhosted").checked = aiState.self_hosted_only;
+  document.getElementById("ai-keep-days").value = aiState.conversation_days;
   document.getElementById("ai-vault-note").hidden = aiState.vault_configured;
   const body = document.getElementById("ai-body");
   if (aiState.connections.length === 0) {
@@ -1520,9 +1523,15 @@ async function loadAI() {
 
 document.getElementById("ai-save").addEventListener("click", async () => {
   const status = document.getElementById("ai-status");
+  const keep = document.getElementById("ai-keep-days");
+  if (!keep.reportValidity()) return;
+  const days = Number(keep.value);
+  if (aiState && days < aiState.conversation_days && !confirm(days === 0
+    ? "Stop keeping conversations? Everybody's kept conversations are deleted now."
+    : `Keep conversations for ${days} days? Older ones are deleted now.`)) return;
   status.textContent = "saving…";
   const r = await fetch("/api/ai/settings", { method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ enabled: document.getElementById("ai-enabled").checked, self_hosted_only: document.getElementById("ai-selfhosted").checked }) });
+    body: JSON.stringify({ enabled: document.getElementById("ai-enabled").checked, self_hosted_only: document.getElementById("ai-selfhosted").checked, conversation_days: days }) });
   status.textContent = r.ok ? "saved" : (await r.text()).trim();
   if (r.ok) loadAI();
 });

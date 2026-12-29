@@ -34,8 +34,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## AI clients (MCP)
 
 - [ ] OAuth 2.1 sign-in for the MCP endpoint, so ChatGPT's connectors and Claude's custom connectors (which do not send a bearer token) can connect without a bridge.
-- [ ] Stream the assistant's answer as it is written, rather than waiting for the whole turn.
-- [ ] Keep assistant conversations across page loads, per user, with a retention limit.
 - [ ] Amazon Bedrock and Vertex AI connections, which sign requests rather than sending a key.
 
 ## Custom sensors
