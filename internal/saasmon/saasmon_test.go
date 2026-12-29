@@ -191,29 +191,29 @@ func totals(navs int, ttfbBucket, loadBucket int, errRequests, requests, js int)
 
 func TestComputeScore(t *testing.T) {
 	// Fast, error-free: 100.
-	r := Compute(totals(100, 1, 3, 0, 500, 0))
+	r := Compute(totals(100, 1, 3, 0, 500, 0), DefaultScoring)
 	if r.Score == nil || *r.Score != 100 || r.Band != "good" {
 		t.Fatalf("perfect app scored %+v", r)
 	}
 	// Everything at or past "poor": 0.
-	r = Compute(totals(100, proto.SaaSHistogramLen-1, proto.SaaSHistogramLen-1, 100, 100, 1000))
+	r = Compute(totals(100, proto.SaaSHistogramLen-1, proto.SaaSHistogramLen-1, 100, 100, 1000), DefaultScoring)
 	if r.Score == nil || *r.Score != 0 || r.Band != "poor" {
 		t.Fatalf("worst app scored %v", *r.Score)
 	}
 	// Fast but erroring: only the 0.30 error component is lost.
-	r = Compute(totals(100, 1, 3, 50, 100, 0))
+	r = Compute(totals(100, 1, 3, 50, 100, 0), DefaultScoring)
 	if *r.Score != 70 || r.Band != "fair" {
 		t.Fatalf("erroring app scored %d (%s)", *r.Score, r.Band)
 	}
 	// Too few loads: no score, never a pass.
-	r = Compute(totals(MinNavigations-1, 1, 3, 0, 0, 0))
+	r = Compute(totals(MinNavigations-1, 1, 3, 0, 0, 0), DefaultScoring)
 	if r.Score != nil || r.Band != "no_data" {
 		t.Fatalf("thin data scored %+v", r)
 	}
 	// Error rate's denominator includes requests and main-frame failures.
 	var tt Totals
 	tt.Add(proto.SaaSAggregate{Navigations: 10, NavFailed: 10, Requests: 80, Req5xx: 10, TTFBHist: hist(0, 10), DCLHist: hist(), LoadHist: hist(0, 10)})
-	if got := Compute(tt).ErrorRate; math.Abs(got-0.2) > 1e-9 {
+	if got := Compute(tt, DefaultScoring).ErrorRate; math.Abs(got-0.2) > 1e-9 {
 		t.Fatalf("error rate %v, want 0.2", got)
 	}
 }
@@ -279,5 +279,67 @@ func TestCRXRoundTrip(t *testing.T) {
 func TestIDAlphabet(t *testing.T) {
 	if got := idFromCRXID([]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0, 0, 0, 0, 0, 0, 0, 0xff}); got != "abcdefghijklmnopaaaaaaaaaaaaaapp" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestScoringValidation(t *testing.T) {
+	if err := DefaultScoring.Validate(); err != nil {
+		t.Fatalf("the defaults are refused: %v", err)
+	}
+	edge := Scoring{TTFBGoodMs: 1, TTFBPoorMs: 20000, LoadGoodMs: 19999, LoadPoorMs: 20000, ErrorRatePoor: 1, JSPerNavPoor: 100, WeightLoad: 100}
+	if err := edge.Validate(); err != nil {
+		t.Fatalf("the widest limits are refused: %v", err)
+	}
+	for name, mutate := range map[string]func(*Scoring){
+		"empty":              func(s *Scoring) { *s = Scoring{} },
+		"zero milliseconds":  func(s *Scoring) { s.TTFBGoodMs = 0 },
+		"past the histogram": func(s *Scoring) { s.LoadPoorMs = 20001 },
+		"good equals poor":   func(s *Scoring) { s.TTFBPoorMs = s.TTFBGoodMs },
+		"good above poor":    func(s *Scoring) { s.LoadGoodMs = 9000 },
+		"negative rate":      func(s *Scoring) { s.ErrorRateGood = -0.1 },
+		"rate above 1":       func(s *Scoring) { s.ErrorRatePoor = 10 },
+		"script errors":      func(s *Scoring) { s.JSPerNavPoor = 101 },
+		"weights under 100":  func(s *Scoring) { s.WeightJS = 9 },
+		"negative weight":    func(s *Scoring) { s.WeightJS, s.WeightTTFB = -10, 50 },
+	} {
+		sc := DefaultScoring
+		mutate(&sc)
+		if sc.Validate() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// The defaults score as the formula at the top of score.go says, and an
+// app's own thresholds and weights replace each part of it.
+func TestComputeWithScoring(t *testing.T) {
+	// TTFB and load in the 1000-1500 ms bucket (p75 1375), 4% errors, 2
+	// script errors per load.
+	tt := totals(100, 6, 6, 0, 0, 200)
+	tt.Requests, tt.Req5xx = 900, 40
+	if r := Compute(tt, DefaultScoring); *r.TTFBP75Ms != 1375 || *r.Score != 70 {
+		// 30 × (1800-1375)/1000 + 30 + 30 × 0.06/0.09 + 10 × 3/4 = 70.25
+		t.Fatalf("defaults: %+v score %d", r, *r.Score)
+	}
+	for want, sc := range map[int]Scoring{
+		43: func() Scoring {
+			s := DefaultScoring
+			s.WeightTTFB, s.WeightLoad, s.WeightErrors, s.WeightJS = 100, 0, 0, 0
+			return s
+		}(),
+		100: func() Scoring {
+			s := DefaultScoring
+			s.TTFBGoodMs, s.ErrorRateGood, s.JSPerNavGood = 1500, 0.05, 2
+			return s
+		}(),
+		28: func() Scoring {
+			s := DefaultScoring
+			s.TTFBGoodMs, s.TTFBPoorMs, s.LoadGoodMs, s.LoadPoorMs = 100, 1000, 100, 1000
+			return s
+		}(),
+	} {
+		if r := Compute(tt, sc); *r.Score != want {
+			t.Errorf("score %d, want %d with %+v", *r.Score, want, sc)
+		}
 	}
 }

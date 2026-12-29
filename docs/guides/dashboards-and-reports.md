@@ -12,7 +12,7 @@ Build dashboards to watch what matters to you, raise alerts when a number crosse
 
 1. Open **Dashboards** and choose **New dashboard**. Give it a name and description.
 2. Choose **Add a panel** for each chart. A panel has:
-   - a **source**: endpoints, vulnerabilities, patches, compliance results, software, a saved question, and others;
+   - a **source**: endpoints, vulnerabilities, patches, compliance results, software components, a saved question, and others;
    - what to **group by** (for example operating system), or a **filter** (for example severity equals critical);
    - a **chart**: number, bar, stacked bar, donut or table;
    - optionally, computer groups to limit it to.

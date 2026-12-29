@@ -2299,7 +2299,7 @@ var respExamples = map[string]string{
 	"GET /api/saas/settings":            saasSettingsExample,
 	"PUT /api/saas/settings":            saasSettingsExample,
 	"POST /api/saas/extension":          saasExtensionExample,
-	"GET /api/saas/apps":                `{"apps": [` + saasAppExample + `]}`,
+	"GET /api/saas/apps":                `{"apps": [` + saasAppExample + `], "default_scoring": ` + saasScoringExample + `}`,
 	"POST /api/saas/apps":               saasAppExample,
 	"PUT /api/saas/apps/{id}":           saasAppExample,
 	"GET /api/saas/overview":            saasOverviewExample,
@@ -2441,13 +2441,15 @@ var respExamples = map[string]string{
 		"reporting": 1
 	}`,
 
-	"GET /api/ai/settings":               `{"enabled": true, "self_hosted_only": false, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}], "providers": {"anthropic": "Anthropic", "azure_openai": "Azure OpenAI", "gemini": "Google Gemini", "openai": "OpenAI", "openai_compatible": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)"}, "vault_configured": true}`,
-	"PUT /api/ai/settings":               `{"enabled": true, "self_hosted_only": false, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}], "providers": {"anthropic": "Anthropic", "azure_openai": "Azure OpenAI", "gemini": "Google Gemini", "openai": "OpenAI", "openai_compatible": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)"}, "vault_configured": true}`,
+	"GET /api/ai/settings":               `{"enabled": true, "self_hosted_only": false, "conversation_days": 30, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}], "providers": {"anthropic": "Anthropic", "azure_openai": "Azure OpenAI", "gemini": "Google Gemini", "openai": "OpenAI", "openai_compatible": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)"}, "vault_configured": true}`,
+	"PUT /api/ai/settings":               `{"enabled": true, "self_hosted_only": false, "conversation_days": 30, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}], "providers": {"anthropic": "Anthropic", "azure_openai": "Azure OpenAI", "gemini": "Google Gemini", "openai": "OpenAI", "openai_compatible": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)"}, "vault_configured": true}`,
 	"POST /api/ai/connections":           `{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}`,
 	"PUT /api/ai/connections/{id}":       `{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "model": "llama3.1:70b", "max_tokens": 4096, "created_by": "jdoe", "created_at": "2026-11-20T09:12:00Z", "updated_at": "2026-11-20T09:12:00Z", "key_set": false, "self_hosted": true}`,
 	"POST /api/ai/connections/{id}/test": `{"ok": true, "reply": "OK"}`,
-	"GET /api/ai/status":                 `{"available": true, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)", "model": "llama3.1:70b", "self_hosted": true}], "notice": "Your questions, and what the assistant's tools read about your endpoints to answer them, are sent to the model provider of the connection you choose."}`,
+	"GET /api/ai/status":                 `{"available": true, "connections": [{"id": "aic-3b7d1f5a9c2e48e6b0d4f8a2c6e1b3d5", "name": "Ollama on the GPU box", "provider": "OpenAI-compatible (Ollama, LM Studio, vLLM, OpenRouter…)", "model": "llama3.1:70b", "self_hosted": true}], "notice": "Your questions, and what the assistant's tools read about your endpoints to answer them, are sent to the model provider of the connection you choose.", "conversation_days": 30}`,
 	"POST /api/ai/chat":                  `{"reply": "Two endpoints in **Web servers** have critical vulnerabilities: web-01 (3) and web-04 (1).", "tool_calls": [{"tool": "list_vulnerabilities", "arguments": {"severity": "critical"}, "ok": true}], "connection": "Ollama on the GPU box"}`,
+	"GET /api/ai/conversations":          `{"conversations": [{"id": "aiv-7c1e5a9d3f2b48e6b0d4f8a2c6e1b3d5", "title": "Which endpoints have critical vulnerabilities?", "created_at": "2026-12-01T09:12:00Z", "updated_at": "2026-12-01T09:14:00Z"}]}`,
+	"GET /api/ai/conversations/{id}":     `{"id": "aiv-7c1e5a9d3f2b48e6b0d4f8a2c6e1b3d5", "title": "Which endpoints have critical vulnerabilities?", "created_at": "2026-12-01T09:12:00Z", "updated_at": "2026-12-01T09:14:00Z", "messages": [{"role": "user", "content": "Which endpoints have critical vulnerabilities?"}, {"role": "assistant", "content": "Two: web-01 (3) and web-04 (1).", "tool_calls": [{"tool": "list_vulnerabilities", "arguments": {"severity": "critical"}, "ok": true}], "connection": "Ollama on the GPU box", "usage": {"input_tokens": 5120, "output_tokens": 48}}]}`,
 	"POST /api/mcp": `{
 		"jsonrpc": "2.0",
 		"id": 1,
@@ -4682,7 +4684,7 @@ var respExamples = map[string]string{
 	"POST /api/groups":             `{` + webServersGroupFields + `}`,
 	"POST /api/groups/preview":     `{"matched": 1, "members": [` + agentWeb01Example + `], "total": 2}`,
 	"PUT /api/groups/{id}":         `{` + webServersGroupFields + `}`,
-	"DELETE /api/groups/{id}":      `{"deleted": "cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3", "disabled_enforce_policies": 1, "disabled_playbooks": 0}`,
+	"DELETE /api/groups/{id}":      `{"deleted": "cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3", "disabled_enforce_policies": 1, "disabled_playbooks": 0, "saas_monitoring": false}`,
 	"GET /api/groups/{id}/members": `{"group": {` + webServersGroupFields + `}, "members": [` + agentWeb01Example + `]}`,
 
 	// guide
@@ -5557,10 +5559,10 @@ var respExamples = map[string]string{
 	"POST /api/patches/deploy/preview": `{
 		"endpoints": [
 			{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "pending": 2, "allowed": 1, "blocked": 1},
-			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "pending": 1, "allowed": 1, "blocked": 0, "waiting": "Waiting for maintenance window Weeknights; next opens Tue 2026-10-20 22:00 UTC"}
+			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "pending": 1, "allowed": 1, "blocked": 0, "waiting": "Waiting for maintenance window Weeknights; next opens Tue 2026-10-20 22:00 UTC", "drivers": 1}
 		],
 		"matched": 2,
-		"totals": {"pending": 3, "allowed": 2, "blocked": 1, "waiting": 1}
+		"totals": {"pending": 3, "allowed": 2, "blocked": 1, "waiting": 1, "drivers": 1, "feature_updates": 0}
 	}`,
 	"GET /api/patches/deployments": `{
 		"active": [{` + patchRunFields + `, "status": "installing", "outcomes": {"succeeded": 1, "installing": 1}, "kind": "bulk", "category": "patch"}],
@@ -7233,7 +7235,9 @@ const anomalySettingsExample = `{
 }`
 
 const saasSettingsExample = `{
-	"settings": {"enabled": true, "retention_days": 30, "extension_id": "", "score_alerts": true, "score_drop": 20, "min_page_loads": 30},
+	"settings": {"enabled": true, "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "retention_days": 30, "extension_id": "", "score_alerts": true, "score_drop": 20, "min_page_loads": 30},
+	"groups": [{"id": "cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3", "name": "Sales laptops", "deleted": false}],
+	"group_deleted": false,
 	"extension": ` + saasExtensionExample + `,
 	"effective_extension_id": "kbfnbcaeplbcioakkpcpgfkobkghlhen",
 	"update_url": "https://console.example.com/saas-extension/update.xml",
@@ -7246,7 +7250,12 @@ const saasSettingsExample = `{
 	"can_manage": true
 }`
 
+const saasScoringExample = `{"ttfb_good_ms": 800, "ttfb_poor_ms": 1800, "load_good_ms": 3000, "load_poor_ms": 8000,
+		"error_rate_good": 0.01, "error_rate_poor": 0.1, "js_errors_good": 1, "js_errors_poor": 5,
+		"weight_ttfb": 30, "weight_load": 30, "weight_errors": 30, "weight_js_errors": 10}`
+
 const saasAppExample = `{"id": "salesforce", "name": "Salesforce", "domains": ["force.com", "salesforce.com"], "builtin": true,
+	"scoring": ` + saasScoringExample + `,
 	"created_at": "2026-11-01T08:00:00Z", "updated_at": "2026-11-01T08:00:00Z"}`
 
 const saasOverviewExample = `{

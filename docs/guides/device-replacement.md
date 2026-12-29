@@ -39,7 +39,9 @@ They are copied when the job starts, after the installs are sent, and each resul
 
 Under **When everything succeeded**, choose a **lifecycle state** for the old endpoint (such as *spare*), tick **Retire**, or both. This happens only if the job ends as **Completed**: every package installed, and nothing you asked to carry over refused or failed. Otherwise the old endpoint is left as it is, and the report says so. A job with nothing to install completes at once.
 
-Your permissions and management rights are checked again at that moment. An endpoint that is still online when it is retired comes back at its next report, so turn it off or remove its agent; the report tells you when that applies.
+An endpoint that is still online then is retired later: once it has been offline for 24 hours, so a laptop asleep overnight does not count. Until then the report says **Waiting for it to go offline**. Turn the old machine off or remove its agent. If it is still in use after 30 days, it stays managed and the report says so.
+
+Your permissions and management rights are checked again when it is retired.
 
 ## Follow it
 

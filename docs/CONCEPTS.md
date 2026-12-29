@@ -2454,7 +2454,25 @@ the page, and lists each tool call with its arguments.
 **Privacy.** What the tools return is endpoint data, and it goes to the
 provider of the connection in use. Settings says so, and **Only self-hosted
 connections** restricts the assistant to OpenAI-compatible connections, which
-an operator runs. The conversation is kept by the page, not the server.
+an operator runs.
+
+**Streaming.** The page asks for the answer as server-sent events (`stream` in
+`POST /api/ai/chat`): text as it is written and each tool call as it starts and
+ends, then the whole answer. A client that does not ask gets the whole answer
+as JSON. A provider or proxy that refuses to stream, or answers with something
+else, is asked for the whole turn instead. The same limits hold either way, and
+closing the page cancels the provider call.
+
+**Kept conversations.** A turn sent with `keep` is stored for its user under
+`/api/ai/conversations`: the question, the answer and the tool calls with their
+arguments, not what the tools read. Only the owner can list, open, rename or
+delete one; anybody else, an administrator included, gets a 404. Answers repeat
+what the asker could read at the time, so a conversation remembers the
+permissions its tools needed and opens only while its owner holds them all.
+Losing one locks it instead of deleting it. They are pruned hourly by days since
+the last answer (Administration → AI, 30 by default, 0 keeps none and deletes
+all), and bounded to 50 a user, each to 200 messages and 256 KB. They go with
+the account. API tokens keep none.
 
 ## Microsoft Entra ID and Intune
 
@@ -2603,7 +2621,22 @@ and every five minutes publishes the batch as the `saas_experience` sensor on
 its durable outbox (`beacon.agent.<id>.sensor.saas_experience`, an existing
 subject and permission). The server checks each aggregate against the current
 library and retention, and adds the batch to `saas_samples` exactly once by
-its batch ID, so a redelivery after a lost ack does not double-count.
+its batch ID, so a redelivery after a lost ack does not double-count. The
+same transaction adds it to its hour in `saas_hourly`, so a report that
+arrives days late is in both. Scores over longer periods read whole hours
+from there and the ends of the period from the five-minute rows; histograms
+and counters add up, so the result is the same. After an upgrade from a
+version without hourly sums, a background loop fills them in newest hour
+first, and until it is done the older hours are read from the five-minute
+rows.
+
+**Which endpoints.** All of them, or those in chosen computer groups. The
+server decides, so agents need no change: an endpoint outside the groups gets
+the same `saas_config` answer as when monitoring is off, and a report from it
+is dropped. A deleted group stays in the setting as a group without members,
+shown in Setup, so losing it can only narrow monitoring. When the setting or
+the membership cannot be read, agents are told off and reports wait for a
+retry.
 
 **The agent's part.** Every five minutes the agent asks the server
 (`saas_config` on its Self Service request subject) whether monitoring is on,
@@ -2637,10 +2670,15 @@ where `ramp(v, good, poor)` is 1 at or below good, 0 at or above poor, and
 linear between. The error rate is main-frame 5xx and failed loads plus
 XHR/fetch 5xx and failures, over page loads plus requests; 4xx is shown but
 not scored. Percentiles interpolate inside a histogram bucket, and every
-threshold is a bucket bound, so good-or-not is exact. Under five page loads
+default threshold is a bucket bound, so good-or-not is exact. Under five page loads
 there is no score. 85 and above is good, 60 to 84 fair, below 60 poor. The
-fleet score is every page load in the fleet together, so a machine with two
+fleet score is every page load in the fleet together, by these thresholds, so a machine with two
 loads weighs as much as its two loads.
+
+These thresholds and weights are the defaults; each app can have its own
+(App Library), used for its score everywhere: overview, endpoints, trend and
+alerts. Scores are computed from the stored sums when read, so a change
+applies to past periods as well.
 
 **When a score falls.** Every five minutes each app's last hour is compared
 with its own score over the week before, across the fleet and per site. A fall
@@ -2650,9 +2688,13 @@ won back, so a score at the edge does not flap. The hour needs 30 page loads
 with less, nothing is judged and an open alert waits, for up to a day. While
 the fleet's score is down its sites raise no alerts of their own. An alert
 open for a week closes quietly: the lower score is the usual one by then.
+Both sides of the comparison use the app's thresholds of the moment, and for
+an hour after they change no new alert opens for it, so an edit alone raises
+none. An open alert is restated in the new thresholds from what was measured
+when it opened, or closed quietly if by them there was no fall.
 
-**Retention and permissions.** Five-minute rows are kept 30 days by default
-(1-365). Scores, trends and drill-downs need fleet.read; the library, the
+**Retention and permissions.** Five-minute rows and hourly sums are kept 30
+days by default (1-365). Scores, trends and drill-downs need fleet.read; the library, the
 switch and the package need settings.manage, and each change is audited.
 Deleting an app deletes what was measured of it.
 

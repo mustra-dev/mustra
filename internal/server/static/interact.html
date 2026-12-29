@@ -919,7 +919,7 @@ async function loadSaved() {
   refreshMergeFields();
   const select=document.getElementById('q-record'),previous=select.value;
   const sensors=[...new Set(fields.filter(f=>f.field.includes('.')).map(f=>f.field.split('.')[0]))];
-  select.innerHTML='<option value="">Endpoint summary / counted answers</option>'+sensors.map(sensor=>`<option value="${escapeHtml(sensor)}">Records: ${escapeHtml(sensor.startsWith('custom_') ? fields.find(f=>f.field.startsWith(sensor+'.'))?.label.split(' · ')[0] : sensor.replaceAll('_',' '))}</option>`).join('');select.value=previous;
+  select.innerHTML='<option value="">Endpoint summary / counted answers</option>'+sensors.map(sensor=>`<option value="${escapeHtml(sensor)}">Records: ${escapeHtml(sensor.startsWith('custom_') ? fields.find(f=>f.field.startsWith(sensor+'.'))?.label.split(' · ')[0] : sensor==='sbom' ? 'software components' : sensor.replaceAll('_',' '))}</option>`).join('');select.value=previous;
   mountBuilder();
   loadExplore();
   const saved = data.questions || [];

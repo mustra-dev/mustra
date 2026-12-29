@@ -165,7 +165,7 @@ func (s *Server) openAPISpecFrom(docs map[string]routeDoc, examples, resps map[s
 	}
 	tagList := make([]map[string]string, 0, len(tags))
 	for t := range tags {
-		tagList = append(tagList, map[string]string{"name": t})
+		tagList = append(tagList, map[string]string{"name": t, "description": tagDescriptions[t]})
 	}
 	sort.Slice(tagList, func(i, j int) bool { return tagList[i]["name"] < tagList[j]["name"] })
 	return map[string]any{

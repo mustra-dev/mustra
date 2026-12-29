@@ -2988,6 +2988,22 @@ CREATE TABLE IF NOT EXISTS ai_connections (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Conversations people had with the assistant, each readable only by its
+-- owner and deleted with their account. messages is JSON kept as TEXT: a
+-- model may write a NUL, which JSONB refuses. permissions are those of the
+-- tools whose results went into the answers; the owner must still hold all
+-- of them to open the conversation again.
+CREATE TABLE IF NOT EXISTS ai_conversations (
+    id          TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title       TEXT NOT NULL,
+    messages    TEXT NOT NULL DEFAULT '[]',
+    permissions TEXT[] NOT NULL DEFAULT '{}',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ai_conversations_user ON ai_conversations (user_id, updated_at DESC);
+
 -- Remediation gallery: which curated fix was imported, at which gallery
 -- version, and the action package and playbook it became. The gallery
 -- itself lives in the server binary; this row is what lets a later
@@ -3292,6 +3308,10 @@ CREATE TABLE IF NOT EXISTS saas_apps (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- The app's own score thresholds and weights (saasmon.Scoring); NULL is the
+-- defaults. scoring_changed_at is when they last changed.
+ALTER TABLE saas_apps ADD COLUMN IF NOT EXISTS scoring JSONB;
+ALTER TABLE saas_apps ADD COLUMN IF NOT EXISTS scoring_changed_at TIMESTAMPTZ;
 
 -- A few common apps, once. Guarded by a marker rather than ON CONFLICT
 -- alone, so an app the administrator deleted is not seeded back on the
@@ -3341,6 +3361,32 @@ CREATE TABLE IF NOT EXISTS saas_samples (
 CREATE INDEX IF NOT EXISTS idx_saas_samples_window ON saas_samples (window_start);
 CREATE INDEX IF NOT EXISTS idx_saas_samples_app_window ON saas_samples (app_id, window_start);
 
+-- The same sums per hour (window_start is the hour, UTC), so a long period
+-- need not add every five-minute row. Written with saas_samples in one
+-- transaction; hours from before this table existed are filled in the
+-- background (BackfillSaaSHour), not here, where they would hold up startup.
+CREATE TABLE IF NOT EXISTS saas_hourly (
+    agent_id     TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    app_id       TEXT NOT NULL,
+    browser      TEXT NOT NULL DEFAULT '',
+    window_start TIMESTAMPTZ NOT NULL,
+    navigations  INTEGER NOT NULL DEFAULT 0,
+    ttfb_hist    INTEGER[] NOT NULL,
+    dcl_hist     INTEGER[] NOT NULL,
+    load_hist    INTEGER[] NOT NULL,
+    nav_4xx      INTEGER NOT NULL DEFAULT 0,
+    nav_5xx      INTEGER NOT NULL DEFAULT 0,
+    nav_failed   INTEGER NOT NULL DEFAULT 0,
+    requests     INTEGER NOT NULL DEFAULT 0,
+    req_4xx      INTEGER NOT NULL DEFAULT 0,
+    req_5xx      INTEGER NOT NULL DEFAULT 0,
+    req_failed   INTEGER NOT NULL DEFAULT 0,
+    js_errors    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (agent_id, app_id, browser, window_start)
+);
+CREATE INDEX IF NOT EXISTS idx_saas_hourly_window ON saas_hourly (window_start);
+CREATE INDEX IF NOT EXISTS idx_saas_hourly_app_window ON saas_hourly (app_id, window_start);
+
 CREATE TABLE IF NOT EXISTS saas_batches (
     agent_id    TEXT NOT NULL,
     batch_id    TEXT NOT NULL,
@@ -3369,6 +3415,9 @@ CREATE TABLE IF NOT EXISTS saas_score_alerts (
     lowest    INTEGER NOT NULL,
     PRIMARY KEY (app_id, site)
 );
+-- The thresholds usual, score and lowest were computed with; NULL is the
+-- defaults.
+ALTER TABLE saas_score_alerts ADD COLUMN IF NOT EXISTS scoring JSONB;
 
 -- The packaged extension the server hands browsers (one at a time).
 CREATE TABLE IF NOT EXISTS saas_extension (

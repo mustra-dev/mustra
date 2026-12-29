@@ -60,6 +60,9 @@ type aiToolCall struct {
 	ID   string
 	Name string
 	Args json.RawMessage
+	// Signature is Gemini's thoughtSignature, sent back with the call as it
+	// came: its newer models refuse a conversation that lacks it.
+	Signature string
 }
 
 type aiToolResult struct {
@@ -122,6 +125,11 @@ type aiClient struct {
 	apiKey    string
 	maxTokens int
 	http      *http.Client
+	// onText receives the model's text as it arrives. Without it every
+	// turn is asked for whole.
+	onText func(string)
+	// wholeTurns is set when the provider turned out not to stream.
+	wholeTurns bool
 }
 
 func (c *aiClient) scrub(s string) string {
@@ -131,18 +139,35 @@ func (c *aiClient) scrub(s string) string {
 	return s
 }
 
-// post sends body as JSON to url and decodes the answer into out.
+// post sends body as JSON to target and decodes the answer into out.
 func (c *aiClient) post(ctx context.Context, target string, headers map[string]string, body, out any) error {
-	raw, err := json.Marshal(body)
+	resp, err := c.do(ctx, target, headers, body, false)
 	if err != nil {
 		return err
 	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return c.refusal(resp)
+	}
+	return c.decode(resp.Body, out)
+}
+
+func (c *aiClient) do(ctx context.Context, target string, headers map[string]string, body any, stream bool) (*http.Response, error) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(raw))
 	if err != nil {
-		return fmt.Errorf("the connection's URL is not valid")
+		return nil, fmt.Errorf("the connection's URL is not valid")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	if stream {
+		req.Header.Set("Accept", "text/event-stream, application/json")
+		// A compressed stream arrives in blocks, not as it is written.
+		req.Header.Set("Accept-Encoding", "identity")
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -152,18 +177,37 @@ func (c *aiClient) post(ctx context.Context, target string, headers map[string]s
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return errors.New(c.scrub("could not reach the provider: " + err.Error()))
+		return nil, errors.New(c.scrub("could not reach the provider: " + err.Error()))
 	}
-	defer resp.Body.Close()
+	return resp, nil
+}
+
+// refusal reads an error status's answer.
+func (c *aiClient) refusal(resp *http.Response) error {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, aiMaxResponseBytes))
 	if err != nil {
-		return fmt.Errorf("reading the provider's answer: %w", err)
+		return c.readError(err)
 	}
-	if resp.StatusCode >= 300 {
-		return &aiProviderError{Status: resp.StatusCode, Message: c.scrub(providerErrorText(data)), RetryAfter: resp.Header.Get("Retry-After")}
+	return &aiProviderError{Status: resp.StatusCode, Message: c.errorText(data), RetryAfter: resp.Header.Get("Retry-After")}
+}
+
+func (c *aiClient) readError(err error) error {
+	return errors.New(c.scrub("reading the provider's answer: " + err.Error()))
+}
+
+// errorText is a provider's error message without the key. The key goes
+// before the message is cut short: a cut through it would leave part.
+func (c *aiClient) errorText(data []byte) string {
+	return providerErrorText([]byte(c.scrub(string(data))))
+}
+
+func (c *aiClient) decode(r io.Reader, out any) error {
+	data, err := io.ReadAll(io.LimitReader(r, aiMaxResponseBytes))
+	if err != nil {
+		return c.readError(err)
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("the provider's answer is not the JSON expected: %s", c.scrub(clip(string(data), 200)))
+		return fmt.Errorf("the provider's answer is not the JSON expected: %s", clip(c.scrub(string(data)), 200))
 	}
 	return nil
 }
@@ -270,8 +314,14 @@ func (c *aiClient) anthropic(ctx context.Context, system string, msgs []aiMessag
 			Output     int `json:"output_tokens"`
 		} `json:"usage"`
 	}
-	if err := c.post(ctx, base+"/v1/messages", map[string]string{"x-api-key": c.apiKey, "anthropic-version": "2023-06-01"}, body, &out); err != nil {
+	target := base + "/v1/messages"
+	streamed, err := c.send(ctx, target, map[string]string{"x-api-key": c.apiKey, "anthropic-version": "2023-06-01"}, body, &out,
+		aiStreamRequest{target: target, extra: map[string]any{"stream": true}, fold: foldAnthropic})
+	if err != nil {
 		return aiReply{}, err
+	}
+	if streamed != nil {
+		return *streamed, nil
 	}
 	var r aiReply
 	var text []string
@@ -287,6 +337,77 @@ func (c *aiClient) anthropic(ctx context.Context, system string, msgs []aiMessag
 	// Input counted apart from the cache; all of it was sent.
 	r.Usage = aiUsage{out.Usage.Input + out.Usage.CacheWrite + out.Usage.CacheRead, out.Usage.Output}
 	return r, nil
+}
+
+// foldAnthropic reads one event of a streamed message: blocks that start,
+// grow and stop, with the token counts at either end.
+func foldAnthropic(p *aiPartial, data []byte) error {
+	type usage struct {
+		Input      int `json:"input_tokens"`
+		CacheWrite int `json:"cache_creation_input_tokens"`
+		CacheRead  int `json:"cache_read_input_tokens"`
+		Output     int `json:"output_tokens"`
+	}
+	var ev struct {
+		Type    string `json:"type"`
+		Index   int    `json:"index"`
+		Message struct {
+			Usage usage `json:"usage"`
+		} `json:"message"`
+		Block struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"content_block"`
+		Delta struct {
+			Type        string `json:"type"`
+			Text        string `json:"text"`
+			PartialJSON string `json:"partial_json"`
+		} `json:"delta"`
+		Usage usage `json:"usage"`
+	}
+	if err := json.Unmarshal(data, &ev); err != nil {
+		return errors.New("the provider sent an event the assistant cannot read")
+	}
+	// The counts are running totals, and the closing event may leave out
+	// the input's.
+	count := func(u usage) {
+		if in := u.Input + u.CacheWrite + u.CacheRead; in > 0 {
+			p.usage.Input = max(p.usage.Input, in)
+		}
+		p.usage.Output = max(p.usage.Output, u.Output)
+	}
+	switch ev.Type {
+	case "message_start":
+		count(ev.Message.Usage)
+	case "content_block_start":
+		switch ev.Block.Type {
+		case "text":
+			if p.text.Len() > 0 {
+				p.addText("\n")
+			}
+			p.addText(ev.Block.Text)
+		case "tool_use":
+			p.calls = append(p.calls, &aiPartialCall{block: ev.Index, id: ev.Block.ID, name: ev.Block.Name})
+		}
+	case "content_block_delta":
+		switch ev.Delta.Type {
+		case "text_delta":
+			p.addText(ev.Delta.Text)
+		case "input_json_delta":
+			for _, call := range p.calls {
+				if call.block == ev.Index {
+					p.addArgs(call, ev.Delta.PartialJSON)
+				}
+			}
+		}
+	case "message_delta":
+		count(ev.Usage)
+	case "message_stop":
+		p.finished, p.ended = true, true
+	}
+	return nil
 }
 
 // --- OpenAI Chat Completions (and Azure, and compatible servers) ----------
@@ -373,8 +494,14 @@ func (c *aiClient) openai(ctx context.Context, system string, msgs []aiMessage, 
 			Output int `json:"completion_tokens"`
 		} `json:"usage"`
 	}
-	if err := c.post(ctx, target, headers, body, &out); err != nil {
+	// The token counts of a stream come only when asked for.
+	streamed, err := c.send(ctx, target, headers, body, &out, aiStreamRequest{target: target,
+		extra: map[string]any{"stream": true, "stream_options": map[string]any{"include_usage": true}}, fold: foldOpenAI})
+	if err != nil {
 		return aiReply{}, err
+	}
+	if streamed != nil {
+		return *streamed, nil
 	}
 	if len(out.Choices) == 0 {
 		return aiReply{}, errors.New("the provider answered with no choices")
@@ -396,6 +523,62 @@ func (c *aiClient) openai(ctx context.Context, system string, msgs []aiMessage, 
 		r.ToolCalls = append(r.ToolCalls, aiToolCall{ID: id, Name: tc.Function.Name, Args: argsObject(args)})
 	}
 	return r, nil
+}
+
+// foldOpenAI reads one chunk of a streamed completion. The token counts
+// come after the finish reason, in a chunk of their own.
+func foldOpenAI(p *aiPartial, data []byte) error {
+	var ev struct {
+		Choices []struct {
+			Delta struct {
+				Content   string `json:"content"`
+				ToolCalls []struct {
+					Index    int    `json:"index"`
+					ID       string `json:"id"`
+					Function struct {
+						Name      string `json:"name"`
+						Arguments string `json:"arguments"`
+					} `json:"function"`
+				} `json:"tool_calls"`
+			} `json:"delta"`
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+		Usage struct {
+			Input  int `json:"prompt_tokens"`
+			Output int `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(data, &ev); err != nil {
+		return errors.New("the provider sent an event the assistant cannot read")
+	}
+	if ev.Usage.Input > 0 || ev.Usage.Output > 0 {
+		p.usage = aiUsage{ev.Usage.Input, ev.Usage.Output}
+	}
+	if len(ev.Choices) == 0 {
+		return nil
+	}
+	ch := ev.Choices[0]
+	p.addText(ch.Delta.Content)
+	for _, tc := range ch.Delta.ToolCalls {
+		var call *aiPartialCall
+		for _, have := range p.calls {
+			// Some compatible servers number every call 0 and tell them
+			// apart by ID only.
+			if have.block == tc.Index && (tc.ID == "" || have.id == "" || have.id == tc.ID) {
+				call = have
+			}
+		}
+		if call == nil {
+			call = &aiPartialCall{block: tc.Index}
+			p.calls = append(p.calls, call)
+		}
+		call.id, call.name = firstNonEmpty(call.id, tc.ID), firstNonEmpty(call.name, tc.Function.Name)
+		p.addArgs(call, tc.Function.Arguments)
+	}
+	if ch.FinishReason != "" {
+		p.finished = true
+	}
+	return nil
 }
 
 // --- Google Gemini generateContent ------------------------------------------
@@ -423,6 +606,66 @@ func geminiSchema(v any) any {
 	return v
 }
 
+// geminiAnswer is a whole answer, and also each piece of a streamed one.
+type geminiAnswer struct {
+	Candidates []struct {
+		Content struct {
+			Parts []struct {
+				Text string `json:"text"`
+				// Thought marks a summary of the model's reasoning, which is
+				// not part of the answer.
+				Thought      bool   `json:"thought"`
+				Signature    string `json:"thoughtSignature"`
+				FunctionCall *struct {
+					ID   string          `json:"id"`
+					Name string          `json:"name"`
+					Args json.RawMessage `json:"args"`
+				} `json:"functionCall"`
+			} `json:"parts"`
+		} `json:"content"`
+		FinishReason string `json:"finishReason"`
+	} `json:"candidates"`
+	PromptFeedback struct {
+		BlockReason string `json:"blockReason"`
+	} `json:"promptFeedback"`
+	Usage struct {
+		Input    int `json:"promptTokenCount"`
+		Output   int `json:"candidatesTokenCount"`
+		Thoughts int `json:"thoughtsTokenCount"`
+	} `json:"usageMetadata"`
+}
+
+var errGeminiNoCandidates = errors.New("the provider answered with no candidates (the prompt may have been blocked)")
+
+func foldGemini(p *aiPartial, data []byte) error {
+	var ev geminiAnswer
+	if err := json.Unmarshal(data, &ev); err != nil {
+		return errors.New("the provider sent an event the assistant cannot read")
+	}
+	// Running totals, of which a piece may carry only some.
+	p.usage.Input = max(p.usage.Input, ev.Usage.Input)
+	p.usage.Output = max(p.usage.Output, ev.Usage.Output+ev.Usage.Thoughts)
+	if len(ev.Candidates) == 0 {
+		if ev.PromptFeedback.BlockReason != "" {
+			return errGeminiNoCandidates
+		}
+		return nil
+	}
+	for _, part := range ev.Candidates[0].Content.Parts {
+		if fc := part.FunctionCall; fc != nil {
+			call := &aiPartialCall{id: fc.ID, name: fc.Name, signature: part.Signature}
+			p.addArgs(call, string(fc.Args))
+			p.calls = append(p.calls, call)
+		} else if !part.Thought {
+			p.addText(part.Text)
+		}
+	}
+	if ev.Candidates[0].FinishReason != "" {
+		p.finished = true
+	}
+	return nil
+}
+
 func (c *aiClient) gemini(ctx context.Context, system string, msgs []aiMessage, tools []aiToolSpec) (aiReply, error) {
 	type part map[string]any
 	var contents []map[string]any
@@ -436,7 +679,11 @@ func (c *aiClient) gemini(ctx context.Context, system string, msgs []aiMessage, 
 				parts = append(parts, part{"text": m.Text})
 			}
 			for _, tc := range m.ToolCalls {
-				parts = append(parts, part{"functionCall": map[string]any{"name": tc.Name, "args": argsObject(tc.Args)}})
+				p := part{"functionCall": map[string]any{"name": tc.Name, "args": argsObject(tc.Args)}}
+				if tc.Signature != "" {
+					p["thoughtSignature"] = tc.Signature
+				}
+				parts = append(parts, p)
 			}
 			contents = append(contents, map[string]any{"role": "model", "parts": parts})
 		case "tool":
@@ -469,39 +716,26 @@ func (c *aiClient) gemini(ctx context.Context, system string, msgs []aiMessage, 
 		body["tools"] = []map[string]any{{"functionDeclarations": decls}}
 	}
 	base := strings.TrimRight(firstNonEmpty(c.baseURL, "https://generativelanguage.googleapis.com"), "/")
-	target := base + "/v1beta/models/" + url.PathEscape(c.model) + ":generateContent"
-	var out struct {
-		Candidates []struct {
-			Content struct {
-				Parts []struct {
-					Text         string `json:"text"`
-					FunctionCall *struct {
-						ID   string          `json:"id"`
-						Name string          `json:"name"`
-						Args json.RawMessage `json:"args"`
-					} `json:"functionCall"`
-				} `json:"parts"`
-			} `json:"content"`
-		} `json:"candidates"`
-		Usage struct {
-			Input    int `json:"promptTokenCount"`
-			Output   int `json:"candidatesTokenCount"`
-			Thoughts int `json:"thoughtsTokenCount"`
-		} `json:"usageMetadata"`
-	}
-	if err := c.post(ctx, target, map[string]string{"x-goog-api-key": c.apiKey}, body, &out); err != nil {
+	target := base + "/v1beta/models/" + url.PathEscape(c.model)
+	var out geminiAnswer
+	streamed, err := c.send(ctx, target+":generateContent", map[string]string{"x-goog-api-key": c.apiKey}, body, &out,
+		aiStreamRequest{target: target + ":streamGenerateContent?alt=sse", fold: foldGemini})
+	if err != nil {
 		return aiReply{}, err
 	}
+	if streamed != nil {
+		return *streamed, nil
+	}
 	if len(out.Candidates) == 0 {
-		return aiReply{}, errors.New("the provider answered with no candidates (the prompt may have been blocked)")
+		return aiReply{}, errGeminiNoCandidates
 	}
 	r := aiReply{Usage: aiUsage{out.Usage.Input, out.Usage.Output + out.Usage.Thoughts}}
 	var text []string
 	for i, p := range out.Candidates[0].Content.Parts {
 		if p.FunctionCall != nil {
 			id := firstNonEmpty(p.FunctionCall.ID, "call_"+strconv.Itoa(i))
-			r.ToolCalls = append(r.ToolCalls, aiToolCall{ID: id, Name: p.FunctionCall.Name, Args: argsObject(p.FunctionCall.Args)})
-		} else if p.Text != "" {
+			r.ToolCalls = append(r.ToolCalls, aiToolCall{ID: id, Name: p.FunctionCall.Name, Args: argsObject(p.FunctionCall.Args), Signature: p.Signature})
+		} else if p.Text != "" && !p.Thought {
 			text = append(text, p.Text)
 		}
 	}

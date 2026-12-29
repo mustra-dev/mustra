@@ -420,6 +420,23 @@ var typeDocs = map[string]typeDoc{
 			"Score": "Score is 0-100; nil when there were fewer than MinNavigations loads.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/saasmon.Scoring": {
+		Doc: "Scoring is what one app's score is computed with. Each measure earns its whole weight at or below good, nothing at or above poor, and a share in between. It is replaced whole.",
+		Fields: map[string]string{
+			"ErrorRateGood": "ErrorRateGood and ErrorRatePoor are fractions, 0-1: 0.01 is 1%.",
+			"ErrorRatePoor": "ErrorRateGood and ErrorRatePoor are fractions, 0-1: 0.01 is 1%.",
+			"JSPerNavGood":  "JSPerNavGood and JSPerNavPoor are script errors per page load, 0-100.",
+			"JSPerNavPoor":  "JSPerNavGood and JSPerNavPoor are script errors per page load, 0-100.",
+			"LoadGoodMs":    "LoadGoodMs and LoadPoorMs judge the 75th percentile of load time the same way.",
+			"LoadPoorMs":    "LoadGoodMs and LoadPoorMs judge the 75th percentile of load time the same way.",
+			"TTFBGoodMs":    "TTFBGoodMs and TTFBPoorMs judge the 75th percentile of time to first byte, in milliseconds, 1-20000; good is below poor.",
+			"TTFBPoorMs":    "TTFBGoodMs and TTFBPoorMs judge the 75th percentile of time to first byte, in milliseconds, 1-20000; good is below poor.",
+			"WeightErrors":  "The weights are percentages that add up to 100; 0 leaves a measure out of the score.",
+			"WeightJS":      "The weights are percentages that add up to 100; 0 leaves a measure out of the score.",
+			"WeightLoad":    "The weights are percentages that add up to 100; 0 leaves a measure out of the score.",
+			"WeightTTFB":    "The weights are percentages that add up to 100; 0 leaves a measure out of the score.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.BackupManifest": {
 		Doc: "BackupManifest describes an archive well enough to refuse a bad one before any of it is applied.",
 		Fields: map[string]string{
@@ -524,34 +541,56 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.aiChatRequest": {
 		Doc: "aiChatRequest is the body of POST /api/ai/chat: the conversation so far, as the page keeps it, oldest first, ending with the user's turn.",
 		Fields: map[string]string{
-			"ConnectionID": "ConnectionID picks the connection; empty means the first usable one.",
+			"ConnectionID":   "ConnectionID picks the connection; empty means the first usable one.",
+			"ConversationID": "Keep stores the question and its answer on the server for the caller: in ConversationID, or in a new conversation when that is empty. API tokens keep none, and nothing is kept while an administrator has keeping turned off.",
+			"Keep":           "Keep stores the question and its answer on the server for the caller: in ConversationID, or in a new conversation when that is empty. API tokens keep none, and nothing is kept while an administrator has keeping turned off.",
+			"Stream":         "Stream asks for the answer as it is written, as server-sent events: each one's data is a JSON object whose type is text (more of the answer, in text), tool or tool_result (a tool call starts or ended, in call), done (answer holds what the request answers without stream) or error (in error). Text before a tool call is not part of the answer. A question refused before the first event gets an ordinary error status.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.aiChatResponse": {
 		Doc: "aiChatResponse is what POST /api/ai/chat answers.",
 		Fields: map[string]string{
-			"Reply":   "Reply is the model's answer, in Markdown. The page renders it with every character escaped and no HTML passed through.",
-			"Stopped": "Stopped says why the answer is incomplete, when it is: the step limit or the time limit.",
-			"Usage":   "Usage is the tokens the provider counted for this answer, over all the calls it took. Absent when the provider does not say.",
+			"ConversationID": "ConversationID is the conversation the turn was kept in. Absent when it was not kept.",
+			"Reply":          "Reply is the model's answer, in Markdown. The page renders it with every character escaped and no HTML passed through.",
+			"Stopped":        "Stopped says why the answer is incomplete, when it is: the step limit or the time limit.",
+			"Usage":          "Usage is the tokens the provider counted for this answer, over all the calls it took. Absent when the provider does not say.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.aiConnectionView": {
 		Doc: "aiConnectionView is a connection as the API shows it: never the key, only whether one is stored.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.aiConversationResponse": {
+		Doc: "aiConversationResponse is what GET /api/ai/conversations/{id} answers.",
+		Fields: map[string]string{
+			"Messages": "Messages are oldest first. The oldest are dropped once a conversation grows past its bounds.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.aiKeptMessage": {
+		Doc: "aiKeptMessage is one message of a kept conversation: what the page showed, without what the tools read.",
+		Fields: map[string]string{
+			"Connection": "The rest is an answer's, as POST /api/ai/chat gave it.",
+			"Role":       "user | assistant",
+			"Stopped":    "The rest is an answer's, as POST /api/ai/chat gave it.",
+			"ToolCalls":  "The rest is an answer's, as POST /api/ai/chat gave it.",
+			"Usage":      "The rest is an answer's, as POST /api/ai/chat gave it.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.aiSettingsResponse": {
 		Doc: "aiSettingsResponse is what GET /api/ai/settings answers.",
 		Fields: map[string]string{
-			"Enabled":         "Enabled is the administrator's switch; the assistant also needs a connection.",
-			"Providers":       "Providers names each provider type.",
-			"SelfHostedOnly":  "SelfHostedOnly restricts the assistant to OpenAI-compatible connections, which an operator runs themselves.",
-			"VaultConfigured": "VaultConfigured says whether API keys can be stored: they are sealed with the credential encryption key.",
+			"ConversationDays": "ConversationDays is how long a conversation is kept after its last answer, for its owner only. 0 keeps none.",
+			"Enabled":          "Enabled is the administrator's switch; the assistant also needs a connection.",
+			"Providers":        "Providers names each provider type.",
+			"SelfHostedOnly":   "SelfHostedOnly restricts the assistant to OpenAI-compatible connections, which an operator runs themselves.",
+			"VaultConfigured":  "VaultConfigured says whether API keys can be stored: they are sealed with the credential encryption key.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.aiStatusResponse": {
 		Doc: "aiStatusResponse is what GET /api/ai/status answers: whether the assistant can be used, and with which connections.",
 		Fields: map[string]string{
-			"Notice": "Provider data notice, for the page to show.",
-			"Reason": "Reason says why not, when it cannot.",
+			"ConversationDays": "ConversationDays is how long the caller's conversations are kept after their last answer; 0 when they are not, as for an API token.",
+			"Notice":           "Provider data notice, for the page to show.",
+			"Reason":           "Reason says why not, when it cannot.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.aiTestResponse": {
@@ -984,6 +1023,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.deleteComputerGroupResponse": {
 		Doc: "deleteComputerGroupResponse is what DELETE /api/groups/{id} answers.",
+		Fields: map[string]string{
+			"SaaSMonitoring": "SaaSMonitoring says SaaS monitoring was limited to this group; the endpoints it held are no longer measured.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.deleteDeployDraftResponse": {
 		Doc: "deleteDeployDraftResponse is what DELETE /api/deploy/revisions/{revision} answers.",
@@ -1499,6 +1541,12 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.lifecycleRow": {
 		Fields: map[string]string{
 			"AgeFrom": "purchase, firmware",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.listAIConversationsResponse": {
+		Doc: "listAIConversationsResponse is what GET /api/ai/conversations answers.",
+		Fields: map[string]string{
+			"Conversations": "Conversations are the caller's own, last used first.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listAPITokensResponse": {
@@ -2089,7 +2137,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.patchPreviewEndpoint": {
 		Doc: "patchPreviewEndpoint is an entry of what POST /api/patches/deploy/preview answers.",
 		Fields: map[string]string{
-			"Only": "Only lists the pending updates the run would install when the request names only_packages; empty there means nothing to install.",
+			"Drivers":        "Drivers and FeatureUpdates are how many of the updates the run would install are Windows drivers and Windows feature updates.",
+			"FeatureUpdates": "Drivers and FeatureUpdates are how many of the updates the run would install are Windows drivers and Windows feature updates.",
+			"Only":           "Only lists the pending updates the run would install when the request names only_packages; empty there means nothing to install.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.patchRescanResponse": {
@@ -2204,6 +2254,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.putAISettingsRequest": {
 		Doc: "putAISettingsRequest is the body of PUT /api/ai/settings.",
+		Fields: map[string]string{
+			"ConversationDays": "ConversationDays is how many days conversations are kept, up to 365; left out, it stays as it is. 0 keeps none, and deletes everybody's.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.putAgentTrustRequest": {
 		Doc: "putAgentTrustRequest is the body of PUT /api/agent-trust. A field left out keeps its current value.",
@@ -2362,6 +2415,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.removeUnusedSoftwareResponse": {
 		Doc: "removeUnusedSoftwareResponse is what POST /api/software-inventory/product/{key}/remove-unused answers with dry_run: the endpoints it would remove the package from.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.renameAIConversationRequest": {
+		Doc: "renameAIConversationRequest is the body of PUT /api/ai/conversations/{id}.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.replacementEndpoint": {
 		Doc: "replacementEndpoint is one side of a device replacement.",
@@ -2550,6 +2606,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Domains": "Domains belong to the app with their subdomains: slack.com covers app.slack.com. Each may belong to only one app.",
 			"ID":      "ID is chosen on creation (lower-case letters, digits, - and _), or derived from the name when empty; it cannot change.",
+			"Scoring": "Scoring replaces the app's score thresholds and weights, whole. Left out, a new app gets the defaults and an existing one keeps its own. Past periods are scored with it too: scores are computed when read.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saasAppScore": {
@@ -2557,16 +2614,26 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.saasAppsResponse": {
 		Doc: "saasAppsResponse is what GET /api/saas/apps answers.",
+		Fields: map[string]string{
+			"DefaultScoring": "DefaultScoring is what an app without thresholds of its own is scored with.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saasEndpointScore": {
 		Doc: "saasEndpointScore is one endpoint's row in an app's drill-down.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.saasGroup": {
+		Doc: "saasGroup is a computer group monitoring is limited to.",
+		Fields: map[string]string{
+			"Deleted": "Deleted means the group no longer exists. It has no members, so it covers no endpoint until it is replaced.",
+			"Name":    "Name is empty when the group was deleted.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saasOverviewResponse": {
 		Doc: "saasOverviewResponse is what GET /api/saas/overview answers.",
 		Fields: map[string]string{
 			"Apps":      "Apps, worst score first; apps without enough data last.",
 			"Endpoints": "Endpoints is how many endpoints reported in the period.",
-			"Fleet":     "Fleet is every app's page loads together.",
+			"Fleet":     "Fleet is every app's page loads together, scored with the default thresholds: apps' own do not apply to a mix of apps.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saasPolicies": {
@@ -2580,10 +2647,11 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.saasSettings": {
 		Doc: "saasSettings is GET/PUT /api/saas/settings's configuration.",
 		Fields: map[string]string{
-			"Enabled":       "Enabled turns monitoring on for every endpoint whose browser has the extension.",
+			"Enabled":       "Enabled turns monitoring on for every endpoint whose browser has the extension, or those in GroupIDs.",
 			"ExtensionID":   "ExtensionID is the extension's ID when it is not the uploaded package's: one packed and hosted elsewhere. An uploaded package's ID wins.",
+			"GroupIDs":      "GroupIDs limits monitoring to these computer groups; empty means every endpoint. A group deleted since stays in the list and has no members, so losing a group never widens monitoring. Left out of a PUT, it keeps its current value; a group ID that is neither known nor already in the list is refused.",
 			"MinPageLoads":  "MinPageLoads is how many page loads the last hour needs, from at least two endpoints, to be judged at all, 10-100000; default 30.",
-			"RetentionDays": "RetentionDays is how long five-minute aggregates are kept, 1-365; default 30.",
+			"RetentionDays": "RetentionDays is how long measurements are kept, 1-365; default 30.",
 			"ScoreAlerts":   "ScoreAlerts tells you when an app's score falls, across the fleet or at one site; on unless turned off. Left out of a PUT, this and the two below keep their current values.",
 			"ScoreDrop":     "ScoreDrop is how many points below its score over the week before counts as fallen, 5-80; default 20. It clears after winning half back.",
 		},
@@ -2595,6 +2663,8 @@ var typeDocs = map[string]typeDoc{
 			"EffectiveExtensionID": "EffectiveExtensionID is the ID agents admit: the package's, else the configured one.",
 			"Endpoints":            "Endpoints is how many endpoints have reported within retention.",
 			"Extension":            "Extension is the uploaded package, null when none is.",
+			"GroupDeleted":         "GroupDeleted says a chosen group was deleted: the endpoints it held are no longer measured.",
+			"Groups":               "Groups describes settings.group_ids.",
 			"Policies":             "Policies are filled when both the ID and the update URL are known.",
 			"UpdateURL":            "UpdateURL is the update manifest browsers are pointed at; empty until the console's public URL is set.",
 		},
@@ -3446,6 +3516,12 @@ var typeDocs = map[string]typeDoc{
 			"Provider": "anthropic | openai | azure_openai | gemini | openai_compatible",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/store.AIConversation": {
+		Doc: "AIConversation is a kept conversation with the assistant, without its messages.",
+		Fields: map[string]string{
+			"UpdatedAt": "UpdatedAt is when its last answer was kept.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/store.APIToken": {
 		Doc: "APIToken is one programmatic-access credential — see schema.sql's api_tokens table. The secret itself is never stored, only its hash, so nothing here can be used to reconstruct a working token.",
 		Fields: map[string]string{
@@ -3643,7 +3719,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Kind":   "Kind is group, attribute, request, lifecycle_state or retire.",
 			"Name":   "Name is the group, attribute or package, or the state set.",
-			"Status": "Status is pending, done, kept (the new endpoint had it already), nothing (the old endpoint had none), skipped (the job did not complete), refused (outside the requester's rights) or failed.",
+			"Status": "Status is pending, done, kept (the new endpoint had it already), nothing (the old endpoint had none), skipped (the job did not complete), refused (outside the requester's rights), waiting (the old endpoint was still online and is retired once it has been offline for 24 hours) or failed.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.DeviceReplacementOptions": {
@@ -4027,6 +4103,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "SaaSApp is one app of the library.",
 		Fields: map[string]string{
 			"Builtin": "Builtin marks an app the server seeded; it can be edited and deleted like any other.",
+			"Scoring": "Scoring is the thresholds and weights the app is scored with.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.SaaSExtension": {

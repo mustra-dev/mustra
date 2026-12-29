@@ -53,14 +53,26 @@ type saasScopeScore struct {
 	Endpoints int
 }
 
-// saasScopeScores scores every app in a period, fleet-wide and per site.
-// Endpoints with no site count toward the fleet only.
-func (s *Server) saasScopeScores(ctx context.Context, since, until time.Time) (map[saasScope]saasScopeScore, error) {
-	rows, err := s.store.SaaSRollup(ctx, store.SaaSRollupQuery{Since: since, Until: until, GroupBy: store.SaaSByAppSite})
+// saasScopeSums is what a scope measured, before any thresholds are applied:
+// the usual sums are kept for an hour, and an app's thresholds may change
+// meanwhile.
+type saasScopeSums struct {
+	saasmon.Totals
+	Endpoints int
+}
+
+func (t saasScopeSums) score(sc saasmon.Scoring) saasScopeScore {
+	return saasScopeScore{saasmon.Compute(t.Totals, sc), t.Endpoints}
+}
+
+// saasScopeTotals sums every app (or one) in a period, fleet-wide and per
+// site. Endpoints with no site count toward the fleet only.
+func (s *Server) saasScopeTotals(ctx context.Context, app string, since, until time.Time) (map[saasScope]saasScopeSums, error) {
+	rows, err := s.store.SaaSRollup(ctx, store.SaaSRollupQuery{Since: since, Until: until, AppID: app, GroupBy: store.SaaSByAppSite})
 	if err != nil {
 		return nil, err
 	}
-	out := map[saasScope]saasScopeScore{}
+	out := map[saasScope]saasScopeSums{}
 	fleet := map[string]*saasmon.Totals{}
 	endpoints := map[string]int{}
 	for _, r := range rows {
@@ -70,11 +82,11 @@ func (s *Server) saasScopeScores(ctx context.Context, since, until time.Time) (m
 		addTotals(fleet[r.Key], r.Totals)
 		endpoints[r.Key] += r.Endpoints // an endpoint is at one site
 		if r.Site != "" {
-			out[saasScope{r.Key, r.Site}] = saasScopeScore{saasmon.Compute(r.Totals), r.Endpoints}
+			out[saasScope{r.Key, r.Site}] = saasScopeSums{r.Totals, r.Endpoints}
 		}
 	}
 	for app, t := range fleet {
-		out[saasScope{App: app}] = saasScopeScore{saasmon.Compute(*t), endpoints[app]}
+		out[saasScope{App: app}] = saasScopeSums{*t, endpoints[app]}
 	}
 	return out, nil
 }
@@ -115,7 +127,7 @@ func judgeSaaSScore(now saasScopeScore, usual *saasScopeScore, open *store.SaaSS
 func (s *Server) saasAlertLoop(ctx context.Context) {
 	ticker := time.NewTicker(saasAlertEvery)
 	defer ticker.Stop()
-	var usual map[saasScope]saasScopeScore
+	var usual map[saasScope]saasScopeSums
 	var usualAt time.Time
 	for {
 		select {
@@ -126,7 +138,7 @@ func (s *Server) saasAlertLoop(ctx context.Context) {
 		now := time.Now()
 		t := s.saasSettings(ctx)
 		if t.Enabled && *t.ScoreAlerts && now.Sub(usualAt) >= saasAlertBaselineEvery {
-			fresh, err := s.saasScopeScores(ctx, now.Add(-saasAlertBaseline), now.Add(-saasAlertWindow))
+			fresh, err := s.saasScopeTotals(ctx, "", now.Add(-saasAlertBaseline), now.Add(-saasAlertWindow))
 			if err != nil {
 				s.logger.Warn("SaaS score alerts: could not read the usual scores", "error", err)
 				continue
@@ -141,7 +153,7 @@ func (s *Server) saasAlertLoop(ctx context.Context) {
 
 // checkSaaSScores is one pass: it opens and closes alerts, and tells people
 // once about each.
-func (s *Server) checkSaaSScores(ctx context.Context, now time.Time, usual map[saasScope]saasScopeScore) error {
+func (s *Server) checkSaaSScores(ctx context.Context, now time.Time, usual map[saasScope]saasScopeSums) error {
 	alerts, err := s.store.ListSaaSScoreAlerts(ctx)
 	if err != nil {
 		return err
@@ -159,9 +171,21 @@ func (s *Server) checkSaaSScores(ctx context.Context, now time.Time, usual map[s
 	if err != nil {
 		return err
 	}
-	scores, err := s.saasScopeScores(ctx, now.Add(-saasAlertWindow), now)
+	sums, err := s.saasScopeTotals(ctx, "", now.Add(-saasAlertWindow), now)
 	if err != nil {
 		return err
+	}
+	byID := map[string]store.SaaSApp{}
+	for _, a := range apps {
+		byID[a.ID] = a
+	}
+	// Both sides of every comparison use the app's thresholds as they are
+	// now, so changing them moves the two together.
+	scores := map[saasScope]saasScopeScore{}
+	for scope, t := range sums {
+		if a, ok := byID[scope.App]; ok {
+			scores[scope] = t.score(a.Scoring)
+		}
 	}
 	open := map[saasScope]*store.SaaSScoreAlert{}
 	for i, a := range alerts {
@@ -173,6 +197,22 @@ func (s *Server) checkSaaSScores(ctx context.Context, now time.Time, usual map[s
 	}
 
 	for scope, a := range open {
+		if sc := byID[a.AppID].Scoring; byID[a.AppID].ID != "" && a.Scoring != sc {
+			still, err := s.rescoreSaaSAlert(ctx, a, sc, t.ScoreDrop)
+			if err != nil {
+				return err
+			}
+			if !still {
+				// Not a recovery, so nobody is told of one.
+				if err := s.store.CloseSaaSScoreAlert(ctx, a.AppID, a.Site); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := s.store.UpdateSaaSScoreAlert(ctx, *a); err != nil {
+				return err
+			}
+		}
 		score := scores[scope]
 		verdict := judgeSaaSScore(score, nil, a, t.ScoreDrop, t.MinPageLoads)
 		switch {
@@ -202,9 +242,15 @@ func (s *Server) checkSaaSScores(ctx context.Context, now time.Time, usual map[s
 		if open[scope] != nil {
 			continue
 		}
+		// An hour partly from before the app's thresholds changed is not
+		// judged: stricter ones would make a fall of what was fine then.
+		if at := byID[scope.App].ScoringChangedAt; at != nil && now.Sub(*at) < saasAlertWindow {
+			continue
+		}
 		var before *saasScopeScore
 		if u, ok := usual[scope]; ok {
-			before = &u
+			b := u.score(byID[scope.App].Scoring)
+			before = &b
 		}
 		if judgeSaaSScore(score, before, nil, t.ScoreDrop, t.MinPageLoads) == saasFell {
 			fell[scope.App] = append(fell[scope.App], scope)
@@ -227,8 +273,9 @@ func (s *Server) checkSaaSScores(ctx context.Context, now time.Time, usual map[s
 			scopes = scopes[:1]
 		}
 		for _, sc := range scopes {
-			score, before := scores[sc], *usual[sc].Score
-			a := store.SaaSScoreAlert{AppID: app, Site: sc.Site, OpenedAt: now, JudgedAt: now, Usual: before, Score: *score.Score, Lowest: *score.Score}
+			scoring := byID[app].Scoring
+			score, before := scores[sc], *usual[sc].score(scoring).Score
+			a := store.SaaSScoreAlert{AppID: app, Site: sc.Site, OpenedAt: now, JudgedAt: now, Usual: before, Score: *score.Score, Lowest: *score.Score, Scoring: scoring}
 			opened, err := s.store.OpenSaaSScoreAlert(ctx, a)
 			if err != nil {
 				return err
@@ -246,6 +293,29 @@ func (s *Server) checkSaaSScores(ctx context.Context, now time.Time, usual map[s
 		}
 	}
 	return nil
+}
+
+// rescoreSaaSAlert restates an open alert in the app's new thresholds, from
+// what was measured before and when it opened; otherwise the score now would
+// be compared with one on another scale, and changing thresholds could
+// announce a recovery. It reports false when, by the new thresholds, there
+// was no fall, or the measurements are gone.
+func (s *Server) rescoreSaaSAlert(ctx context.Context, a *store.SaaSScoreAlert, sc saasmon.Scoring, drop int) (bool, error) {
+	scope, fell := saasScope{a.AppID, a.Site}, a.OpenedAt.Add(-saasAlertWindow)
+	before, err := s.saasScopeTotals(ctx, a.AppID, a.OpenedAt.Add(-saasAlertBaseline), fell)
+	if err != nil {
+		return false, err
+	}
+	after, err := s.saasScopeTotals(ctx, a.AppID, fell, a.OpenedAt)
+	if err != nil {
+		return false, err
+	}
+	usual, low := before[scope].score(sc).Score, after[scope].score(sc).Score
+	if usual == nil || low == nil || *low >= *usual-drop/2 {
+		return false, nil
+	}
+	a.Usual, a.Score, a.Lowest, a.Scoring = *usual, *low, *low, sc
+	return true, nil
 }
 
 func saasWhere(site string) string {

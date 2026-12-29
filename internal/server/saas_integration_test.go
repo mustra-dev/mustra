@@ -11,10 +11,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mustra-dev/mustra/internal/groups"
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/saasmon"
@@ -253,7 +255,220 @@ func TestSaaSExtensionUploadAndUpdateManifest(t *testing.T) {
 	}
 	// The package's ID is what agents admit.
 	setSaaS(t, st, saasSettings{Enabled: true, ExtensionID: strings.Repeat("b", 32)})
-	if cfg := s.saasConfigFor(ctx); cfg.ExtensionID != meta.ExtensionID {
+	if cfg := s.saasConfigFor(ctx, "agt-none"); cfg.ExtensionID != meta.ExtensionID {
 		t.Fatalf("agents admit %q, want the package's %q", cfg.ExtensionID, meta.ExtensionID)
+	}
+}
+
+func putSaaSSettings(t *testing.T, s *Server, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	ctx := auth.WithUser(context.Background(), &store.User{ID: "usr-saas", Username: "saas-admin", IsAdmin: true})
+	w := httptest.NewRecorder()
+	s.handlePutSaaSSettings(w, httptest.NewRequest("PUT", "/api/saas/settings", strings.NewReader(body)).WithContext(ctx))
+	return w
+}
+
+// Monitoring limited to computer groups measures their endpoints only:
+// others are told what they would be with monitoring off, and what they
+// send anyway is not stored. Deleting the groups measures nobody.
+func TestSaaSLimitedToGroups(t *testing.T) {
+	s, st, in, app := saasFixture(t)
+	ctx := context.Background()
+	out := idgen.New("agt-")
+	if err := st.UpsertOnRegister(ctx, out, proto.AgentInfo{Hostname: "saas-" + out, OS: "linux"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteAgent(context.Background(), out) })
+	members := store.ComputerGroup{ID: idgen.New("cgrp-"), Name: "listed-" + app, Kind: "static", MemberIDs: []string{in}}
+	rules := store.ComputerGroup{ID: idgen.New("cgrp-"), Name: "ruled-" + app, Kind: "dynamic", MatchMode: "all",
+		Rules: []groups.Rule{{Field: "hostname", Op: groups.OpEquals, Value: "saas-" + in}}}
+	for _, g := range []store.ComputerGroup{members, rules} {
+		if _, err := st.UpsertComputerGroup(ctx, g); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _, _ = st.DeleteComputerGroupAndOrphans(context.Background(), g.ID) })
+	}
+	config := func(agent string) string {
+		t.Helper()
+		raw, _ := json.Marshal(s.handleSelfService(ctx, agent, proto.SelfServiceRequest{Action: "saas_config"}))
+		return string(raw)
+	}
+	at := time.Now().UTC().Truncate(5 * time.Minute).Add(-30 * time.Minute)
+	stored := func(agent string) bool {
+		t.Helper()
+		sum := func() (n int64) {
+			rows, err := st.SaaSRollup(ctx, store.SaaSRollupQuery{Since: at.Add(-time.Hour), Until: at.Add(time.Hour), AppID: app, AgentID: agent, GroupBy: store.SaaSByAgent})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range rows {
+				n += r.Totals.Navigations
+			}
+			return n
+		}
+		before := sum()
+		if err := s.recordSaaSReport(ctx, saasSnapshot(t, agent, idgen.New("b-"), agg(app, at, 5, 2)), at); err != nil {
+			t.Fatal(err)
+		}
+		return sum() > before
+	}
+	setSaaS(t, st, saasSettings{})
+	off := config(out)
+	view := func(body string) saasSettingsResponse {
+		t.Helper()
+		w := putSaaSSettings(t, s, body)
+		var v saasSettingsResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &v); w.Code != 200 || err != nil {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body.String())
+		}
+		return v
+	}
+
+	// No groups: every endpoint, as before.
+	if v := view(`{"enabled":true}`); len(v.Groups) != 0 || v.Settings.GroupIDs == nil || config(in) == off || config(out) == off || !stored(out) {
+		t.Fatalf("without groups every endpoint is measured: %+v", v)
+	}
+	for _, g := range []store.ComputerGroup{members, rules} {
+		v := view(`{"enabled":true,"group_ids":["` + g.ID + `"]}`)
+		if len(v.Groups) != 1 || v.Groups[0].Name != g.Name || v.GroupDeleted {
+			t.Fatalf("%s: %+v", g.Kind, v.Groups)
+		}
+		if config(in) == off || !stored(in) {
+			t.Errorf("%s: a member is not measured", g.Kind)
+		}
+		if got := config(out); got != off || stored(out) {
+			t.Errorf("%s: an endpoint outside the group is measured, or can tell: %s", g.Kind, got)
+		}
+		if config("agt-unknown") != off {
+			t.Errorf("%s: an endpoint nobody knows is measured", g.Kind)
+		}
+	}
+	// A client from before groups existed saves something else: kept.
+	if v := view(`{"enabled":true,"retention_days":20}`); len(v.Groups) != 1 {
+		t.Fatalf("an older client's save dropped the groups: %+v", v)
+	}
+	if w := putSaaSSettings(t, s, `{"enabled":true,"group_ids":["cgrp-nope"]}`); w.Code != 400 {
+		t.Fatalf("an unknown group: %d", w.Code)
+	}
+
+	// Both groups are deleted, through the API so the cached members go too.
+	view(`{"enabled":true,"group_ids":["` + members.ID + `","` + rules.ID + `"]}`)
+	for i, g := range []store.ComputerGroup{members, rules} {
+		r := httptest.NewRequest("DELETE", "/api/groups/"+g.ID, nil)
+		r.SetPathValue("id", g.ID)
+		w := httptest.NewRecorder()
+		s.auth = auth.New(ctx, st, nil, false, slog.Default())
+		s.handleDeleteComputerGroup(w, r.WithContext(auth.WithUser(ctx, &store.User{ID: "usr-saas", Username: "saas-admin", IsAdmin: true})))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"saas_monitoring":true`) {
+			t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+		}
+		if measured := config(in) != off; measured != (i == 0) {
+			t.Fatalf("after deleting %d group(s), a member measured: %v", i+1, measured)
+		}
+	}
+	if config(out) != off || stored(in) || stored(out) {
+		t.Fatal("deleting every chosen group widened monitoring")
+	}
+	var v saasSettingsResponse
+	getJSONFrom(t, s.handleGetSaaSSettings, "/api/saas/settings", nil, &v)
+	if !v.GroupDeleted || len(v.Groups) != 2 || !v.Groups[0].Deleted || !v.Groups[1].Deleted {
+		t.Fatalf("Setup does not show the deleted groups: %+v", v.Groups)
+	}
+	// Sending back what was read changes nothing; only an empty list chooses
+	// every endpoint.
+	raw, _ := json.Marshal(v.Settings)
+	if v := view(string(raw)); !v.GroupDeleted || config(out) != off {
+		t.Fatalf("saving the settings as read widened monitoring: %+v", v)
+	}
+	if v := view(`{"enabled":true,"group_ids":[]}`); v.GroupDeleted || config(out) == off {
+		t.Fatalf("every endpoint was chosen: %+v", v)
+	}
+}
+
+// Whatever cannot be read, nobody is measured because of it.
+func TestSaaSScopeFailsClosed(t *testing.T) {
+	s, st, agent, app := saasFixture(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Truncate(5 * time.Minute).Add(-30 * time.Minute)
+	refused := func(what string, ctx context.Context) {
+		t.Helper()
+		if cfg := s.saasConfigFor(ctx, agent); cfg.Enabled || len(cfg.Apps) != 0 || cfg.ExtensionID != "" {
+			t.Errorf("%s: measured: %+v", what, cfg)
+		}
+		if err := s.recordSaaSReport(ctx, saasSnapshot(t, agent, idgen.New("b-"), agg(app, at, 5, 2)), at); err == nil {
+			t.Errorf("%s: the report was neither stored nor kept for another try", what)
+		}
+	}
+	setSaaS(t, st, saasSettings{Enabled: true, GroupIDs: []string{"cgrp-any"}})
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	refused("the database does not answer", gone)
+	if ok, err := s.saasMeasures(gone, saasSettings{Enabled: true, GroupIDs: []string{"cgrp-any"}}, agent); ok || err == nil {
+		t.Errorf("groups that cannot be read: %v %v", ok, err)
+	}
+	// Read as far as "enabled", the groups after it would be lost.
+	if err := st.SetSetting(ctx, settingSaaS, `{"enabled":true,"group_ids":"cgrp-any"}`, "test"); err != nil {
+		t.Fatal(err)
+	}
+	refused("settings that do not parse", ctx)
+	if w := putSaaSSettings(t, s, `{"enabled":true}`); w.Code != 500 {
+		t.Errorf("saved over groups it could not read: %d", w.Code)
+	}
+}
+
+func TestSaaSAppScoringAPI(t *testing.T) {
+	s, st, agent, app := saasFixture(t)
+	ctx := auth.WithUser(context.Background(), &store.User{ID: "usr-saas", Username: "saas-admin", IsAdmin: true})
+	setSaaS(t, st, saasSettings{Enabled: true})
+	at := time.Now().UTC().Truncate(5 * time.Minute).Add(-30 * time.Minute)
+	// p75 in the 1000-1500 ms bucket.
+	if err := s.recordSaaSReport(ctx, saasSnapshot(t, agent, "sc-"+app, agg(app, at, 100, 6)), at); err != nil {
+		t.Fatal(err)
+	}
+	put := func(scoring string) (int, store.SaaSApp) {
+		t.Helper()
+		body := `{"name":"Tuned","domains":["` + app + `.example"]` + scoring + `}`
+		r := httptest.NewRequest("PUT", "/api/saas/apps/"+app, strings.NewReader(body)).WithContext(ctx)
+		r.SetPathValue("id", app)
+		w := httptest.NewRecorder()
+		s.handleUpdateSaaSApp(w, r)
+		var a store.SaaSApp
+		_ = json.Unmarshal(w.Body.Bytes(), &a)
+		return w.Code, a
+	}
+	scores := func() (out []int) {
+		t.Helper()
+		var ov saasOverviewResponse
+		var eps saasAppEndpointsResponse
+		var tr saasTrendResponse
+		id := map[string]string{"id": app}
+		getJSONFrom(t, s.handleSaaSOverview, "/x", nil, &ov)
+		getJSONFrom(t, s.handleSaaSAppEndpoints, "/x", id, &eps)
+		getJSONFrom(t, s.handleSaaSAppTrend, "/x", id, &tr)
+		for _, a := range ov.Apps {
+			if a.AppID == app {
+				out = append(out, *a.Score)
+			}
+		}
+		return append(out, *eps.Fleet.Score, *eps.Endpoints[0].Score, *tr.Points[0].Score)
+	}
+	if got := scores(); !slices.Equal(got, []int{83, 83, 83, 83}) {
+		t.Fatalf("defaults: %v", got)
+	}
+	strict := `,"scoring":{"ttfb_good_ms":100,"ttfb_poor_ms":1000,"load_good_ms":100,"load_poor_ms":1000,"error_rate_good":0.01,"error_rate_poor":0.1,
+		"js_errors_good":1,"js_errors_poor":5,"weight_ttfb":50,"weight_load":30,"weight_errors":10,"weight_js_errors":10}`
+	if code, a := put(strict); code != 200 || a.Scoring.WeightTTFB != 50 {
+		t.Fatalf("%d %+v", code, a)
+	}
+	if got := scores(); !slices.Equal(got, []int{20, 20, 20, 20}) {
+		t.Fatalf("the app's own thresholds are not used everywhere: %v", got)
+	}
+	if code, a := put(""); code != 200 || a.Scoring.WeightTTFB != 50 {
+		t.Fatalf("an older client's save reset the thresholds: %d %+v", code, a)
+	}
+	for _, bad := range []string{`,"scoring":{}`, strings.Replace(strict, `"weight_ttfb":50`, `"weight_ttfb":51`, 1), strings.Replace(strict, `"load_poor_ms":1000`, `"load_poor_ms":50`, 1)} {
+		if code, _ := put(bad); code != 400 {
+			t.Errorf("%s: %d, want 400", bad, code)
+		}
 	}
 }

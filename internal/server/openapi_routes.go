@@ -258,7 +258,11 @@ var routeDocs = map[string]routeDoc{
 	"DELETE /api/ai/connections/{id}":    {Status: 204, Errors: []int{404, 500, 503}},
 	"POST /api/ai/connections/{id}/test": {NoBody: true, Resp: aiTestResponse{}, Errors: []int{404, 500}},
 	"GET /api/ai/status":                 {Resp: aiStatusResponse{}, Errors: []int{500}},
-	"POST /api/ai/chat":                  {Body: aiChatRequest{}, Resp: aiChatResponse{}, Errors: []int{400, 409, 429, 500, 502}},
+	"POST /api/ai/chat":                  {Body: aiChatRequest{}, Resp: aiChatResponse{}, Content: "text/event-stream", Errors: []int{400, 403, 404, 409, 429, 500, 502}},
+	"GET /api/ai/conversations":          {Resp: listAIConversationsResponse{}, Errors: []int{500}},
+	"GET /api/ai/conversations/{id}":     {Resp: aiConversationResponse{}, Errors: []int{403, 404, 500}},
+	"PUT /api/ai/conversations/{id}":     {Body: renameAIConversationRequest{}, Status: 204, Errors: []int{400, 404, 500}},
+	"DELETE /api/ai/conversations/{id}":  {Status: 204, Errors: []int{404, 500}},
 
 	// certificates
 	"GET /api/certificates":                                {Resp: certificatesResponse{}, Errors: []int{500}},

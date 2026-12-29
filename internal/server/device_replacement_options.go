@@ -27,6 +27,17 @@ const (
 	replDone    = "done"
 	replKept    = "kept"
 	replNothing = "nothing"
+	replWaiting = "waiting"
+)
+
+const (
+	// retireQuietFor is how long an old endpoint that was still online has
+	// to be silent before it is retired: long enough that a laptop asleep
+	// overnight is not taken for one that was put away.
+	retireQuietFor = 24 * time.Hour
+	// retireWaitLimit is when waiting for that ends; an endpoint in use a
+	// month later was given to somebody else.
+	retireWaitLimit = 30 * 24 * time.Hour
 )
 
 // lifecycleStateAttribute is the attribute old_lifecycle_state sets.
@@ -299,17 +310,8 @@ func (s *Server) settleOldEndpoint(job store.DeviceReplacement, status string) [
 		return all(replFailed, job.OldHostname+" is no longer in the inventory")
 	}
 	oldA := agents[i]
-	rctx, err := s.replacementRequester(ctx, job)
-	if err != nil {
-		return all(replRefused, err.Error())
-	}
-	if may, err := s.auth.HasPermission(rctx, auth.CurrentUser(rctx), auth.PermDeployManage); err != nil {
-		return all(replFailed, err.Error())
-	} else if !may {
-		return all(replRefused, job.RequestedBy+" no longer has the "+auth.PermDeployManage+" permission")
-	}
-	if err := s.checkReplacementOptions(rctx, store.DeviceReplacementOptions{RetireOld: o.RetireOld, OldLifecycleState: o.OldLifecycleState}, oldA); err != nil {
-		return all(replRefused, err.Error())
+	if status, detail := s.mayTouchOld(ctx, job, oldA, store.DeviceReplacementOptions{RetireOld: o.RetireOld, OldLifecycleState: o.OldLifecycleState}); status != "" {
+		return all(status, detail)
 	}
 	var out []replResult
 	if o.OldLifecycleState != "" {
@@ -327,24 +329,117 @@ func (s *Server) settleOldEndpoint(job store.DeviceReplacement, status string) [
 		out = append(out, r)
 	}
 	if o.RetireOld {
-		r := replResult{Kind: "retire", Name: job.OldHostname, Status: replDone}
-		reason := "replaced by " + job.NewHostname
-		if !oldA.Managed {
-			r.Status, r.Detail = replKept, "Already retired"
-		} else if err := s.store.SetAgentManaged(ctx, job.OldAgentID, false, reason); err != nil {
-			r.Status, r.Detail = replFailed, err.Error()
+		if oldA.Managed && oldA.Online {
+			// Any endpoint that reports is managed again, so retiring this
+			// one now would last until its next heartbeat.
+			out = append(out, replResult{Kind: "retire", Name: job.OldHostname, Status: replWaiting,
+				Detail: "It is still online; it is retired once it has been offline for 24 hours. Turn it off or remove its agent"})
 		} else {
-			s.audit(ctx, auditEvent{Action: "asset.retire", Actor: job.RequestedBy, AgentID: job.OldAgentID, Target: job.OldHostname, Severity: "notice",
-				Detail: map[string]any{"reason": reason, "replacement_id": job.ID}})
-			s.refreshAgentHub(ctx)
-			if oldA.Online {
-				// Any endpoint that reports is managed again.
-				r.Detail = "It is still online and returns to management when it next reports; turn it off or remove its agent"
-			}
+			out = append(out, s.retireReplaced(ctx, job, oldA))
 		}
-		out = append(out, r)
 	}
 	return out
+}
+
+// mayTouchOld checks that whoever started the job may, today, still do what
+// o says to the old endpoint. The status is "" when they may.
+func (s *Server) mayTouchOld(ctx context.Context, job store.DeviceReplacement, oldA store.AgentRecord, o store.DeviceReplacementOptions) (status, detail string) {
+	rctx, err := s.replacementRequester(ctx, job)
+	if err != nil {
+		return replRefused, err.Error()
+	}
+	if may, err := s.auth.HasPermission(rctx, auth.CurrentUser(rctx), auth.PermDeployManage); err != nil {
+		return replFailed, err.Error()
+	} else if !may {
+		return replRefused, job.RequestedBy + " no longer has the " + auth.PermDeployManage + " permission"
+	}
+	if err := s.checkReplacementOptions(rctx, o, oldA); err != nil {
+		return replRefused, err.Error()
+	}
+	return "", ""
+}
+
+// retireReplaced retires the old endpoint of a job.
+func (s *Server) retireReplaced(ctx context.Context, job store.DeviceReplacement, oldA store.AgentRecord) replResult {
+	r := replResult{Kind: "retire", Name: job.OldHostname, Status: replDone}
+	reason := "replaced by " + job.NewHostname
+	if !oldA.Managed {
+		r.Status, r.Detail = replKept, "Already retired"
+	} else if err := s.store.SetAgentManaged(ctx, job.OldAgentID, false, reason); err != nil {
+		r.Status, r.Detail = replFailed, err.Error()
+	} else {
+		s.audit(ctx, auditEvent{Action: "asset.retire", Actor: job.RequestedBy, AgentID: job.OldAgentID, Target: job.OldHostname, Severity: "notice",
+			Detail: map[string]any{"reason": reason, "replacement_id": job.ID}})
+		s.refreshAgentHub(ctx)
+	}
+	return r
+}
+
+// retireDue decides about an old endpoint that was still online when its job
+// finished: due once it has been silent long enough, expired when it is
+// still reporting after the limit.
+func retireDue(now, finished time.Time, heartbeat *time.Time) (due, expired bool) {
+	heard := finished
+	if heartbeat != nil && heartbeat.After(heard) {
+		heard = *heartbeat
+	}
+	due = now.Sub(heard) >= retireQuietFor
+	return due, !due && now.Sub(finished) >= retireWaitLimit
+}
+
+// retireWaiting retires the old endpoints that were still online when their
+// job completed and have been silent since.
+func (s *Server) retireWaiting(ctx context.Context, now time.Time) {
+	jobs, err := s.store.DeviceReplacementsAwaitingRetire(ctx)
+	if err != nil {
+		s.logger.Warn("listing replaced endpoints to retire failed", "error", err)
+		return
+	}
+	if len(jobs) == 0 {
+		return
+	}
+	agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	if err != nil {
+		s.logger.Warn("listing endpoints for retirement failed", "error", err)
+		return
+	}
+	for _, job := range jobs {
+		if job.FinishedAt == nil {
+			continue
+		}
+		var r replResult
+		i := slices.IndexFunc(agents, func(a store.AgentRecord) bool { return a.AgentID == job.OldAgentID })
+		switch {
+		case i < 0:
+			r = replResult{Status: replKept, Detail: "It is no longer in the inventory"}
+		case !agents[i].Managed:
+			r = replResult{Status: replKept, Detail: "Already retired"}
+		default:
+			due, expired := retireDue(now, *job.FinishedAt, agents[i].LastHeartbeat)
+			if !due && !expired {
+				continue
+			}
+			if expired {
+				r = replResult{Status: replSkipped, Detail: "It was still in use 30 days later, so it was left managed"}
+			} else if status, detail := s.mayTouchOld(ctx, job, agents[i], store.DeviceReplacementOptions{RetireOld: true}); status == replFailed {
+				s.logger.Warn("checking who may retire a replaced endpoint failed", "id", job.ID, "error", detail)
+				continue // could not be told; the next sweep asks again
+			} else if status != "" {
+				r = replResult{Status: status, Detail: detail}
+			} else {
+				r = s.retireReplaced(ctx, job, agents[i])
+			}
+		}
+		r.Kind, r.Name = "retire", job.OldHostname
+		for k, old := range job.OptionResults {
+			if old.Kind == "retire" && old.Status == replWaiting {
+				job.OptionResults[k] = r
+			}
+		}
+		if err := s.store.SetFinishedReplacementOptionResults(ctx, job.ID, job.OptionResults); err != nil {
+			s.logger.Warn("recording a replaced endpoint's retirement failed", "id", job.ID, "error", err)
+		}
+	}
 }
 
 // replacementOptionLine is one option result in words, for the report.
@@ -356,7 +451,7 @@ func replacementOptionLine(r replResult) string {
 		line += " " + r.Name
 	}
 	line += ": " + map[string]string{replDone: "done", replKept: "already there", replNothing: "nothing to carry over", replSkipped: "not done",
-		replRefused: "refused", replFailed: "failed", replPending: "pending"}[r.Status]
+		replRefused: "refused", replFailed: "failed", replPending: "pending", replWaiting: "waiting"}[r.Status]
 	if r.Detail != "" {
 		line += " (" + safeTruncate(strings.ReplaceAll(r.Detail, "\n", " "), 200) + ")"
 	}

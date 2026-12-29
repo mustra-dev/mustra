@@ -207,7 +207,7 @@ func (s *Server) savedQuestionEndpoints(ctx context.Context, q store.SavedQuesti
 		// a choice of similar ones.
 		return nil, fmt.Errorf("the saved question %q has no conditions, so it would name every endpoint; choose one that narrows the fleet", q.Name)
 	}
-	devices, _, err := s.devicesForMatching(ctx)
+	devices, err := s.devicesForQuestion(ctx, q.Get, where, "")
 	if err != nil {
 		return nil, err
 	}

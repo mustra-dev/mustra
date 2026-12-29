@@ -20,7 +20,10 @@ When you need what is true right now, tick **Ask live (processes, services, apps
    - `get hostname and os from all machines`
    - `get installed_apps.name and installed_apps.version from all machines with installed_apps.name contains Chrome`
    - `get hostname from all machines with patches.count greater_than 5`
+   - `get hostname and sbom.name[contains log4j-core] and sbom.version from all machines`
 3. Choose **Run**.
+
+The `sbom` fields (name, version, ecosystem, license and count) are the [software components](vulnerabilities.md#components-inside-software) each endpoint's inventory scan found: libraries and applications, not only installed packages. They work in questions, and in the reports, dashboards and exports that use a saved one, but not in the rules of a computer group. Put a condition in brackets, as above, to see only the components that match it.
 
 With conditions on a sensor that reports many records (installed applications, say), tick **Conditions for each sensor must match the same record** so that the name and version in your conditions must belong to the same application. **Result view** chooses between a summary per endpoint and one row per record of a sensor.
 

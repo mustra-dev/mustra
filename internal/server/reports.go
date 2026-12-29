@@ -107,7 +107,7 @@ func (s *Server) sharedSourceRows(ctx context.Context, sec reportSection) ([]map
 		return rows, err
 	}
 	switch exportSource(sec.Source) {
-	case sourcePatches:
+	case sourcePatches, sourceComponents:
 		return s.sourceRowsView.get(ctx, sec.Source, 0, read)
 	case sourceQuestion:
 		// Named by what it asks as well as its ID, so an edited question is
@@ -323,6 +323,9 @@ func (s *Server) renderSection(ctx context.Context, sec reportSection) renderedS
 func defaultReportColumns(source string, rows []map[string]any) []string {
 	if source == string(sourceFindings) {
 		return []string{"hostname", "vuln_id", "package", "severity", "kev", "epss"}
+	}
+	if source == string(sourceComponents) {
+		return []string{"name", "version", "ecosystem", "license", "endpoints", "vulnerabilities"}
 	}
 	cols := columnsOf(rows)
 	if len(cols) > 6 {

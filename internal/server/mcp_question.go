@@ -122,7 +122,7 @@ func (s *Server) mcpAskQuestion(ctx context.Context, raw json.RawMessage) (any, 
 // Interact answers a field nobody reports with "no result", which a person
 // sees is a typo and a model reports as a finding.
 func (s *Server) mcpQuestionProblem(ctx context.Context, get []string, where []groups.Rule) (string, error) {
-	specs, err := s.sensorFields(ctx)
+	specs, err := s.questionFields(ctx)
 	if err != nil {
 		return "", err
 	}

@@ -1,6 +1,8 @@
 package saasmon
 
 import (
+	"errors"
+	"fmt"
 	"math"
 
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -16,6 +18,9 @@ import (
 //	             + 0.30·ramp(p75 load, 3000 ms, 8000 ms)
 //	             + 0.30·ramp(error rate, 1 %, 10 %)
 //	             + 0.10·ramp(JS errors per page load, 1, 5))
+//
+// Those are the defaults; each app may have thresholds and weights of its
+// own (Scoring).
 //
 // ramp(v, good, poor) is 1 at or below good, 0 at or above poor, and
 // linear between. The TTFB thresholds are Core Web Vitals' own; the load
@@ -40,13 +45,80 @@ const (
 	JSPerNavGood    = 1.0
 	JSPerNavPoor    = 5.0
 	MinNavigations  = 5
-	weightTTFB      = 0.30
-	weightLoad      = 0.30
-	weightErrors    = 0.30
-	weightJSErrors  = 0.10
 	BandGoodAtLeast = 85
 	BandFairAtLeast = 60
 )
+
+// Scoring is what one app's score is computed with. Each measure earns its
+// whole weight at or below good, nothing at or above poor, and a share in
+// between. It is replaced whole.
+type Scoring struct {
+	// TTFBGoodMs and TTFBPoorMs judge the 75th percentile of time to first
+	// byte, in milliseconds, 1-20000; good is below poor.
+	TTFBGoodMs int `json:"ttfb_good_ms" api:"required"`
+	TTFBPoorMs int `json:"ttfb_poor_ms" api:"required"`
+	// LoadGoodMs and LoadPoorMs judge the 75th percentile of load time the
+	// same way.
+	LoadGoodMs int `json:"load_good_ms" api:"required"`
+	LoadPoorMs int `json:"load_poor_ms" api:"required"`
+	// ErrorRateGood and ErrorRatePoor are fractions, 0-1: 0.01 is 1%.
+	ErrorRateGood float64 `json:"error_rate_good" api:"required"`
+	ErrorRatePoor float64 `json:"error_rate_poor" api:"required"`
+	// JSPerNavGood and JSPerNavPoor are script errors per page load, 0-100.
+	JSPerNavGood float64 `json:"js_errors_good" api:"required"`
+	JSPerNavPoor float64 `json:"js_errors_poor" api:"required"`
+	// The weights are percentages that add up to 100; 0 leaves a measure
+	// out of the score.
+	WeightTTFB   int `json:"weight_ttfb" api:"required"`
+	WeightLoad   int `json:"weight_load" api:"required"`
+	WeightErrors int `json:"weight_errors" api:"required"`
+	WeightJS     int `json:"weight_js_errors" api:"required"`
+}
+
+// DefaultScoring is what an app is scored with until it is given its own.
+var DefaultScoring = Scoring{
+	TTFBGoodMs: TTFBGoodMs, TTFBPoorMs: TTFBPoorMs, LoadGoodMs: LoadGoodMs, LoadPoorMs: LoadPoorMs,
+	ErrorRateGood: ErrorRateGood, ErrorRatePoor: ErrorRatePoor, JSPerNavGood: JSPerNavGood, JSPerNavPoor: JSPerNavPoor,
+	WeightTTFB: 30, WeightLoad: 30, WeightErrors: 30, WeightJS: 10,
+}
+
+// maxJSPerNav bounds the script error thresholds.
+const maxJSPerNav = 100
+
+// Validate reports why sc cannot score an app.
+func (sc Scoring) Validate() error {
+	// Slower than the last bucket bound is one bucket, so a threshold past
+	// it could not be told from one at it.
+	maxMs := float64(proto.SaaSBucketsMs[len(proto.SaaSBucketsMs)-1])
+	for _, t := range []struct {
+		good, poor string
+		g, p       float64
+		min, max   float64
+	}{
+		{"ttfb_good_ms", "ttfb_poor_ms", float64(sc.TTFBGoodMs), float64(sc.TTFBPoorMs), 1, maxMs},
+		{"load_good_ms", "load_poor_ms", float64(sc.LoadGoodMs), float64(sc.LoadPoorMs), 1, maxMs},
+		{"error_rate_good", "error_rate_poor", sc.ErrorRateGood, sc.ErrorRatePoor, 0, 1},
+		{"js_errors_good", "js_errors_poor", sc.JSPerNavGood, sc.JSPerNavPoor, 0, maxJSPerNav},
+	} {
+		if !(t.g >= t.min && t.p <= t.max) {
+			return fmt.Errorf("%s and %s must be %g-%g", t.good, t.poor, t.min, t.max)
+		}
+		if !(t.g < t.p) {
+			return fmt.Errorf("%s must be below %s", t.good, t.poor)
+		}
+	}
+	sum := 0
+	for _, w := range []int{sc.WeightTTFB, sc.WeightLoad, sc.WeightErrors, sc.WeightJS} {
+		if w < 0 || w > 100 {
+			return errors.New("each weight must be 0-100")
+		}
+		sum += w
+	}
+	if sum != 100 {
+		return fmt.Errorf("the weights must add up to 100, not %d", sum)
+	}
+	return nil
+}
 
 // Totals are summed aggregates.
 type Totals struct {
@@ -95,7 +167,7 @@ func addHist64(into []int64, h []int) []int64 {
 // Percentile estimates the p-th percentile (0 < p ≤ 1), in milliseconds,
 // of a histogram over proto.SaaSBucketsMs, interpolating linearly inside
 // the bucket the rank falls in. The estimate never leaves that bucket, so
-// whether it is above or below a bucket bound — and every threshold above
+// whether it is above or below a bucket bound — and every default threshold
 // is one — is exact. Ranks in the overflow bucket report its lower bound.
 // ok is false for an empty histogram.
 func Percentile(hist []int64, p float64) (ms float64, ok bool) {
@@ -106,7 +178,7 @@ func Percentile(hist []int64, p float64) (ms float64, ok bool) {
 	if total == 0 || p <= 0 {
 		return 0, false
 	}
-	rank := p * float64(total)
+	rank := float64(p * float64(total)) // converted for the same reason as in Compute
 	var cum float64
 	for i, c := range hist {
 		if c == 0 {
@@ -162,8 +234,8 @@ func ramp(v, good, poor float64) float64 {
 	return (poor - v) / (poor - good)
 }
 
-// Compute scores t; see the formula at the top of this file.
-func Compute(t Totals) Result {
+// Compute scores t with sc; see the formula at the top of this file.
+func Compute(t Totals, sc Scoring) Result {
 	r := Result{Band: "no_data", Navigations: t.Navigations, Requests: t.Requests,
 		Nav4xx: t.Nav4xx, Nav5xx: t.Nav5xx, NavFailed: t.NavFailed,
 		Req4xx: t.Req4xx, Req5xx: t.Req5xx, ReqFailed: t.ReqFailed, JSErrors: t.JSErrors}
@@ -191,14 +263,17 @@ func Compute(t Totals) Result {
 	// scored as fast: the component counts as neither good nor poor.
 	ttfb, load := 0.5, 0.5
 	if r.TTFBP75Ms != nil {
-		ttfb = ramp(*r.TTFBP75Ms, TTFBGoodMs, TTFBPoorMs)
+		ttfb = ramp(*r.TTFBP75Ms, float64(sc.TTFBGoodMs), float64(sc.TTFBPoorMs))
 	}
 	if r.LoadP75Ms != nil {
-		load = ramp(*r.LoadP75Ms, LoadGoodMs, LoadPoorMs)
+		load = ramp(*r.LoadP75Ms, float64(sc.LoadGoodMs), float64(sc.LoadPoorMs))
 	}
-	v := weightTTFB*ttfb + weightLoad*load +
-		weightErrors*ramp(r.ErrorRate, ErrorRateGood, ErrorRatePoor) +
-		weightJSErrors*ramp(r.JSPerNav, JSPerNavGood, JSPerNavPoor)
+	// The conversions keep arm64 from fusing each product into the sum, which
+	// rounds differently and would score a tie one point off amd64.
+	part := func(percent int, earned float64) float64 { return float64(float64(percent) / 100 * earned) }
+	v := part(sc.WeightTTFB, ttfb) + part(sc.WeightLoad, load) +
+		part(sc.WeightErrors, ramp(r.ErrorRate, sc.ErrorRateGood, sc.ErrorRatePoor)) +
+		part(sc.WeightJS, ramp(r.JSPerNav, sc.JSPerNavGood, sc.JSPerNavPoor))
 	score := int(math.Round(100 * v))
 	r.Score = &score
 	r.Band = Band(score)

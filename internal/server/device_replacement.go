@@ -958,7 +958,8 @@ func (s *Server) noteReplacement(ctx context.Context, job store.DeviceReplacemen
 	}
 }
 
-// deviceReplacementLoop finishes jobs whose installs have all reported.
+// deviceReplacementLoop finishes jobs whose installs have all reported, and
+// retires the old endpoints that had to go offline first.
 func (s *Server) deviceReplacementLoop(ctx context.Context) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -976,6 +977,7 @@ func (s *Server) deviceReplacementLoop(ctx context.Context) {
 		for _, job := range jobs {
 			s.finishReplacementIfDone(ctx, job, false)
 		}
+		s.retireWaiting(ctx, time.Now())
 	}
 }
 

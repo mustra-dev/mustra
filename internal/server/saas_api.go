@@ -10,6 +10,7 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,14 +42,21 @@ const (
 	saasCRXPath          = "/saas-extension/mustra-saas-monitor.crx"
 	saasRetentionDefault = 30
 	saasRetentionMax     = 365
+	saasMaxGroups        = 200
 )
 
 // saasSettings is GET/PUT /api/saas/settings's configuration.
 type saasSettings struct {
 	// Enabled turns monitoring on for every endpoint whose browser has the
-	// extension.
+	// extension, or those in GroupIDs.
 	Enabled bool `json:"enabled"`
-	// RetentionDays is how long five-minute aggregates are kept, 1-365;
+	// GroupIDs limits monitoring to these computer groups; empty means every
+	// endpoint. A group deleted since stays in the list and has no members,
+	// so losing a group never widens monitoring. Left out of a PUT, it keeps
+	// its current value; a group ID that is neither known nor already in the
+	// list is refused.
+	GroupIDs []string `json:"group_ids"`
+	// RetentionDays is how long measurements are kept, 1-365;
 	// default 30.
 	RetentionDays int `json:"retention_days"`
 	// ExtensionID is the extension's ID when it is not the uploaded
@@ -67,10 +75,28 @@ type saasSettings struct {
 	MinPageLoads int `json:"min_page_loads"`
 }
 
+// saasSettings is readSaaSSettings for callers that treat settings they
+// cannot read as monitoring being off.
 func (s *Server) saasSettings(ctx context.Context) saasSettings {
+	t, err := s.readSaaSSettings(ctx)
+	if err != nil {
+		s.logger.Warn("could not read the SaaS monitoring settings", "error", err)
+	}
+	return t
+}
+
+// readSaaSSettings returns the settings with defaults filled in. With an
+// error they say off: a half-read value could have lost its groups.
+func (s *Server) readSaaSSettings(ctx context.Context) (saasSettings, error) {
 	var t saasSettings
-	if raw, err := s.store.GetSetting(ctx, settingSaaS); err == nil && raw != "" {
-		_ = json.Unmarshal([]byte(raw), &t)
+	raw, err := s.store.GetSetting(ctx, settingSaaS)
+	if err == nil && raw != "" {
+		if err = json.Unmarshal([]byte(raw), &t); err != nil {
+			t = saasSettings{}
+		}
+	}
+	if t.GroupIDs == nil {
+		t.GroupIDs = []string{}
 	}
 	if t.RetentionDays <= 0 {
 		t.RetentionDays = saasRetentionDefault
@@ -88,7 +114,21 @@ func (s *Server) saasSettings(ctx context.Context) saasSettings {
 	if t.MinPageLoads < saasMinLoadsMin || t.MinPageLoads > saasMinLoadsMax {
 		t.MinPageLoads = saasMinLoadsDefault
 	}
-	return t
+	return t, err
+}
+
+// saasMeasures reports whether an endpoint is measured: monitoring is on
+// and the endpoint is in a chosen group, when groups are chosen. With an
+// error the answer is no, since this decides whose browsing is measured.
+func (s *Server) saasMeasures(ctx context.Context, t saasSettings, agentID string) (bool, error) {
+	if !t.Enabled || len(t.GroupIDs) == 0 {
+		return t.Enabled, nil
+	}
+	members, _, err := s.accessSnapshot(ctx)
+	if err != nil {
+		return false, err
+	}
+	return agentSet(members, t.GroupIDs)[agentID], nil
 }
 
 // saasExtensionID is the ID agents admit to their native host.
@@ -99,17 +139,26 @@ func (s *Server) saasExtensionID(ctx context.Context, t saasSettings) string {
 	return t.ExtensionID
 }
 
-// saasConfigFor answers an agent's "saas_config".
-func (s *Server) saasConfigFor(ctx context.Context) proto.SaaSConfig {
-	t := s.saasSettings(ctx)
+// saasConfigFor answers an agent's "saas_config". An endpoint outside the
+// chosen groups gets the answer every endpoint gets while monitoring is off.
+func (s *Server) saasConfigFor(ctx context.Context, agentID string) proto.SaaSConfig {
+	// Off until the agent asks again: not knowing whether it may measure is
+	// a reason not to.
+	unavailable := proto.SaaSConfig{Revision: "unavailable", Enabled: false, Apps: []proto.SaaSApp{}}
+	t, err := s.readSaaSSettings(ctx)
+	if err != nil {
+		return unavailable
+	}
+	measured, err := s.saasMeasures(ctx, t, agentID)
+	if err != nil {
+		s.logger.Warn("SaaS monitoring: could not resolve its computer groups", "agent_id", agentID, "error", err)
+		return unavailable
+	}
 	cfg := proto.SaaSConfig{Apps: []proto.SaaSApp{}}
-	if t.Enabled {
+	if measured {
 		apps, err := s.store.ListSaaSApps(ctx)
 		if err != nil {
-			// Unknown is not "off": say nothing, and the agent keeps what it
-			// had. An empty reply would switch every endpoint off on a
-			// database hiccup.
-			return proto.SaaSConfig{Revision: "unavailable", Enabled: false, Apps: []proto.SaaSApp{}}
+			return unavailable
 		}
 		cfg.Enabled = true
 		cfg.ExtensionID = s.saasExtensionID(ctx, t)
@@ -145,9 +194,14 @@ func (s *Server) recordSaaSReport(ctx context.Context, snap proto.SensorSnapshot
 	if err := json.Unmarshal(snap.Data, &rep); err != nil {
 		return nil // normalizeSnapshotData already decoded it; cannot happen
 	}
-	t := s.saasSettings(ctx)
-	if !t.Enabled {
-		return nil
+	t, err := s.readSaaSSettings(ctx)
+	if err != nil {
+		return err
+	}
+	// An error is retried rather than stored; an endpoint out of scope is
+	// not an error, and its report is dropped.
+	if measured, err := s.saasMeasures(ctx, t, snap.AgentID); err != nil || !measured {
+		return err
 	}
 	if err := saasmon.ValidateReportHeader(rep); err != nil {
 		s.logger.Warn("discarding SaaS report with a malformed header", "agent_id", snap.AgentID, "error", err)
@@ -196,7 +250,7 @@ func (s *Server) recordSaaSReport(ctx context.Context, snap proto.SensorSnapshot
 	for _, a := range keep {
 		var tot saasmon.Totals
 		tot.Add(a)
-		r := saasmon.Compute(tot)
+		r := saasmon.Compute(tot, saasmon.DefaultScoring) // for its percentiles; no score is kept
 		rows = append(rows, saasEndpointRow{App: a.App, Browser: a.Browser, WindowStart: a.WindowStart.UTC().Format(time.RFC3339),
 			Navigations: a.Navigations, TTFBP75Ms: r.TTFBP75Ms, LoadP75Ms: r.LoadP75Ms,
 			Errors: a.Nav5xx + a.NavFailed + a.Req5xx + a.ReqFailed, JSErrors: a.JSErrors})
@@ -218,6 +272,29 @@ func saasLibrary(apps []store.SaaSApp) saasmon.Library {
 		pa = append(pa, proto.SaaSApp{ID: a.ID, Domains: a.Domains})
 	}
 	return saasmon.NewLibrary(pa)
+}
+
+// saasHourlyLoop sums the hours measured before hourly sums were kept, one
+// at a time with a pause between, then ends. Until it has, longer periods
+// read more five-minute rows, with the same result.
+func (s *Server) saasHourlyLoop(ctx context.Context) {
+	for {
+		wait := 50 * time.Millisecond
+		done, err := s.store.BackfillSaaSHour(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				s.logger.Warn("SaaS hourly sums: will try again", "error", err)
+			}
+			wait = time.Minute
+		} else if done {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
 }
 
 // saasPruneLoop applies retention every hour.
@@ -252,9 +329,24 @@ type saasPolicies struct {
 	MacOSMobileconfig string `json:"macos_mobileconfig"`
 }
 
+// saasGroup is a computer group monitoring is limited to.
+type saasGroup struct {
+	ID string `json:"id"`
+	// Name is empty when the group was deleted.
+	Name string `json:"name"`
+	// Deleted means the group no longer exists. It has no members, so it
+	// covers no endpoint until it is replaced.
+	Deleted bool `json:"deleted"`
+}
+
 // saasSettingsResponse is what GET and PUT /api/saas/settings answer.
 type saasSettingsResponse struct {
 	Settings saasSettings `json:"settings"`
+	// Groups describes settings.group_ids.
+	Groups []saasGroup `json:"groups"`
+	// GroupDeleted says a chosen group was deleted: the endpoints it held are
+	// no longer measured.
+	GroupDeleted bool `json:"group_deleted"`
 	// Extension is the uploaded package, null when none is.
 	Extension *store.SaaSExtension `json:"extension"`
 	// EffectiveExtensionID is the ID agents admit: the package's, else the
@@ -273,12 +365,30 @@ type saasSettingsResponse struct {
 }
 
 func (s *Server) saasSettingsView(ctx context.Context) (saasSettingsResponse, error) {
-	t := s.saasSettings(ctx)
+	t, err := s.readSaaSSettings(ctx)
+	if err != nil {
+		return saasSettingsResponse{}, err
+	}
 	ext, _, err := s.store.GetSaaSExtension(ctx, false)
 	if err != nil {
 		return saasSettingsResponse{}, err
 	}
-	out := saasSettingsResponse{Settings: t, Extension: ext, EffectiveExtensionID: s.saasExtensionID(ctx, t)}
+	out := saasSettingsResponse{Settings: t, Groups: []saasGroup{}, Extension: ext, EffectiveExtensionID: s.saasExtensionID(ctx, t)}
+	if len(t.GroupIDs) > 0 {
+		all, err := s.store.ListComputerGroups(ctx)
+		if err != nil {
+			return saasSettingsResponse{}, err
+		}
+		names := map[string]string{}
+		for _, g := range all {
+			names[g.ID] = g.Name
+		}
+		for _, id := range t.GroupIDs {
+			name, known := names[id]
+			out.Groups = append(out.Groups, saasGroup{ID: id, Name: name, Deleted: !known})
+			out.GroupDeleted = out.GroupDeleted || !known
+		}
+	}
 	if base, err := s.agentPublicURL(ctx); err != nil {
 		out.PublicURLError = err.Error()
 	} else {
@@ -356,7 +466,7 @@ func (s *Server) handleGetSaaSSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePutSaaSSettings(w http.ResponseWriter, r *http.Request) {
 	var t saasSettings
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&t); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&t); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
@@ -374,7 +484,27 @@ func (s *Server) handlePutSaaSSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	// A client from before score alerts existed does not send them, and
 	// must not switch them off by saving something else.
-	cur := s.saasSettings(r.Context())
+	cur, err := s.readSaaSSettings(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// The same for the groups, where forgetting them would measure everyone.
+	if t.GroupIDs == nil {
+		t.GroupIDs = cur.GroupIDs
+	}
+	slices.Sort(t.GroupIDs)
+	t.GroupIDs = slices.Compact(t.GroupIDs)
+	if len(t.GroupIDs) > saasMaxGroups {
+		http.Error(w, fmt.Sprintf("at most %d groups", saasMaxGroups), http.StatusBadRequest)
+		return
+	}
+	// A deleted group may stay in the list, so that saving something else
+	// neither fails nor leaves the list empty, which means everyone.
+	added := slices.DeleteFunc(slices.Clone(t.GroupIDs), func(id string) bool { return slices.Contains(cur.GroupIDs, id) })
+	if !s.requireKnownGroups(w, r, added) {
+		return
+	}
 	if t.ScoreAlerts == nil {
 		t.ScoreAlerts = cur.ScoreAlerts
 	}
@@ -399,7 +529,7 @@ func (s *Server) handlePutSaaSSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r.Context(), auditEvent{Action: "saas.settings", Actor: actor, Target: "SaaS experience monitoring", Severity: "notice",
-		Detail: map[string]any{"enabled": t.Enabled, "retention_days": t.RetentionDays, "extension_id": t.ExtensionID,
+		Detail: map[string]any{"enabled": t.Enabled, "group_ids": t.GroupIDs, "retention_days": t.RetentionDays, "extension_id": t.ExtensionID,
 			"score_alerts": *t.ScoreAlerts, "score_drop": t.ScoreDrop, "min_page_loads": t.MinPageLoads}})
 	s.handleGetSaaSSettings(w, r)
 }
@@ -499,6 +629,9 @@ func (s *Server) handleSaaSCRX(w http.ResponseWriter, r *http.Request) {
 // saasAppsResponse is what GET /api/saas/apps answers.
 type saasAppsResponse struct {
 	Apps []store.SaaSApp `json:"apps"`
+	// DefaultScoring is what an app without thresholds of its own is scored
+	// with.
+	DefaultScoring saasmon.Scoring `json:"default_scoring"`
 }
 
 // saasAppRequest is the body of POST /api/saas/apps and PUT
@@ -511,6 +644,10 @@ type saasAppRequest struct {
 	// Domains belong to the app with their subdomains: slack.com covers
 	// app.slack.com. Each may belong to only one app.
 	Domains []string `json:"domains" api:"required"`
+	// Scoring replaces the app's score thresholds and weights, whole. Left
+	// out, a new app gets the defaults and an existing one keeps its own.
+	// Past periods are scored with it too: scores are computed when read.
+	Scoring *saasmon.Scoring `json:"scoring,omitempty"`
 }
 
 func (s *Server) handleListSaaSApps(w http.ResponseWriter, r *http.Request) {
@@ -519,7 +656,7 @@ func (s *Server) handleListSaaSApps(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, saasAppsResponse{Apps: apps})
+	writeJSONResponse(w, saasAppsResponse{Apps: apps, DefaultScoring: saasmon.DefaultScoring})
 }
 
 // cleanSaaSApp validates a request against the library. self is the app
@@ -528,7 +665,7 @@ func cleanSaaSApp(req saasAppRequest, existing []store.SaaSApp, self string) (st
 	if strings.TrimSpace(req.Name) == "" {
 		return store.SaaSApp{}, errors.New("name is required")
 	}
-	a := store.SaaSApp{ID: self, Name: strings.TrimSpace(req.Name)}
+	a := store.SaaSApp{ID: self, Name: strings.TrimSpace(req.Name), Scoring: saasmon.DefaultScoring}
 	if len(a.Name) > 100 {
 		return a, errors.New("name is at most 100 characters")
 	}
@@ -541,6 +678,7 @@ func cleanSaaSApp(req saasAppRequest, existing []store.SaaSApp, self string) (st
 	owner := map[string]string{}
 	for _, e := range existing {
 		if e.ID == self {
+			a.Scoring = e.Scoring
 			continue
 		}
 		for _, d := range e.Domains {
@@ -562,6 +700,12 @@ func cleanSaaSApp(req saasAppRequest, existing []store.SaaSApp, self string) (st
 		}
 	}
 	sort.Strings(a.Domains)
+	if req.Scoring != nil {
+		if err := req.Scoring.Validate(); err != nil {
+			return a, fmt.Errorf("scoring: %w", err)
+		}
+		a.Scoring = *req.Scoring
+	}
 	if self == "" {
 		id := strings.TrimSpace(req.ID)
 		if id == "" {
@@ -625,7 +769,7 @@ func (s *Server) handleCreateSaaSApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r.Context(), auditEvent{Action: "saas.app_create", Actor: auth.CurrentUser(r.Context()).Username, Target: created.Name,
-		Detail: map[string]any{"id": created.ID, "domains": created.Domains}})
+		Detail: map[string]any{"id": created.ID, "domains": created.Domains, "scoring": created.Scoring}})
 	writeJSONStatus(w, http.StatusCreated, created)
 }
 
@@ -656,7 +800,7 @@ func (s *Server) handleUpdateSaaSApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r.Context(), auditEvent{Action: "saas.app_update", Actor: auth.CurrentUser(r.Context()).Username, Target: updated.Name,
-		Detail: map[string]any{"id": updated.ID, "domains": updated.Domains}})
+		Detail: map[string]any{"id": updated.ID, "domains": updated.Domains, "scoring": updated.Scoring}})
 	writeJSONResponse(w, updated)
 }
 
@@ -704,7 +848,8 @@ type saasOverviewResponse struct {
 	Since   time.Time `json:"since"`
 	Until   time.Time `json:"until"`
 	Hours   int       `json:"hours"`
-	// Fleet is every app's page loads together.
+	// Fleet is every app's page loads together, scored with the default
+	// thresholds: apps' own do not apply to a mix of apps.
 	Fleet saasmon.Result `json:"fleet"`
 	// Endpoints is how many endpoints reported in the period.
 	Endpoints int `json:"endpoints"`
@@ -741,10 +886,10 @@ func (s *Server) handleSaaSOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := saasOverviewResponse{Enabled: s.saasSettings(ctx).Enabled, Since: since, Until: until, Hours: hours,
-		Fleet: saasmon.Compute(fleet), Endpoints: len(agents), Apps: []saasAppScore{}}
+		Fleet: saasmon.Compute(fleet, saasmon.DefaultScoring), Endpoints: len(agents), Apps: []saasAppScore{}}
 	for _, a := range apps {
 		row := byApp[a.ID]
-		out.Apps = append(out.Apps, saasAppScore{AppID: a.ID, Name: a.Name, Domains: a.Domains, Endpoints: row.Endpoints, Result: saasmon.Compute(row.Totals)})
+		out.Apps = append(out.Apps, saasAppScore{AppID: a.ID, Name: a.Name, Domains: a.Domains, Endpoints: row.Endpoints, Result: saasmon.Compute(row.Totals, a.Scoring)})
 	}
 	sortSaaSScores(out.Apps, func(i int) (*int, string) { return out.Apps[i].Score, out.Apps[i].Name })
 	writeJSONResponse(w, out)
@@ -850,7 +995,7 @@ func (s *Server) handleSaaSAppEndpoints(w http.ResponseWriter, r *http.Request) 
 	for _, row := range rows {
 		addTotals(&fleet, row.Totals)
 		h := hosts[row.Key]
-		e := saasEndpointScore{AgentID: row.Key, Hostname: h.Hostname, OS: h.OS, Result: saasmon.Compute(row.Totals)}
+		e := saasEndpointScore{AgentID: row.Key, Hostname: h.Hostname, OS: h.OS, Result: saasmon.Compute(row.Totals, app.Scoring)}
 		if x, ok := exts[row.Key]; ok {
 			e.ExtensionVersion = x.ExtensionVersion
 			at := x.LastReportAt
@@ -858,7 +1003,7 @@ func (s *Server) handleSaaSAppEndpoints(w http.ResponseWriter, r *http.Request) 
 		}
 		out.Endpoints = append(out.Endpoints, e)
 	}
-	out.Fleet = saasmon.Compute(fleet)
+	out.Fleet = saasmon.Compute(fleet, app.Scoring)
 	sortSaaSScores(out.Endpoints, func(i int) (*int, string) {
 		return out.Endpoints[i].Score, out.Endpoints[i].Hostname + out.Endpoints[i].AgentID
 	})
@@ -920,7 +1065,7 @@ func (s *Server) handleSaaSAppTrend(w http.ResponseWriter, r *http.Request) {
 	}
 	out := saasTrendResponse{AppID: app.ID, Since: since, Until: until, Hours: hours, BucketSeconds: bucket, Points: []saasTrendPoint{}}
 	for _, row := range rows {
-		out.Points = append(out.Points, saasTrendPoint{At: row.Bucket, Endpoints: row.Endpoints, Result: saasmon.Compute(row.Totals)})
+		out.Points = append(out.Points, saasTrendPoint{At: row.Bucket, Endpoints: row.Endpoints, Result: saasmon.Compute(row.Totals, app.Scoring)})
 	}
 	writeJSONResponse(w, out)
 }

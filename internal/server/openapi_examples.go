@@ -365,11 +365,12 @@ const (
 // sets, and puts a <placeholder> where a secret goes.
 var bodyExamples = map[string]string{
 	// action-groups
-	"POST /api/ai/connections":     `{"name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "model": "llama3.1:70b", "max_tokens": 4096}`,
-	"PUT /api/ai/connections/{id}": `{"name": "Claude", "provider": "anthropic", "model": "claude-sonnet-4-5", "api_key": "<api key>", "max_tokens": 4096}`,
-	"POST /api/ai/chat":            `{"messages": [{"role": "user", "content": "Which endpoints in the group Web servers have critical vulnerabilities?"}]}`,
-	"POST /api/mcp":                `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_containers", "arguments": {"update": "update_available", "hostname": "docker-01"}}}`,
-	"POST /api/action-groups":      `{"module": "deploy", "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "enabled": true}`,
+	"POST /api/ai/connections":       `{"name": "Ollama on the GPU box", "provider": "openai_compatible", "base_url": "https://ollama.example.internal/v1", "model": "llama3.1:70b", "max_tokens": 4096}`,
+	"PUT /api/ai/connections/{id}":   `{"name": "Claude", "provider": "anthropic", "model": "claude-sonnet-4-5", "api_key": "<api key>", "max_tokens": 4096}`,
+	"POST /api/ai/chat":              `{"messages": [{"role": "user", "content": "Which endpoints in the group Web servers have critical vulnerabilities?"}]}`,
+	"PUT /api/ai/conversations/{id}": `{"title": "Critical vulnerabilities on the web servers"}`,
+	"POST /api/mcp":                  `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_containers", "arguments": {"update": "update_available", "hostname": "docker-01"}}}`,
+	"POST /api/action-groups":        `{"module": "deploy", "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "enabled": true}`,
 
 	// agents
 	"POST /api/agents/{id}/apply-patches": `{"override_windows": false, "restart_mode": "none"}`,
@@ -1063,8 +1064,10 @@ var bodyExamples = map[string]string{
 	"POST /api/me/mfa/disable":        `{"code": "<6-digit code>"}`,
 
 	// saas: an app no real site belongs to.
-	"POST /api/saas/apps":     `{"id": "example-crm", "name": "Example CRM", "domains": ["crm.example.com"]}`,
-	"PUT /api/saas/apps/{id}": `{"name": "Example CRM", "domains": ["crm.example.com", "files.crm.example.com"]}`,
+	"POST /api/saas/apps": `{"id": "example-crm", "name": "Example CRM", "domains": ["crm.example.com"]}`,
+	"PUT /api/saas/apps/{id}": `{"name": "Example CRM", "domains": ["crm.example.com", "files.crm.example.com"],
+		"scoring": {"ttfb_good_ms": 800, "ttfb_poor_ms": 1800, "load_good_ms": 4000, "load_poor_ms": 12000, "error_rate_good": 0.01, "error_rate_poor": 0.1,
+			"js_errors_good": 1, "js_errors_poor": 5, "weight_ttfb": 30, "weight_load": 40, "weight_errors": 30, "weight_js_errors": 0}}`,
 
 	// watchlists
 	"POST /api/watchlists":     watchlistExample,

@@ -6,6 +6,56 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+## 1.12.0 — 2026-12-29
+
+Server 1.12.0; agents stay on 1.8.0 and do not need an upgrade. The server updates its database
+itself on start.
+
+**Before you upgrade:** the server now keeps conversations with the assistant for 30 days, where it
+kept none before. To keep none, set **Administration → AI → Keep conversations for (days)** to 0.
+
+### Added
+- **Limit SaaS monitoring to computer groups**, under SaaS Experience → Setup. Other endpoints are
+  told monitoring is off, and nothing they send is kept. Without groups it covers every endpoint, as
+  before. Deleting a chosen group stops measuring its endpoints and never widens monitoring; Setup
+  shows that the group is gone.
+- **Score thresholds and weights per app**, in the App Library. The defaults are unchanged. An app's
+  own are used for all its scores, past periods included, and for score alerts; changing them raises
+  no alert by itself. The fleet score keeps using the defaults.
+- **The assistant keeps your conversations**, so you can come back to one, go on with it, rename it
+  or delete it. Nobody else can open yours, not even an administrator. If you lose a permission an
+  answer was read with, that conversation locks until you have it again. API tokens keep none.
+- **The assistant's answers appear as they are written**, with each tool call as it happens. This
+  works with Anthropic, OpenAI, Azure OpenAI, Gemini and OpenAI-compatible connections; one that
+  cannot stream still shows its answer all at once. API clients can ask for it with `stream` in
+  `POST /api/ai/chat`.
+- **Play a remote session's recording in the console.** Access → Sessions → Remote desktop has a
+  Play button beside the download, with pause and seeking. Playing one is audited like a download.
+- **Ask questions about software components.** Interact has `sbom.name`, `sbom.version`,
+  `sbom.ecosystem`, `sbom.license` and `sbom.count`, from the software inventory scan; they also
+  work in reports, dashboards and exports that use a saved question, and for AI clients. They
+  cannot be used in the rules of a computer group.
+- **Software components as a source** for reports, dashboards and exports: every component
+  version, its license, how many endpoints have it and its open vulnerabilities.
+- **The deploy preview says how many drivers and Windows feature updates** a run would install
+  (`drivers` and `feature_updates` in `POST /api/patches/deploy/preview`), and the endpoint
+  page's Patches tab shows what kind of update each one is.
+- Every group of routes in the API reference has a description.
+
+### Changed
+- **SaaS Experience loads long periods faster.** A 30-day overview adds up hourly sums instead of
+  every five-minute row, with the same result.
+- **A replaced endpoint that is still online is retired later**, once it has been offline for 24
+  hours, instead of being retired at once and coming back at its next report. The replacement's
+  report says that it is waiting. An endpoint still in use after 30 days stays managed.
+
+### Fixed
+- **Closing the assistant's page or starting a new conversation stops the answer** being written,
+  and with it the provider's bill for it.
+- **A very long answer no longer blocks the next question** in the same conversation.
+- **The assistant's tools work with Gemini 3 models**, which refuse a tool call that comes back
+  without its thought signature. Checked against Google's documentation, not yet the live API.
+
 ## 1.11.0 — 2026-12-29
 
 Server 1.11.0; agents stay on 1.8.0 and do not need an upgrade. The server updates its database

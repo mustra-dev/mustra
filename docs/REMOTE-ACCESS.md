@@ -137,7 +137,7 @@ Things that turn the account away:
 guacd records every Guacamole session: the screen, plus the text of an SSH
 session. Recordings go to the `remote-recordings` volume, which the server
 mounts read-only. Access → Sessions → Remote desktop lists each session and
-downloads its recording, and each download is audited.
+plays its recording or downloads it, and each is audited.
 
 - `guacenc` (in the guacd image) turns a screen recording into a video.
 - Keystrokes are not recorded, because that would capture every password
