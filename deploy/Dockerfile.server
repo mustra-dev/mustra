@@ -20,8 +20,10 @@ COPY internal/agent/ internal/agent/
 COPY internal/deploy/ internal/deploy/
 COPY internal/deploylog/ internal/deploylog/
 COPY internal/idgen/ internal/idgen/
+COPY internal/imageregistry/ internal/imageregistry/
 COPY internal/nats/ internal/nats/
 COPY internal/nativemsg/ internal/nativemsg/
+COPY internal/pdftext/ internal/pdftext/
 COPY internal/proto/ internal/proto/
 COPY internal/reveal/ internal/reveal/
 COPY internal/saasmon/ internal/saasmon/
