@@ -87,9 +87,9 @@
           </p>
           <div class="table-scroll">
             <table class="table-compact">
-              <thead><tr><th>App</th><th class="num">Score</th><th>Band</th><th class="num">TTFB p75</th><th class="num">Load p75</th>
+              <thead><tr><th>App</th><th class="num">Score</th><th>Band</th><th class="num">TTFB p75</th><th class="num">Load p75</th><th class="num" title="Changes of view inside a loaded page, from the click to the last content; extension 1.1.0">View change p75</th>
                 <th class="num">Error rate</th><th class="num">4xx</th><th class="num">JS errors / load</th><th class="num">Page loads</th><th class="num">Endpoints</th></tr></thead>
-              <tbody id="saas-apps-body"><tr><td class="empty" colspan="10">loading…</td></tr></tbody>
+              <tbody id="saas-apps-body"><tr><td class="empty" colspan="11">loading…</td></tr></tbody>
             </table>
           </div>
         </div>
@@ -98,7 +98,7 @@
           <div id="saas-trend"></div>
           <div class="table-scroll">
             <table class="table-compact">
-              <thead><tr><th>Endpoint</th><th class="num">Score</th><th>Band</th><th class="num">TTFB p75</th><th class="num">Load p75</th>
+              <thead><tr><th>Endpoint</th><th class="num">Score</th><th>Band</th><th class="num">TTFB p75</th><th class="num">Load p75</th><th class="num" title="Changes of view inside a loaded page, from the click to the last content; extension 1.1.0">View change p75</th>
                 <th class="num">Error rate</th><th class="num">JS errors / load</th><th class="num">Page loads</th><th>Extension</th><th>Last report</th></tr></thead>
               <tbody id="saas-endpoints-body"></tbody>
             </table>
@@ -251,7 +251,7 @@ async function loadSettings() {
 async function loadOverview() {
   let d;
   try { d = await getJSON("/api/saas/overview?hours=" + encodeURIComponent(periodSel.value)); } catch (e) {
-    document.getElementById("saas-apps-body").innerHTML = `<tr><td class="empty" colspan="10">could not load: ${escapeHtml(e.message)}</td></tr>`;
+    document.getElementById("saas-apps-body").innerHTML = `<tr><td class="empty" colspan="11">could not load: ${escapeHtml(e.message)}</td></tr>`;
     return;
   }
   if (!d) return;
@@ -261,6 +261,7 @@ async function loadOverview() {
     { label: "Page loads", value: fmtN(f.navigations) },
     { label: "TTFB p75", value: fmtMs(f.ttfb_p75_ms) },
     { label: "Load p75", value: fmtMs(f.load_p75_ms) },
+    { label: "View change p75", value: fmtMs(f.route_p75_ms) },
     { label: "Error rate", value: f.navigations || f.requests ? fmtPct(f.error_rate || 0) : "—" },
     { label: "Endpoints reporting", value: fmtN(d.endpoints) },
   ].map(t => `<div class="stat-tile"><div class="stat-tile-label">${escapeHtml(t.label)}</div>
@@ -269,7 +270,7 @@ async function loadOverview() {
   const apps = d.apps || [];
   const body = document.getElementById("saas-apps-body");
   if (!apps.length) {
-    body.innerHTML = '<tr><td class="empty" colspan="10">the app library is empty: add apps under App Library</td></tr>';
+    body.innerHTML = '<tr><td class="empty" colspan="11">the app library is empty: add apps under App Library</td></tr>';
     return;
   }
   body.innerHTML = apps.map(a => `<tr data-app="${escapeHtml(a.app_id)}"${a.app_id === selectedApp ? ' class="selected"' : ""}>
@@ -278,6 +279,7 @@ async function loadOverview() {
       <td>${bandPill(a.band)}</td>
       <td class="num" data-sort="${escapeHtml(a.ttfb_p75_ms ?? -1)}">${escapeHtml(fmtMs(a.ttfb_p75_ms))}</td>
       <td class="num" data-sort="${escapeHtml(a.load_p75_ms ?? -1)}">${escapeHtml(fmtMs(a.load_p75_ms))}</td>
+      <td class="num" data-sort="${escapeHtml(a.route_p75_ms ?? -1)}">${escapeHtml(fmtMs(a.route_p75_ms))}</td>
       <td class="num" data-sort="${escapeHtml(a.error_rate)}">${escapeHtml(a.navigations || a.requests ? fmtPct(a.error_rate) : "—")}</td>
       <td class="num" data-sort="${escapeHtml(a.nav_4xx + a.req_4xx)}">${escapeHtml(fmtN(a.nav_4xx + a.req_4xx))}</td>
       <td class="num" data-sort="${escapeHtml(a.js_errors_per_navigation)}">${escapeHtml(a.navigations ? a.js_errors_per_navigation.toFixed(2) : "—")}</td>
@@ -310,7 +312,7 @@ async function loadDetail(id) {
       getJSON(`/api/saas/apps/${encodeURIComponent(id)}/trend?hours=${hours}`),
     ]);
   } catch (e) {
-    document.getElementById("saas-endpoints-body").innerHTML = `<tr><td class="empty" colspan="10">could not load: ${escapeHtml(e.message)}</td></tr>`;
+    document.getElementById("saas-endpoints-body").innerHTML = `<tr><td class="empty" colspan="11">could not load: ${escapeHtml(e.message)}</td></tr>`;
     return;
   }
   if (!eps || !trend) return;
@@ -326,12 +328,13 @@ async function loadDetail(id) {
       <td>${bandPill(e.band)}</td>
       <td class="num" data-sort="${escapeHtml(e.ttfb_p75_ms ?? -1)}">${escapeHtml(fmtMs(e.ttfb_p75_ms))}</td>
       <td class="num" data-sort="${escapeHtml(e.load_p75_ms ?? -1)}">${escapeHtml(fmtMs(e.load_p75_ms))}</td>
+      <td class="num" data-sort="${escapeHtml(e.route_p75_ms ?? -1)}">${escapeHtml(fmtMs(e.route_p75_ms))}</td>
       <td class="num" data-sort="${escapeHtml(e.error_rate)}">${escapeHtml(e.navigations || e.requests ? fmtPct(e.error_rate) : "—")}</td>
       <td class="num" data-sort="${escapeHtml(e.js_errors_per_navigation)}">${escapeHtml(e.navigations ? e.js_errors_per_navigation.toFixed(2) : "—")}</td>
       <td class="num" data-sort="${escapeHtml(e.navigations)}">${escapeHtml(fmtN(e.navigations))}</td>
       <td>${escapeHtml(e.extension_version || "—")}</td>
       <td data-sort="${escapeHtml(e.last_report_at || "")}">${e.last_report_at ? escapeHtml(fmtAgo(e.last_report_at)) : "—"}</td>
-    </tr>`).join("") || '<tr><td class="empty" colspan="10">no endpoint reported this app in the period</td></tr>';
+    </tr>`).join("") || '<tr><td class="empty" colspan="11">no endpoint reported this app in the period</td></tr>';
   const dt = initDataTable(body.closest("table"), { storageKey: "saas-endpoints" });
   if (dt) dt.refresh();
 }

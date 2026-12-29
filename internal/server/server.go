@@ -201,6 +201,8 @@ type Server struct {
 	mcpMetadata   mcpMetadataCache
 	// googleTokens are access tokens for Vertex AI connections (ai_vertex.go).
 	googleTokens googleTokens
+	// cloudIdentity is the server's own at AWS or Google Cloud (ai_identity.go).
+	cloudIdentity cloudIdentity
 	// aiQuestions counts each user's questions to the assistant.
 	aiQuestions callLimiter
 	// Group membership and action groups, for management rights and the

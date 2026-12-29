@@ -12,6 +12,7 @@ import (
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/reveal"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -308,7 +309,7 @@ func TestRevealOldAgents(t *testing.T) {
 		}
 		f.agents.sent = nil
 		ctx := auth.WithUser(f.ctx, f.requester)
-		if _, _, err := f.s.dispatchRevealRule(ctx, rule, map[string]bool{f.agent: true}, true); err != nil {
+		if _, _, err := f.s.dispatchRevealRule(ctx, rule, map[string]bool{f.agent: true}, true, false); err != nil {
 			t.Fatal(err)
 		}
 		scans, err := f.st.ListRevealScans(f.ctx, rule.ID)
@@ -372,5 +373,133 @@ func TestValidateRevealGroups(t *testing.T) {
 		CustomPatterns: []proto.RevealPattern{{ID: "email", Regex: "x"}}}
 	if validateRevealRule(&rule) == nil {
 		t.Error("a custom pattern took a built-in one's id")
+	}
+}
+
+// Searching by hash and full scans reach only an agent that knows them, and the
+// scan's row says what was read.
+func TestRevealHashSearchAndFullScan(t *testing.T) {
+	f := newRevealFixture(t)
+	sum, other := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
+	search := func(body string) (revealSearchResponse, *httptest.ResponseRecorder) {
+		t.Helper()
+		f.agents.sent = nil
+		w := f.do(f.requester, "POST /api/reveal/search", body)
+		var out revealSearchResponse
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		if out.RuleID != "" {
+			t.Cleanup(func() { _ = f.st.DeleteRevealRule(context.Background(), out.RuleID) })
+		}
+		return out, w
+	}
+	scanOf := func(rule string) store.RevealScan {
+		t.Helper()
+		scans, err := f.st.ListRevealScans(f.ctx, rule)
+		if err != nil || len(scans) != 1 {
+			t.Fatal(scans, err)
+		}
+		return scans[0]
+	}
+	on := `,"agent_ids":["` + f.agent + `"]}`
+	for _, bad := range []string{"d41d8cd98f00b204e9800998ecf8427e", sum + " nothex", strings.Repeat("zz", 32), ", ;"} {
+		if _, w := search(`{"hash":true,"query":"` + bad + `"` + on); w.Code != 400 || len(f.agents.sent) != 0 {
+			t.Errorf("%q: %d %s", bad, w.Code, w.Body)
+		}
+	}
+	both := `{"hash":true,"full":true,"query":"` + strings.ToUpper(sum) + `, ` + other + ` ` + sum + `"` + on
+	f.level(1)
+	out, w := search(both)
+	if w.Code != 200 || len(f.agents.sent) != 0 || out.Skipped != 1 || !strings.Contains(scanOf(out.RuleID).Error, revealLevel2Agent) {
+		t.Errorf("an agent too old: %d %s, sent %v", w.Code, w.Body, f.agents.sent)
+	}
+	f.level(2)
+	if out, w = search(both); out.Dispatched != 1 || len(f.agents.sent) != 1 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	job := f.agents.sent[0].Reveal
+	if len(job.Patterns) != 2 || job.Patterns[0].Regex != sum || job.Patterns[1].Regex != other || !job.Full || !strings.HasPrefix(job.RuleID, proto.RevealQuickPrefix) {
+		t.Errorf("%+v", job)
+	}
+	if _, err := reveal.Compile(job.Patterns); err != nil {
+		t.Error("an agent would refuse it:", err)
+	}
+	if _, w := search(`{"query":"plain text"` + on); w.Code != 200 || f.agents.sent[0].Reveal.Full || f.agents.sent[0].Reveal.Patterns[0].Validate != "" {
+		t.Errorf("a search for text: %+v", f.agents.sent)
+	}
+	// A rule is for text: the editor would turn a hash into an expression.
+	if w := f.do(f.requester, "POST /api/reveal/rules", `{"kind":"quick","name":"x","roots":{"linux":["/home"]},"custom_patterns":[{"regex":"`+sum+`","validate":"sha256"}]}`); w.Code != 400 {
+		t.Errorf("a rule with a hash: %d %s", w.Code, w.Body)
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	rep := proto.RevealReport{ScanID: "s", RuleID: f.rule.ID, AgentID: f.agent, Started: now, Finished: now, FilesSeen: 9, FilesScanned: 5, FilesRead: 2, FromIndex: 3}
+	if err := f.st.RecordRevealReport(f.ctx, rep, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if sc := scanOf(f.rule.ID); sc.FilesRead != 2 || sc.FromIndex != 3 {
+		t.Errorf("%+v", sc)
+	}
+	f.report() // an agent without an index says nothing about it
+	if sc := scanOf(f.rule.ID); sc.FilesRead != 0 || sc.FromIndex != 0 {
+		t.Errorf("%+v", sc)
+	}
+}
+
+func TestRevealIndexIsForgottenWhereNoRuleApplies(t *testing.T) {
+	f := newRevealFixture(t)
+	f.level(2)
+	// The database is shared: only what is sent to this endpoint counts.
+	forgotten := func() bool {
+		t.Helper()
+		f.agents.sent = nil
+		if err := f.s.forgetRevealIndexes(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, cmd := range f.agents.sent {
+			if cmd.Cmd == proto.CmdRevealForget {
+				return true
+			}
+		}
+		return false
+	}
+	if forgotten() {
+		t.Error("asked an endpoint without an index")
+	}
+	if err := f.st.RecordFacts(f.ctx, proto.Facts{AgentID: f.agent, Hostname: f.host, OS: "linux", Settings: &proto.AgentSettings{RevealLevel: 2, RevealIndex: true}}); err != nil {
+		t.Fatal(err)
+	}
+	set := func(change func(*store.RevealRule)) {
+		t.Helper()
+		r := f.rule
+		r.Enabled = true
+		change(&r)
+		if err := f.st.UpsertRevealRule(f.ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(func(*store.RevealRule) {})
+	if forgotten() {
+		t.Error("asked an endpoint an enabled rule covers")
+	}
+	for name, change := range map[string]func(*store.RevealRule){
+		"disabled":              func(r *store.RevealRule) { r.Enabled = false },
+		"no folders for its OS": func(r *store.RevealRule) { r.Roots = map[string][]string{"windows": {`C:\Users`}} },
+		"a deleted group":       func(r *store.RevealRule) { r.GroupIDs = []string{"cgrp-gone"} },
+		"no author":             func(r *store.RevealRule) { r.CreatedBy = "nobody-here" },
+	} {
+		// created_by is kept on an update, so each starts afresh.
+		if err := f.st.DeleteRevealRule(f.ctx, f.rule.ID); err != nil {
+			t.Fatal(err)
+		}
+		set(change)
+		if !forgotten() {
+			t.Errorf("%s: the index stayed", name)
+		}
+	}
+	if err := f.st.MarkRevealDispatched(f.ctx, f.rule.ID, f.agent, "s", ""); err != nil {
+		t.Fatal(err)
+	}
+	if forgotten() {
+		t.Error("asked an endpoint scanned just now")
 	}
 }

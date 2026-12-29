@@ -35,12 +35,15 @@ type ContainerImage struct {
 // ContainerImageContent is what is installed in an image, shared by every
 // image with the same.
 type ContainerImageContent struct {
-	ID         int64
-	OSID       string
-	OSVersion  string
-	OSName     string
-	Packages   []proto.SBOMImagePackage
-	Components []proto.SBOMComponent
+	ID        int64
+	OSID      string
+	OSVersion string
+	OSName    string
+	// Architecture is what the image was built for, as Go names it; empty
+	// from an agent that does not say.
+	Architecture string
+	Packages     []proto.SBOMImagePackage
+	Components   []proto.SBOMComponent
 	// PackageCount and ComponentCount are the lengths of the lists, also when
 	// those were not loaded.
 	PackageCount   int
@@ -113,7 +116,11 @@ func storeImageContent(ctx context.Context, tx pgx.Tx, c ContainerImageContent) 
 	if err != nil {
 		return 0, err
 	}
-	whole, err := json.Marshal([]any{c.OSID, c.OSVersion, c.OSName, json.RawMessage(packages), json.RawMessage(components)})
+	parts := []any{c.OSID, c.OSVersion, c.OSName, json.RawMessage(packages), json.RawMessage(components)}
+	if c.Architecture != "" { // without one the digest is what it was before there were any
+		parts = append(parts, c.Architecture)
+	}
+	whole, err := json.Marshal(parts)
 	if err != nil {
 		return 0, err
 	}
@@ -123,10 +130,10 @@ func storeImageContent(ctx context.Context, tx pgx.Tx, c ContainerImageContent) 
 	// before the image that points at it is stored.
 	var id int64
 	err = tx.QueryRow(ctx, `WITH added AS (
-  INSERT INTO container_image_contents (digest, os_id, os_version, os_name, packages, components) VALUES ($1, $2, $3, $4, $5, $6)
+  INSERT INTO container_image_contents (digest, os_id, os_version, os_name, packages, components, architecture) VALUES ($1, $2, $3, $4, $5, $6, $7)
   ON CONFLICT (digest) DO NOTHING RETURNING id)
 SELECT id FROM added UNION ALL SELECT id FROM container_image_contents WHERE digest = $1 LIMIT 1`,
-		digest, c.OSID, c.OSVersion, c.OSName, packages, components).Scan(&id)
+		digest, c.OSID, c.OSVersion, c.OSName, packages, components, c.Architecture).Scan(&id)
 	if err == pgx.ErrNoRows {
 		// Another report added it after this statement's snapshot.
 		err = tx.QueryRow(ctx, `SELECT id FROM container_image_contents WHERE digest = $1`, digest).Scan(&id)
@@ -143,7 +150,7 @@ func (s *Store) ListContainerImages(ctx context.Context, agentID string) ([]Cont
 	rows, err := s.pool.Query(ctx, `
 SELECT i.id, i.agent_id, i.engine, i.engine_user, i.image_id, i.names, i.containers, i.read_at, i.incomplete, i.changed, i.content_id,
        c.id, c.os_id, c.os_version, c.os_name, jsonb_array_length(c.packages), jsonb_array_length(c.components),
-       jsonb_array_length(jsonb_path_query_array(c.components, '$[*] ? (@.ecosystem == "Conda")')), c.packages_unmatched, c.unmatched_reason, c.epel_unmatched, c.other_vendors, c.matched_at
+       jsonb_array_length(jsonb_path_query_array(c.components, '$[*] ? (@.ecosystem == "Conda")')), c.packages_unmatched, c.unmatched_reason, c.epel_unmatched, c.other_vendors, c.architecture, c.matched_at
 FROM container_images i JOIN container_image_contents c ON c.id = i.content_id
 WHERE $1 = '' OR i.agent_id = $1 ORDER BY i.id`, agentID)
 	if err != nil {
@@ -153,7 +160,7 @@ WHERE $1 = '' OR i.agent_id = $1 ORDER BY i.id`, agentID)
 		var im ContainerImage
 		c := &im.Content
 		err := row.Scan(&im.ID, &im.AgentID, &im.Engine, &im.EngineUser, &im.ImageID, &im.Names, &im.Containers, &im.ReadAt, &im.Incomplete, &im.Changed, &im.ContentID,
-			&c.ID, &c.OSID, &c.OSVersion, &c.OSName, &c.PackageCount, &c.ComponentCount, &c.OnlyListed, &c.PackagesUnmatched, &c.UnmatchedReason, &c.EPELUnmatched, &c.OtherVendors, &c.MatchedAt)
+			&c.ID, &c.OSID, &c.OSVersion, &c.OSName, &c.PackageCount, &c.ComponentCount, &c.OnlyListed, &c.PackagesUnmatched, &c.UnmatchedReason, &c.EPELUnmatched, &c.OtherVendors, &c.Architecture, &c.MatchedAt)
 		return im, err
 	})
 }
@@ -161,14 +168,14 @@ WHERE $1 = '' OR i.agent_id = $1 ORDER BY i.id`, agentID)
 // ListImageContents returns what is in the images in use, or only in the ones
 // with the given IDs when ids is not nil.
 func (s *Store) ListImageContents(ctx context.Context, ids []int64) ([]ContainerImageContent, error) {
-	rows, err := s.pool.Query(ctx, `SELECT c.id, c.os_id, c.os_version, c.os_name, c.packages, c.components, c.packages_unmatched, c.unmatched_reason, c.epel_unmatched, c.other_vendors, c.matched_at FROM container_image_contents c
+	rows, err := s.pool.Query(ctx, `SELECT c.id, c.os_id, c.os_version, c.os_name, c.packages, c.components, c.packages_unmatched, c.unmatched_reason, c.epel_unmatched, c.other_vendors, c.architecture, c.matched_at FROM container_image_contents c
 WHERE ($1::bigint[] IS NULL OR c.id = ANY($1)) AND EXISTS (SELECT 1 FROM container_images i WHERE i.content_id = c.id) ORDER BY c.id`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list container image contents: %w", err)
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ContainerImageContent, error) {
 		var c ContainerImageContent
-		err := row.Scan(&c.ID, &c.OSID, &c.OSVersion, &c.OSName, &c.Packages, &c.Components, &c.PackagesUnmatched, &c.UnmatchedReason, &c.EPELUnmatched, &c.OtherVendors, &c.MatchedAt)
+		err := row.Scan(&c.ID, &c.OSID, &c.OSVersion, &c.OSName, &c.Packages, &c.Components, &c.PackagesUnmatched, &c.UnmatchedReason, &c.EPELUnmatched, &c.OtherVendors, &c.Architecture, &c.MatchedAt)
 		c.PackageCount, c.ComponentCount = len(c.Packages), len(c.Components)
 		return c, err
 	})

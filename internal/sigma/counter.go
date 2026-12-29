@@ -57,9 +57,9 @@ type counted struct {
 	swept  time.Time
 }
 
-// group is one endpoint (all, if they are what is counted) and set of "by"
-// values. E is sorted by At, and
-// of a temporal rule by Part among events of one time.
+// group is one endpoint (all of them, for a count over the fleet) and set of
+// "by" values. E is sorted by At, and of a temporal rule by Part among events
+// of one time.
 type group struct {
 	E     []entry
 	Floor int64 // events up to here have been dropped, or are too old
@@ -73,7 +73,7 @@ type entry struct {
 	N    int32  // how many alike the event stands for
 	Used bool   // part of a count already reported
 	Part uint8  // which rule of a temporal correlation it matched
-	V    string // the endpoint, if those are counted
+	V    string // the endpoint, of a count over all of them
 }
 
 // NewCounter returns an empty Counter.
@@ -115,7 +115,8 @@ type Hit struct {
 	First, Last time.Time
 	// By are the values of Count.By that the events share.
 	By []string
-	// Endpoints are the ones counted, first to last, if Count.Endpoints.
+	// Endpoints are the ones the events came from, first to last, of a count
+	// over all of them.
 	Endpoints []string
 	// Rules says when each rule of a temporal correlation matched, first
 	// to last.
@@ -156,6 +157,12 @@ func (c *Counter) Add(id, endpoint string, ev Event, at time.Time, n int) *Hit {
 		e.Key, e.N = hash64(strings.ToLower(v)), 1
 	} else {
 		e.Key = eventKey(ev, e.At)
+	}
+	if r.count.Fleet && !r.count.Endpoints {
+		if e.V = endpoint; r.count.Field == "" {
+			e.Key = hash64(fmt.Sprintf("%s\x00%d", endpoint, e.Key)) // the same can happen on two at once
+		}
+		endpoint = ""
 	}
 	r.dirty = true
 	if len(r.count.Rules) > 0 {
@@ -361,13 +368,18 @@ func (g *group) reached(t, window int64, need int) *Hit {
 				h.First = time.UnixMicro(g.E[i].At).UTC()
 			}
 			g.E[i].Used = true
-			if g.E[i].V != "" {
-				h.Endpoints = append(h.Endpoints, g.E[i].V)
-			}
+			h.from(g.E[i].V)
 		}
 		return h
 	}
 	return nil
+}
+
+// from notes an endpoint that events of the hit came from.
+func (h *Hit) from(endpoint string) {
+	if endpoint != "" && !slices.Contains(h.Endpoints, endpoint) {
+		h.Endpoints = append(h.Endpoints, endpoint)
+	}
 }
 
 // together looks for a window with the event at t in it that has events of
@@ -473,6 +485,9 @@ func (g *group) use(first, last int64, at []int64, parts []int, rules []string) 
 	}
 	for i := range g.E {
 		if g.E[i].At >= first && g.E[i].At <= last {
+			if !g.E[i].Used {
+				h.from(g.E[i].V)
+			}
 			g.E[i].Used = true
 		}
 	}

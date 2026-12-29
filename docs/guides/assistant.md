@@ -13,7 +13,16 @@ The assistant answers questions about your fleet in plain words: what needs atte
 
 For **Amazon Bedrock**, enter the AWS region, the model ID (or an inference profile ID or ARN), and an access key: its ID, its secret, and the session token if it is a temporary one. The IAM user or role needs `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`. The key signs each request and is never sent itself.
 
-For **Google Vertex AI**, enter the location (such as `us-central1` or `global`), the model ID of a Gemini or Claude model, and paste a service account's whole JSON key file. The service account needs the **Vertex AI User** role. The project is the key's own unless you enter another. A key file that names a token address other than Google's is refused.
+For **Google Vertex AI**, enter the location (such as `us-central1` or `global`), the model ID, and paste a service account's whole JSON key file. The service account needs the **Vertex AI User** role. The project is the key's own unless you enter another. A key file that names a token address other than Google's is refused.
+
+Write a Gemini or Claude model as its ID alone, such as `gemini-2.5-pro`, and any other with its publisher in front, as Google's Model Garden shows it: `meta/llama-4-maverick-17b-128e-instruct-maas`, `openai/gpt-oss-120b-maas` or `mistralai/mistral-medium-3`. Some of them must be enabled for the project first, and some are only offered in one location. The assistant needs a model that can call tools.
+
+Neither needs a stored key when mustra itself runs in that cloud, or has workload identity there: tick **Use this server's own identity**. mustra then takes its credentials from where the cloud puts them, and renews them itself:
+
+- **AWS**: the `AWS_ACCESS_KEY_ID` variables, a web identity (`AWS_WEB_IDENTITY_TOKEN_FILE` and `AWS_ROLE_ARN`, as EKS sets them), the credentials of an ECS task or EKS Pod Identity, or the IAM role of the EC2 instance. On EC2, mustra runs in a container, so the instance's metadata hop limit must be 2: `aws ec2 modify-instance-metadata-options --instance-id <id> --http-put-response-hop-limit 2`.
+- **Google Cloud**: the service account of the virtual machine, GKE workload or Cloud Run service, or the file that `GOOGLE_APPLICATION_CREDENTIALS` names: a workload identity federation file whose token comes from a file or an address, or a key file. A virtual machine also needs the `cloud-platform` access scope. Enter the project.
+
+Variables and files have to reach the `server` container, for example through a `docker-compose.override.yml`.
 
 Both are called at the provider's own address only, so they take no base URL.
 

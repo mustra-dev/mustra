@@ -160,6 +160,7 @@ type swDevice struct {
 	// lastUsedAt and firstSeenAt back the remove-unused decision.
 	lastUsedAt  time.Time
 	firstSeenAt time.Time
+	watched     store.UsageSpan
 }
 
 type swProduct struct {
@@ -243,6 +244,10 @@ func (s *Server) buildSwinventory(ctx context.Context, windowDays int) (*swInven
 		return nil, err
 	}
 	usage, err := s.store.ListUsage(ctx, windowDays)
+	if err != nil {
+		return nil, err
+	}
+	spans, err := s.store.UsageSpans(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +352,7 @@ func (s *Server) buildSwinventory(ctx context.Context, windowDays int) (*swInven
 			}
 		}
 
-		d := swDevice{AgentID: r.AgentID, Hostname: r.Hostname, OS: r.OS, Online: r.Online, Version: r.Version, Executable: r.Executable, InstallDate: r.InstallDate, FirstSeen: r.FirstSeen.UTC().Format(time.RFC3339), firstSeenAt: r.FirstSeen, lastUsedAt: r.LastUsedReported}
+		d := swDevice{AgentID: r.AgentID, Hostname: r.Hostname, OS: r.OS, Online: r.Online, Version: r.Version, Executable: r.Executable, InstallDate: r.InstallDate, FirstSeen: r.FirstSeen.UTC().Format(time.RFC3339), firstSeenAt: r.FirstSeen, lastUsedAt: r.LastUsedReported, watched: spans[r.AgentID]}
 		if m := use[r.AgentID]; m != nil {
 			for _, e := range exes {
 				u, ok := m[e]
@@ -363,7 +368,11 @@ func (s *Server) buildSwinventory(ctx context.Context, windowDays int) (*swInven
 				}
 			}
 		}
-		d.Level = swinventory.UsageLevel(d.DaysUsed, gradeWindow, d.lastUsedAt, now, trackable)
+		// An endpoint that reported no process start in the window (the sensor
+		// is off, or it was away) does not use nothing: it did not say. What
+		// its operating system reports about the last use still counts.
+		watched := use[r.AgentID] != nil || !d.lastUsedAt.IsZero()
+		d.Level = swinventory.UsageLevel(d.DaysUsed, gradeWindow, d.lastUsedAt, now, trackable && watched)
 		d.Used = d.Level == swinventory.UsageHeavy || d.Level == swinventory.UsageModerate || d.Level == swinventory.UsageLight
 		if !d.lastUsedAt.IsZero() {
 			d.LastUsed = d.lastUsedAt.UTC().Format(time.RFC3339)
@@ -769,6 +778,9 @@ func (s *Server) handleRemoveUnusedSoftware(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	cutoff := time.Now().Add(-time.Duration(req.UnusedDays) * 24 * time.Hour)
+	// An endpoint that has not reported a start for a week may have stopped
+	// reporting them, and been used since.
+	stopped := time.Now().Add(-7 * 24 * time.Hour)
 	var ids []string
 	var picked []swDevice
 	for _, d := range p.devices {
@@ -777,7 +789,7 @@ func (s *Server) handleRemoveUnusedSoftware(w http.ResponseWriter, r *http.Reque
 		}
 		// Never used at all: only counts once mustra has watched the
 		// endpoint long enough to have seen a launch.
-		if d.lastUsedAt.IsZero() && d.firstSeenAt.After(cutoff) {
+		if d.lastUsedAt.IsZero() && (d.firstSeenAt.After(cutoff) || d.watched.First.After(cutoff) || d.watched.Last.Before(stopped)) {
 			continue
 		}
 		if !d.lastUsedAt.IsZero() && d.lastUsedAt.After(cutoff) {

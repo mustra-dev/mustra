@@ -577,6 +577,9 @@ func cdxDevice(ep sbomExportEndpoint, ref string) cdxComponent {
 		if im.OS != "" {
 			c.Properties = append(c.Properties, cdxProperty{Name: "mustra:platform", Value: im.OS})
 		}
+		if im.Architecture != "" {
+			c.Properties = append(c.Properties, cdxProperty{Name: "mustra:architecture", Value: im.Architecture})
+		}
 		for i, n := range im.Names {
 			if i == 0 {
 				c.Name = n

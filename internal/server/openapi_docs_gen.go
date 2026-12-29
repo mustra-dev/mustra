@@ -170,6 +170,7 @@ var typeDocs = map[string]typeDoc{
 			"ProtectsBroker":        "ProtectsBroker says the endpoint refuses to be quarantined when it runs mustra's message broker, which would cut every other endpoint off. Reported, never applied.",
 			"RandomDelaySeconds":    "RandomDelaySeconds spreads each sensor publish over a random wait up to this long, so a thousand agents sharing an interval do not all report in the same second.",
 			"RecursiveGlobs":        "RecursiveGlobs says evidence collection understands ** in a pattern. Reported, never applied.",
+			"RevealIndex":           "RevealIndex says the endpoint holds an index of earlier Reveal scans. Reported, never applied.",
 			"RevealLevel":           "RevealLevel is what the agent's Reveal scans understand (see the RevealLevel constant). Reported, never applied.",
 			"SBOMExclude":           "SBOMRoots are the folders the software component scan searches instead of the platform's own; each endpoint uses the ones written for its system. SBOMExclude are paths or patterns left out in addition to the platform's and the host's own. The single entry \"default\" goes back to the platform's list.",
 			"SBOMIntervalSeconds":   "SBOMIntervalSeconds is how often the component scan runs, 3600 to 2592000; -1 turns scheduled scans off and leaves rescans on request.",
@@ -441,7 +442,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/proto.RevealPattern": {
 		Doc: "RevealPattern is a regular expression plus the name of a validator that confirms a match (Luhn for card numbers, the area/group/serial rules for SSNs, mod-97 for IBANs). The validator is named rather than sent so the agent runs only code it ships with.",
 		Fields: map[string]string{
-			"Validate": "\"\" | luhn | ssn | iban",
+			"Validate": "\"\" | luhn | ssn | iban | secret; sha256: the pattern is a file's hash, not an expression",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.SBOMImagePackage": {
@@ -519,8 +520,10 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/saasmon.Result": {
 		Doc: "Result is a scored Totals.",
 		Fields: map[string]string{
-			"Band":  "Band is good, fair, poor, or no_data.",
-			"Score": "Score is 0-100; nil when there were fewer than MinNavigations loads.",
+			"Band":         "Band is good, fair, poor, or no_data.",
+			"RouteChanges": "RouteP75Ms is the time a change of view inside a page took, from the click to its last content, and RouteChanges how many were timed. Shown, not scored; null where the extension is older than 1.1.0 or no change was timed.",
+			"RouteP75Ms":   "RouteP75Ms is the time a change of view inside a page took, from the click to its last content, and RouteChanges how many were timed. Shown, not scored; null where the extension is older than 1.1.0 or no change was timed.",
+			"Score":        "Score is 0-100; nil when there were fewer than MinNavigations loads.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/saasmon.Scoring": {
@@ -1022,6 +1025,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.containerImageEndpoint": {
 		Doc: "containerImageEndpoint is an endpoint that runs containers of an image.",
+		Fields: map[string]string{
+			"Emulated": "Emulated: the image is built for another kind of processor than the endpoint has, so its containers run translated, and slower.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.containerImageFinding": {
 		Doc: "containerImageFinding is a known vulnerability of a package in an image.",
@@ -1033,17 +1039,18 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.containerImageRow": {
 		Doc: "containerImageRow is an image and who runs it. Endpoints that report different contents for one image are listed apart.",
 		Fields: map[string]string{
-			"Components": "language packages no distribution package owns",
-			"Coverage":   "Coverage is \"complete\" when everything in the image was read and looked up, \"partial\" when not (Notes say what is missing), and \"pending\" until the next vulnerability scan. Only a complete image without vulnerabilities has none that are known.",
-			"EngineUser": "EngineUser is whose own engine it runs on; what that engine says is the user's word. Empty for the host's.",
-			"ID":         "ID names this row in GET /api/containers/images/{id}.",
-			"ImageID":    "ImageID is the engine's, sha256:<hex>.",
-			"MatchedAt":  "MatchedAt is when the vulnerability scan last looked it up.",
-			"Notes":      "Coverage is \"complete\" when everything in the image was read and looked up, \"partial\" when not (Notes say what is missing), and \"pending\" until the next vulnerability scan. Only a complete image without vulnerabilities has none that are known.",
-			"OS":         "OS is the image's own distribution; empty when it has none.",
-			"Packages":   "the distribution's",
-			"Severities": "Severities counts the open vulnerabilities (critical, high, medium, low, unknown), one in several packages once.",
-			"Suppressed": "Suppressed counts those the distribution says need no action.",
+			"Architecture": "Architecture is what the image was built for: amd64, arm64. Empty until its endpoints have agent 1.15.0.",
+			"Components":   "language packages no distribution package owns",
+			"Coverage":     "Coverage is \"complete\" when everything in the image was read and looked up, \"partial\" when not (Notes say what is missing), and \"pending\" until the next vulnerability scan. Only a complete image without vulnerabilities has none that are known.",
+			"EngineUser":   "EngineUser is whose own engine it runs on; what that engine says is the user's word. Empty for the host's.",
+			"ID":           "ID names this row in GET /api/containers/images/{id}.",
+			"ImageID":      "ImageID is the engine's, sha256:<hex>.",
+			"MatchedAt":    "MatchedAt is when the vulnerability scan last looked it up.",
+			"Notes":        "Coverage is \"complete\" when everything in the image was read and looked up, \"partial\" when not (Notes say what is missing), and \"pending\" until the next vulnerability scan. Only a complete image without vulnerabilities has none that are known.",
+			"OS":           "OS is the image's own distribution; empty when it has none.",
+			"Packages":     "the distribution's",
+			"Severities":   "Severities counts the open vulnerabilities (critical, high, medium, low, unknown), one in several packages once.",
+			"Suppressed":   "Suppressed counts those the distribution says need no action.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.containerImagesResponse": {
@@ -1251,7 +1258,8 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.deleteComputerGroupResponse": {
 		Doc: "deleteComputerGroupResponse is what DELETE /api/groups/{id} answers.",
 		Fields: map[string]string{
-			"SaaSMonitoring": "SaaSMonitoring says SaaS monitoring was limited to this group; the endpoints it held are no longer measured.",
+			"DisabledMDMUpdatePolicies": "DisabledMDMUpdatePolicies counts the Apple MDM update policies made for this group. They are paused, and their deadlines withdrawn.",
+			"SaaSMonitoring":            "SaaSMonitoring says SaaS monitoring was limited to this group; the endpoints it held are no longer measured.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.deleteDeployDraftResponse": {
@@ -2302,6 +2310,7 @@ var typeDocs = map[string]typeDoc{
 			"Acceptance":   "Acceptance is unknown (the Mac has not said), accepted, inactive (the Mac has it but it is not in force) or rejected; Reason is the Mac's.",
 			"Availability": "Availability says whether Apple offers the version to this Mac now: offered, not_offered (the Mac keeps the deadline and does not install it), unknown_model (the Mac has not said which model it is) or unchecked (there is no recent list). Absent once it is installed.",
 			"Deadline":     "Deadline is the Mac's local time.",
+			"PolicyID":     "PolicyID is the update policy that set it; absent when a person did.",
 			"Reason":       "Acceptance is unknown (the Mac has not said), accepted, inactive (the Mac has it but it is not in force) or rejected; Reason is the Mac's.",
 		},
 	},
@@ -2454,14 +2463,55 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.mdmUpdateMac": {
 		Doc: "mdmUpdateMac is one Mac of a request.",
 		Fields: map[string]string{
-			"Availability": "Availability says whether Apple offers the version to this Mac: offered, not_offered, unknown_model (the Mac has not said which model it is) or unchecked (there is no recent list).",
-			"DeadlineAt":   "LocalTime is the Mac's clock now, and DeadlineAt the moment its clock reaches the deadline. Both are absent when the Mac's time zone is not known.",
-			"InForce":      "InForce is the deadline the Mac had before this request.",
-			"LocalTime":    "LocalTime is the Mac's clock now, and DeadlineAt the moment its clock reaches the deadline. Both are absent when the Mac's time zone is not known.",
-			"Reason":       "State is ready (in a preview: it would be done), done, left_out or failed; Reason says why for the last two.",
-			"Settings":     "Settings are the update settings the Mac had before this request.",
-			"State":        "State is ready (in a preview: it would be done), done, left_out or failed; Reason says why for the last two.",
-			"UDID":         "UDID is absent for a Mac of the group that is not enrolled in Apple MDM.",
+			"Availability":  "Availability says whether Apple offers the version to this Mac: offered, not_offered, unknown_model (the Mac has not said which model it is) or unchecked (there is no recent list).",
+			"Deadline":      "TargetVersion and Deadline, in the Mac's local time, are what an update policy sets or has set; absent for a request that names them itself.",
+			"DeadlineAt":    "LocalTime is the Mac's clock now, and DeadlineAt the moment its clock reaches the deadline. Both are absent when the Mac's time zone is not known.",
+			"InForce":       "InForce is the deadline the Mac had before this request.",
+			"LocalTime":     "LocalTime is the Mac's clock now, and DeadlineAt the moment its clock reaches the deadline. Both are absent when the Mac's time zone is not known.",
+			"Reason":        "State is ready (in a preview: it would be done), done, left_out or failed; Reason says why for the last two. For an update policy it can also be in_force (it has the policy's deadline), up_to_date, or withdraw (the policy takes its deadline back; Reason says why).",
+			"Settings":      "Settings are the update settings the Mac had before this request.",
+			"State":         "State is ready (in a preview: it would be done), done, left_out or failed; Reason says why for the last two. For an update policy it can also be in_force (it has the policy's deadline), up_to_date, or withdraw (the policy takes its deadline back; Reason says why).",
+			"TargetVersion": "TargetVersion and Deadline, in the Mac's local time, are what an update policy sets or has set; absent for a request that names them itself.",
+			"UDID":          "UDID is absent for a Mac of the group that is not enrolled in Apple MDM.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdatePoliciesResponse": {
+		Doc: "mdmUpdatePoliciesResponse is what GET /api/mdm/update-policies answers.",
+		Fields: map[string]string{
+			"Active":            "Active says whether Apple MDM is on; while it is off no deadline is set.",
+			"Policies":          "Policies are in the order in which they decide: for a Mac that several cover, the first one that may act on it does.",
+			"VersionsCheckedAt": "VersionsCheckedAt is the date of Apple's list of versions. Without a recent one it is absent, no new deadline is set, and VersionsError says why the last fetch failed, if it did.",
+			"VersionsError":     "VersionsCheckedAt is the date of Apple's list of versions. Without a recent one it is absent, no new deadline is set, and VersionsError says why the last fetch failed, if it did.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdatePolicyMacs": {
+		Doc: "mdmUpdatePolicyMacs is what an update policy does about each Mac.",
+		Fields: map[string]string{
+			"Macs":              "Macs are the Macs of the policy's groups and those that still have a deadline from it. The state is ready (it gets a deadline with the next run), in_force, up_to_date, withdraw (its deadline is taken back) or left_out, with the reason.",
+			"Policy":            "Policy is the policy looked at; in a preview, as it would be saved.",
+			"VersionsCheckedAt": "VersionsCheckedAt is the date of Apple's list of versions; absent when there is no recent one.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdatePolicyRequest": {
+		Doc: "mdmUpdatePolicyRequest is the body that creates, changes or previews an update policy.",
+		Fields: map[string]string{
+			"Days":          "Days is how long the person has, 1 to 60: the deadline is the first TimeOfDay at least this many days after Apple released the version, or after it was first on offer to that Mac here, whichever is later.",
+			"DetailsURL":    "DetailsURL is an https page the person can open to read why.",
+			"Enabled":       "Enabled puts the policy to work. Without it the policy is saved paused, and deadlines it set are withdrawn. A preview is always of a policy at work.",
+			"GroupIDs":      "GroupIDs are the computer groups, 1 to 50. There is no way to say \"every Mac\".",
+			"ID":            "ID, in a preview, is the policy this would change; absent for a new one. Saving takes it from the address.",
+			"MajorUpgrades": "MajorUpgrades also takes Macs to newer major versions of macOS. Without it a Mac stays on the major version it runs.",
+			"TimeOfDay":     "TimeOfDay is when the deadline falls on the Mac's own clock, as 18:00.",
+			"Weekdays":      "Weekdays are the days a deadline may fall on, 0 being Sunday. Without any, it may fall on every day.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdatePolicySaved": {
+		Doc: "mdmUpdatePolicySaved is what saving an update policy answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdatePolicyView": {
+		Doc: "mdmUpdatePolicyView is an update policy as listed.",
+		Fields: map[string]string{
+			"Deadlines": "Deadlines counts the Macs that have a deadline from it now.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmUpdateRequest": {
@@ -3107,7 +3157,9 @@ var typeDocs = map[string]typeDoc{
 		Doc: "revealSearchRequest is the body of POST /api/reveal/search.",
 		Fields: map[string]string{
 			"AgentIDs": "AgentIDs and GroupIDs choose the endpoints. With neither, the search goes to every online endpoint the caller may act on.",
+			"Full":     "Full reads every file again instead of taking the hashes of unchanged files from the endpoint's index. A search for text always reads them.",
 			"GroupIDs": "AgentIDs and GroupIDs choose the endpoints. With neither, the search goes to every online endpoint the caller may act on.",
+			"Hash":     "Hash looks for whole files instead of text: Query is one or more SHA-256 hashes, up to 100, separated by spaces or commas. Files of every type are compared unless Extensions names some. Needs agent 1.15.0.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.revealSearchResponse": {
@@ -3217,6 +3269,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.runRevealRuleRequest": {
 		Doc: "runRevealRuleRequest is the body of POST /api/reveal/rules/{id}/run.",
+		Fields: map[string]string{
+			"Full": "Full reads every file again instead of taking the results of unchanged files from the endpoint's index.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.runRevealRuleResponse": {
 		Doc: "runRevealRuleResponse is what POST /api/reveal/rules/{id}/run answers.",
@@ -3307,14 +3362,15 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.saveAIConnectionRequest": {
 		Doc: "saveAIConnectionRequest is the body of POST /api/ai/connections and PUT /api/ai/connections/{id}.",
 		Fields: map[string]string{
-			"APIKey":       "APIKey replaces the stored key when set. Leave it empty to keep the current one; it is never returned. For Bedrock it is the secret access key, for Vertex AI the service account's whole JSON key file.",
-			"AccessKeyID":  "AccessKeyID goes with a Bedrock secret access key.",
-			"BaseURL":      "BaseURL is required for Azure OpenAI (the resource endpoint) and OpenAI-compatible servers; optional for the others, except Bedrock and Vertex AI, which take none.",
-			"ClearKey":     "ClearKey removes the stored key (a local server that needs none).",
-			"Model":        "Model is the model ID, or for Azure OpenAI the deployment name.",
-			"Project":      "Project is the Google Cloud project for Vertex AI. Empty means the service account's own.",
-			"Region":       "Region is the AWS region (Bedrock) or Google Cloud location (Vertex AI, also global, us or eu) the model is called in. Required for those two.",
-			"SessionToken": "SessionToken goes with a temporary Bedrock access key.",
+			"APIKey":         "APIKey replaces the stored key when set. Leave it empty to keep the current one; it is never returned. For Bedrock it is the secret access key, for Vertex AI the service account's whole JSON key file.",
+			"AccessKeyID":    "AccessKeyID goes with a Bedrock secret access key.",
+			"BaseURL":        "BaseURL is required for Azure OpenAI (the resource endpoint) and OpenAI-compatible servers; optional for the others, except Bedrock and Vertex AI, which take none.",
+			"ClearKey":       "ClearKey removes the stored key (a local server that needs none).",
+			"Model":          "Model is the model ID, or for Azure OpenAI the deployment name. On Vertex AI, models of others than Google and Anthropic are written with their publisher, such as mistralai/mistral-medium-3.",
+			"Project":        "Project is the Google Cloud project for Vertex AI. Empty means the service account's own.",
+			"Region":         "Region is the AWS region (Bedrock) or Google Cloud location (Vertex AI, also global, us or eu) the model is called in. Required for those two.",
+			"ServerIdentity": "ServerIdentity calls Bedrock or Vertex AI as the machine or workload mustra runs on (an instance's role, workload identity) in place of a key; a stored key is removed.",
+			"SessionToken":   "SessionToken goes with a temporary Bedrock access key.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveAppCredConnectionResponse": {
@@ -4233,9 +4289,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.AIConnection": {
 		Fields: map[string]string{
-			"Project":  "the Google Cloud project, for Vertex AI",
-			"Provider": "anthropic | openai | azure_openai | gemini | bedrock | vertex | openai_compatible",
-			"Region":   "where Bedrock or Vertex AI runs the model",
+			"Project":        "the Google Cloud project, for Vertex AI",
+			"Provider":       "anthropic | openai | azure_openai | gemini | bedrock | vertex | openai_compatible",
+			"Region":         "where Bedrock or Vertex AI runs the model",
+			"ServerIdentity": "ServerIdentity: Bedrock or Vertex AI is called as the machine or workload the server runs on, and no key is stored.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.AIConversation": {
@@ -4679,6 +4736,23 @@ var typeDocs = map[string]typeDoc{
 			"Changes": "Changes names what differs from the version before: payload types and setting names, never a setting's value.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/store.MDMUpdatePolicy": {
+		Doc: "MDMUpdatePolicy keeps the supervised Macs of computer groups on the newest macOS version Apple offers them.",
+		Fields: map[string]string{
+			"ApprovalID":    "ApprovalID is the approval it was saved under, if one was needed.",
+			"Days":          "Days is how long the person has: the deadline is the first TimeOfDay at least this many days after Apple released the version, or after it was first on offer to that Mac here, whichever is later.",
+			"DetailsURL":    "DetailsURL is an https page the person can open to read why.",
+			"GroupDeleted":  "GroupDeleted means one of the groups was deleted. The policy is paused until somebody saves it again with the groups it should have.",
+			"GroupIDs":      "GroupIDs are the computer groups. A policy without one reaches nobody.",
+			"LastError":     "LastResult says what the last run did, and LastError why the policy could not act at all.",
+			"LastResult":    "LastResult says what the last run did, and LastError why the policy could not act at all.",
+			"LastRunAt":     "LastResult says what the last run did, and LastError why the policy could not act at all.",
+			"MajorUpgrades": "MajorUpgrades also takes a Mac to a newer major version. Without it a Mac stays on the major version it runs.",
+			"TimeOfDay":     "TimeOfDay is on the Mac's own clock, such as 18:00.",
+			"UpdatedBy":     "UpdatedBy saved it last. It acts with the rights this person has at each run.",
+			"Weekdays":      "Weekdays are the days a deadline may fall on, 0 being Sunday; empty means any day.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/store.MDMUser": {
 		Doc: "MDMUser is a local user of a Mac whose channel is open: profiles can be installed for that user alone.",
 	},
@@ -4872,6 +4946,8 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.RevealScan": {
 		Doc: "RevealScan is one endpoint's latest run of one rule.",
 		Fields: map[string]string{
+			"FilesRead":  "FilesRead counts files whose content was read, FromIndex unchanged files answered from the endpoint's index without reading them. Both are 0 from agents before 1.15.0, which read every file.",
+			"FromIndex":  "FilesRead counts files whose content was read, FromIndex unchanged files answered from the endpoint's index without reading them. Both are 0 from agents before 1.15.0, which read every file.",
 			"Note":       "Note is what the endpoint's agent was too old to look at.",
 			"Unreadable": "Unreadable counts documents whose text could not be read, or not all of it: encrypted or image-only PDFs, damaged files. They were not found clean.",
 		},

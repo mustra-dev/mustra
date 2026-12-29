@@ -96,6 +96,8 @@ Everyone on the endpoint gets the extension and cannot remove it. On Windows, an
 | given up | Three fixes failed in a row; it has stopped trying on this endpoint |
 | unknown | The endpoint could not evaluate the rule (for a playbook: Ansible is missing, the playbook failed in check mode, or the endpoint is not Linux) |
 
+An endpoint that leaves the policy's computer group, or no longer matches its platform, drops out of the results at the next run. An offline endpoint keeps its last result.
+
 Choose **output** to see what the check and fix commands printed.
 
 **Coverage** shows the security posture of every endpoint: firewall, disk encryption, antivirus, application control and whether a recovery key is escrowed.

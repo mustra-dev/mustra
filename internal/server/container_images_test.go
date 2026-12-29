@@ -132,6 +132,22 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 
 // Images from the report to the API: matched by their own release, shown per
 // image with who runs it, and never the endpoint's own findings.
+func TestImageArchitecture(t *testing.T) {
+	for in, want := range map[string]string{"arm64": "Oracle Linux:9:aarch64", "amd64": "Oracle Linux:9:x86_64", "": "Oracle Linux:9:x86_64"} {
+		if got := lookupImage(store.ContainerImageContent{OSID: "ol", OSVersion: "9.6", Architecture: in}).source.release; got != want {
+			t.Errorf("%q is looked up as %q", in, got)
+		}
+	}
+	for _, x := range []struct {
+		image, host string
+		want        bool
+	}{{"amd64", "arm64", true}, {"arm64", "amd64", true}, {"386", "amd64", false}, {"arm", "arm64", false}, {"", "arm64", false}, {"riscv64", "amd64", false}} {
+		if got := emulated(x.image, x.host); got != x.want {
+			t.Errorf("%s on %s: %v", x.image, x.host, got)
+		}
+	}
+}
+
 func TestContainerImages(t *testing.T) {
 	f := newMCPFixture(t)
 	f.s.debsec = debsec.NewIndex()
@@ -144,7 +160,7 @@ func TestContainerImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := idgen.New("agt-")
-	if err := f.st.UpsertOnRegister(f.ctx, second, proto.AgentInfo{Hostname: "second", OS: "linux"}); err != nil {
+	if err := f.st.UpsertOnRegister(f.ctx, second, proto.AgentInfo{Hostname: "second", OS: "linux", Arch: "arm64"}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.st.DeleteAgent(f.ctx, second) })
@@ -166,7 +182,7 @@ func TestContainerImages(t *testing.T) {
 	ssl := []proto.SBOMImagePackage{{Name: "libssl3", Version: "3.0.11", Source: "openssl", SourceVersion: "3.0.11"},
 		{Name: "openssl", Version: "3.0.11"}, {Name: unique, Version: "1"}}
 	debian := proto.SBOMImage{ID: testImageID("a"), Engine: "docker", Names: []string{"app:1"}, Containers: []string{"web"}, OSID: "debian", OSVersion: "12",
-		OSName: "Debian GNU/Linux 12", ReadAt: at, Packages: ssl, Components: []proto.SBOMComponent{{Ecosystem: "npm", Name: "left", Version: "1.0.0", Path: "/app/left"}}}
+		OSName: "Debian GNU/Linux 12", Architecture: "amd64", ReadAt: at, Packages: ssl, Components: []proto.SBOMComponent{{Ecosystem: "npm", Name: "left", Version: "1.0.0", Path: "/app/left"}}}
 	alpine := proto.SBOMImage{ID: testImageID("b"), Engine: "docker", OSID: "alpine", OSVersion: "3.20.1", Packages: []proto.SBOMImagePackage{{Name: "musl", Version: "1"}, {Name: unique, Version: "1"}}}
 	unknown := proto.SBOMImage{ID: testImageID("c"), Engine: "docker", OSID: "debian", OSVersion: "99", OSName: "Debian 99", Packages: ssl}
 	cut := alpine
@@ -220,6 +236,11 @@ func TestContainerImages(t *testing.T) {
 	}
 	if eve := got["aeve"]; len(eve.Endpoints) != 1 || eve.Severities["high"] != 0 {
 		t.Errorf("a user's own image is mixed with the host's: %+v", eve)
+	}
+	for _, e := range a.Endpoints {
+		if a.Architecture != "amd64" || e.Emulated != (e.AgentID == second) {
+			t.Errorf("built for %q, on %s emulated %v", a.Architecture, e.Hostname, e.Emulated)
+		}
 	}
 	if one := list(second); len(one) != 2 || len(one["a"].Endpoints) != 1 {
 		t.Errorf("one endpoint's: %+v", one)

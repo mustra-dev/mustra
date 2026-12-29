@@ -855,6 +855,8 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 		job := *cmd.Reveal
 		go a.runRevealScan(ctx, job)
 		return proto.AgentCommandResult{OK: true, Output: "scan started"}
+	case proto.CmdRevealForget:
+		return a.removeRevealIndex()
 	case proto.CmdRevealFile:
 		// Acknowledged, not awaited: the outcome is an action result, which
 		// survives the agent losing the server meanwhile.

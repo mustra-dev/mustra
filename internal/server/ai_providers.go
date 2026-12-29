@@ -18,8 +18,8 @@ import (
 // net/http: Anthropic's Messages API, OpenAI's Chat Completions (also
 // Azure OpenAI and any OpenAI-compatible server such as Ollama, LM Studio,
 // vLLM or OpenRouter), Google's Gemini generateContent, Amazon Bedrock's
-// Converse (ai_bedrock.go), and Vertex AI, which speaks Gemini's or
-// Anthropic's format (ai_vertex.go). Each turns the same conversation and
+// Converse (ai_bedrock.go), and Vertex AI, which speaks Gemini's,
+// Anthropic's or OpenAI's format (ai_vertex.go). Each turns the same conversation and
 // tool list into its own wire format and back.
 //
 // The API key goes only into the request header its provider expects. It
@@ -118,7 +118,7 @@ func (e *aiProviderError) Error() string {
 		}
 		return msg
 	case e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden:
-		return fmt.Sprintf("the provider refused the API key (HTTP %d): %s", e.Status, e.Message)
+		return fmt.Sprintf("the provider refused the credentials (HTTP %d): %s", e.Status, e.Message)
 	}
 	return fmt.Sprintf("the provider answered HTTP %d: %s", e.Status, e.Message)
 }
@@ -138,6 +138,7 @@ type aiClient struct {
 	aws        *awsCredentials
 	google     *googleServiceAccount
 	tokenCache *googleTokens
+	identity   *cloudIdentity // in place of google: the server's own
 	secrets    []string
 	// onText receives the model's text as it arrives. Without it every
 	// turn is asked for whole.
@@ -212,7 +213,7 @@ func (c *aiClient) refusal(resp *http.Response) error {
 	if err != nil {
 		return c.readError(err)
 	}
-	if resp.StatusCode == http.StatusUnauthorized && c.google != nil && c.tokenCache != nil {
+	if resp.StatusCode == http.StatusUnauthorized && (c.google != nil || c.identity != nil) && c.tokenCache != nil {
 		// Withdrawn before its time; the next question signs in again.
 		c.tokenCache.put(c.googleTokenKey(), "", time.Now(), time.Time{})
 	}
@@ -286,6 +287,9 @@ func (c *aiClient) complete(ctx context.Context, system string, msgs []aiMessage
 	case aiVertex:
 		if c.vertexClaude() {
 			return c.anthropic(ctx, system, msgs, tools)
+		}
+		if c.vertexOpenAI() {
+			return c.openai(ctx, system, msgs, tools)
 		}
 		return c.gemini(ctx, system, msgs, tools)
 	}
@@ -479,7 +483,20 @@ func (c *aiClient) openaiTarget() (string, map[string]string, error) {
 }
 
 func (c *aiClient) openai(ctx context.Context, system string, msgs []aiMessage, tools []aiToolSpec) (aiReply, error) {
-	target, headers, err := c.openaiTarget()
+	var target, streamTarget string
+	var headers map[string]string
+	var err error
+	model := c.model
+	if c.provider == aiVertex {
+		target, headers, err = c.vertexTarget(ctx)
+		streamTarget = target
+		if name, ok := strings.CutPrefix(model, vertexMistral+"/"); ok {
+			model, target, streamTarget = name, target+":rawPredict", target+":streamRawPredict"
+		}
+	} else {
+		target, headers, err = c.openaiTarget()
+		streamTarget = target
+	}
 	if err != nil {
 		return aiReply{}, err
 	}
@@ -505,10 +522,10 @@ func (c *aiClient) openai(ctx context.Context, system string, msgs []aiMessage, 
 			}
 		}
 	}
-	body := map[string]any{"model": c.model, "messages": wire}
+	body := map[string]any{"model": model, "messages": wire}
 	// OpenAI's current models take max_completion_tokens; compatible
-	// servers mostly still read max_tokens.
-	if c.provider == aiOpenAICompatible {
+	// servers and Vertex AI mostly still read max_tokens.
+	if c.provider == aiOpenAICompatible || c.provider == aiVertex {
 		body["max_tokens"] = c.tokens()
 	} else {
 		body["max_completion_tokens"] = c.tokens()
@@ -540,7 +557,7 @@ func (c *aiClient) openai(ctx context.Context, system string, msgs []aiMessage, 
 		} `json:"usage"`
 	}
 	// The token counts of a stream come only when asked for.
-	streamed, err := c.send(ctx, target, headers, body, &out, aiStreamRequest{target: target,
+	streamed, err := c.send(ctx, target, headers, body, &out, aiStreamRequest{target: streamTarget,
 		extra: map[string]any{"stream": true, "stream_options": map[string]any{"include_usage": true}}, fold: foldOpenAI})
 	if err != nil {
 		return aiReply{}, err

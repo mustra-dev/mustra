@@ -106,6 +106,13 @@ func TestDumpProcessMemoryWritesAValidCore(t *testing.T) {
 	}
 	defer cmd.Process.Kill()
 	pid := int32(cmd.Process.Pid)
+	// Start returns a moment before the kernel gives the child its new name.
+	for range 500 {
+		if comm, _ := os.ReadFile("/proc/" + strconv.Itoa(int(pid)) + "/comm"); strings.TrimSpace(string(comm)) == "sleep" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if _, err := os.Open("/proc/" + strconv.Itoa(int(pid)) + "/mem"); err != nil {
 		t.Skip("cannot read a child's memory here:", err)
 	}

@@ -204,6 +204,14 @@ func (s *Server) handleListComputerGroups(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), 500)
 		return
 	}
+	attrs, err := s.store.ListAssetAttributes(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	for _, a := range attrs {
+		fields = append(fields, groups.AttributeField(a.Name, a.Label, a.Kind))
+	}
 	writeJSONResponse(w, listComputerGroupsResponse{Groups: out, Fields: fields})
 }
 
@@ -341,6 +349,9 @@ type deleteComputerGroupResponse struct {
 	// SaaSMonitoring says SaaS monitoring was limited to this group; the
 	// endpoints it held are no longer measured.
 	SaaSMonitoring bool `json:"saas_monitoring"`
+	// DisabledMDMUpdatePolicies counts the Apple MDM update policies made for
+	// this group. They are paused, and their deadlines withdrawn.
+	DisabledMDMUpdatePolicies int `json:"disabled_mdm_update_policies"`
 }
 
 func (s *Server) handleDeleteComputerGroup(w http.ResponseWriter, r *http.Request) {
@@ -353,6 +364,11 @@ func (s *Server) handleDeleteComputerGroup(w http.ResponseWriter, r *http.Reques
 	if existing != nil && !s.allowGroupChange(w, r, existing, nil, "group.delete") {
 		return
 	}
+	mdmPolicies, err := s.store.MDMUpdatePoliciesOfGroup(r.Context(), id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	// Anything targeted at this group is disabled in the same transaction,
 	// because a policy or playbook that loses its group would otherwise
 	// widen to the whole fleet. See DeleteComputerGroupAndOrphans.
@@ -362,20 +378,24 @@ func (s *Server) handleDeleteComputerGroup(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.invalidateAccess()
+	if len(mdmPolicies) > 0 {
+		s.mdmKickUpdatePolicies()
+	}
 	// SaaS monitoring keeps the ID of a deleted group, which then covers
 	// nobody, so it needs no change; but say it lost the group.
 	saas := slices.Contains(s.saasSettings(r.Context()).GroupIDs, id)
-	if policies > 0 || playbooks > 0 || saas {
+	if policies > 0 || playbooks > 0 || saas || len(mdmPolicies) > 0 {
 		who := auth.CurrentUser(r.Context()).Username
 		s.logger.Warn("computer group deleted; targeting disabled", "group_id", id,
-			"enforce_policies", policies, "playbooks", playbooks, "saas_monitoring", saas, "deleted_by", who)
+			"enforce_policies", policies, "playbooks", playbooks, "saas_monitoring", saas, "mdm_update_policies", mdmPolicies, "deleted_by", who)
 		s.audit(r.Context(), auditEvent{
 			Action: "group.delete.orphaned", Actor: who, Target: id, Severity: "warning",
-			Detail: map[string]any{"enforce_policies": policies, "playbooks": playbooks, "saas_monitoring": saas},
+			Detail: map[string]any{"enforce_policies": policies, "playbooks": playbooks, "saas_monitoring": saas, "mdm_update_policies": mdmPolicies},
 		})
 	}
 	writeJSONResponse(w, deleteComputerGroupResponse{
 		Deleted: id, DisabledEnforcePolicies: policies, DisabledPlaybooks: playbooks, SaaSMonitoring: saas,
+		DisabledMDMUpdatePolicies: len(mdmPolicies),
 	})
 }
 

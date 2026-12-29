@@ -343,3 +343,29 @@ func TestComputeWithScoring(t *testing.T) {
 		}
 	}
 }
+
+func TestRouteChanges(t *testing.T) {
+	with := func(n int, h []int) proto.SaaSAggregate {
+		a := goodAggregate()
+		a.RouteChanges, a.RouteHist = n, h
+		return a
+	}
+	for name, a := range map[string]proto.SaaSAggregate{"a count alone": with(2, nil), "timings alone": with(0, hist(1, 2)), "more timings": with(1, hist(1, 2)),
+		"too many": with(MaxNavigations+1, hist(1, MaxNavigations+1)), "a short histogram": with(1, []int{1}), "negative": with(-1, nil)} {
+		if ValidateAggregate(a, lib, now, 0) == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	a := with(0, nil) // from an older extension
+	Merge(&a, with(2, hist(4, 2)))
+	Merge(&a, with(0, nil))
+	Merge(&a, with(MaxNavigations, hist(4, MaxNavigations)))
+	if err := ValidateAggregate(a, lib, now, 0); err != nil || a.RouteChanges != 2 {
+		t.Errorf("merged %d, %v", a.RouteChanges, err)
+	}
+	var tot Totals
+	tot.Add(a)
+	if r := Compute(tot, DefaultScoring); r.RouteChanges != 2 || r.RouteP75Ms == nil || *r.RouteP75Ms <= 500 || *r.RouteP75Ms > 800 {
+		t.Errorf("%+v", r)
+	}
+}

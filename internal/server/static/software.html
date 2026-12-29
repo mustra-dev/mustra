@@ -341,10 +341,10 @@
         actually runs. Usage comes from the process starts the fleet already reports and from what the endpoint itself
         records (Windows Prefetch, Spotlight); nothing extra runs on the endpoint. <b>Unused</b> means mustra knows what
         the product runs as and saw no launch in the window; <b>unknown</b> means it cannot tell (a library, a runtime, or
-        no known executable — add one on the tracked product). Track a product to price it: cost per seat × installed is
+        no known executable — add one on the tracked product), or the endpoint reported no process starts in the window. Track a product to price it: cost per seat × installed is
         the estimated annual cost, × unused the estimated waste. Levels are graded against the usage history that
         exists (shown in the status line) until it reaches the window, so they settle over the first weeks. <b>Remove unused</b> hands the unused endpoints to the
-        product's catalog package as an ordinary remove deployment, maintenance windows and all.
+        product's catalog package as an ordinary remove deployment, maintenance windows and all. It leaves out endpoints mustra has not watched for the whole window.
       </p>
     </div>
 
@@ -1100,6 +1100,10 @@ function renderScheduleParams() {
   renderScheduleVersions(pkg);
   const params = scheduleParameters(pkg);
   const el = document.getElementById("sc-params");
+  // Another target or version, or a catalog that loaded again, asks for the
+  // same package's values: what is filled in stays.
+  const filled = el.dataset.pkg === (pkg?.id || "") ? params.map(p => [p.name, scheduleParamValue(p)]) : [];
+  el.dataset.pkg = pkg?.id || "";
   el.innerHTML = params.length === 0 ? "" : `
     <div class="dep-params">
       <div class="dep-params-head">Parameters</div>
@@ -1110,15 +1114,29 @@ function renderScheduleParams() {
           ${p.help ? `<div class="dep-param-help">${escapeHtml(p.help)}</div>` : ""}
         </div>`).join("")}
     </div>`;
+  filled.forEach(([name, v]) => setScheduleParam(name, v));
+}
+
+// Looked up inside the form: the deploy drawer's inputs have the same IDs.
+const scheduleParamInput = name => document.querySelector(`#sc-params [id="${CSS.escape(`dp-${name}`)}"]`);
+function scheduleParamValue(p) {
+  const el = scheduleParamInput(p.name);
+  return !el ? undefined : el.type === "checkbox" ? String(el.checked) : el.value;
+}
+function setScheduleParam(name, v) {
+  const el = scheduleParamInput(name);
+  if (!el || v === undefined) return;
+  if (el.type === "checkbox") { el.checked = v === "true"; return; }
+  if (el.tagName === "SELECT" && ![...el.options].some(o => o.value === v)) return;
+  el.value = v;
 }
 
 function readScheduleParams() {
   const pkg = packages.find(p => p.id === document.getElementById("sc-package").value);
   const out = {};
   scheduleParameters(pkg).forEach(p => {
-    const el = document.getElementById(`dp-${p.name}`);
-    if (!el) return;
-    out[p.name] = (p.type === "checkbox") ? String(el.checked) : el.value;
+    const v = scheduleParamValue(p);
+    if (v !== undefined) out[p.name] = v;
   });
   return out;
 }
@@ -1176,8 +1194,12 @@ function keepScheduleTarget(a) {
 }
 
 function renderScheduleOptions() {
-  document.getElementById("sc-package").innerHTML = packages.map(p =>
+  const pkgSel = document.getElementById("sc-package"), pkg = pkgSel.value;
+  pkgSel.innerHTML = packages.map(p =>
     `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
+  // Left empty when that package is gone, rather than on the first one: a
+  // schedule being edited must not end up deploying something else.
+  if (pkg || editingScheduleID) pkgSel.value = pkg;
   const target = document.getElementById("sc-target"), chosen = target.value;
   target.innerHTML = targetOptionsHtml();
   const editing = schedules.find(s => s.id === editingScheduleID);
@@ -1206,13 +1228,10 @@ function editSchedule(id) {
   setWakeChoice(document.getElementById("sc-wake"), a.wake_minutes, mayWake);
   document.getElementById("sc-enabled").checked = !!a.enabled;
   syncScheduleKind();
+  document.getElementById("sc-params").replaceChildren(); // nothing of the schedule shown before
   renderScheduleParams();
   // Values after the inputs exist, or there is nothing to set them on.
-  Object.entries(a.parameters || {}).forEach(([k, v]) => {
-    const el = document.getElementById(`dp-${k}`);
-    if (!el) return;
-    if (el.type === "checkbox") el.checked = v === "true"; else el.value = v;
-  });
+  Object.entries(a.parameters || {}).forEach(([k, v]) => setScheduleParam(k, v));
   window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
 }
 
@@ -1231,6 +1250,7 @@ function resetSchedule() {
   document.getElementById("sc-enabled").checked = true;
   document.getElementById("sc-save-status").textContent = "";
   syncScheduleKind();
+  document.getElementById("sc-params").replaceChildren();
   renderScheduleParams();
 }
 
@@ -1245,7 +1265,7 @@ document.getElementById("sc-save").addEventListener("click", async () => {
   const name = document.getElementById("sc-name").value.trim();
   if (!name) { status.textContent = "a name is required"; return; }
   const packageID = document.getElementById("sc-package").value;
-  if (!packageID) { status.textContent = "create a package first"; return; }
+  if (!packageID) { status.textContent = packages.length ? "choose a package" : "create a package first"; return; }
 
   const target = document.getElementById("sc-target").value;
   const kind = target.slice(0, target.indexOf(":")), val = target.slice(target.indexOf(":") + 1);

@@ -1531,9 +1531,11 @@ const AI_URL_HINT = {
 // What the form asks for a cloud provider in place of a base URL.
 const AI_CLOUD = {
   bedrock: { region: "AWS region", regionHint: "Where the model is called, such as us-east-1.", key: "Secret access key",
-    model: "model ID, inference profile ID or ARN", keyHint: "Of an IAM user or role allowed bedrock:InvokeModel and bedrock:InvokeModelWithResponseStream." },
+    model: "model ID, inference profile ID or ARN", keyHint: "Of an IAM user or role allowed bedrock:InvokeModel and bedrock:InvokeModelWithResponseStream.",
+    own: "Use this server's own AWS identity", ownHint: "The role of its EC2 instance, ECS task or EKS pod, or the AWS_ variables in its environment. It needs bedrock:InvokeModel and bedrock:InvokeModelWithResponseStream." },
   vertex: { region: "Location", regionHint: "Where the model is called, such as us-central1, europe-west4 or global.", key: "Service account key",
-    model: "gemini-… or claude-…", keyHint: "Paste the whole JSON key file. The service account needs the Vertex AI User role." },
+    model: "gemini-…, claude-… or publisher/model", keyHint: "Paste the whole JSON key file. The service account needs the Vertex AI User role.",
+    own: "Use this server's own Google Cloud identity", ownHint: "The service account of its machine or workload, or the file GOOGLE_APPLICATION_CREDENTIALS names. It needs the Vertex AI User role." },
 };
 
 async function loadAI() {
@@ -1553,7 +1555,7 @@ async function loadAI() {
       <td>${escapeHtml(c.name)}${c.self_hosted ? ' <span class="chip builtin">self-hosted</span>' : ""}</td>
       <td>${escapeHtml(aiState.providers[c.provider] || c.provider)}<div class="u-fs-meta u-c-text-muted">${escapeHtml(c.base_url || [c.project, c.region].filter(Boolean).join(" · "))}</div></td>
       <td><code class="mono">${escapeHtml(c.model)}</code></td>
-      <td>${c.key_set ? '<span class="badge-flag on">set</span>' : '<span class="badge-flag off">none</span>'}</td>
+      <td>${c.server_identity ? '<span class="badge-flag on">this server\'s identity</span>' : c.key_set ? '<span class="badge-flag on">set</span>' : '<span class="badge-flag off">none</span>'}</td>
       <td class="inline-actions"><button class="tiny" data-ai-test="${escapeHtml(c.id)}">Test connection</button><button class="tiny" data-ai-edit="${escapeHtml(c.id)}">edit</button><button class="tiny danger" data-ai-del="${escapeHtml(c.id)}">delete</button><span class="ai-test-result" data-ai-result="${escapeHtml(c.id)}"></span></td>
     </tr>`).join("");
   body.querySelectorAll("[data-ai-edit]").forEach(b => b.addEventListener("click", () => editAIConnection(aiState.connections.find(c => c.id === b.dataset.aiEdit))));
@@ -1603,10 +1605,11 @@ function editAIConnection(c) {
       `<option value="${escapeHtml(k)}"${k === cur.provider ? " selected" : ""}>${escapeHtml(providers[k])}</option>`).join("")}</select></div>
     <div class="field" id="aic-url-field"><label for="aic-url">Base URL</label><input id="aic-url" value="${escapeHtml(cur.base_url || "")}" spellcheck="false"><div class="pa-hint" id="aic-url-hint"></div></div>
     <div class="field" id="aic-region-field"><label for="aic-region" id="aic-region-label">Region</label><input id="aic-region" value="${escapeHtml(cur.region || "")}" spellcheck="false" autocomplete="off"><div class="pa-hint" id="aic-region-hint"></div></div>
-    <div class="field" id="aic-project-field"><label for="aic-project">Project</label><input id="aic-project" value="${escapeHtml(cur.project || "")}" spellcheck="false" autocomplete="off"><div class="pa-hint">The Google Cloud project ID. Leave empty for the service account's own.</div></div>
+    <div class="field" id="aic-project-field"><label for="aic-project">Project</label><input id="aic-project" value="${escapeHtml(cur.project || "")}" spellcheck="false" autocomplete="off"><div class="pa-hint">The Google Cloud project ID. Leave empty for the project of a service account's key.</div></div>
     <div class="field"><label for="aic-model">Model ID</label><input id="aic-model" value="${escapeHtml(cur.model)}" placeholder="the model, or Azure's deployment name" spellcheck="false"></div>
+    <div class="field" id="aic-own-field"><label class="ai-clear"><input type="checkbox" id="aic-own"${cur.server_identity ? " checked" : ""}> <span id="aic-own-label"></span></label><div class="pa-hint" id="aic-own-hint"></div></div>
     <div class="field" id="aic-akid-field"><label for="aic-akid">Access key ID</label><input id="aic-akid" autocomplete="off" spellcheck="false" placeholder="${c && c.key_set ? "set — leave empty to keep it" : "not set"}"></div>
-    <div class="field"><label for="aic-key" id="aic-key-label">API key</label><input id="aic-key" type="password" autocomplete="new-password" placeholder="${c && c.key_set ? "set — leave empty to keep it" : "not set"}">
+    <div class="field" id="aic-key-field"><label for="aic-key" id="aic-key-label">API key</label><input id="aic-key" type="password" autocomplete="new-password" placeholder="${c && c.key_set ? "set — leave empty to keep it" : "not set"}">
       <div class="pa-hint"><span id="aic-key-hint"></span> Stored encrypted and never shown again.${c && c.key_set ? ' <label class="ai-clear"><input type="checkbox" id="aic-clear"> remove the stored key</label>' : ""}</div></div>
     <div class="field" id="aic-session-field"><label for="aic-session">Session token (only for a temporary key)</label><input id="aic-session" type="password" autocomplete="new-password"></div>
     <div class="field"><label for="aic-max">Max tokens per answer</label><input id="aic-max" type="number" min="0" max="200000" value="${escapeHtml(String(cur.max_tokens || ""))}" placeholder="4096"></div>
@@ -1614,14 +1617,19 @@ function editAIConnection(c) {
       <button class="primary" id="aic-save" type="button">Save</button><button class="tiny" id="aic-cancel" type="button">Cancel</button>
       <span class="muted" id="aic-status"></span></div>`, wrap => {
     const prov = wrap.querySelector("#aic-provider");
+    const own = wrap.querySelector("#aic-own");
     const hint = () => {
-      const cloud = AI_CLOUD[prov.value];
+      const cloud = AI_CLOUD[prov.value], keyless = !!cloud && own.checked;
+      wrap.querySelector("#aic-own-field").hidden = !cloud;
+      wrap.querySelector("#aic-own-label").textContent = cloud ? cloud.own : "";
+      wrap.querySelector("#aic-own-hint").textContent = cloud ? cloud.ownHint + (c && c.key_set ? " The stored key is removed." : "") : "";
+      wrap.querySelector("#aic-key-field").hidden = keyless;
       wrap.querySelector("#aic-url-hint").textContent = AI_URL_HINT[prov.value] || "";
       wrap.querySelector("#aic-url-field").hidden = !!cloud;
       wrap.querySelector("#aic-region-field").hidden = !cloud;
       wrap.querySelector("#aic-project-field").hidden = prov.value !== "vertex";
-      wrap.querySelector("#aic-akid-field").hidden = prov.value !== "bedrock";
-      wrap.querySelector("#aic-session-field").hidden = prov.value !== "bedrock";
+      wrap.querySelector("#aic-akid-field").hidden = keyless || prov.value !== "bedrock";
+      wrap.querySelector("#aic-session-field").hidden = keyless || prov.value !== "bedrock";
       wrap.querySelector("#aic-region-label").textContent = cloud ? cloud.region : "Region";
       wrap.querySelector("#aic-region-hint").textContent = cloud ? cloud.regionHint : "";
       wrap.querySelector("#aic-key-label").textContent = cloud ? cloud.key : "API key";
@@ -1629,6 +1637,7 @@ function editAIConnection(c) {
       wrap.querySelector("#aic-model").placeholder = cloud ? cloud.model : "the model, or Azure's deployment name";
     };
     prov.addEventListener("change", hint);
+    own.addEventListener("change", hint);
     hint();
     wrap.querySelector("#aic-cancel").addEventListener("click", () => wrap.remove());
     wrap.querySelector("#aic-save").addEventListener("click", async () => {
@@ -1642,8 +1651,10 @@ function editAIConnection(c) {
       if (AI_CLOUD[prov.value]) {
         body.region = wrap.querySelector("#aic-region").value.trim();
         body.project = wrap.querySelector("#aic-project").value.trim();
+        body.server_identity = own.checked;
       }
-      if (prov.value === "bedrock") {
+      if (body.server_identity) { body.api_key = ""; body.clear_key = false; }
+      else if (prov.value === "bedrock") {
         body.access_key_id = wrap.querySelector("#aic-akid").value.trim();
         body.session_token = wrap.querySelector("#aic-session").value.trim();
       }

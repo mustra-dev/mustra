@@ -56,6 +56,7 @@ L.recordNavigation(p, m, "edge", now, { ttfb: 30000, dcl: -1, load: -1 });
 L.recordResponse(p, m, "edge", now, "xmlhttprequest", 502);
 L.recordResponse(p, m, "edge", now, "main_frame", 0);
 L.recordJSErrors(p, m, "edge", now, 2);
+L.recordRouteChange(p, m, "edge", now, 420);
 console.log(JSON.stringify({ buckets: L.BUCKETS_MS, window: L.WINDOW_SECONDS, msg: L.buildReport(p, Object.keys(p), "1.2.3") }));
 `
 	out, err := exec.Command(n, "-e", script, filepath.Join(extensionDir(t), "lib.js")).Output()

@@ -583,7 +583,7 @@ const NAV_TREE = [
       { label: "Rules", hash: "rules", icon: "book", desc: "What to look for, where, on which endpoints, how often." },
       { label: "Results", hash: "results", icon: "alert", desc: "Every file that matched, with a masked snippet." },
       { label: "Quarantine", hash: "files", icon: "lock", desc: "Files moved out of reach on their endpoints, and what was done to the others." },
-      { label: "Quick Search", hash: "search", icon: "search", desc: "One string or expression, across chosen endpoints, now." },
+      { label: "Quick Search", hash: "search", icon: "search", desc: "One string, expression or file hash, across chosen endpoints, now." },
       { label: "Scans", hash: "scans", icon: "clock", desc: "What each endpoint last scanned, and how it went." },
     ] },
   { label: "Integrity Monitor", href: "/integrity", icon: "integrity", group: "modules",

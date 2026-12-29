@@ -194,11 +194,27 @@ func ValidateAggregate(a proto.SaaSAggregate, lib Library, now time.Time, maxAge
 			return fmt.Errorf("%s counts %d loads, more than the %d navigations", h.name, sum, a.Navigations)
 		}
 	}
+	if a.RouteChanges > 0 || len(a.RouteHist) > 0 {
+		if a.RouteChanges > MaxNavigations || len(a.RouteHist) != proto.SaaSHistogramLen {
+			return fmt.Errorf("route_changes %d or route_hist out of range", a.RouteChanges)
+		}
+		sum := 0
+		for _, c := range a.RouteHist {
+			if c < 0 || c > MaxNavigations {
+				return errors.New("route_hist has a count out of range")
+			}
+			sum += c
+		}
+		if sum != a.RouteChanges {
+			return fmt.Errorf("route_hist counts %d changes, not the %d of route_changes", sum, a.RouteChanges)
+		}
+	}
 	for _, c := range []struct {
 		name string
 		v    int
 		max  int
 	}{
+		{"route_changes", a.RouteChanges, MaxNavigations},
 		{"nav_4xx", a.Nav4xx, MaxNavigations}, {"nav_5xx", a.Nav5xx, MaxNavigations}, {"nav_failed", a.NavFailed, MaxNavigations},
 		{"requests", a.Requests, MaxRequests}, {"req_4xx", a.Req4xx, MaxRequests}, {"req_5xx", a.Req5xx, MaxRequests},
 		{"req_failed", a.ReqFailed, MaxRequests}, {"js_errors", a.JSErrors, MaxJSErrors},
@@ -210,7 +226,7 @@ func ValidateAggregate(a proto.SaaSAggregate, lib Library, now time.Time, maxAge
 	if a.Req4xx+a.Req5xx+a.ReqFailed > a.Requests {
 		return errors.New("more failed requests than requests")
 	}
-	if a.Navigations == 0 && a.Requests == 0 && a.Nav4xx+a.Nav5xx+a.NavFailed+a.JSErrors == 0 {
+	if a.Navigations == 0 && a.Requests == 0 && a.RouteChanges == 0 && a.Nav4xx+a.Nav5xx+a.NavFailed+a.JSErrors == 0 {
 		return errors.New("empty aggregate")
 	}
 	return nil
@@ -285,6 +301,10 @@ func Merge(a *proto.SaaSAggregate, b proto.SaaSAggregate) {
 	}
 	if a.Domain == "" {
 		a.Domain = b.Domain
+	}
+	if b.RouteChanges > 0 && a.RouteChanges+b.RouteChanges <= MaxNavigations {
+		a.RouteChanges += b.RouteChanges
+		a.RouteHist = addHist(a.RouteHist, b.RouteHist)
 	}
 	nav := a.Navigations + b.Navigations
 	if nav > MaxNavigations {

@@ -163,6 +163,7 @@ func (a *Agent) currentSettings() *proto.AgentSettings {
 	out.RecursiveGlobs = true
 	out.YaraLevel = yara.Level
 	out.RevealLevel = proto.RevealLevel
+	out.RevealIndex = a.revealIndex.exists()
 	out.ProtectsBroker = true
 	out.HostSet = nil
 	if a.cfg.NoContainerUpdateChecks {

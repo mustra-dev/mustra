@@ -656,8 +656,16 @@ func stepSignedUpdate(t *testing.T, r *run) {
 	time.Sleep(3 * time.Second)
 	r.c.waitAgent(ep.name, 60*time.Second, "ep1 back online with its real key", nil)
 
+	// The console shows ep1 online from before the restart until a heartbeat
+	// is missed, so on a slow machine it may not be back yet.
 	var good outcome
-	r.c.call(http.MethodPost, "/api/agents/"+r.agent1.AgentID+"/update", nil, http.StatusOK, &good)
+	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(2 * time.Second) {
+		good = outcome{}
+		r.c.call(http.MethodPost, "/api/agents/"+r.agent1.AgentID+"/update", nil, http.StatusOK, &good)
+		if good.Started == 1 || time.Now().After(deadline) || len(good.Results) != 1 || !strings.Contains(good.Results[0].Detail, "not connected right now") {
+			break
+		}
+	}
 	if good.Started != 1 {
 		t.Fatalf("signed update did not start: %+v", good)
 	}

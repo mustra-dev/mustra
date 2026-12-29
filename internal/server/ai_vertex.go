@@ -51,7 +51,7 @@ var (
 	googleProject      = regexp.MustCompile(`^[a-z0-9][a-z0-9.:-]{2,98}[a-z0-9]$`)
 	googleKeyID        = regexp.MustCompile(`^[A-Za-z0-9_-]{0,128}$`)
 	vertexLocation     = regexp.MustCompile(`^(global|us|eu|[a-z]+-[a-z]+[0-9]{1,2})$`)
-	vertexModel        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,199}$`)
+	vertexModel        = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,62}/)?[A-Za-z0-9][A-Za-z0-9._@-]{0,199}$`)
 )
 
 // parseGoogleKeyFile reads a pasted service-account key. The file names the
@@ -174,13 +174,16 @@ func (t *googleTokens) put(key, value string, now, until time.Time) {
 // googleTokenKey names the service-account key a cached token came from, by
 // its public half, so replacing the key does not leave the old one's in use.
 func (c *aiClient) googleTokenKey() string {
+	if c.google == nil {
+		return "the server's own"
+	}
 	return c.google.ClientEmail + "\n" + c.google.key.N.Text(62)
 }
 
 // googleAccessToken is an access token for the connection's service account.
 func (c *aiClient) googleAccessToken(ctx context.Context) (string, error) {
 	now := time.Now()
-	if c.google == nil {
+	if c.google == nil && c.identity == nil {
 		return "", errors.New("the connection has no service-account key")
 	}
 	cacheKey := c.googleTokenKey()
@@ -189,6 +192,22 @@ func (c *aiClient) googleAccessToken(ctx context.Context) (string, error) {
 			c.secrets = append(c.secrets, t)
 			return t, nil
 		}
+	}
+	if c.google == nil {
+		access, err := c.identity.googleAccess(ctx, c.http)
+		if err != nil {
+			return "", err
+		}
+		if access.account == nil {
+			c.secrets = append(c.secrets, access.token)
+			if c.tokenCache != nil {
+				c.tokenCache.put(cacheKey, access.token, now, access.until.Add(-identityEarly))
+			}
+			return access.token, nil
+		}
+		c.google = access.account
+		c.secrets = append(c.secrets, c.google.PrivateKey)
+		return c.googleAccessToken(ctx)
 	}
 	jwt, err := c.google.assertion(now)
 	if err != nil {
@@ -246,8 +265,9 @@ func vertexHost(location string) string {
 }
 
 // vertexTarget is a model's address up to its method, with the headers a
-// call needs. Claude models are Anthropic's there; every other is taken to
-// be Google's.
+// call needs. Claude models are Anthropic's there, a model written with its
+// publisher (mistralai/…) is that one's, and every other is taken to be
+// Google's.
 func (c *aiClient) vertexTarget(ctx context.Context) (target string, headers map[string]string, err error) {
 	if !vertexLocation.MatchString(c.region) || !googleProject.MatchString(c.project) || !vertexModel.MatchString(c.model) {
 		return "", nil, errors.New("the connection's project, location or model is not valid")
@@ -256,12 +276,29 @@ func (c *aiClient) vertexTarget(ctx context.Context) (target string, headers map
 	if err != nil {
 		return "", nil, err
 	}
-	publisher := "google"
-	if c.vertexClaude() {
-		publisher = "anthropic"
+	headers = map[string]string{"Authorization": "Bearer " + token}
+	base := vertexHost(c.region) + "/v1/projects/" + url.PathEscape(c.project) + "/locations/" + c.region
+	publisher, model, named := strings.Cut(c.model, "/")
+	switch {
+	case named && publisher != vertexMistral:
+		return base + "/endpoints/openapi/chat/completions", headers, nil
+	case c.vertexClaude():
+		publisher, model = "anthropic", c.model
+	case !named:
+		publisher, model = "google", c.model
 	}
-	return vertexHost(c.region) + "/v1/projects/" + url.PathEscape(c.project) + "/locations/" + c.region + "/publishers/" + publisher +
-		"/models/" + url.PathEscape(c.model), map[string]string{"Authorization": "Bearer " + token}, nil
+	return base + "/publishers/" + publisher + "/models/" + url.PathEscape(model), headers, nil
+}
+
+// vertexMistral is the one publisher besides Google and Anthropic whose
+// models are not called at the shared Chat Completions address. They speak
+// the same format at their own.
+const vertexMistral = "mistralai"
+
+// vertexOpenAI reports whether the model speaks OpenAI's format: Llama,
+// DeepSeek, Qwen, gpt-oss and the others named with their publisher.
+func (c *aiClient) vertexOpenAI() bool {
+	return c.provider == aiVertex && strings.Contains(c.model, "/")
 }
 
 func (c *aiClient) vertexClaude() bool {

@@ -235,6 +235,11 @@ func TestSaaSHourlySumsEqualFiveMinuteRows(t *testing.T) {
 		a := saasAgg(app, at, 1+rng.IntN(40), rng.IntN(proto.SaaSHistogramLen))
 		a.LoadHist = make([]int, proto.SaaSHistogramLen)
 		a.LoadHist[rng.IntN(proto.SaaSHistogramLen)] = a.Navigations
+		if rng.IntN(2) == 0 { // half are from an extension that times no changes of view
+			a.RouteChanges = 1 + rng.IntN(5)
+			a.RouteHist = make([]int, proto.SaaSHistogramLen)
+			a.RouteHist[rng.IntN(proto.SaaSHistogramLen)] = a.RouteChanges
+		}
 		a.Nav4xx, a.Nav5xx, a.NavFailed, a.Req4xx, a.ReqFailed = rng.IntN(3), rng.IntN(3), rng.IntN(3), rng.IntN(3), rng.IntN(3)
 		a.Browser = []string{"chrome", "edge"}[rng.IntN(2)]
 		if _, err := s.RecordSaaSBatch(ctx, who, idgen.New("b-"), "1", []proto.SaaSAggregate{a}); err != nil {

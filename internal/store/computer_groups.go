@@ -152,6 +152,11 @@ WHERE group_id = $1`, id)
 		return 0, 0, fmt.Errorf("orphan enforce policies: %w", err)
 	}
 	policies = int(tag.RowsAffected())
+	// They target nothing now, so no endpoint has a standing under them.
+	if _, err := tx.Exec(ctx, `
+UPDATE enforce_results SET out_of_scope = true WHERE policy_id IN (SELECT id FROM enforce_policies WHERE group_id = $1)`, id); err != nil {
+		return 0, 0, fmt.Errorf("set aside results of orphaned enforce policies: %w", err)
+	}
 
 	tag, err = tx.Exec(ctx, `
 UPDATE playbooks SET enabled = false, group_deleted = true, next_run_at = NULL, updated_at = now()
@@ -160,6 +165,15 @@ WHERE group_id = $1`, id)
 		return 0, 0, fmt.Errorf("orphan playbooks: %w", err)
 	}
 	playbooks = int(tag.RowsAffected())
+
+	// One group of several counts too: the policy was made for all of them,
+	// so what is left is for a person to decide. Not counted here; the caller
+	// lists them (MDMUpdatePoliciesOfGroup).
+	if _, err := tx.Exec(ctx, `
+UPDATE mdm_update_policies SET enabled = false, group_deleted = true, group_ids = array_remove(group_ids, $1), updated_at = now()
+WHERE $1 = ANY(group_ids)`, id); err != nil {
+		return 0, 0, fmt.Errorf("orphan mdm update policies: %w", err)
+	}
 
 	if _, err := tx.Exec(ctx, `DELETE FROM computer_groups WHERE id = $1`, id); err != nil {
 		return 0, 0, fmt.Errorf("delete computer group: %w", err)

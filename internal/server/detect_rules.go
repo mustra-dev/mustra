@@ -309,7 +309,7 @@ func (s *Server) matchSigmaRules(ctx context.Context, hits *eventHits, agentID s
 				detail["rules"] = hit.Rules
 			}
 			if len(hit.Endpoints) > 0 {
-				detail["endpoints"] = s.countedEndpoints(ctx, hit.Endpoints)
+				detail["endpoints"], detail["endpoint_count"] = s.countedEndpoints(ctx, hit.Endpoints), len(hit.Endpoints)
 			}
 		}
 		hits.rules = append(hits.rules, ruleHit{rule: cr.DetectionRule, event: ev.Kind, summary: summary, at: at, counted: hit, counter: counter,

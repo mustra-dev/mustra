@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -250,6 +251,23 @@ func Fields() []FieldSpec {
 // policy that goes through the fleet.
 const SBOMSensor = "sbom"
 
+// AttributeField is an operator-maintained attribute as the rule editor
+// offers it. kind is the attribute's own; the text operators are there for
+// a number too, which may be an asset tag.
+func AttributeField(name, label, kind string) FieldSpec {
+	f := FieldSpec{Field: "attr." + name, Label: "Attribute · " + label, Kind: "string", Ops: stringOps}
+	switch kind {
+	case "number":
+		f.Kind, f.Ops = "number", append(slices.Clip(numberOps), OpContains, OpNotContain, OpStartsWith, OpEndsWith, OpRegex, OpIn, OpNotIn)
+	case "boolean":
+		f.Kind, f.Ops, f.Hint = "bool", boolOps, "true or false"
+	case "date":
+		f.Hint = "YYYY-MM-DD"
+	}
+	f.Ops = append(slices.Clip(f.Ops), OpExists, OpNotExists)
+	return f
+}
+
 // SBOMFields are the fields a question has besides Fields.
 func SBOMFields() []FieldSpec {
 	return []FieldSpec{
@@ -429,11 +447,25 @@ func (r Rule) matches(d Device) bool {
 	if !present {
 		return false
 	}
-	if numeric != nil {
+	if numeric != nil && (len(values) == 0 || textAsNumber[r.Op]) {
 		return compareNumeric(*numeric, r.Op, r.Value)
+	}
+	if numeric != nil && compareNumeric(*numeric, OpEquals, r.Value) {
+		// "7" is the same value as "007" and "7.0", whichever was typed.
+		switch r.Op {
+		case OpEquals:
+			return true
+		case OpNotEquals:
+			return false
+		}
 	}
 	return anyOrNone(values, r)
 }
+
+// textAsNumber are the operators an attribute that reads as a number answers
+// as one. The others match its text: an asset tag is made of digits and still
+// starts with some.
+var textAsNumber = map[string]bool{OpGT: true, OpGTE: true, OpLT: true, OpLTE: true}
 
 func (r Rule) matchesSensor(d Device, sensor, key string) bool {
 	if strings.HasPrefix(key, "_") {

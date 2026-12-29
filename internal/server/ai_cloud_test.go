@@ -442,8 +442,11 @@ func TestVertexToolRoundTrip(t *testing.T) {
 			`{"candidates":[{"content":{"parts":[{"text":"web-01 runs Linux."}]}}]}`},
 		aiAnthropic: {`{"content":[{"type":"tool_use","id":"toolu_1","name":"list_endpoints","input":{"os":"linux"}}]}`,
 			`{"content":[{"type":"text","text":"web-01 runs Linux."}]}`},
+		aiOpenAI: {`{"choices":[{"message":{"content":null,"tool_calls":[{"id":"call_1","function":{"name":"list_endpoints","arguments":"{\"os\":\"linux\"}"}}]}}]}`,
+			`{"choices":[{"message":{"content":"web-01 runs Linux."}}]}`},
 	}
-	for format, model := range map[string]string{aiGemini: "gemini-2.5-pro", aiAnthropic: "claude-sonnet-4-5@20250929"} {
+	const llama, mistral = "meta/llama-4-maverick-17b-128e-instruct-maas", "mistralai/mistral-medium-3"
+	for model, format := range map[string]string{"gemini-2.5-pro": aiGemini, "claude-sonnet-4-5@20250929": aiAnthropic, llama: aiOpenAI, mistral: aiOpenAI} {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stream=%v", model, stream), func(t *testing.T) {
 				calls := 0
@@ -470,9 +473,14 @@ func TestVertexToolRoundTrip(t *testing.T) {
 					t.Fatalf("%d requests, want one sign-in and two calls", len(si.reqs))
 				}
 				method := map[string]string{"gemini-2.5-pro/false": "google/models/gemini-2.5-pro:generateContent", "gemini-2.5-pro/true": "google/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
-					"claude-sonnet-4-5@20250929/false": "anthropic/models/claude-sonnet-4-5@20250929:rawPredict", "claude-sonnet-4-5@20250929/true": "anthropic/models/claude-sonnet-4-5@20250929:streamRawPredict"}[fmt.Sprintf("%s/%v", model, stream)]
+					"claude-sonnet-4-5@20250929/false": "anthropic/models/claude-sonnet-4-5@20250929:rawPredict", "claude-sonnet-4-5@20250929/true": "anthropic/models/claude-sonnet-4-5@20250929:streamRawPredict",
+					mistral + "/false": "mistralai/models/mistral-medium-3:rawPredict", mistral + "/true": "mistralai/models/mistral-medium-3:streamRawPredict"}[fmt.Sprintf("%s/%v", model, stream)]
+				address := "https://europe-west4-aiplatform.googleapis.com/v1/projects/example-project/locations/europe-west4/publishers/" + method
+				if model == llama {
+					address = "https://europe-west4-aiplatform.googleapis.com/v1/projects/example-project/locations/europe-west4/endpoints/openapi/chat/completions"
+				}
 				for i, r := range si.reqs[1:] {
-					if want := "https://europe-west4-aiplatform.googleapis.com/v1/projects/example-project/locations/europe-west4/publishers/" + method; r.URL.String() != want {
+					if want := address; r.URL.String() != want {
 						t.Errorf("sent to %s, want %s", r.URL, want)
 					}
 					if r.Header.Get("Authorization") != "Bearer "+testGoogleToken || r.Header.Get("X-Api-Key") != "" || r.Header.Get("X-Goog-Api-Key") != "" {
@@ -481,6 +489,9 @@ func TestVertexToolRoundTrip(t *testing.T) {
 					var body map[string]any
 					_ = json.Unmarshal([]byte(si.bodies[i+1]), &body)
 					if format == aiAnthropic && (body["anthropic_version"] != vertexAnthropicVersion || body["model"] != nil) {
+						t.Errorf("body %s", si.bodies[i+1])
+					}
+					if format == aiOpenAI && (body["model"] != strings.TrimPrefix(model, "mistralai/") || body["max_tokens"] == nil || body["stream"] != nil != stream) {
 						t.Errorf("body %s", si.bodies[i+1])
 					}
 				}
@@ -582,18 +593,22 @@ func TestCloudAIConnectionsThroughTheAPI(t *testing.T) {
 		"access_key_id": testAWS.AccessKeyID, "api_key": testAWS.SecretAccessKey, "session_token": testAWS.SessionToken}
 	google := map[string]any{"name": "Vertex", "provider": "vertex", "region": "global", "model": "gemini-2.5-pro", "api_key": testGoogleKey(nil)}
 	for name, body := range map[string]map[string]any{
-		"no region":               with(aws, map[string]any{"region": ""}),
-		"a host as region":        with(aws, map[string]any{"region": "us-east-1.evil.example"}),
-		"a base URL":              with(aws, map[string]any{"base_url": "https://evil.example"}),
-		"no access key ID":        with(aws, map[string]any{"access_key_id": ""}),
-		"no secret":               with(aws, map[string]any{"api_key": ""}),
-		"no key at all":           with(aws, map[string]any{"api_key": "", "access_key_id": "", "session_token": ""}),
-		"a model with a query":    with(aws, map[string]any{"model": "x?y"}),
-		"a location as path":      with(google, map[string]any{"region": "global/x"}),
-		"a Google base URL":       with(google, map[string]any{"base_url": "https://evil.example"}),
-		"a foreign token address": with(google, map[string]any{"api_key": testGoogleKey(map[string]any{"token_uri": "https://evil.example/token"})}),
-		"an API key":              with(google, map[string]any{"api_key": "AIza-something"}),
-		"a project as path":       with(google, map[string]any{"project": "a/b/c"}),
+		"no region":                  with(aws, map[string]any{"region": ""}),
+		"a host as region":           with(aws, map[string]any{"region": "us-east-1.evil.example"}),
+		"a base URL":                 with(aws, map[string]any{"base_url": "https://evil.example"}),
+		"no access key ID":           with(aws, map[string]any{"access_key_id": ""}),
+		"no secret":                  with(aws, map[string]any{"api_key": ""}),
+		"no key at all":              with(aws, map[string]any{"api_key": "", "access_key_id": "", "session_token": ""}),
+		"a model with a query":       with(aws, map[string]any{"model": "x?y"}),
+		"a location as path":         with(google, map[string]any{"region": "global/x"}),
+		"a Google base URL":          with(google, map[string]any{"base_url": "https://evil.example"}),
+		"a foreign token address":    with(google, map[string]any{"api_key": testGoogleKey(map[string]any{"token_uri": "https://evil.example/token"})}),
+		"an API key":                 with(google, map[string]any{"api_key": "AIza-something"}),
+		"its own identity and a key": with(aws, map[string]any{"server_identity": true}),
+		"an identity elsewhere":      {"name": "x", "provider": "anthropic", "model": "m", "server_identity": true},
+		"an identity, no project":    {"name": "x", "provider": "vertex", "region": "global", "model": "gemini-2.5-pro", "server_identity": true},
+		"a model as path":            with(google, map[string]any{"model": "meta/../google/x"}),
+		"a project as path":          with(google, map[string]any{"project": "a/b/c"}),
 	} {
 		if _, status, answer := save("POST", "", body); status != 400 {
 			t.Errorf("%s: %d %s", name, status, answer)
@@ -626,5 +641,21 @@ func TestCloudAIConnectionsThroughTheAPI(t *testing.T) {
 	c, err = f.s.aiClientFor(f.ctx, *stored)
 	if err != nil || c.google == nil || c.google.key == nil || c.apiKey != "" || c.project != "example-project" {
 		t.Errorf("client %+v, %v", c, err)
+	}
+
+	// With the server's own identity no key stays behind.
+	f.s.cloudIdentity.getenv = func(k string) string {
+		return map[string]string{"AWS_ACCESS_KEY_ID": testAWS.AccessKeyID, "AWS_SECRET_ACCESS_KEY": testAWS.SecretAccessKey, "AWS_SESSION_TOKEN": testAWS.SessionToken}[k]
+	}
+	own, status, answer := save("PUT", a.ID, map[string]any{"name": "Bedrock", "provider": "bedrock", "region": "eu-west-1", "model": "amazon.nova-pro-v1:0", "server_identity": true})
+	if status != 200 || own.KeySet || !own.ServerIdentity {
+		t.Fatalf("its own identity: %d %s", status, answer)
+	}
+	stored, _ = f.st.GetAIConnection(f.ctx, a.ID)
+	if c, err = f.s.aiClientFor(f.ctx, *stored); err != nil || stored.APIKey != "" || *c.aws != testAWS || len(c.secrets) != 3 {
+		t.Errorf("stored %+v, client %+v, %v", stored, c, err)
+	}
+	if _, status, _ := save("PUT", a.ID, map[string]any{"name": "Bedrock", "provider": "bedrock", "region": "eu-west-1", "model": "amazon.nova-pro-v1:0"}); status != 400 {
+		t.Errorf("back to a key without one: %d", status)
 	}
 }
