@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -84,7 +85,7 @@ type durablePublisher struct {
 
 	// Head-of-line failure tracking. Only ever touched from the single
 	// flush goroutine, so it needs no lock.
-	stuckSubject  string
+	stuckKey      []byte
 	stuckAttempts int
 }
 
@@ -183,7 +184,11 @@ func (p *durablePublisher) flushOnce(ctx context.Context) {
 		return
 	}
 
-	// Then the ordered backlog, pipelined.
+	p.flushBacklog(ctx)
+}
+
+// flushBacklog sends the ordered backlog, pipelined, up to the first failure.
+func (p *durablePublisher) flushBacklog(ctx context.Context) {
 	flushed := 0
 	for {
 		batch, err := p.store.PeekBatch(flushBatch)
@@ -209,10 +214,12 @@ func (p *durablePublisher) flushOnce(ctx context.Context) {
 		if failed == nil {
 			continue
 		}
-		if failed.Subject == p.stuckSubject {
+		// Counted per message, not per subject: on a slow link every flush
+		// can end at another message of the same subject, and none is stuck.
+		if key := batch[acked].Key; bytes.Equal(key, p.stuckKey) {
 			p.stuckAttempts++
 		} else {
-			p.stuckSubject, p.stuckAttempts = failed.Subject, 1
+			p.stuckKey, p.stuckAttempts = key, 1
 		}
 		if p.stuckAttempts >= maxOutboxAttempts {
 			dropped, derr := p.store.DropFirst()
@@ -223,7 +230,7 @@ func (p *durablePublisher) flushOnce(ctx context.Context) {
 					"subject", dropped.Subject, "queued", dropped.Queued,
 					"attempts", p.stuckAttempts, "last_error", ferr)
 			}
-			p.stuckSubject, p.stuckAttempts = "", 0
+			p.stuckKey, p.stuckAttempts = nil, 0
 			return
 		}
 		p.logger.Warn("outbox flush stopped early, will retry",
@@ -231,7 +238,7 @@ func (p *durablePublisher) flushOnce(ctx context.Context) {
 			"attempts", p.stuckAttempts, "error", ferr)
 		return
 	}
-	p.stuckSubject, p.stuckAttempts = "", 0
+	p.stuckKey, p.stuckAttempts = nil, 0
 	if flushed > 0 {
 		p.logger.Info("outbox flushed", "count", flushed)
 	}

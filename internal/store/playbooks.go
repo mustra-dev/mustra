@@ -250,10 +250,28 @@ func nullable(s string) *string {
 	return &s
 }
 
-func (s *Store) FinishPlaybookRun(ctx context.Context, id, status string) error {
-	_, err := s.pool.Exec(ctx,
-		`UPDATE playbook_runs SET status = $2, finished_at = now() WHERE id = $1`, id, status)
-	return err
+// FinishPlaybookRun closes a run that is still open, and reports whether it
+// was.
+func (s *Store) FinishPlaybookRun(ctx context.Context, id, status string) (bool, error) {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE playbook_runs SET status = $2, finished_at = now() WHERE id = $1 AND finished_at IS NULL`, id, status)
+	if err != nil {
+		return false, fmt.Errorf("finish playbook run: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// OpenPlaybookRunIDs is every run that has not finished, the oldest first.
+func (s *Store) OpenPlaybookRunIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM playbook_runs WHERE finished_at IS NULL ORDER BY started_at`)
+	if err != nil {
+		return nil, fmt.Errorf("list open playbook runs: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list open playbook runs: %w", err)
+	}
+	return ids, nil
 }
 
 // SetPlaybookRunStatus changes a run's status without closing it. A run
@@ -262,7 +280,7 @@ func (s *Store) FinishPlaybookRun(ctx context.Context, id, status string) error 
 // wrong from then on.
 func (s *Store) SetPlaybookRunStatus(ctx context.Context, id, status string) error {
 	_, err := s.pool.Exec(ctx,
-		`UPDATE playbook_runs SET status = $2 WHERE id = $1`, id, status)
+		`UPDATE playbook_runs SET status = $2 WHERE id = $1 AND finished_at IS NULL`, id, status)
 	return err
 }
 

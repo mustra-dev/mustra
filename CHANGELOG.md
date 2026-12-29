@@ -30,6 +30,22 @@ rather than a page that can drift from it.
   ran again every minute instead of at its interval.
 - **Evidence can be collected from files with brackets in their name**, such as `report[1].pdf` (agent 1.16.0). The name
   was read as a pattern, which matched nothing.
+- **A server restart no longer leaves playbook runs "running" for ever.** The step that was cut short now says
+  **interrupted**, the run is closed, and a notification says so. Runs waiting for an approval keep waiting.
+- **A playbook with two approval steps asks twice.** The second was never asked about, and the run hung there.
+- **An approval covers every endpoint in the run.** Endpoints that reached the approval step after it was approved were
+  left behind, and the run hung. An approved run also no longer says "succeeded" when an endpoint failed before the
+  approval.
+- **A slow connection no longer loses queued results** (agent 1.16.0). An agent with a long queue and a slow link could
+  throw away a message it had tried only once, such as the result of a deployment.
+- **An edited custom sensor runs again within minutes** (agent 1.16.0). It waited for its old interval, up to a day, and
+  had no data until then.
+- **Queries and groups match large numbers in sensor fields.** From a million on, "equals" never matched and "does not
+  equal" always did.
+- **Drill down in Interact works for every answer.** It failed for names with brackets or quotes, such as
+  "7-Zip 24.08 (x64)", and for a field with a value filter.
+- **Bulk actions leave filtered-out rows alone.** With a column filter set, "select all" on **Patches** and **Client
+  Status** also ticked the endpoints the filter was hiding, and patched, updated or quarantined them.
 
 ## 1.20.0 — 2026-12-29
 

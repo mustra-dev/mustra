@@ -1245,6 +1245,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.decidePlaybookPauseRequest": {
 		Doc: "decidePlaybookPauseRequest is the body of POST /api/playbook-approvals/{id}.",
+		Fields: map[string]string{
+			"StepIndex": "StepIndex is the approval step to decide, as step_index of the pause. Omitted, it is the one the run is waiting at; a run that waits at two needs it.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.decidePlaybookPauseResponse": {
 		Doc: "decidePlaybookPauseResponse is what POST /api/playbook-approvals/{id} answers.",
