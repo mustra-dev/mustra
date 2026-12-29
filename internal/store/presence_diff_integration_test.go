@@ -147,6 +147,34 @@ func TestPresenceConcurrentRollups(t *testing.T) {
 	}
 }
 
+// Threat briefings match against this list, and an application that was
+// uninstalled no longer exposes its endpoint.
+func TestSoftwareRowsLeaveOutRemoved(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	agent := testAgent(t, s)
+	at := time.Now().UTC()
+	if err := s.UpsertPresence(ctx, agent, at, []PresenceRow{{ProductKey: "kept", Name: "Kept"}, {ProductKey: "removed", Name: "Removed"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertPresence(ctx, agent, at.Add(time.Minute), []PresenceRow{{ProductKey: "kept", Name: "Kept"}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ListSoftwareRows(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, r := range rows {
+		if r.AgentID == agent {
+			names = append(names, r.Name)
+		}
+	}
+	if !reflect.DeepEqual(names, []string{"Kept"}) {
+		t.Errorf("installed software: %v, want only Kept", names)
+	}
+}
+
 func TestPresenceOfADeletedEndpointFails(t *testing.T) {
 	s := openTestStore(t)
 	if err := s.UpsertPresence(context.Background(), "agt-gone", time.Now(), []PresenceRow{{ProductKey: "p", Name: "P"}}); err == nil {

@@ -121,7 +121,7 @@ type SoftwareRow struct {
 // ListSoftwareRows returns every endpoint's installed software, as the
 // software inventory last saw it.
 func (s *Store) ListSoftwareRows(ctx context.Context) ([]SoftwareRow, error) {
-	rows, err := s.pool.Query(ctx, `SELECT agent_id, name, version FROM software_presence`)
+	rows, err := s.pool.Query(ctx, `SELECT agent_id, name, version FROM software_presence WHERE removed_at IS NULL`)
 	if err != nil {
 		return nil, fmt.Errorf("list software rows: %w", err)
 	}

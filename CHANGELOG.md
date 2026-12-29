@@ -67,6 +67,8 @@ itself on start, and existing schedules behave as they did.
   machine's newest install is kept.
 
 ### Fixed
+- **A threat briefing no longer counts software that was uninstalled.** An endpoint that had an
+  affected application and removed it was still listed as exposed.
 - A Mac without Full Disk Access shows **not granted** on its Privileges tab. The line was
   missing.
 - Editing a software schedule in the console kept neither the endpoints and groups picked for it
