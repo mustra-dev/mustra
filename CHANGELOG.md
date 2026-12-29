@@ -14,7 +14,10 @@ rather than a page that can drift from it.
   from its details. They cannot be edited or removed. Also `POST /api/evidence/{id}/notes`, for
   `threats.collect`.
 - **Limits for AI clients.** Each API token may make 120 MCP tool calls and file 10 requests for
-  approval a minute; past that the client is told how long to wait.
+  approval a minute; past that the client is told how long to wait. The console assistant keeps
+  to the same limits, and answers at most 10 questions a minute from each user.
+- **The remediation gallery says when an update replaces your own version.** If somebody edited an
+  imported package, the card names their version, and **Update** and **Run** ask first.
 
 ### Changed
 - Devices that only a network survey found leave Discover once their survey has run again and

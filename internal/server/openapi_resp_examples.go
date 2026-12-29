@@ -5774,7 +5774,8 @@ var respExamples = map[string]string{
 		             "darwin": {"language": "shell", "source": "dscacheutil -flushcache\nkillall -HUP mDNSResponder\n", "timeout_seconds": 120}},
 		 "imported": {"gallery_id": "flush-dns", "version": 1, "package_id": "sw-4c1a8e2f6b9d43e7a5c0f2b8d6e4a1c3",
 		              "playbook_id": "pb-a2ee726f006fe7786489587cb1760e68", "imported_by": "alice",
-		              "imported_at": "2026-11-20T09:14:00Z", "updated_at": "2026-11-20T09:14:00Z", "update_available": false}}
+		              "imported_at": "2026-11-20T09:14:00Z", "updated_at": "2026-11-20T09:14:00Z", "update_available": false,
+		              "edited": false, "published_label": "1"}}
 	]}`,
 	"POST /api/remediations/{id}/import": `{"status": "imported", "version": 1, "package_id": "sw-4c1a8e2f6b9d43e7a5c0f2b8d6e4a1c3",
 		"revision_id": "rev-8f2b6d0a4c1e49e7b3a5c9d1f7e0b2a4", "playbook_id": "pb-a2ee726f006fe7786489587cb1760e68"}`,

@@ -1048,7 +1048,7 @@ function rgState(i) {
   const imp = i.imported;
   if (!imp) return `<div class="rg-state">Not imported yet.</div>`;
   if (imp.update_available) {
-    return `<div class="rg-state is-update">${imp.package_id ? `Version ${escapeHtml(i.version)} is available; you have ${escapeHtml(imp.version)}.` : "The imported package was deleted; import again to restore it."}</div>`;
+    return `<div class="rg-state is-update">${imp.package_id ? `Version ${escapeHtml(i.version)} is available; you have ${escapeHtml(imp.version)}${imp.edited ? `, edited here as version ${escapeHtml(imp.published_label)}` : ""}.` : "The imported package was deleted; import again to restore it."}</div>`;
   }
   const pb = imp.playbook_id ? ` · <a href="/playbooks?edit=${encodeURIComponent(imp.playbook_id)}#playbooks">open the playbook</a>` : "";
   return `<div class="rg-state">Imported (version ${escapeHtml(imp.version)}) by ${escapeHtml(imp.imported_by || "someone")}${pb}</div>`;
@@ -1099,12 +1099,20 @@ async function rgImport(item, body) {
   return resp.json();
 }
 
+// What an update costs when somebody has published their own version of the
+// imported package: it stays in the package's history but stops running.
+function rgEditedWarning(item) {
+  const imp = item.imported;
+  return imp && imp.package_id && imp.update_available && imp.edited
+    ? `Somebody edited this package after it was imported and published version ${imp.published_label}. Publishing the gallery's version ${item.version} replaces it as the version that runs; ${imp.published_label} stays in the package's versions.` : "";
+}
+
 // An update only publishes the new version to the existing package (the
 // playbook follows it), so it needs no questions.
 async function openGalleryImport(item) {
   const imp = item.imported;
   if (imp && imp.package_id && imp.playbook_id) {
-    if (!confirm(`Publish version ${item.version} of ${item.name} to its package? The imported playbook runs it from then on.`)) return;
+    if (!confirm(`Publish version ${item.version} of ${item.name} to its package? The imported playbook runs it from then on.${rgEditedWarning(item) ? `\n\n${rgEditedWarning(item)}` : ""}`)) return;
     try { await rgImport(item, {}); showToast(`${item.name} updated to version ${item.version}.`, "ok"); }
     catch (e) { alert(e.message); }
     loadGallery();
@@ -1149,6 +1157,8 @@ async function openGalleryImport(item) {
 // Run: make sure the package exists at the gallery's version, then open
 // the deploy window on it. Targets and inputs are chosen there.
 async function runFromGallery(item, btn) {
+  const edited = rgEditedWarning(item);
+  if (edited && !confirm(`${edited}\n\nPublish version ${item.version} and run it? To run your own version, deploy it from Actions instead.`)) return;
   try {
     await withButtonState(btn, async () => {
       const r = await rgImport(item, { package_only: true });

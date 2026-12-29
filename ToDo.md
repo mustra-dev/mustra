@@ -36,10 +36,9 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] OAuth 2.1 sign-in for the MCP endpoint, so ChatGPT's connectors and Claude's custom connectors (which do not send a bearer token) can connect without a bridge.
 - [ ] A tool that asks endpoints a live question (Interact) within a time and row budget; today only cached sensor answers are offered.
-- [ ] A request to retry the failed devices of a deployment, filed for approval like the other request tools.
 - [ ] Stream the assistant's answer as it is written, rather than waiting for the whole turn.
 - [ ] Keep assistant conversations across page loads, per user, with a retention limit.
-- [ ] Per-user limits on assistant requests, and a cost or token count per answer.
+- [ ] A cost or token count per assistant answer.
 - [ ] Amazon Bedrock and Vertex AI connections, which sign requests rather than sending a key.
 
 ## Custom sensors
@@ -157,7 +156,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Run each fix on real Windows, Linux (Debian/Ubuntu, RHEL-family, with systemd-networkd and NetworkManager) and macOS endpoints and record the result. The scripts were parse-checked (PowerShell) and linted (shellcheck) while writing them; the tests check their conventions, not their behaviour on those platforms.
 - [ ] Offer a fix from where the problem shows: a "Run a remediation" action on the endpoint page (pre-selecting the endpoint in the deploy window through `?agents=`) and from Guide items such as low disk space.
-- [ ] Say on the gallery when the imported package or playbook was edited after import, so **Update** can warn that it publishes over a locally changed version rather than beside it.
 - [ ] A gallery update that adds a required input leaves an imported playbook without a value for it; its next run is refused at the step. Ask for the new input when updating.
 
 ## Triage queue

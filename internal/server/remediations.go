@@ -235,6 +235,22 @@ type remediationImportState struct {
 	// UpdateAvailable: the gallery has a newer version than the one
 	// imported, or the imported package has since been deleted.
 	UpdateAvailable bool `json:"update_available"`
+	// Edited: somebody published their own version of the imported package,
+	// which an update would replace as the one that runs.
+	Edited bool `json:"edited"`
+	// PublishedLabel is the version of the package that runs now.
+	PublishedLabel string `json:"published_label,omitempty"`
+}
+
+// remediationStateOf compares an import with the gallery's version and with
+// the version of the package that runs now ("" when it is gone).
+func remediationStateOf(imp store.RemediationImport, gallery int, published string) *remediationImportState {
+	return &remediationImportState{RemediationImport: imp,
+		UpdateAvailable: imp.Version < gallery || imp.PackageID == "",
+		// Published labels are unique within an action package, so another
+		// label can only be a version made here.
+		Edited:         published != "" && published != strconv.Itoa(imp.Version),
+		PublishedLabel: published}
 }
 
 // remediationsResponse is what GET /api/remediations answers.
@@ -257,6 +273,11 @@ func (s *Server) handleListRemediations(w http.ResponseWriter, r *http.Request) 
 	for _, imp := range imports {
 		byID[imp.GalleryID] = imp
 	}
+	labels, err := s.store.RemediationPublishedLabels(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	out := remediationsResponse{Items: []remediationItem{}}
 	for _, e := range all {
 		item := remediationItem{ID: e.ID, Name: e.Name, Version: e.Version, Category: e.Category, Summary: e.Summary,
@@ -266,8 +287,7 @@ func (s *Server) handleListRemediations(w http.ResponseWriter, r *http.Request) 
 			item.Parameters = []proto.DeployParameter{}
 		}
 		if imp, ok := byID[e.ID]; ok {
-			item.Imported = &remediationImportState{RemediationImport: imp,
-				UpdateAvailable: imp.Version < e.Version || imp.PackageID == ""}
+			item.Imported = remediationStateOf(imp, e.Version, labels[e.ID])
 		}
 		out.Items = append(out.Items, item)
 	}

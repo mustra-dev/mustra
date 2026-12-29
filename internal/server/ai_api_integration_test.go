@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/server/vault"
@@ -170,6 +171,29 @@ func TestAIAssistantEndToEnd(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), aiTestKey) {
 		t.Error("the API key appears in the server log")
+	}
+
+	// Past the limit the question never reaches the provider; another
+	// person's still does.
+	ask := `{"messages":[{"role":"user","content":"And now?"}]}`
+	name := auth.CurrentUser(user).Username
+	for range aiQuestionsPerMinute {
+		f.s.aiQuestions.take(name, aiQuestionsPerMinute, time.Now())
+	}
+	mu.Lock()
+	before := len(requests)
+	mu.Unlock()
+	if rec := do(user, "POST", "/api/ai/chat", ask); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("past the limit: %d %q %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+	mu.Lock()
+	after := len(requests)
+	mu.Unlock()
+	if after != before {
+		t.Error("a question past the limit reached the provider")
+	}
+	if rec := do(admin, "POST", "/api/ai/chat", ask); rec.Code != http.StatusOK {
+		t.Errorf("another user was held to the first one's limit: %d %s", rec.Code, rec.Body)
 	}
 
 	// Restricted to self-hosted: a cloud connection is not offered.

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +36,7 @@ const (
 	aiMaxSteps               = 8
 	aiChatTimeout            = 3 * time.Minute
 	aiMaxHistory             = 40
+	aiQuestionsPerMinute     = 10
 	aiMaxMessageBytes        = 32 << 10
 	aiMaxToolResultBytes     = 24 << 10
 	aiAuditArgumentsMaxBytes = 1000
@@ -463,9 +466,17 @@ func (s *Server) handleAIChat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	// Counted last, so only a question that reaches the provider, and costs
+	// something there, uses one.
+	u := auth.CurrentUser(r.Context())
+	if wait := s.aiQuestions.take(u.Username, aiQuestionsPerMinute, time.Now()); wait > 0 {
+		secs := int(math.Ceil(wait.Seconds()))
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		http.Error(w, fmt.Sprintf("you have asked %d questions in a minute; wait %d seconds and ask again", aiQuestionsPerMinute, secs), http.StatusTooManyRequests)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), aiChatTimeout)
 	defer cancel()
-	u := auth.CurrentUser(ctx)
 	tools := s.mcpToolsFor(ctx)
 	run := func(ctx context.Context, call aiToolCall) (string, bool) {
 		return s.aiRunTool(ctx, conn, call)
@@ -559,9 +570,15 @@ func (s *Server) aiRunTool(ctx context.Context, conn store.AIConnection, call ai
 			"arguments": clip(string(call.Args), aiAuditArgumentsMaxBytes)}}); err != nil {
 		return "not run: the call could not be recorded in the audit log", false
 	}
-	res, rpcErr := s.mcpRunTool(withMCPVia(ctx, "the console assistant"), call.Name, call.Args)
-	if rpcErr != nil {
-		return rpcErr.Message, false
+	var res any
+	if t, ok := mcpFindTool(call.Name); ok {
+		res = s.mcpOverLimit(ctx, t)
+	}
+	if res == nil {
+		var rpcErr *mcpError
+		if res, rpcErr = s.mcpRunTool(withMCPVia(ctx, "the console assistant"), call.Name, call.Args); rpcErr != nil {
+			return rpcErr.Message, false
+		}
 	}
 	m, _ := res.(map[string]any)
 	text := ""

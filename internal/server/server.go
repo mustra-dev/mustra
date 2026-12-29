@@ -188,6 +188,8 @@ type Server struct {
 	watchRootsLoad sync.Mutex
 	// mcpCalls counts AI clients' tool calls against their limits (mcp_limit.go).
 	mcpCalls callLimiter
+	// aiQuestions counts each user's questions to the assistant.
+	aiQuestions callLimiter
 	// Group membership and action groups, for management rights and the
 	// per-module ceiling; see access.go.
 	access accessCache

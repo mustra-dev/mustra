@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -102,6 +103,24 @@ func TestRemediationImportIsIdempotent(t *testing.T) {
 	}
 	if n := countWithOrigin(t, st, ctx, e.ID); n != 2 {
 		t.Fatalf("%d packages and playbooks carry the origin, want 1 of each", n)
+	}
+
+	// Somebody publishes their own version of the package. The list says so,
+	// so the console can ask before an update replaces it.
+	if labels, err := st.RemediationPublishedLabels(ctx); err != nil || labels[e.ID] != "1" {
+		t.Fatalf("published label after import: %v %v", labels, err)
+	}
+	own, err := st.SaveDeployDraft(ctx, proto.DeployRevision{ID: idgen.New("rev-"), PackageID: pkg.ID, Label: "1-ours",
+		Definition: rev.Definition, CreatedBy: "tester"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PublishDeployRevision(ctx, *own); err != nil {
+		t.Fatal(err)
+	}
+	labels, err := st.RemediationPublishedLabels(ctx)
+	if err != nil || labels[e.ID] != "1-ours" {
+		t.Fatalf("published label after an edit: %v %v", labels, err)
 	}
 
 	// A later release ships version 2.

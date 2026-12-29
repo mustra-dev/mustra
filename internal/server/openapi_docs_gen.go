@@ -2269,6 +2269,8 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.remediationImportState": {
 		Doc: "remediationImportState is what became of an imported entry.",
 		Fields: map[string]string{
+			"Edited":          "Edited: somebody published their own version of the imported package, which an update would replace as the one that runs.",
+			"PublishedLabel":  "PublishedLabel is the version of the package that runs now.",
 			"UpdateAvailable": "UpdateAvailable: the gallery has a newer version than the one imported, or the imported package has since been deleted.",
 		},
 	},

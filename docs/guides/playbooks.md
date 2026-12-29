@@ -36,7 +36,7 @@ A playbook with a **Quarantine or release** step only runs when a person starts 
 - **Import** creates an action package and a one-step playbook that runs it. Choose the computer group it targets and any inputs it needs (for example the service to restart). Nothing runs until somebody runs the playbook, and you can edit both like your own.
 - **Run…** opens the deploy window on that package, so you choose the endpoints or groups, the inputs, and whether to run now or on a schedule.
 
-Approval policies, management rights and the audit trail apply to both. When a newer version of a fix ships with mustra, its card offers **Update**, which publishes the new version to the package; the imported playbook runs it from then on.
+Approval policies, management rights and the audit trail apply to both. When a newer version of a fix ships with mustra, its card offers **Update**, which publishes the new version to the package; the imported playbook runs it from then on. If somebody published their own version of the package in the meantime, the card says so, and **Update** and **Run…** ask before the gallery's version replaces it. Theirs stays in the package's versions.
 
 ## Run it now
 
