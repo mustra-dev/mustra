@@ -520,6 +520,7 @@ const NAV_TREE = [
       { label: "Settings", hash: "settings", icon: "settings", desc: "Configure deployment logs, compression, and endpoint caching." },
       { label: "Installed Software", hash: "discover", icon: "search", desc: "What the fleet already runs — adopt any of it into the catalog." },
       { label: "Deployments", hash: "deployments", icon: "list", desc: "Every software deployment, active and finished, per endpoint." },
+      { label: "Rollouts", hash: "rollouts", icon: "rocket", desc: "Software going out ring by ring, with a threshold and soak per ring; resume or abort a halted one." },
       { label: "Schedules", hash: "schedules", icon: "clock", desc: "Run a package on a cadence — nightly, weekly, or once at a set time." },
       { label: "Maintenance Windows", hash: "windows", icon: "clock", desc: "When the endpoints in a group may be touched; deployments outside a window wait." },
       { label: "Templates", hash: "templates", icon: "book", desc: "Saved deployment forms — package, plan, reboot and expiry — to fill in with one pick." },

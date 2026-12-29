@@ -14,15 +14,14 @@ import (
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
-// Ring rollouts: a patch run or an Enforce promotion that goes out ring by
-// ring through a deployment plan, holding before each ring until the last
-// one has proved itself, and stopping for a person when it has not.
+// Ring rollouts: a patch run, an Enforce promotion or a software deployment
+// that goes out ring by ring through a deployment plan, holding before each
+// ring until the last one has proved itself, and stopping for a person when
+// it has not.
 //
-// The software deployment path (rings.go) runs a plan inside one
-// goroutine with sleeps between rings, which is fine for an hour and lost
-// on a restart. Patch soak times are days, so this one keeps its state in
-// ring_rollouts and is advanced by a loop: every step reads the row, does
-// at most one ring's worth of work, and writes it back.
+// Soak times are days, and a server restart must not lose a rollout, so its
+// state is kept in ring_rollouts and advanced by a loop: every step reads
+// the row, does at most one ring's worth of work, and writes it back.
 //
 // Three rules carry the safety:
 //
@@ -41,7 +40,7 @@ import (
 // minutes to days; a minute of slop is nothing.
 const rolloutTick = time.Minute
 
-// ringDriver is what a kind of rollout (patch, enforce) supplies to the
+// ringDriver is what a kind of rollout (patch, enforce, software) supplies to the
 // shared state machine. Kept as an interface so the machine is tested
 // without a database or an endpoint.
 type ringDriver interface {
@@ -62,6 +61,13 @@ type ringDriver interface {
 	stop(ctx context.Context, r *store.RingRollout) (halt, abort string, err error)
 	// finish runs once every ring has passed.
 	finish(ctx context.Context, r *store.RingRollout) error
+}
+
+// ringAfterSaver is a driver with work to do once a step has been saved. A
+// ring sent here, rather than from startRing, is on record as started
+// before any endpoint hears of it.
+type ringAfterSaver interface {
+	afterSave(ctx context.Context, r *store.RingRollout, events []rolloutEvent)
 }
 
 // rolloutEvent is something a step did that is worth an audit row or a
@@ -116,7 +122,7 @@ func selectRingMembers(ring store.Ring, seed string, target []string, assigned, 
 }
 
 // rolloutRingPassed decides whether the rollout may go past a ring. It is
-// ringPassed (the software plans' rule: MinSuccess and SuccessRate, a ring
+// ringPassed (MinSuccess and SuccessRate, a ring
 // with neither always passes) plus one rule that holds whatever the
 // criteria: a ring in which no endpoint reported anything has not passed.
 func rolloutRingPassed(ring store.Ring, out store.RingOutcome) (bool, string) {
@@ -325,6 +331,8 @@ func (s *Server) rolloutDriver(kind string) ringDriver {
 		return patchRingDriver{s}
 	case "enforce":
 		return enforceRingDriver{s}
+	case "software":
+		return softwareRingDriver{s}
 	}
 	return nil
 }
@@ -337,6 +345,7 @@ func (s *Server) rolloutLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			s.sweepOrphanedHeldJobs(ctx)
 			rollouts, err := s.store.RunningRingRollouts(ctx)
 			if err != nil {
 				s.logger.Warn("list running rollouts failed", "error", err)
@@ -381,12 +390,18 @@ func (s *Server) stepRollout(ctx context.Context, id string) {
 		return
 	}
 	s.emitRolloutEvents(ctx, r, events, "system")
+	if d, ok := d.(ringAfterSaver); ok {
+		d.afterSave(ctx, r, events)
+	}
 }
 
 func (s *Server) emitRolloutEvents(ctx context.Context, r *store.RingRollout, events []rolloutEvent, actor string) {
 	link := "/patches#rollouts"
-	if r.Kind == "enforce" {
+	switch r.Kind {
+	case "enforce":
 		link = "/enforce#rollouts"
+	case "software":
+		link = "/software#rollouts"
 	}
 	what := r.SourceName
 	if what == "" {
@@ -423,8 +438,11 @@ func (s *Server) emitRolloutEvents(ctx context.Context, r *store.RingRollout, ev
 }
 
 func rolloutCategory(kind string) string {
-	if kind == "enforce" {
+	switch kind {
+	case "enforce":
 		return "Enforce"
+	case "software":
+		return "Software"
 	}
 	return "Patch"
 }
@@ -497,12 +515,18 @@ func (s *Server) haltRolloutNow(ctx context.Context, id, runID, reason string) b
 
 // startRollout records a new rollout of plan and takes its first step.
 func (s *Server) startRollout(ctx context.Context, kind, sourceID, sourceName string, plan store.DeploymentPlan, params any, createdBy string) (*store.RingRollout, error) {
-	if len(plan.Rings) == 0 {
-		return nil, fmt.Errorf("plan %q has no rings", plan.Name)
-	}
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return nil, err
+	}
+	return s.startRolloutRow(ctx, store.RingRollout{Kind: kind, SourceID: sourceID, SourceName: sourceName, Params: raw, CreatedBy: createdBy}, plan)
+}
+
+// startRolloutRow is startRollout for a row whose kind, source, parameters
+// and author are already filled in.
+func (s *Server) startRolloutRow(ctx context.Context, row store.RingRollout, plan store.DeploymentPlan) (*store.RingRollout, error) {
+	if len(plan.Rings) == 0 {
+		return nil, fmt.Errorf("plan %q has no rings", plan.Name)
 	}
 	rings := make([]store.RolloutRing, len(plan.Rings))
 	for i, ring := range plan.Rings {
@@ -511,11 +535,9 @@ func (s *Server) startRollout(ctx context.Context, kind, sourceID, sourceName st
 		}
 		rings[i] = store.RolloutRing{Ring: ring, State: "pending", AgentIDs: []string{}}
 	}
-	r, err := s.store.CreateRingRollout(ctx, store.RingRollout{
-		ID: idgen.New("rollout-"), Kind: kind, SourceID: sourceID, SourceName: sourceName,
-		PlanID: plan.ID, PlanName: plan.Name, Status: "running", Rings: rings,
-		Params: raw, CreatedBy: createdBy,
-	})
+	row.ID, row.Status, row.Rings = idgen.New("rollout-"), "running", rings
+	row.PlanID, row.PlanName = plan.ID, plan.Name
+	r, err := s.store.CreateRingRollout(ctx, row)
 	if err != nil {
 		return nil, err
 	}

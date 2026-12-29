@@ -66,7 +66,7 @@ const DEPLOYMENT_GROUP_COLORS = {
 };
 
 // A run still working, whichever stage it reports (see deploymentStatus).
-const deploymentActive = s => s === "running" || s === "downloading" || s === "installing";
+const deploymentActive = s => s === "running" || s === "downloading" || s === "installing" || s === "halted";
 
 function deploymentGroupFor(status) {
   return DEPLOYMENT_STATUS_GROUPS.find(g => g.has(status)) || null;
@@ -95,6 +95,7 @@ function deploymentStatusPill(status, detail) {
     case "waiting": return pill("none", "waiting for window", detail || "");
     case "downloading": case "installing": return pill("live", status + suffix);
     case "running": return pill("live", "running");
+    case "halted": return pill("bad", "halted", "Its rollout stopped at a ring and waits for someone to resume or abort it");
     case "expired": case "failed": case "stalled": return pill("bad", status);
     case "partial": case "timed out": return pill("warn", status);
     case "no response": return pill("none", status, "The agent was not connected, so nothing ran");

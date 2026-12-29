@@ -2982,15 +2982,16 @@ CREATE TABLE IF NOT EXISTS remediation_imports (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Staged rollouts of a patch run or an Enforce promotion, ring by ring
+-- Staged rollouts of a patch run, an Enforce promotion or a software
+-- deployment, ring by ring
 -- (server/ring_rollouts.go). The plan's rings are copied in when the rollout
 -- starts, with each ring's state and the endpoints it took, so editing or
 -- deleting the plan mid-rollout changes nothing already under way and a
 -- restarted server picks the rollout up where it was.
 CREATE TABLE IF NOT EXISTS ring_rollouts (
     id           TEXT PRIMARY KEY,
-    kind         TEXT NOT NULL,                     -- patch | enforce
-    source_id    TEXT NOT NULL DEFAULT '',          -- patch schedule or enforce policy; '' for a Deploy now
+    kind         TEXT NOT NULL,                     -- patch | enforce | software
+    source_id    TEXT NOT NULL DEFAULT '',          -- patch schedule or enforce policy; '' for a Deploy now or a software deployment
     source_name  TEXT NOT NULL DEFAULT '',
     plan_id      TEXT NOT NULL DEFAULT '',
     plan_name    TEXT NOT NULL DEFAULT '',
@@ -3011,6 +3012,10 @@ CREATE INDEX IF NOT EXISTS idx_ring_rollouts_status ON ring_rollouts (status, cr
 -- last rollout is halted must not start a second one past the halt.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ring_rollouts_open_source ON ring_rollouts (kind, source_id)
     WHERE status IN ('running', 'halted') AND source_id <> '';
+-- What a software rollout needs to start a later ring and the API must not
+-- show: the endpoints it was authorized for and, for a command package, the
+-- package as it was and its sealed parameter values. Emptied when it ends.
+ALTER TABLE ring_rollouts ADD COLUMN IF NOT EXISTS payload JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 -- A patch schedule that rolls out through a plan instead of all at once.
 ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS plan_id TEXT NOT NULL DEFAULT '';

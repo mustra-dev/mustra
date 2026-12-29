@@ -851,8 +851,9 @@ type softwareDeployRequest struct {
 	PackageID string   `json:"package_id" api:"required"`
 	Operation string   `json:"operation" api:"required"` // install | update | remove
 	AgentIDs  []string `json:"agent_ids"`                // empty means every eligible endpoint
-	// PlanID rolls the deployment out in stages instead of all at once,
-	// halting if a ring's success criteria aren't met.
+	// PlanID rolls the deployment out ring by ring through this deployment
+	// plan instead of all at once, halting if a ring's success criteria
+	// aren't met. The response then has a rollout_id.
 	PlanID string `json:"plan_id,omitempty"`
 	// Parameters supplies values for the package's declared parameters.
 	// Missing entries fall back to each parameter's default.
@@ -888,6 +889,8 @@ type deploySoftwareResponse struct {
 	Operation string `json:"operation"`
 	Plan      string `json:"plan"`
 	RunID     string `json:"run_id"`
+	// RolloutID is set when the deployment goes out through a rollout plan.
+	RolloutID string `json:"rollout_id,omitempty"`
 	Skipped   int    `json:"skipped"`
 	Targets   int    `json:"targets"`
 }
@@ -951,23 +954,15 @@ func (s *Server) handleDeploySoftware(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve parameters before anything is targeted: a bad value should
 	// stop the deployment here, not after it has been sent to half the
-	// fleet with a half-substituted command.
-	if len(pkg.Parameters) > 0 {
-		values, perr := resolveParameters(pkg.Parameters, req.Parameters)
-		if perr != nil {
-			http.Error(w, perr.Error(), http.StatusBadRequest)
-			return
-		}
-		substituted := make(map[string]store.SoftwareOps, len(pkg.Commands))
-		for os, ops := range pkg.Commands {
-			substituted[os] = store.SoftwareOps{
-				Install: substituteParameters(ops.Install, values),
-				Update:  substituteParameters(ops.Update, values),
-				Remove:  substituteParameters(ops.Remove, values),
-			}
-		}
-		pkg.Commands = substituted
+	// fleet with a half-substituted command. The package as it was is kept
+	// for a rollout, which must not store the values in the clear.
+	template := *pkg
+	resolved, perr := withParameters(*pkg, req.Parameters)
+	if perr != nil {
+		http.Error(w, perr.Error(), http.StatusBadRequest)
+		return
 	}
+	pkg = &resolved
 
 	rows, _, err := s.applicability(r.Context(), *pkg)
 	if err != nil {
@@ -1059,7 +1054,7 @@ func (s *Server) handleDeploySoftware(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, perr.Error(), http.StatusInternalServerError)
 			return
 		}
-		if p == nil {
+		if p == nil || len(p.Rings) == 0 {
 			http.Error(w, "no such deployment plan", http.StatusBadRequest)
 			return
 		}
@@ -1086,13 +1081,19 @@ func (s *Server) handleDeploySoftware(w http.ResponseWriter, r *http.Request) {
 
 	// Fan out in the background: a hundred endpoints running an installer
 	// is minutes of work, and the browser tab that started it shouldn't
-	// have to stay open. A staged rollout takes longer still — a plan with
-	// wait windows is legitimately hours — so the same applies doubly.
+	// have to stay open.
 	bg := context.WithoutCancel(r.Context())
-	staged := ""
+	staged, rolloutID := "", ""
 	if plan != nil {
 		staged = plan.Name
-		go s.runStagedDeployment(bg, *pkg, req.Operation, *plan, targets, runID, who)
+		ro, err := s.startSoftwareRollout(bg, softwareRolloutParams{RunID: runID, PackageID: pkg.ID, PackageName: pkg.Name,
+			Operation: req.Operation, RequestedBy: who, OverrideWindows: req.OverrideWindows},
+			*plan, deploymentLabel(*pkg, req.Operation), targetIDs, &template, req.Parameters)
+		if err != nil {
+			http.Error(w, "the rollout could not be started, so nothing was sent: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		rolloutID = ro.ID
 	} else {
 		go s.runSoftwareDeployment(bg, *pkg, req.Operation, targets, runID, who, req.OverrideWindows)
 	}
@@ -1107,7 +1108,7 @@ func (s *Server) handleDeploySoftware(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSONResponse(w, deploySoftwareResponse{
 		RunID: runID, Operation: req.Operation, Targets: len(targets),
-		Skipped: skipped, Plan: staged,
+		Skipped: skipped, Plan: staged, RolloutID: rolloutID,
 	})
 }
 
@@ -1169,19 +1170,22 @@ func operationApplies(pkg store.SoftwarePackage, operation, state string) bool {
 	return false
 }
 
+// softwareSendsAtOnce is how many endpoints of a command package run at the
+// same time: enough to be quick, not enough to melt a repo mirror.
+const softwareSendsAtOnce = 10
+
+// runSoftwareDeployment runs a command package on every target at once and
+// waits for them. A published package goes through deploy jobs instead, and
+// a staged deployment through software_rollout.go.
 func (s *Server) runSoftwareDeployment(ctx context.Context, pkg store.SoftwarePackage,
 	operation string, targets []applicabilityRow, runID, who string, overrideWindows bool) {
 
-	if pkg.DeployRevision != "" {
-		s.runPublishedSoftware(ctx, pkg, operation, targets, runID, who)
-		return
-	}
 	// Resolved once for the whole deployment rather than per endpoint: the
 	// token is per dispatch, not per machine, and minting a hundred of them
 	// for one push buys nothing.
 	files := s.packageFileRefs(ctx, pkg.ID)
 
-	sem := make(chan struct{}, 10) // ten at a time: enough to be quick, not enough to melt a repo mirror
+	sem := make(chan struct{}, softwareSendsAtOnce)
 	var wg sync.WaitGroup
 	for _, target := range targets {
 		command := legacyCommand(pkg, pkg.Commands[target.OS], operation)
@@ -1194,12 +1198,11 @@ func (s *Server) runSoftwareDeployment(ctx context.Context, pkg store.SoftwarePa
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			actionID := idgen.New("act-")
-			summary := deploymentLabel(pkg, operation)
-			if err := s.store.StartAgentAction(ctx, store.AgentAction{
-				ID: actionID, RunID: runID, AgentID: target.AgentID, Kind: "software_" + operation,
-				Summary: summary, RequestedBy: who,
-			}); err != nil {
+			action := store.AgentAction{
+				ID: idgen.New("act-"), RunID: runID, AgentID: target.AgentID, Kind: "software_" + operation,
+				Summary: deploymentLabel(pkg, operation), RequestedBy: who,
+			}
+			if err := s.store.StartAgentAction(ctx, action); err != nil {
 				s.logger.Warn("record software action failed", "error", err)
 			}
 			// Legacy packages run synchronously, so a closed maintenance
@@ -1207,35 +1210,13 @@ func (s *Server) runSoftwareDeployment(ctx context.Context, pkg store.SoftwarePa
 			// rather than holding a goroutine open until the window opens.
 			if !overrideWindows {
 				if v := s.windowCheck(ctx, target.AgentID, "deploy", time.Now()); !v.Allowed {
-					if err := s.store.FinishAgentAction(ctx, target.AgentID, actionID, "skipped", v.Reason); err != nil {
+					if err := s.store.FinishAgentAction(ctx, target.AgentID, action.ID, "skipped", v.Reason); err != nil {
 						s.logger.Warn("finish software action failed", "error", err)
 					}
 					return
 				}
 			}
-
-			out, err := s.sendSoftwareCommand(ctx, target.AgentID, command, pkg.CommandTimeoutSeconds, files)
-			status := softwareActionOutcome(err)
-			detail := safeTruncate(softwareOutcomeDetail(status, err, out), 8000)
-			if err := s.store.FinishAgentAction(ctx, target.AgentID, actionID, status, detail); err != nil {
-				s.logger.Warn("finish software action failed", "error", err)
-			}
-			if status == "succeeded" {
-				s.afterRemediation(ctx, target.AgentID)
-			}
-			// One event per endpoint. A deployment that half-worked is the
-			// case worth being able to reconstruct, and a single event for
-			// the whole run cannot express it.
-			outcome := "ok"
-			sev := "info"
-			if status != "succeeded" {
-				outcome, sev = "failed", "warning"
-			}
-			s.audit(ctx, auditEvent{
-				Action: "software." + operation + ".endpoint", Actor: who,
-				Target: pkg.Name, AgentID: target.AgentID, Outcome: outcome, Severity: sev,
-				Detail: map[string]any{"run_id": runID, "hostname": target.Hostname, "status": status},
-			})
+			s.runSoftwareCommand(ctx, pkg, operation, target.AgentID, target.Hostname, command, action, files)
 		}(target, command)
 	}
 	wg.Wait()

@@ -397,13 +397,15 @@ var routeDocs = map[string]routeDoc{
 
 	// rollouts
 	"GET /api/rollouts": {Query: []queryParam{
-		{Name: "kind", Desc: "only rollouts of this kind", Enum: []string{"patch", "enforce"}},
+		{Name: "kind", Desc: "only rollouts of this kind", Enum: []string{"patch", "enforce", "software"}},
 		{Name: "source_id", Desc: "only the rollouts of this patch schedule or Enforce policy"},
 		{Name: "limit", Type: "integer", Desc: "at most this many (default 50, up to 200)"}},
 		Resp: listRolloutsResponse{}, Errors: []int{400, 500}},
 	"GET /api/rollouts/{id}":                  {Resp: store.RingRollout{}, Errors: []int{404, 500}},
 	"POST /api/patches/rollouts/{id}/resume":  {NoBody: true, Resp: store.RingRollout{}, Errors: []int{404, 409, 500}},
 	"POST /api/patches/rollouts/{id}/abort":   {NoBody: true, Resp: store.RingRollout{}, Errors: []int{404, 409, 500}},
+	"POST /api/software/rollouts/{id}/resume": {NoBody: true, Resp: store.RingRollout{}, Errors: []int{403, 404, 409, 500}},
+	"POST /api/software/rollouts/{id}/abort":  {NoBody: true, Resp: store.RingRollout{}, Errors: []int{404, 409, 500}},
 	"POST /api/enforce/rollouts/{id}/resume":  {NoBody: true, Resp: store.RingRollout{}, Errors: []int{404, 409, 500}},
 	"POST /api/enforce/rollouts/{id}/abort":   {NoBody: true, Resp: store.RingRollout{}, Errors: []int{404, 409, 500}},
 	"POST /api/enforce/policies/{id}/rollout": {Body: startEnforceRolloutRequest{}, Resp: store.RingRollout{}, Errors: []int{400, 404, 409, 500}},

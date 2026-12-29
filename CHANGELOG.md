@@ -6,6 +6,40 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+Server only; agents do not need an upgrade. The server adds a column to its database itself on
+start. **Let staged software deployments finish, or expect to redeploy them:** one that is
+between rings when you upgrade cannot be continued, because the old server kept it only in
+memory. Its remaining endpoints are cancelled, with the reason, a few minutes after the new
+server starts.
+
+### Added
+- **Deploy → Rollouts.** Software deployments that use a rollout plan are listed with each
+  ring's progress, and can be resumed or aborted there, as patch and Enforce rollouts already
+  could; rollout plans can be edited there too. The API has
+  `POST /api/software/rollouts/{id}/resume` and `/abort` (`deploy.manage`),
+  `GET /api/rollouts?kind=software`, and a `rollout_id` in the answer to a deployment that has a
+  `plan_id`.
+
+### Changed
+- **Software rollouts survive a server restart.** They now run on the same persistent ring
+  rollouts as patching and Enforce: a restart or upgrade continues where it was, and never sends
+  an endpoint the deployment twice. What is different from before:
+  - A percentage ring takes the same endpoints each time a plan runs over the same targets,
+    instead of drawing them at random.
+  - A ring that misses its threshold **halts** the rollout and notifies you; the remaining
+    endpoints wait for you to resume or abort instead of being cancelled at once.
+  - The threshold is checked again when a ring's soak ends, and a ring in which no endpoint
+    answered never passes. A ring waits at most 27 hours for its results; anything still open
+    then counts as no response.
+  - A ring whose computer group was deleted halts the rollout instead of being skipped.
+  - Before each ring the server checks that whoever started the rollout may still deploy the
+    package to those endpoints, and halts if not.
+  - A package's expiry counts from when an endpoint's ring starts, not from when the rollout did.
+  - Packages without a published version honour **Ignore maintenance windows** in a rollout, and
+    otherwise wait for the window instead of skipping the endpoint. Their parameter values are
+    stored encrypted until the rollout ends; without `MUSTRA_CREDENTIAL_ENCRYPTION_KEY` they are
+    kept in memory only, and a restart halts such a rollout.
+
 ## 1.8.0 — 2026-12-26
 
 Server 1.8.0, agent 1.8.0. Upgrade the server first, then the agents. Network quarantine,

@@ -212,6 +212,9 @@ type Server struct {
 	// rolloutPasses remembers which Enforce rollout rings have had their
 	// first pass since being promoted (ring_rollouts_drivers.go).
 	rolloutPasses sync.Map
+	// rolloutValues holds the parameter values of software rollouts on a
+	// server with no key to store them with (software_rollout.go).
+	rolloutValues sync.Map
 	// debsec holds Debian's own verdict on each (package, CVE, release),
 	// which is what separates a live finding from a CVE the distribution
 	// already backported a fix for. Refreshed daily in the background.

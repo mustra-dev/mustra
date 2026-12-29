@@ -1307,6 +1307,28 @@ const (
 		"updated_at": "2026-10-14T23:24:40Z"
 	}`
 
+	// jq installed through the pilot plan: one pilot endpoint failed, and
+	// the ring was accepted.
+	softwareRolloutFields = `"id": "rollout-9d3b7f1a5c2e48e6b0a4c8f2d6e1b3a7",
+		"kind": "software",
+		"source_id": "",
+		"source_name": "Install jq",
+		"plan_id": "plan-aa84f3bbe99040d7d2c10d3c11ab9c32",
+		"plan_name": "Pilot, then web servers",
+		"rings": [
+			{"name": "Pilot", "group_id": "cgrp-6ea76dc9c2fb40e65159fc3cbda2a266", "min_success": 3, "wait_minutes": 60,
+			 "state": "passed", "agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "agt-2c6e0a4f8b1d47e3a9c5f1b7d3e0a8c6", "agt-8d2f6a0c4e1b47d3a9c5e7b1f3a0c8e2"],
+			 "run_id": "run-5d1f9b3e7a2c46e8b0d4f6a8c2e1b3d5", "started_at": "2026-10-21T09:12:05Z", "completed_at": "2026-10-21T09:16:22Z",
+			 "outcome": {"total": 3, "succeeded": 2, "failed": 1, "timed_out": 0, "no_response": 0, "unknown": 0, "open": 0},
+			 "note": "accepted when jdoe resumed the rollout: ring 1 (Pilot): only 2 of a required 3 succeeded"},
+			{"name": "Web servers", "group_id": "cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3", "success_rate": 95,
+			 "state": "pending", "agent_ids": [], "outcome": {"total": 0, "succeeded": 0, "failed": 0, "timed_out": 0, "no_response": 0, "unknown": 0, "open": 0}}
+		],
+		"params": {"run_id": "run-5d1f9b3e7a2c46e8b0d4f6a8c2e1b3d5", "package_id": "sw-7d3b9f1a5e2c48b6a0d4f8e2c6b1a9d5", "package_name": "jq", "operation": "install", "requested_by": "jdoe"},
+		"untouched": 0,
+		"created_by": "jdoe",
+		"created_at": "2026-10-21T09:12:05Z"`
+
 	// A report-mode firewall policy promoted through the pilot plan, just
 	// started: the pilot group enforces, the first pass has not finished.
 	enforceRolloutFields = `"id": "rollout-1e5a9c3f7b2d48e6a0c4f8b2d6e1a3c5",
@@ -3805,7 +3827,7 @@ var respExamples = map[string]string{
 		]
 	}`,
 	"POST /api/deploy/revisions/{revision}/references": `{"updated": 2}`,
-	"POST /api/deploy/run":                             `{"run_id": "run-5d1f9b3e7a2c46e8b0d4f6a8c2e1b3d5", "skipped": [], "targets": 12}`,
+	"POST /api/deploy/run":                             `{"run_id": "run-5d1f9b3e7a2c46e8b0d4f6a8c2e1b3d5", "rollout_id": "rollout-9d3b7f1a5c2e48e6b0a4c8f2d6e1b3a7", "skipped": [], "targets": 12}`,
 	// The body example's subnet: web-03, which the push example targets,
 	// and a host with no PTR record.
 	"POST /api/deploy/scan": `{
@@ -3917,6 +3939,20 @@ var respExamples = map[string]string{
 		"created_at": "2026-10-14T22:00:04Z",
 		"updated_at": "2026-10-15T08:02:17Z",
 		"finished_at": "2026-10-15T08:02:17Z"
+	}`,
+	// Resumed after the pilot ring missed its threshold: that ring is
+	// accepted, and the web servers get jq on the next step.
+	"POST /api/software/rollouts/{id}/resume": `{` + softwareRolloutFields + `,
+		"status": "running",
+		"current_ring": 1,
+		"updated_at": "2026-10-21T10:02:41Z"
+	}`,
+	"POST /api/software/rollouts/{id}/abort": `{` + softwareRolloutFields + `,
+		"status": "aborted",
+		"current_ring": 1,
+		"halt_reason": "aborted by jdoe",
+		"updated_at": "2026-10-21T10:05:12Z",
+		"finished_at": "2026-10-21T10:05:12Z"
 	}`,
 	"POST /api/enforce/policies/{id}/rollout": `{` + enforceRolloutFields + `,
 		"status": "running",

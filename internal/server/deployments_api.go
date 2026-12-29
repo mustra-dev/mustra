@@ -73,6 +73,12 @@ func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	staged, err := s.store.OpenSoftwareRolloutRuns(r.Context(), ids)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
 	out := make([]deploymentSummary, 0, len(runs))
 	for _, run := range runs {
 		c := counts[run.ID]
@@ -82,7 +88,7 @@ func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 		out = append(out, deploymentSummary{
 			PatchJobRun:   run,
 			Outcomes:      c,
-			Status:        deploymentStatus(run, c),
+			Status:        stagedRunStatus(deploymentStatus(run, c), staged[run.ID]),
 			Kind:          deploymentKind(run),
 			Category:      deploymentCategory(run, kinds[run.ID]),
 			ConsoleOutput: slices.Contains(kinds[run.ID], "deploy_job"),
@@ -135,13 +141,18 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	staged, err := s.store.OpenSoftwareRolloutRuns(r.Context(), []string{id})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if actions == nil {
 		actions = []store.AgentActionWithHost{}
 	}
 	writeJSONResponse(w, getDeploymentResponse{
 		Deployment: deploymentSummary{
 			PatchJobRun: *run, Outcomes: counts,
-			Status: deploymentStatus(*run, counts), Kind: deploymentKind(*run),
+			Status: stagedRunStatus(deploymentStatus(*run, counts), staged[id]), Kind: deploymentKind(*run),
 			Category:      deploymentCategory(*run, kinds[id]),
 			ConsoleOutput: slices.Contains(kinds[id], "deploy_job"),
 		},
@@ -151,7 +162,22 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 
 // deploymentActive: a run still working, whichever stage it reports.
 func deploymentActive(status string) bool {
-	return status == "running" || status == "downloading" || status == "installing"
+	return status == "running" || status == "downloading" || status == "installing" || status == "halted"
+}
+
+// stagedRunStatus corrects a run's status for the software rollout it
+// belongs to, if one is open (rollout is its status). The run spans every
+// ring, so endpoints of rings yet to start look unfinished and its age says
+// nothing about a stall; and between rings it is not over because every
+// result so far is in.
+func stagedRunStatus(status, rollout string) string {
+	switch {
+	case rollout == "halted":
+		return "halted"
+	case rollout == "", deploymentActive(status):
+		return status
+	}
+	return "running"
 }
 
 func deploymentStatus(run store.PatchJobRun, counts map[string]int) string {

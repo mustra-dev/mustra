@@ -17,9 +17,10 @@ import (
 // HTTP surface for ring rollouts. Reading is open to any signed-in user,
 // like the deployment history it summarizes. Resuming and aborting take
 // the permission of what the rollout does: patches.manage for a patch
-// rollout, deploy.manage for an Enforce promotion. That is why the same
-// two handlers sit behind a /api/patches/… and an /api/enforce/… route, and
-// refuse a rollout of the other kind.
+// rollout, deploy.manage for an Enforce promotion or a software deployment.
+// That is why the same two handlers sit behind a /api/patches/…, an
+// /api/enforce/… and an /api/software/… route, and refuse a rollout of
+// another kind.
 
 // listRolloutsResponse is what GET /api/rollouts answers.
 type listRolloutsResponse struct {
@@ -29,8 +30,8 @@ type listRolloutsResponse struct {
 func (s *Server) handleListRollouts(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	kind := q.Get("kind")
-	if kind != "" && kind != "patch" && kind != "enforce" {
-		http.Error(w, "kind must be patch or enforce", http.StatusBadRequest)
+	if kind != "" && kind != "patch" && kind != "enforce" && kind != "software" {
+		http.Error(w, "kind must be patch, enforce or software", http.StatusBadRequest)
 		return
 	}
 	limit, _ := strconv.Atoi(q.Get("limit"))
@@ -61,8 +62,11 @@ func (s *Server) handleGetRollout(w http.ResponseWriter, r *http.Request) {
 // rolloutKindForPath is the kind of rollout a resume or abort route may
 // act on, from the module its path is under.
 func rolloutKindForPath(path string) string {
-	if strings.HasPrefix(path, "/api/enforce/") {
+	switch {
+	case strings.HasPrefix(path, "/api/enforce/"):
 		return "enforce"
+	case strings.HasPrefix(path, "/api/software/"):
+		return "software"
 	}
 	return "patch"
 }
@@ -98,6 +102,14 @@ func (s *Server) handleResumeRollout(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Resuming sends the package to more endpoints, so it takes the same
+	// content set deploying it does.
+	if ro.Kind == "software" {
+		if p := softwareParams(ro); !s.requireContent(w, r, "packages", p.PackageID, p.PackageName) {
+			s.runs.release(key)
+			return
+		}
+	}
 	who := auth.CurrentUser(r.Context()).Username
 	reason := ro.HaltReason
 	if err := resumeRollout(ro, who); err != nil {
@@ -125,7 +137,8 @@ func (s *Server) handleResumeRollout(w http.ResponseWriter, r *http.Request) {
 
 // handleAbortRollout ends a rollout. Rings not started never start; a
 // patch ring's endpoints still waiting for their maintenance window are
-// cancelled; an Enforce promotion's endpoints go back to report.
+// cancelled, as are a software ring's endpoints that have not accepted their
+// job; an Enforce promotion's endpoints go back to report.
 func (s *Server) handleAbortRollout(w http.ResponseWriter, r *http.Request) {
 	ro, key, ok := s.claimRolloutForChange(w, r)
 	if !ok {
@@ -152,6 +165,15 @@ func (s *Server) handleAbortRollout(w http.ResponseWriter, r *http.Request) {
 			"Cancelled: "+who+" aborted the rollout this run belongs to."); err == nil {
 			held = n
 		}
+	}
+	if ro.Kind == "software" {
+		runID := softwareParams(ro).RunID
+		n, err := s.store.CancelQueuedDeployJobs(r.Context(), runID)
+		if err != nil {
+			s.logger.Warn("cancel an aborted rollout's queued jobs failed", "rollout", ro.ID, "error", err)
+		}
+		held = n
+		s.closeSoftwareRollout(r.Context(), ro, "Cancelled: "+who+" aborted the rollout before this endpoint's ring started")
 	}
 	s.audit(r.Context(), auditEvent{Action: "rollout.aborted", Actor: who, Target: rolloutTarget(ro), Severity: "warning",
 		Detail: map[string]any{"rollout": ro.ID, "kind": ro.Kind, "plan": ro.PlanName, "ring": ro.CurrentRing + 1, "cancelled_waiting": held}})

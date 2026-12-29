@@ -148,7 +148,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Edit a patch schedule's rollout plan in place. Schedules can only be created and deleted today, so changing the plan means recreating the schedule.
 - [ ] Restart choice and override-windows on scheduled patch rollouts. Scheduled firings, like scheduled runs without rings, patch without a restart.
-- [ ] Software deployments still run their plans in one goroutine, drawing percentages at random and sleeping between rings, so a restart loses the rollout. Move them onto the persistent ring rollouts (resume, abort, halts) used by patching and Enforce.
+- [ ] Rollout plans on software schedules. A schedule still deploys to all its targets at once; a plan can only be chosen when deploying now.
 
 ## Windows drivers, feature updates and Hotpatch
 
