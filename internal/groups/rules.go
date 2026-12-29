@@ -95,6 +95,7 @@ var knownSensors = map[string]bool{
 	"security_posture": true,
 	"directory":        true,
 	"hotpatch":         true,
+	"stability":        true,
 }
 
 // FieldSpec describes one selectable field for the rule builder UI, so the
@@ -236,6 +237,9 @@ func Fields() []FieldSpec {
 		{Field: "performance.memory_events", Label: "Memory pressure events 24h", Kind: "number", Ops: numberOps},
 		{Field: "performance.disk_current", Label: "Fullest disk (%)", Kind: "number", Ops: numberOps},
 		{Field: "performance.disk_events", Label: "Disk pressure events 24h", Kind: "number", Ops: numberOps},
+
+		{Field: "stability.crashes", Label: "Program crashes 24h", Kind: "number", Ops: numberOps, Hint: "never matches an endpoint that cannot count them"},
+		{Field: "stability.service_restarts", Label: "Service restarts 24h", Kind: "number", Ops: numberOps, Hint: "never matches an endpoint that cannot count them"},
 	}
 }
 
@@ -487,6 +491,10 @@ func (r Rule) matchesSensor(d Device, sensor, key string) bool {
 		return false
 	}
 	if strings.HasPrefix(sensor, "custom_") && len(rows) > 0 && len(values) == 0 {
+		return false
+	}
+	// A count that was not available is not "anything but zero".
+	if sensor == "stability" && len(values) == 0 {
 		return false
 	}
 	return anyOrNone(values, r)

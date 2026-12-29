@@ -12,8 +12,9 @@
 // Supported:
 //
 //   - rule names, tags and meta (string, integer and boolean values)
-//   - text strings with the nocase, wide, ascii, fullword and private
-//     modifiers, and the escapes \" \\ \t \n \r \xNN
+//   - text strings with the nocase, wide, ascii, fullword, private, xor,
+//     xor(min-max), base64 and base64wide modifiers (the last two also with
+//     an alphabet of their own), and the escapes \" \\ \t \n \r \xNN
 //   - hex strings with ?? and nibble wildcards (A? ?B), ~ negation,
 //     jumps [n] [n-m] [n-] [-] and alternatives ( AB | CD ?? )
 //   - regular expression strings /.../is with nocase, ascii, fullword and
@@ -27,9 +28,8 @@
 // Refused, with a reason: import (modules such as pe, elf, math), include,
 // private and global rules, references to other rules, for loops,
 // entrypoint, defined, string operators (contains, matches, ...) which
-// only make sense on module fields, xor and base64 string modifiers, wide
-// regular expressions, percentages in "of" expressions and hex bytes
-// above 0x7F in regular expressions.
+// only make sense on module fields, wide regular expressions, percentages
+// in "of" expressions and hex bytes above 0x7F in regular expressions.
 //
 // Differences from libyara worth knowing: regular expressions use RE2, so
 // backreferences and lookaround do not compile and are refused; RE2

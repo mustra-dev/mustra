@@ -127,7 +127,7 @@ const canTriage = () => can("alerts.triage") || can("settings.manage");
 const DIR_WORDS = { high: "above normal", low: "below normal" };
 
 // Which endpoint tab says most about each metric: where Investigate goes.
-const INVESTIGATE_TAB = { cpu: "processes", memory: "processes", processes: "processes", disk: "disks", services_failed: "services", reboots: "activity" };
+const INVESTIGATE_TAB = { cpu: "processes", memory: "processes", processes: "processes", disk: "disks", services_failed: "services", reboots: "activity", crashes: "stability", service_restarts: "stability" };
 
 document.addEventListener("mustra:user", (e) => {
   me = e.detail || {};
@@ -216,7 +216,7 @@ function renderRanked() {
       <tbody>${rows.length === 0
         ? `<tr><td class="empty" colspan="6">${data.tracked
             ? "No anomalies. Every endpoint with a baseline is inside it."
-            : "No baselines yet. Endpoints are learning their normal from the performance, processes and services sensors and their boot times; judging starts after " + escapeHtml(data.min_hours) + " hours of data."}</td></tr>`
+            : "No baselines yet. Endpoints are learning their normal from the performance, processes, services and stability sensors and their boot times; judging starts after " + escapeHtml(data.min_hours) + " hours of data."}</td></tr>`
         : rows.map(g => `<tr class="${g.active ? "" : "quiet"}">
           <td><a class="what" href="/anomalies?group=${encodeURIComponent(g.id)}#anomalies" data-group="${escapeHtml(g.id)}">${escapeHtml(what(g.metric_label, g.direction))}</a></td>
           <td><span class="sev ${escapeHtml(g.severity)}">${escapeHtml(g.severity)}</span></td>
@@ -294,7 +294,7 @@ function wireCrumbs(el) {
 // The hand-offs: the dispatch stays on the page that owns it (Deploy,
 // Patch), with these endpoints already chosen, the way Interact hands off.
 // The gallery entry that usually settles a metric that went above normal.
-const FIX_FOR = { disk: ["free-disk-space", "Free disk space…"], services_failed: ["restart-service", "Restart a service…"] };
+const FIX_FOR = { disk: ["free-disk-space", "Free disk space…"], services_failed: ["restart-service", "Restart a service…"], service_restarts: ["restart-service", "Restart a service…"] };
 function actionButtons(agentIDs, ids, metric, direction) {
   const out = [];
   if (canTriage() && ids.length) out.push(`<button class="tiny" data-ack="${escapeHtml(ids.join(","))}">Acknowledge${ids.length > 1 ? ` all ${escapeHtml(ids.length)}` : ""}</button>`);

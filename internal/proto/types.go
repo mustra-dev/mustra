@@ -128,6 +128,10 @@ type AgentSettings struct {
 	// RecursiveGlobs says evidence collection understands ** in a pattern.
 	// Reported, never applied.
 	RecursiveGlobs bool `json:"recursive_globs,omitempty"`
+	// YaraLevel is what the agent's YARA scans understand: 2 is the xor,
+	// base64 and base64wide string modifiers and ** in scan paths. Agents
+	// before that report nothing. Reported, never applied.
+	YaraLevel int `json:"yara_level,omitempty"`
 }
 
 // QueryKind enumerates the fixed set of safe, canned queries/sensors
@@ -363,6 +367,9 @@ const (
 	// and is enrolled for them (HotpatchStatus). Published on Windows only;
 	// servers before it refuse the unknown kind and drop it.
 	SensorHotpatch SensorKind = "hotpatch"
+	// SensorStability is how many programs crashed and how many services
+	// were restarted in the last 24 hours (StabilityInfo).
+	SensorStability SensorKind = "stability"
 )
 
 // What a container's update check concluded. Only ContainerUpToDate says
@@ -597,6 +604,46 @@ type NetworkInterfaceInfo struct {
 	// interface's IPv6 networks. The server asks no other agent to: older
 	// ones relay on IPv4 only.
 	WakeRelayIPv6 bool `json:"wake_relay_ipv6,omitempty"`
+	// Gateways are the routers this interface's default routes go through.
+	// Empty when it has none, and from agents that do not report them.
+	Gateways []GatewayInfo `json:"gateways,omitempty"`
+}
+
+// GatewayInfo is one default gateway. MAC is what the endpoint's neighbour
+// table held for it, empty when it held nothing: nothing is sent to ask.
+type GatewayInfo struct {
+	Address string `json:"address"`
+	MAC     string `json:"mac,omitempty"`
+}
+
+// StabilityInfo counts the last 24 hours, to the hour. A count that is
+// missing was not available on this endpoint, and its reason says why: it
+// is not zero.
+type StabilityInfo struct {
+	Crashes *int `json:"crashes,omitempty"`
+	// CrashesHours is how many hours the count covers without a gap: fewer
+	// than 24 until the agent has watched for a day.
+	CrashesHours int `json:"crashes_hours,omitempty"`
+	// CrashesCapped is true when more was logged than the agent reads at
+	// once, so there were at least this many.
+	CrashesCapped      bool             `json:"crashes_capped,omitempty"`
+	CrashSource        string           `json:"crash_source,omitempty"`
+	CrashesUnavailable string           `json:"crashes_unavailable,omitempty"`
+	CrashPrograms      []StabilityCount `json:"crash_programs,omitempty"`
+
+	ServiceRestarts     *int             `json:"service_restarts,omitempty"`
+	RestartsHours       int              `json:"restarts_hours,omitempty"`
+	RestartsCapped      bool             `json:"restarts_capped,omitempty"`
+	RestartSource       string           `json:"restart_source,omitempty"`
+	RestartsUnavailable string           `json:"restarts_unavailable,omitempty"`
+	RestartedServices   []StabilityCount `json:"restarted_services,omitempty"`
+}
+
+// StabilityCount is one program or service, by name only, of the ten with
+// the most.
+type StabilityCount struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
 }
 
 // LoggedInUser is one active login session.

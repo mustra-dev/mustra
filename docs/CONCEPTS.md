@@ -1884,14 +1884,20 @@ and too late for a file server that idles at 5%. **Anomalies**
 (Performance → Anomalies) instead compare each endpoint with its own last
 two weeks, and say when it has moved well outside them.
 
-**What is judged.** Six numbers the fleet already reports, so nothing new
-is collected and no agent update is needed: CPU, memory and system-disk use
+**What is judged.** Eight numbers. Six come from what every agent reports:
+CPU, memory and system-disk use
 from the performance sensor (every minute), how many processes the
 processes sensor listed, failed services from the services sensor (systemd
 units in `failed` on Linux, automatic-start services that are stopped on
 Windows; macOS's `launchctl list` does not say, so it stays at zero), and
 how many times the endpoint booted in the last 24 hours, from the boot time
-in its facts. A metric whose sensor a role's content sets do not grant is
+in its facts. Two come from the stability sensor, which agents have from
+1.10.0: how many programs crashed, and how many services their service
+manager restarted, in the last 24 hours. Those are sampled only when the
+endpoint could count them and has done so for the full 24 hours. A container,
+whose crashes the kernel reports to its host, or an agent that has only just
+been installed has no sample rather than a zero, since a baseline of false zeros
+would make the first real count an anomaly. A metric whose sensor a role's content sets do not grant is
 not shown to that role, and management rights bound which endpoints a
 person sees.
 
@@ -1903,7 +1909,8 @@ because a mean is dragged by the very outliers this looks for: one bad
 night would widen the band enough to hide the next. The normal band is the
 median ± 4 robust standard deviations (1.4826 × MAD), never narrower than a
 floor per metric (15 points of CPU, 10 of memory, 5 of disk, 25 processes
-or a quarter of the usual count, 2 failed services, 2 restarts), so a
+or a quarter of the usual count, 2 failed services, 2 restarts, 4 crashes or
+service restarts or half the usual count), so a
 machine that sits at exactly 3% CPU is not "infinitely" anomalous at 5%.
 An endpoint with fewer than 48 hourly medians is **learning**: it is never
 anomalous, and the page says how many are.
@@ -1932,7 +1939,7 @@ arriving for a day closes as *stopped reporting*: offline is the Guide's
 business. A lasting change becomes the new normal once it fills about half
 the window, about a week; acknowledge it in the meantime. CPU, memory and
 processes are judged both ways (a service that died stops using CPU);
-disk, failed services and restarts only when they rise.
+disk, failed services, restarts and crashes only when they rise.
 
 **Severity** comes from how far out the value went, in robust standard
 deviations, and how long it has lasted: low from 4, medium from 6, high

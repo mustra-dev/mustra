@@ -6,7 +6,23 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+What endpoints collect or scan differently here needs agent 1.10.0 on them. Older agents keep working as
+before. The server updates its database itself on start.
+
 ### Added
+- **Program crashes and service restarts** are counted on every endpoint, by name, for the last 24 hours
+  (agent 1.10.0). See them on the endpoint page's **Stability** tab, use them in groups, and let Anomalies
+  say when an endpoint has far more than its own normal. An endpoint that cannot count them, such as a
+  container, says so and is never shown as zero.
+- **The default gateway** of each network interface, IPv4 and IPv6, is on the endpoint page's Network tab,
+  with the router's MAC address where the endpoint already knows it (agent 1.10.0).
+- **Wake-on-LAN tells places apart** that use the same private addresses: it prefers a relay behind the
+  same router as the sleeping endpoint, by the router's MAC address. Both endpoints need agent 1.10.0;
+  otherwise relays are chosen as before.
+- **`**` in YARA scan paths** searches folders to any depth, as in evidence paths: `/var/www/**/*.php`
+  (agent 1.10.0).
+- **The `xor`, `base64` and `base64wide` modifiers in YARA rules**, with key ranges and custom alphabets
+  (agent 1.10.0 to scan with them).
 - **Discover has its own access module.** Action groups and approval policies can now treat network surveys
   apart from deployments. Until you make a rule for Discover, your rules for Deploy keep covering surveys.
 - **Replacing a Windows computer with a Mac, or back, finds more of its software.** What no package detects
@@ -15,11 +31,17 @@ rather than a page that can drift from it.
   list field by field**, and groups the administration routes.
 
 ### Changed
+- A YARA scan of an endpoint whose agent is too old for some of its rules or paths runs the rest, and
+  **Recent scans** says what was left out. Before, one rule the agent did not know made it refuse the scan.
+- YARA scans on macOS run in the background state, with the lowest CPU priority and throttled disk use
+  (agent 1.10.0).
 - **Live queries send far less to the browser.** The console gets each endpoint's answer once instead of
   every answer again with each update; an installed-apps query over 5,000 endpoints sent about 1.4 GB. The
   Home table stops at about 20,000 rows and says so. API clients can ask for the same with `?changes=1`.
 
 ### Fixed
+- In a YARA rule, `@a[1]` for a string that is both `ascii` and `wide` is now the first match in the file.
+  It was the first `ascii` match, even when a `wide` one came before it.
 - An answer that arrived just as a live query's page connected could stay missing until the next one came.
 
 ## 1.14.0 — 2026-12-29

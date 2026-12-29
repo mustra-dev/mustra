@@ -103,6 +103,7 @@ func collectNetworkInterfaces(ctx context.Context) ([]proto.NetworkInterfaceInfo
 		})
 	}
 	addWakeInfo(out, wakeReadiness(ctx), multicast)
+	addGateways(ctx, out)
 	return out, nil
 }
 

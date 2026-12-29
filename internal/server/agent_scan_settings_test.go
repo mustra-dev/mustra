@@ -104,7 +104,7 @@ func TestSaveClientProfileScanSettings(t *testing.T) {
 			t.Errorf("%.80s: %d", bad, code)
 		}
 	}
-	code, id := save(`{"container_update_checks":"off","sbom_interval_seconds":-1,"sbom_roots":["/srv","D:\\Apps"],"sbom_exclude":["/srv/*/cache"],"host_set":["sbom_roots"],"recursive_globs":true}`)
+	code, id := save(`{"container_update_checks":"off","sbom_interval_seconds":-1,"sbom_roots":["/srv","D:\\Apps"],"sbom_exclude":["/srv/*/cache"],"host_set":["sbom_roots"],"recursive_globs":true,"yara_level":2}`)
 	if code != 200 {
 		t.Fatalf("valid settings refused: %d", code)
 	}
@@ -113,7 +113,7 @@ func TestSaveClientProfileScanSettings(t *testing.T) {
 		t.Fatal(p, err)
 	}
 	if s := p.Settings; s.ContainerUpdateChecks != "off" || s.SBOMIntervalSeconds != -1 || len(s.SBOMRoots) != 2 || len(s.SBOMExclude) != 1 ||
-		s.HostSet != nil || s.RecursiveGlobs {
+		s.HostSet != nil || s.RecursiveGlobs || s.YaraLevel != 0 {
 		t.Errorf("stored %+v", s)
 	}
 }

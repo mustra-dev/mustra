@@ -13,9 +13,14 @@ package server
 //  1. a relay that has the target's MAC in its own neighbour (ARP) table:
 //     it has seen the machine on the wire, which is the strongest sign the
 //     two really share a segment and not just a private address range;
-//  2. a relay at the same site, since 192.168.1.0/24 at one office is not
-//     192.168.1.0/24 at another;
-//  3. the relay heard from most recently.
+//  2. a relay behind the same router, known by its MAC address, since
+//     192.168.1.0/24 at one office is not 192.168.1.0/24 at another
+//     (wake_place.go);
+//  3. a relay at the same site;
+//  4. a relay that is not known to be behind another router. One that is
+//     stays in the list, last: the router may have been replaced since the
+//     sleeping endpoint last reported;
+//  5. the relay heard from most recently.
 //
 // A card with no IPv4 network is matched on its IPv6 ones the same way, and
 // only with relays whose agent reports that it can send there.
@@ -54,6 +59,9 @@ type wakeNIC struct {
 	// Armed is whether the card wakes on a magic packet: proto.WakeArmed,
 	// WakeNotArmed or WakeArmedUnknown.
 	Armed string
+	// Gateways is the interface's routers that can be told apart, address
+	// to MAC address.
+	Gateways map[string]string
 }
 
 // wakeEndpoint is what the planner knows about one endpoint.
@@ -74,9 +82,11 @@ type wakeCandidate struct {
 	AgentID  string
 	Hostname string
 	Targets  []proto.WakeTarget
-	// SeenMAC and SameSite are the ranking reasons, shown to operators.
+	// SeenMAC, SameSite and Gateway are the ranking reasons, shown to
+	// operators. Gateway is gatewaySame, gatewayDifferent or "" for unknown.
 	SeenMAC  bool
 	SameSite bool
+	Gateway  string
 	lastSeen time.Time
 }
 
@@ -189,6 +199,7 @@ func wakeNICsFromSnapshot(ifaces []proto.NetworkInterfaceInfo) []wakeNIC {
 		if m, err := wol.ParseMAC(ifc.MAC); err == nil {
 			mac = m.String()
 		}
+		gateways := gatewayIdentity(ifc.Gateways)
 		for _, a := range ifc.Addresses {
 			p, err := netip.ParsePrefix(a)
 			if err != nil {
@@ -205,7 +216,7 @@ func wakeNICsFromSnapshot(ifaces []proto.NetworkInterfaceInfo) []wakeNIC {
 			}
 			seen[key] = true
 			out = append(out, wakeNIC{Interface: ifc.Name, MAC: mac, Prefix: pfx,
-				CanRelay: addr.Is4() || ifc.WakeRelayIPv6, Armed: combineArmed([]string{armed[mac]})})
+				CanRelay: addr.Is4() || ifc.WakeRelayIPv6, Armed: combineArmed([]string{armed[mac]}), Gateways: gateways})
 		}
 	}
 	return out
@@ -300,6 +311,10 @@ func planWake(targets []wakeEndpoint, fleet []wakeEndpoint, inScope map[string]b
 				if neighbors[m.ep.AgentID][nic.MAC] {
 					c.SeenMAC = true
 				}
+				// Behind the same router on any shared network is enough.
+				if g := compareGateways(nic.Gateways, m.nic.Gateways); g != "" && c.Gateway != gatewaySame {
+					c.Gateway = g
+				}
 				wt := proto.WakeTarget{MAC: nic.MAC, Subnet: nic.Prefix.String()}
 				if !containsWakeTarget(c.Targets, wt) {
 					c.Targets = append(c.Targets, wt)
@@ -330,8 +345,14 @@ func planWake(targets []wakeEndpoint, fleet []wakeEndpoint, inScope map[string]b
 			if a.SeenMAC != b.SeenMAC {
 				return a.SeenMAC
 			}
+			if x, y := a.Gateway == gatewaySame, b.Gateway == gatewaySame; x != y {
+				return x
+			}
 			if a.SameSite != b.SameSite {
 				return a.SameSite
+			}
+			if x, y := a.Gateway == gatewayDifferent, b.Gateway == gatewayDifferent; x != y {
+				return y
 			}
 			if !a.lastSeen.Equal(b.lastSeen) {
 				return a.lastSeen.After(b.lastSeen)

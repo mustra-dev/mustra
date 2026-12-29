@@ -1961,7 +1961,7 @@ var respExamples = map[string]string{
 			"macs": ["3c:52:82:1a:4e:07"],
 			"subnets": ["192.168.40.0/24"],
 			"relays": [
-				{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0098", "seen_mac": true, "same_site": true},
+				{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0098", "seen_mac": true, "same_site": true, "gateway": "same"},
 				{"agent_id": "agt-2d6f0b4a8c1e47d3a9e5c7b1d3f5a0c2", "hostname": "FIN-PR-01", "seen_mac": false, "same_site": true}
 			],
 			"wake_ready": "no",
@@ -3240,7 +3240,7 @@ var respExamples = map[string]string{
 				"last_facts": "2026-10-20T08:40:07Z",
 				"transport": "NATS over TLS",
 				"settings": {"sensor_interval_seconds": 60, "log_level": "info", "random_delay_seconds": 30, "profile": "Web servers",
-					"container_update_checks": "off", "sbom_roots": ["/opt", "/srv"], "sbom_exclude": ["/srv/archive"], "sbom_interval_seconds": 604800, "recursive_globs": true},
+					"container_update_checks": "off", "sbom_roots": ["/opt", "/srv"], "sbom_exclude": ["/srv/archive"], "sbom_interval_seconds": 604800, "recursive_globs": true, "yara_level": 2},
 				"profile": "Web servers",
 				"profile_id": "cpf-5b9d1f3a7c2e48e6a0d4b8f2c6e1a3d7",
 				"upgrade_ring": 2,

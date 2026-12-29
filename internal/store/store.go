@@ -427,6 +427,19 @@ func (s *Store) GetAgentOSArch(ctx context.Context, agentID string) (osName, arc
 	return osName, arch, nil
 }
 
+// GetAgentSettings returns one agent's OS and the settings it last reported
+// (proto.AgentSettings), or empty values when there is no such agent.
+func (s *Store) GetAgentSettings(ctx context.Context, agentID string) (osName string, settings []byte, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT os, settings FROM agents WHERE agent_id = $1`, agentID).Scan(&osName, &settings)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("get agent settings: %w", err)
+	}
+	return osName, settings, nil
+}
+
 // GetAgentHostname returns one agent's hostname, or "" (and no error) when
 // there is no such agent.
 func (s *Store) GetAgentHostname(ctx context.Context, agentID string) (string, error) {

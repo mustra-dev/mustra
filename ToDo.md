@@ -133,18 +133,18 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Detection rules (YARA and Sigma)
 
 - [ ] YARA process memory scanning; scans read files only.
-- [ ] YARA modules (pe, elf, math, hash), `for` loops, rule references and the `xor`/`base64`
-  modifiers; all refused at import today.
+- [ ] YARA modules (pe, elf, math, hash), `for` loops and rule references; all refused at import
+  today.
 - [ ] Sigma aggregations (`| count()`, `near`), `timeframe` and correlation rules, which need
   state across events; refused at import today.
 - [ ] Sigma logsources by `service` (auditd, sysmon, Windows Security) once the agent collects
   those logs.
-- [ ] Lower a YARA scan's I/O priority on macOS (Linux uses nice and idle I/O, Windows its
-  background mode) and support `**` globs in scan paths.
+- [ ] Measure a YARA scan's background state on a real Mac: it uses the documented per-thread
+  setpriority call, and has only been compiled.
 
 ## Anomalies
 
-- [ ] Crash and service-restart counts as metrics. Agents report no crash events (Windows Error Reporting, systemd-coredump, macOS diagnostic reports) and only the services' state now, not how often they restarted; both need agent collection and a sensor catalog entry.
+- [ ] Check the stability sensor on real machines: Windows (Application Error 1000, Service Control Manager 7031), macOS (.ips reports, `launchctl print`), and a Linux host with and without systemd-coredump. Its parsers were tested on text written from the documented formats, and its Linux restart counts on a real systemd.
 - [ ] Use Telemetry's node_exporter series as a source where it is turned on (load, network, pressure stall), without making anomaly detection depend on it.
 
 ## SaaS Experience
@@ -200,5 +200,5 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 - [ ] IPv6-only networks where endpoints have only DHCPv6 addresses, which they report as a /128: match them on the on-link prefix from the routing table.
 - [ ] Check the readiness signal against real wired cards on Linux and Windows. macOS was checked on a real Mac; Windows only on a virtual machine, whose card answers unknown.
-- [ ] Use the default gateway, which the network sensor does not report yet, to tell apart identical private networks at different places when no site is set.
+- [ ] Check the reported gateways on real Windows and macOS machines, and add a Windows IPv6 gateway's MAC address, which `arp -a` does not list.
 - [ ] Tested live only on Linux with two agents on one host (packets captured on the wire); relaying from Windows and macOS agents and waking real sleeping hardware are not yet tested.

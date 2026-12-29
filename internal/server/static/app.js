@@ -2111,7 +2111,7 @@ function wakeNotReady(t) {
 }
 function wakePreviewDetail(t) {
   if (t.status === "ready") {
-    const relays = (t.relays || []).map(r => `<b>${escapeHtml(r.hostname || r.agent_id)}</b>${r.seen_mac ? " (has seen it on the network)" : r.same_site ? " (same site)" : ""}`).join(", ");
+    const relays = (t.relays || []).map(r => `<b>${escapeHtml(r.hostname || r.agent_id)}</b>${r.seen_mac ? " (has seen it on the network)" : r.gateway === "same" ? " (same router)" : r.same_site ? " (same site)" : r.gateway === "different" ? " (behind another router, so perhaps another place)" : ""}`).join(", ");
     return `Relayed by ${relays} on ${escapeHtml((t.subnets || []).join(", "))}`;
   }
   if (t.server_fallback) return `${wakeReason(t.reason)}. <b>The server will broadcast to ${escapeHtml((t.subnets || []).join(", "))} itself.</b>`;
