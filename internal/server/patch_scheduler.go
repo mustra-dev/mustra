@@ -197,6 +197,14 @@ func (s *Server) recordPatchRefusal(ctx context.Context, action store.AgentActio
 	}
 }
 
+// patchBusyPrefix starts every refusal of an endpoint that already has a
+// patch job open.
+const patchBusyPrefix = "already patching"
+
+func patchBusyReason(j store.OpenPatchJob) string {
+	return fmt.Sprintf(patchBusyPrefix+" (%s, began %s ago); wait for that job to finish", j.Status, shortAgo(j.StartedAt))
+}
+
 func (s *Server) deployPatchesToAgents(ctx context.Context, agents []store.AgentRecord, requestedBy, runID string, overrideWindows bool, restart patchRestart, only map[string][]string) (started []string, failed map[string]string) {
 	failed = map[string]string{}
 	if len(agents) == 0 {
@@ -207,7 +215,9 @@ func (s *Server) deployPatchesToAgents(ctx context.Context, agents []store.Agent
 	sem := make(chan struct{}, 16)
 	now := time.Now()
 	// One patch job per endpoint at a time: a second click, or a bulk run
-	// overlapping a single one, would start the same updates twice.
+	// overlapping a single one, would start the same updates twice. This
+	// read only spares the busy ones the work below; ClaimPatchAction is
+	// what decides, so an error here is not fatal.
 	open, err := s.store.OpenPatchJobs(ctx)
 	if err != nil {
 		s.logger.Warn("list open patch jobs", "error", err)
@@ -242,17 +252,35 @@ func (s *Server) deployPatchesToAgents(ctx context.Context, agents []store.Agent
 				}
 				action.Summary = "Update " + strings.Join(pkgs, ", ")
 			}
+			// refuse records why this endpoint is not patched.
+			refuse := func(why string) {
+				s.recordPatchRefusal(ctx, action, why)
+				mu.Lock()
+				failed[a.AgentID] = why
+				mu.Unlock()
+			}
+			// claim opens the action, or refuses and reports false. An
+			// endpoint whose job could not be recorded is not patched
+			// either: nothing would then stop a second job starting on it.
+			claim := func(status, detail string) bool {
+				busy, err := s.store.ClaimPatchAction(ctx, action, status, detail)
+				switch {
+				case err != nil:
+					s.logger.Warn("claim patch action failed", "agent_id", a.AgentID, "error", err)
+					refuse("could not record the patch job: " + err.Error())
+					return false
+				case busy != nil:
+					refuse(patchBusyReason(*busy))
+					return false
+				}
+				return true
+			}
 			// An endpoint whose maintenance window is closed is not
 			// skipped but held: the action opens as "waiting" with the
 			// reason, and patchWaitLoop dispatches it when the window
 			// opens (or expires it after a day).
 			if j, busy := open[a.AgentID]; busy {
-				why := fmt.Sprintf("already patching (%s, began %s ago); wait for that job to finish",
-					j.Status, shortAgo(j.StartedAt))
-				s.recordPatchRefusal(ctx, action, why)
-				mu.Lock()
-				failed[a.AgentID] = why
-				mu.Unlock()
+				refuse(patchBusyReason(j))
 				return
 			}
 			// Refused before any hold, so an outdated agent hears "no"
@@ -268,8 +296,8 @@ func (s *Server) deployPatchesToAgents(ctx context.Context, agents []store.Agent
 			}
 			if !overrideWindows {
 				if v := s.windowCheck(ctx, a.AgentID, "patch", now); !v.Allowed {
-					if err := s.store.StartAgentActionWithStatus(ctx, action, "waiting", v.Reason); err != nil {
-						s.logger.Warn("record waiting patch action failed", "agent_id", a.AgentID, "error", err)
+					if !claim("waiting", v.Reason) {
+						return
 					}
 					// The held job keeps its restart choice and its package
 					// list for when the window opens and patchWaitLoop
@@ -296,8 +324,8 @@ func (s *Server) deployPatchesToAgents(ctx context.Context, agents []store.Agent
 					return
 				}
 			}
-			if err := s.store.StartAgentAction(ctx, action); err != nil {
-				s.logger.Warn("record bulk patch action failed", "agent_id", a.AgentID, "error", err)
+			if !claim("started", "") {
+				return
 			}
 			// Only a dispatch failure is terminal here. An agent that took
 			// the job leaves its action open until it publishes an

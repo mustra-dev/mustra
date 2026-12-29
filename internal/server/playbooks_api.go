@@ -132,11 +132,21 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 	}
 	steps, err := s.validatePlaybookSteps(r, req.Steps, req.OS)
 	if err != nil {
+		var lookup errStepLookup
+		if errors.As(err, &lookup) {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if req.GroupID != "" {
-		if g, gerr := s.store.GetComputerGroup(r.Context(), req.GroupID); gerr != nil || g == nil {
+		g, gerr := s.store.GetComputerGroup(r.Context(), req.GroupID)
+		if gerr != nil {
+			http.Error(w, gerr.Error(), http.StatusInternalServerError)
+			return
+		}
+		if g == nil {
 			http.Error(w, "no such computer group", http.StatusBadRequest)
 			return
 		}
@@ -214,6 +224,12 @@ var playbookRunIf = map[string]bool{"": true, "always": true, "previous_succeede
 var playbookOnFailure = map[string]bool{"": true, "stop": true, "continue": true}
 var playbookOperations = map[string]bool{"": true, "install": true, "update": true, "remove": true, "run": true}
 
+// errStepLookup is a step whose reference could not be read: the database's
+// trouble, not a mistake in the playbook.
+type errStepLookup struct{ error }
+
+func (e errStepLookup) Unwrap() error { return e.error }
+
 // validatePlaybookSteps refuses the steps that would fail at 3am rather
 // than at save time. Every reference is resolved now, because a step
 // pointing at a package somebody deleted last week is a run that stops
@@ -243,7 +259,10 @@ func (s *Server) validatePlaybookSteps(r *http.Request, steps []playbookStep, ta
 				return nil, fmt.Errorf("%s: operation must be install, update or remove", st.label(i))
 			}
 			pkg, err := s.store.GetSoftwarePackage(r.Context(), st.PackageID)
-			if err != nil || pkg == nil {
+			if err != nil {
+				return nil, errStepLookup{fmt.Errorf("%s: %w", st.label(i), err)}
+			}
+			if pkg == nil {
 				return nil, fmt.Errorf("%s: no such package", st.label(i))
 			}
 			if pkg.DeployRevision != "" {
@@ -259,7 +278,7 @@ func (s *Server) validatePlaybookSteps(r *http.Request, steps []playbookStep, ta
 				}
 				rev, e := s.store.GetDeployRevision(r.Context(), st.RevisionID)
 				if e != nil {
-					return nil, e
+					return nil, errStepLookup{fmt.Errorf("%s: %w", st.label(i), e)}
 				}
 				if rev == nil || !rev.Published || rev.Retired || rev.PackageID != pkg.ID {
 					return nil, fmt.Errorf("%s: select an active published version", st.label(i))
@@ -279,12 +298,18 @@ func (s *Server) validatePlaybookSteps(r *http.Request, steps []playbookStep, ta
 			// Nothing to configure — it applies whatever is pending.
 		case "notify":
 			msg, err := s.store.GetEUNMessage(r.Context(), st.MessageID)
-			if err != nil || msg == nil {
+			if err != nil {
+				return nil, errStepLookup{fmt.Errorf("%s: %w", st.label(i), err)}
+			}
+			if msg == nil {
 				return nil, fmt.Errorf("%s: no such message", st.label(i))
 			}
 		case "enforce":
 			p, err := s.store.GetEnforcePolicy(r.Context(), st.PolicyID)
-			if err != nil || p == nil {
+			if err != nil {
+				return nil, errStepLookup{fmt.Errorf("%s: %w", st.label(i), err)}
+			}
+			if p == nil {
 				return nil, fmt.Errorf("%s: no such enforce policy", st.label(i))
 			}
 		case "check":
