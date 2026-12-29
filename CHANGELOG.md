@@ -4,11 +4,10 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.15.0 — 2026-12-29
 
-Agent 1.10.0 is needed for **Get help**, application probes and quarantine from an Enforce policy; each
-item below says what an older agent does. `nats.conf` does not change. The server updates its database
-itself on start.
+Server 1.15.0 and agents 1.10.0. Each item below says what an older agent does, so update agents when it
+suits you. `nats.conf` does not change. The server updates its database itself on start.
 
 ### Added
 - **Get help in the Self Service window.** People write what is wrong and it becomes an item in the triage

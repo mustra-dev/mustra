@@ -249,7 +249,13 @@ func scanYara(ctx context.Context, job proto.YaraScanJob, rules []compiledYaraRu
 	var excludePrefixes []string
 	for _, x := range job.Exclude {
 		if strings.ContainsAny(x, `/\`) {
-			excludePrefixes = append(excludePrefixes, filepath.Clean(x))
+			x = filepath.Clean(x)
+			excludePrefixes = append(excludePrefixes, x)
+			// A search for ** reports paths with links resolved, like
+			// /private/var for /var on a Mac.
+			if real, err := filepath.EvalSymlinks(x); err == nil && real != x {
+				excludePrefixes = append(excludePrefixes, real)
+			}
 		} else if x != "" {
 			excludeNames[x] = true
 		}

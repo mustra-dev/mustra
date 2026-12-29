@@ -131,7 +131,10 @@ func TestStartYaraScanRefusesBadRules(t *testing.T) {
 }
 
 func TestScanYaraRecursivePaths(t *testing.T) {
-	dir := yaraTree(t)
+	dir, err := filepath.EvalSymlinks(yaraTree(t))
+	if err != nil {
+		t.Fatal(err)
+	}
 	outside := yaraTree(t)
 	if err := os.Symlink(outside, filepath.Join(dir, "sub", "link")); err != nil {
 		t.Skip(err)
@@ -168,6 +171,12 @@ func TestScanYaraRecursivePaths(t *testing.T) {
 	want("everything below", got, "/sub/eicar.com", "/sub/deeper/x.txt")
 	got, _ = scan(proto.YaraScanJob{Paths: []string{filepath.Join(dir, "**", "*.com")}, Exclude: []string{filepath.Join(dir, "sub")}})
 	want("excluded by path", got, "/skipme/eicar2.com")
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Skip(err)
+	}
+	got, _ = scan(proto.YaraScanJob{Paths: []string{filepath.Join(alias, "**", "*.com")}, Exclude: []string{filepath.Join(alias, "sub")}})
+	want("excluded by a path that goes through a link", got, "/skipme/eicar2.com")
 	got, report := scan(proto.YaraScanJob{Paths: []string{filepath.Join(dir, "**")}, MaxFiles: 2})
 	if !report.Truncated || report.FilesScanned+report.FilesSkipped > 2 {
 		t.Errorf("file limit: %v %+v", got, report)
