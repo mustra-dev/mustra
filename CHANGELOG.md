@@ -22,6 +22,9 @@ rather than a page that can drift from it.
 - **Sigma rules that count endpoints across the fleet**: `count(Computer) by IpAddress > 5`, or a `value_count`
   correlation on `Computer`, fires when that many different endpoints had a matching event, and lists them. It was
   refused before. Works with agents of any version for the events they already send.
+- **Rows from nested JSON arrays in custom sensors.** The row path `hosts[].disks[]` gives a row for each disk of each
+  host, and a field path such as `../name` takes a value from the level above. Works with every agent; a sensor used in
+  a package's checks needs agent 1.14.0 for it.
 - **Update deadlines** in Apple MDM, for supervised Macs on macOS 14 and later, and the only way on macOS 27. Choose a
   macOS version and a date on the Mac's clock; macOS reminds the person until then, and at the deadline restarts and
   installs it. The Mac's page shows whether the Mac accepted it and how it stands, and you can change it or take it

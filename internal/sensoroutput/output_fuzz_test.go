@@ -22,11 +22,15 @@ func FuzzParse(f *testing.F) {
 		f.Add(raw, "json", "", ",", false, "value", "string")
 		f.Add(raw, "text", "", ",", false, "value", "string")
 	}
+	f.Add(`{"h":[{"n":"a","d":[{"value":"x"}]}]}`, "json", "h[].d[]", ",", false, "n", "string")
 	f.Fuzz(func(t *testing.T, raw, format, rowPath, delim string, headers bool, fieldName, fieldType string) {
 		if len(raw) > MaxBytes || len(delim) == 0 {
 			return
 		}
 		o := proto.SensorOutput{Format: format, RowPath: rowPath, Delimiter: delim, Headers: headers}
+		if fieldName != "" {
+			o.Paths = map[string]string{"a": "../" + fieldName, "b": "../../" + fieldName}
+		}
 		// One declared field, plus the default-field path (nil fields).
 		for _, fields := range [][]proto.SensorField{
 			nil,

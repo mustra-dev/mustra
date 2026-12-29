@@ -31,7 +31,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Managed, version-pinned third-party Python dependencies.
 - [ ] Python/WQL/Batch autocomplete where useful and reliable.
-- [ ] Explicit transformations for multiple nested JSON arrays; avoid implicit Cartesian products that change the meaning of records and targeting.
 - [ ] Evaluate remote WMI and event subscriptions separately from finite local inventory queries; they need distinct authorization and lifecycle semantics.
 
 ## Reveal

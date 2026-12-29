@@ -407,7 +407,7 @@ const csFormatHelp = {
 for (const [os] of CS_OSES) {
   const help = (key, label, text) => csHelp(document.querySelector(`label[for="cs-${key}-${os}"]`), label, text);
   help('format', 'Output format', () => csFormatHelp[document.getElementById(`cs-format-${os}`).value] + '\n\nAll formats use the shared result fields below. WMI queries automatically use JSON.');
-  help('rowpath', 'JSON row path', 'Select the object or array containing your records. Leave blank when records are at the JSON root.\nFor {"data":{"services":[{"name":"agent"}]}}, use data.services or /data/services. Each array item becomes a record; field paths start inside that record.');
+  help('rowpath', 'JSON row path', 'Select the object or array containing your records. Leave blank when records are at the JSON root.\nFor {"data":{"services":[{"name":"agent"}]}}, use data.services or /data/services. Each array item becomes a record; field paths start inside that record.\nFor an array inside another, name both: hosts[].disks[] gives a record for each disk of each host. A field path that starts with ../ reaches the level above: ../name is the host\'s name.');
   help('delimiter', 'Delimiter', 'Enter one character, such as comma (,), pipe (|), or tilde (~). Enter \\t for a tab.\nUse CSV-style double quotes when a value contains the delimiter: "hello, world",running. Double a quote inside a quoted value: "say ""hello""".');
   csHelp(document.getElementById(`cs-headers-${os}`).parentElement, 'First row contains headers', 'Use the first row as column names, not data. Names must be nonempty and unique.\nFor headers Name|State, map your shared name field to Name and status field to State. Without headers, columns follow the order of the result fields.');
 }
