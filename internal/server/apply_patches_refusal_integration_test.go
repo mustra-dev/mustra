@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
@@ -72,5 +73,81 @@ func TestApplyPatchesRefusedRecordsNoRun(t *testing.T) {
 	}
 	if runs := f.runsNaming(t, unknown, hostname); len(runs) != 0 {
 		t.Fatalf("refused requests left deployments behind: %+v", runs)
+	}
+}
+
+// Two claims on one endpoint at the same moment open one patch job, not
+// two, and an apply that loses says so as a conflict.
+func TestPatchClaimIsExclusive(t *testing.T) {
+	f := newPatchDeployAuditFixture(t)
+	ctx := context.Background()
+	const claims = 8
+	var wg sync.WaitGroup
+	busy := make([]*store.OpenPatchJob, claims)
+	errs := make([]error, claims)
+	for i := range claims {
+		wg.Go(func() {
+			busy[i], errs[i] = f.st.ClaimPatchAction(ctx, store.AgentAction{
+				ID: idgen.New("act-"), RunID: idgen.New("run-"), AgentID: f.agent, Kind: "patch_apply", RequestedBy: f.user.Username,
+			}, "started", "")
+		})
+	}
+	wg.Wait()
+	won := 0
+	for i := range claims {
+		if errs[i] != nil {
+			t.Fatal(errs[i])
+		}
+		if busy[i] == nil {
+			won++
+		} else if busy[i].Status != "started" {
+			t.Errorf("busy with %q, want started", busy[i].Status)
+		}
+	}
+	if won != 1 {
+		t.Fatalf("%d claims opened a job, want 1", won)
+	}
+	w := f.applyPatches(t, f.user, f.agent, `{}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), patchBusyPrefix) {
+		t.Errorf("apply on a busy endpoint: %d %s", w.Code, w.Body)
+	}
+}
+
+// A database that cannot say whether the endpoint is busy is an error,
+// not a yes.
+func TestApplyPatchesReportsDatabaseError(t *testing.T) {
+	f := newPatchDeployAuditFixture(t)
+	f.st.Close()
+	if w := f.applyPatches(t, f.user, f.agent, `{}`); w.Code != http.StatusInternalServerError {
+		t.Errorf("status %d, want 500: %s", w.Code, w.Body)
+	}
+}
+
+// A playbook save that cannot read what a step names reports the database
+// error, not a missing object.
+func TestPlaybookSaveReportsDatabaseError(t *testing.T) {
+	f := newPatchDeployAuditFixture(t)
+	save := func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/playbooks", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		f.s.handleSavePlaybook(w, r.WithContext(auth.WithUser(r.Context(), f.user)))
+		return w
+	}
+	bodies := map[string]string{
+		"package": `{"name":"p","steps":[{"kind":"package","package_id":"sw-none"}]}`,
+		"message": `{"name":"p","steps":[{"kind":"notify","message_id":"eun-none"}]}`,
+		"policy":  `{"name":"p","steps":[{"kind":"enforce","policy_id":"enf-none"}]}`,
+		"group":   `{"name":"p","group_id":"cgrp-none","steps":[{"kind":"patch"}]}`,
+	}
+	for name, body := range bodies {
+		if w := save(body); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "no such") {
+			t.Errorf("missing %s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	f.st.Close()
+	for name, body := range bodies {
+		if w := save(body); w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "no such") {
+			t.Errorf("unreadable %s: %d %s", name, w.Code, w.Body)
+		}
 	}
 }

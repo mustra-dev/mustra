@@ -1104,7 +1104,7 @@ function renderSchedules(schedules) {
     <tr>
       <td>${escapeHtml(s.name)}</td>
       <td>${escapeHtml(describeScheduleTarget(s))}</td>
-      <td>${escapeHtml(describeSchedule(s))}${s.plan_id ? `<div class="u-fs-meta u-c-text-muted">in rings: ${escapeHtml(planName(s.plan_id))}</div>` : ""}${s.wake_minutes ? `<div class="u-fs-meta u-c-text-muted">wakes offline endpoints ${escapeHtml(s.wake_minutes)} min before patching${s.wake_started_at ? " · waking now" : ""}</div>` : ""}</td>
+      <td>${escapeHtml(describeSchedule(s))}${s.plan_id ? `<div class="u-fs-meta u-c-text-muted">in rings: ${escapeHtml(planName(s.plan_id))}</div>` : ""}${s.wake_minutes ? `<div class="u-fs-meta u-c-text-muted">wakes offline endpoints ${escapeHtml(s.wake_minutes)} min before patching${s.wake_started_at ? " · waking now" : ""}</div>` : ""}${s.held_run_id ? `<div class="sched-held"><span title="${escapeHtml(s.held_reason || "")}">Held after a failed health check</span> <a href="?run=${encodeURIComponent(s.held_run_id)}#deployments">see the run</a> <button type="button" class="tiny" data-release-sched="${escapeHtml(s.id)}">release</button></div>` : ""}</td>
       <td>${s.next_run_at ? fmtAgo(s.next_run_at) : "—"}</td>
       <td>${s.last_run_at ? fmtAgo(s.last_run_at) : "never"}</td>
       <td><input type="checkbox" class="enabled-toggle" data-id="${escapeHtml(s.id)}" aria-label="Schedule enabled" ${s.enabled ? "checked" : ""}></td>
@@ -1114,6 +1114,16 @@ function renderSchedules(schedules) {
   body.querySelectorAll(".enabled-toggle").forEach(el => el.addEventListener("change", async () => {
     await fetch(`/api/patches/schedules/${el.dataset.id}/enabled`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: el.checked }) });
     loadSchedules();
+  }));
+  body.querySelectorAll("[data-release-sched]").forEach(btn => btn.addEventListener("click", async () => {
+    const sched = schedules.find(s => s.id === btn.dataset.releaseSched);
+    btn.disabled = true;
+    // The run's page says how many endpoints it holds; read them so the
+    // question asked here names both.
+    const resp = await fetch(`/api/patches/deployments/${encodeURIComponent(sched.held_run_id)}`);
+    const held = resp.ok ? (await resp.json()).held : null;
+    await releaseHeldRun(sched.held_run_id, held || { agent_ids: [], schedule: sched.name });
+    btn.disabled = false;
   }));
   body.querySelectorAll("[data-delete-sched]").forEach(btn => btn.addEventListener("click", async () => {
     if (!confirm("Delete this schedule?")) return;
@@ -1259,7 +1269,25 @@ const patchDeployments = mountDeploymentDashboard(document.getElementById("patch
     onClick: () => document.getElementById("schedule-deployments-body").closest(".panel")
       .scrollIntoView({ behavior: "smooth", block: "start" }),
   }],
+  release: d => releaseHeldRun(d.id, d.held),
 });
+
+// releaseHeldRun lets the rest of a run, and the schedule it came from, go
+// on after somebody has looked at the endpoint that failed its check.
+async function releaseHeldRun(runID, held) {
+  const n = held.agent_ids.length;
+  const what = [
+    n ? `${n} held endpoint${n === 1 ? "" : "s"} will be patched when their maintenance windows allow, or within a minute if they have none.` : "",
+    held.schedule ? `The schedule “${held.schedule}” will fire again at its next time.` : "",
+  ].filter(Boolean).join("\n");
+  if (!confirm(`Release these updates?\n\n${what}`)) return false;
+  const resp = await fetch(`/api/patches/deployments/${encodeURIComponent(runID)}/release`, { method: "POST" });
+  if (!resp.ok) { alert(await resp.text() || "could not release this run"); loadSchedules(); return false; }
+  const left = Object.values((await resp.json()).still_held || {});
+  if (left.length) alert(`${left.length} endpoint${left.length === 1 ? " is" : "s are"} still held: ${[...new Set(left)].join("; ")}`);
+  loadSchedules();
+  return true;
+}
 
 async function loadDeployments() {
   await patchDeployments.reload();
@@ -1284,7 +1312,7 @@ function renderScheduleList() {
     ? '<tr><td class="empty" colspan="6">nothing scheduled — create one under Deploy &amp; Schedule</td></tr>'
     : schedulesCache.map(s => {
         const isActive = s.enabled && s.next_run_at;
-        const state = isActive ? "active" : (s.last_run_at && !s.next_run_at ? "completed" : "disabled");
+        const state = s.held_run_id ? "held" : isActive ? "active" : (s.last_run_at && !s.next_run_at ? "completed" : "disabled");
         return `
         <tr>
           <td>${escapeHtml(s.name)}</td>
@@ -1292,7 +1320,7 @@ function renderScheduleList() {
           <td>${escapeHtml(describeSchedule(s))}</td>
           <td data-sort="${escapeHtml(s.next_run_at || "")}">${s.next_run_at ? fmtAgo(s.next_run_at) : "—"}</td>
           <td data-sort="${escapeHtml(s.last_run_at || "")}">${s.last_run_at ? fmtAgo(s.last_run_at) : "never"}</td>
-          <td>${isActive ? `<span class="sev-pill u-bg-ok-bg u-c-ok">active</span>`
+          <td>${isActive && !s.held_run_id ? `<span class="sev-pill u-bg-ok-bg u-c-ok">active</span>`
                          : `<span class="sev-pill none">${state}</span>`}</td>
         </tr>`;
       }).join("");

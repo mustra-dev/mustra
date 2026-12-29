@@ -6,11 +6,41 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+Server only; agents need no update for these.
+
 ### Security
 - Dependencies are updated, including `semver` and `minimatch` in the script editor's
   language service, which had denial-of-service advisories (one medium, one low). The bundled
   Postgres stays on version 18; do not change its image to 19 by hand, which cannot read the
   existing data.
+
+### Added
+- **Release a patch run held back after a failed health check.** The run's page under Patch →
+  Deployments says how many endpoints were held and has a **Release** button; they go back to
+  waiting for their maintenance windows with the restart choice they had. It used to take a
+  new deployment. Also `POST /api/patches/deployments/{id}/release`, for `patches.manage`.
+  Runs held before the upgrade cannot be released.
+
+### Changed
+- **A failed health check now holds the patch schedule too.** The schedule the run came from
+  skips its firings, instead of sending the same updates to more endpoints the next night,
+  until the run is released. The schedule list shows it as held, and the notification names
+  it. Schedules that roll out in rings already stopped with their halted rollout.
+
+### Fixed
+- **Two patch jobs could start on one endpoint.** Two people applying patches to the same
+  endpoint at the same moment could both send them. Only one job opens now, and the other
+  request is refused as already patching (409; it could answer 502). When the server cannot
+  read or record patch jobs, it says so instead of patching anyway.
+- **Integrity labels' "during an open maintenance window" matched at every hour** for any
+  endpoint a window covered, so a label meant for planned work hid all of its changes. It now
+  matches only while a covering window is open, whatever kind of work the window is for, and
+  respects the window's platform. Changes such a label used to hide will start to show.
+- **Saving a playbook during a database problem** reported "no such package", "no such
+  message" or "no such computer group". It now reports the database error (500).
+- **Connect exports could miss a deployment, question or playbook run** that began at the same
+  instant as the last one sent, or just before it, but was saved after the export ran. The
+  next run now sends it, once.
 
 ## 1.8.0 — 2026-12-26
 

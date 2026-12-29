@@ -242,12 +242,14 @@ func (s *Server) handleApplyPatches(w http.ResponseWriter, r *http.Request) {
 
 	// Refused before a run is recorded, so a second click leaves no empty
 	// deployment behind it.
-	if open, err := s.store.OpenPatchJobs(r.Context()); err == nil {
-		if j, busy := open[id]; busy {
-			http.Error(w, fmt.Sprintf("already patching (%s, began %s ago); wait for that job to finish",
-				j.Status, shortAgo(j.StartedAt)), http.StatusConflict)
-			return
-		}
+	open, err := s.store.OpenPatchJobs(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if j, busy := open[id]; busy {
+		http.Error(w, patchBusyReason(j), http.StatusConflict)
+		return
 	}
 	// The same path a bulk deployment takes per endpoint: patch lists,
 	// maintenance window, agent capability, dispatch, one action row.
@@ -292,6 +294,12 @@ func (s *Server) handleApplyPatches(w http.ResponseWriter, r *http.Request) {
 	}
 	started, failed := s.deployPatchesToAgents(context.WithoutCancel(r.Context()), []store.AgentRecord{*target}, u.Username, runID, req.OverrideWindows, restart, nil)
 	if reason, bad := failed[id]; bad {
+		// Another request took the endpoint between the check above and
+		// the claim: the same answer that check gives, not a bad gateway.
+		if strings.HasPrefix(reason, patchBusyPrefix) {
+			http.Error(w, reason, http.StatusConflict)
+			return
+		}
 		http.Error(w, reason, http.StatusBadGateway)
 		return
 	}
