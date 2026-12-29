@@ -77,7 +77,10 @@ Each start, refusal, cooldown and stop is in the audit log.
 
 A step that needs approval waits under **Waiting for approval**. Someone with **Decide approvals** chooses **Approve** or **Reject**. The person who started the run cannot approve their own.
 
+One decision covers every endpoint at that step, also those that reach it later. A playbook with two approval steps asks twice.
+
 ## If something goes wrong
 
 - **A run is stuck:** it may be waiting for a maintenance window or an approval. Open the run to see which step each endpoint is on.
+- **A step says interrupted:** the server restarted while the playbook ran. The endpoint may have finished that step, but the steps after it were not started. Check the endpoint, then run the playbook again. Runs waiting for an approval are not affected.
 - **The target group was deleted:** the playbook stops rather than running everywhere. Choose another group and save.

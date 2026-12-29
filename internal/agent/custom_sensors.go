@@ -45,7 +45,7 @@ func (a *Agent) runCustomSensorLoop(ctx context.Context) {
 		return
 	}
 	defs := a.fetchCustomSensors(ctx)
-	lastRun := map[string]time.Time{}
+	lastRun := map[string]customSensorRun{}
 	lastRefresh := time.Now()
 
 	ticker := time.NewTicker(customSensorTick)
@@ -77,20 +77,32 @@ func (a *Agent) runCustomSensorLoop(ctx context.Context) {
 		}
 
 		for _, def := range defs {
-			every := time.Duration(def.IntervalSeconds) * time.Second
-			if every <= 0 {
-				every = 15 * time.Minute
-			}
-			if every > maxSensorIntervalSeconds*time.Second {
-				every = maxSensorIntervalSeconds * time.Second
-			}
-			if last, ok := lastRun[def.Sensor]; ok && time.Since(last) < every {
+			now := time.Now()
+			if last, ok := lastRun[def.Sensor]; ok && !last.due(def, now) {
 				continue
 			}
-			lastRun[def.Sensor] = time.Now()
+			lastRun[def.Sensor] = customSensorRun{at: now, revision: def.Revision}
 			a.collectCustomSensor(ctx, def)
 		}
 	}
+}
+
+// customSensorRun is when a custom sensor last ran, and which definition of it.
+type customSensorRun struct {
+	at       time.Time
+	revision string
+}
+
+// due says whether a sensor should run again: its interval has passed, or it
+// was edited since. The server sets aside what the old definition collected,
+// so waiting out the interval would leave the sensor without data.
+func (r customSensorRun) due(def proto.CustomSensorDef, now time.Time) bool {
+	every := time.Duration(def.IntervalSeconds) * time.Second
+	if every <= 0 {
+		every = 15 * time.Minute
+	}
+	every = min(every, maxSensorIntervalSeconds*time.Second)
+	return def.Revision != r.revision || now.Sub(r.at) >= every
 }
 
 func (a *Agent) fetchCustomSensors(ctx context.Context) []proto.CustomSensorDef {

@@ -3363,6 +3363,13 @@ function pctOf(value, total) {
   return Math.round(pct) + "%";
 }
 
+// Rows a DataTable filter hides stay in the page, ticked boxes included. A bulk action
+// reads its boxes through shownBoxes, so that it never reaches a row nobody
+// can see, and counts them again on the table's "dt:filter" event.
+function shownBoxes(root, selector) {
+  return [...root.querySelectorAll(selector)].filter(cb => cb.closest("tr").style.display !== "none");
+}
+
 // --- DataTable: sortable/filterable/configurable-column tables ---
 //
 // Retrofits a plain server-rendered <table> (thead + tbody, one <tr> per
@@ -3447,6 +3454,7 @@ function initDataTable(table, opts) {
       });
       row.style.display = match ? "" : "none";
     });
+    table.dispatchEvent(new Event("dt:filter"));
   }
 
   // --- sort ---
@@ -3506,7 +3514,8 @@ function initDataTable(table, opts) {
     arrow.className = "dt-sort-arrow";
     th.appendChild(arrow);
     th.addEventListener("click", (e) => {
-      if (e.target.closest(".dt-columns-btn")) return;
+      // Not on the header's own controls, such as a "select all" box.
+      if (e.target.closest(".dt-columns-btn, input")) return;
       if (state.sortCol === idx) state.sortDir *= -1; else { state.sortCol = idx; state.sortDir = 1; }
       saveState();
       refresh();
