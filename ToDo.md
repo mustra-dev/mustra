@@ -124,19 +124,12 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Type the rows still built as maps inside typed responses: fields such as the jobs of `GET /api/deploy/jobs`, the plans of `POST /api/deploy/preview` and the rows of a dashboard panel are `[]map[string]any` or `map[string]any`.
 - [ ] Check the spec against the official OAS 3.2 JSON Schema in CI. validated it by hand (Python `jsonschema` with `schema-base/2026-08-30` and the 3.2 dialect); `TestOpenAPIIsStructurallyValid` covers only the rules it spells out. CI would need the schemas vendored and a draft 2020-12 validator.
 - [ ] Tag descriptions. The 81 tags come from path segments and have no `description` (Redocly's `tag-description` warning); 3.2's tag `summary` and `parent` could also nest the admin tags.
-- [ ] Revoke an approved Self Service request. Since a decision is final, so the only way to withdraw an entitlement granted by mistake is to delete the package; deciding again used to overwrite it. Revocation needs its own action, audited, and a state other than `denied` so the history shows it was granted first.
 
 ## Windows
 
 - [x] Sign the Windows agent. The release pipeline signs the agent and tray with Authenticode once a certificate is configured (docs/SIGNING.md).
 - [ ] Obtain a publicly trusted code-signing certificate (in an HSM-backed service with a PKCS#11 library, or as a `.pfx`), add it to the `release` environment, and set `MUSTRA_SIGN_REQUIRED=1` (docs/SIGNING.md).
 - [ ] Support Microsoft Trusted Signing in `tools/signing/sign.sh` (through `jsign`'s `TRUSTEDSIGNING` store); osslsigncode cannot use it.
-
-## Deployment rings
-
-- [ ] Edit a patch schedule's rollout plan in place. Schedules can only be created and deleted today, so changing the plan means recreating the schedule.
-- [ ] Restart choice and override-windows on scheduled patch rollouts. Scheduled firings, like scheduled runs without rings, patch without a restart.
-- [ ] Rollout plans on software schedules. A schedule still deploys to all its targets at once; a plan can only be chosen when deploying now.
 
 ## Windows drivers, feature updates and Hotpatch
 
@@ -255,6 +248,7 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 ## Wake-on-LAN
 
 - [ ] IPv6-only networks: send to the all-nodes multicast group (ff02::1) on the relay's interface; today only IPv4 networks are woken.
+- [ ] Honour **Ignore maintenance windows** on a software schedule without a rollout plan whose package has no published version. Such a run always respects windows, and skips an endpoint outside its own; with a plan it is honoured.
 - [ ] Wake before a scheduled deployment (Deploy schedules) and before playbooks, as patch schedules already can.
 - [ ] Use the default gateway, which the network sensor does not report yet, to tell apart identical private networks at different places when no site is set.
 - [ ] Remember a per-endpoint SecureOn password (sealed) instead of asking for it at each wake.

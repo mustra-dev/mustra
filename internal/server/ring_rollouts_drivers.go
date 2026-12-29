@@ -163,7 +163,8 @@ func (d patchRingDriver) startRing(ctx context.Context, r *store.RingRollout, i 
 	if err != nil {
 		restart = patchRestart{}
 	}
-	s.deployPatchesToAgents(ctx, members, p.RequestedBy, runID, p.OverrideWindows, restart, nil)
+	override := p.OverrideWindows && s.mayStillOverrideWindows(ctx, r.CreatedBy, name)
+	s.deployPatchesToAgents(ctx, members, p.RequestedBy, runID, override, restart, nil)
 	return runID, nil
 }
 

@@ -1381,6 +1381,7 @@ const (
 		"force_remove": false,
 		"expire_seconds": 14400,
 		"override_windows": false,
+		"plan_id": "",
 		"notify_message_id": "",
 		"notify_on_finish": true,
 		"kind": "weekly",
@@ -2529,7 +2530,7 @@ var respExamples = map[string]string{
 	// catalog
 	// Newest first. requested_by is the account signed in to the
 	// endpoint, which Self Service reports; decided_at stays null until
-	// somebody decides.
+	// somebody decides. A revoked request still says who granted it.
 	"GET /api/catalog/requests": `[
 		{
 			"id": "creq-6f0b4d8a2c1e47e9b3a5d7c9f1e3a5b8",
@@ -2556,9 +2557,25 @@ var respExamples = map[string]string{
 			"requested_at": "2026-10-14T09:26:15Z",
 			"decided_at": "2026-10-14T09:58:02Z",
 			"decided_by": "jdoe"
+		},
+		{
+			"id": "creq-7d2f6b0a4c8e41d3b5a9e1c7f3d0b6a2",
+			"item_id": "sw-2e8a4c0f6b1d49e3a7c5b9d1f3e0a2c4",
+			"item_name": "Visual Studio Code",
+			"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4",
+			"hostname": "FIN-LT-0157",
+			"requested_by": "rpatel",
+			"reason": "",
+			"status": "revoked",
+			"requested_at": "2026-10-12T13:10:44Z",
+			"decided_at": "2026-10-12T14:02:19Z",
+			"decided_by": "jdoe",
+			"revoked_at": "2026-10-15T08:30:00Z",
+			"revoked_by": "asmith"
 		}
 	]`,
 	"POST /api/catalog/requests/{id}/decide": `{"status": "approved"}`,
+	"POST /api/catalog/requests/{id}/revoke": `{"status": "revoked"}`,
 
 	// certificates
 	// The whole inventory: the counts are taken from these rows. web-01
@@ -5641,7 +5658,10 @@ var respExamples = map[string]string{
 				"created_by": "jdoe",
 				"plan_id": "plan-aa84f3bbe99040d7d2c10d3c11ab9c32",
 				"wake_minutes": 15,
-				"wake_started_at": null
+				"wake_started_at": null,
+				"restart_mode": "",
+				"restart_warn_minutes": 0,
+				"override_windows": false
 			}
 		]
 	}`,
@@ -5666,7 +5686,36 @@ var respExamples = map[string]string{
 		"created_by": "jdoe",
 		"plan_id": "",
 		"wake_minutes": 15,
-		"wake_started_at": null
+		"wake_started_at": null,
+		"restart_mode": "if_required",
+		"restart_warn_minutes": 15,
+		"override_windows": false
+	}`,
+	// The same body saved again by somebody else, after the first run: they
+	// are its author now, and the last run is kept.
+	"PUT /api/patches/schedules/{id}": `{
+		"id": "psched-540ea4ce7babf7fb8dbe85da6d80939a",
+		"name": "Weekly patching for web servers",
+		"target_os": "",
+		"target_site": "",
+		"target_agent": "",
+		"target_vuln_id": "",
+		"target_agents": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9"],
+		"kind": "weekly",
+		"run_at": null,
+		"time_of_day": "22:00",
+		"weekday": 2,
+		"enabled": true,
+		"last_run_at": "2026-10-20T22:00:03Z",
+		"next_run_at": "2026-10-27T22:00:00Z",
+		"created_at": "2026-10-20T10:05:51Z",
+		"created_by": "asmith",
+		"plan_id": "",
+		"wake_minutes": 15,
+		"wake_started_at": null,
+		"restart_mode": "if_required",
+		"restart_warn_minutes": 15,
+		"override_windows": false
 	}`,
 
 	// playbook-triggers: the list never shows a token, only that there
@@ -6449,7 +6498,8 @@ var respExamples = map[string]string{
 		"created_by": "jdoe"
 	}`,
 	// The same body saved again: next_run_at is worked out afresh, and
-	// what the save does not change (the last run, the creator) is kept.
+	// what the save does not change (the last run) is kept. created_by is
+	// whoever saved it last.
 	"PUT /api/schedules/{id}":      sundayScheduleExample,
 	"POST /api/schedules/{id}/run": `{"run_id": "run-2a6e0c4f8b1d47e3a9c5d7f1b3e9a0c8", "targets": 12}`,
 

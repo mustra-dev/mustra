@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -72,4 +73,41 @@ func (s *Server) handleDecideCatalogRequest(w http.ResponseWriter, r *http.Reque
 		Detail: map[string]any{"request_id": req.ID, "item_id": req.ItemID, "hostname": req.Hostname, "requested_by": req.RequestedBy},
 	})
 	writeJSONResponse(w, decideCatalogRequestResponse{Status: body.Status})
+}
+
+// revokeCatalogRequestResponse is what POST
+// /api/catalog/requests/{id}/revoke answers.
+type revokeCatalogRequestResponse struct {
+	Status string `json:"status"`
+}
+
+// handleRevokeCatalogRequest takes back an approved request: 404 for an
+// unknown one, 409 for one that is not approved. The endpoint can no longer
+// install the package from Self Service, unless one of the package's
+// computer groups offers it there too; what is installed stays. The request
+// keeps who approved it and gains who revoked it. Whoever uses the endpoint
+// may ask again.
+func (s *Server) handleRevokeCatalogRequest(w http.ResponseWriter, r *http.Request) {
+	who := auth.CurrentUser(r.Context()).Username
+	// A browser that goes away midway must not leave a revocation that
+	// nothing in the audit log explains.
+	ctx := context.WithoutCancel(r.Context())
+	req, err := s.store.RevokeCatalogRequest(ctx, r.PathValue("id"), who)
+	switch {
+	case errors.Is(err, store.ErrNoSuchCatalogRequest):
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	case errors.Is(err, store.ErrCatalogRequestNotApproved):
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.audit(ctx, auditEvent{
+		Action: "catalog_request.revoked", Actor: who, Target: req.ItemName, AgentID: req.AgentID, Severity: "notice",
+		Detail: map[string]any{"request_id": req.ID, "item_id": req.ItemID, "hostname": req.Hostname, "requested_by": req.RequestedBy,
+			"approved_by": req.DecidedBy, "approved_at": req.DecidedAt},
+	})
+	writeJSONResponse(w, revokeCatalogRequestResponse{Status: req.Status})
 }

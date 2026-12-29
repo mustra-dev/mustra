@@ -866,10 +866,11 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.createPatchScheduleRequest": {
 		Fields: map[string]string{
-			"Kind":         "\"once\" | \"daily\" | \"weekly\"",
-			"PlanID":       "PlanID rolls every firing out ring by ring through this deployment plan. A firing whose plan has been deleted, or whose last rollout is still running or halted, is skipped rather than sent all at once.",
-			"TargetAgents": "TargetAgents freezes the schedule to a named set of endpoints, the same shape \"Deploy now\" takes. Resolved at fire time like every other target, so a machine that is offline that night is simply skipped.",
-			"WakeMinutes":  "WakeMinutes, 0 (off) to 60, wakes the schedule's offline targets with Wake-on-LAN when it fires and patches that many minutes later, so machines that were asleep are patched too. The wake uses the schedule author's management rights and needs endpoints.wake.",
+			"Kind":            "\"once\" | \"daily\" | \"weekly\"",
+			"OverrideWindows": "OverrideWindows patches endpoints whose maintenance windows are closed. Needs deploy.override_windows, both to save and, of the schedule's author, each time it fires.",
+			"PlanID":          "PlanID rolls every firing out ring by ring through this deployment plan. A firing whose plan has been deleted, or whose last rollout is still running or halted, is skipped rather than sent all at once.",
+			"TargetAgents":    "TargetAgents freezes the schedule to a named set of endpoints, the same shape \"Deploy now\" takes. Resolved at fire time like every other target, so a machine that is offline that night is simply skipped.",
+			"WakeMinutes":     "WakeMinutes, 0 (off) to 60, wakes the schedule's offline targets with Wake-on-LAN when it fires and patches that many minutes later, so machines that were asleep are patched too. The wake uses the schedule author's management rights and needs endpoints.wake.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.createTriageRequest": {
@@ -2390,6 +2391,9 @@ var typeDocs = map[string]typeDoc{
 			"Pending":      "Pending, when set, says why the agent is not cut off yet: it is refused only when its current authorization expires (within an hour).",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.revokeCatalogRequestResponse": {
+		Doc: "revokeCatalogRequestResponse is what POST /api/catalog/requests/{id}/revoke answers.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.revokeEnrollTokenResponse": {
 		Doc: "revokeEnrollTokenResponse is what DELETE /api/enrollment-tokens/{id} answers.",
 	},
@@ -3479,8 +3483,10 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.CatalogRequest": {
 		Doc: "CatalogRequest is somebody asking for an item their machine isn't entitled to.",
 		Fields: map[string]string{
-			"Hostname": "joined for display",
-			"ItemName": "joined for display",
+			"Hostname":  "joined for display",
+			"ItemName":  "joined for display",
+			"RevokedAt": "RevokedAt and RevokedBy are set when an approval was taken back (status \"revoked\"); DecidedAt and DecidedBy still say who granted it.",
+			"RevokedBy": "RevokedAt and RevokedBy are set when an approval was taken back (status \"revoked\"); DecidedAt and DecidedBy still say who granted it.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.CertIssuance": {
@@ -3793,15 +3799,18 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.PatchSchedule": {
 		Doc: "PatchSchedule is one scheduled or recurring patch-deployment job — see schema.sql for the field semantics.",
 		Fields: map[string]string{
-			"HeldRunID":     "HeldRunID is the run whose failed health check holds this schedule back, \"\" when none does. A held schedule skips its firings until that run is released (POST /api/patches/deployments/{id}/release).",
-			"Kind":          "\"once\" | \"daily\" | \"weekly\"",
-			"PlanID":        "PlanID, when set, rolls each firing out ring by ring through that deployment plan instead of patching every target at once.",
-			"TargetAgents":  "TargetAgents freezes the schedule to a named set of endpoints (\"Specific endpoints\" in the console). Like every other target it is resolved at fire time against the online fleet, so a machine that is off that night is skipped rather than failing the run. Empty means the fields above decide.",
-			"TargetVulnID":  "TargetVulnID, when set, means this schedule came from a Risk & Compliance CVE's \"Schedule\" button — resolved at fire time to whichever online agents currently carry this vuln_id, instead of a frozen host list. Mutually exclusive with TargetOS/TargetSite/ TargetAgent in practice (the UI only ever sets one kind of target).",
-			"TimeOfDay":     "\"HH:MM\" UTC",
-			"WakeMinutes":   "WakeMinutes, when above zero, makes each firing wake the schedule's offline targets first and patch that many minutes later. WakeStartedAt is set while a firing is in that wait.",
-			"WakeStartedAt": "WakeMinutes, when above zero, makes each firing wake the schedule's offline targets first and patch that many minutes later. WakeStartedAt is set while a firing is in that wait.",
-			"Weekday":       "0 (Sunday) - 6",
+			"HeldRunID":          "HeldRunID is the run whose failed health check holds this schedule back, \"\" when none does. A held schedule skips its firings until that run is released (POST /api/patches/deployments/{id}/release).",
+			"Kind":               "\"once\" | \"daily\" | \"weekly\"",
+			"OverrideWindows":    "OverrideWindows patches endpoints whose maintenance windows are closed, for as long as the schedule's author may do that.",
+			"PlanID":             "PlanID, when set, rolls each firing out ring by ring through that deployment plan instead of patching every target at once.",
+			"RestartMode":        "RestartMode is \"\" (do not restart), \"if_required\" or \"always\", after RestartWarnMinutes of warning, as for a Deploy now.",
+			"RestartWarnMinutes": "RestartMode is \"\" (do not restart), \"if_required\" or \"always\", after RestartWarnMinutes of warning, as for a Deploy now.",
+			"TargetAgents":       "TargetAgents freezes the schedule to a named set of endpoints (\"Specific endpoints\" in the console). Like every other target it is resolved at fire time against the online fleet, so a machine that is off that night is skipped rather than failing the run. Empty means the fields above decide.",
+			"TargetVulnID":       "TargetVulnID, when set, means this schedule came from a Risk & Compliance CVE's \"Schedule\" button — resolved at fire time to whichever online agents currently carry this vuln_id, instead of a frozen host list. Mutually exclusive with TargetOS/TargetSite/ TargetAgent in practice (the UI only ever sets one kind of target).",
+			"TimeOfDay":          "\"HH:MM\" UTC",
+			"WakeMinutes":        "WakeMinutes, when above zero, makes each firing wake the schedule's offline targets first and patch that many minutes later. WakeStartedAt is set while a firing is in that wait.",
+			"WakeStartedAt":      "WakeMinutes, when above zero, makes each firing wake the schedule's offline targets first and patch that many minutes later. WakeStartedAt is set while a firing is in that wait.",
+			"Weekday":            "0 (Sunday) - 6",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.Playbook": {
@@ -3906,7 +3915,7 @@ var typeDocs = map[string]typeDoc{
 			"Kind":        "Kind is \"patch\" (a patch schedule firing or a Deploy now), \"enforce\" (a report-mode policy promoted to enforce ring by ring) or \"software\" (a package deployed through a rollout plan).",
 			"Params":      "Params is what the kind needs to dispatch a later ring (a patch run's target and restart choice, a software deployment's run and package).",
 			"Rings":       "CurrentRing indexes Rings; equal to len(Rings) once every ring is done.",
-			"SourceID":    "SourceID is the patch schedule or Enforce policy the rollout belongs to; blank for a Deploy now or a software deployment, which have nothing to come back to.",
+			"SourceID":    "SourceID is the patch schedule, software schedule or Enforce policy the rollout belongs to; blank for a Deploy now, which has nothing to come back to.",
 			"Status":      "Status is running, halted (a ring missed its threshold, or a patch failed its health check; waiting for an operator to resume or abort), completed or aborted.",
 			"Untouched":   "Untouched counts endpoints of the target that no ring took, known once the rollout completes: a plan of group rings that do not cover the whole target leaves them alone, and says so.",
 		},
@@ -3948,6 +3957,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"AgentIDs":        "Hand-picked endpoints and computer groups. Groups are resolved each time the schedule fires, so a machine that joins later is included. Either one set means only these; both empty falls back to the OS/site/agent filters above.",
 			"AllowReboot":     "The options a deployment from the Deploy window carries.",
+			"CreatedBy":       "CreatedBy is the schedule's author: whoever saved it last. It fires with their management rights.",
 			"ExpireSeconds":   "The options a deployment from the Deploy window carries.",
 			"ForceRemove":     "The options a deployment from the Deploy window carries.",
 			"GroupIDs":        "Hand-picked endpoints and computer groups. Groups are resolved each time the schedule fires, so a machine that joins later is included. Either one set means only these; both empty falls back to the OS/site/agent filters above.",
@@ -3955,6 +3965,7 @@ var typeDocs = map[string]typeDoc{
 			"NotifyMessageID": "NotifyMessageID is an end-user notification shown on each target as the run starts; NotifyOnFinish raises a console notification when the run's last job finishes.",
 			"NotifyOnFinish":  "NotifyMessageID is an end-user notification shown on each target as the run starts; NotifyOnFinish raises a console notification when the run's last job finishes.",
 			"OverrideWindows": "The options a deployment from the Deploy window carries.",
+			"PlanID":          "PlanID, when set, rolls each firing out ring by ring through that deployment plan. A firing whose plan has been deleted, or whose last rollout is still running or halted, is skipped rather than sent all at once.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.SelfServiceCategory": {

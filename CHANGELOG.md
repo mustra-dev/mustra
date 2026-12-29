@@ -6,7 +6,30 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+Server only; agents do not need an upgrade. The server adds its new columns to the database
+itself on start, and existing schedules behave as they did.
+
 ### Added
+- **Edit a patch schedule in place** with **edit** in its row under Patch → Deploy & Schedule,
+  instead of deleting and recreating it. Also `PUT /api/patches/schedules/{id}`
+  (`patches.manage`), which replaces the whole schedule.
+  - Whoever saves the edit becomes the schedule's author, and it runs with their rights from
+    then on. You need to reach both the endpoints it had and the ones you give it.
+  - The next run moves only if the cadence changed. A paused schedule stays paused, and one held
+    after a failed health check stays held.
+  - A rollout that is already under way keeps its rings, endpoints and restart choice.
+- **Restart choice and maintenance window override on patch schedules**, with and without rollout
+  rings: don't restart, restart if the updates need it, or always restart, with a warning time.
+  Overriding windows needs `deploy.override_windows`; if the author loses it, the schedule
+  goes back to respecting windows. Existing schedules still do not restart and respect windows.
+- **Rollout plans on software schedules.** Choose a plan under Deploy → Schedules or in the deploy
+  window, and each run goes out ring by ring under Deploy → Rollouts. A run that comes due while
+  the last rollout is still running or halted, or after the plan was deleted, is skipped with a
+  notification and an audit entry. It never goes out to everything at once instead.
+- **Revoke an approved Self Service request** with **revoke** under Self Service → Requests, or
+  `POST /api/catalog/requests/{id}/revoke` (`deploy.manage`). The endpoint can no longer
+  install the package from Self Service, unless one of the package's groups offers it. What is
+  already installed stays. The request shows who approved it and who revoked it.
 - **Stop a running network survey.** Surveys under Discover have a **Stop** button while they
   run; the endpoints report what they had found so far. Also
   `POST /api/discover/surveys/{id}/cancel`, for `deploy.manage`.
@@ -20,12 +43,19 @@ rather than a page that can drift from it.
   imported package, the card names their version, and **Update** and **Run** ask first.
 
 ### Changed
+- **Whoever saves a software schedule becomes its author**, as with patch schedules. The author
+  used to stay whoever created it. The API ignores `created_by` in the request.
+- Creating a patch schedule is now in the audit log.
 - Devices that only a network survey found leave Discover once their survey has run again and
   they have not answered for 30 days. Those of a deleted survey leave after 30 days.
 - Finished device replacement jobs and old OS install records are deleted after 400 days. Each
   machine's newest install is kept.
 
 ### Fixed
+- Editing a software schedule in the console kept neither the endpoints and groups picked for it
+  nor the options the form does not show, so saving one aimed at a few endpoints could aim it at
+  every endpoint. It also moved the time of a one-time schedule by your UTC offset. **Check the
+  targets of software schedules you have edited in the console.**
 - **Remote desktop ended after three minutes where WebSockets are blocked.** Guacamole then falls
   back to plain HTTP, which was not counted as an open session. It is now.
 - **File integrity could lose or repeat changes** when the database failed at the wrong moment.

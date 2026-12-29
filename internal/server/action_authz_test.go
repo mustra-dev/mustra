@@ -34,6 +34,7 @@ var dispatchingRoutes = []string{
 	"POST /api/sensors/custom", "PUT /api/sensors/custom/{id}",
 	"POST /api/certificates/trust/{id}", "POST /api/agents/{id}/intune/{action}",
 	"POST /api/compliance/scan",
+	"PUT /api/patches/schedules/{id}", "POST /api/catalog/requests/{id}/revoke",
 	"POST /api/patches/schedules/{id}/enabled", "DELETE /api/patches/schedules/{id}",
 	"POST /api/reveal/rule-sets", "PUT /api/reveal/rule-sets/{id}",
 	"POST /api/patch-policies", "PUT /api/patch-policies/{id}", "DELETE /api/patch-policies/{id}", "POST /api/patch-policies/import",

@@ -44,9 +44,12 @@ const Rollouts = (() => {
   }
 
   // planOptions is the <option> list for a "Rollout plan" select: the
-  // first entry keeps today's behaviour, everything at once.
-  function planOptions(list, allAtOnceLabel) {
+  // first entry keeps today's behaviour, everything at once. current is the
+  // plan already chosen: one that has been deleted stays listed, because
+  // dropping it would quietly turn the choice into "all at once".
+  function planOptions(list, allAtOnceLabel, current) {
     return `<option value="">${escapeHtml(allAtOnceLabel || "None — all at once")}</option>` +
+      (current && !list.some(p => p.id === current) ? `<option value="${escapeHtml(current)}">A deleted plan: choose another</option>` : "") +
       list.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${escapeHtml(p.rings.length)} ring${p.rings.length === 1 ? "" : "s"})</option>`).join("");
   }
 

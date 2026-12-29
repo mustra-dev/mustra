@@ -30,6 +30,8 @@ Endpoints see changes the next time the window is opened. Agents from before cat
 
 Tick **Endpoints outside its groups may request it** on a package, and people on other endpoints see it in Self Service with a **Request** button instead of **Install**. Their requests appear under **Self Service → Requests**. Choose **approve** to install it on that computer, or **deny**.
 
+Approved one by mistake? Choose **revoke** on it. That computer can no longer install the package from Self Service, unless one of the package's groups offers it there too. A copy already installed stays; uninstall it from **Deploy** if it has to go. The request keeps showing who approved it and who revoked it, and the person may ask again.
+
 ## What people see
 
 - **Windows:** **Mustra Self Service** in the Start menu and on the Desktop.

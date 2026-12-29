@@ -90,6 +90,10 @@ A rollout also halts if a ring's computer group is deleted, if the package is de
 
 Choose **Once**, **Daily** or **Weekly** under **When** in the deploy dialog, or fill in **Deploy → Schedules → New schedule**, for example "update Chrome on all laptops every Tuesday night". A schedule goes through the same checks as deploying by hand each time it runs; endpoints that are offline when it fires are skipped, and groups are re-read every run.
 
+Choose a **Rollout plan** to send each run out ring by ring, as above. A run that comes due while the last rollout is still running or halted, or after the plan was deleted, is skipped and you are notified; it never goes to everything at once instead. Resume or abort the halted rollout, or choose another plan, and the next run goes ahead.
+
+A schedule runs with the rights of whoever saved it last.
+
 ## Maintenance windows and templates
 
 - **Maintenance Windows** (**Create Window**) say when endpoints in a group may be changed, for example weeknights 22:00–05:00 for servers. Deployments wait for the window.

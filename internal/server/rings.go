@@ -118,13 +118,13 @@ func (s *Server) handleUpsertPlan(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeletePlan(w http.ResponseWriter, r *http.Request) {
 	// A schedule rolling out through this plan would otherwise skip every
 	// firing from now on; say so now rather than at three in the morning.
-	users, err := s.store.PatchSchedulesUsingPlan(r.Context(), r.PathValue("id"))
+	users, err := s.store.SchedulesUsingPlan(r.Context(), r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if len(users) > 0 {
-		http.Error(w, "patch schedules roll out through this plan: "+strings.Join(users, ", ")+"; delete them first", http.StatusConflict)
+		http.Error(w, "schedules roll out through this plan: "+strings.Join(users, ", ")+"; choose another plan for them first", http.StatusConflict)
 		return
 	}
 	if err := s.store.DeleteDeploymentPlan(r.Context(), r.PathValue("id")); err != nil {

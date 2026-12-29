@@ -181,12 +181,15 @@ WHERE run_id = $1 AND kind = 'patch_apply' AND status = 'waiting'`, runID, reaso
 // HoldPatchSchedule holds the schedule a run came from, so its next firing
 // does not send the same updates to more endpoints. It returns the
 // schedule's name, "" when there is none to hold: the run was not
-// scheduled, or the schedule rolls out in rings, whose halted rollout
-// already stops the next firing.
+// scheduled, or it was one ring of a rollout, whose halt already stops the
+// next firing. That is asked of the run, not of the schedule's plan, which
+// may have been edited since.
 func (s *Store) HoldPatchSchedule(ctx context.Context, runID, reason string) (string, error) {
 	var name string
 	err := s.pool.QueryRow(ctx, `UPDATE patch_schedules SET held_run_id = $1, held_reason = $2
-WHERE id = (SELECT schedule_id FROM patch_job_runs WHERE id = $1) AND plan_id = '' AND kind <> 'once'
+WHERE id = (SELECT schedule_id FROM patch_job_runs WHERE id = $1) AND kind <> 'once'
+  AND NOT EXISTS (SELECT 1 FROM ring_rollouts r WHERE r.kind = 'patch' AND r.source_id = patch_schedules.id
+    AND r.rings @> jsonb_build_array(jsonb_build_object('run_id', $1::text)))
 RETURNING name`, runID, reason).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
