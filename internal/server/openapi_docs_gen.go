@@ -4109,7 +4109,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.ExportConfig": {
 		Fields: map[string]string{
+			"Destination":     "Destination is webhook, file, syslog or servicenow_cmdb. The last takes the endpoints source only, ignores the format, and sends through the enabled ServiceNow integration.",
 			"IntervalMinutes": "0 = manual only",
+			"Target":          "Target is the URL, path or address to deliver to; for servicenow_cmdb, the data source items are recorded under (Mustra when empty).",
 			"WebhookStyle":    "\"\", \"discord\", \"slack\"",
 		},
 	},

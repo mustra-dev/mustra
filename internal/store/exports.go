@@ -20,9 +20,15 @@ type ExportConfig struct {
 	Source          string `json:"source" api:"required"`
 	SavedQuestionID string `json:"saved_question_id,omitempty"`
 	Format          string `json:"format"`
-	Destination     string `json:"destination" api:"required"`
-	Target          string `json:"target"`
-	WebhookStyle    string `json:"webhook_style,omitempty"` // "", "discord", "slack"
+	// Destination is webhook, file, syslog or servicenow_cmdb. The last
+	// takes the endpoints source only, ignores the format, and sends through
+	// the enabled ServiceNow integration.
+	Destination string `json:"destination" api:"required"`
+	// Target is the URL, path or address to deliver to; for
+	// servicenow_cmdb, the data source items are recorded under (Mustra
+	// when empty).
+	Target       string `json:"target"`
+	WebhookStyle string `json:"webhook_style,omitempty"` // "", "discord", "slack"
 	// Headers are sent with a webhook post, an Authorization token
 	// typically. They are stored sealed (HeadersSealed) and never listed;
 	// Headers is set only on a row written before sealing, until it is

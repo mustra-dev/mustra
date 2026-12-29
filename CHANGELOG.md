@@ -16,6 +16,9 @@ rather than a page that can drift from it.
   changed.
 - **Enforce policies for browser extensions** on Windows (Chrome, Edge) and Linux (Chrome, Edge, Chromium).
   They add to the list already there, and can install the SaaS Experience extension for you.
+- **ServiceNow CMDB** as a destination in Connect: managed endpoints become or update configuration items,
+  on your schedule, through the ServiceNow integration you already have. ServiceNow's identification rules
+  decide what matches, and nothing there is deleted. Off until you create the export.
 
 ### Fixed
 - The BitLocker policy's fix for endpoints without a TPM no longer clears other BitLocker policy values

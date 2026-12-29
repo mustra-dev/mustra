@@ -69,7 +69,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Warranty lookup from vendor APIs (Dell TechDirect, Lenovo, HP) instead of a hand-entered warranty end; needs per-vendor API keys.
 - [ ] Interactive Slack/Teams buttons that decide in the chat itself (needs a registered app and a signed callback endpoint); today's buttons open /approve.
 - [ ] Verify the Rubrik Security Cloud provider against a live account (it follows Rubrik's documentation and passes against a stand-in server).
-- [ ] ServiceNow CMDB sync (configuration items from endpoints); today ServiceNow receives incidents only.
 
 ## Hardening
 
@@ -90,7 +89,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## API reference
 
-- [ ] Check the spec against the official OAS 3.2 JSON Schema in CI. validated it by hand (Python `jsonschema` with `schema-base/2026-08-30` and the 3.2 dialect); `TestOpenAPIIsStructurallyValid` covers only the rules it spells out. CI would need the schemas vendored and a draft 2020-12 validator.
 
 ## Windows
 

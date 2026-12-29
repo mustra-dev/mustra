@@ -1096,6 +1096,18 @@ being able to say what the fleet looked like on the first; re-running today's
 query against today's data answers a different question. The last 30 of each
 are retained and older ones pruned — a shelf, not an archive.
 
+Connect has one destination that is not a file of rows: **ServiceNow CMDB**
+turns managed endpoints into configuration items through ServiceNow's
+Identification and Reconciliation API, on the enabled ServiceNow
+integration's instance and account. mustra sends what it knows, with the
+agent ID as the item's native key, and ServiceNow's own rules decide which
+item that is and whose value wins; nothing is written to CMDB tables
+directly and nothing is deleted. Endpoints that share a name are held back
+unless exactly one of them is online, because ServiceNow falls back to the
+name and would merge them. ServiceNow answers success for items it refused,
+so the answer is read item by item and a refusal makes the run fail with the
+reason.
+
 Delivery reuses Connect's destinations, with one difference that matters: a
 **file** destination gets the full standalone HTML document (styles inlined,
 so it stays readable when it's forwarded on), an **email** gets that document
