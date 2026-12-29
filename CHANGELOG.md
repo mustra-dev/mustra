@@ -6,6 +6,12 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+### Security
+- Dependencies are updated, including `semver` and `minimatch` in the script editor's
+  language service, which had denial-of-service advisories (one medium, one low). The bundled
+  Postgres stays on version 18; do not change its image to 19 by hand, which cannot read the
+  existing data.
+
 ## 1.8.0 — 2026-12-26
 
 Server 1.8.0, agent 1.8.0. Upgrade the server first, then the agents. Network quarantine,

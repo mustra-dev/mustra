@@ -5,8 +5,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Security hardening
 
 - [ ] Ship the Python runtime and the Windows tray through the signed Go update path; today only the agent binary updates that way and the others need the installer re-run.
-- [ ] Replace bash-language-server's vulnerable braces/micromatch/fast-glob chain in tools/script-service once a non-breaking release exists.
-- [ ] Review the open CodeQL alerts in code scanning, fix what is real and dismiss the rest with a reason.
 - [ ] Run inventory-and-patching mode on a real Home Assistant host. The add-on has been tested with a stand-in Supervisor only.
 
 ## Evidence collection
