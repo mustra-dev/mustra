@@ -144,18 +144,15 @@ type revealFileActionsResponse struct {
 }
 
 func (s *Server) handleRevealFileActions(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.store.ListRevealFileActions(r.Context())
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
 	scope, err := s.endpointScope(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if scope != nil {
-		rows = slices.DeleteFunc(rows, func(f store.RevealFileAction) bool { return !scope[f.AgentID] })
+	rows, err := s.store.ListRevealFileActions(r.Context(), scopeIDs(scope))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	if rows == nil {
 		rows = []store.RevealFileAction{}

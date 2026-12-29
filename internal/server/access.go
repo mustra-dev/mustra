@@ -193,6 +193,21 @@ func (s *Server) endpointScope(ctx context.Context) (map[string]bool, error) {
 	return agentSet(members, groupIDs), nil
 }
 
+// scopeIDs is an endpointScope as the store takes it: nil still means every
+// endpoint, and a caller who may see none gets an empty list, not nil.
+func scopeIDs(scope map[string]bool) []string {
+	if scope == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(scope))
+	for id, in := range scope {
+		if in {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // actionCeiling returns the agent ids a module may act on at all, or nil
 // when it has no action group. This is not about who is asking: an admin
 // is subject to it too, which is the whole point of having it.

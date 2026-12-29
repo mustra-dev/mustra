@@ -202,10 +202,17 @@ const deployJobSelect = `SELECT j.job,j.status,j.detail,j.cancel_requested,j.for
 // days, and there is nothing to do for them until they are released.
 const deployJobActive = `j.status NOT IN ('succeeded','failed','timed_out','cancelled','interrupted','expired','skipped','unsupported') AND (j.status<>'held' OR j.cancel_requested)`
 
-// ListDeployJobs lists the jobs of one run, all of them, or with no run the
-// newest 1000 of the fleet.
-func (s *Store) ListDeployJobs(ctx context.Context, active bool, runID string) ([]DeployJobRecord, error) {
-	rows, e := s.pool.Query(ctx, deployJobSelect+`WHERE ($1=false OR `+deployJobActive+`) AND ($2='' OR j.run_id=$2) ORDER BY j.created_at DESC LIMIT CASE WHEN $2='' THEN 1000 END`, active, runID)
+// DeployJobFilter narrows ListDeployJobs; an empty field does not.
+type DeployJobFilter struct {
+	Active             bool
+	RunID, AgentID, ID string
+}
+
+// ListDeployJobs lists the jobs the filter names, newest first: all those of
+// a run, otherwise the newest 1000.
+func (s *Store) ListDeployJobs(ctx context.Context, f DeployJobFilter) ([]DeployJobRecord, error) {
+	rows, e := s.pool.Query(ctx, deployJobSelect+`WHERE ($1=false OR `+deployJobActive+`) AND ($2='' OR j.run_id=$2) AND ($3='' OR j.agent_id=$3) AND ($4='' OR j.id=$4)
+ ORDER BY j.created_at DESC LIMIT CASE WHEN $2='' THEN 1000 END`, f.Active, f.RunID, f.AgentID, f.ID)
 	if e != nil {
 		return nil, e
 	}

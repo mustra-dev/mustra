@@ -4,6 +4,31 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+Server only; agents, `nats.conf` and the database do not change.
+
+### Fixed
+- **A Mac that enrolls in Apple MDM again no longer gets the commands of its earlier enrollment.** One that was sent an
+  erase, a restart or a profile and never confirmed it was sent the same again after it enrolled anew. Those commands
+  are now cancelled.
+- **Patching by CVE leaves out endpoints that are not affected.** It also went to endpoints whose distribution says the
+  installed package is fixed or not vulnerable, which the Risk page does not count.
+- **Severities and fixed versions stay up to date.** What was known of a vulnerability when it was first found was kept
+  for ever, so one published without a rating or a fix stayed that way. A scan now reads a record again when OSV has
+  changed it, at most 2,000 in one scan.
+- **A device replacement no longer runs for ever** when the server restarts, or the page is closed, while it sends the
+  installs. Closing the page does not stop it any more, and an install the server could not finish sending is shown as
+  failed after ten minutes.
+- **YARA scans that never report are marked failed** after six hours, for example because the agent restarted. They
+  stayed "running" or "queued" for ever.
+- **The report of a network survey counts when the endpoint answered late.** A run marked "no response" after eight
+  seconds stayed that way, and the devices it found were dropped.
+- **People with management rights over some computer groups see all their results** in Reveal's findings and file
+  actions and in the evidence list. Newer results of other endpoints could push theirs out, up to an empty list.
+- **Links to an older deployment open it**, and an endpoint's page lists its unfinished deployments, also when more than
+  1,000 newer ones exist. `GET /api/deploy/jobs` takes `agent_id` and `id` for this.
+
 ## 1.22.0 — 2026-12-29
 
 Server 1.22.0 and agents 1.17.0. Update the server first, then agents when it suits you; each item says what

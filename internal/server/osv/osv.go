@@ -58,11 +58,13 @@ type batchPackage struct {
 }
 type querybatchResponse struct {
 	Results []struct {
-		Vulns []struct {
-			ID string `json:"id"`
-		} `json:"vulns"`
-		NextPageToken string `json:"next_page_token"`
+		Vulns         []batchVuln `json:"vulns"`
+		NextPageToken string      `json:"next_page_token"`
 	} `json:"results"`
+}
+type batchVuln struct {
+	ID       string    `json:"id"`
+	Modified time.Time `json:"modified"`
 }
 
 // QueryBatch checks every package+version against OSV and returns, for
@@ -71,6 +73,14 @@ type querybatchResponse struct {
 // says more results remain: a source package such as Debian's linux or
 // chromium has more than the 1000 advisories one page holds.
 func QueryBatch(ctx context.Context, queries []PackageQuery) ([][]string, error) {
+	results, _, err := QueryBatchModified(ctx, queries)
+	return results, err
+}
+
+// QueryBatchModified is QueryBatch that also says when OSV last changed each
+// vulnerability it found.
+func QueryBatchModified(ctx context.Context, queries []PackageQuery) ([][]string, map[string]time.Time, error) {
+	modified := map[string]time.Time{}
 	results := make([][]string, len(queries))
 	for start := 0; start < len(queries); start += batchChunkSize {
 		end := min(start+batchChunkSize, len(queries))
@@ -82,7 +92,7 @@ func QueryBatch(ctx context.Context, queries []PackageQuery) ([][]string, error)
 		}
 		for page := 0; len(pending) > 0; page++ {
 			if page >= maxPages {
-				return nil, fmt.Errorf("osv querybatch: still paging after %d pages", maxPages)
+				return nil, nil, fmt.Errorf("osv querybatch: still paging after %d pages", maxPages)
 			}
 			req := querybatchRequest{Queries: make([]batchQuery, len(pending))}
 			for j, i := range pending {
@@ -91,16 +101,17 @@ func QueryBatch(ctx context.Context, queries []PackageQuery) ([][]string, error)
 			}
 			parsed, err := postQueryBatch(ctx, req)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if len(parsed.Results) != len(pending) {
-				return nil, fmt.Errorf("osv querybatch: %d results for %d queries", len(parsed.Results), len(pending))
+				return nil, nil, fmt.Errorf("osv querybatch: %d results for %d queries", len(parsed.Results), len(pending))
 			}
 			var next []int
 			for j, r := range parsed.Results {
 				i := pending[j]
 				for _, v := range r.Vulns {
 					results[i] = append(results[i], v.ID)
+					modified[v.ID] = v.Modified
 				}
 				if r.NextPageToken != "" {
 					tokens[i] = r.NextPageToken
@@ -115,7 +126,7 @@ func QueryBatch(ctx context.Context, queries []PackageQuery) ([][]string, error)
 			}
 		}
 	}
-	return results, nil
+	return results, modified, nil
 }
 
 func postQueryBatch(ctx context.Context, req querybatchRequest) (querybatchResponse, error) {

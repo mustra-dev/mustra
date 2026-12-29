@@ -307,6 +307,9 @@ type RevealMatchFilter struct {
 	RuleID, AgentID, PatternID string
 	ConfirmedOnly              bool
 	Limit                      int
+	// Scope, unless nil, is the endpoints the reader may see. It is applied
+	// before the limit, or other endpoints' matches would use it up.
+	Scope []string
 }
 
 func (s *Store) ListRevealMatches(ctx context.Context, f RevealMatchFilter) ([]RevealMatch, error) {
@@ -319,7 +322,8 @@ func (s *Store) ListRevealMatches(ctx context.Context, f RevealMatchFilter) ([]R
 		FROM reveal_matches m LEFT JOIN reveal_rules r ON r.id = m.rule_id LEFT JOIN agents a ON a.agent_id = m.agent_id
 		LEFT JOIN reveal_labels b ON b.agent_id = m.agent_id AND b.path = m.path AND b.sha256 = m.sha256
 		WHERE ($1 = '' OR m.rule_id = $1) AND ($2 = '' OR m.agent_id = $2) AND ($3 = '' OR m.pattern_id = $3) AND ($4 = false OR m.confirmed > 0)
-		ORDER BY m.confirmed DESC, m.last_seen DESC LIMIT $5`, f.RuleID, f.AgentID, f.PatternID, f.ConfirmedOnly, f.Limit)
+		AND ($6::text[] IS NULL OR m.agent_id = ANY($6))
+		ORDER BY m.confirmed DESC, m.last_seen DESC LIMIT $5`, f.RuleID, f.AgentID, f.PatternID, f.ConfirmedOnly, f.Limit, f.Scope)
 	if err != nil {
 		return nil, fmt.Errorf("list reveal matches: %w", err)
 	}

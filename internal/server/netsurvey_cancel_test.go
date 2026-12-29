@@ -95,3 +95,31 @@ func TestCancelNetSurvey(t *testing.T) {
 		t.Errorf("unknown survey: %d", rec.Code)
 	}
 }
+
+// An endpoint that answered the start command too late ran the survey all the
+// same, and its report counts.
+func TestNetSurveyReportAfterALateAnswer(t *testing.T) {
+	s, ids := sensorIngestFixture(t, 1)
+	ctx := context.Background()
+	n := store.NetworkSurvey{ID: idgen.New("nsv-"), Name: idgen.New("floor-"), AgentIDs: ids, Subnets: []string{"10.40.7.0/24"}, Protocols: []string{"snmp"}, Enabled: true}
+	if err := s.store.SaveNetworkSurvey(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = s.store.DeleteNetworkSurvey(ctx, n.ID) })
+	run := idgen.New("nsr-")
+	if err := s.store.CreateNetworkSurveyRun(ctx, store.NetworkSurveyRun{ID: run, SurveyID: n.ID, AgentID: ids[0], Status: "dispatched", Subnets: n.Subnets, BudgetSeconds: 900}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SetNetworkSurveyRunStatus(ctx, run, "no_response", "the endpoint did not answer", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, probes := range []int{40, 99} { // the second is a redelivery: the outcome stands
+		data, _ := json.Marshal(proto.NetSurveyReport{RunID: run, HostsPlanned: 254, Probes: probes, Devices: []proto.NetSurveyDevice{{IP: "10.40.7.9", MAC: "02:00:5e:10:00:09"}}})
+		if err := s.recordNetSurveyReport(ctx, proto.SensorSnapshot{AgentID: ids[0], Sensor: proto.SensorNetSurvey, Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.store.GetNetworkSurveyRun(ctx, run); err != nil || got.Status != "succeeded" || got.Probes != 40 || got.DevicesFound != 1 {
+		t.Errorf("%+v %v", got, err)
+	}
+}

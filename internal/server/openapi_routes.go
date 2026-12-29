@@ -396,7 +396,7 @@ var routeDocs = map[string]routeDoc{
 	"DELETE /api/deploy/credentials/{id}":              {Status: 204, Errors: []int{500, 503}},
 	"GET /api/deploy/credentials/{id}/public-key":      {Resp: credentialPublicKeyResponse{}, Errors: []int{400, 503}},
 	"GET /api/deploy/deployments":                      {Resp: listAgentDeploymentsResponse{}, Errors: []int{500}},
-	"GET /api/deploy/jobs":                             {Query: []queryParam{{Name: "run_id", Desc: "only jobs of this deployment run"}}, Resp: deployJobsResponse{}, Errors: []int{500}},
+	"GET /api/deploy/jobs":                             {Query: []queryParam{{Name: "run_id", Desc: "only jobs of this deployment run, all of them; otherwise at most the newest 1,000 are listed"}, {Name: "agent_id", Desc: "only jobs of this endpoint"}, {Name: "id", Desc: "only the job with this ID"}}, Resp: deployJobsResponse{}, Errors: []int{500}},
 	"POST /api/deploy/jobs/{job}/cancel":               {Body: cancelDeployRequest{}, Status: 204, Errors: []int{400, 404, 500}},
 	"GET /api/deploy/jobs/{job}/log-sensor":            {Resp: deploylog.Result{}, Errors: []int{404, 500, 502, 503, 504}},
 	"GET /api/deploy/jobs/{job}/logs":                  {Query: []queryParam{{Name: "before", Desc: "only lines before this time (RFC 3339), to page back"}, flag("download", "the logs as a zip file instead of JSON"), {Name: "search", Desc: "only lines containing this text"}}, Resp: deploylog.Result{}, Content: "application/zip", Errors: []int{400, 404, 500}},
