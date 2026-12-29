@@ -619,8 +619,10 @@ async function loadGroups() {
   const resp = await fetch("/api/groups");
   if (!resp.ok) return;
   allGroups = (await resp.json()).groups || [];
-  document.getElementById("p-groups").innerHTML = allGroups.map(g =>
+  const sel = document.getElementById("p-groups"), keep = chosenGroups(sel);
+  sel.innerHTML = allGroups.map(g =>
     `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)} — ${escapeHtml(g.member_count)} device(s)</option>`).join("");
+  chooseGroups(sel, keep);
 }
 const groupName = id => (allGroups.find(g => g.id === id) || {}).name || id;
 
@@ -926,7 +928,7 @@ function editPackage(id) {
   document.getElementById("p-requests").checked = !!p.allow_requests;
   document.getElementById("p-explicit").checked = !!p.require_explicit_targets;
   document.getElementById("p-enabled").checked = !!p.enabled;
-  [...document.getElementById("p-groups").options].forEach(o => { o.selected = (p.group_ids || []).includes(o.value); });
+  chooseGroups(document.getElementById("p-groups"), p.group_ids);
   window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
 }
 
@@ -944,8 +946,9 @@ function resetEditor() {
   }));
   document.getElementById("p-selfservice").checked = false;
   document.getElementById("p-requests").checked = false;
+  document.getElementById("p-explicit").checked = false;
   document.getElementById("p-enabled").checked = true;
-  [...document.getElementById("p-groups").options].forEach(o => { o.selected = false; });
+  chooseGroups(document.getElementById("p-groups"), []);
   document.getElementById("p-status").textContent = "";
   document.getElementById("p-file-status").textContent = "";
   applyKindToForm();
@@ -971,7 +974,12 @@ document.getElementById("p-save").addEventListener("click", async () => {
     return;
   }
 
+  // Saving replaces the package, so what this form has no field for is sent
+  // back as it was: without its fact, the agent update counts as missing on
+  // every endpoint that already has it.
+  const was = packages.find(x => x.id === editingID) || {};
   const body = {
+    icon: was.icon, self_service_follow_latest: !!was.self_service_follow_latest,
     kind: currentKind(),
     name: val("p-name"), vendor: val("p-vendor"), version: val("p-version"),
     // Accepts a pasted project URL as well as owner/repo.
@@ -981,8 +989,9 @@ document.getElementById("p-save").addEventListener("click", async () => {
     parameters: readParams(),
     command_timeout_seconds: Number(val("p-timeout")) || 0,
     expire_seconds: Number(val("p-expire")) || 0,
-    detect: { app_name: val("p-detect-name"), match: document.getElementById("p-detect-match").value },
+    detect: { app_name: val("p-detect-name"), match: document.getElementById("p-detect-match").value, fact: (was.detect || {}).fact },
     requirements: {
+      ...was.requirements,
       arch: val("p-arch") ? val("p-arch").split(",").map(s => s.trim()).filter(Boolean) : [],
       min_ram_mb: Number(val("p-ram")) || 0,
     },
@@ -1829,7 +1838,7 @@ function renderWindows() {
   body.querySelectorAll("[data-mw-edit]").forEach(a => a.addEventListener("click", e => { e.preventDefault(); openWindowEditor(windowsList.find(w => w.id === a.dataset.mwEdit)); }));
   body.querySelectorAll("[data-mw-toggle]").forEach(b => b.addEventListener("click", async () => {
     const w = windowsList.find(x => x.id === b.dataset.mwToggle);
-    await fetch(`/api/maintenance-windows/${encodeURIComponent(w.id)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...w, enabled: !w.enabled }) });
+    await sendChange(`/api/maintenance-windows/${encodeURIComponent(w.id)}`, "PUT", { ...w, enabled: !w.enabled });
     loadWindows();
   }));
   body.querySelectorAll("[data-mw-del]").forEach(b => b.addEventListener("click", () => {
@@ -1927,7 +1936,9 @@ function openWindowEditor(w) {
   }
   function drawGroups() {
     const box = view.querySelector("#mw-groups"); const q = m.gq.toLowerCase();
-    const shown = allGroups.filter(g => !q || g.name.toLowerCase().includes(q));
+    // A deleted group covers nobody, and stays listed until it is unticked.
+    const gone = (w ? w.group_ids || [] : []).filter(id => !allGroups.some(g => g.id === id)).map(id => ({ id, name: `Deleted group (${id})`, member_count: 0, kind: "deleted" }));
+    const shown = [...gone, ...allGroups].filter(g => !q || g.name.toLowerCase().includes(q));
     box.innerHTML = shown.length ? shown.map(g => `<label class="dw-item"><input type="checkbox" value="${escapeHtml(g.id)}"${m.groups.has(g.id) ? " checked" : ""}><span class="dw-name">${escapeHtml(g.name)}</span><span class="dw-meta">${escapeHtml(g.member_count)} computer(s) · ${escapeHtml(g.kind || "static")}</span></label>`).join("")
       : `<p class="hint u-p-8-10">${allGroups.length ? "No group matches." : "No computer groups yet."}</p>`;
     box.querySelectorAll("input").forEach(c => c.addEventListener("change", () => { c.checked ? m.groups.add(c.value) : m.groups.delete(c.value); }));
@@ -2165,7 +2176,7 @@ function trackProduct(p) {
       <div class="field"><label for="trk-exes">Extra executables</label><textarea id="trk-exes" rows="3" class="u-w-100p" placeholder="chrome&#10;chrome_proxy">${escapeHtml((p.executables || []).filter(e => !["", p.key, p.key.replace(/ /g, "")].includes(e)).join("\n"))}</textarea></div>
       <div class="field"><label for="trk-pkg">Catalog package (remove/install)</label><select id="trk-pkg"><option value="">none</option>${pkgOpts}</select></div>
     </div>
-    <div class="field"><label for="trk-notes">Notes</label><input id="trk-notes" placeholder="licence owner, renewal date…"></div>
+    <div class="field"><label for="trk-notes">Notes</label><input id="trk-notes" value="${escapeHtml(p.notes || "")}" placeholder="licence owner, renewal date…"></div>
     <div class="u-d-flex u-gap-8 u-jc-flex-end">
       ${p.tracked ? '<button class="tiny danger" id="trk-untrack">stop tracking</button>' : ""}
       <button class="tiny go" id="trk-save">Save</button>

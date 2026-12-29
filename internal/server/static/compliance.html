@@ -555,9 +555,8 @@ async function loadPolicies() {
   document.querySelectorAll("[data-run]").forEach(b => b.addEventListener("click", async () => {
     b.disabled = true; b.textContent = "running…";
     const resp = await fetch(`/api/compliance/policies/${b.dataset.run}/run`, { method: "POST" });
-    const txt = resp.ok
-      ? `started: ${(await resp.json()).checks} checks on ${(await resp.clone().json()).endpoints || "?"} endpoints`
-      : await resp.text();
+    const d = resp.ok ? await resp.json() : null;
+    const txt = d ? `started: ${d.checks} checks on ${d.endpoints} endpoints` : await resp.text();
     alert(txt);
     b.disabled = false; b.textContent = "run on fleet";
     setTimeout(loadResults, 5000);

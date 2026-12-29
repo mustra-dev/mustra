@@ -155,7 +155,8 @@ func (s *Server) handleListIntegrityMonitors(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleSaveIntegrityMonitor(w http.ResponseWriter, r *http.Request) {
-	var in store.IntegrityMonitor
+	// A new monitor is on unless the body says otherwise.
+	in := store.IntegrityMonitor{Enabled: r.PathValue("id") == ""}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
@@ -192,7 +193,7 @@ func (s *Server) handleSaveIntegrityMonitor(w http.ResponseWriter, r *http.Reque
 		}
 		in.ID, in.CreatedBy = existing.ID, existing.CreatedBy
 	} else {
-		in.ID, in.CreatedBy, in.Enabled = idgen.New("mon-"), u.Username, true
+		in.ID, in.CreatedBy = idgen.New("mon-"), u.Username
 	}
 	if err := s.store.UpsertIntegrityMonitor(r.Context(), in); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -285,7 +286,8 @@ func (s *Server) handleListIntegrityLabels(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleSaveIntegrityLabel(w http.ResponseWriter, r *http.Request) {
-	var in store.IntegrityLabel
+	// A new label is on unless the body says otherwise.
+	in := store.IntegrityLabel{Enabled: r.PathValue("id") == ""}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
@@ -328,7 +330,7 @@ func (s *Server) handleSaveIntegrityLabel(w http.ResponseWriter, r *http.Request
 		}
 		in.ID, in.CreatedBy = existing.ID, existing.CreatedBy
 	} else {
-		in.ID, in.CreatedBy, in.Enabled = idgen.New("lbl-"), u.Username, true
+		in.ID, in.CreatedBy = idgen.New("lbl-"), u.Username
 	}
 	if err := s.store.UpsertIntegrityLabel(r.Context(), in); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

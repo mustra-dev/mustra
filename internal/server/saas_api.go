@@ -502,8 +502,7 @@ func (s *Server) handlePutSaaSSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	// A deleted group may stay in the list, so that saving something else
 	// neither fails nor leaves the list empty, which means everyone.
-	added := slices.DeleteFunc(slices.Clone(t.GroupIDs), func(id string) bool { return slices.Contains(cur.GroupIDs, id) })
-	if !s.requireKnownGroups(w, r, added) {
+	if !s.requireKnownGroups(w, r, t.GroupIDs, cur.GroupIDs) {
 		return
 	}
 	if t.ScoreAlerts == nil {

@@ -423,7 +423,7 @@ func (s *Server) handleSaveJumpPolicy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a window longer than eight hours is not just-in-time access; use a shorter one", http.StatusBadRequest)
 		return
 	}
-	if !s.requireKnownGroups(w, r, in.GroupIDs) {
+	if !s.requireKnownGroups(w, r, in.GroupIDs, nil) {
 		return
 	}
 	u := auth.CurrentUser(r.Context())

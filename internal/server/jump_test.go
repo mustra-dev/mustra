@@ -88,7 +88,7 @@ func TestRequireKnownGroupsAllowsNoGroups(t *testing.T) {
 	s := &Server{} // no store: reading the groups would panic
 	for _, ids := range [][]string{nil, {}} {
 		rec := httptest.NewRecorder()
-		if !s.requireKnownGroups(rec, httptest.NewRequest("POST", "/api/jump/policies", nil), ids) {
+		if !s.requireKnownGroups(rec, httptest.NewRequest("POST", "/api/jump/policies", nil), ids, nil) {
 			t.Fatalf("%#v refused: %d %q", ids, rec.Code, rec.Body.String())
 		}
 		if rec.Body.Len() != 0 {

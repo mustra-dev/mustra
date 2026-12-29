@@ -457,7 +457,7 @@ function editLabel(l) {
   document.getElementById("l-kinds").value = (c.kinds || []).join(", "); document.getElementById("l-weekdays").value = (c.weekdays || []).join(",");
   document.getElementById("l-start").value = c.start || ""; document.getElementById("l-end").value = c.end || ""; document.getElementById("l-tz").value = c.timezone || "";
   document.getElementById("l-maint").value = String(!!c.during_maintenance);
-  Array.from(document.getElementById("l-groups").options).forEach(o => { o.selected = !!(c.group_ids || []).includes(o.value); });
+  chooseGroups(document.getElementById("l-groups"), c.group_ids);
   document.getElementById("l-error").textContent = ""; document.getElementById("l-testout").textContent = "";
 }
 function labelBody() {

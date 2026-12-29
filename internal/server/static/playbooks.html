@@ -565,10 +565,10 @@ async function refreshRun() {
 
 function renderGroupOptions() {
   const sel = document.getElementById("f-group");
-  const keep = sel.value;
+  const keep = chosenGroups(sel);
   sel.innerHTML = `<option value="">Every endpoint</option>` +
     groups.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)} (${escapeHtml(g.member_count)})</option>`).join("");
-  sel.value = keep;
+  chooseGroups(sel, keep);
 }
 
 function wireEditor() {
@@ -844,7 +844,7 @@ async function editPlaybook(id) {
   document.getElementById("f-name").value = p.name;
   document.getElementById("f-description").value = p.description || "";
   document.getElementById("f-os").value = p.os || "";
-  document.getElementById("f-group").value = p.group_id || "";
+  chooseGroups(document.getElementById("f-group"), [p.group_deleted ? DELETED_GROUP : p.group_id]);
   document.getElementById("f-schedule").value = p.schedule_kind || "";
   document.getElementById("f-time").value = p.time_of_day || "";
   document.getElementById("f-weekday").value = String(p.weekday == null ? 0 : p.weekday);
@@ -861,7 +861,7 @@ function resetEditor() {
   document.getElementById("pb-editor-title").textContent = "New playbook";
   ["f-name", "f-description", "f-time"].forEach(id => { document.getElementById(id).value = ""; });
   document.getElementById("f-os").value = "";
-  document.getElementById("f-group").value = "";
+  chooseGroups(document.getElementById("f-group"), []);
   document.getElementById("f-schedule").value = "";
   setWakeChoice(document.getElementById("f-wake"), 0, mayWake);
   document.getElementById("f-enabled").checked = true;
@@ -871,6 +871,7 @@ function resetEditor() {
 
 async function savePlaybook() {
   const status = document.getElementById("f-status");
+  if (document.getElementById("f-group").selectedOptions[0].dataset.gone) { status.textContent = "the group this playbook targeted was deleted; choose its targets"; return; }
   const kind = document.getElementById("f-schedule").value;
   const body = {
     id: editing ? editing.id : "",

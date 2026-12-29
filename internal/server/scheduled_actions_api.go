@@ -165,7 +165,7 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 				return
 			}
 		}
-		next, err = onceNextRun(old != nil && onceSpent(old.Kind, old.RunAt, old.LastRunAt), body.Enabled, body.RunAt)
+		next, err = onceNextRun(old != nil && onceSpent(old.Kind, old.RunAt, old.LastRunAt), old != nil && !old.Enabled, body.Enabled, body.RunAt)
 		if err != nil {
 			writeHTTPError(w, err)
 			return

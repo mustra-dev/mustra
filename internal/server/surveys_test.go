@@ -152,7 +152,7 @@ func TestValidateQuestions(t *testing.T) {
 			{Kind: proto.SurveyText, Text: "Anything else?"}}, false},
 	}
 	for _, c := range cases {
-		problem := validateQuestions(c.qs)
+		problem := validateQuestions(c.qs, nil)
 		if c.bad && problem == "" {
 			t.Errorf("%s: accepted", c.name)
 		}
@@ -163,7 +163,7 @@ func TestValidateQuestions(t *testing.T) {
 	// IDs are filled in where missing, so a question always has one to
 	// attach an answer to.
 	qs := []proto.SurveyQuestion{{Kind: proto.SurveyRating, Text: "a"}, {Kind: proto.SurveyRating, Text: "b"}}
-	if problem := validateQuestions(qs); problem != "" {
+	if problem := validateQuestions(qs, nil); problem != "" {
 		t.Fatalf("rejected: %s", problem)
 	}
 	if qs[0].ID == "" || qs[1].ID == "" || qs[0].ID == qs[1].ID {

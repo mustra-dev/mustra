@@ -739,17 +739,23 @@ func onceSpent(kind string, runAt, lastRunAt *time.Time) bool {
 }
 
 // onceNextRun is the next run of a one-time schedule saved with runAt. spent
-// says it has run already: armed again with a time gone by it would run at
-// once, so that is refused, and saved disabled it has no next run.
-func onceNextRun(spent, enabled bool, runAt *time.Time) (*time.Time, error) {
-	if !spent || runAt.After(time.Now()) {
+// says it has run already, paused that it was switched off until now: armed
+// with a time gone by, either would run at once, so that is refused, and saved
+// disabled it has no next run.
+func onceNextRun(spent, paused, enabled bool, runAt *time.Time) (*time.Time, error) {
+	if !spent && !paused || runAt.After(time.Now()) {
 		return runAt, nil
 	}
-	if enabled {
+	if !enabled {
+		return nil, nil
+	}
+	if spent {
 		return nil, httpError{http.StatusBadRequest, "this one-time schedule has already run; give it a time still to come"}
 	}
-	return nil, nil
+	return nil, httpError{http.StatusBadRequest, oncePassed}
 }
+
+const oncePassed = "the time of this one-time schedule passed while it was off, so it would run at once; edit it and give it a time still to come"
 
 type setScheduleEnabledRequest struct {
 	Enabled bool `json:"enabled"`
@@ -791,6 +797,10 @@ func (s *Server) handleSetPatchScheduleEnabled(w http.ResponseWriter, r *http.Re
 			return
 		}
 		if sched.Kind == "once" {
+			if !sched.Enabled && sched.RunAt != nil && !sched.RunAt.After(time.Now()) {
+				http.Error(w, oncePassed, http.StatusBadRequest)
+				return
+			}
 			next = sched.RunAt
 		} else {
 			next = computed

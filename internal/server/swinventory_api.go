@@ -185,6 +185,7 @@ type swProduct struct {
 	AnnualCents int64          `json:"est_annual_cents"`
 	WasteCents  int64          `json:"est_waste_cents"`
 	PackageID   string         `json:"package_id,omitempty"`
+	Notes       string         `json:"notes,omitempty"`
 	InCatalog   bool           `json:"in_catalog"`
 	devices     []swDevice
 }
@@ -303,7 +304,7 @@ func (s *Server) buildSwinventory(ctx context.Context, windowDays int) (*swInven
 		if prod == nil {
 			prod = &swProduct{Key: r.ProductKey, Name: r.Name, Vendor: r.Vendor, Levels: map[string]int{}, Component: swinventory.IsComponent(r.Name, r.OS)}
 			if t, ok := trackedByKey[r.ProductKey]; ok {
-				prod.Tracked, prod.TrackedID, prod.CostCents, prod.Currency, prod.PackageID = true, t.ID, t.CostPerSeatCents, t.Currency, t.PackageID
+				prod.Tracked, prod.TrackedID, prod.CostCents, prod.Currency, prod.PackageID, prod.Notes = true, t.ID, t.CostPerSeatCents, t.Currency, t.PackageID, t.Notes
 				if t.Name != "" {
 					prod.Name = t.Name
 				}
