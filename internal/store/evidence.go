@@ -174,7 +174,6 @@ func (s *Store) GetEvidenceByAction(ctx context.Context, agentID, actionID strin
 	return e, nil
 }
 
-// ListEvidence returns the newest first, optionally for one endpoint.
 // ListEvidence is the newest evidence of one endpoint, or with no agentID of
 // all. scope, unless nil, is the endpoints the reader may see: it is applied
 // before the limit, or other endpoints' items would use it up.

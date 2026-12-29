@@ -4,9 +4,9 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.23.0 — 2026-12-29
 
-Server only; agents, `nats.conf` and the database do not change.
+Server only: agents stay on 1.17.0. `nats.conf` and the database do not change.
 
 ### Fixed
 - **A Mac that enrolls in Apple MDM again no longer gets the commands of its earlier enrollment.** One that was sent an
