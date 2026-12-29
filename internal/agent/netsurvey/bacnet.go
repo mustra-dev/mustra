@@ -149,12 +149,6 @@ func parseBACnetIAm(b []byte) (bacnetIAm, error) {
 	return r, nil
 }
 
-// bacnetVendors names the ASHRAE vendor IDs we are sure of.
-var bacnetVendors = map[int]string{
-	2: "Trane", 5: "Johnson Controls", 8: "Delta Controls", 17: "Honeywell",
-	24: "Automated Logic", 260: "BACnet Stack (open source)",
-}
-
 // bacnetFound is a device that answered, and where its answer came from.
 type bacnetFound struct {
 	bacnetIAm
@@ -261,10 +255,7 @@ func (s *bacnetSession) finish(ctx context.Context, lim *Limiter, wait time.Dura
 		inst := iam.Instance
 		d := proto.NetSurveyDevice{IP: addr.String(), Protocols: []string{proto.NetSurveyBACnet},
 			VendorID: iam.VendorID, BACnetInstance: &inst, DeviceType: "BACnet device"}
-		d.Vendor = bacnetVendors[iam.VendorID]
-		if d.Vendor == "" {
-			d.Vendor = fmt.Sprintf("BACnet vendor %d", iam.VendorID)
-		}
+		d.Vendor = vendorName(bacnetVendors, iam.VendorID, "BACnet vendor %d")
 		d.Name, d.Model, d.Firmware = iam.texts[bacnetObjectName], iam.texts[bacnetModelName], iam.texts[bacnetFirmware]
 		if v := iam.texts[bacnetVendorName]; v != "" {
 			d.Vendor = v

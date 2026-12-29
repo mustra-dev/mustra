@@ -5,6 +5,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,7 +37,94 @@ type findingFile struct {
 
 func (f *findingFile) Close() { f.File.Close() }
 
-func (f *findingFile) Meta() revealKept { return revealKept{Modified: f.modified} }
+func (f *findingFile) Meta() revealKept {
+	k := revealKept{Modified: f.modified}
+	sd, err := windows.GetSecurityInfo(windows.Handle(f.File.Fd()), windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err == nil {
+		k.Security, _ = keptSDDL(sd.String())
+	}
+	k.Left = k.Security == ""
+	if mark, err := readMark(f.File.Name()); err == nil {
+		k.Attrs = map[string][]byte{markStream: mark}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		k.Left = true
+	}
+	return k
+}
+
+// markStream is the stream in which Windows notes that a file was downloaded.
+// A file that came back without it would open without the usual warnings.
+const (
+	markStream = "Zone.Identifier"
+	maxMark    = 64 << 10
+)
+
+// readMark reads the stream of a file that is held open, so that the name
+// still leads to it.
+func readMark(path string) ([]byte, error) {
+	name, err := extendedPath(path + ":" + markStream)
+	if err != nil {
+		return nil, err
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, err
+	}
+	s := os.NewFile(uintptr(h), path)
+	defer s.Close()
+	mark, err := io.ReadAll(io.LimitReader(s, maxMark+1))
+	if err == nil && len(mark) > maxMark {
+		err = errors.New("too large")
+	}
+	return mark, err
+}
+
+func writeMark(path string, mark []byte) error {
+	name, err := extendedPath(path + ":" + markStream)
+	if err != nil {
+		return err
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_WRITE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.CREATE_ALWAYS, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return err
+	}
+	s := os.NewFile(uintptr(h), path)
+	_, err = s.Write(mark)
+	return errors.Join(err, s.Close())
+}
+
+// secureRevealFile gives an open file the owner and access list it had.
+func secureRevealFile(h windows.Handle, sddl string) error {
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return err
+	}
+	group, _, err := sd.Group()
+	if err != nil {
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	control, _, err := sd.Control()
+	if err != nil {
+		return err
+	}
+	inherit := windows.SECURITY_INFORMATION(windows.UNPROTECTED_DACL_SECURITY_INFORMATION)
+	if control&windows.SE_DACL_PROTECTED != 0 {
+		inherit = windows.PROTECTED_DACL_SECURITY_INFORMATION
+	}
+	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION|
+		windows.DACL_SECURITY_INFORMATION|inherit, owner, group, dacl, nil)
+}
 
 func extendedPath(path string) (*uint16, error) {
 	switch {
@@ -118,50 +206,57 @@ func deleteByHandle(h windows.Handle) error {
 	return windows.SetFileInformationByHandle(h, windows.FileDispositionInfo, &del, 1)
 }
 
-// placeRevealFile puts a quarantined file back, never over one that is there.
-// It takes the permissions of the folder, as any new file does. The folder is
-// held open meanwhile, which stops it and those above it from being renamed.
-func placeRevealFile(meta revealKept, data []byte) error {
+// placeRevealFile puts a quarantined file back, never over one that is there,
+// with its owner, access list and the mark of a download. The folder is held
+// open meanwhile, which stops it and those above it from being renamed. whole
+// is false when the file has the folder's permissions instead, or no mark.
+func placeRevealFile(meta revealKept, data []byte) (whole bool, err error) {
 	parent := filepath.Dir(meta.Path)
 	name, err := extendedPath(parent)
 	if err != nil {
-		return err
+		return false, err
 	}
 	dir, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES|windows.FILE_LIST_DIRECTORY, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
 		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return errors.New("the folder the file was in is gone; the file is still in quarantine")
+			return false, errors.New("the folder the file was in is gone; the file is still in quarantine")
 		}
-		return err
+		return false, err
 	}
 	defer windows.CloseHandle(dir)
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(dir, &info); err != nil {
-		return err
+		return false, err
 	}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 || !isAt(dir, parent) {
-		return errRevealPath
+		return false, errRevealPath
 	}
 	if name, err = extendedPath(meta.Path); err != nil {
-		return err
+		return false, err
 	}
-	h, err := windows.CreateFile(name, windows.GENERIC_WRITE|windows.DELETE, 0, nil,
+	// Nobody else can open it until it is closed, by when its access list is
+	// in place.
+	h, err := windows.CreateFile(name, windows.GENERIC_WRITE|windows.DELETE|windows.WRITE_DAC|windows.WRITE_OWNER, 0, nil,
 		windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if errors.Is(err, windows.ERROR_FILE_EXISTS) || errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
-		return errRevealTaken
+		return false, errRevealTaken
 	}
 	if err != nil {
-		return fmt.Errorf("the file could not be restored: %w", err)
+		return false, fmt.Errorf("the file could not be restored: %w", err)
 	}
 	f := os.NewFile(uintptr(h), meta.Path)
 	defer f.Close()
 	if !isAt(h, meta.Path) {
 		_ = deleteByHandle(h)
-		return errRevealPath
+		return false, errRevealPath
 	}
 	_, err = f.Write(data)
 	if err == nil {
+		whole = meta.Security != "" && secureRevealFile(h, meta.Security) == nil
+		if mark, ok := meta.Attrs[markStream]; ok && writeMark(meta.Path, mark) != nil {
+			whole = false
+		}
 		when := windows.NsecToFiletime(meta.Modified.UnixNano())
 		err = windows.SetFileTime(h, nil, nil, &when)
 	}
@@ -170,9 +265,9 @@ func placeRevealFile(meta revealKept, data []byte) error {
 	}
 	if err != nil {
 		_ = deleteByHandle(h)
-		return fmt.Errorf("the file could not be restored and is still in quarantine: %w", err)
+		return false, fmt.Errorf("the file could not be restored and is still in quarantine: %w", err)
 	}
-	return nil
+	return whole, nil
 }
 
 // adminDirSDDL is secretFileSDDL for a folder: what is made in it inherits it.

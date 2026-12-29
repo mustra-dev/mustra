@@ -10,8 +10,10 @@ import (
 // that used to be refused is accepted, so that a server can tell which
 // endpoints would refuse it: 2 added the xor, base64 and base64wide string
 // modifiers; 3 added loops, references between rules, private and global
-// rules, modules, text operators, decimal numbers and "defined".
-const Level = 3
+// rules, modules, text operators, decimal numbers and "defined"; 4 added the
+// signatures, the linker's mark and the delayed imports of the pe module, and
+// elf.import_md5.
+const Level = 4
 
 // Level is the lowest engine level that evaluates the rule, together with
 // the rules it uses.

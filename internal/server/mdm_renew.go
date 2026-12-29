@@ -13,7 +13,10 @@ package server
 // URL differ or which adds an access right. Hence:
 //
 //   - The profile keeps the identifier, topic, rights and the URLs the Mac
-//     enrolled with.
+//     enrolled with, and keeps or omits the user channel as it did: a Mac
+//     refuses to have it added or removed. The bootstrap token may be added,
+//     so a renewal is also how a Mac enrolled before mustra kept those
+//     learns that it can escrow one.
 //   - The new identity is bound to the Mac when it is issued. Its key is
 //     made while the Mac is fetching the command and goes out in that
 //     answer, as at enrollment: it is never stored, sealed or not.
@@ -112,12 +115,12 @@ func (s *Server) mdmRenewalPayload(ctx context.Context, dev *store.MDMDevice, co
 			return nil, err
 		}
 	}
-	ca, err := s.mdmCA(cfg, true)
+	ca, err := s.mdmCA(cfg)
 	if err != nil {
 		return nil, err
 	}
 	profile, _, _, err := s.mdmIssueEnrollment(ctx, cfg, ca, firstNonEmptyString(cur.TokenID, dev.UDID),
-		store.MDMIdentity{TokenID: cur.TokenID, UDID: dev.UDID, Renews: cur.Serial, BaseURL: base})
+		store.MDMIdentity{TokenID: cur.TokenID, UDID: dev.UDID, Renews: cur.Serial, BaseURL: base, UserChannel: cur.UserChannel})
 	if err != nil {
 		return nil, err
 	}
@@ -140,10 +143,22 @@ func (s *Server) mdmQueueRenewal(ctx context.Context, dev *store.MDMDevice, requ
 	return s.store.GetMDMCommand(ctx, c.UUID)
 }
 
-// mdmRenewDue queues renewals for the Macs whose identity runs out soonest.
+// mdmRenewDue queues renewals for the Macs whose identity runs out soonest,
+// and for those whose identity is from a CA that was replaced.
 func (s *Server) mdmRenewDue(ctx context.Context) {
 	now := time.Now()
-	devs, err := s.store.MDMDevicesToRenew(ctx, now.Add(mdmRenewBefore), now.Add(-mdmRenewRetry), mdmRenewPerPass)
+	since, oldCA := now.Add(-mdmRenewRetry), ""
+	if cfg := s.mdmActiveConfig(ctx); cfg != nil && cfg.OldCACertPEM != "" {
+		if old, err := mdm.ParseCertPEM(cfg.OldCACertPEM); err == nil {
+			oldCA = mdm.Fingerprint(old)
+		}
+		// A renewal from before the CA was replaced came from the old one,
+		// so it is no reason to wait.
+		if cfg.CARotatedAt != nil && cfg.CARotatedAt.After(since) {
+			since = *cfg.CARotatedAt
+		}
+	}
+	devs, err := s.store.MDMDevicesToRenew(ctx, now.Add(mdmRenewBefore), since, oldCA, mdmRenewPerPass)
 	if err != nil {
 		s.logger.Warn("apple mdm: looking for identities to renew failed", "error", err)
 		return

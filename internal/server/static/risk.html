@@ -53,6 +53,11 @@
   @media (max-width: 520px) { .sb-filters { grid-template-columns: 1fr; } }
   .sb-row { cursor: pointer; }
   .sb-row:hover { background: var(--surface-2); }
+  .unmatched { margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--warn-bg); font-size: 13px; line-height: 1.55; }
+  .unmatched summary { cursor: pointer; font-weight: 600; color: var(--warn); }
+  .unmatched p { margin: 8px 0 0; overflow-wrap: anywhere; }
+  .im-place { margin: 0 0 4px; overflow-wrap: anywhere; }
+  .im-places summary { cursor: pointer; font-size: 12px; color: var(--text-muted); margin-bottom: 4px; }
   .sb-name { font-weight: 600; word-break: break-word; }
   .sb-purl { display: block; font-family: var(--mono); font-size: var(--fs-meta); color: var(--text-muted); word-break: break-all; }
   .src-pill { font-size: var(--fs-meta); font-weight: 700; letter-spacing: .04em; padding: 1px 7px; border-radius: 999px; margin-left: 6px;
@@ -84,6 +89,7 @@
         <input class="search-input" id="vuln-search" type="search" placeholder="Search package, CVE or host" title="Search by package, CVE or hostname; severity:high narrows to one severity">
       </div>
       <p class="u-fs-12 u-c-text-muted u-mt-n8">Click a row for the full advisory, affected endpoints, and remediation.</p>
+      <details class="unmatched" id="vuln-unmatched" hidden></details>
       <div class="table-scroll">
         <table>
           <thead><tr><th>Severity</th><th>Exploit</th><th>CVE</th><th>Package</th><th>Affected</th><th>Summary</th></tr></thead>
@@ -139,7 +145,7 @@
         <p class="u-fs-12 u-c-text-muted u-mt-n8 u-lh-1_55">
           One level per endpoint, the way Comply states it: the worst actionable severity if the endpoint was scanned in the
           last <span id="lv-days">30</span> days; <b>no vulnerabilities</b> for a clean fresh scan; <b>not scored</b> when findings
-          have no published severity; <b>not scanned</b> for anything older, never scanned, or on a platform the scanner does not cover.
+          have no published severity; <b>not scanned</b> for anything older, never scanned, or on a distribution or platform no source covers; the note says why.
           A level from a stale scan is a guess wearing a label, so it is not stated.
         </p>
         <div class="tile-filter-note" id="lv-filter" role="status" hidden></div>
@@ -205,6 +211,20 @@
           </table>
         </div>
         <p class="u-fs-12 u-c-text-muted u-mt-8" id="sb-more" hidden></p>
+      </div>
+      <div class="panel" id="sb-images">
+        <div class="panel-header"><h2>In container images</h2><span class="scan-status" id="sbi-status"></span></div>
+        <p class="u-fs-12 u-c-text-muted u-mt-n8 u-lh-1_55">
+          The same search inside the images of running containers, their distribution's packages included. None of this is installed on the
+          endpoint itself or counted above: the fix is a newer image.
+        </p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Component</th><th>Kind</th><th>Version</th><th>Findings</th><th>Images and their containers</th></tr></thead>
+            <tbody id="sbi-body"><tr><td class="empty" colspan="5">loading…</td></tr></tbody>
+          </table>
+        </div>
+        <p class="u-fs-12 u-c-text-muted u-mt-8" id="sbi-more" hidden></p>
       </div>
     </div>
     </main>
@@ -330,8 +350,20 @@ async function loadRisk() {
   document.getElementById("last-scan").textContent = risk.last_scan_at
     ? "last scanned " + fmtAgo(risk.last_scan_at) : "no scan yet";
   renderSeverityTiles();
+  renderUnmatched();
   renderVulns();
   renderDevices();
+}
+
+// Endpoints whose packages were not all looked up: without this line, an
+// endpoint that no source covers looks like one without vulnerabilities.
+function renderUnmatched() {
+  const el = document.getElementById("vuln-unmatched"), list = risk.unmatched || [];
+  el.hidden = !list.length;
+  const byReason = new Map();
+  for (const u of list) byReason.set(u.reason, [...(byReason.get(u.reason) || []), u]);
+  el.innerHTML = `<summary>${escapeHtml(list.length)} ${list.length === 1 ? "endpoint is" : "endpoints are"} not fully checked, so no findings there does not mean no vulnerabilities</summary>
+    ${[...byReason].map(([reason, us]) => `<p>${escapeHtml(reason)}<br>${us.slice(0, 50).map(u => `<a href="/endpoint/${encodeURIComponent(u.agent_id)}">${escapeHtml(u.hostname)}</a>`).join(", ")}${us.length > 50 ? ` and ${escapeHtml(us.length - 50)} more` : ""}</p>`).join("")}`;
 }
 
 // A stat tile with a count doubles as a filter for the table under it: a
@@ -433,7 +465,7 @@ function renderVulns() {
     return hay.includes(q);
   });
   if (groups.length === 0) {
-    body.innerHTML = '<tr><td class="empty" colspan="6">no known vulnerabilities in the current scan — or no scan has run yet</td></tr>';
+    body.innerHTML = '<tr><td class="empty" colspan="6">' + (risk.last_scan_at ? "no findings in the last scan" : "no scan has run yet") + '</td></tr>';
     return;
   }
   if (filtered.length === 0) {
@@ -894,6 +926,7 @@ async function loadComponents() {
     note.hidden = false;
     note.textContent = "Search failed: " + e.message;
     body.innerHTML = '<tr><td class="empty" colspan="7">—</td></tr>';
+    document.getElementById("sbi-body").innerHTML = '<tr><td class="empty" colspan="5">—</td></tr>';
     return;
   }
   note.hidden = true;
@@ -924,10 +957,36 @@ async function loadComponents() {
       row.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } });
     });
   }
+  renderImageComponents(data);
   const more = document.getElementById("sb-more");
   more.hidden = !data.more;
   more.textContent = data.more ? `Showing the first ${comps.length}; narrow the search to see the rest.` : "";
   const dt = initDataTable(body.closest("table"), { storageKey: "risk-sbom" });
+  if (dt) dt.refresh();
+}
+
+function renderImageComponents(data) {
+  const comps = data.image_components || [], images = new Map((data.images || []).map(im => [im.id, im]));
+  const body = document.getElementById("sbi-body"), more = document.getElementById("sbi-more");
+  document.getElementById("sbi-status").textContent = comps.length ? `in ${images.size} image${images.size === 1 ? "" : "s"}` : "";
+  more.hidden = !data.more_image_components;
+  more.textContent = data.more_image_components ? `Showing the first ${comps.length}; narrow the search to see the rest.` : "";
+  if (!comps.length) {
+    body.innerHTML = '<tr><td class="empty" colspan="5">no image of a running container has a match</td></tr>';
+    return;
+  }
+  const place = im => `<div class="im-place"><a href="/containers#image=${encodeURIComponent(im.id)}">${escapeHtml(im.names[0] || im.image_id.slice(0, 19))}</a><span class="u-c-text-muted">${im.engine_user ? ` (${escapeHtml(im.engine_user)}'s own engine)` : ""}: ${im.endpoints.slice(0, 5).map(e => `${escapeHtml(e.hostname)}${e.containers.length ? ` (${escapeHtml(e.containers.slice(0, 5).join(", "))}${e.containers.length > 5 ? ", …" : ""})` : ""}`).join("; ")}${im.endpoints.length > 5 ? ` and ${escapeHtml(im.endpoints.length - 5)} more endpoints` : ""}</span></div>`;
+  body.innerHTML = comps.map(c => {
+    const at = c.image_ids.map(id => images.get(id)).filter(Boolean);
+    return `<tr>
+      <td><span class="sb-name">${escapeHtml(c.name)}</span>${c.purl ? `<span class="sb-purl">${escapeHtml(c.purl)}</span>` : ""}</td>
+      <td>${escapeHtml(c.ecosystem || `${c.distribution || "distribution"} package`)}</td>
+      <td class="u-ff-mono u-fs-12">${escapeHtml(c.version)}</td>
+      <td data-sort="${escapeHtml(c.vulns)}">${c.vulns ? `<span class="dd-pill bad">${escapeHtml(c.vulns)} open</span>` : '<span class="u-c-text-muted">—</span>'}</td>
+      <td class="u-ws-normal u-fs-12" data-sort="${escapeHtml(at.length)}">${at.slice(0, 2).map(place).join("")}${at.length > 2 ? `<details class="im-places"><summary>${escapeHtml(at.length - 2)} more</summary>${at.slice(2).map(place).join("")}</details>` : ""}</td>
+    </tr>`;
+  }).join("");
+  const dt = initDataTable(body.closest("table"), { storageKey: "risk-sbom-images" });
   if (dt) dt.refresh();
 }
 

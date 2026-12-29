@@ -110,10 +110,6 @@ var cipDeviceTypes = map[int]string{
 	0x2B: "generic device", 0x2C: "managed switch",
 }
 
-// enipVendors names the ODVA vendor IDs we are sure of; others are shown
-// by number.
-var enipVendors = map[int]string{1: "Rockwell Automation/Allen-Bradley"}
-
 func probeENIP(ctx context.Context, lim *Limiter, addr netip.Addr, timeout time.Duration) (*proto.NetSurveyDevice, error) {
 	reply, err := enipUDP(ctx, lim, addr, timeout)
 	if err != nil || reply == nil {
@@ -133,9 +129,8 @@ func probeENIP(ctx context.Context, lim *Limiter, addr netip.Addr, timeout time.
 		VendorID: id.VendorID, ProductCode: id.ProductCode, DeviceTypeCode: id.DeviceType,
 		Model: id.ProductName, Firmware: id.Revision, Serial: id.Serial}
 	dev.DeviceType = cipDeviceTypes[id.DeviceType]
-	dev.Vendor = enipVendors[id.VendorID]
-	if dev.Vendor == "" && id.VendorID != 0 {
-		dev.Vendor = fmt.Sprintf("ODVA vendor %d", id.VendorID)
+	if id.VendorID != 0 {
+		dev.Vendor = vendorName(enipVendors, id.VendorID, "ODVA vendor %d")
 	}
 	return dev, nil
 }

@@ -9,8 +9,7 @@ import (
 	"github.com/mustra-dev/mustra/internal/sigma"
 )
 
-// Sigma rules about a number of events ("| count()" and the event_count and
-// value_count correlations). sigma.Counter keeps the numbers in memory; here
+// Sigma rules about more than one event ("| count()" and correlations). sigma.Counter keeps the numbers in memory; here
 // they are written down once a minute and when the server stops, and read
 // back when it starts. A server that is killed loses the last minute of
 // counting at most, never a finding.
@@ -75,14 +74,24 @@ func (s *Server) saveSigmaCounts(ctx context.Context) {
 }
 
 // countSummary describes a count that was reached, and the event that did it.
-func countSummary(c *sigma.Count, h *sigma.Hit, ev sigma.Event, last string) string {
+func countSummary(c *sigma.Count, h *sigma.Hit, last string) string {
 	what := "events"
 	if c.Field != "" {
 		what = "different values of " + c.Field
 	}
 	out := fmt.Sprintf("%d %s in %s", h.Count, what, h.Last.Sub(h.First).Round(time.Second))
+	if len(h.Rules) > 0 {
+		names := make([]string, len(h.Rules))
+		for i, r := range h.Rules {
+			names[i] = safeTruncate(r.Rule, 100)
+		}
+		out = fmt.Sprintf("%s in %s", safeTruncate(strings.Join(names, ", then "), 500), h.Last.Sub(h.First).Round(time.Second))
+	}
 	for i, f := range c.By {
-		v := ev.Fields[f]
+		v := ""
+		if i < len(h.By) {
+			v = h.By[i]
+		}
 		if v == "" {
 			v = "(none)"
 		}

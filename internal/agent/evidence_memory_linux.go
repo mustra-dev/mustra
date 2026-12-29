@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -23,15 +24,18 @@ import (
 // The agent reads /proc/<pid>/maps for the layout and /proc/<pid>/mem for
 // the bytes, and writes them as an ET_CORE file: one PT_LOAD segment per
 // dumped region and a PT_NOTE carrying NT_FILE, the map of file-backed
-// regions gdb and other tools use to line memory up with binaries. It does
+// regions gdb and other tools use to line memory up with binaries. Unless
+// the operator asks for thread registers (evidence_threads_linux.go) it does
 // not stop or ptrace the process, so the dump is not a single instant and
-// carries no thread registers (no NT_PRSTATUS): it is the process's
-// memory, for strings, YARA and carving, not a debugger snapshot.
+// carries none (no NT_PRSTATUS): it is the process's memory, for strings,
+// YARA and carving, not a debugger snapshot.
 //
-// Like the kernel's default coredump_filter, it leaves out file-backed
-// mappings nobody could have written (libraries and the executable's
-// code): they are on disk already, and listed in the manifest with their
-// paths. Anonymous, writable, heap and stack regions are dumped. A page
+// Like the kernel's default coredump_filter, it leaves out read-only
+// file-backed mappings that still are what is on disk (libraries and the
+// executable's code): they are listed in the manifest with their paths. One
+// with pages the process changed is dumped: the linker's tables, by which a
+// debugger finds the libraries, and code that was patched in memory.
+// Anonymous, writable, heap and stack regions are dumped. A page
 // the kernel will not read is zero-filled and counted, so offsets stay
 // right.
 
@@ -75,6 +79,7 @@ type mapRegion struct {
 	start, end, fileOff uint64
 	perms, path         string
 	inode               string
+	changed             bool // some of a file's pages are the process's own copy
 }
 
 func readMaps(pid int32) ([]mapRegion, error) {
@@ -114,6 +119,38 @@ func readMaps(pid int32) ([]mapRegion, error) {
 	return out, sc.Err()
 }
 
+// markChanged finds the file-backed regions whose pages the process has
+// changed, which /proc/<pid>/maps does not tell. Without it they pass for
+// unchanged.
+func markChanged(pid int32, regions []mapRegion) {
+	f, err := os.Open(fmt.Sprintf("/proc/%d/smaps", pid))
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	at := map[string]int{}
+	for i, r := range regions {
+		if r.inode != "0" {
+			at[fmt.Sprintf("%x-%x", r.start, r.end)] = i
+		}
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	current := -1
+	for sc.Scan() {
+		key, rest, _ := strings.Cut(sc.Text(), " ")
+		if !strings.HasSuffix(key, ":") { // the line that starts a region
+			lo, hi, _ := strings.Cut(key, "-")
+			current = -1
+			if i, ok := at[strings.TrimLeft(lo, "0")+"-"+strings.TrimLeft(hi, "0")]; ok {
+				current = i
+			}
+		} else if key == "Anonymous:" && current >= 0 && strings.TrimSpace(rest) != "0 kB" {
+			regions[current].changed = true
+		}
+	}
+}
+
 // dumpRegion decides whether a region goes into the core, and why not.
 func dumpRegion(r mapRegion) (bool, string) {
 	if len(r.perms) < 2 || r.perms[0] != 'r' {
@@ -124,25 +161,34 @@ func dumpRegion(r mapRegion) (bool, string) {
 		return false, "kernel page"
 	}
 	fileBacked := r.inode != "0" && r.path != "" && !strings.HasPrefix(r.path, "[")
-	if fileBacked && r.perms[1] != 'w' {
+	if fileBacked && r.perms[1] != 'w' && !r.changed {
 		return false, "read-only file mapping (on disk)"
 	}
 	return true, ""
 }
 
-func dumpProcessMemory(ctx context.Context, pid int32, expectedName, dst string, maxBytes int64, man *proto.EvidenceManifest) (string, error) {
+func dumpProcessMemory(ctx context.Context, job proto.EvidenceJob, dst string, man *proto.EvidenceManifest) (string, error) {
+	pid, maxBytes := job.PID, job.MaxBytes
 	if err := memoryDumpSupported(); err != nil {
 		return "", err
 	}
-	p, err := confirmProcess(pid, expectedName)
+	p, err := confirmProcess(pid, job.ProcessName)
 	if err != nil {
 		return "", err
 	}
 	info := describeEvidenceProcess(p)
-	regions, err := readMaps(pid)
-	if err != nil {
+	var stopped *stoppedProcess
+	var whyNot error
+	if job.Registers {
+		stopped, whyNot = readStopped(pid)
+	}
+	var regions []mapRegion
+	if stopped != nil {
+		regions = stopped.regions
+	} else if regions, err = readMaps(pid); err != nil {
 		return "", fmt.Errorf("reading the memory map of pid %d: %w", pid, err)
 	}
+	markChanged(pid, regions)
 	var dumped []mapRegion
 	var total uint64
 	for _, r := range regions {
@@ -156,7 +202,7 @@ func dumpProcessMemory(ctx context.Context, pid int32, expectedName, dst string,
 		return "", fmt.Errorf("pid %d has no memory that can be dumped", pid)
 	}
 	page := uint64(os.Getpagesize())
-	note := buildNTFile(regions, page)
+	note := append(stopped.notes(pid), buildNTFile(regions, page)...)
 	headers := uint64(ehSize + phSize*(len(dumped)+1))
 	noteOff := headers
 	dataOff := alignUp(noteOff+uint64(len(note)), page)
@@ -243,6 +289,7 @@ func dumpProcessMemory(ctx context.Context, pid int32, expectedName, dst string,
 					}
 				}
 			}
+			stopped.overlay(at, chunk)
 			if _, err := out.Write(chunk); err != nil {
 				return "", err
 			}
@@ -267,7 +314,15 @@ func dumpProcessMemory(ctx context.Context, pid int32, expectedName, dst string,
 			man.Notes = appendOnce(man.Notes, r.path+": "+why)
 		}
 	}
-	man.Notes = append(man.Notes, "ELF core without thread registers: the process was not stopped while it was read.")
+	switch {
+	case stopped != nil:
+		man.Notes = append(man.Notes, fmt.Sprintf("ELF core with the registers of %d thread(s). The process was stopped for %s while they and the stacks in use were read; the rest of its memory was read while it ran.",
+			len(stopped.threads), stopped.took.Round(100*time.Microsecond)))
+	case whyNot != nil:
+		man.Notes = append(man.Notes, "ELF core without thread registers, which were asked for: "+whyNot.Error()+".")
+	default:
+		man.Notes = append(man.Notes, "ELF core without thread registers: the process was not stopped while it was read.")
+	}
 	return fmt.Sprintf("%s-%d.core", safeArtifactName(info.Name), pid), nil
 }
 
@@ -305,15 +360,5 @@ func buildNTFile(regions []mapRegion, page uint64) []byte {
 		desc.WriteString(r.path)
 		desc.WriteByte(0)
 	}
-	var n bytes.Buffer
-	w4 := func(v uint32) { var b [4]byte; le.PutUint32(b[:], v); n.Write(b[:]) }
-	w4(5) // "CORE\0"
-	w4(uint32(desc.Len()))
-	w4(ntFile)
-	n.WriteString("CORE\x00\x00\x00\x00")
-	n.Write(desc.Bytes())
-	for n.Len()%4 != 0 {
-		n.WriteByte(0)
-	}
-	return n.Bytes()
+	return elfNote(ntFile, desc.Bytes())
 }

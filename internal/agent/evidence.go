@@ -278,7 +278,7 @@ func (a *Agent) collectEvidence(ctx context.Context, st *evidenceState) error {
 	case proto.EvidenceDirectory:
 		name, err = collectDirectoryEvidence(ctx, job, part, man)
 	case proto.EvidenceMemory:
-		name, err = dumpProcessMemory(ctx, job.PID, job.ProcessName, part, job.MaxBytes, man)
+		name, err = dumpProcessMemory(ctx, job, part, man)
 	case proto.EvidenceTriage:
 		work := filepath.Join(a.evidenceDir(), job.ID+".work")
 		name, err = collectTriage(ctx, job, part, work, man)

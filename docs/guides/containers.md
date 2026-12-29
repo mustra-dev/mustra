@@ -43,8 +43,12 @@ See every Docker and Podman container across your endpoints, and which images ha
 Good to know:
 
 - Images are read with the daily software scan, each one once. A new image appears after the next scan; to see it sooner, choose **Rescan** on the endpoint's **Components** tab.
-- Packages are looked up for the image's own distribution, not the host's: Debian, Ubuntu and Alpine. Those of other distributions, such as Red Hat's or SUSE's, are listed but not matched. Language packages (npm, Python, Java, Go, .NET, Ruby, PHP, Rust) are matched in every image.
+- Packages are looked up for the image's own distribution, not the host's: Debian, Ubuntu, Alpine, Red Hat Enterprise Linux, Rocky Linux, AlmaLinux, SUSE, openSUSE, Amazon Linux 2023 and Wolfi or Chainguard. For packages from Red Hat-like module streams, such as `nodejs:18`, the endpoint needs agent 1.13.0. Those of other distributions are listed, and the image says that they are not matched. Language packages (npm, Python, Java, Go, .NET, Ruby, PHP, Rust) are matched in every image.
 - The agent reads the image through the engine and runs nothing in it. When software was changed inside every container of an image, a note says so.
+- An image whose distribution release is past its support never shows **None known**: its advisories have stopped.
+- To be told about new ones, add an integration that takes **New vulnerabilities** (see [Be told by email](vulnerabilities.md#be-told-by-email)). Each is announced once per image. The first scan with images only takes stock.
+- To hand the list to another tool, choose **Export CycloneDX** or **Export SPDX** in the image's details.
+- To find a component across all images, use **Vulnerabilities → Components**.
 - To turn it off on a host, start the agent with `--no-container-image-scan` or set `MUSTRA_NO_CONTAINER_IMAGE_SCAN=1`.
 
 ## Check a private registry

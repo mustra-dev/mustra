@@ -10,7 +10,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Evidence collection
 
 - [ ] Run memory and triage collection on real Windows and macOS endpoints; so far only Linux has been exercised live, and the Windows minidump path is cross-compiled only.
-- [ ] Thread registers in Linux memory dumps (`NT_PRSTATUS`), which need the process briefly stopped with ptrace.
 
 ## Containers
 
@@ -19,14 +18,12 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Software bill of materials
 
-- [ ] Match the distribution packages of images that are not Debian, Ubuntu or Alpine (Red Hat, SUSE, Rocky, AlmaLinux, Amazon Linux, Wolfi). They are listed and marked as not matched; the hosts' own scan has the same gap.
-- [ ] Alert on new vulnerabilities in container images, export an image's components as CycloneDX and SPDX, and find them in the Components search.
+- [ ] Match packages of the distributions left out so far: Amazon Linux 2 (support ended 2026-06-30, and its advisories are spread over dozens of repositories), CentOS, Fedora and Oracle Linux (not in OSV), and packages from EPEL and other vendors' repositories on Red Hat-like hosts. They are marked as not matched, except single packages of other vendors, which are left out silently.
 - [ ] Run a live scan on real Windows and macOS endpoints (default roots, background priority, the network-drive check); only Linux was exercised end to end.
 - [ ] Check on real Windows and macOS endpoints that the copies the operating system manages are recognised (TrustedInstaller's files, the sealed system volume).
 
 ## AI clients (MCP)
 
-- [ ] Speak the 2026-07-28 revision of the protocol at the MCP endpoint (stateless requests, `server/discover`); it answers up to 2025-11-25 today. Signing in already follows the newer one.
 - [ ] Try signing in with the hosted clients themselves (Claude's and ChatGPT's connectors) and the Bedrock and Vertex AI connections against the real services; so far only local stand-ins and an MCP client library were used.
 - [ ] Vertex AI models from publishers other than Google and Anthropic, and signing in to it or to Bedrock without a stored key (workload identity, instance roles).
 
@@ -39,9 +36,10 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Reveal
 
+- [ ] Read PDFs that open without a password but are encrypted with RC4 or AES-128. RC4 is part of all the methods before AES-256, and CodeQL reports any use of it as a weak algorithm (`go/weak-cryptographic-algorithm`), also for reading. A reader with tests is in commit 97504a8; it needs that alert dismissed for the file.
 - [ ] An on-endpoint index. Every scan walks the files again; an Index hashes and indexes once and lets a rescan, a hash search and File Evidence all read the same table. It is also what would let a quick search answer in seconds on a large home directory.
-- [ ] Text in pictures (OCR), and PDFs that are encrypted or use LZW compression. They are counted as not readable today.
-- [ ] Extended attributes and access lists of a file restored from quarantine. Owner, mode and date come back on Linux and macOS; on Windows a restored file takes its folder's permissions.
+- [ ] Text in pictures (OCR). They are counted as not readable today.
+- [ ] Access lists of a file restored from quarantine on macOS, which only its own C library reads; its extended attributes come back.
 - [ ] Run quarantine, restore and delete on a real macOS and Windows desktop (`endpoint-ui-testing`): only Linux was run end to end.
 
 ## Deploy
@@ -96,9 +94,8 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Windows drivers, feature updates and Hotpatch
 
-- [ ] Run the driver, feature-update and hotpatch paths on real Windows machines: a driver offered by Windows Update, a feature update (24H2 → 25H2) through to its restart and verification, and a hotpatch-enrolled Windows 11 Enterprise device. The first slice was built and tested only with recorded Windows Update output.
+- [ ] Run the driver, feature-update and hotpatch paths on real Windows machines: a driver offered by Windows Update, a feature update (24H2 → 25H2) through to its restart and verification, and a hotpatch-enrolled Windows 11 Enterprise device. The first slice was built and tested only with recorded Windows Update output. Safeguard holds, setup's error codes and SetupDiag's results were built from Microsoft's documentation in the same way.
 - [ ] Choose drivers per device or hardware ID, and roll a driver back (`pnputil`), rather than only by name pattern.
-- [ ] Report a feature update's compatibility holds (safeguard holds) and setup's own result codes when it fails.
 - [ ] Read hotpatch enrolment from a documented source if Microsoft publishes one; the agent reads the PolicyManager registry location of `Update/AllowRebootlessUpdates`, which is not documented as an interface.
 
 ## Patch health checks
@@ -115,12 +112,12 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Detection rules (YARA and Sigma)
 
-- [ ] YARA `pe` signatures, rich header and delayed imports, `elf.telfhash` and `elf.import_md5`;
-  refused by name at import today.
+- [ ] YARA `elf.telfhash`; refused by name at import today. Signatures in BER with indefinite lengths,
+  which some old signing tools wrote, are not read either.
 - [ ] YARA scans of process memory on macOS, which need a debugger entitlement. The Windows scan has
   only been compiled: run it on a real machine, also next to security software.
-- [ ] Sigma `near` and temporal correlations, which relate different events in time, and counts across
-  endpoints; refused or not offered today.
+- [ ] Sigma counts and temporal correlations across endpoints, and correlations of correlations; not
+  offered or refused today.
 - [ ] Sigma logsources by `service` (auditd, sysmon, Windows Security) once the agent collects
   those logs.
 - [ ] Measure a YARA scan's background state on a real Mac: it uses the documented per-thread
@@ -147,16 +144,14 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Declarative device management (the `DeclarativeManagement` check-in is refused today) and status channel reporting.
 - [ ] Apps and books from Apple Business Manager (VPP): the content token, licences, `InstallApplication`.
 - [ ] Android Enterprise and ChromeOS management.
-- [ ] Bootstrap token escrow (`SetBootstrapToken`/`GetBootstrapToken`), and with it macOS software updates through this MDM rather than Fleet (`ScheduleOSUpdate`, `AvailableOSUpdates`).
-- [ ] The macOS user channel (`UserAuthenticate` answers 410 today) and per-user profiles.
-- [ ] Test against a real Mac and Apple's real APNs, identity renewal above all: it was all tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
-- [ ] Rotate the MDM CA (issue identities from a new CA while the old one is still trusted).
+- [ ] macOS updates through this MDM on macOS 27 and later: Apple removed the update commands there, and its replacement (`com.apple.configuration.softwareupdate.enforcement.specific`) needs declarative device management first.
+- [ ] Network and mobile accounts in the macOS user channel: `UserAuthenticate` answers 410, because mustra has no directory to check their password against.
+- [ ] Test against a real Mac and Apple's real APNs, identity renewal, the bootstrap token, macOS updates, the user channel and moving to a new MDM CA above all: it was all tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
 
 ## Network surveys (Discover)
 
 - [ ] Profinet DCP on Windows and macOS. It needs a raw Ethernet socket (Npcap, BPF); those endpoints report Profinet as unsupported.
 - [ ] Test against real hardware: no real PLC, BACnet controller, Profinet device or managed switch has been surveyed yet, only simulators (net-snmp, pymodbus, bacpypes3, cpppo, ippeveprinter); the Profinet frame parser is tested only against a frame built from the specification.
-- [ ] Larger vendor tables: ODVA (EtherNet/IP), ASHRAE (BACnet) and PI (Profinet) vendor IDs are named for a handful of vendors; the rest show as numbers.
 - [ ] Allow surveys in inventory-and-patching mode if operators ask for it; the mode refuses them now, like every command not on its list.
 
 ## OS provisioning
@@ -180,7 +175,6 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 ## Wake-on-LAN
 
-- [ ] IPv6-only networks where endpoints have only DHCPv6 addresses, which they report as a /128: match them on the on-link prefix from the routing table.
 - [ ] Check the readiness signal against real wired cards on Linux and Windows. macOS was checked on a real Mac; Windows only on a virtual machine, whose card answers unknown.
-- [ ] Check the reported gateways on real Windows and macOS machines, and add a Windows IPv6 gateway's MAC address, which `arp -a` does not list.
+- [ ] Check the reported gateways and on-link IPv6 networks on real Windows and macOS machines; the Windows gateway lookup is compared with `arp -a` in the tests, IPv6 only on Linux.
 - [ ] Tested live only on Linux with two agents on one host (packets captured on the wire); relaying from Windows and macOS agents and waking real sleeping hardware are not yet tested.

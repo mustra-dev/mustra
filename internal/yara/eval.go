@@ -88,6 +88,8 @@ type evalCtx struct {
 	// value is meaningless and loops end.
 	abort string
 	rule  func(*Rule) ruleState
+	// self is the structure whose function is being called.
+	self structVal
 }
 
 // spend takes n steps and reports whether evaluation may go on.

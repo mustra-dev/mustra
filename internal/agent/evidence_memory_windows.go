@@ -39,8 +39,9 @@ func memoryDumpSupported() error {
 	return procMiniDumpWriteDump.Find()
 }
 
-func dumpProcessMemory(ctx context.Context, pid int32, expectedName, dst string, maxBytes int64, man *proto.EvidenceManifest) (string, error) {
-	p, err := confirmProcess(pid, expectedName)
+func dumpProcessMemory(ctx context.Context, job proto.EvidenceJob, dst string, man *proto.EvidenceManifest) (string, error) {
+	pid, maxBytes := job.PID, job.MaxBytes
+	p, err := confirmProcess(pid, job.ProcessName)
 	if err != nil {
 		return "", err
 	}

@@ -23,6 +23,8 @@ func TestMDMRoutePermissions(t *testing.T) {
 		"POST /api/mdm/push-csr":                               auth.PermSettingsManage,
 		"POST /api/mdm/push-certificate":                       auth.PermSettingsManage,
 		"POST /api/mdm/ca":                                     auth.PermSettingsManage,
+		"POST /api/mdm/ca/rotate":                              auth.PermSettingsManage,
+		"POST /api/mdm/ca/retire":                              auth.PermSettingsManage,
 		"PUT /api/mdm/signing-identity":                        auth.PermSettingsManage,
 		"DELETE /api/mdm/signing-identity":                     auth.PermSettingsManage,
 		"GET /api/mdm/enroll-tokens":                           auth.PermDeployManage,

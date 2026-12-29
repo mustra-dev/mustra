@@ -59,14 +59,20 @@ func TestNormalizeSBOMImages(t *testing.T) {
 	}
 }
 
-func TestImageRelease(t *testing.T) {
+func TestDistroSourceRelease(t *testing.T) {
 	for in, want := range map[[2]string]string{
 		{"debian", "12"}: "Debian:12", {"debian", "11.5"}: "Debian:11", {"debian", ""}: "", {"debian", "sid"}: "",
 		{"ubuntu", "24.04"}: "Ubuntu:24.04", {"ubuntu", "24"}: "", {"ubuntu", "24.04:Pro"}: "",
 		{"alpine", "3.20.3"}: "Alpine:v3.20", {"alpine", "3.21_alpha20240807"}: "", {"alpine", "edge"}: "",
-		{"rhel", "9.4"}: "", {"wolfi", "20230201"}: "", {"", ""}: "",
+		{"rhel", "9.4"}: "Red Hat:enterprise_linux:9", {"redhat", "10.1"}: "Red Hat:enterprise_linux:10", {"rhel", "6.10"}: "", {"rhel", ""}: "", {"rhel", "9.4-beta"}: "",
+		{"rocky", "9.3"}: "Rocky Linux:9", {"almalinux", "8.9"}: "AlmaLinux:8", {"almalinux", "x"}: "",
+		{"opensuse-leap", "15.6"}: "openSUSE:Leap 15.6", {"opensuse-leap", "16.0"}: "openSUSE:Leap 16.0", {"opensuse-tumbleweed", "20261228"}: "openSUSE:Tumbleweed",
+		{"sles", "15.6"}: "SUSE:Linux Enterprise Module for Basesystem 15 SP6", {"sles", "12.5"}: "SUSE:Linux Enterprise Server 12 SP5",
+		{"sles", "16.0"}: "SUSE:Linux Enterprise Server 16.0", {"sl-micro", "6.1"}: "SUSE:Linux Micro 6.1", {"sles", "15-SP6"}: "",
+		{"amzn", "2023"}: "Amazon Linux:2023", {"amazon", "2023.12.20261219"}: "Amazon Linux:2023", {"amzn", "2"}: "", {"amzn", "20231"}: "",
+		{"wolfi", "20230201"}: "Wolfi", {"chainguard", "20230214"}: "Chainguard", {"centos", "9"}: "", {"fedora", "42"}: "", {"", ""}: "",
 	} {
-		if got := imageRelease(in[0], in[1]); got != want {
+		if got := distroSourceOf(in[0], in[1]).release; got != want {
 			t.Errorf("%v: %q, want %q", in, got, want)
 		}
 	}

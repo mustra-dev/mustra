@@ -78,7 +78,7 @@ type mcpFiled struct {
 func (s *Server) mcpFileRequest(ctx context.Context, f mcpFiling) (any, *mcpError) {
 	if _, ok := s.replayable()[f.Handler]; !ok {
 		// A request nobody could carry out once approved must not be filed.
-		return nil, &mcpError{mcpInternalError, f.Tool + " cannot be filed for approval"}
+		return nil, &mcpError{Code: mcpInternalError, Message: f.Tool + " cannot be filed for approval"}
 	}
 	u := auth.CurrentUser(ctx)
 	if u == nil {
@@ -86,7 +86,7 @@ func (s *Server) mcpFileRequest(ctx context.Context, f mcpFiling) (any, *mcpErro
 	}
 	raw, err := json.Marshal(f.Body)
 	if err != nil {
-		return nil, &mcpError{mcpInternalError, "could not encode the request"}
+		return nil, &mcpError{Code: mcpInternalError, Message: "could not encode the request"}
 	}
 	parked, _ := json.Marshal(parkedRequest{Handler: f.Handler, Body: raw, PathValues: f.PathValues})
 	summary := f.Summary
@@ -99,7 +99,7 @@ func (s *Server) mcpFileRequest(ctx context.Context, f mcpFiling) (any, *mcpErro
 	pending, err := s.store.ListApprovalRequests(ctx, "pending", 200)
 	if err != nil {
 		s.logger.Error("mcp: listing pending approvals failed", "error", err)
-		return nil, &mcpError{mcpInternalError, "could not read pending approvals"}
+		return nil, &mcpError{Code: mcpInternalError, Message: "could not read pending approvals"}
 	}
 	for _, p := range pending {
 		if p.RequestedBy == u.Username && p.TokenID == tokenID && p.Path == f.Path && bytes.Equal(p.Body, parked) &&
@@ -131,11 +131,11 @@ func (s *Server) mcpFileRequest(ctx context.Context, f mcpFiling) (any, *mcpErro
 	if err := s.auditStrict(ctx, auditEvent{Action: f.Module + ".approval_requested", Actor: u.Username, Target: summary,
 		Severity: "notice", Detail: detail}); err != nil {
 		s.logger.Error("mcp: audit write failed; request not filed", "error", err)
-		return nil, &mcpError{mcpInternalError, "could not record the request in the audit log, so it was not filed"}
+		return nil, &mcpError{Code: mcpInternalError, Message: "could not record the request in the audit log, so it was not filed"}
 	}
 	if err := s.store.CreateApprovalRequest(ctx, req); err != nil {
 		s.logger.Error("mcp: filing approval request failed", "error", err)
-		return nil, &mcpError{mcpInternalError, "could not file the request"}
+		return nil, &mcpError{Code: mcpInternalError, Message: "could not file the request"}
 	}
 	s.notifyRequest(ctx, "notice", "Approvals", u.Username+" (through "+via+") is asking for approval: "+summary,
 		fmt.Sprintf("%s · %d endpoint(s)", f.Module, len(f.AgentIDs)), "/access#approvals", "approval", req.ID, true)
@@ -335,7 +335,7 @@ func (s *Server) mcpRequestPlaybookRun(ctx context.Context, raw json.RawMessage)
 	list, err := s.store.ListPlaybooks(ctx)
 	if err != nil {
 		s.logger.Error("mcp request_playbook_run failed", "error", err)
-		return nil, &mcpError{mcpInternalError, "could not read playbooks"}
+		return nil, &mcpError{Code: mcpInternalError, Message: "could not read playbooks"}
 	}
 	var pb *store.Playbook
 	for i := range list {
@@ -357,7 +357,7 @@ func (s *Server) mcpRequestPlaybookRun(ctx context.Context, raw json.RawMessage)
 	planned, err := s.playbookTargets(ctx, *pb)
 	if err != nil {
 		s.logger.Error("mcp request_playbook_run failed", "error", err)
-		return nil, &mcpError{mcpInternalError, "could not resolve the playbook's targets"}
+		return nil, &mcpError{Code: mcpInternalError, Message: "could not resolve the playbook's targets"}
 	}
 	keep := idSet(only)
 	var ids []string
@@ -404,7 +404,7 @@ func (s *Server) mcpRequestPackageDeployment(ctx context.Context, raw json.RawMe
 	pkgs, err := s.store.ListSoftwarePackages(ctx)
 	if err != nil {
 		s.logger.Error("mcp request_package_deployment failed", "error", err)
-		return nil, &mcpError{mcpInternalError, "could not read the catalog"}
+		return nil, &mcpError{Code: mcpInternalError, Message: "could not read the catalog"}
 	}
 	var pkg *store.SoftwarePackage
 	for i := range pkgs {
@@ -417,7 +417,7 @@ func (s *Server) mcpRequestPackageDeployment(ctx context.Context, raw json.RawMe
 		return mcpToolError("no package called " + args.Package + "; list_packages shows them"), nil
 	}
 	if ok, err := s.contentAllowed(ctx, "packages", pkg.ID); err != nil {
-		return nil, &mcpError{mcpInternalError, "could not check content sets"}
+		return nil, &mcpError{Code: mcpInternalError, Message: "could not check content sets"}
 	} else if !ok {
 		return mcpToolError(pkg.Name + " is not in a content set your roles grant"), nil
 	}

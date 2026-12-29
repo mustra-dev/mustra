@@ -1,0 +1,344 @@
+{
+ "base_of_code": 4096,
+ "base_of_data": 0,
+ "characteristics": 8450,
+ "checksum": 58480,
+ "data_directories": [
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 6680,
+   "virtual_address": 2048
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 128,
+   "virtual_address": 4608
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  }
+ ],
+ "delayed_import_details": [
+  {
+   "functions": [
+    {
+     "name": "VerQueryValueW",
+     "rva": 4512
+    },
+    {
+     "name": "Get$Odd Name",
+     "rva": 4516
+    }
+   ],
+   "library_name": "version.dll",
+   "number_of_functions": 2
+  },
+  {
+   "functions": [
+    {
+     "name": "SysAllocString",
+     "ordinal": 2,
+     "rva": 4576
+    },
+    {
+     "name": "ord4660",
+     "ordinal": 4660,
+     "rva": 4580
+    }
+   ],
+   "library_name": "OLEAUT32.dll",
+   "number_of_functions": 2
+  }
+ ],
+ "dll_characteristics": 256,
+ "entry_point": 1024,
+ "entry_point_raw": 4096,
+ "file_alignment": 512,
+ "image_base": 4194304,
+ "image_version": {
+  "major": 0,
+  "minor": 0
+ },
+ "is_pe": 1,
+ "is_signed": 1,
+ "linker_version": {
+  "major": 14,
+  "minor": 30
+ },
+ "loader_flags": 0,
+ "machine": 332,
+ "number_of_delayed_imported_functions": 4,
+ "number_of_delayed_imports": 2,
+ "number_of_exports": 0,
+ "number_of_imported_functions": 0,
+ "number_of_imports": 0,
+ "number_of_resources": 0,
+ "number_of_rva_and_sizes": 16,
+ "number_of_sections": 1,
+ "number_of_signatures": 1,
+ "number_of_symbols": 0,
+ "number_of_version_infos": 0,
+ "opthdr_magic": 267,
+ "os_version": {
+  "major": 6,
+  "minor": 0
+ },
+ "overlay": {
+  "offset": 2048,
+  "size": 6680
+ },
+ "pointer_to_symbol_table": 0,
+ "rich_signature": {
+  "clear_data": "DanS\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000Kx\u0004\u0001\u0007\u0000\u0000\u0000Kx\u0005\u0001\f\u0000\u0000\u0000\u0014k\u0004\u0001\u0001\u0000\u0000\u0000Kx\u00ff\u0000\u0003\u0000\u0000\u0000",
+  "key": 1511506921,
+  "length": 48,
+  "offset": 128,
+  "raw_data": "\u00ad\u00a2y\t\u00e9\u00c3\u0017Z\u00e9\u00c3\u0017Z\u00e9\u00c3\u0017Z\u00a2\u00bb\u0013[\u00ee\u00c3\u0017Z\u00a2\u00bb\u0012[\u00e5\u00c3\u0017Z\u00fd\u00a8\u0013[\u00e8\u00c3\u0017Z\u00a2\u00bb\u00e8Z\u00ea\u00c3\u0017Z",
+  "version_data": "Kx\u0004\u0001Kx\u0005\u0001\u0014k\u0004\u0001Kx\u00ff\u0000"
+ },
+ "section_alignment": 4096,
+ "sections": [
+  {
+   "characteristics": 1610612768,
+   "full_name": ".text",
+   "name": ".text",
+   "number_of_line_numbers": 0,
+   "number_of_relocations": 0,
+   "pointer_to_line_numbers": 0,
+   "pointer_to_relocations": 0,
+   "raw_data_offset": 1024,
+   "raw_data_size": 1024,
+   "virtual_address": 4096,
+   "virtual_size": 1024
+  }
+ ],
+ "signatures": [
+  {
+   "algorithm": "sha256WithRSAEncryption",
+   "algorithm_oid": "1.2.840.113549.1.1.11",
+   "certificates": [
+    {
+     "algorithm": "sha256WithRSAEncryption",
+     "algorithm_oid": "1.2.840.113549.1.1.11",
+     "issuer": "/C=US/O=Example/Root \\+ Co/CN=Example Test Root",
+     "not_after": 2403360860,
+     "not_before": 1798560860,
+     "serial": "0d:ca:c2:6e:12:1a:80:46:42:60:3c:c5:5e:47:84:0e:d0:c8:12:c4",
+     "subject": "/C=US/O=Example/Root \\+ Co/CN=Example Test Root",
+     "thumbprint": "e7a0e2d636dce836ae41efdd088b7dc36f93fea9",
+     "version": 3
+    },
+    {
+     "algorithm": "sha256WithRSAEncryption",
+     "algorithm_oid": "1.2.840.113549.1.1.11",
+     "issuer": "/C=US/O=Example/Root \\+ Co/CN=Example Test Root",
+     "not_after": 2316960860,
+     "not_before": 1798560860,
+     "serial": "00:f1:e2:d3:c4:b5:a6:97",
+     "subject": "/C=US/O=Example/CN=Example Code Signing CA",
+     "thumbprint": "11f1983b8f51f5027acd3cea9c0d51730836843a",
+     "version": 3
+    },
+    {
+     "algorithm": "sha256WithRSAEncryption",
+     "algorithm_oid": "1.2.840.113549.1.1.11",
+     "issuer": "/C=US/O=Example/CN=Example Code Signing CA",
+     "not_after": 2316960860,
+     "not_before": 1798560860,
+     "serial": "0a:1b:2c",
+     "subject": "/C=DE/ST=Baden-W\\xC3\\xBCrttemberg/L=K\\xC3\\xB6ln/O=Beispiel GmbH/CN=Beispiel GmbH/emailAddress=info@example.com",
+     "thumbprint": "84396ba11ec185d8c70b7a037b60d30f988a3303",
+     "version": 3
+    },
+    {
+     "algorithm": "sha256WithRSAEncryption",
+     "algorithm_oid": "1.2.840.113549.1.1.11",
+     "issuer": "/C=US/O=Example/Root \\+ Co/CN=Example Test Root",
+     "not_after": 2316960861,
+     "not_before": 1798560861,
+     "serial": "33",
+     "subject": "/C=US/O=Example/CN=Example Time",
+     "thumbprint": "6a71b180b873f20e251601280bc744493e02de4c",
+     "version": 3
+    },
+    {
+     "algorithm": "sha256WithRSAEncryption",
+     "algorithm_oid": "1.2.840.113549.1.1.11",
+     "issuer": "/C=US/O=Example/Root \\+ Co/CN=Example Test Root",
+     "not_after": 2316960861,
+     "not_before": 1798560861,
+     "serial": "33",
+     "subject": "/C=US/O=Example/CN=Example Time",
+     "thumbprint": "6a71b180b873f20e251601280bc744493e02de4c",
+     "version": 3
+    },
+    {
+     "algorithm": "sha256WithRSAEncryption",
+     "algorithm_oid": "1.2.840.113549.1.1.11",
+     "issuer": "/C=US/O=Example/Root \\+ Co/CN=Example Test Root",
+     "not_after": 2403360860,
+     "not_before": 1798560860,
+     "serial": "0d:ca:c2:6e:12:1a:80:46:42:60:3c:c5:5e:47:84:0e:d0:c8:12:c4",
+     "subject": "/C=US/O=Example/Root \\+ Co/CN=Example Test Root",
+     "thumbprint": "e7a0e2d636dce836ae41efdd088b7dc36f93fea9",
+     "version": 3
+    }
+   ],
+   "countersignatures": [
+    {
+     "chain": [
+      {
+       "algorithm": "sha256WithRSAEncryption",
+       "algorithm_oid": "1.2.840.113549.1.1.11",
+       "issuer": "/C=US/O=Example/Root \\+ Co/CN=Example Test Root",
+       "not_after": 2316960861,
+       "not_before": 1798560861,
+       "serial": "33",
+       "subject": "/C=US/O=Example/CN=Example Time",
+       "thumbprint": "6a71b180b873f20e251601280bc744493e02de4c",
+       "version": 3
+      },
+      {
+       "algorithm": "sha256WithRSAEncryption",
+       "algorithm_oid": "1.2.840.113549.1.1.11",
+       "issuer": "/C=US/O=Example/Root \\+ Co/CN=Example Test Root",
+       "not_after": 2403360860,
+       "not_before": 1798560860,
+       "serial": "0d:ca:c2:6e:12:1a:80:46:42:60:3c:c5:5e:47:84:0e:d0:c8:12:c4",
+       "subject": "/C=US/O=Example/Root \\+ Co/CN=Example Test Root",
+       "thumbprint": "e7a0e2d636dce836ae41efdd088b7dc36f93fea9",
+       "version": 3
+      }
+     ],
+     "digest": "5c2d6502e46bf748f0ad1318fbd47307db1aee087d2924753f6a7e40542b7e10",
+     "digest_alg": "sha256",
+     "length_of_chain": 2,
+     "sign_time": 1798560861,
+     "verified": 1
+    }
+   ],
+   "digest": "bfd3182667968d2ade2fa489963db18f2b9ca5378626e143b700e1b6d5d73697",
+   "digest_alg": "sha256",
+   "file_digest": "bfd3182667968d2ade2fa489963db18f2b9ca5378626e143b700e1b6d5d73697",
+   "issuer": "/C=US/O=Example/CN=Example Code Signing CA",
+   "not_after": 2316960860,
+   "not_before": 1798560860,
+   "number_of_certificates": 6,
+   "number_of_countersignatures": 1,
+   "serial": "0a:1b:2c",
+   "signer_info": {
+    "chain": [
+     {
+      "algorithm": "sha256WithRSAEncryption",
+      "algorithm_oid": "1.2.840.113549.1.1.11",
+      "issuer": "/C=US/O=Example/CN=Example Code Signing CA",
+      "not_after": 2316960860,
+      "not_before": 1798560860,
+      "serial": "0a:1b:2c",
+      "subject": "/C=DE/ST=Baden-W\\xC3\\xBCrttemberg/L=K\\xC3\\xB6ln/O=Beispiel GmbH/CN=Beispiel GmbH/emailAddress=info@example.com",
+      "thumbprint": "84396ba11ec185d8c70b7a037b60d30f988a3303",
+      "version": 3
+     },
+     {
+      "algorithm": "sha256WithRSAEncryption",
+      "algorithm_oid": "1.2.840.113549.1.1.11",
+      "issuer": "/C=US/O=Example/Root \\+ Co/CN=Example Test Root",
+      "not_after": 2316960860,
+      "not_before": 1798560860,
+      "serial": "00:f1:e2:d3:c4:b5:a6:97",
+      "subject": "/C=US/O=Example/CN=Example Code Signing CA",
+      "thumbprint": "11f1983b8f51f5027acd3cea9c0d51730836843a",
+      "version": 3
+     },
+     {
+      "algorithm": "sha256WithRSAEncryption",
+      "algorithm_oid": "1.2.840.113549.1.1.11",
+      "issuer": "/C=US/O=Example/Root \\+ Co/CN=Example Test Root",
+      "not_after": 2403360860,
+      "not_before": 1798560860,
+      "serial": "0d:ca:c2:6e:12:1a:80:46:42:60:3c:c5:5e:47:84:0e:d0:c8:12:c4",
+      "subject": "/C=US/O=Example/Root \\+ Co/CN=Example Test Root",
+      "thumbprint": "e7a0e2d636dce836ae41efdd088b7dc36f93fea9",
+      "version": 3
+     }
+    ],
+    "digest": "9bfa4679e4c487697c9039b26702253142e5032431d2fc578a0df84d8d3d5e50",
+    "digest_alg": "sha256",
+    "length_of_chain": 3,
+    "program_name": "Example Pr\u00c3\u0083\u00c2\u00b6gram"
+   },
+   "subject": "/C=DE/ST=Baden-W\\xC3\\xBCrttemberg/L=K\\xC3\\xB6ln/O=Beispiel GmbH/CN=Beispiel GmbH/emailAddress=info@example.com",
+   "thumbprint": "84396ba11ec185d8c70b7a037b60d30f988a3303",
+   "verified": 1,
+   "version": 3
+  }
+ ],
+ "size_of_code": 1024,
+ "size_of_headers": 1024,
+ "size_of_heap_commit": 4096,
+ "size_of_heap_reserve": 1048576,
+ "size_of_image": 8192,
+ "size_of_initialized_data": 0,
+ "size_of_optional_header": 224,
+ "size_of_stack_commit": 4096,
+ "size_of_stack_reserve": 1048576,
+ "size_of_uninitialized_data": 0,
+ "subsystem": 3,
+ "subsystem_version": {
+  "major": 6,
+  "minor": 0
+ },
+ "timestamp": 1610612736,
+ "win32_version_value": 0
+}

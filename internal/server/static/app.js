@@ -2253,7 +2253,7 @@ async function openCollectEvidence(target) {
   const kinds = [
     { v: "files", t: "Files", h: "One or more files, or glob patterns: * matches within one folder, ** any number of folders (needs a newer agent than 1.8.0), without following links. One file comes back as is; several as a zip." },
     { v: "directory", t: "A directory", h: "Everything under one folder, as a zip. Links are not followed." },
-    { v: "memory", t: "Process memory", h: isMac ? "Not supported on macOS: the agent cannot read another process's memory there." : (target.os === "windows" ? "A full-memory minidump (MiniDumpWriteDump)." : "An ELF core of the process's writable and anonymous memory.") },
+    { v: "memory", t: "Process memory", h: isMac ? "Not supported on macOS: the agent cannot read another process's memory there." : (target.os === "windows" ? "A full-memory minidump (MiniDumpWriteDump)." : "An ELF core of the process's writable and anonymous memory, and its changed copies of file pages, such as patched code.") },
     { v: "triage", t: "Triage bundle", h: "The usual first look: shell histories, auth and event logs, scheduled tasks, autoruns, accounts, connections, processes." },
   ].filter(k => !bulk || k.v !== "memory"); // a pid belongs to one endpoint
   const kind0 = target.kind || (target.pid ? "memory" : "files");
@@ -2271,6 +2271,8 @@ async function openCollectEvidence(target) {
           <div class="field"><label for="ev-pid">PID</label><input id="ev-pid" type="number" min="1" value="${escapeHtml(target.pid || "")}"></div>
           <div class="field"><label for="ev-pname">Process name</label><input id="ev-pname" value="${escapeHtml(target.name || "")}" spellcheck="false"></div>
         </div>
+        <label class="pa-opt u-mt-12" id="ev-regs-f"><input type="checkbox" id="ev-regs">
+          <span><b>With thread registers</b><span class="pa-hint">For a backtrace in a debugger. Stops the process for a moment, usually milliseconds; a program that does not expect that can misbehave. Needs agent 1.13.0.</span></span></label>
         <div class="ev-grid u-mt-12">
           <div class="field"><label for="ev-max">Size cap (MB)</label><input id="ev-max" type="number" min="1"></div>
           <div class="field" id="ev-files-f"><label for="ev-maxfiles">At most this many files</label><input id="ev-maxfiles" type="number" min="1" value="1000"></div>
@@ -2295,6 +2297,7 @@ async function openCollectEvidence(target) {
         $("ev-paths-l").textContent = k === "directory" ? "Directory" : "Paths, one per line";
         $("ev-paths").rows = k === "directory" ? 1 : 3;
         $("ev-proc-f").hidden = k !== "memory";
+        $("ev-regs-f").hidden = k !== "memory" || (target.os && target.os !== "linux"); // a Windows dump has them
         $("ev-files-f").hidden = !(k === "files" || k === "directory");
         $("ev-days-f").hidden = k !== "triage";
         $("ev-max").value = defaults[k];
@@ -2326,7 +2329,7 @@ async function openCollectEvidence(target) {
           body.paths = $("ev-paths").value.split("\n").map(x => x.trim()).filter(Boolean);
           body.max_files = Number($("ev-maxfiles").value) || 0;
         }
-        if (k === "memory") { body.pid = Number($("ev-pid").value) || 0; body.process_name = $("ev-pname").value.trim(); }
+        if (k === "memory") { body.pid = Number($("ev-pid").value) || 0; body.process_name = $("ev-pname").value.trim(); if (!$("ev-regs-f").hidden && $("ev-regs").checked) body.registers = true; }
         if (k === "triage") body.days = Number($("ev-days").value) || 0;
         const err = $("ev-error");
         err.hidden = true;

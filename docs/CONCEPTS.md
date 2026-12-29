@@ -351,15 +351,18 @@ An image is read once per image ID, and a container whose software was not
 changed is preferred. Users' own engines come after the host's, with smaller
 limits.
 
-The server looks the packages up by the image's distribution and release
-(Debian, Ubuntu and Alpine), and shows them per image with who runs it. They
+The server looks the packages up by the image's distribution and release, as it
+does those of endpoints, and shows them per image with who runs it. They
 never enter the endpoint's findings, counts or patch advice, because the fix is
 a newer image. An image that was cut short, or whose distribution has no
 vulnerability source, says so instead of reading as clean.
-`--no-container-image-scan` turns the reading off.
+`--no-container-image-scan` turns the reading off. New findings go to the
+integrations as those of endpoints do, once per image: an image is known by its
+names and its ID, so a rebuild under the same tag repeats nothing. The component
+search answers for images in a list of its own.
 
-**Exports.** CycloneDX 1.5 and SPDX 2.3 JSON, for one endpoint or for a
-group or the whole fleet, with OS packages included by default
+**Exports.** CycloneDX 1.5 and SPDX 2.3 JSON, for one endpoint, for one
+container image, or for a group or the whole fleet, with OS packages included by default
 (`os_packages=false` leaves them out). The CycloneDX document carries the
 open findings as `vulnerabilities`, so a scanner that reads it gets mustra's
 verdicts with it.
@@ -1585,8 +1588,9 @@ them keeps its own and is shown as needing a newer one.
 
 ## Exploitability, levels, and remediation
 
-Findings come from the packages each Debian, Ubuntu and Alpine endpoint
-reports. Their distributions file security advisories by **source
+Findings come from the packages each Linux endpoint reports: Debian,
+Ubuntu, Alpine, Red Hat Enterprise Linux, Rocky, AlmaLinux, SUSE, openSUSE,
+Amazon Linux 2023 and Wolfi. Their distributions file security advisories by **source
 package** (`openssl`, not `libssl3t64`; `glibc`, not `libc6`), so the scan
 looks each package up by the source package and version it was built from,
 and records the finding against every installed package built from it,
@@ -1606,10 +1610,28 @@ kernel (headers, `linux-libc-dev`, `bpftool`) are not matched against the
 kernel's advisories, which concern the running kernel; the kernel image
 itself is.
 
+The rpm distributions differ in how they file: Red Hat and AlmaLinux by the
+installed package, SUSE by its source, Rocky by either, and Amazon only in its
+own repository. Versions are compared as rpm does, epoch first (agents before
+1.13.0 do not report it, so their packages are not matched), and only within a
+package's own module stream: nodejs 18 does not need the fix for nodejs 20. Red
+Hat's main advisories also match a package that extended support has fixed
+under a lower version; those findings are set aside, naming the advisory.
+Of several installed kernels the running one counts. SUSE's advisories carry no
+severity here, so the worst of the CVEs they fix gives it. A package another
+vendor built is left out, because the distribution's advisories are not about
+it.
+
+**Not matched is not clean.** Each release in use is first asked about packages
+so old that every covered release has advisories for them. If there are none,
+the release is not covered, and its endpoints and images say so with the
+reason, instead of reading as free of vulnerabilities.
+
 **OS end of life.** A release its vendor no longer supports shows as
 hundreds of findings that will never be fixed for it (Ubuntu marks them
 "ignored: end of life"): a patching backlog in appearance, an OS upgrade in
-fact. Support dates for Ubuntu, Debian, Alpine and macOS come from
+fact. Support dates for Ubuntu, Debian, Alpine, Rocky, AlmaLinux,
+Amazon Linux, openSUSE Leap and macOS come from
 endoflife.date, refreshed daily and kept across restarts; the end is the
 end of security support, so a Debian release past its regular support but
 covered by Debian LTS is not flagged. Risk → Levels shows each endpoint's
@@ -1635,8 +1657,8 @@ the fleet is a Guide item, critical when it is used in ransomware.
 defines it, freshness included: the worst actionable severity from a scan
 under thirty days old; *no vulnerabilities* for a clean fresh scan; *not
 scored* when findings have no severity; *not scanned* for anything older,
-never scanned, or on a platform the scanner does not cover (it covers
-Debian, Ubuntu and Alpine packages). A level from a stale scan is a guess
+never scanned, or on a platform or release no source covers, with the
+reason. A level from a stale scan is a guess
 wearing a label, so it is not stated.
 
 **Remediation** groups findings by the package that fixes them: the
@@ -2102,7 +2124,8 @@ file without the number leaving the machine. The file's contents never do.
 Office documents are read through their XML, PDFs through a small extractor
 of mustra's own, bounded in time, memory and decompression because a PDF is
 whatever a stranger sent; binaries are skipped and counted. A document whose
-text cannot be read, such as an encrypted PDF or one that is only pictures, is
+text cannot be read, such as a PDF that needs a password, has older
+encryption than AES-256 or is only pictures, is
 counted as not readable and never as clean. Scans are budgeted (200,000 files, fifteen minutes, 5,000
 matches) and yield between files, and the default file set is documents,
 data and configuration rather than source code, which assigns variables
@@ -2581,6 +2604,17 @@ Copilot, Claude, ChatGPT and other MCP clients connect to it with an API
 token; Administration → API Tokens shows the endpoint and a configuration for
 each.
 
+It speaks two generations of the protocol at that one address. Clients of
+revisions 2025-03-26 to 2025-11-25 open with `initialize`. Those of 2026-07-28
+have no handshake: each request names its protocol version and method in the
+`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers as well as in the
+body, and one whose headers and body disagree is refused, so a proxy that
+filters by header cannot be shown something else than what runs.
+`server/discover` answers what the server supports. The list of tools may be
+kept for five minutes and never shared between callers, since it depends on
+the token's permissions; a tool that is no longer allowed is refused whatever a
+client remembers.
+
 **The tools come from one registry**, each with its argument schema, the
 permission it needs and its annotations. A client is offered only the tools
 its token's permissions allow. The read tools need `fleet.read`, and each
@@ -2752,11 +2786,12 @@ and read only by someone allowed to read recovery keys. What the Mac reports
 (device and security information, its apps and profiles) is kept on its
 record and shown on its page.
 
-The four queries and the two profile commands can also go to **several Macs**
-at once, chosen or by computer group, 200 at most. That is an allow-list:
-restart, lock, erase and any command added later stay one Mac at a time. A
-deleted group, or one without an enrolled Mac, is refused rather than read
-as every Mac, and each Mac is checked, audited and answered for on its own.
+The four queries, the two profile commands and the questions about macOS
+updates can also go to **several Macs** at once, chosen or by computer
+group, 200 at most. That is an allow-list: installing an update, restart,
+lock, erase and any command added later stay one Mac at a time. A deleted
+group, or one without an enrolled Mac, is refused rather than read as every
+Mac, and each Mac is checked, audited and answered for on its own.
 
 **Identities are renewed** before they expire. From 60 days out the server
 sends the Mac its enrollment profile again with a new certificate, whose key
@@ -2764,6 +2799,31 @@ is made when the Mac fetches the command and is not kept. The old identity
 stays good until the Mac has used the new one, and for a day after, so a
 renewal that fails or is never fetched changes nothing. The Guide lists the
 Macs whose identity is within 30 days of expiring.
+
+**Replacing the MDM CA** uses the same renewal. The new CA issues every
+identity from then on while the old one stays trusted, and the renewal loop
+moves the Macs over. The old CA goes only when somebody retires it naming
+how many Macs that cuts off; if the number is no longer right, nothing
+happens.
+
+**The bootstrap token** lets a Mac authorise what would otherwise need the
+password of a user who owns the disk. The Mac makes it and hands it over;
+mustra seals it in the vault under that Mac's identifier and returns it only
+to the Mac whose identity signed the request. No console answer, log line or
+audit entry holds it.
+
+**macOS updates** go to one Mac at a time, only for an update that Mac has
+listed, with the install action chosen by whoever sends it. The Mac's
+acknowledgement means it accepted the command; the update counts as installed
+once the Mac reports the new version. Apple's update commands work on macOS
+11 to 26 and were removed in 27, where the server refuses them and says why.
+
+**The user channel** is a second connection a Mac opens for the local user
+who enrolled it. Its users, commands and reported profiles are kept apart
+from the Mac's: it takes profile commands only, a command for a user the Mac
+has not named is refused rather than sent to the Mac, and what a user has
+installed never counts as installed on the Mac. Accounts from a directory are
+declined, since mustra has none to check their password against.
 
 **The profile library** remembers who changed a profile and which settings
 changed, by name and never by value. It works out which version a Mac has

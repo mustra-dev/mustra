@@ -1621,11 +1621,17 @@ async function renderRisk(el) {
     return;
   }
   const rows = (data.vulnerabilities || []).filter(v => v.agent_id === agentId);
+  const unmatched = (data.unmatched || []).find(u => u.agent_id === agentId);
+  const caveat = unmatched ? `<p class="stale-note"><b>Not fully checked.</b> ${escapeHtml(unmatched.reason)}</p>` : "";
+  if (rows.length === 0 && unmatched) {
+    el.innerHTML = `${caveat}<div class="empty">nothing found in what could be checked; that does not mean there are no vulnerabilities</div>`;
+    return;
+  }
   if (rows.length === 0) {
     el.innerHTML = `<div class="empty">no known vulnerabilities for this endpoint in the last scan${data.last_scan_at ? " (" + escapeHtml(fmtAgo(data.last_scan_at)) + ")" : ""}</div>`;
     return;
   }
-  el.innerHTML = `
+  el.innerHTML = `${caveat}
     <p class="stale-note">${escapeHtml(rows.length)} match(es) from the last scan${data.last_scan_at ? ", " + escapeHtml(fmtAgo(data.last_scan_at)) : ""}. Full detail and remediation live on the <a href="/risk">Risk &amp; Compliance</a> page.</p>
     <div class="table-scroll table-scroll-y">
       <table>

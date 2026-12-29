@@ -31,8 +31,8 @@
 //     endswith, iequals, matches /.../ and the forms that ignore case
 //   - references to rules defined earlier in the same text, one by one or
 //     as N/any/all/none of (Rule*, other); private and global rules
-//   - import of the math and hash modules, and of pe and elf except the
-//     fields listed as missing in peModule and elfModule
+//   - import of the math, hash, pe and elf modules, except the fields listed
+//     as missing in elfModule
 //
 // Refused, with a reason: include, other modules and module fields, sets
 // with "in" or "at" after them, entrypoint, #a in a range, external

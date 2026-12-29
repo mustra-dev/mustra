@@ -56,6 +56,10 @@ type riskSummaryResponse struct {
 	// number is visible and the filtering is auditable rather than the
 	// list just mysteriously shrinking.
 	Suppressed int `json:"suppressed"`
+	// Unmatched are the endpoints whose own packages were not, or not all,
+	// looked up. Without findings they are not shown to be free of
+	// vulnerabilities.
+	Unmatched []unmatchedEndpoint `json:"unmatched"`
 }
 
 func (s *Server) handleRiskSummary(w http.ResponseWriter, r *http.Request) {
@@ -125,7 +129,14 @@ func (s *Server) handleRiskSummary(w http.ResponseWriter, r *http.Request) {
 		lastScan = &f
 	}
 
+	unmatched, err := s.unmatchedEndpoints(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
 	writeJSONResponse(w, riskSummaryResponse{
+		Unmatched:  unmatched,
 		LastScanAt: lastScan, SeverityCounts: severityCounts, Vulnerabilities: vulnRows,
 		Agents: agents, Suppressed: suppressedCount,
 	})

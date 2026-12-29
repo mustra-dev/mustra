@@ -12,8 +12,6 @@ import (
 	"unicode"
 
 	"github.com/mustra-dev/mustra/internal/proto"
-	"github.com/mustra-dev/mustra/internal/server/debsec"
-	"github.com/mustra-dev/mustra/internal/server/osv"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -78,6 +76,7 @@ func normalizeSBOMImages(images []proto.SBOMImage) []proto.SBOMImage {
 			}
 			p.Name, p.Version = cleanLabel(p.Name, 512), cleanLabel(p.Version, 256)
 			p.Source, p.SourceVersion = cleanLabel(p.Source, 512), cleanLabel(p.SourceVersion, 256)
+			p.Module, p.Vendor = cleanLabel(p.Module, 256), cleanLabel(p.Vendor, 256)
 			if p.Name == "" || p.Version == "" {
 				continue
 			}
@@ -141,12 +140,11 @@ func containerImagesOf(images []proto.SBOMImage) []store.ContainerImage {
 // imageLookup is what the vulnerability scan asks about one image's contents.
 type imageLookup struct {
 	contentID int64
-	// release is the ecosystem of the image's distribution and release; empty
-	// when the vulnerability sources have none for it.
-	release string
-	debian  string // the release's codename in Debian's tracker
-	// osPackages is set when there are distribution packages to look up.
+	source    distroSource
+	// osPackages is set when there are distribution packages to look up, and
+	// unmatched why some of them cannot be.
 	osPackages bool
+	unmatched  string
 	packages   []imageLookupPackage
 }
 
@@ -154,48 +152,26 @@ type imageLookupPackage struct {
 	key           pkgKey
 	ecosystem     string // the component's; empty for a distribution package
 	name, version string
-}
-
-var (
-	debianReleaseRe = regexp.MustCompile(`^([0-9]{1,3})(?:\.[0-9]{1,3})?$`)
-	ubuntuReleaseRe = regexp.MustCompile(`^[0-9]{2}\.[0-9]{2}$`)
-	alpineReleaseRe = regexp.MustCompile(`^([0-9]{1,2}\.[0-9]{1,3})(?:\.[0-9]{1,3})?$`)
-)
-
-// imageRelease is OSV's ecosystem for an image's distribution and release.
-// Only a stable release has advisories of its own; Debian testing or Alpine
-// edge looked up under a release would be judged by another's.
-func imageRelease(osID, version string) string {
-	switch osID {
-	case "debian":
-		if m := debianReleaseRe.FindStringSubmatch(version); m != nil {
-			return "Debian:" + m[1]
-		}
-	case "ubuntu":
-		if ubuntuReleaseRe.MatchString(version) {
-			return "Ubuntu:" + version
-		}
-	case "alpine":
-		if m := alpineReleaseRe.FindStringSubmatch(version); m != nil {
-			return "Alpine:v" + m[1]
-		}
-	}
-	return ""
+	pkg           *distroPackage // of an rpm distribution or Wolfi
 }
 
 func lookupImage(c store.ContainerImageContent) imageLookup {
-	l := imageLookup{contentID: c.ID, release: imageRelease(c.OSID, c.OSVersion), osPackages: len(c.Packages) > 0}
-	if l.release != "" {
-		if c.OSID == "debian" {
-			l.debian = debsec.ReleaseForVersion(c.OSVersion)
-		}
+	l := imageLookup{contentID: c.ID, source: distroSourceOf(c.OSID, c.OSVersion), osPackages: len(c.Packages) > 0}
+	if l.source.release != "" {
+		apps := make([]proto.InstalledApp, 0, len(c.Packages))
 		for _, p := range c.Packages {
-			app := proto.InstalledApp{Name: p.Name, Version: p.Version, Source: p.Source, SourceVersion: p.SourceVersion}
-			if kernelBuildOnly(app) {
-				continue
+			apps = append(apps, proto.InstalledApp{Name: p.Name, Version: p.Version, Source: p.Source, SourceVersion: p.SourceVersion, Module: p.Module, Publisher: p.Vendor})
+		}
+		var packages []distroPackage
+		packages, l.unmatched = distroPackages(l.source, apps)
+		for _, p := range packages {
+			of := &p
+			if !l.source.rpm && !l.source.binary {
+				of = nil
 			}
-			source, version := scanSource(app)
-			l.packages = append(l.packages, imageLookupPackage{key: pkgKey{l.release, source, version}, name: p.Name, version: p.Version})
+			for _, k := range p.keys(l.source) {
+				l.packages = append(l.packages, imageLookupPackage{key: k, name: p.name, version: p.version, pkg: of})
+			}
 		}
 	}
 	for _, comp := range c.Components {
@@ -207,38 +183,41 @@ func lookupImage(c store.ContainerImageContent) imageLookup {
 	return l
 }
 
-// OSV answers for a release it has nothing about, because it is too new or its
-// support has ended, exactly as for one without vulnerabilities. So each
-// release is also asked about a curl older than any: one with advisories has
-// dozens for it. A few is what ended releases are left with.
-const coveredReleaseFindings = 5
-
-func releaseProbe(release string) osv.PackageQuery {
-	version := "0"
-	if strings.HasPrefix(release, "Alpine:") {
-		version = "0-r0"
-	}
-	return osv.PackageQuery{Ecosystem: release, Name: "curl", Version: version}
-}
-
 // recordImageFindings files what the scan found with each image's contents.
-func (s *Server) recordImageFindings(ctx context.Context, lookups []imageLookup, idsByKey map[pkgKey][]string, covered map[string]bool, details map[string]store.VulnDetail) {
+func (s *Server) recordImageFindings(ctx context.Context, lookups []imageLookup, idsByKey map[pkgKey][]string, covered map[string]bool, details map[string]store.VulnDetail, streams streamFixes) {
 	for _, l := range lookups {
 		found := []store.ImageVulnerability{}
+		seen := map[[3]string]bool{}
 		for _, p := range l.packages {
-			if p.ecosystem == "" && !covered[l.release] {
+			if p.ecosystem == "" && !covered[l.source.release] {
 				continue
 			}
 			for _, id := range idsByKey[p.key] {
 				v := store.ImageVulnerability{Ecosystem: p.ecosystem, PackageName: p.name, PackageVersion: p.version, VulnID: id, Severity: details[id].Severity}
-				if p.ecosystem == "" {
-					v.Severity, v.SuppressedReason = s.gradeOSFinding(details[id], id, p.key.ecosystem, p.key.name, p.key.version, l.debian)
-					v.Suppressed = v.SuppressedReason != ""
+				switch {
+				case p.pkg != nil:
+					fixed, ok := p.pkg.appliesTo(details[id], p.key)
+					at := [3]string{p.name, p.version, oncePerFlaw(id, details[id])}
+					if !ok || seen[at] {
+						continue
+					}
+					seen[at] = true
+					v.FixedVersion, v.SuppressedReason = fixed, streams.reason(p.key, details[id])
+				case p.ecosystem == "":
+					v.Severity, v.SuppressedReason = s.gradeOSFinding(details[id], id, p.key.ecosystem, p.key.name, p.key.version, l.source.debian)
 				}
+				v.Suppressed = v.SuppressedReason != ""
 				found = append(found, v)
 			}
 		}
-		if err := s.store.ReplaceImageVulnerabilities(ctx, l.contentID, l.osPackages && !covered[l.release], found); err != nil {
+		unmatched := l.osPackages && !covered[l.source.release]
+		reason := l.unmatched
+		if unmatched && l.source.amazon {
+			reason = uncoveredReason(l.source)
+		} else if unmatched {
+			reason = "" // imageCoverage names the distribution
+		}
+		if err := s.store.ReplaceImageVulnerabilities(ctx, l.contentID, unmatched, reason, found); err != nil {
 			s.logger.Warn("storing container image vulnerabilities failed", "content", l.contentID, "error", err)
 		}
 	}
@@ -348,7 +327,7 @@ func knownSeverity(s string) string {
 }
 
 // imageCoverage says how far no finding can be read as none known.
-func imageCoverage(im store.ContainerImage) (string, []string) {
+func imageCoverage(im store.ContainerImage, support osSupport) (string, []string) {
 	c, notes := im.Content, []string{}
 	if im.Incomplete != "" {
 		notes = append(notes, "It could not be read completely: "+strings.TrimSuffix(im.Incomplete, ".")+".")
@@ -356,9 +335,15 @@ func imageCoverage(im store.ContainerImage) (string, []string) {
 	if c.PackageCount == 0 && c.ComponentCount == 0 && im.Incomplete == "" {
 		notes = append(notes, "No software that mustra recognises was found in it.")
 	}
-	if c.PackagesUnmatched {
+	if c.UnmatchedReason != "" {
+		notes = append(notes, c.UnmatchedReason)
+	} else if c.PackagesUnmatched {
 		name := cmp.Or(c.OSName, strings.TrimSpace(c.OSID+" "+c.OSVersion), "its distribution")
 		notes = append(notes, "Its distribution packages are not matched: the vulnerability sources do not cover "+name+".")
+	}
+	if support.Ended {
+		// Its advisories stop, which looks like nothing new being found.
+		notes = append(notes, support.endOfLife()+": what has been found in its packages since may be missing here, and is not fixed.")
 	}
 	if c.OnlyListed > 0 {
 		notes = append(notes, "Its Conda packages are listed but not matched: there is no vulnerability source for them.")
@@ -410,6 +395,7 @@ func (s *Server) listContainerImages(ctx context.Context, agentID string) (conta
 	}
 	at := map[group]int{}
 	contents := []int64{}
+	now := time.Now()
 	for _, im := range images {
 		agent, ok := byID[im.AgentID]
 		if !ok {
@@ -423,7 +409,8 @@ func (s *Server) listContainerImages(ctx context.Context, agentID string) (conta
 		if !ok {
 			i = len(resp.Images)
 			at[key] = i
-			coverage, notes := imageCoverage(im)
+			support, _ := s.osSupportFor(im.Content.OSID, im.Content.OSVersion, now)
+			coverage, notes := imageCoverage(im, support)
 			resp.Images = append(resp.Images, containerImageRow{ID: im.ID, ImageID: im.ImageID, EngineUser: im.EngineUser, Names: []string{},
 				Endpoints: []containerImageEndpoint{}, OS: cmp.Or(im.Content.OSName, strings.TrimSpace(im.Content.OSID+" "+im.Content.OSVersion)),
 				Packages: im.Content.PackageCount, Components: im.Content.ComponentCount, Coverage: coverage, Notes: notes,
@@ -488,6 +475,20 @@ func (s *Server) handleContainerImages(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, resp)
 }
 
+// containerImage returns the row an ID names, or nil when nothing runs that
+// image any more.
+func (s *Server) containerImage(ctx context.Context, id int64) (*containerImageRow, error) {
+	list, err := s.listContainerImages(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(list.Images, func(row containerImageRow) bool { return slices.Contains(row.rowIDs, id) })
+	if i < 0 {
+		return nil, nil
+	}
+	return &list.Images[i], nil
+}
+
 // GET /api/containers/images/{id}
 func (s *Server) handleContainerImage(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -496,17 +497,16 @@ func (s *Server) handleContainerImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	list, err := s.listContainerImages(ctx, "")
+	image, err := s.containerImage(ctx, id)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	i := slices.IndexFunc(list.Images, func(row containerImageRow) bool { return slices.Contains(row.rowIDs, id) })
-	if i < 0 {
+	if image == nil {
 		http.Error(w, "no endpoint runs that image any more", http.StatusNotFound)
 		return
 	}
-	resp := containerImageDetail{Image: list.Images[i], Vulnerabilities: []containerImageFinding{}, Packages: []proto.SBOMImagePackage{}, Components: []containerImageComponent{}}
+	resp := containerImageDetail{Image: *image, Vulnerabilities: []containerImageFinding{}, Packages: []proto.SBOMImagePackage{}, Components: []containerImageComponent{}}
 	contents, err := s.store.ListImageContents(ctx, []int64{resp.Image.contentID})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -540,7 +540,7 @@ func (s *Server) handleContainerImage(w http.ResponseWriter, r *http.Request) {
 		d := details[v.VulnID]
 		f := containerImageFinding{VulnID: v.VulnID, Ecosystem: v.Ecosystem, Package: v.PackageName, Version: v.PackageVersion,
 			Severity: knownSeverity(v.Severity), Summary: d.Summary, CVEIDs: nonNil(d.CVEIDs), Suppressed: v.Suppressed, SuppressedReason: v.SuppressedReason}
-		if v.Ecosystem != "" {
+		if f.FixedVersion = v.FixedVersion; v.Ecosystem != "" {
 			// A distribution's advisory lists one version per release, and
 			// the cache does not say which release each is for.
 			f.FixedVersion = d.FixedVersions[v.PackageName]

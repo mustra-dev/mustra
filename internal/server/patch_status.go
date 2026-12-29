@@ -46,8 +46,15 @@ func (s *Server) carryPatchFailingSince(ctx context.Context, agentID string, dat
 }
 
 // recordPatchStatus stores a check's outcome observed by the server itself
-// (Rescan now, for agents too old to publish patch_status).
+// (Rescan now, for agents too old to publish patch_status). It knows nothing of
+// holds, so what the agent last said of them stays.
 func (s *Server) recordPatchStatus(ctx context.Context, agentID string, st proto.PatchStatus) {
+	if prev, err := s.store.GetSensorData(ctx, agentID, string(proto.SensorPatchStatus)); err == nil && prev != nil {
+		var p proto.PatchStatus
+		if json.Unmarshal(prev.Data, &p) == nil {
+			st.Holds = p.Holds
+		}
+	}
 	raw, err := json.Marshal(st)
 	if err != nil {
 		return

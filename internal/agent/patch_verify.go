@@ -150,6 +150,8 @@ func (a *Agent) verifyPatchesAfterRestart(ctx context.Context) {
 			collected = true
 		}
 		res, again := patchVerificationResult(v, after)
+		addUpgradeFailure(&res, v.Names, windowsDisplayVersion(), v.Saved, setupDiagnosis)
+		again = again && res.OK
 		if v.Baseline != nil {
 			a.addHealthAfterRestart(ctx, &res, v)
 		}

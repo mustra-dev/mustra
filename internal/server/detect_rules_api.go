@@ -92,7 +92,7 @@ type ruleSummary struct {
 	// Logsource and Fields are the Sigma category and fields it reads.
 	Logsource string   `json:"logsource,omitempty"`
 	Fields    []string `json:"fields,omitempty"`
-	// Counts says, for a Sigma rule about a number of events, how many it
+	// Counts says, for a Sigma rule about more than one event, what it
 	// takes.
 	Counts string `json:"counts,omitempty"`
 	// Exists is true when importing would replace a rule of that name.
@@ -573,7 +573,7 @@ func (s *Server) sigmaRecent(ctx context.Context, rules []*sigma.Rule) (int, []s
 				if hit == nil {
 					continue
 				}
-				summary = countSummary(r.Count, hit, e.ev, summary)
+				summary = countSummary(r.Count, hit, summary)
 			}
 			// Only the latest are shown.
 			if len(hits) >= 2*sigmaTestHits {

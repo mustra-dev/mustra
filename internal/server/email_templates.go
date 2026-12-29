@@ -105,13 +105,14 @@ func emailKindVars(extra ...emailVariable) []emailVariable {
 }
 
 var emailKinds = []emailKind{
-	{Kind: "vulnerability", Label: "New vulnerabilities", Description: "New findings after a scan, one email per severity level, and actively exploited ones from threat briefings.",
+	{Kind: "vulnerability", Label: "New vulnerabilities", Description: "New findings after a scan, on endpoints and in container images, one email per severity level, and actively exploited ones from threat briefings.",
 		Default: emailEventBodyDefault, Variables: emailKindVars(
 			emailVariable{".Detail.kind", "new_findings or actively_exploited"},
 			emailVariable{".Detail.vulnerabilities", "How many vulnerabilities (new_findings)"},
-			emailVariable{".Detail.endpoints", "How many endpoints (new_findings)"},
+			emailVariable{".Detail.endpoints", "How many endpoints (new_findings on endpoints)"},
+			emailVariable{".Detail.images", "How many container images (new_findings in images)"},
 			emailVariable{".Detail.kev", "How many are in CISA's KEV catalogue (new_findings)"},
-			emailVariable{".Detail.items", "The list: each has .id .package .hosts .kev .ransomware .epss .fixed (new_findings)"},
+			emailVariable{".Detail.items", "The list: each has .id .package .hosts .kev .ransomware .epss .fixed; .hosts names the images when they are in images (new_findings)"},
 			emailVariable{".Detail.cves", "The CVEs (actively_exploited)"},
 		)},
 	{Kind: "completed", Label: "Completed actions", Description: "An action you opted in to has finished: a deployment, playbook, backup, compliance scan, IOC hunt, sensitive-data scan, Enforce run, certificate renewal, vulnerability scan or report.",

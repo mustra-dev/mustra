@@ -56,6 +56,7 @@ func addWakeInfo(ifaces []proto.NetworkInterfaceInfo, ready map[string]string, m
 		if !ifc.Up || !multicast[ifc.Name] {
 			continue
 		}
+		ifc.WakeRelayIPv6 = len(ifc.OnLink) > 0
 		for _, a := range ifc.Addresses {
 			if p, ok := parsePrefix(a); ok && wakeIPv6(p) {
 				ifc.WakeRelayIPv6 = true

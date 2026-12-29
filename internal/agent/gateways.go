@@ -27,6 +27,7 @@ const maxGateways = 8
 type gatewayRoute struct {
 	iface string
 	addr  netip.Addr // without a zone
+	mac   string     // where the system says it with the route
 }
 
 // addGateways fills in the gateways of the interfaces that have one.
@@ -47,7 +48,9 @@ func attachGateways(ifaces []proto.NetworkInterfaceInfo, routes []gatewayRoute, 
 				slices.ContainsFunc(ifaces[i].Gateways, func(x proto.GatewayInfo) bool { return x.Address == g.Address }) {
 				continue
 			}
-			g.MAC = gatewayMAC(table, r)
+			if g.MAC = normalizeMAC(r.mac); g.MAC == "" || notADevice("", g.MAC) {
+				g.MAC = gatewayMAC(table, r)
+			}
 			ifaces[i].Gateways = append(ifaces[i].Gateways, g)
 		}
 	}
@@ -97,7 +100,7 @@ func parseProcRoute(raw string) []gatewayRoute {
 		var b [4]byte
 		binary.LittleEndian.PutUint32(b[:], uint32(gw))
 		if a := netip.AddrFrom4(b); usableGateway(a) {
-			out = append(out, gatewayRoute{f[0], a})
+			out = append(out, gatewayRoute{iface: f[0], addr: a})
 		}
 	}
 	return out
@@ -118,7 +121,7 @@ func parseProcRoute6(raw string) []gatewayRoute {
 			continue
 		}
 		if a := netip.AddrFrom16([16]byte(b)); usableGateway(a) {
-			out = append(out, gatewayRoute{f[9], a.Unmap()})
+			out = append(out, gatewayRoute{iface: f[9], addr: a.Unmap()})
 		}
 	}
 	return out
@@ -143,7 +146,7 @@ func parseNetstatRoutes(raw string) []gatewayRoute {
 		if err != nil || !usableGateway(a) { // link#18 is a route without a router
 			continue
 		}
-		out = append(out, gatewayRoute{f[ifaceCol], a.WithZone("")})
+		out = append(out, gatewayRoute{iface: f[ifaceCol], addr: a.WithZone("")})
 	}
 	return out
 }

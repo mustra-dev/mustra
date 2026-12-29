@@ -69,6 +69,8 @@ func localWakeIfaces() ([]wakeIface, error) {
 		return nil, fmt.Errorf("list interfaces: %w", err)
 	}
 	var out []wakeIface
+	var links []linkPrefix
+	linksRead := false
 	for _, ifc := range ifs {
 		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
 			continue
@@ -77,16 +79,34 @@ func localWakeIfaces() ([]wakeIface, error) {
 		if err != nil {
 			continue
 		}
+		var lone []netip.Prefix
 		for _, a := range addrs {
 			ipn, ok := a.(*net.IPNet)
 			if !ok {
 				continue
 			}
 			p, ok := ipNetPrefix(ipn)
+			if ok && ifc.Flags&net.FlagMulticast != 0 && p.Addr().Is6() && p.Bits() == 128 {
+				lone = append(lone, p)
+				continue
+			}
 			if !ok || (!p.Addr().Is4() && (ifc.Flags&net.FlagMulticast == 0 || !wakeIPv6(p))) {
 				continue
 			}
 			out = append(out, wakeIface{Name: ifc.Name, Addr: p.Addr(), Prefix: p.Masked()})
+		}
+		if len(lone) > 0 && !linksRead {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			links, linksRead = onLinkPrefixes(ctx), true
+			cancel()
+		}
+		for _, p := range loneNetworks(ifc.Name, lone, links) {
+			for _, a := range lone {
+				if p.Contains(a.Addr()) {
+					out = append(out, wakeIface{Name: ifc.Name, Addr: a.Addr(), Prefix: p})
+					break
+				}
+			}
 		}
 	}
 	return out, nil

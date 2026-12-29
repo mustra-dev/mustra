@@ -107,6 +107,10 @@ type SBOMImagePackage struct {
 	Version       string `json:"version"`
 	Source        string `json:"source,omitempty"`
 	SourceVersion string `json:"source_version,omitempty"`
+	// Module is the rpm module stream it is from, "nodejs:20", and Vendor who
+	// built an rpm package when that is not the distribution (agent 1.13.0).
+	Module string `json:"module,omitempty"`
+	Vendor string `json:"vendor,omitempty"`
 }
 
 // SBOMComponent is one library or application found on disk.

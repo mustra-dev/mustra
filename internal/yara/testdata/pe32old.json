@@ -1,0 +1,183 @@
+{
+ "base_of_code": 4096,
+ "base_of_data": 0,
+ "characteristics": 8450,
+ "checksum": 0,
+ "data_directories": [
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 128,
+   "virtual_address": 4608
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  },
+  {
+   "size": 0,
+   "virtual_address": 0
+  }
+ ],
+ "delayed_import_details": [
+  {
+   "functions": [
+    {
+     "name": "VerQueryValueW",
+     "rva": 4512
+    },
+    {
+     "name": "Get$Odd Name",
+     "rva": 4516
+    }
+   ],
+   "library_name": "version.dll",
+   "number_of_functions": 2
+  },
+  {
+   "functions": [
+    {
+     "name": "SysAllocString",
+     "ordinal": 2,
+     "rva": 4576
+    },
+    {
+     "name": "ord4660",
+     "ordinal": 4660,
+     "rva": 4580
+    }
+   ],
+   "library_name": "OLEAUT32.dll",
+   "number_of_functions": 2
+  }
+ ],
+ "dll_characteristics": 256,
+ "entry_point": 1024,
+ "entry_point_raw": 4096,
+ "file_alignment": 512,
+ "image_base": 4194304,
+ "image_version": {
+  "major": 0,
+  "minor": 0
+ },
+ "is_pe": 1,
+ "is_signed": 0,
+ "linker_version": {
+  "major": 14,
+  "minor": 30
+ },
+ "loader_flags": 0,
+ "machine": 332,
+ "number_of_delayed_imported_functions": 4,
+ "number_of_delayed_imports": 2,
+ "number_of_exports": 0,
+ "number_of_imported_functions": 0,
+ "number_of_imports": 0,
+ "number_of_resources": 0,
+ "number_of_rva_and_sizes": 16,
+ "number_of_sections": 1,
+ "number_of_signatures": 0,
+ "number_of_symbols": 0,
+ "number_of_version_infos": 0,
+ "opthdr_magic": 267,
+ "os_version": {
+  "major": 6,
+  "minor": 0
+ },
+ "overlay": {
+  "offset": 0,
+  "size": 0
+ },
+ "pointer_to_symbol_table": 0,
+ "rich_signature": {
+  "clear_data": "DanS\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000Kx\u0004\u0001\u0007\u0000\u0000\u0000Kx\u0005\u0001\f\u0000\u0000\u0000\u0014k\u0004\u0001\u0001\u0000\u0000\u0000Kx\u00ff\u0000\u0003\u0000\u0000\u0000",
+  "key": 1511506921,
+  "length": 48,
+  "offset": 128,
+  "raw_data": "\u00ad\u00a2y\t\u00e9\u00c3\u0017Z\u00e9\u00c3\u0017Z\u00e9\u00c3\u0017Z\u00a2\u00bb\u0013[\u00ee\u00c3\u0017Z\u00a2\u00bb\u0012[\u00e5\u00c3\u0017Z\u00fd\u00a8\u0013[\u00e8\u00c3\u0017Z\u00a2\u00bb\u00e8Z\u00ea\u00c3\u0017Z",
+  "version_data": "Kx\u0004\u0001Kx\u0005\u0001\u0014k\u0004\u0001Kx\u00ff\u0000"
+ },
+ "section_alignment": 4096,
+ "sections": [
+  {
+   "characteristics": 1610612768,
+   "full_name": ".text",
+   "name": ".text",
+   "number_of_line_numbers": 0,
+   "number_of_relocations": 0,
+   "pointer_to_line_numbers": 0,
+   "pointer_to_relocations": 0,
+   "raw_data_offset": 1024,
+   "raw_data_size": 1024,
+   "virtual_address": 4096,
+   "virtual_size": 1024
+  }
+ ],
+ "size_of_code": 1024,
+ "size_of_headers": 1024,
+ "size_of_heap_commit": 4096,
+ "size_of_heap_reserve": 1048576,
+ "size_of_image": 8192,
+ "size_of_initialized_data": 0,
+ "size_of_optional_header": 224,
+ "size_of_stack_commit": 4096,
+ "size_of_stack_reserve": 1048576,
+ "size_of_uninitialized_data": 0,
+ "subsystem": 3,
+ "subsystem_version": {
+  "major": 6,
+  "minor": 0
+ },
+ "timestamp": 1610612736,
+ "win32_version_value": 0
+}

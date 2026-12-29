@@ -4,6 +4,80 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.18.0 — 2026-12-29
+
+Server 1.18.0 and agents 1.13.0. Update the server first, then agents when it suits you; each item says what
+needs agent 1.13.0. An older agent keeps working.
+`nats.conf` does not change. The server updates its database itself on start.
+
+### Added
+- **Vulnerabilities of Red Hat Enterprise Linux, Rocky Linux, AlmaLinux, SUSE, openSUSE, Amazon Linux 2023 and
+  Wolfi/Chainguard packages**, on endpoints (agent 1.13.0, except Wolfi) and in container images. Each is matched
+  against the distribution's own advisories for its release, so a fix backported to an older version counts as fixed.
+  Fixes from Red Hat's extended support (EUS and the like) are set aside with the advisory that brought them. Packages
+  from other vendors' repositories, EPEL included, are not matched. Amazon Linux 2, CentOS, Fedora and Oracle Linux
+  are not covered. Amazon's advisories come from cdn.amazonlinux.com, asked only when something runs Amazon Linux 2023.
+- **Alerts on new vulnerabilities in container images**, through the integrations that take *New vulnerabilities* and
+  their minimum severity. Each is announced once per image, however many containers run it and also after a rebuild
+  under the same tag. The first scan after the upgrade, and the first that can look up an endpoint or image, only
+  take stock.
+- **Export an image's components** as CycloneDX or SPDX, from its details under Containers → *Software in images*.
+- **Components search inside container images.** Vulnerabilities → *Components* lists matches in images in a table of
+  their own, distribution packages included, with the images, endpoints and containers that have them.
+- **Linux memory dumps with thread registers** (agent 1.13.0). Tick *With thread registers* when collecting a
+  process's memory to get a backtrace of every thread in a debugger. The process is stopped for a moment while
+  they are read, and the dump says for how long. Off unless you choose it.
+- **Reveal reads more PDFs** (agent 1.13.0): those encrypted with AES-256 that open without a password, as documents
+  with copying or printing turned off are, and older ones with LZW compression. PDFs with older encryption count as
+  not readable, as before.
+- **AI clients that speak the 2026-07-28 revision of MCP**, the one without a handshake, can connect. Clients of
+  the earlier revisions keep working at the same address.
+- **Windows versions that Microsoft holds a device back from** (agent 1.13.0). Patches → *Devices* shows *held from
+  25H2* with Microsoft's ID for the known problem, so a version that is not offered no longer looks forgotten.
+- **Wake-on-LAN on IPv6 networks that hand out addresses by DHCPv6** (agent 1.13.0 on both endpoints). Such an
+  address does not say which network it is on; the agent now reads that from the routing table.
+- **Names for more makers in network surveys** (agent 1.13.0): about 100 each for BACnet and Profinet, and 20 for
+  EtherNet/IP. The rest show their number.
+- **Sigma rules that relate different events**: correlations of type `temporal` and `temporal_ordered` fire when
+  several rules match on one endpoint within a time span, in any order or in the listed one, such as a web server
+  that starts a shell and a connection to an unusual port. `aliases` relate fields that are named differently.
+- **YARA rules can ask who signed a program** (agent 1.13.0): `pe.signatures` with issuer, subject, serial, thumbprint
+  and time stamps, and whether the signature fits the file. Also the linker's mark (`pe.rich_signature`), delayed
+  imports and `elf.import_md5`. Endpoints with an older agent scan with the other rules and say what was left out.
+- **Bootstrap tokens** in Apple MDM. mustra keeps the token a Mac sends it, sealed in the credential vault, and gives
+  it back only to that Mac, so the Mac can authorise a macOS update without somebody typing a password. The console
+  shows whether one is held and since when, never the token. Macs enrolled before this start sending theirs after
+  their identity is renewed (**Renew identity** does it now).
+- **macOS updates** in Apple MDM, for Macs on macOS 11 to 26: see what a Mac offers, choose an update and what the Mac
+  should do with it, and follow it until the Mac reports the new version. One Mac at a time. Apple removed these
+  commands in macOS 27; the console says so on such a Mac.
+- **Profiles for one user** in Apple MDM. The local user who enrolled the Mac is listed on its page and can be sent
+  profiles of their own. Macs enrolled before this must be enrolled again for it; macOS does not let it be added.
+- **Replacing the MDM CA** without enrolling every Mac again. The old CA stays trusted while the Macs move to the new
+  one; Setup lists those still on it, and retiring it says how many it would cut off.
+
+### Changed
+- **A file restored from Reveal's quarantine gets back** its access list and extended attributes (agent 1.13.0), on
+  Windows its owner, its access list and the mark of a downloaded file. Before, a restored file on Windows took
+  its folder's permissions. The result says so when something could not be put back.
+- **A failed Windows update says why** (agent 1.13.0): the job's result has Windows' error code and what it means,
+  such as an application that blocks the upgrade, and for a version upgrade Windows' own diagnosis.
+- **Linux memory dumps contain what a process changed of its libraries and code in memory** (agent 1.13.0), such as
+  patched functions. These pages were listed, but left out.
+- **The MAC address of an IPv6 router on Windows** is reported (agent 1.13.0), so relays behind the same router are
+  recognised there too.
+- **An endpoint whose distribution or release no source covers says so** instead of looking free of vulnerabilities:
+  above the Vulnerabilities list, on the endpoint's own tab and in Levels, with the reason. That includes Debian,
+  Ubuntu and Alpine releases without advisories. What is found on covered ones does not change.
+- Rocky Linux, AlmaLinux, Amazon Linux and openSUSE Leap releases past their support are marked **OS end of life**,
+  and an image of any release past its support no longer reads *None known*.
+
+### Fixed
+- **A Windows version upgrade that was rolled back** counted as installed when Windows stopped offering it, or as
+  waiting for a restart when it offered it again (agent 1.13.0). The job now fails and says which version runs.
+- A Mac's page showed "Bootstrap token escrowed" from a value that means something else. It now shows whether mustra
+  holds the token, and separately whether the Mac lets it authorise updates.
+
 ## 1.17.0 — 2026-12-29
 
 Server 1.17.0 and agents 1.12.0. Update the server first, then agents when it suits you; each item says what

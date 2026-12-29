@@ -102,6 +102,7 @@ func collectNetworkInterfaces(ctx context.Context) ([]proto.NetworkInterfaceInfo
 			Name: i.Name, MAC: i.HardwareAddr, Addresses: addrs, MTU: i.MTU, Up: up,
 		})
 	}
+	addOnLink(out, func() []linkPrefix { return onLinkPrefixes(ctx) })
 	addWakeInfo(out, wakeReadiness(ctx), multicast)
 	addGateways(ctx, out)
 	return out, nil

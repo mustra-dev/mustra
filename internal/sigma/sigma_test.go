@@ -226,6 +226,7 @@ func FuzzParse(f *testing.F) {
 	f.Add(testRule)
 	f.Add(countRule)
 	f.Add(correlationRules)
+	f.Add(temporalRules)
 	f.Fuzz(func(t *testing.T, src string) {
 		rules, _ := Parse(src)
 		for _, r := range rules {

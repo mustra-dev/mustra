@@ -829,21 +829,24 @@ foreach ($u in $result.Updates) {
 if ($wanted.Count -eq 0) { Write-Output ("none of the " + $sel.Count + " selected update(s) is offered by Windows Update now"); exit 0 }
 # One update at a time, so the person at the computer (Self Service) and
 # the console see "3 of 7: <title>" rather than one long silence.
-$n = $wanted.Count; $i = 0
+$n = $wanted.Count; $i = 0; $late = @{}
 foreach ($u in $wanted) {
   $i++; Write-Output ("STEP downloading " + $i + " " + $n + " " + $u.Title)
   $one = New-Object -ComObject Microsoft.Update.UpdateColl; $one.Add($u) | Out-Null
-  $d = $s.CreateUpdateDownloader(); $d.Updates = $one; $d.Download() | Out-Null
+  $d = $s.CreateUpdateDownloader(); $d.Updates = $one; $dr = $d.Download()
+  try { if ($dr.ResultCode -ne 2) { $late[$i] = ", error 0x{0:X8}" -f [int]$dr.GetUpdateResult(0).HResult } } catch {}
 }
 $ok = $true; $reboot = $false; $i = 0
 foreach ($u in $wanted) {
   $i++
-  if (-not $u.IsDownloaded) { Write-Output ("not downloaded: " + $u.Title); $ok = $false; continue }
+  if (-not $u.IsDownloaded) { Write-Output ("not downloaded: " + $u.Title + $late[$i]); $ok = $false; continue }
   Write-Output ("STEP installing " + $i + " " + $n + " " + $u.Title)
   $one = New-Object -ComObject Microsoft.Update.UpdateColl; $one.Add($u) | Out-Null
   $inst = $s.CreateUpdateInstaller(); $inst.Updates = $one
   $r = $inst.Install()
-  Write-Output ("installed " + $u.Title + ": result code " + $r.ResultCode + ", reboot required: " + $r.RebootRequired)
+  $why = ""
+  if ($r.ResultCode -ne 2) { try { $why = ", error 0x{0:X8}" -f [int]$r.GetUpdateResult(0).HResult } catch {} }
+  Write-Output ("installed " + $u.Title + ": result code " + $r.ResultCode + ", reboot required: " + $r.RebootRequired + $why)
   if ($r.RebootRequired) { $reboot = $true }
   if ($r.ResultCode -ne 2) { $ok = $false }
 }
@@ -859,6 +862,7 @@ if (-not $ok) { exit 1 }`
 	if err := cmd.Start(); err != nil {
 		return res, err
 	}
+	started := time.Now()
 	var out bytes.Buffer
 	sc := bufio.NewScanner(stdout)
 	for sc.Scan() {
@@ -876,6 +880,14 @@ if (-not $ok) { exit 1 }`
 		default:
 			if title, ok := parseWindowsInstalled(line); ok {
 				res.Installed = append(res.Installed, title)
+			} else if title, code, ok := windowsFailure(line); ok {
+				res.Failed = append(res.Failed, title)
+				res.Notes = append(res.Notes, describeWindowsFailure(title, code))
+				if _, v := featureTarget(title); v != "" {
+					if d := setupDiagnosis(started); d != "" {
+						res.Notes = append(res.Notes, d)
+					}
+				}
 			}
 		}
 	}
@@ -1099,7 +1111,7 @@ func patchesStillPending(targeted []string, after []proto.PatchInfo) (needRestar
 // patch_status sensor.
 func (a *Agent) collectPatchesReported(ctx context.Context) ([]proto.PatchInfo, error) {
 	patches, err := collectPatches(ctx, a.nc, a.agentID)
-	st := proto.PatchStatus{OK: err == nil, CheckedAt: time.Now().UTC()}
+	st := proto.PatchStatus{OK: err == nil, CheckedAt: time.Now().UTC(), Holds: collectFeatureHolds()}
 	if err != nil {
 		st.Error = err.Error()
 		if len(st.Error) > 2000 {

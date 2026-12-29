@@ -65,7 +65,7 @@ const (
 
 	// imageCacheFormat changes when images should be read again because the
 	// agent recognises more in them.
-	imageCacheFormat = 1
+	imageCacheFormat = 2
 )
 
 // imageLimits bounds the reading of one image.
@@ -723,7 +723,10 @@ func (r *imageReader) addPackages(parse func([]byte, int) ([]pkgdb.Package, erro
 	}
 	got, err := parse(data, r.lim.Packages-len(r.packages))
 	for _, p := range got {
-		out := proto.SBOMImagePackage{Name: p.Name, Version: p.Version}
+		out := proto.SBOMImagePackage{Name: p.Name, Version: p.Version, Module: p.Module}
+		if p.Vendor != "" && !pkgdb.DistributionVendor(p.Vendor) {
+			out.Vendor = p.Vendor
+		}
 		if p.Source != p.Name || p.SourceVersion != p.Version {
 			out.Source, out.SourceVersion = p.Source, p.SourceVersion
 		}

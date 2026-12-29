@@ -15,6 +15,7 @@ import (
 
 	"github.com/shirou/gopsutil/v4/process"
 
+	"github.com/mustra-dev/mustra/internal/pkgdb"
 	"github.com/mustra-dev/mustra/internal/proto"
 )
 
@@ -235,8 +236,15 @@ func collectAppsLinux(ctx context.Context) ([]proto.InstalledApp, error) {
 		"-f=${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n").Output(); err == nil {
 		return parseDpkgApps(out), nil
 	}
-	if out, err := exec.CommandContext(ctx, "rpm", "-qa", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}\t%{INSTALLTIME}\n").Output(); err == nil {
-		return parseTabbedApps(out, rpmInstallDate), nil
+	if out, err := exec.CommandContext(ctx, "rpm", "-qa", "--qf", rpmAppsFormat+rpmModuleFormat).Output(); err == nil {
+		// An rpm that does not know module streams (SUSE's) says so for each
+		// package, prints nothing and still ends well.
+		if apps := parseRPMApps(out); len(apps) > 0 {
+			return apps, nil
+		}
+	}
+	if out, err := exec.CommandContext(ctx, "rpm", "-qa", "--qf", rpmAppsFormat+"\n").Output(); err == nil {
+		return parseRPMApps(out), nil
 	}
 	if apkPresent() {
 		return collectAppsAPK()
@@ -275,6 +283,44 @@ func parseDpkgApps(out []byte) []proto.InstalledApp {
 		}
 		if len(f) >= 5 {
 			app.Source, app.SourceVersion = f[3], f[4]
+		}
+		apps = append(apps, app)
+	}
+	return apps
+}
+
+// What rpm is asked about each package. The last field is only known to newer
+// ones.
+const (
+	rpmAppsFormat   = `%{NAME}\t%{VERSION}-%{RELEASE}\t%{INSTALLTIME}\t%{EPOCH}\t%{SOURCERPM}\t%{VENDOR}`
+	rpmModuleFormat = `\t%{MODULARITYLABEL}\n`
+)
+
+// parseRPMApps reads what rpm answers to rpmAppsFormat. Every package gets a
+// Source: that is how the server tells that epochs are reported.
+func parseRPMApps(out []byte) []proto.InstalledApp {
+	var apps []proto.InstalledApp
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		f := strings.Split(sc.Text(), "\t")
+		if len(f) < 6 || f[0] == "" || f[0] == "gpg-pubkey" { // a signing key kept as a package
+			continue
+		}
+		for i := range f {
+			if f[i] == "(none)" {
+				f[i] = ""
+			}
+		}
+		app := proto.InstalledApp{Name: f[0], Version: f[1], InstallDate: rpmInstallDate("", f[2]), Publisher: f[5]}
+		if f[3] != "0" {
+			app.Epoch = f[3]
+		}
+		if app.Source, app.SourceVersion = pkgdb.SourceRPM(f[4]); app.Source == "" {
+			app.Source, app.SourceVersion = app.Name, app.Version
+		}
+		if len(f) > 6 {
+			app.Module = pkgdb.ModuleStream(f[6])
 		}
 		apps = append(apps, app)
 	}

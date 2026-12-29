@@ -219,6 +219,12 @@ type InstalledApp struct {
 	// vulnerability scan then uses Name and Version.
 	Source        string `json:"source,omitempty"`
 	SourceVersion string `json:"source_version,omitempty"`
+	// Epoch and Module are an rpm package's, which Version does not have: an
+	// advisory's versions start with the epoch, and are about one module
+	// stream ("nodejs:20"). Empty without one, and from agents before 1.13.0,
+	// which send no Source for rpm packages either.
+	Epoch  string `json:"epoch,omitempty"`
+	Module string `json:"module,omitempty"`
 }
 
 // PatchInfo is one available (not yet applied) OS patch/update, one row of
@@ -442,6 +448,20 @@ type PatchStatus struct {
 	// FailingSince is when the checks started failing; the server fills
 	// it in from the previous status, so it survives agent restarts.
 	FailingSince *time.Time `json:"failing_since,omitempty"`
+	// Holds are the Windows versions Microsoft holds this device back from
+	// (safeguard holds). It is not offered them, so they are in no list of
+	// updates. Empty without one, and from agents before 1.13.0.
+	Holds []FeatureHold `json:"holds,omitempty"`
+}
+
+// FeatureHold is one safeguard hold: a known problem between a Windows
+// version and something in or on this device.
+type FeatureHold struct {
+	Version string `json:"version"` // "24H2"
+	// IDs are Microsoft's numbers for the problem, listed on the Windows
+	// release health page. Empty when Windows does not say.
+	IDs    []string `json:"ids,omitempty"`
+	Reason string   `json:"reason,omitempty"`
 }
 
 // HotpatchStatus is a Windows endpoint's standing for hotpatch updates:
@@ -623,6 +643,11 @@ type NetworkInterfaceInfo struct {
 	// Gateways are the routers this interface's default routes go through.
 	// Empty when it has none, and from agents that do not report them.
 	Gateways []GatewayInfo `json:"gateways,omitempty"`
+	// OnLink are the IPv6 networks of addresses that came without one, as a
+	// DHCPv6 lease does (/128): read from the routing table. Empty when every
+	// address names its network, and from agents before 1.13.0. An agent that
+	// reports one can also relay a wake on it.
+	OnLink []string `json:"on_link,omitempty"`
 }
 
 // GatewayInfo is one default gateway. MAC is what the endpoint's neighbour

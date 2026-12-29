@@ -20,6 +20,6 @@ var errMemoryUnsupported = errors.New("process memory collection is not supporte
 
 func memoryDumpSupported() error { return errMemoryUnsupported }
 
-func dumpProcessMemory(context.Context, int32, string, string, int64, *proto.EvidenceManifest) (string, error) {
+func dumpProcessMemory(context.Context, proto.EvidenceJob, string, *proto.EvidenceManifest) (string, error) {
 	return "", errMemoryUnsupported
 }

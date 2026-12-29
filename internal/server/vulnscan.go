@@ -1,9 +1,14 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,10 +20,9 @@ import (
 )
 
 // ecosystemForPlatform maps an agent's gopsutil-reported Platform to the
-// OSV ecosystem vocabulary. Anything not listed here (Windows, macOS,
-// RHEL-family) is skipped, not guessed at — OSV's OS-package coverage is
-// specifically Debian/Ubuntu/Alpine; claiming coverage beyond what's
-// actually there would be worse than just not scanning those hosts yet.
+// OSV ecosystem vocabulary, for the distributions whose packages an endpoint
+// is asked about by osvEcosystem. The rpm distributions and Wolfi are in
+// distro_sources.go; anything in neither is recorded as not matched.
 func ecosystemForPlatform(platform string) (string, bool) {
 	switch strings.ToLower(platform) {
 	case "ubuntu":
@@ -160,33 +164,96 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		// OS packages are on a platform OSV does not cover), so no level
 		// is stated for it.
 		sbomOnly bool
+		// source is where the host's own packages are looked up, and
+		// unmatched why they, or some, are not.
+		source    distroSource
+		unmatched string
 	}
 	var scannable []agentPkgs
 	// Advisories are filed by source package, so OSV is asked once per
 	// source package and version; each finding is then recorded against
 	// every installed package built from it, by the name the package
 	// manager uses, which is what a remediation patches.
-	type owner struct{ agentID, name, version, source string }
+	type owner struct {
+		agentID, name, version, source string
+		pkg                            *distroPackage // on an rpm or Wolfi host
+	}
 	pkgOwners := map[pkgKey][]owner{} // source package -> installed packages built from it
 	seenKey := map[pkgKey]bool{}
 	var uniqueQueries []osv.PackageQuery
+	var amazonKeys []pkgKey // answered by Amazon's own advisories
+	ask := func(k pkgKey) {
+		if seenKey[k] {
+			return
+		}
+		seenKey[k] = true
+		if k.ecosystem == amazonRelease {
+			amazonKeys = append(amazonKeys, k)
+			return
+		}
+		uniqueQueries = append(uniqueQueries, osv.PackageQuery{Ecosystem: k.ecosystem, Name: k.name, Version: k.version})
+	}
+	// Each release in use is probed once for whether anything covers it.
+	probes := map[int]string{} // position in uniqueQueries -> release asked about
+	probed := map[string]bool{}
+	probe := func(d distroSource) {
+		if probed[d.release] {
+			return
+		}
+		probed[d.release] = true
+		for _, q := range d.probes() {
+			probes[len(uniqueQueries)] = d.release
+			uniqueQueries = append(uniqueQueries, q)
+		}
+	}
+	running := map[string]string{}
+	if agents, err := s.store.ListAgents(ctx, s.staleAfter()); err == nil {
+		for _, a := range agents {
+			running[a.AgentID] = a.KernelVersion
+		}
+	}
 
 	for _, row := range rows {
-		ecosystem, ok := ecosystemForPlatform(row.Platform)
-		if !ok {
+		if !linuxHost(row.OS) {
 			continue
 		}
-		ecosystem = osvEcosystem(ecosystem, row.PlatformVersion)
 		var apps []proto.InstalledApp
 		if err := json.Unmarshal(row.Data, &apps); err != nil {
 			s.logger.Warn("skipping unparsable installed_apps row for vuln scan", "agent_id", row.AgentID, "error", err)
 			continue
 		}
+		source := distroSourceOf(row.Platform, row.PlatformVersion)
+		probe(source)
+		ecosystem, ok := ecosystemForPlatform(row.Platform)
+		if !ok {
+			ap := agentPkgs{agentID: row.AgentID, source: source}
+			switch {
+			case source.release == "":
+			case source.rpm && !slices.ContainsFunc(apps, func(a proto.InstalledApp) bool { return a.Source != "" }):
+				// Without epochs, openssl 1:3.0.7 would read as older than
+				// every fix there ever was.
+				ap.unmatched = "Its packages are not matched: that needs agent 1.13.0 or later on this distribution."
+			default:
+				var packages []distroPackage
+				if packages, ap.unmatched = distroPackages(source, apps); source.rpm {
+					packages = runningKernelOnly(packages, running[row.AgentID])
+				}
+				for _, p := range packages {
+					for _, k := range p.keys(source) {
+						pkgOwners[k] = append(pkgOwners[k], owner{agentID: row.AgentID, name: p.name, version: p.version, pkg: &p})
+						ask(k)
+					}
+				}
+			}
+			scannable = append(scannable, ap)
+			continue
+		}
+		ecosystem = osvEcosystem(ecosystem, row.PlatformVersion)
 		release := ""
 		if strings.EqualFold(row.Platform, "debian") || strings.EqualFold(row.Platform, "raspbian") {
 			release = debsec.ReleaseForVersion(row.PlatformVersion)
 		}
-		scannable = append(scannable, agentPkgs{agentID: row.AgentID, debRelease: release})
+		scannable = append(scannable, agentPkgs{agentID: row.AgentID, debRelease: release, source: source})
 		for _, app := range apps {
 			if app.Name == "" || app.Version == "" {
 				continue
@@ -197,10 +264,7 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 			src, srcVersion := scanSource(app)
 			k := pkgKey{ecosystem: ecosystem, name: src, version: srcVersion}
 			pkgOwners[k] = append(pkgOwners[k], owner{agentID: row.AgentID, name: app.Name, version: app.Version})
-			if !seenKey[k] {
-				seenKey[k] = true
-				uniqueQueries = append(uniqueQueries, osv.PackageQuery{Ecosystem: ecosystem, Name: src, Version: srcVersion})
-			}
+			ask(k)
 		}
 	}
 
@@ -249,10 +313,7 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		}
 		k := pkgKey{ecosystem: c.Ecosystem, name: c.Name, version: c.Version}
 		pkgOwners[k] = append(pkgOwners[k], owner{agentID: c.AgentID, name: c.Name, version: c.Version, source: vulnSourceSBOM})
-		if !seenKey[k] {
-			seenKey[k] = true
-			uniqueQueries = append(uniqueQueries, osv.PackageQuery{Ecosystem: c.Ecosystem, Name: c.Name, Version: c.Version})
-		}
+		ask(k)
 	}
 
 	// What is inside container images is looked up in the same pass, by the
@@ -263,26 +324,17 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		s.logger.Warn("listing container image contents for the vuln scan failed", "error", err)
 	}
 	lookups := make([]imageLookup, 0, len(contents))
-	probes := map[int]string{} // position in uniqueQueries -> release asked about
-	probed := map[string]bool{}
 	for _, c := range contents {
 		l := lookupImage(c)
 		lookups = append(lookups, l)
-		if l.release != "" && !probed[l.release] {
-			probed[l.release] = true
-			probes[len(uniqueQueries)] = l.release
-			uniqueQueries = append(uniqueQueries, releaseProbe(l.release))
-		}
+		probe(l.source)
 		for _, p := range l.packages {
-			if !seenKey[p.key] {
-				seenKey[p.key] = true
-				uniqueQueries = append(uniqueQueries, osv.PackageQuery{Ecosystem: p.key.ecosystem, Name: p.key.name, Version: p.key.version})
-			}
+			ask(p.key)
 		}
 	}
 
 	if len(scannable) == 0 && len(contents) == 0 {
-		s.logger.Info("vuln scan: no agents with usable installed_apps or SBOM data yet (needs a Debian/Ubuntu/Alpine host that's published the installed_apps sensor, or an SBOM scan)")
+		s.logger.Info("vuln scan: no agents with usable installed_apps or SBOM data yet (needs a Linux host that's published the installed_apps sensor, or an SBOM scan)")
 		return nil
 	}
 
@@ -295,66 +347,102 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 
 	// pkgName and pkgVersion are the installed package; srcName and
 	// srcVersion the source package Debian's tracker is keyed by.
-	type match struct{ pkgName, pkgVersion, srcName, srcVersion, vulnID, ecosystem, source string }
+	type match struct {
+		pkgName, pkgVersion, srcName, srcVersion, vulnID, ecosystem, source string
+		pkg                                                                 *distroPackage
+	}
 	agentMatches := map[string][]match{}
 	allVulnIDs := map[string]bool{}
 	idsByKey := map[pkgKey][]string{}
 	ubuntuIDs := map[string]bool{} // found on an Ubuntu host or image, so graded by Ubuntu's priority
 	covered := map[string]bool{}
 	hostVulnIDs := map[string]bool{}
-	for i, q := range uniqueQueries {
-		ids := matchResults[i]
-		if release, ok := probes[i]; ok {
-			covered[release] = len(ids) >= coveredReleaseFindings
-			continue
-		}
+	probeFindings := map[string]int{}
+	matched := func(k pkgKey, ids []string) {
 		if len(ids) == 0 {
-			continue
+			return
 		}
-		k := pkgKey{ecosystem: q.Ecosystem, name: q.Name, version: q.Version}
+		slices.Sort(ids) // so that oncePerFlaw keeps the same one every time
 		idsByKey[k] = ids
 		for _, vulnID := range ids {
 			allVulnIDs[vulnID] = true
-			if isUbuntu(q.Ecosystem) {
+			if isUbuntu(k.ecosystem) {
 				ubuntuIDs[vulnID] = true
 			}
 		}
 		for _, o := range pkgOwners[k] {
 			for _, vulnID := range ids {
-				hostVulnIDs[vulnID] = true
 				agentMatches[o.agentID] = append(agentMatches[o.agentID], match{pkgName: o.name, pkgVersion: o.version,
-					srcName: q.Name, srcVersion: q.Version, vulnID: vulnID, ecosystem: q.Ecosystem, source: o.source})
+					srcName: k.name, srcVersion: k.version, vulnID: vulnID, ecosystem: k.ecosystem, source: o.source, pkg: o.pkg})
 			}
+		}
+	}
+	for i, q := range uniqueQueries {
+		if release, ok := probes[i]; ok {
+			probeFindings[release] += len(matchResults[i])
+			covered[release] = probeFindings[release] >= coveredReleaseFindings
+			continue
+		}
+		matched(pkgKey{ecosystem: q.Ecosystem, name: q.Name, version: q.Version}, matchResults[i])
+	}
+	var amazonDetails map[string]store.VulnDetail
+	if probed[amazonRelease] {
+		var ids map[pkgKey][]string
+		ids, amazonDetails = s.amazonFindings(ctx, amazonKeys)
+		covered[amazonRelease] = s.alas.Loaded()
+		for _, k := range amazonKeys {
+			matched(k, ids[k])
 		}
 	}
 
 	idList := make([]string, 0, len(allVulnIDs))
 	for id := range allVulnIDs {
-		idList = append(idList, id)
+		if _, ok := amazonDetails[id]; !ok {
+			idList = append(idList, id)
+		}
 	}
-	cached, err := s.store.GetCachedVulnDetails(ctx, idList)
+	cached, err := s.vulnDetails(ctx, idList, ubuntuIDs)
 	if err != nil {
-		return fmt.Errorf("get cached vuln details: %w", err)
+		return err
 	}
-	var missing []string
-	for _, id := range idList {
-		// A detail cached before Ubuntu's priority was recorded is fetched
-		// again when an Ubuntu host needs it, and one with no summary (a
-		// Debian record cached before the summary fell back to its
-		// details) is fetched again to fill it in.
-		if d, ok := cached[id]; !ok || (ubuntuIDs[id] && d.UbuntuPriority == nil) || d.Summary == "" {
-			missing = append(missing, id)
+	if len(amazonDetails) > 0 {
+		if err := s.store.UpsertVulnDetails(ctx, slices.Collect(maps.Values(amazonDetails))); err != nil {
+			s.logger.Warn("storing Amazon's advisories failed", "error", err)
+		}
+		maps.Copy(cached, amazonDetails)
+	}
+
+	// Red Hat's main advisories also match a package that its extended-support
+	// stream has fixed, under a lower version.
+	needs := map[pkgKey]string{} // -> the major version
+	rhel := func(d distroSource, k pkgKey) {
+		if d.rhel != "" && len(idsByKey[k]) > 0 {
+			needs[k] = d.rhel
 		}
 	}
-	if len(missing) > 0 {
-		s.logger.Info("vuln scan: fetching details for newly-seen vulnerabilities", "count", len(missing))
-		fetched := s.fetchVulnDetails(ctx, missing)
-		if err := s.store.UpsertVulnDetails(ctx, fetched); err != nil {
-			s.logger.Warn("upsert vuln details failed", "error", err)
+	for _, ap := range scannable {
+		for _, m := range agentMatches[ap.agentID] {
+			if m.pkg != nil {
+				rhel(ap.source, pkgKey{m.ecosystem, m.srcName, m.srcVersion})
+			}
 		}
-		for _, d := range fetched {
-			cached[d.VulnID] = d
+	}
+	for _, l := range lookups {
+		for _, p := range l.packages {
+			if p.pkg != nil {
+				rhel(l.source, p.key)
+			}
 		}
+	}
+	streams, err := rhelStreamFixes(ctx, needs, func(ids []string) map[string]store.VulnDetail {
+		d, err := s.vulnDetails(ctx, ids, nil)
+		if err != nil {
+			s.logger.Warn("details of Red Hat's extended-support advisories", "error", err)
+		}
+		return d
+	})
+	if err != nil {
+		s.logger.Warn("Red Hat's extended-support streams could not be looked up; what they fixed shows as open until the next scan", "error", err)
 	}
 
 	// Replace every scanned agent's vulnerability set, including agents
@@ -364,6 +452,7 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 	for _, ap := range scannable {
 		matches := agentMatches[ap.agentID]
 		vulnRows := make([]store.AgentVulnerability, 0, len(matches))
+		seenRow := map[[3]string]bool{}
 		for _, m := range matches {
 			if m.source == vulnSourceSBOM {
 				// A library inside an application: neither Debian's nor
@@ -374,12 +463,32 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 				})
 				continue
 			}
+			if m.pkg != nil {
+				key := pkgKey{m.ecosystem, m.srcName, m.srcVersion}
+				fixed, ok := m.pkg.appliesTo(cached[m.vulnID], key)
+				// The same advisory is found under several repositories.
+				at := [3]string{m.pkgName, m.pkgVersion, oncePerFlaw(m.vulnID, cached[m.vulnID])}
+				if !ok || seenRow[at] || !covered[ap.source.release] {
+					continue
+				}
+				seenRow[at] = true
+				row := store.AgentVulnerability{AgentID: ap.agentID, PackageName: m.pkgName, PackageVersion: m.pkgVersion, VulnID: m.vulnID,
+					Severity: cached[m.vulnID].Severity, FixedVersion: fixed, SuppressedReason: streams.reason(key, cached[m.vulnID])}
+				if row.Suppressed = row.SuppressedReason != ""; row.Suppressed {
+					suppressed++
+				}
+				vulnRows = append(vulnRows, row)
+				continue
+			}
 			row := store.AgentVulnerability{AgentID: ap.agentID, PackageName: m.pkgName, PackageVersion: m.pkgVersion, VulnID: m.vulnID}
 			row.Severity, row.SuppressedReason = s.gradeOSFinding(cached[m.vulnID], m.vulnID, m.ecosystem, m.srcName, m.srcVersion, ap.debRelease)
 			if row.Suppressed = row.SuppressedReason != ""; row.Suppressed {
 				suppressed++
 			}
 			vulnRows = append(vulnRows, row)
+		}
+		for _, vr := range vulnRows {
+			hostVulnIDs[vr.VulnID] = true
 		}
 		if err := s.store.ReplaceAgentVulnerabilities(ctx, ap.agentID, vulnRows); err != nil {
 			s.logger.Warn("replace agent vulnerabilities failed", "agent_id", ap.agentID, "error", err)
@@ -392,7 +501,10 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		// those apart.
 		// Counted by vulnerability, not by row: one openssl advisory is one
 		// finding on this host, however many of its packages are installed.
-		st := store.VulnScanStatus{AgentID: ap.agentID}
+		st := store.VulnScanStatus{AgentID: ap.agentID, Unmatched: ap.unmatched}
+		if !covered[ap.source.release] {
+			st.Unmatched = uncoveredReason(ap.source)
+		}
 		rank := map[string]int{"low": 1, "medium": 2, "high": 3, "critical": 4}
 		found, actionable := map[string]bool{}, map[string]bool{}
 		for _, vr := range vulnRows {
@@ -411,7 +523,7 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		}
 	}
 
-	s.recordImageFindings(ctx, lookups, idsByKey, covered, cached)
+	s.recordImageFindings(ctx, lookups, idsByKey, covered, cached, streams)
 
 	if err := s.store.SetLastVulnScan(ctx, time.Now()); err != nil {
 		s.logger.Warn("set last vuln scan time failed", "error", err)
@@ -422,10 +534,141 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 	if err := s.announceNewVulnerabilities(ctx); err != nil {
 		s.logger.Warn("could not announce new vulnerabilities", "error", err)
 	}
+	if err := s.announceNewImageVulnerabilities(ctx); err != nil {
+		s.logger.Warn("could not announce new vulnerabilities in container images", "error", err)
+	}
 	s.emitCompleted("vuln_scan", "Vulnerability scan finished", "succeeded", "info",
 		fmt.Sprintf("%d endpoints scanned, %d distinct vulnerabilities.", len(scannable), len(hostVulnIDs)), "fleet", "/risk",
 		map[string]any{"endpoints": len(scannable), "vulnerabilities": len(hostVulnIDs)})
 	return nil
+}
+
+var bareCVERe = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]+$`)
+
+// linuxHost reports an endpoint whose packages are a Linux distribution's.
+func linuxHost(os string) bool { return os == "" || os == "linux" }
+
+// uncoveredReason says why nothing of a release's packages was matched.
+func uncoveredReason(d distroSource) string {
+	if d.amazon {
+		return "Its packages are not matched yet: Amazon's advisories could not be fetched."
+	}
+	return "Its packages are not matched: the vulnerability sources do not cover its distribution or release."
+}
+
+// vulnDetails returns what is known of each vulnerability, fetching what is
+// not cached. ubuntu are the ones that need Ubuntu's priority.
+func (s *Server) vulnDetails(ctx context.Context, ids []string, ubuntu map[string]bool) (map[string]store.VulnDetail, error) {
+	cached, err := s.store.GetCachedVulnDetails(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("get cached vuln details: %w", err)
+	}
+	var missing []string
+	for _, id := range ids {
+		// A detail cached before Ubuntu's priority was recorded is fetched
+		// again when an Ubuntu host needs it, and one with no summary (a
+		// Debian record cached before the summary fell back to its
+		// details) is fetched again to fill it in.
+		if d, ok := cached[id]; !ok || (ubuntu[id] && d.UbuntuPriority == nil) || d.Summary == "" {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		s.logger.Info("vuln scan: fetching details for newly-seen vulnerabilities", "count", len(missing))
+		fetched := s.fetchVulnDetails(ctx, missing)
+		incomplete := s.rateByCVEs(ctx, fetched)
+		if err := s.store.UpsertVulnDetails(ctx, slices.DeleteFunc(slices.Clone(fetched), func(d store.VulnDetail) bool { return incomplete[d.VulnID] })); err != nil {
+			s.logger.Warn("upsert vuln details failed", "error", err)
+		}
+		for _, d := range fetched {
+			cached[d.VulnID] = d
+		}
+	}
+	return cached, nil
+}
+
+// maxCVERatings bounds how many CVEs one round looks up to rate advisories;
+// the rest are rated by the next scans.
+const maxCVERatings = 5000
+
+const ubuntuCVE = "UBUNTU-"
+
+// rateByCVEs completes advisories that state no severity (SUSE's, some of
+// Wolfi's) or have no text (Wolfi's) from the CVEs they fix: the worst one's
+// severity. It returns the advisories it could not complete this time.
+func (s *Server) rateByCVEs(ctx context.Context, details []store.VulnDetail) map[string]bool {
+	need := func(d store.VulnDetail) bool {
+		return osv.DistributionAdvisory(d.VulnID) && len(d.CVEIDs) > 0 && (d.Severity == "" || d.Summary == "")
+	}
+	seen := map[string]bool{}
+	var cves []string
+	for _, d := range details {
+		if need(d) {
+			for _, cve := range d.CVEIDs {
+				if !seen[cve] {
+					seen[cve] = true
+					cves = append(cves, cve)
+				}
+			}
+		}
+	}
+	known, err := s.store.GetCachedVulnDetails(ctx, cves)
+	if err != nil {
+		s.logger.Warn("reading cached CVE ratings failed", "error", err)
+		known = map[string]store.VulnDetail{}
+	}
+	missing := slices.DeleteFunc(cves, func(cve string) bool { _, ok := known[cve]; return ok })
+	fetched := s.fetchVulnDetails(ctx, missing[:min(len(missing), maxCVERatings)])
+	// OSV has no record of a CVE it cannot tie to source code, and some give a
+	// rating only by CVSS 4. Ubuntu's records have what NVD and the CVE's
+	// issuer say.
+	var unrated []string
+	for _, d := range fetched {
+		if d.Severity == "" {
+			unrated = append(unrated, ubuntuCVE+d.VulnID)
+		}
+	}
+	rated := map[string]store.VulnDetail{}
+	for _, d := range s.fetchVulnDetails(ctx, unrated) {
+		rated[strings.TrimPrefix(d.VulnID, ubuntuCVE)] = d
+	}
+	for i := range fetched {
+		if r, ok := rated[fetched[i].VulnID]; ok {
+			fetched[i].Severity, fetched[i].CVSSScore = r.Severity, r.CVSSScore
+			fetched[i].Summary = cmp.Or(fetched[i].Summary, r.Summary)
+		}
+	}
+	if err := s.store.UpsertVulnDetails(ctx, fetched); err != nil {
+		s.logger.Warn("storing CVE ratings failed", "error", err)
+	}
+	for _, d := range fetched {
+		known[d.VulnID] = d
+	}
+	incomplete := map[string]bool{}
+	for i := range details {
+		d := &details[i]
+		if !need(*d) {
+			continue
+		}
+		rate := d.Severity == ""
+		for _, cve := range d.CVEIDs {
+			c, ok := known[cve]
+			if !ok {
+				incomplete[d.VulnID] = true
+				continue
+			}
+			if rate && c.Severity != "" && (d.Severity == "" || imageSeverityRank[c.Severity] < imageSeverityRank[d.Severity]) {
+				d.Severity, d.CVSSScore = c.Severity, c.CVSSScore
+			}
+			if d.Summary == "" {
+				d.Summary = c.Summary
+			}
+		}
+		if d.Summary == "" {
+			d.Summary = "See " + d.CVEIDs[0]
+		}
+	}
+	return incomplete
 }
 
 // gradeOSFinding is the severity of a finding on a distribution package and,
@@ -485,14 +728,26 @@ func (s *Server) fetchVulnDetails(ctx context.Context, ids []string) []store.Vul
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			d, err := osv.GetDetails(ctx, id)
+			if errors.Is(err, osv.ErrNotFound) && bareCVERe.MatchString(id) {
+				// A CVE that only an advisory names. Asking again would not
+				// bring a record.
+				d, err = &osv.Detail{ID: id, CVEIDs: []string{id}}, nil
+			}
+			if errors.Is(err, osv.ErrNotFound) && strings.HasPrefix(id, ubuntuCVE) {
+				return
+			}
 			if err != nil {
 				s.logger.Warn("fetch osv vuln details failed", "vuln_id", id, "error", err)
 				return
 			}
 			mu.Lock()
 			priority := d.UbuntuPriority
+			affected := make([]store.VulnAffected, 0, len(d.Affected))
+			for _, a := range d.Affected {
+				affected = append(affected, store.VulnAffected(a))
+			}
 			out = append(out, store.VulnDetail{VulnID: d.ID, Severity: d.Severity, CVSSScore: d.CVSSScore, Summary: d.Summary,
-				CVEIDs: d.CVEIDs, FixedVersions: d.FixedVersions, UbuntuPriority: &priority})
+				CVEIDs: d.CVEIDs, FixedVersions: d.FixedVersions, UbuntuPriority: &priority, Affected: affected})
 			mu.Unlock()
 		}(id)
 	}

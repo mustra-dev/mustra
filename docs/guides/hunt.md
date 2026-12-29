@@ -108,10 +108,18 @@ With agent 1.11.0 also:
 
 - loops: `for any of ($a*) : ( … )` and `for all i in (1..#a) : ( … )`, also over lists and over a module's arrays, such as `for any s in pe.sections : ( s.name == ".upx" )`;
 - other rules in a condition, by name or as `any of (Rule*)`. As in YARA, a `private` rule is not reported itself, and a rule matches only where every `global` rule in the same text matches too;
-- the modules `math` and `hash`, and `pe` and `elf` with the exceptions below;
+- the modules `math` and `hash`, `pe`, and `elf` with the exception below;
 - `defined`, decimal numbers, and comparing text with `==`, `contains`, `startswith`, `endswith`, `iequals`, `matches` and their case-insensitive forms.
 
-Refused, with the reason: other modules, `include`, `entrypoint` (use `pe.entry_point`), external variables, wide regular expressions, `#a in (…)` and percentages in `of`. In `pe`: signatures and certificates, the rich header and delayed imports. In `elf`: `telfhash` and `import_md5`. A rule that names one of these is refused at import, not evaluated as if the file had none.
+With agent 1.13.0 also:
+
+- who signed a Windows program: `pe.signatures` with its issuer, subject, serial, thumbprint and time stamps, `pe.number_of_signatures` and `pe.is_signed`;
+- how it was built: `pe.rich_signature`, and delayed imports (`pe.delayed_import_details`, `pe.imports(pe.IMPORT_DELAYED, …)`);
+- `elf.import_md5`.
+
+`pe.is_signed` and `verified` mean what they mean in YARA: the signature belongs to this file and was not changed. They do not say that Windows trusts the certificate, so check the issuer or thumbprint as well. Many of Windows' own files are signed in a separate catalog and have no signature of their own.
+
+Refused, with the reason: other modules, `include`, `entrypoint` (use `pe.entry_point`), external variables, wide regular expressions, `#a in (…)` and percentages in `of`. In `elf`: `telfhash`. A rule that names one of these is refused at import, not evaluated as if the file had none.
 
 An endpoint with an older agent scans with the rules it knows, and the scan says which were left out.
 
@@ -125,11 +133,11 @@ A Sigma rule is matched against each event as it arrives. Supported:
 - selections as maps, lists of maps and keyword lists, with `*` and `?` wildcards;
 - the modifiers `contains`, `startswith`, `endswith`, `all`, `re` (with `i`, `m`, `s`), `cased`, `base64`, `base64offset`, `wide`/`utf16…`, `windash`, `cidr`, `gt`, `gte`, `lt`, `lte` and `exists`;
 - conditions with `and`, `or`, `not`, parentheses, `1 of selection*`, `all of selection*`, `N of …` and `… of them`;
-- a number of events, as described next.
+- a number of events, and different events close together, as described next.
 
 Matching ignores case unless the rule says `|cased`.
 
-Refused, with the reason: `near` and the aggregations `sum`, `min`, `max` and `avg`, temporal correlations, `action: global` collections, `service`-only logsources (`auditd`, `sysmon`, `security` …), categories mustra does not collect, and fields its events do not carry. **What Sigma rules can read**, at the bottom of **Rules**, lists every supported field and where it comes from, for example:
+Refused, with the reason: `near` and the aggregations `sum`, `min`, `max` and `avg`, correlations of correlations, `action: global` collections, `service`-only logsources (`auditd`, `sysmon`, `security` …), categories mustra does not collect, and fields its events do not carry. **What Sigma rules can read**, at the bottom of **Rules**, lists every supported field and where it comes from, for example:
 
 | Sigma field | mustra field |
 | --- | --- |
@@ -187,10 +195,65 @@ level: high
 
 The rules a correlation names are not imported as rules of their own, unless it says `generate: true`.
 
+### Sigma rules that relate different events
+
+A correlation of type `temporal` fires when several rules match on one endpoint within a time span, and `temporal_ordered` when they do so in the order they are listed:
+
+```yaml
+title: Shell started by a web server
+name: webshell
+logsource:
+  category: process_creation
+detection:
+  selection:
+    ParentImage|endswith: [/nginx, /php-fpm, /httpd]
+    Image|endswith: [/sh, /bash]
+  condition: selection
+---
+title: Connection to an unusual port
+name: odd_port
+logsource:
+  category: network_connection
+detection:
+  selection:
+    Initiated: 'true'
+    DestinationPort: [4444, 1337, 9001]
+  condition: selection
+---
+title: Web server shell that connects out
+correlation:
+  type: temporal
+  rules: [webshell, odd_port]
+  group-by: [User]
+  timespan: 5m
+level: high
+```
+
+The finding lists when each rule matched. With `temporal`, `condition: {gte: 2}` is enough when any two of a longer list should do.
+
+Where the same thing has a different name in each rule's events, give it an alias and group by that:
+
+```yaml
+  group-by: [program]
+  aliases:
+    program:
+      dropper: Image
+      child: ParentImage
+```
+
+- An event without a value for a `group-by` field is left out: it cannot be told whose it is.
+- `Image` is a full path in process events, but usually only a name in network and DNS events, so grouping by it across the two finds nothing. `User` works for both.
+- Network connections, and processes on Windows and macOS, are read every few seconds, so their times are that exact. Use `temporal_ordered` for steps that are further apart than that.
+- For `temporal_ordered` one event is never two steps in a row. For `temporal`, one event that matches two of the rules counts for both.
+
+### How events are counted
+
+This applies to all rules that wait for more than one event.
+
 - **Each endpoint is counted by itself.** `by ComputerName` is accepted and changes nothing. A count across endpoints is not possible.
 - Only "more than" and "at least" are supported (`>`, `>=`, `gt`, `gte`), up to 5,000 events in at most 7 days.
 - Events count by when they happened, not when they arrived, so an endpoint that was offline is counted correctly when it reports. An event that arrives twice counts once.
-- When the number is reached, the finding says how many, in what time and for which values, and the count starts over with new events.
+- When a rule has what it waits for, the finding says how many, in what time and for which values, and the rule starts over with new events.
 - Counts survive a server restart. If the server is killed, up to the last minute of counting is lost. Editing a rule's text, or disabling it, starts its count again.
 - Memory is limited: 20,000 events for one rule and 400,000 for all. Beyond that the values that have been quiet longest are forgotten, and the server log says so. Make a very common selection narrower rather than counting it.
 
@@ -318,7 +381,9 @@ A tool an endpoint does not have is listed as left out; it does not fail the bun
 ### Limits
 
 - The endpoint needs an agent newer than 1.7.2, enrolled with its own credential (not the legacy shared one). An older agent answers that it does not know the command.
-- A Linux memory dump is read while the process runs, so it is not a single instant, and it has no thread registers. It covers the process's writable and anonymous memory. Read-only mappings of files (libraries, the program's code) are listed but not copied, because they are on disk. Reading another process's memory needs the agent to run as root and a ptrace policy that allows it.
+- A Linux memory dump is read while the process runs, so it is not a single instant. It covers the process's writable and anonymous memory, and pages of files that it changed in memory, such as patched code. Other read-only mappings of files (libraries, the program's code) are listed but not copied, because they are on disk.
+- Tick **With thread registers** to get a backtrace of every thread from a Linux dump in a debugger (`gdb /path/to/program file.core`). The process is stopped while the registers and the stacks in use are read, usually for a few milliseconds and at most about two seconds, and the dump says for how long. A program that does not expect to be interrupted can misbehave, so leave it off for one that must not be disturbed. Needs agent 1.13.0; the dump of an older agent says that it has none.
+- Reading another process's memory needs the agent to run as root and a ptrace policy that allows it.
 - On Windows, protected processes (for example LSASS with RunAsPPL) cannot be opened, and Microsoft Defender's rule that blocks credential stealing from LSASS stops a dump of LSASS.
 - A collection that makes no progress for 6 hours is marked failed as **no response**.
 - One collection runs at a time on each endpoint; others wait their turn.

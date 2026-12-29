@@ -87,7 +87,7 @@ A card with no IPv4 network is woken over IPv6: the relay sends the packet to ev
 
 ## Limits
 
-- On IPv6-only networks, both endpoints must report the network itself, such as a /64. One that has only a DHCPv6 address, reported as a /128, or only a link-local address cannot be matched. The server fallback is IPv4 only.
+- On IPv6-only networks, the server must know which network each endpoint is on. A DHCPv6 address comes without one (/128); agents from 1.13.0 read it from the routing table, older ones cannot be matched then. Neither can an endpoint with only a link-local address, or one whose router does not announce the network as on-link. The server fallback is IPv4 only.
 - A machine on a network with no other managed endpoint cannot be woken unless the server fallback reaches it.
 - Endpoints in inventory-and-patching mode can relay: sending a magic packet runs no code.
 - Waking needs the **Wake endpoints** permission (`endpoints.wake`). Every wake request is recorded in the audit log before anything is sent. Changing the server setting needs **Manage settings**.
