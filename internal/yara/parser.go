@@ -403,22 +403,25 @@ func (p *parser) parseXorRange(sd *stringDef) {
 		return
 	}
 	p.take()
-	lo := p.expect(tInt, "")
-	hi := lo
+	first := p.expect(tInt, "")
+	last := first
 	if p.is(tPunct, "-") {
 		p.take()
-		hi = p.expect(tInt, "")
+		last = p.expect(tInt, "")
 	}
 	p.expect(tPunct, ")")
-	switch {
-	case lo.val < 0 || lo.val > 255:
-		p.fail(lo, "an xor key is a byte, 0 to 255; found %d", lo.val)
-	case hi.val < 0 || hi.val > 255:
-		p.fail(hi, "an xor key is a byte, 0 to 255; found %d", hi.val)
-	case lo.val > hi.val:
-		p.fail(lo, "the xor range starts above its end")
+	sd.xorMin, sd.xorMax = p.xorKey(first), p.xorKey(last)
+	if sd.xorMin > sd.xorMax {
+		p.fail(first, "the xor range starts above its end")
 	}
-	sd.xorMin, sd.xorMax = byte(lo.val), byte(hi.val)
+}
+
+func (p *parser) xorKey(t token) byte {
+	if t.val < 0 || t.val > 255 {
+		p.fail(t, "an xor key is a byte, 0 to 255; found %d", t.val)
+		return 0
+	}
+	return byte(t.val)
 }
 
 // parseAlphabet reads the ("...") that may follow base64 and base64wide.
