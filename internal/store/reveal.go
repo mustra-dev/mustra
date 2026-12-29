@@ -395,6 +395,17 @@ func (s *Store) RevealSummary(ctx context.Context) (RevealSummary, error) {
 	return out, nil
 }
 
+// PurgeOrphanedRevealMatches drops the findings of endpoints that are gone.
+// reveal_matches has no reference to agents, so removing a retired endpoint
+// left its findings, snippets included, counted and listed for good.
+func (s *Store) PurgeOrphanedRevealMatches(ctx context.Context) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM reveal_matches m WHERE NOT EXISTS (SELECT 1 FROM agents a WHERE a.agent_id = m.agent_id)`)
+	if err != nil {
+		return 0, fmt.Errorf("purge reveal findings of deleted endpoints: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // PurgeQuickSearches drops ad-hoc searches older than a day, with their
 // results: they were a question, not a policy.
 func (s *Store) PurgeQuickSearches(ctx context.Context, olderThan time.Duration) (int64, error) {

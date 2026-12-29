@@ -21,7 +21,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Match packages of the distributions left out so far, which are marked as not matched: Amazon Linux 2 (support ended 2026-06-30, and its advisories are spread over dozens of repositories) and CentOS Stream (publishes no advisories; nothing states fixed versions for its own builds). Packages of other vendors (Docker, Microsoft, …) are named but not matched.
 - [ ] Run a live scan on real Windows and macOS endpoints (default roots, background priority, the network-drive check); only Linux was exercised end to end.
 - [ ] Check on real Windows and macOS endpoints that the copies the operating system manages are recognised (TrustedInstaller's files, the sealed system volume).
-- [ ] An application with two vulnerable versions of one library on an endpoint has the vulnerability recorded for one of them only: `agent_vulnerabilities` is keyed without the version, so the other version looks clean on its page. Needs the version in the primary key, with a guarded migration.
 
 ## AI clients (MCP)
 
@@ -70,6 +69,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Entra ID / Intune: verified against a simulated Microsoft Graph only; check against a real tenant (paging sizes, throttling 429 + Retry-After, Intune devices without an Entra device ID).
 - [ ] Warranty lookup from vendor APIs (Dell TechDirect, Lenovo, HP) instead of a hand-entered warranty end; needs per-vendor API keys.
 - [ ] Interactive Slack/Teams buttons that decide in the chat itself (needs a registered app and a signed callback endpoint); today's buttons open /approve.
+- [ ] Send a deployment's or playbook run's final status in scheduled exports: a run is exported once, when it starts, so one exported while it runs stays "running" at the destination.
 - [ ] Verify the Rubrik Security Cloud provider against a live account (it follows Rubrik's documentation and passes against a stand-in server).
 
 ## Hardening

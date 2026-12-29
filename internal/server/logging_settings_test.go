@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -448,8 +449,8 @@ func TestUpdateLoggingAgainstStore(t *testing.T) {
 }
 
 // On start the stored forwarding is restored; a target that cannot be
-// reached is shown as off with the target it was meant to reach. Opt-in,
-// like the test above.
+// reached yet stays on, and is tried again as events arrive. Opt-in, like
+// the test above.
 func TestLoadLoggingSettingsRestoresForwarding(t *testing.T) {
 	dsn := os.Getenv("MUSTRA_TEST_DEPLOY_DSN")
 	if dsn == "" {
@@ -488,12 +489,16 @@ func TestLoadLoggingSettingsRestoresForwarding(t *testing.T) {
 	s = quietServer()
 	s.store = st
 	s.loadLoggingSettings(ctx)
-	if got := getLogging(t, s); got.Enabled || got.Target != refused || got.Format != "json" {
-		t.Errorf("forwarding restored to an unreachable target = %+v, want off with that target", got)
+	if got := getLogging(t, s); !got.Enabled || got.Target != refused || got.Format != "json" {
+		t.Errorf("forwarding restored to an unreachable target = %+v, want on with that target", got)
 	}
 	if currentConn(s) != nil {
 		t.Error("connected to an unreachable target")
 	}
+	up := newCollector(t)
+	s.syslog.dial = func(network, _ string) (net.Conn, error) { return net.Dial(network, up.ln.Addr().String()) }
+	s.forwardSyslog(auditEvent{Action: "after.start"}, "")
+	up.expect(t, "after.start")
 }
 
 func startForwarding(t *testing.T, s *Server, target string) {
@@ -512,4 +517,32 @@ func TestSyslogFallbackStaysValidJSON(t *testing.T) {
 	if i < 0 || !json.Valid([]byte(line[i:])) {
 		t.Fatalf("not valid JSON: %q", line)
 	}
+}
+
+// A collector that was away for longer than one attempt gets events again
+// once it answers, without anybody saving the settings.
+func TestSyslogForwardingRecovers(t *testing.T) {
+	s := quietServer()
+	c := newCollector(t)
+	startForwarding(t, s, c.target())
+	wait(t, c.accepted, "the first connection")
+
+	dials := make(chan struct{}, 8)
+	s.syslog.dial = func(string, string) (net.Conn, error) {
+		dials <- struct{}{}
+		return nil, errors.New("refused")
+	}
+	currentConn(s).Close()
+	s.forwardSyslog(auditEvent{Action: "while.down"}, "")
+	wait(t, dials, "the attempt after a failed write")
+	// Events in the meantime neither dial again nor wait.
+	s.forwardSyslog(auditEvent{Action: "still.down"}, "")
+	quiet(t, dials, "a second attempt right away")
+
+	s.syslog.mu.Lock()
+	s.syslog.dial = nil
+	s.syslog.retryAt = time.Now().Add(-time.Second)
+	s.syslog.mu.Unlock()
+	s.forwardSyslog(auditEvent{Action: "back.up"}, "")
+	c.expect(t, "back.up")
 }

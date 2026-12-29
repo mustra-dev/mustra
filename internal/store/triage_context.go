@@ -64,9 +64,10 @@ ORDER BY CASE r.state WHEN 'failing' THEN 0 WHEN 'failed' THEN 1 WHEN 'drifted' 
 }
 
 // EndpointVulnerabilityCounts counts an endpoint's vulnerability findings
-// by severity.
+// by severity, as the Risk page does: without those the distribution ruled
+// out, and once for a package with several vulnerable versions.
 func (s *Store) EndpointVulnerabilityCounts(ctx context.Context, agentID string) ([]StateCount, error) {
-	c, err := s.stateCounts(ctx, `SELECT severity, count(*) FROM agent_vulnerabilities WHERE agent_id = $1 GROUP BY severity ORDER BY severity`, agentID)
+	c, err := s.stateCounts(ctx, `SELECT severity, count(DISTINCT (package_name, vuln_id)) FROM agent_vulnerabilities WHERE agent_id = $1 AND NOT suppressed GROUP BY severity ORDER BY severity`, agentID)
 	if err != nil {
 		return nil, fmt.Errorf("vulnerability counts: %w", err)
 	}

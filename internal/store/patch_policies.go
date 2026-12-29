@@ -145,9 +145,12 @@ func (s *Store) ListPatchObservations(ctx context.Context) (map[PatchObservation
 
 // PurgePatchObservations forgets patches nobody has reported for a while,
 // so the table tracks what is pending rather than everything that ever was.
-func (s *Store) PurgePatchObservations(ctx context.Context, olderThan time.Duration) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM patch_observations WHERE last_seen < now() - $1::interval`, olderThan.String())
-	return err
+func (s *Store) PurgePatchObservations(ctx context.Context, before time.Time) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM patch_observations WHERE last_seen < $1`, before)
+	if err != nil {
+		return 0, fmt.Errorf("purge patch observations: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 // --- action status transitions used by the patch taxonomy ---

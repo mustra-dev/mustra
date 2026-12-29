@@ -917,6 +917,11 @@ func (s *Server) revealSchedulerLoop(ctx context.Context) {
 			if n, err := s.store.PurgeQuickSearches(ctx, 24*time.Hour); err == nil && n > 0 {
 				s.logger.Info("reveal: retired quick searches", "count", n)
 			}
+			if n, err := s.store.PurgeOrphanedRevealMatches(ctx); err != nil {
+				s.logger.Warn("reveal: forgetting deleted endpoints' findings failed", "error", err)
+			} else if n > 0 {
+				s.logger.Info("reveal: forgot deleted endpoints' findings", "count", n)
+			}
 			if err := s.forgetRevealIndexes(ctx); err != nil {
 				s.logger.Warn("reveal: removing the index of endpoints no longer covered failed", "error", err)
 			}

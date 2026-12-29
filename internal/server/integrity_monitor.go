@@ -391,10 +391,15 @@ func (s *Server) labelMatches(ctx context.Context, l compiledLabel, agentID, pat
 			}
 		}
 		t := at.In(loc)
+		day, sm, em := t.Weekday(), hhmm(c.Start), hhmm(c.End)
+		mins := t.Hour()*60 + t.Minute()
+		if sm >= 0 && em >= 0 && sm > em && mins < em {
+			day = (day + 6) % 7 // past midnight: the window opened the day before
+		}
 		if len(c.Weekdays) > 0 {
 			ok := false
 			for _, d := range c.Weekdays {
-				if int(t.Weekday()) == d {
+				if int(day) == d {
 					ok = true
 				}
 			}
@@ -403,8 +408,6 @@ func (s *Server) labelMatches(ctx context.Context, l compiledLabel, agentID, pat
 			}
 		}
 		if c.Start != "" && c.End != "" {
-			mins := t.Hour()*60 + t.Minute()
-			sm, em := hhmm(c.Start), hhmm(c.End)
 			if sm >= 0 && em >= 0 {
 				if sm <= em {
 					if mins < sm || mins >= em {

@@ -856,7 +856,8 @@ which need the 0.49.0 agent.
 
 **Labels** are rules evaluated as a change or event is recorded: path
 prefix, suffix or substring; kind; computer group; weekday and time window
-in a timezone; or "during an open maintenance window" — the change-window
+in a timezone (a window that crosses midnight belongs to the day it
+started); or "during an open maintenance window" — the change-window
 rule. Every matching label tags the change; a label marked *expected*
 classifies it as change that needs no investigation, the way a deployment
 mustra ran already does. What a rule cannot see is *who* made the change:

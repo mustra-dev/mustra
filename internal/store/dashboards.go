@@ -214,18 +214,20 @@ func (s *Store) UpsertDashboardAlert(ctx context.Context, a DashboardAlert) erro
 	return nil
 }
 
-// SetAlertState records the outcome of one evaluation.
-// SetAlertState records an evaluation and returns the state it replaced.
+// SetAlertState records an evaluation and returns the last one before it that
+// had an answer. One that failed says nothing about the condition: returning
+// "error" would announce a standing alert again, or never say it cleared.
 // The old row is read under its lock, so when two evaluations run at once
 // (the Guide's loop and one started by a save) only one of them sees the
 // change from ok to triggered, and the alert is announced once.
 func (s *Store) SetAlertState(ctx context.Context, id string, value *float64, state, detail string) (string, error) {
 	var prev string
 	err := s.pool.QueryRow(ctx, `UPDATE dashboard_alerts a
-		SET last_value = $2, last_state = $3, last_detail = $4, last_evaluated = now()
-		FROM (SELECT id, last_state FROM dashboard_alerts WHERE id = $1 FOR UPDATE) old
+		SET last_value = $2, last_state = $3, last_detail = $4, last_evaluated = now(),
+			settled_state = CASE WHEN $3 = 'error' THEN a.settled_state ELSE $3 END
+		FROM (SELECT id, settled_state FROM dashboard_alerts WHERE id = $1 FOR UPDATE) old
 		WHERE a.id = old.id
-		RETURNING old.last_state`, id, value, state, detail).Scan(&prev)
+		RETURNING old.settled_state`, id, value, state, detail).Scan(&prev)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil // deleted meanwhile
 	}

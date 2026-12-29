@@ -63,7 +63,7 @@ type riskSummaryResponse struct {
 }
 
 func (s *Server) handleRiskSummary(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.store.ListAllAgentVulnerabilities(r.Context())
+	rows, err := s.store.ListAgentFindings(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

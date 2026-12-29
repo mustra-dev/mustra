@@ -4,6 +4,38 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+Server only: agents stay on 1.18.0. `nats.conf` does not change. The database changes itself when the server starts; going
+back to 1.24.0 afterwards needs the backup from before the update, because its vulnerability scan cannot write to the
+changed table.
+
+### Fixed
+- **Two vulnerable versions of one library on an endpoint are both recorded.** Only one was, so the other version looked
+  clean on its page in the software bill of materials. The Risk page, reports, alerts and AI clients still count one
+  finding, and name both versions. The second version appears after the next vulnerability scan.
+- **A dashboard alert or highlight on a small slice works.** A chart draws its largest slices and folds the rest into
+  "Other", and a label in there counted as 0, so an alert on it never fired.
+- **A dashboard alert is announced once, also when an evaluation fails in between.** After a failed one it was announced
+  again, or never reported as cleared.
+- **Forwarding the audit log to syslog recovers by itself.** When the collector was away for longer than one attempt, or
+  did not answer while the server started, nothing was sent until somebody saved the settings again. The server now
+  tries again as events arrive, at most every 30 seconds. Events from while it was away are not sent later; they stay
+  in the audit log.
+- **An integrity label with weekdays and a time window past midnight covers the right night.** Friday 22:00 to 06:00
+  missed Saturday 02:00 and matched Friday 02:00 instead.
+- **Schedules and windows in Irish time that do not observe daylight saving time run at the right hour.** They ran an
+  hour early.
+- **Old notifications are removed after 90 days**, and patches no endpoint has reported for 400 days are forgotten.
+  Neither was ever cleaned up.
+- **Reveal forgets an endpoint you delete.** Its findings, with their snippets, stayed in the lists and the totals.
+- **Tables sort versions, addresses and mixed columns correctly.** 1.21.0 came before 1.9.0, and a column with numbers
+  and "—" was in no order at all. Empty cells now come last in both directions.
+- **Report sections and dashboard tables without chosen columns show what they are about.** Compliance had no check name
+  and no state, Enforce had no setting, patches had no severity, and endpoints with custom attributes could lack their
+  name.
+- **An incident's context counts vulnerabilities as the Risk page does**, without those the distribution ruled out.
+
 ## 1.24.0 — 2026-12-29
 
 Server 1.24.0 and agents 1.18.0. Update the server first, then agents when it suits you: only signed-in users on

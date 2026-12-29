@@ -209,11 +209,13 @@ func (s *Server) loadLoggingSettings(ctx context.Context) {
 	defer s.syslog.edit.Unlock()
 	change, err := s.syslog.prepare(cfg)
 	if err != nil {
-		// Shown as off with the stored target, so the console says what
-		// it was meant to reach; saving it again retries.
-		s.logger.Warn("restoring log forwarding failed", "target", target, "error", err)
-		cfg.Enabled = false
-		change, _ = s.syslog.prepare(cfg)
+		// Kept on without a connection: after a power cut the collector is
+		// often the slower of the two to start, and events retry it.
+		s.logger.Warn("the log forwarding target does not answer yet; it is tried again as events arrive", "target", target, "error", err)
+		off := cfg
+		off.Enabled = false
+		change, _ = s.syslog.prepare(off)
+		change.cfg.Enabled = true
 	} else if cfg.Enabled {
 		s.logger.Info("log forwarding restored", "target", target, "format", format)
 	}

@@ -63,3 +63,23 @@ func TestThresholds(t *testing.T) {
 	}
 	_ = time.Now
 }
+
+// A table for which nobody picked columns shows what its source is for.
+func TestDefaultColumnsAnswerTheQuestion(t *testing.T) {
+	for source, want := range map[string]struct{ row, cols []string }{
+		"compliance": {[]string{"agent_id", "check_id", "checked_at", "detail", "hostname", "policy_id", "severity", "state", "title"}, []string{"hostname", "title", "state"}},
+		"enforce":    {[]string{"agent_id", "checked_at", "consecutive_failures", "detail", "hostname", "policy_id", "remediation_count", "setting", "severity", "state"}, []string{"hostname", "setting", "state"}},
+		"endpoints":  {[]string{"agent_id", "agent_version", "arch", "attr_a", "attr_b", "attr_c", "hostname", "os"}, []string{"hostname", "os"}},
+	} {
+		row := map[string]any{}
+		for _, c := range want.row {
+			row[c] = "x"
+		}
+		got := defaultReportColumns(source, []map[string]any{row})
+		for _, c := range want.cols {
+			if !containsString(got, c) {
+				t.Errorf("%s shows %v, without %s", source, got, c)
+			}
+		}
+	}
+}

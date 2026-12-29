@@ -209,7 +209,7 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 		return rows, nil, nil
 
 	case sourceFindings:
-		vulns, err := s.store.ListAllAgentVulnerabilities(ctx)
+		vulns, err := s.store.ListAgentFindings(ctx)
 		if err != nil {
 			return nil, nil, err
 		}

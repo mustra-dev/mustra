@@ -109,6 +109,20 @@ func (w Window) location() (*time.Location, error) {
 // StandardTime is loc pinned to its standard (non-daylight) offset.
 func StandardTime(loc *time.Location) *time.Location {
 	year := time.Now().Year()
+	jan := time.Date(year, time.January, 1, 12, 0, 0, 0, loc)
+	jul := time.Date(year, time.July, 1, 12, 0, 0, 0, loc)
+	if jan.IsDST() != jul.IsDST() {
+		// The lower offset rather than the one not marked as daylight time:
+		// Ireland's summer time is its standard time by law, and the time
+		// zone database marks its winter instead.
+		_, a := jan.Zone()
+		_, b := jul.Zone()
+		if b < a {
+			jan = jul
+		}
+		name, off := jan.Zone()
+		return time.FixedZone(name, off)
+	}
 	for _, m := range []time.Month{time.January, time.July} {
 		t := time.Date(year, m, 1, 12, 0, 0, 0, loc)
 		if !t.IsDST() {

@@ -84,6 +84,11 @@ type panelData struct {
 	Width     int             `json:"width"`
 	Source    json.RawMessage `json:"-"`
 
+	// Every slice and bar, when the chart draws only the largest: what a
+	// threshold on a label reads.
+	allSeries []seriesPoint
+	allBars   []stackedBar
+
 	// The three below travel with the evaluated panel so the console can
 	// link a mark to the rows behind it — a slice labelled "linux" becomes
 	// a query for the endpoints that make it up. Without them the panel is
@@ -240,13 +245,17 @@ func (s *Server) evaluatePanel(ctx context.Context, dashboardID string, p dashbo
 		for _, a := range aggregate(rows, p.GroupBy) {
 			d.Series = append(d.Series, newSeriesPoint(p.GroupBy, a.Label, a.Count, a.Share))
 		}
-		d.Series = foldSeries(d.Series, 8, d.Total)
+		d.allSeries, d.Series = d.Series, foldSeries(d.Series, 8, d.Total)
 	case "stacked":
-		d.Stacked = stack(rows, p.GroupBy, p.SeriesBy)
+		d.allBars = stack(rows, p.GroupBy, p.SeriesBy)
+		d.Stacked = d.allBars[:min(len(d.allBars), 12)]
 	case "table":
 		cols := p.Columns
 		if len(cols) == 0 {
 			cols = firstColumns(rows, 5)
+			if named := sourceColumns[exportSource(p.Source)]; named != nil && len(rows) > 0 {
+				cols = named[:5]
+			}
 		}
 		d.Columns = cols
 		limit := sectionLimit(p.reportSection)
@@ -350,9 +359,6 @@ func stack(rows []map[string]any, by, seriesBy string) []stackedBar {
 		}
 		return out[i].Label < out[j].Label
 	})
-	if len(out) > 12 {
-		out = out[:12]
-	}
 	return out
 }
 
@@ -398,26 +404,7 @@ func (s *Server) rowsInGroups(ctx context.Context, rows []map[string]any, groupI
 
 // thresholdHolds evaluates a threshold against evaluated panel data.
 func thresholdHolds(t panelThreshold, d panelData) bool {
-	v := float64(d.Count)
-	if t.Label != "" {
-		v = 0
-		for _, sp := range d.Series {
-			if strings.EqualFold(sp.Label, t.Label) {
-				if t.Percent {
-					v = sp.Share
-				} else {
-					v = float64(sp.Value)
-				}
-			}
-		}
-		for _, b := range d.Stacked {
-			for _, sp := range b.Parts {
-				if strings.EqualFold(sp.Label, t.Label) {
-					v += float64(sp.Value)
-				}
-			}
-		}
-	}
+	v := thresholdValue(t, d)
 	switch t.Op {
 	case "gt":
 		return v > t.Value
@@ -441,7 +428,8 @@ func thresholdValue(t panelThreshold, d panelData) float64 {
 	if t.Label == "" {
 		return float64(d.Count)
 	}
-	for _, sp := range d.Series {
+	// All of them first, then what is drawn, which alone has "Other".
+	for _, sp := range append(d.allSeries[:len(d.allSeries):len(d.allSeries)], d.Series...) {
 		if strings.EqualFold(sp.Label, t.Label) {
 			if t.Percent {
 				return sp.Share
@@ -449,8 +437,12 @@ func thresholdValue(t panelThreshold, d panelData) float64 {
 			return float64(sp.Value)
 		}
 	}
+	bars := d.allBars
+	if bars == nil {
+		bars = d.Stacked
+	}
 	v := 0.0
-	for _, b := range d.Stacked {
+	for _, b := range bars {
 		for _, sp := range b.Parts {
 			if strings.EqualFold(sp.Label, t.Label) {
 				v += float64(sp.Value)

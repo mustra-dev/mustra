@@ -3497,46 +3497,38 @@ function initDataTable(table, opts) {
   // sorting look like a no-op. Only a string that is ENTIRELY one number
   // (optionally comma-grouped, optionally a trailing %) counts as numeric.
   const plainNumberPattern = /^-?[\d,]+(\.\d+)?%?$/;
-  // Four dot-separated 1-3 digit octets, optionally followed by more
-  // comma-joined addresses (the Endpoints table's IPs column) — sorted by
-  // the first address as a proper 32-bit integer, not lexicographically
-  // (which would put "10.0.0.10" before "10.0.0.3").
-  const ipv4Pattern = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})/;
+  // A column of versions or addresses is compared part by part, so 1.9.0
+  // comes before 1.21.0 and 10.0.0.3 before 10.0.0.10.
+  const dottedPattern = /^v?\d+(\.\d+){2,}/i;
+  const parts = new Intl.Collator(undefined, { numeric: true });
 
-  function numericKeyFor(t) {
-    const ip = t.match(ipv4Pattern);
-    if (ip) {
-      return ((+ip[1]) * 16777216) + ((+ip[2]) * 65536) + ((+ip[3]) * 256) + (+ip[4]);
-    }
-    if (plainNumberPattern.test(t)) {
-      return parseFloat(t.replace(/,/g, ""));
-    }
-    return null;
-  }
-
-  function sortValue(row, colIdx) {
+  function sortText(row, colIdx) {
     const td = row.cells[colIdx];
     if (!td) return "";
-    if (td.dataset.sort !== undefined) {
-      const raw = td.dataset.sort;
-      const n = numericKeyFor(raw.trim());
-      return n === null ? raw.toLowerCase() : n;
-    }
-    const t = td.textContent.trim();
-    const n = numericKeyFor(t);
-    return n === null ? t.toLowerCase() : n;
+    return (td.dataset.sort !== undefined ? td.dataset.sort : td.textContent).trim();
+  }
+
+  // Compares two cells' texts. Numbers come before other text, so a column
+  // that also holds "unknown" has one order; blanks are last either way.
+  function cellComparator(texts, dir) {
+    const dotted = texts.some(t => dottedPattern.test(t));
+    const blank = t => t === "" || t === "—" || t === "-";
+    const number = t => !dotted && plainNumberPattern.test(t);
+    return (a, b) => {
+      if (blank(a) || blank(b)) return blank(a) - blank(b);
+      if (number(a) !== number(b)) return (number(b) - number(a)) * dir;
+      if (number(a)) return (parseFloat(a.replace(/,/g, "")) - parseFloat(b.replace(/,/g, ""))) * dir;
+      return parts.compare(a, b) * dir;
+    };
   }
 
   function applySort() {
     if (state.sortCol === null) return;
     const tbody = table.tBodies[0];
-    const rows = dataRows();
-    rows.sort((a, b) => {
-      const av = sortValue(a, state.sortCol), bv = sortValue(b, state.sortCol);
-      if (av < bv) return -1 * state.sortDir;
-      if (av > bv) return 1 * state.sortDir;
-      return 0;
-    });
+    const keyed = dataRows().map(row => ({ row, text: sortText(row, state.sortCol) }));
+    const compare = cellComparator(keyed.map(k => k.text), state.sortDir);
+    keyed.sort((a, b) => compare(a.text, b.text));
+    const rows = keyed.map(k => k.row);
     rows.forEach(r => tbody.appendChild(r));
   }
 

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
-// AgentVulnerability is one (agent, package, known vulnerability) match —
+// AgentVulnerability is one (agent, package version, known vulnerability) match —
 // see schema.sql's agent_vulnerabilities table.
 type AgentVulnerability struct {
 	AgentID        string
@@ -49,8 +51,8 @@ func (s *Store) ReplaceAgentVulnerabilities(ctx context.Context, agentID string,
 	for _, r := range rows {
 		const q = `
 INSERT INTO agent_vulnerabilities (agent_id, package_name, package_version, vuln_id, severity, suppressed, suppressed_reason, checked_at, source, ecosystem, fixed_version)
-VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8, $9, $10)
-ON CONFLICT (agent_id, package_name, vuln_id) DO NOTHING`
+VALUES ($1, $2, left($3, 256), $4, $5, $6, $7, now(), $8, $9, $10)
+ON CONFLICT (agent_id, package_name, vuln_id, package_version, ecosystem) DO NOTHING`
 		if _, err := tx.Exec(ctx, q, agentID, r.PackageName, r.PackageVersion, r.VulnID, r.Severity, r.Suppressed, r.SuppressedReason, r.Source, r.Ecosystem, r.FixedVersion); err != nil {
 			return fmt.Errorf("insert agent vulnerability: %w", err)
 		}
@@ -86,8 +88,64 @@ type AgentVulnRow struct {
 	Ecosystem string
 }
 
+// ListAgentFindings is ListAllAgentVulnerabilities with one row for each
+// package an endpoint has a vulnerability in, however many vulnerable
+// versions of it are installed: what is counted, announced and reported.
+func (s *Store) ListAgentFindings(ctx context.Context) ([]AgentVulnRow, error) {
+	rows, err := s.ListAllAgentVulnerabilities(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return mergeVersions(rows), nil
+}
+
+// mergeVersions joins the versions of one endpoint, package and
+// vulnerability into one row. A version that is open decides over one the
+// distribution ruled out, and only the open versions are then named.
+func mergeVersions(rows []AgentVulnRow) []AgentVulnRow {
+	type key struct{ agent, pkg, vuln string }
+	at := make(map[key]int, len(rows))
+	versions := map[int][]string{}
+	out := make([]AgentVulnRow, 0, len(rows))
+	for _, r := range rows {
+		k := key{r.AgentID, r.PackageName, r.VulnID}
+		i, ok := at[k]
+		if !ok {
+			at[k] = len(out)
+			out = append(out, r)
+			continue
+		}
+		have := &out[i]
+		if r.Suppressed != have.Suppressed {
+			if have.Suppressed {
+				*have = r
+				delete(versions, i)
+			}
+			continue
+		}
+		if versions[i] == nil {
+			versions[i] = []string{have.PackageVersion}
+		}
+		if !slices.Contains(versions[i], r.PackageVersion) {
+			versions[i] = append(versions[i], r.PackageVersion)
+		}
+		if have.FixedVersion == "" {
+			have.FixedVersion = r.FixedVersion
+		}
+		// Installed by the operating system decides over found by the SBOM.
+		if r.Source == "" {
+			have.Source, have.Ecosystem = "", r.Ecosystem
+		}
+	}
+	for i, v := range versions {
+		out[i].PackageVersion = strings.Join(v, ", ")
+	}
+	return out
+}
+
 // ListAllAgentVulnerabilities returns every current vulnerability match
-// across the fleet, joined with agent and vuln-detail context.
+// across the fleet, joined with agent and vuln-detail context: one row for
+// each vulnerable version. Counts read ListAgentFindings instead.
 func (s *Store) ListAllAgentVulnerabilities(ctx context.Context) ([]AgentVulnRow, error) {
 	const q = `
 SELECT v.agent_id, a.hostname, a.os, a.site, v.package_name, v.package_version, v.vuln_id, v.severity,
@@ -96,7 +154,7 @@ SELECT v.agent_id, a.hostname, a.os, a.site, v.package_name, v.package_version, 
 FROM agent_vulnerabilities v
 JOIN agents a ON a.agent_id = v.agent_id
 LEFT JOIN vuln_details_cache d ON d.vuln_id = v.vuln_id
-ORDER BY a.hostname, v.severity`
+ORDER BY a.hostname, v.severity, v.package_name, v.vuln_id, v.package_version`
 	rows, err := s.pool.Query(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("list all agent vulnerabilities: %w", err)
