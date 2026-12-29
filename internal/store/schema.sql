@@ -3914,6 +3914,53 @@ CREATE TABLE IF NOT EXISTS sbom_scans (
 );
 -- As agent_sensor_data.stream_at.
 ALTER TABLE sbom_scans ADD COLUMN IF NOT EXISTS stream_at TIMESTAMPTZ;
+-- Whether the endpoint has ever reported its container images.
+ALTER TABLE sbom_scans ADD COLUMN IF NOT EXISTS images_read BOOLEAN NOT NULL DEFAULT false;
+
+-- What is installed in container images (internal/server/container_images.go),
+-- apart from the endpoints' own components: it is fixed by a newer image, not
+-- by patching the endpoint. Contents are stored once however many endpoints
+-- run the image, under a digest of the lists themselves and not the image's
+-- ID, which is only what an endpoint says: no endpoint can change what
+-- another one's image is seen to hold.
+CREATE TABLE IF NOT EXISTS container_image_contents (
+    id         BIGSERIAL PRIMARY KEY,
+    digest     TEXT NOT NULL UNIQUE,
+    os_id      TEXT NOT NULL DEFAULT '',
+    os_version TEXT NOT NULL DEFAULT '',
+    os_name    TEXT NOT NULL DEFAULT '',
+    packages   JSONB NOT NULL DEFAULT '[]'::jsonb,   -- the distribution's
+    components JSONB NOT NULL DEFAULT '[]'::jsonb,   -- language packages
+    matched_at TIMESTAMPTZ,                          -- last looked up in the vulnerability sources
+    packages_unmatched BOOLEAN NOT NULL DEFAULT false -- those have nothing about the distribution or its release
+);
+CREATE TABLE IF NOT EXISTS container_images (
+    id          BIGSERIAL PRIMARY KEY,
+    agent_id    TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    engine      TEXT NOT NULL DEFAULT '',
+    engine_user TEXT NOT NULL DEFAULT '',            -- whose own engine; '' for the host's
+    image_id    TEXT NOT NULL,
+    content_id  BIGINT NOT NULL REFERENCES container_image_contents(id),
+    names       JSONB NOT NULL DEFAULT '[]'::jsonb,
+    containers  JSONB NOT NULL DEFAULT '[]'::jsonb,
+    read_at     TIMESTAMPTZ,
+    incomplete  TEXT NOT NULL DEFAULT '',            -- why the lists are not all there is
+    changed     BOOLEAN NOT NULL DEFAULT false,
+    reported_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (agent_id, engine, engine_user, image_id)
+);
+CREATE INDEX IF NOT EXISTS idx_container_images_content ON container_images (content_id);
+CREATE TABLE IF NOT EXISTS container_image_vulnerabilities (
+    content_id        BIGINT NOT NULL REFERENCES container_image_contents(id) ON DELETE CASCADE,
+    ecosystem         TEXT NOT NULL DEFAULT '',      -- '' for a distribution package
+    package_name      TEXT NOT NULL,
+    package_version   TEXT NOT NULL,
+    vuln_id           TEXT NOT NULL,
+    severity          TEXT NOT NULL DEFAULT '',
+    suppressed        BOOLEAN NOT NULL DEFAULT false,
+    suppressed_reason TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (content_id, ecosystem, package_name, package_version, vuln_id)
+);
 
 -- Where a vulnerability finding came from: '' for an installed OS package
 -- (installed_apps), 'sbom' for a component the SBOM scan found inside
@@ -4287,3 +4334,7 @@ CREATE INDEX IF NOT EXISTS idx_mcp_oauth_secrets_grant ON mcp_oauth_secrets (gra
 -- Google Cloud project. Empty for every other provider.
 ALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS region TEXT NOT NULL DEFAULT '';
 ALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS project TEXT NOT NULL DEFAULT '';
+
+-- Where the registry signs in, when that is another host. The secret is
+-- sealed for the two together.
+ALTER TABLE container_registries ADD COLUMN IF NOT EXISTS sign_in_host TEXT NOT NULL DEFAULT '';

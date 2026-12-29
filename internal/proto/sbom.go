@@ -61,6 +61,52 @@ type SBOMReport struct {
 	Components      []SBOMComponent `json:"components"`
 	// Trigger is "schedule" or "request" (an operator's rescan).
 	Trigger string `json:"trigger,omitempty"`
+	// Images are the images of the endpoint's running containers, apart from
+	// its own Components. Null from an agent that does not read them (before
+	// 1.12.0, or told not to) or could not list them this time; empty when no
+	// container runs.
+	Images []SBOMImage `json:"images,omitzero"`
+}
+
+// SBOMImage is what is installed in one container image, as read from a
+// container that runs it.
+type SBOMImage struct {
+	// ID is the engine's image ID, sha256:<hex>.
+	ID string `json:"id"`
+	// Engine and EngineUser are as in ContainerInfo: what a user's own engine
+	// says is that user's word.
+	Engine     string `json:"engine,omitempty"`
+	EngineUser string `json:"engine_user,omitempty"`
+	// Names are the references its containers were created from, Containers
+	// the containers' names.
+	Names      []string `json:"names,omitempty"`
+	Containers []string `json:"containers,omitempty"`
+	// OSID and OSVersion are the image's own distribution: ID and VERSION_ID
+	// in its os-release, not the host's. Empty for an image without one.
+	OSID      string    `json:"os_id,omitempty"`
+	OSVersion string    `json:"os_version,omitempty"`
+	OSName    string    `json:"os_name,omitempty"`
+	ReadAt    time.Time `json:"read_at,omitzero"`
+	// Incomplete is why the lists are not everything in the image; empty when
+	// it was read to its end.
+	Incomplete string `json:"incomplete,omitempty"`
+	// Changed: every container of the image had changed its software, so the
+	// lists may include what was installed in one since it was created.
+	Changed bool `json:"changed,omitempty"`
+	// Packages are the distribution's, Components the language packages that
+	// none of those own.
+	Packages   []SBOMImagePackage `json:"packages,omitempty"`
+	Components []SBOMComponent    `json:"components,omitempty"`
+}
+
+// SBOMImagePackage is one distribution package in an image. Source and
+// SourceVersion are the source package it was built from, when they differ
+// from its own name and version.
+type SBOMImagePackage struct {
+	Name          string `json:"name"`
+	Version       string `json:"version"`
+	Source        string `json:"source,omitempty"`
+	SourceVersion string `json:"source_version,omitempty"`
 }
 
 // SBOMComponent is one library or application found on disk.

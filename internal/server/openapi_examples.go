@@ -521,7 +521,7 @@ var bodyExamples = map[string]string{
 	"POST /api/sbom/scan": `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"]}`,
 
 	// containers
-	"POST /api/containers/registries": `{"host": "registry.example.com:5000", "username": "mustra-reader", "secret": "<read-only token>"}`,
+	"POST /api/containers/registries": `{"host": "registry.example.com:5000", "sign_in_host": "gitlab.example.com", "username": "mustra-reader", "secret": "<read-only token>"}`,
 
 	// connect
 	"POST /api/connect/exports":     exportConfigExample,

@@ -2369,7 +2369,8 @@ var respExamples = map[string]string{
 			"truncated": false,
 			"errors": [],
 			"roots": ["/"],
-			"trigger": "schedule"
+			"trigger": "schedule",
+			"images_read": true
 		},
 		"components": [
 			{
@@ -2460,15 +2461,30 @@ var respExamples = map[string]string{
 			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "reason": "agent 0.57.40 cannot scan for an SBOM; upgrade it"}
 		]
 	}`,
+	"GET /api/containers/images": `{
+		"images": [
+			{"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"}
+		],
+		"reporting": 1
+	}`,
+	"GET /api/containers/images/{id}": `{
+		"image": {"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"},
+		"vulnerabilities": [
+			{"vuln_id": "GHSA-0000-0000-0000", "ecosystem": "npm", "package": "example-parser", "version": "1.4.0", "severity": "high", "summary": "Prototype pollution in example-parser", "cve_ids": ["CVE-2026-0001"], "fixed_version": "1.4.2", "suppressed": false},
+			{"vuln_id": "DEBIAN-CVE-2026-0002", "package": "libexample1", "version": "2.1-3", "severity": "low", "cve_ids": ["CVE-2026-0002"], "suppressed": true, "suppressed_reason": "Debian: no advisory — Minor issue"}
+		],
+		"packages": [{"name": "libexample1", "version": "2.1-3", "source": "example", "source_version": "2.1-3"}],
+		"components": [{"ecosystem": "npm", "name": "example-parser", "version": "1.4.0", "path": "/app/node_modules/example-parser/package.json"}]
+	}`,
 	"GET /api/containers/registries": `{
 		"registries": [
-			{"host": "registry.example.com:5000", "username": "mustra-reader", "images": 6, "checked_at": "2026-10-20T08:10:02Z", "created_by": "jdoe", "updated_at": "2026-10-19T14:02:51Z"}
+			{"host": "registry.example.com:5000", "username": "mustra-reader", "sign_in_host": "gitlab.example.com", "images": 6, "checked_at": "2026-10-20T08:10:02Z", "created_by": "jdoe", "updated_at": "2026-10-19T14:02:51Z"}
 		],
 		"vault_configured": true,
 		"can_change": true
 	}`,
 	// Checked soon after: checked_at is null until then.
-	"POST /api/containers/registries": `{"host": "registry.example.com:5000", "username": "mustra-reader", "images": 0, "checked_at": null, "created_by": "jdoe", "updated_at": "2026-10-19T14:02:51Z"}`,
+	"POST /api/containers/registries": `{"host": "registry.example.com:5000", "username": "mustra-reader", "sign_in_host": "gitlab.example.com", "images": 0, "checked_at": null, "created_by": "jdoe", "updated_at": "2026-10-19T14:02:51Z"}`,
 	"GET /api/containers": `{
 		"containers": [
 			{

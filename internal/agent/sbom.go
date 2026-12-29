@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -104,6 +105,10 @@ type sbomConfig struct {
 	// out, or on a network or virtual filesystem, is refused. The same root
 	// given on the host is meant.
 	ServerRoots bool
+	// Images reads the images of running containers; nil leaves them out.
+	Images *imageScanner
+	// RetryImages reads those again that could not be read completely.
+	RetryImages bool
 }
 
 // ParseSBOMPathList splits a configured list of paths: the platform's
@@ -130,6 +135,12 @@ type sbomScanner struct {
 	// or virtual filesystem.
 	skipMount func(path string) bool
 
+	// open and hasDir are how the parsers see files: the host's, or, for a
+	// container image, only the entry of its archive being read (image).
+	open   func(path string, max int64) (sbomFile, error)
+	hasDir func(path string) bool
+	image  *imageReader
+
 	entries    int
 	comps      []proto.SBOMComponent
 	seen       map[string]bool
@@ -146,8 +157,53 @@ func newSBOMScanner(ctx context.Context, lim sbomLimits, exclude []string, skipM
 	}
 	return &sbomScanner{
 		ctx: ctx, lim: lim, deadline: time.Now().Add(lim.Budget), exclude: exclude, skipMount: skipMount,
-		seen: map[string]bool{}, npmOwners: map[string]string{},
+		seen: map[string]bool{}, npmOwners: map[string]string{}, open: openSBOMFile, hasDir: isDir,
 	}
+}
+
+// sbomFile is a file a parser reads, whose size is known.
+type sbomFile interface {
+	io.ReaderAt
+	io.Closer
+	Size() int64
+}
+
+// errTooLarge is a file over the size its parser reads.
+type errTooLarge struct {
+	path string
+	max  int64
+}
+
+func (e errTooLarge) Error() string {
+	return fmt.Sprintf("%s: larger than %d bytes, skipped", e.path, e.max)
+}
+
+type hostFile struct {
+	*os.File
+	size int64
+}
+
+func (f hostFile) Size() int64 { return f.size }
+
+func openSBOMFile(p string, max int64) (sbomFile, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && fi.Size() > max {
+		err = errTooLarge{p, max}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return hostFile{f, fi.Size()}, nil
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }
 
 // add records one component, once per (ecosystem, name, version, path).
@@ -168,7 +224,9 @@ func (s *sbomScanner) add(c proto.SBOMComponent) error {
 	if c.Kind == "" {
 		c.Kind = "library"
 	}
-	if c.Managed == "" {
+	if s.image != nil {
+		s.image.found(&c)
+	} else if c.Managed == "" {
 		c.Managed = sbomManagedBy(c.Path)
 	}
 	s.comps = append(s.comps, c)
@@ -263,7 +321,7 @@ func (s *sbomScanner) walk(root string) error {
 			switch {
 			case strings.HasSuffix(name, ".dist-info"):
 				return s.stopOr(s.pythonDistInfo(path), fs.SkipDir)
-			case name == "unplugged" && yarnUnplugged(path):
+			case name == "unplugged" && s.yarnUnplugged(path):
 				return fs.SkipDir
 			case strings.HasSuffix(name, ".egg-info"):
 				return s.stopOr(s.pythonEggInfo(filepath.Join(path, "PKG-INFO"), path), fs.SkipDir)
@@ -318,7 +376,7 @@ func (s *sbomScanner) file(path, name string, d fs.DirEntry) error {
 	case strings.HasSuffix(lower, ".gemspec") && filepath.Base(filepath.Dir(path)) == "specifications":
 		return s.rubyGemspec(path)
 	}
-	if sbomMaybeExecutable(lower, d) {
+	if s.image != nil && d.Type().IsRegular() && sbomExecBit(d) || s.image == nil && sbomMaybeExecutable(lower, d) {
 		return s.binary(path, d)
 	}
 	return nil
@@ -358,7 +416,14 @@ func (s *sbomScanner) report(roots []string, started time.Time) proto.SBOMReport
 
 // fitSBOMReport trims the component list until the encoded report fits
 // the size limit, marking it truncated when anything was cut.
+// Images have room of their own (maxImageReport): neither crowds out the
+// other.
 func fitSBOMReport(rep proto.SBOMReport, maxBytes int) ([]byte, proto.SBOMReport, error) {
+	images, err := json.Marshal(rep.Images)
+	if err != nil {
+		return nil, rep, err
+	}
+	maxBytes += len(images)
 	for {
 		raw, err := json.Marshal(rep)
 		if err != nil {
@@ -374,7 +439,7 @@ func fitSBOMReport(rep proto.SBOMReport, maxBytes int) ([]byte, proto.SBOMReport
 		rep.Components = rep.Components[:max(keep, 0)]
 		rep.Truncated = true
 		if rep.TruncatedReason == "" {
-			rep.TruncatedReason = "report larger than " + fmt.Sprint(maxBytes>>20) + " MB"
+			rep.TruncatedReason = "report larger than " + fmt.Sprint((maxBytes-len(images))>>20) + " MB"
 		}
 	}
 }
@@ -389,6 +454,14 @@ func scanSBOM(ctx context.Context, cfg sbomConfig, lim sbomLimits) proto.SBOMRep
 		runtime.LockOSThread()
 		lowerSBOMThreadPriority()
 		started := time.Now()
+		deadline := started.Add(lim.Budget)
+		var images []*imageWork
+		var imagesErr error
+		if cfg.Images != nil {
+			if images, imagesErr = cfg.Images.plan(ctx); unreadImages(images) {
+				lim.Budget -= min(sbomImageBudget, lim.Budget/2)
+			}
+		}
 		roots := cfg.Roots
 		if len(roots) == 0 {
 			roots = sbomDefaultRoots()
@@ -414,7 +487,16 @@ func scanSBOM(ctx context.Context, cfg sbomConfig, lim sbomLimits) proto.SBOMRep
 				break
 			}
 		}
-		done <- s.report(used, started)
+		if imagesErr != nil {
+			s.fail(imagesErr)
+		}
+		var read []proto.SBOMImage
+		if images != nil {
+			read = cfg.Images.run(ctx, images, deadline, cfg.RetryImages)
+		}
+		rep := s.report(used, started)
+		rep.Images = read
+		done <- rep
 	}()
 	return <-done
 }
@@ -521,7 +603,9 @@ func (a *Agent) runSBOMScan(ctx context.Context, trigger string) {
 	}
 	defer sbomScanRunning.Store(false)
 	a.logger.Info("sbom scan starting", "trigger", trigger)
-	rep := scanSBOM(ctx, a.sbomConfig(), defaultSBOMLimits)
+	cfg := a.sbomConfig()
+	cfg.RetryImages = trigger == "request"
+	rep := scanSBOM(ctx, cfg, defaultSBOMLimits)
 	if ctx.Err() != nil {
 		return
 	}
@@ -541,7 +625,7 @@ func (a *Agent) runSBOMScan(ctx context.Context, trigger string) {
 		a.logger.Error("publish sbom report failed", "error", err)
 		return
 	}
-	a.logger.Info("sbom scan finished", "components", len(rep.Components), "entries", rep.FilesExamined,
+	a.logger.Info("sbom scan finished", "components", len(rep.Components), "images", len(rep.Images), "entries", rep.FilesExamined,
 		"duration_ms", rep.DurationMS, "truncated", rep.TruncatedReason)
 }
 

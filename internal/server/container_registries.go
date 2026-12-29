@@ -25,7 +25,8 @@ import (
 // An agent asks registries anonymously. For a registry an operator stored a
 // login for, the server asks instead: the login would otherwise have to be on
 // every endpoint that runs one of its images, readable by whoever takes over
-// one of them. It is sealed for its host, sent only there over https
+// one of them. It is sealed for its host, and for the one it signs in at when
+// the operator named that, sent only there over https
 // (internal/imageregistry), and never returned, logged or put in an error.
 //
 // The answers are kept in memory and laid over what agents report, both as
@@ -129,11 +130,11 @@ func (s *Server) registryChecker(l store.ContainerRegistry, allowed map[string]b
 	if s.vault == nil {
 		return nil, errors.New("the credential vault is not configured")
 	}
-	secret, _, err := s.vault.Open(l.SecretCipher, vault.ContainerRegistryAAD(l.Host))
+	secret, _, err := s.vault.Open(l.SecretCipher, vault.ContainerRegistryAAD(l.Host, l.SignInHost))
 	if err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal([]any{l.Username, secret, l.UpdatedAt, slices.Sorted(maps.Keys(allowed))})
+	raw, err := json.Marshal([]any{l.SignInHost, l.Username, secret, l.UpdatedAt, slices.Sorted(maps.Keys(allowed))})
 	if err != nil {
 		return nil, err
 	}
@@ -149,11 +150,14 @@ func (s *Server) registryChecker(l store.ContainerRegistry, allowed map[string]b
 	}
 	c := imageregistry.New(s.logger, imageregistry.Options{
 		Client: client,
-		Login:  &imageregistry.Login{Host: l.Host, Username: l.Username, Secret: secret},
+		Login:  &imageregistry.Login{Host: l.Host, SignInHost: l.SignInHost, Username: l.Username, Secret: secret},
 		Asker:  "The mustra server",
 		Explain: func(err error) string {
 			var internal *internalAddressError
 			if errors.As(err, &internal) {
+				if name, _, _ := strings.Cut(l.SignInHost, ":"); name != "" && strings.EqualFold(internal.host, name) {
+					return "The registry's sign-in host is at an internal address. Add it under Administration → Network Allowlists to let the server reach it."
+				}
 				return "The registry is at an internal address. Add its host under Administration → Network Allowlists to let the server reach it."
 			}
 			return ""
@@ -286,8 +290,12 @@ func (s *Server) handleListContainerRegistries(w http.ResponseWriter, r *http.Re
 type containerRegistryRequest struct {
 	// Host is the registry as image names give it, with a port if they have
 	// one: registry.example.com:5000, ghcr.io, docker.io.
-	Host     string `json:"host" api:"required"`
-	Username string `json:"username" api:"required"`
+	Host string `json:"host" api:"required"`
+	// SignInHost is where the registry signs in when that is another host,
+	// as for GitLab's: gitlab.example.com. The login goes to these two and
+	// nowhere else; changing either takes the secret again.
+	SignInHost string `json:"sign_in_host,omitempty"`
+	Username   string `json:"username" api:"required"`
 	// Secret is a password or, better, a token that can only read. It is
 	// stored encrypted and never returned.
 	Secret string `json:"secret" api:"required,writeonly"`
@@ -313,6 +321,26 @@ func registryHost(raw string) (string, bool) {
 	return h, true
 }
 
+// registrySignInHost is what an operator typed as the host a registry signs in
+// at; empty when that is none but the registry's own.
+func registrySignInHost(raw, registry string) (string, error) {
+	h := strings.ToLower(strings.TrimSpace(raw))
+	h = strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(h, "https://"), "/"), ":443")
+	if h == "" || h == strings.TrimSuffix(registry, ":443") {
+		return "", nil
+	}
+	if registry == "docker.io" {
+		if h == "auth.docker.io" {
+			return "", nil
+		}
+		return "", errors.New("Docker Hub signs in at its own host; leave the sign-in host empty")
+	}
+	if !imageregistry.ValidHost(h) {
+		return "", errors.New("sign_in_host must be a host name, with a port if it has one, like gitlab.example.com")
+	}
+	return h, nil
+}
+
 func (s *Server) handleSaveContainerRegistry(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdminOr(w, r, auth.PermIntegrationsManage, "change registry logins") {
 		return
@@ -330,6 +358,11 @@ func (s *Server) handleSaveContainerRegistry(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "host must be a registry as image names give it, like registry.example.com:5000 or ghcr.io", http.StatusBadRequest)
 		return
 	}
+	signIn, err := registrySignInHost(req.SignInHost, host)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	req.Username = strings.TrimSpace(req.Username)
 	if req.Username == "" || req.Secret == "" {
 		http.Error(w, "a username and a password or token are needed", http.StatusBadRequest)
@@ -339,19 +372,19 @@ func (s *Server) handleSaveContainerRegistry(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "the username or the secret is too long, or has characters no registry accepts", http.StatusBadRequest)
 		return
 	}
-	sealed, err := s.vault.Seal(req.Secret, vault.ContainerRegistryAAD(host))
+	sealed, err := s.vault.Seal(req.Secret, vault.ContainerRegistryAAD(host, signIn))
 	if err != nil {
 		http.Error(w, "the login could not be encrypted", http.StatusInternalServerError)
 		return
 	}
 	who := auth.CurrentUser(r.Context()).Username
-	saved, err := s.store.SaveContainerRegistry(r.Context(), store.ContainerRegistry{Host: host, Username: req.Username, SecretCipher: sealed, CreatedBy: who})
+	saved, err := s.store.SaveContainerRegistry(r.Context(), store.ContainerRegistry{Host: host, SignInHost: signIn, Username: req.Username, SecretCipher: sealed, CreatedBy: who})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	s.audit(r.Context(), auditEvent{Action: "containers.registry_save", Actor: who, Target: host, Severity: "notice",
-		Detail: map[string]any{"username": req.Username}})
+		Detail: map[string]any{"username": req.Username, "sign_in_host": signIn}})
 	select {
 	case s.registries.kick <- struct{}{}:
 	default: // a check is waiting to start already

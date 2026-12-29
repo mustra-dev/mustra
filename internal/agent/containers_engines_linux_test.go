@@ -13,8 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/mustra-dev/mustra/internal/proto"
 )
 
 // userRuntime is a /run/user of our own with this account's directory in it.
@@ -32,42 +30,9 @@ func userRuntime(t *testing.T) (root, home string) {
 	return root, home
 }
 
-func serveSocket(t *testing.T, path string, h http.HandlerFunc) {
-	t.Helper()
-	l, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: h}
-	go srv.Serve(l)
-	t.Cleanup(func() { srv.Close() })
-}
-
-func containersNamed(names ...string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/containers/json" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		var out []map[string]any
-		for _, n := range names {
-			out = append(out, map[string]any{"Id": n, "Names": []string{"/" + n}, "Image": "nginx", "State": "running"})
-		}
-		_ = json.NewEncoder(w).Encode(out)
-	}
-}
-
 func userCollector(root string, sockets ...string) *containerCollector {
 	return &containerCollector{sockets: sockets, logger: slog.New(slog.DiscardHandler),
 		more: func(l *slog.Logger) []containerEngine { return userEnginesIn(root, l) }}
-}
-
-func names(list []proto.ContainerInfo) string {
-	var out []string
-	for _, c := range list {
-		out = append(out, c.Engine+"/"+c.EngineUser+"/"+c.Name)
-	}
-	return strings.Join(out, " ")
 }
 
 func TestUserEnginesAreReadAndLabelled(t *testing.T) {

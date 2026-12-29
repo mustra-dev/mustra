@@ -78,8 +78,8 @@ Applications bring their own libraries: a Java service ships its jars, a web app
 **Limits to know**
 
 - A scan stops after 15 minutes, 3 million files and folders or 25,000 components. The tab says so when it stopped early; narrow the roots on that endpoint if it happens every day.
-- Network drives and virtual filesystems are never scanned. On Linux, temporary folders, caches and container storage are skipped.
-- Copies the Linux distribution installed under `/usr` are listed but not checked against advisories; the distribution's own tracker covers them through the OS package.
+- Network drives and virtual filesystems are never scanned. On Linux, temporary folders, caches and container storage are skipped. What is inside the images of running containers is under [Containers](containers.md#find-vulnerable-software-inside-images), not here: it is fixed by a newer image.
+- Copies the Linux distribution installed under `/usr` are listed but not checked against advisories; the distribution's own tracker covers them through the OS package. With agent 1.12.0 the same goes for software macOS keeps on its sealed system volume, and for files on Windows that only Windows' own installer service can write.
 - Rust programs are read only if they were built with `cargo auditable`. Conda packages are listed but not checked, because OSV has no Conda advisories.
 - PHP, Rust and Conda components, `yarn.lock` and `pnpm-lock.yaml` need an agent newer than 1.8.0.
 

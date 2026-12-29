@@ -15,7 +15,7 @@ Every endpoint has a page with everything mustra knows about it, and the actions
 - **Stability** counts the last 24 hours' program crashes and automatic service restarts, with the names that did it most, and how each is counted on this system. "Not available" is not zero: the row says why it cannot be counted. It needs agent 1.10.0.
 - **Components** lists the libraries found inside installed software (its software bill of materials), with their findings and exports in CycloneDX and SPDX. See [Components inside software](vulnerabilities.md#components-inside-software).
 - **Activity:** every patch job, software install and agent deployment run against this endpoint, whoever started it, with its status. A patch job marked **degraded** installed its updates but left a service stopped that was running before; the summary names it.
-- **Containers:** this endpoint's Docker and Podman containers, users' own included, and which have an update, or a note that it does not report any. See [Containers](containers.md).
+- **Containers:** this endpoint's Docker and Podman containers, users' own included, and which have an update, or a note that it does not report any. What is inside their images is on the Containers page. See [Containers](containers.md).
 - **Anomalies:** what is far outside this endpoint's own normal range now. Select one for its chart and what changed before it began. See [Guide, notifications and performance](guide-and-health.md).
 - **Refresh live** on the Processes tab asks the endpoint for its current processes, if it is online.
 - **Attributes:** your own fields for this endpoint, such as owner, cost centre or warranty date. Change them and choose **Save attributes**. Define new attribute fields under **Client Management → Assets**.

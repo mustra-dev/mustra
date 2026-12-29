@@ -255,12 +255,38 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		}
 	}
 
-	if len(scannable) == 0 {
+	// What is inside container images is looked up in the same pass, by the
+	// image's own distribution and release, and recorded with the image: it
+	// never counts as the endpoint's (container_images.go).
+	contents, err := s.store.ListImageContents(ctx, nil)
+	if err != nil {
+		s.logger.Warn("listing container image contents for the vuln scan failed", "error", err)
+	}
+	lookups := make([]imageLookup, 0, len(contents))
+	probes := map[int]string{} // position in uniqueQueries -> release asked about
+	probed := map[string]bool{}
+	for _, c := range contents {
+		l := lookupImage(c)
+		lookups = append(lookups, l)
+		if l.release != "" && !probed[l.release] {
+			probed[l.release] = true
+			probes[len(uniqueQueries)] = l.release
+			uniqueQueries = append(uniqueQueries, releaseProbe(l.release))
+		}
+		for _, p := range l.packages {
+			if !seenKey[p.key] {
+				seenKey[p.key] = true
+				uniqueQueries = append(uniqueQueries, osv.PackageQuery{Ecosystem: p.key.ecosystem, Name: p.key.name, Version: p.key.version})
+			}
+		}
+	}
+
+	if len(scannable) == 0 && len(contents) == 0 {
 		s.logger.Info("vuln scan: no agents with usable installed_apps or SBOM data yet (needs a Debian/Ubuntu/Alpine host that's published the installed_apps sensor, or an SBOM scan)")
 		return nil
 	}
 
-	s.logger.Info("vuln scan starting", "agents", len(scannable), "sbom_only_agents", sbomAgents, "unique_packages", len(uniqueQueries))
+	s.logger.Info("vuln scan starting", "agents", len(scannable), "sbom_only_agents", sbomAgents, "container_images", len(contents), "unique_packages", len(uniqueQueries))
 
 	matchResults, err := osv.QueryBatch(ctx, uniqueQueries)
 	if err != nil {
@@ -272,21 +298,32 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 	type match struct{ pkgName, pkgVersion, srcName, srcVersion, vulnID, ecosystem, source string }
 	agentMatches := map[string][]match{}
 	allVulnIDs := map[string]bool{}
-	ubuntuIDs := map[string]bool{} // found on an Ubuntu host, so graded by Ubuntu's priority
+	idsByKey := map[pkgKey][]string{}
+	ubuntuIDs := map[string]bool{} // found on an Ubuntu host or image, so graded by Ubuntu's priority
+	covered := map[string]bool{}
+	hostVulnIDs := map[string]bool{}
 	for i, q := range uniqueQueries {
 		ids := matchResults[i]
+		if release, ok := probes[i]; ok {
+			covered[release] = len(ids) >= coveredReleaseFindings
+			continue
+		}
 		if len(ids) == 0 {
 			continue
 		}
 		k := pkgKey{ecosystem: q.Ecosystem, name: q.Name, version: q.Version}
+		idsByKey[k] = ids
+		for _, vulnID := range ids {
+			allVulnIDs[vulnID] = true
+			if isUbuntu(q.Ecosystem) {
+				ubuntuIDs[vulnID] = true
+			}
+		}
 		for _, o := range pkgOwners[k] {
 			for _, vulnID := range ids {
+				hostVulnIDs[vulnID] = true
 				agentMatches[o.agentID] = append(agentMatches[o.agentID], match{pkgName: o.name, pkgVersion: o.version,
 					srcName: q.Name, srcVersion: q.Version, vulnID: vulnID, ecosystem: q.Ecosystem, source: o.source})
-				allVulnIDs[vulnID] = true
-				if isUbuntu(q.Ecosystem) {
-					ubuntuIDs[vulnID] = true
-				}
 			}
 		}
 	}
@@ -328,12 +365,6 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		matches := agentMatches[ap.agentID]
 		vulnRows := make([]store.AgentVulnerability, 0, len(matches))
 		for _, m := range matches {
-			// Debian backports security fixes without changing the
-			// upstream version, so OSV keeps matching CVEs that this host
-			// already has the fix for. Ask Debian about each finding and
-			// record its own judgement — a finding Debian says is fixed
-			// here, or explicitly declined to issue an advisory for, is
-			// noise that would otherwise bury the ones that matter.
 			if m.source == vulnSourceSBOM {
 				// A library inside an application: neither Debian's nor
 				// Ubuntu's verdicts are about it.
@@ -343,40 +374,10 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 				})
 				continue
 			}
-			var verdict debsec.Verdict
-			if ap.debRelease != "" {
-				for _, cve := range cached[m.vulnID].CVEIDs {
-					v := s.debsec.Lookup(m.srcName, debsec.NormalizeCVE(cve), ap.debRelease, m.srcVersion)
-					if v.Known {
-						verdict = v
-						break
-					}
-				}
-				// OSV reports Debian findings as DEBIAN-CVE-…; the tracker
-				// keys them bare, so the ID needs normalizing before it
-				// will ever match.
-				if !verdict.Known {
-					verdict = s.debsec.Lookup(m.srcName, debsec.NormalizeCVE(m.vulnID), ap.debRelease, m.srcVersion)
-				}
-			}
-			row := store.AgentVulnerability{
-				AgentID: ap.agentID, PackageName: m.pkgName, PackageVersion: m.pkgVersion,
-				VulnID: m.vulnID, Severity: cached[m.vulnID].Severity,
-			}
-			if verdict.Known && !verdict.Actionable() {
-				row.Suppressed = true
-				row.SuppressedReason = verdict.Suppressed()
+			row := store.AgentVulnerability{AgentID: ap.agentID, PackageName: m.pkgName, PackageVersion: m.pkgVersion, VulnID: m.vulnID}
+			row.Severity, row.SuppressedReason = s.gradeOSFinding(cached[m.vulnID], m.vulnID, m.ecosystem, m.srcName, m.srcVersion, ap.debRelease)
+			if row.Suppressed = row.SuppressedReason != ""; row.Suppressed {
 				suppressed++
-			}
-			if isUbuntu(m.ecosystem) {
-				if sev, ok := ubuntuSeverity(cached[m.vulnID].UbuntuPriority); ok {
-					row.Severity = sev
-				}
-				if p := cached[m.vulnID].UbuntuPriority; p != nil && *p == "negligible" {
-					row.Suppressed = true
-					row.SuppressedReason = "Ubuntu: negligible priority"
-					suppressed++
-				}
 			}
 			vulnRows = append(vulnRows, row)
 		}
@@ -410,6 +411,8 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		}
 	}
 
+	s.recordImageFindings(ctx, lookups, idsByKey, covered, cached)
+
 	if err := s.store.SetLastVulnScan(ctx, time.Now()); err != nil {
 		s.logger.Warn("set last vuln scan time failed", "error", err)
 	}
@@ -420,9 +423,47 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		s.logger.Warn("could not announce new vulnerabilities", "error", err)
 	}
 	s.emitCompleted("vuln_scan", "Vulnerability scan finished", "succeeded", "info",
-		fmt.Sprintf("%d endpoints scanned, %d distinct vulnerabilities.", len(scannable), len(allVulnIDs)), "fleet", "/risk",
-		map[string]any{"endpoints": len(scannable), "vulnerabilities": len(allVulnIDs)})
+		fmt.Sprintf("%d endpoints scanned, %d distinct vulnerabilities.", len(scannable), len(hostVulnIDs)), "fleet", "/risk",
+		map[string]any{"endpoints": len(scannable), "vulnerabilities": len(hostVulnIDs)})
 	return nil
+}
+
+// gradeOSFinding is the severity of a finding on a distribution package and,
+// when the distribution says that nothing needs doing about it, why.
+//
+// Debian backports security fixes without changing the upstream version, so
+// OSV keeps matching CVEs that an installed package already has the fix for.
+// Debian is asked about each and its own judgement recorded: a finding it says
+// is fixed, or declined to issue an advisory for, is noise that would
+// otherwise bury the ones that matter.
+func (s *Server) gradeOSFinding(d store.VulnDetail, vulnID, ecosystem, source, sourceVersion, debRelease string) (severity, suppressed string) {
+	severity = d.Severity
+	var verdict debsec.Verdict
+	if debRelease != "" {
+		for _, cve := range d.CVEIDs {
+			if v := s.debsec.Lookup(source, debsec.NormalizeCVE(cve), debRelease, sourceVersion); v.Known {
+				verdict = v
+				break
+			}
+		}
+		// OSV reports Debian findings as DEBIAN-CVE-…; the tracker keys them
+		// bare, so the ID needs normalizing before it will ever match.
+		if !verdict.Known {
+			verdict = s.debsec.Lookup(source, debsec.NormalizeCVE(vulnID), debRelease, sourceVersion)
+		}
+	}
+	if verdict.Known && !verdict.Actionable() {
+		suppressed = verdict.Suppressed()
+	}
+	if isUbuntu(ecosystem) {
+		if sev, ok := ubuntuSeverity(d.UbuntuPriority); ok {
+			severity = sev
+		}
+		if d.UbuntuPriority != nil && *d.UbuntuPriority == "negligible" {
+			suppressed = "Ubuntu: negligible priority"
+		}
+	}
+	return severity, suppressed
 }
 
 // vulnSourceSBOM labels a finding on a component the SBOM scan found,

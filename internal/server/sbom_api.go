@@ -39,7 +39,8 @@ const (
 var sbomKinds = map[string]bool{"library": true, "application": true}
 
 func clipUTF8(s string, n int) string {
-	s = strings.ToValidUTF8(s, "")
+	// Postgres stores no NUL, and one would cost the whole report.
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\x00", "")
 	if len(s) <= n {
 		return s
 	}
@@ -86,6 +87,7 @@ func normalizeSBOMReport(raw json.RawMessage) (json.RawMessage, error) {
 		}
 		out.Components = append(out.Components, c)
 	}
+	out.Images = normalizeSBOMImages(rep.Images)
 	if len(out.Errors) > sbomMaxErrors {
 		out.Errors = out.Errors[:sbomMaxErrors]
 	}
@@ -123,7 +125,7 @@ func (s *Server) recordSBOMReport(ctx context.Context, snap proto.SensorSnapshot
 	return s.store.ReplaceAgentSBOM(ctx, store.SBOMScan{
 		AgentID: snap.AgentID, ScannedAt: scannedAt, DurationMS: rep.DurationMS, FilesExamined: rep.FilesExamined,
 		Truncated: rep.Truncated, TruncatedReason: rep.TruncatedReason, Errors: rep.Errors, Roots: rep.Roots, Trigger: rep.Trigger,
-		StreamAt: streamAt,
+		StreamAt: streamAt, Images: containerImagesOf(rep.Images),
 	}, rows)
 }
 
@@ -143,6 +145,10 @@ type sbomScanView struct {
 	Roots           []string `json:"roots"`
 	// Trigger is "schedule" or "request".
 	Trigger string `json:"trigger,omitempty"`
+	// ImagesRead is whether the endpoint reports what is inside its
+	// containers' images (agent 1.12.0 and later); see GET
+	// /api/containers/images.
+	ImagesRead bool `json:"images_read"`
 }
 
 func sbomScanViewOf(sc *store.SBOMScan) *sbomScanView {
@@ -151,7 +157,7 @@ func sbomScanViewOf(sc *store.SBOMScan) *sbomScanView {
 	}
 	return &sbomScanView{ScannedAt: sc.ScannedAt, ReceivedAt: sc.ReceivedAt, DurationMS: sc.DurationMS, FilesExamined: sc.FilesExamined,
 		Components: sc.Components, Truncated: sc.Truncated, TruncatedReason: sc.TruncatedReason, Errors: nonNil(sc.Errors),
-		Roots: nonNil(sc.Roots), Trigger: sc.Trigger}
+		Roots: nonNil(sc.Roots), Trigger: sc.Trigger, ImagesRead: sc.ImagesRead}
 }
 
 // sbomComponentView is one component found in one place on an endpoint.

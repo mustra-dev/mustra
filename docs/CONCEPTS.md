@@ -328,10 +328,35 @@ anything under `/usr` other than `/usr/local`, and `/lib`) are inventoried
 but not matched: the distribution backports fixes without changing the
 upstream version, so an upstream advisory against them would be a false
 positive, and its own tracker already covers the OS package that put them
-there. Windows and macOS endpoints, which have no OS package scan, get
+there. The same holds for what macOS and Windows manage themselves, where only
+the system can write: on a Mac the sealed system volume (`/System`, `/usr`
+other than `/usr/local`, `/bin`, `/sbin`) and `/Library/Apple` while System
+Integrity Protection guards it; on Windows a file that belongs to
+TrustedInstaller and that nobody else may write, since the folder alone says
+nothing there. Windows and macOS endpoints, which have no OS package scan, get
 findings from their components alone. A component finding cannot be
 fixed by a patch deployment; the remediation is to update the application
 that bundles it.
+
+**Container images.** The same scan reads the images of running containers and
+reports them apart from the endpoint's components. The agent asks the engine
+for a container's filesystem as one tar stream (`GET /containers/{id}/export`):
+that is read-only, and leaves layers and storage formats to the engine. It
+takes the image's own `os-release`, the dpkg, apk or rpm database, and the
+manifests in the table above, leaving out language packages a distribution
+package owns. What is in an image is treated as hostile: links are not
+followed, nothing is executed, time, bytes, entries and memory are bounded, and
+only a program or archive too large for memory goes through a temporary file.
+An image is read once per image ID, and a container whose software was not
+changed is preferred. Users' own engines come after the host's, with smaller
+limits.
+
+The server looks the packages up by the image's distribution and release
+(Debian, Ubuntu and Alpine), and shows them per image with who runs it. They
+never enter the endpoint's findings, counts or patch advice, because the fix is
+a newer image. An image that was cut short, or whose distribution has no
+vulnerability source, says so instead of reading as clean.
+`--no-container-image-scan` turns the reading off.
 
 **Exports.** CycloneDX 1.5 and SPDX 2.3 JSON, for one endpoint or for a
 group or the whole fleet, with OS packages included by default
@@ -2254,8 +2279,8 @@ on their list.
 ## Containers — what's behind, and nothing changed for you
 
 The Containers sensor reads the Docker and Podman APIs over their local
-sockets (on Windows, Docker's named pipe), with GET requests only. On Linux that
-includes the engines users run for themselves. Such a socket is under that
+sockets (on Windows, Docker's named pipe), with GET requests only. On Linux and
+macOS that includes the engines users run for themselves. Such a socket is under that
 user's control, so the agent connects only to a real socket the user owns,
 bounds what it reads, and labels the containers with the user's name. It takes each container's name, image, state
 and Compose labels. It never reads environment variables, commands or mounts,
@@ -2285,9 +2310,10 @@ keeps the inventory.
 Private registries are the exception. For one an operator stored a login for,
 the server asks, and its answer replaces the endpoint's. On the endpoints the
 login would be readable by whoever takes over any one of them. It is sealed in
-the credential vault for that registry's host and sent only there, over https:
-not to a host a redirect names, nor to a sign-in service elsewhere, which is why
-registries built that way are not supported yet.
+the credential vault for that registry's host, and for the host it signs in at
+when the operator named another, and sent only there, over https: not to a host
+a redirect names, nor to a sign-in service nobody named. When a registry asks
+for one, the console says which, and the operator decides.
 
 An endpoint's page has the same list for that endpoint. It tells an endpoint
 with no containers from one that does not report them.

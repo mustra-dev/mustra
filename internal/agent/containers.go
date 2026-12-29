@@ -123,11 +123,23 @@ func (c *containerCollector) collect(ctx context.Context) ([]proto.ContainerInfo
 
 func (c *containerCollector) engines() (host, users []containerEngine) {
 	found := map[string]bool{}
+	if c.more != nil {
+		for _, e := range c.more(c.logger) {
+			if e.user == "" {
+				host = append(host, e)
+			} else {
+				users = append(users, e)
+				found[e.at] = true
+			}
+		}
+	}
 	for _, sock := range c.sockets {
 		if fi, err := os.Stat(sock); err != nil || fi.Mode()&os.ModeSocket == 0 {
 			continue
 		}
-		// Podman's docker compatibility package links one path to the other.
+		// Podman's docker compatibility package links one path to the other,
+		// and Docker Desktop its default socket to the user's, which stays
+		// the user's: it is listed once, and as theirs.
 		real, err := filepath.EvalSymlinks(sock)
 		if err != nil || found[real] {
 			continue
@@ -141,15 +153,6 @@ func (c *containerCollector) engines() (host, users []containerEngine) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", sock)
 		}})
-	}
-	if c.more != nil {
-		for _, e := range c.more(c.logger) {
-			if e.user == "" {
-				host = append(host, e)
-			} else {
-				users = append(users, e)
-			}
-		}
 	}
 	return host, users
 }
@@ -345,20 +348,29 @@ func configuredImage(ctx context.Context, client *engineClient, l engineContaine
 	return inspected.Config.Image
 }
 
-// open sends one GET and hands back the answer, cut off at the allowance.
-func (c *engineClient) open(ctx context.Context, path string) (io.Reader, func(), error) {
+// request sends one GET for an answer the caller bounds itself.
+func (c *engineClient) request(ctx context.Context, path string) (*http.Response, error) {
 	// The host is ignored: the transport always dials the socket.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://engine"+path, nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, nil, fmt.Errorf("container engine answered %d", resp.StatusCode)
+		return nil, fmt.Errorf("container engine answered %d", resp.StatusCode)
+	}
+	return resp, nil
+}
+
+// open sends one GET and hands back the answer, cut off at the allowance.
+func (c *engineClient) open(ctx context.Context, path string) (io.Reader, func(), error) {
+	resp, err := c.request(ctx, path)
+	if err != nil {
+		return nil, nil, err
 	}
 	limit := c.perCall
 	if c.left >= 0 {

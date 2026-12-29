@@ -6,15 +6,18 @@ import (
 	"bytes"
 	"debug/buildinfo"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -25,19 +28,12 @@ import (
 
 // readManifest reads a small file whole, refusing one over the limit.
 func (s *sbomScanner) readManifest(p string) ([]byte, error) {
-	f, err := os.Open(p)
+	f, err := s.open(p, s.lim.MaxManifest)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, s.lim.MaxManifest+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > s.lim.MaxManifest {
-		return nil, fmt.Errorf("%s: larger than %d bytes, skipped", p, s.lim.MaxManifest)
-	}
-	return data, nil
+	return io.ReadAll(io.NewSectionReader(f, 0, f.Size()))
 }
 
 // --- npm ------------------------------------------------------------------
@@ -106,6 +102,9 @@ func (s *sbomScanner) npmPackage(p string) error {
 // outermost node_modules, or, for a global install with no project there
 // (/usr/local/lib/node_modules/npm), the globally installed package.
 func (s *sbomScanner) npmOwner(p string) string {
+	if s.image != nil {
+		return "" // the image is what gets replaced, not a project in it
+	}
 	sep := string(filepath.Separator)
 	marker := sep + "node_modules" + sep
 	i := strings.Index(p, marker)
@@ -135,7 +134,7 @@ func (s *sbomScanner) npmOwner(p string) string {
 // is bundled. A project with node_modules is reported from the packages
 // themselves instead, so nothing is counted twice.
 func (s *sbomScanner) npmLock(p string) error {
-	if !lockIsInventory(p) {
+	if !s.lockIsInventory(p) {
 		return nil
 	}
 	data, err := s.readManifest(p)
@@ -278,20 +277,13 @@ func pythonEnvironment(p string) string {
 // --- Java -----------------------------------------------------------------
 
 func (s *sbomScanner) javaArchiveFile(p string) error {
-	f, err := os.Open(p)
+	f, err := s.open(p, s.lim.MaxArchive)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	if fi.Size() > s.lim.MaxArchive {
-		return fmt.Errorf("%s: archive larger than %d MB, skipped", p, s.lim.MaxArchive>>20)
-	}
 	s.nestedRead = 0
-	return s.javaArchive(f, fi.Size(), p, "", filepath.Base(p), 0)
+	return s.javaArchive(f, f.Size(), p, "", filepath.Base(p), 0)
 }
 
 // javaArchive reports what one archive says it contains: every Maven
@@ -299,7 +291,7 @@ func (s *sbomScanner) javaArchiveFile(p string) error {
 // library), else what its manifest or file name says it is; then the
 // archives inside it, to the depth limit.
 func (s *sbomScanner) javaArchive(ra io.ReaderAt, size int64, display, owner, fileName string, depth int) error {
-	zr, err := zip.NewReader(ra, size)
+	zr, err := openZip(ra, size)
 	if err != nil {
 		return fmt.Errorf("%s: %w", display, err)
 	}
@@ -372,6 +364,30 @@ func (s *sbomScanner) javaArchive(ra io.ReaderAt, size int64, display, owner, fi
 		}
 	}
 	return nil
+}
+
+// maxZipDirectory bounds the list of files at the end of an archive, which is
+// held in memory whole. The largest applications have a few megabytes of it.
+const maxZipDirectory = 16 << 20
+
+func openZip(ra io.ReaderAt, size int64) (*zip.Reader, error) {
+	meter := &readMeter{ReaderAt: ra, left: maxZipDirectory}
+	zr, err := zip.NewReader(meter, size)
+	meter.left = math.MaxInt64
+	return zr, err
+}
+
+// readMeter fails once more than its allowance has been read.
+type readMeter struct {
+	io.ReaderAt
+	left int64
+}
+
+func (m *readMeter) ReadAt(p []byte, off int64) (int, error) {
+	if m.left -= int64(len(p)); m.left < 0 {
+		return 0, errors.New("the archive's list of files is too long")
+	}
+	return m.ReaderAt.ReadAt(p, off)
 }
 
 func (s *sbomScanner) zipText(f *zip.File) (string, error) {
@@ -476,11 +492,12 @@ func sbomMaybeExecutable(lowerName string, d fs.DirEntry) bool {
 	if runtime.GOOS == "windows" {
 		return strings.HasSuffix(lowerName, ".exe")
 	}
+	return sbomExecBit(d)
+}
+
+func sbomExecBit(d fs.DirEntry) bool {
 	info, err := d.Info()
-	if err != nil {
-		return false
-	}
-	return info.Mode().Perm()&0o111 != 0
+	return err == nil && info.Mode().Perm()&0o111 != 0
 }
 
 var binaryMagics = [][]byte{
@@ -505,36 +522,36 @@ func (s *sbomScanner) binary(p string, d fs.DirEntry) (err error) {
 		}
 	}()
 	info, err := d.Info()
-	if err != nil || info.Size() < 1024 || info.Size() > s.lim.MaxBinary {
+	if err != nil || info.Size() < 1024 || s.image == nil && info.Size() > s.lim.MaxBinary {
 		return nil
 	}
-	f, err := os.Open(p)
+	if s.image != nil && !isBinary(s.image.peek()) {
+		return nil // before the whole file is set aside for a script
+	}
+	f, err := s.open(p, s.lim.MaxBinary)
 	if err != nil {
+		if s.image != nil {
+			return err
+		}
 		return nil // unreadable executables are routine; not worth a note
 	}
-	head := make([]byte, 4)
 	defer f.Close()
-	if _, err = io.ReadFull(f, head); err != nil {
+	head := make([]byte, 4)
+	if _, err = f.ReadAt(head, 0); err != nil || !isBinary(head) {
 		return nil
 	}
-	isBinary := false
-	for _, m := range binaryMagics {
-		if bytes.HasPrefix(head, m) {
-			isBinary = true
-			break
-		}
-	}
-	if !isBinary {
-		return nil
-	}
-	if err := s.rustBinary(f, head); err != nil {
+	if err := s.rustBinary(f, p, head); err != nil {
 		return err
 	}
-	return s.goBinary(p)
+	return s.goBinary(f, p)
 }
 
-func (s *sbomScanner) goBinary(p string) error {
-	bi, err := buildinfo.ReadFile(p)
+func isBinary(head []byte) bool {
+	return slices.ContainsFunc(binaryMagics, func(m []byte) bool { return bytes.HasPrefix(head, m) })
+}
+
+func (s *sbomScanner) goBinary(f io.ReaderAt, p string) error {
+	bi, err := buildinfo.Read(f)
 	if err != nil {
 		return nil // not a Go binary
 	}

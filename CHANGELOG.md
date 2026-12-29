@@ -10,6 +10,18 @@ Server and agents. Update the server first; an older agent keeps working, and wh
 `nats.conf` does not change. The server updates its database itself on start.
 
 ### Added
+- **Software inside container images** (agent 1.12.0). Containers → *Software in images* lists what is installed in
+  the images of running containers and its known vulnerabilities, with the containers and endpoints that run each.
+  Debian, Ubuntu and Alpine packages are looked up for the image's own release, and npm, Python, Java, Go, .NET,
+  Ruby, PHP and Rust packages as everywhere else. Packages of Red Hat, SUSE and other distributions are listed but
+  not matched yet, and the image says so, as does one that could not be read completely. None of it counts as the
+  endpoint's own: the fix is a newer image. Images are read with the daily software scan, each once; turn it off on
+  a host with `--no-container-image-scan`.
+- **Registries that sign in at another host**, such as GitLab's. Name that host with the login; it is sent to those
+  two only, over https. When a registry asks for a host you did not name, nothing is sent and the console says
+  which one it was. Changing a host takes the password or token again. Works with any agent version.
+- **Docker Desktop, Colima and Podman machine on Macs** (agent 1.12.0). Containers in a user's own engine are listed
+  with the user's name, also without Docker Desktop's default socket.
 - **Connect an AI client by signing in** (OAuth 2.1), for clients that cannot be given a token, such as custom
   connectors in Claude and ChatGPT. The person signs in to mustra as usual and chooses whether the client may
   only read or also ask for changes, which still wait for somebody else's approval. The client reaches the MCP
@@ -32,6 +44,11 @@ Server and agents. Update the server first; an older agent keeps working, and wh
   and firmware. Nothing else is read and nothing is written. Needs the new agent.
 
 ### Changed
+- **Software that macOS and Windows manage themselves** is listed but no longer matched against upstream versions
+  (agent 1.12.0), as with `/usr` on Linux: on a Mac the sealed system volume, on Windows files that only
+  Windows' own installer service can write. Findings on those copies disappear after the next software scan.
+- On a Mac whose default Docker socket leads to a user's Docker Desktop, the containers now carry that user's name,
+  and that engine gets the smaller limits of a user's own (agent 1.12.0).
 - **A message that arrives twice is counted once.** When the broker delivers events again, because the server
   restarted or an answer got lost, signals, Sigma rules, YARA scans and the event lists no longer count them a
   second time. A finding and the events it came from are now saved together or not at all.

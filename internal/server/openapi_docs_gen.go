@@ -387,6 +387,9 @@ var typeDocs = map[string]typeDoc{
 			"Validate": "\"\" | luhn | ssn | iban",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/proto.SBOMImagePackage": {
+		Doc: "SBOMImagePackage is one distribution package in an image. Source and SourceVersion are the source package it was built from, when they differ from its own name and version.",
+	},
 	"github.com/mustra-dev/mustra/internal/proto.SecurityPosture": {
 		Fields: map[string]string{
 			"AntivirusCloudLevel": "off | basic | advanced",
@@ -949,6 +952,44 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.confidenceResponse": {
 		Doc: "confidenceResponse is what GET /api/confidence answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.containerImageComponent": {
+		Doc: "containerImageComponent is a language package in an image.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.containerImageDetail": {
+		Doc: "containerImageDetail is what GET /api/containers/images/{id} answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.containerImageEndpoint": {
+		Doc: "containerImageEndpoint is an endpoint that runs containers of an image.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.containerImageFinding": {
+		Doc: "containerImageFinding is a known vulnerability of a package in an image.",
+		Fields: map[string]string{
+			"Ecosystem":    "Ecosystem is the language package's; empty for a distribution package.",
+			"FixedVersion": "FixedVersion is the package version with the fix, when known; an image built with it is what brings it.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.containerImageRow": {
+		Doc: "containerImageRow is an image and who runs it. Endpoints that report different contents for one image are listed apart.",
+		Fields: map[string]string{
+			"Components": "language packages no distribution package owns",
+			"Coverage":   "Coverage is \"complete\" when everything in the image was read and looked up, \"partial\" when not (Notes say what is missing), and \"pending\" until the next vulnerability scan. Only a complete image without vulnerabilities has none that are known.",
+			"EngineUser": "EngineUser is whose own engine it runs on; what that engine says is the user's word. Empty for the host's.",
+			"ID":         "ID names this row in GET /api/containers/images/{id}.",
+			"ImageID":    "ImageID is the engine's, sha256:<hex>.",
+			"MatchedAt":  "MatchedAt is when the vulnerability scan last looked it up.",
+			"Notes":      "Coverage is \"complete\" when everything in the image was read and looked up, \"partial\" when not (Notes say what is missing), and \"pending\" until the next vulnerability scan. Only a complete image without vulnerabilities has none that are known.",
+			"OS":         "OS is the image's own distribution; empty when it has none.",
+			"Packages":   "the distribution's",
+			"Severities": "Severities counts the open vulnerabilities (critical, high, medium, low, unknown), one in several packages once.",
+			"Suppressed": "Suppressed counts those the distribution says need no action.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.containerImagesResponse": {
+		Doc: "containerImagesResponse is what GET /api/containers/images answers.",
+		Fields: map[string]string{
+			"Reporting": "Reporting is how many of the endpoints asked about have reported what is in their images; it takes agent 1.12.0.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.containerRegistriesResponse": {
 		Doc: "containerRegistriesResponse is what GET /api/containers/registries answers.",
 		Fields: map[string]string{
@@ -959,8 +1000,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.containerRegistryRequest": {
 		Doc: "containerRegistryRequest is the body of POST /api/containers/registries.",
 		Fields: map[string]string{
-			"Host":   "Host is the registry as image names give it, with a port if they have one: registry.example.com:5000, ghcr.io, docker.io.",
-			"Secret": "Secret is a password or, better, a token that can only read. It is stored encrypted and never returned.",
+			"Host":       "Host is the registry as image names give it, with a port if they have one: registry.example.com:5000, ghcr.io, docker.io.",
+			"Secret":     "Secret is a password or, better, a token that can only read. It is stored encrypted and never returned.",
+			"SignInHost": "SignInHost is where the registry signs in when that is another host, as for GitLab's: gitlab.example.com. The login goes to these two and nowhere else; changing either takes the secret again.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.containerRow": {
@@ -3197,8 +3239,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.sbomScanView": {
 		Doc: "sbomScanView is an endpoint's last SBOM scan.",
 		Fields: map[string]string{
-			"Trigger":   "Trigger is \"schedule\" or \"request\".",
-			"Truncated": "Truncated: a limit ended the scan early, so the list is partial.",
+			"ImagesRead": "ImagesRead is whether the endpoint reports what is inside its containers' images (agent 1.12.0 and later); see GET /api/containers/images.",
+			"Trigger":    "Trigger is \"schedule\" or \"request\".",
+			"Truncated":  "Truncated: a limit ended the scan early, so the list is partial.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.sbomSearchResponse": {
@@ -4079,9 +4122,10 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.ContainerRegistry": {
 		Doc: "ContainerRegistry is a stored login to one container registry, without its secret, and how the server's last check with it went.",
 		Fields: map[string]string{
-			"CheckedAt": "CheckedAt is when the server last looked for updates there; null when it has not yet.",
-			"Error":     "Error is why the last check could not answer for some image.",
-			"Images":    "Images is how many different images the endpoints run from it.",
+			"CheckedAt":  "CheckedAt is when the server last looked for updates there; null when it has not yet.",
+			"Error":      "Error is why the last check could not answer for some image.",
+			"Images":     "Images is how many different images the endpoints run from it.",
+			"SignInHost": "SignInHost is the other host the login may be sent to, for a registry whose sign-in service is not on its own; empty for none.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.ContentSet": {
