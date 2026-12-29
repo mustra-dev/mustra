@@ -4,9 +4,10 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.17.0 — 2026-12-29
 
-Server and agents. Update the server first; an older agent keeps working, and what needs the new one says so.
+Server 1.17.0 and agents 1.12.0. Update the server first, then agents when it suits you; each item says what
+needs agent 1.12.0. An older agent keeps working.
 `nats.conf` does not change. The server updates its database itself on start.
 
 ### Added
@@ -47,7 +48,7 @@ Server and agents. Update the server first; an older agent keeps working, and wh
 - **Benchmark exceptions for one benchmark.** An exception covers every benchmark with a check of that title, as
   before, or only the one you choose.
 - **Network surveys name BACnet devices.** After a device answers, the endpoint reads its name, vendor, model
-  and firmware. Nothing else is read and nothing is written. Needs the new agent.
+  and firmware. Nothing else is read and nothing is written. Needs agent 1.12.0.
 
 ### Changed
 - **Software that macOS and Windows manage themselves** is listed but no longer matched against upstream versions
@@ -60,7 +61,7 @@ Server and agents. Update the server first; an older agent keeps working, and wh
   second time. A finding and the events it came from are now saved together or not at all.
 - **Quarantine recognises the broker's own machine behind another address.** An endpoint that runs mustra's
   message broker, but reaches it through a public address or a proxy, now refuses to be quarantined too. Needs
-  the new agent.
+  agent 1.12.0.
 
 ## 1.16.0 — 2026-12-29
 
