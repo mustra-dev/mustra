@@ -2299,7 +2299,7 @@ var respExamples = map[string]string{
 	"GET /api/saas/settings":            saasSettingsExample,
 	"PUT /api/saas/settings":            saasSettingsExample,
 	"POST /api/saas/extension":          saasExtensionExample,
-	"GET /api/saas/apps":                `{"apps": [` + saasAppExample + `]}`,
+	"GET /api/saas/apps":                `{"apps": [` + saasAppExample + `], "default_scoring": ` + saasScoringExample + `}`,
 	"POST /api/saas/apps":               saasAppExample,
 	"PUT /api/saas/apps/{id}":           saasAppExample,
 	"GET /api/saas/overview":            saasOverviewExample,
@@ -4684,7 +4684,7 @@ var respExamples = map[string]string{
 	"POST /api/groups":             `{` + webServersGroupFields + `}`,
 	"POST /api/groups/preview":     `{"matched": 1, "members": [` + agentWeb01Example + `], "total": 2}`,
 	"PUT /api/groups/{id}":         `{` + webServersGroupFields + `}`,
-	"DELETE /api/groups/{id}":      `{"deleted": "cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3", "disabled_enforce_policies": 1, "disabled_playbooks": 0}`,
+	"DELETE /api/groups/{id}":      `{"deleted": "cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3", "disabled_enforce_policies": 1, "disabled_playbooks": 0, "saas_monitoring": false}`,
 	"GET /api/groups/{id}/members": `{"group": {` + webServersGroupFields + `}, "members": [` + agentWeb01Example + `]}`,
 
 	// guide
@@ -7235,7 +7235,9 @@ const anomalySettingsExample = `{
 }`
 
 const saasSettingsExample = `{
-	"settings": {"enabled": true, "retention_days": 30, "extension_id": "", "score_alerts": true, "score_drop": 20, "min_page_loads": 30},
+	"settings": {"enabled": true, "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "retention_days": 30, "extension_id": "", "score_alerts": true, "score_drop": 20, "min_page_loads": 30},
+	"groups": [{"id": "cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3", "name": "Sales laptops", "deleted": false}],
+	"group_deleted": false,
 	"extension": ` + saasExtensionExample + `,
 	"effective_extension_id": "kbfnbcaeplbcioakkpcpgfkobkghlhen",
 	"update_url": "https://console.example.com/saas-extension/update.xml",
@@ -7248,7 +7250,12 @@ const saasSettingsExample = `{
 	"can_manage": true
 }`
 
+const saasScoringExample = `{"ttfb_good_ms": 800, "ttfb_poor_ms": 1800, "load_good_ms": 3000, "load_poor_ms": 8000,
+		"error_rate_good": 0.01, "error_rate_poor": 0.1, "js_errors_good": 1, "js_errors_poor": 5,
+		"weight_ttfb": 30, "weight_load": 30, "weight_errors": 30, "weight_js_errors": 10}`
+
 const saasAppExample = `{"id": "salesforce", "name": "Salesforce", "domains": ["force.com", "salesforce.com"], "builtin": true,
+	"scoring": ` + saasScoringExample + `,
 	"created_at": "2026-11-01T08:00:00Z", "updated_at": "2026-11-01T08:00:00Z"}`
 
 const saasOverviewExample = `{

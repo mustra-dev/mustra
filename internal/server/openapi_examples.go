@@ -1064,8 +1064,10 @@ var bodyExamples = map[string]string{
 	"POST /api/me/mfa/disable":        `{"code": "<6-digit code>"}`,
 
 	// saas: an app no real site belongs to.
-	"POST /api/saas/apps":     `{"id": "example-crm", "name": "Example CRM", "domains": ["crm.example.com"]}`,
-	"PUT /api/saas/apps/{id}": `{"name": "Example CRM", "domains": ["crm.example.com", "files.crm.example.com"]}`,
+	"POST /api/saas/apps": `{"id": "example-crm", "name": "Example CRM", "domains": ["crm.example.com"]}`,
+	"PUT /api/saas/apps/{id}": `{"name": "Example CRM", "domains": ["crm.example.com", "files.crm.example.com"],
+		"scoring": {"ttfb_good_ms": 800, "ttfb_poor_ms": 1800, "load_good_ms": 4000, "load_poor_ms": 12000, "error_rate_good": 0.01, "error_rate_poor": 0.1,
+			"js_errors_good": 1, "js_errors_poor": 5, "weight_ttfb": 30, "weight_load": 40, "weight_errors": 30, "weight_js_errors": 0}}`,
 
 	// watchlists
 	"POST /api/watchlists":     watchlistExample,

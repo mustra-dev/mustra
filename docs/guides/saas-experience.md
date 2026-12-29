@@ -32,13 +32,25 @@ See how the web apps your people use every day perform in their browsers, scored
 
 1. Under **Setup → Monitoring**, tick **Measure the apps in the library** and save.
 2. Within five minutes each agent registers the extension's native messaging host and hands the extension the library. Data appears once people use the apps; each browser sends every five minutes.
-3. To stop, untick it: agents remove the host registration and discard what was not yet sent.
+3. To measure only some endpoints, set **Which endpoints** to **Endpoints in chosen computer groups** and tick the groups. The other endpoints are told monitoring is off, and nothing they send is kept. What was measured of them before stays until it is too old.
+4. If a chosen group is deleted, its endpoints stop being measured; monitoring never widens to the others. Setup shows the deleted group until you untick it.
+5. To stop, untick **Measure the apps in the library**: agents remove the host registration and discard what was not yet sent.
 
 ## Read the scores
 
 1. **Overview** ranks the apps, worst experience first, for the last 24 hours, 7 days or 30 days.
 2. A score is 0 to 100: 30% time to first byte, 30% load time (both at the 75th percentile), 30% error rate (5xx responses and failed loads and requests) and 10% script errors per page load. 85 and above is good, 60 to 84 fair, below 60 poor. Fewer than 5 page loads gives no score.
-3. Pick an app for its trend and its endpoints, worst first, to tell an app that is slow for everyone from one that is slow on some machines.
+3. The fleet score covers every app's page loads together and always uses these thresholds, also when an app has its own.
+4. Pick an app for its trend and its endpoints, worst first, to tell an app that is slow for everyone from one that is slow on some machines.
+
+## Set an app's own thresholds
+
+An app that is always slower than most can have its own idea of good.
+
+1. Under **App Library**, edit the app. For each measure set what is good, what is poor, and its weight; the weights add up to 100, and 0 leaves a measure out.
+2. Milliseconds go up to 20000. The browser counts timings in ranges, so thresholds on their edges (100, 200, 300, 500, 800, 1000, 1500, 1800, 2500, 3000, 4000, 6000, 8000, 12000, 20000) are exact, and others are estimates.
+3. Scores are computed when you look, so past periods change too. **Use the defaults** puts the usual values back.
+4. Alerts compare both periods by the new thresholds, and wait until an hour has been measured since the change.
 
 ## Get told when a score falls
 
@@ -51,4 +63,4 @@ While monitoring is on, each app's last hour is compared with its own week befor
 
 ## Keep data for longer or shorter
 
-Five-minute data is kept 30 days by default. Change **Keep five-minute data for** under **Setup** (1 to 365 days).
+Measurements are kept 30 days by default. Change **Keep measurements for** under **Setup** (1 to 365 days).

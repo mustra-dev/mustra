@@ -165,7 +165,9 @@ function renderGroups() {
   body.querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => editGroup(b.dataset.edit)));
   body.querySelectorAll("[data-delete]").forEach(b => b.addEventListener("click", async () => {
     if (!confirm("Delete this group? Anything targeting it stops matching.")) return;
-    await fetch(`/api/groups/${b.dataset.delete}`, { method: "DELETE" });
+    const r = await fetch(`/api/groups/${b.dataset.delete}`, { method: "DELETE" });
+    const d = r.ok ? await r.json() : {};
+    if (d.saas_monitoring) showToast("SaaS monitoring was limited to this group: its endpoints are no longer measured", "warn");
     loadGroups();
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "computer-groups" });

@@ -10,6 +10,13 @@ rather than a page that can drift from it.
 kept none before. To keep none, set **Administration → AI → Keep conversations for (days)** to 0.
 
 ### Added
+- **Limit SaaS monitoring to computer groups**, under SaaS Experience → Setup. Other endpoints are
+  told monitoring is off, and nothing they send is kept. Without groups it covers every endpoint, as
+  before. Deleting a chosen group stops measuring its endpoints and never widens monitoring; Setup
+  shows that the group is gone.
+- **Score thresholds and weights per app**, in the App Library. The defaults are unchanged. An app's
+  own are used for all its scores, past periods included, and for score alerts; changing them raises
+  no alert by itself. The fleet score keeps using the defaults.
 - **The assistant keeps your conversations**, so you can come back to one, go on with it, rename it
   or delete it. Nobody else can open yours, not even an administrator. If you lose a permission an
   answer was read with, that conversation locks until you have it again. API tokens keep none.
@@ -31,6 +38,8 @@ kept none before. To keep none, set **Administration → AI → Keep conversatio
 - Every group of routes in the API reference has a description.
 
 ### Changed
+- **SaaS Experience loads long periods faster.** A 30-day overview adds up hourly sums instead of
+  every five-minute row, with the same result.
 - **A replaced endpoint that is still online is retired later**, once it has been offline for 24
   hours, instead of being retired at once and coming back at its next report. The replacement's
   report says that it is waiting. An endpoint still in use after 30 days stays managed.
