@@ -59,6 +59,9 @@ func wantOnly(t *testing.T, dir string, names ...string) {
 }
 
 func TestRevealFileQuarantineAndRestore(t *testing.T) {
+	if !canQuarantine(t) {
+		t.Skip("needs an administrator")
+	}
 	kept, home := fileActionDirs(t)
 	path := filepath.Join(home, "cards.csv")
 	putFile(t, path, "secret")
@@ -119,7 +122,11 @@ func TestRevealFileRefusals(t *testing.T) {
 	path := filepath.Join(home, "a.txt")
 	putFile(t, path, "secret")
 	sum := revealSum([]byte("secret"))
-	for _, op := range []string{proto.RevealFileDelete, proto.RevealFileQuarantine} {
+	ops := []string{proto.RevealFileDelete}
+	if canQuarantine(t) {
+		ops = append(ops, proto.RevealFileQuarantine)
+	}
+	for _, op := range ops {
 		try := func(path, sum string) error {
 			_, err := revealFile(kept, proto.RevealFileJob{Op: op, ID: revealTestID, Path: path, SHA256: sum})
 			return err
@@ -144,7 +151,9 @@ func TestRevealFileRefusals(t *testing.T) {
 	}
 	wantContent(t, path, "secret")
 	wantOnly(t, home, "a.txt")
-	wantOnly(t, kept)
+	if canQuarantine(t) {
+		wantOnly(t, kept)
+	}
 
 	for name, job := range map[string]proto.RevealFileJob{
 		"no hash":       {Op: "delete", Path: path},
