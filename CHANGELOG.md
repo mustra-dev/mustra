@@ -6,6 +6,26 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+Server only; agents do not need an upgrade. The server adds three columns to the database itself
+on start.
+
+### Changed
+- **Sensor snapshots are stored in parallel.** The server wrote them one at a time, so after a
+  fleet started together, or the server had been down, the console took minutes to catch up at a
+  few thousand endpoints. It now writes for several endpoints at once, each endpoint's snapshots
+  still in order. It uses at most half of the Postgres connection pool (8 of the default 16), so
+  the console keeps the rest; `pool_max_conns` in `MUSTRA_POSTGRES_DSN` changes both, up to 16
+  writers.
+
+### Fixed
+- **An older snapshot no longer replaces a newer one.** A snapshot the server had to try again, or
+  had not finished when it was restarted, could be stored after the endpoint's next one: the
+  console showed the older state, and file integrity reported changes that had not happened.
+- A stopping server finishes the snapshots it is writing and hands the others back to the broker
+  at once.
+- A patch list naming the same update twice was left out of the record of when each patch was
+  first seen.
+
 ## 1.8.0 — 2026-12-26
 
 Server 1.8.0, agent 1.8.0. Upgrade the server first, then the agents. Network quarantine,

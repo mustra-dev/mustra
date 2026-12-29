@@ -80,7 +80,7 @@ func TestRevealOverviewCounts(t *testing.T) {
 			t.Cleanup(func() { _ = st.DeleteAgent(context.Background(), agent) })
 			now := time.Now().UTC().Format(time.RFC3339)
 			if err := st.RecordRevealReport(ctx, proto.RevealReport{ScanID: idgen.New("scan-"), RuleID: ruleID, AgentID: agent,
-				Started: now, Finished: now, Error: errText, Matches: []proto.RevealMatch{}}); err != nil {
+				Started: now, Finished: now, Error: errText, Matches: []proto.RevealMatch{}}, time.Time{}); err != nil {
 				t.Fatal(err)
 			}
 			return agent

@@ -234,6 +234,12 @@ func (s *Store) FinishNetworkSurveyRun(ctx context.Context, run NetworkSurveyRun
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after Commit
+	// Devices are shared: two endpoints surveying one network report the
+	// same ones, each touching an address row and a MAC row per device. One
+	// report at a time, since no order of the devices orders both.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('network_survey_devices'))`); err != nil {
+		return fmt.Errorf("network survey lock: %w", err)
+	}
 	if run.Summary == nil {
 		run.Summary = json.RawMessage(`{}`)
 	}

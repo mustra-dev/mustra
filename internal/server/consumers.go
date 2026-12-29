@@ -129,102 +129,117 @@ func (s *Server) consumeFacts(ctx context.Context) (jetstream.ConsumeContext, er
 	})
 }
 
-// consumeSensors persists periodic sensor snapshots (processes, services,
-// installed_apps — see proto.SensorKind) into the agent_sensor_data cache.
-// One consumer handles every sensor kind; SensorSnapshot.Sensor says which.
-func (s *Server) consumeSensors(ctx context.Context) (jetstream.ConsumeContext, error) {
-	cons, err := s.js.CreateOrUpdateConsumer(ctx, bnats.AgentStreamName, jetstream.ConsumerConfig{
-		Durable:       "server-sensors",
-		FilterSubject: bnats.AgentSensorWildcard(),
-		AckPolicy:     jetstream.AckExplicitPolicy,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("create sensors consumer: %w", err)
+// ingestSensorMessage records one message of the sensor consumer. A nil
+// return means it is stored (or superseded) and can be acknowledged,
+// errDiscard that it never can be; any other error is retried.
+//
+// Several run at once, for different agents (sensor_ingest.go).
+func (s *Server) ingestSensorMessage(ctx context.Context, it *ingestItem) error {
+	var snap proto.SensorSnapshot
+	if err := json.Unmarshal(it.data, &snap); err != nil {
+		s.logger.Warn("discarding malformed sensor snapshot", "error", err)
+		return errDiscard
 	}
-	return cons.Consume(func(msg jetstream.Msg) {
-		var snap proto.SensorSnapshot
-		if err := json.Unmarshal(msg.Data(), &snap); err != nil {
-			s.logger.Warn("discarding malformed sensor snapshot", "error", err)
-			msg.Term()
-			return
+	id, err := attributeFromSubject(it.subject, snap.AgentID)
+	if err != nil {
+		s.logger.Warn("discarding misattributed sensor snapshot", "error", err)
+		return errDiscard
+	}
+	snap.AgentID = id
+	// The subject's last token is the kind the broker routed; the body
+	// must agree, or a snapshot could be filed under a kind its
+	// publisher was not reporting on that subject.
+	if subjectKind := it.subject[strings.LastIndex(it.subject, ".")+1:]; string(snap.Sensor) != subjectKind {
+		s.logger.Warn("discarding sensor snapshot whose kind disagrees with its subject", "agent_id", id,
+			"sensor", snap.Sensor, "subject", it.subject)
+		return errDiscard
+	}
+	normalized, err := normalizeSnapshotData(snap.Sensor, snap.Data)
+	if err != nil {
+		s.logger.Warn("discarding sensor snapshot that does not match its type", "agent_id", id,
+			"sensor", snap.Sensor, "error", err)
+		return errDiscard
+	}
+	snap.Data = normalized
+	if err := s.recordSnapshot(ctx, snap, it.at); err != nil {
+		if !errors.Is(err, errDiscard) {
+			s.logger.Warn("record sensor data failed", "error", err, "agent_id", snap.AgentID, "sensor", snap.Sensor)
 		}
-		id, err := attributeFromSubject(msg.Subject(), snap.AgentID)
-		if err != nil {
-			s.logger.Warn("discarding misattributed sensor snapshot", "error", err)
-			msg.Term()
-			return
-		}
-		snap.AgentID = id
-		// The subject's last token is the kind the broker routed; the body
-		// must agree, or a snapshot could be filed under a kind its
-		// publisher was not reporting on that subject.
-		if subjectKind := msg.Subject()[strings.LastIndex(msg.Subject(), ".")+1:]; string(snap.Sensor) != subjectKind {
-			s.logger.Warn("discarding sensor snapshot whose kind disagrees with its subject", "agent_id", id,
-				"sensor", snap.Sensor, "subject", msg.Subject())
-			msg.Term()
-			return
-		}
-		normalized, err := normalizeSnapshotData(snap.Sensor, snap.Data)
-		if err != nil {
-			s.logger.Warn("discarding sensor snapshot that does not match its type", "agent_id", id,
-				"sensor", snap.Sensor, "error", err)
-			msg.Term()
-			return
-		}
-		snap.Data = normalized
+		return err
+	}
+	return nil
+}
+
+// recordSnapshot stores one validated snapshot and does what follows from
+// it. streamAt is when the message entered the stream. It decides which of
+// two snapshots is newer: messages this server never answered come back
+// after ones it has stored since, and the endpoint's own clock may jump.
+func (s *Server) recordSnapshot(ctx context.Context, snap proto.SensorSnapshot, streamAt time.Time) error {
+	switch snap.Sensor {
+	case proto.SensorSaaS:
+		// Measurements, not a snapshot: added into SaaS monitoring's own
+		// tables, once per batch (saas_api.go).
+		return s.recordSaaSReport(ctx, snap, streamAt)
+	case proto.SensorReveal:
+		// A scan report, not a periodic snapshot: it lands in Reveal's
+		// own tables rather than the per-sensor cache.
+		return s.recordRevealReport(ctx, snap, streamAt)
+	case proto.SensorYara:
+		// A YARA scan's report: findings, not a snapshot (detect_rules.go).
+		return s.recordYaraReport(ctx, snap)
+	case proto.SensorNetSurvey:
+		// Likewise a network survey's report (netsurvey_api.go).
+		return s.recordNetSurveyReport(ctx, snap)
+	case proto.SensorSBOM:
+		// And an SBOM scan's, filed against shared component
+		// identities (sbom_api.go).
+		return s.recordSBOMReport(ctx, snap, streamAt)
+	case proto.SensorIntegrity:
 		// Integrity is diffed against the stored snapshot *before* it is
 		// overwritten — once the new state is saved the previous one is
-		// gone, and with it any way to see what changed.
-		if snap.Sensor == proto.SensorIntegrity {
-			s.diffIntegritySnapshot(ctx, snap.AgentID, snap.Data)
+		// gone, and with it any way to see what changed. A superseded
+		// snapshot must not be diffed at all: against the newer one it
+		// would report every change since, backwards.
+		superseded, err := s.store.SensorSuperseded(ctx, snap.AgentID, string(snap.Sensor), streamAt)
+		if err != nil {
+			return err
 		}
-		var persistErr error
-		if strings.HasPrefix(string(snap.Sensor), "custom_") {
-			persistErr = s.store.RecordCustomSensor(ctx, snap)
-		} else if snap.Sensor == proto.SensorSaaS {
-			// Measurements, not a snapshot: added into SaaS monitoring's own
-			// tables, once per batch (saas_api.go).
-			persistErr = s.recordSaaSReport(ctx, snap)
-		} else if snap.Sensor == proto.SensorReveal {
-			// A scan report, not a periodic snapshot: it lands in Reveal's
-			// own tables rather than the per-sensor cache.
-			persistErr = s.recordRevealReport(ctx, snap)
-		} else if snap.Sensor == proto.SensorYara {
-			// A YARA scan's report: findings, not a snapshot (detect_rules.go).
-			persistErr = s.recordYaraReport(ctx, snap)
-		} else if snap.Sensor == proto.SensorNetSurvey {
-			// Likewise a network survey's report (netsurvey_api.go).
-			persistErr = s.recordNetSurveyReport(ctx, snap)
-		} else if snap.Sensor == proto.SensorSBOM {
-			// And an SBOM scan's, filed against shared component
-			// identities (sbom_api.go).
-			persistErr = s.recordSBOMReport(ctx, snap)
-		} else {
-			if snap.Sensor == proto.SensorPatchStatus {
-				snap.Data = s.carryPatchFailingSince(ctx, snap.AgentID, snap.Data)
-			}
-			if snap.Sensor == proto.SensorSecurityPosture {
-				// Recovery passwords go to the encrypted escrow table and
-				// never into the sensor cache.
-				snap.Data = s.escrowRecoveryKeys(ctx, snap)
-			}
-			persistErr = s.store.UpsertSensorData(ctx, snap.AgentID, string(snap.Sensor), snap.Timestamp, snap.Data)
-			if persistErr == nil && snap.Sensor == proto.SensorPatches {
-				s.recordPatchObservations(ctx, snap)
-			}
-			// The software list a remediation's endpoint sends once the
-			// direct refresh failed (vulnscan_after.go).
-			if persistErr == nil && snap.Sensor == proto.SensorInstalledApps && s.remediatedRecently(snap.AgentID) {
-				s.requestVulnScan()
-			}
+		if superseded {
+			s.logSuperseded(snap)
+			return nil
 		}
-		if err := persistErr; err != nil {
-			s.logger.Warn("record sensor data failed", "error", err, "agent_id", snap.AgentID, "sensor", snap.Sensor)
-			s.retryOrTerm(msg, "sensor", err)
-			return
-		}
-		msg.Ack()
-	})
+		s.diffIntegritySnapshot(ctx, snap.AgentID, snap.Data)
+	case proto.SensorPatchStatus:
+		snap.Data = s.carryPatchFailingSince(ctx, snap.AgentID, snap.Data)
+	case proto.SensorSecurityPosture:
+		// Recovery passwords go to the encrypted escrow table and
+		// never into the sensor cache.
+		snap.Data = s.escrowRecoveryKeys(ctx, snap)
+	}
+	if strings.HasPrefix(string(snap.Sensor), "custom_") {
+		return s.store.RecordCustomSensor(ctx, snap)
+	}
+	stored, err := s.store.RecordSensorSnapshot(ctx, snap.AgentID, string(snap.Sensor), snap.Timestamp, streamAt, snap.Data)
+	if err != nil {
+		return err
+	}
+	if !stored {
+		s.logSuperseded(snap)
+		return nil
+	}
+	if snap.Sensor == proto.SensorPatches {
+		s.recordPatchObservations(ctx, snap)
+	}
+	// The software list a remediation's endpoint sends once the
+	// direct refresh failed (vulnscan_after.go).
+	if snap.Sensor == proto.SensorInstalledApps && s.remediatedRecently(snap.AgentID) {
+		s.requestVulnScan()
+	}
+	return nil
+}
+
+func (s *Server) logSuperseded(snap proto.SensorSnapshot) {
+	s.logger.Debug("ignoring a late sensor snapshot; a newer one is stored", "agent_id", snap.AgentID, "sensor", snap.Sensor)
 }
 
 // consumeActionResults records the real outcome of a command that outlived

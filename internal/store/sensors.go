@@ -9,8 +9,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// UpsertSensorData records the latest snapshot for one (agent, sensor)
-// pair, overwriting whatever was cached before.
+// UpsertSensorData records an answer the server just got from an endpoint as
+// its latest snapshot for a sensor, overwriting whatever was cached before.
+// Snapshots from the agent stream go through RecordSensorSnapshot.
 func (s *Store) UpsertSensorData(ctx context.Context, agentID, sensor string, collectedAt time.Time, data []byte) error {
 	const q = `
 INSERT INTO agent_sensor_data (agent_id, sensor, collected_at, data)
@@ -22,6 +23,47 @@ ON CONFLICT (agent_id, sensor) DO UPDATE SET
 		return fmt.Errorf("upsert sensor data: %w", err)
 	}
 	return nil
+}
+
+// streamNewer is true when the stored row (its stream_at, the first operand)
+// came from a later message than one that entered the stream at the second. A mark in the
+// database's future is not believed: it was left by a broker whose clock
+// was wrong, and honouring it would refuse every snapshot until then.
+const streamNewer = `(%[1]s IS NOT NULL AND %[1]s > %[2]s AND %[1]s <= now() + interval '1 minute')`
+
+// RecordSensorSnapshot records a snapshot that arrived over the agent stream
+// at streamAt, unless a later one is already stored: a message the server
+// did not acknowledge (it was stopped, or lost the broker) is delivered
+// again after newer ones. stored is false when it was superseded.
+//
+// The order is the broker's, not collected_at: that is the endpoint's clock,
+// and one set back an hour would have its snapshots refused for an hour.
+func (s *Store) RecordSensorSnapshot(ctx context.Context, agentID, sensor string, collectedAt, streamAt time.Time, data []byte) (stored bool, err error) {
+	q := `
+INSERT INTO agent_sensor_data (agent_id, sensor, collected_at, data, stream_at)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (agent_id, sensor) DO UPDATE SET
+    collected_at = EXCLUDED.collected_at,
+    data = EXCLUDED.data,
+    stream_at = EXCLUDED.stream_at
+WHERE NOT ` + fmt.Sprintf(streamNewer, "agent_sensor_data.stream_at", "EXCLUDED.stream_at")
+	tag, err := s.pool.Exec(ctx, q, agentID, sensor, collectedAt, data, streamAt)
+	if err != nil {
+		return false, fmt.Errorf("record sensor snapshot: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// SensorSuperseded reports whether RecordSensorSnapshot would refuse a
+// snapshot that entered the stream at streamAt.
+func (s *Store) SensorSuperseded(ctx context.Context, agentID, sensor string, streamAt time.Time) (bool, error) {
+	var superseded bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_sensor_data WHERE agent_id = $1 AND sensor = $2 AND `+
+		fmt.Sprintf(streamNewer, "stream_at", "$3::timestamptz")+`)`, agentID, sensor, streamAt).Scan(&superseded)
+	if err != nil {
+		return false, fmt.Errorf("sensor superseded: %w", err)
+	}
+	return superseded, nil
 }
 
 // SensorRecord is the cached snapshot for one (agent, sensor) pair.

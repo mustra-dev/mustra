@@ -103,12 +103,21 @@ type PatchObservationKey struct{ OS, Name, NewVersion string }
 // RecordPatchObservations notes every patch in a snapshot, keeping the
 // first time each was seen. One statement per snapshot rather than per
 // patch: a Windows box can report a hundred pending updates.
+//
+// Endpoints on the same OS report largely the same patches and are recorded
+// in parallel, so the statement takes its row locks in one order (two
+// snapshots listing the same patches differently would otherwise deadlock),
+// and leaves rows seen within the hour alone, so that endpoints do not queue
+// for the same rows to move last_seen by seconds.
 func (s *Store) RecordPatchObservations(ctx context.Context, os string, names, versions []string, at time.Time) error {
 	if len(names) == 0 {
 		return nil
 	}
 	_, err := s.pool.Exec(ctx, `INSERT INTO patch_observations (os, name, new_version, first_seen, last_seen)
-		SELECT $1, n, v, $4, $4 FROM unnest($2::text[], $3::text[]) AS t(n, v)
+		SELECT DISTINCT $1::text, n, v, $4::timestamptz, $4::timestamptz FROM unnest($2::text[], $3::text[]) AS t(n, v)
+		WHERE NOT EXISTS (SELECT 1 FROM patch_observations o WHERE o.os = $1 AND o.name = n AND o.new_version = v
+			AND o.last_seen > $4::timestamptz - interval '1 hour')
+		ORDER BY n, v
 		ON CONFLICT (os, name, new_version) DO UPDATE SET last_seen = GREATEST(patch_observations.last_seen, EXCLUDED.last_seen)`,
 		os, names, versions, at)
 	if err != nil {

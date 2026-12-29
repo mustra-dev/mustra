@@ -187,7 +187,15 @@ func (s *Store) ListRevealScans(ctx context.Context, ruleID string) ([]RevealSca
 // every match upserted with its first_seen preserved, and anything the
 // previous run found that this one did not, removed -- a rescan is the
 // whole truth about that endpoint for that rule.
-func (s *Store) RecordRevealReport(ctx context.Context, rep proto.RevealReport) error {
+//
+// streamAt is when the report entered the agent stream; one older than the
+// report already stored for the rule changes nothing. Zero for an outcome
+// the server records itself, which always applies.
+func (s *Store) RecordRevealReport(ctx context.Context, rep proto.RevealReport, streamAt time.Time) error {
+	var at *time.Time
+	if !streamAt.IsZero() {
+		at = &streamAt
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -195,13 +203,18 @@ func (s *Store) RecordRevealReport(ctx context.Context, rep proto.RevealReport) 
 	defer tx.Rollback(ctx)
 	started, _ := time.Parse(time.RFC3339, rep.Started)
 	finished, _ := time.Parse(time.RFC3339, rep.Finished)
-	if _, err := tx.Exec(ctx, `INSERT INTO reveal_scans (rule_id, agent_id, scan_id, dispatched_at, started_at, finished_at, files_seen, files_scanned, files_matched, skipped, truncated, error)
-		SELECT $1,$2,$3,now(),$4,$5,$6,$7,$8,$9,$10,$11 WHERE EXISTS (SELECT 1 FROM reveal_rules WHERE id = $1)
+	tag, err := tx.Exec(ctx, `INSERT INTO reveal_scans (rule_id, agent_id, scan_id, dispatched_at, started_at, finished_at, files_seen, files_scanned, files_matched, skipped, truncated, error, stream_at)
+		SELECT $1,$2,$3,now(),$4,$5,$6,$7,$8,$9,$10,$11,$12::timestamptz WHERE EXISTS (SELECT 1 FROM reveal_rules WHERE id = $1)
 		ON CONFLICT (rule_id, agent_id) DO UPDATE SET scan_id=EXCLUDED.scan_id, started_at=EXCLUDED.started_at, finished_at=EXCLUDED.finished_at,
 		files_seen=EXCLUDED.files_seen, files_scanned=EXCLUDED.files_scanned, files_matched=EXCLUDED.files_matched, skipped=EXCLUDED.skipped,
-		truncated=EXCLUDED.truncated, error=EXCLUDED.error`,
-		rep.RuleID, rep.AgentID, rep.ScanID, started, finished, rep.FilesSeen, rep.FilesScanned, rep.FilesMatched, rep.Skipped, rep.Truncated, rep.Error); err != nil {
+		truncated=EXCLUDED.truncated, error=EXCLUDED.error, stream_at=coalesce(EXCLUDED.stream_at, reveal_scans.stream_at)
+		WHERE EXCLUDED.stream_at IS NULL OR NOT `+fmt.Sprintf(streamNewer, "reveal_scans.stream_at", "EXCLUDED.stream_at"),
+		rep.RuleID, rep.AgentID, rep.ScanID, started, finished, rep.FilesSeen, rep.FilesScanned, rep.FilesMatched, rep.Skipped, rep.Truncated, rep.Error, at)
+	if err != nil {
 		return fmt.Errorf("record reveal scan: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil // superseded, or the rule is gone and its matches with it
 	}
 	now := time.Now()
 	for _, m := range rep.Matches {

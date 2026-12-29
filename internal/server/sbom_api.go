@@ -106,7 +106,7 @@ func normalizeSBOMReport(raw json.RawMessage) (json.RawMessage, error) {
 }
 
 // recordSBOMReport replaces the endpoint's components with the report's.
-func (s *Server) recordSBOMReport(ctx context.Context, snap proto.SensorSnapshot) error {
+func (s *Server) recordSBOMReport(ctx context.Context, snap proto.SensorSnapshot, streamAt time.Time) error {
 	var rep proto.SBOMReport
 	if err := json.Unmarshal(snap.Data, &rep); err != nil {
 		return fmt.Errorf("malformed sbom report: %w", err)
@@ -123,6 +123,7 @@ func (s *Server) recordSBOMReport(ctx context.Context, snap proto.SensorSnapshot
 	return s.store.ReplaceAgentSBOM(ctx, store.SBOMScan{
 		AgentID: snap.AgentID, ScannedAt: scannedAt, DurationMS: rep.DurationMS, FilesExamined: rep.FilesExamined,
 		Truncated: rep.Truncated, TruncatedReason: rep.TruncatedReason, Errors: rep.Errors, Roots: rep.Roots, Trigger: rep.Trigger,
+		StreamAt: streamAt,
 	}, rows)
 }
 

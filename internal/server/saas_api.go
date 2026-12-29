@@ -120,7 +120,7 @@ type saasEndpointRow struct {
 // recordSaaSReport stores a batch. Aggregates that no longer fit (an app
 // removed from the library since, a window past retention) are dropped one
 // by one; the rest of the batch still counts.
-func (s *Server) recordSaaSReport(ctx context.Context, snap proto.SensorSnapshot) error {
+func (s *Server) recordSaaSReport(ctx context.Context, snap proto.SensorSnapshot, streamAt time.Time) error {
 	var rep proto.SaaSReport
 	if err := json.Unmarshal(snap.Data, &rep); err != nil {
 		return nil // normalizeSnapshotData already decoded it; cannot happen
@@ -185,7 +185,7 @@ func (s *Server) recordSaaSReport(ctx context.Context, snap proto.SensorSnapshot
 		return rows[i].App < rows[j].App || rows[i].App == rows[j].App && rows[i].WindowStart > rows[j].WindowStart
 	})
 	if raw, err := json.Marshal(rows); err == nil {
-		if err := s.store.UpsertSensorData(ctx, snap.AgentID, string(proto.SensorSaaS), snap.Timestamp, raw); err != nil {
+		if _, err := s.store.RecordSensorSnapshot(ctx, snap.AgentID, string(proto.SensorSaaS), snap.Timestamp, streamAt, raw); err != nil {
 			s.logger.Debug("saas sensor cache", "error", err)
 		}
 	}

@@ -297,6 +297,7 @@ func (s *Server) invalidateLabels() {
 func (s *Server) invalidateWatchRoots() {
 	s.watchRootsMu.Lock()
 	s.watchRoots, s.watchRootsAt = nil, time.Time{}
+	s.watchRootsGen++
 	s.watchRootsMu.Unlock()
 }
 
@@ -463,27 +464,63 @@ func (s *Server) hasWindow(ctx context.Context, agentID string) bool {
 // currently give one endpoint, with the set's revision. Cached briefly:
 // every integrity snapshot asks.
 func (s *Server) watchRootsFor(ctx context.Context, agentID string) (string, []string) {
-	s.watchRootsMu.Lock()
-	if time.Since(s.watchRootsAt) > time.Minute || s.watchRoots == nil {
-		s.watchRootsMu.Unlock()
+	sets, err := s.cachedWatchSets(ctx, func(ctx context.Context) (map[string]*effectiveWatch, error) {
 		agents, err := s.store.ListAgents(ctx, s.staleAfter())
 		if err != nil {
-			return "", nil
+			return nil, err
 		}
-		sets, err := s.effectiveWatchSets(ctx, agents)
-		if err != nil {
-			return "", nil
-		}
-		s.watchRootsMu.Lock()
-		s.watchRoots, s.watchRootsAt = sets, time.Now()
+		return s.effectiveWatchSets(ctx, agents)
+	})
+	if err != nil {
+		return "", nil
 	}
-	ew := s.watchRoots[agentID]
-	s.watchRootsMu.Unlock()
+	ew := sets[agentID]
 	if ew == nil {
 		return "", nil
 	}
 	roots := append(append([]string{}, ew.Config.Paths...), ew.Config.RegistryKeys...)
 	return ew.Config.Revision, roots
+}
+
+// cachedWatchSets returns the watch sets by agent, calling load when they
+// are older than a minute. Snapshots are diffed in parallel, so one caller
+// loads and the others wait for it: a load reads the whole fleet, and every
+// worker doing so at once would take the database with it. Sets that were
+// invalidated while they were being loaded are loaded again, since caching
+// them would undo the invalidation (see invalidateWatchRoots).
+func (s *Server) cachedWatchSets(ctx context.Context, load func(context.Context) (map[string]*effectiveWatch, error)) (map[string]*effectiveWatch, error) {
+	cached := func() (map[string]*effectiveWatch, int) {
+		s.watchRootsMu.Lock()
+		defer s.watchRootsMu.Unlock()
+		if time.Since(s.watchRootsAt) > time.Minute {
+			return nil, s.watchRootsGen
+		}
+		return s.watchRoots, s.watchRootsGen
+	}
+	if sets, _ := cached(); sets != nil {
+		return sets, nil
+	}
+	s.watchRootsLoad.Lock()
+	defer s.watchRootsLoad.Unlock()
+	for {
+		sets, gen := cached()
+		if sets != nil {
+			return sets, nil
+		}
+		sets, err := load(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.watchRootsMu.Lock()
+		current := gen == s.watchRootsGen
+		if current {
+			s.watchRoots, s.watchRootsAt = sets, time.Now()
+		}
+		s.watchRootsMu.Unlock()
+		if current {
+			return sets, nil
+		}
+	}
 }
 
 // changedWatchRoots compares the endpoint's current roots with what its

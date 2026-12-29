@@ -414,7 +414,8 @@ func (s *Server) recordYaraReport(ctx context.Context, snap proto.SensorSnapshot
 		rep.AgentID = snap.AgentID
 	}
 	if rep.AgentID != snap.AgentID {
-		return fmt.Errorf("yara report for %s arrived from %s", rep.AgentID, snap.AgentID)
+		s.logger.Warn("discarding a yara report that names another endpoint", "agent_id", snap.AgentID, "claimed", rep.AgentID)
+		return errDiscard
 	}
 	status := "finished"
 	switch {

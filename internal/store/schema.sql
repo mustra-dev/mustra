@@ -646,6 +646,10 @@ CREATE TABLE IF NOT EXISTS agent_sensor_data (
 -- with agent_id and cannot serve them, so each scanned every kind of every
 -- endpoint: 75,000 rows at 5,000 endpoints, 137 ms where this takes 36.
 CREATE INDEX IF NOT EXISTS idx_agent_sensor_data_sensor ON agent_sensor_data (sensor, agent_id);
+-- When the stored snapshot entered the agent stream, by the broker's clock:
+-- a message delivered again after a newer one was stored must not replace
+-- it. NULL for rows stored before this column or by a live answer.
+ALTER TABLE agent_sensor_data ADD COLUMN IF NOT EXISTS stream_at TIMESTAMPTZ;
 
 -- Runtime-editable configuration (the admin Settings tab). Seeded from
 -- env/flags on first boot (see server.go's settings-seed step), then the
@@ -1554,6 +1558,8 @@ CREATE TABLE IF NOT EXISTS reveal_scans (
     error         TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (rule_id, agent_id)
 );
+-- As agent_sensor_data.stream_at, for the report that set the row.
+ALTER TABLE reveal_scans ADD COLUMN IF NOT EXISTS stream_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS reveal_matches (
     rule_id    TEXT NOT NULL REFERENCES reveal_rules(id) ON DELETE CASCADE,
     agent_id   TEXT NOT NULL,
@@ -3704,6 +3710,8 @@ CREATE TABLE IF NOT EXISTS sbom_scans (
     roots            JSONB NOT NULL DEFAULT '[]'::jsonb,
     trigger          TEXT NOT NULL DEFAULT ''
 );
+-- As agent_sensor_data.stream_at.
+ALTER TABLE sbom_scans ADD COLUMN IF NOT EXISTS stream_at TIMESTAMPTZ;
 
 -- Where a vulnerability finding came from: '' for an installed OS package
 -- (installed_apps), 'sbom' for a component the SBOM scan found inside

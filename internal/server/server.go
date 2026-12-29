@@ -182,6 +182,10 @@ type Server struct {
 	watchRootsMu sync.Mutex
 	watchRoots   map[string]*effectiveWatch
 	watchRootsAt time.Time
+	// watchRootsGen counts invalidations; watchRootsLoad is held while the
+	// sets are loaded, so only one goroutine does.
+	watchRootsGen  int
+	watchRootsLoad sync.Mutex
 	// Group membership and action groups, for management rights and the
 	// per-module ceiling; see access.go.
 	access accessCache

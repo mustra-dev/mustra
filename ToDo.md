@@ -92,7 +92,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Scale
 
-- [ ] Ingest sensor snapshots in parallel by agent (ordered per agent). The consumer is one goroutine, latency-bound at ~330 snapshots/s: a fleet starting together drains its first snapshots in 71 s at 2,000 endpoints and 148 s at 5,000. Steady state (15-minute interval) needs ~80/s at 5,000 and ~160/s at 10,000. Watch patch-observation upserts for lock ordering when it is parallel.
 - [ ] Stream live-query deltas to the console instead of whole snapshots: an installed-apps query over 5,000 endpoints sends ~1.4 GB of cumulative snapshots to each viewer.
 - [ ] Cache or precompute the Patches summary and dashboard sources; both decode every endpoint's cached snapshot per view (5,000 endpoints, four viewers: Patches p50 719 ms, Security posture dashboard 597 ms).
 - [ ] Upsert software_presence by difference: every installed-apps snapshot rewrites ~800 rows (20 ms of Postgres each), which a fleet starting together pays 5,000 times at once.
@@ -109,6 +108,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Hardening
 
+- [ ] Record integrity changes and the snapshot they were diffed from in one transaction. They are separate writes, with the watch baseline a third, so a snapshot whose own write fails after its changes were recorded is diffed again on the retry: the changes are recorded twice, and files under a newly watched root are reported as added.
 - [ ] Wazuh's CIS content has rules that can never pass as written (Debian "shadowed passwords" inverted, `ucredit … compare < 0` with a `(\d+)` capture, `ENCRYPT_METHOD` SHA512 *and* YESCRYPT). Consider reporting upstream, or a per-policy rule override in Mustra so a bad rule can be corrected rather than excepted.
 - [ ] Exceptions by check title cover every benchmark sharing the title; add optional per-benchmark scoping if two benchmarks ever share a title with different meaning.
 - [ ] Run the Linux Firewall Enforce policy on real firewalld, ufw and nftables hosts (Debian, Ubuntu, a RHEL family release): its checks and fixes are tested against stubs that answer like the real tools, not against the tools themselves.
