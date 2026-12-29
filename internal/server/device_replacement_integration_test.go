@@ -157,7 +157,7 @@ func TestDeviceReplacementEndToEnd(t *testing.T) {
 	runID := job.Items[0].RunID
 
 	// Exactly the new endpoint, although the third one lacks the package too.
-	jobs, err := st.ListDeployJobs(ctx, false, runID)
+	jobs, err := st.ListDeployJobs(ctx, store.DeployJobFilter{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}

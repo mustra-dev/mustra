@@ -582,7 +582,7 @@ func TestSoftwareScheduleRefusesRatherThanWidens(t *testing.T) {
 		if n := f.countRollouts(act.ID); n != 0 {
 			t.Errorf("%s: %d rollouts", what, n)
 		}
-		jobs, err := f.st.ListDeployJobs(ctx, false, "")
+		jobs, err := f.st.ListDeployJobs(ctx, store.DeployJobFilter{})
 		if err != nil {
 			t.Fatal(err)
 		}

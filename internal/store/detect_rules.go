@@ -372,6 +372,18 @@ WHERE id = $1 AND finished_at IS NULL`, id, status, errText)
 	return nil
 }
 
+// FailLostYaraScans closes the scans asked for before `before` that never
+// reported, and returns how many. A report that still arrives replaces it.
+func (s *Store) FailLostYaraScans(ctx context.Context, before time.Time) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE yara_scans SET status = 'failed', finished_at = now(),
+  error = 'The endpoint never reported a result. Its agent may have restarted, or it was switched off.'
+WHERE finished_at IS NULL AND requested_at < $1`, before)
+	if err != nil {
+		return 0, fmt.Errorf("close lost yara scans: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // FinishYaraScan records the report. A scan the server never asked for
 // (an unknown ID from this agent) is refused, so a forged report cannot
 // manufacture a scan history.

@@ -1,10 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -623,4 +625,48 @@ func TestImageOfEndedRelease(t *testing.T) {
 	if coverage, notes := imageCoverage(im, support); !ok || coverage != imageCoveragePartial || !strings.Contains(notes[0], "openSUSE Leap 15.5 reached end of life") {
 		t.Errorf("%v %s %v", ok, coverage, notes)
 	}
+}
+
+// OSV rates and completes many records days after publishing them: a finding
+// follows its record.
+func TestVulnScanReadsChangedRecordsAgain(t *testing.T) {
+	f, advisories := rpmFixture(t)
+	host := f.linuxHost("rocky", "9.3", opensslLibs("24.el9", "1"))
+	const id = "RHSA-2026:0001"
+	mdmTestExec(t, `DELETE FROM vuln_details_cache WHERE vuln_id = $1`, id)
+	t.Cleanup(func() { mdmTestExec(t, `DELETE FROM vuln_details_cache WHERE vuln_id = $1`, id) })
+	severity := func(what, want string) {
+		t.Helper()
+		if err := f.s.runVulnScan(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := f.st.ListAllAgentVulnerabilities(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(rows, func(v store.AgentVulnRow) bool { return v.AgentID == host && v.VulnID == id })
+		if i < 0 || rows[i].Severity != want {
+			t.Fatalf("%s: %+v, want %s", what, rows, want)
+		}
+	}
+	// OSV says with each finding when its record last changed.
+	modified := time.Now().Add(-time.Hour)
+	osvStandIn := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp, err := osvStandIn.RoundTrip(r)
+		if err != nil || !strings.HasSuffix(r.URL.Path, "/querybatch") {
+			return resp, err
+		}
+		b, err := io.ReadAll(resp.Body)
+		b = bytes.ReplaceAll(b, []byte(`"id":"`+id+`"`), []byte(`"id":"`+id+`","modified":"`+modified.UTC().Format(time.RFC3339Nano)+`"`))
+		resp.Body = io.NopCloser(bytes.NewReader(b))
+		return resp, err
+	}) // rpmFixture puts the real one back
+	a := advisories[id]
+	severity("first seen", "high")
+	a.summary = "Critical: openssl security update"
+	advisories[id] = a
+	severity("not said to have changed", "high")
+	modified = time.Now().Add(time.Hour)
+	severity("changed", "critical")
 }

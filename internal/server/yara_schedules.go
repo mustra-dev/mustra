@@ -185,8 +185,18 @@ func (s *Server) yaraScheduleTargets(ctx context.Context, y store.YaraSchedule) 
 	return cleanIDs(ids), nil
 }
 
+// closeLostYaraScans marks scans that will never report as failed: an agent
+// keeps its queue in memory, so a restart there loses them silently.
+func (s *Server) closeLostYaraScans(ctx context.Context, now time.Time) {
+	if n, err := s.store.FailLostYaraScans(ctx, now.Add(-yaraScanLost)); err != nil {
+		s.logger.Warn("closing lost yara scans failed", "error", err)
+	} else if n > 0 {
+		s.logger.Info("yara scans never reported and were marked failed", "scans", n)
+	}
+}
+
 // yaraScheduleLoop fires due schedules once a minute, as the other
-// schedulers do.
+// schedulers do, and closes scans that were lost.
 func (s *Server) yaraScheduleLoop(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -196,6 +206,7 @@ func (s *Server) yaraScheduleLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			s.runDueYaraSchedules(ctx, time.Now().UTC())
+			s.closeLostYaraScans(ctx, time.Now())
 		}
 	}
 }

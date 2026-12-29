@@ -288,7 +288,7 @@ func (f *softwareRolloutFixture) endSoak(id string) {
 
 func (f *softwareRolloutFixture) jobs(runID string) map[string]store.DeployJobRecord {
 	f.t.Helper()
-	list, err := f.st.ListDeployJobs(context.Background(), false, runID)
+	list, err := f.st.ListDeployJobs(context.Background(), store.DeployJobFilter{RunID: runID})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -447,7 +447,7 @@ func TestPublishedSoftwareRolloutReleasesRingByRing(t *testing.T) {
 	if err := f.st.UpdateDeployJob(ctx, f.jobs(out.RunID)[f.ids[0]].Job.ID, f.ids[0], "accepted", ""); err != nil {
 		t.Fatal(err)
 	}
-	active, err := f.st.ListDeployJobs(ctx, true, out.RunID)
+	active, err := f.st.ListDeployJobs(ctx, store.DeployJobFilter{Active: true, RunID: out.RunID})
 	if err != nil || len(active) != 1 {
 		t.Fatalf("the dispatcher sees %d jobs (%v), want only the released one", len(active), err)
 	}

@@ -572,3 +572,57 @@ func TestMDMCARotation(t *testing.T) {
 		t.Fatalf("enrolling again: %+v", dev)
 	}
 }
+
+// A Mac that took a command, never confirmed it and enrolls again is a new
+// enrollment: what the one before left open must not reach it.
+func TestMDMNewEnrollmentDoesNotGetTheOldCommands(t *testing.T) {
+	ts := newMDMTestServer(t)
+	ctx := context.Background()
+	const udid = mdmUDIDA
+	for name, checksOut := range map[string]bool{"erased": false, "removed its enrollment first": true} {
+		t.Run(name, func(t *testing.T) {
+			_, _ = ts.st.DeleteMDMDevice(ctx, udid)
+			mac := ts.enrolled(t, udid)
+			mac.drain(t, ts, "")
+			var open []string
+			for _, rt := range []string{mdm.CmdEraseDevice, mdm.CmdRestartDevice} {
+				uuid, pin := mdm.NewCommandUUID(), ""
+				if rt == mdm.CmdEraseDevice {
+					pin = "123456"
+				}
+				payload, err := mdm.BuildCommand(uuid, rt, mdm.CommandParams{}, pin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := ts.st.EnqueueMDMCommand(ctx, store.MDMCommand{UUID: uuid, UDID: udid, RequestType: rt, Payload: payload, RequestedBy: "test"}); err != nil {
+					t.Fatal(err)
+				}
+				open = append(open, uuid)
+			}
+			// The Mac takes the erase and is gone before it says so.
+			if got, _ := mac.drain(t, ts, mdm.CmdEraseDevice); got != open[0] {
+				t.Fatalf("delivered %q, want the erase", got)
+			}
+			if checksOut {
+				if rec := mac.send(t, ts, "/mdm/checkin", checkinPlist("CheckOut", udid, "")); rec.Code != http.StatusOK {
+					t.Fatal(rec.Code)
+				}
+			} else {
+				// An erased Mac says nothing. With its old identity expired it
+				// may enroll again without being forgotten first.
+				mdmTestExec(t, `UPDATE mdm_identities SET not_after = now() - interval '1 day' WHERE udid = $1`, udid)
+			}
+			again := ts.enrolled(t, udid)
+			for _, rt := range []string{mdm.CmdEraseDevice, mdm.CmdRestartDevice} {
+				if got, _ := again.drain(t, ts, rt); got != "" {
+					t.Errorf("the new enrollment was handed the old %s", rt)
+				}
+			}
+			for _, id := range open {
+				if c, err := ts.st.GetMDMCommand(ctx, id); err != nil || c == nil || c.State != mdm.StateCancelled {
+					t.Errorf("%s: %+v %v, want cancelled", id, c, err)
+				}
+			}
+		})
+	}
+}

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -467,4 +468,69 @@ func (f *replacementFixture) restart() {
 	f.t.Helper()
 	f.s = f.server()
 	f.s.agentHub = newHub()
+}
+
+// A server that stopped while sending the installs leaves items nobody will
+// send: the job says so instead of running for ever.
+func TestReplacementInterruptedWhileSending(t *testing.T) {
+	f := newReplacementFixture(t)
+	ctx := context.Background()
+	who, _ := f.person(nil, replacementPerms...)
+	for age, wantDone := range map[time.Duration]bool{time.Minute: false, replacementCarryTimeout + time.Minute: true} {
+		job := store.DeviceReplacement{ID: idgen.New("drp-"), OldAgentID: f.oldID, OldHostname: "old", NewAgentID: f.newID, NewHostname: "new",
+			RequestedBy: who.Username, Source: "console", Items: []store.DeviceReplacementItem{{PackageID: "p", PackageName: "p", Status: replPending}}}
+		if err := f.st.CreateDeviceReplacement(ctx, job); err != nil {
+			t.Fatal(err)
+		}
+		job.CreatedAt = time.Now().UTC().Add(-age)
+		f.s.finishReplacementIfDone(ctx, job, false)
+		got, err := f.st.GetDeviceReplacement(ctx, job.ID)
+		if err != nil || got == nil {
+			t.Fatal(err)
+		}
+		if (got.FinishedAt != nil) != wantDone {
+			t.Fatalf("after %s: finished %v", age, got.FinishedAt)
+		}
+		if wantDone && (got.Items[0].Status != replFailed || !strings.Contains(got.Items[0].Detail, "Interrupted")) {
+			t.Errorf("interrupted item: %+v", got.Items[0])
+		}
+	}
+}
+
+// Every item sent is on record before the next one goes, and closing the
+// page halfway neither stops the rest nor loses them.
+func TestReplacementRecordsEachItemAsItIsSent(t *testing.T) {
+	f := newReplacementFixture(t)
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	job := store.DeviceReplacement{ID: idgen.New("drp-"), OldAgentID: f.oldID, OldHostname: "old", NewAgentID: f.newID, NewHostname: "new",
+		RequestedBy: "test", Source: "console", Items: []store.DeviceReplacementItem{{PackageID: "a", Status: replPending}, {PackageID: "b", Status: replPending}}}
+	if err := f.st.CreateDeviceReplacement(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	stored := func() []store.DeviceReplacementItem {
+		t.Helper()
+		got, err := f.st.GetDeviceReplacement(context.Background(), job.ID)
+		if err != nil || got == nil {
+			t.Fatal(err)
+		}
+		return got.Items
+	}
+	sent := 0
+	deploy := func(w http.ResponseWriter, r *http.Request) {
+		if sent == 1 && stored()[0].RunID != "run-1" {
+			t.Errorf("the first item was not on record when the second was sent: %+v", stored()[0])
+		}
+		leave()
+		if err := r.Context().Err(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		sent++
+		fmt.Fprintf(w, `{"run_id":"run-%d"}`, sent)
+	}
+	f.s.dispatchReplacementItems(deploy, httptest.NewRequest("POST", "/api/device-replacements", nil).WithContext(ctx), &job)
+	if got := stored(); got[0].RunID != "run-1" || got[1].RunID != "run-2" {
+		t.Errorf("on record: %+v", got)
+	}
 }

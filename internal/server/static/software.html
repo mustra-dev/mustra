@@ -1700,7 +1700,7 @@ async function loadDeployments() {
   const jobID = params.get("job");
   if (jobID && !params.get("run")) {
     try {
-      const r = await fetch("/api/deploy/jobs");
+      const r = await fetch(`/api/deploy/jobs?id=${encodeURIComponent(jobID)}`);
       const job = r.ok ? ((await r.json()).jobs || []).find(j => j.id === jobID) : null;
       if (job && job.run_id) {
         await softwareDeployments.open(job.run_id);

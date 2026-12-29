@@ -116,11 +116,11 @@ ORDER BY a.hostname, v.severity`
 }
 
 // ListAgentIDsAffectedByVuln returns every agent currently carrying a given
-// vuln_id — used both by the Risk page's per-CVE detail (affected-endpoints
-// list) and by resolvePatchTargets when a patch deploy/schedule targets a
-// CVE directly rather than an OS/site/device.
+// vuln_id, for a patch deploy or schedule that targets a CVE rather than an
+// OS, site or device. A finding the distribution ruled out is not one: the
+// Risk page does not show that endpoint as affected either.
 func (s *Store) ListAgentIDsAffectedByVuln(ctx context.Context, vulnID string) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT agent_id FROM agent_vulnerabilities WHERE vuln_id = $1`, vulnID)
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT agent_id FROM agent_vulnerabilities WHERE vuln_id = $1 AND NOT suppressed`, vulnID)
 	if err != nil {
 		return nil, fmt.Errorf("list agents affected by vuln: %w", err)
 	}
@@ -151,6 +151,8 @@ type VulnDetail struct {
 	// Affected says which packages of which release an advisory is about, for
 	// a distribution that numbers its own.
 	Affected []VulnAffected
+	// FetchedAt is when a cached detail was read from its source.
+	FetchedAt time.Time
 }
 
 // VulnAffected is one package an advisory is about, as osv.Affected.
@@ -169,7 +171,7 @@ func (s *Store) GetCachedVulnDetails(ctx context.Context, ids []string) (map[str
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT vuln_id, severity, cvss_score, summary, cve_ids, fixed_versions, ubuntu_priority, affected FROM vuln_details_cache WHERE vuln_id = ANY($1)`, ids)
+	rows, err := s.pool.Query(ctx, `SELECT vuln_id, severity, cvss_score, summary, cve_ids, fixed_versions, ubuntu_priority, affected, fetched_at FROM vuln_details_cache WHERE vuln_id = ANY($1)`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("get cached vuln details: %w", err)
 	}
@@ -177,7 +179,7 @@ func (s *Store) GetCachedVulnDetails(ctx context.Context, ids []string) (map[str
 	for rows.Next() {
 		var d VulnDetail
 		var fixedRaw []byte
-		if err := rows.Scan(&d.VulnID, &d.Severity, &d.CVSSScore, &d.Summary, &d.CVEIDs, &fixedRaw, &d.UbuntuPriority, &d.Affected); err != nil {
+		if err := rows.Scan(&d.VulnID, &d.Severity, &d.CVSSScore, &d.Summary, &d.CVEIDs, &fixedRaw, &d.UbuntuPriority, &d.Affected, &d.FetchedAt); err != nil {
 			return nil, fmt.Errorf("scan vuln detail: %w", err)
 		}
 		if len(fixedRaw) > 0 {

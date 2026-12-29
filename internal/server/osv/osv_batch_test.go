@@ -21,26 +21,18 @@ func TestQueryBatchFollowsPagesAndChunks(t *testing.T) {
 		requests = append(requests, len(req.Queries))
 		var resp querybatchResponse
 		resp.Results = make([]struct {
-			Vulns []struct {
-				ID string `json:"id"`
-			} `json:"vulns"`
-			NextPageToken string `json:"next_page_token"`
+			Vulns         []batchVuln `json:"vulns"`
+			NextPageToken string      `json:"next_page_token"`
 		}, len(req.Queries))
 		for i, q := range req.Queries {
 			switch {
 			case q.Package.Name == "linux" && q.PageToken == "":
-				resp.Results[i].Vulns = append(resp.Results[i].Vulns, struct {
-					ID string `json:"id"`
-				}{"CVE-1"})
+				resp.Results[i].Vulns = append(resp.Results[i].Vulns, batchVuln{ID: "CVE-1"})
 				resp.Results[i].NextPageToken = "p2"
 			case q.Package.Name == "linux" && q.PageToken == "p2":
-				resp.Results[i].Vulns = append(resp.Results[i].Vulns, struct {
-					ID string `json:"id"`
-				}{"CVE-2"})
+				resp.Results[i].Vulns = append(resp.Results[i].Vulns, batchVuln{ID: "CVE-2"})
 			case q.Package.Name == "openssl":
-				resp.Results[i].Vulns = append(resp.Results[i].Vulns, struct {
-					ID string `json:"id"`
-				}{"CVE-3"})
+				resp.Results[i].Vulns = append(resp.Results[i].Vulns, batchVuln{ID: "CVE-3"})
 			}
 		}
 		json.NewEncoder(w).Encode(resp)
