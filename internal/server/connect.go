@@ -664,10 +664,33 @@ func deliverSyslog(ctx context.Context, cfg store.ExportConfig, body []byte, all
 		return err
 	}
 	defer conn.Close()
-	_ = conn.SetWriteDeadline(time.Now().Add(20 * time.Second))
-	_, err = conn.Write(body)
-	return err
+	packets := [][]byte{body}
+	if network == "udp" && syslogLineFormats[cfg.Format] {
+		// Over UDP a packet is a message: all rows in one were read as one,
+		// and past 64 KB there is no such packet.
+		packets = bytes.Split(bytes.TrimRight(body, "\n"), []byte("\n"))
+	}
+	for i, p := range packets {
+		if network == "udp" && len(p) > maxSyslogPacket {
+			p = []byte(safeTruncate(string(p), maxSyslogPacket))
+		}
+		if i%100 == 99 {
+			time.Sleep(5 * time.Millisecond) // nothing holds UDP back: more than the collector takes is lost
+		}
+		_ = conn.SetWriteDeadline(time.Now().Add(20 * time.Second))
+		if _, err := conn.Write(p); err != nil {
+			return err
+		}
+	}
+	return nil
 }
+
+// syslogLineFormats have one row on each line.
+var syslogLineFormats = map[string]bool{"ndjson": true, "csv": true, "cef": true, "syslog": true}
+
+// maxSyslogPacket leaves room for the note safeTruncate adds: a UDP packet
+// carries 65,507 bytes over IPv4.
+const maxSyslogPacket = 65_000
 
 // ---- HTTP ----
 

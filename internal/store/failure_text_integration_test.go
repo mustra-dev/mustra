@@ -42,6 +42,29 @@ func TestFailuresWithBrokenTextAreRecorded(t *testing.T) {
 	}
 }
 
+// How far an export got belongs to its source: renaming keeps it, another
+// source starts over.
+func TestExportCursorBelongsToItsSource(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	c := ExportConfig{ID: idgen.New("exp-"), Name: "a", Source: "deployments", Format: "json", Destination: "webhook"}
+	if _, err := s.UpsertExportConfig(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.DeleteExportConfig(context.Background(), c.ID) })
+	if err := s.SetExportCursor(ctx, c.ID, "2026-12-01T00:00:00Z", []string{"run-1"}); err != nil {
+		t.Fatal(err)
+	}
+	c.Name = "b"
+	if got, err := s.UpsertExportConfig(ctx, c); err != nil || got.Cursor == "" || len(got.CursorSeen) != 1 {
+		t.Errorf("after a rename: %+v, %v", got, err)
+	}
+	c.Source = "playbooks"
+	if got, err := s.UpsertExportConfig(ctx, c); err != nil || got.Cursor != "" || len(got.CursorSeen) != 0 {
+		t.Errorf("after a change of source: %+v, %v", got, err)
+	}
+}
+
 func TestFailureText(t *testing.T) {
 	for in, want := range map[string]string{"": "", "abcd": "abcd", "abcde": "abcd", "aü": "aü", "aaaü": "aaa", "a\xffb": "a\uFFFD", "a\x00b": "ab"} {
 		if got := failureText(in, 4); got != want || !utf8.ValidString(got) {

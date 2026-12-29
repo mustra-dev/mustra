@@ -18,6 +18,10 @@ rather than a page that can drift from it.
 - **Exports of deployments, playbook runs and query history skip nothing.** When more than 500 deployments, 200 playbook
   runs or 1,000 queries had been added since the last run, the older ones were never sent, and nothing said so. Reports
   on these now cover up to 10,000 rows.
+- **Exports to syslog over UDP** send a message for each row. All rows went out as one packet, which collectors read as a
+  single message, and an export over 64 KB failed every time.
+- **An export switched to another source** starts that source from the beginning. It carried on from where the old source
+  had got to, and left out what was older.
 - **Failures of integrations, exports, reports and backup sources are always recorded.** An error answer cut in the
   middle of a letter such as ü or 日 could not be stored: the integration went on looking healthy, and a failing export
   ran again every minute instead of at its interval.
