@@ -11,6 +11,7 @@ import (
 
 	gonats "github.com/nats-io/nats.go"
 
+	"github.com/mustra-dev/mustra/internal/imageregistry"
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/reveal"
@@ -57,7 +58,7 @@ func sensorTimeout(kind proto.SensorKind) time.Duration {
 		return 3 * time.Minute // a remote PBS storage can take a while to list
 	}
 	if kind == proto.SensorContainers {
-		return containerCheckBudget + 30*time.Second // the registries, then the engine
+		return imageregistry.CheckBudget + 45*time.Second // the registries, then the engine
 	}
 	return 30 * time.Second
 }

@@ -390,15 +390,23 @@ const (
 // registry says about it. It deliberately has no environment, command or
 // mounts: those are where containers keep their secrets.
 type ContainerInfo struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Image          string `json:"image"`                  // as configured: postgres:16.4
-	ImageDigest    string `json:"image_digest,omitempty"` // the running image's digest at the registry
-	State          string `json:"state"`                  // running, exited, ...
-	Status         string `json:"status,omitempty"`       // the engine's words: "Up 3 days"
-	ComposeProject string `json:"compose_project,omitempty"`
-	ComposeService string `json:"compose_service,omitempty"`
-	ComposeFile    string `json:"compose_file,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Image       string `json:"image"`                  // as configured: postgres:16.4
+	ImageDigest string `json:"image_digest,omitempty"` // the running image's digest at the registry
+	// ImageDigests lists them when the image has more than one in its own
+	// repository; matching any of them is being current.
+	ImageDigests   []string `json:"image_digests,omitempty"`
+	State          string   `json:"state"`            // running, exited, ...
+	Status         string   `json:"status,omitempty"` // the engine's words: "Up 3 days"
+	ComposeProject string   `json:"compose_project,omitempty"`
+	ComposeService string   `json:"compose_service,omitempty"`
+	ComposeFile    string   `json:"compose_file,omitempty"`
+	// Engine is "docker" or "podman". EngineUser is the account whose own
+	// engine the container is in; empty for the host's engine. What a
+	// user's engine says is that user's word: they can make it up.
+	Engine     string `json:"engine,omitempty"`
+	EngineUser string `json:"engine_user,omitempty"`
 	// Source and ImageVersion are the image's OCI labels
 	// (org.opencontainers.image.source and .version), as the publisher set
 	// them: where to read what changed, and the version an image on a
