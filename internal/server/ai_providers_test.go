@@ -170,8 +170,8 @@ func TestAIOpenAIToolRoundTrip(t *testing.T) {
 
 func TestAIGeminiToolRoundTrip(t *testing.T) {
 	si := &standIn{t: t, header: "x-goog-api-key",
-		first:  `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"list_endpoints","args":{"os":"linux"}}}]}}],"usageMetadata":{"promptTokenCount":60,"candidatesTokenCount":1,"thoughtsTokenCount":3}}`,
-		second: `{"candidates":[{"content":{"role":"model","parts":[{"text":"web-01 runs Linux."}]}}],"usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":6}}`}
+		first:  `{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"Hmm."},{"thoughtSignature":"c2ln","functionCall":{"name":"list_endpoints","args":{"os":"linux"}}}]}}],"usageMetadata":{"promptTokenCount":60,"candidatesTokenCount":1,"thoughtsTokenCount":3}}`,
+		second: `{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"Hmm."},{"text":"web-01 runs Linux."}]}}],"usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":6}}`}
 	srv := httptest.NewServer(si)
 	defer srv.Close()
 	out, _ := roundTrip(t, si.client(aiGemini, srv.URL))
@@ -186,6 +186,9 @@ func TestAIGeminiToolRoundTrip(t *testing.T) {
 	contents := si.bodies[1]["contents"].([]any)
 	if contents[1].(map[string]any)["role"] != "model" {
 		t.Errorf("model turn: %v", contents[1])
+	}
+	if p := contents[1].(map[string]any)["parts"].([]any); len(p) != 1 || p[0].(map[string]any)["thoughtSignature"] != "c2ln" {
+		t.Errorf("the call went back without its signature: %v", p)
 	}
 	fr := contents[2].(map[string]any)["parts"].([]any)[0].(map[string]any)["functionResponse"].(map[string]any)
 	if fr["name"] != "list_endpoints" || fr["response"].(map[string]any)["result"] == nil {

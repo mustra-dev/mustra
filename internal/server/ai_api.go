@@ -469,7 +469,7 @@ func (s *Server) handleAIChat(w http.ResponseWriter, r *http.Request) {
 	}
 	// A connection's end is noticed only once its request is read to the
 	// end, and closing the page has to stop the provider call.
-	_, _ = io.Copy(io.Discard, r.Body)
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 64<<10))
 	if len(req.Messages) == 0 || req.Messages[len(req.Messages)-1].Role != "user" {
 		http.Error(w, "messages must end with the user's turn", http.StatusBadRequest)
 		return

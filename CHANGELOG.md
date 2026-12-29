@@ -39,6 +39,8 @@ kept none before. To keep none, set **Administration → AI → Keep conversatio
 - **Closing the assistant's page or starting a new conversation stops the answer** being written,
   and with it the provider's bill for it.
 - **A very long answer no longer blocks the next question** in the same conversation.
+- **The assistant's tools work with Gemini 3 models**, which refuse a tool call that comes back
+  without its thought signature. Checked against Google's documentation, not yet the live API.
 
 ## 1.11.0 — 2026-12-29
 

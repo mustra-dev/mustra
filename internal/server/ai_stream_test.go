@@ -66,7 +66,7 @@ var aiStreams = map[string][2]string{
 			`{"choices":[],"usage":{"prompt_tokens":40,"completion_tokens":6}}`) + "data: [DONE]",
 	},
 	aiGemini: {
-		events(`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"list_endpoints","args":{"os":"linux"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":60,"candidatesTokenCount":1,"thoughtsTokenCount":3}}`),
+		events(`{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"Hmm."},{"thoughtSignature":"c2ln","functionCall":{"name":"list_endpoints","args":{"os":"linux"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":60,"candidatesTokenCount":1,"thoughtsTokenCount":3}}`),
 		events(`{"candidates":[{"content":{"role":"model","parts":[{"text":"web-01 läuft"}]}}],"usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":2}}`,
 			`{"candidates":[{"content":{"role":"model","parts":[{"text":" ✓ Linux."}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":6}}`),
 	},
@@ -94,6 +94,9 @@ func TestAIStreamToolRoundTrip(t *testing.T) {
 					case aiGemini:
 						if r.URL.RequestURI() != "/v1beta/models/m:streamGenerateContent?alt=sse" {
 							t.Errorf("asked %s", r.URL.RequestURI())
+						}
+						if requests == 1 && !strings.Contains(string(raw), `"thoughtSignature":"c2ln"`) {
+							t.Error("the call went back without its signature")
 						}
 					case aiOpenAI:
 						if o, _ := body["stream_options"].(map[string]any); o["include_usage"] != true {

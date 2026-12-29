@@ -60,6 +60,9 @@ type aiToolCall struct {
 	ID   string
 	Name string
 	Args json.RawMessage
+	// Signature is Gemini's thoughtSignature, sent back with the call as it
+	// came: its newer models refuse a conversation that lacks it.
+	Signature string
 }
 
 type aiToolResult struct {
@@ -608,7 +611,11 @@ type geminiAnswer struct {
 	Candidates []struct {
 		Content struct {
 			Parts []struct {
-				Text         string `json:"text"`
+				Text string `json:"text"`
+				// Thought marks a summary of the model's reasoning, which is
+				// not part of the answer.
+				Thought      bool   `json:"thought"`
+				Signature    string `json:"thoughtSignature"`
 				FunctionCall *struct {
 					ID   string          `json:"id"`
 					Name string          `json:"name"`
@@ -646,10 +653,10 @@ func foldGemini(p *aiPartial, data []byte) error {
 	}
 	for _, part := range ev.Candidates[0].Content.Parts {
 		if fc := part.FunctionCall; fc != nil {
-			call := &aiPartialCall{id: fc.ID, name: fc.Name}
+			call := &aiPartialCall{id: fc.ID, name: fc.Name, signature: part.Signature}
 			p.addArgs(call, string(fc.Args))
 			p.calls = append(p.calls, call)
-		} else {
+		} else if !part.Thought {
 			p.addText(part.Text)
 		}
 	}
@@ -672,7 +679,11 @@ func (c *aiClient) gemini(ctx context.Context, system string, msgs []aiMessage, 
 				parts = append(parts, part{"text": m.Text})
 			}
 			for _, tc := range m.ToolCalls {
-				parts = append(parts, part{"functionCall": map[string]any{"name": tc.Name, "args": argsObject(tc.Args)}})
+				p := part{"functionCall": map[string]any{"name": tc.Name, "args": argsObject(tc.Args)}}
+				if tc.Signature != "" {
+					p["thoughtSignature"] = tc.Signature
+				}
+				parts = append(parts, p)
 			}
 			contents = append(contents, map[string]any{"role": "model", "parts": parts})
 		case "tool":
@@ -723,8 +734,8 @@ func (c *aiClient) gemini(ctx context.Context, system string, msgs []aiMessage, 
 	for i, p := range out.Candidates[0].Content.Parts {
 		if p.FunctionCall != nil {
 			id := firstNonEmpty(p.FunctionCall.ID, "call_"+strconv.Itoa(i))
-			r.ToolCalls = append(r.ToolCalls, aiToolCall{ID: id, Name: p.FunctionCall.Name, Args: argsObject(p.FunctionCall.Args)})
-		} else if p.Text != "" {
+			r.ToolCalls = append(r.ToolCalls, aiToolCall{ID: id, Name: p.FunctionCall.Name, Args: argsObject(p.FunctionCall.Args), Signature: p.Signature})
+		} else if p.Text != "" && !p.Thought {
 			text = append(text, p.Text)
 		}
 	}

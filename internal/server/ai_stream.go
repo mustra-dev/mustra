@@ -55,6 +55,8 @@ type aiPartialCall struct {
 	id    string
 	name  string
 	args  []byte
+	// signature is aiToolCall.Signature.
+	signature string
 }
 
 func (p *aiPartial) addText(s string) {
@@ -79,7 +81,7 @@ func (p *aiPartial) reply() aiReply {
 			// Cut short by the answer length, or never sent.
 			args = nil
 		}
-		r.ToolCalls = append(r.ToolCalls, aiToolCall{ID: firstNonEmpty(c.id, "call_"+strconv.Itoa(i)), Name: c.name, Args: argsObject(args)})
+		r.ToolCalls = append(r.ToolCalls, aiToolCall{ID: firstNonEmpty(c.id, "call_"+strconv.Itoa(i)), Name: c.name, Args: argsObject(args), Signature: c.signature})
 	}
 	return r
 }
