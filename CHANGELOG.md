@@ -12,7 +12,9 @@ rather than a page that can drift from it.
   `process_access`, `pipe_created` and others that come from PowerShell or Sysmon, are no longer refused. The endpoints
   read the logs these rules name and send only the events that match one; without such a rule no log is read. Threat
   Response → Rules shows how many endpoints follow them and which logs they do not have, and Live Activity has a list
-  of the matches. A user who cannot manage every endpoint cannot save such a rule.
+  of the matches. A record of an audit event also has the fields of its SYSCALL, CWD and PROCTITLE records, so a rule on
+  a command can say, and a finding shows, which account ran it. A user who cannot manage every endpoint cannot save
+  such a rule.
 - **Sigma rules on the Linux system log** (agent 1.14.0): the services `sshd`, `sudo`, `cron`, `auth`, `syslog`,
   `clamav` and `vsftpd`, from the systemd journal or the text logs where there is none. The address and account of SSH
   sign-ins, the parts of a `sudo` line and PAM's messages are fields of their own, so `count() by src_ip > 10` works.

@@ -215,3 +215,50 @@ func TestLogEventsHaveTheirOwnRoom(t *testing.T) {
 		t.Error("two equal events were not joined")
 	}
 }
+
+func TestAuditJoin(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	var got []map[string]string
+	j := &auditJoiner{types: map[string]bool{"EXECVE": true}, handle: func(r auditRecord) { got = append(got, r.Fields) }}
+	add := func(lines ...string) {
+		for _, l := range lines {
+			j.add(l, now)
+		}
+	}
+	// Two events whose records are mixed, and one no rule is about.
+	add(`type=SYSCALL msg=audit(1.5:10): syscall=59 a0=55d0 auid=1000 exe="/usr/bin/wget"`,
+		`type=SYSCALL msg=audit(1.5:11): syscall=59 auid=0 exe="/bin/sh"`,
+		`node=web1 type=EXECVE msg=audit(1.5:10): argc=2 a0="wget" a1="x"`,
+		`type=EXECVE msg=audit(1.5:11): argc=1 a0="sh"`,
+		`type=CWD msg=audit(1.5:10): cwd="/tmp"`,
+		`type=SYSCALL msg=audit(1.5:12): syscall=2`,
+		`type=EOE msg=audit(1.5:10): `, `no record`, `type=X`)
+	j.flush(now.Add(auditSettle / 2))
+	if len(got) != 0 {
+		t.Fatalf("too soon: %v", got)
+	}
+	j.flush(now.Add(auditSettle))
+	want := []map[string]string{
+		{"type": "EXECVE", "argc": "2", "a0": "wget", "a1": "x", "SYSCALL.syscall": "59", "SYSCALL.a0": "55d0", "SYSCALL.auid": "1000", "SYSCALL.exe": "/usr/bin/wget", "CWD.cwd": "/tmp"},
+		{"type": "EXECVE", "argc": "1", "a0": "sh", "SYSCALL.syscall": "59", "SYSCALL.auid": "0", "SYSCALL.exe": "/bin/sh"},
+	}
+	if len(got) != 2 || !maps.Equal(got[0], want[0]) || !maps.Equal(got[1], want[1]) || len(j.events) != 0 || len(j.order) != 0 {
+		t.Fatalf("got %v, open %v", got, j.order)
+	}
+	// More events than are kept open: the oldest are handed on early.
+	got = nil
+	for i := range auditMaxOpen + 3 {
+		add(fmt.Sprintf(`type=EXECVE msg=audit(2.0:%d): a0="%d"`, i, i))
+	}
+	if len(got) != 3 || got[0]["a0"] != "0" || len(j.events) != auditMaxOpen {
+		t.Fatalf("%d handed on, %d open", len(got), len(j.events))
+	}
+	// Any record, when a rule names no type; its own fields once.
+	got = nil
+	j = &auditJoiner{handle: j.handle}
+	add(`type=SYSCALL msg=audit(3.0:1): exe="/bin/ls"`)
+	j.flush(now.Add(auditSettle))
+	if len(got) != 1 || !maps.Equal(got[0], map[string]string{"type": "SYSCALL", "exe": "/bin/ls"}) {
+		t.Fatal(got)
+	}
+}

@@ -49,16 +49,15 @@ func (l *logReader) follow(ctx context.Context) {
 	}
 	path := auditLogPath()
 	missing := errors.New("there is no " + path + ": auditd is not installed, or has not run")
-	l.followFile(ctx, func() string { return path }, missing, func(_, line string) {
-		if rec, ok := parseAuditRecord(line, l.rules.ids); ok {
-			l.see(ctx, rec.At, rec.Fields)
-		}
-	})
+	join := &auditJoiner{types: l.rules.ids, handle: func(rec auditRecord) { l.see(ctx, rec.At, rec.Fields) }}
+	l.followFile(ctx, func() string { return path }, missing,
+		func(_, line string) { join.add(line, time.Now()) }, func() { join.flush(time.Now()) })
 }
 
 // followFile reads the lines added to a text log. where names it, or is
-// empty while there is none; once found it stays the same.
-func (l *logReader) followFile(ctx context.Context, where func() string, missing error, handle func(path, line string)) {
+// empty while there is none; once found it stays the same. after, if given,
+// follows each look at the log.
+func (l *logReader) followFile(ctx context.Context, where func() string, missing error, handle func(path, line string), after func()) {
 	t := &tail{}
 	t.skipped = func() {
 		l.r.agent.logger.Warn("the log grows faster than it is read; skipped to its end", "path", t.path)
@@ -81,6 +80,9 @@ func (l *logReader) followFile(ctx context.Context, where func() string, missing
 			err = missing
 		}
 		l.state(ctx, err)
+		if after != nil {
+			after()
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -112,7 +114,7 @@ func (l *logReader) followSyslog(ctx context.Context) {
 		if e, ok := parseSyslogLine(line, time.Now()); ok {
 			see(e, strings.HasSuffix(path, "/auth.log") || strings.HasSuffix(path, "/secure"))
 		}
-	})
+	}, nil)
 }
 
 // syslogFiles are the text logs a service can be in, the most specific

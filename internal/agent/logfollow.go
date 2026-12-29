@@ -338,7 +338,13 @@ func logSummary(channel string, fields map[string]string) string {
 			names = append(names, k)
 		}
 	}
-	sort.Strings(names)
+	sort.Slice(names, func(i, j int) bool {
+		// What comes from another record of an audit event goes last.
+		if a, b := strings.Contains(names[i], "."), strings.Contains(names[j], "."); a != b {
+			return b
+		}
+		return names[i] < names[j]
+	})
 	for i, k := range names {
 		if b.Len() > 300 {
 			b.WriteString(", …")

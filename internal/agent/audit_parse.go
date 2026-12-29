@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/hex"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -120,4 +121,122 @@ func auditUnhex(v string) string {
 	// A process title has NUL between arguments, a key \x01 between rules.
 	text := strings.TrimRight(string(b), "\x00")
 	return strings.ToValidUTF8(strings.NewReplacer("\x00", " ", "\x01", " ").Replace(text), "\uFFFD")
+}
+
+// auditJoiner puts together the records of one event, which auditd writes as
+// several lines: EXECVE has the arguments, SYSCALL who ran it and with which
+// program. Lines are only parsed once an event has a record that a rule is
+// about.
+type auditJoiner struct {
+	types  map[string]bool // the record types rules are about; nil is all
+	handle func(auditRecord)
+
+	events map[string]*auditEvent
+	order  []string // serials, oldest first
+}
+
+type auditEvent struct {
+	lines []string
+	seen  time.Time
+}
+
+const (
+	// auditSettle is how long after its last record an event is complete.
+	// Nothing in the log says so: auditd leaves out the end marker.
+	auditSettle = 2 * time.Second
+	// Events of several processors interleave, but not by more than a few.
+	auditMaxOpen  = 256
+	auditMaxLines = 64
+)
+
+// auditHead finds the type and the serial (time and number) of a record.
+func auditHead(line string) (typ, serial string, ok bool) {
+	_, rest, ok := strings.Cut(line, "type=")
+	if !ok {
+		return "", "", false
+	}
+	typ, rest, _ = strings.Cut(rest, " ")
+	rest, ok = strings.CutPrefix(rest, "msg=audit(")
+	if !ok {
+		return "", "", false
+	}
+	serial, _, ok = strings.Cut(rest, ")")
+	return typ, serial, ok
+}
+
+func (j *auditJoiner) add(line string, now time.Time) {
+	typ, serial, ok := auditHead(line)
+	if !ok {
+		return
+	}
+	e := j.events[serial]
+	if e == nil {
+		if j.events == nil {
+			j.events = map[string]*auditEvent{}
+		}
+		if len(j.order) >= auditMaxOpen {
+			j.close(j.order[0])
+			j.order = j.order[1:]
+		}
+		e = &auditEvent{}
+		j.events[serial] = e
+		j.order = append(j.order, serial)
+	}
+	e.seen = now
+	if typ != "EOE" && len(e.lines) < auditMaxLines {
+		e.lines = append(e.lines, line)
+	}
+}
+
+// flush hands on the events that are complete.
+func (j *auditJoiner) flush(now time.Time) {
+	open := j.order[:0]
+	for _, serial := range j.order {
+		if now.Sub(j.events[serial].seen) < auditSettle {
+			open = append(open, serial)
+			continue
+		}
+		j.close(serial)
+	}
+	j.order = open
+}
+
+func (j *auditJoiner) close(serial string) {
+	e := j.events[serial]
+	delete(j.events, serial)
+	wanted := func(typ string) bool { return j.types == nil || j.types[strings.ToUpper(typ)] }
+	if !slices.ContainsFunc(e.lines, func(l string) bool { typ, _, _ := auditHead(l); return wanted(typ) }) {
+		return
+	}
+	records := make([]auditRecord, 0, len(e.lines))
+	shared := map[string]string{}
+	for _, l := range e.lines {
+		rec, ok := parseAuditRecord(l, nil)
+		if !ok {
+			continue
+		}
+		records = append(records, rec)
+		// Under names of their own (SYSCALL.auid): a rule that names only
+		// exe is about one record of the event, and must not match, and
+		// count, every other as well.
+		switch typ := rec.Fields["type"]; typ {
+		case "SYSCALL", "CWD", "PROCTITLE":
+			for k, v := range rec.Fields {
+				if k != "type" {
+					shared[typ+"."+k] = v
+				}
+			}
+		}
+	}
+	for _, rec := range records {
+		if !wanted(rec.Fields["type"]) {
+			continue
+		}
+		for k, v := range shared {
+			if !strings.HasPrefix(k, rec.Fields["type"]+".") {
+				rec.Fields[k] = v
+			}
+		}
+		j.handle(rec)
+	}
 }
