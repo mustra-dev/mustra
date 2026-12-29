@@ -13,7 +13,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/mustra-dev/mustra/internal/anomaly"
@@ -179,8 +181,9 @@ func (s *Server) handleAnomalyToTriage(w http.ResponseWriter, r *http.Request) {
 	}
 	m := metrics[a.Metric]
 	v := newAnomalyView(m, *a, "")
-	desc := fmt.Sprintf("%s was %.4g%s at its peak; %.4g–%.4g%s is normal for this endpoint. Severity %s, since %s UTC.",
-		m.Label, a.PeakValue, m.Unit, v.BandLo, v.BandHi, m.Unit, a.Severity, a.StartedAt.UTC().Format("2006-01-02 15:04"))
+	num := func(x float64) string { return strconv.FormatFloat(math.Round(x*10)/10, 'f', -1, 64) }
+	desc := fmt.Sprintf("%s was %s%s at its peak; %s–%s%s is normal for this endpoint. Severity %s, since %s UTC.",
+		m.Label, num(a.PeakValue), m.Unit, num(v.BandLo), num(v.BandHi), m.Unit, a.Severity, a.StartedAt.UTC().Format("2006-01-02 15:04"))
 	where := "above normal"
 	if a.Direction == anomaly.Low {
 		where = "below normal"

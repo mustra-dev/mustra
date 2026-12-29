@@ -559,7 +559,8 @@ document.getElementById("m-save").addEventListener("click", async () => {
 function keptPlace(i) {
   if (!i.keep_place) return "";
   if (!(i.carried || []).length) return `<div>${i.agent_id ? "Takes over the old endpoint's place once that one is offline." : "Will take over the old endpoint's place."}</div>`;
-  const list = i.carried.map(c => `<li>${escapeHtml([c.name, c.detail].filter(Boolean).join(": ") || c.kind)} <span class="muted">${escapeHtml(c.status)}</span></li>`).join("");
+  const kinds = { group: "Group", request: "Request", retire: "Retire" };
+  const list = i.carried.map(c => `<li>${escapeHtml(kinds[c.kind] || "")} ${escapeHtml([c.name, c.detail].filter(Boolean).join(": ") || c.kind)} <span class="muted">${escapeHtml(c.status)}</span></li>`).join("");
   return `<details><summary>Kept its place</summary><ul class="pv-kept">${list}</ul></details>`;
 }
 

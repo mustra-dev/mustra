@@ -31,7 +31,7 @@ func TestTriageFromAnomaly(t *testing.T) {
 	}
 	it := got.Item
 	if it.Source != "anomaly" || it.AgentID != web || it.ExternalRef != id || !strings.HasSuffix(it.Title, "above normal") ||
-		!strings.Contains(it.Description, "/anomalies?id="+id) || !strings.Contains(it.Description, "Install Foo 2.0") {
+		!strings.Contains(it.Description, "97% at its peak; 34.1–45.9% is normal") || !strings.Contains(it.Description, "/anomalies?id="+id) || !strings.Contains(it.Description, "Install Foo 2.0") {
 		t.Errorf("item = %+v", it)
 	}
 	h.call(h.s.handleAnomalyToTriage, op, "POST", "/x", "", pv, &again)

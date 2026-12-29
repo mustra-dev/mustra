@@ -2326,7 +2326,7 @@ async function openCollectEvidence(target) {
           const nameOf = id => (fleet.find(a => a.agent_id === id) || {}).hostname || id;
           const failed = (data.results || []).filter(r => !r.ok);
           const said = data.results
-            ? `<p class="u-m-0 u-lh-1_55">${escapeHtml(`${data.started} of ${data.results.length} endpoint(s) are collecting. Each one's evidence appears in the list once it has uploaded and its hash is verified.`)}</p>${
+            ? `<p class="u-m-0 u-lh-1_55">${escapeHtml(data.started ? `${data.started} of ${data.results.length} endpoint(s) are collecting. Each one's evidence appears in the list once it has uploaded and its hash is verified.` : "No endpoint is collecting.")}</p>${
               failed.length ? `<p class="u-lh-1_55">Not collected:</p><ul>${failed.map(r => `<li><b>${escapeHtml(nameOf(r.agent_id))}</b>: ${escapeHtml(r.error)}</li>`).join("")}</ul>` : ""}`
             : `<p class="u-m-0 u-lh-1_55">${escapeHtml(data.message || "Requested.")}</p>`; // approval, or one endpoint
           wrap.querySelector(".modal-body").innerHTML = `${said}
