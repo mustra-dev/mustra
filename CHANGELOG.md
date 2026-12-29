@@ -4,10 +4,11 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.22.0 — 2026-12-29
 
-Update the server first, then agents when it suits you; each item says what needs agent 1.17.0. An older agent keeps
-working. `nats.conf` and the database do not change.
+Server 1.22.0 and agents 1.17.0. Update the server first, then agents when it suits you; each item says what
+needs agent 1.17.0. An older agent keeps working.
+`nats.conf` and the database do not change.
 
 ### Fixed
 - **Deploy now with no endpoint ticked deploys to nobody.** In a package's panel under **Software**, it went to every
