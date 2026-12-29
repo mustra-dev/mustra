@@ -519,8 +519,10 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/saasmon.Result": {
 		Doc: "Result is a scored Totals.",
 		Fields: map[string]string{
-			"Band":  "Band is good, fair, poor, or no_data.",
-			"Score": "Score is 0-100; nil when there were fewer than MinNavigations loads.",
+			"Band":         "Band is good, fair, poor, or no_data.",
+			"RouteChanges": "RouteP75Ms is the time a change of view inside a page took, from the click to its last content, and RouteChanges how many were timed. Shown, not scored; null where the extension is older than 1.1.0 or no change was timed.",
+			"RouteP75Ms":   "RouteP75Ms is the time a change of view inside a page took, from the click to its last content, and RouteChanges how many were timed. Shown, not scored; null where the extension is older than 1.1.0 or no change was timed.",
+			"Score":        "Score is 0-100; nil when there were fewer than MinNavigations loads.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/saasmon.Scoring": {

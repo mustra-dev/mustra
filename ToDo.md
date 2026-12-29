@@ -129,7 +129,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## SaaS Experience
 
 - [ ] Publish the extension to the Chrome Web Store and Edge Add-ons, so it can be force-installed on Windows and macOS machines that are not domain-joined or MDM-managed.
-- [ ] Time single-page-app route changes (soft navigations), not only full page loads.
+- [ ] Consider changes of view inside a page for the score, once enough endpoints run extension 1.1.0 to judge typical values.
 - [ ] Firefox and Safari.
 - [ ] Run the extension and the native host on real Windows and macOS desktops with Chrome and Edge installed by policy; tested so far in headless Chromium on Linux with a stand-in agent listener.
 

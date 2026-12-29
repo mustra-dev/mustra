@@ -151,8 +151,8 @@ const histSum = `ARRAY(SELECT coalesce(a, 0) + coalesce(b, 0) FROM unnest(cur.%[
 func saasUpsert(table string) string {
 	return `
 INSERT INTO ` + table + ` AS cur (agent_id, app_id, browser, window_start, navigations, ttfb_hist, dcl_hist, load_hist,
-                          nav_4xx, nav_5xx, nav_failed, requests, req_4xx, req_5xx, req_failed, js_errors)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+                          nav_4xx, nav_5xx, nav_failed, requests, req_4xx, req_5xx, req_failed, js_errors, route_changes, route_hist)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 ON CONFLICT (agent_id, app_id, browser, window_start) DO UPDATE SET
     navigations = cur.navigations + EXCLUDED.navigations,
     ttfb_hist   = ` + fmt.Sprintf(histSum, "ttfb_hist") + `,
@@ -165,7 +165,9 @@ ON CONFLICT (agent_id, app_id, browser, window_start) DO UPDATE SET
     req_4xx     = cur.req_4xx + EXCLUDED.req_4xx,
     req_5xx     = cur.req_5xx + EXCLUDED.req_5xx,
     req_failed  = cur.req_failed + EXCLUDED.req_failed,
-    js_errors   = cur.js_errors + EXCLUDED.js_errors`
+    js_errors   = cur.js_errors + EXCLUDED.js_errors,
+    route_changes = cur.route_changes + EXCLUDED.route_changes,
+    route_hist  = ` + fmt.Sprintf(histSum, "route_hist")
 }
 
 var saasUpsertSample, saasUpsertHour = saasUpsert("saas_samples"), saasUpsert("saas_hourly")
@@ -195,7 +197,7 @@ func (s *Store) RecordSaaSBatch(ctx context.Context, agentID, batchID, extVersio
 		add := func(sql string, at time.Time) {
 			batch.Queue(sql, agentID, a.App, a.Browser, at, a.Navigations,
 				int32s(a.TTFBHist), int32s(a.DCLHist), int32s(a.LoadHist),
-				a.Nav4xx, a.Nav5xx, a.NavFailed, a.Requests, a.Req4xx, a.Req5xx, a.ReqFailed, a.JSErrors)
+				a.Nav4xx, a.Nav5xx, a.NavFailed, a.Requests, a.Req4xx, a.Req5xx, a.ReqFailed, a.JSErrors, a.RouteChanges, int32s(a.RouteHist))
 		}
 		add(saasUpsertSample, a.WindowStart.UTC())
 		add(saasUpsertHour, a.WindowStart.UTC().Truncate(time.Hour))
@@ -291,23 +293,23 @@ func (s *Store) SaaSRollup(ctx context.Context, q SaaSRollupQuery) ([]SaaSRollup
 		}
 	}
 	part := func(table, from, to string) string {
-		return `SELECT agent_id, app_id, window_start, ttfb_hist, dcl_hist, load_hist,
-       navigations, nav_4xx, nav_5xx, nav_failed, requests, req_4xx, req_5xx, req_failed, js_errors
+		return `SELECT agent_id, app_id, window_start, ttfb_hist, dcl_hist, load_hist, route_hist,
+       navigations, nav_4xx, nav_5xx, nav_failed, requests, req_4xx, req_5xx, req_failed, js_errors, route_changes
   FROM ` + table + ` WHERE window_start >= ` + from + ` AND window_start < ` + to + `
    AND ($3 = '' OR app_id = $3) AND ($4 = '' OR agent_id = $4)`
 	}
 	// Summed per endpoint first, then over them: counting distinct endpoints
 	// in one step would sort every row sixteen times over, on disk.
 	var inner, outer string
-	for i, c := range []string{"navigations", "nav_4xx", "nav_5xx", "nav_failed", "requests", "req_4xx", "req_5xx", "req_failed", "js_errors"} {
+	for i, c := range []string{"navigations", "nav_4xx", "nav_5xx", "nav_failed", "requests", "req_4xx", "req_5xx", "req_failed", "js_errors", "route_changes"} {
 		if i > 0 {
 			inner, outer = inner+", ", outer+", "
 		}
 		inner += `sum(s.` + c + `) FILTER (WHERE h.i = 1) AS ` + c
 		outer += `coalesce(sum(` + c + `), 0)::bigint`
 	}
-	inner += `, sum(h.t) AS t, sum(h.d) AS d, sum(h.l) AS l`
-	outer += `, coalesce(sum(t), 0)::bigint, coalesce(sum(d), 0)::bigint, coalesce(sum(l), 0)::bigint`
+	inner += `, sum(h.t) AS t, sum(h.d) AS d, sum(h.l) AS l, sum(h.r) AS r`
+	outer += `, coalesce(sum(t), 0)::bigint, coalesce(sum(d), 0)::bigint, coalesce(sum(l), 0)::bigint, coalesce(sum(r), 0)::bigint`
 	sql := `
 WITH s AS (
 ` + part("saas_samples", "$1", "$6") + `
@@ -319,7 +321,7 @@ SELECT k, bucket, i, count(*), ` + outer + `
   FROM (SELECT ` + key + ` AS k, ` + bucket + ` AS bucket, h.i, s.agent_id, ` + inner + `
           FROM s
           JOIN saas_apps a ON a.id = s.app_id ` + join + `,
-               unnest(s.ttfb_hist, s.dcl_hist, s.load_hist) WITH ORDINALITY AS h(t, d, l, i)
+               unnest(s.ttfb_hist, s.dcl_hist, s.load_hist, s.route_hist) WITH ORDINALITY AS h(t, d, l, r, i)
          GROUP BY 1, 2, 3, 4) x
  GROUP BY 1, 2, 3
  ORDER BY 1, 2, 3`
@@ -337,9 +339,9 @@ SELECT k, bucket, i, count(*), ` + outer + `
 			i                                        int
 			endpoints                                int
 			nav, n4, n5, nf, req, r4, r5, rf, js, tt int64
-			dd, ll                                   int64
+			dd, ll, route, rr                        int64
 		)
-		if err := rows.Scan(&k, &b, &i, &endpoints, &nav, &n4, &n5, &nf, &req, &r4, &r5, &rf, &js, &tt, &dd, &ll); err != nil {
+		if err := rows.Scan(&k, &b, &i, &endpoints, &nav, &n4, &n5, &nf, &req, &r4, &r5, &rf, &js, &route, &tt, &dd, &ll, &rr); err != nil {
 			return nil, err
 		}
 		id := k + "|" + b.UTC().Format(time.RFC3339)
@@ -348,7 +350,7 @@ SELECT k, bucket, i, count(*), ` + outer + `
 			pos = len(out)
 			index[id] = pos
 			row := SaaSRollupRow{Key: k, Endpoints: endpoints, Totals: saasmon.Totals{
-				TTFBHist: make([]int64, proto.SaaSHistogramLen), DCLHist: make([]int64, proto.SaaSHistogramLen), LoadHist: make([]int64, proto.SaaSHistogramLen)}}
+				TTFBHist: make([]int64, proto.SaaSHistogramLen), DCLHist: make([]int64, proto.SaaSHistogramLen), LoadHist: make([]int64, proto.SaaSHistogramLen), RouteHist: make([]int64, proto.SaaSHistogramLen)}}
 			if q.GroupBy == SaaSByBucket {
 				row.Bucket = b.UTC()
 			}
@@ -361,9 +363,10 @@ SELECT k, bucket, i, count(*), ` + outer + `
 		if i == 1 {
 			r.Totals.Navigations, r.Totals.Nav4xx, r.Totals.Nav5xx, r.Totals.NavFailed = nav, n4, n5, nf
 			r.Totals.Requests, r.Totals.Req4xx, r.Totals.Req5xx, r.Totals.ReqFailed, r.Totals.JSErrors = req, r4, r5, rf, js
+			r.Totals.RouteChanges = route
 		}
 		if i >= 1 && i <= proto.SaaSHistogramLen {
-			r.Totals.TTFBHist[i-1], r.Totals.DCLHist[i-1], r.Totals.LoadHist[i-1] = tt, dd, ll
+			r.Totals.TTFBHist[i-1], r.Totals.DCLHist[i-1], r.Totals.LoadHist[i-1], r.Totals.RouteHist[i-1] = tt, dd, ll, rr
 		}
 	}
 	return out, rows.Err()
@@ -444,7 +447,7 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, set
 // saasFillHour sums $1 to $2 into its hour. Sums are capped at the column's
 // size: one endpoint's absurd counts must not stop every hour before it.
 var saasFillHour = func() string {
-	counters := []string{"navigations", "nav_4xx", "nav_5xx", "nav_failed", "requests", "req_4xx", "req_5xx", "req_failed", "js_errors"}
+	counters := []string{"navigations", "nav_4xx", "nav_5xx", "nav_failed", "requests", "req_4xx", "req_5xx", "req_failed", "js_errors", "route_changes"}
 	var sums, firsts string
 	for _, c := range counters {
 		sums += `, sum(s.` + c + `) AS ` + c
@@ -452,10 +455,10 @@ var saasFillHour = func() string {
 	}
 	hist := func(c string) string { return `array_agg(least(` + c + `, 2147483647)::int ORDER BY i)` }
 	return `
-INSERT INTO saas_hourly (agent_id, app_id, browser, window_start, ttfb_hist, dcl_hist, load_hist, ` + strings.Join(counters, ", ") + `)
-SELECT agent_id, app_id, browser, $1, ` + hist("t") + `, ` + hist("d") + `, ` + hist("l") + firsts + `
-  FROM (SELECT s.agent_id, s.app_id, s.browser, h.i, sum(h.t) AS t, sum(h.d) AS d, sum(h.l) AS l` + sums + `
-          FROM saas_samples s, unnest(s.ttfb_hist, s.dcl_hist, s.load_hist) WITH ORDINALITY AS h(t, d, l, i)
+INSERT INTO saas_hourly (agent_id, app_id, browser, window_start, ttfb_hist, dcl_hist, load_hist, route_hist, ` + strings.Join(counters, ", ") + `)
+SELECT agent_id, app_id, browser, $1, ` + hist("t") + `, ` + hist("d") + `, ` + hist("l") + `, ` + hist("r") + firsts + `
+  FROM (SELECT s.agent_id, s.app_id, s.browser, h.i, sum(h.t) AS t, sum(h.d) AS d, sum(h.l) AS l, coalesce(sum(h.r), 0) AS r` + sums + `
+          FROM saas_samples s, unnest(s.ttfb_hist, s.dcl_hist, s.load_hist, s.route_hist) WITH ORDINALITY AS h(t, d, l, r, i)
          WHERE s.window_start >= $1 AND s.window_start < $2
          GROUP BY 1, 2, 3, 4) x
  GROUP BY agent_id, app_id, browser`

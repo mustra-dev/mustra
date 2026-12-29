@@ -11,6 +11,9 @@ For each page load on an allow-listed app (top-level frame only):
 
 - time to first byte, DOMContentLoaded and load, from the page's own
   Navigation Timing entry;
+- how long changes of view inside the page take (single-page apps), from the
+  click or key press to the last element the page added, if agent and server
+  are 1.15.0 and 1.20.0 or later;
 - the main-frame response's status class (4xx, 5xx, or a load that failed
   without a response);
 - XHR and fetch requests made by the app's pages, by status class;
@@ -37,7 +40,7 @@ library domains. Incognito windows are never measured: the manifest sets
 | `storage` | Keeps the app library and up to a day of unsent five-minute aggregates across service-worker restarts (`chrome.storage.local`, at most 500 windows). |
 | `alarms` | Wakes the service worker every five minutes to refresh the library and send closed windows; a Manifest V3 worker cannot keep a timer of its own. |
 | `scripting` | Registers the two content scripts for the library's domains only, and re-registers them when the library changes. Without it the scripts would have to be declared for every site. |
-| `webRequest` | Observes (never blocks or modifies) main-frame and XHR/fetch completions to count status classes. No bodies or headers are read. |
+| `webRequest` | Observes (never blocks or modifies) main-frame and XHR/fetch requests to count status classes, and to know when a change of view waits for nothing more. No bodies or headers are read. |
 | host `https://*/*` | The library is set by your administrator and changes without a new extension version, so the extension cannot list its domains in advance. Everything outside the library is ignored. To narrow it further, use the browsers' `runtime_allowed_hosts`/`runtime_blocked_hosts` extension settings policy. |
 
 ## How it reaches mustra
@@ -101,8 +104,9 @@ go test ./internal/saasmon/                    # runs the above, and checks the
 
 ## Limits
 
-- Full page loads only: a single-page app's in-app route changes are not
-  timed, though their XHR/fetch calls are counted.
+- A change of view that adds no element, that another one follows first, or
+  that has not come to rest after 20 seconds (a page that streams all the
+  time) is not timed.
 - A page could fire the script-error event itself; that only makes its own
   app look worse.
 - Requests are attributed to the app of the page that made them (its

@@ -3450,6 +3450,11 @@ CREATE TABLE IF NOT EXISTS saas_hourly (
 );
 CREATE INDEX IF NOT EXISTS idx_saas_hourly_window ON saas_hourly (window_start);
 CREATE INDEX IF NOT EXISTS idx_saas_hourly_app_window ON saas_hourly (app_id, window_start);
+-- Changes of view inside a page; an empty histogram is one without any.
+ALTER TABLE saas_samples ADD COLUMN IF NOT EXISTS route_changes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE saas_samples ADD COLUMN IF NOT EXISTS route_hist INTEGER[] NOT NULL DEFAULT '{}';
+ALTER TABLE saas_hourly ADD COLUMN IF NOT EXISTS route_changes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE saas_hourly ADD COLUMN IF NOT EXISTS route_hist INTEGER[] NOT NULL DEFAULT '{}';
 
 CREATE TABLE IF NOT EXISTS saas_batches (
     agent_id    TEXT NOT NULL,

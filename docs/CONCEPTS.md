@@ -2934,7 +2934,8 @@ Setup.
 **What measures.** A Manifest V3 browser extension for Chrome, Edge and
 Chromium (`extension/saas-monitor`), force-installed by policy. On the pages
 of library apps only, it reads each top-level page load's Navigation Timing
-(time to first byte, DOMContentLoaded, load), counts uncaught script errors,
+(time to first byte, DOMContentLoaded, load), times changes of view inside the
+page (below), counts uncaught script errors,
 and counts main-frame and XHR/fetch responses by status class with the
 observe-only webRequest API. It aggregates in the browser per app, browser
 and five-minute window into timing histograms over fixed buckets and
@@ -3032,8 +3033,20 @@ days by default (1-365). Scores, trends and drill-downs need fleet.read; the lib
 switch and the package need settings.manage, and each change is audited.
 Deleting an app deletes what was measured of it.
 
-**Limits.** Only full page loads are timed, not single-page-app route
-changes. Requests count toward the app whose page made them. Only Chromium
+**Changes of view.** A single-page app loads once and then swaps its content.
+The extension (1.1.0, with agent 1.15.0) times each such change from the click
+or key press that led to a new history entry, or from the browser's back
+button, to the last element the page added for it: when none has been added for
+a second and no request begun since is open. Left out are changes that add
+nothing, that another one follows first, whose tab is not visible, or that do
+not come to rest in 20 seconds, so an app that streams all the time has none.
+Neither the address nor the content is read. The 75th percentile is shown per
+app, endpoint and period; it is not in the score, since only some endpoints
+report it and its end is an estimate. The server announces that it takes the
+two fields in the configuration it gives agents; an older agent does not pass
+that on, and the extension then sends none.
+
+**Limits.** Requests count toward the app whose page made them. Only Chromium
 browsers. The host needs the Self Service listener.
 
 ## OS provisioning — network boot and reimaging

@@ -30,6 +30,8 @@ import (
 // over main-frame loads plus XHR/fetch requests. 4xx responses are shown
 // but not scored: a signed-out API answering 401 is how many apps work.
 // JS errors weigh least, since many pages throw harmlessly all day.
+// Changes of view inside a page are shown but not scored either: only some
+// endpoints time them, and what ends one is an estimate.
 //
 // Below MinNavigations page loads there is no score: two slow loads say
 // nothing about an app.
@@ -134,6 +136,9 @@ type Totals struct {
 	TTFBHist    []int64 `json:"-"`
 	DCLHist     []int64 `json:"-"`
 	LoadHist    []int64 `json:"-"`
+	// RouteChanges and RouteHist are changes of view inside a page.
+	RouteChanges int64   `json:"route_changes"`
+	RouteHist    []int64 `json:"-"`
 }
 
 // Add sums one aggregate into t.
@@ -150,6 +155,8 @@ func (t *Totals) Add(a proto.SaaSAggregate) {
 	t.TTFBHist = addHist64(t.TTFBHist, a.TTFBHist)
 	t.DCLHist = addHist64(t.DCLHist, a.DCLHist)
 	t.LoadHist = addHist64(t.LoadHist, a.LoadHist)
+	t.RouteChanges += int64(a.RouteChanges)
+	t.RouteHist = addHist64(t.RouteHist, a.RouteHist)
 }
 
 func addHist64(into []int64, h []int) []int64 {
@@ -206,21 +213,27 @@ type Result struct {
 	// Score is 0-100; nil when there were fewer than MinNavigations loads.
 	Score *int `json:"score"`
 	// Band is good, fair, poor, or no_data.
-	Band        string   `json:"band"`
-	TTFBP75Ms   *float64 `json:"ttfb_p75_ms"`
-	DCLP75Ms    *float64 `json:"dcl_p75_ms"`
-	LoadP75Ms   *float64 `json:"load_p75_ms"`
-	ErrorRate   float64  `json:"error_rate"`
-	JSPerNav    float64  `json:"js_errors_per_navigation"`
-	Navigations int64    `json:"navigations"`
-	Requests    int64    `json:"requests"`
-	Nav4xx      int64    `json:"nav_4xx"`
-	Nav5xx      int64    `json:"nav_5xx"`
-	NavFailed   int64    `json:"nav_failed"`
-	Req4xx      int64    `json:"req_4xx"`
-	Req5xx      int64    `json:"req_5xx"`
-	ReqFailed   int64    `json:"req_failed"`
-	JSErrors    int64    `json:"js_errors"`
+	Band      string   `json:"band"`
+	TTFBP75Ms *float64 `json:"ttfb_p75_ms"`
+	DCLP75Ms  *float64 `json:"dcl_p75_ms"`
+	LoadP75Ms *float64 `json:"load_p75_ms"`
+	// RouteP75Ms is the time a change of view inside a page took, from the
+	// click to its last content, and RouteChanges how many were timed. Shown,
+	// not scored; null where the extension is older than 1.1.0 or no change
+	// was timed.
+	RouteP75Ms   *float64 `json:"route_p75_ms"`
+	RouteChanges int64    `json:"route_changes"`
+	ErrorRate    float64  `json:"error_rate"`
+	JSPerNav     float64  `json:"js_errors_per_navigation"`
+	Navigations  int64    `json:"navigations"`
+	Requests     int64    `json:"requests"`
+	Nav4xx       int64    `json:"nav_4xx"`
+	Nav5xx       int64    `json:"nav_5xx"`
+	NavFailed    int64    `json:"nav_failed"`
+	Req4xx       int64    `json:"req_4xx"`
+	Req5xx       int64    `json:"req_5xx"`
+	ReqFailed    int64    `json:"req_failed"`
+	JSErrors     int64    `json:"js_errors"`
 }
 
 // ramp is 1 at or below good, 0 at or above poor, linear between.
@@ -238,7 +251,7 @@ func ramp(v, good, poor float64) float64 {
 func Compute(t Totals, sc Scoring) Result {
 	r := Result{Band: "no_data", Navigations: t.Navigations, Requests: t.Requests,
 		Nav4xx: t.Nav4xx, Nav5xx: t.Nav5xx, NavFailed: t.NavFailed,
-		Req4xx: t.Req4xx, Req5xx: t.Req5xx, ReqFailed: t.ReqFailed, JSErrors: t.JSErrors}
+		Req4xx: t.Req4xx, Req5xx: t.Req5xx, ReqFailed: t.ReqFailed, JSErrors: t.JSErrors, RouteChanges: t.RouteChanges}
 	p75 := func(h []int64) *float64 {
 		if v, ok := Percentile(h, 0.75); ok {
 			v = math.Round(v)
@@ -246,7 +259,7 @@ func Compute(t Totals, sc Scoring) Result {
 		}
 		return nil
 	}
-	r.TTFBP75Ms, r.DCLP75Ms, r.LoadP75Ms = p75(t.TTFBHist), p75(t.DCLHist), p75(t.LoadHist)
+	r.TTFBP75Ms, r.DCLP75Ms, r.LoadP75Ms, r.RouteP75Ms = p75(t.TTFBHist), p75(t.DCLHist), p75(t.LoadHist), p75(t.RouteHist)
 	if denom := t.Navigations + t.NavFailed + t.Requests; denom > 0 {
 		r.ErrorRate = float64(t.Nav5xx+t.NavFailed+t.Req5xx+t.ReqFailed) / float64(denom)
 		if r.ErrorRate > 1 {

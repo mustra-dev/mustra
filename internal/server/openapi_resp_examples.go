@@ -7672,21 +7672,21 @@ const saasAppExample = `{"id": "salesforce", "name": "Salesforce", "domains": ["
 
 const saasOverviewExample = `{
 	"enabled": true, "since": "2026-11-24T14:03:00Z", "until": "2026-11-25T14:03:00Z", "hours": 24,
-	"fleet": {"score": 81, "band": "fair", "ttfb_p75_ms": 612, "dcl_p75_ms": 1490, "load_p75_ms": 3380, "error_rate": 0.012,
+	"fleet": {"score": 81, "band": "fair", "ttfb_p75_ms": 612, "dcl_p75_ms": 1490, "load_p75_ms": 3380, "route_p75_ms": 540, "route_changes": 120400, "error_rate": 0.012,
 		"js_errors_per_navigation": 0.4, "navigations": 48210, "requests": 1922040, "nav_4xx": 210, "nav_5xx": 96, "nav_failed": 41,
 		"req_4xx": 18220, "req_5xx": 22150, "req_failed": 940, "js_errors": 19284},
 	"endpoints": 214,
 	"apps": [
 		{"app_id": "salesforce", "name": "Salesforce", "domains": ["force.com", "salesforce.com"], "endpoints": 96,
-			"score": 58, "band": "poor", "ttfb_p75_ms": 1410, "dcl_p75_ms": 3020, "load_p75_ms": 6890, "error_rate": 0.031,
+			"score": 58, "band": "poor", "ttfb_p75_ms": 1410, "dcl_p75_ms": 3020, "load_p75_ms": 6890, "route_p75_ms": 1310, "route_changes": 30200, "error_rate": 0.031,
 			"js_errors_per_navigation": 1.6, "navigations": 9120, "requests": 410200, "nav_4xx": 12, "nav_5xx": 30, "nav_failed": 8,
 			"req_4xx": 3120, "req_5xx": 12400, "req_failed": 210, "js_errors": 14592},
 		{"app_id": "slack", "name": "Slack", "domains": ["slack.com"], "endpoints": 201,
-			"score": 97, "band": "good", "ttfb_p75_ms": 240, "dcl_p75_ms": 820, "load_p75_ms": 2110, "error_rate": 0.002,
+			"score": 97, "band": "good", "ttfb_p75_ms": 240, "dcl_p75_ms": 820, "load_p75_ms": 2110, "route_p75_ms": 260, "route_changes": 88100, "error_rate": 0.002,
 			"js_errors_per_navigation": 0.1, "navigations": 20410, "requests": 980300, "nav_4xx": 3, "nav_5xx": 2, "nav_failed": 11,
 			"req_4xx": 9800, "req_5xx": 1500, "req_failed": 400, "js_errors": 2041},
 		{"app_id": "workday", "name": "Workday", "domains": ["myworkday.com"], "endpoints": 2,
-			"score": null, "band": "no_data", "ttfb_p75_ms": 700, "dcl_p75_ms": 1800, "load_p75_ms": 2900, "error_rate": 0,
+			"score": null, "band": "no_data", "ttfb_p75_ms": 700, "dcl_p75_ms": 1800, "load_p75_ms": 2900, "route_p75_ms": null, "route_changes": 0, "error_rate": 0,
 			"js_errors_per_navigation": 0, "navigations": 3, "requests": 40, "nav_4xx": 0, "nav_5xx": 0, "nav_failed": 0,
 			"req_4xx": 0, "req_5xx": 0, "req_failed": 0, "js_errors": 0}
 	]
@@ -7695,13 +7695,13 @@ const saasOverviewExample = `{
 const saasEndpointsExample = `{
 	"app": ` + saasAppExample + `,
 	"since": "2026-11-24T14:03:00Z", "until": "2026-11-25T14:03:00Z", "hours": 24,
-	"fleet": {"score": 58, "band": "poor", "ttfb_p75_ms": 1410, "dcl_p75_ms": 3020, "load_p75_ms": 6890, "error_rate": 0.031,
+	"fleet": {"score": 58, "band": "poor", "ttfb_p75_ms": 1410, "dcl_p75_ms": 3020, "load_p75_ms": 6890, "route_p75_ms": 1310, "route_changes": 30200, "error_rate": 0.031,
 		"js_errors_per_navigation": 1.6, "navigations": 9120, "requests": 410200, "nav_4xx": 12, "nav_5xx": 30, "nav_failed": 8,
 		"req_4xx": 3120, "req_5xx": 12400, "req_failed": 210, "js_errors": 14592},
 	"endpoints": [
 		{"agent_id": "agt-0123456789abcdef0123456789abcdef", "hostname": "lt-sales-07", "os": "windows", "extension_version": "1.0.0",
 			"last_report_at": "2026-11-25T14:00:12Z", "score": 31, "band": "poor", "ttfb_p75_ms": 1790, "dcl_p75_ms": 4100,
-			"load_p75_ms": 9020, "error_rate": 0.06, "js_errors_per_navigation": 2.1, "navigations": 412, "requests": 18200,
+			"load_p75_ms": 9020, "route_p75_ms": 1980, "route_changes": 1204, "error_rate": 0.06, "js_errors_per_navigation": 2.1, "navigations": 412, "requests": 18200,
 			"nav_4xx": 0, "nav_5xx": 4, "nav_failed": 3, "req_4xx": 140, "req_5xx": 1100, "req_failed": 20, "js_errors": 865}
 	]
 }`
@@ -7710,10 +7710,10 @@ const saasTrendExample = `{
 	"app_id": "salesforce", "since": "2026-11-24T14:03:00Z", "until": "2026-11-25T14:03:00Z", "hours": 24, "bucket_seconds": 3600,
 	"points": [
 		{"at": "2026-11-25T12:00:00Z", "endpoints": 61, "score": 64, "band": "fair", "ttfb_p75_ms": 1190, "dcl_p75_ms": 2600,
-			"load_p75_ms": 5900, "error_rate": 0.02, "js_errors_per_navigation": 1.4, "navigations": 620, "requests": 27100,
+			"load_p75_ms": 5900, "route_p75_ms": 1180, "route_changes": 2100, "error_rate": 0.02, "js_errors_per_navigation": 1.4, "navigations": 620, "requests": 27100,
 			"nav_4xx": 1, "nav_5xx": 2, "nav_failed": 0, "req_4xx": 210, "req_5xx": 520, "req_failed": 12, "js_errors": 868},
 		{"at": "2026-11-25T13:00:00Z", "endpoints": 70, "score": 52, "band": "poor", "ttfb_p75_ms": 1520, "dcl_p75_ms": 3300,
-			"load_p75_ms": 7400, "error_rate": 0.04, "js_errors_per_navigation": 1.8, "navigations": 701, "requests": 30200,
+			"load_p75_ms": 7400, "route_p75_ms": 1420, "route_changes": 2310, "error_rate": 0.04, "js_errors_per_navigation": 1.8, "navigations": 701, "requests": 30200,
 			"nav_4xx": 0, "nav_5xx": 6, "nav_failed": 2, "req_4xx": 240, "req_5xx": 1180, "req_failed": 30, "js_errors": 1262}
 	]
 }`

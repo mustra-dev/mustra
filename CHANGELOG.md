@@ -14,6 +14,9 @@ rather than a page that can drift from it.
   agent reads each image once more.
 - **Amazon Bedrock and Google Vertex AI without a stored key.** An AI connection can use the server's own identity: an
   EC2, ECS or EKS role, a Google Cloud service account, or workload identity federation.
+- **SaaS Experience times changes of view in single-page apps**, from the click to the last content, per app and
+  endpoint (agent 1.15.0). It is shown next to the load time and is not part of the score. The browser extension is now
+  1.1.0: pack it with your key and upload it under SaaS Experience → Setup.
 - **Update policies** in Apple MDM keep the supervised Macs of computer groups on the newest macOS Apple offers them,
   without anybody setting each deadline. Choose the groups, how many days people have, the time of day and weekdays, and
   whether newer major versions count. Macs that join later are included. A preview and each policy's page show what happens

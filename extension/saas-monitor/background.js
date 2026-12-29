@@ -113,14 +113,27 @@ function record(url, fn) {
   });
 }
 
+// Requests of each tab's page that have not ended, by when they began, for a
+// change of view to know whether it still waits for something. In memory
+// only: a worker that was stopped has seen no request for half a minute.
+const open = new Map();
+chrome.tabs.onRemoved.addListener(id => open.delete(id));
+
 // Timings and error counts from the content script. The page's address is
 // taken from the browser's own record of the sender, not from the message.
-chrome.runtime.onMessage.addListener((msg, sender) => {
+chrome.runtime.onMessage.addListener((msg, sender, answer) => {
   if (!sender || sender.id !== chrome.runtime.id || !sender.tab || sender.tab.incognito || sender.frameId !== 0) return;
   if (!msg || typeof msg !== "object") return;
   const url = sender.url || sender.tab.url;
   if (msg.type === "nav") {
     record(url, (p, m) => L.recordNavigation(p, m, browser, Date.now(), { ttfb: msg.ttfb, dcl: msg.dcl, load: msg.load }));
+  } else if (msg.type === "busy") {
+    answer({ busy: [...(open.get(sender.tab.id) || new Map()).values()].some(at => at >= msg.since) });
+  } else if (msg.type === "route") {
+    withState(s => {
+      const m = s.config.enabled && s.config.route_changes && L.matchApp(L.hostOf(url), s.config.apps);
+      return m && L.recordRouteChange(s.pending, m, browser, Date.now(), msg.ms) ? undefined : false;
+    });
   } else if (msg.type === "js") {
     record(url, (p, m) => L.recordJSErrors(p, m, browser, Date.now(), msg.count));
   }
@@ -130,14 +143,24 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 // headers), and only for tabs: requests from other extensions or the
 // browser itself have no tab.
 const filter = { urls: ["https://*/*"], types: ["main_frame", "xmlhttprequest"] };
+chrome.webRequest.onBeforeRequest.addListener(d => {
+  if (d.tabId < 0 || d.frameId !== 0) return;
+  if (!open.has(d.tabId)) open.set(d.tabId, new Map());
+  open.get(d.tabId).set(d.requestId, d.timeStamp);
+}, { urls: filter.urls, types: ["xmlhttprequest"] });
+function ended(d) {
+  const tab = open.get(d.tabId);
+  if (tab && tab.delete(d.requestId) && !tab.size) open.delete(d.tabId);
+}
 function onResponse(d, status) {
   if (d.tabId < 0 || d.incognito) return;
   // A page's API calls count toward the app the page belongs to.
   const url = d.type === "main_frame" ? d.url : (d.initiator || d.url);
   record(url, (p, m) => L.recordResponse(p, m, browser, Date.now(), d.type, status));
 }
-chrome.webRequest.onCompleted.addListener(d => onResponse(d, d.statusCode || 0), filter);
+chrome.webRequest.onCompleted.addListener(d => { ended(d); onResponse(d, d.statusCode || 0); }, filter);
 chrome.webRequest.onErrorOccurred.addListener(d => {
+  ended(d);
   // A navigation the user cancelled, or a request the page aborted, is not
   // the app failing.
   if (d.error === "net::ERR_ABORTED") return;
