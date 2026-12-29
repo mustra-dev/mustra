@@ -367,9 +367,9 @@ var routeDocs = map[string]routeDoc{
 
 	// content-sets
 	"GET /api/content-sets":         {Resp: listContentSetsResponse{}, Errors: []int{500}},
-	"POST /api/content-sets":        {Body: store.ContentSet{}, Resp: store.ContentSet{}, Errors: []int{400, 404, 500}},
-	"PUT /api/content-sets/{id}":    {Body: store.ContentSet{}, Resp: store.ContentSet{}, Errors: []int{400, 404, 500}},
-	"DELETE /api/content-sets/{id}": {Status: 204, Errors: []int{404, 500}},
+	"POST /api/content-sets":        {Body: store.ContentSet{}, Resp: store.ContentSet{}, Errors: []int{400, 403, 404, 500}},
+	"PUT /api/content-sets/{id}":    {Body: store.ContentSet{}, Resp: store.ContentSet{}, Errors: []int{400, 403, 404, 500}},
+	"DELETE /api/content-sets/{id}": {Status: 204, Errors: []int{403, 404, 409, 500}},
 
 	// dashboard-alerts
 	"GET /api/dashboard-alerts":           {Resp: dashboardAlertsResponse{}, Errors: []int{500}},

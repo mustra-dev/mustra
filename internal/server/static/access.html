@@ -449,8 +449,10 @@ async function loadContentSets() {
   document.querySelectorAll("[data-cedit]").forEach(b => b.addEventListener("click", () => editContentSet(contentSets.find(c => c.id === b.dataset.cedit))));
   document.querySelectorAll("[data-cdel]").forEach(b => b.addEventListener("click", async () => {
     const c = contentSets.find(x => x.id === b.dataset.cdel);
-    if (!confirm(`Delete "${c.name}"? Roles holding only this set go back to using everything.`)) return;
-    await fetch(`/api/content-sets/${encodeURIComponent(c.id)}`, { method: "DELETE" }); loadContentSets();
+    if (!confirm(`Delete "${c.name}"? A set some role is limited to cannot be deleted.`)) return;
+    const resp = await fetch(`/api/content-sets/${encodeURIComponent(c.id)}`, { method: "DELETE" });
+    if (!resp.ok) showToast((await resp.text()).trim(), "error");
+    loadContentSets();
   }));
   renderKindPickers(null);
 }

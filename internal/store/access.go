@@ -75,9 +75,42 @@ func (s *Store) UpsertContentSet(ctx context.Context, c ContentSet) error {
 	return nil
 }
 
+// ErrContentSetInUse says a role is still limited to the content set.
+var ErrContentSetInUse = errors.New("a role is limited to this content set")
+
+// DeleteContentSet deletes a set no role holds. Deleted under a role, the set
+// would leave it too, and a role left with none may use all content.
 func (s *Store) DeleteContentSet(ctx context.Context, id string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM content_sets WHERE id = $1`, id)
-	return err
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	// The lock keeps a role from taking the set between the check and the delete.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM content_sets WHERE id = $1 FOR UPDATE`, id); err != nil {
+		return fmt.Errorf("lock content set: %w", err)
+	}
+	var used bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM role_content_sets WHERE content_set_id = $1)`, id).Scan(&used); err != nil {
+		return fmt.Errorf("content set roles: %w", err)
+	}
+	if used {
+		return ErrContentSetInUse
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM content_sets WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("delete content set: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// ContentSetRoles names the roles that hold a content set.
+func (s *Store) ContentSetRoles(ctx context.Context, id string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT r.name FROM roles r JOIN role_content_sets rcs ON rcs.role_id = r.id
+		WHERE rcs.content_set_id = $1 ORDER BY lower(r.name)`, id)
+	if err != nil {
+		return nil, fmt.Errorf("content set roles: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // ActionGroup is a module's ceiling: the computer groups whose endpoints

@@ -21,6 +21,12 @@ rather than a page that can drift from it.
   under another name in Slack, Discord and Teams.
 - **The Reveal overview counts only endpoints you manage.** It showed people with management rights over some computer
   groups the counts of all endpoints, and the hostnames of up to twelve with confirmed findings.
+- **A role no longer loses its limits by accident.** Editing a role whose computer group had been deleted dropped that
+  group, and a role without groups covers the whole fleet. Deleting a content set also took it away from its roles, and
+  a role without a set may use all content; a set that a role is limited to can no longer be deleted. A role that names
+  an unknown content set is refused instead of being created without a limit. If you ever deleted a content set or a
+  computer group that a role was limited to, check that role in Administration.
+- Someone who is limited to content sets can no longer change or delete a set that limits roles, their own included.
 - The compliance and hardware lifecycle CSV files no longer let a hostname or chassis type start a spreadsheet formula.
 
 ## 1.22.0 — 2026-12-29
