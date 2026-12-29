@@ -1,6 +1,12 @@
 package yara
 
-import "encoding/binary"
+import (
+	"crypto/md5"
+	"encoding/binary"
+	"encoding/hex"
+	"slices"
+	"strings"
+)
 
 // Like the pe module, the elf module reads the file as libyara does and
 // takes nothing in it for granted. The tables are read when a rule asks
@@ -21,14 +27,60 @@ func elfModule() *modType {
 	})
 	t.add(tInteger, `type machine entry_point number_of_sections sh_offset sh_entry_size number_of_segments
 		ph_offset ph_entry_size dynamic_section_entries symtab_entries dynsym_entries`)
-	t.missing = []string{"telfhash", "import_md5"}
+	t.fields["import_md5"] = fn(modFunc{"", kText, func(c *evalCtx, _ []val) val {
+		if f := c.elfFile(); f != nil {
+			return f.importHash(c)
+		}
+		return undef
+	}})
+	t.missing, t.level4 = []string{"telfhash"}, []string{"import_md5"}
 	return t.constants(elfConstants)
 }
 
 type elfFile struct {
 	headers
-	is64   bool
-	fields mapStruct
+	is64     bool
+	fields   mapStruct
+	imported val
+}
+
+// importHash is the MD5 of the names of the symbols the file takes from
+// elsewhere.
+func (f *elfFile) importHash(c *evalCtx) val {
+	if f.imported.def {
+		return f.imported
+	}
+	table, ok := f.fields["dynsym"].obj.(*elfTable)
+	if !ok {
+		if table, ok = f.fields["symtab"].obj.(*elfTable); !ok {
+			return undef
+		}
+	}
+	var names []string
+	for i := range table.size() {
+		at := table.base + int64(i)*table.size_
+		if !c.spend(1) {
+			return undef
+		}
+		if f.u16(at+f.at(14, 6)) != 0 {
+			continue
+		}
+		name := table.name(f.u32(at))
+		// Many symbols can share one long name.
+		if !c.spend(int64(len(name.s))) {
+			return undef
+		}
+		if name.s != "" {
+			names = append(names, foldText(name.s))
+		}
+	}
+	if len(names) == 0 {
+		return undef
+	}
+	slices.Sort(names)
+	sum := md5.Sum([]byte(strings.Join(names, ",")))
+	f.imported = textVal(hex.EncodeToString(sum[:]))
+	return f.imported
 }
 
 func (c *evalCtx) elfFile() *elfFile {

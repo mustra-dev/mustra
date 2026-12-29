@@ -19,6 +19,7 @@ func TestTrimYaraJob(t *testing.T) {
 	b64 := proto.YaraRuleSpec{ID: "3", Name: "encoded", Source: `rule encoded { strings: $a = "evil" base64wide condition: $a }`}
 	loop := proto.YaraRuleSpec{ID: "4", Name: "looping", Source: `rule looping { strings: $a = "evil" condition: for all of them : ( # > 1 ) }`}
 	module := proto.YaraRuleSpec{ID: "5", Name: "header", Source: `import "pe" rule header { condition: pe.is_pe }`}
+	signed := proto.YaraRuleSpec{ID: "6", Name: "signed", Source: `import "pe" rule signed { condition: pe.is_signed }`}
 	for _, c := range []struct {
 		name            string
 		level           int
@@ -28,8 +29,10 @@ func TestTrimYaraJob(t *testing.T) {
 		wantRules, want []string
 		note            string
 	}{
-		{"a current agent gets all of it", 3, false, []proto.YaraRuleSpec{plain, xor, loop, module}, []string{"/srv/**"},
-			[]string{"plain", "hidden", "looping", "header"}, []string{"/srv/**"}, ""},
+		{"a current agent gets all of it", 4, false, []proto.YaraRuleSpec{plain, xor, loop, module, signed}, []string{"/srv/**"},
+			[]string{"plain", "hidden", "looping", "header", "signed"}, []string{"/srv/**"}, ""},
+		{"a 1.11 or 1.12 agent", 3, false, []proto.YaraRuleSpec{loop, module, signed}, []string{"/srv/**"}, []string{"looping", "header"}, []string{"/srv/**"},
+			"not scanned, needs agent 1.13.0: rules using a program's signatures, rich header or delayed imports, or elf.import_md5: signed"},
 		{"a 1.10 agent", 2, false, []proto.YaraRuleSpec{plain, xor, loop, module}, []string{"/srv/**"}, []string{"plain", "hidden"}, []string{"/srv/**"},
 			"not scanned, needs agent 1.11.0: rules using loops, modules, other rules or newer operators: looping, header"},
 		{"both gaps", 0, false, []proto.YaraRuleSpec{plain, xor, loop}, []string{"/tmp"}, []string{"plain"}, []string{"/tmp"},

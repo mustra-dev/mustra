@@ -112,8 +112,8 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Detection rules (YARA and Sigma)
 
-- [ ] YARA `pe` signatures, rich header and delayed imports, `elf.telfhash` and `elf.import_md5`;
-  refused by name at import today.
+- [ ] YARA `elf.telfhash`; refused by name at import today. Signatures in BER with indefinite lengths,
+  which some old signing tools wrote, are not read either.
 - [ ] YARA scans of process memory on macOS, which need a debugger entitlement. The Windows scan has
   only been compiled: run it on a real machine, also next to security software.
 - [ ] Sigma counts and temporal correlations across endpoints, and correlations of correlations; not

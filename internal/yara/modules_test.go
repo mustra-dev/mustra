@@ -1,6 +1,7 @@
 package yara
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -91,22 +92,108 @@ func drop(v any) any {
 	return v
 }
 
-// The .json files are what libyara 4.5.4 says of the .bin files next to
+// The .json files are what libyara 4.5.2 says of the .bin files next to
 // them. pe32.bin and pe64.bin are small libraries put together by hand, with
 // imports by name and by ordinal, a forwarded and an unnamed export, named
 // resources, a version block, a debug path and data after the last section;
-// elf64.bin is a shared library with one function and one variable.
+// elf64.bin is a shared library with one function and one variable. pe32d.bin,
+// pe32old.bin and pe64d.bin have delayed imports, of the older kind in
+// pe32old.bin, and the linker's mark. signed32.bin and signed64.bin are two
+// of them signed with throwaway keys: one with a time stamp, one with a SHA-1
+// signature and a nested one made with an elliptic curve.
 func TestModulesAgainstLibyara(t *testing.T) {
-	for _, name := range []string{"pe32", "pe64", "elf64"} {
+	for _, name := range []string{"pe32", "pe64", "elf64", "pe32d", "pe32old", "pe64d", "signed32", "signed64"} {
 		var want any
 		if err := json.Unmarshal(testFile(t, name+".json"), &want); err != nil {
 			t.Fatal(err)
 		}
-		got := drop(dumpModule(name[:len(name)-2], testFile(t, name+".bin")))
+		got := drop(dumpModule(map[bool]string{true: "elf", false: "pe"}[name == "elf64"], testFile(t, name+".bin")))
 		if !reflect.DeepEqual(got, want) {
 			g, _ := json.MarshalIndent(got, "", " ")
 			t.Errorf("%s: got\n%s", name, g)
 		}
+	}
+}
+
+// What libyara 4.5.2 answers.
+func TestSignaturesAndDelayedImports(t *testing.T) {
+	for _, c := range []struct {
+		file, cond string
+		want       bool
+	}{
+		{"signed32", `pe.is_signed and pe.number_of_signatures == 1 and pe.signatures[0].verified`, true},
+		{"signed32", `for any s in pe.signatures : ( s.issuer contains "Code Signing CA" and s.serial == "0a:1b:2c" )`, true},
+		{"signed32", `for any i in (0..pe.number_of_signatures - 1) : ( pe.signatures[i].subject startswith "/C=DE/ST=Baden-W\\xC3\\xBCrttemberg/" )`, true},
+		{"signed32", `pe.signatures[0].valid_on(pe.signatures[0].countersignatures[0].sign_time)`, true},
+		{"signed32", `pe.signatures[0].valid_on(0)`, false},
+		{"signed32", `defined pe.signatures[1].valid_on(0)`, false},
+		{"signed32", `pe.signatures[0].countersignatures[0].verified and pe.signatures[0].signer_info.chain[2].subject contains "Root \\+ Co"`, true},
+		{"signed64", `pe.is_signed and pe.signatures[1].digest_alg == "sha384" and pe.signatures[0].digest_alg == "sha1"`, true},
+		{"signed64", `pe.signatures[1].file_digest == pe.signatures[1].digest`, true},
+		{"pe32d", `pe.is_signed or pe.number_of_signatures > 0 or defined pe.signatures[0].issuer`, false},
+		{"elf64", `defined pe.is_signed or defined pe.number_of_signatures or defined pe.rich_signature.key`, false},
+		{"pe32d", `pe.rich_signature.key == 0x5A17C3E9 and pe.rich_signature.offset == 0x80 and pe.rich_signature.length == 48`, true},
+		{"pe32d", `pe.rich_signature.version(30795) == 22 and pe.rich_signature.version(30795, 0x104) == 7`, true},
+		{"pe32d", `pe.rich_signature.toolid(0x104) == 8 and pe.rich_signature.toolid(0x104, 27412) == 1`, true},
+		{"pe32d", `pe.rich_signature.version(1) == 0`, true},
+		{"pe32", `defined pe.rich_signature.version(1) or defined pe.rich_signature.key`, false},
+		{"pe32d", `pe.imports(pe.IMPORT_DELAYED, "version.dll", "VerQueryValueW") and not pe.imports("version.dll", "VerQueryValueW")`, true},
+		{"pe32d", `pe.imports(pe.IMPORT_ANY, "VERSION.dll") == 2 and pe.imports(pe.IMPORT_STANDARD, "version.dll") == 0`, true},
+		{"pe32d", `pe.imports(pe.IMPORT_DELAYED, "oleaut32.dll", 2) and pe.imports(pe.IMPORT_DELAYED, "oleaut32.dll", "SysAllocString")`, true},
+		{"pe32d", `pe.imports(pe.IMPORT_DELAYED | pe.IMPORT_STANDARD, /./, /./) == 4`, true},
+		{"pe32", `pe.imports(pe.IMPORT_STANDARD, "kernel32.dll") == 2 and pe.imports(pe.IMPORT_ANY, "ws2_32.dll", 115)`, true},
+		{"pe32", `pe.imports(pe.IMPORT_DELAYED, "kernel32.dll") > 0`, false},
+		{"pe32d", `pe.delayed_import_rva("version.dll", "VerQueryValueW") == 0x11a0 and pe.delayed_import_rva("oleaut32.dll", 0x1234) == 0x11e4`, true},
+		{"pe32d", `defined pe.delayed_import_rva("oleaut32.dll", "nope") or defined pe.import_rva("version.dll", "VerQueryValueW")`, false},
+		{"pe32old", `pe.number_of_delayed_imports == 2 and pe.delayed_import_details[0].functions[1].name == "Get$Odd Name"`, true},
+		{"elf64", `defined elf.import_md5()`, false},
+	} {
+		if got := len(scanNames(t, allModules+"rule r { condition: "+c.cond+" }", string(testFile(t, c.file+".bin")))) > 0; got != c.want {
+			t.Errorf("%s: %s: got %v, want %v", c.file, c.cond, got, c.want)
+		}
+	}
+}
+
+// A signature that does not fit the file is still listed, but not verified.
+func TestChangedAfterSigning(t *testing.T) {
+	for _, c := range []struct {
+		name, file, cond string
+		change           func(b []byte) []byte
+	}{
+		{"code", "signed32.bin", `pe.number_of_signatures == 1 and not pe.is_signed and not pe.signatures[0].verified
+			and pe.signatures[0].digest != pe.signatures[0].file_digest and pe.signatures[0].countersignatures[0].verified`,
+			func(b []byte) []byte { b[0x410] ^= 1; return b }},
+		{"the program's name, which is signed", "signed32.bin", `pe.number_of_signatures == 1 and not pe.is_signed
+			and pe.signatures[0].digest == pe.signatures[0].file_digest`,
+			func(b []byte) []byte { return bytes.Replace(b, []byte("Example Pr"), []byte("Example Fr"), 1) }},
+		{"the signer to one that is not there", "signed32.bin", `not pe.is_signed and pe.number_of_signatures == 0`,
+			func(b []byte) []byte { b[bytes.LastIndex(b, []byte("\x02\x03\x0a\x1b\x2c"))+4]++; return b }},
+		{"the checksum, which is not signed", "signed64.bin", `pe.is_signed`,
+			func(b []byte) []byte { b[0x100+24+64] ^= 1; return b }},
+		{"cut off", "signed32.bin", `pe.number_of_signatures == 0 and not pe.is_signed and pe.is_pe`,
+			func(b []byte) []byte { return b[:len(b)-600] }},
+	} {
+		b := c.change(append([]byte(nil), testFile(t, c.file)...))
+		if len(scanNames(t, allModules+"rule r { condition: "+c.cond+" }", string(b))) == 0 {
+			t.Errorf("changed %s: %v", c.name, drop(dumpModule("pe", b)).(map[string]any)["signatures"])
+		}
+	}
+}
+
+func TestELFImportHash(t *testing.T) {
+	b := append([]byte(nil), testFile(t, "elf64.bin")...)
+	f := parseELF(b)
+	symbols := f.fields["dynsym"].obj.(*elfTable)
+	n := 0
+	for i := range symbols.n {
+		if at := symbols.base + i*symbols.size_; symbols.name(f.u32(at)).s != "" {
+			b[at+6], b[at+7] = 0, 0 // undefined: it comes from another file
+			n++
+		}
+	}
+	if n != 1 || len(scanNames(t, allModules+`rule r { condition: elf.import_md5() == hash.md5("bump") }`, string(b))) == 0 {
+		c := &evalCtx{b: NewBuffer(b)}
+		t.Errorf("%d symbols, %q", n, c.elfFile().importHash(c).s)
 	}
 }
 
@@ -177,29 +264,24 @@ func TestModuleFunctions(t *testing.T) {
 // Everything a module does not have is refused by name.
 func TestModuleRefusals(t *testing.T) {
 	for cond, msg := range map[string]string{
-		`pe.rich_signature.key == 1`:                  "pe.rich_signature is not supported",
-		`pe.number_of_signatures > 0`:                 "pe.number_of_signatures is not supported",
-		`pe.is_signed`:                                "pe.is_signed is not supported",
-		`pe.imports(pe.IMPORT_DELAYED, "a.dll", "f")`: "pe.IMPORT_DELAYED is not supported",
-		`pe.number_of_delayed_imports > 1`:            "pe.number_of_delayed_imports is not supported",
-		`elf.telfhash() == "x"`:                       "elf.telfhash is not supported",
-		`elf.import_md5() == "x"`:                     "elf.import_md5 is not supported",
-		`pe.sectons[0].name == "x"`:                   "pe has no field sectons",
-		`pe.sections[0].nam == "x"`:                   "pe.sections[…] has no field nam",
-		`pe.sections.name == "x"`:                     "pe.sections is an array and has no field name",
-		`pe.sections["x"].name == "x"`:                "needs a number between the brackets",
-		`pe.version_info[1] == "x"`:                   "needs a text between the brackets",
-		`pe.machine[1] == 1`:                          "has no elements",
-		`pe.sections`:                                 "expected a condition, found an array",
-		`pe.is_dll`:                                   "needs ( )",
-		`pe.is_dll(1)`:                                "pe.is_dll takes ()",
-		`pe.machine()`:                                "is not a function",
-		`pe.exports(1.5)`:                             "pe.exports takes (text) or (regular expression) or (integer)",
-		`math.in_range(1, 2, 3)`:                      "takes (decimal, decimal, decimal)",
-		`math.log(1)`:                                 "math has no field log",
-		`hash.sha512(0, 1) == "x"`:                    "hash has no field sha512",
-		`for any s in pe.linker_version : (true)`:     "expected a range",
-		`for any k in pe.version_info : (true)`:       "needs 2 variable(s)",
+		`elf.telfhash() == "x"`:                   "elf.telfhash is not supported",
+		`pe.signatures[0].valid_on("x")`:          "valid_on takes (integer)",
+		`pe.sectons[0].name == "x"`:               "pe has no field sectons",
+		`pe.sections[0].nam == "x"`:               "pe.sections[…] has no field nam",
+		`pe.sections.name == "x"`:                 "pe.sections is an array and has no field name",
+		`pe.sections["x"].name == "x"`:            "needs a number between the brackets",
+		`pe.version_info[1] == "x"`:               "needs a text between the brackets",
+		`pe.machine[1] == 1`:                      "has no elements",
+		`pe.sections`:                             "expected a condition, found an array",
+		`pe.is_dll`:                               "needs ( )",
+		`pe.is_dll(1)`:                            "pe.is_dll takes ()",
+		`pe.machine()`:                            "is not a function",
+		`pe.exports(1.5)`:                         "pe.exports takes (text) or (regular expression) or (integer)",
+		`math.in_range(1, 2, 3)`:                  "takes (decimal, decimal, decimal)",
+		`math.log(1)`:                             "math has no field log",
+		`hash.sha512(0, 1) == "x"`:                "hash has no field sha512",
+		`for any s in pe.linker_version : (true)`: "expected a range",
+		`for any k in pe.version_info : (true)`:   "needs 2 variable(s)",
 	} {
 		if _, err := Compile(allModules + "rule r { condition: " + cond + " }"); err == nil || !strings.Contains(err.Error(), msg) {
 			t.Errorf("%s\n got %v\nwant …%s…", cond, err, msg)
@@ -266,14 +348,16 @@ func fuzzModule(f *testing.F, module string, files []string, conds ...string) {
 }
 
 func FuzzPE(f *testing.F) {
-	fuzzModule(f, "pe", []string{"pe32.bin", "pe64.bin"},
+	fuzzModule(f, "pe", []string{"pe32.bin", "pe64.bin", "pe32d.bin", "pe32old.bin", "signed32.bin", "signed64.bin"},
 		`pe.imports("a.dll", "b") or pe.imports("a.dll", 1) or pe.imports("a.dll") or pe.imports(/a/, /b/)`,
 		`pe.exports("a") or pe.exports(/a/) or pe.exports(1) or pe.exports_index("a") > 1`,
 		`pe.imphash() == "" or pe.calculate_checksum() == 0 or pe.language(9) or pe.locale(9)`,
-		`pe.section_index("a") == 1 or pe.section_index(1) == 1 or pe.rva_to_offset(filesize) == 1 or pe.import_rva("a", "b") == 1`)
+		`pe.section_index("a") == 1 or pe.section_index(1) == 1 or pe.rva_to_offset(filesize) == 1 or pe.import_rva("a", "b") == 1`,
+		`pe.is_signed or pe.rich_signature.version(1, 2) == 3 or pe.imports(pe.IMPORT_ANY, /a/, /b/) == 9 or pe.delayed_import_rva("a", 1) == 1`,
+		`for any s in pe.signatures : ( s.valid_on(1) or s.verified )`)
 }
 
 func FuzzELF(f *testing.F) {
 	fuzzModule(f, "elf", []string{"elf64.bin"},
-		`for all s in elf.sections : ( s.name == "x" )`, `for all s in elf.symtab : ( s.name == "x" and s.value == 1 )`)
+		`for all s in elf.sections : ( s.name == "x" )`, `for all s in elf.symtab : ( s.name == "x" and s.value == 1 )`, `elf.import_md5() == ""`)
 }

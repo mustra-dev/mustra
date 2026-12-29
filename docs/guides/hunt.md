@@ -108,10 +108,18 @@ With agent 1.11.0 also:
 
 - loops: `for any of ($a*) : ( … )` and `for all i in (1..#a) : ( … )`, also over lists and over a module's arrays, such as `for any s in pe.sections : ( s.name == ".upx" )`;
 - other rules in a condition, by name or as `any of (Rule*)`. As in YARA, a `private` rule is not reported itself, and a rule matches only where every `global` rule in the same text matches too;
-- the modules `math` and `hash`, and `pe` and `elf` with the exceptions below;
+- the modules `math` and `hash`, `pe`, and `elf` with the exception below;
 - `defined`, decimal numbers, and comparing text with `==`, `contains`, `startswith`, `endswith`, `iequals`, `matches` and their case-insensitive forms.
 
-Refused, with the reason: other modules, `include`, `entrypoint` (use `pe.entry_point`), external variables, wide regular expressions, `#a in (…)` and percentages in `of`. In `pe`: signatures and certificates, the rich header and delayed imports. In `elf`: `telfhash` and `import_md5`. A rule that names one of these is refused at import, not evaluated as if the file had none.
+With agent 1.13.0 also:
+
+- who signed a Windows program: `pe.signatures` with its issuer, subject, serial, thumbprint and time stamps, `pe.number_of_signatures` and `pe.is_signed`;
+- how it was built: `pe.rich_signature`, and delayed imports (`pe.delayed_import_details`, `pe.imports(pe.IMPORT_DELAYED, …)`);
+- `elf.import_md5`.
+
+`pe.is_signed` and `verified` mean what they mean in YARA: the signature belongs to this file and was not changed. They do not say that Windows trusts the certificate, so check the issuer or thumbprint as well. Many of Windows' own files are signed in a separate catalog and have no signature of their own.
+
+Refused, with the reason: other modules, `include`, `entrypoint` (use `pe.entry_point`), external variables, wide regular expressions, `#a in (…)` and percentages in `of`. In `elf`: `telfhash`. A rule that names one of these is refused at import, not evaluated as if the file had none.
 
 An endpoint with an older agent scans with the rules it knows, and the scan says which were left out.
 

@@ -23,6 +23,9 @@ rather than a page that can drift from it.
 - **Sigma rules that relate different events**: correlations of type `temporal` and `temporal_ordered` fire when
   several rules match on one endpoint within a time span, in any order or in the listed one, such as a web server
   that starts a shell and a connection to an unusual port. `aliases` relate fields that are named differently.
+- **YARA rules can ask who signed a program** (agent 1.13.0): `pe.signatures` with issuer, subject, serial, thumbprint
+  and time stamps, and whether the signature fits the file. Also the linker's mark (`pe.rich_signature`), delayed
+  imports and `elf.import_md5`. Endpoints with an older agent scan with the other rules and say what was left out.
 - **Bootstrap tokens** in Apple MDM. mustra keeps the token a Mac sends it, sealed in the credential vault, and gives
   it back only to that Mac, so the Mac can authorise a macOS update without somebody typing a password. The console
   shows whether one is held and since when, never the token. Macs enrolled before this start sending theirs after

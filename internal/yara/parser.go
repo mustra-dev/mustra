@@ -225,7 +225,10 @@ func (rs *Ruleset) complete() (errs []*Error) {
 			}
 		}
 		if len(closure) > 1 || r.Private || r.Global {
-			r.level = Level
+			r.level = max(r.level, 3)
+		}
+		for _, u := range closure {
+			r.level = max(r.level, u.level)
 		}
 		if len(closure) > maxUses+1 {
 			errs = append(errs, &Error{Line: r.Line, Col: 1, Rule: r.Name,
@@ -685,7 +688,9 @@ func (p *parser) parseAlphabet(m token, sd *stringDef) {
 // --- conditions ------------------------------------------------------------
 
 // needs3 marks the rule as using something engines before level 3 refuse.
-func (p *parser) needs3() { p.cur.level = Level }
+func (p *parser) needs3() { p.needs(3) }
+
+func (p *parser) needs(level int) { p.cur.level = max(p.cur.level, level) }
 
 // deeper guards the recursive descent against nesting that would exhaust
 // the stack, here or when the condition is evaluated.
@@ -1038,6 +1043,9 @@ func (p *parser) parseAccess(path string, x expr) expr {
 				}
 				p.fail(f, "%s has no field %s", path, f.text)
 			}
+			if slices.Contains(typ.level4, f.text) {
+				p.needs(4)
+			}
 			path += "." + f.text
 			if ft.konst != nil {
 				x = &intLit{v: *ft.konst}
@@ -1077,7 +1085,10 @@ func (p *parser) parseAccess(path string, x expr) expr {
 			if err != nil {
 				p.fail(t, "%s %s", path, err.Error())
 			}
-			x = &callExpr{f: f, args: args}
+			if slices.Contains(typ.level4, f.args) {
+				p.needs(4)
+			}
+			x = &callExpr{x: x, f: f, args: args}
 		}
 	}
 	if x.kind() == kFunc {

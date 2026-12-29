@@ -163,18 +163,22 @@
   }
  ],
  "is_pe": 1,
+ "is_signed": 0,
  "linker_version": {
   "major": 14,
   "minor": 3
  },
  "loader_flags": 0,
  "machine": 332,
+ "number_of_delayed_imported_functions": 0,
+ "number_of_delayed_imports": 0,
  "number_of_exports": 4,
  "number_of_imported_functions": 7,
  "number_of_imports": 4,
  "number_of_resources": 3,
  "number_of_rva_and_sizes": 16,
  "number_of_sections": 2,
+ "number_of_signatures": 0,
  "number_of_symbols": 1,
  "number_of_version_infos": 3,
  "opthdr_magic": 267,

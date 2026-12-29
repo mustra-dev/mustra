@@ -2,6 +2,7 @@ package yara
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/md5"
 	"encoding/binary"
 	"encoding/hex"
@@ -39,7 +40,56 @@ func peModule() *modType {
 		t.elem.add(tInteger, ints).add(tString, texts)
 		return t
 	}
+	cert := func(more map[string]*modType) map[string]*modType {
+		structOf(more).add(tInteger, "version not_before not_after").
+			add(tString, "thumbprint issuer subject algorithm algorithm_oid serial")
+		return more
+	}
+	rich := func(match func(id uint32, a []val) bool) func(of structVal, a []val) val {
+		return func(of structVal, a []val) val {
+			clear := of.field("clear_data")
+			if !clear.def || len(clear.s) < 16 {
+				return undef
+			}
+			n := int64(0)
+			for d := clear.s[16:]; len(d) >= 8; d = d[8:] {
+				if match(binary.LittleEndian.Uint32([]byte(d[:4])), a) {
+					n += int64(binary.LittleEndian.Uint32([]byte(d[4:8])))
+				}
+			}
+			return intVal(n)
+		}
+	}
+	version0 := func(id uint32, a []val) bool { return int64(id&0xFFFF) == a[0].i }
+	tool0 := func(id uint32, a []val) bool { return int64(id>>16) == a[0].i }
+	delayed := arrayOf(map[string]*modType{"functions": functions})
+	delayed.elem.add(tInteger, "number_of_functions").add(tString, "library_name")
 	t := structOf(map[string]*modType{
+		"delayed_import_details": delayed,
+		"rich_signature": structOf(map[string]*modType{
+			"version": fn(method("i", rich(version0)),
+				method("ii", rich(func(id uint32, a []val) bool { return version0(id, a) && tool0(id, a[1:]) }))),
+			"toolid": fn(method("i", rich(tool0)),
+				method("ii", rich(func(id uint32, a []val) bool { return tool0(id, a) && version0(id, a[1:]) }))),
+		}).add(tInteger, "offset length key").add(tString, "raw_data clear_data version_data"),
+		"signatures": arrayOf(cert(map[string]*modType{
+			"verified": tInteger, "digest_alg": tString, "digest": tString, "file_digest": tString,
+			"number_of_certificates": tInteger, "certificates": arrayOf(cert(map[string]*modType{})),
+			"signer_info": structOf(map[string]*modType{"chain": arrayOf(cert(map[string]*modType{}))}).
+				add(tString, "program_name digest digest_alg").add(tInteger, "length_of_chain"),
+			"number_of_countersignatures": tInteger,
+			"countersignatures": arrayOf(map[string]*modType{
+				"verified": tInteger, "sign_time": tInteger, "digest_alg": tString, "digest": tString,
+				"length_of_chain": tInteger, "chain": arrayOf(cert(map[string]*modType{})),
+			}),
+			"valid_on": fn(method("i", func(of structVal, a []val) val {
+				from, to := of.field("not_before"), of.field("not_after")
+				if !from.def || !to.def {
+					return undef
+				}
+				return boolVal(a[0].i >= from.i && a[0].i <= to.i)
+			})),
+		})),
 		"linker_version": version(), "os_version": version(), "image_version": version(),
 		"subsystem_version": version(), "resource_version": version(),
 		"overlay":           structOf(map[string]*modType{}).add(tInteger, "offset size"),
@@ -66,33 +116,22 @@ func peModule() *modType {
 			peForm("r", kInt, func(p *peFile, c *evalCtx, a []val) val { return indexVal(p.exportLike(c, a[0])) }),
 			peForm("i", kInt, func(p *peFile, _ *evalCtx, a []val) val { return indexVal(p.exportOrdinal(a[0].i)) })),
 		"imports": fn(
-			peForm("ss", kInt, func(p *peFile, c *evalCtx, a []val) val {
-				_, n := p.imported(c, sameName(a[0].s), func(f *peImport) bool { return strings.EqualFold(f.name, a[1].s) }, 1)
-				return intVal(n)
+			peImported("ss", func(a []val) (dll, f func(string) bool, ord int64) { return sameName(a[0].s), sameName(a[1].s), -1 }),
+			peImported("si", func(a []val) (dll, f func(string) bool, ord int64) { return sameName(a[0].s), nil, a[1].i }),
+			peImported("s", func(a []val) (dll, f func(string) bool, ord int64) { return sameName(a[0].s), nil, -1 }),
+			peImported("rr", func(a []val) (dll, f func(string) bool, ord int64) {
+				return regexOf(a[0]).MatchString, regexOf(a[1]).MatchString, -1
 			}),
-			peForm("si", kInt, func(p *peFile, c *evalCtx, a []val) val {
-				_, n := p.imported(c, sameName(a[0].s), func(f *peImport) bool { return f.byOrdinal && int64(f.ordinal) == a[1].i }, 1)
-				return intVal(n)
-			}),
-			peForm("s", kInt, func(p *peFile, c *evalCtx, a []val) val {
-				_, n := p.imported(c, sameName(a[0].s), func(*peImport) bool { return true }, 0)
-				return intVal(n)
-			}),
-			peForm("rr", kInt, func(p *peFile, c *evalCtx, a []val) val {
-				dll, f := regexOf(a[0]), regexOf(a[1])
-				_, n := p.imported(c, dll.MatchString,
-					func(i *peImport) bool { return f.MatchString(i.name) }, 0)
-				return intVal(n)
+			peImported("iss", func(a []val) (dll, f func(string) bool, ord int64) { return sameName(a[1].s), sameName(a[2].s), -1 }),
+			peImported("isi", func(a []val) (dll, f func(string) bool, ord int64) { return sameName(a[1].s), nil, a[2].i }),
+			peImported("is", func(a []val) (dll, f func(string) bool, ord int64) { return sameName(a[1].s), nil, -1 }),
+			peImported("irr", func(a []val) (dll, f func(string) bool, ord int64) {
+				return regexOf(a[1]).MatchString, regexOf(a[2]).MatchString, -1
 			})),
-		"import_rva": fn(
-			peForm("ss", kInt, func(p *peFile, c *evalCtx, a []val) val {
-				return rvaVal(p.imported(c, sameName(a[0].s), func(f *peImport) bool { return strings.EqualFold(f.name, a[1].s) }, 1))
-			}),
-			peForm("si", kInt, func(p *peFile, c *evalCtx, a []val) val {
-				return rvaVal(p.imported(c, sameName(a[0].s), func(f *peImport) bool { return f.byOrdinal && int64(f.ordinal) == a[1].i }, 1))
-			})),
-		"locale":   fn(peForm("i", kInt, func(p *peFile, c *evalCtx, a []val) val { return p.hasLanguage(c, a[0].i, 0xFFFF) })),
-		"language": fn(peForm("i", kInt, func(p *peFile, c *evalCtx, a []val) val { return p.hasLanguage(c, a[0].i, 0xFF) })),
+		"import_rva":         peImportRVA(func(p *peFile) []*peDLL { return p.dlls }),
+		"delayed_import_rva": peImportRVA(func(p *peFile) []*peDLL { return p.delayed }),
+		"locale":             fn(peForm("i", kInt, func(p *peFile, c *evalCtx, a []val) val { return p.hasLanguage(c, a[0].i, 0xFFFF) })),
+		"language":           fn(peForm("i", kInt, func(p *peFile, c *evalCtx, a []val) val { return p.hasLanguage(c, a[0].i, 0xFF) })),
 		"is_dll": peFunc("", kInt, func(p *peFile, _ *evalCtx) val {
 			return intVal(p.fields["characteristics"].i & 0x2000)
 		}),
@@ -108,12 +147,63 @@ func peModule() *modType {
 		base_of_code base_of_data section_alignment file_alignment win32_version_value size_of_image
 		size_of_headers checksum subsystem dll_characteristics size_of_stack_reserve size_of_stack_commit
 		size_of_heap_reserve size_of_heap_commit loader_flags number_of_imports number_of_imported_functions
-		number_of_exports export_timestamp resource_timestamp number_of_resources`)
+		number_of_exports export_timestamp resource_timestamp number_of_resources is_signed number_of_signatures
+		number_of_delayed_imports number_of_delayed_imported_functions`)
 	t.add(tString, "dll_name pdb_path")
-	t.missing = strings.Fields(`rich_signature signatures number_of_signatures is_signed delayed_import_details
+	t.fields["imports"].level4 = []string{"iss", "isi", "is", "irr"}
+	t.level4 = strings.Fields(`rich_signature signatures number_of_signatures is_signed delayed_import_details
 		delayed_import_rva number_of_delayed_imports number_of_delayed_imported_functions
 		IMPORT_DELAYED IMPORT_STANDARD IMPORT_ANY`)
+	t.constants(map[string]int64{"IMPORT_STANDARD": importStandard, "IMPORT_DELAYED": importDelayed, "IMPORT_ANY": -1})
 	return t.constants(peConstants)
+}
+
+const importStandard, importDelayed = 1, 2
+
+// peImported is one form of pe.imports. pick gives what the names of the
+// library and the function have to be; an ordinal instead of a name if it is
+// not negative. The forms with a number in front say which imports are
+// meant, the others mean the ordinary ones.
+func peImported(args string, pick func(a []val) (dll, f func(string) bool, ord int64)) modFunc {
+	return peForm(args, kInt, func(p *peFile, c *evalCtx, a []val) val {
+		which := int64(importStandard)
+		if args[0] == 'i' {
+			which = a[0].i
+		}
+		dll, f, ord := pick(a)
+		is := func(i *peImport) bool { return true }
+		limit := int64(0)
+		switch {
+		case args[len(args)-1] == 'i':
+			is, limit = func(i *peImport) bool { return i.byOrdinal && int64(i.ordinal) == ord }, 1
+		case f != nil:
+			is = func(i *peImport) bool { return f(i.name) }
+			if args[len(args)-1] == 's' {
+				limit = 1
+			}
+		}
+		n := int64(0)
+		for _, l := range []struct {
+			flag int64
+			dlls []*peDLL
+		}{{importStandard, p.dlls}, {importDelayed, p.delayed}} {
+			if which&l.flag != 0 && (limit == 0 || n < limit) {
+				_, more := imported(c, l.dlls, dll, is, limit)
+				n += more
+			}
+		}
+		return intVal(n)
+	})
+}
+
+func peImportRVA(from func(p *peFile) []*peDLL) *modType {
+	return fn(
+		peForm("ss", kInt, func(p *peFile, c *evalCtx, a []val) val {
+			return rvaVal(imported(c, from(p), sameName(a[0].s), func(f *peImport) bool { return strings.EqualFold(f.name, a[1].s) }, 1))
+		}),
+		peForm("si", kInt, func(p *peFile, c *evalCtx, a []val) val {
+			return rvaVal(imported(c, from(p), sameName(a[0].s), func(f *peImport) bool { return f.byOrdinal && int64(f.ordinal) == a[1].i }, 1))
+		}))
 }
 
 // peForm is one form of a function that is undefined unless the file is a
@@ -347,12 +437,44 @@ type peFile struct {
 	names       []string // of sections
 	sectionsCut bool     // the section table runs past the end of the file
 	dlls        []*peDLL
+	delayed     []*peDLL // loaded when first used
 	exports     []*peExport
 	resources   []*peResource
 	info        dictVal
 	infoList    listVal
 	imphashed   val
 	summed      val
+
+	signatures     []*peSignature
+	signaturesRead bool
+	keysUsed       int
+	signDigests    map[crypto.Hash][]byte
+}
+
+// field is one of the module. The signatures are read when a rule asks for
+// them, since that takes more than reading headers.
+func (p *peFile) field(name string) val {
+	if !p.ok {
+		return p.fields[name]
+	}
+	switch name {
+	case "signatures":
+		list := listVal{}
+		for _, s := range p.signed() {
+			list = append(list, s)
+		}
+		return val{obj: list, def: true}
+	case "number_of_signatures":
+		return intVal(int64(len(p.signed())))
+	case "is_signed":
+		for _, s := range p.signed() {
+			if s.verified() {
+				return intVal(1)
+			}
+		}
+		return intVal(0)
+	}
+	return p.fields[name]
 }
 
 // peFile parses the file's headers once. Nil means that this could not be
@@ -386,7 +508,9 @@ func parsePE(d []byte) *peFile {
 	p.ok = true
 	p.header(nt)
 	p.debug()
+	p.richSignature(nt)
 	p.imports()
+	p.delayedImports()
 	p.exportTable()
 	return p
 }
@@ -916,6 +1040,137 @@ func (p *peFile) importedFunctions(desc int64, dll string, total *int) (out peIm
 	return out
 }
 
+// delayedImports are those of libraries that are loaded when first used.
+func (p *peFile) delayedImports() {
+	total := 0
+	defer func() {
+		list := make(listVal, len(p.delayed))
+		for i, d := range p.delayed {
+			list[i] = d
+		}
+		p.fields["delayed_import_details"] = val{obj: list, def: true}
+		p.set("number_of_delayed_imports", uint64(len(p.delayed)))
+		p.set("number_of_delayed_imported_functions", uint64(total))
+	}()
+	rva, _ := p.directory(13)
+	if rva == 0 {
+		return
+	}
+	base := p.offset(uint64(rva))
+	if base < 0 {
+		return
+	}
+	imageBase, imageSize := uint64(p.fields["image_base"].i), uint64(p.u32(p.opt+56))
+	// Compilers up to Visual C++ 6 wrote addresses that include the image
+	// base, and left the lowest attribute bit clear.
+	relative := func(v uint64) uint64 {
+		if v > imageBase {
+			v -= imageBase
+		}
+		return v
+	}
+	size, flag := uint64(4), uint64(1)<<31
+	if p.is64 {
+		size, flag = 8, 1<<63
+	}
+	pointer := func(rva uint64) (uint64, bool) {
+		off := p.offset(rva)
+		if off < 0 || !p.fits(off, int64(size)) {
+			return 0, false
+		}
+		if p.is64 {
+			return p.u64(off), true
+		}
+		return uint64(p.u32(off)), true
+	}
+	for at := base; p.fits(at, 32) && p.work(1); at += 32 {
+		attributes := p.u32(at)
+		if attributes > 1 || bytes.Equal(p.d[at:at+32], make([]byte, 32)) {
+			return
+		}
+		name, addresses, names := uint64(p.u32(at+4)), uint64(p.u32(at+12)), uint64(p.u32(at+16))
+		if !p.is64 && attributes == 0 {
+			name, addresses, names = relative(name)&0xFFFFFFFF, relative(addresses)&0xFFFFFFFF, relative(names)&0xFFFFFFFF
+		}
+		if names >= imageSize || addresses >= imageSize || name < 64 || names < 64 {
+			return
+		}
+		off := p.offset(name)
+		if off < 0 {
+			continue
+		}
+		limit := min(len(p.d)-int(off), peMaxPath)
+		text := p.cstr(off, limit)
+		if len(text) >= limit || !validDLLName(text) {
+			continue
+		}
+		dll := &peDLL{name: string(text)}
+		for ; p.work(1); names, addresses = names+size, addresses+size {
+			entry, ok := pointer(names)
+			to, ok2 := pointer(addresses)
+			if !ok || !ok2 || entry == 0 || to == 0 {
+				break
+			}
+			f := peImport{rva: addresses}
+			if entry&flag == 0 {
+				if attributes == 0 {
+					entry = relative(entry)
+				}
+				off := p.offset(entry + 2)
+				if off < 0 {
+					continue
+				}
+				f.name = string(p.cstr(off, peMaxNames))
+			} else {
+				f.ordinal, f.byOrdinal = uint16(entry&0xFFFF), true
+				f.name = ordinalName(dll.name, f.ordinal)
+			}
+			total++
+			dll.funcs = append(dll.funcs, f)
+		}
+		p.delayed = append(p.delayed, dll)
+	}
+}
+
+// richSignature reads what Microsoft's linker leaves between the DOS stub
+// and the header: which compilers made how many of the parts, combined with
+// a key that follows the word Rich.
+func (p *peFile) richSignature(nt int64) {
+	rich := mapStruct{}
+	p.fields["rich_signature"] = val{obj: rich, def: true}
+	end, key := int64(0), uint32(0)
+	at := nt - 4
+	for ; at >= 64; at -= 4 {
+		if p.u32(at) == 0x68636952 { // Rich
+			end, key = at, p.u32(at+4)
+			at -= 4
+			break
+		}
+	}
+	if key == 0 {
+		return
+	}
+	for ; at >= 64 && p.u32(at)^key != 0x536E6144; at -= 4 { // DanS
+	}
+	if at < 64 {
+		return
+	}
+	raw := p.d[at:end]
+	clear := make([]byte, 0, len(raw))
+	for i := 0; i < len(raw); i += 4 {
+		clear = binary.LittleEndian.AppendUint32(clear, binary.LittleEndian.Uint32(raw[i:])^key)
+	}
+	rich["offset"], rich["length"], rich["key"] = intVal(at), intVal(int64(len(raw))), intVal(int64(key))
+	rich["raw_data"], rich["clear_data"] = textVal(string(raw)), textVal(string(clear))
+	if len(clear) >= 16 {
+		var versions []byte
+		for d := clear[16:]; len(d) >= 8; d = d[8:] {
+			versions = append(versions, d[:4]...)
+		}
+		rich["version_data"] = textVal(string(versions))
+	}
+}
+
 func ordinalName(dll string, ordinal uint16) string {
 	dll = foldText(dll)
 	name := ""
@@ -933,8 +1188,8 @@ func ordinalName(dll string, ordinal uint16) string {
 
 // imported looks through the imports for functions of matching libraries.
 // It gives the first and how many there are, up to limit unless that is 0.
-func (p *peFile) imported(c *evalCtx, dll func(string) bool, f func(*peImport) bool, limit int64) (first *peImport, n int64) {
-	for _, d := range p.dlls {
+func imported(c *evalCtx, dlls []*peDLL, dll func(string) bool, f func(*peImport) bool, limit int64) (first *peImport, n int64) {
+	for _, d := range dlls {
 		if !c.spend(1) {
 			return first, n
 		}
