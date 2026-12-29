@@ -108,7 +108,7 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "expiry must be 0–31536000 seconds", http.StatusBadRequest)
 		return
 	}
-	if !s.requireOverride(w, r, body.OverrideWindows) {
+	if !s.requireOverride(w, r, body.OverrideWindows) || !s.requireWakeFirst(w, r, body.WakeMinutes) {
 		return
 	}
 	if body.PlanID != "" {
@@ -176,7 +176,7 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 	s.audit(r.Context(), auditEvent{
 		Action: "schedule.save", Actor: auth.CurrentUser(r.Context()).Username,
 		Target: out.Name, Severity: "notice",
-		Detail: map[string]any{"package": pkg.Name, "kind": out.Kind, "next": out.NextRunAt, "plan_id": out.PlanID},
+		Detail: map[string]any{"package": pkg.Name, "kind": out.Kind, "next": out.NextRunAt, "plan_id": out.PlanID, "wake_minutes": out.WakeMinutes},
 	})
 	writeJSONResponse(w, out)
 }
@@ -222,12 +222,9 @@ func (s *Server) handleRunScheduledActionNow(w http.ResponseWriter, r *http.Requ
 // by the timer and the "run now" button so there is exactly one description
 // of what firing means.
 func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAction, who string) (string, int, error) {
-	pkg, err := s.store.GetSoftwarePackage(ctx, act.PackageID)
+	pkg, err := s.scheduledActionPackage(ctx, act)
 	if err != nil {
 		return "", 0, err
-	}
-	if pkg == nil {
-		return "", 0, errPackageGone
 	}
 	plan, release, err := s.scheduledActionPlan(ctx, act)
 	if err != nil {
@@ -235,30 +232,6 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 	}
 	defer release()
 
-	if pkg.DeployRevision != "" {
-		id := pkg.DeployRevision
-		if !act.FollowLatest && act.RevisionID != "" {
-			id = act.RevisionID
-		}
-		rev, e := s.store.GetDeployRevision(ctx, id)
-		if e != nil {
-			return "", 0, e
-		}
-		if rev == nil || !rev.Published || rev.Retired || rev.PackageID != pkg.ID {
-			return "", 0, scheduleError("Selected package version is unavailable or retired; update the schedule reference")
-		}
-	}
-	if pkg.DeployRevision != "" && !act.FollowLatest && act.RevisionID != "" {
-		rev, e := s.store.GetDeployRevision(ctx, act.RevisionID)
-		if e != nil {
-			return "", 0, e
-		}
-		if rev == nil || !rev.Published || rev.Retired || rev.PackageID != pkg.ID {
-			return "", 0, errPackageGone
-		}
-		pkg.DeployRevision = rev.ID
-		pkg.DeployDefinition = &rev.Definition
-	}
 	// A rollout keeps the package's $(parameters) in place and its values
 	// apart, sealed, because it outlives this call.
 	template := *pkg
@@ -281,49 +254,9 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 		pkg.Commands = substituted
 	}
 
-	rows, _, err := s.applicability(ctx, *pkg)
+	targets, err := s.scheduledActionTargets(ctx, act, *pkg, false)
 	if err != nil {
 		return "", 0, err
-	}
-	// Hand-picked endpoints and groups (groups resolved now, at firing, so
-	// membership changes since the schedule was saved are followed).
-	var picked map[string]bool
-	if len(act.AgentIDs) > 0 || len(act.GroupIDs) > 0 {
-		picked = map[string]bool{}
-		for _, id := range act.AgentIDs {
-			picked[id] = true
-		}
-		if len(act.GroupIDs) > 0 {
-			members, gerr := s.groupMembers(ctx, act.GroupIDs)
-			if gerr != nil {
-				return "", 0, gerr
-			}
-			for _, id := range members {
-				picked[id] = true
-			}
-		}
-	}
-	var targets []applicabilityRow
-	for _, row := range rows {
-		if !row.Online {
-			continue
-		}
-		if picked != nil && !picked[row.AgentID] {
-			continue
-		}
-		if act.TargetOS != "" && row.OS != act.TargetOS {
-			continue
-		}
-		if act.TargetSite != "" && row.Site != act.TargetSite {
-			continue
-		}
-		if act.TargetAgent != "" && row.AgentID != act.TargetAgent {
-			continue
-		}
-		if !operationApplies(*pkg, act.Operation, row.State) {
-			continue
-		}
-		targets = append(targets, row)
 	}
 	if len(targets) == 0 {
 		return "", 0, errNoTargets
@@ -449,6 +382,122 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 	return runID, len(targets), nil
 }
 
+// scheduledActionPackage is the package a firing would deploy, at the
+// version the schedule names.
+func (s *Server) scheduledActionPackage(ctx context.Context, act store.ScheduledAction) (*store.SoftwarePackage, error) {
+	pkg, err := s.store.GetSoftwarePackage(ctx, act.PackageID)
+	if err != nil {
+		return nil, err
+	}
+	if pkg == nil {
+		return nil, errPackageGone
+	}
+	if pkg.DeployRevision == "" {
+		return pkg, nil
+	}
+	pinned := !act.FollowLatest && act.RevisionID != ""
+	id := pkg.DeployRevision
+	if pinned {
+		id = act.RevisionID
+	}
+	rev, err := s.store.GetDeployRevision(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if rev == nil || !rev.Published || rev.Retired || rev.PackageID != pkg.ID {
+		return nil, scheduleError("Selected package version is unavailable or retired; update the schedule reference")
+	}
+	if pinned {
+		pkg.DeployRevision = rev.ID
+		pkg.DeployDefinition = &rev.Definition
+	}
+	return pkg, nil
+}
+
+// scheduledActionTargets are the endpoints a schedule reaches with pkg now:
+// the online ones, or with offline those that are not online as well.
+func (s *Server) scheduledActionTargets(ctx context.Context, act store.ScheduledAction, pkg store.SoftwarePackage, offline bool) ([]applicabilityRow, error) {
+	rows, _, err := s.applicability(ctx, pkg)
+	if err != nil {
+		return nil, err
+	}
+	// Hand-picked endpoints and groups (groups resolved now, at firing, so
+	// membership changes since the schedule was saved are followed). A
+	// deleted group has no members and still counts as picked, so it reaches
+	// nobody rather than everybody.
+	var picked map[string]bool
+	if len(act.AgentIDs) > 0 || len(act.GroupIDs) > 0 {
+		picked = map[string]bool{}
+		for _, id := range act.AgentIDs {
+			picked[id] = true
+		}
+		if len(act.GroupIDs) > 0 {
+			members, err := s.groupMembers(ctx, act.GroupIDs)
+			if err != nil {
+				return nil, err
+			}
+			for _, id := range members {
+				picked[id] = true
+			}
+		}
+	}
+	var targets []applicabilityRow
+	for _, row := range rows {
+		if !row.Online && !offline {
+			continue
+		}
+		if picked != nil && !picked[row.AgentID] {
+			continue
+		}
+		if act.TargetOS != "" && row.OS != act.TargetOS {
+			continue
+		}
+		if act.TargetSite != "" && row.Site != act.TargetSite {
+			continue
+		}
+		if act.TargetAgent != "" && row.AgentID != act.TargetAgent {
+			continue
+		}
+		if !operationApplies(pkg, act.Operation, row.State) {
+			continue
+		}
+		targets = append(targets, row)
+	}
+	return targets, nil
+}
+
+// scheduledActionWaking is the wake-first step (wake_first.go) of a software
+// schedule. A firing that will be refused wakes nobody.
+func (s *Server) scheduledActionWaking(ctx context.Context, act store.ScheduledAction) bool {
+	return s.wakeBeforeFiring(ctx, wakeFirst{
+		What: "software schedule", Name: act.Name, Source: "software_schedule", Author: act.CreatedBy, Module: "deploy",
+		Minutes: act.WakeMinutes, DueAt: act.NextRunAt, StartedAt: act.WakeStartedAt,
+		Targets: func(author context.Context) ([]string, error) {
+			pkg, err := s.scheduledActionPackage(ctx, act)
+			if err != nil {
+				return nil, err
+			}
+			_, release, err := s.scheduledActionPlan(ctx, act)
+			if err != nil {
+				return nil, err
+			}
+			release()
+			if ok, err := s.contentAllowed(author, "packages", pkg.ID); err != nil || !ok {
+				return nil, err
+			}
+			rows, err := s.scheduledActionTargets(ctx, act, *pkg, true)
+			var ids []string
+			for _, row := range rows {
+				ids = append(ids, row.AgentID)
+			}
+			return ids, err
+		},
+		Started: func(at time.Time) (bool, error) {
+			return s.store.SetScheduledActionWakeStarted(ctx, act.ID, act.NextRunAt, at)
+		},
+	})
+}
+
 // scheduleRolloutRow ties a rollout to the schedule that started it and to
 // the person it acts for: the schedule's author, or whoever ran it now.
 func scheduleRolloutRow(author context.Context, act store.ScheduledAction) store.RingRollout {
@@ -533,26 +582,44 @@ func (s *Server) scheduledActionLoop(ctx context.Context) {
 }
 
 func (s *Server) runDueScheduledActions(ctx context.Context) {
-	now := time.Now().UTC()
-	due, err := s.store.DueScheduledActions(ctx, now)
+	due, err := s.store.DueScheduledActions(ctx, time.Now().UTC())
 	if err != nil {
 		s.logger.Warn("could not load due scheduled actions", "error", err)
 		return
 	}
-	for _, act := range due {
+	for _, d := range due {
+		// Read again: the schedules before this one can take minutes, and it
+		// may have been edited, paused or deleted meanwhile.
+		current, err := s.store.GetScheduledAction(ctx, d.ID)
+		if err != nil {
+			s.logger.Warn("read due schedule failed", "id", d.ID, "error", err)
+			continue
+		}
+		if current == nil || !current.Enabled || current.NextRunAt == nil || current.NextRunAt.After(time.Now()) {
+			continue
+		}
+		act := *current
+		if s.scheduledActionWaking(ctx, act) {
+			continue
+		}
 		// The next run is written BEFORE firing. If the deployment or the
 		// process dies midway, the schedule has still moved on — the
 		// alternative is a schedule that re-fires every minute forever
 		// because it never got to record that it ran.
+		now := time.Now().UTC()
 		var next *time.Time
 		if act.Kind != "once" {
 			if n, cerr := computeNextRun(act.Kind, act.TimeOfDay, act.Weekday, now); cerr == nil {
 				next = n
 			}
 		}
-		if err := s.store.MarkScheduledActionRun(ctx, act.ID, now, next); err != nil {
+		booked, err := s.store.MarkScheduledActionRun(ctx, act.ID, act.NextRunAt, now, next)
+		if err != nil {
 			s.logger.Warn("could not advance schedule", "id", act.ID, "error", err)
 			continue
+		}
+		if !booked {
+			continue // edited since it was read; the edit decides when it runs
 		}
 
 		runID, targets, ferr := s.fireScheduledAction(ctx, act, "schedule: "+act.Name)

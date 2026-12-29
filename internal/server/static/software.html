@@ -429,6 +429,7 @@
         <div class="form-grid">
           <div class="field"><label for="sc-target">Target</label><select id="sc-target"></select></div>
           <div class="field"><label for="sc-plan">Rollout plan</label><select id="sc-plan"><option value="">None — all at once</option></select></div>
+          <div class="field" hidden><label for="sc-wake">Wake offline endpoints first</label><select id="sc-wake"></select></div>
         </div>
         <div class="form-grid"><div class="field"><label for="sc-revision">Package version</label><select id="sc-revision"></select></div><label><input type="checkbox" id="sc-follow-latest"> Follow latest published revision</label></div>
         <div id="sc-params"></div>
@@ -546,9 +547,12 @@ const STATE_LABELS = {
 
 const summary = {agents:[]};
 let packages = [], applicability = {}, allGroups = [], discovered = [], editingID = null;
+let mayWake = false; // waking first is an endpoints.wake action, done as the schedule's author
 let drawerPackage = null, drawerRows = [], selected = new Set();
 
 document.addEventListener("mustra:user", (e) => {
+  mayWake = hasPermission(e.detail, "endpoints.wake");
+  setWakeChoice(document.getElementById("sc-wake"), 0, mayWake);
   initModuleSections([
     { hash: "overview", label: "Overview" },
     { hash: "catalog", label: "Software Catalog" },
@@ -1041,7 +1045,7 @@ async function loadSchedules() {
           <td><strong>${escapeHtml(a.name)}</strong></td>
           <td>${escapeHtml(pkg ? pkg.name : "(package deleted)")}</td>
           <td>${escapeHtml(a.operation)}</td>
-          <td>${escapeHtml(cadenceText(a))}${a.plan_id ? `<div class="u-fs-meta u-c-text-muted">in rings: ${escapeHtml((schedulePlans.find(p => p.id === a.plan_id) || {}).name || "a deleted plan")}</div>` : ""}</td>
+          <td>${escapeHtml(cadenceText(a))}${a.plan_id ? `<div class="u-fs-meta u-c-text-muted">in rings: ${escapeHtml((schedulePlans.find(p => p.id === a.plan_id) || {}).name || "a deleted plan")}</div>` : ""}${/* safe-html: wakeNote escapes what it shows */ wakeNote(a)}</td>
           <td>${escapeHtml(scheduleTargetText(a))}</td>
           <td>${a.next_run_at ? fmtAgo(a.next_run_at) : "—"}</td>
           <td>${a.last_run_at ? fmtAgo(a.last_run_at) : "never"}</td>
@@ -1199,6 +1203,7 @@ function editSchedule(id) {
   document.getElementById("sc-runat").value = a.run_at ? new Date(a.run_at).toISOString().slice(0, 16) : "";
   keepScheduleTarget(a);
   setSchedulePlan(a.plan_id);
+  setWakeChoice(document.getElementById("sc-wake"), a.wake_minutes, mayWake);
   document.getElementById("sc-enabled").checked = !!a.enabled;
   syncScheduleKind();
   renderScheduleParams();
@@ -1222,6 +1227,7 @@ function resetSchedule() {
   document.getElementById("sc-runat").value = "";
   keepScheduleTarget(null);
   setSchedulePlan("");
+  setWakeChoice(document.getElementById("sc-wake"), 0, mayWake);
   document.getElementById("sc-enabled").checked = true;
   document.getElementById("sc-save-status").textContent = "";
   syncScheduleKind();
@@ -1251,6 +1257,7 @@ document.getElementById("sc-save").addEventListener("click", async () => {
   const body = {
     ...was, agent_ids: kept ? was.agent_ids : [], group_ids: kept ? was.group_ids : [],
     plan_id: document.getElementById("sc-plan").value,
+    wake_minutes: Number(document.getElementById("sc-wake").value) || 0,
     name, package_id: packageID,
  revision_id:document.getElementById("sc-revision").value.trim(),follow_latest:document.getElementById("sc-follow-latest").checked,
     operation: document.getElementById("sc-operation").value,

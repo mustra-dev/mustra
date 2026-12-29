@@ -95,15 +95,22 @@ func TestMarkScheduleRunAdvancesSchedule(t *testing.T) {
 		if _, err := s.UpsertSoftwarePackage(ctx, SoftwarePackage{ID: pkg, Name: "Mark test", Commands: map[string]SoftwareOps{}}); err != nil {
 			t.Fatal(err)
 		}
-		sa, err := s.UpsertScheduledAction(ctx, ScheduledAction{ID: idgen.New("sch-"), Name: "Nightly", PackageID: pkg, Operation: "install", Kind: "daily", TimeOfDay: "03:00"})
+		sa, err := s.UpsertScheduledAction(ctx, ScheduledAction{ID: idgen.New("sch-"), Name: "Nightly", PackageID: pkg, Operation: "install", Kind: "daily", TimeOfDay: "03:00", Enabled: true, NextRunAt: &due})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.MarkScheduledActionRun(ctx, sa.ID, ranAt, &next); err != nil {
-			t.Fatal(err)
+		if booked, err := s.MarkScheduledActionRun(ctx, sa.ID, &due, ranAt, &next); err != nil || !booked {
+			t.Fatal(booked, err)
 		}
-		if err := s.MarkScheduledActionRun(ctx, sa.ID, ranAt, nil); err != nil {
-			t.Fatal(err)
+		// Read before that, it would fire a second time.
+		if booked, err := s.MarkScheduledActionRun(ctx, sa.ID, &due, ranAt, &next); err != nil || booked {
+			t.Fatal("booked twice", err)
+		}
+		if booked, err := s.MarkScheduledActionRun(ctx, sa.ID, &next, ranAt, nil); err != nil || !booked {
+			t.Fatal(booked, err)
+		}
+		if got, _ := s.GetScheduledAction(ctx, sa.ID); got.Enabled || got.NextRunAt != nil {
+			t.Fatalf("one-off left armed: %+v", got)
 		}
 	})
 }

@@ -1091,7 +1091,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "deviceReplacementView is a job with its derived state.",
 		Fields: map[string]string{
 			"Counts": "Counts are the items per status.",
-			"Status": "Status is running until every item has an outcome, then completed (everything installed), partial, no_response or failed.",
+			"Status": "Status is running until every item has an outcome, then completed (everything installed, and nothing it was to carry over refused or failed), partial, no_response or failed.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.directoryTestFailure": {
@@ -2065,6 +2065,11 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.patchRescanResponse": {
 		Fields: map[string]string{
 			"Searching": "Searching: endpoints still collecting; their list arrives later.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.playbookRequest": {
+		Fields: map[string]string{
+			"WakeMinutes": "WakeMinutes, 0 (off) to 60, makes each scheduled run wake the playbook's offline targets with Wake-on-LAN first and start that many minutes later. The wake is done with the management rights of whoever saved the playbook and needs endpoints.wake. Run now and triggers do not wake anything.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.playbookResponse": {
@@ -3584,9 +3589,11 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.DeviceReplacement": {
 		Fields: map[string]string{
-			"NoteStatus": "NoteStatus is what became of the report to the ticket: \"\" (no ticket), \"pending\", \"posted\", \"failed\", \"not_configured\" or \"skipped\" (a ticket reference that is not a ServiceNow one).",
-			"Source":     "Source is \"console\" or \"api\" (an API token started it).",
-			"Ticket":     "Ticket is the external ticket the job answers (a ServiceNow incident or request number, or a sys_id), if one was given.",
+			"NoteStatus":    "NoteStatus is what became of the report to the ticket: \"\" (no ticket), \"pending\", \"posted\", \"failed\", \"not_configured\" or \"skipped\" (a ticket reference that is not a ServiceNow one).",
+			"OptionResults": "Options is what the job was asked to do besides installing software, and OptionResults what became of it.",
+			"Options":       "Options is what the job was asked to do besides installing software, and OptionResults what became of it.",
+			"Source":        "Source is \"console\" or \"api\" (an API token started it).",
+			"Ticket":        "Ticket is the external ticket the job answers (a ServiceNow incident or request number, or a sys_id), if one was given.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.DeviceReplacementItem": {
@@ -3596,6 +3603,24 @@ var typeDocs = map[string]typeDoc{
 			"Products":   "Products are the names of the old endpoint's products this package matched there.",
 			"RunID":      "RunID is the ordinary software deployment that installs it; the item's status is derived from that run's result on the new endpoint.",
 			"Status":     "Status: pending, running, awaiting_approval, installed, failed, timed_out, no_response, skipped or refused. Stored once the job finishes; while it runs it is derived on every read.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.DeviceReplacementOptionResult": {
+		Doc: "DeviceReplacementOptionResult is what became of one thing a device replacement did besides installing software.",
+		Fields: map[string]string{
+			"Kind":   "Kind is group, attribute, request, lifecycle_state or retire.",
+			"Name":   "Name is the group, attribute or package, or the state set.",
+			"Status": "Status is pending, done, kept (the new endpoint had it already), nothing (the old endpoint had none), skipped (the job did not complete), refused (outside the requester's rights) or failed.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.DeviceReplacementOptions": {
+		Doc: "DeviceReplacementOptions is what a device replacement does besides installing software. Everything is off unless asked for.",
+		Fields: map[string]string{
+			"CarryAttributes":   "CarryAttributes copies the old endpoint's owner and location. A value the new endpoint already has is kept. Needs groups.manage.",
+			"CarryGroups":       "CarryGroups adds the new endpoint to the manual (static) computer groups the old one is in. Groups with rules are never changed. Needs groups.manage.",
+			"CarryRequests":     "CarryRequests grants the new endpoint the Self Service requests that are approved, and not revoked, for the old one.",
+			"OldLifecycleState": "OldLifecycleState is set as the old endpoint's lifecycle_state attribute once the job has completed: one of that attribute's options, such as \"spare\". Needs groups.manage.",
+			"RetireOld":         "RetireOld retires the old endpoint once the job has completed. A job that ends any other way leaves it alone.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.DeviceReplacementProduct": {
@@ -3835,7 +3860,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.Playbook": {
 		Fields: map[string]string{
-			"GroupDeleted": "See EnforcePolicy.GroupDeleted: a playbook that lost its group targets nothing rather than everything.",
+			"GroupDeleted":  "See EnforcePolicy.GroupDeleted: a playbook that lost its group targets nothing rather than everything.",
+			"WakeMinutes":   "WakeMinutes, when above zero, makes each scheduled run wake the playbook's offline targets first and start that many minutes later. WakeStartedAt is set while a run is in that wait.",
+			"WakeStartedAt": "WakeMinutes, when above zero, makes each scheduled run wake the playbook's offline targets first and start that many minutes later. WakeStartedAt is set while a run is in that wait.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.PlaybookTrigger": {
@@ -3986,6 +4013,8 @@ var typeDocs = map[string]typeDoc{
 			"NotifyOnFinish":  "NotifyMessageID is an end-user notification shown on each target as the run starts; NotifyOnFinish raises a console notification when the run's last job finishes.",
 			"OverrideWindows": "The options a deployment from the Deploy window carries.",
 			"PlanID":          "PlanID, when set, rolls each firing out ring by ring through that deployment plan. A firing whose plan has been deleted, or whose last rollout is still running or halted, is skipped rather than sent all at once.",
+			"WakeMinutes":     "WakeMinutes, 0 (off) to 60, makes each firing wake the schedule's offline targets with Wake-on-LAN first and deploy that many minutes later. The wake is done with the schedule author's management rights and needs endpoints.wake.",
+			"WakeStartedAt":   "WakeStartedAt is set while a firing is in that wait.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.SelfServiceCategory": {

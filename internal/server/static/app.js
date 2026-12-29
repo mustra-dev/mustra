@@ -3091,6 +3091,23 @@ function hasPermission(u, perm) {
   return !!(u && (u.is_admin || (u.permissions || []).includes(perm)));
 }
 
+// The "Wake offline endpoints first" choice of a schedule form: a select in
+// a .field. It is shown to whoever may wake endpoints, and to anybody
+// editing a schedule that already does, so saving does not drop it unseen.
+const WAKE_CHOICES = [["0", "No"], ["10", "Yes, 10 min before"], ["15", "Yes, 15 min before"], ["30", "Yes, 30 min before"]];
+function setWakeChoice(select, minutes, mayWake) {
+  const value = String(minutes || 0);
+  const choices = WAKE_CHOICES.some(c => c[0] === value) ? WAKE_CHOICES : [...WAKE_CHOICES, [value, `Yes, ${value} min before`]];
+  select.replaceChildren(...choices.map(([v, label]) => new Option(label, v)));
+  select.value = value;
+  select.closest(".field").hidden = !mayWake && !minutes;
+}
+
+// What a schedule list says about it.
+function wakeNote(s) {
+  return s.wake_minutes ? `<div class="u-fs-meta u-c-text-muted">wakes offline endpoints ${escapeHtml(s.wake_minutes)} min before${s.wake_started_at ? " · waking now" : ""}</div>` : "";
+}
+
 // --- Charts ---
 //
 // Small, dependency-free marks built from plain elements rather than a

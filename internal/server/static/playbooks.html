@@ -157,6 +157,7 @@
             <option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option>
             <option value="6">Saturday</option>
           </select></div>
+          <div class="field" hidden><label for="f-wake">Wake offline endpoints first</label><select id="f-wake"></select></div>
         </div>
         <div class="u-d-flex u-gap-14 u-fw-wrap u-fs-12_5 u-mb-12">
           <label class="u-d-flex u-ai-center u-gap-6"><input type="checkbox" id="f-enabled" checked> Enabled</label>
@@ -356,7 +357,10 @@ const EXAMPLE = [
     rules: ["not f:/var/run/reboot-required"], run_if: "previous_succeeded", on_failure: "continue" },
 ];
 
+let mayWake = false; // waking first is an endpoints.wake action, done as the playbook's author
 document.addEventListener("mustra:user", (e) => {
+  mayWake = hasPermission(e.detail, "endpoints.wake");
+  setWakeChoice(document.getElementById("f-wake"), 0, mayWake);
   canManage = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("deploy.manage")));
   initModuleSections([
     { hash: "playbooks", label: "Playbooks" },
@@ -437,7 +441,7 @@ function renderPlaybooks() {
         ${p.description ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(p.description)}</div>` : ""}</td>
       <td>${flowPills(steps)}</td>
       <td${p.group_deleted ? ' class="u-c-off u-fwt-600"' : ""}>${escapeHtml(where)}</td>
-      <td>${escapeHtml(scheduleLabel(p))}${p.next_run_at ? `<div class="u-fs-meta u-c-text-muted">next ${escapeHtml(fmtAgo(p.next_run_at))}</div>` : ""}</td>
+      <td>${escapeHtml(scheduleLabel(p))}${p.next_run_at ? `<div class="u-fs-meta u-c-text-muted">next ${escapeHtml(fmtAgo(p.next_run_at))}</div>` : ""}${/* safe-html: wakeNote escapes what it shows */ wakeNote(p)}</td>
       <td>${p.last_run_at ? escapeHtml(fmtAgo(p.last_run_at)) : "never"}</td>
       <td>${p.enabled ? "enabled" : "disabled"}</td>
       <td class="u-ws-nowrap">${canManage ? `
@@ -819,6 +823,7 @@ async function editPlaybook(id) {
   document.getElementById("f-schedule").value = p.schedule_kind || "";
   document.getElementById("f-time").value = p.time_of_day || "";
   document.getElementById("f-weekday").value = String(p.weekday == null ? 0 : p.weekday);
+  setWakeChoice(document.getElementById("f-wake"), p.wake_minutes, mayWake);
   document.getElementById("f-enabled").checked = !!p.enabled;
   draft = Array.isArray(p.steps) ? p.steps : JSON.parse(p.steps || "[]");
   renderSteps();
@@ -833,6 +838,7 @@ function resetEditor() {
   document.getElementById("f-os").value = "";
   document.getElementById("f-group").value = "";
   document.getElementById("f-schedule").value = "";
+  setWakeChoice(document.getElementById("f-wake"), 0, mayWake);
   document.getElementById("f-enabled").checked = true;
   document.getElementById("f-status").textContent = "";
   renderSteps();
@@ -852,6 +858,7 @@ async function savePlaybook() {
     schedule_kind: kind,
     time_of_day: kind ? document.getElementById("f-time").value : "",
     weekday: kind === "weekly" ? Number(document.getElementById("f-weekday").value) : null,
+    wake_minutes: kind ? Number(document.getElementById("f-wake").value) || 0 : 0,
   };
   status.textContent = "saving…";
   try {

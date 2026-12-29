@@ -22,7 +22,7 @@ A playbook runs several steps in order on a group of endpoints: tell people, pat
    - **Quarantine or release**: cut each endpoint off the network (or release it), then wait until it reports the outcome. An endpoint already in that state counts as done. See the note below.
 3. For each step, choose what happens if it fails on an endpoint: stop that endpoint's run, or carry on.
 4. Use **↑** and **↓** to reorder steps.
-5. Set the schedule (**Daily** or **Weekly**, with a time), or leave the playbook disabled to run it only by hand.
+5. Set the schedule (**Daily** or **Weekly**, with a time), or leave the playbook disabled to run it only by hand. **Wake offline endpoints first** wakes sleeping targets with [Wake-on-LAN](wake-on-lan.md) and starts the run that many minutes later.
 6. Choose **Save playbook**.
 
 **Load the patch-and-reboot example** fills in a typical playbook to start from.

@@ -6,7 +6,19 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+Server only; agents do not need an upgrade. The server adds its new columns to the database itself
+on start.
+
 ### Added
+- **Device Replacement carries over more than software.** Tick what to copy from the old endpoint:
+  its manual computer groups, its owner and location, and its approved Self Service requests. Each
+  result is in the job's report and the audit log. Groups with rules are never changed, and a value
+  the new endpoint already has is kept.
+- **Retire the old endpoint, or set its lifecycle state, when a replacement completes.** Never when
+  the job failed or was only partly done.
+- **Wake before software schedules and playbooks.** Set **Wake offline endpoints first**, as on
+  patch schedules: sleeping targets are woken, and the run starts that many minutes later. It needs
+  the **Wake endpoints** permission.
 - **AI clients and the assistant can ask the fleet a question.** The new `ask_question` tool reads
   up to eight fields across the endpoints in one table, like Interact. It can ask online endpoints
   live, up to 6 times a minute, and says how many answered.
@@ -19,6 +31,8 @@ rather than a page that can drift from it.
   the imported playbook then failed at that step.
 - **A gallery update no longer fails when you published a version with the same number.** It is
   published as, for example, `2-gallery`.
+- **A patch schedule no longer wakes endpoints for a run it will skip** because its last rollout is
+  still open or halted.
 
 ## 1.10.0 — 2026-12-29
 

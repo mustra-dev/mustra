@@ -918,6 +918,7 @@ const (
 		"schedule_kind": "weekly",
 		"time_of_day": "22:00",
 		"weekday": 2,
+		"wake_minutes": 15,
 		"next_run_at": "2026-10-20T22:00:00Z"`
 
 	// After two weeks of scheduled runs.
@@ -1387,6 +1388,7 @@ const (
 		"kind": "weekly",
 		"time_of_day": "03:00",
 		"weekday": 0,
+		"wake_minutes": 15,
 		"enabled": true`
 
 	// Last week's run, and the next one.
@@ -1491,6 +1493,11 @@ const (
 		"no_match": [
 			{"product_key": "sap gui for windows", "name": "SAP GUI for Windows", "vendor": "SAP", "old_version": "8.00", "reason": "No catalog package detects it"},
 			{"product_key": "notepad", "name": "Notepad++", "vendor": "Notepad++ Team", "old_version": "8.6.9", "package_id": "sw-0b4e8c2a6f1d49e7a3c5b9d1f7e2a4c6", "package_name": "Notepad++", "reason": "Notepad++ is not in a content set your roles grant"}
+		],
+		"options": {"carry_attributes": true},
+		"option_results": [
+			{"kind": "attribute", "name": "Owner", "status": "done", "detail": "Jane Smith"},
+			{"kind": "attribute", "name": "Location", "status": "kept", "detail": "Already set to Berlin"}
 		],
 		"created_at": "2026-10-20T09:12:04Z",
 		"note_status": "pending",

@@ -201,7 +201,8 @@ const (
 		"steps": [{"name": "Apply pending patches", "kind": "patch", "on_failure": "stop"}],
 		"schedule_kind": "weekly",
 		"time_of_day": "22:00",
-		"weekday": 2
+		"weekday": 2,
+		"wake_minutes": 15
 	}`
 
 	reportExample = `{
@@ -259,6 +260,7 @@ const (
 		"kind": "weekly",
 		"time_of_day": "03:00",
 		"weekday": 0,
+		"wake_minutes": 15,
 		"enabled": true
 	}`
 
@@ -623,12 +625,14 @@ var bodyExamples = map[string]string{
 
 	// device-replacements
 	// The old laptop by hostname, its replacement by agent ID, leaving one
-	// matched package out; the report goes to the request item.
+	// matched package out and carrying over the owner and location; the
+	// report goes to the request item.
 	"POST /api/device-replacements": `{
 		"old_hostname": "FIN-LT-0087",
 		"new_agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9",
 		"ticket": "RITM0012345",
-		"exclude_package_ids": ["sw-5a9c2e7f1b4d48a6c0e3f9b2d7a1c5e8"]
+		"exclude_package_ids": ["sw-5a9c2e7f1b4d48a6c0e3f9b2d7a1c5e8"],
+		"carry_attributes": true
 	}`,
 	"POST /api/device-replacements/preview": `{"old_serial": "PF2RX8KD", "new_serial": "PF4KX2QZ"}`,
 

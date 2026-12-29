@@ -103,6 +103,12 @@ type playbookRequest struct {
 	ScheduleKind string         `json:"schedule_kind"`
 	TimeOfDay    string         `json:"time_of_day"`
 	Weekday      *int           `json:"weekday"`
+	// WakeMinutes, 0 (off) to 60, makes each scheduled run wake the
+	// playbook's offline targets with Wake-on-LAN first and start that many
+	// minutes later. The wake is done with the management rights of whoever
+	// saved the playbook and needs endpoints.wake. Run now and triggers do
+	// not wake anything.
+	WakeMinutes int `json:"wake_minutes,omitempty"`
 }
 
 func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
@@ -180,7 +186,10 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		req.ScheduleKind, req.TimeOfDay, req.Weekday = "", "", nil
+		req.ScheduleKind, req.TimeOfDay, req.Weekday, req.WakeMinutes = "", "", nil, 0
+	}
+	if !s.requireWakeFirst(w, r, req.WakeMinutes) {
+		return
 	}
 
 	encoded, err := json.Marshal(steps)
@@ -202,7 +211,7 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 		ID: req.ID, Name: req.Name, Description: strings.TrimSpace(req.Description),
 		OS: req.OS, GroupID: req.GroupID, Steps: encoded, Enabled: enabled,
 		ScheduleKind: req.ScheduleKind, TimeOfDay: req.TimeOfDay, Weekday: req.Weekday,
-		UpdatedBy: who,
+		WakeMinutes: req.WakeMinutes, UpdatedBy: who,
 	}, next); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -214,7 +223,7 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 	s.audit(r.Context(), auditEvent{
 		Action: action, Actor: who, Target: req.Name,
 		Detail: map[string]any{"steps": len(steps), "schedule": req.ScheduleKind,
-			"platform": req.OS, "group": req.GroupID, "enabled": enabled},
+			"platform": req.OS, "group": req.GroupID, "enabled": enabled, "wake_minutes": req.WakeMinutes},
 	})
 	saved, _ := s.store.GetPlaybook(r.Context(), req.ID)
 	writeJSONResponse(w, playbookResponse{Playbook: saved})
