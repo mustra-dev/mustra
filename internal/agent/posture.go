@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -45,4 +46,12 @@ func shadowState(value int, source string, firewallRule, service, firewallActive
 		st.Ready = true
 	}
 	return st
+}
+
+// macFirewallOn reads socketfilterfw --getglobalstate. With "Block all
+// incoming connections" its sentence does not say "enabled", but that it
+// blocks "all non-essential incoming connections"; not every macOS adds the
+// state number.
+func macFirewallOn(out string) bool {
+	return strings.Contains(out, "enabled") || strings.Contains(out, "all non-essential incoming")
 }

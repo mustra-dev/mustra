@@ -70,7 +70,13 @@ func (s *Server) handleSelfService(ctx context.Context, agentID string, req prot
 	case "update_agent":
 		return s.selfServiceUpdateAgent(ctx, agentID)
 	case "telemetry_config":
-		cfg := s.telemetryConfigFor(ctx, agentID)
+		cfg, err := s.telemetryConfigFor(ctx, agentID)
+		if err != nil {
+			s.logger.Warn("telemetry settings for an endpoint could not be read", "agent_id", agentID, "error", err)
+			// Agents keep what they collect only on an error that begins
+			// like this one; any other turns their metrics off.
+			return proto.SelfServiceReply{Error: "the mustra server didn't answer: its telemetry settings could not be read"}
+		}
 		return proto.SelfServiceReply{OK: true, Telemetry: &cfg}
 	case "saas_config":
 		cfg := s.saasConfigFor(ctx, agentID)

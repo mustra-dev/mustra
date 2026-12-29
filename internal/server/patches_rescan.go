@@ -109,16 +109,14 @@ func (s *Server) handleRescanPatches(w http.ResponseWriter, r *http.Request) {
 		}
 		queries[id] = aq
 	}
+	// The endpoints are collecting whether or not the page is still open, and
+	// what they answer is worth keeping either way.
+	ctx := context.WithoutCancel(r.Context())
 	deadline := time.Now().Add(patchRescanWait)
 	for time.Now().Before(deadline) && !allAnswered(queries) {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-time.After(250 * time.Millisecond):
-		}
+		time.Sleep(250 * time.Millisecond)
 	}
 
-	ctx := context.WithoutCancel(r.Context())
 	for _, id := range targets {
 		aq, ok := queries[id]
 		if !ok {
@@ -156,7 +154,7 @@ func (s *Server) handleRescanPatches(w http.ResponseWriter, r *http.Request) {
 	for _, list := range [][]patchRescanProblem{resp.Failed, resp.NoResponse, resp.Searching} {
 		sort.Slice(list, func(i, j int) bool { return list[i].Hostname < list[j].Hostname })
 	}
-	s.audit(r.Context(), auditEvent{Action: "patches.rescan", Actor: auth.CurrentUser(r.Context()).Username,
+	s.audit(ctx, auditEvent{Action: "patches.rescan", Actor: auth.CurrentUser(ctx).Username,
 		Target: "patch lists", Severity: "info",
 		Detail: map[string]any{"asked": resp.Asked, "refreshed": resp.Refreshed, "failed": len(resp.Failed), "no_response": len(resp.NoResponse)}})
 	writeJSONResponse(w, resp)

@@ -20,7 +20,7 @@ func collectPosturePlatform(ctx context.Context) proto.SecurityPosture {
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if out, err := exec.CommandContext(cctx, "/usr/libexec/ApplicationFirewall/socketfilterfw", "--getglobalstate").CombinedOutput(); err == nil {
-		p.FirewallEnabled = strings.Contains(string(out), "enabled")
+		p.FirewallEnabled = macFirewallOn(string(out))
 	} else {
 		p.Errors = append(p.Errors, "firewall: "+err.Error())
 	}

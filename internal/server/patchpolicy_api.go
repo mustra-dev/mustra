@@ -617,10 +617,13 @@ func (s *Server) releaseWaitingPatches(ctx context.Context) {
 		if !ok || !a.Online {
 			continue // the next tick will try again while the window stays open
 		}
-		var restart patchRestart
-		if mode, warn, err := s.store.ActionRestart(ctx, act.ID); err == nil {
-			restart = patchRestart{Mode: mode, WarnMinutes: warn}
+		mode, warn, err := s.store.ActionRestart(ctx, act.ID)
+		if err != nil {
+			// Sent without it, the endpoint would not restart as chosen.
+			s.logger.Warn("read the restart choice of a waiting patch job", "action_id", act.ID, "error", err)
+			continue
 		}
+		restart := patchRestart{Mode: mode, WarnMinutes: warn}
 		only, err := s.store.ActionPatchOnly(ctx, act.ID)
 		if err != nil {
 			// Not knowing which packages it was for, the job must not

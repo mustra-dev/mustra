@@ -133,14 +133,21 @@ func (s *Server) readTelemetrySettings(ctx context.Context) (telemetrySettings, 
 	return t, err
 }
 
-// telemetryConfigFor is what one agent is told to collect.
-func (s *Server) telemetryConfigFor(ctx context.Context, agentID string) proto.TelemetryConfig {
-	t := s.telemetrySettings(ctx)
+// telemetryConfigFor is what one agent is told to collect. An error means
+// that this is not known now, which is no reason to stop collecting.
+func (s *Server) telemetryConfigFor(ctx context.Context, agentID string) (proto.TelemetryConfig, error) {
 	cfg := proto.TelemetryConfig{}
+	t, err := s.readTelemetrySettings(ctx)
+	if err != nil {
+		return cfg, err
+	}
 	if t.Metrics.Enabled {
 		in := true
 		if len(t.Metrics.GroupIDs) > 0 {
-			ids, _ := s.telemetryMembers(ctx, t.Metrics.GroupIDs)
+			ids, err := s.telemetryMembers(ctx, t.Metrics.GroupIDs)
+			if err != nil {
+				return cfg, err
+			}
 			in = ids[agentID]
 		}
 		if in {
@@ -150,7 +157,7 @@ func (s *Server) telemetryConfigFor(ctx context.Context, agentID string) proto.T
 	raw, _ := json.Marshal(cfg)
 	sum := sha256.Sum256(raw)
 	cfg.Revision = hex.EncodeToString(sum[:])[:12]
-	return cfg
+	return cfg, nil
 }
 
 // telemetryHub holds the latest batch of every endpoint and the

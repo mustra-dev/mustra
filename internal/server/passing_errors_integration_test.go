@@ -191,3 +191,16 @@ func TestTelemetryScopeIsNotWidenedByAnError(t *testing.T) {
 		t.Errorf("afterwards: in scope %v, error %v", endpoints[f.agent].InScope, err)
 	}
 }
+
+// Any other error than one worded like an unreachable server makes an agent
+// switch its metrics off (isUnreachable in internal/agent/telemetry.go).
+func TestTelemetryIsNotSwitchedOffByAnError(t *testing.T) {
+	f := newMCPFixture(t)
+	f.s.telemetry = newTelemetryHub()
+	withoutTable(t, "settings", func() {
+		reply := f.s.handleSelfService(f.ctx, f.agent, proto.SelfServiceRequest{Action: "telemetry_config"})
+		if reply.OK || reply.Telemetry != nil || !strings.HasPrefix(reply.Error, "the mustra server didn't answer") {
+			t.Errorf("reply %+v", reply)
+		}
+	})
+}
