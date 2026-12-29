@@ -9,6 +9,11 @@ rather than a page that can drift from it.
 Server 1.26.0 and agents 1.20.0. Update the server first, then agents when it suits you; each item says what needs agent
 1.20.0. An older agent keeps working. The database does not change.
 
+### Changed
+- **The macOS menu bar icon is now part of the Mustra Self Service app.** Opening Self Service brings the icon back if
+  it was quit; before, it returned only at the next login. The agent stays a separate background service. Run the
+  install command again on a Mac to get this: an agent update does not change the app.
+
 ### Fixed
 - **A message or survey on an endpoint survives a restart of its agent.** An agent update or a reboot made it vanish
   unanswered, and the console said "Interrupted". It is now shown until it is answered or its deadline passes, and a
