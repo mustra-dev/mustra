@@ -2557,6 +2557,24 @@ and read only by someone allowed to read recovery keys. What the Mac reports
 (device and security information, its apps and profiles) is kept on its
 record and shown on its page.
 
+The four queries and the two profile commands can also go to **several Macs**
+at once, chosen or by computer group, 200 at most. That is an allow-list:
+restart, lock, erase and any command added later stay one Mac at a time. A
+deleted group, or one without an enrolled Mac, is refused rather than read
+as every Mac, and each Mac is checked, audited and answered for on its own.
+
+**Identities are renewed** before they expire. From 60 days out the server
+sends the Mac its enrollment profile again with a new certificate, whose key
+is made when the Mac fetches the command and is not kept. The old identity
+stays good until the Mac has used the new one, and for a day after, so a
+renewal that fails or is never fetched changes nothing. The Guide lists the
+Macs whose identity is within 30 days of expiring.
+
+**The profile library** remembers who changed a profile and which settings
+changed, by name and never by value. It works out which version a Mac has
+from the profile identifiers the Mac reports, and, where two versions share
+one, from the last install the Mac acknowledged.
+
 
 ## Telemetry — endpoint metrics in Prometheus
 

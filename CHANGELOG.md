@@ -4,6 +4,27 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+Server only: agents do not need an update. The server updates its database itself on start.
+
+### Added
+- **Mac identities renew themselves.** A Mac enrolled in Apple MDM no longer has to be enrolled again
+  every 13 months: from 60 days before its certificate expires, mustra sends it a new one. The old one
+  keeps working until the Mac has used the new one, so a failed renewal leaves the Mac managed. The Macs
+  page shows each expiry and has **Renew identity**; the Guide lists Macs within 30 days of expiring.
+- **Send an Apple MDM command to several Macs**, chosen or by computer group, 200 at most: the queries,
+  and installing or removing a profile. Restart, lock and erase stay one Mac at a time. Each Mac has its
+  own result and audit entry.
+- **See which Macs have a library profile**, which have an older version and which have not confirmed it,
+  with a history of who changed the profile and which settings. Values are never shown. A profile can now
+  be replaced by a new version instead of deleted and added again.
+
+### Changed
+- **The Self Service appearance preview shows your own categories**, with example apps that exist only in
+  the preview.
+- An approved profile install is refused if the profile changed after the approval was asked for. Ask again.
+
 ## 1.13.0 — 2026-12-29
 
 Server 1.13.0 and agents 1.9.0. The entries that say so need the new agent; agents on 1.8.0 keep

@@ -41,4 +41,4 @@ They choose a package and **Install**. The window shows progress and the result,
 
 ## Make it look like yours
 
-**Self Service → Self Service appearance** sets the name, logo, colours, a help link and the order of sections people see. Choose **Save and publish** to send it to endpoints, or **Discard changes**. **Download appearance** and **Upload appearance…** move a look between servers.
+**Self Service → Self Service appearance** sets the name, logo, colours, a help link and the order of sections people see. Choose **Save and publish** to send it to endpoints, or **Discard changes**. The preview shows your own categories with example apps in them; the examples exist only in the preview. **Download appearance** and **Upload appearance…** move a look between servers.

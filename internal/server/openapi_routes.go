@@ -485,6 +485,11 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/mdm/profiles":                                {Resp: mdmProfilesResponse{}, Errors: []int{500}},
 	"POST /api/mdm/profiles":                               {Body: mdmUploadProfileRequest{}, Resp: store.MDMProfile{}, Status: 201, Errors: []int{400, 500}},
 	"GET /api/mdm/profiles/{id}/download":                  {Content: "application/x-apple-aspen-config", Errors: []int{404, 500}},
+	"POST /api/mdm/commands":                               {Body: mdmBulkRequest{}, Resp: mdmBulkResponse{}, Errors: []int{400, 404, 409, 500}},
+	"POST /api/mdm/devices/{id}/renew-identity":            {NoBody: true, Resp: mdmCommandResponse{}, Errors: []int{404, 409, 500, 503}},
+	"PUT /api/mdm/profiles/{id}":                           {Body: mdmReplaceProfileRequest{}, Resp: store.MDMProfile{}, Errors: []int{400, 404, 409, 500}},
+	"GET /api/mdm/profiles/{id}/history":                   {Resp: mdmProfileHistoryResponse{}, Errors: []int{404, 500}},
+	"GET /api/mdm/profiles/{id}/macs":                      {Resp: mdmProfileMacsResponse{}, Errors: []int{404, 500}},
 	"DELETE /api/mdm/profiles/{id}":                        {Resp: mdmDeleteResponse{}, Errors: []int{404, 500}},
 
 	// entra

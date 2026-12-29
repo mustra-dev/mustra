@@ -33,6 +33,11 @@ func TestMDMRoutePermissions(t *testing.T) {
 		"POST /api/mdm/devices/{id}/commands":                  auth.PermDeployManage,
 		"POST /api/mdm/devices/{id}/commands/{command}/cancel": auth.PermDeployManage,
 		"DELETE /api/mdm/devices/{id}":                         auth.PermDeployManage,
+		"POST /api/mdm/commands":                               auth.PermDeployManage,
+		"POST /api/mdm/devices/{id}/renew-identity":            auth.PermDeployManage,
+		"PUT /api/mdm/profiles/{id}":                           auth.PermDeployManage,
+		"GET /api/mdm/profiles/{id}/history":                   auth.PermDeployManage,
+		"GET /api/mdm/profiles/{id}/macs":                      auth.PermDeployManage,
 		"POST /api/mdm/commands/{id}/reveal-pin":               auth.PermRecoveryKeys,
 		"GET /api/mdm/profiles":                                auth.PermDeployManage,
 		"POST /api/mdm/profiles":                               auth.PermDeployManage,
@@ -40,6 +45,8 @@ func TestMDMRoutePermissions(t *testing.T) {
 		"DELETE /api/mdm/profiles/{id}":                        auth.PermDeployManage,
 		"GET /mdm":                                             auth.PermFleetRead,
 	}
+	gatedRoutes := map[string]bool{mdmCommandRoute: true, "DELETE /api/mdm/devices/{id}": true,
+		"POST /api/mdm/commands": true, "POST /api/mdm/devices/{id}/renew-identity": true}
 	seen := map[string]bool{}
 	for _, e := range s.routeLog.entries {
 		perm, ok := want[e.Pattern]
@@ -53,7 +60,7 @@ func TestMDMRoutePermissions(t *testing.T) {
 			continue
 		}
 		_, gated := pg.next.(*actionGate)
-		if wantGate := e.Pattern == mdmCommandRoute || e.Pattern == "DELETE /api/mdm/devices/{id}"; gated != wantGate {
+		if wantGate := gatedRoutes[e.Pattern]; gated != wantGate {
 			t.Errorf("%s: behind the action gate = %v, want %v", e.Pattern, gated, wantGate)
 		}
 	}

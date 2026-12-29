@@ -76,23 +76,36 @@ func (s *Server) handleMDMEnroll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "enrollment is unavailable right now", http.StatusServiceUnavailable)
 		return
 	}
-	id, err := ca.Issue(tokenID)
+	profile, id, signed, err := s.mdmIssueEnrollment(ctx, cfg, ca, tokenID, store.MDMIdentity{TokenID: tokenID, BaseURL: base})
 	if err != nil {
 		http.Error(w, "enrollment is unavailable right now", http.StatusServiceUnavailable)
 		return
 	}
-	if err := s.store.CreateMDMIdentity(ctx, store.MDMIdentity{Serial: mdm.SerialHex(id.Cert), Fingerprint: mdm.Fingerprint(id.Cert),
-		TokenID: tokenID, NotAfter: id.Cert.NotAfter}); err != nil {
-		http.Error(w, "enrollment is unavailable right now", http.StatusServiceUnavailable)
-		return
+	s.audit(ctx, auditEvent{Action: "mdm.enrollment_profile", Actor: mdmDeviceActor, Target: "enrollment token " + tokenID, Severity: "notice",
+		Detail: map[string]any{"token_id": tokenID, "identity_serial": mdm.SerialHex(id.Cert), "signed": signed, "from": clientAddr(r)}})
+	w.Header().Set("Content-Type", "application/x-apple-aspen-config")
+	w.Header().Set("Content-Disposition", `attachment; filename="enroll.mobileconfig"`)
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(profile)
+}
+
+// mdmIssueEnrollment issues a device identity, records it, and returns the
+// enrollment profile that carries it, signed when a signer is set up. rec
+// says what the identity is for; the key is only in the profile returned
+// and is never stored.
+func (s *Server) mdmIssueEnrollment(ctx context.Context, cfg *store.MDMConfig, ca *mdm.CA, label string, rec store.MDMIdentity) (profile []byte, id *mdm.Identity, signed bool, err error) {
+	if id, err = ca.Issue(label); err != nil {
+		return nil, nil, false, err
 	}
-	profile, err := mdm.EnrollmentProfile(mdm.EnrollmentOptions{ServerURL: base + "/mdm/connect", CheckInURL: base + "/mdm/checkin",
+	rec.Serial, rec.Fingerprint, rec.NotAfter = mdm.SerialHex(id.Cert), mdm.Fingerprint(id.Cert), id.Cert.NotAfter
+	if err := s.store.CreateMDMIdentity(ctx, rec); err != nil {
+		return nil, nil, false, err
+	}
+	profile, err = mdm.EnrollmentProfile(mdm.EnrollmentOptions{ServerURL: rec.BaseURL + "/mdm/connect", CheckInURL: rec.BaseURL + "/mdm/checkin",
 		Topic: cfg.PushTopic, Identity: id, Organization: cfg.Organization})
 	if err != nil {
-		http.Error(w, "enrollment is unavailable right now", http.StatusServiceUnavailable)
-		return
+		return nil, nil, false, err
 	}
-	signed := false
 	if cfg.SignCertPEM != "" {
 		if out, serr := s.mdmSignProfile(cfg, profile); serr != nil {
 			// An unsigned profile still enrolls; the Mac shows it as
@@ -102,12 +115,7 @@ func (s *Server) handleMDMEnroll(w http.ResponseWriter, r *http.Request) {
 			profile, signed = out, true
 		}
 	}
-	s.audit(ctx, auditEvent{Action: "mdm.enrollment_profile", Actor: mdmDeviceActor, Target: "enrollment token " + tokenID, Severity: "notice",
-		Detail: map[string]any{"token_id": tokenID, "identity_serial": mdm.SerialHex(id.Cert), "signed": signed, "from": clientAddr(r)}})
-	w.Header().Set("Content-Type", "application/x-apple-aspen-config")
-	w.Header().Set("Content-Disposition", `attachment; filename="enroll.mobileconfig"`)
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(profile)
+	return profile, id, signed, nil
 }
 
 func (s *Server) mdmSignProfile(cfg *store.MDMConfig, profile []byte) ([]byte, error) {
@@ -187,10 +195,13 @@ func (s *Server) mdmDeviceFor(ctx context.Context, ident *store.MDMIdentity, udi
 	if err != nil {
 		return nil, err
 	}
-	if dev == nil || dev.IdentitySerial != ident.Serial {
-		return nil, errors.New("the device is unknown or enrolled under another identity")
+	if dev == nil {
+		return nil, errors.New("the device is unknown")
 	}
-	return dev, nil
+	if dev.IdentitySerial == ident.Serial {
+		return dev, nil
+	}
+	return s.mdmDeviceUnderRenewal(ctx, ident, dev)
 }
 
 // PUT /mdm/checkin
@@ -256,6 +267,14 @@ func (s *Server) mdmCheckinAuthenticate(w http.ResponseWriter, r *http.Request, 
 	prev, err := s.store.GetMDMDevice(ctx, msg.UDID)
 	if err != nil {
 		http.Error(w, "try again later", http.StatusServiceUnavailable)
+		return
+	}
+	if prev != nil && prev.Enrolled && mdmPendingRenewal(ident, prev) {
+		// The Mac is installing its renewed profile. Apple: an Authenticate
+		// does not mean the install succeeded, so the enrollment stays as it
+		// is until the Mac uses the new identity for anything else.
+		_ = s.store.TouchMDMDevice(ctx, msg.UDID)
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 	// A UDID is not a secret. Anyone holding a fresh identity (any
@@ -432,7 +451,9 @@ func (s *Server) mdmTakeReport(ctx context.Context, dev *store.MDMDevice, rep *m
 			AgentID: dev.AgentID, Outcome: outcome, Severity: sev,
 			Detail: map[string]any{"udid": dev.UDID, "command": cmd.UUID, "state": updated.State, "requested_by": cmd.RequestedBy, "errors": rep.ErrorChain}})
 		// Keep the installed-profile list current after a change to it.
-		if (cmd.RequestType == mdm.CmdInstallProfile || cmd.RequestType == mdm.CmdRemoveProfile) && updated.State == mdm.StateAcknowledged {
+		// After a renewal it also gives the Mac something to sign with the
+		// new identity.
+		if (cmd.RequestType == mdm.CmdInstallProfile || cmd.RequestType == mdm.CmdRemoveProfile || cmd.RequestType == mdm.CmdRenewIdentity) && updated.State == mdm.StateAcknowledged {
 			if _, err := s.mdmEnqueue(ctx, dev, mdm.CmdProfileList, mdm.CommandParams{}, "", mdmDeviceActor, ""); err != nil {
 				s.logger.Warn("apple mdm: queueing a profile list refresh failed", "udid", dev.UDID, "error", err)
 			}
@@ -455,7 +476,15 @@ func (s *Server) mdmSendNext(w http.ResponseWriter, r *http.Request, dev *store.
 		return
 	}
 	payload := cmd.Payload
-	if cmd.PayloadSealed {
+	if cmd.RequestType == mdm.CmdRenewIdentity {
+		if payload, err = s.mdmRenewalPayload(ctx, dev, cmd.UUID); err != nil {
+			s.logger.Error("apple mdm: an identity renewal cannot be made; failing it", "udid", dev.UDID, "command", cmd.UUID, "error", err)
+			chain, _ := json.Marshal([]mdm.ErrorChainItem{{ErrorDomain: "mustra", LocalizedDescription: "the renewal could not be made on the server: " + err.Error()}})
+			_, _ = s.store.MDMRecordReport(ctx, dev.UDID, cmd.UUID, mdm.StatusError, nil, chain)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+	} else if cmd.PayloadSealed {
 		plain, err := s.mdmOpen(mdmPayloadAAD(cmd.UUID), string(cmd.Payload))
 		if err != nil {
 			s.logger.Error("apple mdm: a sealed command cannot be opened; failing it", "command", cmd.UUID, "error", err)

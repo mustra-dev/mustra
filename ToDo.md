@@ -47,7 +47,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Deploy
 
 - [ ] Check the Self Service category column on a real Windows and macOS desktop (`endpoint-ui-testing`): it was tested in the console's preview frame only, at desktop and narrow widths, in both themes.
-- [ ] Let the Appearance preview show the server's own Self Service categories. It shows sample categories today, because the sample packages would have to be filed under real ones to mean anything.
 - [ ] Decide whether catalog package names should be unique. Nothing prevents two packages with the same name, which is how four entries called ShareX happened; the causes of that are fixed, but the shape is still possible. Uniqueness is not obviously right — the same application from two vendors is a real case — so this is a decision, not a fix.
 
 ## Device replacement
@@ -178,11 +177,8 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Apps and books from Apple Business Manager (VPP): the content token, licences, `InstallApplication`.
 - [ ] Android Enterprise and ChromeOS management.
 - [ ] Bootstrap token escrow (`SetBootstrapToken`/`GetBootstrapToken`), and with it macOS software updates through this MDM rather than Fleet (`ScheduleOSUpdate`, `AvailableOSUpdates`).
-- [ ] Renew a device identity before it expires (about 13 months): an ACME or SCEP payload, or a re-enrollment command, instead of re-enrolling by hand. Show identities that expire soon.
 - [ ] The macOS user channel (`UserAuthenticate` answers 410 today) and per-user profiles.
-- [ ] Commands to groups and filters rather than one Mac at a time, for the read-only and profile commands (never for erase).
-- [ ] Profile library: per-profile change history, and showing which Macs have each profile from ProfileList.
-- [ ] Test against a real Mac and Apple's real APNs: the slice was tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
+- [ ] Test against a real Mac and Apple's real APNs, identity renewal above all: it was all tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
 - [ ] Use the Apple sandbox APNs for development push certificates (`UseDevelopmentAPNS`).
 - [ ] Rotate the MDM CA (issue identities from a new CA while the old one is still trusted).
 
