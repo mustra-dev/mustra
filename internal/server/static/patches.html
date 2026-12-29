@@ -1296,7 +1296,7 @@ function renderSchedules(schedules) {
     </tr>
   `).join("");
   body.querySelectorAll(".enabled-toggle").forEach(el => el.addEventListener("change", async () => {
-    await fetch(`/api/patches/schedules/${el.dataset.id}/enabled`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: el.checked }) });
+    await sendChange(`/api/patches/schedules/${el.dataset.id}/enabled`, "POST", { enabled: el.checked });
     loadSchedules();
   }));
   body.querySelectorAll("[data-release-sched]").forEach(btn => btn.addEventListener("click", async () => {
@@ -1720,10 +1720,10 @@ async function loadPolicies() {
   if (!pr.ok) return;
   policies = (await pr.json()).policies || [];
   if (gr.ok) policyGroups = (await gr.json()).groups || [];
-  const sel = document.getElementById("ppl-groups"), prev = [...sel.selectedOptions].map(o => o.value);
+  const sel = document.getElementById("ppl-groups"), prev = chosenGroups(sel);
   sel.innerHTML = policyGroups.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)} — ${escapeHtml(g.member_count)} device(s)</option>`).join("");
-  [...sel.options].forEach(o => o.selected = prev.includes(o.value));
-  const gname = id => (policyGroups.find(g => g.id === id) || {}).name || id;
+  chooseGroups(sel, prev);
+  const gname = id => (policyGroups.find(g => g.id === id) || {}).name || "a deleted group";
   const body = document.getElementById("ppl-body");
   document.getElementById("ppl-status").textContent = policies.length ? `${policies.filter(p => p.kind === "allow").length} patch list(s), ${policies.filter(p => p.kind === "block").length} block list(s)` : "";
   if (!policies.length) { body.innerHTML = '<tr><td class="empty" colspan="7">No lists. Every endpoint may receive everything it has pending.</td></tr>'; return; }
@@ -1752,7 +1752,7 @@ async function loadPolicies() {
   body.querySelectorAll("[data-ppl-edit]").forEach(b => b.addEventListener("click", () => editPolicy(policies.find(p => p.id === b.dataset.pplEdit))));
   body.querySelectorAll("[data-ppl-toggle]").forEach(b => b.addEventListener("click", async () => {
     const p = policies.find(x => x.id === b.dataset.pplToggle);
-    await fetch(`/api/patch-policies/${encodeURIComponent(p.id)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...p, enabled: !p.enabled }) });
+    await sendChange(`/api/patch-policies/${encodeURIComponent(p.id)}`, "PUT", { ...p, enabled: !p.enabled });
     loadPolicies();
   }));
   body.querySelectorAll("[data-ppl-del]").forEach(b => b.addEventListener("click", async () => {
@@ -1769,7 +1769,7 @@ function editPolicy(p) {
   document.getElementById("ppl-kind").value = p ? p.kind : "allow";
   document.getElementById("ppl-name").value = p ? p.name : "";
   document.getElementById("ppl-desc").value = p ? p.description : "";
-  [...document.getElementById("ppl-groups").options].forEach(o => o.selected = !!(p && (p.group_ids || []).includes(o.value)));
+  chooseGroups(document.getElementById("ppl-groups"), p && p.group_ids);
   document.getElementById("ppl-sev-security").checked = (r.severities || []).includes("security");
   document.getElementById("ppl-sev-other").checked = (r.severities || []).includes("");
   document.querySelectorAll(".ppl-os").forEach(c => c.checked = (r.os || []).includes(c.value));

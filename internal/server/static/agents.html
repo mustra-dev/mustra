@@ -1511,12 +1511,12 @@ async function loadProfiles() {
   if (!pr.ok) return;
   profilesList = (await pr.json()).profiles || [];
   if (gr.ok) profileGroups = (await gr.json()).groups || [];
-  const sel = document.getElementById("cp-groups"), prev = [...sel.selectedOptions].map(o => o.value);
+  const sel = document.getElementById("cp-groups"), prev = chosenGroups(sel);
   sel.innerHTML = profileGroups.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)} — ${escapeHtml(g.member_count)} device(s)</option>`).join("");
-  [...sel.options].forEach(o => o.selected = prev.includes(o.value));
+  chooseGroups(sel, prev);
   const gsel = document.getElementById("ch-group"), gprev = gsel.value;
   gsel.innerHTML = '<option value="">every group</option>' + profileGroups.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join(""); gsel.value = gprev;
-  const gname = id => (profileGroups.find(g => g.id === id) || {}).name || id;
+  const gname = id => (profileGroups.find(g => g.id === id) || {}).name || "a deleted group";
   document.getElementById("cp-status").textContent = profilesList.length ? `${profilesList.filter(p => p.enabled).length} enabled` : "";
   const body = document.getElementById("cp-body");
   if (!profilesList.length) { body.innerHTML = '<tr><td class="empty" colspan="7">No profiles. Every agent runs the settings it started with.</td></tr>'; return; }
@@ -1531,7 +1531,7 @@ async function loadProfiles() {
   body.querySelectorAll("[data-cp-edit]").forEach(b => b.addEventListener("click", () => editProfile(profilesList.find(p => p.id === b.dataset.cpEdit))));
   body.querySelectorAll("[data-cp-toggle]").forEach(b => b.addEventListener("click", async () => {
     const p = profilesList.find(x => x.id === b.dataset.cpToggle);
-    await fetch(`/api/clients/profiles/${encodeURIComponent(p.id)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...p, enabled: !p.enabled }) });
+    await sendChange(`/api/clients/profiles/${encodeURIComponent(p.id)}`, "PUT", { ...p, enabled: !p.enabled });
     loadProfiles();
   }));
   body.querySelectorAll("[data-cp-del]").forEach(b => b.addEventListener("click", async () => {
@@ -1546,7 +1546,7 @@ function editProfile(p) {
   document.getElementById("cp-editor-title").textContent = p ? "Editing: " + p.name : "New profile";
   document.getElementById("cp-name").value = p ? p.name : ""; document.getElementById("cp-priority").value = p ? p.priority : 0;
   document.getElementById("cp-desc").value = p ? p.description : "";
-  [...document.getElementById("cp-groups").options].forEach(o => o.selected = !!(p && (p.group_ids || []).includes(o.value)));
+  chooseGroups(document.getElementById("cp-groups"), p && p.group_ids);
   document.getElementById("cp-interval").value = s.sensor_interval_seconds || 0; document.getElementById("cp-loglevel").value = s.log_level || "";
   document.getElementById("cp-delay").value = s.random_delay_seconds || 0; document.getElementById("cp-ring").value = p ? String(p.upgrade_ring) : "1";
   document.getElementById("cp-containers").value = s.container_update_checks || "";

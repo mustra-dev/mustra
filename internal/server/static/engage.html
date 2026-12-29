@@ -230,8 +230,9 @@ async function saveSurvey() {
     title: document.getElementById("f-title").value.trim(),
     intro: document.getElementById("f-intro").value.trim(),
     anonymous: document.getElementById("f-anon").checked,
-    questions: qRows.map((q, i) => {
-      const out = { id: q.id || ("q" + (i + 1)), kind: q.kind, text: q.text.trim(), required: !!q.required };
+    questions: qRows.map(q => {
+      // A new question has no ID yet; the server gives it one never used before.
+      const out = { id: q.id, kind: q.kind, text: q.text.trim(), required: !!q.required };
       if (q.kind === "choice") { out.options = splitList(q.options); out.positive = splitList(q.positive); }
       return out;
     }),
@@ -298,7 +299,7 @@ async function rowAction(act, id) {
     document.getElementById("f-title").value = s.title;
     document.getElementById("f-intro").value = s.intro || "";
     document.getElementById("f-anon").checked = !!s.anonymous;
-    document.getElementById("f-deadline").value = s.deadline_at ? s.deadline_at.slice(0, 16) : "";
+    document.getElementById("f-deadline").value = localInputValue(s.deadline_at);
     qRows = (s.questions || []).map(q => ({
       id: q.id, kind: q.kind, text: q.text, required: !!q.required,
       options: (q.options || []).join(", "), positive: (q.positive || []).join(", "),

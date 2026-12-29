@@ -304,7 +304,8 @@ type saveMaintenanceWindowResponse struct {
 }
 
 func (s *Server) handleSaveMaintenanceWindow(w http.ResponseWriter, r *http.Request) {
-	var in store.MaintenanceWindow
+	// A new window is on unless the body says otherwise.
+	in := store.MaintenanceWindow{Enabled: r.PathValue("id") == ""}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil || json.Unmarshal(raw, &in) != nil {
 		http.Error(w, "invalid window", 400)
@@ -313,6 +314,7 @@ func (s *Server) handleSaveMaintenanceWindow(w http.ResponseWriter, r *http.Requ
 	// A POST creates under an ID minted here, whatever the body says; a
 	// PUT updates the window it names, which must exist.
 	var old *store.MaintenanceWindow
+	var stored []string
 	if id := r.PathValue("id"); id != "" {
 		if old, err = s.store.GetMaintenanceWindow(r.Context(), id); err != nil {
 			http.Error(w, err.Error(), 500)
@@ -322,10 +324,9 @@ func (s *Server) handleSaveMaintenanceWindow(w http.ResponseWriter, r *http.Requ
 			http.Error(w, "no such window", 404)
 			return
 		}
-		in.ID = old.ID
+		in.ID, stored = old.ID, old.GroupIDs
 	} else {
 		in.ID = idgen.New("mw-")
-		in.Enabled = true
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
@@ -377,7 +378,7 @@ func (s *Server) handleSaveMaintenanceWindow(w http.ResponseWriter, r *http.Requ
 	if in.GroupIDs == nil {
 		in.GroupIDs = []string{}
 	}
-	if !s.requireKnownGroups(w, r, in.GroupIDs) {
+	if !s.requireKnownGroups(w, r, in.GroupIDs, stored) {
 		return
 	}
 	if in.Weekdays == nil {

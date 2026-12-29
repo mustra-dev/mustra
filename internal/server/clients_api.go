@@ -527,7 +527,9 @@ type saveClientProfileResponse struct {
 }
 
 func (s *Server) handleSaveClientProfile(w http.ResponseWriter, r *http.Request) {
-	var in store.ClientProfile
+	// A new profile is on unless the body says otherwise.
+	in := store.ClientProfile{Enabled: r.PathValue("id") == ""}
+	var stored []string
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
 		http.Error(w, "invalid profile", 400)
 		return
@@ -536,7 +538,6 @@ func (s *Server) handleSaveClientProfile(w http.ResponseWriter, r *http.Request)
 	// PUT updates the profile it names, which must exist.
 	if r.PathValue("id") == "" {
 		in.ID = idgen.New("cpf-")
-		in.Enabled = true
 	} else {
 		old, err := s.store.GetClientProfile(r.Context(), r.PathValue("id"))
 		if err != nil {
@@ -547,7 +548,7 @@ func (s *Server) handleSaveClientProfile(w http.ResponseWriter, r *http.Request)
 			http.Error(w, "no such profile", 404)
 			return
 		}
-		in.ID = old.ID
+		in.ID, stored = old.ID, old.GroupIDs
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
@@ -582,7 +583,7 @@ func (s *Server) handleSaveClientProfile(w http.ResponseWriter, r *http.Request)
 	if in.GroupIDs == nil {
 		in.GroupIDs = []string{}
 	}
-	if !s.requireKnownGroups(w, r, in.GroupIDs) {
+	if !s.requireKnownGroups(w, r, in.GroupIDs, stored) {
 		return
 	}
 	in.CreatedBy = auth.CurrentUser(r.Context()).Username

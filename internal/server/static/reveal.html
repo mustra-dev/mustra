@@ -329,7 +329,7 @@ function openRule(r) {
   document.getElementById("rl-near").innerHTML = "";
   (r.pattern_groups || []).forEach(g => addNearRow(g));
   (r.require_pairs || []).forEach(p => addNearRow({ patterns: [p.a, p.b], within: p.within || 200 }, p));
-  document.querySelectorAll("#rl-groups option").forEach(o => o.selected = (r.group_ids || []).includes(o.value));
+  chooseGroups(document.getElementById("rl-groups"), r.group_ids);
   document.getElementById("rl-enabled").checked = r.enabled !== false;
   document.getElementById("rl-snippets").checked = r.snippets !== false;
   document.getElementById("rl-delete").hidden = !r.id;
@@ -660,8 +660,9 @@ async function loadRuleSets() {
   ruleSets = d.rule_sets || []; setRules = d.rules || [];
   document.getElementById("rs-regimes").innerHTML = (d.regimes || []).map(x => `<option value="${escapeHtml(x)}">`).join("");
   document.getElementById("rs-rules").innerHTML = setRules.map(x => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.name)}</option>`).join("");
-  const gs = document.getElementById("rl-groups");
-  document.getElementById("rs-groups").innerHTML = /* safe-html: a copy of options this page rendered escaped */ gs ? gs.innerHTML : "";
+  const sel = document.getElementById("rs-groups"), keep = chosenGroups(sel);
+  sel.innerHTML = groups.map(x => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.name)}</option>`).join("");
+  chooseGroups(sel, keep);
   const ruleName = id => (setRules.find(x => x.id === id) || {}).name || id;
   document.getElementById("rs-body").innerHTML = ruleSets.length ? ruleSets.map(x => `<tr${sx(x.enabled ? "" : "opacity:.6")}>
     <td><b>${escapeHtml(x.name)}</b>${x.description ? `<div class="hint u-m-2-0-0">${escapeHtml(x.description)}</div>` : ""}</td>
@@ -682,7 +683,7 @@ function openRuleSet(x) {
   document.getElementById("rs-desc").value = x ? x.description : "";
   document.getElementById("rs-enabled").checked = !!(x && x.enabled);
   Array.from(document.getElementById("rs-rules").options).forEach(o => { o.selected = !!(x && (x.rule_ids || []).includes(o.value)); });
-  Array.from(document.getElementById("rs-groups").options).forEach(o => { o.selected = !!(x && (x.group_ids || []).includes(o.value)); });
+  chooseGroups(document.getElementById("rs-groups"), x && x.group_ids);
   document.getElementById("rs-delete").hidden = !x;
   document.getElementById("rs-msg").textContent = "";
 }

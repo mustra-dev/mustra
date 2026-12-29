@@ -3211,6 +3211,38 @@ function setWakeChoice(select, minutes, mayWake) {
   select.closest(".field").hidden = !mayWake && !minutes;
 }
 
+// Computer-group pickers. No group means every endpoint, so a group that was
+// deleted since stays listed and selected until somebody unselects it: left
+// out, saving anything else would turn "nobody" into the whole fleet.
+const DELETED_GROUP = "deleted"; // stands for the group of a record that kept no ID, only that it is gone
+function chooseGroups(select, ids) {
+  [...select.options].forEach(o => { if (o.dataset.gone) o.remove(); });
+  const want = new Set((ids || []).filter(Boolean));
+  [...select.options].forEach(o => { o.selected = want.delete(o.value); });
+  want.forEach(id => {
+    const o = new Option(id === DELETED_GROUP ? "Deleted group" : `Deleted group (${id})`, id, true, true);
+    o.dataset.gone = "1";
+    select.add(o);
+  });
+}
+const chosenGroups = select => [...select.selectedOptions].map(o => o.value);
+
+// The value of a datetime-local input for a stored time. The input is read
+// back as local time, so it has to be filled with local time.
+function localInputValue(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+// Sends a change made with one click and says why when it was refused, which
+// the list redrawn afterwards does not.
+async function sendChange(url, method, body) {
+  const resp = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!resp.ok) showToast((await resp.text()).trim(), "error");
+  return resp.ok;
+}
+
 // What a schedule list says about it.
 function wakeNote(s) {
   return s.wake_minutes ? `<div class="u-fs-meta u-c-text-muted">wakes offline endpoints ${escapeHtml(s.wake_minutes)} min before${s.wake_started_at ? " · waking now" : ""}</div>` : "";

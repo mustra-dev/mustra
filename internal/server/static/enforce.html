@@ -520,10 +520,10 @@ function stateLabel(state) {
 
 function renderGroupOptions() {
   const sel = document.getElementById("p-group");
-  const keep = sel.value;
+  const keep = chosenGroups(sel);
   sel.innerHTML = `<option value="">Every endpoint</option>` +
     groups.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)} (${escapeHtml(g.member_count)})</option>`).join("");
-  sel.value = keep;
+  chooseGroups(sel, keep);
 }
 
 function wireEditor() {
@@ -648,7 +648,7 @@ async function editPolicy(id) {
   document.getElementById("p-name").value = p.name;
   document.getElementById("p-description").value = p.description || "";
   document.getElementById("p-os").value = p.os || "";
-  document.getElementById("p-group").value = p.group_id || "";
+  chooseGroups(document.getElementById("p-group"), [p.group_deleted ? DELETED_GROUP : p.group_id]);
   document.getElementById("p-mode").value = p.mode;
   document.getElementById("p-enabled").checked = !!p.enabled;
   setQuarantine(p.quarantine);
@@ -668,7 +668,7 @@ function resetEditor() {
   document.getElementById("enf-editor-title").textContent = "New policy";
   ["p-name", "p-description"].forEach(id => { document.getElementById(id).value = ""; });
   document.getElementById("p-os").value = "";
-  document.getElementById("p-group").value = "";
+  chooseGroups(document.getElementById("p-group"), []);
   document.getElementById("p-mode").value = "report";
   document.getElementById("p-enabled").checked = true;
   setQuarantine(null);
@@ -699,6 +699,7 @@ async function savePolicy() {
     },
   };
   const target = document.getElementById("p-group");
+  if (target.selectedOptions[0].dataset.gone) { status.textContent = "the group this policy targeted was deleted; choose its targets"; return; }
   if (body.quarantine.enabled && !(editing && editing.quarantine && editing.quarantine.enabled) &&
       !confirm(`Let "${body.name}" quarantine endpoints by itself?\n\nTargets: ${target.selectedOptions[0].textContent}\nAfter ${body.quarantine.after_failures} failed fix(es) in a row an endpoint is cut off the network until somebody releases it, up to ${body.quarantine.max_per_hour} endpoint(s) an hour. Endpoints mustra has already given up on count from the next pass.`)) return;
   status.textContent = "saving…";
