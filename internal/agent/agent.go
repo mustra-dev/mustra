@@ -240,6 +240,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	// goroutines on ctx would outlive it: a second set of every loop, using
 	// a closed store and connection, and an old Self Service listener
 	// holding the port the new one needs.
+	stop := ctx
 	ctx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	var group sync.WaitGroup
@@ -271,6 +272,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.loadLogFollow()
 	a.loadBranding()
 	defer store.Close()
+	// The waits below have no limit of their own (stopwatch.go).
+	finished := make(chan struct{})
+	defer close(finished)
+	go a.releaseStoreOnSlowStop(stop, finished, stopGrace())
 	// Reveal does not run in inventory-and-patching mode, so nothing it knew
 	// stays; nor does an index that no scan has used for long.
 	if a.noRemoteCode {

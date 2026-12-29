@@ -41,7 +41,11 @@ needs agent 1.15.0. An older agent keeps working.
   withdraws the deadlines it set. Turning one on follows your approval policies. Needs only the server.
 
 ### Fixed
-None of these needs an agent update.
+Only the first of these needs an agent update.
+- **An agent on macOS that hangs while stopping** no longer keeps the next one from starting (agent 1.15.0). After an
+  update, a process that macOS could not end held the agent's database, so neither the new build nor the previous one
+  could open it, and the endpoint stayed offline until a restart. An agent that has not stopped in time now lets go of the
+  database and logs what it was still doing. The update to 1.15.0 itself still stops the older agent the old way.
 - **A scheduled report changed while others are being sent** is no longer sent as it was. Pausing, rescheduling or
   deleting it takes effect at once, and a failed delivery no longer puts back the schedule it had before.
 - **A one-time software schedule or YARA scan that has run** no longer runs again at once when it is enabled with its old
