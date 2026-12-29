@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -90,6 +91,9 @@ func TestConnectSyslogOverUDP(t *testing.T) {
 	send("", "two\nlines")
 	if got := read(); got != "two\nlines" {
 		t.Errorf("digest: %q", got)
+	}
+	if runtime.GOOS == "darwin" {
+		return // sends no packet over 9 KB, unlike the systems a server runs on
 	}
 	send("ndjson", strings.Repeat("y", 100_000))
 	if got := read(); !strings.HasSuffix(got, "(truncated)") {

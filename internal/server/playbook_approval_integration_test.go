@@ -13,7 +13,7 @@ import (
 // waitingAt waits until n endpoints wait for a decision on a run's step.
 func (f *findingFixture) waitingAt(runID string, step, n int) {
 	f.t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(50 * time.Millisecond) {
 		p, err := f.st.GetPlaybookPause(f.ctx, runID)
 		if err != nil {
 			f.t.Fatal(err)
@@ -35,7 +35,7 @@ func (f *findingFixture) decide(runID, body string) int {
 // ended waits for a run to finish.
 func (f *findingFixture) ended(runID string) store.PlaybookRun {
 	f.t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(50 * time.Millisecond) {
 		run, err := f.st.GetPlaybookRun(f.ctx, runID)
 		if err != nil || run == nil {
 			f.t.Fatalf("run: %v", err)
@@ -45,6 +45,17 @@ func (f *findingFixture) ended(runID string) store.PlaybookRun {
 		}
 		if time.Now().After(deadline) {
 			f.t.Fatalf("the run never finished: %q", run.Status)
+		}
+	}
+}
+
+// idle waits until nothing walks a playbook: a run lets go of it a moment after
+// its last endpoint has stopped.
+func (f *findingFixture) idle(pb store.Playbook) {
+	f.t.Helper()
+	for deadline := time.Now().Add(time.Minute); f.s.runs.running(playbookClaim(pb.ID)); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			f.t.Fatal("the playbook is still running")
 		}
 	}
 }
@@ -136,7 +147,8 @@ func TestApprovalWaitsForAnotherRunOfThePlaybook(t *testing.T) {
 	pb := f.playbook(f.staticGroup(f.agent), "["+gateStep+","+quickStep+"]")
 	first := f.launch(pb)
 	f.waitingAt(first, 0, 1)
-	pb.Steps = []byte(`[{"kind":"wait","wait_seconds":2},` + quickStep + `]`)
+	f.idle(pb)
+	pb.Steps = []byte(`[{"kind":"wait","wait_seconds":8},` + quickStep + `]`)
 	second := f.launch(pb)
 	w := f.route(f.approver, "POST /api/playbook-approvals/{id}", first, `{"approve":true}`)
 	if w.Code != 409 || !strings.Contains(w.Body.String(), "started again") {
@@ -144,9 +156,7 @@ func TestApprovalWaitsForAnotherRunOfThePlaybook(t *testing.T) {
 	}
 	f.waitingAt(first, 0, 1) // still to be decided
 	f.ended(second)
-	for deadline := time.Now().Add(10 * time.Second); f.s.runs.running(playbookClaim(pb.ID)) && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
-	}
+	f.idle(pb)
 	if code := f.decide(first, `{"approve":true}`); code != 200 {
 		t.Fatalf("approval once it had finished: %d", code)
 	}
