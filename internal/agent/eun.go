@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -119,34 +120,46 @@ func (a *Agent) nativeToast(ctx context.Context, m *proto.EndUserNotification) {
 		return
 	}
 
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
+	argv := toastCommand(runtime.GOOS, m.Title, m.Body, text)
+	cmd := exec.CommandContext(tctx, argv[0], argv[1:]...)
+	if err := cmd.Run(); err != nil {
+		a.logger.Debug("native toast unavailable, the Self Service window still has the message",
+			"os", runtime.GOOS, "error", err)
+	}
+}
+
+// toastCommand is the command that draws a notification. The shell gets the
+// text as arguments, never inside its script: this runs as root, the text can
+// carry the name of a file any local user chose, and quoting for Go leaves
+// $(...) and backticks live in a shell.
+func toastCommand(goos, title, body, text string) []string {
+	switch goos {
 	case "windows":
 		// msg.exe is the one route that works from a service across session
 		// 0 isolation without a helper process living in the user's session.
 		// It is plain and old, which is exactly why it still works -- and it
 		// is the fallback for an endpoint with no tray helper running.
-		cmd = exec.CommandContext(tctx, "msg.exe", "*", "/TIME:120", text)
+		return []string{"msg.exe", "*", "/TIME:120", text}
 	case "darwin":
 		// osascript has to run AS the console user; run as root it draws
 		// into a session nobody is looking at.
-		script := "display notification " + strconv.Quote(m.Body) +
-			" with title " + strconv.Quote(m.Title)
-		cmd = exec.CommandContext(tctx, "/bin/sh", "-c",
-			"launchctl asuser $(stat -f %u /dev/console) /usr/bin/osascript -e "+strconv.Quote(script))
+		return []string{"/bin/sh", "-c",
+			`launchctl asuser "$(stat -f %u /dev/console)" /usr/bin/osascript -e "$1"`, "mustra-toast",
+			"display notification " + appleScriptString(body) + " with title " + appleScriptString(title)}
 	default:
 		// notify-send needs the logged-in user's bus. Best effort by
 		// definition: a headless Linux host has nobody to notify anyway.
-		cmd = exec.CommandContext(tctx, "/bin/sh", "-c",
-			`u=$(who 2>/dev/null | awk 'NR==1{print $1}'); [ -n "$u" ] && `+
-				`uid=$(id -u "$u") && DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus `+
-				`sudo -u "$u" notify-send `+strconv.Quote(m.Title)+" "+strconv.Quote(m.Body))
+		return []string{"/bin/sh", "-c",
+			`u=$(who 2>/dev/null | awk 'NR==1{print $1}'); [ -n "$u" ] && ` +
+				`uid=$(id -u "$u") && DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus ` +
+				`sudo -u "$u" notify-send -- "$1" "$2"`, "mustra-toast", title, body}
 	}
+}
 
-	if err := cmd.Run(); err != nil {
-		a.logger.Debug("native toast unavailable, the Self Service window still has the message",
-			"os", runtime.GOOS, "error", err)
-	}
+// appleScriptString quotes a Go string as an AppleScript literal, in which a
+// backslash and a double quote are the only special characters.
+func appleScriptString(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
 // answerNotification records what the person chose and tells the server.

@@ -46,6 +46,9 @@ func TestChatWithoutAPublicURL(t *testing.T) {
 			if err := s.deliverEvent(ctx, in, ev); err != nil {
 				t.Fatal(err)
 			}
+			if kind == "slack" {
+				want = slackText(want) // which Slack shows as the plain path
+			}
 			if !strings.Contains(got, want) || strings.Contains(got, `"url":`) || strings.Contains(got, "](") || strings.Contains(got, "</") {
 				t.Errorf("%s: %s", kind, got)
 			}

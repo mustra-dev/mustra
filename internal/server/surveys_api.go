@@ -545,7 +545,7 @@ func (s *Server) deliverSurvey(ctx context.Context, sv store.Survey, targets []s
 			}
 
 			prompt := proto.SurveyPrompt{
-				ID: sv.ID, Title: sv.Title, Intro: sv.Intro, Questions: askableQuestions(sv.Questions),
+				ID: sv.ID, Title: withoutShell(sv.Title), Intro: sv.Intro, Questions: askableQuestions(sv.Questions),
 				Anonymous: sv.Anonymous, Deadline: sv.DeadlineAt,
 			}
 			payload, err := json.Marshal(proto.AgentCommand{

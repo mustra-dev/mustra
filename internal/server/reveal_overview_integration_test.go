@@ -12,6 +12,7 @@ import (
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -32,10 +33,11 @@ func TestRevealOverviewCounts(t *testing.T) {
 	s := &Server{logger: slog.Default(), store: st, live: &liveConfig{}}
 	s.live.setAgent(time.Hour, 0, "")
 
+	admin := &store.User{ID: "usr-1", Username: "root", IsAdmin: true, Active: true}
 	overview := func(t *testing.T) revealOverviewResponse {
 		t.Helper()
 		w := httptest.NewRecorder()
-		s.handleRevealOverview(w, httptest.NewRequest(http.MethodGet, "/api/reveal/overview", nil))
+		s.handleRevealOverview(w, httptest.NewRequest(http.MethodGet, "/api/reveal/overview", nil).WithContext(auth.WithUser(ctx, admin)))
 		if w.Code != http.StatusOK {
 			t.Fatalf("status %d: %s", w.Code, w.Body)
 		}

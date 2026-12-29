@@ -396,7 +396,8 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("DELETE /api/compliance/policies/{id}/checks/{check}/correction", perm(auth.PermDeployManage, hf(s.handleDeleteComplianceCorrection)))
 	protected.Handle("POST /api/compliance/settings", perm(auth.PermSettingsManage, hf(s.handleComplianceSettings)))
 	protected.Handle("POST /api/compliance/policies/{id}/run", perm(auth.PermPatchesManage, hf(s.handleRunCompliance)))
-	protected.Handle("POST /api/compliance/import", perm(auth.PermPatchesManage, hf(s.handleImportPolicy)))
+	// An imported benchmark's rules can run commands as root.
+	protected.Handle("POST /api/compliance/import", perm(auth.PermDeployManage, hf(s.handleImportPolicy)))
 	protected.Handle("DELETE /api/compliance/policies/{id}", perm(auth.PermPatchesManage, hf(s.handleDeletePolicy)))
 	protected.Handle("GET /compliance", compliancePageHandler())
 
