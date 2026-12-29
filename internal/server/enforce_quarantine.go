@@ -222,7 +222,7 @@ func (s *Server) enforceQuarantine(ctx context.Context, p store.EnforcePolicy, t
 		refuse("agent " + target.AgentVersion + " does not check whether it runs mustra's own message broker; update it, or quarantine it by hand")
 		return
 	}
-	reason := safeTruncate(fmt.Sprintf("Enforce policy %q: %q failed %d times in a row", p.Name, row.Name, row.ConsecutiveFailures), quarantineMaxReason)
+	reason := safeTruncate(fmt.Sprintf("Enforce policy %q: %q is not in place after %d failed fix(es) in a row", p.Name, row.Name, row.ConsecutiveFailures), quarantineMaxReason)
 	policy, err := s.matchApprovalPolicy(ctx, "shell", []string{target.AgentID})
 	if err != nil {
 		refuse(err.Error())
