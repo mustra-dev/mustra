@@ -2064,8 +2064,8 @@ var respExamples = map[string]string{
 		],
 		"anomalies": [` + anomalyWeb01Example + `, ` + anomalyLaptopExample + `],
 		"metrics": [
-			{"metric": "cpu", "label": "CPU use", "unit": "%", "sensor": "performance", "source": "The performance sensor's current CPU reading, reported every minute on every platform."},
-			{"metric": "reboots", "label": "Restarts in 24 hours", "unit": "/24h", "sensor": "", "source": "Boot times from the agent's facts, counted over the last 24 hours, on every platform. A machine that restarts on its own keeps showing up here."}
+			{"metric": "cpu", "label": "CPU use", "unit": "%", "sensor": "performance", "source": "The performance sensor's current CPU reading, reported every minute on every platform.", "band_width": 4, "sustain_minutes": 120},
+			{"metric": "reboots", "label": "Restarts in 24 hours", "unit": "/24h", "sensor": "", "source": "Boot times from the agent's facts, counted over the last 24 hours, on every platform. A machine that restarts on its own keeps showing up here.", "band_width": 4, "sustain_minutes": 120}
 		],
 		"tracked": 41,
 		"learning": 3,
@@ -2090,7 +2090,9 @@ var respExamples = map[string]string{
 		],
 		"others": []
 	}`,
-	"POST /api/anomalies/ack": `{"acknowledged": ["anom-1d8b3f5a7c9e42b6a4d0e2f8c6b1a3e5"]}`,
+	"POST /api/anomalies/ack":     `{"acknowledged": ["anom-1d8b3f5a7c9e42b6a4d0e2f8c6b1a3e5"]}`,
+	"GET /api/anomalies/settings": anomalySettingsExample,
+	"PUT /api/anomalies/settings": anomalySettingsExample,
 	"GET /api/anomalies/suppressions": `{
 		"suppressions": [
 			{
@@ -4129,7 +4131,8 @@ var respExamples = map[string]string{
 				"subnet": "10.40.7.0/24",
 				"name": "BRN3C2AF46B910E.corp.example.com",
 				"label": "Lobby printer",
-				"first_seen": "2026-05-19T08:05:12Z"
+				"first_seen": "2026-05-19T08:05:12Z",
+				"device_id": "3c:2a:f4:6b:91:0e"
 			},
 			{
 				"ip": "10.20.1.11",
@@ -4143,7 +4146,8 @@ var respExamples = map[string]string{
 				"hostname": "web-01",
 				"subnet": "10.20.1.0/24",
 				"name": "web-01.corp.example.com",
-				"first_seen": "2026-03-02T14:10:31Z"
+				"first_seen": "2026-03-02T14:10:31Z",
+				"device_id": "bc:24:11:5e:3a:91"
 			}
 		],
 		"new": 0,
@@ -7214,8 +7218,22 @@ const selfServiceCategoriesExample = `{
 const saasExtensionExample = `{"extension_id": "kbfnbcaeplbcioakkpcpgfkobkghlhen", "version": "1.0.0", "name": "mustra SaaS experience monitor",
 	"sha256": "9f2c4be0d1a3e56f7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c", "size": 14822, "uploaded_at": "2026-11-20T09:12:44Z", "uploaded_by": "admin"}`
 
+// CPU tuned to a wider band and a longer wait; restarts at the defaults.
+const anomalySettingsExample = `{
+	"metrics": [
+		{"metric": "cpu", "label": "CPU use", "unit": "%", "sensor": "performance", "source": "The performance sensor's current CPU reading, reported every minute on every platform.", "band_width": 6, "sustain_minutes": 240},
+		{"metric": "reboots", "label": "Restarts in 24 hours", "unit": "/24h", "sensor": "", "source": "Boot times from the agent's facts, counted over the last 24 hours, on every platform. A machine that restarts on its own keeps showing up here.", "band_width": 4, "sustain_minutes": 120}
+	],
+	"default_band_width": 4,
+	"min_band_width": 2,
+	"max_band_width": 12,
+	"default_sustain_minutes": 120,
+	"min_sustain_minutes": 30,
+	"max_sustain_minutes": 720
+}`
+
 const saasSettingsExample = `{
-	"settings": {"enabled": true, "retention_days": 30, "extension_id": ""},
+	"settings": {"enabled": true, "retention_days": 30, "extension_id": "", "score_alerts": true, "score_drop": 20, "min_page_loads": 30},
 	"extension": ` + saasExtensionExample + `,
 	"effective_extension_id": "kbfnbcaeplbcioakkpcpgfkobkghlhen",
 	"update_url": "https://console.example.com/saas-extension/update.xml",

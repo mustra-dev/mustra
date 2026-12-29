@@ -27,19 +27,30 @@ const networkDeviceColumns = `mac, ip, name, name_at, vendor, seen_by, first_see
 
 // ObserveNetworkDevices records one discovery pass. A device not seen
 // before gets first_seen now; the returned MACs are those new devices.
+//
+// A device a survey found first brings along its label and ignore flag, by
+// MAC or, when the survey never learned one, by address. Only a match by MAC
+// is certainly the same device, so only that one keeps its first sighting
+// and is left out of the new ones when the survey already accounted for it.
 func (s *Store) ObserveNetworkDevices(ctx context.Context, seen []NetworkDevice) ([]string, error) {
 	var created []string
 	for _, d := range seen {
-		var inserted bool
-		err := s.pool.QueryRow(ctx, `INSERT INTO network_devices (mac, ip, vendor, seen_by, last_seen)
-			VALUES ($1,$2,$3,$4,$5)
+		var inserted, known bool
+		err := s.pool.QueryRow(ctx, `WITH survey AS (
+				SELECT label, ignored, first_seen, baseline, alerted OR baseline AS known, mac <> '' AS same
+				FROM network_survey_devices WHERE key = $1 OR ($2 <> '' AND key = 'ip:' || $2)
+				ORDER BY mac <> '' DESC LIMIT 1)
+			INSERT INTO network_devices (mac, ip, vendor, seen_by, last_seen, label, ignored, first_seen, baseline, alerted)
+			SELECT $1,$2,$3,$4,$5, COALESCE(max(label), ''), COALESCE(bool_or(ignored), false),
+				LEAST(now(), min(first_seen) FILTER (WHERE same)), COALESCE(bool_or(baseline AND same), false), COALESCE(bool_or(known AND same), false)
+			FROM survey
 			ON CONFLICT (mac) DO UPDATE SET ip = EXCLUDED.ip, vendor = EXCLUDED.vendor, seen_by = EXCLUDED.seen_by,
 				last_seen = GREATEST(network_devices.last_seen, EXCLUDED.last_seen)
-			RETURNING (xmax = 0)`, d.MAC, d.IP, d.Vendor, d.SeenBy, d.LastSeen).Scan(&inserted)
+			RETURNING (xmax = 0), alerted`, d.MAC, d.IP, d.Vendor, d.SeenBy, d.LastSeen).Scan(&inserted, &known)
 		if err != nil {
 			return created, fmt.Errorf("observe network device: %w", err)
 		}
-		if inserted {
+		if inserted && !known {
 			created = append(created, d.MAC)
 		}
 	}
@@ -88,13 +99,20 @@ func (s *Store) SetNetworkDeviceAlerted(ctx context.Context, macs []string) erro
 }
 
 // UpdateNetworkDevice sets the operator's label and ignore flag; it
-// reports false when no such device is known.
-func (s *Store) UpdateNetworkDevice(ctx context.Context, mac string, label *string, ignored *bool) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE network_devices SET label = COALESCE($2, label), ignored = COALESCE($3, ignored) WHERE mac = $1`, mac, label, ignored)
+// reports false when no such device is known. key is the device's MAC, or
+// "ip:<address>" for one a survey found without learning its MAC. Both
+// memories are written, so neither brings back a choice since undone.
+func (s *Store) UpdateNetworkDevice(ctx context.Context, key string, label *string, ignored *bool) (bool, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `WITH seen AS (
+			UPDATE network_devices SET label = COALESCE($2, label), ignored = COALESCE($3, ignored) WHERE mac = $1 RETURNING 1
+		), surveyed AS (
+			UPDATE network_survey_devices SET label = COALESCE($2, label), ignored = COALESCE($3, ignored) WHERE key = $1 RETURNING 1
+		) SELECT (SELECT count(*) FROM seen) + (SELECT count(*) FROM surveyed)`, key, label, ignored).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("update network device: %w", err)
 	}
-	return tag.RowsAffected() > 0, nil
+	return n > 0, nil
 }
 
 // ResetNetworkDeviceNames makes every name due for lookup again.

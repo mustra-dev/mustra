@@ -604,6 +604,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go s.completionSweepLoop(ctx)
 	go s.recorderEventPruneLoop(ctx)
 	go s.saasPruneLoop(ctx)
+	go s.saasAlertLoop(ctx)
 	go s.recordPruneLoop(ctx)
 	go s.exploitIntelRefreshLoop(ctx)
 	go s.clientProfileLoop(ctx)

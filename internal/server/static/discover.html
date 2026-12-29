@@ -72,6 +72,7 @@
           Names come from reverse DNS: point Mustra at the DNS server that hands out DHCP leases (usually your router)
           below. A device seen for the first time raises an alert, except devices Mustra manages and randomized
           (private) MACs, which phones rotate. Label a device to remember what it is; ignore it to stop counting it.
+          A device only a network survey found alerts too, except those found the first time a survey looks at a network.
         </p>
         <div class="disc-settings" id="disc-settings" hidden>
           <label>DNS servers for names<br><input type="text" id="disc-dns" placeholder="router IP, e.g. 192.168.1.1"></label>
@@ -157,19 +158,19 @@ document.getElementById("disc-save").addEventListener("click", async () => {
     body: JSON.stringify({ dns_servers: document.getElementById("disc-dns").value, alert_new: document.getElementById("disc-alert").checked }) });
   st.textContent = r.ok ? "saved — names refresh within a few minutes" : "failed: " + await r.text();
 });
-async function updateDevice(mac, body) {
-  const r = await fetch(`/api/discover/devices/${encodeURIComponent(mac)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+async function updateDevice(key, body) {
+  const r = await fetch(`/api/discover/devices/${encodeURIComponent(key)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) { alert("failed: " + await r.text()); return; }
   load();
 }
 document.getElementById("disc-body").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-act]"); if (!b) return;
-  const h = hosts.find(x => b.dataset.mac ? x.mac === b.dataset.mac : x.ip === b.dataset.ip); if (!h) return;
+  const h = hosts.find(x => b.dataset.key ? x.device_id === b.dataset.key : b.dataset.mac ? x.mac === b.dataset.mac : x.ip === b.dataset.ip); if (!h) return;
   if (b.dataset.act === "details") { showDevice(h); return; }
   if (b.dataset.act === "label") {
     const v = prompt(`Label for ${h.name || h.ip || h.mac}:`, h.label || ""); if (v === null) return;
-    updateDevice(h.mac, { label: v });
-  } else if (b.dataset.act === "ignore") updateDevice(h.mac, { ignored: !h.ignored });
+    updateDevice(h.device_id, { label: v });
+  } else if (b.dataset.act === "ignore") updateDevice(h.device_id, { ignored: !h.ignored });
 });
 
 async function load() {
@@ -221,8 +222,9 @@ function render() {
         : "nothing matches these filters"}</td></tr>`
     : shown.map(h => {
       const sv = h.survey;
-      const title = h.label || h.name || (h.managed ? h.hostname : "") || (sv && sv.name) || "—";
-      const sub = h.label && h.name ? h.name : "";
+      const name = h.name || (h.managed ? h.hostname : "") || (sv && sv.name) || "";
+      const title = h.label || name || "—";
+      const sub = h.label && name !== h.label ? name : "";
       const status = h.managed
         ? `<a href="/endpoint/${escapeHtml(h.agent_id)}"><span class="pill managed">${escapeHtml(h.hostname || "managed")}</span></a>`
         : h.absent ? '<span class="pill quiet">gone quiet</span>' : '<span class="pill unmanaged">unmanaged</span>';
@@ -238,9 +240,9 @@ function render() {
         <td data-sort="${escapeHtml(h.first_seen || "")}">${h.first_seen ? fmtAgo(h.first_seen) : "—"}</td>
         <td data-sort="${escapeHtml(h.last_seen || "")}">${fmtAgo(h.last_seen)}</td>
         <td>${status}${h.new ? ' <span class="pill new">new</span>' : ""}${h.ignored ? ' <span class="pill quiet">ignored</span>' : ""}${h.surveyed ? ' <span class="pill quiet" title="Found by a survey; no endpoint lists it in its neighbour table">surveyed</span>' : ""}</td>
-        <td><div class="row-actions">${sv ? `<button class="secondary" data-act="details" data-mac="${escapeHtml(h.mac)}" data-ip="${escapeHtml(h.ip)}">Details</button>` : ""}${canLabel && h.first_seen ? `
-          <button class="secondary" data-act="label" data-mac="${escapeHtml(h.mac)}">Label</button>
-          <button class="secondary" data-act="ignore" data-mac="${escapeHtml(h.mac)}">${h.ignored ? "Unignore" : "Ignore"}</button>` : ""}</div></td>
+        <td><div class="row-actions">${sv ? `<button class="secondary" data-act="details" data-mac="${escapeHtml(h.mac)}" data-ip="${escapeHtml(h.ip)}">Details</button>` : ""}${canLabel && h.device_id ? `
+          <button class="secondary" data-act="label" data-key="${escapeHtml(h.device_id)}">Label</button>
+          <button class="secondary" data-act="ignore" data-key="${escapeHtml(h.device_id)}">${h.ignored ? "Unignore" : "Ignore"}</button>` : ""}</div></td>
       </tr>`;
     }).join("");
 
@@ -345,7 +347,7 @@ document.getElementById("survey-body").addEventListener("click", async (e) => {
   const sv = surveys.surveys.find(x => x.id === b.dataset.id); if (!sv) return;
   if (b.dataset.sact === "edit") { editSurvey(sv); return; }
   if (b.dataset.sact === "delete") {
-    if (!confirm(`Delete the survey "${sv.name}"? Devices it found stay in the list for 30 days after they were last seen.`)) return;
+    if (!confirm(`Delete the survey "${sv.name}"? Devices it found stay in the list for 30 days after they were last seen, longer if you labelled or ignored them.`)) return;
     const r = await fetch(`/api/discover/surveys/${encodeURIComponent(sv.id)}`, { method: "DELETE" });
     if (!r.ok) { alert("failed: " + await r.text()); return; }
     loadSurveys();

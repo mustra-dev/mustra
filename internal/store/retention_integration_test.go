@@ -81,12 +81,15 @@ func TestPruneSurveyDevices(t *testing.T) {
 		deleted         bool
 		seen            time.Time
 		kept            bool
+		set             string // what somebody chose for it
 	}{
-		{"looked for and not found", "succeeded", false, old, false},
-		{"survey paused since", "", false, old, true},
-		{"the only run since was cut short", "timed_out", false, old, true},
-		{"seen lately", "succeeded", false, time.Now().Add(-time.Hour), true},
-		{"survey deleted", "", true, old, false},
+		{"looked for and not found", "succeeded", false, old, false, ""},
+		{"survey paused since", "", false, old, true, ""},
+		{"the only run since was cut short", "timed_out", false, old, true, ""},
+		{"seen lately", "succeeded", false, time.Now().Add(-time.Hour), true, ""},
+		{"survey deleted", "", true, old, false, ""},
+		{"labelled", "succeeded", false, old, true, "label = 'Lobby printer'"},
+		{"ignored, and its survey deleted", "", true, old, true, "ignored = true"},
 	} {
 		survey, key := idgen.New("nsv-"), idgen.New("mac-")
 		if !c.deleted {
@@ -100,6 +103,9 @@ func TestPruneSurveyDevices(t *testing.T) {
 				idgen.New("nsr-"), survey, c.runStatus)
 		}
 		s.testExec(t, `INSERT INTO network_survey_devices (key, survey_id, first_seen, last_seen) VALUES ($1,$2,$3,$3)`, key, survey, c.seen)
+		if c.set != "" {
+			s.testExec(t, `UPDATE network_survey_devices SET `+c.set+` WHERE key = $1`, key)
+		}
 		if _, err := s.PruneNetworkSurveyDevices(ctx, time.Now().Add(-30*24*time.Hour)); err != nil {
 			t.Fatal(err)
 		}

@@ -586,15 +586,43 @@ var typeDocs = map[string]typeDoc{
 			"Rank":   "Rank is the active members' severity scores summed: average severity times endpoints affected.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.anomalyMetricTuning": {
+		Doc: "anomalyMetricTuning is one metric's tuning.",
+		Fields: map[string]string{
+			"BandWidth":      "BandWidth is how many robust standard deviations either side of an endpoint's own median are normal, 2 to 12; the default is 4. 0 or left out is the default.",
+			"Metric":         "Metric is a metric key from GET /api/anomalies.",
+			"SustainMinutes": "SustainMinutes is how long a value must stay outside the band before an anomaly opens, 30 to 720; the default is 120. 0 or left out is the default.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.anomalyMetricView": {
 		Doc: "anomalyMetricView describes one judged metric for the page.",
 		Fields: map[string]string{
-			"Sensor": "empty for the endpoint's own facts",
-			"Source": "Source says where the value comes from on each platform.",
+			"BandWidth":      "BandWidth and SustainMinutes are how this metric is judged now: how many robust standard deviations either side of its median are normal, and how long it must stay outside before an anomaly opens.",
+			"Sensor":         "empty for the endpoint's own facts",
+			"Source":         "Source says where the value comes from on each platform.",
+			"SustainMinutes": "BandWidth and SustainMinutes are how this metric is judged now: how many robust standard deviations either side of its median are normal, and how long it must stay outside before an anomaly opens.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.anomalyPoint": {
 		Doc: "anomalyPoint is one point of a chart.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.anomalySettingsRequest": {
+		Doc: "anomalySettingsRequest is the body of PUT /api/anomalies/settings.",
+		Fields: map[string]string{
+			"Metrics": "Metrics replaces the whole tuning: a metric left out returns to its defaults.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.anomalySettingsResponse": {
+		Doc: "anomalySettingsResponse is what GET and PUT /api/anomalies/settings answer.",
+		Fields: map[string]string{
+			"DefaultBandWidth":      "The defaults, and the limits a tuning must stay within.",
+			"DefaultSustainMinutes": "The defaults, and the limits a tuning must stay within.",
+			"MaxBandWidth":          "The defaults, and the limits a tuning must stay within.",
+			"MaxSustainMinutes":     "The defaults, and the limits a tuning must stay within.",
+			"Metrics":               "Metrics is every judged metric with the values in force.",
+			"MinBandWidth":          "The defaults, and the limits a tuning must stay within.",
+			"MinSustainMinutes":     "The defaults, and the limits a tuning must stay within.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.anomalySuppressionView": {
 		Doc: "anomalySuppressionView is a suppression with its group's name.",
@@ -1128,6 +1156,7 @@ var typeDocs = map[string]typeDoc{
 			"FirstSeen":  "From the server's memory (network_devices).",
 			"Hostname":   "set when managed",
 			"Ignored":    "From the server's memory (network_devices).",
+			"Key":        "Key names the device in PUT /api/discover/devices/{mac}: its MAC, or \"ip:<address>\" for one a survey found without learning its MAC. Empty until the server has recorded the device.",
 			"Label":      "From the server's memory (network_devices).",
 			"Name":       "From the server's memory (network_devices).",
 			"New":        "From the server's memory (network_devices).\n\nfirst seen in the last day",
@@ -1487,9 +1516,10 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.listAnomaliesResponse": {
 		Doc: "listAnomaliesResponse is what GET /api/anomalies answers.",
 		Fields: map[string]string{
-			"Learning":   "Tracked is how many endpoints have a baseline for at least one metric; Learning how many of those have none ready yet.",
-			"Suppressed": "Suppressed is how many anomalies a suppression hides (listed only with suppressed=1).",
-			"Tracked":    "Tracked is how many endpoints have a baseline for at least one metric; Learning how many of those have none ready yet.",
+			"Learning":    "Tracked is how many endpoints have a baseline for at least one metric; Learning how many of those have none ready yet.",
+			"Suppressed":  "Suppressed is how many anomalies a suppression hides (listed only with suppressed=1).",
+			"SustainMins": "SustainMins is the default; each metric carries its own.",
+			"Tracked":     "Tracked is how many endpoints have a baseline for at least one metric; Learning how many of those have none ready yet.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listAnomalySuppressionsResponse": {
@@ -2552,7 +2582,10 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Enabled":       "Enabled turns monitoring on for every endpoint whose browser has the extension.",
 			"ExtensionID":   "ExtensionID is the extension's ID when it is not the uploaded package's: one packed and hosted elsewhere. An uploaded package's ID wins.",
+			"MinPageLoads":  "MinPageLoads is how many page loads the last hour needs, from at least two endpoints, to be judged at all, 10-100000; default 30.",
 			"RetentionDays": "RetentionDays is how long five-minute aggregates are kept, 1-365; default 30.",
+			"ScoreAlerts":   "ScoreAlerts tells you when an app's score falls, across the fleet or at one site; on unless turned off. Left out of a PUT, this and the two below keep their current values.",
+			"ScoreDrop":     "ScoreDrop is how many points below its score over the week before counts as fallen, 5-80; default 20. It clears after winning half back.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saasSettingsResponse": {

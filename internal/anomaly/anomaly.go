@@ -21,7 +21,8 @@ import (
 // shows, and each is written down in docs/CONCEPTS.md.
 const (
 	// KOpen is how many robust standard deviations from the median a
-	// value must be before it counts as outside the band.
+	// value must be before it counts as outside the band, unless the
+	// metric is tuned (Tuning).
 	KOpen = 4.0
 	// KClose is the inner band an open anomaly must come back inside
 	// before it can close. Narrower than KOpen so a value hovering at the
@@ -38,7 +39,8 @@ const (
 	// of: one spike in a five-minute sample is not a value worth judging.
 	StatWindow = time.Hour
 	// Sustain is how long the smoothed value must stay outside the band,
-	// in the same direction, before an anomaly opens.
+	// in the same direction, before an anomaly opens, unless the metric is
+	// tuned.
 	Sustain = 2 * time.Hour
 	// Settle is how long it must stay back inside the inner band before
 	// the anomaly closes.
@@ -73,6 +75,51 @@ const (
 	SevCritical = "critical"
 )
 
+// Limits on tuning. Below MinK ordinary hours fall outside the band; above
+// MaxK next to nothing does. A longer Sustain makes detection read that much
+// more history for every endpoint, on every pass.
+const (
+	MinK       = 2.0
+	MaxK       = 12.0
+	MinSustain = 30 * time.Minute
+	MaxSustain = 12 * time.Hour
+)
+
+// Tuning is what an administrator may change about one metric. A zero field
+// is the default.
+type Tuning struct {
+	K       float64       // half the band's width, in robust standard deviations
+	Sustain time.Duration // how long a value must stay outside before it counts
+}
+
+// Valid reports whether each field is zero or within the limits.
+func (t Tuning) Valid() bool {
+	return (t.K == 0 || (t.K >= MinK && t.K <= MaxK)) && (t.Sustain == 0 || (t.Sustain >= MinSustain && t.Sustain <= MaxSustain))
+}
+
+// Tuned is the metric with t applied.
+func (m Metric) Tuned(t Tuning) Metric {
+	m.tuning = t
+	return m
+}
+
+// K is how many robust standard deviations from the median this metric's
+// band reaches.
+func (m Metric) K() float64 {
+	if m.tuning.K > 0 {
+		return m.tuning.K
+	}
+	return KOpen
+}
+
+// Sustain is how long this metric must stay outside its band.
+func (m Metric) Sustain() time.Duration {
+	if m.tuning.Sustain > 0 {
+		return m.tuning.Sustain
+	}
+	return Sustain
+}
+
 // Metric is one number sampled per endpoint.
 type Metric struct {
 	Key   string
@@ -95,6 +142,8 @@ type Metric struct {
 	// Source says, per platform, where the value comes from. Shown on
 	// the page so nobody has to guess what "services" means on a Mac.
 	Source string
+
+	tuning Tuning
 }
 
 // Metrics are the signals judged, in display order.
@@ -191,7 +240,9 @@ type Band struct {
 }
 
 // Scale is one robust standard deviation for this baseline, never less
-// than the metric's floor spread over KOpen.
+// than the metric's floor spread over KOpen. Tuning does not change it, so a
+// wider band is wider by the same factor whether the floor sets it or not,
+// and severities stay comparable.
 func (m Metric) Scale(b Baseline) float64 {
 	floor := math.Max(m.Floor, m.FloorRel*math.Abs(b.Median)) / KOpen
 	return math.Max(madScale*b.MAD, math.Max(floor, 1e-9))
@@ -200,8 +251,10 @@ func (m Metric) Scale(b Baseline) float64 {
 // Band is where this metric's values are normal for this baseline.
 func (m Metric) Band(b Baseline) Band {
 	sc := m.Scale(b)
-	bd := Band{Lo: b.Median - KOpen*sc, Hi: b.Median + KOpen*sc,
-		InnerLo: b.Median - KClose*sc, InnerHi: b.Median + KClose*sc, Scale: sc}
+	k := m.K()
+	inner := k * KClose / KOpen
+	bd := Band{Lo: b.Median - k*sc, Hi: b.Median + k*sc,
+		InnerLo: b.Median - inner*sc, InnerHi: b.Median + inner*sc, Scale: sc}
 	if m.Percent {
 		bd.Lo, bd.InnerLo = math.Max(bd.Lo, 0), math.Max(bd.InnerLo, 0)
 		bd.Hi, bd.InnerHi = math.Min(bd.Hi, 100), math.Min(bd.InnerHi, 100)
@@ -320,7 +373,7 @@ func Evaluate(m Metric, b Baseline, samples []Sample, open *Open, now time.Time)
 			return Decision{}
 		}
 		first := runBack(pts, func(p Point) bool { return dir(p) == d })
-		if len(pts)-first < minRunPoints || last.At.Sub(pts[first].At) < Sustain {
+		if len(pts)-first < minRunPoints || last.At.Sub(pts[first].At) < m.Sustain() {
 			return Decision{}
 		}
 		pv := pts[first].Stat

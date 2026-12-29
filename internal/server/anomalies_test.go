@@ -19,6 +19,8 @@ func TestAnomalyRoutePermissions(t *testing.T) {
 		"GET /api/anomalies":                      {auth.PermFleetRead},
 		"GET /api/anomalies/{id}":                 {auth.PermFleetRead},
 		"GET /api/anomalies/suppressions":         {auth.PermFleetRead},
+		"GET /api/anomalies/settings":             {auth.PermFleetRead},
+		"PUT /api/anomalies/settings":             {auth.PermSettingsManage},
 		"GET /anomalies":                          {auth.PermFleetRead},
 		"POST /api/anomalies/ack":                 {auth.PermAlertsTriage, auth.PermSettingsManage},
 		"POST /api/anomalies/suppressions":        {auth.PermAlertsTriage, auth.PermSettingsManage},

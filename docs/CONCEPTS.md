@@ -1887,6 +1887,21 @@ reads at a glance. Each group has a stable address (`/anomalies?group=cpu-high`)
 and each anomaly its own (`/anomalies?id=anom-…`), so they can be linked. An
 endpoint's page lists its open ones, with the same access rules.
 
+**When a pattern opens.** A row with two or more endpoints whose anomalies
+nobody has acknowledged or suppressed is a fleet pattern. Opening one raises a
+notification with the source `Anomalies`, which event-triggered playbooks and
+integrations receive like any other, and a Guide item that lasts as long as
+the pattern. It is announced once: it closes after an hour below two
+endpoints, or as soon as everything left in it is acknowledged or suppressed.
+A playbook started this way runs on its own targets, not on the pattern's
+endpoints, and on nothing if its group was deleted.
+
+**Tuning.** Each metric's band width (2 to 12 deviations, default 4) and the
+time outside it before an anomaly opens (30 minutes to 12 hours, default two)
+can be changed under Settings, for the whole fleet. The inner band and the
+floors scale with the width. Severity does not: it is still measured in
+deviations.
+
 **Acting on one.** An anomaly links to its endpoint page, to Investigate
 (the endpoint tab where the metric shows: processes, disks, services or
 activity), and hands its endpoints to Deploy (a package or action) or
@@ -2031,6 +2046,7 @@ baseline; afterwards a device never seen before raises a notification,
 except managed endpoints and randomized (private) MACs, which phones rotate.
 Container- and VM-internal networks behind a host (Docker, CNI, Podman,
 libvirt, LXC, Home Assistant's `hassio`) are not the network and are skipped.
+A device only a network survey found follows the same rules (see below).
 
 ### Network surveys — asking devices what they are
 
@@ -2083,7 +2099,13 @@ response* (the endpoint did not take the command; offline endpoints are not
 sent it), or *agent too old*. Devices are remembered by MAC, or by address
 until a MAC is learned (the endpoint reads its ARP table after probing),
 and merged into Discover's list by MAC, then by address. A device only a
-survey found is listed as *surveyed*. Discover shows vendor, model, firmware,
+survey found is listed as *surveyed*. It can be labelled and ignored like any
+other, and is then kept past the 30 days after which an unanswered device is
+dropped. When a neighbour table later lists it, its label and ignore flag go
+with it. A new one raises the same alert, except on the first look at a
+network: until an earlier run of the survey has covered a device's subnet, the
+device is recorded as part of the baseline. More than five new devices in one
+report are one alert. Discover shows vendor, model, firmware,
 serial, supplies, interfaces and which endpoint surveyed it, and classifies
 each device (printer, switch, router, firewall, access point, PLC, HMI,
 drive, I/O device, building controller, UPS, NAS, camera, host) on the
@@ -2619,6 +2641,15 @@ threshold is a bucket bound, so good-or-not is exact. Under five page loads
 there is no score. 85 and above is good, 60 to 84 fair, below 60 poor. The
 fleet score is every page load in the fleet together, so a machine with two
 loads weighs as much as its two loads.
+
+**When a score falls.** Every five minutes each app's last hour is compared
+with its own score over the week before, across the fleet and per site. A fall
+of 20 points (configurable) opens an alert, which clears when half of it is
+won back, so a score at the edge does not flap. The hour needs 30 page loads
+(configurable) from at least two endpoints, and the week three times as many;
+with less, nothing is judged and an open alert waits, for up to a day. While
+the fleet's score is down its sites raise no alerts of their own. An alert
+open for a week closes quietly: the lower score is the usual one by then.
 
 **Retention and permissions.** Five-minute rows are kept 30 days by default
 (1-365). Scores, trends and drill-downs need fleet.read; the library, the

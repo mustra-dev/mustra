@@ -266,6 +266,8 @@ func (s *Server) routes() http.Handler {
 	// ranked list, so they take triage rights, like dismissing a Guide item.
 	protected.HandleFunc("GET /api/anomalies", s.handleListAnomalies)
 	protected.HandleFunc("GET /api/anomalies/suppressions", s.handleListAnomalySuppressions)
+	protected.HandleFunc("GET /api/anomalies/settings", s.handleGetAnomalySettings)
+	protected.Handle("PUT /api/anomalies/settings", perm(auth.PermSettingsManage, hf(s.handlePutAnomalySettings)))
 	protected.HandleFunc("GET /api/anomalies/{id}", s.handleGetAnomaly)
 	protected.Handle("POST /api/anomalies/ack", permAny(auth.PermAlertsTriage, auth.PermSettingsManage, hf(s.handleAckAnomalies)))
 	protected.Handle("POST /api/anomalies/suppressions", permAny(auth.PermAlertsTriage, auth.PermSettingsManage, hf(s.handleCreateAnomalySuppression)))

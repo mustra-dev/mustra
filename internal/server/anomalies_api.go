@@ -22,6 +22,11 @@ type anomalyMetricView struct {
 	Sensor string `json:"sensor"` // empty for the endpoint's own facts
 	// Source says where the value comes from on each platform.
 	Source string `json:"source"`
+	// BandWidth and SustainMinutes are how this metric is judged now: how
+	// many robust standard deviations either side of its median are normal,
+	// and how long it must stay outside before an anomaly opens.
+	BandWidth      float64 `json:"band_width"`
+	SustainMinutes int     `json:"sustain_minutes"`
 }
 
 // anomalyView is one anomaly as the console shows it.
@@ -76,9 +81,10 @@ type listAnomaliesResponse struct {
 	Learning int `json:"learning"`
 	// Suppressed is how many anomalies a suppression hides (listed only
 	// with suppressed=1).
-	Suppressed    int `json:"suppressed"`
-	Acknowledged  int `json:"acknowledged"`
-	MinHours      int `json:"min_hours"`
+	Suppressed   int `json:"suppressed"`
+	Acknowledged int `json:"acknowledged"`
+	MinHours     int `json:"min_hours"`
+	// SustainMins is the default; each metric carries its own.
 	SustainMins   int `json:"sustain_minutes"`
 	RetentionDays int `json:"closed_retention_days"`
 }
@@ -106,13 +112,15 @@ type anomalyDetailResponse struct {
 	Others []anomalyView `json:"others"`
 }
 
-func anomalyMetricViews(visible func(string) bool) []anomalyMetricView {
+func anomalyMetricViews(tuned map[string]anomaly.Metric, visible func(string) bool) []anomalyMetricView {
 	out := []anomalyMetricView{}
 	for _, m := range anomaly.Metrics {
+		m = tuned[m.Key]
 		if m.Sensor != "" && !visible(m.Sensor) {
 			continue
 		}
-		out = append(out, anomalyMetricView{Metric: m.Key, Label: m.Label, Unit: m.Unit, Sensor: m.Sensor, Source: m.Source})
+		out = append(out, anomalyMetricView{Metric: m.Key, Label: m.Label, Unit: m.Unit, Sensor: m.Sensor, Source: m.Source,
+			BandWidth: m.K(), SustainMinutes: int(m.Sustain().Minutes())})
 	}
 	return out
 }
@@ -178,8 +186,7 @@ func (s *Server) anomalySuppressor(ctx context.Context, now time.Time) (func(age
 	}, nil
 }
 
-func newAnomalyView(a store.Anomaly, suppressedBy string) anomalyView {
-	m, _ := anomaly.Lookup(a.Metric)
+func newAnomalyView(m anomaly.Metric, a store.Anomaly, suppressedBy string) anomalyView {
 	band := m.Band(anomaly.Baseline{Median: a.BaselineMedian, MAD: a.BaselineMAD, Hours: anomaly.MinBaselineHours})
 	return anomalyView{Anomaly: a, MetricLabel: m.Label, Unit: m.Unit, Group: anomaly.GroupKey(a.Metric, a.Direction),
 		BandLo: band.Lo, BandHi: band.Hi, Suppressed: suppressedBy != "", SuppressionID: suppressedBy}
@@ -209,13 +216,18 @@ func (s *Server) handleListAnomalies(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	metrics, err := s.anomalyMetrics(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	rows, err := s.store.ListAnomalies(ctx, store.AnomalyFilter{State: state, AgentID: q.Get("agent")})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	resp := listAnomaliesResponse{Groups: []anomalyGroupView{}, Anomalies: []anomalyView{},
-		Metrics: anomalyMetricViews(access.sensor), MinHours: anomaly.MinBaselineHours,
+		Metrics: anomalyMetricViews(metrics, access.sensor), MinHours: anomaly.MinBaselineHours,
 		SustainMins: int(anomaly.Sustain.Minutes()), RetentionDays: int(anomalyRetention.Closed.Hours() / 24)}
 	var items []anomaly.Item
 	agentsOf := map[string]string{}
@@ -233,7 +245,7 @@ func (s *Server) handleListAnomalies(w http.ResponseWriter, r *http.Request) {
 		if a.AcknowledgedAt != nil {
 			resp.Acknowledged++
 		}
-		resp.Anomalies = append(resp.Anomalies, newAnomalyView(a, sup))
+		resp.Anomalies = append(resp.Anomalies, newAnomalyView(metrics[a.Metric], a, sup))
 		agentsOf[a.ID] = a.AgentID
 		// Grouping is of what is happening now; a closed anomaly is
 		// history and is listed, not ranked.
@@ -297,8 +309,13 @@ func (s *Server) handleGetAnomaly(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	m, _ := anomaly.Lookup(a.Metric)
-	resp := anomalyDetailResponse{Anomaly: newAnomalyView(*a, suppressor(a.AgentID, a.Metric)),
+	metrics, err := s.anomalyMetrics(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	m := metrics[a.Metric]
+	resp := anomalyDetailResponse{Anomaly: newAnomalyView(m, *a, suppressor(a.AgentID, a.Metric)),
 		Samples: []anomalyPoint{}, Others: []anomalyView{}}
 	bs, err := s.store.ListAnomalyBaselines(ctx, a.AgentID)
 	if err != nil {
@@ -331,7 +348,7 @@ func (s *Server) handleGetAnomaly(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, o := range others {
 		if o.ID != a.ID && access.sees(o.AgentID, o.Metric) {
-			resp.Others = append(resp.Others, newAnomalyView(o, suppressor(o.AgentID, o.Metric)))
+			resp.Others = append(resp.Others, newAnomalyView(metrics[o.Metric], o, suppressor(o.AgentID, o.Metric)))
 		}
 	}
 	writeJSONResponse(w, resp)
