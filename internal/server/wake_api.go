@@ -64,6 +64,10 @@ type wakePlanRelay struct {
 	// neighbour table; SameSite when it is at the target's site.
 	SeenMAC  bool `json:"seen_mac"`
 	SameSite bool `json:"same_site"`
+	// Gateway compares the routers the two go through, by MAC address:
+	// "same", "different" (another place that uses the same addresses, or a
+	// router replaced since), or left out when it cannot be told.
+	Gateway string `json:"gateway,omitempty"`
 }
 
 // wakePreviewTarget is one target in POST /api/wake/preview.
@@ -310,7 +314,7 @@ func (s *Server) handleWakePreview(w http.ResponseWriter, r *http.Request) {
 			if i == req.RelaysPerTarget {
 				break
 			}
-			t.Relays = append(t.Relays, wakePlanRelay{AgentID: c.AgentID, Hostname: c.Hostname, SeenMAC: c.SeenMAC, SameSite: c.SameSite})
+			t.Relays = append(t.Relays, wakePlanRelay{AgentID: c.AgentID, Hostname: c.Hostname, SeenMAC: c.SeenMAC, SameSite: c.SameSite, Gateway: c.Gateway})
 		}
 		t.ServerFallback = fallback && p.Status == store.WakeNoRelay && len(p.Wakeable) > 0
 		out.Targets = append(out.Targets, t)

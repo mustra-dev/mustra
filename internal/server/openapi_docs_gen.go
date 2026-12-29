@@ -3547,6 +3547,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.wakePlanRelay": {
 		Doc: "wakePlanRelay is a relay in a preview.",
 		Fields: map[string]string{
+			"Gateway":  "Gateway compares the routers the two go through, by MAC address: \"same\", \"different\" (another place that uses the same addresses, or a router replaced since), or left out when it cannot be told.",
 			"SameSite": "SeenMAC is true when this relay has the target's MAC in its own neighbour table; SameSite when it is at the target's site.",
 			"SeenMAC":  "SeenMAC is true when this relay has the target's MAC in its own neighbour table; SameSite when it is at the target's site.",
 		},

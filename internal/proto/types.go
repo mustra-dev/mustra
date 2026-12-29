@@ -601,6 +601,16 @@ type NetworkInterfaceInfo struct {
 	// interface's IPv6 networks. The server asks no other agent to: older
 	// ones relay on IPv4 only.
 	WakeRelayIPv6 bool `json:"wake_relay_ipv6,omitempty"`
+	// Gateways are the routers this interface's default routes go through.
+	// Empty when it has none, and from agents that do not report them.
+	Gateways []GatewayInfo `json:"gateways,omitempty"`
+}
+
+// GatewayInfo is one default gateway. MAC is what the endpoint's neighbour
+// table held for it, empty when it held nothing: nothing is sent to ask.
+type GatewayInfo struct {
+	Address string `json:"address"`
+	MAC     string `json:"mac,omitempty"`
 }
 
 // LoggedInUser is one active login session.

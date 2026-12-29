@@ -1960,7 +1960,7 @@ var respExamples = map[string]string{
 			"macs": ["3c:52:82:1a:4e:07"],
 			"subnets": ["192.168.40.0/24"],
 			"relays": [
-				{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0098", "seen_mac": true, "same_site": true},
+				{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0098", "seen_mac": true, "same_site": true, "gateway": "same"},
 				{"agent_id": "agt-2d6f0b4a8c1e47d3a9e5c7b1d3f5a0c2", "hostname": "FIN-PR-01", "seen_mac": false, "same_site": true}
 			],
 			"wake_ready": "no",

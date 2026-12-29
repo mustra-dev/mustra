@@ -977,7 +977,7 @@ const SENSOR_COLUMNS = {
   services: [["name", "Name"], ["display_name", "Display name"], ["status", "Status"], ["start_type", "Start type"]],
   patches: [["name", "Patch"], ["kind", "Kind"], ["current_version", "Installed"], ["new_version", "Available"], ["severity", "Severity"]],
   disks: [["mountpoint", "Mount point"], ["device", "Device"], ["fstype", "Filesystem"], ["total_gb", "Size (GB)"], ["free_gb", "Free (GB)"], ["used_percent", "Used %"]],
-  network: [["name", "Interface"], ["mac", "MAC"], ["addresses", "Addresses"], ["mtu", "MTU"], ["up", "Up"], ["wake_on_lan", "Wake-on-LAN"]],
+  network: [["name", "Interface"], ["mac", "MAC"], ["addresses", "Addresses"], ["gateways", "Gateway"], ["mtu", "MTU"], ["up", "Up"], ["wake_on_lan", "Wake-on-LAN"]],
   users: [["user", "User"], ["terminal", "Terminal"], ["host", "From"], ["started", "Since"]],
   local_admins: [["name", "Name"], ["domain", "Domain"], ["kind", "Kind"], ["source", "Source"], ["via", "Via"], ["sid", "SID"]],
 };
@@ -1068,7 +1068,10 @@ async function renderSensorTab(el, kind) {
   const rows = payload.data || [];
   if (kind === "patches") rows.forEach(r => { r.kind = patchKindLabel(r); });
   // Only wired cards answer; the rest show a dash.
-  if (kind === "network") rows.forEach(r => { r.wake_on_lan = { yes: "Armed", no: "Not armed", unknown: "Unknown" }[r.wake_on_lan]; });
+  if (kind === "network") rows.forEach(r => {
+    r.wake_on_lan = { yes: "Armed", no: "Not armed", unknown: "Unknown" }[r.wake_on_lan];
+    r.gateways = (r.gateways || []).map(g => g.mac ? `${g.address} (${g.mac})` : g.address).join(", ") || undefined;
+  });
   const collected = payload.collected_at ? fmtAgo(payload.collected_at) : null;
   // Only Windows agents tell the kinds apart; elsewhere the column would
   // say "update" on every row.

@@ -175,12 +175,16 @@ func sensorCatalog() []sensorDoc {
 			Name:    "Network interfaces",
 			Summary: "Interfaces, addresses and MACs on this machine.",
 			Answers: "Where is this machine on the network, and what is it called there. Also how a device is matched to an inventory record when its name or IP has changed.",
-			Returns: "name, mac, addresses, mtu, up; on wired cards wake_on_lan (yes, no or unknown: whether the card is set to wake the machine on a magic packet), and wake_relay_ipv6 where the agent can wake others over IPv6",
+			Returns: "name, mac, addresses, mtu, up; on wired cards wake_on_lan (yes, no or unknown: whether the card is set to wake the machine on a magic packet), and wake_relay_ipv6 where the agent can wake others over IPv6; gateways: the address of each default gateway on the interface, and its MAC address where known",
 			Mechanism: []sensorMechanism{
 				{OS: "all", How: "gopsutil interface enumeration over the OS network stack."},
 				{OS: "linux", How: "Wake-on-LAN: the ETHTOOL_GWOL ioctl, the flags ethtool prints. Unknown without root or where the driver does not answer, as in most virtual machines."},
 				{OS: "windows", How: "Wake-on-LAN: Get-NetAdapterPowerManagement and the device's permission to wake the computer (MSPower_DeviceWakeEnable), asked at most once an hour. Unknown when Windows leaves the settings undefined."},
 				{OS: "darwin", How: "Wake-on-LAN: pmset's womp setting on mains power, which covers the whole Mac, for the wired ports networksetup lists. Asked at most once an hour."},
+				{OS: "linux", How: "Gateways: the default routes of the main table in /proc/net/route and /proc/net/ipv6_route, one per interface when a route is spread over several."},
+				{OS: "windows", How: "Gateways: GetAdaptersAddresses. An IPv6 gateway has no MAC address here, because arp lists IPv4 only."},
+				{OS: "darwin", How: "Gateways: the default routes in netstat -rn."},
+				{OS: "all", How: "A gateway's MAC address is what the neighbour table (ip neigh, arp, ndp) already holds. Nothing is sent to find it, so it can be missing."},
 			},
 			Interval: "the agent's sensor interval (15 minutes by default)",
 			Timeout:  "30 seconds",
@@ -437,7 +441,9 @@ func sensorSourceFiles(kind string) []string {
 		return []string{"action_logs.go"}
 	case proto.SensorProcesses, proto.SensorServices, proto.SensorInstalledApps:
 		return []string{"sensors.go"}
-	case proto.SensorDisks, proto.SensorNetwork, proto.SensorUsers, proto.SensorHardware:
+	case proto.SensorNetwork:
+		return []string{"inventory.go", "gateways.go", "gateways_windows.go"}
+	case proto.SensorDisks, proto.SensorUsers, proto.SensorHardware:
 		return []string{"inventory.go"}
 	case proto.SensorPatches, proto.SensorPatchStatus:
 		return []string{"patches.go", "winupdate.go", "patchlist.go", "freebsd.go", "communityscripts.go"}
