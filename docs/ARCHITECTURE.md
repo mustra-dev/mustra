@@ -465,7 +465,7 @@ scanner from raw NVD data).
 already-cached `installed_apps` sensor snapshot (no new agent-side
 collection needed — this is the same data the Installed Apps sensor
 already gathers), maps each agent's platform to an OSV ecosystem
-(`ecosystemForPlatform` — currently Debian/Ubuntu/Alpine only, see below),
+(`distroSourceOf` in `distro_sources.go`, see below),
 and deduplicates package+version pairs *across the whole fleet* before
 querying OSV, so a library every host shares only costs one lookup.
 Matches come back as bare vulnerability IDs; full details (severity,
@@ -496,14 +496,19 @@ switching to or adding distro-native trackers per OS is a plausible
 follow-up if false positives from backport mismatches turn out to matter
 in practice.
 
-**Scope, deliberately**: only Debian/Ubuntu/Alpine hosts are scanned —
-these are OSV's actual OS-package coverage. RHEL-family and Windows/macOS
-hosts are skipped outright rather than silently returning zero
-vulnerabilities, which would look identical to "fully patched" and be
-actively misleading. Extending coverage means either adding a RHEL/OVAL
-data source or accepting OSV's (currently thinner) coverage there — not
-something to fake by reporting a clean bill of health for an unscanned
-host.
+**Scope**: `distroSourceOf` maps a distribution and release to where its
+packages are looked up, for hosts and container images alike. Red Hat, Rocky,
+AlmaLinux, SUSE, openSUSE and Wolfi are in OSV; Amazon Linux 2023 is not, so
+`internal/server/alas` reads the `updateinfo.xml` of its repository, the file
+`dnf` itself uses. OSV compares versions but knows nothing of rpm module
+streams or Red Hat's extended-support builds, and lists a few versions wrongly,
+so `appliesTo` checks each match again with `internal/server/rpmver`, a port of
+rpm's own comparison. OSV answers for a release it has never heard of exactly
+as for one without vulnerabilities. That would look identical to "fully
+patched" and be actively misleading, so each release is probed, and hosts and
+images of an uncovered one are recorded as not matched, with the reason.
+Windows and macOS hosts are only checked for the libraries inside their
+applications, and say so too.
 
 ## Data store choices
 

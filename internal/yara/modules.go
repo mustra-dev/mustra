@@ -26,6 +26,9 @@ type modType struct {
 	konst  *int64
 	// missing are the names YARA has here and this engine does not.
 	missing []string
+	// level4 are the fields, or for a function the forms, that engines
+	// before level 4 refuse.
+	level4 []string
 }
 
 // modFunc is one form of a function. args has a letter per argument: i for
@@ -69,6 +72,17 @@ func structOf(fields map[string]*modType) *modType { return &modType{k: kStruct,
 
 func arrayOf(fields map[string]*modType) *modType {
 	return &modType{k: kArray, elem: structOf(fields)}
+}
+
+// method is a form of a function that belongs to a structure within a
+// module, such as one element of an array.
+func method(args string, f func(of structVal, a []val) val) modFunc {
+	return modFunc{args, kInt, func(c *evalCtx, a []val) val {
+		if c.self == nil {
+			return undef
+		}
+		return f(c.self, a)
+	}}
 }
 
 func fn(fns ...modFunc) *modType { return &modType{k: kFunc, fns: fns} }
@@ -119,7 +133,7 @@ func (e *modRoot) eval(c *evalCtx) val {
 	switch e.name {
 	case "pe":
 		if p := c.peFile(); p != nil {
-			return val{obj: p.fields, def: true}
+			return val{obj: p, def: true}
 		}
 	case "elf":
 		if f := c.elfFile(); f != nil {
@@ -188,6 +202,7 @@ func (e *indexExpr) eval(c *evalCtx) val {
 }
 
 type callExpr struct {
+	x    expr // the function
 	f    modFunc
 	args []expr
 }
@@ -205,6 +220,11 @@ func (e *callExpr) eval(c *evalCtx) val {
 	}
 	if !c.spend(1) {
 		return undef
+	}
+	if f, ok := e.x.(*fieldExpr); ok {
+		if _, module := f.x.(*modRoot); !module {
+			c.self, _ = f.x.eval(c).obj.(structVal)
+		}
 	}
 	return e.f.call(c, a)
 }

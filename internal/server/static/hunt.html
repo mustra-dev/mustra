@@ -1754,7 +1754,8 @@ async function loadRuleFindings() {
         <div class="u-fs-meta u-c-text-muted" title="${escapeHtml(det.sha256 || "")}">sha256 ${escapeHtml((det.sha256 || "").slice(0, 16))}…${det.size ? " · " + escapeHtml(fmtSize(det.size)) : ""}${det.origin === "file_change" ? " · seen on change" : ""}</div>
         <ul class="hit-strings">${(det.strings || []).slice(0, 5).map(s => `<li>${escapeHtml(s.id)} @ ${escapeHtml(s.offset)}: ${escapeHtml(s.data)}</li>`).join("")}</ul>`;
     } else {
-      what = `<div class="ioc-value u-maxw-420">${escapeHtml(f.context)}</div><div class="u-fs-meta u-c-text-muted">${escapeHtml(det.category || "")}</div>`;
+      what = `<div class="ioc-value u-maxw-420">${escapeHtml(f.context)}</div><div class="u-fs-meta u-c-text-muted">${escapeHtml(det.category || "")}</div>
+        ${det.rules ? `<ul class="hit-strings">${det.rules.slice(0, 20).map(r => `<li>${escapeHtml(fmtTime(r.at))} ${escapeHtml(r.rule)}</li>`).join("")}</ul>` : ""}`;
     }
     return `<tr class="finding-row ${f.acknowledged ? "" : "open"}">
       <td><b>${escapeHtml(f.rule_name)}</b> ${sevPill(f.rule_severity)}<div>${ruleKindBadge(f.rule_kind)}</div></td>

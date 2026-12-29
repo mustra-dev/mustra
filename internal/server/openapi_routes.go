@@ -246,16 +246,20 @@ var routeDocs = map[string]routeDoc{
 		{Name: "group_id", Desc: "only endpoints in this computer group; the whole fleet without it"},
 		{Name: "os_packages", Enum: []string{"false"}, Desc: "false leaves installed OS packages out"},
 	}, Resp: cdxDoc{}, RespAlt: []any{spdxDoc{}}, Errors: []int{400, 413, 500}},
-	"POST /api/sbom/scan":                      {Body: sbomScanRequest{}, BodyOptional: true, Resp: sbomScanResponse{}, Errors: []int{400, 404, 500}},
-	"GET /api/containers/images":               {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}}, Resp: containerImagesResponse{}, Errors: []int{403, 500}},
-	"GET /api/containers/images/{id}":          {Resp: containerImageDetail{}, Errors: []int{400, 404, 500}},
+	"POST /api/sbom/scan":             {Body: sbomScanRequest{}, BodyOptional: true, Resp: sbomScanResponse{}, Errors: []int{400, 404, 500}},
+	"GET /api/containers/images":      {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}}, Resp: containerImagesResponse{}, Errors: []int{403, 500}},
+	"GET /api/containers/images/{id}": {Resp: containerImageDetail{}, Errors: []int{400, 404, 500}},
+	"GET /api/containers/images/{id}/sbom/export": {Query: []queryParam{
+		{Name: "format", Enum: []string{"cyclonedx", "spdx"}, Required: true, Desc: "CycloneDX 1.5 JSON or SPDX 2.3 JSON"},
+		{Name: "os_packages", Enum: []string{"false"}, Desc: "false leaves the packages of the image's distribution out"},
+	}, Resp: cdxDoc{}, RespAlt: []any{spdxDoc{}}, Errors: []int{400, 404, 500}},
 	"GET /api/containers/registries":           {Resp: containerRegistriesResponse{}, Errors: []int{500}},
 	"POST /api/containers/registries":          {Body: containerRegistryRequest{}, Resp: store.ContainerRegistry{}, Errors: []int{400, 403, 500, 503}},
 	"DELETE /api/containers/registries/{host}": {Status: 204, Errors: []int{403, 404, 500}},
 	"GET /api/containers":                      {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}, {Name: "update", Enum: []string{proto.ContainerUpdateAvailable, proto.ContainerUpToDate, proto.ContainerNotChecked, proto.ContainerCheckFailed}, Desc: "only containers with this update status"}}, Resp: containersResponse{}, Errors: []int{400, 403, 500}},
 
 	"GET /api/mcp":  {Errors: []int{405}},
-	"POST /api/mcp": {Body: mcpRequest{}, Resp: mcpResponse{}, Also: []int{202}, Errors: []int{400, 413}},
+	"POST /api/mcp": {Body: mcpRequest{}, Resp: mcpResponse{}, Also: []int{202}, ErrorBody: map[int]any{400: mcpResponse{}, 404: mcpResponse{}}, Errors: []int{413}},
 
 	// signing in from AI clients (mcp_oauth.go)
 	"GET /api/oauth/authorize": {Query: []queryParam{{Name: "query", Required: true, Desc: "the consent page's query string: the client's authorization request (client_id, redirect_uri, response_type, code_challenge, code_challenge_method, resource, scope, state)"}},
@@ -493,6 +497,8 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/mdm/push-csr":                               {Body: mdmPushCSRRequest{}, Resp: mdmPushCSRResponse{}, Errors: []int{400, 403, 500, 503}},
 	"POST /api/mdm/push-certificate":                       {Body: mdmPushCertRequest{}, Resp: mdmSettingsResponse{}, Errors: []int{400, 403, 409, 500, 503}},
 	"POST /api/mdm/ca":                                     {NoBody: true, Resp: mdmSettingsResponse{}, Errors: []int{403, 409, 500, 503}},
+	"POST /api/mdm/ca/rotate":                              {NoBody: true, Resp: mdmSettingsResponse{}, Errors: []int{403, 409, 500, 503}},
+	"POST /api/mdm/ca/retire":                              {Body: mdmRetireCARequest{}, Resp: mdmSettingsResponse{}, Errors: []int{400, 403, 409, 500, 503}},
 	"PUT /api/mdm/signing-identity":                        {Body: mdmSigningRequest{}, Resp: mdmSettingsResponse{}, Errors: []int{400, 403, 500, 503}},
 	"DELETE /api/mdm/signing-identity":                     {Resp: mdmSettingsResponse{}, Errors: []int{403, 500}},
 	"GET /api/mdm/enroll-tokens":                           {Resp: mdmEnrollTokensResponse{}, Errors: []int{500}},

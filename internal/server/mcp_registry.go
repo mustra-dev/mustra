@@ -119,7 +119,7 @@ func (s *Server) mcpToolsFor(ctx context.Context) []mcpTool {
 func (s *Server) mcpRunTool(ctx context.Context, name string, args json.RawMessage) (any, *mcpError) {
 	t, ok := mcpFindTool(name)
 	if !ok {
-		return nil, &mcpError{mcpInvalidParams, "unknown tool"}
+		return nil, &mcpError{Code: mcpInvalidParams, Message: "unknown tool"}
 	}
 	if !s.mcpMayUse(ctx, t) {
 		if tok, ok := auth.Token(ctx); ok && t.Action && strings.HasPrefix(tok.ID, auth.MCPGrantPrefix) {

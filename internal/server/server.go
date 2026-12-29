@@ -24,6 +24,7 @@ import (
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/server/alas"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/server/debsec"
 	"github.com/mustra-dev/mustra/internal/server/scim"
@@ -244,6 +245,9 @@ type Server struct {
 	// which is what separates a live finding from a CVE the distribution
 	// already backported a fix for. Refreshed daily in the background.
 	debsec *debsec.Index
+	// alas holds Amazon Linux's advisories, fetched by the first scan that
+	// has an endpoint or image of it (distro_sources.go).
+	alas alas.Index
 	// syslog streams audit events to a collector as they happen — distinct
 	// from a Connect export, which is a scheduled batch. A SIEM wants the
 	// live tap; an alert that arrives an hour later in a CSV is not an

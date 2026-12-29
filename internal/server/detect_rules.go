@@ -54,7 +54,7 @@ type parsedRule struct {
 	Description string
 	Logsource   string
 	Fields      []string
-	Counts      string // of a Sigma rule about a number of events, in words
+	Counts      string // of a Sigma rule about more than one event, in words
 }
 
 var (
@@ -283,7 +283,7 @@ func (s *Server) matchSigmaRules(ctx context.Context, hits *eventHits, agentID s
 			if hit = counter.Add(cr.ID, agentID, ev, at, count); hit == nil {
 				continue
 			}
-			summary, count = countSummary(cr.rule.Count, hit, ev, summary), 1
+			summary, count = countSummary(cr.rule.Count, hit, summary), 1
 		}
 		if first == "" {
 			first = cr.ID
@@ -295,6 +295,9 @@ func (s *Server) matchSigmaRules(ctx context.Context, hits *eventHits, agentID s
 		if hit != nil {
 			detail["counted"], detail["first"], detail["last"] = hit.Count, hit.First, hit.Last
 			detail["count"] = cr.rule.Count.String()
+			if len(hit.Rules) > 0 {
+				detail["rules"] = hit.Rules
+			}
 		}
 		hits.rules = append(hits.rules, ruleHit{rule: cr.DetectionRule, event: ev.Kind, summary: summary, at: at, counted: hit, counter: counter,
 			finding: store.RuleFinding{ID: idgen.New("rule-f-"), RuleID: cr.ID, AgentID: agentID, Context: safeTruncate(summary, 1000),

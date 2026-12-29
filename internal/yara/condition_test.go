@@ -157,7 +157,7 @@ func TestRuleReferences(t *testing.T) {
 			if (len(one.Matches) == 1) != slices.Contains(c.want, r.Name) {
 				t.Errorf("%s: %s alone: %+v\n%s", c.name, r.Name, one, r.Source)
 			}
-			if r.Level() != Level && (len(r.uses) > 0 || strings.Contains(c.src, "global")) {
+			if r.Level() != 3 && (len(r.uses) > 0 || strings.Contains(c.src, "global")) {
 				t.Errorf("%s: %s has level %d", c.name, r.Name, r.Level())
 			}
 		}

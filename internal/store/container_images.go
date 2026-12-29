@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -50,6 +51,8 @@ type ContainerImageContent struct {
 	// PackagesUnmatched: the vulnerability sources have nothing about the
 	// distribution or its release, so its packages were not looked up.
 	PackagesUnmatched bool
+	// UnmatchedReason is why they, or some of them, were not.
+	UnmatchedReason string
 	// MatchedAt is when the vulnerability scan last looked it up; nil before
 	// the first time.
 	MatchedAt *time.Time
@@ -137,7 +140,7 @@ func (s *Store) ListContainerImages(ctx context.Context, agentID string) ([]Cont
 	rows, err := s.pool.Query(ctx, `
 SELECT i.id, i.agent_id, i.engine, i.engine_user, i.image_id, i.names, i.containers, i.read_at, i.incomplete, i.changed, i.content_id,
        c.id, c.os_id, c.os_version, c.os_name, jsonb_array_length(c.packages), jsonb_array_length(c.components),
-       jsonb_array_length(jsonb_path_query_array(c.components, '$[*] ? (@.ecosystem == "Conda")')), c.packages_unmatched, c.matched_at
+       jsonb_array_length(jsonb_path_query_array(c.components, '$[*] ? (@.ecosystem == "Conda")')), c.packages_unmatched, c.unmatched_reason, c.matched_at
 FROM container_images i JOIN container_image_contents c ON c.id = i.content_id
 WHERE $1 = '' OR i.agent_id = $1 ORDER BY i.id`, agentID)
 	if err != nil {
@@ -147,7 +150,7 @@ WHERE $1 = '' OR i.agent_id = $1 ORDER BY i.id`, agentID)
 		var im ContainerImage
 		c := &im.Content
 		err := row.Scan(&im.ID, &im.AgentID, &im.Engine, &im.EngineUser, &im.ImageID, &im.Names, &im.Containers, &im.ReadAt, &im.Incomplete, &im.Changed, &im.ContentID,
-			&c.ID, &c.OSID, &c.OSVersion, &c.OSName, &c.PackageCount, &c.ComponentCount, &c.OnlyListed, &c.PackagesUnmatched, &c.MatchedAt)
+			&c.ID, &c.OSID, &c.OSVersion, &c.OSName, &c.PackageCount, &c.ComponentCount, &c.OnlyListed, &c.PackagesUnmatched, &c.UnmatchedReason, &c.MatchedAt)
 		return im, err
 	})
 }
@@ -155,14 +158,14 @@ WHERE $1 = '' OR i.agent_id = $1 ORDER BY i.id`, agentID)
 // ListImageContents returns what is in the images in use, or only in the ones
 // with the given IDs when ids is not nil.
 func (s *Store) ListImageContents(ctx context.Context, ids []int64) ([]ContainerImageContent, error) {
-	rows, err := s.pool.Query(ctx, `SELECT c.id, c.os_id, c.os_version, c.os_name, c.packages, c.components, c.packages_unmatched, c.matched_at FROM container_image_contents c
+	rows, err := s.pool.Query(ctx, `SELECT c.id, c.os_id, c.os_version, c.os_name, c.packages, c.components, c.packages_unmatched, c.unmatched_reason, c.matched_at FROM container_image_contents c
 WHERE ($1::bigint[] IS NULL OR c.id = ANY($1)) AND EXISTS (SELECT 1 FROM container_images i WHERE i.content_id = c.id) ORDER BY c.id`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list container image contents: %w", err)
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ContainerImageContent, error) {
 		var c ContainerImageContent
-		err := row.Scan(&c.ID, &c.OSID, &c.OSVersion, &c.OSName, &c.Packages, &c.Components, &c.PackagesUnmatched, &c.MatchedAt)
+		err := row.Scan(&c.ID, &c.OSID, &c.OSVersion, &c.OSName, &c.Packages, &c.Components, &c.PackagesUnmatched, &c.UnmatchedReason, &c.MatchedAt)
 		c.PackageCount, c.ComponentCount = len(c.Packages), len(c.Components)
 		return c, err
 	})
@@ -178,17 +181,19 @@ type ImageVulnerability struct {
 	Severity         string
 	Suppressed       bool
 	SuppressedReason string
+	FixedVersion     string // for the image's own release, when known
 }
 
 // ReplaceImageVulnerabilities records what a vulnerability scan found for one
-// image's contents, and that it looked.
-func (s *Store) ReplaceImageVulnerabilities(ctx context.Context, contentID int64, packagesUnmatched bool, found []ImageVulnerability) error {
+// image's contents, and that it looked. unmatchedReason is why it could not look
+// up the distribution's packages, or some; packagesUnmatched says none.
+func (s *Store) ReplaceImageVulnerabilities(ctx context.Context, contentID int64, packagesUnmatched bool, unmatchedReason string, found []ImageVulnerability) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin replace image vulnerabilities: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE container_image_contents SET matched_at = now(), packages_unmatched = $2 WHERE id = $1`, contentID, packagesUnmatched)
+	tag, err := tx.Exec(ctx, `UPDATE container_image_contents SET matched_at = now(), packages_unmatched = $2, unmatched_reason = $3 WHERE id = $1`, contentID, packagesUnmatched, unmatchedReason)
 	if err != nil {
 		return fmt.Errorf("mark image contents matched: %w", err)
 	}
@@ -200,15 +205,15 @@ func (s *Store) ReplaceImageVulnerabilities(ctx context.Context, contentID int64
 	}
 	n := len(found)
 	eco, name, version, vuln := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
-	severity, suppressed, reason := make([]string, n), make([]bool, n), make([]string, n)
+	severity, suppressed, reason, fixed := make([]string, n), make([]bool, n), make([]string, n), make([]string, n)
 	for i, v := range found {
 		eco[i], name[i], version[i], vuln[i] = v.Ecosystem, v.PackageName, v.PackageVersion, v.VulnID
-		severity[i], suppressed[i], reason[i] = v.Severity, v.Suppressed, v.SuppressedReason
+		severity[i], suppressed[i], reason[i], fixed[i] = v.Severity, v.Suppressed, v.SuppressedReason, v.FixedVersion
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO container_image_vulnerabilities
-  (content_id, ecosystem, package_name, package_version, vuln_id, severity, suppressed, suppressed_reason)
-SELECT $1, * FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::bool[], $8::text[]) ON CONFLICT DO NOTHING`,
-		contentID, eco, name, version, vuln, severity, suppressed, reason); err != nil {
+  (content_id, ecosystem, package_name, package_version, vuln_id, severity, suppressed, suppressed_reason, fixed_version)
+SELECT $1, * FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::bool[], $8::text[], $9::text[]) ON CONFLICT DO NOTHING`,
+		contentID, eco, name, version, vuln, severity, suppressed, reason, fixed); err != nil {
 		return fmt.Errorf("insert image vulnerabilities: %w", err)
 	}
 	return tx.Commit(ctx)
@@ -216,7 +221,7 @@ SELECT $1, * FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::tex
 
 // ListImageVulnerabilities returns the vulnerabilities of one image's contents.
 func (s *Store) ListImageVulnerabilities(ctx context.Context, contentID int64) ([]ImageVulnerability, error) {
-	rows, err := s.pool.Query(ctx, `SELECT ecosystem, package_name, package_version, vuln_id, severity, suppressed, suppressed_reason
+	rows, err := s.pool.Query(ctx, `SELECT ecosystem, package_name, package_version, vuln_id, severity, suppressed, suppressed_reason, fixed_version
 FROM container_image_vulnerabilities WHERE content_id = $1 ORDER BY ecosystem, package_name, package_version, vuln_id`, contentID)
 	if err != nil {
 		return nil, fmt.Errorf("list image vulnerabilities: %w", err)
@@ -253,4 +258,63 @@ GROUP BY content_id, severity, suppressed`, contentIDs)
 		out[id] = append(out[id], c)
 	}
 	return out, rows.Err()
+}
+
+// OpenImageVulnerability is a vulnerability of an image that nothing says
+// needs no action, with what is known of it.
+type OpenImageVulnerability struct {
+	ContentID      int64
+	Ecosystem      string
+	PackageName    string
+	PackageVersion string
+	VulnID         string
+	Severity       string
+	FixedVersion   string
+	CVEIDs         []string
+}
+
+// ListOpenImageVulnerabilities returns those of every image in use.
+func (s *Store) ListOpenImageVulnerabilities(ctx context.Context) ([]OpenImageVulnerability, error) {
+	rows, err := s.pool.Query(ctx, `SELECT v.content_id, v.ecosystem, v.package_name, v.package_version, v.vuln_id, v.severity,
+  CASE WHEN v.ecosystem = '' THEN v.fixed_version ELSE coalesce(d.fixed_versions ->> v.package_name, '') END, coalesce(d.cve_ids, '{}')
+FROM container_image_vulnerabilities v LEFT JOIN vuln_details_cache d ON d.vuln_id = v.vuln_id
+WHERE NOT v.suppressed AND EXISTS (SELECT 1 FROM container_images i WHERE i.content_id = v.content_id)
+ORDER BY v.content_id, v.ecosystem, v.package_name, v.package_version, v.vuln_id`)
+	if err != nil {
+		return nil, fmt.Errorf("list open image vulnerabilities: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[OpenImageVulnerability])
+}
+
+// ImageComponent is a package or component in an image's contents. Ecosystem
+// is empty for a package of the distribution OSID.
+type ImageComponent struct {
+	ContentID int64
+	Ecosystem string
+	OSID      string
+	Name      string
+	Version   string
+}
+
+// SearchImageComponents returns what is in the given contents and matches the
+// search, which does not look at f.AgentIDs.
+func (s *Store) SearchImageComponents(ctx context.Context, contentIDs []int64, f SBOMSearch) ([]ImageComponent, error) {
+	like := ""
+	if n := strings.TrimSpace(f.Name); n != "" {
+		like = "%" + escapeLike(strings.ToLower(n)) + "%"
+	}
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT * FROM (
+  SELECT c.id, '' AS ecosystem, c.os_id, p.name, p.version
+  FROM container_image_contents c, jsonb_to_recordset(c.packages) AS p(name text, version text)
+  WHERE c.id = ANY($1) AND $3 = ''
+  UNION ALL
+  SELECT c.id, p.ecosystem, '', p.name, p.version
+  FROM container_image_contents c, jsonb_to_recordset(c.components) AS p(ecosystem text, name text, version text)
+  WHERE c.id = ANY($1) AND ($3 = '' OR p.ecosystem = $3)) x
+WHERE $2 = '' OR lower(name) LIKE $2
+ORDER BY name, version, ecosystem, os_id, id LIMIT $4`, contentIDs, like, f.Ecosystem, f.Limit)
+	if err != nil {
+		return nil, fmt.Errorf("search image components: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ImageComponent])
 }

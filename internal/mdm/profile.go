@@ -41,7 +41,19 @@ type EnrollmentOptions struct {
 	// enrollment profile this server makes so a re-enrollment replaces the
 	// previous one.
 	Identifier string
+	// UserChannel announces per-user connections. A Mac rejects an update
+	// to its enrollment that adds or removes it, so a renewal must say what
+	// the profile it replaces said.
+	UserChannel bool
 }
+
+// Server capabilities an enrollment profile announces
+// (mdm/profiles/com.apple.mdm.yaml, ServerCapabilities). Unlike the user
+// channel, the bootstrap token may be added to an existing enrollment.
+const (
+	capBootstrapToken = "com.apple.mdm.bootstraptoken"
+	capUserChannel    = "com.apple.mdm.per-user-connections"
+)
 
 type payload = map[string]any
 
@@ -76,6 +88,10 @@ func EnrollmentProfile(o EnrollmentOptions) ([]byte, error) {
 		"PayloadContent":     o.Identity.P12,
 		"Password":           o.Identity.Password,
 	}
+	capabilities := []string{capBootstrapToken}
+	if o.UserChannel {
+		capabilities = append(capabilities, capUserChannel)
+	}
 	mdm := payload{
 		"PayloadType":             "com.apple.mdm",
 		"PayloadVersion":          1,
@@ -91,6 +107,7 @@ func EnrollmentProfile(o EnrollmentOptions) ([]byte, error) {
 		"SignMessage":         true,
 		"CheckOutWhenRemoved": true,
 		"AccessRights":        AccessRightsAll,
+		"ServerCapabilities":  capabilities,
 	}
 	top := payload{
 		"PayloadType":         "Configuration",
@@ -98,7 +115,7 @@ func EnrollmentProfile(o EnrollmentOptions) ([]byte, error) {
 		"PayloadIdentifier":   o.Identifier,
 		"PayloadUUID":         strings.ToUpper(uuid.NewString()),
 		"PayloadDisplayName":  org + " device management",
-		"PayloadDescription":  "Lets " + org + " manage this Mac: read its inventory and security state, install and remove configuration profiles, restart it, and, with a second person's approval, lock or erase it.",
+		"PayloadDescription":  "Lets " + org + " manage this Mac: read its inventory and security state, install and remove configuration profiles, restart it, update macOS, and, with a second person's approval, lock or erase it.",
 		"PayloadOrganization": org,
 		"PayloadScope":        "System",
 		"PayloadContent":      []any{identity, mdm},

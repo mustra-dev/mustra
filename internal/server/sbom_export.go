@@ -1,23 +1,26 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/server/rpmver"
 	"github.com/mustra-dev/mustra/internal/store"
 	"github.com/mustra-dev/mustra/internal/version"
 )
 
-// SBOM exports: one endpoint, a computer group or the whole fleet, as
+// SBOM exports: one endpoint, a container image, a computer group or the fleet, as
 // CycloneDX 1.5 JSON or SPDX 2.3 JSON. Both carry the components the SBOM
 // scan found and, unless asked not to, the endpoint's installed OS
 // packages from the installed_apps sensor, so the document describes
@@ -35,6 +38,10 @@ type sbomExportEndpoint struct {
 	Components []store.SBOMComponentRow
 	OSPackages []proto.InstalledApp
 	Vulns      []store.AgentVulnRow
+	// Image is set when this is a container image's instead. Agent then only
+	// holds the image's distribution, and Vulns also those of OSPackages,
+	// which have no Ecosystem.
+	Image *containerImageRow
 }
 
 func sbomFormatOK(f string) bool { return f == "cyclonedx" || f == "spdx" }
@@ -132,6 +139,76 @@ func (s *Server) handleSBOMExport(w http.ResponseWriter, r *http.Request) {
 	s.writeSBOMExport(ctx, w, format, name, eps, true)
 }
 
+// GET /api/containers/images/{id}/sbom/export?format=cyclonedx|spdx&os_packages=false
+func (s *Server) handleContainerImageSBOMExport(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	format := r.URL.Query().Get("format")
+	if !sbomFormatOK(format) {
+		http.Error(w, `format must be "cyclonedx" or "spdx"`, http.StatusBadRequest)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "the image id must be a number", http.StatusBadRequest)
+		return
+	}
+	image, err := s.containerImage(ctx, id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if image == nil {
+		http.Error(w, "no endpoint runs that image any more", http.StatusNotFound)
+		return
+	}
+	contents, err := s.store.ListImageContents(ctx, []int64{image.contentID})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if len(contents) == 0 {
+		http.Error(w, "no endpoint runs that image any more", http.StatusNotFound)
+		return
+	}
+	found, err := s.store.ListImageVulnerabilities(ctx, image.contentID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	name := image.ImageID
+	if len(image.Names) > 0 {
+		name = image.Names[0]
+	}
+	s.writeSBOMExport(ctx, w, format, name, []sbomExportEndpoint{imageSBOMExport(image, contents[0], found, r.URL.Query().Get("os_packages") != "false")}, false)
+}
+
+func imageSBOMExport(image *containerImageRow, c store.ContainerImageContent, found []store.ImageVulnerability, withOS bool) sbomExportEndpoint {
+	ep := sbomExportEndpoint{Image: image, Agent: store.AgentRecord{OS: "linux", Platform: c.OSID, PlatformVersion: c.OSVersion}}
+	// A component found in several places is listed once, with all of them.
+	ids := map[[3]string]int64{}
+	for _, comp := range c.Components {
+		key := [3]string{comp.Ecosystem, comp.Name, comp.Version}
+		id, ok := ids[key]
+		if !ok {
+			id = int64(len(ids) + 1)
+			ids[key] = id
+		}
+		ep.Components = append(ep.Components, store.SBOMComponentRow{ComponentID: id, Ecosystem: comp.Ecosystem, Name: comp.Name, Version: comp.Version,
+			PURL: componentPURL(comp.Ecosystem, comp.Name, comp.Version), Path: comp.Path, Kind: comp.Kind})
+	}
+	if withOS {
+		for _, p := range c.Packages {
+			ep.OSPackages = append(ep.OSPackages, proto.InstalledApp{Name: p.Name, Version: p.Version, Publisher: p.Vendor})
+		}
+	}
+	for _, v := range found {
+		if !v.Suppressed {
+			ep.Vulns = append(ep.Vulns, store.AgentVulnRow{Ecosystem: v.Ecosystem, PackageName: v.PackageName, PackageVersion: v.PackageVersion, VulnID: v.VulnID, Severity: v.Severity})
+		}
+	}
+	return ep
+}
+
 func (s *Server) sbomExportData(ctx context.Context, agents []store.AgentRecord, withOS bool) ([]sbomExportEndpoint, error) {
 	ids := make([]string, 0, len(agents))
 	for _, a := range agents {
@@ -208,18 +285,58 @@ func osPackagePURL(a store.AgentRecord, app proto.InstalledApp) string {
 	switch p {
 	case "debian", "ubuntu", "raspbian", "linuxmint", "pop", "kali":
 		typ, ns = "deb", p
-	case "alpine":
-		typ, ns = "apk", "alpine"
-	case "fedora", "redhat", "rhel", "centos", "rocky", "almalinux", "oracle", "amazon", "opensuse", "opensuse-leap", "sles", "suse":
+	case "alpine", "wolfi", "chainguard":
+		typ, ns = "apk", p
+	case "rhel": // how an image names it
+		typ, ns = "rpm", "redhat"
+	case "fedora", "redhat", "centos", "rocky", "almalinux", "oracle", "ol", "amazon", "amzn", "opensuse", "opensuse-leap", "opensuse-tumbleweed", "sles", "suse":
 		typ, ns = "rpm", p
 	default:
 		return ""
 	}
-	q := ""
+	var q []string
 	if a.PlatformVersion != "" {
-		q = "?distro=" + purlEscape(p+"-"+a.PlatformVersion)
+		q = append(q, "distro="+purlEscape(p+"-"+a.PlatformVersion))
 	}
-	return "pkg:" + typ + "/" + ns + "/" + purlEscape(app.Name) + "@" + purlEscape(app.Version) + q
+	version := app.Version
+	if typ == "rpm" {
+		// An rpm's epoch is a qualifier, not part of the version.
+		epoch, v, release := rpmver.Split(version)
+		if version = v; release != "" {
+			version += "-" + release
+		}
+		if app.Epoch != "" {
+			epoch = app.Epoch
+		}
+		if epoch != "" && epoch != "0" {
+			q = append(q, "epoch="+purlEscape(epoch))
+		}
+	}
+	out := "pkg:" + typ + "/" + ns + "/" + purlEscape(app.Name) + "@" + purlEscape(version)
+	if len(q) > 0 {
+		out += "?" + strings.Join(q, "&")
+	}
+	return out
+}
+
+var purlTypes = map[string]string{"npm": "npm", "PyPI": "pypi", "Maven": "maven", "Go": "golang", "NuGet": "nuget", "RubyGems": "gem",
+	"Packagist": "composer", "crates.io": "cargo", "Conda": "conda"}
+
+// componentPURL names a component of an image, for which endpoints leave the
+// purl out of their report.
+func componentPURL(ecosystem, name, version string) string {
+	typ := purlTypes[ecosystem]
+	if typ == "" || name == "" || version == "" {
+		return ""
+	}
+	if ecosystem == proto.SBOMEcosystemMaven {
+		name = strings.Replace(name, ":", "/", 1)
+	}
+	parts := strings.Split(name, "/")
+	for i := range parts {
+		parts[i] = purlEscape(parts[i])
+	}
+	return "pkg:" + typ + "/" + strings.Join(parts, "/") + "@" + purlEscape(version)
 }
 
 func purlEscape(s string) string {
@@ -384,6 +501,7 @@ func cdxEndpoint(ep sbomExportEndpoint, refPrefix string) ([]cdxComponent, []cdx
 	}
 	out := make([]cdxComponent, 0, len(order)+len(ep.OSPackages))
 	refByKey := map[string]string{}
+	osRefs := map[string]string{}
 	for _, id := range order {
 		a := byID[id]
 		occ := make([]cdxOccurrence, 0, len(a.paths))
@@ -410,12 +528,19 @@ func cdxEndpoint(ep sbomExportEndpoint, refPrefix string) ([]cdxComponent, []cdx
 				c.Type = "operating-system"
 			}
 		}
+		if ep.Image != nil {
+			c.Properties[0].Value = "container image"
+			osRefs[app.Name+"\x00"+app.Version] = c.BOMRef
+		}
 		out = append(out, c)
 	}
 	var vulns []cdxVulnerability
 	byVuln := map[string]*cdxVulnerability{}
 	for _, v := range ep.Vulns {
 		ref := refByKey[v.PackageName+"\x00"+v.PackageVersion]
+		if ep.Image != nil && v.Ecosystem == "" {
+			ref = osRefs[v.PackageName+"\x00"+v.PackageVersion]
+		}
 		if ref == "" {
 			continue
 		}
@@ -423,6 +548,9 @@ func cdxEndpoint(ep sbomExportEndpoint, refPrefix string) ([]cdxComponent, []cdx
 		if !ok {
 			cv = &cdxVulnerability{BOMRef: refPrefix + "vuln-" + v.VulnID, ID: v.VulnID,
 				Source: cdxSource{Name: "OSV", URL: "https://osv.dev/vulnerability/" + v.VulnID}}
+			if amazonAdvisory(v.VulnID) {
+				cv.Source = cdxSource{Name: "Amazon Linux", URL: "https://alas.aws.amazon.com/AL2023/" + v.VulnID + ".html"}
+			}
 			if v.Severity != "" {
 				cv.Ratings = []cdxRating{{Severity: v.Severity}}
 			}
@@ -441,7 +569,24 @@ func cdxEndpoint(ep sbomExportEndpoint, refPrefix string) ([]cdxComponent, []cdx
 	return out, vulns
 }
 
-func cdxDevice(a store.AgentRecord, ref string) cdxComponent {
+func cdxDevice(ep sbomExportEndpoint, ref string) cdxComponent {
+	a := ep.Agent
+	if im := ep.Image; im != nil {
+		c := cdxComponent{Type: "container", BOMRef: ref, Name: im.ImageID, Version: im.ImageID, Properties: []cdxProperty{{Name: "mustra:coverage", Value: im.Coverage}}}
+		if im.OS != "" {
+			c.Properties = append(c.Properties, cdxProperty{Name: "mustra:platform", Value: im.OS})
+		}
+		for i, n := range im.Names {
+			if i == 0 {
+				c.Name = n
+			}
+			c.Properties = append(c.Properties, cdxProperty{Name: "mustra:image_name", Value: n})
+		}
+		for _, n := range im.Notes { // what may be missing from this document
+			c.Properties = append(c.Properties, cdxProperty{Name: "mustra:note", Value: n})
+		}
+		return c
+	}
 	props := []cdxProperty{{Name: "mustra:agent_id", Value: a.AgentID}, {Name: "mustra:os", Value: a.OS}}
 	if a.Platform != "" {
 		props = append(props, cdxProperty{Name: "mustra:platform", Value: strings.TrimSpace(a.Platform + " " + a.PlatformVersion)})
@@ -455,7 +600,7 @@ func buildCycloneDX(name string, eps []sbomExportEndpoint, now time.Time, fleet 
 		Components: []cdxComponent{}}
 	if !fleet && len(eps) == 1 {
 		ep := eps[0]
-		dev := cdxDevice(ep.Agent, "endpoint")
+		dev := cdxDevice(ep, "endpoint")
 		doc.Metadata.Component = &dev
 		comps, vulns := cdxEndpoint(ep, "")
 		doc.Components = comps
@@ -473,7 +618,7 @@ func buildCycloneDX(name string, eps []sbomExportEndpoint, now time.Time, fleet 
 		Properties: []cdxProperty{{Name: "mustra:endpoints", Value: fmt.Sprint(len(eps))}}}
 	for i, ep := range eps {
 		prefix := fmt.Sprintf("ep%d-", i+1)
-		dev := cdxDevice(ep.Agent, prefix+"endpoint")
+		dev := cdxDevice(ep, prefix+"endpoint")
 		comps, vulns := cdxEndpoint(ep, prefix)
 		dev.Components = comps
 		doc.Components = append(doc.Components, dev)
@@ -552,9 +697,19 @@ func buildSPDX(name string, eps []sbomExportEndpoint, now time.Time, base string
 		Packages:          []spdxPackage{}, Relationships: []spdxRelationship{}}
 	for i, ep := range eps {
 		devID := fmt.Sprintf("SPDXRef-Endpoint-%d", i+1)
-		doc.Packages = append(doc.Packages, spdxPackage{Name: ep.Agent.Hostname, SPDXID: devID, DownloadLocation: "NOASSERTION",
+		of := spdxPackage{Name: ep.Agent.Hostname, SPDXID: devID, DownloadLocation: "NOASSERTION",
 			LicenseConcluded: "NOASSERTION", LicenseDeclared: "NOASSERTION", CopyrightText: "NOASSERTION",
-			PrimaryPackagePurpose: "DEVICE", Comment: strings.TrimSpace(fmt.Sprintf("mustra endpoint %s; %s %s %s", ep.Agent.AgentID, ep.Agent.OS, ep.Agent.Platform, ep.Agent.PlatformVersion))})
+			PrimaryPackagePurpose: "DEVICE", Comment: strings.TrimSpace(fmt.Sprintf("mustra endpoint %s; %s %s %s", ep.Agent.AgentID, ep.Agent.OS, ep.Agent.Platform, ep.Agent.PlatformVersion))}
+		installed := "installed package (installed_apps sensor)"
+		if im := ep.Image; im != nil {
+			of.Name, of.VersionInfo, of.PrimaryPackagePurpose = im.ImageID, im.ImageID, "CONTAINER"
+			if len(im.Names) > 0 {
+				of.Name = im.Names[0]
+			}
+			of.Comment = strings.Join(append([]string{"container image; " + cmp.Or(im.OS, "no distribution")}, im.Notes...), " ")
+			installed = "package of the image's distribution"
+		}
+		doc.Packages = append(doc.Packages, of)
 		doc.Relationships = append(doc.Relationships, spdxRelationship{SPDXElementID: "SPDXRef-DOCUMENT", RelationshipType: "DESCRIBES", RelatedSPDXElement: devID})
 		paths := map[int64][]string{}
 		var order []store.SBOMComponentRow
@@ -590,7 +745,7 @@ func buildSPDX(name string, eps []sbomExportEndpoint, now time.Time, base string
 			pkgID := fmt.Sprintf("SPDXRef-OSPackage-%d-%d", i+1, j)
 			p := spdxPackage{Name: app.Name, SPDXID: pkgID, VersionInfo: app.Version, DownloadLocation: "NOASSERTION",
 				LicenseConcluded: "NOASSERTION", LicenseDeclared: "NOASSERTION", CopyrightText: "NOASSERTION",
-				PrimaryPackagePurpose: "APPLICATION", Comment: "installed package (installed_apps sensor)"}
+				PrimaryPackagePurpose: "APPLICATION", Comment: installed}
 			if app.Publisher != "" {
 				p.Supplier = "Organization: " + strings.ReplaceAll(app.Publisher, "\n", " ")
 			}

@@ -196,6 +196,13 @@ func TestRuleLevel(t *testing.T) {
 			t.Errorf("%s: %v %v", str, rs, err)
 		}
 	}
+	for cond, want := range map[string]int{`pe.is_pe`: 3, `pe.imports("a", "b")`: 3, `pe.imports(1, "a", "b")`: 4, `pe.is_signed`: 4,
+		`for any s in pe.signatures : ( s.valid_on(1) )`: 4, `elf.import_md5() == "x"`: 4, `math.max(1, pe.IMPORT_ANY) == 1 or 1.5 > 1`: 4} {
+		rs, err := Compile(allModules + "rule used { condition: " + cond + " }\nrule r { condition: used }\nrule other { condition: true }")
+		if err != nil || rs.Rules[0].Level() != want || rs.Rules[1].Level() != want || rs.Rules[2].Level() != 1 {
+			t.Errorf("%s: %v %v", cond, rs, err)
+		}
+	}
 }
 
 // An xor string costs a few passes over the file whatever its range, on the

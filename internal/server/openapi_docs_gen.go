@@ -99,6 +99,15 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/impact.Reach": {
 		Doc: "Reach is an endpoint reachable in N hops.",
 	},
+	"github.com/mustra-dev/mustra/internal/mdm.AvailableUpdate": {
+		Doc: "AvailableUpdate is one update a Mac listed.",
+		Fields: map[string]string{
+			"DownloadBytes":       "DownloadBytes is 0 when the Mac did not say.",
+			"MacOS":               "MacOS marks an update of macOS itself, not of Safari or its data files.",
+			"Major":               "Major is an upgrade to another macOS version, such as 15 to 26.",
+			"NeedsBootstrapToken": "NeedsBootstrapToken: the Mac asks for a user's password unless it can fetch its bootstrap token.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/mdm.CommandInfo": {
 		Doc: "CommandInfo describes one request type for the server and the console.",
 		Fields: map[string]string{
@@ -106,6 +115,16 @@ var typeDocs = map[string]typeDoc{
 			"Destructive": "Destructive commands need a second person's approval every time, whatever approval policies say, and run on one device at a time.",
 			"NeedsPIN":    "NeedsPIN commands carry a six-digit PIN the server generates when the command is queued (after any approval), seals in the vault and shows only to someone allowed to read recovery secrets.",
 			"Query":       "Query commands only read; their responses are kept on the device.",
+			"Update":      "Update commands work on some macOS versions only (UpdatesSupported).",
+			"User":        "User commands may also be sent on a user's channel. Everything else is about the whole Mac.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/mdm.UpdateProgress": {
+		Fields: map[string]string{
+			"DeferralsLeft": "DeferralsLeft and NextInstall are what the Mac says about an update the person is putting off (macOS 12.3 and later).",
+			"Detail":        "Detail is the Mac's reason for a failure.",
+			"NextInstall":   "DeferralsLeft and NextInstall are what the Mac says about an update the person is putting off (macOS 12.3 and later).",
+			"Percent":       "Percent is how much is downloaded, while it is downloading.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/patchpolicy.Rules": {
@@ -293,12 +312,21 @@ var typeDocs = map[string]typeDoc{
 			"State":  "would_change | changed | failed",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/proto.FeatureHold": {
+		Doc: "FeatureHold is one safeguard hold: a known problem between a Windows version and something in or on this device.",
+		Fields: map[string]string{
+			"IDs":     "IDs are Microsoft's numbers for the problem, listed on the Windows release health page. Empty when Windows does not say.",
+			"Version": "\"24H2\"",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/proto.InstalledApp": {
 		Doc: "InstalledApp is one row of a QueryKindInstalledApps / SensorInstalledApps result.",
 		Fields: map[string]string{
+			"Epoch":         "Epoch and Module are an rpm package's, which Version does not have: an advisory's versions start with the epoch, and are about one module stream (\"nodejs:20\"). Empty without one, and from agents before 1.13.0, which send no Source for rpm packages either.",
 			"Executable":    "Executable is the product's main binary when the platform records one (Windows DisplayIcon, the macOS bundle's CFBundleExecutable), so the server can tie the product to process starts without guessing from its display name. Lower-case base name, no path, no \".exe\".",
 			"InstallDate":   "InstallDate is YYYY-MM-DD where the platform knows it: the registry's InstallDate on Windows, the dpkg/rpm install record on Linux, the app bundle's modification time on macOS.",
 			"LastUsed":      "LastUsed is RFC 3339, from the endpoint's own record of when the program last ran (Windows Prefetch, Spotlight's kMDItemLastUsedDate). Empty where the platform keeps no such record; the server then relies on process starts alone.",
+			"Module":        "Epoch and Module are an rpm package's, which Version does not have: an advisory's versions start with the epoch, and are about one module stream (\"nodejs:20\"). Empty without one, and from agents before 1.13.0, which send no Source for rpm packages either.",
 			"Source":        "Source and SourceVersion are the source package a Linux package was built from (dpkg's source:Package and source:Version, apk's origin), when it differs from Name or Version or not. Security advisories for Debian, Ubuntu and Alpine are filed by source package: libssl3t64's are openssl's. Empty from older agents and other platforms; the vulnerability scan then uses Name and Version.",
 			"SourceVersion": "Source and SourceVersion are the source package a Linux package was built from (dpkg's source:Package and source:Version, apk's origin), when it differs from Name or Version or not. Security advisories for Debian, Ubuntu and Alpine are filed by source package: libssl3t64's are openssl's. Empty from older agents and other platforms; the vulnerability scan then uses Name and Version.",
 		},
@@ -400,6 +428,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/proto.SBOMImagePackage": {
 		Doc: "SBOMImagePackage is one distribution package in an image. Source and SourceVersion are the source package it was built from, when they differ from its own name and version.",
+		Fields: map[string]string{
+			"Module": "Module is the rpm module stream it is from, \"nodejs:20\", and Vendor who built an rpm package when that is not the distribution (agent 1.13.0).",
+			"Vendor": "Module is the rpm module stream it is from, \"nodejs:20\", and Vendor who built an rpm package when that is not the distribution (agent 1.13.0).",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.SecurityPosture": {
 		Fields: map[string]string{
@@ -918,6 +950,7 @@ var typeDocs = map[string]typeDoc{
 			"Paths":       "Paths are files or glob patterns (files), or the one directory (directory). * and ? match within one folder; ** stands for any number of folders (/var/www/**/*.php), needs a full path and an agent that knows it, and follows no links.",
 			"ProcessName": "PID and ProcessName pick the process for memory. The endpoint refuses if that PID is no longer a process of that name. Without a name, the name the endpoint last reported for the PID is used.",
 			"Reason":      "Reason is the case note: why this evidence is being taken. It goes into the chain of custody and the audit log.",
+			"Registers":   "Registers adds the registers of the threads to a Linux memory dump, for a debugger. The process is stopped for a moment to read them. A Windows dump always has them.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.collectEvidenceResponse": {
@@ -2119,6 +2152,11 @@ var typeDocs = map[string]typeDoc{
 			"RedirectTo": "RedirectTo is where to send the browser: back to the client.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.mcpError": {
+		Fields: map[string]string{
+			"Data": "Data says more: the versions spoken here, when the request's is not one.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mcpGrantView": {
 		Doc: "mcpGrantView is one connected AI client.",
 		Fields: map[string]string{
@@ -2134,7 +2172,7 @@ var typeDocs = map[string]typeDoc{
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mcpRequest": {
-		Doc: "mcpRequest is a JSON-RPC 2.0 request or notification; a notification has no id. The methods are initialize, ping, tools/list and tools/call.",
+		Doc: "mcpRequest is a JSON-RPC 2.0 request or notification; a notification has no id. The methods are initialize, ping, tools/list and tools/call, and server/discover for a client of the revision 2026-07-28 or later, whose requests name it in params._meta and in the MCP-Protocol-Version header.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.mcpResponse": {
 		Doc: "mcpResponse is a JSON-RPC 2.0 response: a result or an error.",
@@ -2145,7 +2183,7 @@ var typeDocs = map[string]typeDoc{
 			"GroupID":     "GroupID sends to the enrolled Macs in a computer group. A group that was deleted or holds no enrolled Mac is refused.",
 			"Identifier":  "Identifier is the PayloadIdentifier RemoveProfile removes, for a profile not in the library.",
 			"ProfileID":   "ProfileID names a library profile: the one InstallProfile installs, or the one whose identifier RemoveProfile removes.",
-			"RequestType": "RequestType is one of DeviceInformation, SecurityInfo, InstalledApplicationList, ProfileList, InstallProfile and RemoveProfile. Every other command is sent to one Mac at a time.",
+			"RequestType": "RequestType is one of DeviceInformation, SecurityInfo, InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile, ScheduleOSUpdateScan, AvailableOSUpdates and OSUpdateStatus. Every other command is sent to one Mac at a time.",
 			"UDIDs":       "UDIDs are the Macs, at most 200. Either these or GroupID.",
 		},
 	},
@@ -2159,6 +2197,17 @@ var typeDocs = map[string]typeDoc{
 			"Error":       "Error says why nothing was queued for this Mac.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.mdmCAMac": {
+		Doc: "mdmCAMac is a Mac still using an identity from the replaced CA.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmCARotation": {
+		Doc: "mdmCARotation is how far replacing the MDM CA has come.",
+		Fields: map[string]string{
+			"Macs":           "Remaining counts the enrolled Macs that still use the old CA: retiring it now would cut them off. Macs lists up to 200 of them, the most recently seen first.",
+			"Remaining":      "Remaining counts the enrolled Macs that still use the old CA: retiring it now would cut them off. Macs lists up to 200 of them, the most recently seen first.",
+			"UnusedProfiles": "UnusedProfiles counts enrollment profiles downloaded before the change and not installed yet. They stop working too.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mdmCancelResponse": {
 		Doc: "mdmCancelResponse is what POST /api/mdm/devices/{id}/commands/{command}/cancel answers.",
 	},
@@ -2168,13 +2217,17 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.mdmCommandRequest": {
 		Doc: "mdmCommandRequest is the body of POST /api/mdm/devices/{id}/commands.",
 		Fields: map[string]string{
-			"Confirm":     "Confirm must repeat the Mac's serial number for EraseDevice.",
-			"Identifier":  "Identifier is the PayloadIdentifier RemoveProfile removes, for a profile not in the library.",
-			"Message":     "Message and PhoneNumber are shown on a locked Mac's screen.",
-			"NotifyUser":  "NotifyUser lets the person at the Mac postpone a restart (macOS 11.3+).",
-			"PhoneNumber": "Message and PhoneNumber are shown on a locked Mac's screen.",
-			"ProfileID":   "ProfileID names a library profile: the one InstallProfile installs, or the one whose identifier RemoveProfile removes.",
-			"RequestType": "RequestType is one of DeviceInformation, SecurityInfo, InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile, RestartDevice, DeviceLock and EraseDevice.",
+			"Confirm":          "Confirm must repeat the Mac's serial number for EraseDevice.",
+			"Identifier":       "Identifier is the PayloadIdentifier RemoveProfile removes, for a profile not in the library.",
+			"InstallAction":    "InstallAction is what to do with it: DownloadOnly, NotifyOnly, InstallLater, InstallASAP or InstallForceRestart. The last restarts the Mac without asking, and unsaved work is lost.",
+			"MaxUserDeferrals": "MaxUserDeferrals limits how often the person may put off an InstallLater, 1 to 30 (macOS 12 and later, not for major upgrades).",
+			"Message":          "Message and PhoneNumber are shown on a locked Mac's screen.",
+			"NotifyUser":       "NotifyUser lets the person at the Mac postpone a restart (macOS 11.3+).",
+			"PhoneNumber":      "Message and PhoneNumber are shown on a locked Mac's screen.",
+			"ProductKey":       "ProductKey names the update ScheduleOSUpdate is about, as the Mac last listed it.",
+			"ProfileID":        "ProfileID names a library profile: the one InstallProfile installs, or the one whose identifier RemoveProfile removes.",
+			"RequestType":      "RequestType is one of DeviceInformation, SecurityInfo, InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile, ScheduleOSUpdateScan, AvailableOSUpdates, OSUpdateStatus, ScheduleOSUpdate, RestartDevice, DeviceLock and EraseDevice.",
+			"UserID":           "UserID sends InstallProfile, RemoveProfile or ProfileList to one of the Mac's users instead of the Mac itself.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmCommandResponse": {
@@ -2187,6 +2240,8 @@ var typeDocs = map[string]typeDoc{
 		Doc: "mdmDeviceResponse is what GET /api/mdm/devices/{id} answers.",
 		Fields: map[string]string{
 			"CommandTypes": "CommandTypes are the commands this server can send.",
+			"Updates":      "Updates is what the Mac said about macOS updates and what became of the ones asked for.",
+			"Users":        "Users are the Mac's users whose own channel is open.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmDevicesResponse": {
@@ -2256,6 +2311,12 @@ var typeDocs = map[string]typeDoc{
 			"Name":    "Name is the library's new name for it; unchanged when empty.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.mdmRetireCARequest": {
+		Doc: "mdmRetireCARequest is the body of POST /api/mdm/ca/retire.",
+		Fields: map[string]string{
+			"CutOff": "CutOff is how many Macs you accept to cut off: the remaining count the settings show. With any other number nothing is done.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mdmRevokeResponse": {
 		Doc: "mdmRevokeResponse is what DELETE /api/mdm/enroll-tokens/{id} answers.",
 	},
@@ -2271,11 +2332,24 @@ var typeDocs = map[string]typeDoc{
 			"PushTopic":    "PushTopic is the push certificate's topic, com.apple.mgmt.External.<uuid>.",
 			"PushWarning":  "PushWarning is set when the push certificate expires within 30 days: renew it at Apple with the same Apple ID, or every Mac must enroll again.",
 			"Ready":        "Enabled is the switch; Ready says nothing is missing; Active is both, and is when devices can enroll and check in.",
+			"Rotation":     "Rotation is present while the CA before this one is still trusted.",
 			"ServerURL":    "CheckInURL and ServerURL are what enrollment profiles point Macs at.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmSigningRequest": {
 		Doc: "mdmSigningRequest is the body of PUT /api/mdm/signing-identity: a certificate (with any intermediates after it) and its key, both PEM, that enrollment profiles are signed with. A certificate a Mac already trusts, such as the console's own TLS certificate, makes the profile show as verified.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdateRequest": {
+		Doc: "mdmUpdateRequest is a macOS update somebody asked for and how it stands.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdatesView": {
+		Doc: "mdmUpdatesView is what is known about a Mac's software updates.",
+		Fields: map[string]string{
+			"Available":   "Available is the Mac's last answer to AvailableOSUpdates.",
+			"Requested":   "Requested holds the newest request for each update, newest first. Its state is waiting, cancelled, failed, accepted, downloading, downloaded, installing, installed, or gone (the Mac no longer offers it: installed, or replaced by a newer one).",
+			"Supported":   "Supported says whether the Mac's macOS takes update commands; Unsupported is the reason when it does not.",
+			"Unsupported": "Supported says whether the Mac's macOS takes update commands; Unsupported is the reason when it does not.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmUploadProfileRequest": {
 		Doc: "mdmUploadProfileRequest is the body of POST /api/mdm/profiles.",
@@ -2437,6 +2511,7 @@ var typeDocs = map[string]typeDoc{
 			"Distro":            "Distro is every device's actual system (debian, raspbian, ubuntu, darwin, the Windows edition), for the overview charts; Platform above stays limited to what the Devices table's OS column should name.",
 			"Drivers":           "Drivers, FeatureUpdates and Hotpatches count the pending Windows driver updates, feature updates and hotpatches among PatchCount. Zero from agents that do not classify Windows updates.",
 			"FeatureUpdates":    "Drivers, FeatureUpdates and Hotpatches count the pending Windows driver updates, feature updates and hotpatches among PatchCount. Zero from agents that do not classify Windows updates.",
+			"Holds":             "Holds are the Windows versions Microsoft holds this device back from, so they are not among its pending updates.",
 			"Hotpatch":          "Hotpatch is the endpoint's hotpatch standing (the hotpatch sensor); absent for non-Windows endpoints and older agents.",
 			"Hotpatches":        "Drivers, FeatureUpdates and Hotpatches count the pending Windows driver updates, feature updates and hotpatches among PatchCount. Zero from agents that do not classify Windows updates.",
 			"Patching":          "Patching is the status of a patch job still open on this endpoint (\"installing\", \"waiting\"…), empty when none is.",
@@ -2927,6 +3002,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"SeverityCounts": "critical/high/medium/low/unknown",
 			"Suppressed":     "Suppressed says how many findings the distribution's own security team accounts for — surfaced rather than silently dropped, so the number is visible and the filtering is auditable rather than the list just mysteriously shrinking.",
+			"Unmatched":      "Unmatched are the endpoints whose own packages were not, or not all, looked up. Without findings they are not shown to be free of vulnerabilities.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.riskVulnRow": {
@@ -2951,7 +3027,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.ruleSummary": {
 		Doc: "ruleSummary is one rule that compiled.",
 		Fields: map[string]string{
-			"Counts":    "Counts says, for a Sigma rule about a number of events, how many it takes.",
+			"Counts":    "Counts says, for a Sigma rule about more than one event, what it takes.",
 			"Exists":    "Exists is true when importing would replace a rule of that name.",
 			"Fields":    "Logsource and Fields are the Sigma category and fields it reads.",
 			"Logsource": "Logsource and Fields are the Sigma category and fields it reads.",
@@ -3232,6 +3308,15 @@ var typeDocs = map[string]typeDoc{
 			"Vulnerable": "Vulnerable counts component identities with an open finding.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.sbomImageComponentView": {
+		Doc: "sbomImageComponentView is a component or distribution package that images contain.",
+		Fields: map[string]string{
+			"Distribution": "Ecosystem is empty for a package of a distribution, which Distribution then names (\"debian\", \"rhel\").",
+			"Ecosystem":    "Ecosystem is empty for a package of a distribution, which Distribution then names (\"debian\", \"rhel\").",
+			"ImageIDs":     "ImageIDs are the id of each image in Images that contains it.",
+			"Vulns":        "Vulns is how many open vulnerabilities it has.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.sbomPlaceView": {
 		Doc: "sbomPlaceView is one place a component is installed.",
 	},
@@ -3259,7 +3344,10 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.sbomSearchResponse": {
 		Doc: "sbomSearchResponse is what GET /api/sbom/components answers.",
 		Fields: map[string]string{
-			"More": "More is set when more components matched than were returned.",
+			"ImageComponents":     "ImageComponents are matches inside container images. They are not on the endpoint itself and in none of the counts above. Images are the images they name.",
+			"Images":              "ImageComponents are matches inside container images. They are not on the endpoint itself and in none of the counts above. Images are the images they name.",
+			"More":                "More is set when more components matched than were returned.",
+			"MoreImageComponents": "MoreImageComponents is set when there were more than returned.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.scanBenchmarksRequest": {
@@ -3730,6 +3818,12 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.trustRootView": {
 		Doc: "trustRootView is an entry of what GET /api/certificates/trust answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.unmatchedEndpoint": {
+		Doc: "unmatchedEndpoint is an endpoint for which no finding does not mean that it has no known vulnerabilities.",
+		Fields: map[string]string{
+			"Reason": "Reason says why its packages were not, or not all, looked up.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.unsupportedRule": {
 		Doc: "unsupportedRule is a check rule the endpoint engine will not evaluate.",
@@ -4391,12 +4485,19 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.MDMCommand": {
 		Doc: "MDMCommand is one command in a device's queue.",
+		Fields: map[string]string{
+			"UserID": "UserID is the user whose channel it goes to; absent for the Mac itself.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.MDMDevice": {
 		Doc: "MDMDevice is an enrolled (or formerly enrolled) device.",
 		Fields: map[string]string{
-			"IdentityExpiresAt": "IdentityExpiresAt is when the certificate the Mac signs its messages with runs out; past it the Mac must enroll again.",
-			"PendingCommands":   "PendingCommands counts commands still waiting for the device.",
+			"AnnouncesBootstrapToken": "AnnouncesBootstrapToken and AnnouncesUserChannel say whether the Mac's enrollment profile offers them. Renewing the identity adds the first; only enrolling again adds the second.",
+			"AnnouncesUserChannel":    "AnnouncesBootstrapToken and AnnouncesUserChannel say whether the Mac's enrollment profile offers them. Renewing the identity adds the first; only enrolling again adds the second.",
+			"BootstrapTokenSince":     "BootstrapTokenSince is when the Mac escrowed the bootstrap token this server holds for it; absent when it holds none. The token itself is never shown.",
+			"CutOff":                  "CutOff says the Mac's identity was revoked under it, by retiring the CA that issued it: it has to enroll again.",
+			"IdentityExpiresAt":       "IdentityExpiresAt is when the certificate the Mac signs its messages with runs out; past it the Mac must enroll again.",
+			"PendingCommands":         "PendingCommands counts commands still waiting for the device.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.MDMEnrollToken": {
@@ -4415,6 +4516,9 @@ var typeDocs = map[string]typeDoc{
 			"Action":  "Action is added, replaced, renamed or deleted.",
 			"Changes": "Changes names what differs from the version before: payload types and setting names, never a setting's value.",
 		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.MDMUser": {
+		Doc: "MDMUser is a local user of a Mac whose channel is open: profiles can be installed for that user alone.",
 	},
 	"github.com/mustra-dev/mustra/internal/store.MaintenanceWindow": {
 		Fields: map[string]string{

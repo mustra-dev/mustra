@@ -70,13 +70,13 @@ func (s *Server) handleMDMEnroll(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	ca, err := s.mdmCA(cfg, true)
+	ca, err := s.mdmCA(cfg)
 	if err != nil {
 		s.logger.Error("apple mdm: the CA cannot be opened", "error", err)
 		http.Error(w, "enrollment is unavailable right now", http.StatusServiceUnavailable)
 		return
 	}
-	profile, id, signed, err := s.mdmIssueEnrollment(ctx, cfg, ca, tokenID, store.MDMIdentity{TokenID: tokenID, BaseURL: base})
+	profile, id, signed, err := s.mdmIssueEnrollment(ctx, cfg, ca, tokenID, store.MDMIdentity{TokenID: tokenID, BaseURL: base, UserChannel: true})
 	if err != nil {
 		http.Error(w, "enrollment is unavailable right now", http.StatusServiceUnavailable)
 		return
@@ -98,11 +98,12 @@ func (s *Server) mdmIssueEnrollment(ctx context.Context, cfg *store.MDMConfig, c
 		return nil, nil, false, err
 	}
 	rec.Serial, rec.Fingerprint, rec.NotAfter = mdm.SerialHex(id.Cert), mdm.Fingerprint(id.Cert), id.Cert.NotAfter
+	rec.CA, rec.BootstrapToken = mdm.Fingerprint(ca.Cert), true
 	if err := s.store.CreateMDMIdentity(ctx, rec); err != nil {
 		return nil, nil, false, err
 	}
 	profile, err = mdm.EnrollmentProfile(mdm.EnrollmentOptions{ServerURL: rec.BaseURL + "/mdm/connect", CheckInURL: rec.BaseURL + "/mdm/checkin",
-		Topic: cfg.PushTopic, Identity: id, Organization: cfg.Organization})
+		Topic: cfg.PushTopic, Identity: id, Organization: cfg.Organization, UserChannel: rec.UserChannel})
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -153,7 +154,7 @@ func (s *Server) mdmAuthenticate(w http.ResponseWriter, r *http.Request, cfg *st
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
 		return nil, nil, false
 	}
-	ca, err := s.mdmCA(cfg, false)
+	cas, err := mdmTrustedCAs(cfg)
 	if err != nil {
 		http.NotFound(w, r)
 		return nil, nil, false
@@ -162,7 +163,7 @@ func (s *Server) mdmAuthenticate(w http.ResponseWriter, r *http.Request, cfg *st
 	if r.TLS != nil {
 		peer = r.TLS.PeerCertificates
 	}
-	leaf, err := mdm.VerifyRequest(ca.Cert, body, r.Header.Get("Mdm-Signature"), peer, time.Now())
+	leaf, err := mdm.VerifyRequest(cas, body, r.Header.Get("Mdm-Signature"), peer, time.Now())
 	if err != nil {
 		s.mdmRefuse(w, r, "", err)
 		return nil, nil, false
@@ -218,9 +219,9 @@ func (s *Server) handleMDMCheckin(w http.ResponseWriter, r *http.Request) {
 	}
 	msg, err := mdm.ParseCheckin(body)
 	if errors.Is(err, mdm.ErrUserChannel) {
-		// Apple: a server that does not support the user channel answers
-		// UserAuthenticate with 410, and the Mac stops asking.
-		http.Error(w, "user channel not supported", http.StatusGone)
+		// Apple: a server that does not manage a user answers 410, and the
+		// Mac does not ask again until that user's next login.
+		http.Error(w, "this user is not managed", http.StatusGone)
 		return
 	}
 	if err != nil {
@@ -228,7 +229,13 @@ func (s *Server) handleMDMCheckin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "malformed check-in", http.StatusBadRequest)
 		return
 	}
+	if msg.UserID != "" {
+		s.mdmUserCheckin(w, r, cfg, ident, msg)
+		return
+	}
 	switch msg.MessageType {
+	case mdm.MsgSetBootstrapToken, mdm.MsgGetBootstrapToken:
+		s.mdmCheckinBootstrapToken(w, r, ident, msg)
 	case mdm.MsgAuthenticate:
 		s.mdmCheckinAuthenticate(w, r, cfg, ident, msg)
 	case mdm.MsgTokenUpdate:
@@ -379,8 +386,22 @@ func (s *Server) handleMDMConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.store.TouchMDMDevice(ctx, dev.UDID)
+	if rep.UserID != "" {
+		u, err := s.store.GetMDMUser(ctx, dev.UDID, rep.UserID)
+		if err != nil {
+			http.Error(w, "try again later", http.StatusServiceUnavailable)
+			return
+		}
+		if u == nil {
+			// Not 401: a Mac takes that as a sign its own enrollment is over.
+			s.logger.Warn("apple mdm: command report for a user without a channel", "udid", dev.UDID, "from", clientAddr(r))
+			http.Error(w, "this user is not managed", http.StatusBadRequest)
+			return
+		}
+		_ = s.store.TouchMDMUser(ctx, dev.UDID, rep.UserID)
+	}
 	if rep.Status == mdm.StatusIdle {
-		if err := s.store.MDMIdle(ctx, dev.UDID); err != nil {
+		if err := s.store.MDMIdle(ctx, dev.UDID, rep.UserID); err != nil {
 			http.Error(w, "try again later", http.StatusServiceUnavailable)
 			return
 		}
@@ -388,7 +409,7 @@ func (s *Server) handleMDMConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "try again later", http.StatusServiceUnavailable)
 		return
 	}
-	s.mdmSendNext(w, r, dev)
+	s.mdmSendNext(w, r, dev, rep.UserID)
 }
 
 // mdmTakeReport records a device's report about one command.
@@ -397,9 +418,10 @@ func (s *Server) mdmTakeReport(ctx context.Context, dev *store.MDMDevice, rep *m
 	if err != nil {
 		return err
 	}
-	if cmd == nil || cmd.UDID != dev.UDID {
-		// Not one of ours for this device (another MDM's, or deleted with
-		// its history): nothing to record, and the device moves on.
+	if cmd == nil || cmd.UDID != dev.UDID || cmd.UserID != rep.UserID {
+		// Not one of ours for this device and channel (another MDM's, or
+		// deleted with its history): nothing to record, and the device
+		// moves on.
 		s.logger.Info("apple mdm: report for an unknown command", "udid", dev.UDID, "command", rep.CommandUUID, "status", rep.Status)
 		return nil
 	}
@@ -426,7 +448,12 @@ func (s *Server) mdmTakeReport(ctx context.Context, dev *store.MDMDevice, rep *m
 	if updated == nil {
 		return nil
 	}
-	if result != nil {
+	info, _ := mdm.LookupCommand(cmd.RequestType)
+	if result != nil && cmd.UserID != "" {
+		if err := s.store.SetMDMUserProfiles(ctx, dev.UDID, cmd.UserID, result); err != nil {
+			s.logger.Warn("apple mdm: storing a user's profiles failed", "udid", dev.UDID, "error", err)
+		}
+	} else if result != nil && info.Query {
 		if err := s.store.SetMDMDeviceResult(ctx, dev.UDID, cmd.RequestType, result); err != nil {
 			s.logger.Warn("apple mdm: storing a command's answer on the device failed", "udid", dev.UDID, "error", err)
 		}
@@ -439,7 +466,6 @@ func (s *Server) mdmTakeReport(ctx context.Context, dev *store.MDMDevice, rep *m
 			}
 		}
 	}
-	info, _ := mdm.LookupCommand(cmd.RequestType)
 	if !info.Query && mdm.Final(updated.State) {
 		// What changed the Mac is on the audit trail with its outcome,
 		// next to who asked for it.
@@ -449,13 +475,20 @@ func (s *Server) mdmTakeReport(ctx context.Context, dev *store.MDMDevice, rep *m
 		}
 		s.audit(ctx, auditEvent{Action: "mdm.command_result", Actor: mdmDeviceActor, Target: cmd.RequestType + " on " + mdmDeviceLabel(dev),
 			AgentID: dev.AgentID, Outcome: outcome, Severity: sev,
-			Detail: map[string]any{"udid": dev.UDID, "command": cmd.UUID, "state": updated.State, "requested_by": cmd.RequestedBy, "errors": rep.ErrorChain}})
+			Detail: map[string]any{"udid": dev.UDID, "command": cmd.UUID, "state": updated.State, "requested_by": cmd.RequestedBy, "user_id": cmd.UserID, "errors": rep.ErrorChain}})
 		// Keep the installed-profile list current after a change to it.
 		// After a renewal it also gives the Mac something to sign with the
 		// new identity.
 		if (cmd.RequestType == mdm.CmdInstallProfile || cmd.RequestType == mdm.CmdRemoveProfile || cmd.RequestType == mdm.CmdRenewIdentity) && updated.State == mdm.StateAcknowledged {
-			if _, err := s.mdmEnqueue(ctx, dev, mdm.CmdProfileList, mdm.CommandParams{}, "", mdmDeviceActor, ""); err != nil {
+			if _, err := s.mdmEnqueue(ctx, dev, mdm.CmdProfileList, mdm.CommandParams{UserID: cmd.UserID}, "", mdmDeviceActor, ""); err != nil {
 				s.logger.Warn("apple mdm: queueing a profile list refresh failed", "udid", dev.UDID, "error", err)
+			}
+		}
+		// "Acknowledged" only says the Mac scheduled the update. Ask how it
+		// stands in this session; mdmFollowUpdates asks again later.
+		if cmd.RequestType == mdm.CmdScheduleOSUpdate && updated.State == mdm.StateAcknowledged {
+			if _, err := s.mdmEnqueue(ctx, dev, mdm.CmdOSUpdateStatus, mdm.CommandParams{}, "", mdmDeviceActor, ""); err != nil {
+				s.logger.Warn("apple mdm: asking for an update's progress failed", "udid", dev.UDID, "error", err)
 			}
 		}
 	}
@@ -463,10 +496,10 @@ func (s *Server) mdmTakeReport(ctx context.Context, dev *store.MDMDevice, rep *m
 }
 
 // mdmSendNext answers a connect request with the device's next command,
-// or an empty 200 when its queue is empty.
-func (s *Server) mdmSendNext(w http.ResponseWriter, r *http.Request, dev *store.MDMDevice) {
+// or its user's, or an empty 200 when that queue is empty.
+func (s *Server) mdmSendNext(w http.ResponseWriter, r *http.Request, dev *store.MDMDevice, userID string) {
 	ctx := r.Context()
-	cmd, err := s.store.MDMNextCommand(ctx, dev.UDID)
+	cmd, err := s.store.MDMNextCommand(ctx, dev.UDID, userID)
 	if err != nil {
 		http.Error(w, "try again later", http.StatusServiceUnavailable)
 		return

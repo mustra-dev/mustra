@@ -14,7 +14,10 @@ Apple Silicon, installs everything else, and says what it skipped.
 
 To install macOS from Mustra on Apple Silicon, connect an MDM that holds the
 Mac's **Bootstrap Token**. Apple lets that MDM install OS updates without a
-password (the `ScheduleOSUpdate` command). Mustra supports Fleet for this.
+password (the `ScheduleOSUpdate` command). That MDM can be Fleet, which this
+page describes and which **Patch → Apply** uses, or mustra itself: a Mac
+enrolled in **Apple MDM** is updated from its page there, one at a time (see
+[the Apple MDM guide](guides/apple-mdm.md)).
 
 ## What a Mac needs
 

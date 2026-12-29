@@ -29,8 +29,8 @@ const (
 // mdmBulkRequest is the body of POST /api/mdm/commands.
 type mdmBulkRequest struct {
 	// RequestType is one of DeviceInformation, SecurityInfo,
-	// InstalledApplicationList, ProfileList, InstallProfile and
-	// RemoveProfile. Every other command is sent to one Mac at a time.
+	// InstalledApplicationList, ProfileList, InstallProfile, RemoveProfile,
+	// ScheduleOSUpdateScan, AvailableOSUpdates and OSUpdateStatus. Every other command is sent to one Mac at a time.
 	RequestType string `json:"request_type" api:"required"`
 	// UDIDs are the Macs, at most 200. Either these or GroupID.
 	UDIDs []string `json:"udids,omitempty"`
@@ -153,6 +153,8 @@ func resolveMDMBulk(s *Server, r *http.Request, body []byte) (endpointAction, er
 		case t.Device == nil:
 		case t.Device.AgentID == "":
 			unlinked = true
+			// Counted by an approval policy like any other; see resolveMDMDevice.
+			a.Explicit = append(a.Explicit, t.UDID)
 		default:
 			a.Explicit = append(a.Explicit, t.Device.AgentID)
 		}
@@ -164,6 +166,13 @@ func resolveMDMBulk(s *Server, r *http.Request, body []byte) (endpointAction, er
 		}
 		if scope != nil {
 			return a, httpError{http.StatusForbidden, mdmUnlinkedOutOfScope}
+		}
+		ceiling, err := s.actionCeiling(r.Context(), "mdm")
+		if err != nil {
+			return a, err
+		}
+		if ceiling != nil {
+			return a, httpError{http.StatusForbidden, mdmUnlinkedOutOfGroup}
 		}
 	}
 	return a, nil
@@ -231,6 +240,8 @@ func (s *Server) handleMDMBulkCommand(w http.ResponseWriter, r *http.Request) {
 			res.Error = "outside your management rights"
 		case ceiling != nil && !ceiling[d.AgentID]:
 			res.Error = "outside the mdm action group"
+		case info.Update && mdm.UpdatesSupported(d.OSVersion) != nil:
+			res.Error = mdm.UpdatesSupported(d.OSVersion).Error()
 		default:
 			if err := s.auditStrict(ctx, auditEvent{Action: "mdm.command", Actor: who, Target: info.Label + " on " + mdmDeviceLabel(d),
 				AgentID: d.AgentID, Severity: "notice", Detail: map[string]any{"udid": d.UDID, "serial": d.SerialNumber,

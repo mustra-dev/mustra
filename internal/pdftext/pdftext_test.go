@@ -342,7 +342,12 @@ func FuzzExtract(f *testing.F) {
 	c2 := cmap.stream("/DecodeParms<</Predictor 15/Columns 3/Colors 4>>", "\x04abcdefghijkl\x03abc")
 	cmap.add(fmt.Sprintf("<</Type/Page/Resources<</Font<</F1 %d 0 R>>>>/Contents[%d 0 R %d 0 R]>>", fn, c, c2))
 	f.Add(cmap.done())
+	f.Add([]byte("1 0 obj<</Filter/LZW/Length 9>>stream\n\x80\x0b\x60\x50\x22\x0c\x0c\x85\x01\nendstream endobj 2 0 obj<</Type/Page/Contents 1 0 R>>endobj"))
+	for _, kind := range []string{"rc4", "aes128", "aes256"} {
+		f.Add(testFile(f, "encrypted-"+kind+".pdf"))
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
+		undoLZW(data, len(data)&1, 1<<16)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		data = append([]byte("%PDF-1.4\n"), data...)

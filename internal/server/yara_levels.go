@@ -12,10 +12,11 @@ import (
 	"github.com/mustra-dev/mustra/internal/yara"
 )
 
-// The first agents that report AgentSettings.YaraLevel 2 and 3.
+// The first agents that report AgentSettings.YaraLevel 2, 3 and 4.
 const (
 	yaraLevel2Agent = "1.10.0"
 	yaraLevel3Agent = "1.11.0"
+	yaraLevel4Agent = "1.13.0"
 )
 
 // yaraRuleInfo is what the server has to know of a rule before sending it.
@@ -98,11 +99,20 @@ func trimYaraJob(job *proto.YaraScanJob, level int, windows bool) (leftOut strin
 	if len(notes) > 0 {
 		leftOut = "not scanned, needs agent " + yaraLevel2Agent + ": " + strings.Join(notes, "; ")
 	}
-	if len(names[3]) > 0 {
+	for _, l := range []struct {
+		level       int
+		agent, what string
+	}{
+		{3, yaraLevel3Agent, "loops, modules, other rules or newer operators"},
+		{4, yaraLevel4Agent, "a program's signatures, rich header or delayed imports, or elf.import_md5"},
+	} {
+		if len(names[l.level]) == 0 {
+			continue
+		}
 		if leftOut != "" {
 			leftOut += ". "
 		}
-		leftOut += "not scanned, needs agent " + yaraLevel3Agent + ": rules using loops, modules, other rules or newer operators: " + strings.Join(names[3], ", ")
+		leftOut += "not scanned, needs agent " + l.agent + ": rules using " + l.what + ": " + strings.Join(names[l.level], ", ")
 	}
 	if len(names) > 0 {
 		job.Rules = rules

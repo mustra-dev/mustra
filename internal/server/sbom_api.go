@@ -303,6 +303,13 @@ type sbomSearchResponse struct {
 	Components []sbomComponentSummaryView `json:"components"`
 	// More is set when more components matched than were returned.
 	More bool `json:"more"`
+	// ImageComponents are matches inside container images. They are not on
+	// the endpoint itself and in none of the counts above. Images are the
+	// images they name.
+	ImageComponents []sbomImageComponentView `json:"image_components"`
+	Images          []containerImageRow      `json:"images"`
+	// MoreImageComponents is set when there were more than returned.
+	MoreImageComponents bool `json:"more_image_components"`
 }
 
 const (
@@ -360,7 +367,8 @@ func (s *Server) handleSBOMSearch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	resp := sbomSearchResponse{Summary: summary, Components: []sbomComponentSummaryView{}}
+	resp := sbomSearchResponse{Summary: summary, Components: []sbomComponentSummaryView{},
+		ImageComponents: []sbomImageComponentView{}, Images: []containerImageRow{}}
 	for _, c := range found {
 		if len(constraint) > 0 && !constraint.matches(c.Version) {
 			continue
@@ -385,6 +393,10 @@ func (s *Server) handleSBOMSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		return a.Endpoints > b.Endpoints
 	})
+	if err := s.searchImageComponents(ctx, &resp, store.SBOMSearch{Name: q.Get("q"), Ecosystem: eco, AgentIDs: targets, Limit: limit}, constraint, onlyVulnerable); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	writeJSONResponse(w, resp)
 }
 

@@ -28,6 +28,9 @@ type AgentVulnerability struct {
 	// the component's (npm, PyPI, Maven, ...).
 	Source    string
 	Ecosystem string
+	// FixedVersion is the first version with the fix for this endpoint's own
+	// release, when the scan knows it; else the advisory's is shown.
+	FixedVersion string
 }
 
 // ReplaceAgentVulnerabilities overwrites the full vulnerability set for one
@@ -45,10 +48,10 @@ func (s *Store) ReplaceAgentVulnerabilities(ctx context.Context, agentID string,
 	}
 	for _, r := range rows {
 		const q = `
-INSERT INTO agent_vulnerabilities (agent_id, package_name, package_version, vuln_id, severity, suppressed, suppressed_reason, checked_at, source, ecosystem)
-VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8, $9)
+INSERT INTO agent_vulnerabilities (agent_id, package_name, package_version, vuln_id, severity, suppressed, suppressed_reason, checked_at, source, ecosystem, fixed_version)
+VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8, $9, $10)
 ON CONFLICT (agent_id, package_name, vuln_id) DO NOTHING`
-		if _, err := tx.Exec(ctx, q, agentID, r.PackageName, r.PackageVersion, r.VulnID, r.Severity, r.Suppressed, r.SuppressedReason, r.Source, r.Ecosystem); err != nil {
+		if _, err := tx.Exec(ctx, q, agentID, r.PackageName, r.PackageVersion, r.VulnID, r.Severity, r.Suppressed, r.SuppressedReason, r.Source, r.Ecosystem, r.FixedVersion); err != nil {
 			return fmt.Errorf("insert agent vulnerability: %w", err)
 		}
 	}
@@ -88,7 +91,7 @@ type AgentVulnRow struct {
 func (s *Store) ListAllAgentVulnerabilities(ctx context.Context) ([]AgentVulnRow, error) {
 	const q = `
 SELECT v.agent_id, a.hostname, a.os, a.site, v.package_name, v.package_version, v.vuln_id, v.severity,
-       coalesce(d.summary, ''), coalesce(d.cve_ids, '{}'), coalesce(d.fixed_versions ->> v.package_name, ''),
+       coalesce(d.summary, ''), coalesce(d.cve_ids, '{}'), coalesce(nullif(v.fixed_version, ''), d.fixed_versions ->> v.package_name, ''),
        v.suppressed, v.suppressed_reason, v.checked_at, v.source, v.ecosystem
 FROM agent_vulnerabilities v
 JOIN agents a ON a.agent_id = v.agent_id
@@ -145,6 +148,17 @@ type VulnDetail struct {
 	// UbuntuPriority is Ubuntu's priority for the advisory ("" when it has
 	// none); nil for a detail cached before it was recorded.
 	UbuntuPriority *string
+	// Affected says which packages of which release an advisory is about, for
+	// a distribution that numbers its own.
+	Affected []VulnAffected
+}
+
+// VulnAffected is one package an advisory is about, as osv.Affected.
+type VulnAffected struct {
+	Ecosystem string   `json:"e"`
+	Name      string   `json:"n"`
+	Fixed     string   `json:"f,omitempty"`
+	Modules   []string `json:"m,omitempty"`
 }
 
 // GetCachedVulnDetails returns whichever of the given IDs are already
@@ -155,7 +169,7 @@ func (s *Store) GetCachedVulnDetails(ctx context.Context, ids []string) (map[str
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT vuln_id, severity, cvss_score, summary, cve_ids, fixed_versions, ubuntu_priority FROM vuln_details_cache WHERE vuln_id = ANY($1)`, ids)
+	rows, err := s.pool.Query(ctx, `SELECT vuln_id, severity, cvss_score, summary, cve_ids, fixed_versions, ubuntu_priority, affected FROM vuln_details_cache WHERE vuln_id = ANY($1)`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("get cached vuln details: %w", err)
 	}
@@ -163,7 +177,7 @@ func (s *Store) GetCachedVulnDetails(ctx context.Context, ids []string) (map[str
 	for rows.Next() {
 		var d VulnDetail
 		var fixedRaw []byte
-		if err := rows.Scan(&d.VulnID, &d.Severity, &d.CVSSScore, &d.Summary, &d.CVEIDs, &fixedRaw, &d.UbuntuPriority); err != nil {
+		if err := rows.Scan(&d.VulnID, &d.Severity, &d.CVSSScore, &d.Summary, &d.CVEIDs, &fixedRaw, &d.UbuntuPriority, &d.Affected); err != nil {
 			return nil, fmt.Errorf("scan vuln detail: %w", err)
 		}
 		if len(fixedRaw) > 0 {
@@ -185,11 +199,11 @@ func (s *Store) UpsertVulnDetails(ctx context.Context, details []VulnDetail) err
 	}
 	defer tx.Rollback(ctx)
 	const q = `
-INSERT INTO vuln_details_cache (vuln_id, severity, cvss_score, summary, cve_ids, fixed_versions, ubuntu_priority, fetched_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+INSERT INTO vuln_details_cache (vuln_id, severity, cvss_score, summary, cve_ids, fixed_versions, ubuntu_priority, affected, fetched_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
 ON CONFLICT (vuln_id) DO UPDATE SET severity = EXCLUDED.severity, cvss_score = EXCLUDED.cvss_score,
     summary = EXCLUDED.summary, cve_ids = EXCLUDED.cve_ids, fixed_versions = EXCLUDED.fixed_versions,
-    ubuntu_priority = EXCLUDED.ubuntu_priority, fetched_at = now()`
+    ubuntu_priority = EXCLUDED.ubuntu_priority, affected = EXCLUDED.affected, fetched_at = now()`
 	for _, d := range details {
 		fixed := d.FixedVersions
 		if fixed == nil {
@@ -207,7 +221,14 @@ ON CONFLICT (vuln_id) DO UPDATE SET severity = EXCLUDED.severity, cvss_score = E
 		if err != nil {
 			return fmt.Errorf("marshal fixed versions for %s: %w", d.VulnID, err)
 		}
-		if _, err := tx.Exec(ctx, q, d.VulnID, d.Severity, d.CVSSScore, d.Summary, cves, fixedRaw, d.UbuntuPriority); err != nil {
+		if d.Affected == nil {
+			d.Affected = []VulnAffected{}
+		}
+		affected, err := json.Marshal(d.Affected)
+		if err != nil {
+			return fmt.Errorf("marshal affected packages for %s: %w", d.VulnID, err)
+		}
+		if _, err := tx.Exec(ctx, q, d.VulnID, d.Severity, d.CVSSScore, d.Summary, cves, fixedRaw, d.UbuntuPriority, affected); err != nil {
 			return fmt.Errorf("upsert vuln detail: %w", err)
 		}
 	}

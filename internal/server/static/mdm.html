@@ -20,6 +20,7 @@
   .form-grid .wide { grid-column: 1 / -1; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .actions button { width: auto; }
+  .actions[hidden] { display: none; }
   .muted { color: var(--text-muted); font-size: var(--fs-meta); }
   .mono { font-family: var(--mono); font-size: var(--fs-meta); word-break: break-all; }
   .pill { font-size: var(--fs-meta); padding: 2px 8px; border-radius: 999px; font-weight: 600; white-space: nowrap; }
@@ -80,8 +81,8 @@
         <div class="panel u-mt-14" id="bulk-panel" hidden>
           <div class="panel-header"><h2>Send to several Macs</h2></div>
           <p class="hint">
-            Queries and profile commands, to the enrolled Macs of a computer group or to Macs you choose, 200 at most.
-            Restart, lock and erase are sent from one Mac's page. A Mac without a mustra endpoint is in no group.
+            Queries, profile commands and update searches, to the enrolled Macs of a computer group or to Macs you choose, 200 at most.
+            Installing a macOS update, restart, lock and erase are sent from one Mac's page. A Mac without a mustra endpoint is in no group.
           </p>
           <div class="form-grid">
             <div><label for="bulk-type">Command</label><select id="bulk-type"></select></div>
@@ -103,9 +104,38 @@
           </div>
           <div id="dev-security"></div>
 
+          <section id="dev-updates" aria-labelledby="upd-title">
+            <h3 id="upd-title">macOS updates</h3>
+            <div id="upd-note"></div>
+            <div class="actions" id="upd-actions" hidden>
+              <button class="secondary u-w-auto" id="upd-list">Refresh the list</button>
+              <button class="secondary u-w-auto" id="upd-scan">Search for new updates</button>
+              <span class="muted" id="upd-status" role="status"></span>
+            </div>
+            <div id="upd-available" class="u-mt-8"></div>
+            <div id="upd-form" class="notebox u-mt-8" hidden>
+              <b id="upd-form-title"></b>
+              <div class="form-grid u-mt-8">
+                <div><label for="upd-action">What the Mac should do</label><select id="upd-action">
+                  <option value="">choose…</option>
+                  <option value="DownloadOnly">Download only</option>
+                  <option value="NotifyOnly">Download and tell the person</option>
+                  <option value="InstallLater">Install later, the person may postpone</option>
+                  <option value="InstallASAP">Install now, with a restart countdown</option>
+                  <option value="InstallForceRestart">Install now and force the restart</option>
+                </select></div>
+                <div id="upd-defer-f" hidden><label for="upd-defer">Times it may be postponed (optional)</label><input id="upd-defer" type="number" min="1" max="30" placeholder="no limit"></div>
+              </div>
+              <p class="hint" id="upd-action-note"></p>
+              <div class="actions"><button class="primary" id="upd-send">Send update</button><button class="secondary" id="upd-cancel">Close</button><span class="muted" id="upd-send-status" role="status"></span></div>
+            </div>
+            <div id="upd-requested"></div>
+          </section>
+
           <div id="dev-send" hidden>
             <h3>Send a command</h3>
             <div class="form-grid">
+              <div id="cmd-to-f" hidden><label for="cmd-to">Send to</label><select id="cmd-to"></select></div>
               <div><label for="cmd-type">Command</label><select id="cmd-type"></select></div>
               <div id="cmd-profile-f" hidden><label for="cmd-profile">Profile from the library</label><select id="cmd-profile"></select></div>
               <div id="cmd-ident-f" hidden><label for="cmd-ident">Or its identifier</label><input id="cmd-ident" autocomplete="off" spellcheck="false" placeholder="com.example.wifi"></div>
@@ -129,6 +159,8 @@
 
           <details class="u-mt-14" id="dev-apps-d"><summary>Installed applications</summary><div id="dev-apps"></div></details>
           <details class="u-mt-8" id="dev-profiles-d"><summary>Installed profiles</summary><div id="dev-profiles"></div></details>
+
+          <details class="u-mt-8" id="dev-users-d"><summary>Users with their own profiles</summary><div id="dev-users"></div></details>
 
           <div class="danger-zone" id="dev-delete-zone" hidden>
             <button class="secondary danger u-w-auto" id="dev-delete">Forget this Mac</button>
@@ -245,10 +277,12 @@
             <p class="hint">
               Each enrollment link hands the Mac its own identity certificate, issued by a CA mustra keeps in its
               credential vault. The Mac signs every message with it, which is how the server knows which Mac is talking,
-              even behind a proxy that ends TLS. Created once; replacing it would cut off every enrolled Mac.
+              even behind a proxy that ends TLS. Replacing it moves the Macs over one by one; the old CA works until you retire it.
             </p>
             <div id="ca-info"></div>
-            <div class="actions"><button class="primary" id="ca-make">Create the MDM CA</button><span class="muted" id="ca-status" role="status"></span></div>
+            <div id="ca-rotation"></div>
+            <div class="actions"><button class="primary" id="ca-make">Create the MDM CA</button><button class="secondary" id="ca-rotate" hidden>Replace the CA</button>
+              <button class="secondary danger" id="ca-retire" hidden>Retire the old CA</button><span class="muted" id="ca-status" role="status"></span></div>
           </div>
         </div>
 
@@ -273,7 +307,7 @@
 
 <script src="/static/app.js"></script>
 <script>
-let me = null, devices = [], profiles = [], current = null, commandTypes = [];
+let me = null, devices = [], profiles = [], current = null, commandTypes = [], users = [], updates = null;
 const stateLabel = { queued: "Waiting for the Mac", sent: "With the Mac", acknowledged: "Done", error: "Failed",
   format_error: "Refused as malformed", not_now: "Mac said not now", cancelled: "Cancelled", expired: "Expired unanswered" };
 const can = p => hasPermission(me, p);
@@ -341,7 +375,7 @@ async function loadDevices() {
     <td data-sort="${escapeHtml(x.last_seen_at)}">${escapeHtml(when(x.last_seen_at))}</td>
     <td data-sort="${escapeHtml(x.identity_expires_at || "")}">${expiryPill(x)}</td>
     <td>${x.pending_commands ? escapeHtml(String(x.pending_commands)) : ""}</td>
-    <td>${x.enrolled ? '<span class="pill ok">Enrolled</span>' : '<span class="pill cancelled">Unenrolled</span>'}</td></tr>`).join("");
+    <td>${x.enrolled ? '<span class="pill ok">Enrolled</span>' : x.cut_off ? '<span class="pill bad">Cut off: enroll again</span>' : '<span class="pill cancelled">Unenrolled</span>'}</td></tr>`).join("");
   body.querySelectorAll(".dev-row").forEach(tr => {
     tr.addEventListener("click", () => openDevice(tr.dataset.udid));
     tr.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openDevice(tr.dataset.udid); } });
@@ -351,12 +385,13 @@ async function loadDevices() {
 async function openDevice(udid) {
   let d;
   try { d = (await api("GET", "/api/mdm/devices/" + encodeURIComponent(udid))).data; } catch (err) { showToast(err.message, "error"); return; }
-  current = d.device; commandTypes = d.command_types || [];
+  if (!current || current.udid !== d.device.udid) closeUpdateForm();
+  current = d.device; commandTypes = d.command_types || []; users = d.users || []; updates = d.updates;
   document.querySelectorAll(".dev-row").forEach(tr => tr.setAttribute("aria-selected", String(tr.dataset.udid === udid)));
   const dv = current, info = parseJSON(dv.device_info, {}), sec = parseJSON(dv.security_info, {});
   document.getElementById("dev-panel").hidden = false;
   document.getElementById("dev-title").textContent = dv.device_name || dv.udid;
-  document.getElementById("dev-sub").textContent = dv.enrolled ? `enrolled ${when(dv.enrolled_at)}` : "not enrolled";
+  document.getElementById("dev-sub").textContent = dv.enrolled ? `enrolled ${when(dv.enrolled_at)}` : dv.cut_off ? "cut off when the old MDM CA was retired; enroll it again" : "not enrolled";
   document.getElementById("dev-facts").innerHTML = [
     fact("Serial number", dv.serial_number), fact("Model", [dv.model_name, dv.model].filter(Boolean).join(" · ")),
     fact("macOS", [dv.os_version, dv.build_version && `(${dv.build_version})`].filter(Boolean).join(" ")),
@@ -367,20 +402,29 @@ async function openDevice(udid) {
     fact("Free space", info.AvailableDeviceCapacity != null && info.DeviceCapacity != null ? `${Number(info.AvailableDeviceCapacity).toFixed(0)} of ${Number(info.DeviceCapacity).toFixed(0)} GB` : null),
     fact("Device information", when(dv.device_info_at)),
     fact("Identity expires", dv.identity_expires_at ? fmtDate(dv.identity_expires_at) : null),
+    fact("Bootstrap token", bootstrapText(dv)),
   ].join("");
   renderRenew(d.commands || []);
   const fv = sec.FDE_Enabled, fw = (sec.FirewallSettings || {}).FirewallEnabled;
   document.getElementById("dev-security").innerHTML = dv.security_info_at ? `<h3>Security</h3><div class="facts">${[
     fact("FileVault", yesNo(fv)), fact("Firewall", yesNo(fw)),
     fact("Secure boot", (sec.SecureBoot || {}).SecureBootLevel), fact("Remote Desktop", yesNo(sec.RemoteDesktopEnabled)),
-    fact("Bootstrap token escrowed", yesNo(sec.BootstrapTokenAllowedForAuthentication === "allowed" ? true : sec.IsBootstrapTokenEscrowed)),
+    fact("Bootstrap token may authorise updates", sec.BootstrapTokenAllowedForAuthentication),
     fact("Reported", when(dv.security_info_at))].join("")}</div>` : "";
+  renderUpdates();
   renderSendForm();
   renderCommands(d.commands || []);
+  renderUsers();
   renderList("dev-apps", parseJSON(dv.apps, []), a => [a.Name, a.ShortVersion || a.Version, a.Identifier], ["Name", "Version", "Bundle ID"], dv.apps_at);
   renderList("dev-profiles", parseJSON(dv.profiles, []), p => [p.PayloadDisplayName, p.PayloadIdentifier, p.PayloadOrganization], ["Name", "Identifier", "Organization"], dv.profiles_at);
   document.getElementById("dev-delete-zone").hidden = !can("deploy.manage");
   document.getElementById("dev-panel").scrollIntoView({ block: "start", behavior: "smooth" });
+}
+
+function bootstrapText(dv) {
+  if (dv.bootstrap_token_since) return "held since " + fmtTime(dv.bootstrap_token_since);
+  if (!dv.enrolled) return "not held";
+  return dv.announces_bootstrap_token ? "not held; the Mac has not sent one" : "not held; enrolled before mustra kept them: renew its identity";
 }
 
 function parseJSON(v, dflt) { if (v == null) return dflt; if (typeof v === "object") return v; try { return JSON.parse(v); } catch (e) { return dflt; } }
@@ -398,8 +442,18 @@ function renderSendForm() {
   const box = document.getElementById("dev-send");
   box.hidden = !can("deploy.manage") || !current.enrolled;
   if (box.hidden) return;
-  const sel = document.getElementById("cmd-type");
-  sel.innerHTML = commandTypes.map(c => `<option value="${escapeHtml(c.request_type)}">${escapeHtml(c.label)}${c.destructive ? " (needs approval)" : ""}</option>`).join("");
+  const to = document.getElementById("cmd-to"), keep = to.value;
+  to.innerHTML = '<option value="">The Mac</option>' + users.map(u => `<option value="${escapeHtml(u.user_id)}">User ${escapeHtml(userName(u.user_id))}</option>`).join("");
+  if (users.some(u => u.user_id === keep)) to.value = keep;
+  document.getElementById("cmd-to-f").hidden = !users.length;
+  renderCommandTypes();
+}
+// Updates have their own section above, and a user takes profiles only.
+function renderCommandTypes() {
+  const user = document.getElementById("cmd-to").value, sel = document.getElementById("cmd-type"), keep = sel.value;
+  const types = commandTypes.filter(c => user ? c.user : !c.update);
+  sel.innerHTML = types.map(c => `<option value="${escapeHtml(c.request_type)}">${escapeHtml(c.label)}${c.destructive ? " (needs approval)" : ""}</option>`).join("");
+  if (types.some(c => c.request_type === keep)) sel.value = keep;
   document.getElementById("cmd-profile").innerHTML = '<option value="">—</option>' + profiles.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
   showCmdFields();
 }
@@ -422,10 +476,111 @@ function showCmdFields() {
   document.getElementById("cmd-note").textContent = notes[t] || "Asks the Mac; its answer appears here when it checks in.";
 }
 document.getElementById("cmd-type").addEventListener("change", showCmdFields);
+document.getElementById("cmd-to").addEventListener("change", renderCommandTypes);
+const userName = id => { const u = users.find(x => x.user_id === id); return (u && (u.short_name || u.long_name)) || id; };
+
+// --- macOS updates ---------------------------------------------------------
+const updateState = { waiting: ["wait", "Waiting for the Mac"], cancelled: ["cancelled", "Cancelled"], failed: ["bad", "Failed"], accepted: ["wait", "Accepted by the Mac"],
+  downloading: ["wait", "Downloading"], downloaded: ["wait", "Downloaded, not installed yet"], installing: ["wait", "Installing"], installed: ["ok", "Installed"],
+  gone: ["idle", "No longer offered"] };
+const updateAction = { DownloadOnly: "download only", NotifyOnly: "download and tell", InstallLater: "install later", InstallASAP: "install now", InstallForceRestart: "install, forced restart" };
+const actionNotes = {
+  DownloadOnly: "Nothing is installed and nobody is asked.",
+  NotifyOnly: "The person is told the update is ready and installs it when they like.",
+  InstallLater: "The person is asked to install it and may put it off. With a limit, macOS installs it when the limit is reached.",
+  InstallASAP: "The Mac downloads the update, installs it and shows a countdown before it restarts.",
+  InstallForceRestart: "The Mac downloads the update, installs it and restarts without asking. Unsaved work is lost.",
+};
+let chosenUpdate = null;
+function renderUpdates() {
+  const u = updates, may = can("deploy.manage") && current.enrolled;
+  const note = document.getElementById("upd-note"), needsToken = u.available.some(x => x.needs_bootstrap_token) && !current.bootstrap_token_since;
+  note.innerHTML = !u.supported ? `<div class="notebox">${escapeHtml(u.unsupported.charAt(0).toUpperCase() + u.unsupported.slice(1))}. See <a href="/help#apple-mdm">Help → Apple MDM</a> for what to do instead.</div>`
+    : needsToken ? '<div class="notebox">This Mac asks for a password before it installs updates, unless it can fetch its bootstrap token. mustra holds none for it.</div>' : "";
+  document.getElementById("upd-actions").hidden = !may || !u.supported;
+  document.getElementById("upd-available").innerHTML = !u.supported ? "" : !u.available_at ? '<p class="muted">The Mac has not listed its updates yet.</p>'
+    : `<p class="muted">${escapeHtml(`${u.available.length ? u.available.length + " available" : "No updates available"} · reported ${when(u.available_at)}`)}</p>` + (u.available.length ? `<div class="table-scroll rows-10"><table class="table-compact">
+      <thead><tr><th>Update</th><th>Version</th><th>Download</th><th>Restart</th><th></th></tr></thead><tbody>${u.available.map((x, i) => `<tr>
+        <td>${escapeHtml(x.name)}${x.major ? ' <span class="pill wait">Major upgrade</span>' : ""}</td><td>${escapeHtml(x.version || "—")}</td>
+        <td>${escapeHtml(x.download_bytes ? (x.download_bytes / 1e9).toFixed(2) + " GB" : "—")}</td><td>${x.restart_required ? "yes" : "no"}</td>
+        <td class="actions">${may ? `<button class="secondary tiny" data-update="${i}">Install…</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : "");
+  document.querySelectorAll("[data-update]").forEach(b => b.addEventListener("click", () => openUpdateForm(u.available[Number(b.dataset.update)])));
+  const extra = x => [x.state === "downloading" && `${x.percent}%`, x.detail, x.deferrals_left != null && `can be postponed ${x.deferrals_left} more times`,
+    x.next_install && "next attempt " + fmtTime(x.next_install), x.state === "gone" && "installed, or replaced by a newer one"].filter(Boolean).join(" · ");
+  document.getElementById("upd-requested").innerHTML = u.requested.length ? `<h4 class="u-mt-14">Sent updates</h4><div class="table-scroll rows-10"><table class="table-compact">
+    <thead><tr><th>Asked</th><th>Update</th><th>Action</th><th>By</th><th>State</th></tr></thead><tbody>${u.requested.map(x => {
+      const [cls, text] = updateState[x.state] || ["idle", x.state];
+      return `<tr><td>${escapeHtml(fmtTime(x.requested_at))}</td><td>${escapeHtml(x.name)}</td><td>${escapeHtml(updateAction[x.install_action] || x.install_action)}</td>
+        <td>${escapeHtml(x.requested_by)}</td><td class="u-ws-normal"><span class="pill ${escapeHtml(cls)}">${escapeHtml(text)}</span> <span class="muted">${escapeHtml(extra(x))}</span></td></tr>`;
+    }).join("")}</tbody></table></div>` : "";
+}
+function openUpdateForm(x) {
+  chosenUpdate = x;
+  document.getElementById("upd-form-title").textContent = x.name;
+  document.getElementById("upd-action").value = "";
+  document.getElementById("upd-defer").value = "";
+  document.getElementById("upd-send-status").textContent = "";
+  document.getElementById("upd-form").hidden = false;
+  showUpdateFields();
+  document.getElementById("upd-action").focus();
+}
+function closeUpdateForm() { chosenUpdate = null; document.getElementById("upd-form").hidden = true; }
+function showUpdateFields() {
+  const a = document.getElementById("upd-action").value;
+  document.getElementById("upd-defer-f").hidden = a !== "InstallLater" || !chosenUpdate || chosenUpdate.major || parseInt(current.os_version, 10) < 12;
+  document.getElementById("upd-action-note").textContent = actionNotes[a] || "";
+  document.getElementById("upd-send-status").textContent = "";
+}
+document.getElementById("upd-action").addEventListener("change", showUpdateFields);
+document.getElementById("upd-cancel").addEventListener("click", closeUpdateForm);
+const sendCommand = body => api("POST", `/api/mdm/devices/${encodeURIComponent(current.udid)}/commands`, body).then(r => r.data);
+async function askUpdates(kinds, done) {
+  const st = document.getElementById("upd-status"), udid = current.udid;
+  st.textContent = "sending…";
+  try {
+    for (const k of kinds) {
+      const d = await sendCommand({ request_type: k });
+      if (d.approval_required) { st.textContent = d.message; return; }
+    }
+    await openDevice(udid);
+    st.textContent = done;
+  } catch (err) { st.textContent = err.message; }
+}
+document.getElementById("upd-list").addEventListener("click", () => askUpdates(["OSUpdateStatus", "AvailableOSUpdates", "DeviceInformation"], "Asked. The list changes when the Mac answers."));
+document.getElementById("upd-scan").addEventListener("click", () => askUpdates(["ScheduleOSUpdateScan"], "The Mac searches in the background. Refresh the list in a few minutes."));
+document.getElementById("upd-send").addEventListener("click", async () => {
+  const st = document.getElementById("upd-send-status"), a = document.getElementById("upd-action").value, x = chosenUpdate, udid = current.udid;
+  if (!a) { st.textContent = "choose what the Mac should do first"; return; }
+  const body = { request_type: "ScheduleOSUpdate", product_key: x.product_key, install_action: a };
+  const n = document.getElementById("upd-defer").value;
+  if (n && !document.getElementById("upd-defer-f").hidden) body.max_user_deferrals = Number(n);
+  if (!confirm(`${x.name} on ${current.device_name || current.serial_number}?\n\n${actionNotes[a]}${a.startsWith("Install") && x.restart_required ? "\n\nThis update restarts the Mac." : ""}`)) return;
+  st.textContent = "sending…";
+  try {
+    const d = await sendCommand(body);
+    if (d.approval_required) { st.textContent = d.message; return; }
+    closeUpdateForm(); showToast(d.message || "Queued"); openDevice(udid); loadDevices();
+  } catch (err) { st.textContent = err.message; }
+});
+
+function renderUsers() {
+  const el = document.getElementById("dev-users");
+  if (!users.length) {
+    el.innerHTML = `<p class="muted">${current.announces_user_channel || !current.enrolled ? "No user has reported yet. macOS opens a channel for the local user who enrolled the Mac."
+      : "This Mac enrolled before mustra supported profiles for one user. macOS does not let that be added later: remove the enrollment profile and enroll it again."}</p>`;
+    return;
+  }
+  el.innerHTML = `<div class="table-scroll rows-10"><table class="table-compact"><thead><tr><th>User</th><th>Full name</th><th>Last check-in</th><th>Profiles</th></tr></thead><tbody>${users.map(u => {
+    const p = parseJSON(u.profiles, []);
+    return `<tr><td>${escapeHtml(u.short_name || u.user_id)}</td><td>${escapeHtml(u.long_name || "—")}</td><td>${escapeHtml(when(u.last_seen_at))}</td>
+      <td class="u-ws-normal">${escapeHtml(!u.profiles_at ? "Not reported yet" : p.length ? p.map(x => x.PayloadDisplayName || x.PayloadIdentifier).join(", ") : "none")}</td></tr>`;
+  }).join("")}</tbody></table></div>`;
+}
 
 document.getElementById("cmd-send").addEventListener("click", async () => {
   const t = document.getElementById("cmd-type").value, st = document.getElementById("cmd-status");
-  const body = { request_type: t };
+  const body = { request_type: t }, user = document.getElementById("cmd-to").value;
+  if (user) body.user_id = user;
   if (t === "InstallProfile" || t === "RemoveProfile") body.profile_id = document.getElementById("cmd-profile").value;
   if (t === "RemoveProfile") body.identifier = document.getElementById("cmd-ident").value.trim();
   if (t === "DeviceLock") { body.message = document.getElementById("cmd-msg").value; body.phone_number = document.getElementById("cmd-phone").value; }
@@ -447,7 +602,7 @@ function renderCommands(cmds) {
   const label = rt => rt === "RenewIdentity" ? "Renew identity" : (commandTypes.find(c => c.request_type === rt) || {}).label || rt;
   body.innerHTML = cmds.map(c => `<tr>
     <td data-sort="${escapeHtml(c.created_at)}">${escapeHtml(fmtTime(c.created_at))}</td>
-    <td>${escapeHtml(label(c.request_type))}${c.approval_id ? ' <span class="muted">approved</span>' : ""}</td>
+    <td>${escapeHtml(label(c.request_type))}${c.user_id ? ` <span class="muted">for ${escapeHtml(userName(c.user_id))}</span>` : ""}${c.approval_id ? ' <span class="muted">approved</span>' : ""}</td>
     <td>${escapeHtml(c.requested_by)}</td>
     <td><span class="pill ${escapeHtml(c.state)}">${escapeHtml(stateLabel[c.state] || c.state)}</span></td>
     <td>${escapeHtml(c.finished_at ? fmtAgo(c.finished_at) : "")}</td>
@@ -499,7 +654,8 @@ document.getElementById("dev-renew").addEventListener("click", async () => {
 // The server refuses anything else; this list only saves a pointless try.
 const BULK = [["DeviceInformation", "Device information"], ["SecurityInfo", "Security information"],
   ["InstalledApplicationList", "Installed applications"], ["ProfileList", "Installed profiles"],
-  ["InstallProfile", "Install a profile"], ["RemoveProfile", "Remove a profile"]];
+  ["InstallProfile", "Install a profile"], ["RemoveProfile", "Remove a profile"],
+  ["ScheduleOSUpdateScan", "Search for macOS updates"], ["AvailableOSUpdates", "Available macOS updates"], ["OSUpdateStatus", "macOS update progress"]];
 const bulkChosen = new Set();
 async function loadBulk() {
   document.getElementById("bulk-type").innerHTML = BULK.map(([v, l]) => `<option value="${escapeHtml(v)}">${escapeHtml(l)}</option>`).join("");
@@ -687,6 +843,10 @@ async function loadSetup() {
   document.getElementById("set-org").value = v.organization || "";
   document.getElementById("ca-info").innerHTML = certFacts(v.ca, "MDM CA");
   document.getElementById("ca-make").hidden = !!v.ca;
+  rotation = v.ca_rotation || null;
+  document.getElementById("ca-rotate").hidden = !v.ca || !!rotation;
+  document.getElementById("ca-retire").hidden = !rotation;
+  document.getElementById("ca-rotation").innerHTML = rotation ? renderRotation(rotation) : "";
   document.getElementById("sign-info").innerHTML = v.signing ? certFacts(v.signing, "signing identity") : '<p class="muted">Profiles are served unsigned.</p>';
   document.getElementById("csr-out").innerHTML = v.pending_csr ? `<p class="muted u-mt-8">A request is waiting for its certificate. Have it signed and uploaded at Apple, then paste the certificate below; the key stays here.</p>
     <pre class="result">${escapeHtml(v.pending_csr)}</pre>` : "";
@@ -694,6 +854,26 @@ async function loadSetup() {
   document.getElementById("set-readonly").hidden = v.can_change;
   document.querySelectorAll("#section-setup button").forEach(b => { b.disabled = !v.can_change; });
 }
+let rotation = null;
+const macs = n => `${n} Mac${n === 1 ? "" : "s"}`;
+function renderRotation(x) {
+  const more = x.remaining - x.macs.length;
+  return `<div class="notebox"><b>${escapeHtml(x.remaining ? `${macs(x.remaining)} still use${x.remaining === 1 ? "s" : ""} the old CA` : "No Mac uses the old CA any more")}</b>
+    <p class="muted">${escapeHtml(`Replaced ${x.rotated_at ? fmtTime(x.rotated_at) : ""}. mustra renews the Macs onto the new CA as they check in, and tries each again every 7 days.`)}</p>
+    ${x.unused_profiles ? `<p class="muted">${escapeHtml(`${x.unused_profiles} enrollment profile${x.unused_profiles === 1 ? " was" : "s were"} downloaded before the change and not installed.`)}</p>` : ""}
+    ${x.macs.length ? `<div class="table-scroll rows-10"><table class="table-compact"><thead><tr><th>Mac</th><th>Serial</th><th>Last check-in</th></tr></thead><tbody>${x.macs.map(m =>
+      `<tr><td><a href="/mdm?udid=${encodeURIComponent(m.udid)}#devices">${escapeHtml(m.device_name || m.udid)}</a></td><td class="mono">${escapeHtml(m.serial_number || "—")}</td><td>${escapeHtml(when(m.last_seen_at))}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    ${more > 0 ? `<p class="muted">and ${escapeHtml(String(more))} more</p>` : ""}</div>`;
+}
+document.getElementById("ca-rotate").addEventListener("click", () => {
+  if (confirm("Replace the MDM CA?\n\nNew identities come from the new CA at once. Enrolled Macs keep working and are moved over as they check in. The old CA stays trusted until you retire it.")) setupCall("ca-status", "POST", "/api/mdm/ca/rotate");
+});
+document.getElementById("ca-retire").addEventListener("click", () => {
+  if (!rotation) return;
+  const n = rotation.remaining;
+  const what = n ? `This cuts off ${macs(n)}: ${rotation.macs.slice(0, 5).map(m => m.device_name || m.serial_number || m.udid).join(", ")}${n > 5 ? " and others" : ""}. Each must have its enrollment profile removed and be enrolled again.` : "No enrolled Mac uses it any more.";
+  if (confirm(`Retire the old MDM CA?\n\n${what}${rotation.unused_profiles ? `\n\nEnrollment profiles downloaded before the change and not installed stop working (${rotation.unused_profiles}).` : ""}\n\nThis cannot be undone.`)) setupCall("ca-status", "POST", "/api/mdm/ca/retire", { cut_off: n });
+});
 async function setupCall(statusId, method, url, body) {
   const st = document.getElementById(statusId);
   st.textContent = "saving…";

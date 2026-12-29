@@ -814,6 +814,10 @@ ALTER TABLE vuln_details_cache ADD COLUMN IF NOT EXISTS fixed_versions JSONB NOT
 -- for details cached before this column: the scan fetches those again
 -- when an Ubuntu host needs them.
 ALTER TABLE vuln_details_cache ADD COLUMN IF NOT EXISTS ubuntu_priority TEXT;
+-- Which packages of which release an advisory of Red Hat, Rocky, AlmaLinux,
+-- SUSE or Wolfi is about, with the version that has the fix
+-- (store.VulnAffected).
+ALTER TABLE vuln_details_cache ADD COLUMN IF NOT EXISTS affected JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 -- Scan Management (Patches tab): named, reusable repo definitions an agent
 -- scopes its patch scan/apply to instead of whatever's natively configured
@@ -1890,6 +1894,9 @@ CREATE TABLE IF NOT EXISTS vuln_scan_status (
     actionable     INT NOT NULL DEFAULT 0,
     worst_severity TEXT NOT NULL DEFAULT ''
 );
+-- Why the endpoint's own packages were not, or not all, looked up: no source
+-- covers its distribution or release, say. '' when they were.
+ALTER TABLE vuln_scan_status ADD COLUMN IF NOT EXISTS unmatched TEXT NOT NULL DEFAULT '';
 
 -- Client configuration profiles: settings pushed to groups of agents, and
 -- the upgrade ring the agents belong to. Highest priority wins where an
@@ -3531,6 +3538,18 @@ CREATE INDEX IF NOT EXISTS idx_mdm_identities_udid ON mdm_identities (udid) WHER
 ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS renews TEXT NOT NULL DEFAULT '';
 ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS retire_at TIMESTAMPTZ;
 ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS base_url TEXT NOT NULL DEFAULT '';
+-- ca is the fingerprint of the CA that issued the identity ('' for one
+-- issued before it was recorded, until the CA is first rotated).
+-- bootstrap_token and user_channel say which server capabilities the
+-- enrollment profile carrying the identity announced: a Mac refuses an
+-- update that adds or removes the user channel, so a renewal repeats it.
+ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS ca TEXT NOT NULL DEFAULT '';
+ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS bootstrap_token BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE mdm_identities ADD COLUMN IF NOT EXISTS user_channel BOOLEAN NOT NULL DEFAULT false;
+-- The CA before the current one, trusted until somebody retires it. Its key
+-- is not kept: nothing is issued from it any more.
+ALTER TABLE mdm_config ADD COLUMN IF NOT EXISTS old_ca_cert_pem TEXT NOT NULL DEFAULT '';
+ALTER TABLE mdm_config ADD COLUMN IF NOT EXISTS ca_rotated_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS mdm_devices (
     udid             TEXT PRIMARY KEY,
@@ -3563,6 +3582,32 @@ CREATE TABLE IF NOT EXISTS mdm_devices (
     profiles_at      TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_mdm_devices_agent ON mdm_devices (agent_id) WHERE agent_id <> '';
+-- The bootstrap token the Mac escrowed, sealed by the vault, and what it
+-- last said about software updates.
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS bootstrap_token_sealed TEXT NOT NULL DEFAULT '';
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS bootstrap_token_at TIMESTAMPTZ;
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS os_updates JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS os_updates_at TIMESTAMPTZ;
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS os_update_status JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE mdm_devices ADD COLUMN IF NOT EXISTS os_update_status_at TIMESTAMPTZ;
+
+-- The macOS user channel: the local users a Mac opened one for, each with
+-- its own push credentials and profiles, kept apart from the Mac's own.
+CREATE TABLE IF NOT EXISTS mdm_users (
+    udid            TEXT NOT NULL REFERENCES mdm_devices(udid) ON DELETE CASCADE,
+    user_id         TEXT NOT NULL,
+    short_name      TEXT NOT NULL DEFAULT '',
+    long_name       TEXT NOT NULL DEFAULT '',
+    push_token      BYTEA NOT NULL,
+    push_magic      TEXT NOT NULL,
+    since           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_push_at    TIMESTAMPTZ,
+    last_push_error TEXT NOT NULL DEFAULT '',
+    profiles        JSONB NOT NULL DEFAULT '[]',
+    profiles_at     TIMESTAMPTZ,
+    PRIMARY KEY (udid, user_id)
+);
 
 -- The per-device command queue. state: queued | sent | acknowledged | error
 -- | format_error | not_now | cancelled | expired (internal/mdm/queue.go).
@@ -3592,6 +3637,8 @@ CREATE INDEX IF NOT EXISTS idx_mdm_commands_udid ON mdm_commands (udid, created_
 CREATE INDEX IF NOT EXISTS idx_mdm_commands_pending ON mdm_commands (udid, created_at) WHERE state IN ('queued', 'sent', 'not_now');
 -- Which version of a library profile an InstallProfile carried.
 ALTER TABLE mdm_commands ADD COLUMN IF NOT EXISTS profile_sha256 TEXT NOT NULL DEFAULT '';
+-- The user whose channel the command goes to; '' for the Mac itself.
+ALTER TABLE mdm_commands ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT '';
 
 -- The profile library: configuration profiles InstallProfile sends. A
 -- profile can hold Wi-Fi passwords and certificates, so reading one takes
@@ -3961,12 +4008,28 @@ CREATE TABLE IF NOT EXISTS container_image_vulnerabilities (
     suppressed_reason TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (content_id, ecosystem, package_name, package_version, vuln_id)
 );
+ALTER TABLE container_image_vulnerabilities ADD COLUMN IF NOT EXISTS fixed_version TEXT NOT NULL DEFAULT '';
+-- Why the distribution's packages were not, or not all, looked up.
+ALTER TABLE container_image_contents ADD COLUMN IF NOT EXISTS unmatched_reason TEXT NOT NULL DEFAULT '';
+-- What has been announced about images, as vuln_alerts is for endpoints. The
+-- key is one of an image's names or its ID (internal/server/image_alerts.go).
+-- A row without a vuln_id says that the image is known, and tier_rank then
+-- whether its packages could all be looked up.
+CREATE TABLE IF NOT EXISTS image_vuln_alerts (
+    image_key TEXT NOT NULL,
+    vuln_id   TEXT NOT NULL,
+    tier_rank INT NOT NULL,
+    last_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (image_key, vuln_id)
+);
+CREATE INDEX IF NOT EXISTS idx_image_vuln_alerts_last_seen ON image_vuln_alerts (last_seen);
 
 -- Where a vulnerability finding came from: '' for an installed OS package
 -- (installed_apps), 'sbom' for a component the SBOM scan found inside
 -- installed software. Added after agent_vulnerabilities shipped.
 ALTER TABLE agent_vulnerabilities ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT '';
 ALTER TABLE agent_vulnerabilities ADD COLUMN IF NOT EXISTS ecosystem TEXT NOT NULL DEFAULT '';
+ALTER TABLE agent_vulnerabilities ADD COLUMN IF NOT EXISTS fixed_version TEXT NOT NULL DEFAULT '';
 -- Forensic evidence pulled off an endpoint (internal/server/evidence_api.go).
 -- The record outlives the file: deleting or expiring evidence removes the
 -- bytes and keeps who asked, why, what arrived with what hash, and every

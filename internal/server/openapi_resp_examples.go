@@ -1649,7 +1649,14 @@ const (
 // its main one, Resp.
 // Apple MDM: build-mac-02 enrolled, with the push certificate and CA set up.
 const (
-	mdmSettingsExample = `{
+	mdmSettingsExample = `{` + mdmSettingsFields + `}`
+	mdmRotatingExample = `{` + mdmSettingsFields + `,
+		"ca_rotation": {"old": {"subject": "CN=Example Corp MDM device identity CA,O=Example Corp", "issuer": "CN=Example Corp MDM device identity CA,O=Example Corp",
+			"serial": "1b7d3f9a5c2e40d8b6a4c1f3e9d7b5a2", "not_before": "2025-02-10T09:20:00Z", "not_after": "2035-02-10T09:20:00Z", "days_left": 2999,
+			"fingerprint": "7c9e0b2d4f6a8c1e3b5d7f9a0c2e4b6d8f1a3c5e7b9d0f2a4c6e8b1d3f5a7c9e"},
+			"rotated_at": "2026-11-24T10:02:11Z", "remaining": 1, "macs": [{"udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E", "device_name": "build-mac-02",
+			"serial_number": "C02ZK1EXMD6R", "last_seen_at": "2026-11-24T09:58:40Z"}], "unused_profiles": 0}}`
+	mdmSettingsFields = `
 		"enabled": true, "ready": true, "active": true, "missing": [],
 		"organization": "Example Corp",
 		"checkin_url": "https://console.example.com/mdm/checkin",
@@ -1663,14 +1670,14 @@ const (
 			"serial": "3f9a1c7e2b40d5e8a6c4b2f1e9d7c5a3", "not_before": "2026-02-10T09:20:00Z", "not_after": "2036-02-10T09:20:00Z", "days_left": 3364,
 			"fingerprint": "1a3c5e7b9d0f2a4c6e8b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c2e4b6d8f1a3c"},
 		"devices": 1,
-		"can_change": true
-	}`
+		"can_change": true`
 
 	mdmDeviceFields = `"udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E", "serial_number": "C02ZK1EXMD6R", "model": "Mac14,2",
 		"model_name": "MacBook Air", "product_name": "Mac14,2", "os_version": "15.1", "build_version": "24B83", "device_name": "build-mac-02",
 		"has_push_token": true, "agent_id": "agt-a5f17ac9d34a0b8dd362373426b5497f", "enrolled": true,
 		"enrolled_at": "2026-10-02T11:04:19Z", "last_seen_at": "2026-10-20T08:12:44Z", "last_push_at": "2026-10-20T08:12:40Z",
-		"identity_expires_at": "2027-11-03T10:04:19Z"`
+		"identity_expires_at": "2027-11-03T10:04:19Z", "bootstrap_token_since": "2026-10-02T11:09:52Z",
+		"announces_bootstrap_token": true, "announces_user_channel": true, "cut_off": false`
 
 	mdmCommandExample = `{"uuid": "9F2C4A6E-1B3D-4F5A-8C7E-0D2B4F6A8C1E", "udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E",
 		"request_type": "DeviceInformation", "params": {}, "has_pin": false, "state": "queued", "deliveries": 0,
@@ -2403,6 +2410,7 @@ var respExamples = map[string]string{
 	// Abridged: a CycloneDX 1.5 document. format=spdx answers SPDX 2.3.
 	"GET /api/agents/{id}/sbom/export": sbomCycloneDXExample,
 	"GET /api/sbom/export":             sbomCycloneDXExample,
+	// libexample1 is in an image, not on docker-01 itself.
 	"GET /api/sbom/components": `{
 		"summary": {
 			"endpoints": 42,
@@ -2426,7 +2434,14 @@ var respExamples = map[string]string{
 				"vulns": 4
 			}
 		],
-		"more": false
+		"more": false,
+		"image_components": [
+			{"distribution": "debian", "name": "libexample1", "version": "2.1-3", "vulns": 1, "image_ids": [41]}
+		],
+		"images": [
+			{"id": 41, "image_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "names": ["ghcr.io/example/billing:2.3"], "endpoints": [{"agent_id": "agent-7f3a", "hostname": "docker-01", "online": true, "engine": "docker", "containers": ["billing-web"]}], "os": "Debian GNU/Linux 12 (bookworm)", "packages": 88, "components": 214, "coverage": "complete", "notes": [], "severities": {"critical": 0, "high": 1, "medium": 0, "low": 0, "unknown": 0}, "suppressed": 1, "read_at": "2026-12-20T03:10:00Z", "matched_at": "2026-12-20T06:00:00Z"}
+		],
+		"more_image_components": false
 	}`,
 	"GET /api/sbom/components/{id}/endpoints": `{
 		"component": {
@@ -2475,6 +2490,22 @@ var respExamples = map[string]string{
 		],
 		"packages": [{"name": "libexample1", "version": "2.1-3", "source": "example", "source_version": "2.1-3"}],
 		"components": [{"ecosystem": "npm", "name": "example-parser", "version": "1.4.0", "path": "/app/node_modules/example-parser/package.json"}]
+	}`,
+	"GET /api/containers/images/{id}/sbom/export": `{
+		"bomFormat": "CycloneDX",
+		"specVersion": "1.5",
+		"serialNumber": "urn:uuid:5c1f7c0e-8a53-4d4e-9a0b-2f6f0f2f7a11",
+		"version": 1,
+		"metadata": {
+			"timestamp": "2026-12-20T08:45:00Z",
+			"tools": {"components": [{"type": "application", "name": "mustra", "version": "1.17.0"}]},
+			"component": {"type": "container", "bom-ref": "endpoint", "name": "ghcr.io/example/billing:2.3", "version": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+				"properties": [{"name": "mustra:coverage", "value": "complete"}, {"name": "mustra:platform", "value": "Debian GNU/Linux 12 (bookworm)"}, {"name": "mustra:image_name", "value": "ghcr.io/example/billing:2.3"}]}
+		},
+		"components": [
+			{"type": "library", "bom-ref": "os-package-0", "name": "libexample1", "version": "2.1-3", "purl": "pkg:deb/debian/libexample1@2.1-3?distro=debian-12", "properties": [{"name": "mustra:source", "value": "container image"}]}
+		],
+		"dependencies": [{"ref": "endpoint", "dependsOn": ["os-package-0"]}]
 	}`,
 	"GET /api/containers/registries": `{
 		"registries": [
@@ -4700,6 +4731,8 @@ var respExamples = map[string]string{
 	"PUT /api/mdm/settings":            mdmSettingsExample,
 	"POST /api/mdm/push-certificate":   mdmSettingsExample,
 	"POST /api/mdm/ca":                 mdmSettingsExample,
+	"POST /api/mdm/ca/rotate":          mdmRotatingExample,
+	"POST /api/mdm/ca/retire":          mdmSettingsExample,
 	"PUT /api/mdm/signing-identity":    mdmSettingsExample,
 	"DELETE /api/mdm/signing-identity": mdmSettingsExample,
 	"POST /api/mdm/push-csr":           `{"csr_pem": "-----BEGIN CERTIFICATE REQUEST-----\nMIICrzCCAZcCAQAwajEaMBgGA1UEAwwRRXhhbXBsZSBNRE0gcHVzaDEUMBIGA1UE…\n-----END CERTIFICATE REQUEST-----\n"}`,
@@ -4712,8 +4745,15 @@ var respExamples = map[string]string{
 		"device_info": {"DeviceName": "build-mac-02", "OSVersion": "15.1", "SerialNumber": "C02ZK1EXMD6R", "IsSupervised": false},
 		"device_info_at": "2026-10-20T08:12:45Z"},
 		"commands": [` + mdmCommandExample + `],
-		"command_types": [{"request_type": "DeviceInformation", "label": "Device information", "destructive": false, "needs_pin": false, "query": true, "bulk": true},
-			{"request_type": "EraseDevice", "label": "Erase", "destructive": true, "needs_pin": true, "query": false, "bulk": false}]}`,
+		"command_types": [{"request_type": "DeviceInformation", "label": "Device information", "destructive": false, "needs_pin": false, "query": true, "bulk": true, "user": false, "update": false},
+			{"request_type": "EraseDevice", "label": "Erase", "destructive": true, "needs_pin": true, "query": false, "bulk": false, "user": false, "update": false}],
+		"updates": {"supported": true, "available": [{"product_key": "MSU_UPDATE_24C101_patch_15.2_minor", "name": "macOS Sequoia 15.2", "version": "15.2",
+			"build": "24C101", "download_bytes": 3221225472, "restart_required": true, "critical": false, "major": false, "macos": true, "needs_bootstrap_token": true}],
+			"available_at": "2026-10-20T08:12:50Z",
+			"requested": [{"command_uuid": "5C7E9A1B-3D4F-4B6A-9C8D-1E2F3A4B5C6D", "product_key": "MSU_UPDATE_24C101_patch_15.2_minor", "name": "macOS Sequoia 15.2",
+				"version": "15.2", "install_action": "InstallLater", "requested_by": "alice", "requested_at": "2026-10-20T08:14:02Z", "state": "downloading", "percent": 42}]},
+		"users": [{"user_id": "4F1E2D3C-5B6A-4798-8A9B-0C1D2E3F4A5B", "short_name": "jdoe", "long_name": "Jane Doe", "since": "2026-10-02T11:04:31Z",
+			"last_seen_at": "2026-10-20T08:12:47Z"}]}`,
 	"POST /api/mdm/devices/{id}/commands":                  `{"command": ` + mdmCommandExample + `, "message": "Queued; the Mac has been asked to check in."}`,
 	"POST /api/mdm/devices/{id}/commands/{command}/cancel": `{"cancelled": true}`,
 	"DELETE /api/mdm/devices/{id}":                         `{"deleted": true}`,
@@ -6509,7 +6549,10 @@ var respExamples = map[string]string{
 		"agents": [
 			{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "os": "linux", "site": "dc-east", "vuln_count": 7, "critical_count": 1, "high_count": 2}
 		],
-		"suppressed": 212
+		"suppressed": 212,
+		"unmatched": [
+			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "reason": "Its installed programs are not matched: only the packages of Linux distributions are, and the libraries inside applications."}
+		]
 	}`,
 	"POST /api/risk/criticality": `{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "level": "critical"}`,
 	"GET /api/risk/exploitability": `{
@@ -6556,12 +6599,12 @@ var respExamples = map[string]string{
 		]
 	}`,
 	"POST /api/risk/intel/refresh": exploitIntelFeedsExample,
-	// The scanner covers Debian, Ubuntu and Alpine packages, so a Windows
+	// The scanner covers the packages of Linux distributions, so a Windows
 	// laptop is never scanned.
 	"GET /api/risk/levels": `{
 		"counts": {"critical": 3, "high": 8, "low": 3, "medium": 12, "no vulnerabilities": 4, "not scanned": 12},
 		"endpoints": [
-			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "os": "windows", "platform": "Microsoft Windows 11 Pro", "level": "not scanned", "reason": "platform not covered by the scanner (Debian, Ubuntu and Alpine packages only)", "supported": false, "findings": 0, "actionable": 0},
+			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "os": "windows", "platform": "Microsoft Windows 11 Pro", "level": "not scanned", "reason": "platform not covered by the scanner (Linux distribution packages only)", "supported": false, "findings": 0, "actionable": 0},
 			{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "os": "linux", "platform": "ubuntu", "level": "critical", "supported": true, "scanned_at": "2026-10-20T06:00:09Z", "findings": 31, "actionable": 7, "os_release": "Ubuntu 24.04", "os_end_of_life": "2029-05-31"},
 			{"agent_id": "agt-0c6e2a8f4b1d47e3a9c5d7f1b3e8a2c4", "hostname": "build-02", "os": "linux", "platform": "ubuntu", "level": "high", "reason": "Ubuntu 25.10 reached end of life on 2026-07-01: its vulnerabilities will not be fixed for this release. Upgrade the OS release.", "supported": true, "scanned_at": "2026-10-20T06:00:09Z", "findings": 460, "actionable": 460, "os_release": "Ubuntu 25.10", "os_end_of_life": "2026-07-01", "os_unsupported": true}
 		],

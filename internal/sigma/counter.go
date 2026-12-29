@@ -41,10 +41,15 @@ const (
 	// that was away for less still continues its count.
 	idleGroup = 24 * time.Hour
 	clockSkew = 5 * time.Minute
+	// temporalSlack is how long at least an event is kept for others that
+	// come late: those of a temporal rule come from different recorders,
+	// each with its own delay.
+	temporalSlack = 15 * time.Minute
 )
 
 type counted struct {
 	count  Count
+	rule   *Rule
 	sum    [sha256.Size]byte // of the rule's source
 	groups map[[16]byte]*group
 	n      int // entries in all groups
@@ -52,7 +57,8 @@ type counted struct {
 	swept  time.Time
 }
 
-// group is one endpoint and set of "by" values. E is sorted by At.
+// group is one endpoint and set of "by" values. E is sorted by At, and
+// of a temporal rule by Part among events of one time.
 type group struct {
 	E     []entry
 	Floor int64 // events up to here have been dropped, or are too old
@@ -65,6 +71,7 @@ type entry struct {
 	Key  uint64 // which event, or which value
 	N    int32  // how many alike the event stands for
 	Used bool   // part of a count already reported
+	Part uint8  // which rule of a temporal correlation it matched
 }
 
 // NewCounter returns an empty Counter.
@@ -88,7 +95,7 @@ func (c *Counter) SetRules(rules map[string]*Rule) {
 			next[id] = old
 			continue
 		}
-		next[id] = &counted{count: *r.Count, sum: sum, groups: map[[16]byte]*group{}, dirty: true}
+		next[id] = &counted{count: *r.Count, rule: r, sum: sum, groups: map[[16]byte]*group{}, dirty: true}
 	}
 	c.rules = next
 	c.total = 0
@@ -99,12 +106,25 @@ func (c *Counter) SetRules(rules map[string]*Rule) {
 
 // Hit is a count that was reached.
 type Hit struct {
-	// Count is how many events, or different values, were in the window.
+	// Count is how many events, different values or, for a temporal
+	// correlation, different rules were in the window.
 	Count int
 	// First and Last are the times of the first and last of them.
 	First, Last time.Time
+	// By are the values of Count.By that the events share.
+	By []string
+	// Rules says when each rule of a temporal correlation matched, first
+	// to last.
+	Rules []RuleTime
 
 	group *group
+	also  *Hit // in another group, by the same event
+}
+
+// RuleTime is when a rule matched.
+type RuleTime struct {
+	Rule string    `json:"rule"`
+	At   time.Time `json:"at"`
 }
 
 // Add counts an event that the rule matches, and returns a Hit if that makes
@@ -132,7 +152,68 @@ func (c *Counter) Add(id, endpoint string, ev Event, at time.Time, n int) *Hit {
 		e.Key = eventKey(ev, e.At)
 	}
 	r.dirty = true
-	gk := groupKey(endpoint, r.count.By, ev)
+	if len(r.count.Rules) > 0 {
+		return c.addTemporal(r, endpoint, ev, e, now)
+	}
+	part := 0
+	if r.count.aliases != nil {
+		part = max(slices.IndexFunc(r.rule.Parts(), func(p *Rule) bool { return p.Match(ev) }), 0)
+	}
+	by := r.count.values(part, ev)
+	hit := c.addTo(r, groupKey(endpoint, by), now, e)
+	if hit != nil {
+		hit.By = by
+	}
+	return hit
+}
+
+// addTemporal adds an event once for each rule of the correlation that it
+// matches. With aliases these can be in different groups, and it can then
+// complete more than one; that is one Hit all the same.
+func (c *Counter) addTemporal(r *counted, endpoint string, ev Event, e entry, now time.Time) *Hit {
+	e.N = 1
+	type target struct {
+		by      []string
+		entries []entry
+	}
+	groups := map[[16]byte]*target{}
+	var order [][16]byte
+	for i, p := range r.rule.Parts() {
+		if !p.Match(ev) {
+			continue
+		}
+		by := r.count.values(i, ev)
+		if slices.Contains(by, "") {
+			continue // two events that both lack a value have nothing in common
+		}
+		k := groupKey(endpoint, by)
+		if groups[k] == nil {
+			groups[k] = &target{by: by}
+			order = append(order, k)
+		}
+		e.Part = uint8(i)
+		groups[k].entries = append(groups[k].entries, e)
+	}
+	var first, last *Hit
+	for _, k := range order {
+		h := c.addTo(r, k, now, groups[k].entries...)
+		if h == nil {
+			continue
+		}
+		h.By = groups[k].by
+		if first == nil {
+			first = h
+		} else {
+			last.also = h
+		}
+		last = h
+	}
+	return first
+}
+
+// addTo adds entries of one time to a group.
+func (c *Counter) addTo(r *counted, gk [16]byte, now time.Time, es ...entry) *Hit {
+	at := es[0].At
 	g := r.groups[gk]
 	if g == nil {
 		g = &group{Floor: -1 << 62}
@@ -140,23 +221,40 @@ func (c *Counter) Add(id, endpoint string, ev Event, at time.Time, n int) *Hit {
 	}
 	g.Seen = now.UnixMicro()
 	// A clock that was set back would leave everything after it too old.
-	if ahead := now.Add(clockSkew).UnixMicro(); len(g.E) > 0 && g.E[len(g.E)-1].At > ahead && e.At <= g.Floor {
+	if ahead := now.Add(clockSkew).UnixMicro(); len(g.E) > 0 && g.E[len(g.E)-1].At > ahead && at <= g.Floor {
 		c.cut(r, g, len(g.E))
 		g.Floor = -1 << 62
 	}
-	if e.At <= g.Floor {
+	if at <= g.Floor {
 		return nil
 	}
-	c.insert(r, g, e)
+	for _, e := range es {
+		c.insert(r, g, e)
+	}
 
 	// Twice the window is kept, so that an event that comes late still finds
 	// the ones it belongs with.
 	window := r.count.Window.Microseconds()
-	if oldest := g.E[len(g.E)-1].At - 2*window; oldest > g.Floor {
+	keep := 2 * window
+	if len(r.count.Rules) > 0 {
+		keep = window + max(window, temporalSlack.Microseconds())
+	}
+	if oldest := g.E[len(g.E)-1].At - keep; oldest > g.Floor {
 		c.cut(r, g, sort.Search(len(g.E), func(i int) bool { return g.E[i].At > oldest }))
 		g.Floor = oldest
 	}
-	hit := g.reached(e.At, window, r.count.Min)
+	var hit *Hit
+	switch {
+	case r.count.Ordered:
+		hit = g.inOrder(at, window, r.count.Rules)
+	case len(r.count.Rules) > 0:
+		hit = g.together(at, window, r.count.Min, r.count.Rules)
+	default:
+		hit = g.reached(at, window, r.count.Min)
+	}
+	if len(g.E) > c.maxGroup && len(r.count.Rules) > 0 {
+		c.thin(r, g)
+	}
 	if len(g.E) > c.maxGroup {
 		drop := len(g.E) - c.maxGroup/2
 		for drop < len(g.E) && g.E[drop].At == g.E[drop-1].At {
@@ -167,6 +265,26 @@ func (c *Counter) Add(id, endpoint string, ev Event, at time.Time, n int) *Hit {
 	}
 	c.bound(r, g, now)
 	return hit
+}
+
+// thin keeps the first and the last of many events in a row that matched the
+// same rule: those between make no difference to which rules are near each
+// other, and must not push out the one event of another rule.
+func (c *Counter) thin(r *counted, g *group) {
+	before := len(g.E)
+	kept := g.E[:0:0]
+	for i, e := range g.E {
+		if i > 0 && i+1 < len(g.E) {
+			a, b := g.E[i-1], g.E[i+1]
+			if a.Part == e.Part && b.Part == e.Part && a.Used == e.Used && b.Used == e.Used {
+				continue
+			}
+		}
+		kept = append(kept, e)
+	}
+	g.E = kept
+	r.n -= before - len(kept)
+	c.total -= before - len(kept)
 }
 
 // insert puts e in its place, unless it is there already.
@@ -180,8 +298,10 @@ func (c *Counter) insert(r *counted, g *group, e entry) {
 			c.remove(r, g, i)
 		}
 	}
-	i := sort.Search(len(g.E), func(i int) bool { return g.E[i].At >= e.At })
-	for ; i < len(g.E) && g.E[i].At == e.At; i++ {
+	i := sort.Search(len(g.E), func(i int) bool {
+		return g.E[i].At > e.At || g.E[i].At == e.At && g.E[i].Part >= e.Part
+	})
+	for ; i < len(g.E) && g.E[i].At == e.At && g.E[i].Part == e.Part; i++ {
 		if g.E[i].Key == e.Key {
 			return
 		}
@@ -238,14 +358,125 @@ func (g *group) reached(t, window int64, need int) *Hit {
 	return nil
 }
 
+// together looks for a window with the event at t in it that has events of
+// need different rules.
+func (g *group) together(t, window int64, need int, rules []string) *Hit {
+	lo := sort.Search(len(g.E), func(i int) bool { return g.E[i].At >= t-window })
+	var seen [maxParts]int
+	different := 0
+	for hi := lo; hi < len(g.E) && g.E[hi].At <= t+window; hi++ {
+		if g.E[hi].Used {
+			continue
+		}
+		if seen[g.E[hi].Part]++; seen[g.E[hi].Part] == 1 {
+			different++
+		}
+		for g.E[hi].At-g.E[lo].At > window {
+			if !g.E[lo].Used {
+				if seen[g.E[lo].Part]--; seen[g.E[lo].Part] == 0 {
+					different--
+				}
+			}
+			lo++
+		}
+		if different < need || g.E[hi].At < t {
+			continue
+		}
+		var last [maxParts]int64
+		var parts []int
+		first := g.E[hi].At
+		for i := hi; i >= lo; i-- {
+			if e := g.E[i]; !e.Used {
+				if !slices.Contains(parts, int(e.Part)) {
+					parts, last[e.Part] = append(parts, int(e.Part)), e.At
+				}
+				first = e.At
+			}
+		}
+		slices.Reverse(parts)
+		return g.use(first, g.E[hi].At, last[:], parts, rules)
+	}
+	return nil
+}
+
+// step is how far a sequence of rules has got: the times of its events, up
+// to the rule it is kept for, and which event was the last.
+type step struct {
+	at  [maxParts]int64
+	key uint64
+	ok  bool
+}
+
+// inOrder looks for different events that matched the rules one after
+// another within the window, the event at t among them. Events of the same
+// time can be in either order.
+func (g *group) inOrder(t, window int64, rules []string) *Hit {
+	// For each rule, the sequence up to it that started last. The second is
+	// the best that ends in another event: one event can match two rules,
+	// but not be two steps in a row.
+	var best, other [maxParts]step
+	end := len(rules) - 1
+	for i := sort.Search(len(g.E), func(i int) bool { return g.E[i].At >= t-window }); i < len(g.E) && g.E[i].At <= t+window; i++ {
+		e := g.E[i]
+		if e.Used {
+			continue
+		}
+		p := int(e.Part)
+		next := step{key: e.Key, ok: true}
+		if p > 0 {
+			from := &best[p-1]
+			if from.key == e.Key {
+				from = &other[p-1]
+			}
+			if !from.ok {
+				continue
+			}
+			next.at = from.at
+		}
+		next.at[p] = e.At
+		if p == end && e.At >= t && e.At-next.at[0] <= window {
+			parts := make([]int, len(rules))
+			for i := range parts {
+				parts[i] = i
+			}
+			return g.use(next.at[0], e.At, next.at[:], parts, rules)
+		}
+		switch {
+		case !best[p].ok || best[p].key == e.Key:
+			best[p] = next
+		case next.at[0] >= best[p].at[0]:
+			best[p], other[p] = next, best[p]
+		case !other[p].ok || next.at[0] >= other[p].at[0]:
+			other[p] = next
+		}
+	}
+	return nil
+}
+
+// use marks what lies between two times as reported.
+func (g *group) use(first, last int64, at []int64, parts []int, rules []string) *Hit {
+	h := &Hit{Count: len(parts), group: g, First: time.UnixMicro(first).UTC(), Last: time.UnixMicro(last).UTC()}
+	for _, p := range parts {
+		h.Rules = append(h.Rules, RuleTime{Rule: rules[p], At: time.UnixMicro(at[p]).UTC()})
+	}
+	for i := range g.E {
+		if g.E[i].At >= first && g.E[i].At <= last {
+			g.E[i].Used = true
+		}
+	}
+	return h
+}
+
 // Undo takes a Hit back that could not be recorded: when the event that
 // completed it is delivered again, it is reached again.
 func (c *Counter) Undo(h *Hit) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for i := range h.group.E {
-		if at := h.group.E[i].At; at >= h.First.UnixMicro() && at <= h.Last.UnixMicro() {
-			h.group.E[i].Used = false
+	for ; h != nil; h = h.also {
+		for i := range h.group.E {
+			if at := h.group.E[i].At; at >= h.First.UnixMicro() && at <= h.Last.UnixMicro() {
+				h.group.E[i].Used = false
+			}
 		}
 	}
 }
@@ -359,7 +590,12 @@ func (c *Counter) Restore(id string, data []byte) error {
 	}
 	c.total -= r.n
 	r.groups, r.n, r.dirty = s.Groups, 0, false
-	for _, g := range r.groups {
+	parts := uint8(max(len(r.count.Rules), 1))
+	for k, g := range r.groups {
+		if slices.ContainsFunc(g.E, func(e entry) bool { return e.Part >= parts }) {
+			delete(r.groups, k) // not written by this code; Part is an index
+			continue
+		}
 		r.n += len(g.E)
 	}
 	c.total += r.n
@@ -388,11 +624,11 @@ func eventKey(ev Event, at int64) uint64 {
 }
 
 // groupKey ignores case, as matching does.
-func groupKey(endpoint string, by []string, ev Event) (k [16]byte) {
+func groupKey(endpoint string, by []string) (k [16]byte) {
 	var b strings.Builder
 	b.WriteString(endpoint)
-	for _, f := range by {
-		v := strings.ToLower(ev.Fields[f])
+	for _, v := range by {
+		v = strings.ToLower(v)
 		fmt.Fprintf(&b, "\x00%d\x00%s", len(v), v)
 	}
 	sum := sha256.Sum256([]byte(b.String()))

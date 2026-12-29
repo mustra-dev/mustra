@@ -766,7 +766,7 @@ function renderDevices() {
       <td><span class="os-pill" title="${escapeHtml(a.os)}">${escapeHtml(osDisplay(a))}</span></td>
       <td>${escapeHtml(a.site)}</td>
       <td data-sort="${escapeHtml(a.patch_count == null || (a.check_error && !a.collected_at) ? -1 : a.patch_count)}">${escapeHtml(a.patch_count == null || (a.check_error && !a.collected_at) ? "unknown" : a.patch_count)}${a.check_error
-        ? ` <span class="sev-pill security" title="${escapeHtml(`Last check failed${a.check_failing_since ? ` (failing since ${fmtDate(a.check_failing_since)})` : ""}: ${a.check_error}`)}">check failing</span>` : ""}</td>
+        ? ` <span class="sev-pill security" title="${escapeHtml(`Last check failed${a.check_failing_since ? ` (failing since ${fmtDate(a.check_failing_since)})` : ""}: ${a.check_error}`)}">check failing</span>` : ""}${holdPills(a)}</td>
       <td data-sort="${escapeHtml(hotpatchState(a))}">${hotpatchCell(a)}</td>
       <td data-sort="${escapeHtml(a.collected_at || "")}">${a.collected_at ? fmtAgo(a.collected_at) : "never"}${a.check_error && a.check_failing_since ? `<div class="hint">failing since ${escapeHtml(fmtAgo(a.check_failing_since))}</div>` : ""}</td>
       <td>${a.patching ? patchingBadge(a) : a.apply_elsewhere && a.patch_count > 0 ? `<button disabled title="${escapeHtml(a.apply_elsewhere)}">Update in Home Assistant</button>` : canApply && a.patch_count > 0 ? `<button class="primary apply-btn" data-idx="${i}">Apply patches</button>` : ""}</td>
@@ -781,6 +781,12 @@ function renderDevices() {
   syncDevicesBulkRow();
   const dt = initDataTable(body.closest("table"), { storageKey: "patches-devices" });
   if (dt) dt.refresh();
+}
+
+// Windows versions Microsoft holds the device back from: they are not
+// offered to it, so nothing else on the page would say why.
+function holdPills(a) {
+  return (a.holds || []).map(h => ` <span class="sev-pill warn" title="${escapeHtml(`Microsoft does not offer Windows ${h.version} to this device because of a known problem${(h.ids || []).length ? ` (safeguard ID ${h.ids.join(", ")})` : ""}. It lifts the hold when the problem is fixed; the Windows release health page lists them.`)}">held from ${escapeHtml(h.version)}</span>`).join("");
 }
 
 // Hotpatch standing from the hotpatch sensor (Windows agents that report
