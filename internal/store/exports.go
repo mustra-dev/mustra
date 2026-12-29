@@ -43,19 +43,22 @@ type ExportConfig struct {
 	Cursor          string `json:"cursor,omitempty" api:"readonly"`
 	// CursorSeen is the IDs of the rows already sent close behind Cursor,
 	// so one that appears there late is still exported, and only once.
-	CursorSeen   []string   `json:"-"`
-	LastRunAt    *time.Time `json:"last_run_at,omitempty" api:"readonly"`
-	LastRowCount int        `json:"last_row_count" api:"readonly"`
-	LastError    string     `json:"last_error,omitempty" api:"readonly"`
-	CreatedAt    time.Time  `json:"created_at" api:"readonly"`
-	CreatedBy    string     `json:"created_by" api:"readonly"`
+	CursorSeen []string `json:"-"`
+	// OpenRuns is the runs sent before they had ended, by ID, with the status
+	// that was sent, so how they ended is sent too.
+	OpenRuns     map[string]string `json:"-"`
+	LastRunAt    *time.Time        `json:"last_run_at,omitempty" api:"readonly"`
+	LastRowCount int               `json:"last_row_count" api:"readonly"`
+	LastError    string            `json:"last_error,omitempty" api:"readonly"`
+	CreatedAt    time.Time         `json:"created_at" api:"readonly"`
+	CreatedBy    string            `json:"created_by" api:"readonly"`
 }
 
 // sealedHeadersKey marks a headers column holding the sealed form.
 const sealedHeadersKey = "$sealed"
 
 const exportColumns = `id, name, source, saved_question_id, format, destination, target,
-       webhook_style, headers, interval_minutes, enabled, cursor, cursor_seen, last_run_at,
+       webhook_style, headers, interval_minutes, enabled, cursor, cursor_seen, open_runs, last_run_at,
        last_row_count, last_error, created_at, created_by`
 
 func scanExport(row pgx.Row) (*ExportConfig, error) {
@@ -63,7 +66,7 @@ func scanExport(row pgx.Row) (*ExportConfig, error) {
 	var headers []byte
 	if err := row.Scan(&c.ID, &c.Name, &c.Source, &c.SavedQuestionID, &c.Format,
 		&c.Destination, &c.Target, &c.WebhookStyle, &headers, &c.IntervalMinutes,
-		&c.Enabled, &c.Cursor, &c.CursorSeen, &c.LastRunAt, &c.LastRowCount, &c.LastError,
+		&c.Enabled, &c.Cursor, &c.CursorSeen, &c.OpenRuns, &c.LastRunAt, &c.LastRowCount, &c.LastError,
 		&c.CreatedAt, &c.CreatedBy); err != nil {
 		return nil, err
 	}
@@ -133,7 +136,8 @@ ON CONFLICT (id) DO UPDATE SET
   interval_minutes = EXCLUDED.interval_minutes, enabled = EXCLUDED.enabled,
   -- How far one source was sent says nothing about another.
   cursor = CASE WHEN export_configs.source = EXCLUDED.source THEN export_configs.cursor ELSE '' END,
-  cursor_seen = CASE WHEN export_configs.source = EXCLUDED.source THEN export_configs.cursor_seen ELSE '{}' END
+  cursor_seen = CASE WHEN export_configs.source = EXCLUDED.source THEN export_configs.cursor_seen ELSE '{}' END,
+  open_runs = CASE WHEN export_configs.source = EXCLUDED.source THEN export_configs.open_runs ELSE '{}' END
 RETURNING ` + exportColumns
 	out, err := scanExport(s.pool.QueryRow(ctx, q, c.ID, c.Name, c.Source, c.SavedQuestionID,
 		c.Format, c.Destination, c.Target, c.WebhookStyle, headers, c.IntervalMinutes,
@@ -161,8 +165,11 @@ UPDATE export_configs SET last_run_at = now(), last_row_count = $2, last_error =
 	return err
 }
 
-func (s *Store) SetExportCursor(ctx context.Context, id, cursor string, seen []string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE export_configs SET cursor = $2, cursor_seen = $3 WHERE id = $1`, id, cursor, seen)
+func (s *Store) SetExportCursor(ctx context.Context, id, cursor string, seen []string, openRuns map[string]string) error {
+	if openRuns == nil {
+		openRuns = map[string]string{}
+	}
+	_, err := s.pool.Exec(ctx, `UPDATE export_configs SET cursor = $2, cursor_seen = $3, open_runs = $4 WHERE id = $1`, id, cursor, seen, openRuns)
 	return err
 }
 

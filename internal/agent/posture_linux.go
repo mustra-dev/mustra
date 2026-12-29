@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,42 +65,24 @@ func collectPosturePlatform(ctx context.Context) proto.SecurityPosture {
 				}
 			}
 		}
-		// The root filesystem may sit on LVM over LUKS; then the crypt
-		// row carries no mountpoint and "/" is on a child. Walk parents.
 		if !p.OSVolumeEncrypted && p.EncryptionEngine == "luks" {
-			if out, err := run("lsblk", "-rno", "TYPE,MOUNTPOINT,PKNAME,NAME"); err == nil {
-				crypt := map[string]bool{}
-				parent := map[string]string{}
-				rootDev := ""
-				sc := bufio.NewScanner(bytes.NewReader([]byte(out)))
-				for sc.Scan() {
-					f := strings.Fields(sc.Text())
-					if len(f) < 4 {
-						// mountpoint blank collapses the field count; re-split by position
-						parts := strings.Split(sc.Text(), " ")
-						if len(parts) == 4 {
-							f = parts
-						} else {
-							continue
-						}
-					}
-					typ, mount, pk, name := f[0], f[1], f[2], f[3]
-					if typ == "crypt" {
-						crypt[name] = true
-					}
-					parent[name] = pk
-					if mount == "/" {
-						rootDev = name
-					}
-				}
-				for d := rootDev; d != "" && !p.OSVolumeEncrypted; d = parent[d] {
-					if crypt[d] {
-						p.OSVolumeEncrypted = true
-					}
-				}
-			}
+			p.OSVolumeEncrypted = rootOnCrypt(run)
 		}
 		p.Volumes = vols
 	}
 	return p
+}
+
+// rootOnCrypt says whether the root filesystem lies on an encrypted device,
+// directly or further down. lsblk's own mount column does not tell: on LVM
+// over LUKS "/" is on a child of the encrypted device, and of a btrfs with
+// several subvolumes it names only one mount, often /home.
+func rootOnCrypt(run func(name string, args ...string) (string, error)) bool {
+	source, err := run("findmnt", "-nvo", "SOURCE", "/")
+	if source = strings.TrimSpace(source); err != nil || !strings.HasPrefix(source, "/dev/") {
+		return false
+	}
+	// -s lists the device and everything under it.
+	types, err := run("lsblk", "-nsro", "TYPE", source)
+	return err == nil && slices.Contains(strings.Fields(types), "crypt")
 }

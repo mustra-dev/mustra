@@ -63,6 +63,14 @@ func aptPresent() bool {
 	return err == nil && info.Size() > 0
 }
 
+// inEnglish has a command write its messages in English, for output that is
+// read here: a service runs in the language of the system. Only the messages:
+// what the command installs keeps the system's character set.
+func inEnglish(cmd *exec.Cmd) *exec.Cmd {
+	cmd.Env = append(cmd.Environ(), "LANGUAGE=", "LC_ALL=", "LC_MESSAGES=C")
+	return cmd
+}
+
 // collectPatchesLinux tries apt (Debian/Ubuntu) first, then dnf/yum
 // (Fedora/RHEL/derivatives) — whichever package manager is actually
 // present, same pattern as collectAppsLinux.
@@ -139,13 +147,13 @@ func collectPatchesAPT(ctx context.Context, repos []string) ([]proto.PatchInfo, 
 		}
 		defer os.Remove(sourceFile)
 		scopeArgs := []string{"-o", "Dir::Etc::sourcelist=" + sourceFile, "-o", "Dir::Etc::sourceparts=/dev/null"}
-		update := exec.CommandContext(ctx, "apt-get", append([]string{"update"}, scopeArgs...)...)
+		update := inEnglish(exec.CommandContext(ctx, "apt-get", append([]string{"update"}, scopeArgs...)...))
 		if out, err := update.CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("scoped apt-get update: %w: %s", err, out)
 		}
 		args = append(args, scopeArgs...)
 	}
-	out, err := exec.CommandContext(ctx, "apt", args...).Output()
+	out, err := inEnglish(exec.CommandContext(ctx, "apt", args...)).Output()
 	if err != nil {
 		return nil, fmt.Errorf("apt list --upgradable: %w", err)
 	}
@@ -203,7 +211,7 @@ func collectPatchesDNF(ctx context.Context, mgr string, repos []string) ([]proto
 	// check-update exits 100 when updates ARE available (not an error) and
 	// 0 when the system is fully up to date — only a genuine non-{0,100}
 	// exit is a real failure.
-	out, err := exec.CommandContext(ctx, mgr, args...).Output()
+	out, err := inEnglish(exec.CommandContext(ctx, mgr, args...)).Output()
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() != 100 {
 			return nil, fmt.Errorf("%s check-update: %w", mgr, err)
@@ -448,7 +456,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 	step := func(stage string, cmd func() *exec.Cmd) error {
 		report(stage, "", res.Attempts)
 		out, err := runWithLockRetry(ctx, stage, report, &res.Attempts, func() (string, error) {
-			c := cmd()
+			c := inEnglish(cmd())
 			c.Env = append(c.Environ(), "DEBIAN_FRONTEND=noninteractive")
 			o, e := c.CombinedOutput()
 			return string(o), e

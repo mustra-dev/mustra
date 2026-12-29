@@ -15,11 +15,13 @@ import (
 // filter shape a SCIM client typically sends when checking "does this
 // user/group already exist" before creating one.
 
-// CreateSCIMUser inserts a user provisioned by an IdP over SCIM.
+// CreateSCIMUser inserts a user provisioned by an IdP over SCIM. externalId
+// is optional in SCIM: a missing one is stored as NULL, because external IDs
+// are unique and a second user without one would be refused.
 func (s *Store) CreateSCIMUser(ctx context.Context, id, externalID, username, email, displayName string, active bool) (*User, error) {
 	const q = `
 INSERT INTO users (id, username, email, display_name, source, external_id, active, updated_at)
-VALUES ($1, $2, $3, $4, 'scim', $5, $6, now())
+VALUES ($1, $2, $3, $4, 'scim', NULLIF($5, ''), $6, now())
 RETURNING ` + userColumns
 	row := s.pool.QueryRow(ctx, q, id, username, email, displayName, externalID, active)
 	u, err := scanUser(row)
@@ -86,48 +88,36 @@ func (s *Store) FindUserByExternalID(ctx context.Context, externalID string) (*U
 	return u, nil
 }
 
-// ListUsers returns a page of users, optionally filtered to an exact
-// username match (the only SCIM filter shape implemented — see
-// docs/ROADMAP.md for the full SCIM filter grammar).
-func (s *Store) ListUsers(ctx context.Context, usernameEquals string, startIndex, count int) ([]User, int, error) {
-	var (
-		rows pgx.Rows
-		err  error
-	)
-	if usernameEquals != "" {
-		total, terr := s.countUsers(ctx, usernameEquals)
-		if terr != nil {
-			return nil, 0, terr
-		}
-		rows, err = s.pool.Query(ctx, `SELECT `+userColumns+` FROM users WHERE username = $1 AND source = 'scim' ORDER BY username LIMIT $2 OFFSET $3`, usernameEquals, count, startIndex)
-		if err != nil {
-			return nil, 0, fmt.Errorf("list users filtered: %w", err)
-		}
-		return scanUsers(rows, total)
-	}
-	total, terr := s.countUsers(ctx, "")
-	if terr != nil {
-		return nil, 0, terr
-	}
-	rows, err = s.pool.Query(ctx, `SELECT `+userColumns+` FROM users WHERE source = 'scim' ORDER BY username LIMIT $1 OFFSET $2`, count, startIndex)
+// FindUserByUsernameFold returns the account with this name, whatever its
+// letter case: userName has none in SCIM (RFC 7643, 4.1.1). The account
+// spelled exactly this way comes first.
+func (s *Store) FindUserByUsernameFold(ctx context.Context, username string) (*User, error) {
+	row := s.pool.QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE lower(username) = lower($1)
+ORDER BY username <> $1, created_at LIMIT 1`, username)
+	u, err := scanUser(row)
 	if err != nil {
-		return nil, 0, fmt.Errorf("list users: %w", err)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("find user by name: %w", err)
 	}
-	return scanUsers(rows, total)
+	return u, nil
 }
 
-func (s *Store) countUsers(ctx context.Context, usernameEquals string) (int, error) {
-	var n int
-	var err error
-	if usernameEquals != "" {
-		err = s.pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE username = $1 AND source = 'scim'`, usernameEquals).Scan(&n)
-	} else {
-		err = s.pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE source = 'scim'`).Scan(&n)
+// ListSCIMUsers returns a page of the users SCIM manages and how many there
+// are. attr is "userName", "externalId" or empty for all of them.
+func (s *Store) ListSCIMUsers(ctx context.Context, attr, value string, offset, count int) ([]User, int, error) {
+	const where = ` FROM users WHERE source = 'scim'
+AND ($1 <> 'userName' OR lower(username) = lower($2)) AND ($1 <> 'externalId' OR external_id = $2)`
+	var total int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*)`+where, attr, value).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count scim users: %w", err)
 	}
+	rows, err := s.pool.Query(ctx, `SELECT `+userColumns+where+` ORDER BY username LIMIT $3 OFFSET $4`, attr, value, count, offset)
 	if err != nil {
-		return 0, fmt.Errorf("count users: %w", err)
+		return nil, 0, fmt.Errorf("list scim users: %w", err)
 	}
-	return n, nil
+	return scanUsers(rows, total)
 }
 
 func scanUsers(rows pgx.Rows, total int) ([]User, int, error) {
@@ -184,7 +174,7 @@ func (s *Store) MarkGroupSCIMManaged(ctx context.Context, id string) error {
 }
 
 func (s *Store) CreateGroup(ctx context.Context, id, externalID, displayName string) (*Group, error) {
-	const q = `INSERT INTO groups (id, display_name, external_id, updated_at) VALUES ($1, $2, $3, now()) RETURNING ` + groupColumns
+	const q = `INSERT INTO groups (id, display_name, external_id, updated_at) VALUES ($1, $2, NULLIF($3, ''), now()) RETURNING ` + groupColumns
 	row := s.pool.QueryRow(ctx, q, id, displayName, externalID)
 	g, err := scanGroup(row)
 	if err != nil {
@@ -224,25 +214,25 @@ func (s *Store) FindGroupByExternalID(ctx context.Context, externalID string) (*
 }
 
 // ListGroups returns a page of groups, optionally filtered to an exact
-// displayName match.
+// displayName match, and how many there are.
 func (s *Store) ListGroups(ctx context.Context, displayNameEquals string, startIndex, count int) ([]Group, int, error) {
+	return s.listGroups(ctx, `($1 = '' OR display_name = $1)`, []any{displayNameEquals}, startIndex, count)
+}
+
+// ListSCIMGroups is ListGroups for the groups SCIM manages alone. attr is
+// "displayName", "externalId" or empty for all of them.
+func (s *Store) ListSCIMGroups(ctx context.Context, attr, value string, offset, count int) ([]Group, int, error) {
+	return s.listGroups(ctx, `scim_managed AND ($1 <> 'displayName' OR lower(display_name) = lower($2)) AND ($1 <> 'externalId' OR external_id = $2)`,
+		[]any{attr, value}, offset, count)
+}
+
+func (s *Store) listGroups(ctx context.Context, where string, args []any, offset, count int) ([]Group, int, error) {
 	var total int
-	var err error
-	if displayNameEquals != "" {
-		err = s.pool.QueryRow(ctx, `SELECT count(*) FROM groups WHERE display_name = $1`, displayNameEquals).Scan(&total)
-	} else {
-		err = s.pool.QueryRow(ctx, `SELECT count(*) FROM groups`).Scan(&total)
-	}
-	if err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM groups WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count groups: %w", err)
 	}
-
-	var rows pgx.Rows
-	if displayNameEquals != "" {
-		rows, err = s.pool.Query(ctx, `SELECT `+groupColumns+` FROM groups WHERE display_name = $1 ORDER BY display_name LIMIT $2 OFFSET $3`, displayNameEquals, count, startIndex)
-	} else {
-		rows, err = s.pool.Query(ctx, `SELECT `+groupColumns+` FROM groups ORDER BY display_name LIMIT $1 OFFSET $2`, count, startIndex)
-	}
+	page := fmt.Sprintf(` ORDER BY display_name, id LIMIT $%d OFFSET $%d`, len(args)+1, len(args)+2)
+	rows, err := s.pool.Query(ctx, `SELECT `+groupColumns+` FROM groups WHERE `+where+page, append(args, count, offset)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list groups: %w", err)
 	}

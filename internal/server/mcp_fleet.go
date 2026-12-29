@@ -639,7 +639,9 @@ func (s *Server) mcpListDeployments(ctx context.Context, raw json.RawMessage) (a
 	if args.Active {
 		src = list.Active
 	}
-	out := mcpDeploymentList{Deployments: []deploymentSummary{}}
+	// The route stops at a number of runs. A caller told that this is all of
+	// them would conclude that an older one never ran.
+	out := mcpDeploymentList{Deployments: []deploymentSummary{}, Truncated: len(list.Deployments) >= deploymentListRuns}
 	for _, d := range src {
 		if args.Status != "" && d.Status != args.Status || args.Category != "" && d.Category != args.Category {
 			continue
@@ -780,7 +782,8 @@ func (s *Server) mcpListNotifications(ctx context.Context, raw json.RawMessage) 
 	if e := s.mcpGet(ctx, "/api/notifications", nil, &n); e != nil {
 		return s.mcpRouteFailure("list_notifications", e)
 	}
-	out := mcpNotifications{Notifications: []store.Notification{}, Unread: n.Unread}
+	// As with deployments: older ones exist when the route's list is full.
+	out := mcpNotifications{Notifications: []store.Notification{}, Unread: n.Unread, Truncated: len(n.Notifications) >= notificationListRows}
 	for _, it := range n.Notifications {
 		if args.UnreadOnly && it.Read {
 			continue

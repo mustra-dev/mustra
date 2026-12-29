@@ -351,48 +351,26 @@ func (s *Server) handleSBOMSearch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	vulnerable, err := s.store.SBOMVulnerableComponents(ctx)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	// Vulnerable first, then most widely installed: the order an operator
+	// works through them.
+	search := store.SBOMSearch{Name: q.Get("q"), Ecosystem: eco, AgentIDs: targets, OnlyVulnerable: onlyVulnerable, VulnerableFirst: true, Limit: limit + 1}
+	if len(constraint) > 0 {
+		search.Version = constraint.matches
 	}
-	// The version filter and the vulnerable filter run here, so the
-	// database is asked for enough identities to fill the page after them.
-	fetch := limit + 1
-	if len(constraint) > 0 || onlyVulnerable {
-		fetch = 50_000
-	}
-	found, err := s.store.SearchSBOMComponents(ctx, store.SBOMSearch{Name: q.Get("q"), Ecosystem: eco, AgentIDs: targets, Limit: fetch})
+	found, err := s.store.SearchSBOMComponents(ctx, search)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	resp := sbomSearchResponse{Summary: summary, Components: []sbomComponentSummaryView{},
 		ImageComponents: []sbomImageComponentView{}, Images: []containerImageRow{}}
-	for _, c := range found {
-		if len(constraint) > 0 && !constraint.matches(c.Version) {
-			continue
-		}
-		n := vulnerable[c.Ecosystem+"\x00"+c.Name+"\x00"+c.Version]
-		if onlyVulnerable && n == 0 {
-			continue
-		}
-		if len(resp.Components) == limit {
-			resp.More = true
-			break
-		}
-		resp.Components = append(resp.Components, sbomComponentSummaryView{ID: c.ID, Ecosystem: c.Ecosystem, Name: c.Name,
-			Version: c.Version, PURL: c.PURL, License: c.License, Endpoints: c.Endpoints, Places: c.Places, Vulns: n})
+	if len(found) > limit {
+		found, resp.More = found[:limit], true
 	}
-	// Vulnerable first, then most widely installed: the order an operator
-	// works through them.
-	sort.SliceStable(resp.Components, func(i, j int) bool {
-		a, b := resp.Components[i], resp.Components[j]
-		if (a.Vulns > 0) != (b.Vulns > 0) {
-			return a.Vulns > 0
-		}
-		return a.Endpoints > b.Endpoints
-	})
+	for _, c := range found {
+		resp.Components = append(resp.Components, sbomComponentSummaryView{ID: c.ID, Ecosystem: c.Ecosystem, Name: c.Name,
+			Version: c.Version, PURL: c.PURL, License: c.License, Endpoints: c.Endpoints, Places: c.Places, Vulns: c.Vulns})
+	}
 	if err := s.searchImageComponents(ctx, &resp, store.SBOMSearch{Name: q.Get("q"), Ecosystem: eco, AgentIDs: targets, Limit: limit}, constraint, onlyVulnerable); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

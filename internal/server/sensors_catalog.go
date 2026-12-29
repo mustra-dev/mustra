@@ -277,7 +277,7 @@ func sensorCatalog() []sensorDoc {
 			Returns: "name, domain, sid, kind, source, via",
 			Mechanism: []sensorMechanism{
 				{OS: "windows", How: "NetLocalGroupGetMembers on BUILTIN\\Administrators (found by its SID, since the name is localised), in the agent's own process: each member's SID, whether it is a user or a group, and whether it is builtin, local or from the domain. On a domain controller the same call returns the domain's Administrators group."},
-				{OS: "linux", How: "uid 0 accounts in /etc/passwd; members of the sudo, wheel and admin groups (including by primary group); user and %group grants at the start of lines in /etc/sudoers and /etc/sudoers.d. The command list after a grant is not interpreted."},
+				{OS: "linux", How: "uid 0 accounts in /etc/passwd; members of the sudo, wheel and admin groups (including by primary group); user and %group grants in /etc/sudoers and the files of /etc/sudoers.d that sudo reads, with User_Alias names replaced by their members. The command list after a grant is not interpreted."},
 				{OS: "darwin", How: "dscl's GroupMembership and NestedGroups of /Groups/admin, plus root."},
 			},
 			Interval: "the agent's sensor interval (15 minutes by default)",
@@ -292,7 +292,7 @@ func sensorCatalog() []sensorDoc {
 			Returns: "firewall_engine, firewall_enabled, firewall_profiles, encryption_engine, os_volume_encrypted, volumes, antivirus_engine, antivirus_enabled, antivirus_realtime, antivirus_signature_age_hours, antivirus_tamper_protected, antivirus_cloud_level, app_control_engine, app_control_mode, app_control_collections, remote_shadow (Windows: mode, source, firewall_rule, service, ready, reason)",
 			Mechanism: []sensorMechanism{
 				{OS: "windows", How: "One PowerShell pass over the same APIs the typed Enforce policies check: Get-NetFirewallProfile, Get-BitLockerVolume (with the recovery passwords, which the server encrypts and strips before the snapshot is stored), Get-MpComputerStatus and Get-MpPreference, and Get-AppLockerPolicy -Local. Remote shadowing reads the Shadow value from the Terminal Services policy key (or the RDP-Tcp default), whether the Remote Desktop rule for RdpSa.exe is enabled, and whether TermService runs; the Jump menu uses it to say shadowing is off before anyone tries. Each probe is isolated, so a missing module blanks only its own section."},
-				{OS: "linux", How: "ufw status, firewall-cmd --state, an nftables ruleset with hooks, or iptables policy — whichever front end is installed; LUKS from the lsblk device tree, walking parents so LVM-over-LUKS roots count. No antimalware or application-control model: reported as none, not off."},
+				{OS: "linux", How: "ufw status, firewall-cmd --state, an nftables ruleset with hooks, or iptables policy — whichever front end is installed; LUKS from the lsblk device tree; the OS volume counts as encrypted when any device under the one findmnt names for / is encrypted, so LVM or btrfs subvolumes over LUKS count. No antimalware or application-control model: reported as none, not off."},
 				{OS: "darwin", How: "socketfilterfw --getglobalstate and fdesetup status. XProtect is reported as always-on antimalware; there is no AppLocker equivalent."},
 			},
 			Interval: "the agent's sensor interval (15 minutes by default)",

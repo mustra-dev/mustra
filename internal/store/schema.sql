@@ -909,6 +909,8 @@ CREATE TABLE IF NOT EXISTS export_configs (
 -- The rows already sent close behind the cursor, so one that commits late
 -- is still exported, and only once.
 ALTER TABLE export_configs ADD COLUMN IF NOT EXISTS cursor_seen TEXT[] NOT NULL DEFAULT '{}';
+-- The runs sent before they had ended, by ID, with the status that was sent.
+ALTER TABLE export_configs ADD COLUMN IF NOT EXISTS open_runs JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 -- One detected difference between consecutive snapshots of a watched file.
 -- Detection happens on the server rather than the endpoint on purpose: an

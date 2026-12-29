@@ -10,24 +10,22 @@ import (
 )
 
 func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
-	attr, value, hasFilter := parseEqFilter(r.URL.Query().Get("filter"))
-	nameFilter := ""
-	if hasFilter && attr == "displayName" {
-		nameFilter = value
+	attr, value, ok := parseEqFilter(r.URL.Query().Get("filter"), "displayName", "externalId")
+	if !ok {
+		writeError(w, http.StatusBadRequest, `unsupported filter: use displayName eq "..." or externalId eq "..."`)
+		return
 	}
 	startIndex, count := paginationParams(r)
 
-	groups, total, err := s.store.ListGroups(r.Context(), nameFilter, startIndex-1, count)
+	groups, total, err := s.store.ListSCIMGroups(r.Context(), attr, value, startIndex-1, count)
 	if err != nil {
 		s.logger.Error("scim list groups failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	resources := make([]any, 0, len(groups))
-	for _, g := range groups {
-		if g.SCIMManaged {
-			resources = append(resources, groupToResource(g))
-		}
+	resources := make([]any, len(groups))
+	for i, g := range groups {
+		resources[i] = groupToResource(g)
 	}
 	writeJSON(w, http.StatusOK, listResponse{
 		Schemas: []string{schemaListResponse}, TotalResults: total, StartIndex: startIndex, ItemsPerPage: len(resources), Resources: resources,

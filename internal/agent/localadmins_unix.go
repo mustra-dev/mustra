@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"context"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -20,11 +19,10 @@ import (
 // foothold would read too, and it does not require sudo itself to run —
 // except that sudoers is root-readable only, which the agent is.
 //
-// It is deliberately not a sudoers parser. A user or %group at the start of
-// a grant line is recorded as holding sudo; the command list after it is
-// not interpreted, because "can run one command as root" is still a lead
+// Of sudoers only who is granted something is read (sudoers.go). The command
+// list is not interpreted, because "can run one command as root" is still a lead
 // worth showing and the alternative was silently dropping grants the
-// parser did not understand.
+// reader did not understand.
 func collectLocalAdmins(ctx context.Context) ([]proto.LocalAdmin, error) {
 	var rows []proto.LocalAdmin
 	seen := map[string]bool{}
@@ -85,52 +83,10 @@ func collectLocalAdmins(ctx context.Context) ([]proto.LocalAdmin, error) {
 		}
 	}
 
-	// sudoers grants. Lines look like "alex ALL=(ALL:ALL) ALL" or
-	// "%admins ALL=(ALL) NOPASSWD: ALL"; Defaults, comments, includes and
-	// aliases are skipped.
 	// FreeBSD's sudo is a package, so its files are under /usr/local.
-	var files []string
 	for _, base := range []string{"/etc/sudoers", "/usr/local/etc/sudoers"} {
-		files = append(files, base)
-		if extra, err := filepath.Glob(base + ".d/*"); err == nil {
-			files = append(files, extra...)
-		}
-	}
-	for _, path := range files {
-		f, err := os.Open(path)
-		if err != nil {
-			continue
-		}
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "Defaults") ||
-				strings.HasPrefix(line, "@include") || strings.HasPrefix(line, "Cmnd_Alias") ||
-				strings.HasPrefix(line, "User_Alias") || strings.HasPrefix(line, "Host_Alias") ||
-				strings.HasPrefix(line, "Runas_Alias") {
-				continue
-			}
-			fields := strings.Fields(line)
-			if len(fields) < 2 || !strings.Contains(line, "=") {
-				continue
-			}
-			who := fields[0]
-			via := "sudoers"
-			if strings.HasSuffix(filepath.Dir(path), "/sudoers.d") {
-				via = "sudoers.d/" + filepath.Base(path)
-			}
-			switch {
-			case strings.HasPrefix(who, "%"):
-				add(strings.TrimPrefix(who, "%"), "group", via)
-			case strings.HasPrefix(who, "+") || strings.HasPrefix(who, "#"):
-				// netgroups and numeric uids: not something this resolves
-			default:
-				add(who, "user", via)
-			}
-		}
-		f.Close()
-		if ctx.Err() != nil {
-			return rows, ctx.Err()
+		for _, g := range sudoersGrants(base) {
+			add(g.name, g.kind, g.via)
 		}
 	}
 	if rows == nil {

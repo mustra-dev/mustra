@@ -53,8 +53,11 @@ type listDeploymentsResponse struct {
 	Inactive    []deploymentSummary `json:"inactive"`
 }
 
+// deploymentListRuns is how many of the newest runs the list holds.
+const deploymentListRuns = 200
+
 func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
-	runs, err := s.store.ListPatchJobRuns(r.Context(), 200)
+	runs, err := s.store.ListPatchJobRuns(r.Context(), deploymentListRuns)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

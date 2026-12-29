@@ -137,6 +137,16 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 		if err != nil {
 			return nil, nil, err
 		}
+		runs = slices.DeleteFunc(runs, func(r store.PatchJobRun) bool { return !cursor.take(r.ID, r.StartedAt) })
+		for id := range cfg.OpenRuns {
+			run, err := s.store.GetPatchJobRun(ctx, id)
+			if err != nil {
+				return nil, nil, err
+			}
+			if run != nil {
+				runs = append(runs, *run)
+			}
+		}
 		ids := make([]string, 0, len(runs))
 		for _, r := range runs {
 			ids = append(ids, r.ID)
@@ -145,16 +155,21 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 		if err != nil {
 			return nil, nil, err
 		}
+		staged, err := s.store.OpenSoftwareRolloutRuns(ctx, ids)
+		if err != nil {
+			return nil, nil, err
+		}
 		rows := []map[string]any{}
 		for _, run := range runs {
-			if !cursor.take(run.ID, run.StartedAt) {
+			status := stagedRunStatus(deploymentStatus(run, counts[run.ID]), staged[run.ID])
+			if !cursor.report(run.ID, run.StartedAt, status, cfg.OpenRuns) {
 				continue
 			}
 			rows = append(rows, map[string]any{
 				"id": run.ID, "what": run.ScheduleName, "target": run.TargetDesc,
 				"devices": run.AgentCount, "by": run.TriggeredBy,
 				"started_at": run.StartedAt.UTC().Format(time.RFC3339Nano),
-				"status":     deploymentStatus(run, counts[run.ID]),
+				"status":     status,
 				"outcomes":   counts[run.ID],
 			})
 		}
@@ -275,9 +290,19 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 		if err != nil {
 			return nil, nil, err
 		}
+		runs = slices.DeleteFunc(runs, func(r store.PlaybookRun) bool { return !cursor.take(r.ID, r.StartedAt) })
+		for id := range cfg.OpenRuns {
+			run, err := s.store.GetPlaybookRun(ctx, id)
+			if err != nil {
+				return nil, nil, err
+			}
+			if run != nil {
+				runs = append(runs, *run)
+			}
+		}
 		rows := make([]map[string]any, 0, len(runs))
 		for _, run := range runs {
-			if !cursor.take(run.ID, run.StartedAt) {
+			if !cursor.report(run.ID, run.StartedAt, run.Status, cfg.OpenRuns) {
 				continue
 			}
 			rows = append(rows, map[string]any{
@@ -299,16 +324,12 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 			// Cutting it off would answer "do we have it" with a wrong no.
 			return nil, nil, fmt.Errorf("the fleet has over %d software components, too many for one list; ask a saved query about the ones you need", maxComponentRows-1)
 		}
-		vulnerable, err := s.store.SBOMVulnerableComponents(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
 		rows := make([]map[string]any, 0, len(found))
 		for _, c := range found {
 			rows = append(rows, map[string]any{
 				"name": c.Name, "version": c.Version, "ecosystem": c.Ecosystem, "license": c.License, "purl": c.PURL,
 				"endpoints": c.Endpoints, "places": c.Places,
-				"vulnerabilities": vulnerable[c.Ecosystem+"\x00"+c.Name+"\x00"+c.Version],
+				"vulnerabilities": c.Vulns,
 			})
 		}
 		return rows, nil, nil
@@ -342,6 +363,32 @@ type exportCursor struct {
 	newest time.Time
 	sent   map[string]bool // nil for a cursor stored before IDs were kept
 	rows   map[string]time.Time
+	// open is the runs sent, now or before, that had not ended, with the
+	// status that was sent.
+	open map[string]string
+}
+
+// openRunStatuses are the statuses a deployment or playbook run moves on from.
+// A stalled one can still end: its endpoint may only have been off.
+var openRunStatuses = map[string]bool{"running": true, "downloading": true, "installing": true, "verifying": true, "waiting": true,
+	"halted": true, "pending restart": true, "awaiting_approval": true, "stalled": true}
+
+// openRunWindow is how long after its start a run's end is waited for.
+const openRunWindow = 30 * 24 * time.Hour
+
+// report says whether to send a run that is new, or that was sent before it had
+// ended (sent holds the status it had then). The latter is sent once more when
+// it has ended or stalled, not for each stage in between.
+func (c *exportCursor) report(id string, started time.Time, status string, sent map[string]string) bool {
+	before, again := sent[id]
+	send := !again || status != before && (!openRunStatuses[status] || status == "stalled")
+	if openRunStatuses[status] && time.Since(started) < openRunWindow {
+		if send {
+			before = status
+		}
+		c.open[id] = before
+	}
+	return send
 }
 
 // newExportCursor reads a stored cursor. One that does not parse (only a
@@ -349,7 +396,7 @@ type exportCursor struct {
 // better than never sending them.
 func newExportCursor(stored string, seen []string) *exportCursor {
 	since, _ := time.Parse(time.RFC3339Nano, stored)
-	c := &exportCursor{since: since, newest: since, rows: map[string]time.Time{}}
+	c := &exportCursor{since: since, newest: since, rows: map[string]time.Time{}, open: map[string]string{}}
 	if len(seen) > 0 {
 		c.sent = make(map[string]bool, len(seen))
 		for _, id := range seen {
@@ -928,7 +975,7 @@ func (s *Server) saveExportCursor(ctx context.Context, cfg store.ExportConfig, c
 	if cursor == "" {
 		return
 	}
-	if err := s.store.SetExportCursor(ctx, cfg.ID, cursor, c.seen()); err != nil {
+	if err := s.store.SetExportCursor(ctx, cfg.ID, cursor, c.seen(), c.open); err != nil {
 		s.logger.Warn("save export cursor failed; the next run sends these rows again", "export", cfg.Name, "error", err)
 	}
 }
