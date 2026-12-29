@@ -35,10 +35,9 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Reveal
 
 - [ ] Read PDFs that open without a password but are encrypted with RC4 or AES-128. RC4 is part of all the methods before AES-256, and CodeQL reports any use of it as a weak algorithm (`go/weak-cryptographic-algorithm`), also for reading. A reader with tests is in commit 97504a8; it needs that alert dismissed for the file.
-- [ ] File Evidence has no search by hash; it only collects files by path. The Reveal index on the endpoint knows the hashes, and Reveal's quick search by hash uses it; a **Collect as evidence** action on such a result would join the two.
 - [ ] A quick search for text still reads every text file, because the index holds no text. Answering it in seconds on a large home directory would need a word index, which is the text again in another form: decide whether that is acceptable on an endpoint at all.
-- [ ] A search by hash stops at 8 MB a file, like every Reveal read. Larger files need hashing in pieces, and quarantine and delete refuse them today.
-- [ ] Run a rescan on a real Windows and macOS endpoint. The Windows index relies on the volume's change journal (`reveal_index_windows.go`); only its compilation was checked.
+- [ ] Quarantine and delete refuse files over 8 MB, like every Reveal read except the search by hash.
+- [ ] Run a rescan of a large folder on a real Windows and macOS endpoint. The index's tests pass as SYSTEM on Windows Server (they need an administrator, so CI skips them there); its speed was only measured on Linux.
 - [ ] Reveal scans run at normal priority, YARA scans at background priority. Lowering it for scheduled rules is one call (`lowerThreadPriority`), but a scan has 15 minutes and would be cut short more often on a busy endpoint: measure that first.
 - [ ] Text in pictures (OCR). They are counted as not readable today.
 - [ ] Access lists of a file restored from quarantine on macOS, which only its own C library reads; its extended attributes come back.

@@ -165,7 +165,10 @@ jobs:
         # system is shutting down". The start period is for a machine that is
         # also building images: first start has taken over 90 seconds there,
         # and the job failed seconds before the database came up.
+        # In memory: the database lasts as long as the job, and on a disk
+        # shared with image builds the tests took over 7 of their 10 minutes.
         options: >-
+          --tmpfs /var/lib/postgresql:size=2g
           --health-cmd "pg_isready -U postgres -h 127.0.0.1"
           --health-interval 2s
           --health-timeout 5s
@@ -206,7 +209,7 @@ jobs:
           export MUSTRA_TEST_SETUP_DSN="$base/setup?sslmode=disable"
           export MUSTRA_TEST_SENSOR_DSN="$base/sensor?sslmode=disable"
           export MUSTRA_TEST_RESTORE_DSN="$base/restore?sslmode=disable"
-          go test -p 1 -count=1 ./internal/store/... ./internal/server/...
+          go test -p 1 -count=1 -timeout 15m ./internal/store/... ./internal/server/...
 
   dco:
     # CONTRIBUTING.md requires a Developer Certificate of Origin sign-off on

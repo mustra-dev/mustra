@@ -72,7 +72,7 @@ func newTriageHarness(t *testing.T) *triageHarness {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		_ = st.FinishPlaybookRun(r.Context(), runID, h.outcome)
+		_, _ = st.FinishPlaybookRun(r.Context(), runID, h.outcome)
 		writeJSONResponse(w, runPlaybookResponse{RunID: runID, Endpoints: len(body.AgentIDs), Playbook: "stub"})
 	})
 	register("POST /api/deploy/run", func(w http.ResponseWriter, r *http.Request) {

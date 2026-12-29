@@ -1154,7 +1154,7 @@ CREATE TABLE IF NOT EXISTS playbook_runs (
     steps        JSONB NOT NULL DEFAULT '[]'::jsonb,
     target_desc  TEXT NOT NULL DEFAULT '',
     agent_count  INT NOT NULL DEFAULT 0,
-    status       TEXT NOT NULL DEFAULT 'running',  -- running | succeeded | partial | failed
+    status       TEXT NOT NULL DEFAULT 'running',  -- running | awaiting_approval | succeeded | partial | failed
     triggered_by TEXT NOT NULL DEFAULT '',
     started_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     finished_at  TIMESTAMPTZ
@@ -1174,7 +1174,8 @@ CREATE TABLE IF NOT EXISTS playbook_step_results (
     step_index  INT NOT NULL,
     step_name   TEXT NOT NULL DEFAULT '',
     kind        TEXT NOT NULL DEFAULT '',
-    -- running | succeeded | failed | skipped
+    -- running | waiting (for an approval) | succeeded | failed | skipped |
+    -- interrupted (by a server restart)
     status      TEXT NOT NULL DEFAULT 'running',
     detail      TEXT NOT NULL DEFAULT '',
     started_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -2366,14 +2367,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_playbook_triggers_token
 
 -- A playbook run parked at an approval step (0.66.0).
 --
--- One row per run, not per endpoint: asking forty people to approve the
--- same change forty times is not an approval gate, it is a denial of
+-- One row per approval step of a run, not per endpoint: asking forty people to
+-- approve the same change forty times is not an approval gate, it is a denial of
 -- service. The endpoints parked at the step are recorded so the run can be
 -- resumed exactly where each of them stopped, including across a restart —
 -- an approval that takes until tomorrow must not depend on a goroutine
 -- still being alive.
 CREATE TABLE IF NOT EXISTS playbook_run_pauses (
-    run_id      TEXT PRIMARY KEY REFERENCES playbook_runs(id) ON DELETE CASCADE,
+    run_id      TEXT NOT NULL REFERENCES playbook_runs(id) ON DELETE CASCADE,
     playbook_id TEXT NOT NULL DEFAULT '',
     step_index  INT NOT NULL,
     step_name   TEXT NOT NULL DEFAULT '',
@@ -2385,8 +2386,19 @@ CREATE TABLE IF NOT EXISTS playbook_run_pauses (
     note        TEXT NOT NULL DEFAULT '',
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at  TIMESTAMPTZ,
-    decided_at  TIMESTAMPTZ
+    decided_at  TIMESTAMPTZ,
+    PRIMARY KEY (run_id, step_index)
 );
+-- The key was the run alone, so a run's second approval step had nowhere to
+-- wait and was never asked about.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'playbook_run_pauses'::regclass
+               AND contype = 'p' AND array_length(conkey, 1) = 1) THEN
+        ALTER TABLE playbook_run_pauses DROP CONSTRAINT playbook_run_pauses_pkey;
+        ALTER TABLE playbook_run_pauses ADD PRIMARY KEY (run_id, step_index);
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS idx_playbook_run_pauses_state ON playbook_run_pauses (state);
 
 -- =====================================================================

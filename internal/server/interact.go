@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"slices"
 	"sort"
@@ -531,7 +530,7 @@ func recordQuestionRows(devices []groups.Device, req questionRequest, reporting 
 				sensor, key, ok := strings.Cut(field, ".")
 				if ok && sensor == req.RecordSensor && key != "count" && !strings.HasPrefix(key, "_") {
 					if v := record[key]; v != nil {
-						row.Values = append(row.Values, fmt.Sprint(v))
+						row.Values = append(row.Values, groups.FormatValue(v))
 					} else {
 						row.Values = append(row.Values, "[null]")
 					}

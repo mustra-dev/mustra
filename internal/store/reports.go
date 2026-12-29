@@ -197,7 +197,7 @@ WHERE id = $1 AND enabled AND next_run_at = $4::timestamptz`, id, ranAt, next, f
 // SetReportError records why the last run failed. It leaves the schedule
 // alone, which somebody may have changed while the report ran.
 func (s *Store) SetReportError(ctx context.Context, id, errText string) error {
-	if _, err := s.pool.Exec(ctx, `UPDATE reports SET last_error = $2 WHERE id = $1`, id, errText); err != nil {
+	if _, err := s.pool.Exec(ctx, `UPDATE reports SET last_error = $2 WHERE id = $1`, id, failureText(errText, 2000)); err != nil {
 		return fmt.Errorf("set report error: %w", err)
 	}
 	return nil

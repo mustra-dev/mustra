@@ -1234,17 +1234,22 @@ is what the picture shows.
 
 #### An approval step
 
-A playbook can stop and wait for somebody else. **One decision per run, not
+A playbook can stop and wait for somebody else. **One decision per step, not
 per endpoint** — asking forty people to approve the same change forty times
 is not a gate, it's a denial of service. Every endpoint that reaches the step
-joins the same pending decision.
+joins the same pending decision, and one that reaches it after the decision
+follows it. A playbook with two approval steps asks for two decisions.
 
 The parked run lives in the database, not in a goroutine. An approval that
 arrives tomorrow, or after a restart, resumes each endpoint from exactly the
 step it stopped at — using the steps the run **froze when it started**, not
 whatever the playbook says now, because what was approved is what should run.
-A rejected or expired gate closes the run and records every remaining step as
-skipped with the reason.
+A rejected or expired gate stops those endpoints and records every remaining
+step as skipped with the reason.
+
+Any other step that a server restart cuts short is recorded as **interrupted**
+and the run is closed: the step may have done its work, and a restart or an
+install must not happen twice.
 
 Deciding needs **`approvals.decide`**, never `deploy.manage`, and the person
 who started the run cannot approve it. An approval whose only requirement is

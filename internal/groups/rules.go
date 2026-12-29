@@ -510,11 +510,11 @@ func (r Rule) matchesSensor(d Device, sensor, key string) bool {
 			// "in group Finance" is any item equal, "not in" is none.
 			if list, isList := v.([]any); isList {
 				for _, item := range list {
-					values = append(values, fmt.Sprint(item))
+					values = append(values, FormatValue(item))
 				}
 				continue
 			}
-			values = append(values, fmt.Sprint(v))
+			values = append(values, FormatValue(v))
 		} else {
 			missing = true
 		}
@@ -672,7 +672,7 @@ func Values(d Device, field string) []string {
 				items = list
 			}
 			for _, item := range items {
-				s := formatValue(item)
+				s := FormatValue(item)
 				if s == "" || seen[s] {
 					continue
 				}
@@ -694,7 +694,10 @@ func Values(d Device, field string) []string {
 	}
 }
 
-func formatValue(v any) string {
+// FormatValue is a sensor field's value as people see it in a result and write
+// it in a rule. Plain formatting turns a large number into 1.048576e+06, which
+// nobody writes.
+func FormatValue(v any) string {
 	switch t := v.(type) {
 	case string:
 		return t

@@ -132,7 +132,8 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 		return rows, nil, nil
 
 	case sourceDeployments:
-		runs, err := s.store.ListPatchJobRuns(ctx, 500)
+		cursor := newExportCursor(cfg.Cursor, cfg.CursorSeen)
+		runs, err := s.store.ListPatchJobRunsSince(ctx, cursor.from(), maxHistoryRows)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -140,9 +141,11 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 		for _, r := range runs {
 			ids = append(ids, r.ID)
 		}
-		counts, _ := s.store.RunOutcomeCounts(ctx, ids)
+		counts, err := s.store.RunOutcomeCounts(ctx, ids)
+		if err != nil {
+			return nil, nil, err
+		}
 		rows := []map[string]any{}
-		cursor := newExportCursor(cfg.Cursor, cfg.CursorSeen)
 		for _, run := range runs {
 			if !cursor.take(run.ID, run.StartedAt) {
 				continue
@@ -158,12 +161,12 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 		return rows, cursor, nil
 
 	case sourceHistory:
-		history, err := s.store.ListQuestionHistory(ctx, 1000)
+		cursor := newExportCursor(cfg.Cursor, cfg.CursorSeen)
+		history, err := s.store.ListQuestionHistorySince(ctx, cursor.from(), maxHistoryRows)
 		if err != nil {
 			return nil, nil, err
 		}
 		rows := []map[string]any{}
-		cursor := newExportCursor(cfg.Cursor, cfg.CursorSeen)
 		for _, h := range history {
 			if !cursor.take(h.ID, h.AskedAt) {
 				continue
@@ -267,12 +270,12 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 		return rows, nil, nil
 
 	case sourcePlaybooks:
-		runs, err := s.store.ListPlaybookRuns(ctx, 200)
+		cursor := newExportCursor(cfg.Cursor, cfg.CursorSeen)
+		runs, err := s.store.ListPlaybookRunsSince(ctx, cursor.from(), maxHistoryRows)
 		if err != nil {
 			return nil, nil, err
 		}
 		rows := make([]map[string]any, 0, len(runs))
-		cursor := newExportCursor(cfg.Cursor, cfg.CursorSeen)
 		for _, run := range runs {
 			if !cursor.take(run.ID, run.StartedAt) {
 				continue
@@ -315,6 +318,10 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 	}
 }
 
+// maxHistoryRows bounds one read of a history source. An export that has more
+// to send since its last run sends the oldest, and the rest the next time.
+const maxHistoryRows = 10_000
+
 // maxComponentRows bounds the components source; reaching it is an error.
 const maxComponentRows = 200_001
 
@@ -350,6 +357,15 @@ func newExportCursor(stored string, seen []string) *exportCursor {
 		}
 	}
 	return c
+}
+
+// from is where to read from: everything take could still accept is at or
+// after it. Zero for an export that has never run, and for a report.
+func (c *exportCursor) from() time.Time {
+	if c.since.IsZero() {
+		return c.since
+	}
+	return c.since.Add(-exportCursorOverlap)
 }
 
 // take reports whether the row is new since the stored cursor, and
@@ -648,10 +664,33 @@ func deliverSyslog(ctx context.Context, cfg store.ExportConfig, body []byte, all
 		return err
 	}
 	defer conn.Close()
-	_ = conn.SetWriteDeadline(time.Now().Add(20 * time.Second))
-	_, err = conn.Write(body)
-	return err
+	packets := [][]byte{body}
+	if network == "udp" && syslogLineFormats[cfg.Format] {
+		// Over UDP a packet is a message: all rows in one were read as one,
+		// and past 64 KB there is no such packet.
+		packets = bytes.Split(bytes.TrimRight(body, "\n"), []byte("\n"))
+	}
+	for i, p := range packets {
+		if network == "udp" && len(p) > maxSyslogPacket {
+			p = []byte(safeTruncate(string(p), maxSyslogPacket))
+		}
+		if i%100 == 99 {
+			time.Sleep(5 * time.Millisecond) // nothing holds UDP back: more than the collector takes is lost
+		}
+		_ = conn.SetWriteDeadline(time.Now().Add(20 * time.Second))
+		if _, err := conn.Write(p); err != nil {
+			return err
+		}
+	}
+	return nil
 }
+
+// syslogLineFormats have one row on each line.
+var syslogLineFormats = map[string]bool{"ndjson": true, "csv": true, "cef": true, "syslog": true}
+
+// maxSyslogPacket leaves room for the note safeTruncate adds: a UDP packet
+// carries 65,507 bytes over IPv4.
+const maxSyslogPacket = 65_000
 
 // ---- HTTP ----
 

@@ -616,7 +616,9 @@ func expandEvidencePaths(paths []string, walk *evidenceWalk) (files []string, sk
 			continue
 		}
 		matches := []string{p}
-		if hasGlob(p) {
+		// A file that is there is meant by its name, even when that reads as
+		// a pattern, such as "report[1].pdf".
+		if _, err := os.Lstat(p); err != nil && hasGlob(p) {
 			var m []string
 			var err error
 			if proto.RecursiveEvidencePattern(p, runtime.GOOS == "windows") {
@@ -654,7 +656,7 @@ func collectFiles(ctx context.Context, job proto.EvidenceJob, dst string, man *p
 	files, skipped := expandEvidencePaths(job.Paths, walk)
 	man.Truncated = man.Truncated || walk.truncated
 	man.Skipped = append(man.Skipped, skipped...)
-	if len(files) == 1 && len(job.Paths) == 1 && !hasGlob(job.Paths[0]) {
+	if len(files) == 1 && len(job.Paths) == 1 && files[0] == filepath.Clean(strings.TrimSpace(job.Paths[0])) {
 		return collectOneFile(files[0], dst, job.MaxBytes, man)
 	}
 	if len(files) == 0 {

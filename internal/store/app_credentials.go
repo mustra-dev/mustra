@@ -106,7 +106,7 @@ ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, config = EXCLUDED.config,
 
 func (s *Store) SetAppCredConnectionStatus(ctx context.Context, id, errText string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE app_cred_connections SET last_error = $2,
-  last_ok_at = CASE WHEN $2 = '' THEN now() ELSE last_ok_at END WHERE id = $1`, id, errText)
+  last_ok_at = CASE WHEN $2 = '' THEN now() ELSE last_ok_at END WHERE id = $1`, id, failureText(errText, 2000))
 	return err
 }
 

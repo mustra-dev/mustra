@@ -776,8 +776,6 @@ function renderDevices() {
     btn.addEventListener("click", () => applyPatches(renderedDevices[btn.dataset.idx].agent_id, btn));
   });
   body.querySelectorAll(".device-check").forEach(cb => cb.addEventListener("change", syncDevicesBulkRow));
-  const selectAll = document.getElementById("devices-select-all");
-  if (selectAll) selectAll.checked = false;
   syncDevicesBulkRow();
   const dt = initDataTable(body.closest("table"), { storageKey: "patches-devices" });
   if (dt) dt.refresh();
@@ -815,14 +813,17 @@ function patchingBadge(a) {
 }
 
 function selectedDeviceIndexes() {
-  return [...document.querySelectorAll(".device-check:checked")].map(cb => parseInt(cb.dataset.idx, 10));
+  return shownBoxes(document, ".device-check:checked").map(cb => parseInt(cb.dataset.idx, 10));
 }
 
 function syncDevicesBulkRow() {
   const n = selectedDeviceIndexes().length;
   document.getElementById("devices-bulk-row").hidden = n === 0;
   document.getElementById("devices-selected-count").textContent = String(n);
+  const all = document.getElementById("devices-select-all");
+  if (all) all.checked = n > 0 && n === shownBoxes(document, ".device-check:not(:disabled)").length;
 }
+document.getElementById("devices-select-all").closest("table").addEventListener("dt:filter", syncDevicesBulkRow);
 
 // Rescan asks the selected devices (or every online device you manage) to
 // collect their pending patches now, instead of waiting for the next sensor
@@ -875,7 +876,7 @@ document.getElementById("devices-rescan").addEventListener("click", async () => 
 document.getElementById("devices-select-all").addEventListener("change", (e) => {
   // A disabled box (already patching, or updated outside mustra) stays
   // unticked: select-all used to tick it anyway and send it a job.
-  document.querySelectorAll(".device-check:not(:disabled)").forEach(cb => { cb.checked = e.target.checked; });
+  shownBoxes(document, ".device-check:not(:disabled)").forEach(cb => { cb.checked = e.target.checked; });
   syncDevicesBulkRow();
 });
 

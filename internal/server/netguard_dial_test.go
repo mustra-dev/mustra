@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +52,53 @@ func TestConnectSyslogExportIsGuarded(t *testing.T) {
 	err := deliverSyslog(context.Background(), store.ExportConfig{Target: "tcp://127.0.0.1:6514"}, []byte("x"), nil)
 	if err == nil || !strings.Contains(err.Error(), "internal address") {
 		t.Fatalf("syslog export to loopback: %v, want refused", err)
+	}
+}
+
+// Over UDP every row is a packet of its own, also when all of them together
+// would not fit into one.
+func TestConnectSyslogOverUDP(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	const rows = 90
+	line := strings.Repeat("x", 1000)
+	send := func(format, body string) {
+		t.Helper()
+		if err := deliverSyslog(context.Background(), store.ExportConfig{Target: "udp://" + pc.LocalAddr().String(), Format: format},
+			[]byte(body), map[string]bool{"127.0.0.1": true}); err != nil {
+			t.Fatalf("%s: %v", format, err)
+		}
+	}
+	read := func() string {
+		t.Helper()
+		buf := make([]byte, 1<<16)
+		_ = pc.SetReadDeadline(time.Now().Add(5 * time.Second))
+		n, _, err := pc.ReadFrom(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(buf[:n])
+	}
+	send("syslog", strings.Repeat(line+"\n", rows))
+	for i := range rows {
+		if got := read(); got != line {
+			t.Fatalf("packet %d is %d bytes", i, len(got))
+		}
+	}
+	// A report's digest and a JSON document are one message.
+	send("", "two\nlines")
+	if got := read(); got != "two\nlines" {
+		t.Errorf("digest: %q", got)
+	}
+	if runtime.GOOS == "darwin" {
+		return // sends no packet over 9 KB, unlike the systems a server runs on
+	}
+	send("ndjson", strings.Repeat("y", 100_000))
+	if got := read(); !strings.HasSuffix(got, "(truncated)") {
+		t.Errorf("a row over the size of a packet came as %d bytes", len(got))
 	}
 }
 

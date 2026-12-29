@@ -3,6 +3,7 @@ package agent
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -103,11 +105,18 @@ const (
 	revealMaxMatches   = 5000
 	revealReadCap      = 8 << 20 // never read more than this of one file, whatever the rule says
 	revealSnippetChars = 24
+	// revealHashCap is the same for a search that compares hashes only: the
+	// file is never held in memory.
+	revealHashCap = proto.RevealHashMaxMB << 20
 )
 
-func revealMaxSize(job proto.RevealJob) int64 {
-	if job.MaxSizeBytes <= 0 || job.MaxSizeBytes > revealReadCap {
-		return revealReadCap
+func revealMaxSize(job proto.RevealJob, hashesOnly bool) int64 {
+	most := int64(revealReadCap)
+	if hashesOnly {
+		most = revealHashCap
+	}
+	if job.MaxSizeBytes <= 0 || job.MaxSizeBytes > most {
+		return most
 	}
 	return job.MaxSizeBytes
 }
@@ -115,7 +124,7 @@ func revealMaxSize(job proto.RevealJob) int64 {
 // scanReveal walks the job's folders. The walk and its limits are the same
 // with an index as without; index only decides whether a file has to be read.
 func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Compiled, index *revealIndexScan, report *proto.RevealReport) {
-	maxSize := revealMaxSize(job)
+	maxSize := revealMaxSize(job, reveal.HashesOnly(patterns))
 	maxFiles := job.MaxFiles
 	if maxFiles <= 0 {
 		maxFiles = 100000
@@ -155,6 +164,36 @@ func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Comp
 	if job.ModifiedWithinDays > 0 {
 		since = time.Now().AddDate(0, 0, -job.ModifiedWithinDays)
 	}
+
+	// compare checks one file against the hashes searched for.
+	compare := func(path, ext string, info fs.FileInfo) {
+		known, have := index.lookup(path)
+		sum := known.sum
+		if have {
+			report.FromIndex++
+		} else {
+			doc := revealHash(ctx, path, maxSize, deadline)
+			if !doc.read {
+				report.Skipped++
+				return
+			}
+			report.FilesRead++
+			index.store(path, revealKind(ext), doc, nil)
+			sum = hexSum(doc.sum)
+		}
+		outcome := revealOutcome{ok: true}
+		if at, ok := hashes[sum]; ok {
+			outcome.found = []revealFound{{pattern: at, count: 1, confirmed: 1}}
+		}
+		addRevealOutcome(report, patterns, path, info, sum, outcome)
+	}
+	// Large files wait until every other file has been compared: a folder of
+	// disk images must not use up the time for the rest.
+	type revealLarge struct {
+		path, ext string
+		info      fs.FileInfo
+	}
+	var large []revealLarge
 
 	buf := make([]byte, 0, 1<<20)
 	for _, root := range job.Roots {
@@ -218,28 +257,15 @@ func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Comp
 			if !since.IsZero() && info.ModTime().Before(since) {
 				return nil
 			}
-			known, have := index.lookup(path)
 			if len(hashes) > 0 {
-				sum := known.sum
-				if have {
-					report.FromIndex++
+				if info.Size() > revealReadCap {
+					large = append(large, revealLarge{path, ext, info})
 				} else {
-					doc := revealRead(ctx, path, ext, maxSize, &buf, true)
-					if !doc.read {
-						report.Skipped++
-						return nil
-					}
-					report.FilesRead++
-					index.store(path, revealKind(ext), doc, nil)
-					sum = hexSum(doc.sum)
+					compare(path, ext, info)
 				}
-				outcome := revealOutcome{ok: true}
-				if at, ok := hashes[sum]; ok {
-					outcome.found = []revealFound{{pattern: at, count: 1, confirmed: 1}}
-				}
-				addRevealOutcome(report, patterns, path, info, sum, outcome)
 				return nil
 			}
+			known, have := index.lookup(path)
 			var outcome revealOutcome // binary, or not to be read: not searched
 			sum := known.sum
 			switch {
@@ -249,7 +275,7 @@ func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Comp
 			case have && known.binary:
 				report.FromIndex++
 			default:
-				doc := revealRead(ctx, path, ext, maxSize, &buf, false)
+				doc := revealRead(ctx, path, ext, maxSize, &buf)
 				if doc.read {
 					report.FilesRead++
 					sum = hexSum(doc.sum)
@@ -270,6 +296,18 @@ func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Comp
 		if stop {
 			break
 		}
+	}
+	slices.SortStableFunc(large, func(a, b revealLarge) int { return cmp.Compare(a.info.Size(), b.info.Size()) })
+	for _, f := range large {
+		if ctx.Err() != nil || time.Now().After(deadline) || len(report.Matches) >= revealMaxMatches {
+			report.Truncated = true
+			break
+		}
+		compare(f.path, f.ext, f.info)
+	}
+	// One that ran out of time in the middle, the last included.
+	if len(large) > 0 && time.Now().After(deadline) {
+		report.Truncated = true
 	}
 }
 
@@ -408,11 +446,11 @@ const revealPDFTime = 5 * time.Second
 // taken as they are, refused if they look binary. Office documents are zip
 // archives of XML; their text is the XML with the tags stripped, which is
 // enough for a pattern that is looking for a number. PDFs have an extractor of
-// their own (internal/pdftext). With hashOnly the text is left out.
+// their own (internal/pdftext).
 //
 // A change to the text it takes from a file needs a new version of the reader
 // in reveal_index.go.
-func revealRead(ctx context.Context, path, ext string, max int64, buf *[]byte, hashOnly bool) revealDoc {
+func revealRead(ctx context.Context, path, ext string, max int64, buf *[]byte) revealDoc {
 	f, err := openRegular(path)
 	if err != nil {
 		return revealDoc{}
@@ -441,9 +479,6 @@ func revealRead(ctx context.Context, path, ext string, max int64, buf *[]byte, h
 		doc.state, _, certain = revealOpenState(f)
 		doc.steady = certain && doc.state == before
 	}
-	if hashOnly {
-		return doc
-	}
 	switch ext {
 	case "docx", "xlsx", "pptx", "odt", "ods":
 		var whole bool
@@ -459,6 +494,39 @@ func revealRead(ctx context.Context, path, ext string, max int64, buf *[]byte, h
 			return doc
 		}
 		doc.text = string(data)
+	}
+	return doc
+}
+
+// revealHash is revealRead for a search that only compares hashes: nothing but
+// the sum is kept, so the size of the file does not matter to memory.
+func revealHash(ctx context.Context, path string, max int64, deadline time.Time) revealDoc {
+	f, err := openRegular(path)
+	if err != nil {
+		return revealDoc{}
+	}
+	defer f.Close()
+	before, changed, certain := revealOpenState(f)
+	certain = certain && time.Since(changed) >= revealSettle
+	h := sha256.New()
+	for n := int64(0); ; {
+		got, err := io.CopyN(h, f, revealReadCap)
+		if n += got; n > max {
+			return revealDoc{} // grew past the limit since it was listed
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil || ctx.Err() != nil || time.Now().After(deadline) {
+			return revealDoc{}
+		}
+		time.Sleep(3 * time.Millisecond) // a neighbour here too
+	}
+	doc := revealDoc{ok: true, read: true, final: true}
+	h.Sum(doc.sum[:0])
+	if certain {
+		doc.state, _, certain = revealOpenState(f)
+		doc.steady = certain && doc.state == before
 	}
 	return doc
 }

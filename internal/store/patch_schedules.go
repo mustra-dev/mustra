@@ -307,9 +307,16 @@ VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6)`
 }
 
 func (s *Store) ListPatchJobRuns(ctx context.Context, limit int) ([]PatchJobRun, error) {
+	return s.ListPatchJobRunsSince(ctx, time.Time{}, limit)
+}
+
+// ListPatchJobRunsSince is the runs started at since or later; see
+// historyWindow for which ones when there are more than limit.
+func (s *Store) ListPatchJobRunsSince(ctx context.Context, since time.Time, limit int) ([]PatchJobRun, error) {
+	window, args := historyWindow("started_at", since, limit)
 	rows, err := s.pool.Query(ctx, `
 SELECT id, coalesce(schedule_id, ''), schedule_name, target_desc, agent_count, triggered_by, started_at
-FROM patch_job_runs ORDER BY started_at DESC LIMIT $1`, limit)
+FROM (SELECT * FROM patch_job_runs `+window+`) r ORDER BY started_at DESC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list patch job runs: %w", err)
 	}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
@@ -224,7 +223,7 @@ func (s *Server) namedPlaybookTargets(ctx context.Context, pb store.Playbook, id
 // no access checks of its own: Run now is checked against the caller, and
 // a schedule or trigger goes through launchUnattendedPlaybook.
 func (s *Server) launchPlaybookOn(ctx context.Context, pb store.Playbook, who string, only map[string]bool) (string, int, error) {
-	return s.launchPlaybookClaiming(ctx, pb, who, only, "playbook:"+pb.ID)
+	return s.launchPlaybookClaiming(ctx, pb, who, only, playbookClaim(pb.ID))
 }
 
 // launchPlaybookClaiming is launchPlaybookOn under a chosen claim: no
@@ -262,15 +261,17 @@ func (s *Server) launchPlaybookClaiming(ctx context.Context, pb store.Playbook, 
 	// means the same endpoint gets it twice, concurrently. The claim is held
 	// until the walk finishes, which is why it is released by executePlaybook
 	// rather than here — this function returns as soon as the run exists.
-	if !s.runs.claim(claim) {
+	runID := idgen.New("pbr-")
+	if !s.runs.claimFor(claim, runID) {
 		return "", 0, fmt.Errorf("%q is already running", pb.Name)
 	}
 
-	runID := idgen.New("pbr-")
+	s.walks.begin(runID)
 	if err := s.store.StartPlaybookRun(ctx, store.PlaybookRun{
 		ID: runID, PlaybookID: pb.ID, Name: pb.Name, Steps: pb.Steps,
 		TargetDesc: targetDesc, AgentCount: len(targets), TriggeredBy: who,
 	}); err != nil {
+		s.walks.end(runID, func() func() { return func() {} })
 		s.runs.release(claim)
 		return "", 0, err
 	}
@@ -304,66 +305,7 @@ func (s *Server) executePlaybook(ctx context.Context, runID, claim, name string,
 	// after the HTTP request returned.
 	defer s.runs.release(claim)
 
-	var (
-		mu     sync.Mutex
-		okCnt  int
-		badCnt int
-		parked int
-		wg     sync.WaitGroup
-	)
-	sem := make(chan struct{}, playbookConcurrency)
-	for _, target := range targets {
-		wg.Add(1)
-		go func(target store.AgentRecord) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			ok, waiting := s.walkPlaybook(ctx, runID, steps, target, who, 0)
-			mu.Lock()
-			switch {
-			case waiting:
-				parked++
-			case ok:
-				okCnt++
-			default:
-				badCnt++
-			}
-			mu.Unlock()
-		}(target)
-	}
-	wg.Wait()
-
-	// A run with endpoints waiting at an approval gate is not finished, and
-	// must not be recorded as though it were. It stays open, and the
-	// decision — which may come tomorrow, after a restart — resumes it from
-	// the database rather than from a goroutine still being alive.
-	if parked > 0 {
-		if err := s.store.SetPlaybookRunStatus(ctx, runID, "awaiting_approval"); err != nil {
-			s.logger.Warn("playbook: could not park the run", "run_id", runID, "error", err)
-		}
-		s.logger.Info("playbook run parked for approval", "playbook", name, "run_id", runID,
-			"waiting", parked, "done", okCnt+badCnt)
-		s.notifyRequest(ctx, "notice", "Playbooks", name+" is waiting for approval",
-			fmt.Sprintf("%d endpoint(s) have reached an approval step.", parked), "/playbooks#approvals", "playbook", runID, true)
-		return
-	}
-
-	status := playbookRunStatus(okCnt, badCnt)
-	if err := s.store.FinishPlaybookRun(ctx, runID, status); err != nil {
-		s.logger.Warn("playbook: could not finish the run", "run_id", runID, "error", err)
-	}
-	s.logger.Info("playbook run finished", "playbook", name, "run_id", runID,
-		"status", status, "succeeded", okCnt, "failed", badCnt)
-	outcome, severity := completedOutcome(okCnt, badCnt)
-	s.emitCompleted("playbook", "Playbook finished: "+name, outcome, severity,
-		fmt.Sprintf("%d of %d endpoints succeeded", okCnt, okCnt+badCnt), name, "/playbooks",
-		map[string]any{"succeeded": okCnt, "failed": badCnt, "total": okCnt + badCnt, "run_id": runID})
-	if badCnt > 0 {
-		s.notify(ctx, "warning", "Playbooks",
-			fmt.Sprintf("%s finished %s", name, status),
-			fmt.Sprintf("%d of %d endpoints did not complete every step.", badCnt, okCnt+badCnt),
-			"/playbooks#runs")
-	}
+	s.walkEndpoints(ctx, runID, name, steps, targets, who, 0)
 }
 
 // playbookRunStatus describes a whole run from its endpoints' outcomes.
@@ -381,11 +323,11 @@ func playbookRunStatus(succeeded, failed int) string {
 	}
 }
 
-// walkPlaybook runs one endpoint's whole sequence. Returns whether it got
-// to the end — a step that failed with "carry on anyway" is a red cell in
-// the grid, not a failed endpoint.
+// walkPlaybook runs one endpoint's whole sequence, to the end, to the step
+// that stops it, or to an approval it has to wait for. How it went is in the
+// recorded steps (playbookTally).
 func (s *Server) walkPlaybook(ctx context.Context, runID string, steps []playbookStep,
-	target store.AgentRecord, who string, from int) (completed, waiting bool) {
+	target store.AgentRecord, who string, from int) {
 
 	// The outcome of the last step that actually ran. A skipped step does
 	// not become the new "previous": three conditional steps in a row
@@ -414,8 +356,18 @@ func (s *Server) walkPlaybook(ctx context.Context, runID string, steps []playboo
 			// people to approve the same change forty times is not an
 			// approval gate. Every endpoint that reaches it joins the same
 			// pending decision and stops here.
-			s.parkForApproval(ctx, runID, step, i, target, who, row)
-			return false, true
+			// One that arrives once the decision is made follows it.
+			waiting, status, detail := s.parkForApproval(ctx, runID, step, i, target, who, row)
+			if waiting {
+				return
+			}
+			_ = s.store.FinishPlaybookStep(ctx, runID, target.AgentID, i, status, detail)
+			if status != "succeeded" {
+				s.skipPlaybookSteps(ctx, runID, steps, target.AgentID, target.Hostname, i+1, detail)
+				return
+			}
+			prev = status
+			continue
 		}
 		if err := s.store.StartPlaybookStep(ctx, row); err != nil {
 			s.logger.Warn("playbook: could not record a step start", "run_id", runID, "error", err)
@@ -447,21 +399,12 @@ func (s *Server) walkPlaybook(ctx context.Context, runID string, steps []playboo
 			// so counting it would paint every run red forever. The step
 			// itself is still recorded as failed, and shows red in the grid.
 			if step.OnFailure != "continue" {
-				// Everything after this is recorded as skipped rather than
-				// left absent: "why did nobody get the reboot" is answered
-				// by a row saying the step before it failed, and not at all
-				// by a gap in the table.
-				for j := i + 1; j < len(steps); j++ {
-					_ = s.store.RecordSkippedPlaybookStep(ctx, store.PlaybookStepResult{
-						RunID: runID, AgentID: target.AgentID, Hostname: target.Hostname,
-						StepIndex: j, StepName: steps[j].label(j), Kind: steps[j].Kind,
-					}, "an earlier step failed and this playbook stops there")
-				}
-				return false, false
+				s.skipPlaybookSteps(ctx, runID, steps, target.AgentID, target.Hostname, i+1,
+					"an earlier step failed and this playbook stops there")
+				return
 			}
 		}
 	}
-	return true, false
 }
 
 // shouldRunStep applies a step's condition to what the previous step did.

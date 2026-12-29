@@ -1346,6 +1346,17 @@ function scanSettings(s, all) {
     n < 0 ? "component scan on request" : n && (all || n !== 86400) ? `component scan every ${scanEvery(n)}` : null,
     count(s.sbom_roots, "folders"), count(s.sbom_exclude, "exclusions")].filter(Boolean);
 }
+function syncClientPicks() {
+  const n = shownBoxes(document, ".cs-pick:checked").length;
+  document.getElementById("cs-bulk").hidden = !n;
+  document.getElementById("cs-selected").textContent = n;
+  document.getElementById("cs-all").checked = n > 0 && n === shownBoxes(document, ".cs-pick").length;
+}
+document.getElementById("cs-all").addEventListener("change", e => {
+  shownBoxes(document, ".cs-pick").forEach(c => { c.checked = e.target.checked; });
+  syncClientPicks();
+});
+document.getElementById("cs-all").closest("table").addEventListener("dt:filter", syncClientPicks);
 async function loadClientStatus() {
   const resp = await fetch("/api/clients/status");
   if (!resp.ok) return;
@@ -1366,9 +1377,8 @@ async function loadClientStatus() {
     <td>${escapeHtml(c.profile || "—")}</td><td>${escapeHtml(c.upgrade_ring === 0 ? "deferral" : c.upgrade_ring)}</td>
     <td>${escapeHtml(st(c))}${(c.drift || []).length ? ` <span class="sev-pill security" title="${escapeHtml(c.drift.join("; "))}">drift</span>` : ""}</td>
   </tr>`).join("");
-  const sync = () => { const n = body.querySelectorAll(".cs-pick:checked").length; document.getElementById("cs-bulk").hidden = !n; document.getElementById("cs-selected").textContent = n; };
-  body.querySelectorAll(".cs-pick").forEach(c => c.addEventListener("change", sync));
-  document.getElementById("cs-all").onchange = e => { body.querySelectorAll(".cs-pick").forEach(c => c.checked = e.target.checked); sync(); };
+  body.querySelectorAll(".cs-pick").forEach(c => c.addEventListener("change", syncClientPicks));
+  syncClientPicks();
   const dt = initDataTable(body.closest("table"), { storageKey: "client-status" });
   if (dt) dt.refresh();
 }
@@ -1380,21 +1390,21 @@ document.getElementById("cs-export-json").addEventListener("click", () => {
 // Wake-on-LAN for the selection: the dialog says which can be woken, by
 // which relays, and why the rest cannot (online ones are left alone).
 document.getElementById("cs-wake").addEventListener("click", () => {
-  const ids = [...document.querySelectorAll(".cs-pick:checked")].map(c => c.value);
+  const ids = shownBoxes(document, ".cs-pick:checked").map(c => c.value);
   if (!ids.length) return;
   const one = ids.length === 1 ? clientRows.find(c => c.agent_id === ids[0]) : null;
   openWakeDialog({ agentIds: ids, label: one ? (one.hostname || one.agent_id) : `${ids.length} endpoints`,
     onUpdate: res => { if (!(res.targets || []).some(t => t.status === "sent")) setTimeout(loadClientStatus, 1000); } });
 });
 document.getElementById("cs-update").addEventListener("click", async () => {
-  const ids = [...document.querySelectorAll(".cs-pick:checked")].map(c => c.value);
+  const ids = shownBoxes(document, ".cs-pick:checked").map(c => c.value);
   if (!ids.length || !confirm(`Ask ${ids.length} agent(s) to update themselves to the served version?`)) return;
   const out = document.getElementById("cs-action-status"); out.textContent = "updating…"; let started = 0;
   for (const id of ids) { const r = await fetch(`/api/agents/${encodeURIComponent(id)}/update`, { method: "POST" }); if (r.ok) started++; }
   out.textContent = `${started} of ${ids.length} started`; setTimeout(loadClientStatus, 3000);
 });
 function pickedClients() {
-  const ids = new Set([...document.querySelectorAll(".cs-pick:checked")].map(c => c.value));
+  const ids = new Set(shownBoxes(document, ".cs-pick:checked").map(c => c.value));
   return clientRows.filter(c => ids.has(c.agent_id)).map(c => ({ id: c.agent_id, hostname: c.hostname }));
 }
 document.getElementById("cs-evidence").addEventListener("click", () => {

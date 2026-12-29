@@ -295,10 +295,7 @@ func (s *Server) pollBackupSource(ctx context.Context, src store.BackupSource) {
 	}
 	msg := ""
 	if err != nil {
-		msg = err.Error()
-		if len(msg) > 500 {
-			msg = msg[:500]
-		}
+		msg = safeTruncate(err.Error(), 500)
 		if src.LastError != msg {
 			s.logger.Warn("backup source read failed", "source", src.Name, "kind", src.Kind, "error", msg)
 		}

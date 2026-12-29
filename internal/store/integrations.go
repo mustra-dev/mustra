@@ -78,10 +78,6 @@ func (s *Store) RecordIntegrationResult(ctx context.Context, id string, delivery
 		_, err := s.pool.Exec(ctx, `UPDATE integrations SET last_ok_at = now(), sent = sent + 1 WHERE id = $1`, id)
 		return err
 	}
-	msg := deliveryErr.Error()
-	if len(msg) > 500 {
-		msg = msg[:500]
-	}
-	_, err := s.pool.Exec(ctx, `UPDATE integrations SET last_error = $2, last_error_at = now() WHERE id = $1`, id, msg)
+	_, err := s.pool.Exec(ctx, `UPDATE integrations SET last_error = $2, last_error_at = now() WHERE id = $1`, id, failureText(deliveryErr.Error(), 500))
 	return err
 }
