@@ -1848,7 +1848,8 @@ wrong for somebody. **Triage** is the queue where the second kind is worked,
 each item next to the endpoint it is about. Items come from a **source**:
 ServiceNow (a business rule or flow calls `POST /api/triage/items` with an API
 token holding `alerts.triage`; nothing polls ServiceNow), an alert an operator
-sends over from the Guide, a script, or a person. Sources are a table, so
+sends over from the Guide, "Get help" in the Self Service window, a script,
+or a person. Sources are a table, so
 another part of mustra can file into the queue under its own name. The same
 source and external reference is one item: a ticket sent twice updates it.
 
@@ -1860,8 +1861,9 @@ than asking. Its page reads the endpoint's state from what mustra already
 holds (Performance, patches, vulnerabilities, Comply, Enforce, Guide alerts,
 file changes, deployments and actions), collecting nothing new.
 
-**Fix one, then many.** A fix runs an existing package or playbook on the
-item's endpoint through the ordinary Deploy or Playbooks route, so the
+**Fix one, then many.** A fix runs an existing package or playbook, chosen
+patches or an Enforce policy on the item's endpoint through the ordinary
+Deploy, Playbooks, Patch or Enforce route, so the
 route's permission, management rights, action group and approval policies
 all apply, and the target is the endpoint alone (`POST /api/playbooks/{id}/run`
 accepts `agent_ids` for this; they narrow the playbook's own targeting and never

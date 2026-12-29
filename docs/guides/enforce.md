@@ -28,6 +28,21 @@ Hold a setting in place: check it on a timer, and put it back when it drifts. Fo
 5. Choose **Run now** and read **Standing, per endpoint**: which endpoints are *compliant* and which have *drifted*.
 6. When the results look right, edit the policy, set the mode to **Enforce — fix what has drifted**, and save. It runs every 30 minutes by default.
 
+## Quarantine an endpoint that keeps failing
+
+A policy in enforce mode can cut an endpoint off the network when its fix keeps failing there, for example when the firewall cannot be kept on. It is off until you turn it on.
+
+1. Edit the policy and set it to **Enforce — fix what has drifted**.
+2. Under **If it keeps failing**, tick **Quarantine the endpoint**. This needs **Quarantine endpoints** (`threats.quarantine`), and so does every later save of the policy while it is on.
+3. Choose after how many failed fixes in a row (1 to 3; the policy gives up after three) and how many endpoints an hour at most.
+4. Choose **Save policy**.
+
+- **What counts:** only a fix that ran and whose re-check failed. *Unknown*, a dry run and report mode never quarantine, nor does a re-check that could not be read.
+- **It acts as you**, the last person who saved it. If you lose the permission, or the endpoint leaves your management rights, it stops. If an approval policy covers live response, each quarantine waits for approval.
+- **It stops itself** at the hourly limit and raises a Guide item: a policy that fails everywhere is more likely wrong than right. Tick **Quarantine the endpoint** and save again to turn it back on.
+- **Release is up to you**, from the endpoint's page. It is not quarantined again for the same policy until its settings have held once and then failed anew.
+- **Endpoints need agent 1.10.0**, which refuses to isolate the machine that runs the NATS broker. The policy leaves older ones alone.
+
 ## Promote ring by ring
 
 Instead of switching the whole policy to enforce at once, choose **Promote in rings** on a report-mode policy under **Standing** and pick a rollout plan (create plans under **Enforce → Rollouts**).

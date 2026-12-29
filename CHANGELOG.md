@@ -4,6 +4,37 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+Agent 1.10.0 is needed for **Get help**, application probes and quarantine from an Enforce policy; each
+item below says what an older agent does. `nats.conf` does not change. The server updates its database
+itself on start.
+
+### Added
+- **Get help in the Self Service window.** People write what is wrong and it becomes an item in the triage
+  queue, attached to their endpoint. It sends what they wrote and their account name, and the form says so.
+  A request written offline is sent later, once. The window shows whether it was received and how it is
+  going. On by default; turn it off under Deploy → Self Service → Help requests. Needs agent 1.10.0; older
+  agents do not show the form.
+- **Application probes for patch jobs.** Name a web address or a port, for groups or single endpoints, under
+  Patch → Application Probes. The endpoint checks it before and after a patch job, and again after the
+  restart. An app that worked before and does not now marks the job degraded, stops its restart and holds
+  the rest of the run. Needs agent 1.10.0; jobs on older agents say "not checked".
+- **Install patches or run an Enforce policy straight from a triage item**, on its endpoint and then, with
+  approval, on similar ones. The item lists exactly which endpoints and what will run on each. If the group
+  changes after you looked, you are asked to look again.
+- **Quarantine as the response to an Enforce policy** that keeps failing on an endpoint. Off until you turn
+  it on, for policies in enforce mode only. It never acts on an unknown result, stops itself with a Guide
+  item at its hourly limit, and leaves release to a person. Turning it on, and saving a policy that has it
+  on, needs *Quarantine endpoints*; approval policies apply. Needs agent 1.10.0 on the endpoint.
+
+### Changed
+- **An endpoint that runs the NATS broker refuses quarantine**, also by hand: isolating it would cut off
+  every other endpoint. It recognises the broker by a loopback address or one of its own. Needs agent
+  1.10.0.
+- `POST /api/enforce/policies/{id}/run` accepts `agent_ids` to run on some of the policy's endpoints. A
+  body that is not valid JSON, or an empty list, is now refused; before, it was ignored.
+
 ## 1.14.0 — 2026-12-29
 
 Server 1.14.0; agents stay on 1.9.0, and no agent update is needed. The server updates its database
