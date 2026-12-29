@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -92,6 +94,9 @@ type enforcePolicyRequest struct {
 	// arrived in Settings is ignored.
 	Kind   string          `json:"kind"`
 	Config json.RawMessage `json:"config"`
+	// Quarantine isolates an endpoint on which the policy keeps failing.
+	// Left out, the setting stays as it is.
+	Quarantine *enforceQuarantineRequest `json:"quarantine,omitempty"`
 }
 
 // settingsDiffer answers "did the author actually change anything", which
@@ -221,10 +226,24 @@ func (s *Server) handleSaveEnforcePolicy(w http.ResponseWriter, r *http.Request)
 	} else {
 		req.ID = idgen.New("enf-")
 	}
+	quarantine, err := s.enforceQuarantineFor(r.Context(), req.Quarantine, existing, req.Mode)
+	if err != nil {
+		var he httpError
+		switch {
+		case !asHTTPError(err, &he):
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		case he.code == http.StatusForbidden:
+			http.Error(w, he.msg, http.StatusForbidden)
+		default:
+			http.Error(w, he.msg, http.StatusBadRequest)
+		}
+		return
+	}
 	policy := store.EnforcePolicy{
 		ID: req.ID, Name: req.Name, Description: strings.TrimSpace(req.Description),
 		OS: req.OS, GroupID: req.GroupID, Mode: req.Mode, Enabled: enabled,
 		Settings: encoded, UpdatedBy: who, Kind: req.Kind, Config: req.Config,
+		Quarantine: quarantine,
 	}
 	if err := s.store.UpsertEnforcePolicy(r.Context(), policy); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -257,11 +276,13 @@ func (s *Server) handleSaveEnforcePolicy(w http.ResponseWriter, r *http.Request)
 		// the single most consequential click in this module.
 		severity = "warning"
 	}
-	s.audit(r.Context(), auditEvent{
-		Action: action, Actor: who, Target: policy.Name, Severity: severity,
-		Detail: map[string]any{"mode": policy.Mode, "settings": len(settings),
-			"platform": policy.OS, "group": policy.GroupID, "enabled": enabled, "kind": policy.Kind},
-	})
+	detail := map[string]any{"mode": policy.Mode, "settings": len(settings),
+		"platform": policy.OS, "group": policy.GroupID, "enabled": enabled, "kind": policy.Kind}
+	if quarantine.Enabled {
+		severity = "warning"
+		detail["quarantine_after_failures"], detail["quarantine_max_per_hour"] = quarantine.AfterFailures, quarantine.MaxPerHour
+	}
+	s.audit(r.Context(), auditEvent{Action: action, Actor: who, Target: policy.Name, Severity: severity, Detail: detail})
 	// The write is done and audited; name the policy, so a client that
 	// sees the 500 updates it rather than creating another.
 	saved, err := s.store.GetEnforcePolicy(r.Context(), policy.ID)
@@ -405,6 +426,9 @@ func (s *Server) handleDeleteEnforcePolicy(w http.ResponseWriter, r *http.Reques
 // runEnforcePolicyRequest is the body of POST /api/enforce/policies/{id}/run.
 type runEnforcePolicyRequest struct {
 	DryRun bool `json:"dry_run"`
+	// AgentIDs runs the policy on these endpoints only, as far as it
+	// targets them. Left out, it runs on every endpoint it targets.
+	AgentIDs []string `json:"agent_ids,omitempty"`
 }
 
 // handleRunEnforcePolicy runs one policy now.
@@ -419,7 +443,17 @@ func (s *Server) handleRunEnforcePolicy(w http.ResponseWriter, r *http.Request) 
 	}
 	var body runEnforcePolicyRequest
 	if r.ContentLength != 0 {
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			// A list of endpoints that could not be read is not "all of them".
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
+			return
+		}
+	}
+	if body.AgentIDs != nil {
+		if body.AgentIDs = cleanIDs(body.AgentIDs); len(body.AgentIDs) == 0 {
+			http.Error(w, "agent_ids names no endpoint; leave it out to run on every endpoint the policy targets", http.StatusBadRequest)
+			return
+		}
 	}
 	if body.DryRun {
 		// Not plain "report": that also told runEnforceOn nothing was ever
@@ -432,11 +466,16 @@ func (s *Server) handleRunEnforcePolicy(w http.ResponseWriter, r *http.Request) 
 	s.audit(r.Context(), auditEvent{
 		Action: "enforce.run", Actor: who, Target: p.Name,
 		Severity: map[bool]string{true: "info", false: "notice"}[p.Mode == "report"],
-		Detail:   map[string]any{"mode": p.Mode, "dry_run": body.DryRun},
+		Detail:   map[string]any{"mode": p.Mode, "dry_run": body.DryRun, "agent_ids": body.AgentIDs},
 	})
 
-	summary, err := s.runEnforcePolicy(context.WithoutCancel(r.Context()), *p, who)
+	summary, err := s.runEnforcePolicyOn(context.WithoutCancel(r.Context()), *p, who, body.AgentIDs)
 	if err != nil {
+		var he httpError
+		if asHTTPError(err, &he) {
+			http.Error(w, he.msg, http.StatusConflict)
+			return
+		}
 		if strings.Contains(err.Error(), "already running") {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return

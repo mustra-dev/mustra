@@ -23,13 +23,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/groups"
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -41,6 +44,9 @@ type triageSimilarRequest struct {
 	FixID      string `json:"fix_id" api:"required"`
 	GroupID    string `json:"group_id,omitempty"`
 	QuestionID string `json:"question_id,omitempty"`
+	// AgentIDs are the endpoints the preview showed. When the group or
+	// question matches others by now, the request is refused.
+	AgentIDs []string `json:"agent_ids,omitempty"`
 }
 
 // triageEndpointBrief is one endpoint a rollout would reach.
@@ -49,6 +55,9 @@ type triageEndpointBrief struct {
 	Hostname string `json:"hostname"`
 	OS       string `json:"os"`
 	Online   bool   `json:"online"`
+	// Detail is what runs there, when that differs per endpoint: the
+	// updates a patches fix installs.
+	Detail string `json:"detail,omitempty"`
 }
 
 // triageSimilarPreview is what POST /api/triage/items/{id}/similar/preview
@@ -61,6 +70,11 @@ type triageSimilarPreview struct {
 	// Dropped counts members left out because they are outside the
 	// caller's management rights or the module's action group.
 	Dropped int `json:"dropped"`
+	// NotTargeted counts members left out because the fix's Enforce policy
+	// does not apply to them.
+	NotTargeted int `json:"not_targeted,omitempty"`
+	// Runs is what the fix does on each endpoint, one line per step.
+	Runs []string `json:"runs"`
 }
 
 // triageSimilarResponse is what POST /api/triage/items/{id}/similar
@@ -141,7 +155,35 @@ func (s *Server) triageSimilarTargets(w http.ResponseWriter, r *http.Request, it
 		http.Error(w, "the "+pv.TargetKind+" "+pv.TargetName+" matches no other endpoint", http.StatusBadRequest)
 		return nil, pv, false
 	}
-	module := map[string]string{"package": "deploy", "playbook": "playbooks"}[fix.Kind]
+	module := triageFixKinds[fix.Kind].module
+	if pv.Runs, err = s.triageRuns(ctx, *fix); err != nil {
+		writeHTTPError(w, err)
+		return nil, pv, false
+	}
+	if fix.Kind == "enforce" {
+		// The choice narrows the policy's own targets and never adds to them.
+		p, err := s.triageEnforcePolicy(ctx, fix.RefID)
+		if err != nil {
+			writeHTTPError(w, err)
+			return nil, pv, false
+		}
+		scope, err := s.enforceScope(ctx, *p)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return nil, pv, false
+		}
+		in := map[string]bool{}
+		for _, a := range scope {
+			in[a.AgentID] = true
+		}
+		targeted := slices.DeleteFunc(slices.Clone(kept), func(id string) bool { return !in[id] })
+		if len(targeted) == 0 {
+			http.Error(w, "the policy "+p.Name+" does not apply to any endpoint of "+pv.TargetName, http.StatusBadRequest)
+			return nil, pv, false
+		}
+		pv.NotTargeted = len(kept) - len(targeted)
+		kept = targeted
+	}
 	if fix.Kind == "package" {
 		if !s.requireContent(w, r, "packages", fix.RefID, fix.Name) {
 			return nil, pv, false
@@ -176,6 +218,12 @@ func (s *Server) triageSimilarTargets(w http.ResponseWriter, r *http.Request, it
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return nil, pv, false
+	}
+	if fix.Kind == "patches" {
+		if err := s.describePatchTargets(ctx, *fix, briefs); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return nil, pv, false
+		}
 	}
 	pv.Endpoints = briefs
 	return fix, pv, true
@@ -266,6 +314,14 @@ func (s *Server) requestTriageRollout(ctx context.Context, it store.TriageItem, 
 		req = triageFixRequest{Kind: "package", PackageID: fix.RefID, RevisionID: tmpl.RevisionID, Operation: tmpl.Operation, Parameters: tmpl.Parameters}
 	case "playbook":
 		req = triageFixRequest{Kind: "playbook", PlaybookID: fix.RefID}
+	case "patches":
+		var tmpl triagePatchFix
+		if err := json.Unmarshal(fix.Request, &tmpl); err != nil {
+			return store.TriageRollout{}, fmt.Errorf("the fix's request is unreadable: %w", err)
+		}
+		req = triageFixRequest{Kind: "patches", Patches: tmpl.Patches, RestartMode: tmpl.RestartMode}
+	case "enforce":
+		req = triageFixRequest{Kind: "enforce", PolicyID: fix.RefID}
 	}
 	rt, err := s.triageFixRoute(ctx, req, ids)
 	if err != nil {
@@ -297,23 +353,134 @@ func (s *Server) requestTriageRollout(ctx context.Context, it store.TriageItem, 
 	return ro, nil
 }
 
-// triageCallerMayRequest refuses an API token (nobody could approve a
-// token's request: the approval replays as the requester's account) and a
-// caller without the permission the fix's route needs.
+// triageCallerMayRequest refuses an API token: nobody could approve a
+// token's request, because the approval replays as the requester's account.
 func (s *Server) triageCallerMayRequest(w http.ResponseWriter, r *http.Request) (*store.User, bool) {
 	u := auth.CurrentUser(r.Context())
 	if _, isToken := auth.Token(r.Context()); isToken || u == nil || u.ID == auth.APITokenUserID {
 		http.Error(w, "asking for approval needs a console session: an approved request runs as the account that asked", http.StatusForbidden)
 		return nil, false
 	}
-	ok, err := s.auth.HasPermission(r.Context(), u, auth.PermDeployManage)
+	return u, true
+}
+
+// triageCallerMayFix refuses a caller without the permission the fix's
+// route needs.
+func (s *Server) triageCallerMayFix(w http.ResponseWriter, r *http.Request, u *store.User, kind string) bool {
+	perm := triageFixKinds[kind].perm
+	ok, err := s.auth.HasPermission(r.Context(), u, perm)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return nil, false
+		return false
 	}
 	if !ok {
-		http.Error(w, "forbidden: running packages and playbooks needs "+auth.PermDeployManage, http.StatusForbidden)
-		return nil, false
+		http.Error(w, "forbidden: running this needs "+perm, http.StatusForbidden)
 	}
-	return u, true
+	return ok
+}
+
+// triageRuns says, for people, what a fix runs: every command of an
+// Enforce policy, every step of a playbook. The preview shows it beside the
+// endpoints, and an approval's summary names only the first line.
+func (s *Server) triageRuns(ctx context.Context, fix store.TriageFix) ([]string, error) {
+	switch fix.Kind {
+	case "package":
+		var t deployRequest
+		if err := json.Unmarshal(fix.Request, &t); err != nil {
+			return nil, fmt.Errorf("the fix's request is unreadable: %w", err)
+		}
+		out := []string{t.Operation + " " + fix.Name}
+		// Names only: a value may be a secret.
+		for _, k := range slices.Sorted(maps.Keys(t.Parameters)) {
+			out = append(out, "parameter "+k+", as on this endpoint")
+		}
+		return out, nil
+	case "playbook":
+		pb, err := s.store.GetPlaybook(ctx, fix.RefID)
+		if err != nil {
+			return nil, err
+		}
+		if pb == nil {
+			return nil, httpError{http.StatusConflict, "that playbook no longer exists"}
+		}
+		var steps []playbookStep
+		if err := json.Unmarshal(pb.Steps, &steps); err != nil {
+			return nil, fmt.Errorf("the playbook's steps are unreadable: %w", err)
+		}
+		out := []string{}
+		for i, st := range steps {
+			out = append(out, fmt.Sprintf("%d. %s (%s)", i+1, st.label(i), st.Kind))
+		}
+		return out, nil
+	case "patches":
+		var t triagePatchFix
+		if err := json.Unmarshal(fix.Request, &t); err != nil {
+			return nil, fmt.Errorf("the fix's request is unreadable: %w", err)
+		}
+		restart := map[string]string{"if_required": "restart where an update needs it", "always": "restart afterwards"}[t.RestartMode]
+		return []string{"install the updates listed for each endpoint, when its maintenance window allows",
+			firstNonEmpty(restart, "no restart")}, nil
+	case "enforce":
+		p, err := s.triageEnforcePolicy(ctx, fix.RefID)
+		if err != nil {
+			return nil, err
+		}
+		var settings []proto.EnforceSetting
+		if err := json.Unmarshal(p.Settings, &settings); err != nil {
+			return nil, fmt.Errorf("the policy's settings are unreadable: %w", err)
+		}
+		out := []string{}
+		for _, set := range settings {
+			n := len(out)
+			if set.Ansible != nil {
+				out = append(out, set.Name+": runs its Ansible playbook if it would change anything")
+			}
+			for _, f := range []struct{ os, cmd string }{{"Linux", set.RemediateLinux}, {"Windows", set.RemediateWindows}, {"macOS", set.RemediateDarwin}} {
+				if cmd := strings.TrimSpace(runnableFix(f.cmd)); cmd != "" {
+					out = append(out, set.Name+", if it does not hold, on "+f.os+": "+cmd)
+				}
+			}
+			if len(out) == n {
+				out = append(out, set.Name+": checked only, it has no fix")
+			}
+		}
+		if p.Quarantine.Enabled {
+			out = append(out, fmt.Sprintf("This policy quarantines an endpoint after %d failed fix(es) in a row.", p.Quarantine.AfterFailures))
+		}
+		return out, nil
+	}
+	return nil, httpError{http.StatusConflict, "this fix cannot be repeated"}
+}
+
+// describePatchTargets fills in what each endpoint of a patches rollout
+// would install, from the plan the deployment itself follows.
+func (s *Server) describePatchTargets(ctx context.Context, fix store.TriageFix, briefs []triageEndpointBrief) error {
+	var t triagePatchFix
+	if err := json.Unmarshal(fix.Request, &t); err != nil {
+		return fmt.Errorf("the fix's request is unreadable: %w", err)
+	}
+	ids := make([]string, 0, len(briefs))
+	for _, b := range briefs {
+		ids = append(ids, b.AgentID)
+	}
+	plans, err := s.planPatches(ctx, ids)
+	if err != nil {
+		return err
+	}
+	s.invalidateWindowGate()
+	for i := range briefs {
+		b := &briefs[i]
+		installs := plans[b.AgentID].Allowed
+		if len(t.Patches) > 0 {
+			installs = onlyPatches(installs, t.Patches)
+		}
+		b.Detail = "nothing to install now"
+		if len(installs) > 0 {
+			b.Detail = "installs " + strings.Join(installs, ", ")
+		}
+		if v := s.windowCheck(ctx, b.AgentID, "patch", time.Now()); !v.Allowed {
+			b.Detail += "; waits: " + v.Reason
+		}
+	}
+	return nil
 }

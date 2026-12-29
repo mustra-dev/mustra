@@ -125,6 +125,7 @@ var typeDocs = map[string]typeDoc{
 			"LogLevel":              "debug | info | warn | error",
 			"NoRemoteCode":          "NoRemoteCode says this endpoint runs in inventory-and-patching mode. Reported, never applied: only a file on the endpoint sets it.",
 			"Profile":               "Profile names the profile these came from, echoed back so drift is judged against the right one.",
+			"ProtectsBroker":        "ProtectsBroker says the endpoint refuses to be quarantined when it runs mustra's message broker, which would cut every other endpoint off. Reported, never applied.",
 			"RandomDelaySeconds":    "RandomDelaySeconds spreads each sensor publish over a random wait up to this long, so a thousand agents sharing an interval do not all report in the same second.",
 			"RecursiveGlobs":        "RecursiveGlobs says evidence collection understands ** in a pattern. Reported, never applied.",
 			"SBOMExclude":           "SBOMRoots are the folders the software component scan searches instead of the platform's own; each endpoint uses the ones written for its system. SBOMExclude are paths or patterns left out in addition to the platform's and the host's own. The single entry \"default\" goes back to the platform's list.",
@@ -244,8 +245,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/proto.EnforceResult": {
 		Doc: "EnforceResult is one setting's outcome on one endpoint.\n\nThe states are deliberately more than pass/fail, because \"it was wrong and I fixed it\" and \"it was wrong and I could not fix it\" are the two answers anyone actually wants, and both are invisible in a boolean.",
 		Fields: map[string]string{
-			"Output": "Output of the remediation command, when one ran. Kept even on success: \"what did that command actually print on my domain controller\" is not a question to answer by running it again.",
-			"State":  "compliant | drifted | remediated | failed | unknown",
+			"Output":     "Output of the remediation command, when one ran. Kept even on success: \"what did that command actually print on my domain controller\" is not a question to answer by running it again.",
+			"State":      "compliant | drifted | remediated | failed | unknown",
+			"Unverified": "Unverified marks a \"failed\" whose re-check could not tell whether the setting is right. Agents before 1.10.0 never set it.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.EnforceSetting": {
@@ -1346,8 +1348,17 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.enforcePolicyRequest": {
 		Fields: map[string]string{
-			"Config": "Kind and Config describe a typed policy (internal/enforcekinds); when Kind is set the settings are compiled from Config and whatever arrived in Settings is ignored.",
-			"Kind":   "Kind and Config describe a typed policy (internal/enforcekinds); when Kind is set the settings are compiled from Config and whatever arrived in Settings is ignored.",
+			"Config":     "Kind and Config describe a typed policy (internal/enforcekinds); when Kind is set the settings are compiled from Config and whatever arrived in Settings is ignored.",
+			"Kind":       "Kind and Config describe a typed policy (internal/enforcekinds); when Kind is set the settings are compiled from Config and whatever arrived in Settings is ignored.",
+			"Quarantine": "Quarantine isolates an endpoint on which the policy keeps failing. Left out, the setting stays as it is.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.enforceQuarantineRequest": {
+		Doc: "enforceQuarantineRequest is a policy's quarantine setting as saved.",
+		Fields: map[string]string{
+			"AfterFailures": "AfterFailures is how many fixes of one setting have to fail in a row on an endpoint first, 1 to 3. 0 or left out is 3.",
+			"Enabled":       "Enabled needs the policy in enforce mode, and whoever saves it needs the threats.quarantine permission.",
+			"MaxPerHour":    "MaxPerHour is how many endpoints the policy may quarantine in an hour, 1 to 100; one more turns this off. 0 or left out is 5.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.enrollTokenRow": {
@@ -2257,6 +2268,7 @@ var typeDocs = map[string]typeDoc{
 			"Drivers":        "Drivers and FeatureUpdates are how many of the updates the run would install are Windows drivers and Windows feature updates.",
 			"FeatureUpdates": "Drivers and FeatureUpdates are how many of the updates the run would install are Windows drivers and Windows feature updates.",
 			"Only":           "Only lists the pending updates the run would install when the request names only_packages; empty there means nothing to install.",
+			"Updates":        "Updates names what the run would install, when the request names one endpoint.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.patchRescanResponse": {
@@ -2707,6 +2719,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.runEnforcePolicyRequest": {
 		Doc: "runEnforcePolicyRequest is the body of POST /api/enforce/policies/{id}/run.",
+		Fields: map[string]string{
+			"AgentIDs": "AgentIDs runs the policy on these endpoints only, as far as it targets them. Left out, it runs on every endpoint it targets.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.runExportResponse": {
 		Doc: "runExportResponse is what POST /api/connect/exports/{id}/run answers.",
@@ -3390,16 +3405,22 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.triageEndpointBrief": {
 		Doc: "triageEndpointBrief is one endpoint a rollout would reach.",
+		Fields: map[string]string{
+			"Detail": "Detail is what runs there, when that differs per endpoint: the updates a patches fix installs.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.triageFixRequest": {
 		Doc: "triageFixRequest is the body of POST /api/triage/items/{id}/fix.",
 		Fields: map[string]string{
-			"Kind":       "Kind is package (a software or action package, through Deploy) or playbook.",
-			"Operation":  "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
-			"PackageID":  "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
-			"Parameters": "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
-			"PlaybookID": "PlaybookID is the playbook to run.",
-			"RevisionID": "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
+			"Kind":        "Kind is package (a software or action package, through Deploy), playbook, patches or enforce.",
+			"Operation":   "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
+			"PackageID":   "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
+			"Parameters":  "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
+			"Patches":     "Patches narrows a patches fix to these packages or updates; left out, every pending update the patch lists allow is installed. Maintenance windows apply either way.",
+			"PlaybookID":  "PlaybookID is the playbook to run.",
+			"PolicyID":    "PolicyID is the Enforce policy to run. It has to be in enforce mode and to target the endpoint.",
+			"RestartMode": "RestartMode is a patches fix's: none (the default), if_required or always.",
+			"RevisionID":  "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.triageFixResponse": {
@@ -3417,11 +3438,16 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.triageSimilarPreview": {
 		Doc: "triageSimilarPreview is what POST /api/triage/items/{id}/similar/preview answers: the endpoints a request would name, exactly.",
 		Fields: map[string]string{
-			"Dropped": "Dropped counts members left out because they are outside the caller's management rights or the module's action group.",
+			"Dropped":     "Dropped counts members left out because they are outside the caller's management rights or the module's action group.",
+			"NotTargeted": "NotTargeted counts members left out because the fix's Enforce policy does not apply to them.",
+			"Runs":        "Runs is what the fix does on each endpoint, one line per step.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.triageSimilarRequest": {
 		Doc: "triageSimilarRequest is the body of POST /api/triage/items/{id}/similar and its preview: which fix, and either a computer group or a saved question choosing the endpoints.",
+		Fields: map[string]string{
+			"AgentIDs": "AgentIDs are the endpoints the preview showed. When the group or question matches others by now, the request is refused.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.triageSimilarResponse": {
 		Doc: "triageSimilarResponse is what POST /api/triage/items/{id}/similar answers once the approval request exists.",
@@ -3936,7 +3962,18 @@ var typeDocs = map[string]typeDoc{
 			"GroupDeleted": "GroupDeleted means this policy was targeted at a group that no longer exists. It targets nothing until somebody chooses again — see schema.sql. Without it a blank group_id would read as \"everything\".",
 			"Kind":         "Kind is '' for a hand-written policy or an internal/enforcekinds kind; Config is that kind's form, from which Settings was compiled.",
 			"Mode":         "report | enforce",
+			"Quarantine":   "Quarantine is the response to a policy that keeps failing on an endpoint. Off unless somebody turned it on.",
 			"Settings":     "Kind is '' for a hand-written policy or an internal/enforcekinds kind; Config is that kind's form, from which Settings was compiled.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.EnforceQuarantine": {
+		Doc: "EnforceQuarantine is a policy's setting to isolate an endpoint on which it keeps failing.",
+		Fields: map[string]string{
+			"AfterFailures": "AfterFailures is how many fixes of one setting have to fail in a row on an endpoint first, 1 to MaxRemediationAttempts: after that many, mustra stops trying and the count stops with it.",
+			"MaxPerHour":    "MaxPerHour is how many endpoints the policy may quarantine in an hour. One more turns the setting off.",
+			"SetBy":         "SetBy is who saved the policy with this on. The quarantine acts as them, and their permissions are checked again each time.",
+			"StoppedAt":     "StoppedAt and StoppedReason say when and why it turned itself off.",
+			"StoppedReason": "StoppedAt and StoppedReason say when and why it turned itself off.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.EnrollmentToken": {
@@ -4408,9 +4445,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.TriageFix": {
 		Doc: "TriageFix is a fix run from an item on its endpoint.",
 		Fields: map[string]string{
-			"Kind":    "package | playbook",
-			"Outcome": "Outcome is read from the run when the fix is listed: the deploy job's status for a package (queued, running, succeeded, failed, timed_out…), the playbook run's for a playbook (running, succeeded, partial, failed); empty until the run exists.",
-			"State":   "dispatched | parked | skipped",
+			"Kind":    "package | playbook | patches | enforce",
+			"Outcome": "Outcome is read from the run when the fix is listed: the deploy job's status for a package (queued, running, succeeded, failed, timed_out…), the playbook run's for a playbook (running, succeeded, partial, failed), the endpoint's patch job for patches; an Enforce run answers at once. Empty until the run exists.",
+			"State":   "dispatched | parked | skipped; for enforce, succeeded | failed",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.TriageItem": {

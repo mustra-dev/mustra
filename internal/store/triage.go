@@ -307,21 +307,22 @@ WHERE item_id = $1 ORDER BY created_at, id`, itemID)
 type TriageFix struct {
 	ID          string          `json:"id"`
 	ItemID      string          `json:"item_id"`
-	Kind        string          `json:"kind"` // package | playbook
+	Kind        string          `json:"kind"` // package | playbook | patches | enforce
 	RefID       string          `json:"ref_id"`
 	Name        string          `json:"name"`
 	Request     json.RawMessage `json:"request,omitempty"`
 	AgentID     string          `json:"agent_id"`
 	RunID       string          `json:"run_id,omitempty"`
 	ApprovalID  string          `json:"approval_id,omitempty"`
-	State       string          `json:"state"` // dispatched | parked | skipped
+	State       string          `json:"state"` // dispatched | parked | skipped; for enforce, succeeded | failed
 	Detail      string          `json:"detail,omitempty"`
 	RequestedBy string          `json:"requested_by"`
 	CreatedAt   time.Time       `json:"created_at"`
 	// Outcome is read from the run when the fix is listed: the deploy
 	// job's status for a package (queued, running, succeeded, failed,
 	// timed_out…), the playbook run's for a playbook (running, succeeded,
-	// partial, failed); empty until the run exists.
+	// partial, failed), the endpoint's patch job for patches; an Enforce
+	// run answers at once. Empty until the run exists.
 	Outcome string `json:"outcome" api:"readonly"`
 }
 
@@ -347,6 +348,9 @@ const triageFixSelect = `SELECT f.id, f.item_id, f.kind, f.ref_id, f.name, f.req
 		WHEN 'package' THEN (SELECT j.status FROM deploy_jobs j WHERE j.run_id = f.run_id AND j.agent_id = f.agent_id AND f.run_id <> ''
 		                     ORDER BY j.created_at DESC LIMIT 1)
 		WHEN 'playbook' THEN (SELECT r.status FROM playbook_runs r WHERE r.id = f.run_id AND f.run_id <> '')
+		WHEN 'patches' THEN (SELECT a.status FROM agent_actions a WHERE a.run_id = f.run_id AND a.agent_id = f.agent_id AND f.run_id <> ''
+		                     ORDER BY a.started_at DESC LIMIT 1)
+		WHEN 'enforce' THEN (CASE WHEN f.state IN ('succeeded','failed') THEN f.state END)
 	END, CASE WHEN f.approval_id <> '' THEN (SELECT 'approval_' || ar.state FROM approval_requests ar WHERE ar.id = f.approval_id) END, '')
 FROM triage_fixes f`
 
@@ -392,6 +396,15 @@ func (s *Store) SetTriageFixRun(ctx context.Context, id, runID string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE triage_fixes SET run_id = $2, state = 'dispatched' WHERE id = $1 AND run_id = ''`, id, runID)
 	if err != nil {
 		return fmt.Errorf("record triage fix run: %w", err)
+	}
+	return nil
+}
+
+// SetTriageFixResult records what a parked fix came to when its approval
+// ran it and answered at once, as an Enforce run does.
+func (s *Store) SetTriageFixResult(ctx context.Context, id, state, detail string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE triage_fixes SET state = $2, detail = $3 WHERE id = $1 AND state = 'parked'`, id, state, detail); err != nil {
+		return fmt.Errorf("record triage fix result: %w", err)
 	}
 	return nil
 }

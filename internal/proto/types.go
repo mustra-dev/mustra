@@ -128,6 +128,10 @@ type AgentSettings struct {
 	// RecursiveGlobs says evidence collection understands ** in a pattern.
 	// Reported, never applied.
 	RecursiveGlobs bool `json:"recursive_globs,omitempty"`
+	// ProtectsBroker says the endpoint refuses to be quarantined when it
+	// runs mustra's message broker, which would cut every other endpoint
+	// off. Reported, never applied.
+	ProtectsBroker bool `json:"protects_broker,omitempty"`
 }
 
 // QueryKind enumerates the fixed set of safe, canned queries/sensors
@@ -1469,6 +1473,9 @@ type EnforceResult struct {
 	// success: "what did that command actually print on my domain
 	// controller" is not a question to answer by running it again.
 	Output string `json:"output,omitempty"`
+	// Unverified marks a "failed" whose re-check could not tell whether the
+	// setting is right. Agents before 1.10.0 never set it.
+	Unverified bool `json:"unverified,omitempty"`
 }
 
 // Real-time file events: a change reported as it happens.

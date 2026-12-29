@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -106,6 +108,12 @@ type enforceRunSummary struct {
 // thirty-nine endpoints" because a group was tidied up is the kind of
 // surprise an enforcement engine must never spring.
 func (s *Server) enforceTargets(ctx context.Context, p store.EnforcePolicy) ([]store.AgentRecord, error) {
+	all, err := s.enforceScope(ctx, p)
+	return slices.DeleteFunc(all, func(a store.AgentRecord) bool { return !a.Online }), err
+}
+
+// enforceScope is enforceTargets with the endpoints that are offline.
+func (s *Server) enforceScope(ctx context.Context, p store.EnforcePolicy) ([]store.AgentRecord, error) {
 	// Targeting that lost its group is targeting nothing. A blank group id
 	// otherwise reads as "the whole fleet", which would turn a policy scoped
 	// to twelve servers into one that remediates thirty-nine.
@@ -125,9 +133,6 @@ func (s *Server) enforceTargets(ctx context.Context, p store.EnforcePolicy) ([]s
 	}
 	var out []store.AgentRecord
 	for _, a := range agents {
-		if !a.Online {
-			continue
-		}
 		if p.OS != "" && a.OS != p.OS {
 			continue
 		}
@@ -148,6 +153,12 @@ func (s *Server) enforceTargets(ctx context.Context, p store.EnforcePolicy) ([]s
 // playbook's enforce step — five endpoints at a time — and a guard there
 // refused four of every five and stopped those playbooks dead.
 func (s *Server) runEnforcePolicy(ctx context.Context, p store.EnforcePolicy, who string) (enforceRunSummary, error) {
+	return s.runEnforcePolicyOn(ctx, p, who, nil)
+}
+
+// runEnforcePolicyOn is runEnforcePolicy on the endpoints named in only that
+// the policy targets; nil is all of them.
+func (s *Server) runEnforcePolicyOn(ctx context.Context, p store.EnforcePolicy, who string, only []string) (enforceRunSummary, error) {
 	if !s.runs.claim("enforce:" + p.ID) {
 		return enforceRunSummary{Policy: p.Name, Mode: p.Mode},
 			fmt.Errorf("%q is already running", p.Name)
@@ -158,6 +169,13 @@ func (s *Server) runEnforcePolicy(ctx context.Context, p store.EnforcePolicy, wh
 	if err != nil {
 		s.emitCompleted("enforce", "Enforce run failed: "+p.Name, "failed", "warning", err.Error(), p.Name, "/enforce", nil)
 		return enforceRunSummary{Policy: p.Name, Mode: p.Mode}, err
+	}
+	if only != nil {
+		targets = slices.DeleteFunc(targets, func(a store.AgentRecord) bool { return !slices.Contains(only, a.AgentID) })
+		if len(targets) == 0 {
+			return enforceRunSummary{Policy: p.Name, Mode: p.Mode}, httpError{http.StatusConflict,
+				fmt.Sprintf("%q does not apply to any of those endpoints, or they are offline", p.Name)}
+		}
 	}
 	summary, err := s.runEnforceOn(ctx, p, targets, who)
 	switch {
@@ -268,6 +286,8 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 			for _, setting := range settings {
 				byID[setting.ID] = setting
 			}
+			var rows []store.EnforceResult
+			unverified := map[string]bool{}
 			for _, res := range results {
 				state, detail := res.State, res.Detail
 				// A suppressed setting comes back "drifted" because nothing
@@ -285,8 +305,11 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 				})
 				if err != nil {
 					s.logger.Warn("enforce: could not record result", "policy", p.Name, "error", err)
+					rows = append(rows, store.EnforceResult{SettingID: res.SettingID, State: "unknown"})
 					continue
 				}
+				rows = append(rows, row)
+				unverified[res.SettingID] = res.Unverified
 
 				mu.Lock()
 				switch state {
@@ -316,6 +339,7 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 					s.auditRemediation(ctx, p, target, row, who)
 				}
 			}
+			s.respondToEnforce(ctx, p, target, rows, unverified)
 		}(target)
 	}
 	wg.Wait()
@@ -349,12 +373,19 @@ func (s *Server) dispatchEnforce(ctx context.Context, target store.AgentRecord,
 	}
 	rctx, cancel := context.WithTimeout(ctx, enforceDispatchTimeout)
 	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(target.AgentID), payload)
+	var data []byte
+	if s.agentRequest != nil {
+		data, err = s.agentRequest(rctx, bnats.Cmd(target.AgentID), payload)
+	} else if msg, rerr := s.nc.RequestWithContext(rctx, bnats.Cmd(target.AgentID), payload); rerr != nil {
+		err = rerr
+	} else {
+		data = msg.Data
+	}
 	if err != nil {
 		return nil, err
 	}
 	var result proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &result); err != nil {
+	if err := json.Unmarshal(data, &result); err != nil {
 		return nil, fmt.Errorf("unreadable reply: %w", err)
 	}
 	if !result.OK {

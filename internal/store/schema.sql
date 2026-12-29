@@ -4096,3 +4096,28 @@ ALTER TABLE anomalies ADD COLUMN IF NOT EXISTS baseline_part TEXT NOT NULL DEFAU
 -- '' (never sent) | open | resolved | closed | cancelled.
 ALTER TABLE triage_items ADD COLUMN IF NOT EXISTS external_state TEXT NOT NULL DEFAULT '';
 ALTER TABLE triage_items ADD COLUMN IF NOT EXISTS external_state_at TIMESTAMPTZ;
+
+-- Quarantine as the response to an Enforce policy that keeps failing on an
+-- endpoint (enforce_quarantine.go). quarantine_by is who turned it on and
+-- whom it acts as; stopped_reason is set when it turned itself off, and
+-- cleared when somebody saves the policy's quarantine setting again.
+ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS quarantine_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS quarantine_after INTEGER NOT NULL DEFAULT 3;
+ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS quarantine_per_hour INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS quarantine_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS quarantine_stopped_at TIMESTAMPTZ;
+ALTER TABLE enforce_policies ADD COLUMN IF NOT EXISTS quarantine_stopped_reason TEXT NOT NULL DEFAULT '';
+
+-- Every endpoint a policy acted on. While cleared_at is NULL the policy
+-- does not act there again, so an endpoint somebody released stays released
+-- until its settings have held once and then failed anew.
+CREATE TABLE IF NOT EXISTS enforce_quarantines (
+    id         TEXT PRIMARY KEY,
+    policy_id  TEXT NOT NULL REFERENCES enforce_policies(id) ON DELETE CASCADE,
+    agent_id   TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    setting    TEXT NOT NULL DEFAULT '',
+    at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    cleared_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_enforce_quarantines_open ON enforce_quarantines (policy_id, agent_id) WHERE cleared_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_enforce_quarantines_recent ON enforce_quarantines (policy_id, at DESC);

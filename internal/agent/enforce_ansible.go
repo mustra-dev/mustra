@@ -133,6 +133,7 @@ func enforceAnsible(ctx context.Context, setting proto.EnforceSetting) proto.Enf
 	default:
 		res.State, res.Detail = "failed", "the playbook ran, but "+after.Detail
 	}
+	res.Unverified = after.State == "unknown"
 	res.Detail = clipText(res.Detail, ansibleMaxDetail)
 	return res
 }

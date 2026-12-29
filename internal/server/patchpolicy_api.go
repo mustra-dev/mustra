@@ -463,6 +463,9 @@ type patchPreviewEndpoint struct {
 	// Only lists the pending updates the run would install when the
 	// request names only_packages; empty there means nothing to install.
 	Only []string `json:"only,omitempty"`
+	// Updates names what the run would install, when the request names one
+	// endpoint.
+	Updates []string `json:"updates,omitempty"`
 	// Drivers and FeatureUpdates are how many of the updates the run would
 	// install are Windows drivers and Windows feature updates.
 	Drivers        int `json:"drivers,omitempty"`
@@ -530,6 +533,9 @@ func (s *Server) handlePatchDeployPreview(w http.ResponseWriter, r *http.Request
 				totals["nothing_to_update"]++
 			}
 			installs = x.Only
+		}
+		if len(req.TargetAgents) == 1 || req.TargetAgent != "" {
+			x.Updates = installs
 		}
 		x.Drivers, x.FeatureUpdates = p.countKinds(installs)
 		totals["drivers"] += x.Drivers
