@@ -77,7 +77,7 @@ func (g lfwGen) onlyCheck() map[string]string {
 	return map[string]string{
 		"firewalld": g.fwdCheckPreludeOnly() + "for z in $zs; do for f in $fs; do $f --list-services >/dev/null 2>&1 || { echo \"unknown: could not read firewalld zone $z\"; exit 0; }; " +
 			"o=$(extras | tr '\\n' ',' | sed -e 's/,$//' -e 's/,/, /g'); [ -z \"$o\" ] || { echo \"drift: firewalld zone $z also allows $o\"; exit 0; }; done; done; echo ok",
-		"ufw": ufwCheckPrelude + "o=$(" + g.ufwExtras() + " | awk '{ n = split($0, v, \" \"); printf \"%s%s/%s from %s\", (NR > 1 ? \", \" : \"\"), (n > 7 && v[7] != \"-\" ? v[7] : v[3]), v[2], v[6] }'); " +
+		"ufw": ufwCheckPrelude + "o=$(" + g.ufwExtras() + " | sed -E -e 's#^[^ ]+ ([^ ]+) [^ ]+ [^ ]+ [^ ]+ ([^ ]+) ([^ ]*[^- ][^ ]*) [^ ]+ in.*#\\3/\\1 from \\2#;t' -e 's#^[^ ]+ ([^ ]+) ([^ ]+) [^ ]+ [^ ]+ ([^ ]+) .*#\\2/\\1 from \\3#' | tr '\\n' ',' | sed -e 's/,$//' -e 's/,/, /g'); " +
 			"[ -z \"$o\" ] && echo ok || echo \"drift: ufw also allows $o\"",
 		"nftables": nftCheckPrelude + "echo ok",
 	}
