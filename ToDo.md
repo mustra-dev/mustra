@@ -34,10 +34,8 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## AI clients (MCP)
 
 - [ ] OAuth 2.1 sign-in for the MCP endpoint, so ChatGPT's connectors and Claude's custom connectors (which do not send a bearer token) can connect without a bridge.
-- [ ] A tool that asks endpoints a live question (Interact) within a time and row budget; today only cached sensor answers are offered.
 - [ ] Stream the assistant's answer as it is written, rather than waiting for the whole turn.
 - [ ] Keep assistant conversations across page loads, per user, with a retention limit.
-- [ ] A cost or token count per assistant answer.
 - [ ] Amazon Bedrock and Vertex AI connections, which sign requests rather than sending a key.
 
 ## Custom sensors
@@ -143,8 +141,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Remediation gallery
 
 - [ ] Run each fix on real Windows, Linux (Debian/Ubuntu, RHEL-family, with systemd-networkd and NetworkManager) and macOS endpoints and record the result. The scripts were parse-checked (PowerShell) and linted (shellcheck) while writing them; the tests check their conventions, not their behaviour on those platforms.
-- [ ] Offer a fix from where the problem shows: a "Run a remediation" action on the endpoint page (pre-selecting the endpoint in the deploy window through `?agents=`) and from Guide items such as low disk space.
-- [ ] A gallery update that adds a required input leaves an imported playbook without a value for it; its next run is refused at the step. Ask for the new input when updating.
+- [ ] Offer a fix from Guide items such as low disk space, as the endpoint page now does.
 
 ## Triage queue
 

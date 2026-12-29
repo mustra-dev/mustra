@@ -144,7 +144,7 @@ async function send(text) {
       convo.push({ role: "error", content: (await r.text()).trim() || ("HTTP " + r.status) });
     } else {
       const data = await r.json();
-      convo.push({ role: "assistant", content: data.reply || "(no answer)", tools: data.tool_calls || [], stopped: data.stopped || "", connection: data.connection });
+      convo.push({ role: "assistant", content: data.reply || "(no answer)", tools: data.tool_calls || [], stopped: data.stopped || "", connection: data.connection, usage: data.usage });
     }
   } catch (err) {
     convo.push({ role: "error", content: "Could not reach the server: " + err });
@@ -169,7 +169,8 @@ function renderLog() {
     return `<div class="as-msg assistant"><span class="as-who">Assistant${m.connection ? " · " + escapeHtml(m.connection) : ""}</span>
       <div class="as-md">${/* safe-html: renderMarkdown escapes every character first */ renderMarkdown(m.content)}</div>
       ${m.stopped ? `<div class="as-stopped">Stopped: ${escapeHtml(m.stopped)}</div>` : ""}
-      ${toolsHTML(m.tools)}</div>`;
+      ${toolsHTML(m.tools)}
+      ${m.usage ? `<div class="u-fs-meta u-c-text-muted u-mt-8">${escapeHtml(Number(m.usage.input_tokens).toLocaleString())} tokens in, ${escapeHtml(Number(m.usage.output_tokens).toLocaleString())} out</div>` : ""}</div>`;
   }).join("");
   log.lastElementChild.scrollIntoView({ block: "nearest" });
 }

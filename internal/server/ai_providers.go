@@ -79,6 +79,14 @@ type aiToolSpec struct {
 type aiReply struct {
 	Text      string
 	ToolCalls []aiToolCall
+	Usage     aiUsage
+}
+
+// aiUsage is the tokens a provider says it counted. Zero when it says
+// nothing, as some self-hosted servers do.
+type aiUsage struct {
+	Input  int `json:"input_tokens"`
+	Output int `json:"output_tokens"`
 }
 
 // aiProviderError is a provider's refusal, with whether trying again
@@ -255,6 +263,12 @@ func (c *aiClient) anthropic(ctx context.Context, system string, msgs []aiMessag
 			Name  string          `json:"name"`
 			Input json.RawMessage `json:"input"`
 		} `json:"content"`
+		Usage struct {
+			Input      int `json:"input_tokens"`
+			CacheWrite int `json:"cache_creation_input_tokens"`
+			CacheRead  int `json:"cache_read_input_tokens"`
+			Output     int `json:"output_tokens"`
+		} `json:"usage"`
 	}
 	if err := c.post(ctx, base+"/v1/messages", map[string]string{"x-api-key": c.apiKey, "anthropic-version": "2023-06-01"}, body, &out); err != nil {
 		return aiReply{}, err
@@ -270,6 +284,8 @@ func (c *aiClient) anthropic(ctx context.Context, system string, msgs []aiMessag
 		}
 	}
 	r.Text = strings.Join(text, "\n")
+	// Input counted apart from the cache; all of it was sent.
+	r.Usage = aiUsage{out.Usage.Input + out.Usage.CacheWrite + out.Usage.CacheRead, out.Usage.Output}
 	return r, nil
 }
 
@@ -352,6 +368,10 @@ func (c *aiClient) openai(ctx context.Context, system string, msgs []aiMessage, 
 				} `json:"tool_calls"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage struct {
+			Input  int `json:"prompt_tokens"`
+			Output int `json:"completion_tokens"`
+		} `json:"usage"`
 	}
 	if err := c.post(ctx, target, headers, body, &out); err != nil {
 		return aiReply{}, err
@@ -360,7 +380,7 @@ func (c *aiClient) openai(ctx context.Context, system string, msgs []aiMessage, 
 		return aiReply{}, errors.New("the provider answered with no choices")
 	}
 	m := out.Choices[0].Message
-	var r aiReply
+	r := aiReply{Usage: aiUsage{out.Usage.Input, out.Usage.Output}}
 	if m.Content != nil {
 		r.Text = *m.Content
 	}
@@ -463,6 +483,11 @@ func (c *aiClient) gemini(ctx context.Context, system string, msgs []aiMessage, 
 				} `json:"parts"`
 			} `json:"content"`
 		} `json:"candidates"`
+		Usage struct {
+			Input    int `json:"promptTokenCount"`
+			Output   int `json:"candidatesTokenCount"`
+			Thoughts int `json:"thoughtsTokenCount"`
+		} `json:"usageMetadata"`
 	}
 	if err := c.post(ctx, target, map[string]string{"x-goog-api-key": c.apiKey}, body, &out); err != nil {
 		return aiReply{}, err
@@ -470,7 +495,7 @@ func (c *aiClient) gemini(ctx context.Context, system string, msgs []aiMessage, 
 	if len(out.Candidates) == 0 {
 		return aiReply{}, errors.New("the provider answered with no candidates (the prompt may have been blocked)")
 	}
-	var r aiReply
+	r := aiReply{Usage: aiUsage{out.Usage.Input, out.Usage.Output + out.Usage.Thoughts}}
 	var text []string
 	for i, p := range out.Candidates[0].Content.Parts {
 		if p.FunctionCall != nil {

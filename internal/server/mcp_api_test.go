@@ -151,7 +151,7 @@ func TestMCPRegistry(t *testing.T) {
 	}
 	want := "list_containers,list_container_changes,list_pending_updates," +
 		"list_endpoints,get_endpoint,get_sensor,list_groups,list_vulnerabilities,get_hardening,list_enforce_drift," +
-		"list_deployments,get_deployment,get_needs_attention,list_notifications,list_playbooks,list_packages," +
+		"list_deployments,get_deployment,get_needs_attention,list_notifications,list_playbooks,list_packages,ask_question," +
 		"request_playbook_run,request_package_deployment,request_patch_deployment"
 	if strings.Join(names, ",") != want {
 		t.Errorf("tools registered:\n%s\nwant:\n%s", strings.Join(names, ","), want)
@@ -186,7 +186,7 @@ func TestMCPToolsListFollowsPermissions(t *testing.T) {
 			t.Errorf("a read-only token was offered %s", n)
 		}
 	}
-	if len(readOnly) != 16 {
+	if len(readOnly) != 17 {
 		t.Errorf("read-only token offered %d tools: %v", len(readOnly), readOnly)
 	}
 	deploy := strings.Join(list(auth.PermFleetRead, auth.PermDeployManage), ",")

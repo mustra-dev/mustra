@@ -803,7 +803,7 @@
     // Targets handed over from a query result arrive pre-selected, and
     // the form says so: a picker that is quietly already filled in is the
     // kind of thing that dispatches to the wrong machines.
-    if(state.handoff){const n=[...picker.selectedOptions].length;root.append(note(`${n} endpoint(s) selected from your Interact result${n<state.handoff.size?` (${state.handoff.size-n} of them are not in inventory any more)`:''}. Change the selection if that is not what you meant.`));}
+    if(state.handoff){const n=[...picker.selectedOptions].length;root.append(note(`${n} endpoint(s) selected on the page you came from${n<state.handoff.size?` (${state.handoff.size-n} of them are not in inventory any more)`:''}. Change the selection if that is not what you meant.`));}
     // A template fills the form in; the form is rebuilt from the request
     // so every field shows what the template set. The picker lives outside
     // the rebuilt part so a chosen target survives a change of template.

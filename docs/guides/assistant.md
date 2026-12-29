@@ -24,6 +24,7 @@ Open **Assistant** from the Tools menu, type a question and press Enter. Under e
 - It reads with **your** permissions. If a tool needs a permission you lack, it says so.
 - It can ask to run a playbook, deploy a package or apply patches if you hold the permission for it. That files an approval request, the same as from an AI client: somebody else approves it under **Access → Approvals**, and you cannot approve your own.
 - Every tool call is in the audit log under your name, as `ai.tool_call`.
+- Under each answer is how many tokens the provider counted for it, over every call it took. A provider that does not say shows nothing.
 - You can ask 10 questions a minute. Past that, the answer says how long to wait.
 - The conversation lives in the page. Closing it ends it, and nothing of it is stored on the server.
 

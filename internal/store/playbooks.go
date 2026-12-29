@@ -125,6 +125,22 @@ FROM playbooks p LEFT JOIN computer_groups g ON g.id = p.group_id WHERE p.id = $
 	return &p, nil
 }
 
+// UpdatePlaybookSteps replaces a playbook's steps and nothing else: not its
+// schedule, nor that its group was deleted, which UpsertPlaybook clears as a
+// deliberate choice of new targets. It fails if the steps are no longer
+// was, because somebody edited the playbook meanwhile.
+func (s *Store) UpdatePlaybookSteps(ctx context.Context, id string, was, steps []byte, by string) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE playbooks SET steps = $3, updated_at = now(), updated_by = $4
+WHERE id = $1 AND steps = $2::jsonb`, id, was, steps, by)
+	if err != nil {
+		return fmt.Errorf("update playbook steps: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("the playbook was changed or deleted meanwhile; look at it and try again")
+	}
+	return nil
+}
+
 func (s *Store) UpsertPlaybook(ctx context.Context, p Playbook, nextRun *time.Time) error {
 	var group *string
 	if p.GroupID != "" {

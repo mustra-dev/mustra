@@ -76,6 +76,7 @@ func (t mcpTool) descriptor() map[string]any {
 func mcpRegistry() []mcpTool {
 	out := []mcpTool{mcpListContainersTool, mcpChangesTool, mcpPendingUpdatesTool}
 	out = append(out, mcpFleetTools...)
+	out = append(out, mcpAskQuestionTool)
 	return append(out, mcpActionTools...)
 }
 

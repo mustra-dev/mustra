@@ -6,6 +6,20 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+### Added
+- **AI clients and the assistant can ask the fleet a question.** The new `ask_question` tool reads
+  up to eight fields across the endpoints in one table, like Interact. It can ask online endpoints
+  live, up to 6 times a minute, and says how many answered.
+- **Token counts under the assistant's answers**, when the provider reports them.
+- **Deploy → Remediation…** on an endpoint's page opens the remediation gallery on fixes for that
+  endpoint, and **Run…** has it selected.
+
+### Fixed
+- **A gallery update that needs a new input asks for it.** It used to publish the new version, and
+  the imported playbook then failed at that step.
+- **A gallery update no longer fails when you published a version with the same number.** It is
+  published as, for example, `2-gallery`.
+
 ## 1.10.0 — 2026-12-29
 
 Server 1.10.0; agents stay on 1.8.0 and do not need an upgrade. The server adds its new columns

@@ -233,6 +233,7 @@
           package, so you choose the endpoints or groups. Approval policies, management rights and the audit trail
           apply either way, and nothing runs until you say so. Read the script before running it on anything important.
         </p>
+        <p class="hint" id="rg-for" role="status" hidden></p>
         <div class="rg-toolbar">
           <input type="search" id="rg-q" placeholder="Search by name, problem or command" aria-label="Search the remediation gallery">
           <div class="seg" role="radiogroup" aria-label="Platform" id="rg-os">
@@ -1018,6 +1019,7 @@ document.addEventListener("mustra:user", () => {
   }));
   document.getElementById("rg-cat").addEventListener("change", e => { rgFilter.cat = e.target.value; renderGallery(); });
   loadGallery();
+  loadGalleryEndpoint();
 });
 
 async function loadGallery() {
@@ -1107,11 +1109,34 @@ function rgEditedWarning(item) {
     ? `Somebody edited this package after it was imported and published version ${imp.published_label}. Publishing the gallery's version ${item.version} replaces it as the version that runs; ${imp.published_label} stays in the package's versions.` : "";
 }
 
+function rgParams(wrap) {
+  const params = {};
+  wrap.querySelectorAll("[data-param]").forEach(el => { params[el.dataset.param] = el.type === "checkbox" ? String(el.checked) : el.value.trim(); });
+  return params;
+}
+
+// Arriving from an endpoint's page: its platform is chosen, and Run hands
+// the endpoint on to the deploy window.
+const rgFor = new URLSearchParams(location.search).get("for") || "";
+async function loadGalleryEndpoint() {
+  if (!rgFor) return;
+  const resp = await fetch("/api/agents");
+  if (!resp.ok) return;
+  const a = ((await resp.json()).agents || []).find(x => x.agent_id === rgFor);
+  if (!a) return;
+  const box = document.getElementById("rg-for");
+  box.innerHTML = `Choosing a fix for <a href="/endpoint/${encodeURIComponent(a.agent_id)}">${escapeHtml(a.hostname)}</a>. <b>Run…</b> opens the deploy window with it selected. <a href="/playbooks#remediations">Show the whole gallery</a>`;
+  box.hidden = false;
+  const os = document.querySelector(`#rg-os button[data-os="${CSS.escape(a.os)}"]`);
+  if (os) os.click();
+}
+
 // An update only publishes the new version to the existing package (the
 // playbook follows it), so it needs no questions.
 async function openGalleryImport(item) {
   const imp = item.imported;
-  if (imp && imp.package_id && imp.playbook_id) {
+  const missing = (imp && imp.missing_inputs) || [];
+  if (imp && imp.package_id && imp.playbook_id && !missing.length) {
     if (!confirm(`Publish version ${item.version} of ${item.name} to its package? The imported playbook runs it from then on.${rgEditedWarning(item) ? `\n\n${rgEditedWarning(item)}` : ""}`)) return;
     try { await rgImport(item, {}); showToast(`${item.name} updated to version ${item.version}.`, "ok"); }
     catch (e) { alert(e.message); }
@@ -1125,6 +1150,24 @@ async function openGalleryImport(item) {
     if (p.type === "select") return `<div class="field"><label for="${escapeHtml(id)}">${label}</label><select id="${escapeHtml(id)}" data-param="${escapeHtml(p.name)}">${(p.options || []).map(o => `<option${o === p.default ? " selected" : ""}>${escapeHtml(o)}</option>`).join("")}</select></div>`;
     return `<div class="field"><label for="${escapeHtml(id)}">${label}</label><input id="${escapeHtml(id)}" data-param="${escapeHtml(p.name)}" type="${p.type === "numeric" ? "number" : "text"}" value="${escapeHtml(p.default || "")}"${p.required ? " required" : ""}></div>`;
   };
+  if (missing.length) {
+    const edited = rgEditedWarning(item);
+    openModal(`Update ${item.name}`, `<div class="rg-form">
+      <p class="modal-note">Version ${escapeHtml(item.version)} asks for something the imported playbook has no value for. It runs with what you enter here from then on.${edited ? ` ${escapeHtml(edited)}` : ""}</p>
+      ${(item.parameters || []).filter(p => missing.includes(p.name)).map(field).join("")}
+      <div class="panel-actions"><button class="primary" type="button" id="rg-go">Update</button></div>
+      <div class="rg-form-status" id="rg-form-status" role="status"></div></div>`, wrap => {
+      const status = wrap.querySelector("#rg-form-status");
+      wrap.querySelector("#rg-go").addEventListener("click", async () => {
+        status.className = "rg-form-status"; status.textContent = "Updating…";
+        try {
+          await rgImport(item, { params: rgParams(wrap) });
+          wrap.remove(); showToast(`${item.name} updated to version ${item.version}.`, "ok"); loadGallery();
+        } catch (err) { status.className = "rg-form-status is-error"; status.textContent = err.message; }
+      });
+    });
+    return;
+  }
   const onlyOS = item.platforms.length === 1 ? ` It runs only on ${escapeHtml(osLabel(item.platforms[0]))} endpoints.` : "";
   openModal(`Import ${item.name}`, `<div class="rg-form">
     <p class="modal-note">Creates an action package and a playbook named <b>${escapeHtml(item.name)}</b>. Nothing runs until somebody runs the playbook.${onlyOS}</p>
@@ -1138,8 +1181,7 @@ async function openGalleryImport(item) {
     const groupSel = wrap.querySelector("#rg-group");
     if (groups.length) groupSel.value = groups[0].id;
     wrap.querySelector("#rg-go").addEventListener("click", async e => {
-      const params = {};
-      wrap.querySelectorAll("[data-param]").forEach(el => { params[el.dataset.param] = el.type === "checkbox" ? String(el.checked) : el.value.trim(); });
+      const params = rgParams(wrap);
       status.className = "rg-form-status"; status.textContent = "Importing…";
       try {
         const r = await rgImport(item, { group_id: groupSel.value, params });
@@ -1157,12 +1199,14 @@ async function openGalleryImport(item) {
 // Run: make sure the package exists at the gallery's version, then open
 // the deploy window on it. Targets and inputs are chosen there.
 async function runFromGallery(item, btn) {
+  // Publishing that version would leave the imported playbook without them.
+  if (item.imported && (item.imported.missing_inputs || []).length) { openGalleryImport(item); return; }
   const edited = rgEditedWarning(item);
   if (edited && !confirm(`${edited}\n\nPublish version ${item.version} and run it? To run your own version, deploy it from Actions instead.`)) return;
   try {
     await withButtonState(btn, async () => {
       const r = await rgImport(item, { package_only: true });
-      location.href = `/software?package=${encodeURIComponent(r.package_id)}&deploy=1#actions`;
+      location.href = `/software?package=${encodeURIComponent(r.package_id)}&deploy=1${rgFor ? `&agents=${encodeURIComponent(rgFor)}` : ""}#actions`;
     });
   } catch (e) { alert(e.message); }
 }

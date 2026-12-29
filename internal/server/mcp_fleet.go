@@ -1,10 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -34,6 +36,12 @@ type mcpRouteError struct {
 // out. Only the protected route table is reachable, so a path built from
 // a model's arguments can reach nothing a signed-in caller could not.
 func (s *Server) mcpGet(ctx context.Context, path string, q url.Values, out any) *mcpRouteError {
+	return s.mcpRoute(ctx, http.MethodGet, path, q, nil, out)
+}
+
+// mcpRoute is mcpGet for any method, with body sent as JSON. A read tool
+// uses it only for a route that reads, such as Interact's question.
+func (s *Server) mcpRoute(ctx context.Context, method, path string, q url.Values, body, out any) *mcpRouteError {
 	if s.routeLog == nil {
 		return &mcpRouteError{http.StatusServiceUnavailable, "the server is still starting"}
 	}
@@ -41,7 +49,15 @@ func (s *Server) mcpGet(ctx context.Context, path string, q url.Values, out any)
 	if len(q) > 0 {
 		target += "?" + q.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	var send io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return &mcpRouteError{http.StatusBadRequest, "that does not make a valid request"}
+		}
+		send = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, send)
 	if err != nil {
 		return &mcpRouteError{http.StatusBadRequest, "that does not make a valid request"}
 	}

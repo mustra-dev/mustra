@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -140,6 +141,25 @@ func TestRemediationImportIsIdempotent(t *testing.T) {
 		t.Fatalf("the playbook does not run the new version: %v %s", err, steps[0].RevisionID)
 	}
 
+	// Somebody published their own version under the label the gallery's
+	// next one would get. The update still goes through, under another.
+	own, err = st.SaveDeployDraft(ctx, proto.DeployRevision{ID: idgen.New("rev-"), PackageID: pkg.ID, Label: "3",
+		Definition: rev.Definition, CreatedBy: "tester"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PublishDeployRevision(ctx, *own); err != nil {
+		t.Fatal(err)
+	}
+	e.Version = 3
+	if upd, err = importAs(t, s, ctx, e, remediationImportRequest{}); err != nil || upd.Status != "updated" {
+		t.Fatalf("update past a taken label: %+v %v", upd, err)
+	}
+	if labels, err := st.RemediationPublishedLabels(ctx); err != nil || labels[e.ID] != "3-gallery" {
+		t.Fatalf("published label past a taken one: %v %v", labels, err)
+	}
+	e.Version = 2
+
 	// The playbook was deleted: importing again re-creates it, and only it.
 	if err := st.DeletePlaybook(ctx, first.PlaybookID); err != nil {
 		t.Fatal(err)
@@ -273,5 +293,43 @@ func TestRemediationRoutesRefuseWithoutDeployManage(t *testing.T) {
 	}
 	if got := call(operator, "POST", "POST /api/remediations/{id}/import", "/api/remediations/no-such-remediation/import"); got != http.StatusNotFound {
 		t.Errorf("import of an unknown entry with deploy.manage: %d, want 404", got)
+	}
+}
+
+// An update whose version needs an input the imported playbook lacks is
+// refused before anything is published, and takes the value with it.
+func TestRemediationUpdateAsksForNewInputs(t *testing.T) {
+	s, st, ctx := remediationTestServer(t)
+	e := testEntry(t, "restart-service")
+	first, err := importAs(t, s, ctx, e, remediationImportRequest{Params: map[string]string{"service": "cron"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb, err := st.GetPlaybook(ctx, first.PlaybookID)
+	if err != nil || pb == nil {
+		t.Fatal(pb, err)
+	}
+	// As if version 1 had asked for something else.
+	old := json.RawMessage(strings.Replace(string(pb.Steps), `"service"`, `"unit"`, 1))
+	if err := st.UpdatePlaybookSteps(ctx, pb.ID, pb.Steps, old, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	e.Version = 2
+	var input errRemediationInput
+	if _, err := importAs(t, s, ctx, e, remediationImportRequest{}); !errors.As(err, &input) || !strings.Contains(err.Error(), "service") {
+		t.Fatalf("update without the new input: %v", err)
+	}
+	if revs, _ := st.ListDeployRevisions(ctx, first.PackageID); len(revs) != 1 {
+		t.Fatalf("a refused update published: %d versions", len(revs))
+	}
+	if _, err := importAs(t, s, ctx, e, remediationImportRequest{Params: map[string]string{"service": "nginx"}}); err != nil {
+		t.Fatal(err)
+	}
+	if pb, err = st.GetPlaybook(ctx, first.PlaybookID); err != nil || pb == nil {
+		t.Fatal(pb, err)
+	}
+	var steps []playbookStep
+	if err := json.Unmarshal(pb.Steps, &steps); err != nil || len(steps) != 1 || len(steps[0].Params) != 1 || steps[0].Params["service"] != "nginx" {
+		t.Fatalf("steps after the update: %s", pb.Steps)
 	}
 }

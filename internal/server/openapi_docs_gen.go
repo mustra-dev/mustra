@@ -532,6 +532,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Reply":   "Reply is the model's answer, in Markdown. The page renders it with every character escaped and no HTML passed through.",
 			"Stopped": "Stopped says why the answer is incomplete, when it is: the step limit or the time limit.",
+			"Usage":   "Usage is the tokens the provider counted for this answer, over all the calls it took. Absent when the provider does not say.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.aiConnectionView": {
@@ -561,6 +562,9 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Action": "Action marks a request_* tool: it filed an approval request.",
 		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.aiUsage": {
+		Doc: "aiUsage is the tokens a provider says it counted. Zero when it says nothing, as some self-hosted servers do.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.anomalyDetailResponse": {
 		Doc: "anomalyDetailResponse is what GET /api/anomalies/{id} answers: the anomaly, and what to draw it against.",
@@ -2273,7 +2277,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"GroupID":     "GroupID is the computer group the imported playbook targets. Empty means every endpoint (narrowed, as always, by the caller's management rights and any approval policy when it runs).",
 			"PackageOnly": "PackageOnly imports or updates the action package and creates no playbook: what the gallery's Run does before opening the deploy window, which asks for targets and inputs itself.",
-			"Params":      "Params are the playbook step's inputs; required when the entry has a required parameter, since a playbook runs without asking.",
+			"Params":      "Params are the playbook step's inputs; required when the entry has a required parameter, since a playbook runs without asking. For an update they are added to the ones the imported playbook has.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.remediationImportResponse": {
@@ -2286,6 +2290,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "remediationImportState is what became of an imported entry.",
 		Fields: map[string]string{
 			"Edited":          "Edited: somebody published their own version of the imported package, which an update would replace as the one that runs.",
+			"MissingInputs":   "MissingInputs are the inputs the gallery's version requires that the imported playbook has no value for. An update has to give them.",
 			"PublishedLabel":  "PublishedLabel is the version of the package that runs now.",
 			"UpdateAvailable": "UpdateAvailable: the gallery has a newer version than the one imported, or the imported package has since been deleted.",
 		},
