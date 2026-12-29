@@ -1186,6 +1186,8 @@ type AgentActionResult struct {
 	// re-applied it at boot. Older servers ignore it and close the action
 	// from OK alone.
 	Quarantine *QuarantineReport `json:"quarantine,omitempty"`
+	// Help is a request typed into the Self Service window (help_request.go).
+	Help *HelpRequest `json:"help,omitempty"`
 }
 
 // Network quarantine (host isolation).
@@ -1777,6 +1779,10 @@ type SelfServiceReply struct {
 	// monitoring is on and which apps the browser extension measures
 	// (saas.go). An older server never sets it, which the agent reads as off.
 	SaaS *SaaSConfig `json:"saas,omitempty"`
+
+	// Help is set on a state reply. An older server never sets it, which
+	// the agent reads as "no help form".
+	Help *SelfServiceHelp `json:"help,omitempty"`
 }
 
 // PatchListQuery is sent by an agent to the server (request/reply, agent as

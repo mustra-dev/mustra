@@ -3054,6 +3054,12 @@ var typeDocs = map[string]typeDoc{
 			"Name": "Name is what the Self Service window shows: at most 40 characters, unique ignoring case, and not \"All\" or \"Other\", which the window uses itself.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.selfServiceHelpSettings": {
+		Doc: "selfServiceHelpSettings is what GET and PUT /api/selfservice/help carry.",
+		Fields: map[string]string{
+			"Enabled": "Enabled offers \"Get help\" in the Self Service window of every endpoint. Off, the form goes and a request already on its way is discarded.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.sendEUNResponse": {
 		Doc: "sendEUNResponse is what POST /api/eun/{id}/send answers.",
 	},

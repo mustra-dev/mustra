@@ -32,6 +32,7 @@ var noBodyExample = map[string]string{
 	"PUT /api/backups/settings":        "the backup schedule, and how many archives are kept",
 	"PUT /api/threat-settings":         "whether threat briefings patch vulnerable endpoints automatically",
 	"PUT /api/wake/settings":           "whether the server itself broadcasts Wake-on-LAN packets",
+	"PUT /api/selfservice/help":        "whether every endpoint's Self Service window offers a help form",
 	"PUT /api/evidence/settings":       "how long collected evidence is kept, and how much may be stored",
 	"PUT /api/telemetry":               "where every endpoint's metrics go, and how often they are collected",
 	"PUT /api/anomalies/settings":      "how every metric is judged, replaced whole",

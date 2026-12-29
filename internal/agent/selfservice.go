@@ -64,6 +64,7 @@ func (a *Agent) runSelfService(ctx context.Context, addr string) {
 			Action: "state", BrandingVersion: a.brandingVersion(),
 		})
 		a.applyBranding(reply)
+		a.updateHelp(reply)
 		// The images went into the cache above; the window gets them from
 		// "branding", so there is no reason to send them twice.
 		reply.Branding = nil
@@ -82,6 +83,7 @@ func (a *Agent) runSelfService(ctx context.Context, addr string) {
 			"site":           a.info.Site,
 			"user":           windowUser(),
 			"no_remote_code": a.noRemoteCode,
+			"help":           a.helpForWindow(),
 			"reply":          reply,
 		})
 	})
@@ -118,6 +120,7 @@ func (a *Agent) runSelfService(ctx context.Context, addr string) {
 	})
 
 	mux.HandleFunc("POST /api/install", a.handleSelfServiceInstall)
+	mux.HandleFunc("POST /api/help", a.handleSelfServiceHelp)
 
 	// Updating the agent is offered, never applied on its own: a fleet that
 	// silently replaces its own agent binary is a fleet that can silently

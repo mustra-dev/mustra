@@ -1970,6 +1970,8 @@ var respExamples = map[string]string{
 		}],
 		"can_remember": true
 	}`,
+	"GET /api/selfservice/help":      `{"enabled": true}`,
+	"PUT /api/selfservice/help":      `{"enabled": true}`,
 	"GET /api/wake/settings":         `{"server_fallback": false}`,
 	"PUT /api/wake/settings":         `{"server_fallback": false}`,
 	"POST /api/agents/{id}/evidence": `{"id": "ev-3c9e1a7f5b2d48e6a0c4f8b2d6e1a9c3", "run_id": "run-7a2c48e6b0a4c8d2f6e1a3b51f5b9d3e", "state": "collecting", "message": "The endpoint is collecting. The evidence appears under Threat Response → Evidence once it has uploaded and its hash is verified."}`,

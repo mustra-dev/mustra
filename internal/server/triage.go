@@ -43,8 +43,7 @@ var triageSources = map[string]triageSource{
 	"manual":     {Label: "Manual", Inbound: true},
 	"api":        {Label: "API", Inbound: true},
 	"servicenow": {Label: "ServiceNow", Inbound: true},
-	// Self Service has no help request yet (ToDo.md); the source is here so
-	// one can file into the queue when it does.
+	// "Get help" in the Self Service window (selfservice_help.go).
 	"self_service": {Label: "Self Service", Inbound: true},
 	"alert":        {Label: "Alert"},
 	"anomaly":      {Label: "Anomaly"},
@@ -315,7 +314,7 @@ func (s *Server) openTriageItem(ctx context.Context, in triageInput, actor strin
 	if created {
 		action = "triage.create"
 	}
-	s.audit(ctx, auditEvent{Action: action, Actor: actor, Target: it.Title, AgentID: it.AgentID, Severity: "info",
+	s.audit(ctx, auditEvent{Action: action, Actor: actor, Target: triageItemLabel(it), AgentID: it.AgentID, Severity: "info",
 		Detail: map[string]any{"item": it.ID, "source": it.Source, "external_ref": it.ExternalRef, "endpoint_match": it.EndpointMatch}})
 	return it, created, nil
 }

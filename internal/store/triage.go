@@ -111,6 +111,46 @@ RETURNING id, (xmax = 0)`
 	return *it, created, nil
 }
 
+// TriageItemFiled says whether a source has filed this reference already.
+func (s *Store) TriageItemFiled(ctx context.Context, source, ref string) (bool, error) {
+	var ok bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM triage_items WHERE source = $1 AND external_ref = $2)`, source, ref).Scan(&ok); err != nil {
+		return false, fmt.Errorf("look up triage item: %w", err)
+	}
+	return ok, nil
+}
+
+// HelpRequestItems is what an endpoint's Self Service window filed, newest
+// first. Its references start with the endpoint's ID, which tells them
+// from what an API caller filed as self_service.
+func (s *Store) HelpRequestItems(ctx context.Context, agentID string, limit int) ([]TriageItem, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+triageItemColumns+triageItemFrom+`
+WHERE t.source = 'self_service' AND starts_with(t.external_ref, $1 || '/') ORDER BY t.created_at DESC LIMIT $2`, agentID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list help requests: %w", err)
+	}
+	defer rows.Close()
+	var out []TriageItem
+	for rows.Next() {
+		t, err := scanTriageItem(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan help request: %w", err)
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// CountHelpRequests is how many of those were filed since a time.
+func (s *Store) CountHelpRequests(ctx context.Context, agentID string, since time.Time) (int, error) {
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM triage_items
+WHERE source = 'self_service' AND starts_with(external_ref, $1 || '/') AND created_at > $2`, agentID, since).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count help requests: %w", err)
+	}
+	return n, nil
+}
+
 // GetTriageItem returns one item, or nil.
 func (s *Store) GetTriageItem(ctx context.Context, id string) (*TriageItem, error) {
 	t, err := scanTriageItem(s.pool.QueryRow(ctx, `SELECT `+triageItemColumns+triageItemFrom+` WHERE t.id = $1`, id))

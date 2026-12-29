@@ -815,6 +815,8 @@ var routeDocs = map[string]routeDoc{
 	// selfservice
 	"GET /api/selfservice/branding":           {Resp: selfServiceBrandingResponse{}},
 	"PUT /api/selfservice/branding":           {Body: proto.SelfServiceBranding{}, Resp: selfServiceBrandingResponse{}, Errors: []int{400, 500}},
+	"GET /api/selfservice/help":               {Resp: selfServiceHelpSettings{}, Errors: []int{500}},
+	"PUT /api/selfservice/help":               {Body: selfServiceHelpSettings{}, Resp: selfServiceHelpSettings{}, Errors: []int{400, 500}},
 	"GET /api/selfservice/categories":         {Resp: selfServiceCategoriesResponse{}, Errors: []int{500}},
 	"POST /api/selfservice/categories":        {Body: selfServiceCategoryRequest{}, Resp: store.SelfServiceCategory{}, Status: 201, Errors: []int{400, 409, 500}},
 	"PUT /api/selfservice/categories/order":   {Body: selfServiceCategoryOrderRequest{}, Resp: selfServiceCategoriesResponse{}, Errors: []int{400, 409, 500}},

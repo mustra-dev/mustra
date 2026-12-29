@@ -328,7 +328,7 @@ func (s *Server) requestTriageRollout(ctx context.Context, it store.TriageItem, 
 		return store.TriageRollout{}, err
 	}
 	parked, _ := json.Marshal(parkedRequest{Handler: rt.pattern, Body: rt.body, PathValues: rt.pathValues})
-	summary := fmt.Sprintf("triage %q: %s on %d endpoint(s) of %s %s", safeTruncate(it.Title, 80), rt.name, len(ids), pv.TargetKind, pv.TargetName)
+	summary := fmt.Sprintf("triage %q: %s on %d endpoint(s) of %s %s", safeTruncate(triageItemLabel(it), 80), rt.name, len(ids), pv.TargetKind, pv.TargetName)
 	expires := time.Now().Add(approvalWindow)
 	apr := store.ApprovalRequest{
 		ID: idgen.New("apr-"), PolicyName: "Triage: apply to similar endpoints", Module: rt.module,

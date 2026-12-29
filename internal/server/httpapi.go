@@ -898,6 +898,8 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("GET /catalog", perm(auth.PermDeployManage, catalogPageHandler()))
 	protected.Handle("GET /api/selfservice/branding", perm(auth.PermDeployManage, hf(s.handleGetSelfServiceBranding)))
 	protected.Handle("PUT /api/selfservice/branding", perm(auth.PermDeployManage, hf(s.handleUpdateSelfServiceBranding)))
+	protected.Handle("GET /api/selfservice/help", perm(auth.PermDeployManage, hf(s.handleGetSelfServiceHelp)))
+	protected.Handle("PUT /api/selfservice/help", perm(auth.PermDeployManage, hf(s.handleSetSelfServiceHelp)))
 	protected.Handle("GET /selfservice/preview", perm(auth.PermDeployManage, hf(handleSelfServicePreview)))
 	// Self Service categories. Reading them is reading the catalog, open to
 	// anyone signed in like GET /api/software; shaping what endpoints are

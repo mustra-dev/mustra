@@ -260,6 +260,15 @@ func (s *Server) consumeActionResults(ctx context.Context) (jetstream.ConsumeCon
 			msg.Ack()
 			return
 		}
+		// A help request names no action of ours: it files a triage item.
+		if res.Kind == proto.KindHelpRequest {
+			if err := s.consumeHelpRequest(ctx, res); err != nil {
+				s.retryOrTerm(msg, "help request", err)
+				return
+			}
+			msg.Ack()
+			return
+		}
 		// A timeout is reported as its own status rather than folded into
 		// "failed": the update may well still be installing on the device,
 		// so "we stopped watching" is the honest answer and a different

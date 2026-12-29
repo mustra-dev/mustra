@@ -181,7 +181,11 @@ func TestDescribeProbes(t *testing.T) {
 // A slow app cannot hold a job past the settling time.
 func TestProbesAfterIsBoundedByTheClock(t *testing.T) {
 	n := 0
-	slow := func(context.Context, proto.PatchProbe) error { n++; time.Sleep(time.Millisecond); return errors.New("no") }
+	slow := func(context.Context, proto.PatchProbe) error {
+		n++
+		time.Sleep(time.Millisecond)
+		return errors.New("no")
+	}
 	probesAfter(context.Background(), []probeBaseline{{Passed: true}}, slow, noSleep)
 	if want := int(probeSettleMax/probeSettleInterval) + 1; n > want {
 		t.Fatalf("%d tries, want at most %d", n, want)

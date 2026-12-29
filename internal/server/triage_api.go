@@ -400,7 +400,7 @@ func (s *Server) handleUpdateTriage(w http.ResponseWriter, r *http.Request) {
 	if note != "" {
 		s.triageNote(ctx, it.ID, "note", who, note, nil)
 	}
-	s.audit(ctx, auditEvent{Action: "triage.update", Actor: who, Target: next.Title, AgentID: next.AgentID, Severity: "info",
+	s.audit(ctx, auditEvent{Action: "triage.update", Actor: who, Target: triageItemLabel(next), AgentID: next.AgentID, Severity: "info",
 		Detail: map[string]any{"item": it.ID, "status": next.Status, "from_status": before.Status, "assignee": next.Assignee, "agent_id": next.AgentID}})
 	updated, err := s.store.GetTriageItem(ctx, it.ID)
 	if err != nil || updated == nil {
@@ -448,7 +448,7 @@ func (s *Server) handleAddTriageNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.store.TouchTriageItem(r.Context(), it.ID)
-	s.audit(r.Context(), auditEvent{Action: "triage.note", Actor: who, Target: it.Title, AgentID: it.AgentID, Severity: "info",
+	s.audit(r.Context(), auditEvent{Action: "triage.note", Actor: who, Target: triageItemLabel(*it), AgentID: it.AgentID, Severity: "info",
 		Detail: map[string]any{"item": it.ID}})
 	notes, err := s.store.ListTriageNotes(r.Context(), it.ID)
 	if err != nil {

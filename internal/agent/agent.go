@@ -111,6 +111,7 @@ type Agent struct {
 	quarantineLapse string
 	qhooks          quarantineHooks
 	softwareMu      sync.Mutex
+	helpMu          sync.Mutex // the stored help requests (selfservice_help.go)
 	deployActive    string
 	deployCancel    context.CancelFunc
 	cfg             Config
