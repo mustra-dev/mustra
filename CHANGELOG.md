@@ -6,8 +6,10 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
-Server only; agents do not need an upgrade. The server adds its new columns to the database
-itself on start, and existing schedules behave as they did.
+## 1.10.0 — 2026-12-29
+
+Server 1.10.0; agents stay on 1.8.0 and do not need an upgrade. The server adds its new columns
+to the database itself on start, and existing schedules behave as they did.
 
 ### Added
 - **An endpoint's containers and open anomalies on its page.** The **Containers** tab lists its
