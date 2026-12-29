@@ -48,13 +48,13 @@ func TestWindowsServicesWatched(t *testing.T) {
 	}
 }
 
-func svc(active string, pid uint32) unitState {
+func winSvc(active string, pid uint32) unitState {
 	return unitState{Load: "loaded", Active: active, File: "enabled", PID: pid}
 }
 
 func TestPatchHealthServiceStopped(t *testing.T) {
-	base := takeBaseline(map[string]unitState{"AppSvc": svc("running", 10), "Dropped": {Active: "running", File: "enabled", OS: true}, "Gone": svc("running", 11)})
-	sample, sleep, waited := sequence(map[string]unitState{"AppSvc": svc("stopped", 0)})
+	base := takeBaseline(map[string]unitState{"AppSvc": winSvc("running", 10), "Dropped": {Active: "running", File: "enabled", OS: true}, "Gone": winSvc("running", 11)})
+	sample, sleep, waited := sequence(map[string]unitState{"AppSvc": winSvc("stopped", 0)})
 	h := &proto.PatchHealth{}
 	if err := checkUnits(t.Context(), h, base, sample, sleep, true, "windows"); err != nil {
 		t.Fatal(err)
@@ -74,18 +74,18 @@ func TestPatchHealthServiceStopped(t *testing.T) {
 // Neither Windows nor launchd counts restarts; the process id gives a crash
 // loop away, and one restart by the update does not.
 func TestPatchHealthCrashLoopByProcess(t *testing.T) {
-	base := takeBaseline(map[string]unitState{"loop": svc("running", 1), "once": svc("running", 2)})
+	base := takeBaseline(map[string]unitState{"loop": winSvc("running", 1), "once": winSvc("running", 2)})
 	var samples []map[string]unitState
 	for n := uint32(0); n <= 14; n++ {
 		once := uint32(50)
 		if n > 1 {
 			once = 51
 		}
-		loop := svc("running", 100+n)
+		loop := winSvc("running", 100+n)
 		if n%3 == 1 {
-			loop = svc("stopped", 0)
+			loop = winSvc("stopped", 0)
 		}
-		samples = append(samples, map[string]unitState{"loop": loop, "once": svc("running", once)})
+		samples = append(samples, map[string]unitState{"loop": loop, "once": winSvc("running", once)})
 	}
 	sample, sleep, _ := sequence(samples...)
 	h := &proto.PatchHealth{}
@@ -99,13 +99,13 @@ func TestPatchHealthCrashLoopByProcess(t *testing.T) {
 
 // Off Linux an unreadable list is "not checked": no failure, and no pass.
 func TestPatchHealthUnreadableIsNotChecked(t *testing.T) {
-	base := takeBaseline(map[string]unitState{"AppSvc": svc("running", 10)})
+	base := takeBaseline(map[string]unitState{"AppSvc": winSvc("running", 10)})
 	calls := 0
 	sample := func(context.Context) (map[string]unitState, error) {
 		if calls++; calls > 2 {
 			return nil, errors.New("open service control manager: access denied")
 		}
-		return map[string]unitState{"AppSvc": svc("stopped", 0)}, nil
+		return map[string]unitState{"AppSvc": winSvc("stopped", 0)}, nil
 	}
 	for goos, fails := range map[string]bool{"windows": false, "darwin": false, "linux": true} {
 		calls = 0
