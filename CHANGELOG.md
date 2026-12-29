@@ -6,6 +6,11 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+## 1.12.0 — 2026-12-29
+
+Server 1.12.0; agents stay on 1.8.0 and do not need an upgrade. The server updates its database
+itself on start.
+
 **Before you upgrade:** the server now keeps conversations with the assistant for 30 days, where it
 kept none before. To keep none, set **Administration → AI → Keep conversations for (days)** to 0.
 
