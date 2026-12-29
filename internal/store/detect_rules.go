@@ -138,6 +138,36 @@ func (s *Store) DeleteDetectionRule(ctx context.Context, id string) error {
 	return nil
 }
 
+// SaveSigmaCount stores what a rule has counted so far. A rule deleted in the
+// meantime is not an error.
+func (s *Store) SaveSigmaCount(ctx context.Context, ruleID string, state []byte) error {
+	if _, err := s.pool.Exec(ctx, `
+INSERT INTO sigma_counts (rule_id, state) SELECT id, $2 FROM detection_rules WHERE id = $1
+ON CONFLICT (rule_id) DO UPDATE SET state = EXCLUDED.state, saved_at = now()`, ruleID, state); err != nil {
+		return fmt.Errorf("save sigma count: %w", err)
+	}
+	return nil
+}
+
+// SigmaCounts returns what SaveSigmaCount stored, by rule.
+func (s *Store) SigmaCounts(ctx context.Context) (map[string][]byte, error) {
+	rows, err := s.pool.Query(ctx, `SELECT rule_id, state FROM sigma_counts`)
+	if err != nil {
+		return nil, fmt.Errorf("read sigma counts: %w", err)
+	}
+	defer rows.Close()
+	out := map[string][]byte{}
+	for rows.Next() {
+		var id string
+		var state []byte
+		if err := rows.Scan(&id, &state); err != nil {
+			return nil, fmt.Errorf("read sigma counts: %w", err)
+		}
+		out[id] = state
+	}
+	return out, rows.Err()
+}
+
 // RuleFinding is one rule seen on one endpoint.
 type RuleFinding struct {
 	ID       string `json:"id"`

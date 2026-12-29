@@ -5089,6 +5089,7 @@ var respExamples = map[string]string{
 	"POST /api/hunt/rules/test": `{
 		"kind": "sigma", "errors": [], "rules": 1, "yara": [], "yara_not_evaluated": [], "sample_bytes": 0,
 		"sigma_event_matches": ["Test command line"],
+		"sigma_event_counted": [],
 		"scanned": 1000,
 		"hits": [{"rule": "Test command line", "hostname": "web-01", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "at": "2026-12-23T10:20:41Z", "summary": "echo echo mustra-sigma-test"}]
 	}`,

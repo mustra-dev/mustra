@@ -116,7 +116,7 @@
         <div class="panel-header"><h2>Rule findings</h2><span class="scan-status" id="rulef-status"></span></div>
         <div class="scope-note">
           Hits from imported <b>YARA</b> rules (file contents, scanned on the endpoint) and <b>Sigma</b> rules (process, file,
-          network, DNS and registry events, evaluated as they arrive). A YARA finding is one rule on one file version;
+          network, DNS and registry events, evaluated as they arrive). A YARA finding is one rule on one file version, or on one process;
           a Sigma finding is one rule on one endpoint, counted. Acknowledging hides a row until the rule fires there again.
         </div>
         <div class="table-scroll">
@@ -133,10 +133,10 @@
       <div class="panel">
         <div class="panel-header"><h2>Detection rules</h2><span class="scan-status" id="rules-status"></span></div>
         <div class="scope-note">
-          Import <b>YARA</b> rules to scan files on endpoints, and <b>Sigma</b> rules to match the events mustra already
+          Import <b>YARA</b> rules to scan files and process memory on endpoints, and <b>Sigma</b> rules to match the events mustra already
           collects. Every hit becomes a finding, a notification and an alert to your integrations. Rules are checked
-          when they are imported: a rule using something mustra cannot evaluate (a YARA module, a Sigma logsource it
-          does not collect) is refused with the line and column, never loaded to fail silently.
+          when they are imported: a rule using something mustra cannot evaluate (the YARA cuckoo module, a Sigma logsource
+          it does not collect) is refused with the line and column, never loaded to fail silently.
         </div>
         <div class="panel-actions u-mb-8">
           <button class="tiny active" data-rkind="">All</button>
@@ -155,7 +155,7 @@
         <div class="panel">
           <div class="panel-header"><h2 id="re-title">Import rules</h2><span class="scan-status" id="re-status"></span></div>
           <p class="hint" id="re-hint">Paste a YARA file or Sigma rules (several documents separated by <code>---</code>), or load files.
-            Each rule is stored on its own; importing a rule with an existing name updates it.</p>
+            Each rule is stored on its own, together with the rules it depends on; importing a rule with an existing name updates it.</p>
           <div class="form-grid">
             <div class="field"><label for="re-kind">Kind</label><select id="re-kind">
               <option value="">Detect from the text</option><option value="yara">YARA</option><option value="sigma">Sigma</option></select></div>
@@ -206,13 +206,20 @@
         <p class="hint" id="ys-limits">Each endpoint walks the paths you give at background priority, one scan at a time, and reports
           which files matched with their SHA-256 and the matched strings.</p>
         <div class="form-grid">
-          <div class="field u-gc-full"><label for="ys-paths">Paths, directories or globs, with ** for any depth of folders (one per line)</label>
+          <div class="field u-gc-full" id="ys-what-field"><label for="ys-what">Scan</label><select id="ys-what">
+            <option value="files">Files</option><option value="memory">Memory of running processes</option></select></div>
+          <div class="field" data-ys="memory" hidden><label for="ys-processes">Process names, with * and ? (comma-separated)</label>
+            <input id="ys-processes" placeholder="nginx, svchost.exe, python*">
+            <small class="hint u-d-block u-mt-4">Nothing named means every process.</small></div>
+          <div class="field" data-ys="memory" hidden><label for="ys-reason">Reason (goes into the audit log)</label>
+            <input id="ys-reason" maxlength="2000" placeholder="INC-1042: is the loader still running?"></div>
+          <div class="field u-gc-full" data-ys="files"><label for="ys-paths">Paths, directories or globs, with ** for any depth of folders (one per line)</label>
             <textarea id="ys-paths" class="rule-src sample" spellcheck="false" placeholder="/tmp&#10;/home/*/Downloads&#10;/var/www/**/*.php&#10;C:\Users\Public"></textarea></div>
           <div class="field"><label for="ys-agents">Endpoints</label><select id="ys-agents" multiple size="6" aria-label="Endpoints"></select>
-            <small class="hint u-d-block u-mt-4">Nothing selected means every online endpoint you manage.</small></div>
+            <small class="hint u-d-block u-mt-4" id="ys-agents-hint">Nothing selected means every online endpoint you manage.</small></div>
           <div class="field"><label for="ys-rules">Rules</label><select id="ys-rules" multiple size="6" aria-label="Rules"></select>
             <small class="hint u-d-block u-mt-4">Nothing selected means every enabled YARA rule.</small></div>
-          <div class="field"><label for="ys-exclude">Skip directories (comma-separated)</label><input id="ys-exclude" placeholder="node_modules, .git">
+          <div class="field"><div data-ys="files"><label for="ys-exclude">Skip directories (comma-separated)</label><input id="ys-exclude" placeholder="node_modules, .git"></div>
             <label for="ys-budget" class="u-mt-12">Time budget per endpoint (seconds)</label><input id="ys-budget" type="number" min="10" max="1800" value="300"></div>
         </div>
         <div id="yq-form" hidden>
@@ -252,7 +259,7 @@
         <div class="panel-header"><h2>Recent scans</h2><button class="tiny" id="ys-refresh">Refresh</button></div>
         <div class="table-scroll">
           <table>
-            <thead><tr><th>Requested</th><th>Endpoint</th><th>Origin</th><th>Paths</th><th>Status</th><th class="num">Files</th><th class="num">Matches</th><th>Action</th></tr></thead>
+            <thead><tr><th>Requested</th><th>Endpoint</th><th>Origin</th><th>Scanned</th><th>Status</th><th class="num">Files or processes</th><th class="num">Matches</th><th>Action</th></tr></thead>
             <tbody id="ys-body"><tr><td class="empty" colspan="8">loading…</td></tr></tbody>
           </table>
         </div>
@@ -1238,6 +1245,9 @@ function initRules() {
   });
   document.getElementById("rt-run").addEventListener("click", runRuleTest);
   document.getElementById("ys-go").addEventListener("click", startYaraScan);
+  // Reading memory is collecting evidence as much as running a rule.
+  document.getElementById("ys-what-field").hidden = !(canManage && canCollect);
+  document.getElementById("ys-what").addEventListener("change", syncScanWhat);
   document.getElementById("ys-refresh").addEventListener("click", loadYaraScans);
   initYaraSchedules();
   if (!canManage) {
@@ -1264,7 +1274,20 @@ async function loadRules() {
   renderSigmaMap(d.sigma_categories || []);
   const yr = rulesList.filter(r => r.kind === "yara");
   document.getElementById("ys-rules").innerHTML = yr.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}${r.enabled ? "" : " (disabled)"}</option>`).join("");
-  if (yaraLimitsInfo) {
+  syncScanWhat();
+}
+
+const YS_MEMORY_HINT = "Each endpoint reads the memory of its running processes at background priority, without stopping them, and reports the process, its PID and where a rule matched, never what is there. At most 256 MiB of a process and 2 GiB in all are read; the agent itself and processes the system protects are left out and counted. Rules that use the pe or elf module read files and are not evaluated. Linux and Windows, from agent 1.11.0.";
+
+function syncScanWhat() {
+  const what = document.getElementById("ys-what").value;
+  document.querySelectorAll("[data-ys]").forEach(el => { el.hidden = el.dataset.ys !== what; });
+  document.getElementById("yq-open").hidden = what === "memory" || !document.getElementById("yq-form").hidden;
+  document.getElementById("ys-agents-hint").textContent = what === "memory" ? "Select the endpoints, at most 100." : "Nothing selected means every online endpoint you manage.";
+  document.getElementById("ys-go-status").textContent = "";
+  if (what === "memory") {
+    document.getElementById("ys-limits").textContent = YS_MEMORY_HINT;
+  } else if (yaraLimitsInfo) {
     document.getElementById("ys-limits").textContent = `Each endpoint walks the paths you give at background priority, one scan at a time, and reports which files matched with their SHA-256 and the matched strings. Files over ${fmtSize(yaraLimitsInfo.max_file_bytes)} are skipped, at most ${yaraLimitsInfo.max_files.toLocaleString()} files are visited, and a scan stops after its time budget (at most ${yaraLimitsInfo.time_budget_cap_seconds / 60} minutes). /proc, /sys, /dev and /run are never walked into.`;
   }
 }
@@ -1375,10 +1398,12 @@ function renderFeedback(d) {
   const rules = d.rules || [], errors = d.errors || [];
   const items = rules.map(r => `<li><span class="good">✓</span><span>${ruleKindBadge(r.kind)} <b>${escapeHtml(r.name)}</b>
       ${r.logsource ? `<span class="u-c-text-muted"> reads ${escapeHtml(r.logsource)}${(r.fields || []).length ? " (" + escapeHtml(r.fields.join(", ")) + ")" : ""}</span>` : ""}
+      ${r.counts ? `<span class="u-c-text-muted"> · fires on ${escapeHtml(r.counts)}</span>` : ""}
       ${r.exists && !editingRule ? ' <span class="u-c-text-muted">· replaces the stored rule of this name</span>' : ""}</span></li>`)
     .concat(errors.map(e => `<li><span class="bad">✕</span>
       <button class="pos" type="button" data-line="${escapeHtml(e.line)}" data-col="${escapeHtml(e.column)}">line ${escapeHtml(e.line)}, col ${escapeHtml(e.column)}</button>
-      <span>${e.rule ? `<b>${escapeHtml(e.rule)}</b>: ` : ""}${escapeHtml(e.message)}</span></li>`));
+      <span>${e.rule ? `<b>${escapeHtml(e.rule)}</b>: ` : ""}${escapeHtml(e.message)}</span></li>`))
+    .concat((d.notes || []).map(n => `<li><span class="u-c-text-muted">i</span><span>${escapeHtml(n)}</span></li>`));
   ul.innerHTML = items.join("");
   ul.querySelectorAll("button.pos").forEach(b => b.addEventListener("click", () => jumpTo(Number(b.dataset.line), Number(b.dataset.col))));
   const st = document.getElementById("re-status");
@@ -1429,7 +1454,7 @@ async function saveEditor() {
   } else {
     const n = (d.created || []).length, u = (d.updated || []).length, refused = (d.errors || []).length;
     status.innerHTML = `<span class="u-c-ok">${escapeHtml(n)} imported, ${escapeHtml(u)} updated</span>${refused ? ` · <span class="u-c-off">${escapeHtml(refused)} refused</span>` : ""}`;
-    if (refused) renderFeedback({ kind: d.kind, rules: [], errors: d.errors });
+    if (refused || (d.notes || []).length) renderFeedback({ kind: d.kind, rules: [], errors: d.errors, notes: d.notes });
   }
   loadRules();
 }
@@ -1470,9 +1495,11 @@ async function runRuleTest() {
     html += `<p class="hint">${escapeHtml(d.rules)} rule(s) over ${escapeHtml(fmtSize(d.sample_bytes))}: <b>${escapeHtml(m.length)} matched</b>.</p>`;
     html += m.map(x => `<div class="scope-note"><b>${escapeHtml(x.rule)}</b>${(x.tags || []).length ? ` <span class="u-c-text-muted">${escapeHtml(x.tags.join(" "))}</span>` : ""}
       <ul class="hit-strings">${(x.strings || []).map(s => `<li>${escapeHtml(s.id)} @ ${escapeHtml(s.offset)}: ${escapeHtml(s.data)}</li>`).join("")}</ul></div>`).join("");
+    const un = d.yara_not_evaluated || [];
+    if (un.length) html += `<p class="hint u-c-off">Not evaluated, so neither a match nor a miss:</p><ul class="hit-strings">${un.map(x => `<li>${escapeHtml(x.rule)}: ${escapeHtml(x.reason)}</li>`).join("")}</ul>`;
   } else if (d.kind === "sigma") {
-    const em = d.sigma_event_matches || [];
-    if (body.event) html += `<p class="hint">Sample event: <b>${em.length ? "matched " + escapeHtml(em.join(", ")) : "no rule matched"}</b>.</p>`;
+    const em = d.sigma_event_matches || [], ec = d.sigma_event_counted || [];
+    if (body.event) html += `<p class="hint">Sample event: <b>${em.length ? "matched " + escapeHtml(em.join(", ")) : ec.length ? "" : "no rule matched"}${ec.length ? escapeHtml((em.length ? "; " : "") + "counted by " + ec.join(", ")) + "</b>, which takes more than one<b>" : ""}</b>.</p>`;
     if (body.recent) {
       const hits = d.hits || [];
       html += `<p class="hint">Scanned ${escapeHtml(d.scanned)} stored event(s); <b>${escapeHtml(hits.length)} would have matched</b>.</p>`;
@@ -1517,7 +1544,11 @@ function showScheduleForm(on) {
   for (const [id, shown] of [["yq-form", on], ["yq-save", on], ["yq-cancel", on], ["ys-go", !on], ["yq-open", !on]]) {
     document.getElementById(id).hidden = !shown;
   }
-  document.getElementById("ys-go-status").textContent = "";
+  // Only scans of files repeat.
+  const what = document.getElementById("ys-what");
+  what.disabled = on;
+  if (on) what.value = "files";
+  syncScanWhat();
 }
 
 function closeSchedule() { yqEditing = ""; showScheduleForm(false); }
@@ -1623,16 +1654,22 @@ async function loadYaraSchedules() {
 
 async function startYaraScan() {
   const st = document.getElementById("ys-go-status");
+  const memory = document.getElementById("ys-what").value === "memory";
+  const reason = document.getElementById("ys-reason").value.trim();
   const paths = document.getElementById("ys-paths").value.split("\n").map(x => x.trim()).filter(Boolean);
-  if (!paths.length) { st.textContent = "name at least one path"; return; }
-  const agentIDs = [...document.getElementById("ys-agents").selectedOptions].map(o => o.value);
+  const agentIDs = picked("ys-agents");
+  if (memory && !agentIDs.length) { st.textContent = "select at least one endpoint"; return; }
+  if (memory && !reason) { st.textContent = "give a reason"; return; }
+  if (!memory && !paths.length) { st.textContent = "name at least one path"; return; }
   if (!agentIDs.length && !confirm("No endpoint is selected: scan every online endpoint you manage?")) return;
-  const body = { paths, agent_ids: agentIDs, rule_ids: [...document.getElementById("ys-rules").selectedOptions].map(o => o.value),
-    exclude: document.getElementById("ys-exclude").value.split(",").map(x => x.trim()).filter(Boolean),
-    time_budget_seconds: Number(document.getElementById("ys-budget").value) || 300 };
+  const body = { agent_ids: agentIDs, rule_ids: picked("ys-rules"), time_budget_seconds: Number(document.getElementById("ys-budget").value) || 300 };
+  if (memory) Object.assign(body, { reason, processes: commaList(document.getElementById("ys-processes").value) });
+  else Object.assign(body, { paths, exclude: commaList(document.getElementById("ys-exclude").value) });
   st.textContent = "sending…";
-  const resp = await jsonPost("/api/hunt/rules/scan", body);
+  const resp = await jsonPost(memory ? "/api/hunt/rules/scan-memory" : "/api/hunt/rules/scan", body);
   if (!resp.ok) { st.innerHTML = `<span class="u-c-off">${escapeHtml((await resp.text()).trim())}</span>`; return; }
+  // Under an approval policy the scan is parked, not started.
+  if (resp.status === 202) { st.textContent = "sent for approval"; return; }
   const d = await resp.json();
   const failed = (d.scans || []).filter(x => x.status === "failed");
   const partial = (d.scans || []).filter(x => x.left_out);
@@ -1662,14 +1699,19 @@ async function loadYaraScans() {
   if (!scans.length) { body.innerHTML = '<tr><td class="empty" colspan="8">No scans yet.</td></tr>'; return false; }
   body.innerHTML = scans.map(x => {
     const cls = x.status === "failed" ? "security" : (x.status === "finished" ? "u-bg-ok-bg u-c-ok" : "none");
-    const files = x.finished_at ? `${escapeHtml(x.files_scanned)}${x.files_skipped ? ` <span class="u-c-text-muted">+${escapeHtml(x.files_skipped)} skipped</span>` : ""}` : "—";
+    const skipped = Object.entries(x.processes_skipped || {});
+    const files = !x.finished_at ? "—" : x.memory ? `${escapeHtml(x.processes_scanned || 0)}${skipped.length ? ` <span class="u-c-text-muted" title="${escapeHtml(skipped.map(([why, n]) => `${n} ${why}`).join("; "))}">+${escapeHtml(skipped.reduce((n, e) => n + e[1], 0))} skipped</span>` : ""}` : `${escapeHtml(x.files_scanned)}${x.files_skipped ? ` <span class="u-c-text-muted">+${escapeHtml(x.files_skipped)} skipped</span>` : ""}`;
+    const undecided = x.not_evaluated || [];
+    const scanned = x.memory ? `memory of ${(x.processes || []).join(", ") || "every process"}` : (x.paths || []).join(", ");
     return `<tr>
       <td data-sort="${escapeHtml(x.requested_at)}">${fmtAgo(x.requested_at)}<div class="u-fs-meta u-c-text-muted">${escapeHtml(x.requested_by)}</div></td>
       <td><a href="/endpoint/${escapeHtml(x.agent_id)}">${escapeHtml(x.hostname || x.agent_id)}</a></td>
       <td>${escapeHtml(x.origin === "file_change" ? "file change" : x.origin === "schedule" ? "schedule" : "manual")}</td>
-      <td class="ioc-value u-maxw-340">${escapeHtml((x.paths || []).join(", "))}</td>
-      <td><span class="sev-pill ${cls}">${escapeHtml(SCAN_STATUS[x.status] || x.status)}</span>${x.truncated ? ' <span class="kind-badge" title="stopped at a limit (time, files or matches)">partial</span>' : ""}
-        ${x.error ? `<div class="u-fs-meta u-c-off">${escapeHtml(x.error)}</div>` : ""}${x.left_out ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(x.left_out)}</div>` : ""}</td>
+      <td class="ioc-value u-maxw-340">${escapeHtml(scanned)}</td>
+      <td><span class="sev-pill ${cls}">${escapeHtml(SCAN_STATUS[x.status] || x.status)}</span>${x.truncated ? ' <span class="kind-badge" title="stopped at a limit (time, size, files or matches)">partial</span>' : ""}
+        ${x.error ? `<div class="u-fs-meta u-c-off">${escapeHtml(x.error)}</div>` : ""}${x.left_out ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(x.left_out)}</div>` : ""}
+        ${x.processes_partial ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(x.processes_partial)} process(es) read only in part</div>` : ""}
+        ${undecided.length ? `<details class="u-fs-meta"><summary>${escapeHtml(undecided.length)} rule(s) not evaluated</summary><ul class="hit-strings">${undecided.map(n => `<li>${escapeHtml(n.rule)}: ${escapeHtml(n.reason)}${n.count ? ` · on ${escapeHtml(n.count)}` : ""}${n.example ? `, such as ${escapeHtml(n.example)}` : ""}</li>`).join("")}</ul></details>` : ""}</td>
       <td class="num">${/* safe-html: escaped numbers and fixed markup */ files}</td>
       <td class="num">${x.finished_at ? escapeHtml(x.matches) : "—"}</td>
       <td>${canManage && !x.finished_at && x.status !== "failed" ? `<button class="tiny danger" data-scan-cancel="${escapeHtml(x.id)}">cancel</button>` : ""}</td>
@@ -1703,7 +1745,11 @@ async function loadRuleFindings() {
   body.innerHTML = list.map(f => {
     const det = f.detail || {};
     let what;
-    if (f.rule_kind === "yara") {
+    if (det.memory) {
+      what = `<div class="ioc-value">${escapeHtml(det.process)} <span class="u-c-text-muted">pid ${escapeHtml(det.pid)}</span></div>
+        <div class="u-fs-meta u-c-text-muted">process memory${det.exe ? " · " + escapeHtml(det.exe) : ""}${det.user ? " · " + escapeHtml(det.user) : ""}${det.started_at ? " · started " + escapeHtml(fmtTime(det.started_at)) : ""}${det.partial ? " · read only in part" : ""}</div>
+        <ul class="hit-strings">${det.memory.slice(0, 5).map(h => `<li>${escapeHtml(h.id)} @ ${escapeHtml(h.address)} in ${escapeHtml(h.region)} ${escapeHtml(h.perms)} ${escapeHtml(h.path || "")}</li>`).join("")}</ul>`;
+    } else if (f.rule_kind === "yara") {
       what = `<div class="ioc-value">${escapeHtml(det.path || f.matched_value)}</div>
         <div class="u-fs-meta u-c-text-muted" title="${escapeHtml(det.sha256 || "")}">sha256 ${escapeHtml((det.sha256 || "").slice(0, 16))}…${det.size ? " · " + escapeHtml(fmtSize(det.size)) : ""}${det.origin === "file_change" ? " · seen on change" : ""}</div>
         <ul class="hit-strings">${(det.strings || []).slice(0, 5).map(s => `<li>${escapeHtml(s.id)} @ ${escapeHtml(s.offset)}: ${escapeHtml(s.data)}</li>`).join("")}</ul>`;

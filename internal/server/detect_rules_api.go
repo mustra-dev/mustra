@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,6 +92,9 @@ type ruleSummary struct {
 	// Logsource and Fields are the Sigma category and fields it reads.
 	Logsource string   `json:"logsource,omitempty"`
 	Fields    []string `json:"fields,omitempty"`
+	// Counts says, for a Sigma rule about a number of events, how many it
+	// takes.
+	Counts string `json:"counts,omitempty"`
 	// Exists is true when importing would replace a rule of that name.
 	Exists bool `json:"exists"`
 }
@@ -119,7 +123,7 @@ func (s *Server) summarise(ctx context.Context, rules []parsedRule) []ruleSummar
 	out := make([]ruleSummary, 0, len(rules))
 	for _, p := range rules {
 		out = append(out, ruleSummary{Kind: p.Kind, Name: p.Name, Severity: p.Severity, Tags: p.Tags,
-			Logsource: p.Logsource, Fields: p.Fields, Exists: existing[p.Kind+"\x00"+p.Name]})
+			Logsource: p.Logsource, Fields: p.Fields, Counts: p.Counts, Exists: existing[p.Kind+"\x00"+p.Name]})
 	}
 	return out
 }
@@ -391,6 +395,9 @@ type testRulesResponse struct {
 	SampleBytes int `json:"sample_bytes"`
 	// SigmaEventMatches names the Sigma rules that matched Event.
 	SigmaEventMatches []string `json:"sigma_event_matches"`
+	// SigmaEventCounted names the rules about a number of events that would
+	// count Event as one.
+	SigmaEventCounted []string `json:"sigma_event_counted"`
 	// Scanned is how many stored events Recent evaluated.
 	Scanned int            `json:"scanned"`
 	Hits    []sigmaTestHit `json:"hits"`
@@ -411,7 +418,7 @@ func (s *Server) handleTestRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parsed := parseDetectionRules(req.Kind, req.Text)
-	resp := testRulesResponse{Kind: parsed.kind, Errors: parsed.errs, Yara: []yaraTestMatch{}, YaraNotEvaluated: []yaraTestUndecided{}, SigmaEventMatches: []string{}, Hits: []sigmaTestHit{}}
+	resp := testRulesResponse{Kind: parsed.kind, Errors: parsed.errs, Yara: []yaraTestMatch{}, YaraNotEvaluated: []yaraTestUndecided{}, SigmaEventMatches: []string{}, SigmaEventCounted: []string{}, Hits: []sigmaTestHit{}}
 	switch parsed.kind {
 	case store.RuleKindYARA:
 		rs, _ := yara.Parse(req.Text)
@@ -452,7 +459,13 @@ func (s *Server) handleTestRules(w http.ResponseWriter, r *http.Request) {
 		resp.Rules = len(rules)
 		if len(req.Event) > 0 {
 			for _, sr := range rules {
-				if sr.Match(sigma.Event{Kind: sr.Kind, Op: firstOp(sr), Fields: req.Event}) {
+				matched := slices.ContainsFunc(sr.Parts(), func(p *sigma.Rule) bool {
+					return p.Match(sigma.Event{Kind: p.Kind, Op: firstOp(p), Fields: req.Event})
+				})
+				switch {
+				case matched && sr.Count != nil:
+					resp.SigmaEventCounted = append(resp.SigmaEventCounted, sr.Title)
+				case matched:
 					resp.SigmaEventMatches = append(resp.SigmaEventMatches, sr.Title)
 				}
 			}
@@ -463,6 +476,9 @@ func (s *Server) handleTestRules(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSONResponse(w, resp)
 }
+
+// sigmaTestHits is how many hits a test shows.
+const sigmaTestHits = 200
 
 // firstOp lets a sample event pass a category's operation filter: a
 // pasted event has no operation of its own.
@@ -484,12 +500,27 @@ func firstOp(r *sigma.Rule) string {
 	return ""
 }
 
+// sigmaRecent runs rules over the latest stored events, in the order they
+// happened. Rules about a number of events count from nothing, apart from
+// the live counts.
 func (s *Server) sigmaRecent(ctx context.Context, rules []*sigma.Rule) (int, []sigmaTestHit) {
 	kinds := map[string]bool{}
-	for _, r := range rules {
-		kinds[r.Kind] = true
+	counter, counting := sigma.NewCounter(), map[string]*sigma.Rule{}
+	for i, r := range rules {
+		counting[strconv.Itoa(i)] = r
+		for _, k := range r.Kinds() {
+			kinds[k] = true
+		}
 	}
-	scanned := 0
+	counter.SetRules(counting)
+	type stored struct {
+		ev            sigma.Event
+		agentID, host string
+		at            time.Time
+		summary       string
+		count         int
+	}
+	var events []stored
 	hits := []sigmaTestHit{}
 	osCache := map[string]string{}
 	osOf := func(id string) string {
@@ -500,14 +531,9 @@ func (s *Server) sigmaRecent(ctx context.Context, rules []*sigma.Rule) (int, []s
 		osCache[id] = v
 		return v
 	}
-	try := func(ev sigma.Event, agentID, host string, at time.Time, summary string) {
-		scanned++
+	add := func(ev sigma.Event, agentID, host string, at time.Time, summary string, count int) {
 		ev.OS = osOf(agentID)
-		for _, r := range rules {
-			if len(hits) < 200 && r.Match(ev) {
-				hits = append(hits, sigmaTestHit{Rule: r.Title, Hostname: host, AgentID: agentID, At: at, Summary: summary})
-			}
-		}
+		events = append(events, stored{ev, agentID, host, at, summary, count})
 	}
 	for kind := range kinds {
 		switch kind {
@@ -519,24 +545,45 @@ func (s *Server) sigmaRecent(ctx context.Context, rules []*sigma.Rule) (int, []s
 				}
 				pe := proto.ProcessEvent{PID: e.PID, PPID: e.PPID, Name: e.Name, Cmdline: e.Cmdline, Username: e.Username,
 					Exe: e.Exe, Cwd: e.Cwd, ParentName: e.ParentName, ParentExe: e.ParentExe, ParentCmdline: e.ParentCmdline}
-				try(processSigmaEvent(pe), e.AgentID, e.Hostname, e.At, strings.TrimSpace(e.Name+" "+e.Cmdline))
+				add(processSigmaEvent(pe), e.AgentID, e.Hostname, e.At, strings.TrimSpace(e.Name+" "+e.Cmdline), e.Count)
 			}
 		case "file":
 			evs, _ := s.store.ListFileEvents(ctx, "", false, 1000)
 			for _, e := range evs {
-				try(fileSigmaEvent(proto.FileEvent{Path: e.Path, Op: e.Op}), e.AgentID, e.Hostname, e.At, e.Op+" "+e.Path)
+				add(fileSigmaEvent(proto.FileEvent{Path: e.Path, Op: e.Op}), e.AgentID, e.Hostname, e.At, e.Op+" "+e.Path, 1)
 			}
 		default:
 			evs, _ := s.store.ListRecorderEvents(ctx, kind, "", "", false, 1000)
 			for _, e := range evs {
 				if ev, ok := recorderSigmaEvent(e.Kind, e.Fields); ok {
-					try(ev, e.AgentID, e.Hostname, e.At, e.Summary)
+					add(ev, e.AgentID, e.Hostname, e.At, e.Summary, e.Count)
 				}
 			}
 		}
 	}
-	sort.Slice(hits, func(i, j int) bool { return hits[i].At.After(hits[j].At) })
-	return scanned, hits
+	slices.SortStableFunc(events, func(a, b stored) int { return a.at.Compare(b.at) })
+	for _, e := range events {
+		for i, r := range rules {
+			if !r.Match(e.ev) {
+				continue
+			}
+			summary := e.summary
+			if r.Count != nil {
+				hit := counter.Add(strconv.Itoa(i), e.agentID, e.ev, e.at, e.count)
+				if hit == nil {
+					continue
+				}
+				summary = countSummary(r.Count, hit, e.ev, summary)
+			}
+			// Only the latest are shown.
+			if len(hits) >= 2*sigmaTestHits {
+				hits = append(hits[:0], hits[sigmaTestHits:]...)
+			}
+			hits = append(hits, sigmaTestHit{Rule: r.Title, Hostname: e.host, AgentID: e.agentID, At: e.at, Summary: summary})
+		}
+	}
+	slices.Reverse(hits)
+	return len(events), hits[:min(len(hits), sigmaTestHits)]
 }
 
 // --- YARA scans --------------------------------------------------------------

@@ -2754,6 +2754,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.ruleSummary": {
 		Doc: "ruleSummary is one rule that compiled.",
 		Fields: map[string]string{
+			"Counts":    "Counts says, for a Sigma rule about a number of events, how many it takes.",
 			"Exists":    "Exists is true when importing would replace a rule of that name.",
 			"Fields":    "Logsource and Fields are the Sigma category and fields it reads.",
 			"Logsource": "Logsource and Fields are the Sigma category and fields it reads.",
@@ -3357,6 +3358,7 @@ var typeDocs = map[string]typeDoc{
 			"Rules":             "Rules is how many rules compiled and were tried.",
 			"SampleBytes":       "SampleBytes is the size of the scanned sample.",
 			"Scanned":           "Scanned is how many stored events Recent evaluated.",
+			"SigmaEventCounted": "SigmaEventCounted names the rules about a number of events that would count Event as one.",
 			"SigmaEventMatches": "SigmaEventMatches names the Sigma rules that matched Event.",
 			"Yara":              "Yara lists the YARA rules that matched the sample.",
 			"YaraNotEvaluated":  "YaraNotEvaluated lists the rules that could not be decided, which says nothing about whether they match.",

@@ -12,11 +12,14 @@
 // utf16be, utf16 (before base64), windash, cidr, gt, gte, lt, lte and
 // exists; and conditions with and, or, not, parentheses, "1 of x*",
 // "all of x*", "N of", "1 of them" and "all of them", or a list of
-// conditions (ORed).
+// conditions (ORed). A condition may end in "| count(field) by field, ... >
+// N" (or >=) together with a timeframe, and a document may be an
+// event_count or value_count correlation of rules in the same text; Counter
+// keeps the numbers.
 //
-// Refused with a line and column: aggregations and near (| count() …),
-// timeframe, correlation and collection (action: global) documents,
-// logsource services or categories mustra does not collect, and fields
+// Refused with a line and column: near and the other aggregations, upper
+// limits on a count, temporal correlations, collection (action: global)
+// documents, logsource services or categories mustra does not collect, and fields
 // its events do not carry. Matching is case-insensitive unless |cased is
 // given; re is case-sensitive unless |i is given; a regular expression is
 // Go's RE2.
@@ -70,8 +73,12 @@ type Rule struct {
 	Author      string
 	Tags        []string
 	Logsource   Logsource
-	// Kind is the mustra event stream the rule reads.
+	// Kind is the mustra event stream the rule reads; empty for a
+	// correlation, whose Parts have one each.
 	Kind string
+	// Count is set for a rule about a number of events. Match then says
+	// whether an event is one to be counted.
+	Count *Count
 	// Fields are the Sigma fields the detection reads.
 	Fields []string
 	Source string
@@ -81,6 +88,28 @@ type Rule struct {
 	product  string
 	cond     cnode
 	searches map[string]search
+	name     string  // what correlations call it, besides its ID
+	parts    []*Rule // of a correlation: the rules whose events it counts
+}
+
+// Parts are the rules that match single events: the rule itself, or the
+// ones a correlation refers to.
+func (r *Rule) Parts() []*Rule {
+	if len(r.parts) > 0 {
+		return r.parts
+	}
+	return []*Rule{r}
+}
+
+// Kinds are the event streams the rule reads.
+func (r *Rule) Kinds() []string {
+	var out []string
+	for _, p := range r.Parts() {
+		if !contains(out, p.Kind) {
+			out = append(out, p.Kind)
+		}
+	}
+	return out
 }
 
 // Event is one mustra event, with its fields under their Sigma names.
@@ -93,6 +122,14 @@ type Event struct {
 
 // Match reports whether the event satisfies the rule.
 func (r *Rule) Match(ev Event) bool {
+	if len(r.parts) > 0 {
+		for _, p := range r.parts {
+			if p.Match(ev) {
+				return true
+			}
+		}
+		return false
+	}
 	if ev.Kind != r.Kind {
 		return false
 	}
@@ -123,15 +160,20 @@ func contains(list []string, s string) bool {
 var docSep = regexp.MustCompile(`(?m)^---[ \t]*\r?$`)
 
 // Parse compiles every document in src. Documents with an error are left
-// out and reported; the others are returned.
+// out and reported; the others are returned, except the rules a correlation
+// refers to: they are part of its Source and are returned on their own only
+// if it says "generate: true".
 func Parse(src string) ([]*Rule, []*Error) {
-	var rules []*Rule
-	var errs []*Error
+	type document struct {
+		rule *Rule
+		corr *correlation
+		err  *Error
+	}
+	var docs []document
 	starts := []int{0}
 	for _, loc := range docSep.FindAllStringIndex(src, -1) {
 		starts = append(starts, loc[1])
 	}
-	doc := 0
 	for i, start := range starts {
 		end := len(src)
 		if i+1 < len(starts) {
@@ -142,21 +184,49 @@ func Parse(src string) ([]*Rule, []*Error) {
 		if strings.TrimSpace(stripComments(chunk)) == "" {
 			continue
 		}
-		doc++
 		lineOffset := strings.Count(src[:start], "\n")
-		r, err := parseDoc(chunk, lineOffset)
-		if err != nil {
-			err.Doc = doc
-			errs = append(errs, err)
+		r, corr, err := parseDoc(chunk, lineOffset)
+		if err == nil {
+			lead := chunk[:len(chunk)-len(strings.TrimLeft(chunk, " \t\r\n"))]
+			r.Line = lineOffset + 1 + strings.Count(lead, "\n")
+			r.Source = strings.TrimSpace(chunk)
+		}
+		docs = append(docs, document{r, corr, err})
+	}
+	if len(docs) == 0 {
+		return nil, []*Error{{Doc: 1, Line: 1, Col: 1, Msg: "no rules found"}}
+	}
+	// A correlation may come before the rules it refers to.
+	var plain []*Rule
+	for _, d := range docs {
+		if d.err == nil && d.corr == nil {
+			plain = append(plain, d.rule)
+		}
+	}
+	part := map[*Rule]bool{}
+	alone := map[*Rule]bool{}
+	for i, d := range docs {
+		if d.err != nil || d.corr == nil {
 			continue
 		}
-		lead := chunk[:len(chunk)-len(strings.TrimLeft(chunk, " \t\r\n"))]
-		r.Line = lineOffset + 1 + strings.Count(lead, "\n")
-		r.Source = strings.TrimSpace(chunk)
-		rules = append(rules, r)
+		if docs[i].err = d.corr.resolve(d.rule, plain); docs[i].err != nil {
+			continue
+		}
+		for _, p := range d.rule.parts {
+			part[p] = true
+			alone[p] = alone[p] || d.corr.generate
+		}
 	}
-	if doc == 0 {
-		errs = append(errs, &Error{Doc: 1, Line: 1, Col: 1, Msg: "no rules found"})
+	var rules []*Rule
+	var errs []*Error
+	for i, d := range docs {
+		switch {
+		case d.err != nil:
+			d.err.Doc = i + 1
+			errs = append(errs, d.err)
+		case !part[d.rule] || alone[d.rule]:
+			rules = append(rules, d.rule)
+		}
 	}
 	return rules, errs
 }
@@ -190,7 +260,9 @@ func (p *docParser) failAt(line, col int, format string, args ...any) {
 	panic(bail{&Error{Title: p.title, Line: line + p.off, Col: col, Msg: fmt.Sprintf(format, args...)}})
 }
 
-func parseDoc(src string, lineOffset int) (r *Rule, err *Error) {
+// parseDoc compiles one document. For a correlation it returns what is left
+// to do once every document has been read.
+func parseDoc(src string, lineOffset int) (r *Rule, corr *correlation, err *Error) {
 	p := &docParser{off: lineOffset}
 	defer func() {
 		if x := recover(); x != nil {
@@ -198,7 +270,7 @@ func parseDoc(src string, lineOffset int) (r *Rule, err *Error) {
 			if !ok {
 				panic(x)
 			}
-			r, err = nil, b.err
+			r, corr, err = nil, nil, b.err
 		}
 	}()
 	var root yaml.Node
@@ -209,7 +281,7 @@ func parseDoc(src string, lineOffset int) (r *Rule, err *Error) {
 			line, _ = strconv.Atoi(m[1])
 		}
 		msg = strings.TrimPrefix(msg, "yaml: ")
-		return nil, &Error{Line: line + lineOffset, Col: 1, Msg: "not valid YAML: " + msg}
+		return nil, nil, &Error{Line: line + lineOffset, Col: 1, Msg: "not valid YAML: " + msg}
 	}
 	if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
 		p.fail(&root, "a Sigma rule is a YAML mapping")
@@ -231,9 +303,6 @@ func parseDoc(src string, lineOffset int) (r *Rule, err *Error) {
 	if n := get("action"); n != nil {
 		p.fail(n, "rule collections (action: %s) are not supported: import each rule complete", n.Value)
 	}
-	if n := get("correlation"); n != nil {
-		p.fail(n, "correlation rules are not supported")
-	}
 	if r.Title == "" {
 		p.fail(top, "a rule needs a title")
 	}
@@ -249,6 +318,15 @@ func parseDoc(src string, lineOffset int) (r *Rule, err *Error) {
 			r.Tags = append(r.Tags, t.Value)
 		}
 	}
+	r.name = str("name")
+	if n := get("correlation"); n != nil {
+		for _, key := range []string{"logsource", "detection"} {
+			if d := get(key); d != nil {
+				p.fail(d, "a correlation has no %s of its own; it counts the events of the rules it refers to", key)
+			}
+		}
+		return r, p.correlation(r, n, get("generate")), nil
+	}
 	ls := get("logsource")
 	if ls == nil || ls.Kind != yaml.MappingNode {
 		p.fail(top, "a rule needs a logsource")
@@ -259,7 +337,7 @@ func parseDoc(src string, lineOffset int) (r *Rule, err *Error) {
 		p.fail(top, "a rule needs a detection mapping")
 	}
 	p.detection(r, det)
-	return r, nil
+	return r, nil, nil
 }
 
 func (p *docParser) logsource(r *Rule, ls *yaml.Node) {
@@ -376,7 +454,7 @@ func (fm fieldMatcher) eval(v string, present bool) bool {
 
 func (p *docParser) detection(r *Rule, det *yaml.Node) {
 	r.searches = map[string]search{}
-	var condNode *yaml.Node
+	var condNode, timeNode *yaml.Node
 	fieldsUsed := map[string]bool{}
 	cat := categories[r.Logsource.Category]
 	for i := 0; i+1 < len(det.Content); i += 2 {
@@ -386,7 +464,8 @@ func (p *docParser) detection(r *Rule, det *yaml.Node) {
 			condNode = v
 			continue
 		case "timeframe":
-			p.fail(k, "timeframe is not supported (it needs correlation, which mustra does not evaluate)")
+			timeNode = v
+			continue
 		}
 		r.searches[k.Value] = p.search(v, cat, fieldsUsed)
 	}
@@ -396,13 +475,29 @@ func (p *docParser) detection(r *Rule, det *yaml.Node) {
 	var conds []cnode
 	switch condNode.Kind {
 	case yaml.ScalarNode:
-		conds = append(conds, p.condition(condNode, r.searches))
+		x, count := p.condition(condNode, r.searches, cat)
+		conds, r.Count = append(conds, x), count
 	case yaml.SequenceNode:
 		for _, c := range condNode.Content {
-			conds = append(conds, p.condition(c, r.searches))
+			x, count := p.condition(c, r.searches, cat)
+			if count != nil {
+				p.fail(c, "a list of conditions cannot contain a count; write one rule for each")
+			}
+			conds = append(conds, x)
 		}
 	default:
 		p.fail(condNode, "condition must be a string or a list of strings")
+	}
+	switch {
+	case r.Count != nil && timeNode == nil:
+		p.fail(condNode, "a count needs a timeframe, such as timeframe: 5m, next to the condition")
+	case r.Count == nil && timeNode != nil:
+		p.fail(timeNode, "timeframe is only for a condition that counts (| count() > N)")
+	case r.Count != nil:
+		r.Count.Window = p.window(timeNode)
+		for _, f := range r.Count.fields() {
+			fieldsUsed[f] = true
+		}
 	}
 	if len(conds) == 1 {
 		r.cond = conds[0]
@@ -857,10 +952,15 @@ type condParser struct {
 	n        *yaml.Node
 	toks     []ctok
 	i        int
+	depth    int
 	searches map[string]search
 }
 
-func (p *docParser) condition(n *yaml.Node, searches map[string]search) cnode {
+// maxCondDepth bounds nesting, which the parser and the evaluation follow by
+// recursion.
+const maxCondDepth = 100
+
+func (p *docParser) condition(n *yaml.Node, searches map[string]search, cat category) (cnode, *Count) {
 	if n.Kind != yaml.ScalarNode || strings.TrimSpace(n.Value) == "" {
 		p.fail(n, "condition must be a non-empty string")
 	}
@@ -870,9 +970,12 @@ func (p *docParser) condition(n *yaml.Node, searches map[string]search) cnode {
 	}
 	x := cp.or()
 	if cp.i < len(cp.toks) {
+		if t := cp.toks[cp.i]; t.text == "|" {
+			return x, cp.aggregation(t, cat)
+		}
 		cp.failTok(cp.toks[cp.i], "unexpected %q", cp.toks[cp.i].text)
 	}
-	return x
+	return x, nil
 }
 
 func (cp *condParser) failTok(t ctok, format string, args ...any) {
@@ -921,11 +1024,21 @@ func (cp *condParser) and() cnode {
 
 func (cp *condParser) not() cnode {
 	if cp.isWord("not") {
+		cp.enter(cp.toks[cp.i])
+		defer cp.leave()
 		cp.i++
 		return &cNot{x: cp.not()}
 	}
 	return cp.primary()
 }
+
+func (cp *condParser) enter(t ctok) {
+	if cp.depth++; cp.depth > maxCondDepth {
+		cp.failTok(t, "the condition is nested more than %d deep", maxCondDepth)
+	}
+}
+
+func (cp *condParser) leave() { cp.depth-- }
 
 func (cp *condParser) primary() cnode {
 	t, ok := cp.peek()
@@ -936,14 +1049,19 @@ func (cp *condParser) primary() cnode {
 	cp.i++
 	switch {
 	case t.text == "|":
-		cp.failTok(t, "aggregations (| count(), | near) are not supported")
+		cp.failTok(t, "a count needs a condition in front of it that says which events to count")
 	case t.text == "(":
+		cp.enter(t)
+		defer cp.leave()
 		x := cp.or()
-		if c, ok := cp.peek(); !ok || c.text != ")" {
+		c, ok := cp.peek()
+		if ok && c.text == "|" {
+			cp.failTok(c, "a count belongs after the whole condition, outside parentheses")
+		}
+		if !ok || c.text != ")" {
 			cp.failTok(t, "unbalanced parenthesis")
 		}
 		cp.i++
-		cp.checkAgg()
 		return x
 	case t.text == ")":
 		cp.failTok(t, "unexpected )")
@@ -989,7 +1107,6 @@ func (cp *condParser) primary() cnode {
 			cp.failTok(target, "%q matches no search identifier", target.text)
 		}
 		sort.Strings(names)
-		cp.checkAgg()
 		return &cOf{n: n, names: names}
 	}
 	if strings.ContainsAny(t.text, "*?") {
@@ -998,14 +1115,7 @@ func (cp *condParser) primary() cnode {
 	if _, ok := cp.searches[t.text]; !ok {
 		cp.failTok(t, "%q is not a search identifier in this rule's detection", t.text)
 	}
-	cp.checkAgg()
 	return &cRef{name: t.text}
-}
-
-func (cp *condParser) checkAgg() {
-	if t, ok := cp.peek(); ok && t.text == "|" {
-		cp.failTok(t, "aggregations (| count(), | near) are not supported")
-	}
 }
 
 func matchName(pattern, name string) (bool, error) {

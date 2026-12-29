@@ -54,6 +54,7 @@ type parsedRule struct {
 	Description string
 	Logsource   string
 	Fields      []string
+	Counts      string // of a Sigma rule about a number of events, in words
 }
 
 var (
@@ -130,9 +131,13 @@ func parseDetectionRules(kind, text string) parsedText {
 			errs = append(errs, ruleError{Kind: kind, Rule: e.Title, Doc: e.Doc, Line: e.Line, Column: e.Col, Message: e.Msg})
 		}
 		for _, r := range rules {
-			out = append(out, parsedRule{Kind: kind, Name: r.Title, Source: r.Source,
+			p := parsedRule{Kind: kind, Name: r.Title, Source: r.Source,
 				Severity: severityFrom(r.Level, ""), Tags: append([]string{}, r.Tags...),
-				Description: r.Description, Logsource: r.Logsource.Category, Fields: r.Fields})
+				Description: r.Description, Logsource: r.Logsource.Category, Fields: r.Fields}
+			if r.Count != nil {
+				p.Counts = r.Count.String()
+			}
+			out = append(out, p)
 		}
 	default:
 		errs = append(errs, ruleError{Line: 1, Column: 1, Message: "could not tell whether this is YARA or Sigma; choose the kind"})
@@ -154,6 +159,11 @@ type compiledSigma struct {
 }
 
 type detectCache struct {
+	// loadMu has one load run at a time, so that an older list does not
+	// replace a newer one.
+	loadMu  sync.Mutex
+	counter *sigma.Counter // see sigma_counts.go; set by the first load
+
 	mu     sync.RWMutex
 	at     time.Time
 	sigma  map[string][]compiledSigma // event kind -> rules
@@ -179,11 +189,20 @@ func (s *Server) loadDetectionRules(ctx context.Context, force bool) {
 	if fresh {
 		return
 	}
+	c.loadMu.Lock()
+	defer c.loadMu.Unlock()
+	c.mu.RLock()
+	fresh = !force && time.Since(c.at) < time.Minute
+	c.mu.RUnlock()
+	if fresh {
+		return // loaded while this waited
+	}
 	list, err := s.store.ListDetectionRules(ctx, "")
 	if err != nil {
 		s.logger.Warn("load detection rules", "error", err)
 		return
 	}
+	counting := map[string]*sigma.Rule{}
 	bySigma := map[string][]compiledSigma{}
 	onChange := false
 	for _, r := range list {
@@ -195,14 +214,23 @@ func (s *Server) loadDetectionRules(ctx context.Context, force bool) {
 			continue
 		}
 		rules, errs := sigma.Parse(r.Source)
-		if len(errs) > 0 || len(rules) != 1 {
+		// A correlation can come with rules that stand alone as well.
+		i := len(rules) - 1
+		for i > 0 && rules[i].Title != r.Name {
+			i--
+		}
+		if len(errs) > 0 || i < 0 {
 			s.logger.Warn("sigma rule does not compile; skipped", "rule", r.Name)
 			continue
 		}
-		bySigma[rules[0].Kind] = append(bySigma[rules[0].Kind], compiledSigma{DetectionRule: r, rule: rules[0]})
+		for _, kind := range rules[i].Kinds() {
+			bySigma[kind] = append(bySigma[kind], compiledSigma{DetectionRule: r, rule: rules[i]})
+		}
+		counting[r.ID] = rules[i]
 	}
+	counter := s.sigmaCounter(ctx, counting)
 	c.mu.Lock()
-	c.sigma, c.onSave, c.at = bySigma, onChange, time.Now()
+	c.sigma, c.onSave, c.at, c.counter = bySigma, onChange, time.Now(), counter
 	c.mu.Unlock()
 }
 
@@ -238,7 +266,7 @@ func (s *Server) agentOS(ctx context.Context, agentID string) string {
 func (s *Server) matchSigmaRules(ctx context.Context, agentID string, ev sigma.Event, summary string, count int, at time.Time) string {
 	s.loadDetectionRules(ctx, false)
 	s.detect.mu.RLock()
-	rules := s.detect.sigma[ev.Kind]
+	rules, counter := s.detect.sigma[ev.Kind], s.detect.counter
 	s.detect.mu.RUnlock()
 	if len(rules) == 0 {
 		return ""
@@ -249,6 +277,14 @@ func (s *Server) matchSigmaRules(ctx context.Context, agentID string, ev sigma.E
 		if !cr.rule.Match(ev) {
 			continue
 		}
+		summary, count := summary, count
+		var hit *sigma.Hit
+		if cr.rule.Count != nil {
+			if hit = counter.Add(cr.ID, agentID, ev, at, count); hit == nil {
+				continue
+			}
+			summary, count = countSummary(cr.rule.Count, hit, ev, summary), 1
+		}
 		if first == "" {
 			first = cr.ID
 		}
@@ -256,12 +292,19 @@ func (s *Server) matchSigmaRules(ctx context.Context, agentID string, ev sigma.E
 		if ev.Op != "" {
 			detail["op"] = ev.Op
 		}
+		if hit != nil {
+			detail["counted"], detail["first"], detail["last"] = hit.Count, hit.First, hit.Last
+			detail["count"] = cr.rule.Count.String()
+		}
 		isNew, err := s.store.RecordRuleFinding(ctx, store.RuleFinding{
 			ID: idgen.New("rule-f-"), RuleID: cr.ID, AgentID: agentID, Context: safeTruncate(summary, 1000),
 			Detail: detail, Count: int64(max(count, 1)),
 		})
 		if err != nil {
 			s.logger.Warn("record sigma finding", "rule", cr.Name, "error", err)
+			if hit != nil {
+				counter.Undo(hit)
+			}
 			continue
 		}
 		if isNew {

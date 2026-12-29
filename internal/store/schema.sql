@@ -4053,6 +4053,14 @@ ALTER TABLE yara_scans ADD COLUMN IF NOT EXISTS not_evaluated JSONB NOT NULL DEF
 CREATE INDEX IF NOT EXISTS idx_yara_scans_schedule_open ON yara_scans (schedule_id, requested_at)
     WHERE schedule_id <> '' AND finished_at IS NULL;
 
+-- What Sigma rules about a number of events have counted so far
+-- (sigma_counts.go), so that a restart does not begin again from nothing.
+CREATE TABLE IF NOT EXISTS sigma_counts (
+    rule_id  TEXT PRIMARY KEY REFERENCES detection_rules(id) ON DELETE CASCADE,
+    state    BYTEA NOT NULL,
+    saved_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- A playbook trigger of kind "finding" runs its playbook on the one
 -- endpoint a new finding is about (playbook_finding_triggers.go).
 -- armed_at is when it was last saved: a finding from before then starts

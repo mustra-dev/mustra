@@ -500,6 +500,13 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	defer evidenceSub.Unsubscribe()
 
+	// Deferred before the consumers are, so it runs once they have stopped.
+	defer func() {
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		s.saveSigmaCounts(saveCtx)
+	}()
+
 	hbConsume, err := s.consumeHeartbeats(ctx)
 	if err != nil {
 		return fmt.Errorf("start heartbeat consumer: %w", err)
@@ -564,6 +571,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go s.deployDispatchLoop(ctx)
 	go s.huntLoop(ctx)
 	go s.evidenceRetentionLoop(ctx)
+	go s.sigmaCountLoop(ctx)
 	go s.yaraOnChangeLoop(ctx)
 	go s.yaraScheduleLoop(ctx)
 	go s.enforceLoop(ctx)
