@@ -49,6 +49,9 @@ func Kinds() []Info {
 		{Kind: KindDefender, Label: "Microsoft Defender", OS: "windows", Description: "Real-time protection, cloud-delivered protection, PUA blocking, signature freshness and scheduled scans.", Defaults: DefaultDefender()},
 		{Kind: KindAppLocker, Label: "AppLocker", OS: "windows", Description: "Application control: audit or enforce, default allow rules for Windows and Program Files, and your own path, publisher or hash rules.", Defaults: DefaultAppLocker()},
 		{Kind: KindLinuxFirewall, Label: "Linux Firewall", OS: "linux", Description: "Host firewall active and enabled at boot, a default inbound policy and the inbound services to allow, on firewalld, ufw or plain nftables — detected on each endpoint.", Defaults: DefaultLinuxFirewall()},
+		{Kind: KindWindowsAccounts, Label: "Windows accounts and audit", OS: "windows", Description: "Password and lockout rules for local accounts, and what Windows audits, for machines that Group Policy does not reach. On a domain member the domain's Group Policy wins; domain controllers are left alone.", Defaults: DefaultWindowsAccounts()},
+		{Kind: KindExtensionsWindows, Label: "Browser extensions (Windows)", OS: "windows", Description: "Extensions Chrome and Edge install for every user, added to the list that is already there. Extensions from outside the browsers' own stores also need the machine to be joined to a domain or managed by an MDM.", Defaults: DefaultBrowserExtensions()},
+		{Kind: KindExtensionsLinux, Label: "Browser extensions (Linux)", OS: "linux", Description: "Extensions Chrome, Edge and Chromium install for every user. Where another policy file already sets the list, the endpoint reports unknown and is not changed.", Defaults: DefaultBrowserExtensions()},
 		{Kind: KindAnsible, Label: "Ansible playbook", OS: "linux", Description: "A playbook the endpoint runs against itself: checked with ansible-playbook --check, and applied only in enforce mode. Needs ansible-core installed on the endpoint.", Defaults: DefaultAnsible()},
 	}
 }
@@ -98,6 +101,18 @@ func Compile(kind Kind, config json.RawMessage) ([]proto.EnforceSetting, error) 
 			return nil, err
 		}
 		return compileLinuxFirewall(c)
+	case KindWindowsAccounts:
+		var c WindowsAccountsConfig
+		if err := decode(config, &c); err != nil {
+			return nil, err
+		}
+		return compileWindowsAccounts(c)
+	case KindExtensionsWindows, KindExtensionsLinux:
+		var c BrowserExtensionsConfig
+		if err := decode(config, &c); err != nil {
+			return nil, err
+		}
+		return compileExtensions(kind, c)
 	case KindAnsible:
 		var c AnsibleConfig
 		if err := decode(config, &c); err != nil {
@@ -381,7 +396,7 @@ func compileBitLocker(c BitLockerConfig) ([]proto.EnforceSetting, error) {
 	tpmGate := "if (-not ((Get-Tpm -ErrorAction SilentlyContinue).TpmReady)) { throw 'no ready TPM on this machine and the policy requires one' }; "
 	if c.AllowWithoutTPM {
 		protector = "-RecoveryPasswordProtector"
-		tpmGate = "$fve = 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\FVE'; New-Item -Path $fve -Force | Out-Null; Set-ItemProperty -Path $fve -Name UseAdvancedStartup -Value 1 -Type DWord; Set-ItemProperty -Path $fve -Name EnableBDEWithNoTPM -Value 1 -Type DWord; Set-ItemProperty -Path $fve -Name UseTPM -Value 2 -Type DWord; Set-ItemProperty -Path $fve -Name UseTPMPIN -Value 2 -Type DWord; Set-ItemProperty -Path $fve -Name UseTPMKey -Value 2 -Type DWord; Set-ItemProperty -Path $fve -Name UseTPMKeyPIN -Value 2 -Type DWord; "
+		tpmGate = "$fve = 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\FVE'; if (-not (Test-Path $fve)) { New-Item -Path $fve -Force | Out-Null }; Set-ItemProperty -Path $fve -Name UseAdvancedStartup -Value 1 -Type DWord; Set-ItemProperty -Path $fve -Name EnableBDEWithNoTPM -Value 1 -Type DWord; Set-ItemProperty -Path $fve -Name UseTPM -Value 2 -Type DWord; Set-ItemProperty -Path $fve -Name UseTPMPIN -Value 2 -Type DWord; Set-ItemProperty -Path $fve -Name UseTPMKey -Value 2 -Type DWord; Set-ItemProperty -Path $fve -Name UseTPMKeyPIN -Value 2 -Type DWord; "
 	} else if !c.RequireTPM {
 		tpmGate = "if (-not ((Get-Tpm -ErrorAction SilentlyContinue).TpmReady)) { throw 'no ready TPM; enable \"allow without TPM\" in the policy to use a recovery password instead' }; "
 	}
