@@ -4198,7 +4198,7 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.FileEvent": {
 		Fields: map[string]string{
-			"IOCName": "the indicator's name, or the signal's when a signal matched",
+			"IOCName": "the indicator's name, or the signal's or detection rule's when one of those matched",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.FileEventSummary": {
