@@ -105,7 +105,19 @@ func (s *Server) handleSaveYaraSchedule(w http.ResponseWriter, r *http.Request) 
 	y.CreatedBy = auth.CurrentUser(r.Context()).Username
 	var out *store.YaraSchedule
 	var err error
-	if y.ID = r.PathValue("id"); y.ID == "" {
+	y.ID = r.PathValue("id")
+	if y.ID != "" && y.Kind == "once" {
+		old, err := s.store.GetYaraSchedule(r.Context(), y.ID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if y.NextRunAt, err = onceNextRun(old != nil && onceSpent(old.Kind, old.RunAt, old.LastRunAt), y.Enabled, y.RunAt); err != nil {
+			writeHTTPError(w, err)
+			return
+		}
+	}
+	if y.ID == "" {
 		y.ID = idgen.New("ysch-")
 		out, err = s.store.CreateYaraSchedule(r.Context(), y)
 	} else {

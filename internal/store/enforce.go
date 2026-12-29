@@ -294,6 +294,22 @@ ORDER BY CASE r.state WHEN 'failing' THEN 0 WHEN 'failed' THEN 1 WHEN 'drifted' 
 	return out, rows.Err()
 }
 
+// KeepEnforceResultsOf drops a policy's results for every endpoint not in
+// agentIDs, the ones it targets. Nothing checks the others for it any more,
+// so what they last answered would be counted as their standing for ever.
+func (s *Store) KeepEnforceResultsOf(ctx context.Context, policyID string, agentIDs []string) error {
+	agentIDs = nonNilStrings(agentIDs)
+	if _, err := s.pool.Exec(ctx, `DELETE FROM enforce_results WHERE policy_id = $1 AND agent_id <> ALL($2)`, policyID, agentIDs); err != nil {
+		return fmt.Errorf("drop enforce results out of scope: %w", err)
+	}
+	// As in ClearEnforceResultsForPolicy: failing after coming back is news.
+	if _, err := s.pool.Exec(ctx, `
+UPDATE enforce_quarantines SET cleared_at = now() WHERE policy_id = $1 AND agent_id <> ALL($2) AND cleared_at IS NULL`, policyID, agentIDs); err != nil {
+		return fmt.Errorf("clear enforce quarantines out of scope: %w", err)
+	}
+	return nil
+}
+
 // ClearEnforceResultsForPolicy drops a policy's history. Called when its
 // settings are edited: a result whose setting no longer exists, or whose
 // rules have changed underneath it, is a claim about something that is no

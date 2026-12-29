@@ -3,8 +3,11 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Compliance results, one row per (endpoint, check).
@@ -121,8 +124,11 @@ func (s *Store) GetCompliancePolicy(ctx context.Context, id string) (*Compliance
 	err := s.pool.QueryRow(ctx, `
 SELECT id, name, os, source, checks, created_at, created_by FROM compliance_policies WHERE id = $1`, id).
 		Scan(&p.ID, &p.Name, &p.OS, &p.Source, &checks, &p.CreatedAt, &p.CreatedBy)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get compliance policy: %w", err)
 	}
 	p.Checks = checks
 	return &p, nil

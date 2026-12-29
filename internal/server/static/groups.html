@@ -192,8 +192,12 @@ function addRule(rule, rowGroup="") {
   if(rule?.op==='same_row'){const group=String(nextRowGroup++);JSON.parse(rule.value).forEach(child=>addRule(child,group));return;}
   const row = document.createElement("div");
   row.className = "rule-row";
+  // A stored rule may name a field or operator this list does not offer: a
+  // deleted attribute or sensor, or a rule made through the API. It is shown
+  // as it is, so saving the group for another reason keeps it.
+  const offered = !rule || fields.some(f => f.field === rule.field);
   row.innerHTML = `
-    <select class="r-field" aria-label="Rule field">${fields.map(f => `<option value="${escapeHtml(f.field)}">${escapeHtml(f.label)}</option>`).join("")}</select>
+    <select class="r-field" aria-label="Rule field">${fields.map(f => `<option value="${escapeHtml(f.field)}">${escapeHtml(f.label)}</option>`).join("")}${offered ? "" : `<option value="${escapeHtml(rule.field)}">${escapeHtml(rule.field)}</option>`}</select>
     <select class="r-op" aria-label="Rule operator"></select>
     <input class="r-value" placeholder="value" aria-label="Rule value">
     <input class="r-group u-maxw-160" placeholder="record group (optional)" aria-label="Same record group">
@@ -207,8 +211,9 @@ function addRule(rule, rowGroup="") {
   const groupInput=row.querySelector(".r-group");groupInput.value=typeof rowGroup==="string"?rowGroup:"";
 
   function syncOps() {
-    const spec = fields.find(f => f.field === fieldSel.value) || { ops: [] };
-    opSel.innerHTML = spec.ops.map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o.replace(/_/g, " "))}</option>`).join("");
+    const spec = fields.find(f => f.field === fieldSel.value) || { ops: (fields.find(f => f.field === "hostname") || {}).ops || [] };
+    const ops = rule && rule.field === fieldSel.value && !spec.ops.includes(rule.op) ? [...spec.ops, rule.op] : spec.ops;
+    opSel.innerHTML = ops.map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o.replace(/_/g, " "))}</option>`).join("");
     valueInput.placeholder = spec.hint || (spec.kind === "number" ? "a number" : "value");
     document.getElementById("field-hint").textContent = spec.hint ? `${spec.label}: ${spec.hint}` : "";
   }

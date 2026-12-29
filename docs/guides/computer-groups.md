@@ -29,6 +29,8 @@ A dynamic group stays correct by itself: a new laptop that matches the rules joi
 6. Check **Preview**: it lists the endpoints the rules match right now.
 7. Choose **Save group**.
 
+> **Tip:** the attributes you define under **Client Management → Assets** are at the end of the field list, as **Attribute · …**.
+
 > **Tip:** list fields such as installed applications or directory groups match on any item. `equals Finance` means "one of them is Finance"; `not equals Finance` means "none of them is".
 
 ## Create a static group
