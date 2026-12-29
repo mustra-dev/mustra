@@ -92,7 +92,10 @@ func ringRank(seed, agentID string) string {
 // percentage ring takes Percent of the whole target (at least one endpoint
 // for a non-zero share), from those no earlier ring took, in ringRank
 // order. The target is the only source: nothing outside it can be chosen.
-func selectRingMembers(ring store.Ring, seed string, target []string, assigned, groupMembers map[string]bool) []string {
+//
+// before is what the earlier percentage rings add up to. Shares are rounded
+// as a running total, so that rings adding up to 100 leave nobody out.
+func selectRingMembers(ring store.Ring, before int, seed string, target []string, assigned, groupMembers map[string]bool) []string {
 	pool := make([]string, 0, len(target))
 	seen := map[string]bool{}
 	for _, id := range target {
@@ -111,11 +114,12 @@ func selectRingMembers(ring store.Ring, seed string, target []string, assigned, 
 		}
 		return out
 	}
-	n := len(target) * ring.Percent / 100
+	n := len(target)*(before+ring.Percent)/100 - len(target)*before/100
 	if n < 1 && ring.Percent > 0 {
 		n = 1
 	}
-	if n > len(pool) {
+	// Also when the target has grown since the earlier rings took theirs.
+	if n > len(pool) || before+ring.Percent >= 100 {
 		n = len(pool)
 	}
 	return append([]string{}, pool[:n]...)
@@ -130,6 +134,17 @@ func rolloutRingPassed(ring store.Ring, out store.RingOutcome) (bool, string) {
 		return false, "no endpoint in this ring reported back"
 	}
 	return ringPassed(ring, out.Succeeded, out.Total)
+}
+
+// percentBefore is what the percentage rings ahead of ring i add up to.
+func percentBefore(r *store.RingRollout, i int) int {
+	sum := 0
+	for _, ring := range r.Rings[:i] {
+		if ring.GroupID == "" {
+			sum += ring.Percent
+		}
+	}
+	return sum
 }
 
 // assignedBefore is every endpoint an earlier ring of r took.
@@ -214,7 +229,7 @@ func advanceRollout(ctx context.Context, d ringDriver, r *store.RingRollout, now
 				}
 				members = m
 			}
-			picked := selectRingMembers(ring.Ring, r.PlanID, target, assignedBefore(r, i), members)
+			picked := selectRingMembers(ring.Ring, percentBefore(r, i), r.PlanID, target, assignedBefore(r, i), members)
 			if len(picked) == 0 {
 				ring.State, ring.AgentIDs = "skipped", []string{}
 				ring.Note = "no endpoint of the target is in this ring"

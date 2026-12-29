@@ -596,7 +596,8 @@ server restart or upgrade picks it up where it was:
 
 1. A ring takes its endpoints **only from the deployment's own target**, resolved when the
    ring starts. A group ring is the group's members in it. A percentage ring is that share
-   of the whole target, taken from what earlier rings left, at least one endpoint. The
+   of the whole target, taken from what earlier rings left, at least one endpoint. Rings
+   that add up to 100 % cover the whole target. The
    choice is a hash of plan and agent ID, so the same plan picks the same canaries every
    time it runs. A ring whose group has been deleted **halts** the rollout. It is not read
    as everyone, and it is not quietly skipped, which would start the next, broader ring

@@ -248,14 +248,20 @@ func (s *Store) WaitingAgentActions(ctx context.Context, kind string) ([]AgentAc
 // the result never came. Left open they showed as running forever in the
 // endpoint's Self Service window while the console called the run
 // stalled. Held ("waiting") actions are not touched; patchWaitLoop expires
-// those on its own terms.
+// those on its own terms. Nor are deployments that have good reason to be
+// this old: not sent yet (held for a later ring, or queued for an endpoint
+// that is off), waiting on the endpoint for a person or a restart, or heard
+// from since.
 func (s *Store) SweepAbandonedActions(ctx context.Context, olderThan time.Duration, why string) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE agent_actions
 SET status = 'timed_out', finished_at = now(),
     detail = CASE WHEN coalesce(detail, '') = '' THEN $2 ELSE detail || E'\n' || $2 END
 WHERE finished_at IS NULL
   AND status IN ('started', 'running', 'pending', 'downloading', 'installing')
-  AND started_at < now() - make_interval(secs => $1)`, olderThan.Seconds(), why)
+  AND started_at < now() - make_interval(secs => $1)
+  AND NOT EXISTS (SELECT 1 FROM deploy_jobs j WHERE j.id = agent_actions.id AND NOT (j.status = ANY($3))
+    AND (j.status IN ('held', 'queued', 'waiting_user', 'waiting_download', 'reboot_required')
+      OR j.updated_at >= now() - make_interval(secs => $1)))`, olderThan.Seconds(), why, deployFinalStatuses)
 	if err != nil {
 		return 0, fmt.Errorf("sweep abandoned actions: %w", err)
 	}
@@ -349,14 +355,17 @@ func (s *Store) OpenAgentActions(ctx context.Context, kind string) ([]AgentActio
 // they would read "installing" forever. Waiting states (pending_restart,
 // waiting) and server-driven work (a macOS update through MDM) are not
 // the agent's to lose. Actions started in the last half minute are left
-// too, in case one was dispatched as the agent came back.
+// too, in case one was dispatched as the agent came back. A deployment is
+// not lost either: one that was sent is in the agent's own journal, which
+// reports how it ended, and one that is queued or held has yet to be sent.
 func (s *Store) InterruptAgentActions(ctx context.Context, agentID string) ([]AgentAction, error) {
 	rows, err := s.pool.Query(ctx, `UPDATE agent_actions SET status = 'interrupted', finished_at = now(),
 			detail = CASE WHEN detail = '' THEN '' ELSE detail || E'\n' END ||
 				'Interrupted: the agent restarted (an agent update or a reboot) before this finished. Run it again.'
 		WHERE agent_id = $1 AND status IN ('started', 'running', 'downloading', 'installing')
 		  AND kind <> 'macos_mdm_update' AND started_at < now() - interval '30 seconds'
-		RETURNING id, kind, run_id`, agentID)
+		  AND NOT EXISTS (SELECT 1 FROM deploy_jobs j WHERE j.id = agent_actions.id AND NOT (j.status = ANY($2)))
+		RETURNING id, kind, run_id`, agentID, deployFinalStatuses)
 	if err != nil {
 		return nil, fmt.Errorf("interrupt agent actions: %w", err)
 	}

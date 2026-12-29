@@ -237,6 +237,8 @@ type Server struct {
 	// walks is what is walking endpoints through playbook runs now
 	// (playbook_runs.go).
 	walks playbookWalks
+	// deployLogWarned keeps a full disk from filling the server's log too.
+	deployLogWarned everySoOften
 
 	// replClose lets one goroutine at a time finish a device replacement.
 	replClose sync.Mutex
