@@ -10,6 +10,25 @@ The YARA additions need agent 1.11.0 on the endpoint. An older agent scans with 
 scan says which were left out. The Sigma additions are in the server and work with every agent.
 
 ### Added
+- **Reveal: patterns near each other.** A rule can ask that two to five of its patterns occur within so many
+  characters of each other, in any order: a name next to a social security number, a card number next to an
+  expiry date. Only confirmed matches count. Needs agent 1.11.0; an older agent is not sent such a rule and
+  shows as *not supported* under Reveal → Scans. Pattern pairs saved before keep working as they did.
+- **Reveal reads PDF files** (agent 1.11.0). A PDF that is encrypted, only holds pictures or could not be read
+  to its end is counted as *not readable* under Scans, as are damaged and password-protected Office files. An
+  older agent's scan says that PDFs were not read.
+- **Do something about a file Reveal found:** label it, tell the signed-in user, move it to a quarantine folder
+  on its endpoint that only administrators can read, put it back, or delete it. The endpoint first checks that
+  the file is still the one that was found and does nothing otherwise, and the console shows what the endpoint
+  did. Needs *Deploy software and run actions*; the Reveal action group and approval policies apply, and every
+  action is in the audit log. Labels are kept while the file's content stays the same. Needs agent 1.11.0,
+  except telling the user.
+- **Container updates in private registries.** Store a login under Containers → Registry logins and the server
+  checks that registry's images itself. The login is encrypted, goes only to that registry over https, and
+  never to an endpoint. Works with any agent version. A registry on an internal address has to be on the network
+  allowlist, and one that signs in through another host (GitLab's) is not supported yet.
+- **Containers in users' own engines** (rootless Docker and Podman on Linux) **and Docker on Windows** are
+  listed, a user's own marked with the user's name (agent 1.11.0).
 - **YARA `for` loops, rules that use other rules, and `private` and `global` rules.** A rule is stored
   together with the rules it depends on. Needs agent 1.11.0.
 - **The YARA modules `pe`, `elf`, `math` and `hash`**, with most of their fields and functions. A rule that
@@ -36,6 +55,12 @@ scan says which were left out. The Sigma additions are in the server and work wi
   decide what matches, and nothing there is deleted. Off until you create the export.
 
 ### Changed
+- Reveal's default file types now include PDF, so scheduled rules that use them read more files and can report
+  findings they did not before.
+- A custom pattern in a Reveal rule keeps its identity when the rule is saved. Before, every save made its
+  findings look new.
+- A Reveal snippet now masks every match in the text it shows, not only its own: the snippet of an email address
+  next to a card number held most of that number (agent 1.11.0).
 - **A YARA rule that takes too much work on a file is reported as not evaluated** in Recent scans, with the
   reason and an example. Before, a hex string with many jumps could give up and look like no match.
 - In a YARA condition, `0 of them` now means none of them, as in YARA. Before, it was always true.

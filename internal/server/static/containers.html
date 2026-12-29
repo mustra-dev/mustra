@@ -22,6 +22,8 @@
   .ct-filter { font-size: 12.5px; margin: 0 0 8px; display: inline-flex; gap: 6px; align-items: center; }
   .ct-tags b { font-weight: 600; }
   .stat-tile-value.warn { color: var(--warn); }
+  .rg-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 14px; align-items: end; margin-top: 12px; }
+  .rg-form .field { margin: 0; } .rg-form input { width: 100%; }
   .ct-changes { font-size: var(--fs-meta); margin-left: 6px; white-space: nowrap; }
 </style>
 </head>
@@ -37,7 +39,7 @@
       <div class="panel">
         <div class="panel-header"><h2>Containers</h2><span class="scan-status" id="ct-status"></span></div>
         <p class="hint">
-          Each endpoint's agent reads its Docker or Podman engine and asks the registry each image came from whether
+          Each endpoint's agent reads its Docker and Podman engines, the ones users run for themselves included, and asks the registry each image came from whether
           the tag has moved and, for a version tag like <code>16.4</code>, whether a newer version exists. Nothing is
           pulled or restarted. <b>Could not check</b> and <b>Not checked</b> never mean up to date: hover a row's
           status, or read the line under it, for the reason.
@@ -50,6 +52,28 @@
           </table>
         </div>
       </div>
+
+      <div class="panel" id="rg-panel" hidden>
+        <div class="panel-header"><h2>Registry logins</h2></div>
+        <p class="hint">
+          Endpoints ask registries without a login, so an image in a private one reads <b>Could not check</b>. With a login
+          stored here, this server checks that registry's images itself. The login is stored encrypted, is sent only to the
+          registry it is for, over https, and never goes to an endpoint. Use a token that can only read.
+        </p>
+        <div class="table-scroll">
+          <table class="table-compact">
+            <thead><tr><th>Registry</th><th>User</th><th class="num">Images</th><th>Last check</th><th>Action</th></tr></thead>
+            <tbody id="rg-body"></tbody>
+          </table>
+        </div>
+        <form class="rg-form" id="rg-form" autocomplete="off" hidden>
+          <div class="field"><label for="rg-host">Registry, as image names give it</label><input type="text" id="rg-host" placeholder="registry.example.com:5000" required></div>
+          <div class="field"><label for="rg-user">User name</label><input type="text" id="rg-user" autocomplete="off" required></div>
+          <div class="field"><label for="rg-secret">Password or token</label><input type="password" id="rg-secret" autocomplete="new-password" required></div>
+          <div class="field"><button class="primary" id="rg-save" type="submit">Save login</button></div>
+        </form>
+        <p class="scan-status u-mt-8" id="rg-msg" role="status"></p>
+      </div>
     </main>
   </div>
 
@@ -60,8 +84,52 @@ const updateLabel = { update_available: "Update available", up_to_date: "Up to d
 const updateRank = { update_available: 0, check_failed: 1, not_checked: 2, up_to_date: 3 };
 const onlyUpdates = document.getElementById("ct-only-updates");
 
-document.addEventListener("mustra:user", () => {
+document.addEventListener("mustra:user", (e) => {
   renderPageHead("containers-page-head", "/containers", { title: "Containers" });
+  load();
+  if (hasPermission(e.detail, "settings.manage")) loadRegistries();
+});
+
+// ---- registry logins ----
+
+async function loadRegistries() {
+  const r = await fetch("/api/containers/registries");
+  if (!r.ok) return;
+  const d = await r.json(), list = d.registries || [];
+  document.getElementById("rg-panel").hidden = false;
+  document.getElementById("rg-form").hidden = !d.can_change || !d.vault_configured;
+  if (!d.vault_configured) document.getElementById("rg-msg").textContent = "No login can be stored: this server has no MUSTRA_CREDENTIAL_ENCRYPTION_KEY.";
+  const body = document.getElementById("rg-body");
+  body.innerHTML = list.length ? list.map(x => `<tr>
+      <td class="mono">${escapeHtml(x.host)}</td><td>${escapeHtml(x.username)}</td><td class="num">${escapeHtml(x.images)}</td>
+      <td class="u-ws-normal">${x.error ? `<span class="pill check_failed">failed</span> ${escapeHtml(x.error)}` : x.checked_at ? `<span class="pill up_to_date">ok</span> ${escapeHtml(fmtAgo(x.checked_at))}` : "waiting for the first check"}</td>
+      <td>${d.can_change ? `<button class="tiny danger" type="button" data-host="${escapeHtml(x.host)}">Delete</button>` : ""}</td></tr>`).join("")
+    : '<tr><td class="empty" colspan="5">no login is stored: only public images are checked</td></tr>';
+  body.querySelectorAll("[data-host]").forEach(b => b.addEventListener("click", async () => {
+    if (!confirm(`Delete the login for ${b.dataset.host}? Its private images will read "Could not check" again.`)) return;
+    const resp = await fetch(`/api/containers/registries/${encodeURIComponent(b.dataset.host)}`, { method: "DELETE" });
+    document.getElementById("rg-msg").textContent = resp.ok ? "Login deleted." : await resp.text();
+    loadRegistries(); load();
+  }));
+  return list;
+}
+document.getElementById("rg-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById("rg-msg"), secret = document.getElementById("rg-secret"), save = document.getElementById("rg-save");
+  save.disabled = true;
+  const resp = await fetch("/api/containers/registries", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ host: document.getElementById("rg-host").value, username: document.getElementById("rg-user").value, secret: secret.value }) });
+  save.disabled = false;
+  if (!resp.ok) { msg.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
+  const saved = await resp.json();
+  e.target.reset();
+  msg.textContent = `Login saved. Checking ${saved.host}…`;
+  for (let i = 0; i < 20; i++) {
+    const now = ((await loadRegistries()) || []).find(x => x.host === saved.host);
+    if (!now || now.checked_at) break;
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  msg.textContent = `Login saved for ${saved.host}.`;
   load();
 });
 onlyUpdates.addEventListener("change", render);
@@ -103,7 +171,7 @@ function render() {
   if (!shown.length) {
     body.innerHTML = `<tr><td class="empty" colspan="6">${rows.length
       ? "no container has an update"
-      : "no endpoint has reported containers yet: agents report them from Docker or Podman on Linux, once upgraded to a version with this sensor"}</td></tr>`;
+      : "no endpoint has reported containers yet: agents report them from Docker or Podman, once upgraded to a version with this sensor"}</td></tr>`;
     return;
   }
   body.innerHTML = shown.map(c => {
@@ -111,7 +179,7 @@ function render() {
     const changes = c.releases_url && c.update === "update_available"
       ? ` <a class="ct-changes" href="${escapeHtml(safeUrl(c.releases_url))}" target="_blank" rel="noopener noreferrer">What changed</a>` : "";
     return `<tr>
-      <td><strong>${escapeHtml(c.name)}</strong>${compose ? `<span class="muted ct-sub">${escapeHtml(compose)}</span>` : ""}${c.compose_file ? `<span class="mono muted ct-sub">${escapeHtml(c.compose_file)}</span>` : ""}</td>
+      <td><strong>${escapeHtml(c.name)}</strong>${compose ? `<span class="muted ct-sub">${escapeHtml(compose)}</span>` : ""}${c.compose_file ? `<span class="mono muted ct-sub">${escapeHtml(c.compose_file)}</span>` : ""}${c.engine_user ? `<span class="muted ct-sub" title="This user's own ${escapeHtml(c.engine || "")} engine reports it; the user controls what it says">${escapeHtml(c.engine_user)}'s own ${escapeHtml(c.engine || "engine")}</span>` : ""}</td>
       <td><a href="/endpoint/${escapeHtml(c.agent_id)}">${escapeHtml(c.hostname)}</a>${c.online ? "" : ' <span class="muted">offline</span>'}</td>
       <td class="mono">${escapeHtml(c.image)}</td>
       <td data-sort="${escapeHtml(updateRank[c.update] ?? 9)}" title="${escapeHtml(c.update_detail || "")}">

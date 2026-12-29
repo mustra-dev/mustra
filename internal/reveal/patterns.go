@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -213,17 +214,19 @@ func IBAN(s string) bool {
 	return rem == 1
 }
 
+// maskKeeps is how many characters of a match stay readable.
+const maskKeeps = 4
+
 // Mask keeps the shape of a match and the last four characters, so an
 // operator can recognise "that is the test card" without the number
 // leaving the machine. Non-alphanumerics are kept; everything else but the
 // tail becomes *.
 func Mask(s string) string {
 	runes := []rune(s)
-	keep := 4
 	seen := 0
 	for i := len(runes) - 1; i >= 0; i-- {
 		if unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) {
-			if seen >= keep {
+			if seen >= maskKeeps {
 				runes[i] = '*'
 			}
 			seen++
@@ -234,8 +237,10 @@ func Mask(s string) string {
 
 // Snippet is a little context around a match with the match itself masked:
 // enough to tell a real finding from a version string, not enough to be
-// the finding.
-func Snippet(text string, start, end int, context int) string {
+// the finding. others are the other matches in the text; the ones in the
+// context are masked too, because a card number is no less one for sitting
+// next to the address this snippet is about.
+func Snippet(text string, start, end int, context int, others ...[]int) string {
 	from := start - context
 	if from < 0 {
 		from = 0
@@ -251,14 +256,38 @@ func Snippet(text string, start, end int, context int) string {
 	for to < len(text) && !isStart(text[to]) {
 		to++
 	}
-	out := text[from:start] + Mask(text[start:end]) + text[end:to]
-	out = strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\r' || r == '\t' {
-			return ' '
+	hidden := make([]bool, to-from)
+	hide := func(start, end int) {
+		if start >= to || end <= from {
+			return
 		}
-		return r
-	}, out)
-	return strings.TrimSpace(out)
+		// Counted from the end of the whole match, wherever the context cuts it.
+		seen := 0
+		for i := end; i > start; {
+			r, n := utf8.DecodeLastRuneInString(text[start:i])
+			i -= n
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				if seen++; seen > maskKeeps && i >= from && i < to {
+					hidden[i-from] = true
+				}
+			}
+		}
+	}
+	hide(start, end)
+	for _, o := range others {
+		hide(o[0], o[1])
+	}
+	var out strings.Builder
+	for i, r := range text[from:to] {
+		switch {
+		case hidden[i]:
+			r = '*'
+		case r == '\n' || r == '\r' || r == '\t':
+			r = ' '
+		}
+		out.WriteRune(r)
+	}
+	return strings.TrimSpace(out.String())
 }
 
 func isStart(b byte) bool { return b&0xC0 != 0x80 }
@@ -309,30 +338,82 @@ func PairsHold(pairs []proto.RevealPair, hits map[string][][]int) bool {
 		if len(as) == 0 || len(bs) == 0 {
 			continue
 		}
-		for _, a := range as {
-			for _, b := range bs {
-				// Same match cannot pair with itself; two different
-				// patterns can legitimately overlap, which counts as zero
-				// distance and therefore holds.
-				if p.A == p.B && a[0] == b[0] {
-					continue
-				}
-				if gap(a, b) <= within {
-					return true
-				}
+		if p.A != p.B {
+			// Two different patterns can legitimately overlap, which counts
+			// as no distance and therefore holds.
+			if withinSpans([][][]int{as, bs}, within) {
+				return true
+			}
+			continue
+		}
+		// A match cannot pair with itself, and the nearest other one is the
+		// next one.
+		for i := 1; i < len(as); i++ {
+			if as[i][0]-as[i-1][1] <= within {
+				return true
 			}
 		}
 	}
 	return false
 }
 
-// gap is the distance between two match spans, zero when they overlap.
-func gap(a, b []int) int {
-	if a[0] > b[0] {
-		a, b = b, a
+// GroupsHold reports whether any group has a match of each of its patterns
+// within its distance. hits maps a pattern id to the [start,end] offsets
+// where it matched and passed its validator, in the order they appear in
+// text; the distance is counted in characters, not bytes.
+func GroupsHold(groups []proto.RevealGroup, text string, hits map[string][][]int) bool {
+	spans := map[string][][]int{}
+	for _, g := range groups {
+		lists := make([][][]int, 0, len(g.Patterns))
+		for _, id := range g.Patterns {
+			if _, done := spans[id]; !done {
+				spans[id] = inCharacters(text, hits[id])
+			}
+			lists = append(lists, spans[id])
+		}
+		if len(lists) >= 2 && withinSpans(lists, g.Within) {
+			return true
+		}
 	}
-	if b[0] <= a[1] {
-		return 0
+	return false
+}
+
+func inCharacters(text string, locs [][]int) [][]int {
+	out := make([][]int, len(locs))
+	at, chars := 0, 0
+	for i, loc := range locs {
+		chars += utf8.RuneCountInString(text[at:loc[0]])
+		start := chars
+		chars += utf8.RuneCountInString(text[loc[0]:loc[1]])
+		out[i], at = []int{start, chars}, loc[1]
 	}
-	return b[0] - a[1]
+	return out
+}
+
+// withinSpans looks for one span from each list such that the last of them starts
+// no more than n after the first of them ends. A span that ends at e is the
+// first to end, so for each e the earliest span of every list that does not
+// end before e must start by e+n. Both ends of a list's spans only go up, so
+// each list is walked once: a file with a million matches is no trouble.
+func withinSpans(lists [][][]int, n int) bool {
+	next := make([]int, len(lists))
+	for {
+		first := -1
+		for i, list := range lists {
+			if next[i] == len(list) {
+				return false
+			}
+			if first < 0 || list[next[i]][1] < lists[first][next[first]][1] {
+				first = i
+			}
+		}
+		end, holds := lists[first][next[first]][1], true
+		for i, list := range lists {
+			holds = holds && list[next[i]][0]-end <= n
+		}
+		if holds {
+			return true
+		}
+		next[first]++
+	}
 }

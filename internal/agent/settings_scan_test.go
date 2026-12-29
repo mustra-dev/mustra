@@ -4,14 +4,18 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	gonats "github.com/nats-io/nats.go"
 
+	"github.com/mustra-dev/mustra/internal/imageregistry"
 	"github.com/mustra-dev/mustra/internal/proto"
 )
 
@@ -139,23 +143,17 @@ func TestAgentRefusesBadScanSettings(t *testing.T) {
 }
 
 func TestContainerChecksOffAsksNoRegistry(t *testing.T) {
-	f := newFakeRegistry(t)
-	c := &containerCollector{checker: testChecker(f), logger: slog.Default()}
+	asked := false
+	f := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked = true }))
+	defer f.Close()
+	host := strings.TrimPrefix(f.URL, "https://")
+	c := &containerCollector{checker: imageregistry.New(slog.Default(), imageregistry.Options{Client: f.Client()}), logger: slog.Default()}
 	c.setChecksOff(true)
-	seen := []seenContainer{{info: proto.ContainerInfo{Image: f.host() + "/app:latest"}, digests: []string{f.host() + "/app@" + digestOld}}}
+	seen := []seenContainer{{info: proto.ContainerInfo{Image: host + "/app:latest"}, digests: []string{host + "/app@" + digestOld}}}
 	if got := c.rate(context.Background(), seen); got[0].Update != proto.ContainerNotChecked {
 		t.Errorf("rated %+v", got[0])
 	}
-	if _, asked := c.checker.result(mustRef(t, f.host()+"/app:latest")); asked {
+	if asked {
 		t.Error("the registry was asked")
 	}
-}
-
-func mustRef(t *testing.T, s string) imageRef {
-	t.Helper()
-	ref, err := parseImageRef(s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ref
 }

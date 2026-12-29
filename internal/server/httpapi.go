@@ -489,6 +489,9 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("POST /api/reveal/search", perm(auth.PermDeployManage, hf(s.handleRevealSearch)))
 	protected.Handle("GET /api/reveal/results", perm(auth.PermDeployManage, hf(s.handleRevealResults)))
 	protected.Handle("GET /api/reveal/scans", perm(auth.PermDeployManage, hf(s.handleRevealScans)))
+	protected.Handle("GET /api/reveal/file-actions", perm(auth.PermDeployManage, hf(s.handleRevealFileActions)))
+	protected.Handle("PUT /api/agents/{id}/reveal/label", perm(auth.PermDeployManage, hf(s.handleSetRevealLabel)))
+	protected.Handle("POST /api/agents/{id}/reveal/files", perm(auth.PermDeployManage, hf(s.handleRevealFile)))
 	protected.Handle("GET /reveal", perm(auth.PermDeployManage, revealPageHandler()))
 	// Maintenance windows and deployment templates: both shape when and
 	// how deployments run, so they share deploy.manage. Overriding a window
@@ -547,6 +550,9 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/openapi.yaml", s.handleOpenAPIYAML)
 	protected.Handle("GET /api-docs", staticPageHandler("static/api-docs.html"))
 	protected.HandleFunc("GET /api/containers", s.handleContainers)
+	protected.Handle("GET /api/containers/registries", perm(auth.PermSettingsManage, hf(s.handleListContainerRegistries)))
+	protected.Handle("POST /api/containers/registries", perm(auth.PermSettingsManage, hf(s.handleSaveContainerRegistry)))
+	protected.Handle("DELETE /api/containers/registries/{host}", perm(auth.PermSettingsManage, hf(s.handleDeleteContainerRegistry)))
 	// Software bill of materials (sbom_api.go): reading and exporting are
 	// fleet reads like the rest of inventory; a rescan asks endpoints to
 	// walk their disks, so it goes through the action gate.

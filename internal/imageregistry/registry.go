@@ -1,6 +1,11 @@
-package agent
+// Package imageregistry asks a container registry whether an image has an
+// update. The agent asks anonymously about the images on its host; the
+// server asks with a login an operator stored, for the registries it has one
+// for, so that login never reaches an endpoint.
+package imageregistry
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,18 +19,21 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/mustra-dev/mustra/internal/proto"
 )
 
 // Whether a container image has an update, asked of the image's registry.
 //
-// The endpoint asks rather than the server because it can already reach the
-// registries its images came from, and the server may not. It asks
-// anonymously: a host's registry logins are not read, so a private image is
-// reported as not checkable, never as current.
+// The endpoint asks first because it can already reach the registries its
+// images came from, and the server may not. It asks anonymously: a host's
+// registry logins are not read, so a private image is reported as not
+// checkable, never as current.
 //
 // A digest comparison answers "has this tag moved?", which is the whole
 // question for latest. For postgres:16.4 the tag rarely moves and the real
@@ -33,13 +41,13 @@ import (
 // Manifests are read with HEAD, which Docker Hub does not count as a pull.
 
 const (
-	containerCheckBudget = 2 * time.Minute
-	containerCheckers    = 4
+	CheckBudget = 2 * time.Minute
+	checkers    = 4
 	// Images change on a scale of days. A long interval, spread out per
 	// image, keeps a large host well inside registries' rate limits.
-	containerCheckEvery  = 6 * time.Hour
-	containerCheckSpread = time.Hour
-	containerRetryEvery  = time.Hour
+	checkEvery  = 6 * time.Hour
+	checkSpread = time.Hour
+	retryEvery  = time.Hour
 	// How long a registry is left alone after it stopped answering or asked
 	// for less traffic without saying how long.
 	registryBackoff    = 15 * time.Minute
@@ -62,33 +70,33 @@ var (
 	imageDigestRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	// An engine shows a container's image as its ID once the tag has moved
 	// on. Parsed as a name it would be a Docker Hub image nobody has.
-	imageIDRe = regexp.MustCompile(`^(?:sha256:)?[0-9a-f]{12,64}$`)
+	ImageIDRe = regexp.MustCompile(`^(?:sha256:)?[0-9a-f]{12,64}$`)
 )
 
-// imageRef is a parsed image reference: docker.io/library/postgres:16.4.
-type imageRef struct {
-	domain string
-	repo   string
-	tag    string
-	digest string
+// Ref is a parsed image reference: docker.io/library/postgres:16.4.
+type Ref struct {
+	Domain string
+	Repo   string
+	Tag    string
+	Digest string
 }
 
-func (r imageRef) key() string { return r.domain + "/" + r.repo + ":" + r.tag }
+func (r Ref) key() string { return r.Domain + "/" + r.Repo + ":" + r.Tag }
 
 // host is where the registry's API lives.
-func (r imageRef) host() string {
-	if r.domain == "docker.io" {
+func (r Ref) host() string {
+	if r.Domain == "docker.io" {
 		return "registry-1.docker.io"
 	}
-	return r.domain
+	return r.Domain
 }
 
-// parseImageRef follows Docker's normalisation: the first path component is
+// ParseRef follows Docker's normalisation: the first path component is
 // a registry only if it could not be a Docker Hub namespace, and an image
 // with no namespace is in library/.
-func parseImageRef(s string) (imageRef, error) {
-	var ref imageRef
-	if imageIDRe.MatchString(s) {
+func ParseRef(s string) (Ref, error) {
+	var ref Ref
+	if ImageIDRe.MatchString(s) {
 		return ref, errors.New("an image ID, not a reference")
 	}
 	rest, digest, hasDigest := strings.Cut(s, "@")
@@ -96,34 +104,34 @@ func parseImageRef(s string) (imageRef, error) {
 		if !imageDigestRe.MatchString(digest) {
 			return ref, errors.New("unsupported digest")
 		}
-		ref.digest = digest
+		ref.Digest = digest
 	}
 	if first, after, ok := strings.Cut(rest, "/"); ok && (strings.ContainsAny(first, ".:") || first == "localhost") {
-		ref.domain, rest = strings.ToLower(first), after
+		ref.Domain, rest = strings.ToLower(first), after
 	} else {
-		ref.domain = "docker.io"
+		ref.Domain = "docker.io"
 	}
-	if ref.domain == "index.docker.io" {
-		ref.domain = "docker.io"
+	if ref.Domain == "index.docker.io" {
+		ref.Domain = "docker.io"
 	}
 	// A colon in the last path component is the tag; one earlier was a port.
 	if i := strings.LastIndex(rest, ":"); i > strings.LastIndex(rest, "/") {
-		rest, ref.tag = rest[:i], rest[i+1:]
+		rest, ref.Tag = rest[:i], rest[i+1:]
 	} else {
-		ref.tag = "latest"
+		ref.Tag = "latest"
 	}
-	if ref.domain == "docker.io" && !strings.Contains(rest, "/") {
+	if ref.Domain == "docker.io" && !strings.Contains(rest, "/") {
 		rest = "library/" + rest
 	}
-	ref.repo = rest
-	if !imageDomainRe.MatchString(ref.domain) || !imageRepoRe.MatchString(ref.repo) || !imageTagRe.MatchString(ref.tag) {
+	ref.Repo = rest
+	if !imageDomainRe.MatchString(ref.Domain) || !imageRepoRe.MatchString(ref.Repo) || !imageTagRe.MatchString(ref.Tag) {
 		return ref, errors.New("not a valid image reference")
 	}
 	return ref, nil
 }
 
-// registryResult is what a registry said about one image and tag.
-type registryResult struct {
+// Result is what a registry said about one image and tag.
+type Result struct {
 	digest       string
 	newerTag     string
 	newerInMajor string
@@ -133,59 +141,117 @@ type registryResult struct {
 	due          time.Time
 }
 
-type imageChecker struct {
+// Login is a registry login an operator stored. It is sent to Host over
+// https and nowhere else.
+type Login struct {
+	Host     string // as image references name it: ghcr.io, registry.example.com:5000, docker.io
+	Username string
+	Secret   string
+}
+
+// Options change how a Checker asks. The zero value is the agent's: an
+// anonymous check with the default client.
+type Options struct {
+	Client *http.Client
+	Login  *Login
+	// Asker names who could not reach a registry, at the start of a sentence.
+	Asker string
+	// Explain gives a sentence for a connection error it recognises.
+	Explain func(error) string
+}
+
+type Checker struct {
+	opts    Options
 	client  *http.Client
 	logger  *slog.Logger
 	now     func() time.Time
 	running sync.Mutex // one pass at a time; a second reads what the first found
 
 	mu      sync.Mutex
-	results map[string]registryResult
+	results map[string]Result
 	blocked map[string]time.Time // registry host -> leave alone until
 }
 
-func newImageChecker(logger *slog.Logger) *imageChecker {
-	return &imageChecker{
+func New(logger *slog.Logger, opts Options) *Checker {
+	if opts.Asker == "" {
+		opts.Asker = "This endpoint"
+	}
+	client := &http.Client{}
+	if opts.Client != nil {
+		*client = *opts.Client
+	}
+	client.Timeout = registryRequestTimeout
+	withLogin := opts.Login != nil
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 3 {
+			return &registryError{detail: "The registry redirected too many times."}
+		}
+		if req.URL.Scheme != "https" {
+			return &registryError{detail: "The registry redirected away from https, which was not followed."}
+		}
+		// net/http drops Authorization for another domain but keeps it for
+		// a subdomain; neither host is the one the login was entered for.
+		if withLogin && !sameHost(req.URL, via[0].URL) {
+			return &registryError{detail: "The registry redirected to another host, which was not followed: the login is only for this one."}
+		}
+		return nil
+	}
+	return &Checker{
+		opts:    opts,
 		logger:  logger,
 		now:     time.Now,
-		results: map[string]registryResult{},
+		results: map[string]Result{},
 		blocked: map[string]time.Time{},
-		client: &http.Client{
-			Timeout: registryRequestTimeout,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 3 {
-					return errors.New("too many redirects")
-				}
-				if req.URL.Scheme != "https" {
-					return errors.New("refusing a redirect away from https")
-				}
-				return nil
-			},
-		},
+		client:  client,
 	}
 }
 
-func (c *imageChecker) result(ref imageRef) (registryResult, bool) {
+func sameHost(a, b *url.URL) bool { return hostPort(a) == hostPort(b) }
+
+func hostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	return strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")) + ":" + port
+}
+
+// ValidHost reports whether a registry can be named this way.
+func ValidHost(h string) bool { return len(h) <= 255 && imageDomainRe.MatchString(h) }
+
+// maySignIn reports whether the login may be sent to a sign-in service: the
+// registry's own host, or Docker Hub's, which is known to be a different
+// one. Any other is the registry's word alone, and a compromised registry
+// could name its own collector.
+func (c *Checker) maySignIn(realm *url.URL) bool {
+	registry := &url.URL{Scheme: "https", Host: Ref{Domain: c.opts.Login.Host}.host()}
+	return sameHost(realm, registry) || (c.opts.Login.Host == "docker.io" && hostPort(realm) == "auth.docker.io:443")
+}
+
+func (c *Checker) Result(ref Ref) (Result, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	res, ok := c.results[ref.key()]
 	return res, ok
 }
 
-// refresh asks about the images whose answer is due, within the budget.
+// Refresh asks about the images whose answer is due, within the budget.
 // Whatever the budget does not reach keeps its previous answer and is first
 // in line next time; a live query during a pass reads what is known.
-func (c *imageChecker) refresh(ctx context.Context, refs []imageRef) {
+func (c *Checker) Refresh(ctx context.Context, refs []Ref) {
 	if !c.running.TryLock() {
 		return
 	}
 	defer c.running.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, containerCheckBudget)
+	ctx, cancel := context.WithTimeout(ctx, CheckBudget)
 	defer cancel()
 
 	now := c.now()
+	if c.opts.Login != nil {
+		refs = slices.DeleteFunc(slices.Clone(refs), func(r Ref) bool { return r.Domain != c.opts.Login.Host })
+	}
 	inUse := make(map[string]bool, len(refs))
-	var due []imageRef
+	var due []Ref
 	c.mu.Lock()
 	for _, ref := range refs {
 		if inUse[ref.key()] {
@@ -203,9 +269,9 @@ func (c *imageChecker) refresh(ctx context.Context, refs []imageRef) {
 	}
 	c.mu.Unlock()
 
-	work := make(chan imageRef)
+	work := make(chan Ref)
 	var wg sync.WaitGroup
-	for range containerCheckers {
+	for range checkers {
 		wg.Go(func() {
 			for ref := range work {
 				c.check(ctx, ref)
@@ -224,7 +290,7 @@ feed:
 	wg.Wait()
 }
 
-func (c *imageChecker) check(ctx context.Context, ref imageRef) {
+func (c *Checker) check(ctx context.Context, ref Ref) {
 	if c.isBlocked(ref.host()) {
 		return
 	}
@@ -235,29 +301,29 @@ func (c *imageChecker) check(ctx context.Context, ref imageRef) {
 	}
 	res.checkedAt = c.now()
 	if res.failure != "" || res.tagsFailure != "" {
-		res.due = res.checkedAt.Add(containerRetryEvery)
+		res.due = res.checkedAt.Add(retryEvery)
 	} else {
-		res.due = res.checkedAt.Add(containerCheckEvery + rand.N(containerCheckSpread))
+		res.due = res.checkedAt.Add(checkEvery + rand.N(checkSpread))
 	}
 	c.mu.Lock()
 	c.results[ref.key()] = res
 	c.mu.Unlock()
 }
 
-func (c *imageChecker) ask(ctx context.Context, ref imageRef) registryResult {
+func (c *Checker) ask(ctx context.Context, ref Ref) Result {
 	session := &registrySession{checker: c, ref: ref}
 	digest, err := session.manifestDigest(ctx)
 	if err != nil {
-		return registryResult{failure: c.describe(ref, err)}
+		return Result{failure: c.describe(ref, err)}
 	}
-	res := registryResult{digest: digest}
-	if _, ok := parseVersionTag(ref.tag); ok {
+	res := Result{digest: digest}
+	if _, ok := parseVersionTag(ref.Tag); ok {
 		tags, err := session.listTags(ctx)
 		if err != nil {
 			res.tagsFailure = "The tag is current, but newer versions could not be listed: " + c.describe(ref, err)
 			return res
 		}
-		res.newerTag, res.newerInMajor = newerVersionTags(ref.tag, tags)
+		res.newerTag, res.newerInMajor = newerVersionTags(ref.Tag, tags)
 	}
 	return res
 }
@@ -265,6 +331,18 @@ func (c *imageChecker) ask(ctx context.Context, ref imageRef) registryResult {
 // Docker Hub answers the same for a private image and for one it has never
 // heard of, which is what a local build looks like on the containerd store.
 const refusedAnonymous = "The registry refused an anonymous check: the image is private, or was built locally."
+
+const (
+	refusedLogin      = "The registry refused the stored login."
+	refusedLoginImage = "The stored registry login may not read this image, or the registry does not have it."
+)
+
+func (c *Checker) refused() string {
+	if c.opts.Login != nil {
+		return refusedLoginImage
+	}
+	return refusedAnonymous
+}
 
 // registryError carries a sentence fit for the console. Registries' own error
 // text never reaches it: it would be unbounded text from a remote host.
@@ -276,7 +354,7 @@ type registryError struct {
 
 func (e *registryError) Error() string { return e.detail }
 
-func (c *imageChecker) describe(ref imageRef, err error) string {
+func (c *Checker) describe(ref Ref, err error) string {
 	var re *registryError
 	if errors.As(err, &re) {
 		if re.backoff > 0 {
@@ -284,23 +362,29 @@ func (c *imageChecker) describe(ref imageRef, err error) string {
 		}
 		return re.detail
 	}
+	if c.opts.Explain != nil {
+		if why := c.opts.Explain(err); why != "" {
+			c.block(ref.host(), registryBackoff, "")
+			return why
+		}
+	}
 	// Failing to connect costs a timeout per image, so one down registry
 	// would spend a host's whole budget.
 	c.block(ref.host(), registryBackoff, "")
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
-		return "The registry's name did not resolve from this endpoint."
+		return c.opts.Asker + " could not resolve the registry's name."
 	}
-	return "This endpoint could not reach the registry."
+	return c.opts.Asker + " could not reach the registry."
 }
 
-func (c *imageChecker) isBlocked(host string) bool {
+func (c *Checker) isBlocked(host string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.now().Before(c.blocked[host])
 }
 
-func (c *imageChecker) block(host string, d time.Duration, retryAfter string) {
+func (c *Checker) block(host string, d time.Duration, retryAfter string) {
 	if secs, err := strconv.Atoi(retryAfter); err == nil && secs > 0 {
 		d = min(time.Duration(secs)*time.Second, registryMaxBackoff)
 	}
@@ -312,13 +396,14 @@ func (c *imageChecker) block(host string, d time.Duration, retryAfter string) {
 
 // registrySession is the requests about one repository, sharing a token.
 type registrySession struct {
-	checker *imageChecker
-	ref     imageRef
+	checker *Checker
+	ref     Ref
 	token   string
+	basic   bool // the registry takes the login itself rather than a token
 }
 
 func (s *registrySession) url(path string) string {
-	return "https://" + s.ref.host() + "/v2/" + s.ref.repo + path
+	return "https://" + s.ref.host() + "/v2/" + s.ref.Repo + path
 }
 
 func (s *registrySession) do(ctx context.Context, method, target, accept string) (*http.Response, error) {
@@ -332,6 +417,8 @@ func (s *registrySession) do(ctx context.Context, method, target, accept string)
 		}
 		if s.token != "" {
 			req.Header.Set("Authorization", "Bearer "+s.token)
+		} else if s.basic {
+			req.SetBasicAuth(s.checker.opts.Login.Username, s.checker.opts.Login.Secret)
 		}
 		return s.checker.client.Do(req)
 	}
@@ -339,10 +426,12 @@ func (s *registrySession) do(ctx context.Context, method, target, accept string)
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode == http.StatusUnauthorized && s.token == "" {
+	if resp.StatusCode == http.StatusUnauthorized && s.token == "" && !s.basic {
 		challenge := resp.Header.Get("WWW-Authenticate")
 		resp.Body.Close()
-		if err := s.fetchToken(ctx, challenge); err != nil {
+		if scheme, _, _ := strings.Cut(challenge, " "); s.checker.opts.Login != nil && strings.EqualFold(scheme, "Basic") {
+			s.basic = true
+		} else if err := s.fetchToken(ctx, challenge); err != nil {
 			return nil, err
 		}
 		if resp, err = send(); err != nil {
@@ -353,13 +442,19 @@ func (s *registrySession) do(ctx context.Context, method, target, accept string)
 		return resp, nil
 	}
 	defer resp.Body.Close()
-	return nil, statusError(resp)
+	return nil, s.statusError(resp, s.basic)
 }
 
-func statusError(resp *http.Response) error {
+// statusError reads a refusal. sentLogin says the login itself went with the
+// request: a 401 is then about the login, and the registry is left alone
+// for a while, because repeating a wrong password per image locks accounts.
+func (s *registrySession) statusError(resp *http.Response, sentLogin bool) error {
 	switch resp.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return &registryError{detail: refusedAnonymous}
+		if sentLogin && resp.StatusCode == http.StatusUnauthorized {
+			return &registryError{detail: refusedLogin, backoff: retryEvery}
+		}
+		return &registryError{detail: s.checker.refused()}
 	case http.StatusNotFound:
 		return &registryError{detail: "The registry does not have this tag any more."}
 	case http.StatusTooManyRequests:
@@ -368,27 +463,34 @@ func statusError(resp *http.Response) error {
 	return &registryError{detail: fmt.Sprintf("The registry answered with status %d.", resp.StatusCode)}
 }
 
-// fetchToken follows the registry's Bearer challenge. It sends no credentials
-// anywhere, but the realm is the registry's to name, so it must at least be
-// https and the answer is bounded like any other.
+// fetchToken follows the registry's Bearer challenge. The realm is the
+// registry's to name, so it must be https, a login goes there only when
+// maySignIn says so, and the answer is bounded like any other.
 func (s *registrySession) fetchToken(ctx context.Context, challenge string) error {
 	params, ok := parseBearerChallenge(challenge)
 	if !ok {
-		return &registryError{detail: refusedAnonymous}
+		return &registryError{detail: s.checker.refused()}
 	}
 	realm, err := url.Parse(params["realm"])
 	if err != nil || realm.Scheme != "https" || realm.Host == "" {
 		return &registryError{detail: "The registry asked for a sign-in somewhere other than https."}
 	}
+	login := s.checker.opts.Login
+	if login != nil && !s.checker.maySignIn(realm) {
+		return &registryError{detail: "The registry signs in at another host, " + safeHost(realm) + ". The login is only for " + login.Host + " and was not sent."}
+	}
 	q := realm.Query()
 	if v := params["service"]; v != "" {
 		q.Set("service", v)
 	}
-	q.Set("scope", "repository:"+s.ref.repo+":pull")
+	q.Set("scope", "repository:"+s.ref.Repo+":pull")
 	realm.RawQuery = q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, realm.String(), nil)
 	if err != nil {
 		return err
+	}
+	if login != nil {
+		req.SetBasicAuth(login.Username, login.Secret)
 	}
 	resp, err := s.checker.client.Do(req)
 	if err != nil {
@@ -396,7 +498,7 @@ func (s *registrySession) fetchToken(ctx context.Context, challenge string) erro
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return statusError(resp)
+		return s.statusError(resp, login != nil)
 	}
 	var answer struct {
 		Token       string `json:"token"`
@@ -410,9 +512,17 @@ func (s *registrySession) fetchToken(ctx context.Context, challenge string) erro
 		s.token = answer.AccessToken
 	}
 	if s.token == "" {
-		return &registryError{detail: refusedAnonymous}
+		return &registryError{detail: s.checker.refused()}
 	}
 	return nil
+}
+
+// safeHost is a host the registry named, if it reads as one.
+func safeHost(u *url.URL) string {
+	if ValidHost(u.Host) {
+		return u.Host
+	}
+	return "which has no usable name"
 }
 
 // parseBearerChallenge reads: Bearer realm="https://...",service="...",scope="..."
@@ -431,7 +541,7 @@ func parseBearerChallenge(h string) (map[string]string, bool) {
 var bearerParamRe = regexp.MustCompile(`([A-Za-z]+)="([^"]*)"`)
 
 func (s *registrySession) manifestDigest(ctx context.Context) (string, error) {
-	target := s.url("/manifests/" + s.ref.tag)
+	target := s.url("/manifests/" + s.ref.Tag)
 	resp, err := s.do(ctx, http.MethodHead, target, manifestAccept)
 	if err != nil {
 		return "", err
@@ -579,3 +689,90 @@ func newerVersionTags(current string, tags []string) (newest, inMajor string) {
 	}
 	return newest, inMajor
 }
+
+// DigestsInRepo keeps the digests from the image's own repository: an image
+// tagged myapp:prod from a pull of nginx has only nginx's, which say nothing
+// about myapp.
+func DigestsInRepo(ref Ref, repoDigests []string) []string {
+	var out []string
+	for _, d := range repoDigests {
+		r, err := ParseRef(d)
+		if err == nil && r.Digest != "" && r.Domain == ref.Domain && r.Repo == ref.Repo {
+			out = append(out, r.Digest)
+		}
+	}
+	return out
+}
+
+// maxImageDigests bounds how many of an image's digests are reported.
+const maxImageDigests = 8
+
+// Rate writes a container's update status from what checker knows, given the
+// digests its engine lists for the image. A nil checker is one turned off.
+func Rate(info *proto.ContainerInfo, digests []string, checker *Checker) {
+	info.Update = proto.ContainerNotChecked
+	ref, err := ParseRef(info.Image)
+	if err != nil {
+		info.UpdateDetail = "The image has no name a registry could be asked about."
+		return
+	}
+	if ref.Digest != "" {
+		info.UpdateDetail = "Pinned by digest, so it does not change until the reference does."
+		return
+	}
+	running := DigestsInRepo(ref, digests)
+	if len(running) == 0 {
+		info.UpdateDetail = "Built or loaded on this host, so there is no registry digest to compare."
+		return
+	}
+	info.ImageDigest = running[0]
+	if len(running) > 1 {
+		info.ImageDigests = running[:min(len(running), maxImageDigests)]
+	}
+	if checker == nil {
+		info.UpdateDetail = "Update checks are turned off for this endpoint, on the host or by a client profile."
+		return
+	}
+	res, ok := checker.Result(ref)
+	if !ok {
+		info.UpdateDetail = "Not checked yet."
+		return
+	}
+	res.Conclude(info, running)
+}
+
+// Conclude writes what the registry said onto a container that runs one of
+// the digests in running.
+func (res Result) Conclude(info *proto.ContainerInfo, running []string) {
+	info.LatestDigest, info.NewerTag, info.NewerTagInMajor, info.UpdateDetail = "", "", "", ""
+	info.CheckedAt = res.checkedAt.UTC().Format(time.RFC3339)
+	if res.failure != "" {
+		info.Update, info.UpdateDetail = proto.ContainerCheckFailed, res.failure
+		return
+	}
+	info.LatestDigest, info.NewerTag, info.NewerTagInMajor = res.digest, res.newerTag, res.newerInMajor
+	moved := !slices.Contains(running, res.digest)
+	switch {
+	case moved && res.newerTag != "":
+		info.Update = proto.ContainerUpdateAvailable
+		info.UpdateDetail = "This tag now points to a different image, and a newer version tag exists."
+	case moved:
+		info.Update = proto.ContainerUpdateAvailable
+		info.UpdateDetail = "This tag now points to a different image."
+	case res.newerTag != "":
+		info.Update = proto.ContainerUpdateAvailable
+		info.UpdateDetail = "A newer version tag exists."
+	case res.tagsFailure != "":
+		// The digest matches, but a pinned version's real question is
+		// whether a newer tag exists, and that went unanswered.
+		info.Update, info.UpdateDetail = proto.ContainerCheckFailed, res.tagsFailure
+	default:
+		info.Update = proto.ContainerUpToDate
+	}
+}
+
+// Failure is why the last answer about an image was no answer, or "".
+func (res Result) Failure() string { return cmp.Or(res.failure, res.tagsFailure) }
+
+// CheckedAt is when the registry was last asked about the image.
+func (res Result) CheckedAt() time.Time { return res.checkedAt }

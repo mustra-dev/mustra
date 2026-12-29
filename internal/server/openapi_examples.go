@@ -518,6 +518,9 @@ var bodyExamples = map[string]string{
 	// sbom: rescanning reads manifests on disk and runs nothing.
 	"POST /api/sbom/scan": `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"]}`,
 
+	// containers
+	"POST /api/containers/registries": `{"host": "registry.example.com:5000", "username": "mustra-reader", "secret": "<read-only token>"}`,
+
 	// connect
 	"POST /api/connect/exports":     exportConfigExample,
 	"PUT /api/connect/exports/{id}": exportConfigExample,
@@ -964,6 +967,19 @@ var bodyExamples = map[string]string{
 	"PUT /api/reports/{id}": reportExample,
 
 	// reveal
+	"POST /api/agents/{id}/reveal/files": `{
+		"action": "notify",
+		"path": "/srv/finance/exports/settlements-2026-09.csv",
+		"sha256": "3f0a9c5e7b1d2846a0c4e8f2b6d9a1c37e5b0d4f8a2c6e1b9d3f7a5c0e4b8d26",
+		"title": "A file on this computer holds card numbers",
+		"message": "Please move /srv/finance/exports/settlements-2026-09.csv to the finance share, or delete it if you no longer need it."
+	}`,
+	"PUT /api/agents/{id}/reveal/label": `{
+		"path": "/srv/finance/exports/settlements-2026-09.csv",
+		"sha256": "3f0a9c5e7b1d2846a0c4e8f2b6d9a1c37e5b0d4f8a2c6e1b9d3f7a5c0e4b8d26",
+		"label": "accepted",
+		"note": "Needed until the audit ends"
+	}`,
 	"POST /api/reveal/rule-sets":     revealRuleSetExample,
 	"PUT /api/reveal/rule-sets/{id}": revealRuleSetExample,
 	"POST /api/reveal/rules": `{
@@ -976,6 +992,8 @@ var bodyExamples = map[string]string{
 		"extensions": ["csv", "txt"],
 		"modified_within_days": 90,
 		"pattern_ids": ["credit_card"],
+		"custom_patterns": [{"id": "custom-expiry", "name": "Expiry date", "regex": "\\b(0[1-9]|1[0-2])/[0-9]{2}\\b"}],
+		"pattern_groups": [{"patterns": ["credit_card", "custom-expiry"], "within": 120}],
 		"min_matches": 3,
 		"interval_hours": 24,
 		"snippets": false
