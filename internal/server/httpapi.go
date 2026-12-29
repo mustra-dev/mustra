@@ -208,6 +208,7 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("POST /api/patches/rescan", perm(auth.PermPatchesManage, hf(s.handleRescanPatches)))
 	protected.Handle("GET /api/patches/schedules", perm(auth.PermPatchesManage, hf(s.handleListPatchSchedules)))
 	protected.Handle("POST /api/patches/schedules", perm(auth.PermPatchesManage, hf(s.handleCreatePatchSchedule)))
+	protected.Handle("PUT /api/patches/schedules/{id}", perm(auth.PermPatchesManage, hf(s.handleUpdatePatchSchedule)))
 	protected.Handle("POST /api/patches/schedules/{id}/enabled", perm(auth.PermPatchesManage, hf(s.handleSetPatchScheduleEnabled)))
 	protected.Handle("DELETE /api/patches/schedules/{id}", perm(auth.PermPatchesManage, hf(s.handleDeletePatchSchedule)))
 	protected.Handle("GET /api/patches/history", perm(auth.PermPatchesManage, hf(s.handleListPatchHistory)))
@@ -604,6 +605,7 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("PUT /api/discover/surveys/{id}", perm(auth.PermDeployManage, hf(s.handleSaveNetSurvey)))
 	protected.Handle("DELETE /api/discover/surveys/{id}", perm(auth.PermDeployManage, hf(s.handleDeleteNetSurvey)))
 	protected.Handle("POST /api/discover/surveys/{id}/run", perm(auth.PermDeployManage, hf(s.handleRunNetSurvey)))
+	protected.Handle("POST /api/discover/surveys/{id}/cancel", perm(auth.PermDeployManage, hf(s.handleCancelNetSurvey)))
 
 	protected.Handle("GET /api/connect/exports", perm(auth.PermSettingsManage, hf(s.handleListExports)))
 	protected.Handle("POST /api/connect/exports", perm(auth.PermSettingsManage, hf(s.handleUpsertExport)))
@@ -735,6 +737,7 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("PUT /api/evidence/settings", perm(auth.PermSettingsManage, hf(s.handlePutEvidenceSettings)))
 	protected.Handle("GET /api/evidence/{id}", perm(auth.PermThreatsCollect, hf(s.handleGetEvidence)))
 	protected.Handle("GET /api/evidence/{id}/download", perm(auth.PermThreatsCollect, hf(s.handleDownloadEvidence)))
+	protected.Handle("POST /api/evidence/{id}/notes", perm(auth.PermThreatsCollect, hf(s.handleAddEvidenceNote)))
 	protected.Handle("DELETE /api/evidence/{id}", perm(auth.PermThreatsCollect, hf(s.handleDeleteEvidence)))
 	protected.HandleFunc("GET /api/hunt/iocs", s.handleListIOCs)
 	protected.Handle("POST /api/hunt/iocs", perm(auth.PermSettingsManage, hf(s.handleUpsertIOC)))
@@ -751,6 +754,7 @@ func (s *Server) routes() http.Handler {
 	// permission as the page; profiles and ring upgrades change endpoints.
 	protected.Handle("GET /api/clients/status", perm(auth.PermDeployManage, hf(s.handleClientStatus)))
 	protected.Handle("GET /api/clients/health", perm(auth.PermDeployManage, hf(s.handleClientHealth)))
+	protected.Handle("GET /api/clients/full-disk-access", perm(auth.PermDeployManage, hf(s.handleFullDiskAccess)))
 	protected.Handle("GET /api/clients/profiles", perm(auth.PermDeployManage, hf(s.handleListClientProfiles)))
 	protected.Handle("POST /api/clients/profiles", perm(auth.PermDeployManage, hf(s.handleSaveClientProfile)))
 	protected.Handle("PUT /api/clients/profiles/{id}", perm(auth.PermDeployManage, hf(s.handleSaveClientProfile)))
@@ -872,6 +876,7 @@ func (s *Server) routes() http.Handler {
 
 	protected.Handle("GET /api/catalog/requests", perm(auth.PermDeployManage, hf(s.handleListCatalogRequests)))
 	protected.Handle("POST /api/catalog/requests/{id}/decide", perm(auth.PermDeployManage, hf(s.handleDecideCatalogRequest)))
+	protected.Handle("POST /api/catalog/requests/{id}/revoke", perm(auth.PermDeployManage, hf(s.handleRevokeCatalogRequest)))
 	protected.Handle("GET /catalog", perm(auth.PermDeployManage, catalogPageHandler()))
 	protected.Handle("GET /api/selfservice/branding", perm(auth.PermDeployManage, hf(s.handleGetSelfServiceBranding)))
 	protected.Handle("PUT /api/selfservice/branding", perm(auth.PermDeployManage, hf(s.handleUpdateSelfServiceBranding)))
@@ -1100,6 +1105,12 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 
 func writeJSONResponse(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	if e, ok := v.(interface{ encodedJSON() []byte }); ok {
+		if body := e.encodedJSON(); body != nil {
+			_, _ = w.Write(body)
+			return
+		}
+	}
 	json.NewEncoder(w).Encode(v)
 }
 

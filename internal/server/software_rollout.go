@@ -90,8 +90,10 @@ func (s *Server) softwarePayload(ctx context.Context, id string) (softwareRollou
 }
 
 // startSoftwareRollout starts a deployment that has already been authorized
-// and recorded as run p.RunID. pkg is set for a command package only.
-func (s *Server) startSoftwareRollout(ctx context.Context, p softwareRolloutParams, plan store.DeploymentPlan, label string, agentIDs []string, pkg *store.SoftwarePackage, values map[string]string) (*store.RingRollout, error) {
+// and recorded as run p.RunID. row says what it belongs to: its name, its
+// author, whose authority every ring is checked against, and for a schedule's
+// firing the schedule. pkg is set for a command package only.
+func (s *Server) startSoftwareRollout(ctx context.Context, p softwareRolloutParams, plan store.DeploymentPlan, row store.RingRollout, agentIDs []string, pkg *store.SoftwarePackage, values map[string]string) (*store.RingRollout, error) {
 	pl := softwareRolloutPayload{AgentIDs: agentIDs, Package: pkg}
 	if t, ok := auth.Token(ctx); ok {
 		pl.TokenID = t.ID
@@ -118,7 +120,8 @@ func (s *Server) startSoftwareRollout(ctx context.Context, p softwareRolloutPara
 	if err != nil {
 		return nil, err
 	}
-	return s.startRolloutRow(ctx, store.RingRollout{Kind: "software", SourceName: label, Params: params, Payload: payload, CreatedBy: p.RequestedBy}, plan)
+	row.Kind, row.Params, row.Payload = "software", params, payload
+	return s.startRolloutRow(ctx, row, plan)
 }
 
 // softwareRolloutValues returns the caller's parameter values, or a reason
@@ -174,18 +177,10 @@ func (s *Server) checkSoftwareRollout(ctx context.Context, r *store.RingRollout,
 		}
 		scope.author = actx
 	}
-	need := []string{auth.PermDeployManage}
-	if p.OverrideWindows {
-		need = append(need, auth.PermDeployOverride)
-	}
-	for _, perm := range need {
-		ok, err := s.auth.HasPermission(scope.author, auth.CurrentUser(scope.author), perm)
-		if err != nil {
-			return scope, "", err
-		}
-		if !ok {
-			return scope, "the rollout's author no longer has the " + perm + " permission", nil
-		}
+	if perm, err := s.missingDeployPermission(scope.author, p.OverrideWindows); err != nil {
+		return scope, "", err
+	} else if perm != "" {
+		return scope, "the rollout's author no longer has the " + perm + " permission", nil
 	}
 	pkg, err := s.store.GetSoftwarePackage(ctx, p.PackageID)
 	if err != nil {
@@ -226,6 +221,23 @@ func (s *Server) checkSoftwareRollout(ctx context.Context, r *store.RingRollout,
 	scope.rules = *pkg
 	scope.rules.DeployDefinition = &rev.Definition
 	return scope, "", nil
+}
+
+// missingDeployPermission is the permission a deployment needs that the
+// person on author's context does not have, "" when nothing is missing.
+func (s *Server) missingDeployPermission(author context.Context, overrideWindows bool) (string, error) {
+	need := []string{auth.PermDeployManage}
+	if overrideWindows {
+		need = append(need, auth.PermDeployOverride)
+	}
+	for _, perm := range need {
+		if ok, err := s.auth.HasPermission(author, auth.CurrentUser(author), perm); err != nil {
+			return "", err
+		} else if !ok {
+			return perm, nil
+		}
+	}
+	return "", nil
 }
 
 type softwareRingDriver struct{ s *Server }

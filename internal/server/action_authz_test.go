@@ -18,7 +18,7 @@ import (
 // through the shared gate. When a new route reaches the bus, add it here and
 // to endpointActionRoutes.
 var dispatchingRoutes = []string{
-	"POST /api/discover/surveys/{id}/run", "POST /api/discover/surveys", "PUT /api/discover/surveys/{id}",
+	"POST /api/discover/surveys/{id}/run", "POST /api/discover/surveys/{id}/cancel", "POST /api/discover/surveys", "PUT /api/discover/surveys/{id}",
 	"POST /api/deploy/run", "POST /api/deploy/preview", "POST /api/deploy/test",
 	"POST /api/software/deploy", "POST /api/software-inventory/product/{key}/remove-unused",
 	"POST /api/patches/deploy", "POST /api/agents/{id}/apply-patches",
@@ -34,6 +34,7 @@ var dispatchingRoutes = []string{
 	"POST /api/sensors/custom", "PUT /api/sensors/custom/{id}",
 	"POST /api/certificates/trust/{id}", "POST /api/agents/{id}/intune/{action}",
 	"POST /api/compliance/scan",
+	"PUT /api/patches/schedules/{id}", "POST /api/catalog/requests/{id}/revoke",
 	"POST /api/patches/schedules/{id}/enabled", "DELETE /api/patches/schedules/{id}",
 	"POST /api/reveal/rule-sets", "PUT /api/reveal/rule-sets/{id}",
 	"POST /api/patch-policies", "PUT /api/patch-policies/{id}", "DELETE /api/patch-policies/{id}", "POST /api/patch-policies/import",

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/mustra-dev/mustra/internal/store"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -178,5 +179,26 @@ func TestRemediationRoutesNeedDeployManage(t *testing.T) {
 	}
 	if found != len(want) {
 		t.Fatalf("found %d of %d gallery routes", found, len(want))
+	}
+}
+
+func TestRemediationStateMarksEditedPackages(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		imp             store.RemediationImport
+		published       string
+		update, editedW bool
+	}{
+		{"current", store.RemediationImport{Version: 2, PackageID: "sw-1"}, "2", false, false},
+		{"behind", store.RemediationImport{Version: 1, PackageID: "sw-1"}, "1", true, false},
+		{"behind and edited", store.RemediationImport{Version: 1, PackageID: "sw-1"}, "1-ours", true, true},
+		// Their own version carries the label the gallery is about to use.
+		{"same label as the update", store.RemediationImport{Version: 1, PackageID: "sw-1"}, "2", true, true},
+		{"package deleted", store.RemediationImport{Version: 2}, "", true, false},
+	} {
+		got := remediationStateOf(c.imp, 2, c.published)
+		if got.UpdateAvailable != c.update || got.Edited != c.editedW {
+			t.Errorf("%s: %+v", c.name, got)
+		}
 	}
 }

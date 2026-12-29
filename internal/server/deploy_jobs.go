@@ -636,7 +636,7 @@ func (s *Server) handleDeployRun(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithoutCancel(r.Context())
 		ro, e := s.startSoftwareRollout(ctx, softwareRolloutParams{RunID: runID, PackageID: pkg.ID, PackageName: pkg.Name,
 			Operation: req.Operation, RevisionID: rev.ID, RequestedBy: who, OverrideWindows: req.OverrideWindows},
-			*plan, deploymentLabel(*pkg, req.Operation), ids, nil, nil)
+			*plan, store.RingRollout{SourceName: deploymentLabel(*pkg, req.Operation), CreatedBy: who}, ids, nil, nil)
 		if e != nil {
 			if ce := s.store.CancelHeldDeployJobs(ctx, runID, "The rollout could not be started"); ce != nil {
 				s.logger.Warn("cancel held jobs failed", "run_id", runID, "error", ce)

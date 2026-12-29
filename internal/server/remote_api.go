@@ -634,6 +634,8 @@ func (s *Server) handleGuacamoleProxy(w http.ResponseWriter, r *http.Request) {
 	// Guacamole frames its own pages (blank.html for file transfer and the
 	// clipboard); this server's DENY would block them. Same-origin only.
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	done, answered := s.trackGuacamoleTunnel(r)
+	defer done()
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = base.Scheme, base.Host
@@ -649,6 +651,9 @@ func (s *Server) handleGuacamoleProxy(w http.ResponseWriter, r *http.Request) {
 		// makes a browser refuse, leaving a blank page. Name them by
 		// extension when the upstream type says nothing.
 		ModifyResponse: func(resp *http.Response) error {
+			if answered != nil {
+				answered(resp)
+			}
 			if ct := resp.Header.Get("Content-Type"); ct == "" || strings.HasPrefix(ct, "application/octet-stream") {
 				if t := mime.TypeByExtension(path.Ext(resp.Request.URL.Path)); t != "" {
 					resp.Header.Set("Content-Type", t)
@@ -657,7 +662,6 @@ func (s *Server) handleGuacamoleProxy(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 	}
-	defer s.trackGuacamoleTunnel(r)()
 	proxy.ServeHTTP(w, r)
 }
 

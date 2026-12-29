@@ -60,6 +60,11 @@
   .button-link { display: inline-block; text-decoration: none; padding: 6px 12px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 12px; }
   .button-link:hover { border-color: var(--accent); }
   .sev-pill { font-size: var(--fs-meta); text-transform: uppercase; letter-spacing: .04em; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
+  .fda-filter { font-size: 12.5px; margin: 0 0 8px; display: inline-flex; gap: 6px; align-items: center; }
+  .fda-how { min-width: 260px; max-width: 520px; white-space: normal; }
+  .fda-pill { font-size: var(--fs-meta); padding: 2px 8px; border-radius: 999px; font-weight: 600; white-space: nowrap; background: var(--surface-2); color: var(--text-muted); }
+  .fda-pill.missing { background: var(--off-bg); color: var(--off); }
+  .fda-pill.granted { background: var(--ok-bg); color: var(--ok); }
   .sev-pill.none { background: var(--surface-2); color: var(--text-muted); }
 </style>
 </head>
@@ -380,6 +385,26 @@
           <table>
             <thead><tr><th>Hostname</th><th>Version</th><th>Profile</th><th>Ring</th><th>Checks</th><th>Drift</th></tr></thead>
             <tbody id="ch-body"><tr><td class="empty" colspan="6">loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="module-section" id="section-full-disk-access" hidden>
+      <div class="stat-tiles" id="fda-tiles"></div>
+      <div class="panel">
+        <div class="panel-header"><h2>Macs and Full Disk Access</h2><span class="scan-status" id="fda-status"></span></div>
+        <p class="hint">
+          Without Full Disk Access, macOS keeps the agent out of Desktop, Documents, Mail and other protected folders, even as
+          root: sensors and scans that cover them find nothing and report no error. A Mac enrolled in an MDM takes the
+          <a href="/install/full-disk-access.mobileconfig" download>PPPC profile</a> through it; on any other, grant it by
+          hand (<a href="#install">both ways, step by step</a>).
+        </p>
+        <label class="fda-filter"><input type="checkbox" id="fda-all"> Also show Macs that have it</label>
+        <div class="table-scroll table-scroll-y rows-10">
+          <table class="table-compact">
+            <thead><tr><th>Mac</th><th>Full Disk Access</th><th>MDM</th><th>How to grant it</th><th>Agent</th><th>Reported</th></tr></thead>
+            <tbody id="fda-body"><tr><td class="empty" colspan="6">loading…</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -1032,6 +1057,7 @@ document.addEventListener("mustra:user", (e) => {
     { hash: "deployments", label: "Deployments" },
     { hash: "status", label: "Client Status" },
     { hash: "health", label: "Client Health" },
+    { hash: "full-disk-access", label: "Full Disk Access" },
     { hash: "profiles", label: "Profiles" },
     { hash: "assets", label: "Assets" },
     { hash: "lifecycle", label: "Lifecycle" },
@@ -1040,7 +1066,7 @@ document.addEventListener("mustra:user", (e) => {
   ]);
   lcCanEdit = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("groups.manage")));
   document.getElementById("cs-wake").hidden = !hasPermission(e.detail, "endpoints.wake");
-  loadClientStatus(); loadClientHealth(); loadProfiles(); loadLifecycle();
+  loadClientStatus(); loadClientHealth(); loadFullDiskAccess(); loadProfiles(); loadLifecycle();
 });
 
 // --- Lifecycle ---
@@ -1398,6 +1424,48 @@ async function loadClientHealth() {
   if (dt) dt.refresh();
 }
 document.getElementById("ch-refresh").addEventListener("click", loadClientHealth);
+
+// --- Full Disk Access ------------------------------------------------------
+let fda = null;
+const fdaLabels = { missing: "Missing", not_reported: "Not reported", granted: "Granted" };
+const fdaRank = { missing: 0, not_reported: 1, granted: 2 };
+async function loadFullDiskAccess() {
+  const resp = await fetch("/api/clients/full-disk-access");
+  if (!resp.ok) {
+    document.getElementById("fda-body").innerHTML = `<tr><td class="empty" colspan="6">could not load this: ${escapeHtml(await resp.text())}</td></tr>`;
+    return;
+  }
+  fda = await resp.json();
+  document.getElementById("fda-tiles").innerHTML = [
+    { label: "Macs", value: fda.macs.length },
+    { label: "Missing Full Disk Access", value: fda.missing, cls: fda.missing ? "off" : "ok" },
+    { label: "Not reported", value: fda.not_reported, cls: fda.not_reported ? "warn" : "" },
+    { label: "Granted", value: fda.granted },
+  ].map(t => `<div class="stat-tile"><div class="stat-tile-label">${escapeHtml(t.label)}</div><div class="stat-tile-value ${escapeHtml(t.cls || "")}">${escapeHtml(t.value)}</div></div>`).join("");
+  renderFullDiskAccess();
+}
+function renderFullDiskAccess() {
+  if (!fda) return;
+  const rows = fda.macs.filter(m => m.state !== "granted" || document.getElementById("fda-all").checked);
+  document.getElementById("fda-status").textContent = `${rows.length} shown`;
+  const upper = t => t.charAt(0).toUpperCase() + t.slice(1);
+  const how = m => m.state === "missing" ? upper(m.remedy || "Grant it in System Settings → Privacy & Security → Full Disk Access.")
+    : m.state === "granted" ? "—"
+    : m.collected_at ? "This agent does not measure it. Update the agent, then look again."
+    : "This Mac has not reported its rights. If it is online, update its agent; if not, it reports when it is back.";
+  const body = document.getElementById("fda-body");
+  body.innerHTML = rows.map(m => `<tr>
+      <td><a href="/endpoint/${encodeURIComponent(m.agent_id)}#privileges">${escapeHtml(m.hostname)}</a>${m.online ? "" : ' <span class="u-c-text-muted">offline</span>'}</td>
+      <td data-sort="${escapeHtml(fdaRank[m.state] ?? 9)}"><span class="fda-pill ${escapeHtml(m.state)}">${escapeHtml(fdaLabels[m.state] || m.state)}</span></td>
+      <td>${m.mdm_enrolled == null ? "—" : m.mdm_enrolled ? "Enrolled" : "Not enrolled"}</td>
+      <td class="fda-how">${escapeHtml(how(m))}</td>
+      <td>${escapeHtml(m.agent_version || "—")}</td>
+      <td data-sort="${escapeHtml(m.collected_at || "")}">${escapeHtml(m.collected_at ? fmtAgo(m.collected_at) : "never")}</td>
+    </tr>`).join("") || `<tr><td class="empty" colspan="6">${fda.macs.length ? "every Mac has Full Disk Access" : "no Macs are enrolled"}</td></tr>`;
+  const dt = initDataTable(body.closest("table"), { storageKey: "full-disk-access" });
+  if (dt) dt.refresh();
+}
+document.getElementById("fda-all").addEventListener("change", renderFullDiskAccess);
 document.getElementById("ch-group").addEventListener("change", loadClientHealth);
 
 // --- Profiles --------------------------------------------------------------

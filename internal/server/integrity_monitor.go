@@ -435,7 +435,7 @@ func hhmm(v string) int {
 // watchRootsFor returns the roots (paths and registry keys) the monitors
 // currently give one endpoint, with the set's revision. Cached briefly:
 // every integrity snapshot asks.
-func (s *Server) watchRootsFor(ctx context.Context, agentID string) (string, []string) {
+func (s *Server) watchRootsFor(ctx context.Context, agentID string) (string, []string, error) {
 	sets, err := s.cachedWatchSets(ctx, func(ctx context.Context) (map[string]*effectiveWatch, error) {
 		agents, err := s.store.ListAgents(ctx, s.staleAfter())
 		if err != nil {
@@ -444,14 +444,14 @@ func (s *Server) watchRootsFor(ctx context.Context, agentID string) (string, []s
 		return s.effectiveWatchSets(ctx, agents)
 	})
 	if err != nil {
-		return "", nil
+		return "", nil, err
 	}
 	ew := sets[agentID]
 	if ew == nil {
-		return "", nil
+		return "", nil, nil
 	}
 	roots := append(append([]string{}, ew.Config.Paths...), ew.Config.RegistryKeys...)
-	return ew.Config.Revision, roots
+	return ew.Config.Revision, roots, nil
 }
 
 // cachedWatchSets returns the watch sets by agent, calling load when they
@@ -499,16 +499,19 @@ func (s *Server) cachedWatchSets(ctx context.Context, load func(context.Context)
 // last diffed snapshot covered and returns the roots that are new and the
 // roots that are gone. Files under a new root appearing in this snapshot
 // are baseline, not "added"; files under a dropped root vanishing from it
-// are the watch ending, not "removed". It records the current roots for
-// next time.
-func (s *Server) changedWatchRoots(ctx context.Context, agentID string) (fresh, dropped []string) {
-	rev, roots := s.watchRootsFor(ctx, agentID)
+// are the watch ending, not "removed". baseline is the current roots, to be
+// stored with the snapshot for next time; nil when they are unchanged.
+func (s *Server) changedWatchRoots(ctx context.Context, agentID string) (fresh, dropped []string, baseline *store.WatchBaseline, err error) {
+	rev, roots, err := s.watchRootsFor(ctx, agentID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	prevRev, prevRoots, err := s.store.GetWatchBaseline(ctx, agentID)
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil, err
 	}
 	if prevRev == rev && prevRoots != nil {
-		return nil, nil
+		return nil, nil, nil, nil
 	}
 	had := map[string]bool{}
 	for _, r := range prevRoots {
@@ -526,10 +529,7 @@ func (s *Server) changedWatchRoots(ctx context.Context, agentID string) (fresh, 
 			dropped = append(dropped, r)
 		}
 	}
-	if err := s.store.SetWatchBaseline(ctx, agentID, rev, roots); err != nil {
-		s.logger.Warn("record watch baseline", "agent", agentID, "error", err)
-	}
-	return fresh, dropped
+	return fresh, dropped, &store.WatchBaseline{Revision: rev, Roots: roots}, nil
 }
 
 // underAnyRoot says whether a path sits under one of the roots.

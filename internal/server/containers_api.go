@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // Containers: the containers sensor across the fleet, what needs attention
@@ -35,6 +36,11 @@ type containersResponse struct {
 	Containers []containerRow `json:"containers"`
 	Counts     map[string]int `json:"counts"`
 	Hosts      int            `json:"hosts"`
+	// Reporting is how many of the endpoints asked about have reported
+	// their containers at all, one with none included. Zero for an
+	// endpoint: it has no engine the agent can read, or its agent predates
+	// the sensor.
+	Reporting int `json:"reporting"`
 }
 
 var containerUpdateRank = map[string]int{
@@ -48,6 +54,11 @@ func (s *Server) handleContainers(w http.ResponseWriter, r *http.Request) {
 	filter := containerFilter{AgentID: r.URL.Query().Get("agent_id"), Update: r.URL.Query().Get("update")}
 	if !filter.valid() {
 		http.Error(w, "unknown update status", http.StatusBadRequest)
+		return
+	}
+	// Asking about one endpoint is viewing the sensor on its page, which a
+	// content set that lists sensors can withhold.
+	if filter.AgentID != "" && !s.requireSensor(w, r, string(proto.SensorContainers)) {
 		return
 	}
 	resp, err := s.listContainers(r.Context(), filter)
@@ -73,7 +84,15 @@ func (f containerFilter) valid() bool {
 
 func (s *Server) listContainers(ctx context.Context, filter containerFilter) (containersResponse, error) {
 	resp := containersResponse{Containers: []containerRow{}, Counts: map[string]int{}}
-	rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorContainers))
+	var rows []store.AgentSensorRow
+	var err error
+	if filter.AgentID == "" {
+		rows, err = s.store.ListSensorDataForSensor(ctx, string(proto.SensorContainers))
+	} else if rec, one := s.store.GetSensorData(ctx, filter.AgentID, string(proto.SensorContainers)); one != nil {
+		err = one
+	} else if rec != nil {
+		rows = []store.AgentSensorRow{{AgentID: rec.AgentID, CollectedAt: rec.CollectedAt, Data: rec.Data}}
+	}
 	if err != nil {
 		return resp, err
 	}
@@ -97,6 +116,7 @@ func (s *Server) listContainers(ctx context.Context, filter containerFilter) (co
 			s.logger.Warn("container snapshot not usable", "agent_id", row.AgentID, "error", err)
 			continue
 		}
+		resp.Reporting++
 		for _, c := range list {
 			// Nothing but a verified answer may read as a conclusion.
 			if _, known := containerUpdateRank[c.Update]; !known {

@@ -40,6 +40,11 @@ type ScheduledAction struct {
 	ForceRemove     bool `json:"force_remove"`
 	ExpireSeconds   int  `json:"expire_seconds"`
 	OverrideWindows bool `json:"override_windows"`
+	// PlanID, when set, rolls each firing out ring by ring through that
+	// deployment plan. A firing whose plan has been deleted, or whose last
+	// rollout is still running or halted, is skipped rather than sent all at
+	// once.
+	PlanID string `json:"plan_id"`
 	// NotifyMessageID is an end-user notification shown on each target as
 	// the run starts; NotifyOnFinish raises a console notification when
 	// the run's last job finishes.
@@ -55,14 +60,16 @@ type ScheduledAction struct {
 	LastRunAt *time.Time `json:"last_run_at,omitempty" api:"readonly"`
 	NextRunAt *time.Time `json:"next_run_at,omitempty" api:"readonly"`
 	CreatedAt time.Time  `json:"created_at" api:"readonly"`
-	CreatedBy string     `json:"created_by" api:"readonly"`
+	// CreatedBy is the schedule's author: whoever saved it last. It fires
+	// with their management rights.
+	CreatedBy string `json:"created_by" api:"readonly"`
 }
 
 const scheduledActionColumns = `id, name, package_id, operation, parameters,
        target_os, target_site, target_agent, kind, run_at, time_of_day, weekday,
        enabled, last_run_at, next_run_at, created_at, created_by, revision_id, follow_latest,
        agent_ids, group_ids, allow_reboot, force_remove, expire_seconds, override_windows,
-       notify_message_id, notify_on_finish`
+       notify_message_id, notify_on_finish, plan_id`
 
 func scanScheduledAction(row pgx.Row) (*ScheduledAction, error) {
 	var a ScheduledAction
@@ -72,7 +79,7 @@ func scanScheduledAction(row pgx.Row) (*ScheduledAction, error) {
 		&a.TimeOfDay, &a.Weekday, &a.Enabled, &a.LastRunAt, &a.NextRunAt,
 		&a.CreatedAt, &a.CreatedBy, &a.RevisionID, &a.FollowLatest,
 		&a.AgentIDs, &a.GroupIDs, &a.AllowReboot, &a.ForceRemove, &a.ExpireSeconds,
-		&a.OverrideWindows, &a.NotifyMessageID, &a.NotifyOnFinish); err != nil {
+		&a.OverrideWindows, &a.NotifyMessageID, &a.NotifyOnFinish, &a.PlanID); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal(params, &a.Parameters)
@@ -122,8 +129,8 @@ INSERT INTO scheduled_actions (id, name, package_id, operation, parameters,
                                target_os, target_site, target_agent, kind, run_at,
                                time_of_day, weekday, enabled, next_run_at, created_by, revision_id, follow_latest,
                                agent_ids, group_ids, allow_reboot, force_remove, expire_seconds,
-                               override_windows, notify_message_id, notify_on_finish)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+                               override_windows, notify_message_id, notify_on_finish, plan_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name, package_id = EXCLUDED.package_id,
   operation = EXCLUDED.operation, parameters = EXCLUDED.parameters,
@@ -135,14 +142,15 @@ ON CONFLICT (id) DO UPDATE SET
   agent_ids = EXCLUDED.agent_ids, group_ids = EXCLUDED.group_ids,
   allow_reboot = EXCLUDED.allow_reboot, force_remove = EXCLUDED.force_remove,
   expire_seconds = EXCLUDED.expire_seconds, override_windows = EXCLUDED.override_windows,
-  notify_message_id = EXCLUDED.notify_message_id, notify_on_finish = EXCLUDED.notify_on_finish
+  notify_message_id = EXCLUDED.notify_message_id, notify_on_finish = EXCLUDED.notify_on_finish,
+  plan_id = EXCLUDED.plan_id, created_by = EXCLUDED.created_by
 RETURNING ` + scheduledActionColumns
 	out, err := scanScheduledAction(s.pool.QueryRow(ctx, q,
 		a.ID, a.Name, a.PackageID, a.Operation, params,
 		a.TargetOS, a.TargetSite, a.TargetAgent, a.Kind, a.RunAt,
 		a.TimeOfDay, a.Weekday, a.Enabled, a.NextRunAt, a.CreatedBy, a.RevisionID, a.FollowLatest,
 		nonNilStrings(a.AgentIDs), nonNilStrings(a.GroupIDs), a.AllowReboot, a.ForceRemove, a.ExpireSeconds,
-		a.OverrideWindows, a.NotifyMessageID, a.NotifyOnFinish))
+		a.OverrideWindows, a.NotifyMessageID, a.NotifyOnFinish, a.PlanID))
 	if err != nil {
 		return nil, fmt.Errorf("upsert scheduled action: %w", err)
 	}

@@ -12,7 +12,6 @@ import (
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
-	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // maxRedeliveries bounds how many times a message the server could not
@@ -39,62 +38,8 @@ func (s *Server) retryOrTerm(msg jetstream.Msg, kind string, cause error) {
 	msg.NakWithDelay(2 * time.Second)
 }
 
-// consumeHeartbeats starts a durable JetStream consumer over the agent
-// stream, filtered to heartbeat subjects. Durable (not ephemeral) so a
-// server restart resumes from where it left off instead of silently
-// skipping heartbeats that arrived while it was down — the same
-// no-data-loss guarantee the agent's bbolt buffer provides on its side.
-func (s *Server) consumeHeartbeats(ctx context.Context) (jetstream.ConsumeContext, error) {
-	cons, err := s.js.CreateOrUpdateConsumer(ctx, bnats.AgentStreamName, jetstream.ConsumerConfig{
-		Durable:       "server-heartbeat",
-		FilterSubject: bnats.AgentHeartbeatWildcard(),
-		AckPolicy:     jetstream.AckExplicitPolicy,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("create heartbeat consumer: %w", err)
-	}
-	return cons.Consume(func(msg jetstream.Msg) {
-		var hb proto.Heartbeat
-		if err := json.Unmarshal(msg.Data(), &hb); err != nil {
-			s.logger.Warn("discarding malformed heartbeat", "error", err)
-			msg.Term() // malformed payload will never parse; don't redeliver forever
-			return
-		}
-		id, err := attributeFromSubject(msg.Subject(), hb.AgentID)
-		if err != nil {
-			s.logger.Warn("discarding misattributed heartbeat", "error", err)
-			msg.Term()
-			return
-		}
-		hb.AgentID = id
-		// Every agent stamps its heartbeat. A zero time would set
-		// last_heartbeat to year 1 and show the endpoint offline.
-		if hb.Timestamp.IsZero() {
-			s.logger.Warn("discarding heartbeat without a timestamp", "agent_id", id)
-			msg.Term()
-			return
-		}
-		if err := s.store.RecordHeartbeat(ctx, hb.AgentID, hb.Timestamp); err != nil {
-			// An endpoint whose row was expired while it was away heartbeats
-			// every two seconds against nothing. Retrying that produces a
-			// warning every two seconds for a condition the agent's next
-			// facts publish repairs on its own, so it is dropped quietly.
-			if errors.Is(err, store.ErrUnknownAgent) {
-				s.logger.Debug("heartbeat from an agent with no row; waiting for its facts",
-					"agent_id", hb.AgentID)
-				msg.Term()
-				return
-			}
-			s.logger.Warn("record heartbeat failed", "error", err, "agent_id", hb.AgentID)
-			s.retryOrTerm(msg, "heartbeat", err)
-			return
-		}
-		msg.Ack()
-		s.refreshAgentHub(ctx)
-	})
-}
-
-// consumeFacts mirrors consumeHeartbeats for the facts subjects.
+// consumeFacts records each agent's self-description. Durable for the same
+// reason consumeHeartbeats is.
 func (s *Server) consumeFacts(ctx context.Context) (jetstream.ConsumeContext, error) {
 	cons, err := s.js.CreateOrUpdateConsumer(ctx, bnats.AgentStreamName, jetstream.ConsumerConfig{
 		Durable:       "server-facts",
@@ -208,7 +153,21 @@ func (s *Server) recordSnapshot(ctx context.Context, snap proto.SensorSnapshot, 
 			s.logSuperseded(snap)
 			return nil
 		}
-		s.diffIntegritySnapshot(ctx, snap.AgentID, snap.Data)
+		up, err := s.diffIntegritySnapshot(ctx, snap.AgentID, snap.Data)
+		if err != nil {
+			return err
+		}
+		stored, err := s.store.RecordIntegritySnapshot(ctx, snap.AgentID, snap.Timestamp, streamAt, snap.Data, up)
+		if err != nil {
+			return err
+		}
+		if !stored {
+			s.logSuperseded(snap)
+		} else if len(up.Changes) > 0 {
+			s.logger.Info("file integrity changes detected", "agent_id", snap.AgentID,
+				"changes", len(up.Changes), "expected", up.Changes[0].Expected)
+		}
+		return nil
 	case proto.SensorPatchStatus:
 		snap.Data = s.carryPatchFailingSince(ctx, snap.AgentID, snap.Data)
 	case proto.SensorSecurityPosture:

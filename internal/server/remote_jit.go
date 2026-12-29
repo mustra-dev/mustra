@@ -24,6 +24,7 @@ package server
 // text) to a volume this server reads; the session row names the file.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -34,8 +35,10 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -276,6 +279,9 @@ func (s *Server) requestJITRemove(ctx context.Context, agentID, username string)
 type remoteTunnels struct {
 	mu   sync.Mutex
 	open map[string]*openTunnel
+	// http is by tunnel ID. In memory only: a restart of this server cuts
+	// every tunnel, and the client connects again with a new ID.
+	http map[string]httpTunnel
 }
 
 type openTunnel struct {
@@ -283,24 +289,124 @@ type openTunnel struct {
 	stop chan struct{}
 }
 
-// trackGuacamoleTunnel keeps a session's last_seen_at fresh for as long
-// as the request (a WebSocket tunnel, which lasts the whole connection)
-// is being served, and stamps it once more when it closes, so the idle
-// grace counts from the moment the desktop went away. It returns the
-// function to call when the request is done.
-func (s *Server) trackGuacamoleTunnel(r *http.Request) func() {
-	if !strings.HasSuffix(r.URL.Path, "/websocket-tunnel") {
-		return func() {}
+// httpTunnel is one of Guacamole's HTTP tunnels: which session it belongs
+// to, and when a request last used it.
+type httpTunnel struct {
+	session string
+	used    time.Time
+}
+
+const (
+	// httpTunnelForget is how long an HTTP tunnel nobody uses is remembered.
+	// The client polls without pause, so one idle this long is gone.
+	httpTunnelForget = 10 * time.Minute
+	// guacamoleConnectMax bounds the connect request read to find its token:
+	// the token, the connection and the client's media types.
+	guacamoleConnectMax = 64 << 10
+)
+
+// trackGuacamoleTunnel keeps a session's last_seen_at fresh for as long as
+// its desktop is open. It returns the function to call when the request is
+// done and, for a request whose answer has to be seen, one to give the
+// answer to (nil otherwise).
+//
+// A WebSocket tunnel is one request that lasts the whole connection and has
+// the token in its URL. Where WebSockets are blocked Guacamole falls back to
+// HTTP: a "connect" with the token in its body, answered with a tunnel ID,
+// then a "read" for the screen again and again, naming only that ID.
+func (s *Server) trackGuacamoleTunnel(r *http.Request) (done func(), answered func(*http.Response)) {
+	nothing := func() {}
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/websocket-tunnel"):
+		if id := s.sessionForGuacamoleToken(r.Context(), r.URL.Query().Get("token")); id != "" {
+			return s.trackRemoteSession(r.Context(), id), nil
+		}
+	case !strings.HasSuffix(r.URL.Path, "/tunnel"):
+	case r.URL.RawQuery == "connect" && r.Method == http.MethodPost && r.Body != nil:
+		head, _ := io.ReadAll(io.LimitReader(r.Body, guacamoleConnectMax))
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(head), r.Body), r.Body}
+		form, _ := url.ParseQuery(string(head)) // what parsed is kept on an error
+		id := s.sessionForGuacamoleToken(r.Context(), form.Get("token"))
+		if id == "" {
+			return nothing, nil
+		}
+		return nothing, func(resp *http.Response) { s.tunnels.learn(id, resp) }
+	default:
+		uuid, ok := strings.CutPrefix(r.URL.RawQuery, "read:")
+		if !ok {
+			break
+		}
+		uuid, _, _ = strings.Cut(uuid, ":")
+		if id := s.tunnels.session(uuid); id != "" {
+			untrack := s.trackRemoteSession(r.Context(), id)
+			return func() { untrack(); s.tunnels.session(uuid) }, nil
+		}
 	}
-	token := r.URL.Query().Get("token")
+	return nothing, nil
+}
+
+func (s *Server) sessionForGuacamoleToken(ctx context.Context, token string) string {
 	if token == "" {
-		return func() {}
+		return ""
 	}
-	id, err := s.store.RemoteSessionByTokenHash(r.Context(), remoteTokenHash(token))
-	if err != nil || id == "" {
-		return func() {}
+	id, err := s.store.RemoteSessionByTokenHash(ctx, remoteTokenHash(token))
+	if err != nil {
+		return ""
 	}
-	ctx := context.WithoutCancel(r.Context())
+	return id
+}
+
+// learn notes the tunnel ID in the answer to a connect, whose whole body it
+// is, and leaves the body as it was.
+func (t *remoteTunnels) learn(session string, resp *http.Response) {
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "" {
+		return
+	}
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, 128))
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head), resp.Body), resp.Body}
+	uuid := strings.TrimSpace(string(head))
+	if uuid == "" || len(uuid) > 64 {
+		return
+	}
+	now := time.Now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for k, h := range t.http {
+		if t.open[h.session] == nil && now.Sub(h.used) > httpTunnelForget {
+			delete(t.http, k)
+		}
+	}
+	if t.http == nil {
+		t.http = map[string]httpTunnel{}
+	}
+	t.http[uuid] = httpTunnel{session: session, used: now}
+}
+
+// session is the session an HTTP tunnel belongs to, "" when unknown, and
+// marks the tunnel used.
+func (t *remoteTunnels) session(uuid string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	h, ok := t.http[uuid]
+	if !ok {
+		return ""
+	}
+	h.used = time.Now()
+	t.http[uuid] = h
+	return h.session
+}
+
+// trackRemoteSession refreshes a session's last_seen_at until the function
+// it returns is called, and stamps it once more then, so the idle grace
+// counts from the moment the desktop went away.
+func (s *Server) trackRemoteSession(ctx context.Context, id string) func() {
+	ctx = context.WithoutCancel(ctx)
 	_ = s.store.TouchRemoteSession(ctx, id)
 	s.tunnels.mu.Lock()
 	if s.tunnels.open == nil {

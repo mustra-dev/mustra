@@ -110,35 +110,46 @@ type patchGroupEntry struct {
 type patchesSummaryResponse struct {
 	Agents  []patchAgentSummary `json:"agents"`
 	Patches []patchGroupEntry   `json:"patches"`
+	// encoded is the two as JSON. At 5,000 endpoints that is some 12 MB
+	// and costs more than building them, so viewers share it as well.
+	encoded []byte
 }
 
-// handlePatchesSummary reads every agent's cached patches sensor and
-// groups by (OS, patch name) so the console can show "this patch is
-// missing on 4 of your 6 Linux boxes" without the browser doing the
-// aggregation itself.
+func (r patchesSummaryResponse) encodedJSON() []byte { return r.encoded }
+
+// handlePatchesSummary groups every agent's pending patches by (OS, patch
+// name) so the console can show "this patch is missing on 4 of your 6 Linux
+// boxes" without the browser doing the aggregation itself. The answer is the
+// same for everybody signed in, so viewers who ask together share one.
 func (s *Server) handlePatchesSummary(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.store.ListSensorDataForSensor(r.Context(), string(proto.SensorPatches))
+	resp, err := s.patchesView.get(r.Context(), "", 0, s.patchesSummary)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	writeJSONResponse(w, resp)
+}
+
+// patchesSummary builds the Patches page's summary from every agent's last
+// patches snapshot.
+func (s *Server) patchesSummary(ctx context.Context) (patchesSummaryResponse, error) {
+	rows, err := s.patchSnapshots.list(ctx, s.store, s.logger, proto.SensorPatches)
+	if err != nil {
+		return patchesSummaryResponse{}, err
 	}
 
 	agents := make([]patchAgentSummary, 0, len(rows))
 	type groupKey struct{ os, name, version string }
 	groups := map[groupKey]*patchGroupEntry{}
 	var order []groupKey
-	seen, _ := s.store.ListPatchObservations(r.Context())
-	open, _ := s.store.OpenPatchJobs(r.Context())
-	statuses := s.patchStatuses(r.Context())
-	hotpatch := s.hotpatchStates(r.Context())
+	seen, _ := s.store.ListPatchObservations(ctx)
+	open, _ := s.store.OpenPatchJobs(ctx)
+	statuses := s.patchStatuses(ctx)
+	hotpatch := s.hotpatchStates(ctx)
 	now := time.Now()
 
 	for _, row := range rows {
-		var patches []proto.PatchInfo
-		if err := json.Unmarshal(row.Data, &patches); err != nil {
-			s.logger.Warn("skipping unparsable patches sensor row", "agent_id", row.AgentID, "error", err)
-			continue
-		}
+		patches := row.Value
 		agents = append(agents, patchAgentSummary{
 			AgentID: row.AgentID, Hostname: row.Hostname, OS: row.OS, Site: row.Site,
 			PatchCount: len(patches), CollectedAt: row.CollectedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
@@ -214,7 +225,9 @@ func (s *Server) handlePatchesSummary(w http.ResponseWriter, r *http.Request) {
 	for i := range patchList {
 		patchList[i].Superseded = flags[i].Superseded
 	}
-	writeJSONResponse(w, patchesSummaryResponse{Agents: agents, Patches: patchList})
+	resp := patchesSummaryResponse{Agents: agents, Patches: patchList}
+	resp.encoded, err = json.Marshal(resp)
+	return resp, err
 }
 
 // applyPatchesRequest is the body of POST /api/agents/{id}/apply-patches.
@@ -561,17 +574,29 @@ type createPatchScheduleRequest struct {
 	RunAt       *time.Time `json:"run_at,omitempty"`
 	TimeOfDay   string     `json:"time_of_day,omitempty"`
 	Weekday     *int       `json:"weekday,omitempty"`
+	// OverrideWindows patches endpoints whose maintenance windows are
+	// closed. Needs deploy.override_windows, both to save and, of the
+	// schedule's author, each time it fires.
+	OverrideWindows bool `json:"override_windows,omitempty"`
+	patchRestart
 }
 
-func (s *Server) handleCreatePatchSchedule(w http.ResponseWriter, r *http.Request) {
+// readPatchSchedule reads and checks the body that creating and editing a
+// schedule share, or answers the request itself and returns false. The
+// caller becomes the schedule's author in both cases: a schedule fires with
+// its author's reach, so an edit that kept the old one would let the editor
+// aim somebody else's rights, and one saved by a person whose rights are
+// narrower must be held to those.
+func (s *Server) readPatchSchedule(w http.ResponseWriter, r *http.Request) (store.PatchSchedule, bool) {
 	var req createPatchScheduleRequest
+	var none store.PatchSchedule
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
-		return
+		return none, false
 	}
 	if req.Name == "" {
 		http.Error(w, "name is required", http.StatusBadRequest)
-		return
+		return none, false
 	}
 
 	var nextRunAt *time.Time
@@ -579,7 +604,7 @@ func (s *Server) handleCreatePatchSchedule(w http.ResponseWriter, r *http.Reques
 	case "once":
 		if req.RunAt == nil {
 			http.Error(w, "run_at is required for a one-time schedule", http.StatusBadRequest)
-			return
+			return none, false
 		}
 		at := req.RunAt.UTC()
 		nextRunAt = &at
@@ -587,50 +612,128 @@ func (s *Server) handleCreatePatchSchedule(w http.ResponseWriter, r *http.Reques
 		next, err := computeNextRun(req.Kind, req.TimeOfDay, req.Weekday, time.Now().UTC())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
+			return none, false
 		}
 		nextRunAt = next
 	default:
 		http.Error(w, `kind must be "once", "daily", or "weekly"`, http.StatusBadRequest)
-		return
+		return none, false
 	}
 
 	if req.PlanID != "" {
 		plan, err := s.store.GetDeploymentPlan(r.Context(), req.PlanID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
+			return none, false
 		}
 		if plan == nil || len(plan.Rings) == 0 {
 			http.Error(w, "no such rollout plan", http.StatusBadRequest)
-			return
+			return none, false
 		}
+	}
+	restart, err := req.patchRestart.clean()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return none, false
+	}
+	if !s.requireOverride(w, r, req.OverrideWindows) {
+		return none, false
 	}
 
 	u := auth.CurrentUser(r.Context())
 	if req.WakeMinutes < 0 || req.WakeMinutes > 60 {
 		http.Error(w, "wake_minutes is 0 (off) to 60", http.StatusBadRequest)
-		return
+		return none, false
 	}
 	if req.WakeMinutes > 0 {
 		if canWake, err := s.auth.HasPermission(r.Context(), u, auth.PermEndpointsWake); err != nil || !canWake {
 			http.Error(w, "waking targets first needs the endpoints.wake permission", http.StatusForbidden)
-			return
+			return none, false
 		}
 	}
-	sched, err := s.store.CreatePatchSchedule(r.Context(), store.PatchSchedule{
-		ID: idgen.New("psched-"), Name: req.Name, TargetOS: req.TargetOS, TargetSite: req.TargetSite,
+	return store.PatchSchedule{
+		Name: req.Name, TargetOS: req.TargetOS, TargetSite: req.TargetSite,
 		TargetAgent: req.TargetAgent, TargetAgents: req.TargetAgents, TargetVulnID: req.TargetVulnID,
 		Kind: req.Kind, RunAt: req.RunAt, TimeOfDay: req.TimeOfDay,
 		Weekday: req.Weekday, Enabled: true, NextRunAt: nextRunAt, CreatedBy: u.Username, PlanID: req.PlanID,
-		WakeMinutes: req.WakeMinutes,
-	})
+		WakeMinutes: req.WakeMinutes, RestartMode: restart.Mode, RestartWarnMinutes: restart.WarnMinutes,
+		OverrideWindows: req.OverrideWindows,
+	}, true
+}
+
+// patchScheduleAudit is what the audit row of a saved schedule says about it.
+func patchScheduleAudit(sched *store.PatchSchedule) map[string]any {
+	return map[string]any{"id": sched.ID, "enabled": sched.Enabled, "next_run_at": sched.NextRunAt,
+		"targets":  describePatchTarget(sched.TargetOS, sched.TargetSite, sched.TargetAgent, sched.TargetVulnID),
+		"selected": len(sched.TargetAgents), "plan_id": sched.PlanID,
+		"restart_mode": sched.RestartMode, "override_windows": sched.OverrideWindows}
+}
+
+func (s *Server) handleCreatePatchSchedule(w http.ResponseWriter, r *http.Request) {
+	in, ok := s.readPatchSchedule(w, r)
+	if !ok {
+		return
+	}
+	in.ID = idgen.New("psched-")
+	sched, err := s.store.CreatePatchSchedule(r.Context(), in)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.logger.Info("patch schedule created", "name", sched.Name, "kind", sched.Kind, "created_by", u.Username)
+	s.logger.Info("patch schedule created", "name", sched.Name, "kind", sched.Kind, "created_by", sched.CreatedBy)
+	s.audit(r.Context(), auditEvent{Action: "patch_schedule.create", Actor: sched.CreatedBy, Target: sched.Name,
+		Severity: "notice", Detail: patchScheduleAudit(sched)})
 	writeJSONResponse(w, sched)
+}
+
+// handleUpdatePatchSchedule replaces a schedule with the body, which is the
+// one that creates a schedule. The caller becomes its author. A paused
+// schedule stays paused and a held one stays held; the next run is worked
+// out again only when the cadence changed. A rollout an earlier firing
+// started goes on with the rings, targets and restart choice it began with,
+// and the schedule starts nothing new until it ends.
+func (s *Server) handleUpdatePatchSchedule(w http.ResponseWriter, r *http.Request) {
+	old, err := s.store.GetPatchSchedule(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if old == nil {
+		http.Error(w, "no such schedule", http.StatusNotFound)
+		return
+	}
+	in, ok := s.readPatchSchedule(w, r)
+	if !ok {
+		return
+	}
+	// Armed again with the time it already ran at, it would run at once.
+	if patchScheduleSpent(old) && in.Kind == "once" && !in.NextRunAt.After(time.Now()) {
+		http.Error(w, "this one-time schedule has already run; give it a time still to come", http.StatusBadRequest)
+		return
+	}
+	in.ID = old.ID
+	sched, err := s.store.UpdatePatchSchedule(r.Context(), in)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if sched == nil {
+		http.Error(w, "no such schedule", http.StatusNotFound)
+		return
+	}
+	s.logger.Info("patch schedule edited", "name", sched.Name, "kind", sched.Kind, "by", sched.CreatedBy)
+	detail := patchScheduleAudit(sched)
+	detail["previous_name"], detail["previous_author"] = old.Name, old.CreatedBy
+	s.audit(r.Context(), auditEvent{Action: "patch_schedule.update", Actor: sched.CreatedBy, Target: sched.Name,
+		Severity: "notice", Detail: detail})
+	writeJSONResponse(w, sched)
+}
+
+// patchScheduleSpent reports a one-time schedule that has run. The run has
+// to be the one it is set for: a schedule that used to repeat, or was given
+// a new time, ran before that time.
+func patchScheduleSpent(sched *store.PatchSchedule) bool {
+	return sched.Kind == "once" && sched.LastRunAt != nil && (sched.RunAt == nil || !sched.LastRunAt.Before(*sched.RunAt))
 }
 
 type setScheduleEnabledRequest struct {
@@ -665,11 +768,11 @@ func (s *Server) handleSetPatchScheduleEnabled(w http.ResponseWriter, r *http.Re
 			http.Error(w, cerr.Error(), http.StatusBadRequest)
 			return
 		}
-		if sched.Kind == "once" && sched.LastRunAt != nil {
+		if patchScheduleSpent(sched) {
 			// Already fired. Re-enabling cannot resurrect it, and pretending
 			// otherwise leaves a schedule the console shows as armed and the
 			// scheduler can never select.
-			http.Error(w, "this one-off schedule has already run — create a new one", http.StatusBadRequest)
+			http.Error(w, "this one-off schedule has already run — edit it and give it a new time", http.StatusBadRequest)
 			return
 		}
 		if sched.Kind == "once" {
@@ -780,14 +883,14 @@ func (s *Server) deployPatchesAsRollout(w http.ResponseWriter, ctx context.Conte
 // the column empty rather than failing the page.
 func (s *Server) hotpatchStates(ctx context.Context) map[string]*patchHotpatchState {
 	out := map[string]*patchHotpatchState{}
-	rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorHotpatch))
+	rows, err := s.hotpatchSnapshots.list(ctx, s.store, s.logger, proto.SensorHotpatch)
 	if err != nil {
 		s.logger.Warn("reading hotpatch sensor failed", "error", err)
 		return out
 	}
 	for _, row := range rows {
-		var st []proto.HotpatchStatus
-		if json.Unmarshal(row.Data, &st) != nil || len(st) == 0 {
+		st := row.Value
+		if len(st) == 0 {
 			continue
 		}
 		out[row.AgentID] = &patchHotpatchState{Enrolled: st[0].Enrolled, Eligible: st[0].Eligible, VBS: st[0].VBS, Reasons: st[0].Reasons}

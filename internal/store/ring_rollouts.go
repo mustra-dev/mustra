@@ -20,9 +20,9 @@ type RingRollout struct {
 	// (a report-mode policy promoted to enforce ring by ring) or "software"
 	// (a package deployed through a rollout plan).
 	Kind string `json:"kind"`
-	// SourceID is the patch schedule or Enforce policy the rollout belongs
-	// to; blank for a Deploy now or a software deployment, which have
-	// nothing to come back to.
+	// SourceID is the patch schedule, software schedule or Enforce policy
+	// the rollout belongs to; blank for a Deploy now, which has nothing to
+	// come back to.
 	SourceID   string `json:"source_id"`
 	SourceName string `json:"source_name"`
 	PlanID     string `json:"plan_id"`
@@ -300,11 +300,12 @@ WHERE id = $1 AND mode = $2`, id, from, to, by)
 	return tag.RowsAffected() > 0, nil
 }
 
-// PatchSchedulesUsingPlan names the schedules that roll out through a
-// plan, so deleting it can refuse rather than leave them firing with no
-// plan at all.
-func (s *Store) PatchSchedulesUsingPlan(ctx context.Context, planID string) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT name FROM patch_schedules WHERE plan_id = $1 ORDER BY name`, planID)
+// SchedulesUsingPlan names the patch and software schedules that roll out
+// through a plan, so deleting it can refuse rather than leave them firing
+// with no plan at all.
+func (s *Store) SchedulesUsingPlan(ctx context.Context, planID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT name FROM patch_schedules WHERE plan_id = $1
+UNION ALL SELECT name FROM scheduled_actions WHERE plan_id = $1 ORDER BY name`, planID)
 	if err != nil {
 		return nil, fmt.Errorf("schedules using plan: %w", err)
 	}

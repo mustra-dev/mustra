@@ -175,20 +175,85 @@ ON CONFLICT (agent_id) DO UPDATE SET
 // SetCriticality returns it too, so the API can answer 404 rather than 500.
 var ErrUnknownAgent = errors.New("no such agent")
 
+// RecordHeartbeat is RecordHeartbeats for one agent. ErrUnknownAgent means
+// it has no row.
 func (s *Store) RecordHeartbeat(ctx context.Context, agentID string, at time.Time) error {
-	// An endpoint that is talking to us is managed, whatever the retirement
-	// sweeper decided while it was quiet — being here is the evidence.
-	const q = `UPDATE agents SET last_heartbeat = $2, updated_at = now(),
-	    managed = true, retired_at = NULL, retired_reason = ''
-	    WHERE agent_id = $1`
-	tag, err := s.pool.Exec(ctx, q, agentID, at)
-	if err != nil {
-		return fmt.Errorf("record heartbeat: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
+	res, err := s.RecordHeartbeats(ctx, map[string]time.Time{agentID: at})
+	switch {
+	case err != nil:
+		return err
+	case len(res.Unknown) > 0:
 		return fmt.Errorf("heartbeat for %q: %w", agentID, ErrUnknownAgent)
+	case len(res.Busy) > 0:
+		return fmt.Errorf("heartbeat for %q: its row is locked", agentID)
 	}
 	return nil
+}
+
+// HeartbeatResult says what became of a batch of heartbeats, by agent.
+type HeartbeatResult struct {
+	Recorded int
+	// Unknown agents have no row; Busy ones have one that another
+	// transaction held, so theirs was not written.
+	Unknown, Busy []string
+}
+
+// RecordHeartbeats records when each agent was last heard from, in one
+// statement.
+//
+// An endpoint that is talking to us is managed, whatever the retirement
+// sweeper decided while it was quiet: being here is the evidence.
+//
+// A heartbeat that arrives after a newer one does not move last_heartbeat
+// back, unless the stored time is in the future: that came from an endpoint
+// whose clock was wrong, and honouring it would show the endpoint online
+// until then however long it had been gone.
+//
+// A row another transaction holds is skipped rather than waited for. The
+// whole fleet is behind this statement, and one endpoint being deleted, with
+// all its history, must not make the others look offline.
+func (s *Store) RecordHeartbeats(ctx context.Context, at map[string]time.Time) (HeartbeatResult, error) {
+	ids := make([]string, 0, len(at))
+	times := make([]time.Time, 0, len(at))
+	for id, t := range at {
+		ids, times = append(ids, id), append(times, t)
+	}
+	var res HeartbeatResult
+	rows, err := s.pool.Query(ctx, `
+WITH heard AS (SELECT * FROM unnest($1::text[], $2::timestamptz[]) AS h(agent_id, at)),
+held AS (
+  SELECT a.agent_id FROM agents a JOIN heard USING (agent_id)
+  ORDER BY a.agent_id FOR NO KEY UPDATE OF a SKIP LOCKED),
+recorded AS (
+  UPDATE agents a SET
+    last_heartbeat = CASE WHEN a.last_heartbeat > heard.at AND a.last_heartbeat <= now() + interval '1 minute'
+                          THEN a.last_heartbeat ELSE heard.at END,
+    updated_at = now(), managed = true, retired_at = NULL, retired_reason = ''
+  FROM heard JOIN held USING (agent_id) WHERE a.agent_id = heard.agent_id
+  RETURNING a.agent_id)
+SELECT heard.agent_id, EXISTS (SELECT 1 FROM agents a WHERE a.agent_id = heard.agent_id)
+FROM heard WHERE NOT EXISTS (SELECT 1 FROM recorded r WHERE r.agent_id = heard.agent_id)`, ids, times)
+	if err != nil {
+		return res, fmt.Errorf("record heartbeats: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var known bool
+		if err := rows.Scan(&id, &known); err != nil {
+			return res, fmt.Errorf("record heartbeats: %w", err)
+		}
+		if known {
+			res.Busy = append(res.Busy, id)
+		} else {
+			res.Unknown = append(res.Unknown, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return res, fmt.Errorf("record heartbeats: %w", err)
+	}
+	res.Recorded = len(ids) - len(res.Unknown) - len(res.Busy)
+	return res, nil
 }
 
 // RecordFacts stores an agent's self-description, re-creating its row if it

@@ -248,17 +248,13 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 	case sourcePatches:
 		// From the cached patches sensor rather than a live sweep: a report
 		// must not wake thirty-nine machines every morning to build itself.
-		snapshots, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorPatches))
+		snapshots, err := s.patchSnapshots.list(ctx, s.store, s.logger, proto.SensorPatches)
 		if err != nil {
 			return nil, nil, err
 		}
 		rows := []map[string]any{}
 		for _, snap := range snapshots {
-			var patches []proto.PatchInfo
-			if json.Unmarshal(snap.Data, &patches) != nil {
-				continue
-			}
-			for _, p := range patches {
+			for _, p := range snap.Value {
 				rows = append(rows, map[string]any{
 					"agent_id": snap.AgentID, "hostname": snap.Hostname,
 					"patch": p.Name, "installed": p.CurrentVersion,

@@ -165,6 +165,24 @@ type runNetSurveyResponse struct {
 	Runs []netSurveyRunView `json:"runs"`
 }
 
+// cancelNetSurveyResponse answers POST /api/discover/surveys/{id}/cancel:
+// what became of each run that was still going.
+type cancelNetSurveyResponse struct {
+	Runs []netSurveyCancelView `json:"runs"`
+}
+
+// netSurveyCancelView is one endpoint's answer to a cancelled survey.
+type netSurveyCancelView struct {
+	ID       string `json:"id"`
+	AgentID  string `json:"agent_id"`
+	Hostname string `json:"hostname"`
+	// Status is stopping (the endpoint stops and reports what it found so
+	// far), cancelled (it was not running the survey any more) or
+	// no_response (it did not answer, so the survey may still be running).
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
 var (
 	snmpSecurityLevels = []string{"noAuthNoPriv", "authNoPriv", "authPriv"}
 	snmpAuthProtocols  = []string{"MD5", "SHA", "SHA224", "SHA256", "SHA384", "SHA512"}
@@ -650,6 +668,96 @@ func (s *Server) handleRunNetSurvey(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, runNetSurveyResponse{Runs: runs})
 }
 
+// resolveNetSurveyCancel: cancelling reaches the endpoints still running the
+// survey, which an edit since may have taken off its list.
+func resolveNetSurveyCancel(s *Server, r *http.Request, _ []byte) (endpointAction, error) {
+	n, err := s.store.GetNetworkSurvey(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return endpointAction{}, err
+	}
+	if n == nil {
+		return endpointAction{}, httpError{http.StatusNotFound, "no such survey"}
+	}
+	runs, err := s.store.ActiveNetworkSurveyRuns(r.Context(), n.ID)
+	if err != nil {
+		return endpointAction{}, err
+	}
+	if len(runs) == 0 {
+		return endpointAction{}, httpError{http.StatusConflict, "this survey is not running"}
+	}
+	ids := make([]string, len(runs))
+	for i, run := range runs {
+		ids[i] = run.AgentID
+	}
+	return endpointAction{Explicit: ids, Summary: "cancel network survey " + n.Name}, nil
+}
+
+// POST /api/discover/surveys/{id}/cancel
+func (s *Server) handleCancelNetSurvey(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	n, err := s.store.GetNetworkSurvey(ctx, r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if n == nil {
+		http.Error(w, "no such survey", http.StatusNotFound)
+		return
+	}
+	runs, err := s.store.ActiveNetworkSurveyRuns(ctx, n.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if len(runs) == 0 {
+		http.Error(w, "this survey is not running", http.StatusConflict)
+		return
+	}
+	if s.nc == nil {
+		http.Error(w, errSurveyNoBus.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	who := auth.CurrentUser(ctx).Username
+	out := make([]netSurveyCancelView, len(runs))
+	var wg sync.WaitGroup
+	for i, run := range runs {
+		wg.Go(func() { out[i] = s.cancelNetSurveyRun(ctx, run, who) })
+	}
+	wg.Wait()
+	s.audit(ctx, auditEvent{Action: "discover.survey_cancel", Actor: who, Target: n.Name, Severity: "notice",
+		Detail: map[string]any{"id": n.ID, "runs": out}})
+	writeJSONResponse(w, cancelNetSurveyResponse{Runs: out})
+}
+
+// cancelNetSurveyRun asks one endpoint to stop its run. The run stays open
+// until the endpoint's report closes it, so what it found by then is kept;
+// only an endpoint that says it is not running it has it closed here.
+func (s *Server) cancelNetSurveyRun(ctx context.Context, run store.NetworkSurveyRun, who string) netSurveyCancelView {
+	v := netSurveyCancelView{ID: run.ID, AgentID: run.AgentID, Hostname: s.hostnameFor(ctx, run.AgentID), Status: "no_response"}
+	payload, _ := json.Marshal(proto.AgentCommand{Cmd: "cancel_network_survey", ActionID: run.ID})
+	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	msg, err := s.nc.RequestWithContext(cctx, bnats.Cmd(run.AgentID), payload)
+	if err != nil {
+		v.Detail = "the endpoint did not answer; it stops by itself when the run's time budget ends"
+		return v
+	}
+	var res proto.AgentCommandResult
+	if err := json.Unmarshal(msg.Data, &res); err != nil || !res.OK {
+		v.Detail = "the endpoint refused: " + safeTruncate(res.Error, 500)
+		return v
+	}
+	if res.Output != "no such survey is running" {
+		v.Status = "stopping"
+		return v
+	}
+	v.Status, v.Detail = "cancelled", "Cancelled by "+who+"; the endpoint was no longer running it"
+	if err := s.store.SetNetworkSurveyRunStatus(context.WithoutCancel(ctx), run.ID, "cancelled", v.Detail, true); err != nil {
+		s.logger.Warn("network survey: could not record a run's status", "run", run.ID, "error", err)
+	}
+	return v
+}
+
 // dispatchNetSurvey starts one run per endpoint of the survey. Asked for
 // by a person, it acts with their reach (the route's gate already checked
 // it); started by the schedule, with the reach of whoever created the
@@ -790,7 +898,10 @@ func (s *Server) recordNetSurveyReport(ctx context.Context, snap proto.SensorSna
 		s.logger.Warn("dropping a network survey report for a run this endpoint was not sent", "agent_id", snap.AgentID, "run", rep.RunID)
 		return nil
 	}
-	if run.Status != "dispatched" && run.Status != "running" && run.Status != "timed_out" {
+	// Cancelled without a report: the endpoint no longer knew the run, and
+	// this may be the report it had just sent.
+	unreported := run.Status == "cancelled" && run.HostsPlanned == 0 && run.Probes == 0
+	if run.Status != "dispatched" && run.Status != "running" && run.Status != "timed_out" && !unreported {
 		return nil // a redelivery of a report already recorded
 	}
 	status, detail, keep, dropped := surveyReportOutcome(*run, rep)

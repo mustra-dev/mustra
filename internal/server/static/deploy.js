@@ -757,7 +757,7 @@
       if(kind!=='action')opt.append(field(w,'allow_reboot','Allow a required reboot','checkbox'));
       if(w.operation==='remove')opt.append(field(w,'force_remove','Uninstall even if other packages depend on it','checkbox'));
       const exp=field({value:String(w.expire_seconds)},'value','Give up on offline computers after','text',EXPIRY_CHOICES);exp.lastChild.onchange=e=>{w.expire_seconds=Number(e.target.value);};opt.append(exp);
-      if(w.when==='now'&&state.plans.length){const f=field(w,'plan_id','Rollout plan','text',[['','All at once'],...state.plans.map(p=>[p.id,p.name])]);opt.append(f);}
+      if(state.plans.length){const f=field(w,'plan_id','Rollout plan','text',[['','All at once'],...state.plans.map(p=>[p.id,p.name])]);opt.append(f);}
       if(state.canOverride)opt.append(field(w,'override_windows','Ignore maintenance windows','checkbox'));
       cols2.append(opt);
       // Notify.
@@ -779,14 +779,14 @@
       const acts=node('div',undefined,'dw-acts');if(single&&w.when==='now')acts.append(button('Preview',()=>preview(status)));acts.append(button('Cancel',close),go);
       foot.append(status,acts);dlg.append(foot);
     }
-    function request(p){return {package_id:p.id,revision_id:w.rev[p.id]?.id||'',operation:w.operation,agent_ids:[...w.agents],group_ids:[...w.groups],parameters:single?w.parameters:{},allow_reboot:w.allow_reboot,force_remove:w.operation==='remove'&&w.force_remove,expire_seconds:w.expire_seconds,override_windows:state.canOverride&&w.override_windows,plan_id:w.when==='now'?w.plan_id:'',notify_message_id:w.notify_message_id,notify_on_finish:w.notify_on_finish};}
+    function request(p){return {package_id:p.id,revision_id:w.rev[p.id]?.id||'',operation:w.operation,agent_ids:[...w.agents],group_ids:[...w.groups],parameters:single?w.parameters:{},allow_reboot:w.allow_reboot,force_remove:w.operation==='remove'&&w.force_remove,expire_seconds:w.expire_seconds,override_windows:state.canOverride&&w.override_windows,plan_id:w.plan_id,notify_message_id:w.notify_message_id,notify_on_finish:w.notify_on_finish};}
     function check(){if(!w.agents.size&&!w.groups.size)throw Error('Pick at least one computer or group.');if(!opsAvailable().includes(w.operation))throw Error('Pick an operation these packages support.');}
     async function preview(status){try{check();status.textContent='Checking…';const r=await api('/api/deploy/preview','POST',request(pkgs[0]));const skipped=r.skipped||[];status.textContent=`${r.targets} computer(s) would run it.`+(skipped.length?` ${skipped.length} skipped: `+skipped.slice(0,3).map(s=>((state.agents.find(a=>a.agent_id===s.agent_id)||{}).hostname||s.agent_id)+' ('+s.reason+')').join('; '):'');status.className='dw-status';}catch(e){status.textContent=e.message;status.className='dw-status is-error';}}
     async function submit(status){
       try{check();status.className='dw-status';status.textContent=w.when==='now'?'Starting…':'Saving…';const done=[];
         for(const p of pkgs){const req=request(p);
           if(w.when==='now'){const r=await api('/api/deploy/run','POST',req);done.push({p,run:r.run_id,n:r.targets});}
-          else{const sched={name:pkgs.length>1?`${w.name} · ${p.name}`:w.name,package_id:p.id,revision_id:req.revision_id,follow_latest:false,operation:req.operation,parameters:req.parameters,agent_ids:req.agent_ids,group_ids:req.group_ids,allow_reboot:req.allow_reboot,force_remove:req.force_remove,expire_seconds:req.expire_seconds,override_windows:req.override_windows,notify_message_id:req.notify_message_id,notify_on_finish:req.notify_on_finish,enabled:true,kind:w.when};
+          else{const sched={name:pkgs.length>1?`${w.name} · ${p.name}`:w.name,package_id:p.id,revision_id:req.revision_id,follow_latest:false,operation:req.operation,parameters:req.parameters,agent_ids:req.agent_ids,group_ids:req.group_ids,allow_reboot:req.allow_reboot,force_remove:req.force_remove,expire_seconds:req.expire_seconds,override_windows:req.override_windows,plan_id:req.plan_id,notify_message_id:req.notify_message_id,notify_on_finish:req.notify_on_finish,enabled:true,kind:w.when};
             if(w.when==='once'){if(!w.run_at)throw Error('Pick a date and time.');sched.run_at=new Date(w.run_at).toISOString();sched.time_of_day='00:00';}
             else{const u=toUTC(w.time||'03:00',w.when==='weekly'?w.weekday:undefined);sched.time_of_day=u.time_of_day;if(w.when==='weekly')sched.weekday=u.weekday;}
             const r=await api('/api/schedules','POST',sched);done.push({p,schedule:r});}}

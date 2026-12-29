@@ -53,7 +53,7 @@ For Windows fleets, push the Windows command with your existing tool (Group Poli
 
 ## macOS: grant Full Disk Access
 
-macOS hides parts of the disk even from root. Without Full Disk Access, some inventory and file monitoring is incomplete; each Mac lists what it is missing under the **Privileges** tab of its endpoint page.
+macOS hides parts of the disk even from root. Without Full Disk Access, some inventory and file monitoring is incomplete; **Client Management → Full Disk Access** lists the Macs that need it, how to grant it on each, and the Macs that have not reported it.
 
 - **A few Macs:** System Settings → Privacy & Security → Full Disk Access → **+** → press **Cmd+Shift+G**, enter `/opt/mustra-agent`, and choose `mustra-agent`.
 - **Many Macs:** download the **PPPC profile** from **Manual Install** and push it through the MDM the Macs are enrolled in. Double-clicking the profile does not work; macOS accepts it only from an MDM.

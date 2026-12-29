@@ -24,6 +24,10 @@ type CatalogRequest struct {
 	RequestedAt time.Time  `json:"requested_at"`
 	DecidedAt   *time.Time `json:"decided_at"`
 	DecidedBy   string     `json:"decided_by"`
+	// RevokedAt and RevokedBy are set when an approval was taken back
+	// (status "revoked"); DecidedAt and DecidedBy still say who granted it.
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+	RevokedBy string     `json:"revoked_by,omitempty"`
 }
 
 func (s *Store) CreateCatalogRequest(ctx context.Context, r CatalogRequest) error {
@@ -39,7 +43,7 @@ VALUES ($1, $2, $3, $4, $5)`
 func (s *Store) ListCatalogRequests(ctx context.Context) ([]CatalogRequest, error) {
 	const q = `
 SELECT r.id, r.item_id, i.name, r.agent_id, a.hostname, r.requested_by, r.reason,
-       r.status, r.requested_at, r.decided_at, r.decided_by
+       r.status, r.requested_at, r.decided_at, r.decided_by, r.revoked_at, r.revoked_by
 FROM catalog_requests r
 -- software_packages, not catalog_items: a request names a package, and
 -- joining the superseded table meant the approval queue read names from a
@@ -56,7 +60,7 @@ ORDER BY r.requested_at DESC LIMIT 200`
 	for rows.Next() {
 		var r CatalogRequest
 		if err := rows.Scan(&r.ID, &r.ItemID, &r.ItemName, &r.AgentID, &r.Hostname, &r.RequestedBy,
-			&r.Reason, &r.Status, &r.RequestedAt, &r.DecidedAt, &r.DecidedBy); err != nil {
+			&r.Reason, &r.Status, &r.RequestedAt, &r.DecidedAt, &r.DecidedBy, &r.RevokedAt, &r.RevokedBy); err != nil {
 			return nil, fmt.Errorf("scan catalog request: %w", err)
 		}
 		out = append(out, r)
@@ -69,14 +73,14 @@ ORDER BY r.requested_at DESC LIMIT 200`
 func (s *Store) GetCatalogRequest(ctx context.Context, id string) (*CatalogRequest, error) {
 	const q = `
 SELECT r.id, r.item_id, COALESCE(i.name, ''), r.agent_id, COALESCE(a.hostname, ''), r.requested_by, r.reason,
-       r.status, r.requested_at, r.decided_at, r.decided_by
+       r.status, r.requested_at, r.decided_at, r.decided_by, r.revoked_at, r.revoked_by
 FROM catalog_requests r
 LEFT JOIN software_packages i ON i.id = r.item_id
 LEFT JOIN agents a ON a.agent_id = r.agent_id
 WHERE r.id = $1`
 	var r CatalogRequest
 	err := s.pool.QueryRow(ctx, q, id).Scan(&r.ID, &r.ItemID, &r.ItemName, &r.AgentID, &r.Hostname, &r.RequestedBy,
-		&r.Reason, &r.Status, &r.RequestedAt, &r.DecidedAt, &r.DecidedBy)
+		&r.Reason, &r.Status, &r.RequestedAt, &r.DecidedAt, &r.DecidedBy, &r.RevokedAt, &r.RevokedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -100,11 +104,11 @@ WHERE item_id = $1 AND agent_id = $2 AND status = 'approved'`, itemID, agentID).
 	return n > 0, nil
 }
 
-// ErrNoSuchCatalogRequest and ErrCatalogRequestDecided are why
-// DecideCatalogRequest changed nothing.
+// Why DecideCatalogRequest or RevokeCatalogRequest changed nothing.
 var (
-	ErrNoSuchCatalogRequest  = errors.New("no such catalog request")
-	ErrCatalogRequestDecided = errors.New("that request has already been decided")
+	ErrNoSuchCatalogRequest      = errors.New("no such catalog request")
+	ErrCatalogRequestDecided     = errors.New("that request has already been decided")
+	ErrCatalogRequestNotApproved = errors.New("only an approved request can be revoked")
 )
 
 // DecideCatalogRequest decides a pending request and returns it, with the
@@ -112,32 +116,51 @@ var (
 // approval is an entitlement, so turning a denial into one later, or
 // overwriting who decided, would lose the first decision.
 func (s *Store) DecideCatalogRequest(ctx context.Context, id, status, decidedBy string) (*CatalogRequest, error) {
-	const q = `
+	return s.moveCatalogRequest(ctx, id, `UPDATE catalog_requests SET status = $2, decided_at = now(), decided_by = $3
+  WHERE id = $1 AND status = 'pending' RETURNING *`, status, decidedBy, ErrCatalogRequestDecided)
+}
+
+// RevokeCatalogRequest takes back an approval, and with it the entitlement,
+// which ApprovedRequestExists reads from the status. The endpoint's other
+// approved requests for the same package go with it: a request can be filed
+// and approved twice, and revoking one of them must not leave the endpoint
+// entitled by the other.
+func (s *Store) RevokeCatalogRequest(ctx context.Context, id, revokedBy string) (*CatalogRequest, error) {
+	return s.moveCatalogRequest(ctx, id, `UPDATE catalog_requests r SET status = $2, revoked_at = now(), revoked_by = $3
+  FROM catalog_requests t WHERE t.id = $1 AND t.status = 'approved'
+    AND r.item_id = t.item_id AND r.agent_id = t.agent_id AND r.status = 'approved'
+  RETURNING r.*`, "revoked", revokedBy, ErrCatalogRequestNotApproved)
+}
+
+// moveCatalogRequest runs an UPDATE that moves a request to a new status
+// ($1 is the request, $2 the status, $3 who did it) and returns the request,
+// or refused when the update left it alone.
+func (s *Store) moveCatalogRequest(ctx context.Context, id, update, to, by string, refused error) (*CatalogRequest, error) {
+	q := `
 WITH d AS (
-  UPDATE catalog_requests SET status = $2, decided_at = now(), decided_by = $3
-  WHERE id = $1 AND status = 'pending'
-  RETURNING id, item_id, agent_id, requested_by, reason, status, requested_at, decided_at, decided_by
+  ` + update + `
 )
 SELECT d.id, d.item_id, COALESCE(i.name, ''), d.agent_id, COALESCE(a.hostname, ''), d.requested_by,
-       d.reason, d.status, d.requested_at, d.decided_at, d.decided_by
+       d.reason, d.status, d.requested_at, d.decided_at, d.decided_by, d.revoked_at, d.revoked_by
 FROM d
 LEFT JOIN software_packages i ON i.id = d.item_id
-LEFT JOIN agents a ON a.agent_id = d.agent_id`
+LEFT JOIN agents a ON a.agent_id = d.agent_id
+WHERE d.id = $1`
 	var r CatalogRequest
-	err := s.pool.QueryRow(ctx, q, id, status, decidedBy).Scan(&r.ID, &r.ItemID, &r.ItemName, &r.AgentID,
-		&r.Hostname, &r.RequestedBy, &r.Reason, &r.Status, &r.RequestedAt, &r.DecidedAt, &r.DecidedBy)
+	err := s.pool.QueryRow(ctx, q, id, to, by).Scan(&r.ID, &r.ItemID, &r.ItemName, &r.AgentID,
+		&r.Hostname, &r.RequestedBy, &r.Reason, &r.Status, &r.RequestedAt, &r.DecidedAt, &r.DecidedBy, &r.RevokedAt, &r.RevokedBy)
 	if err == nil {
 		return &r, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("decide catalog request: %w", err)
+		return nil, fmt.Errorf("mark catalog request %s: %w", to, err)
 	}
 	var exists bool
 	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM catalog_requests WHERE id = $1)`, id).Scan(&exists); err != nil {
-		return nil, fmt.Errorf("decide catalog request: %w", err)
+		return nil, fmt.Errorf("mark catalog request %s: %w", to, err)
 	}
 	if exists {
-		return nil, ErrCatalogRequestDecided
+		return nil, refused
 	}
 	return nil, ErrNoSuchCatalogRequest
 }

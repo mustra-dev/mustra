@@ -23,6 +23,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
+	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/server/debsec"
 	"github.com/mustra-dev/mustra/internal/server/scim"
@@ -174,6 +175,12 @@ type Server struct {
 	swinvMu       sync.Mutex
 	swinvCache    map[int]*swInventory
 	swinvRolledAt time.Time
+	// Decoded snapshots and shared views of the fleet; see fleet_cache.go.
+	patchSnapshots       fleetSensor[[]proto.PatchInfo]
+	patchStatusSnapshots fleetSensor[proto.PatchStatus]
+	hotpatchSnapshots    fleetSensor[[]proto.HotpatchStatus]
+	patchesView          sharedView[patchesSummaryResponse]
+	sourceRowsView       sharedView[[]map[string]any]
 	// Compiled integrity labels; see integrity_monitor.go.
 	labelsMu sync.Mutex
 	labels   []compiledLabel
@@ -186,6 +193,10 @@ type Server struct {
 	// sets are loaded, so only one goroutine does.
 	watchRootsGen  int
 	watchRootsLoad sync.Mutex
+	// mcpCalls counts AI clients' tool calls against their limits (mcp_limit.go).
+	mcpCalls callLimiter
+	// aiQuestions counts each user's questions to the assistant.
+	aiQuestions callLimiter
 	// Group membership and action groups, for management rights and the
 	// per-module ceiling; see access.go.
 	access accessCache
@@ -590,6 +601,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go s.completionSweepLoop(ctx)
 	go s.recorderEventPruneLoop(ctx)
 	go s.saasPruneLoop(ctx)
+	go s.recordPruneLoop(ctx)
 	go s.exploitIntelRefreshLoop(ctx)
 	go s.clientProfileLoop(ctx)
 	go s.swinventoryLoop(ctx)

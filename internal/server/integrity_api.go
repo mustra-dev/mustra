@@ -119,17 +119,26 @@ func (s *Server) handleIntegrity(w http.ResponseWriter, r *http.Request) {
 }
 
 // diffIntegritySnapshot compares a newly-arrived snapshot with the stored
-// one and records what changed. Called from the sensor ingest path so a
-// change is recorded once, when it arrives, rather than recomputed on
-// every page load.
-func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, incoming []byte) {
+// one and returns what changed, with the watch baseline that goes with it.
+// Called from the sensor ingest path so a change is recorded once, when it
+// arrives, rather than recomputed on every page load.
+//
+// It writes nothing: RecordIntegritySnapshot stores the result together with
+// the snapshot, so a failure leaves nothing behind and the retry sees the
+// same two snapshots. For the same reason a lookup that fails is an error
+// here, not an empty diff, which would lose the changes for good.
+func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, incoming []byte) (store.IntegrityUpdate, error) {
+	var up store.IntegrityUpdate
 	prev, err := s.store.GetSensorData(ctx, agentID, string(proto.SensorIntegrity))
-	if err != nil || prev == nil {
-		return // first snapshot is the baseline, not a set of changes
+	if err != nil {
+		return up, err
+	}
+	if prev == nil {
+		return up, nil // first snapshot is the baseline, not a set of changes
 	}
 	var before, after []proto.IntegrityFile
 	if json.Unmarshal(prev.Data, &before) != nil || json.Unmarshal(incoming, &after) != nil {
-		return
+		return up, nil
 	}
 
 	byPath := make(map[string]proto.IntegrityFile, len(before))
@@ -142,7 +151,6 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 	// once for the whole diff rather than per file.
 	expected, because := s.recentChangeWindow(ctx, agentID)
 
-	var changes []store.IntegrityChange
 	now := time.Now()
 	add := func(path, kind, what, was, nowValue string) {
 		c := store.IntegrityChange{
@@ -156,13 +164,17 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 		if exp && !c.Expected {
 			c.Expected, c.Because = true, why
 		}
-		changes = append(changes, c)
+		up.Changes = append(up.Changes, c)
 	}
 
 	// Roots that became watched since the last snapshot: what appears under
 	// them is the baseline for that root, not a change. Without this, adding
 	// a watchlist reports every file it covers as "added" on every endpoint.
-	fresh, dropped := s.changedWatchRoots(ctx, agentID)
+	fresh, dropped, baseline, err := s.changedWatchRoots(ctx, agentID)
+	if err != nil {
+		return up, err
+	}
+	up.Baseline = baseline
 	for _, f := range after {
 		seen[f.Path] = true
 		old, existed := byPath[f.Path]
@@ -196,15 +208,7 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 			add(f.Path, "removed", "file", f.Hash, "")
 		}
 	}
-	if len(changes) == 0 {
-		return
-	}
-	if err := s.store.RecordIntegrityChanges(ctx, changes); err != nil {
-		s.logger.Warn("recording integrity changes failed", "agent_id", agentID, "error", err)
-		return
-	}
-	s.logger.Info("file integrity changes detected", "agent_id", agentID,
-		"changes", len(changes), "expected", expected)
+	return up, nil
 }
 
 // recentChangeWindow reports whether mustra itself touched this endpoint

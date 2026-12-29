@@ -144,6 +144,23 @@ snapshot, is what keeps the older one from replacing it. Writes reachable
 from here run concurrently, so a statement touching rows that agents share
 has to lock them in one order.
 
+**Heartbeats are written in batches** (`internal/server/heartbeat_ingest.go`):
+the newest per agent, once a second, in one statement, and acknowledged after
+it commits. A batch that fails goes back to the broker. A second is small
+beside `StaleAfter`, so batching never shows an agent offline. A late heartbeat
+does not move `last_heartbeat` back.
+
+**Fleet-wide views share their work** (`internal/server/fleet_cache.go`). The
+server keeps each endpoint's decoded patch reports and re-reads only the rows
+whose version (`xmin`) changed, checked on every request, so there is nothing
+to invalidate. Viewers who ask at the same time share one computation. Only
+answers that are the same for every viewer are shared; what depends on
+management rights or content sets is applied to each viewer afterwards.
+
+**The software rollup writes differences.** `software_presence.last_seen` is
+when a row was last written, not when the software was last reported; whether
+software is present is `removed_at`.
+
 **Staleness is computed at read time**, not written: `ListAgents` compares
 `last_heartbeat` against a threshold (`StaleAfter`, default 30s — a small
 multiple of the agent's heartbeat interval) on every query, rather than

@@ -14,14 +14,12 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Recursive `**` patterns for file collection.
 - [ ] Include evidence in server backups as an option; today the `evidence` volume is backed up separately or not at all.
 - [ ] Collect from several endpoints at once (a triage bundle from every member of a group).
-- [ ] Let an investigator add notes to an item's chain of custody after collection.
 
 ## Containers
 
 - [ ] Check private registries using registry logins the operator provides; checks are anonymous today.
 - [ ] Turn registry checks off from a client profile; today it is an agent flag per host.
 - [ ] Read Docker on Windows through its named pipe, and rootless engines' per-user sockets.
-- [ ] Show an endpoint's containers on its endpoint page.
 
 ## Software bill of materials
 
@@ -37,11 +35,9 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] OAuth 2.1 sign-in for the MCP endpoint, so ChatGPT's connectors and Claude's custom connectors (which do not send a bearer token) can connect without a bridge.
 - [ ] A tool that asks endpoints a live question (Interact) within a time and row budget; today only cached sensor answers are offered.
-- [ ] A request to retry the failed devices of a deployment, filed for approval like the other request tools.
-- [ ] Per-token rate limits on tool calls.
 - [ ] Stream the assistant's answer as it is written, rather than waiting for the whole turn.
 - [ ] Keep assistant conversations across page loads, per user, with a retention limit.
-- [ ] Per-user limits on assistant requests, and a cost or token count per answer.
+- [ ] A cost or token count per assistant answer.
 - [ ] Amazon Bedrock and Vertex AI connections, which sign requests rather than sending a key.
 
 ## Custom sensors
@@ -69,7 +65,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Match products to packages across operating systems by vendor and name when replacing a Windows laptop with a Mac (or back): today a package matches only through a variant for the old endpoint's OS.
 - [ ] Copy what is not software as well: the old endpoint's computer-group memberships, attributes (owner, location) and Self Service grants.
 - [ ] Retire the old endpoint, or set its lifecycle state, when the job finishes.
-- [ ] Prune finished jobs after a retention period; they are kept indefinitely today.
 
 ## Sensor examples
 
@@ -77,7 +72,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## macOS
 
-- [ ] Show which Macs are missing Full Disk Access in one place. The agent measures it now and each endpoint's Privileges tab reports it, which closed the worst of the gap — a lapsed grant used to be invisible until a sensor covering a protected path quietly returned nothing. What is still missing is the fleet-wide view: answering "which Macs need this" means opening each Mac in turn.
 - [x] Sign the agent with a Developer ID certificate and notarize it. The release pipeline does this once the certificates exist (docs/SIGNING.md); until then the binary stays ad-hoc signed.
 - [ ] Obtain the Developer ID Application certificate and App Store Connect API key, add them to the `release` environment, and set `MUSTRA_SIGN_REQUIRED=1` (docs/SIGNING.md).
 - [ ] Sign the macOS Self Service app and menu bar helper. They are built on the Mac by the installer, not in the release, so the release cannot sign them; signing them needs a pre-built, signed app bundle in the release.
@@ -91,9 +85,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Scale
 
 - [ ] Stream live-query deltas to the console instead of whole snapshots: an installed-apps query over 5,000 endpoints sends ~1.4 GB of cumulative snapshots to each viewer.
-- [ ] Cache or precompute the Patches summary and dashboard sources; both decode every endpoint's cached snapshot per view (5,000 endpoints, four viewers: Patches p50 719 ms, Security posture dashboard 597 ms).
-- [ ] Upsert software_presence by difference: every installed-apps snapshot rewrites ~800 rows (20 ms of Postgres each), which a fleet starting together pays 5,000 times at once.
-- [ ] Batch heartbeat writes (one UPDATE per second for every agent heard from) before ~10,000 endpoints: one statement and commit per heartbeat is 1,000/s there, on a single consumer.
 
 ## Fleet integrations
 
@@ -106,7 +97,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Hardening
 
-- [ ] Record integrity changes and the snapshot they were diffed from in one transaction. They are separate writes, with the watch baseline a third, so a snapshot whose own write fails after its changes were recorded is diffed again on the retry: the changes are recorded twice, and files under a newly watched root are reported as added.
 - [ ] Wazuh's CIS content has rules that can never pass as written (Debian "shadowed passwords" inverted, `ucredit … compare < 0` with a `(\d+)` capture, `ENCRYPT_METHOD` SHA512 *and* YESCRYPT). Consider reporting upstream, or a per-policy rule override in Mustra so a bad rule can be corrected rather than excepted.
 - [ ] Exceptions by check title cover every benchmark sharing the title; add optional per-benchmark scoping if two benchmarks ever share a title with different meaning.
 - [ ] Run the Linux Firewall Enforce policy on real firewalld, ufw and nftables hosts (Debian, Ubuntu, a RHEL family release): its checks and fixes are tested against stubs that answer like the real tools, not against the tools themselves.
@@ -120,7 +110,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Shadowing from the browser. Guacamole's RDP cannot shadow; a built-in viewer would need the agent to capture and relay the screen, with the consent prompt in the Self Service window and the tray. The command-line route shipped first because Windows already has the consent prompt.
 - [ ] Run the Windows and macOS halves of temporary accounts on real machines: they are cross-compiled and reviewed, but only the Linux half (`MUSTRA_LIVE_JIT=1`) and the Guacamole SSH path have run for real.
 - [ ] Play a recording in the console instead of only downloading the `.guac` file (guacamole-common-js's SessionRecording player).
-- [ ] Track Guacamole's HTTP tunnel as well as its WebSocket one. Only the WebSocket refreshes `last_seen_at`, so a browser that falls back to the HTTP tunnel is ended three minutes in.
 - [ ] Domain controllers: a temporary member of a scoped AD group, since a DC has no local accounts to create.
 - [ ] Attended screen sharing in the agent (the signed-in user approves, input lock, clipboard, file transfer), so a session does not have to be an RDP login that signs the user out.
 - [ ] macOS through Fleet: push the PPPC profile (Accessibility) and send `EnableRemoteDesktop` from Mustra's Fleet integration, so Screen Sharing needs no hands on the Mac. Apple doesn't let MDM grant Screen Recording to a third-party app silently.
@@ -130,19 +119,12 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Type the rows still built as maps inside typed responses: fields such as the jobs of `GET /api/deploy/jobs`, the plans of `POST /api/deploy/preview` and the rows of a dashboard panel are `[]map[string]any` or `map[string]any`.
 - [ ] Check the spec against the official OAS 3.2 JSON Schema in CI. validated it by hand (Python `jsonschema` with `schema-base/2026-08-30` and the 3.2 dialect); `TestOpenAPIIsStructurallyValid` covers only the rules it spells out. CI would need the schemas vendored and a draft 2020-12 validator.
 - [ ] Tag descriptions. The 81 tags come from path segments and have no `description` (Redocly's `tag-description` warning); 3.2's tag `summary` and `parent` could also nest the admin tags.
-- [ ] Revoke an approved Self Service request. Since a decision is final, so the only way to withdraw an entitlement granted by mistake is to delete the package; deciding again used to overwrite it. Revocation needs its own action, audited, and a state other than `denied` so the history shows it was granted first.
 
 ## Windows
 
 - [x] Sign the Windows agent. The release pipeline signs the agent and tray with Authenticode once a certificate is configured (docs/SIGNING.md).
 - [ ] Obtain a publicly trusted code-signing certificate (in an HSM-backed service with a PKCS#11 library, or as a `.pfx`), add it to the `release` environment, and set `MUSTRA_SIGN_REQUIRED=1` (docs/SIGNING.md).
 - [ ] Support Microsoft Trusted Signing in `tools/signing/sign.sh` (through `jsign`'s `TRUSTEDSIGNING` store); osslsigncode cannot use it.
-
-## Deployment rings
-
-- [ ] Edit a patch schedule's rollout plan in place. Schedules can only be created and deleted today, so changing the plan means recreating the schedule.
-- [ ] Restart choice and override-windows on scheduled patch rollouts. Scheduled firings, like scheduled runs without rings, patch without a restart.
-- [ ] Rollout plans on software schedules. A schedule still deploys to all its targets at once; a plan can only be chosen when deploying now.
 
 ## Windows drivers, feature updates and Hotpatch
 
@@ -162,7 +144,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Run each fix on real Windows, Linux (Debian/Ubuntu, RHEL-family, with systemd-networkd and NetworkManager) and macOS endpoints and record the result. The scripts were parse-checked (PowerShell) and linted (shellcheck) while writing them; the tests check their conventions, not their behaviour on those platforms.
 - [ ] Offer a fix from where the problem shows: a "Run a remediation" action on the endpoint page (pre-selecting the endpoint in the deploy window through `?agents=`) and from Guide items such as low disk space.
-- [ ] Say on the gallery when the imported package or playbook was edited after import, so **Update** can warn that it publishes over a locally changed version rather than beside it.
 - [ ] A gallery update that adds a required input leaves an imported playbook without a value for it; its next run is refused at the step. Ask for the new input when updating.
 
 ## Triage queue
@@ -230,14 +211,12 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 ## Network surveys (Discover)
 
-- [ ] Cancel a running survey from the console. The agent already accepts `cancel_network_survey`; there is no route or button yet, so a run ends at its budget or when the survey's endpoint stops.
 - [ ] Profinet DCP on Windows and macOS. It needs a raw Ethernet socket (Npcap, BPF); those endpoints report Profinet as unsupported.
 - [ ] Test against real hardware: no real PLC, BACnet controller, Profinet device or managed switch has been surveyed yet, only simulators (net-snmp, pymodbus, bacpypes3, cpppo, ippeveprinter); the Profinet frame parser is tested only against a frame built from the specification.
 - [ ] BACnet `ReadProperty` (vendor name, model, firmware) of the devices that answered Who-Is; the first slice has instance and vendor ID only.
 - [ ] Label and ignore devices that only a survey found. They have no `network_devices` row, so the buttons are not offered, and they raise no new-device alert.
 - [ ] Larger vendor tables: ODVA (EtherNet/IP), ASHRAE (BACnet) and PI (Profinet) vendor IDs are named for a handful of vendors; the rest show as numbers.
 - [ ] A separate `discover` access module, so action groups and approval policies can treat surveys apart from deployments (they use `deploy` today).
-- [ ] Age out survey devices that stop answering; they stay with their last-seen time today.
 - [ ] Allow surveys in inventory-and-patching mode if operators ask for it; the mode refuses them now, like every command not on its list.
 
 ## OS provisioning
@@ -252,7 +231,6 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] BIOS endpoints: the agent cannot choose a one-time network boot there; a temporary boot-order change with automatic restore would be possible on some firmwares.
 - [ ] Tested end to end only with Debian 12 in QEMU (BIOS, iPXE ROM): install, enrollment, and an approved reimage that fell back to manual network boot. Not yet tested: Ubuntu autoinstall end to end, any Windows install, UEFI (`efibootmgr --bootnext` on a real machine), `bcdedit` on a real Windows endpoint, real hardware, Secure Boot.
 - [ ] Link the new endpoint to the one a reimage replaced (carry over its groups, attributes and history), instead of it enrolling as a new endpoint.
-- [ ] Prune old `provisioning_installs` rows.
 
 ## Network quarantine
 
@@ -265,6 +243,7 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 ## Wake-on-LAN
 
 - [ ] IPv6-only networks: send to the all-nodes multicast group (ff02::1) on the relay's interface; today only IPv4 networks are woken.
+- [ ] Honour **Ignore maintenance windows** on a software schedule without a rollout plan whose package has no published version. Such a run always respects windows, and skips an endpoint outside its own; with a plan it is honoured.
 - [ ] Wake before a scheduled deployment (Deploy schedules) and before playbooks, as patch schedules already can.
 - [ ] Use the default gateway, which the network sensor does not report yet, to tell apart identical private networks at different places when no site is set.
 - [ ] Remember a per-endpoint SecureOn password (sealed) instead of asking for it at each wake.

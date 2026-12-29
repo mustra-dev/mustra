@@ -460,6 +460,7 @@ const NAV_TREE = [
       { label: "Deployments", hash: "deployments", icon: "list", desc: "Every agent push attempted, running or finished, and how it went." },
       { label: "Client Status", hash: "status", icon: "clients", desc: "Every client's registration and connectivity, exportable as CSV or JSON, with actions on a selection." },
       { label: "Client Health", hash: "health", icon: "chart", desc: "Versions, named health-check failures and settings drift, by group; upgrade the fleet ring by ring." },
+      { label: "Full Disk Access", hash: "full-disk-access", icon: "lock", desc: "Which Macs keep the agent out of part of the disk, which have not said, and how to grant it." },
       { label: "Profiles", hash: "profiles", icon: "settings", desc: "Settings pushed to groups of agents — sensor interval, log level, random delay — and their upgrade ring." },
       // Self Service lives with Deploy, whose packages it publishes; it is
       // listed here too because it is also what the client shows its user.

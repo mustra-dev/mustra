@@ -6,6 +6,82 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+## 1.10.0 — 2026-12-29
+
+Server 1.10.0; agents stay on 1.8.0 and do not need an upgrade. The server adds its new columns
+to the database itself on start, and existing schedules behave as they did.
+
+### Added
+- **An endpoint's containers and open anomalies on its page.** The **Containers** tab lists its
+  Docker and Podman containers with their update status, and says when the endpoint does not
+  report containers. The **Anomalies** tab lists what is far outside its normal range, each
+  linked to its own page.
+- **Client Management → Full Disk Access.** One list of the Macs whose agent lacks Full Disk
+  Access, with how to grant it on each, and of the Macs that have not reported it. Also
+  `GET /api/clients/full-disk-access`, for `deploy.manage`.
+- **Edit a patch schedule in place** with **edit** in its row under Patch → Deploy & Schedule,
+  instead of deleting and recreating it. Also `PUT /api/patches/schedules/{id}`
+  (`patches.manage`), which replaces the whole schedule.
+  - Whoever saves the edit becomes the schedule's author, and it runs with their rights from
+    then on. You need to reach both the endpoints it had and the ones you give it.
+  - The next run moves only if the cadence changed. A paused schedule stays paused, and one held
+    after a failed health check stays held.
+  - A rollout that is already under way keeps its rings, endpoints and restart choice.
+- **Restart choice and maintenance window override on patch schedules**, with and without rollout
+  rings: don't restart, restart if the updates need it, or always restart, with a warning time.
+  Overriding windows needs `deploy.override_windows`; if the author loses it, the schedule
+  goes back to respecting windows. Existing schedules still do not restart and respect windows.
+- **Rollout plans on software schedules.** Choose a plan under Deploy → Schedules or in the deploy
+  window, and each run goes out ring by ring under Deploy → Rollouts. A run that comes due while
+  the last rollout is still running or halted, or after the plan was deleted, is skipped with a
+  notification and an audit entry. It never goes out to everything at once instead.
+- **Revoke an approved Self Service request** with **revoke** under Self Service → Requests, or
+  `POST /api/catalog/requests/{id}/revoke` (`deploy.manage`). The endpoint can no longer
+  install the package from Self Service, unless one of the package's groups offers it. What is
+  already installed stays. The request shows who approved it and who revoked it.
+- **Stop a running network survey.** Surveys under Discover have a **Stop** button while they
+  run; the endpoints report what they had found so far. Also
+  `POST /api/discover/surveys/{id}/cancel`, for `deploy.manage`.
+- **Notes on collected evidence.** An investigator can add notes to an item's chain of custody
+  from its details. They cannot be edited or removed. Also `POST /api/evidence/{id}/notes`, for
+  `threats.collect`.
+- **Limits for AI clients.** Each API token may make 120 MCP tool calls and file 10 requests for
+  approval a minute; past that the client is told how long to wait. The console assistant keeps
+  to the same limits, and answers at most 10 questions a minute from each user.
+- **The remediation gallery says when an update replaces your own version.** If somebody edited an
+  imported package, the card names their version, and **Update** and **Run** ask first.
+
+### Changed
+- **The Patch page and the dashboards' patch panels load faster on large fleets**, most of all
+  with several people looking at once. The server keeps the endpoints' reports ready instead of
+  reading every one for each viewer. A saved question's panel can be up to three seconds old;
+  patch data is never older than the request.
+- **Less database work on large fleets.** Heartbeats are saved together once a second instead of
+  one by one, and an endpoint's software report writes only what changed.
+- `GET /api/containers` has a `reporting` count, and with `agent_id` it now answers 403 to a
+  role whose content sets leave out the containers sensor, as the endpoint's page does.
+- **Whoever saves a software schedule becomes its author**, as with patch schedules. The author
+  used to stay whoever created it. The API ignores `created_by` in the request.
+- Creating a patch schedule is now in the audit log.
+- Devices that only a network survey found leave Discover once their survey has run again and
+  they have not answered for 30 days. Those of a deleted survey leave after 30 days.
+- Finished device replacement jobs and old OS install records are deleted after 400 days. Each
+  machine's newest install is kept.
+
+### Fixed
+- **A threat briefing no longer counts software that was uninstalled.** An endpoint that had an
+  affected application and removed it was still listed as exposed.
+- A Mac without Full Disk Access shows **not granted** on its Privileges tab. The line was
+  missing.
+- Editing a software schedule in the console kept neither the endpoints and groups picked for it
+  nor the options the form does not show, so saving one aimed at a few endpoints could aim it at
+  every endpoint. It also moved the time of a one-time schedule by your UTC offset. **Check the
+  targets of software schedules you have edited in the console.**
+- **Remote desktop ended after three minutes where WebSockets are blocked.** Guacamole then falls
+  back to plain HTTP, which was not counted as an open session. It is now.
+- **File integrity could lose or repeat changes** when the database failed at the wrong moment.
+  The changes, the watched folders and the snapshot they came from are now saved together.
+
 ## 1.9.0 — 2026-12-29
 
 Server 1.9.0; agents stay on 1.8.0 and do not need an upgrade. The server adds its new columns to

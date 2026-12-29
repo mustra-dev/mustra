@@ -64,7 +64,7 @@ func sensorIngestFixture(tb testing.TB, agents int) (*Server, []string) {
 		tb.Fatal(err)
 	}
 	s := &Server{logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})),
-		store: st, nc: nc, js: js, live: &liveConfig{}, syslog: &syslogSink{}}
+		store: st, nc: nc, js: js, live: &liveConfig{}, syslog: &syslogSink{}, agentHub: newHub()}
 	s.live.setAgent(time.Hour, 0, "")
 	ids := make([]string, agents)
 	for i := range ids {

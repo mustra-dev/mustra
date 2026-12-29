@@ -426,7 +426,18 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 		s.logger.Warn("check due patch schedules failed", "error", err)
 		return
 	}
-	for _, sched := range due {
+	for _, d := range due {
+		// Read again: sending the schedules before this one can take minutes,
+		// and it may have been edited, paused or deleted meanwhile.
+		current, err := s.store.GetPatchSchedule(ctx, d.ID)
+		if err != nil {
+			s.logger.Warn("read due patch schedule failed", "schedule", d.Name, "error", err)
+			continue
+		}
+		if current == nil || !current.Enabled || current.NextRunAt == nil || current.NextRunAt.After(time.Now()) {
+			continue
+		}
+		sched := *current
 		// Before waking anything: a held schedule keeps its cadence but
 		// sends nothing until its failed run is released.
 		if sched.HeldRunID != "" {
@@ -468,15 +479,22 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 			// Nothing in reach this time; the schedule keeps its cadence
 			// rather than being retried every minute.
 			if next, err := computeNextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, time.Now().UTC()); err == nil {
-				if err := s.store.MarkPatchScheduleRun(ctx, sched.ID, time.Now().UTC(), next); err != nil {
+				if err := s.store.MarkPatchScheduleRun(ctx, sched.ID, sched.NextRunAt, time.Now().UTC(), next); err != nil {
 					s.logger.Warn("mark patch schedule run failed", "schedule", sched.Name, "error", err)
 				}
 			}
 			s.logger.Info("patch schedule fired with nothing in its author's reach", "schedule", sched.Name, "target", targetDesc)
 			continue
 		}
-		if sched.PlanID != "" {
-			s.firePatchScheduleRollout(ctx, sched, targetDesc)
+		// Asked of a schedule without a plan too: taking the plan off one
+		// whose rollout is halted must not send the rest all at once.
+		open, err := s.store.OpenRingRollout(ctx, "patch", sched.ID)
+		if err != nil {
+			s.logger.Warn("check open rollout failed; not firing", "schedule", sched.Name, "error", err)
+			continue
+		}
+		if sched.PlanID != "" || open != nil {
+			s.firePatchScheduleRollout(ctx, sched, targetDesc, open)
 			continue
 		}
 		runID := idgen.New("run-")
@@ -486,13 +504,15 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 		}); err != nil {
 			s.logger.Warn("record patch job run failed", "schedule", sched.Name, "error", err)
 		}
-		started, failed := s.deployPatchesToAgents(ctx, agents, "scheduler", runID, false, patchRestart{}, nil)
+		started, failed := s.deployPatchesToAgents(ctx, agents, "scheduler", runID,
+			sched.OverrideWindows && s.mayStillOverrideWindows(ctx, sched.CreatedBy, sched.Name),
+			patchRestart{Mode: sched.RestartMode, WarnMinutes: sched.RestartWarnMinutes}, nil)
 		next, err := computeNextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, time.Now().UTC())
 		if err != nil {
 			s.logger.Warn("compute next patch schedule run failed", "schedule", sched.Name, "error", err)
 			next = nil
 		}
-		if err := s.store.MarkPatchScheduleRun(ctx, sched.ID, time.Now().UTC(), next); err != nil {
+		if err := s.store.MarkPatchScheduleRun(ctx, sched.ID, sched.NextRunAt, time.Now().UTC(), next); err != nil {
 			s.logger.Warn("mark patch schedule run failed", "schedule", sched.Name, "error", err)
 		}
 		s.logger.Info("patch schedule fired", "schedule", sched.Name, "target", targetDesc, "started", len(started), "failed", len(failed))
@@ -546,19 +566,34 @@ func (s *Server) narrowPatchScheduleTargets(ctx context.Context, sched store.Pat
 	return narrowed, false
 }
 
+// mayStillOverrideWindows re-checks, when a run saved earlier is sent, that
+// its author may still patch outside maintenance windows. If not, the run
+// goes ahead and waits for the windows like any other.
+func (s *Server) mayStillOverrideWindows(ctx context.Context, author, what string) bool {
+	if pctx, ok := s.endpointActionPrincipal(ctx, author); ok && s.auth != nil {
+		if may, err := s.auth.HasPermission(pctx, auth.CurrentUser(pctx), auth.PermDeployOverride); err == nil && may {
+			return true
+		}
+	}
+	s.logger.Warn("respecting maintenance windows: the author may no longer override them", "run", what, "author", author)
+	s.audit(ctx, auditEvent{Action: "patches.override_refused", Actor: "system", Target: what, Severity: "warning",
+		Detail: map[string]any{"author": author, "reason": "the author no longer has the " + auth.PermDeployOverride + " permission, so maintenance windows are respected"}})
+	return false
+}
+
 // firePatchScheduleRollout is a schedule with a rollout plan firing: it
 // starts a ring rollout instead of patching every target at once. It never
 // falls back to all at once. A plan that has gone missing, or a rollout
 // from an earlier firing still running or halted, skips this firing (with
 // the reason) and the schedule keeps its cadence.
-func (s *Server) firePatchScheduleRollout(ctx context.Context, sched store.PatchSchedule, targetDesc string) {
+func (s *Server) firePatchScheduleRollout(ctx context.Context, sched store.PatchSchedule, targetDesc string, open *store.RingRollout) {
 	now := time.Now().UTC()
 	mark := func() {
 		next, err := computeNextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, now)
 		if err != nil {
 			next = nil
 		}
-		if err := s.store.MarkPatchScheduleRun(ctx, sched.ID, now, next); err != nil {
+		if err := s.store.MarkPatchScheduleRun(ctx, sched.ID, sched.NextRunAt, now, next); err != nil {
 			s.logger.Warn("mark patch schedule run failed", "schedule", sched.Name, "error", err)
 		}
 	}
@@ -568,11 +603,6 @@ func (s *Server) firePatchScheduleRollout(ctx context.Context, sched store.Patch
 		s.audit(ctx, auditEvent{Action: "patch_schedule.skipped", Actor: "system", Target: sched.Name, Severity: "warning",
 			Detail: map[string]any{"id": sched.ID, "plan_id": sched.PlanID, "reason": reason}})
 		s.notify(ctx, "warning", "Patch", "Scheduled patching skipped: "+sched.Name, reason, "/patches#rollouts")
-	}
-	open, err := s.store.OpenRingRollout(ctx, "patch", sched.ID)
-	if err != nil {
-		s.logger.Warn("check open rollout failed; not firing", "schedule", sched.Name, "error", err)
-		return
 	}
 	if open != nil {
 		skip(fmt.Sprintf("its rollout from %s is still %s; resume or abort it first", open.CreatedAt.UTC().Format("2006-01-02 15:04 UTC"), open.Status))
@@ -584,13 +614,14 @@ func (s *Server) firePatchScheduleRollout(ctx context.Context, sched store.Patch
 		return
 	}
 	if plan == nil || len(plan.Rings) == 0 {
-		skip("its rollout plan no longer exists; choose another plan or recreate the schedule")
+		skip("its rollout plan no longer exists; edit the schedule and choose another")
 		return
 	}
 	r, err := s.startRollout(ctx, "patch", sched.ID, sched.Name, *plan, patchRolloutParams{
 		TargetOS: sched.TargetOS, TargetSite: sched.TargetSite, TargetAgent: sched.TargetAgent,
 		TargetVulnID: sched.TargetVulnID, TargetAgents: sched.TargetAgents,
 		ScheduleID: sched.ID, RequestedBy: "scheduler",
+		OverrideWindows: sched.OverrideWindows, RestartMode: sched.RestartMode, RestartWarn: sched.RestartWarnMinutes,
 	}, sched.CreatedBy)
 	if err != nil {
 		s.logger.Warn("start patch rollout failed", "schedule", sched.Name, "error", err)

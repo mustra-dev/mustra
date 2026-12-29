@@ -123,7 +123,8 @@
         <div class="panel-header"><h2>Requests</h2><span class="scan-status" id="requests-status"></span></div>
         <p class="hint">
           Someone asked for a package their machine isn't scoped for. Approving grants that one machine that one
-          package — it doesn't move the machine into a group.
+          package — it doesn't move the machine into a group. Revoking an approval takes the package off that
+          machine's Self Service again; what is installed stays installed.
         </p>
         <div class="table-scroll">
           <table>
@@ -355,21 +356,37 @@ async function loadRequests() {
           ${r.status === "pending" ? `
             <button class="tiny" data-approve="${escapeHtml(r.id)}">approve</button>
             <button class="tiny danger" data-deny="${escapeHtml(r.id)}">deny</button>` :
-            `<span class="u-fs-meta u-c-text-muted">${escapeHtml(r.decided_by || "")}</span>`}
+            requestHistory(r)}
+          ${r.status === "approved" ? `<button class="tiny danger" data-revoke="${escapeHtml(r.id)}">revoke</button>` : ""}
         </td>
       </tr>`).join("");
 
   body.querySelectorAll("[data-approve]").forEach(b => b.addEventListener("click", () => decide(b.dataset.approve, "approved")));
+  body.querySelectorAll("[data-revoke]").forEach(b => b.addEventListener("click", () => revoke(reqs.find(r => r.id === b.dataset.revoke))));
   body.querySelectorAll("[data-deny]").forEach(b => b.addEventListener("click", () => decide(b.dataset.deny, "denied")));
   const dt = initDataTable(body.closest("table"), { storageKey: "catalog-requests" });
   if (dt) dt.refresh();
 }
 
-async function decide(id, status) {
-  const resp = await fetch(`/api/catalog/requests/${id}/decide`, {
+// Who decided and when; a revoked request was granted first, and says both.
+function requestHistory(r) {
+  const line = (verb, by, at) => `<div class="u-fs-meta u-c-text-muted">${escapeHtml(verb)} by ${escapeHtml(by || "—")}, ${fmtAgo(at)}</div>`;
+  if (r.status === "revoked") return line("approved", r.decided_by, r.decided_at) + line("revoked", r.revoked_by, r.revoked_at);
+  return line(r.status, r.decided_by, r.decided_at);
+}
+
+function decide(id, status) { return answerRequest(id, "decide", { status }); }
+
+function revoke(r) {
+  if (!confirm(`Revoke ${r.item_name || "this package"} for ${r.hostname || r.agent_id}?\n\nIt can no longer be installed there from Self Service, unless one of the package's groups offers it too. If it is already installed, it stays.`)) return;
+  answerRequest(r.id, "revoke");
+}
+
+async function answerRequest(id, verb, body) {
+  const resp = await fetch(`/api/catalog/requests/${encodeURIComponent(id)}/${verb}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status }),
+    body: body && JSON.stringify(body),
   });
   // A 409 is another operator deciding first; the reload shows their decision.
   if (!resp.ok) alert((await resp.text()).trim());

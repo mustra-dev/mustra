@@ -193,6 +193,16 @@ func (s *Store) ListNetworkSurveyRuns(ctx context.Context, limit int) ([]Network
 	return out, rows.Err()
 }
 
+// ActiveNetworkSurveyRuns lists a survey's runs that have not ended.
+func (s *Store) ActiveNetworkSurveyRuns(ctx context.Context, surveyID string) ([]NetworkSurveyRun, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+networkSurveyRunColumns+` FROM network_survey_runs
+		WHERE survey_id = $1 AND status IN ('dispatched', 'running') ORDER BY started_at, id`, surveyID)
+	if err != nil {
+		return nil, fmt.Errorf("active network survey runs: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (NetworkSurveyRun, error) { return scanNetworkSurveyRun(row) })
+}
+
 // SurveyRunActive reports whether a survey has a run still going.
 func (s *Store) SurveyRunActive(ctx context.Context, surveyID string) (bool, error) {
 	var n int

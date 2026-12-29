@@ -1088,7 +1088,7 @@ func (s *Server) handleDeploySoftware(w http.ResponseWriter, r *http.Request) {
 		staged = plan.Name
 		ro, err := s.startSoftwareRollout(bg, softwareRolloutParams{RunID: runID, PackageID: pkg.ID, PackageName: pkg.Name,
 			Operation: req.Operation, RequestedBy: who, OverrideWindows: req.OverrideWindows},
-			*plan, deploymentLabel(*pkg, req.Operation), targetIDs, &template, req.Parameters)
+			*plan, store.RingRollout{SourceName: deploymentLabel(*pkg, req.Operation), CreatedBy: who}, targetIDs, &template, req.Parameters)
 		if err != nil {
 			http.Error(w, "the rollout could not be started, so nothing was sent: "+err.Error(), http.StatusInternalServerError)
 			return

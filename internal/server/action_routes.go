@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/mustra-dev/mustra/internal/store"
@@ -106,7 +107,9 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"POST /api/sbom/scan": {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_ids"}, true), NarrowField: "agent_ids"},
 		// A YARA scan reads files on the endpoints it names (else the
 		// fleet or groups in reach) and reports matched snippets back.
-		"POST /api/hunt/rules/scan":              {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_ids"}, true), NarrowField: "agent_ids"},
+		"POST /api/hunt/rules/scan": {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_ids"}, true), NarrowField: "agent_ids"},
+		// Stopping work needs no approval and no action group, as with a scan.
+		"POST /api/discover/surveys/{id}/cancel": {Resolve: resolveNetSurveyCancel},
 		"POST /api/hunt/rule-scans/{id}/cancel":  {Resolve: resolveYaraScanCancel},
 		"POST /api/clients/upgrade":              {Module: "deploy", Resolve: fleetOnly},
 		"POST /api/clients/profiles/apply":       {Resolve: fleetOnly},
@@ -120,6 +123,8 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"POST /api/surveys/{id}/send":            {Module: "deploy", Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_id"}, false)},
 		"POST /api/schedules/{id}/run":           {Module: "deploy", Resolve: resolveScheduledActionRun},
 		"POST /api/catalog/requests/{id}/decide": {Module: "deploy", Resolve: resolveCatalogDecision},
+		// Taking a grant back is within reach of whoever could give it.
+		"POST /api/catalog/requests/{id}/revoke": {Module: "deploy", Resolve: resolveCatalogDecision},
 		// A network survey's run puts probes on the network from each of
 		// its endpoints.
 		"POST /api/discover/surveys/{id}/run": {Module: "deploy", Resolve: resolveNetSurveyRun},
@@ -128,9 +133,10 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// Saving one is checked against what it targets now; no approval
 		// is asked for (nothing runs yet), and the unattended runs apply
 		// the module's action group when they fire.
-		"POST /api/schedules":         {Module: "deploy", Resolve: definition(resolveScheduledActionBody)},
-		"PUT /api/schedules/{id}":     {Module: "deploy", Resolve: definition(resolveScheduledActionBody)},
-		"POST /api/patches/schedules": {Module: "patches", Resolve: definition(bodyAgentsOrFleet([]string{"target_agents", "target_agent"}, nil, false))},
+		"POST /api/schedules":             {Module: "deploy", Resolve: definition(resolveScheduledActionBody)},
+		"PUT /api/schedules/{id}":         {Module: "deploy", Resolve: definition(resolveScheduledActionBody)},
+		"POST /api/patches/schedules":     {Module: "patches", Resolve: definition(bodyAgentsOrFleet([]string{"target_agents", "target_agent"}, nil, false))},
+		"PUT /api/patches/schedules/{id}": {Module: "patches", Resolve: definition(resolvePatchScheduleEdit)},
 		// A repository list assignment points endpoints at the package
 		// repositories their scans and patch runs then install from, as
 		// root: an action on every endpoint it matches.
@@ -410,6 +416,41 @@ func resolvePatchSchedule(s *Server, r *http.Request, _ []byte) (endpointAction,
 			}
 			return ids, nil
 		}
+	}
+	return a, nil
+}
+
+// resolvePatchScheduleEdit names what an edit reaches: the endpoints the
+// schedule has now, which it may stop patching (what deleting it costs), and
+// the ones the body gives it (what creating it costs).
+func resolvePatchScheduleEdit(s *Server, r *http.Request, body []byte) (endpointAction, error) {
+	was, err := resolvePatchSchedule(s, r, body)
+	if err != nil {
+		return endpointAction{}, err
+	}
+	will, err := bodyAgentsOrFleet([]string{"target_agents", "target_agent"}, nil, false)(s, r, body)
+	if err != nil {
+		return endpointAction{}, err
+	}
+	a := endpointAction{Summary: was.Summary}
+	if len(was.Explicit) > 0 && len(will.Explicit) > 0 {
+		a.Explicit = cleanIDs(slices.Concat(was.Explicit, will.Explicit))
+		return a, nil
+	}
+	a.Fleet = func(ctx context.Context) ([]string, error) {
+		var ids []string
+		for _, side := range []endpointAction{was, will} {
+			if len(side.Explicit) > 0 {
+				ids = append(ids, side.Explicit...)
+				continue
+			}
+			reached, err := side.Fleet(ctx)
+			if err != nil {
+				return nil, err
+			}
+			ids = append(ids, reached...)
+		}
+		return cleanIDs(ids), nil
 	}
 	return a, nil
 }

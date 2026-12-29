@@ -199,6 +199,7 @@ var routeDocs = map[string]routeDoc{
 
 	// catalog
 	"GET /api/catalog/requests":              {Resp: []store.CatalogRequest{}, Errors: []int{500}},
+	"POST /api/catalog/requests/{id}/revoke": {NoBody: true, Resp: revokeCatalogRequestResponse{}, Errors: []int{404, 409, 500}},
 	"POST /api/catalog/requests/{id}/decide": {Body: decideCatalogRequestRequest{}, Resp: decideCatalogRequestResponse{}, Errors: []int{400, 404, 409, 500}},
 
 	// cert-authorities
@@ -242,7 +243,7 @@ var routeDocs = map[string]routeDoc{
 		{Name: "os_packages", Enum: []string{"false"}, Desc: "false leaves installed OS packages out"},
 	}, Resp: cdxDoc{}, RespAlt: []any{spdxDoc{}}, Errors: []int{400, 413, 500}},
 	"POST /api/sbom/scan": {Body: sbomScanRequest{}, BodyOptional: true, Resp: sbomScanResponse{}, Errors: []int{400, 404, 500}},
-	"GET /api/containers": {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}, {Name: "update", Enum: []string{proto.ContainerUpdateAvailable, proto.ContainerUpToDate, proto.ContainerNotChecked, proto.ContainerCheckFailed}, Desc: "only containers with this update status"}}, Resp: containersResponse{}, Errors: []int{400, 500}},
+	"GET /api/containers": {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}, {Name: "update", Enum: []string{proto.ContainerUpdateAvailable, proto.ContainerUpToDate, proto.ContainerNotChecked, proto.ContainerCheckFailed}, Desc: "only containers with this update status"}}, Resp: containersResponse{}, Errors: []int{400, 403, 500}},
 
 	"GET /api/mcp":  {Errors: []int{405}},
 	"POST /api/mcp": {Body: mcpRequest{}, Resp: mcpResponse{}, Also: []int{202}, Errors: []int{400, 413}},
@@ -289,6 +290,7 @@ var routeDocs = map[string]routeDoc{
 
 	// clients
 	"GET /api/clients/health":           {Query: []queryParam{{Name: "group", Desc: "only endpoints in this computer group"}}, Resp: clientHealthResponse{}, Errors: []int{500}},
+	"GET /api/clients/full-disk-access": {Resp: fullDiskAccessResponse{}, Errors: []int{403, 500}},
 	"GET /api/clients/profiles":         {Resp: listClientProfilesResponse{}, Errors: []int{500}},
 	"POST /api/clients/profiles":        {Body: store.ClientProfile{}, Resp: saveClientProfileResponse{}, Errors: []int{400, 404, 500}},
 	"POST /api/clients/profiles/apply":  {NoBody: true, Query: []queryParam{{Name: "profile", Desc: "apply only this profile; all when empty"}}, Resp: applyClientProfilesResponse{}},
@@ -427,11 +429,12 @@ var routeDocs = map[string]routeDoc{
 	"PUT /api/discover/devices/{mac}": {Body: updateNetworkDeviceRequest{}, Status: 204, Errors: []int{400, 404, 500}},
 	"POST /api/discover/settings":     {Body: discoverSettingsRequest{}, Status: 204, Errors: []int{400, 500}},
 	// network surveys
-	"GET /api/discover/surveys":           {Resp: listNetSurveysResponse{}, Errors: []int{500}},
-	"POST /api/discover/surveys":          {Body: netSurveyRequest{}, Resp: saveNetSurveyResponse{}, Status: 201, Errors: []int{400, 404, 500}},
-	"PUT /api/discover/surveys/{id}":      {Body: netSurveyRequest{}, Resp: saveNetSurveyResponse{}, Errors: []int{400, 404, 500}},
-	"DELETE /api/discover/surveys/{id}":   {Status: 204, Errors: []int{404, 500}},
-	"POST /api/discover/surveys/{id}/run": {NoBody: true, Resp: runNetSurveyResponse{}, Errors: []int{404, 409, 500, 503}},
+	"GET /api/discover/surveys":              {Resp: listNetSurveysResponse{}, Errors: []int{500}},
+	"POST /api/discover/surveys":             {Body: netSurveyRequest{}, Resp: saveNetSurveyResponse{}, Status: 201, Errors: []int{400, 404, 500}},
+	"PUT /api/discover/surveys/{id}":         {Body: netSurveyRequest{}, Resp: saveNetSurveyResponse{}, Errors: []int{400, 404, 500}},
+	"DELETE /api/discover/surveys/{id}":      {Status: 204, Errors: []int{404, 500}},
+	"POST /api/discover/surveys/{id}/cancel": {NoBody: true, Resp: cancelNetSurveyResponse{}, Errors: []int{404, 409, 500, 503}},
+	"POST /api/discover/surveys/{id}/run":    {NoBody: true, Resp: runNetSurveyResponse{}, Errors: []int{404, 409, 500, 503}},
 
 	// enforce
 	"POST /api/enforce/compile":                            {Body: enforceCompileRequest{}, Resp: enforceCompileResponse{}, Errors: []int{400}},
@@ -526,6 +529,7 @@ var routeDocs = map[string]routeDoc{
 	"PUT /api/evidence/settings":      {Body: evidenceSettings{}, Resp: evidenceSettings{}, Errors: []int{400, 500}},
 	"GET /api/evidence/{id}":          {Resp: evidenceDetailResponse{}, Errors: []int{403, 404, 500}},
 	"GET /api/evidence/{id}/download": {Content: "application/octet-stream", Errors: []int{403, 404, 409, 410, 500, 503}},
+	"POST /api/evidence/{id}/notes":   {Body: evidenceNoteRequest{}, Status: 204, Errors: []int{400, 403, 404, 500, 503}},
 	"DELETE /api/evidence/{id}":       {Status: 204, Errors: []int{403, 404, 500, 503}},
 
 	// hunt
@@ -663,7 +667,8 @@ var routeDocs = map[string]routeDoc{
 	"DELETE /api/patches/lists/{id}":             {Status: 204, Errors: []int{404, 500}},
 	"POST /api/patches/rescan":                   {Body: patchRescanRequest{}, BodyOptional: true, Resp: patchRescanResponse{}, Errors: []int{400, 500}},
 	"GET /api/patches/schedules":                 {Resp: listPatchSchedulesResponse{}, Errors: []int{500}},
-	"POST /api/patches/schedules":                {Body: createPatchScheduleRequest{}, Resp: store.PatchSchedule{}, Errors: []int{400, 500}},
+	"POST /api/patches/schedules":                {Body: createPatchScheduleRequest{}, Resp: store.PatchSchedule{}, Errors: []int{400, 403, 500}},
+	"PUT /api/patches/schedules/{id}":            {Body: createPatchScheduleRequest{}, Resp: store.PatchSchedule{}, Errors: []int{400, 403, 404, 500}},
 	"DELETE /api/patches/schedules/{id}":         {Status: 204, Errors: []int{404, 500}},
 	"POST /api/patches/schedules/{id}/enabled":   {Body: setScheduleEnabledRequest{}, Status: 204, Errors: []int{400, 404, 500}},
 

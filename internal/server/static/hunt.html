@@ -1104,7 +1104,7 @@ async function saveEvidenceSettings() {
   if (resp.ok) loadEvidence();
 }
 
-const CUSTODY_LABEL = { requested: "Requested", collecting: "Endpoint started collecting", upload_started: "Upload started",
+const CUSTODY_LABEL = { note: "Note", requested: "Requested", collecting: "Endpoint started collecting", upload_started: "Upload started",
   upload_resumed: "Upload resumed", verified: "Received and verified", downloaded: "Downloaded", deleted: "Deleted",
   expired: "Expired", failed: "Failed", refused: "Endpoint refused", no_response: "Endpoint did not respond", integrity_failure: "Integrity check failed" };
 
@@ -1133,8 +1133,12 @@ async function showEvidence(id) {
     <div class="table-scroll"><table><thead><tr><th>When</th><th>Who</th><th>Event</th><th>Detail</th><th>From</th></tr></thead><tbody>
       ${(d.custody || []).map(c => `<tr><td class="u-ws-nowrap">${escapeHtml(fmtTime(c.at))}</td><td>${escapeHtml(c.actor)}</td>
         <td class="${c.event === "integrity_failure" || c.event === "failed" ? "u-c-off u-fwt-600" : ""}">${escapeHtml(CUSTODY_LABEL[c.event] || c.event)}</td>
-        <td class="ioc-value u-maxw-340 ev-wrap">${escapeHtml(c.detail || "")}</td><td>${escapeHtml(c.source_ip || "")}</td></tr>`).join("")}
+        <td class="u-maxw-340 ev-wrap ${c.event === "note" ? "u-ws-pre" : "ioc-value"}">${escapeHtml(c.detail || "")}</td><td>${escapeHtml(c.source_ip || "")}</td></tr>`).join("")}
     </tbody></table></div>
+    <div class="ev-form"><div class="field u-mt-8"><label for="evd-note">Add a note</label>
+      <textarea id="evd-note" rows="2" maxlength="4000" placeholder="What you found, or who you handed it to"></textarea></div></div>
+    <div class="panel-actions"><button class="tiny" type="button" id="evd-note-add">Add note</button>
+      <span class="scan-status" id="evd-note-status" role="status">Notes cannot be edited or removed.</span></div>
     ${files.length ? `<h3 class="u-m-16-0-8 u-fs-13">Contents (${escapeHtml(files.length)} file${files.length === 1 ? "" : "s"})</h3>
       <div class="table-scroll u-maxh-260"><table><thead><tr><th>Path on the endpoint</th><th>Size</th><th>SHA-256</th><th>Modified</th></tr></thead><tbody>
       ${files.slice(0, 500).map(f => `<tr><td class="ioc-value">${escapeHtml(f.path)}${f.source ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(f.source)}</div>` : ""}</td>
@@ -1152,6 +1156,14 @@ async function showEvidence(id) {
     </div>`, wrap => {
     wrap.querySelector(".modal").classList.add("modal-wide");
     wrap.querySelector("#evd-close").addEventListener("click", () => wrap.remove());
+    wrap.querySelector("#evd-note-add").addEventListener("click", async (ev) => {
+      const box = wrap.querySelector("#evd-note"), st = wrap.querySelector("#evd-note-status"), btn = ev.currentTarget;
+      if (!box.value.trim()) { st.textContent = "Write the note first."; box.focus(); return; }
+      btn.disabled = true; st.textContent = "saving…";
+      const r = await jsonPost(`/api/evidence/${encodeURIComponent(e.id)}/notes`, { note: box.value });
+      if (r.ok) { wrap.remove(); showEvidence(e.id); return; }
+      btn.disabled = false; st.textContent = "Not added: " + (await r.text()).trim();
+    });
     const dl = wrap.querySelector("#evd-dl");
     if (dl) dl.addEventListener("click", () => { wrap.remove(); downloadEvidence(e.id); });
     const del = wrap.querySelector("#evd-del");

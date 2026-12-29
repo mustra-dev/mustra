@@ -119,8 +119,12 @@ free-text category packages already carried into a category, once: a deleted
 default is not recreated. An agent from before categories filters by the
 first category's name only. **Deploy → Self Service** lists what is offered, each row linking to its package, beside the
 requests waiting on you: approving one grants that machine that package
-without moving it into a group. The catalog items of releases before the
-package model were copied into packages once, on upgrade; nothing edits
+without moving it into a group. **Revoking** an approval ends that grant: the
+request becomes *revoked*, not *denied*, and keeps who approved it and who
+revoked it. It covers every approval that machine holds for the package, and
+does not uninstall anything. The server decides what a machine may install
+each time it asks, so agents of any version follow it. The catalog items of
+releases before the package model were copied into packages once, on upgrade; nothing edits
 them any more.
 
 **Deploy → Self Service → Appearance** brands it: organization name, window
@@ -569,10 +573,19 @@ answer was lost that way counts as no response. A command package in a rollout w
 closed maintenance window instead of skipping the endpoint. Abort cancels the endpoints
 that have not accepted their job; those already running finish.
 
-A schedule with a plan **never falls back to all at once**. A firing while its last
-rollout is still running or halted, or after its plan was deleted, is skipped with a
-notification, and the schedule keeps its cadence. A plan a schedule uses cannot be deleted;
+A schedule with a plan, for patches or software, **never falls back to all at once**. A
+firing while its last rollout is still running or halted, or after its plan was deleted, is
+skipped with a notification, and the schedule keeps its cadence. That holds for a schedule
+whose plan was taken off while its rollout was open, too. A plan a schedule uses cannot be deleted;
 rollouts already started keep their own copy of the plan.
+
+A schedule runs with the rights of its **author**, checked each time it fires: the person
+who saved it last, so an edit neither lends nor gains rights. Editing a patch schedule also
+needs reach over the endpoints it had and the ones it gets, so nobody takes over one wider
+than their own. An edit of a patch schedule keeps the due time unless the cadence changed,
+and leaves a pause, a health-check hold and a rollout already under way as they are. A
+patch schedule whose author may no longer override maintenance windows
+respects them again.
 
 An Enforce promotion is described under Enforce below.
 
@@ -1852,7 +1865,8 @@ agent moving to a new version, in the day before it began; when at least
 two and at least half of a row's endpoints share one, the row names it —
 which is how "everything that took Contoso Sync 4.1 is now burning CPU"
 reads at a glance. Each group has a stable address (`/anomalies?group=cpu-high`)
-and each anomaly its own (`/anomalies?id=anom-…`), so they can be linked.
+and each anomaly its own (`/anomalies?id=anom-…`), so they can be linked. An
+endpoint's page lists its open ones, with the same access rules.
 
 **Acting on one.** An anomaly links to its endpoint page, to Investigate
 (the endpoint tab where the metric shows: processes, disks, services or
@@ -2085,6 +2099,9 @@ that succeeded says up to date.
 The endpoint asks rather than the server because it can already reach the
 registries its images came from. It is the one built-in sensor that contacts a
 third party; `--no-container-update-checks` stops that and keeps the inventory.
+
+An endpoint's page has the same list for that endpoint. It tells an endpoint
+with no containers from one that does not report them.
 
 mustra does not pull images or recreate containers here. Unattended image
 updates are how a working service breaks overnight, so this answers what is

@@ -47,6 +47,29 @@ func (s *Store) ListRemediationImports(ctx context.Context) ([]RemediationImport
 	return out, rows.Err()
 }
 
+// RemediationPublishedLabels names the version each imported package runs
+// now, by gallery ID. An import whose package is gone, or has nothing
+// published, is absent.
+func (s *Store) RemediationPublishedLabels(ctx context.Context) (map[string]string, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT i.gallery_id, r.label FROM remediation_imports i
+JOIN software_packages p ON p.id = i.package_id
+JOIN deploy_revisions r ON r.id = p.deploy_revision`)
+	if err != nil {
+		return nil, fmt.Errorf("list remediation package versions: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, label string
+		if err := rows.Scan(&id, &label); err != nil {
+			return nil, fmt.Errorf("scan remediation package version: %w", err)
+		}
+		out[id] = label
+	}
+	return out, rows.Err()
+}
+
 // GetRemediationImport reports nil, nil when the entry was never imported.
 func (s *Store) GetRemediationImport(ctx context.Context, galleryID string) (*RemediationImport, error) {
 	r, err := scanRemediationImport(s.pool.QueryRow(ctx,
