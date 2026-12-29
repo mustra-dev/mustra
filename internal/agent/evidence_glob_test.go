@@ -147,3 +147,22 @@ func TestBadRecursivePatternIsReported(t *testing.T) {
 		t.Errorf("skipped %+v", skipped)
 	}
 }
+
+// A file whose name reads as a pattern is collected by its name, as it is.
+func TestCollectFileWithBracketsInItsName(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "report[1].pdf")
+	for p, content := range map[string]string{name: "wanted", filepath.Join(dir, "report1.pdf"): "another"} {
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dst := filepath.Join(t.TempDir(), "out")
+	var man proto.EvidenceManifest
+	if _, err := collectFiles(context.Background(), proto.EvidenceJob{Paths: []string{name}, MaxBytes: 1 << 20, MaxFiles: 10}, dst, &man); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(dst); err != nil || string(got) != "wanted" || len(man.Files) != 1 || man.Files[0].Path != name {
+		t.Errorf("collected %q (%v), %+v", got, err, man)
+	}
+}

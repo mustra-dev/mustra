@@ -3156,10 +3156,11 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.revealSearchRequest": {
 		Doc: "revealSearchRequest is the body of POST /api/reveal/search.",
 		Fields: map[string]string{
-			"AgentIDs": "AgentIDs and GroupIDs choose the endpoints. With neither, the search goes to every online endpoint the caller may act on.",
-			"Full":     "Full reads every file again instead of taking the hashes of unchanged files from the endpoint's index. A search for text always reads them.",
-			"GroupIDs": "AgentIDs and GroupIDs choose the endpoints. With neither, the search goes to every online endpoint the caller may act on.",
-			"Hash":     "Hash looks for whole files instead of text: Query is one or more SHA-256 hashes, up to 100, separated by spaces or commas. Files of every type are compared unless Extensions names some. Needs agent 1.15.0.",
+			"AgentIDs":  "AgentIDs and GroupIDs choose the endpoints. With neither, the search goes to every online endpoint the caller may act on.",
+			"Full":      "Full reads every file again instead of taking the hashes of unchanged files from the endpoint's index. A search for text always reads them.",
+			"GroupIDs":  "AgentIDs and GroupIDs choose the endpoints. With neither, the search goes to every online endpoint the caller may act on.",
+			"Hash":      "Hash looks for whole files instead of text: Query is one or more SHA-256 hashes, up to 100, separated by spaces or commas. Files of every type are compared unless Extensions names some. Needs agent 1.15.0.",
+			"MaxSizeMB": "MaxSizeMB leaves out larger files. A search for text reads 8 MB of a file at most and looks at files up to 5 MB by default. A search by hash compares files up to 8 MB by default and up to 2048 when asked, which needs agent 1.16.0; an earlier one stays at 8.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.revealSearchResponse": {

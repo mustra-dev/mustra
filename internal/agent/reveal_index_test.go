@@ -357,6 +357,22 @@ func TestRevealHashSearch(t *testing.T) {
 	}
 	f.same("the rule after a hash search", f.job(), f.scan(f.job()), 1)
 
+	// A file larger than a rule reads is compared when the search asks for it,
+	// and remembered like any other.
+	f.put("large.iso", strings.Repeat("mustra", revealReadCap/3))
+	job.Patterns = []proto.RevealPattern{{ID: "quick-1", Regex: hash("large.iso"), Validate: reveal.FileHash}}
+	job.MaxSizeBytes = revealReadCap
+	if r := f.scan(job); len(r.Matches) != 0 || r.Truncated {
+		t.Errorf("compared a file over the limit: %+v", r)
+	}
+	job.MaxSizeBytes = 64 << 20
+	for i, read := range []int{1, 0} {
+		if r := f.scan(job); len(r.Matches) != 1 || r.Matches[0].Path != f.path("large.iso") || r.FilesRead != read || r.Truncated {
+			t.Errorf("large file, search %d: %+v", i+1, r)
+		}
+	}
+	os.Remove(f.path("large.iso"))
+
 	for _, bad := range [][]proto.RevealPattern{
 		{{ID: "a", Regex: "abc", Validate: reveal.FileHash}},
 		{{ID: "a", Regex: hash("card.txt"), Validate: reveal.FileHash}, {ID: "b", Regex: "x"}},
@@ -375,11 +391,11 @@ func TestRevealIndexKeepsOnlyFinalResults(t *testing.T) {
 	cancel()
 	buf := make([]byte, 0, 1<<20)
 	name := f.path("damaged.pdf")
-	if doc := revealRead(ctx, name, "pdf", revealReadCap, &buf, false); doc.final || !doc.steady {
+	if doc := revealRead(ctx, name, "pdf", revealReadCap, &buf); doc.final || !doc.steady {
 		t.Fatalf("%+v", doc)
 	}
 	s := f.ix.begin(f.job(), true)
-	s.store(name, revealKindPDF, revealRead(ctx, name, "pdf", revealReadCap, &buf, false), nil)
+	s.store(name, revealKindPDF, revealRead(ctx, name, "pdf", revealReadCap, &buf), nil)
 	s.end(false)
 	f.same("after a cancelled scan", f.job(), f.scan(f.job()), indexable)
 }
@@ -514,7 +530,7 @@ func TestRevealIndexVersions(t *testing.T) {
 		version int
 		want    string
 	}{
-		"revealTextVersion":   {section("reveal.go", "func revealRead(", "\n}\n"), revealTextVersion, "1 fe51ee1db8b70f00"},
+		"revealTextVersion":   {section("reveal.go", "func revealRead(", "\n}\n"), revealTextVersion, "1 b66f1409b4b0d7d5"},
 		"revealOfficeVersion": {section("reveal.go", "func revealOfficeText(", "\n}\n"), revealOfficeVersion, "1 00e3a67c176d2e3a"},
 		"revealPDFVersion":    {whole("../pdftext/*.go"), revealPDFVersion, "1 9b217907d3e59069"},
 		"revealSearchVersion": {append(whole("../reveal/*.go"), section("reveal.go", "func searchReveal(", "\n}\n")...), revealSearchVersion, "1 d405e460862362ba"},

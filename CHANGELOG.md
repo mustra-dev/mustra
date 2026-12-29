@@ -6,6 +6,11 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+### Added
+- **Search for large files by their SHA-256**, up to 2 GB each, such as installers and disk images (agent 1.16.0). Choose
+  **Largest file to compare** in **Reveal → Quick Search**.
+- **Collect as evidence** beside every result of a quick search, for people who may collect evidence.
+
 ### Fixed
 - **Alerts and approval requests to Slack arrive without a public URL.** Slack refused the whole message when no public
   URL was set, because its buttons had no full address. Slack, Teams and Discord messages now name the console page
@@ -13,6 +18,8 @@ rather than a page that can drift from it.
 - **Exports of deployments, playbook runs and query history skip nothing.** When more than 500 deployments, 200 playbook
   runs or 1,000 queries had been added since the last run, the older ones were never sent, and nothing said so. Reports
   on these now cover up to 10,000 rows.
+- **Evidence can be collected from files with brackets in their name**, such as `report[1].pdf` (agent 1.16.0). The name
+  was read as a pattern, which matched nothing.
 
 ## 1.20.0 — 2026-12-29
 

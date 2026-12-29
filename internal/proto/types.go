@@ -761,6 +761,10 @@ type RevealPair struct {
 // Agents before 1 report nothing.
 const RevealLevel = 2
 
+// RevealHashMaxMB is the largest file a search by hash compares. An agent
+// before 1.16.0 stops at 8 MB, whatever the job allows.
+const RevealHashMaxMB = 2048
+
 // RevealQuickPrefix begins the rule id of a quick search.
 const RevealQuickPrefix = "quick-"
 
