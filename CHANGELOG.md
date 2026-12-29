@@ -6,11 +6,13 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
-Server only; agents do not need an upgrade. The server adds its new columns to the database
-itself on start. **Let staged software deployments finish, or expect to redeploy them:** one that
-is between rings when you upgrade cannot be continued, because the old server kept it only in
-memory. Its remaining endpoints are cancelled, with the reason, a few minutes after the new
-server starts.
+## 1.9.0 — 2026-12-29
+
+Server 1.9.0; agents stay on 1.8.0 and do not need an upgrade. The server adds its new columns to
+the database itself on start. **Let staged software deployments finish first, or expect to
+redeploy them:** one that is between rings when you upgrade cannot be continued, because the old
+server kept it only in memory. Its remaining endpoints are cancelled, with the reason, a few
+minutes after the new server starts.
 
 ### Security
 - Dependencies are updated, including `semver` and `minimatch` in the script editor's
