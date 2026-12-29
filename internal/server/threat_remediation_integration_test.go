@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/patchpolicy"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -223,5 +224,49 @@ func TestPatchPreviewWithOnlyPackages(t *testing.T) {
 	}
 	if len(resp.Endpoints) != 1 || len(resp.Endpoints[0].Only) != 1 || resp.Endpoints[0].Only[0] != "libssl3t64" || resp.Endpoints[0].Pending != 2 {
 		t.Fatalf("preview = %+v", resp.Endpoints)
+	}
+}
+
+// The preview says how many of the updates a run would install are drivers
+// and feature updates, and does not count the ones the lists hold back.
+func TestPatchPreviewCountsKinds(t *testing.T) {
+	plan := patchPlan{Allowed: []string{"KB1", "Net driver", "Windows 11, version 25H2"},
+		kinds: map[string]string{"Net driver": proto.PatchCategoryDriver, "Windows 11, version 25H2": proto.PatchCategoryFeature}}
+	if d, f := plan.countKinds(plan.Allowed); d != 1 || f != 1 {
+		t.Fatalf("all: %d drivers, %d feature updates", d, f)
+	}
+	if d, f := plan.countKinds([]string{"KB1"}); d != 0 || f != 0 {
+		t.Fatalf("narrowed: %d drivers, %d feature updates", d, f)
+	}
+
+	s, st, agent := threatRemediationFixture(t, "1.8.0")
+	ctx := context.Background()
+	raw, _ := json.Marshal([]proto.PatchInfo{{Name: "KB1", NewVersion: "1"},
+		{Name: "Net driver", NewVersion: "2", Category: proto.PatchCategoryDriver},
+		{Name: "Windows 11, version 25H2", Category: proto.PatchCategoryFeature, TargetVersion: "25H2"}})
+	if err := st.UpsertSensorData(ctx, agent, string(proto.SensorPatches), time.Now(), raw); err != nil {
+		t.Fatal(err)
+	}
+	preview := func() patchDeployPreviewResponse {
+		r := httptest.NewRequest(http.MethodPost, "/api/patches/deploy/preview", strings.NewReader(`{"target_agents":["`+agent+`"]}`))
+		w := httptest.NewRecorder()
+		s.handlePatchDeployPreview(w, r)
+		var resp patchDeployPreviewResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || len(resp.Endpoints) != 1 {
+			t.Fatalf("%v: %s", err, w.Body)
+		}
+		return resp
+	}
+	if p := preview(); p.Totals["drivers"] != 0 || p.Totals["feature_updates"] != 0 || p.Endpoints[0].Pending != 3 {
+		t.Fatalf("no list asks for either kind: %+v", p)
+	}
+	id := idgen.New("ppl-")
+	if err := st.UpsertPatchPolicy(ctx, store.PatchPolicy{ID: id, Name: id, Kind: "allow", Enabled: true, GroupIDs: []string{},
+		Rules: patchpolicy.Rules{Drivers: true, FeatureTargetVersion: "25H2"}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeletePatchPolicy(context.Background(), id) })
+	if p := preview(); p.Totals["drivers"] != 1 || p.Totals["feature_updates"] != 1 || p.Endpoints[0].Drivers != 1 || p.Endpoints[0].FeatureUpdates != 1 {
+		t.Fatalf("a list asks for both: %+v", p)
 	}
 }

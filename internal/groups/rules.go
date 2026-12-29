@@ -239,8 +239,32 @@ func Fields() []FieldSpec {
 	}
 }
 
+// SBOMSensor is the prefix of the software component fields. Only a question
+// (Interact, and the reports, exports and dashboards that ask a saved one)
+// may use them: an endpoint has thousands of components, which are read for
+// the question that wants them and not for every group, access check and
+// policy that goes through the fleet.
+const SBOMSensor = "sbom"
+
+// SBOMFields are the fields a question has besides Fields.
+func SBOMFields() []FieldSpec {
+	return []FieldSpec{
+		{Field: "sbom.name", Label: "Software component name", Kind: "string", Ops: stringOps, Hint: "libraries and applications found by the software inventory scan, e.g. log4j-core"},
+		{Field: "sbom.version", Label: "Software component version", Kind: "string", Ops: stringOps},
+		{Field: "sbom.ecosystem", Label: "Software component ecosystem", Kind: "string", Ops: stringOps, Hint: "npm, PyPI, Maven, Go, …"},
+		{Field: "sbom.license", Label: "Software component license", Kind: "string", Ops: stringOps, Hint: "as the component declares it, e.g. MIT; often empty"},
+		{Field: "sbom.count", Label: "Software component count", Kind: "number", Ops: numberOps},
+	}
+}
+
 // Validate reports why a rule can't be evaluated, or nil if it's fine.
-func (r Rule) Validate() error {
+func (r Rule) Validate() error { return r.validate(false) }
+
+// ValidateQuestion is Validate for a question's rule, which may also use the
+// software component fields.
+func (r Rule) ValidateQuestion() error { return r.validate(true) }
+
+func (r Rule) validate(question bool) error {
 	if r.Field == "" {
 		return fmt.Errorf("rule needs a field")
 	}
@@ -252,7 +276,9 @@ func (r Rule) Validate() error {
 			if key == "" {
 				return fmt.Errorf("field %q needs an attribute name after attr.", r.Field)
 			}
-		} else if !knownSensors[sensor] && !regexp.MustCompile(`^custom_csn-[A-Za-z0-9-]+$`).MatchString(sensor) {
+		} else if sensor == SBOMSensor && !question {
+			return fmt.Errorf("%q can only be used in a question, not in a group or policy rule", r.Field)
+		} else if sensor != SBOMSensor && !knownSensors[sensor] && !regexp.MustCompile(`^custom_csn-[A-Za-z0-9-]+$`).MatchString(sensor) {
 			return fmt.Errorf("unknown sensor %q in field %q", sensor, r.Field)
 		} else if key == "" {
 			return fmt.Errorf("field %q needs a property after the sensor name", r.Field)
@@ -271,7 +297,7 @@ func (r Rule) Validate() error {
 			if child.Op == "same_row" || !strings.HasPrefix(child.Field, sensor+".") || strings.HasSuffix(child.Field, ".count") || strings.Contains(child.Field, "._") {
 				return fmt.Errorf("same_row conditions must use ordinary fields from one sensor")
 			}
-			if err := child.Validate(); err != nil {
+			if err := child.validate(question); err != nil {
 				return err
 			}
 		}

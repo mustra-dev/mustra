@@ -600,3 +600,22 @@ func TestOpenAPISchemasAdmitEncodedValues(t *testing.T) {
 	}
 	check("DefaultUserPreferences", reflect.TypeOf(prefs), prefs)
 }
+
+// Every tag says what its routes are about, and no description outlives its
+// routes.
+func TestOpenAPITagsAreDescribed(t *testing.T) {
+	s := &Server{logger: slog.Default()}
+	s.routes()
+	used := map[string]bool{}
+	for _, tag := range s.openAPISpec()["tags"].([]map[string]string) {
+		used[tag["name"]] = true
+		if tag["description"] == "" {
+			t.Errorf("tag %q has no description; add it to tagDescriptions", tag["name"])
+		}
+	}
+	for name := range tagDescriptions {
+		if !used[name] {
+			t.Errorf("tagDescriptions has %q, which no route uses", name)
+		}
+	}
+}

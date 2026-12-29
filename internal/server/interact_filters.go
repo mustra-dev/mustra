@@ -66,7 +66,7 @@ func splitGetFilter(item string) (string, []groups.Rule, error) {
 			value = value[1 : len(value)-1]
 		}
 		rule := groups.Rule{Field: field, Op: op, Value: value}
-		if err := rule.Validate(); err != nil {
+		if err := rule.ValidateQuestion(); err != nil {
 			return "", nil, fmt.Errorf("%q: %w", item, err)
 		}
 		rules = append(rules, rule)

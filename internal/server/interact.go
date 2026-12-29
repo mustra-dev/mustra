@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -101,13 +103,13 @@ func (s *Server) handleAskQuestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, rule := range leaves {
-		if err := rule.Validate(); err != nil {
+		if err := rule.ValidateQuestion(); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 	}
 
-	devices, _, err := s.devicesForMatching(r.Context())
+	devices, err := s.devicesForQuestion(r.Context(), req.Get, req.Where, req.RecordSensor)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -137,6 +139,61 @@ func (s *Server) handleAskQuestion(w http.ResponseWriter, r *http.Request) {
 		s.logger.Warn("record question history failed", "error", err)
 	}
 	writeJSONResponse(w, result)
+}
+
+// questionFields is what a question may get and filter on.
+func (s *Server) questionFields(ctx context.Context) ([]groups.FieldSpec, error) {
+	fields, err := s.sensorFields(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(fields, groups.SBOMFields()...), nil
+}
+
+// devicesForQuestion is devicesForMatching for a question, with the software
+// components when it asks about them. The rows are shared between endpoints
+// and must not be changed.
+func (s *Server) devicesForQuestion(ctx context.Context, get []string, where []groups.Rule, record string) ([]groups.Device, error) {
+	devices, _, err := s.devicesForMatching(ctx)
+	if err != nil {
+		return nil, err
+	}
+	leaves, err := groups.ExpandGroups(where)
+	if err != nil {
+		return nil, err
+	}
+	asks := func(field string) bool { return strings.Contains(field, groups.SBOMSensor+".") }
+	if record != groups.SBOMSensor && !slices.ContainsFunc(get, asks) &&
+		!slices.ContainsFunc(leaves, func(r groups.Rule) bool { return asks(r.Field) }) {
+		return devices, nil
+	}
+	components, byAgent, err := s.store.SBOMByAgent(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// One row per component for the whole fleet: endpoints share most of
+	// theirs, and a copy each would be thousands of maps per endpoint.
+	rows := make(map[int64]map[string]any, len(components))
+	for id, c := range components {
+		rows[id] = map[string]any{"name": c.Name, "version": c.Version, "ecosystem": c.Ecosystem, "license": c.License}
+	}
+	for i := range devices {
+		ids, scanned := byAgent[devices[i].AgentID]
+		if !scanned {
+			continue // never scanned: "no result", not "has none"
+		}
+		found := make([]map[string]any, 0, len(ids))
+		for _, id := range ids {
+			if row := rows[id]; row != nil {
+				found = append(found, row)
+			}
+		}
+		if devices[i].Sensors == nil {
+			devices[i].Sensors = map[string][]map[string]any{}
+		}
+		devices[i].Sensors[groups.SBOMSensor] = found
+	}
+	return devices, nil
 }
 
 // answerQuestion is the whole evaluation, kept free of HTTP and storage so
@@ -341,7 +398,7 @@ func (s *Server) handleListSavedQuestions(w http.ResponseWriter, r *http.Request
 		}
 	}
 	saved = kept
-	fields, err := s.sensorFields(r.Context())
+	fields, err := s.questionFields(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return

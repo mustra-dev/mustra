@@ -975,7 +975,7 @@ function fmtDuration(ms) {
 const SENSOR_COLUMNS = {
   installed_apps: [["name", "Name"], ["version", "Version"], ["publisher", "Publisher"]],
   services: [["name", "Name"], ["display_name", "Display name"], ["status", "Status"], ["start_type", "Start type"]],
-  patches: [["name", "Patch"], ["current_version", "Installed"], ["new_version", "Available"], ["severity", "Severity"]],
+  patches: [["name", "Patch"], ["kind", "Kind"], ["current_version", "Installed"], ["new_version", "Available"], ["severity", "Severity"]],
   disks: [["mountpoint", "Mount point"], ["device", "Device"], ["fstype", "Filesystem"], ["total_gb", "Size (GB)"], ["free_gb", "Free (GB)"], ["used_percent", "Used %"]],
   network: [["name", "Interface"], ["mac", "MAC"], ["addresses", "Addresses"], ["mtu", "MTU"], ["up", "Up"]],
   users: [["user", "User"], ["terminal", "Terminal"], ["host", "From"], ["started", "Since"]],
@@ -1042,6 +1042,14 @@ async function renderDirectory(el) {
       On Windows the agent reads Active Directory as the computer account, so this needs no credentials.</p>`;
 }
 
+// What a pending update is: a driver and a feature update install only
+// where a patch list asks for them, a hotpatch needs no restart.
+function patchKindLabel(p) {
+  if (p.category === "driver") return ["Driver", p.driver && (p.driver.class || p.driver.manufacturer || p.driver.provider)].filter(Boolean).join(" · ");
+  if (p.category === "feature") return `Feature update${p.target_version ? " → " + p.target_version : ""}`;
+  return p.hotpatch ? "Hotpatch" : "Update";
+}
+
 async function renderSensorTab(el, kind) {
   let payload;
   try {
@@ -1058,8 +1066,11 @@ async function renderSensorTab(el, kind) {
   }
 
   const rows = payload.data || [];
+  if (kind === "patches") rows.forEach(r => { r.kind = patchKindLabel(r); });
   const collected = payload.collected_at ? fmtAgo(payload.collected_at) : null;
-  const cols = SENSOR_COLUMNS[kind] || [];
+  // Only Windows agents tell the kinds apart; elsewhere the column would
+  // say "update" on every row.
+  const cols = (SENSOR_COLUMNS[kind] || []).filter(c => c[0] !== "kind" || rows.some(r => r.kind !== "Update"));
   if (rows.length === 0) {
     el.innerHTML = `<div class="empty">nothing reported${collected ? " as of " + escapeHtml(collected) : ""}</div>`;
     return;

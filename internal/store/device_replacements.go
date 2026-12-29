@@ -80,7 +80,9 @@ type DeviceReplacementOptionResult struct {
 	Name string `json:"name,omitempty"`
 	// Status is pending, done, kept (the new endpoint had it already),
 	// nothing (the old endpoint had none), skipped (the job did not
-	// complete), refused (outside the requester's rights) or failed.
+	// complete), refused (outside the requester's rights), waiting (the old
+	// endpoint was still online and is retired once it has been offline for
+	// 24 hours) or failed.
 	Status string `json:"status"`
 	Detail string `json:"detail,omitempty"`
 }
@@ -227,6 +229,17 @@ func (s *Store) SetDeviceReplacementOptionResults(ctx context.Context, id string
 	return err
 }
 
+// SetFinishedReplacementOptionResults stores what became of an old endpoint
+// that was still online when its job finished.
+func (s *Store) SetFinishedReplacementOptionResults(ctx context.Context, id string, results []DeviceReplacementOptionResult) error {
+	raw, err := marshalList(results)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `UPDATE device_replacements SET option_results = $2 WHERE id = $1 AND finished_at IS NOT NULL`, id, raw)
+	return err
+}
+
 // GetDeviceReplacement returns one job, or nil.
 func (s *Store) GetDeviceReplacement(ctx context.Context, id string) (*DeviceReplacement, error) {
 	d, err := scanDeviceReplacement(s.pool.QueryRow(ctx, `SELECT `+deviceReplacementColumns+` FROM device_replacements WHERE id = $1`, id))
@@ -242,8 +255,17 @@ func (s *Store) ListDeviceReplacements(ctx context.Context, limit int, unfinishe
 	if limit <= 0 {
 		limit = 200
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+deviceReplacementColumns+` FROM device_replacements
-WHERE ($2 = false OR finished_at IS NULL) ORDER BY created_at DESC LIMIT $1`, limit, unfinished)
+	return s.queryDeviceReplacements(ctx, `WHERE ($2 = false OR finished_at IS NULL) ORDER BY created_at DESC LIMIT $1`, limit, unfinished)
+}
+
+// DeviceReplacementsAwaitingRetire lists the finished jobs whose old
+// endpoint was still online and is to be retired once it is not.
+func (s *Store) DeviceReplacementsAwaitingRetire(ctx context.Context) ([]DeviceReplacement, error) {
+	return s.queryDeviceReplacements(ctx, `WHERE finished_at IS NOT NULL AND option_results @> '[{"kind": "retire", "status": "waiting"}]' ORDER BY created_at`)
+}
+
+func (s *Store) queryDeviceReplacements(ctx context.Context, where string, args ...any) ([]DeviceReplacement, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+deviceReplacementColumns+` FROM device_replacements `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list device replacements: %w", err)
 	}

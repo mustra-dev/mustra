@@ -49,6 +49,7 @@ const (
 	sourceEnforce    exportSource = "enforce"
 	sourcePatches    exportSource = "patches"
 	sourcePlaybooks  exportSource = "playbooks"
+	sourceComponents exportSource = "components"
 )
 
 // What an export may be saved with: exactly what runExport, formatRows and
@@ -56,7 +57,7 @@ const (
 var (
 	exportSources = map[exportSource]bool{sourceQuestion: true, sourceDeployments: true, sourceFindings: true,
 		sourceHistory: true, sourceEndpoints: true, sourceCompliance: true, sourceEnforce: true,
-		sourcePatches: true, sourcePlaybooks: true}
+		sourcePatches: true, sourcePlaybooks: true, sourceComponents: true}
 	exportFormats      = map[string]bool{"json": true, "ndjson": true, "csv": true, "cef": true, "syslog": true}
 	exportDestinations = map[string]bool{"webhook": true, "file": true, "syslog": true}
 )
@@ -106,12 +107,12 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 		if err != nil || saved == nil {
 			return nil, nil, fmt.Errorf("saved query not found")
 		}
-		devices, _, err := s.devicesForMatching(ctx)
+		var where []groups.Rule
+		_ = json.Unmarshal(saved.Where, &where)
+		devices, err := s.devicesForQuestion(ctx, saved.Get, where, saved.RecordSensor)
 		if err != nil {
 			return nil, nil, err
 		}
-		var where []groups.Rule
-		_ = json.Unmarshal(saved.Where, &where)
 		result := answerQuestion(devices, questionRequest{
 			Get: saved.Get, Where: where, MatchAll: saved.MatchAll, Text: saved.Name, RecordSensor: saved.RecordSensor,
 		})
@@ -284,10 +285,38 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 		}
 		return rows, cursor, nil
 
+	case sourceComponents:
+		// One row per component version, not per place it is installed in:
+		// the fleet's places run to millions.
+		found, err := s.store.SearchSBOMComponents(ctx, store.SBOMSearch{Limit: maxComponentRows})
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(found) == maxComponentRows {
+			// Cutting it off would answer "do we have it" with a wrong no.
+			return nil, nil, fmt.Errorf("the fleet has over %d software components, too many for one list; ask a saved query about the ones you need", maxComponentRows-1)
+		}
+		vulnerable, err := s.store.SBOMVulnerableComponents(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		rows := make([]map[string]any, 0, len(found))
+		for _, c := range found {
+			rows = append(rows, map[string]any{
+				"name": c.Name, "version": c.Version, "ecosystem": c.Ecosystem, "license": c.License, "purl": c.PURL,
+				"endpoints": c.Endpoints, "places": c.Places,
+				"vulnerabilities": vulnerable[c.Ecosystem+"\x00"+c.Name+"\x00"+c.Version],
+			})
+		}
+		return rows, nil, nil
+
 	default:
 		return nil, nil, fmt.Errorf("unknown export source %q", cfg.Source)
 	}
 }
+
+// maxComponentRows bounds the components source; reaching it is an error.
+const maxComponentRows = 200_001
 
 // exportCursorOverlap is how far behind its newest row a cursor still
 // looks for rows it has not sent. A row's start is stamped when its insert

@@ -6,6 +6,25 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+### Added
+- **Play a remote session's recording in the console.** Access → Sessions → Remote desktop has a
+  Play button beside the download, with pause and seeking. Playing one is audited like a download.
+- **Ask questions about software components.** Interact has `sbom.name`, `sbom.version`,
+  `sbom.ecosystem`, `sbom.license` and `sbom.count`, from the software inventory scan; they also
+  work in reports, dashboards and exports that use a saved question, and for AI clients. They
+  cannot be used in the rules of a computer group.
+- **Software components as a source** for reports, dashboards and exports: every component
+  version, its license, how many endpoints have it and its open vulnerabilities.
+- **The deploy preview says how many drivers and Windows feature updates** a run would install
+  (`drivers` and `feature_updates` in `POST /api/patches/deploy/preview`), and the endpoint
+  page's Patches tab shows what kind of update each one is.
+- Every group of routes in the API reference has a description.
+
+### Changed
+- **A replaced endpoint that is still online is retired later**, once it has been offline for 24
+  hours, instead of being retired at once and coming back at its next report. The replacement's
+  report says that it is waiting. An endpoint still in use after 30 days stays managed.
+
 ## 1.11.0 — 2026-12-29
 
 Server 1.11.0; agents stay on 1.8.0 and do not need an upgrade. The server updates its database

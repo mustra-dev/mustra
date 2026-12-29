@@ -165,6 +165,44 @@ FROM agent_sbom_components a JOIN sbom_components c ON c.id = a.component_id`
 	return scanSBOMRows(rows)
 }
 
+// SBOMByAgent returns the fleet's component identities by ID, and which of
+// them each scanned endpoint has. An endpoint that was never scanned is
+// missing; one whose scan found nothing has an empty list.
+func (s *Store) SBOMByAgent(ctx context.Context) (map[int64]SBOMComponentRow, map[string][]int64, error) {
+	rows, err := s.pool.Query(ctx, `SELECT s.agent_id, COALESCE(array_agg(DISTINCT a.component_id) FILTER (WHERE a.component_id IS NOT NULL), '{}')
+FROM sbom_scans s LEFT JOIN agent_sbom_components a ON a.agent_id = s.agent_id GROUP BY s.agent_id`)
+	if err != nil {
+		return nil, nil, fmt.Errorf("sbom by agent: %w", err)
+	}
+	defer rows.Close()
+	byAgent := map[string][]int64{}
+	for rows.Next() {
+		var id string
+		var ids []int64
+		if err := rows.Scan(&id, &ids); err != nil {
+			return nil, nil, fmt.Errorf("scan sbom by agent: %w", err)
+		}
+		byAgent[id] = ids
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	comps, err := s.pool.Query(ctx, `SELECT id, ecosystem, name, version, license FROM sbom_components`)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list sbom components: %w", err)
+	}
+	defer comps.Close()
+	components := map[int64]SBOMComponentRow{}
+	for comps.Next() {
+		var c SBOMComponentRow
+		if err := comps.Scan(&c.ComponentID, &c.Ecosystem, &c.Name, &c.Version, &c.License); err != nil {
+			return nil, nil, fmt.Errorf("scan sbom component: %w", err)
+		}
+		components[c.ComponentID] = c
+	}
+	return components, byAgent, comps.Err()
+}
+
 // ListSBOMForVulnScan returns the components the vulnerability scan looks
 // up: everything not installed by the operating system.
 func (s *Store) ListSBOMForVulnScan(ctx context.Context) ([]SBOMComponentRow, error) {

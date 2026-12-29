@@ -29,7 +29,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Run a live scan on real Windows and macOS endpoints (default roots, background priority, the network-drive check); only Linux was exercised end to end.
 - [ ] Recognise distribution-managed copies on macOS and Windows the way `/usr` is on Linux, so vendor-bundled runtimes are not matched upstream.
 - [ ] Report a component's upgrade advice per owner (which application to update to which version), not only the fixed library version.
-- [ ] Include SBOM components in Reports sources and in Interact questions.
 
 ## AI clients (MCP)
 
@@ -61,7 +60,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Device replacement
 
 - [ ] Match products to packages across operating systems by vendor and name when replacing a Windows laptop with a Mac (or back): today a package matches only through a variant for the old endpoint's OS.
-- [ ] Retire an old endpoint that is still online when its job completes once it has gone offline: today it returns to management at its next report, and the job says so.
 
 ## Sensor examples
 
@@ -106,7 +104,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Shadowing from the browser. Guacamole's RDP cannot shadow; a built-in viewer would need the agent to capture and relay the screen, with the consent prompt in the Self Service window and the tray. The command-line route shipped first because Windows already has the consent prompt.
 - [ ] Run the Windows and macOS halves of temporary accounts on real machines: they are cross-compiled and reviewed, but only the Linux half (`MUSTRA_LIVE_JIT=1`) and the Guacamole SSH path have run for real.
-- [ ] Play a recording in the console instead of only downloading the `.guac` file (guacamole-common-js's SessionRecording player).
 - [ ] Domain controllers: a temporary member of a scoped AD group, since a DC has no local accounts to create.
 - [ ] Attended screen sharing in the agent (the signed-in user approves, input lock, clipboard, file transfer), so a session does not have to be an RDP login that signs the user out.
 - [ ] macOS through Fleet: push the PPPC profile (Accessibility) and send `EnableRemoteDesktop` from Mustra's Fleet integration, so Screen Sharing needs no hands on the Mac. Apple doesn't let MDM grant Screen Recording to a third-party app silently.
@@ -115,7 +112,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Type the rows still built as maps inside typed responses: fields such as the jobs of `GET /api/deploy/jobs`, the plans of `POST /api/deploy/preview` and the rows of a dashboard panel are `[]map[string]any` or `map[string]any`.
 - [ ] Check the spec against the official OAS 3.2 JSON Schema in CI. validated it by hand (Python `jsonschema` with `schema-base/2026-08-30` and the 3.2 dialect); `TestOpenAPIIsStructurallyValid` covers only the rules it spells out. CI would need the schemas vendored and a draft 2020-12 validator.
-- [ ] Tag descriptions. The 81 tags come from path segments and have no `description` (Redocly's `tag-description` warning); 3.2's tag `summary` and `parent` could also nest the admin tags.
+- [ ] Nest the admin tags with OpenAPI 3.2's tag `parent`.
 
 ## Windows
 
@@ -130,7 +127,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Choose drivers per device or hardware ID, and roll a driver back (`pnputil`), rather than only by name pattern.
 - [ ] Report a feature update's compatibility holds (safeguard holds) and setup's own result codes when it fails.
 - [ ] Read hotpatch enrolment from a documented source if Microsoft publishes one; the agent reads the PolicyManager registry location of `Update/AllowRebootlessUpdates`, which is not documented as an interface.
-- [ ] Show drivers and feature updates in the deploy preview (how many each run would install), and on the endpoint page.
 
 ## Patch health checks
 
@@ -170,7 +166,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Crash and service-restart counts as metrics. Agents report no crash events (Windows Error Reporting, systemd-coredump, macOS diagnostic reports) and only the services' state now, not how often they restarted; both need agent collection and a sensor catalog entry.
 - [ ] Time-of-day baselines, so a workstation idle at night and busy by day has a band per part of the day rather than one wide band for both.
-- [ ] Open anomalies on the endpoint page, and in the triage queue once it exists (link by `/anomalies?id=`).
+- [ ] Open anomalies in the triage queue (link by `/anomalies?id=`).
 - [ ] Use Telemetry's node_exporter series as a source where it is turned on (load, network, pressure stall), without making anomaly detection depend on it.
 
 ## SaaS Experience

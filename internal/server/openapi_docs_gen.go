@@ -2089,7 +2089,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.patchPreviewEndpoint": {
 		Doc: "patchPreviewEndpoint is an entry of what POST /api/patches/deploy/preview answers.",
 		Fields: map[string]string{
-			"Only": "Only lists the pending updates the run would install when the request names only_packages; empty there means nothing to install.",
+			"Drivers":        "Drivers and FeatureUpdates are how many of the updates the run would install are Windows drivers and Windows feature updates.",
+			"FeatureUpdates": "Drivers and FeatureUpdates are how many of the updates the run would install are Windows drivers and Windows feature updates.",
+			"Only":           "Only lists the pending updates the run would install when the request names only_packages; empty there means nothing to install.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.patchRescanResponse": {
@@ -3643,7 +3645,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Kind":   "Kind is group, attribute, request, lifecycle_state or retire.",
 			"Name":   "Name is the group, attribute or package, or the state set.",
-			"Status": "Status is pending, done, kept (the new endpoint had it already), nothing (the old endpoint had none), skipped (the job did not complete), refused (outside the requester's rights) or failed.",
+			"Status": "Status is pending, done, kept (the new endpoint had it already), nothing (the old endpoint had none), skipped (the job did not complete), refused (outside the requester's rights), waiting (the old endpoint was still online and is retired once it has been offline for 24 hours) or failed.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.DeviceReplacementOptions": {

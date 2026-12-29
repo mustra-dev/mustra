@@ -41,6 +41,22 @@ type patchPlan struct {
 	// without them (patchpolicy.Decision).
 	IncludeDrivers bool
 	FeatureTarget  string
+	// kinds is the category of the allowed updates that have one.
+	kinds map[string]string
+}
+
+// countKinds is how many of the named updates are drivers, and how many
+// feature updates.
+func (p patchPlan) countKinds(names []string) (drivers, features int) {
+	for _, n := range names {
+		switch p.kinds[n] {
+		case proto.PatchCategoryDriver:
+			drivers++
+		case proto.PatchCategoryFeature:
+			features++
+		}
+	}
+	return drivers, features
 }
 
 // pendingPatchesByAgent reads every endpoint's cached patches snapshot
@@ -132,6 +148,12 @@ func (s *Server) planPatches(ctx context.Context, agentIDs []string) (map[string
 			IncludeDrivers: d.IncludeDrivers, FeatureTarget: d.FeatureTarget}
 		for _, p := range d.Allowed {
 			plan.Allowed = append(plan.Allowed, p.Name)
+			if p.Category != "" {
+				if plan.kinds == nil {
+					plan.kinds = map[string]string{}
+				}
+				plan.kinds[p.Name] = p.Category
+			}
 		}
 		out[id] = plan
 	}
@@ -441,6 +463,10 @@ type patchPreviewEndpoint struct {
 	// Only lists the pending updates the run would install when the
 	// request names only_packages; empty there means nothing to install.
 	Only []string `json:"only,omitempty"`
+	// Drivers and FeatureUpdates are how many of the updates the run would
+	// install are Windows drivers and Windows feature updates.
+	Drivers        int `json:"drivers,omitempty"`
+	FeatureUpdates int `json:"feature_updates,omitempty"`
 }
 
 // patchDeployPreviewResponse is what POST /api/patches/deploy/preview
@@ -495,6 +521,7 @@ func (s *Server) handlePatchDeployPreview(w http.ResponseWriter, r *http.Request
 			x.AgentTooOld = true
 			totals["agent_too_old"]++
 		}
+		installs := p.Allowed
 		if req.OnlyPackages != nil {
 			x.Only = onlyPatches(p.Allowed, req.OnlyPackages[a.AgentID])
 			if len(x.Only) > 0 {
@@ -502,7 +529,11 @@ func (s *Server) handlePatchDeployPreview(w http.ResponseWriter, r *http.Request
 			} else {
 				totals["nothing_to_update"]++
 			}
+			installs = x.Only
 		}
+		x.Drivers, x.FeatureUpdates = p.countKinds(installs)
+		totals["drivers"] += x.Drivers
+		totals["feature_updates"] += x.FeatureUpdates
 		totals["pending"] += x.Pending
 		totals["allowed"] += x.Allowed
 		totals["blocked"] += x.Blocked

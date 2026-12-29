@@ -313,3 +313,21 @@ func TestExpandGroups(t *testing.T) {
 		t.Error("Validate should still reject a group rule")
 	}
 }
+
+// Software components are for questions only; a condition inside a same_row
+// rule is held to the same.
+func TestSBOMFieldsAreForQuestions(t *testing.T) {
+	plain := Rule{Field: "sbom.name", Op: OpContains, Value: "log4j"}
+	row := Rule{Field: "sbom._row", Op: "same_row", Value: `[{"field":"sbom.name","op":"equals","value":"log4j-core"},{"field":"sbom.version","op":"starts_with","value":"2.14"}]`}
+	for _, r := range []Rule{plain, row} {
+		if err := r.ValidateQuestion(); err != nil {
+			t.Errorf("a question's %s: %v", r.Field, err)
+		}
+		if err := r.Validate(); err == nil {
+			t.Errorf("a group rule on %s was accepted", r.Field)
+		}
+	}
+	if err := (Rule{Field: "nosuch.name", Op: OpContains, Value: "x"}).ValidateQuestion(); err == nil {
+		t.Error("a question on an unknown sensor was accepted")
+	}
+}

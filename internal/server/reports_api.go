@@ -50,6 +50,7 @@ var reportSourceCatalog = []map[string]string{
 	{"id": "compliance", "label": "Compliance results", "desc": "Every benchmark check result: pass, fail, or unknown, with its severity."},
 	{"id": "enforce", "label": "Enforce standing", "desc": "Every desired-state setting per endpoint, and what mustra did about it."},
 	{"id": "findings", "label": "Vulnerabilities", "desc": "CVE matches per endpoint and package, filtered through the distribution's own verdict."},
+	{"id": "components", "label": "Software components", "desc": "Every library and application version the software inventory scan found, with its license, how many endpoints have it and its open vulnerabilities. Always the whole fleet."},
 	{"id": "deployments", "label": "Deployments", "desc": "Every patch, software and playbook run, with its outcome counts."},
 	{"id": "playbooks", "label": "Playbook runs", "desc": "Each playbook run, its targets and how it ended."},
 	{"id": "question", "label": "A saved query", "desc": "Any query you have saved in Interact, answered fresh at report time."},

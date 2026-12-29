@@ -747,7 +747,10 @@ function renderRemoteSessions() {
   const rec = t => {
     const base = `/api/remote/sessions/${encodeURIComponent(t.id)}/recording`;
     const links = [];
-    if (t.has_screen) links.push(`<a class="tiny" href="${base}?kind=screen">Screen</a>`);
+    if (t.has_screen) {
+      links.push(`<button class="tiny" type="button" data-play="${escapeHtml(t.id)}">Play</button>`);
+      links.push(`<a class="tiny" href="${base}?kind=screen">Download</a>`);
+    }
     if (t.has_typescript) links.push(`<a class="tiny" href="${base}?kind=typescript">Text</a>`);
     return links.join(" ") || (t.recording ? '<span class="hint">not found</span>' : "—");
   };
@@ -758,6 +761,108 @@ function renderRemoteSessions() {
     <td>${jit(t)}</td>
     <td>${t.ended_at ? `<span title="${escapeHtml(fmtTime(t.ended_at))}">${escapeHtml(fmtAgo(t.ended_at))}${t.end_reason ? " · " + escapeHtml(t.end_reason) : ""}</span>` : '<span class="state-pill state-pending">open</span>'}</td>
     <td>${rec(t)}</td></tr>`).join("");
+}
+
+document.getElementById("rs-body").addEventListener("click", e => {
+  const id = e.target.closest("[data-play]")?.dataset.play;
+  const t = id && remoteSessions.find(x => x.id === id);
+  if (t) playRecording(t);
+});
+
+// Guacamole's own player, loaded for the first recording somebody opens
+// (vendor/guacamole-common.LICENSE.txt). The version is in the name, so a
+// cached copy is never an old one.
+let guacamoleLib = null;
+function loadGuacamole() {
+  return guacamoleLib ||= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "/static/vendor/guacamole-common-1.6.0.min.js";
+    s.onload = () => resolve(window.Guacamole);
+    s.onerror = () => { guacamoleLib = null; reject(new Error("the player could not be loaded")); };
+    document.head.appendChild(s);
+  });
+}
+
+const recClock = ms => {
+  const s = Math.floor(ms / 1000), p = n => String(n).padStart(2, "0");
+  return (s >= 3600 ? Math.floor(s / 3600) + ":" : "") + p(Math.floor(s / 60) % 60) + ":" + p(s % 60);
+};
+
+async function playRecording(t) {
+  let wrap;
+  openModal(`${t.hostname || t.agent_id} — ${t.username}, ${fmtTime(t.opened_at)}`, `
+    <div class="rec-screen" id="rec-screen"></div>
+    <p class="hint" id="rec-status" role="status">Loading the recording…</p>
+    <div class="rec-controls" id="rec-controls" hidden>
+      <button type="button" id="rec-toggle">Play</button>
+      <input type="range" id="rec-seek" min="0" max="0" step="100" value="0" aria-label="Position in the recording">
+      <span class="rec-time" id="rec-time"></span>
+    </div>`, w => { wrap = w; });
+  wrap.querySelector(".modal").classList.add("rec-modal");
+  const at = id => wrap.querySelector("#" + id);
+  const say = text => { at("rec-status").textContent = text; at("rec-status").hidden = !text; };
+  const gone = () => !wrap.isConnected;
+  try {
+    const [Guacamole, r] = await Promise.all([loadGuacamole(), fetch(`/api/remote/sessions/${encodeURIComponent(t.id)}/recording?kind=screen`)]);
+    if (!r.ok) throw new Error(await r.text());
+    const blob = await r.blob();
+    if (gone()) return;
+    const rec = new Guacamole.SessionRecording(blob, 250);
+    const display = rec.getDisplay(), screen = at("rec-screen"), seek = at("rec-seek"), toggle = at("rec-toggle");
+    screen.appendChild(display.getElement());
+    // Shrunk to fit beside the dialog's title and controls (about 230 px),
+    // never enlarged: a small terminal stays sharp.
+    const fit = () => {
+      if (gone()) { window.removeEventListener("resize", fit); return; }
+      const w = display.getWidth(), h = display.getHeight();
+      if (w && h) display.scale(Math.min(1, screen.clientWidth / w, Math.max(160, window.innerHeight - 230) / h));
+    };
+    display.onresize = fit;
+    window.addEventListener("resize", fit);
+    let dragging = false, ended = false;
+    const show = pos => {
+      if (!dragging) seek.value = pos;
+      const text = `${recClock(pos)} / ${recClock(rec.getDuration())}`;
+      at("rec-time").textContent = text;
+      seek.setAttribute("aria-valuetext", text);
+    };
+    const start = () => {
+      if (!ended) { rec.play(); return; }
+      ended = false;
+      rec.seek(0, () => rec.play());
+    };
+    rec.onplay = () => { toggle.textContent = "Pause"; };
+    rec.onpause = () => {
+      ended = rec.getPosition() >= rec.getDuration();
+      toggle.textContent = ended ? "Play again" : "Play";
+    };
+    rec.onseek = pos => {
+      if (gone()) { rec.pause(); return; }
+      show(pos);
+    };
+    rec.onerror = msg => { if (!gone()) say(`This recording could not be played: ${msg}. Download it instead.`); };
+    rec.onprogress = () => {
+      if (gone()) { rec.abort(); return; }
+      seek.max = rec.getDuration();
+      show(rec.getPosition());
+    };
+    rec.onload = () => {
+      if (gone()) return;
+      const length = rec.getDuration();
+      if (!length) { say("This recording is empty: the session ended before anything was drawn."); return; }
+      seek.max = length;
+      say("");
+      at("rec-controls").hidden = false;
+      show(0);
+      toggle.focus();
+      start();
+    };
+    toggle.addEventListener("click", () => rec.isPlaying() ? rec.pause() : start());
+    seek.addEventListener("input", () => { dragging = true; at("rec-time").textContent = `${recClock(+seek.value)} / ${recClock(rec.getDuration())}`; });
+    seek.addEventListener("change", () => { dragging = false; ended = false; rec.seek(+seek.value); });
+  } catch (e) {
+    if (!gone()) say(`This recording could not be played: ${e.message}`);
+  }
 }
 
 async function openTranscript(id) {

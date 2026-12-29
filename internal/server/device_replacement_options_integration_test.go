@@ -226,7 +226,7 @@ func TestReplacementCarriesOver(t *testing.T) {
 	if job.Status != "completed" || len(job.OptionResults) != 7 {
 		t.Fatalf("status %s, results: %s", job.Status, results(job))
 	}
-	for _, want := range []string{"attribute Location=kept", "attribute Owner=done", "lifecycle_state spare=done", "retire ring-" + f.oldID + "=done", "request ringtool " + pkgs["approved"] + "=done"} {
+	for _, want := range []string{"attribute Location=kept", "attribute Owner=done", "lifecycle_state spare=done", "retire ring-" + f.oldID + "=waiting", "request ringtool " + pkgs["approved"] + "=done"} {
 		if !strings.Contains(results(job), want) {
 			t.Errorf("no %q in %s", want, results(job))
 		}
@@ -254,11 +254,11 @@ func TestReplacementCarriesOver(t *testing.T) {
 	if err != nil || len(copied) != 1 || copied[0].DecidedBy != who.Username || copied[0].RequestedBy != "jsmith" || !strings.Contains(copied[0].Reason, "approved by alice") {
 		t.Errorf("copied request: %+v %v", copied, err)
 	}
-	if f.managed(f.oldID) || f.value(f.oldID, "lifecycle_state") != "spare" {
+	if !f.managed(f.oldID) || f.value(f.oldID, "lifecycle_state") != "spare" {
 		t.Errorf("old endpoint: managed %v, state %q", f.managed(f.oldID), f.value(f.oldID, "lifecycle_state"))
 	}
 	if !strings.Contains(job.OptionResults[len(job.OptionResults)-1].Detail, "still online") {
-		t.Errorf("retiring an online endpoint did not say it comes back: %+v", job.OptionResults)
+		t.Errorf("an online endpoint's retirement does not say what it waits for: %+v", job.OptionResults)
 	}
 	if !strings.Contains(replacementReportText(job.DeviceReplacement, ""), "Attribute Owner: done (Jane Smith)") {
 		t.Errorf("report: %s", replacementReportText(job.DeviceReplacement, ""))
@@ -273,7 +273,7 @@ func TestReplacementCarriesOver(t *testing.T) {
 			audited[r.Action]++
 		}
 	}
-	for action, n := range map[string]int{"group.member_add": 1, "asset_attribute.set": 2, "catalog_request.approved": 1, "asset.retire": 1} {
+	for action, n := range map[string]int{"group.member_add": 1, "asset_attribute.set": 2, "catalog_request.approved": 1, "asset.retire": 0} {
 		if audited[action] != n {
 			t.Errorf("%d audit events %s, want %d", audited[action], action, n)
 		}
@@ -368,11 +368,62 @@ func TestReplacementSettlesOldEndpointOnSuccessOnly(t *testing.T) {
 	perms(replacementPerms...)
 	f.s.invalidateAccess()
 	job = f.mustStart(who, options)
-	if done := f.report(job, "succeeded"); done.Status != "completed" || strings.Count(results(done), "=done") != 2 {
+	if done := f.report(job, "succeeded"); done.Status != "completed" || !strings.Contains(results(done), "lifecycle_state retired=done") || !strings.Contains(results(done), "=waiting") {
 		t.Fatalf("completed job: %s %s", done.Status, results(done))
 	}
-	if f.managed(f.oldID) || f.value(f.oldID, "lifecycle_state") != "retired" {
+	if !f.managed(f.oldID) || f.value(f.oldID, "lifecycle_state") != "retired" {
 		t.Fatalf("after success: managed %v, state %q", f.managed(f.oldID), f.value(f.oldID, "lifecycle_state"))
+	}
+
+	// Still online, so it is retired only once it has been silent for a day.
+	f.s.retireWaiting(ctx, time.Now().Add(time.Hour))
+	if got := f.finished(job.ID); !f.managed(f.oldID) || !strings.Contains(results(got), "=waiting") {
+		t.Fatalf("an hour later: managed %v, %s", f.managed(f.oldID), results(got))
+	}
+	f.s.retireWaiting(ctx, time.Now().Add(25*time.Hour))
+	if got := f.finished(job.ID); f.managed(f.oldID) || got.Status != "completed" || strings.Count(results(got), "=done") != 2 {
+		t.Fatalf("a day later: managed %v, %s %s", f.managed(f.oldID), got.Status, results(got))
+	}
+	// It was turned on again: the job is over and does not retire it twice.
+	if err := f.st.SetAgentManaged(ctx, f.oldID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.s.retireWaiting(ctx, time.Now().Add(50*time.Hour))
+	if !f.managed(f.oldID) {
+		t.Fatal("retired a second time")
+	}
+
+	// The right is checked when it happens, a day after the job.
+	job = f.mustStart(who, `"retire_old":true`)
+	f.report(job, "succeeded")
+	perms(auth.PermFleetRead)
+	f.s.invalidateAccess()
+	f.s.retireWaiting(ctx, time.Now().Add(25*time.Hour))
+	if got := f.finished(job.ID); !f.managed(f.oldID) || got.Status != "partial" || !strings.Contains(results(got), "=refused") {
+		t.Fatalf("permission lost while waiting: managed %v, %s %s", f.managed(f.oldID), got.Status, results(got))
+	}
+}
+
+func TestRetireDue(t *testing.T) {
+	finished := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) *time.Time { v := finished.Add(d); return &v }
+	const day = 24 * time.Hour
+	for name, c := range map[string]struct {
+		after        time.Duration
+		heartbeat    *time.Time
+		due, expired bool
+	}{
+		"asleep overnight":            {after: 12 * time.Hour, heartbeat: at(-time.Minute)},
+		"silent a day":                {after: day, heartbeat: at(-time.Minute), due: true},
+		"used for a week, then a day": {after: 8 * day, heartbeat: at(7 * day), due: true},
+		"used today":                  {after: 8 * day, heartbeat: at(8*day - time.Hour)},
+		"still in use after a month":  {after: 31 * day, heartbeat: at(31 * day), expired: true},
+		"silent after a month":        {after: 31 * day, heartbeat: at(29 * day), due: true},
+		"never heard":                 {after: day, due: true},
+	} {
+		if due, expired := retireDue(finished.Add(c.after), finished, c.heartbeat); due != c.due || expired != c.expired {
+			t.Errorf("%s: due %v, expired %v", name, due, expired)
+		}
 	}
 }
 

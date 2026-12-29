@@ -38,6 +38,9 @@ func (s *Server) sensorFields(ctx context.Context) ([]groups.FieldSpec, error) {
 	}
 	return out, nil
 }
+
+// validateCustomFields checks a question's rules and fields. A group's rules
+// have already been through Rule.Validate, which is stricter.
 func (s *Server) validateCustomFields(ctx context.Context, get []string, rules []groups.Rule, record string) error {
 	fields, err := s.sensorFields(ctx)
 	if err != nil {
@@ -49,7 +52,7 @@ func (s *Server) validateCustomFields(ctx context.Context, get []string, rules [
 	}
 	var check func(groups.Rule) error
 	check = func(r groups.Rule) error {
-		if err := r.Validate(); err != nil {
+		if err := r.ValidateQuestion(); err != nil {
 			return err
 		}
 		if r.Op == "same_row" {

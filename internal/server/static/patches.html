@@ -1020,6 +1020,10 @@ async function previewDeploy() {
     if (!resp.ok) { el.textContent = ""; return; }
     const d = await resp.json(); const t = d.totals || {};
     const parts = [`${escapeHtml(d.matched)} online endpoint(s)`, `${escapeHtml(t.pending || 0)} pending`, `${escapeHtml(t.allowed || 0)} permitted by patch lists`];
+    // A feature update is a long install with a restart, and a driver can
+    // take a device down: neither should hide inside the total.
+    if (t.drivers) parts.push(`including ${escapeHtml(t.drivers)} driver${t.drivers === 1 ? "" : "s"}`);
+    if (t.feature_updates) parts.push(`<b>including ${escapeHtml(t.feature_updates)} Windows feature update${t.feature_updates === 1 ? "" : "s"}</b>`);
     if (t.blocked) parts.push(`${escapeHtml(t.blocked)} blocked`);
     if (t.waiting) parts.push(`${escapeHtml(t.waiting)} endpoint(s) will wait for a maintenance window`);
     if (t.agent_too_old) parts.push(`<span class="bad">${escapeHtml(t.agent_too_old)} agent(s) too old to honour patch lists</span>`);

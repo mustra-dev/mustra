@@ -5557,10 +5557,10 @@ var respExamples = map[string]string{
 	"POST /api/patches/deploy/preview": `{
 		"endpoints": [
 			{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "pending": 2, "allowed": 1, "blocked": 1},
-			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "pending": 1, "allowed": 1, "blocked": 0, "waiting": "Waiting for maintenance window Weeknights; next opens Tue 2026-10-20 22:00 UTC"}
+			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "pending": 1, "allowed": 1, "blocked": 0, "waiting": "Waiting for maintenance window Weeknights; next opens Tue 2026-10-20 22:00 UTC", "drivers": 1}
 		],
 		"matched": 2,
-		"totals": {"pending": 3, "allowed": 2, "blocked": 1, "waiting": 1}
+		"totals": {"pending": 3, "allowed": 2, "blocked": 1, "waiting": 1, "drivers": 1, "feature_updates": 0}
 	}`,
 	"GET /api/patches/deployments": `{
 		"active": [{` + patchRunFields + `, "status": "installing", "outcomes": {"succeeded": 1, "installing": 1}, "kind": "bulk", "category": "patch"}],
