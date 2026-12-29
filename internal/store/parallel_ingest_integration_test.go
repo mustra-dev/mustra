@@ -230,7 +230,7 @@ func TestLateReportsDoNotReplaceNewerOnes(t *testing.T) {
 		}
 		return scan, path
 	}
-	if err := s.MarkRevealDispatched(ctx, rule, agent, "scan-1"); err != nil {
+	if err := s.MarkRevealDispatched(ctx, rule, agent, "scan-1", ""); err != nil {
 		t.Fatal(err)
 	}
 	reveal("scan-2", "/new", newer)

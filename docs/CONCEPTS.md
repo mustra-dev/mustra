@@ -1009,7 +1009,7 @@ created: every group targeting it would break silently. Define them under
 Client Management → Assets; set them per machine on the endpoint's
 Attributes tab.
 
-## Reveal rule sets and pattern pairs
+## Reveal rule sets and pattern groups
 
 A **rule set** is a compliance regime as an operator works in it: a few
 rules aimed at a few computer groups, enabled or disabled as one thing.
@@ -1018,12 +1018,16 @@ names, so the Rules tab never disagrees with it and there is still one
 answer to where a rule runs. Deleting a set disables the rules it turned
 on, because a scan nobody remembers asking for is worse than no scan.
 
-**Pattern pairs** require two of a rule's patterns to match near each other
-in the same file before it reports anything. A sixteen-digit number is a
-coincidence; a sixteen-digit number a hundred characters from an expiry
-date is a card. Distance is measured between the nearest edges of the two
-matches, so order does not matter, and two occurrences of one pattern can
-pair with each other. A rule with no pairs behaves exactly as before.
+**Pattern groups** require two to five of a rule's patterns to match near
+each other in the same file before it reports anything. A sixteen-digit
+number is a coincidence; a sixteen-digit number a hundred characters from
+an expiry date is a card. Distance is counted in characters, from the end of
+the first match to the start of the last, so order does not matter, and only
+matches their validator confirmed count. A rule with no groups reports every
+pattern on its own. An agent before 1.11.0 would ignore groups and report too
+much, so it is not sent the rule and its scan reads *not supported*. **Pattern
+pairs**, which groups replaced, still work in rules that have them: they count
+unconfirmed matches too, and any agent understands them.
 
 mustra does not build an on-endpoint file index. Each scan walks the files
 it is pointed at, which is slower on a rescan than an indexed model
@@ -2005,11 +2009,14 @@ bare run of digits, a word like *card* or *visa* nearby), the Social
 Security Administration's structural rules for SSNs, mod-97 for IBANs. A
 version string with sixteen digits is not a finding.
 
-What comes back is the path, the size, the modification time and a masked
-snippet — `card: **** **** **** 1111` — so an operator can recognise a
+What comes back is the path, the size, the modification time, the file's
+SHA-256 and a masked snippet — `card: **** **** **** 1111` — so an operator can recognise a
 file without the number leaving the machine. The file's contents never do.
-Office documents are read through their XML; binaries and PDFs are skipped
-and counted. Scans are budgeted (200,000 files, fifteen minutes, 5,000
+Office documents are read through their XML, PDFs through a small extractor
+of mustra's own, bounded in time, memory and decompression because a PDF is
+whatever a stranger sent; binaries are skipped and counted. A document whose
+text cannot be read, such as an encrypted PDF or one that is only pictures, is
+counted as not readable and never as clean. Scans are budgeted (200,000 files, fifteen minutes, 5,000
 matches) and yield between files, and the default file set is documents,
 data and configuration rather than source code, which assigns variables
 called `password` all day long.
@@ -2019,6 +2026,18 @@ nothing an operator writes can run in exponential time on an endpoint),
 four templates to start from — PCI, HIPAA/PII, GDPR, Secrets — a Results
 view with CSV export, a Scans view per endpoint, and a **Quick Search**
 that sends one string or expression to chosen endpoints now.
+
+A finding is something to act on. An operator can **label** the file, which
+lasts while its content stays the same; **notify** the signed-in user; move it
+to a **quarantine** folder on its endpoint that only administrators can read,
+and restore it; or **delete** it. These run as root in folders their users
+control, so the endpoint does not trust the path: it opens the file without
+following links, requires a regular file with one name and exactly the content
+that was found, and removes it in a way that cannot hit another file swapped
+into its place in between. Anything unexpected leaves the file alone and is
+reported as a failure. They pass the same gate as every endpoint action
+(management rights, the Reveal action group, approvals), are audited before
+they are sent, and are done only when the endpoint reports it.
 
 ## Impact — who can reach what
 
@@ -2189,8 +2208,11 @@ on their list.
 
 ## Containers — what's behind, and nothing changed for you
 
-The Containers sensor reads the host's Docker or Podman API over its local
-socket, with GET requests only. It takes each container's name, image, state
+The Containers sensor reads the Docker and Podman APIs over their local
+sockets (on Windows, Docker's named pipe), with GET requests only. On Linux that
+includes the engines users run for themselves. Such a socket is under that
+user's control, so the agent connects only to a real socket the user owns,
+bounds what it reads, and labels the containers with the user's name. It takes each container's name, image, state
 and Compose labels. It never reads environment variables, commands or mounts,
 because that is where containers keep their secrets.
 
@@ -2214,6 +2236,13 @@ The endpoint asks rather than the server because it can already reach the
 registries its images came from. It is the one built-in sensor that contacts a
 third party; a client profile or `--no-container-update-checks` stops that and
 keeps the inventory.
+
+Private registries are the exception. For one an operator stored a login for,
+the server asks, and its answer replaces the endpoint's. On the endpoints the
+login would be readable by whoever takes over any one of them. It is sealed in
+the credential vault for that registry's host and sent only there, over https:
+not to a host a redirect names, nor to a sign-in service elsewhere, which is why
+registries built that way are not supported yet.
 
 An endpoint's page has the same list for that endpoint. It tells an endpoint
 with no containers from one that does not report them.

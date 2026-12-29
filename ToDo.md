@@ -14,8 +14,9 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Containers
 
-- [ ] Check private registries using registry logins the operator provides; checks are anonymous today.
-- [ ] Read Docker on Windows through its named pipe, and rootless engines' per-user sockets.
+- [ ] Registries whose sign-in service is on another host than the registry (GitLab's, for one): a stored login is sent only to the registry's own host, so these read "Could not check". It needs a second host the operator names with the login.
+- [ ] Per-user engine sockets on macOS (Docker Desktop without its default socket, Colima, Podman machine).
+- [ ] Run the Windows named-pipe reader against Docker Engine and Docker Desktop on a real machine; it is tested against a pipe of its own only.
 
 ## Software bill of materials
 
@@ -38,9 +39,9 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Reveal
 
 - [ ] An on-endpoint index. Every scan walks the files again; an Index hashes and indexes once and lets a rescan, a hash search and File Evidence all read the same table. It is also what would let a quick search answer in seconds on a large home directory.
-- [ ] Pattern groups: two patterns within N characters of each other (a name next to an SSN) as one rule condition, which is how a false positive rate is actually driven down.
-- [ ] Labels on matched files and an action from a finding (quarantine, delete, notify the owner), so a result is something to do rather than something to read.
-- [ ] PDF text. Everything else people keep numbers in is read.
+- [ ] Text in pictures (OCR), and PDFs that are encrypted or use LZW compression. They are counted as not readable today.
+- [ ] Extended attributes and access lists of a file restored from quarantine. Owner, mode and date come back on Linux and macOS; on Windows a restored file takes its folder's permissions.
+- [ ] Run quarantine, restore and delete on a real macOS and Windows desktop (`endpoint-ui-testing`): only Linux was run end to end.
 
 ## Deploy
 
