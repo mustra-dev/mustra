@@ -4183,3 +4183,17 @@ CREATE TABLE IF NOT EXISTS patch_probes (
 -- How many probes a patch job was sent with. A result without any for them
 -- means they were not checked.
 ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS probes_sent INTEGER NOT NULL DEFAULT 0;
+
+-- Logins to container registries, for the server's own update checks of
+-- private images. One per host: the secret is sealed for that host and sent
+-- nowhere else, endpoints included.
+CREATE TABLE IF NOT EXISTS container_registries (
+    host          TEXT PRIMARY KEY,                 -- as image references name it
+    username      TEXT NOT NULL,
+    secret_cipher BYTEA NOT NULL,
+    images        INTEGER NOT NULL DEFAULT 0,
+    checked_at    TIMESTAMPTZ,
+    error         TEXT NOT NULL DEFAULT '',
+    created_by    TEXT NOT NULL DEFAULT '',
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

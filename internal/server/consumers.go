@@ -106,6 +106,9 @@ func (s *Server) ingestSensorMessage(ctx context.Context, it *ingestItem) error 
 			"sensor", snap.Sensor, "error", err)
 		return errDiscard
 	}
+	if snap.Sensor == proto.SensorContainers {
+		normalized = s.concludeContainers(normalized)
+	}
 	snap.Data = normalized
 	if err := s.recordSnapshot(ctx, snap, it.at); err != nil {
 		if !errors.Is(err, errDiscard) {

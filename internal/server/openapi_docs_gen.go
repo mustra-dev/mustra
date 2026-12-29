@@ -924,6 +924,20 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.confidenceResponse": {
 		Doc: "confidenceResponse is what GET /api/confidence answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.containerRegistriesResponse": {
+		Doc: "containerRegistriesResponse is what GET /api/containers/registries answers.",
+		Fields: map[string]string{
+			"CanChange":       "whether the caller may save and delete",
+			"VaultConfigured": "VaultConfigured is false when the server has no key to store a secret with, so no login can be saved.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.containerRegistryRequest": {
+		Doc: "containerRegistryRequest is the body of POST /api/containers/registries.",
+		Fields: map[string]string{
+			"Host":   "Host is the registry as image names give it, with a port if they have one: registry.example.com:5000, ghcr.io, docker.io.",
+			"Secret": "Secret is a password or, better, a token that can only read. It is stored encrypted and never returned.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.containerRow": {
 		Doc: "containerRow is a container and the endpoint it runs on.",
 		Fields: map[string]string{
@@ -3926,6 +3940,14 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Kind":      "\"dynamic\" | \"static\"",
 			"MatchMode": "\"all\" | \"any\"",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.ContainerRegistry": {
+		Doc: "ContainerRegistry is a stored login to one container registry, without its secret, and how the server's last check with it went.",
+		Fields: map[string]string{
+			"CheckedAt": "CheckedAt is when the server last looked for updates there; null when it has not yet.",
+			"Error":     "Error is why the last check could not answer for some image.",
+			"Images":    "Images is how many different images the endpoints run from it.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.ContentSet": {

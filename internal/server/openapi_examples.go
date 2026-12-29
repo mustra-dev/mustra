@@ -511,6 +511,9 @@ var bodyExamples = map[string]string{
 	// sbom: rescanning reads manifests on disk and runs nothing.
 	"POST /api/sbom/scan": `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"]}`,
 
+	// containers
+	"POST /api/containers/registries": `{"host": "registry.example.com:5000", "username": "mustra-reader", "secret": "<read-only token>"}`,
+
 	// connect
 	"POST /api/connect/exports":     exportConfigExample,
 	"PUT /api/connect/exports/{id}": exportConfigExample,

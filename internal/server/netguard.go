@@ -85,6 +85,14 @@ func blockedAddr(a netip.Addr) bool {
 	return false
 }
 
+// internalAddressError is guardedHTTPClient's refusal to connect to an
+// internal address nobody allowed.
+type internalAddressError struct{ host, ip string }
+
+func (e *internalAddressError) Error() string {
+	return fmt.Sprintf("%s resolves to %s, an internal address; add the host under Administration → Network Allowlists to reach it", e.host, e.ip)
+}
+
 // guardedHTTPClient fetches only from https URLs whose resolved addresses
 // pass the checks above (or whose host is allowlisted).
 func guardedHTTPClient(allowed map[string]bool, timeout time.Duration) *http.Client {
@@ -109,7 +117,7 @@ func guardedHTTPClient(allowed map[string]bool, timeout time.Duration) *http.Cli
 			if !allowed[strings.ToLower(strings.TrimSuffix(host, "."))] {
 				for _, ip := range ips {
 					if blockedAddr(ip) {
-						return nil, fmt.Errorf("%s resolves to %s, an internal address; add the host under Administration → Network Allowlists to reach it", host, ip.Unmap())
+						return nil, &internalAddressError{host: host, ip: ip.Unmap().String()}
 					}
 				}
 			}

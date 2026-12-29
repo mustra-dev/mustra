@@ -201,7 +201,9 @@ func TestRevealFileActions(t *testing.T) {
 
 	// No answer is said to be that, and a late report still counts.
 	f.report(match)
-	f.agents.reply = func(proto.AgentCommand) (proto.AgentCommandResult, error) { return proto.AgentCommandResult{}, errors.New("timeout") }
+	f.agents.reply = func(proto.AgentCommand) (proto.AgentCommandResult, error) {
+		return proto.AgentCommandResult{}, errors.New("timeout")
+	}
 	if w := f.do(f.requester, revealFilesRoute, body("delete", sum)); w.Code != http.StatusGatewayTimeout {
 		t.Errorf("no answer: %d %s", w.Code, w.Body)
 	}

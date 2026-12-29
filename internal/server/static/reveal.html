@@ -349,8 +349,8 @@ function addCustomRow(c = { name: "", regex: "" }) {
 // was unless somebody changes it.
 function addNearRow(g = { patterns: [], within: 200 }, pair = null) {
   const row = document.createElement("div"); row.className = "near-row";
-  const n = Math.max(3, g.patterns.length);
-  row.innerHTML = Array.from({ length: n }, (_, i) => `<select aria-label="Pattern ${escapeHtml(i + 1)}" data-want="${escapeHtml(g.patterns[i] || "")}"></select>`).join("") +
+  const slots = g.patterns.concat("", "", "").slice(0, Math.max(3, g.patterns.length));
+  row.innerHTML = slots.map((p, i) => `<select aria-label="Pattern ${escapeHtml(i + 1)}" data-want="${escapeHtml(p)}"></select>`).join("") +
     `<span>within</span><input type="number" min="1" max="10000" aria-label="Distance in characters" value="${escapeHtml(g.within || 200)}"><span>characters</span>
      <button class="tiny" type="button">remove</button>${pair ? '<small class="hint">Saved before groups existed: unconfirmed matches count too, and any agent can check it. Changing it makes it a group.</small>' : ""}`;
   row.querySelector("button").addEventListener("click", () => row.remove());

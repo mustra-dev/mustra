@@ -200,6 +200,8 @@ type Server struct {
 	// Group membership and action groups, for management rights and the
 	// per-module ceiling; see access.go.
 	access accessCache
+	// registries holds the server's own answers about private images.
+	registries containerRegistries
 	// routeLog is the protected route table as registered, for the route
 	// audit test; see routetable.go.
 	routeLog *routeTable
@@ -411,22 +413,23 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 
 	s := &Server{
-		cfg:       cfg,
-		logger:    logger,
-		store:     st,
-		nc:        nc,
-		js:        js,
-		agentHub:  newHub(),
-		queryMgr:  newQueryManager(nc, logger),
-		auth:      auth.New(ctx, st, nil, cfg.CookieSecure, logger),
-		vault:     v,
-		scim:      scim.New(st, scimToken, logger),
-		live:      &liveConfig{},
-		runs:      newInflight(),
-		debsec:    debsec.NewIndex(),
-		syslog:    &syslogSink{},
-		startedAt: time.Now(),
-		dlTokens:  newDownloadTokens(),
+		cfg:        cfg,
+		logger:     logger,
+		store:      st,
+		nc:         nc,
+		js:         js,
+		agentHub:   newHub(),
+		registries: containerRegistries{kick: make(chan struct{}, 1)},
+		queryMgr:   newQueryManager(nc, logger),
+		auth:       auth.New(ctx, st, nil, cfg.CookieSecure, logger),
+		vault:      v,
+		scim:       scim.New(st, scimToken, logger),
+		live:       &liveConfig{},
+		runs:       newInflight(),
+		debsec:     debsec.NewIndex(),
+		syslog:     &syslogSink{},
+		startedAt:  time.Now(),
+		dlTokens:   newDownloadTokens(),
 		// Buffered by one: a pending request is all the loop needs to know.
 		agentHubKick: make(chan struct{}, 1),
 		vulnKick:     make(chan struct{}, 1),
@@ -616,6 +619,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go s.approvalExpiryLoop(ctx)
 	go s.jumpExpiryLoop(ctx)
 	go s.healthSampleLoop(ctx)
+	go s.containerRegistryLoop(ctx)
 	go s.anomalyLoop(ctx)
 	go s.playbookPauseExpiryLoop(ctx)
 	go s.deviceReplacementLoop(ctx)

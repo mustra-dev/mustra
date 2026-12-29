@@ -2460,6 +2460,15 @@ var respExamples = map[string]string{
 			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "reason": "agent 0.57.40 cannot scan for an SBOM; upgrade it"}
 		]
 	}`,
+	"GET /api/containers/registries": `{
+		"registries": [
+			{"host": "registry.example.com:5000", "username": "mustra-reader", "images": 6, "checked_at": "2026-10-20T08:10:02Z", "created_by": "jdoe", "updated_at": "2026-10-19T14:02:51Z"}
+		],
+		"vault_configured": true,
+		"can_change": true
+	}`,
+	// Checked soon after: checked_at is null until then.
+	"POST /api/containers/registries": `{"host": "registry.example.com:5000", "username": "mustra-reader", "images": 0, "checked_at": null, "created_by": "jdoe", "updated_at": "2026-10-19T14:02:51Z"}`,
 	"GET /api/containers": `{
 		"containers": [
 			{
