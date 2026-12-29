@@ -924,9 +924,15 @@ func (s *Server) recordNetSurveyReport(ctx context.Context, snap proto.SensorSna
 		devs = append(devs, store.NetworkSurveyDevice{Key: surveyDeviceKey(d), MAC: d.MAC, IP: d.IP, DeviceType: classifyDevice(d),
 			Device: raw, AgentID: snap.AgentID, SurveyID: run.SurveyID})
 	}
+	earlier, err := s.store.EarlierNetworkSurveyRuns(ctx, *run)
+	if err != nil {
+		return err
+	}
+	markSurveyBaseline(devs, *run, earlier)
 	if err := s.store.FinishNetworkSurveyRun(ctx, *run, devs, seen); err != nil {
 		return err
 	}
+	s.alertNewSurveyDevices(ctx)
 	s.logger.Info("network survey report", "agent_id", snap.AgentID, "run", run.ID, "status", status, "devices", len(devs), "probes", rep.Probes)
 	return nil
 }

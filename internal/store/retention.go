@@ -33,9 +33,10 @@ func (s *Store) PruneProvisioningInstalls(ctx context.Context, before time.Time)
 // their survey has looked for since and not found: one of its runs that
 // started later ran to its end. A survey that is paused, or whose runs fail,
 // says nothing about its devices, so they stay. Those of a deleted survey go
-// by age alone, as nothing will look for them again.
+// by age alone, as nothing will look for them again. One somebody labelled or
+// ignored stays: the row is the only place that choice is kept.
 func (s *Store) PruneNetworkSurveyDevices(ctx context.Context, before time.Time) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM network_survey_devices d WHERE d.last_seen < $1
+	tag, err := s.pool.Exec(ctx, `DELETE FROM network_survey_devices d WHERE d.last_seen < $1 AND d.label = '' AND NOT d.ignored
 		AND (NOT EXISTS (SELECT 1 FROM network_surveys n WHERE n.id = d.survey_id)
 			OR EXISTS (SELECT 1 FROM network_survey_runs r WHERE r.survey_id = d.survey_id
 				AND r.status = 'succeeded' AND r.started_at > d.last_seen))`, before)

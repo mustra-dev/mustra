@@ -40,6 +40,15 @@ See how the web apps your people use every day perform in their browsers, scored
 2. A score is 0 to 100: 30% time to first byte, 30% load time (both at the 75th percentile), 30% error rate (5xx responses and failed loads and requests) and 10% script errors per page load. 85 and above is good, 60 to 84 fair, below 60 poor. Fewer than 5 page loads gives no score.
 3. Pick an app for its trend and its endpoints, worst first, to tell an app that is slow for everyone from one that is slow on some machines.
 
+## Get told when a score falls
+
+While monitoring is on, each app's last hour is compared with its own week before, across the fleet and at each site (the site its endpoints were installed with).
+
+1. A score 20 points lower raises a notification and a Guide item. It clears, with another notification, once half of the fall is won back.
+2. When the whole fleet's score fell, you get one alert that names the sites that fell, not one per site.
+3. The hour needs at least 30 page loads from two endpoints; below that nothing is judged.
+4. Change the points and the page loads under **Setup → Monitoring**, or untick **Alert when an app's score falls**.
+
 ## Keep data for longer or shorter
 
 Five-minute data is kept 30 days by default. Change **Keep five-minute data for** under **Setup** (1 to 365 days).

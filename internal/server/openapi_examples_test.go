@@ -34,6 +34,7 @@ var noBodyExample = map[string]string{
 	"PUT /api/wake/settings":           "whether the server itself broadcasts Wake-on-LAN packets",
 	"PUT /api/evidence/settings":       "how long collected evidence is kept, and how much may be stored",
 	"PUT /api/telemetry":               "where every endpoint's metrics go, and how often they are collected",
+	"PUT /api/anomalies/settings":      "how every metric is judged, replaced whole",
 	"PUT /api/saas/settings":           "whether every endpoint's browser measures SaaS apps",
 	"POST /api/admin/branding":         "the console's logo",
 	"POST /api/admin/cert-authorities": "the certificate authorities' accounts",

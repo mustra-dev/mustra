@@ -6,6 +6,26 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+Server only; agents do not need an upgrade. The server updates its database itself on start.
+
+### Added
+- **Label and ignore devices only a network survey found** on Discover, like any other device.
+  They stay listed for as long as they are labelled or ignored.
+- **New-device alerts for those devices too**, under the same setting. The first time a survey
+  looks at a network raises no alerts, and more than five new devices in one report raise one
+  alert that sums them up. Devices already listed when you upgrade are not announced.
+- **Fleet anomaly patterns are announced.** When the same anomaly is open on two or more
+  endpoints, you get a Guide item, a notification to your integrations, and a start for playbook
+  triggers whose source is `Anomalies`. Each pattern is announced once, when it opens. Patterns
+  already open when you upgrade are not announced.
+- **Performance → Anomalies → Settings** tunes how each metric is judged: how wide its normal
+  band is and how long a value must stay outside it. The defaults are unchanged. Also
+  `GET` and `PUT /api/anomalies/settings` (`settings.manage` to change).
+- **Alerts when a SaaS app's score falls**, across the fleet or at one site: a Guide item and a
+  notification when its last hour is 20 points below its week before, and another when it recovers.
+  This is on wherever SaaS monitoring is on. Turn it off, or change the 20 points and the page
+  loads needed, under SaaS Experience → Setup.
+
 ## 1.10.0 — 2026-12-29
 
 Server 1.10.0; agents stay on 1.8.0 and do not need an upgrade. The server adds its new columns

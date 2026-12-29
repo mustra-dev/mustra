@@ -8,6 +8,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -28,6 +29,12 @@ const (
 	discoverEvery        = 5 * time.Minute
 	discoverNameRefresh  = 24 * time.Hour
 	discoverNamesPerPass = 60
+	// discoverNewFor is how long a device counts as new.
+	discoverNewFor = 24 * time.Hour
+	// surveyAlertsMax is how many new devices one survey report announces
+	// one by one. More than that (a protocol was added, a network was
+	// rebuilt) is one alert that sums them up.
+	surveyAlertsMax = 5
 )
 
 func (s *Server) discoverLoop(ctx context.Context) {
@@ -63,6 +70,9 @@ func (s *Server) discoverPass(ctx context.Context) {
 	if err != nil {
 		s.logger.Warn("recording discovered devices failed", "error", err)
 	}
+	// Normally announced as each report arrives; this catches what a restart
+	// in between left behind.
+	s.alertNewSurveyDevices(ctx)
 	s.lookupDeviceNames(ctx)
 	if len(created) == 0 {
 		return
@@ -104,6 +114,54 @@ func (s *Server) alertNewDevices(ctx context.Context, macs []string, managed map
 			Detail: map[string]any{"mac": d.MAC, "ip": d.IP, "vendor": d.Vendor, "seen_by": d.SeenBy}})
 	}
 	_ = s.store.SetNetworkDeviceAlerted(ctx, done)
+}
+
+// alertNewSurveyDevices raises the same alert for devices only a network
+// survey has found, under the same setting and exceptions. Devices found by
+// a survey's first look at a network are its baseline and never reach here
+// (markSurveyBaseline).
+func (s *Server) alertNewSurveyDevices(ctx context.Context) {
+	// Claimed even when alerts are off, so turning them on later does not
+	// announce everything found in the meantime.
+	devs, err := s.store.ClaimNewSurveyDevices(ctx)
+	if err != nil {
+		s.logger.Warn("could not read new survey devices", "error", err)
+		return
+	}
+	if len(devs) == 0 {
+		return
+	}
+	if v, _ := s.store.GetSetting(ctx, settingDiscoverAlerts); v == "off" {
+		return
+	}
+	agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	if err != nil {
+		s.logger.Warn("could not tell managed endpoints from new survey devices", "error", err)
+	}
+	managed, hostnames := managedAddresses(agents)
+	type found struct{ what, body string }
+	var news []found
+	for _, h := range mergeSurveyDevices(nil, devs, hostnames, managed) {
+		if h.Managed || h.Ignored || randomizedMAC(h.MAC) {
+			continue
+		}
+		what := firstNonEmpty(h.Survey.Name, strings.TrimSpace(h.Vendor+" "+h.Survey.Model), h.DeviceType, "unknown device")
+		news = append(news, found{what, strings.Join(nonEmpty(h.IP, h.MAC, h.Vendor, "found by a network survey from "+h.Survey.SurveyedBy), " · ")})
+		s.audit(ctx, auditEvent{Action: "discover.new_device", Actor: "system", Target: firstNonEmpty(h.Survey.Name, h.IP, h.MAC), Severity: "notice",
+			Detail: map[string]any{"mac": h.MAC, "ip": h.IP, "vendor": h.Vendor, "survey_id": h.Survey.SurveyID, "seen_by": h.SeenBy}})
+	}
+	if len(news) > surveyAlertsMax {
+		var names []string
+		for _, n := range news {
+			names = append(names, n.what)
+		}
+		s.notify(ctx, "warning", "Discover", fmt.Sprintf("%d new devices on the network", len(news)),
+			"Found by a network survey: "+safeTruncate(strings.Join(capList(names, 10), ", "), 400), "/discover")
+		return
+	}
+	for _, n := range news {
+		s.notify(ctx, "warning", "Discover", "New device on the network: "+n.what, n.body, "/discover")
+	}
 }
 
 func nonEmpty(v ...string) []string {
@@ -206,7 +264,8 @@ type updateNetworkDeviceRequest struct {
 	Ignored *bool   `json:"ignored"`
 }
 
-// PUT /api/discover/devices/{mac} {"label":"…","ignored":true}
+// PUT /api/discover/devices/{mac} {"label":"…","ignored":true}. The path
+// takes a device's key from GET /api/discover: its MAC, or "ip:<address>".
 func (s *Server) handleUpdateNetworkDevice(w http.ResponseWriter, r *http.Request) {
 	mac := strings.ToLower(r.PathValue("mac"))
 	var body updateNetworkDeviceRequest

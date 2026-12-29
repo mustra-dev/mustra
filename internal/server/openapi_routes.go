@@ -127,6 +127,8 @@ var routeDocs = map[string]routeDoc{
 	}, Resp: listAnomaliesResponse{}, Errors: []int{400, 500}},
 	"GET /api/anomalies/{id}":                 {Resp: anomalyDetailResponse{}, Errors: []int{404, 500}},
 	"POST /api/anomalies/ack":                 {Body: ackAnomaliesRequest{}, Resp: ackAnomaliesResponse{}, Errors: []int{400, 500}},
+	"GET /api/anomalies/settings":             {Resp: anomalySettingsResponse{}, Errors: []int{500}},
+	"PUT /api/anomalies/settings":             {Body: anomalySettingsRequest{}, Resp: anomalySettingsResponse{}, Errors: []int{400, 500}},
 	"GET /api/anomalies/suppressions":         {Resp: listAnomalySuppressionsResponse{}, Errors: []int{500}},
 	"POST /api/anomalies/suppressions":        {Body: createAnomalySuppressionRequest{}, Resp: store.AnomalySuppression{}, Status: 201, Errors: []int{400, 403, 404, 500}},
 	"DELETE /api/anomalies/suppressions/{id}": {Status: 204, Errors: []int{403, 404, 500}},

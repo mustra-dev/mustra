@@ -319,3 +319,47 @@ func TestGroupingAndRanking(t *testing.T) {
 		t.Fatalf("acknowledged group %+v", g[3])
 	}
 }
+
+// Untuned, a metric is judged by the package's constants; tuned, the band
+// and the wait move and nothing else does.
+func TestTuning(t *testing.T) {
+	m, _ := Lookup("cpu")
+	b := Baseline{Median: 20, MAD: 0, Hours: 100}
+	if m.K() != KOpen || m.Sustain() != Sustain || m.Tuned(Tuning{}).Band(b) != m.Band(b) {
+		t.Fatalf("untuned: K %v, sustain %v", m.K(), m.Sustain())
+	}
+	wide := m.Tuned(Tuning{K: 8})
+	if got := wide.Band(b); got.Hi != 50 || got.InnerHi != 42.5 || got.Scale != m.Scale(b) {
+		t.Fatalf("twice the width: %+v", got)
+	}
+	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	hot := func(d time.Duration, v float64) []Sample {
+		var out []Sample
+		for at := now.Add(-d); !at.After(now); at = at.Add(5 * time.Minute) {
+			out = append(out, Sample{At: at, Value: v})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name string
+		t    Tuning
+		d    time.Duration
+		want Action
+	}{
+		{"default", Tuning{}, 3 * time.Hour, Start},
+		{"wider band", Tuning{K: 8}, 3 * time.Hour, None},
+		{"longer wait", Tuning{Sustain: 6 * time.Hour}, 3 * time.Hour, None},
+		{"longer wait, over", Tuning{Sustain: 6 * time.Hour}, 7 * time.Hour, Start},
+		{"default, too short", Tuning{}, time.Hour, None},
+		{"shorter wait", Tuning{Sustain: 30 * time.Minute}, time.Hour, Start},
+	} {
+		if got := Evaluate(m.Tuned(c.t), b, hot(c.d, 45), nil, now); got.Action != c.want {
+			t.Errorf("%s: action %v, want %v", c.name, got.Action, c.want)
+		}
+	}
+	for _, bad := range []Tuning{{K: 1.9}, {K: 12.1}, {Sustain: time.Minute}, {Sustain: 13 * time.Hour}, {K: -4}} {
+		if bad.Valid() {
+			t.Errorf("%+v is accepted", bad)
+		}
+	}
+}

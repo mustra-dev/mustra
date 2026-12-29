@@ -53,6 +53,7 @@
   .seg { display: inline-flex; gap: 4px; }
   .seg button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   .modal-body textarea, .modal-body select, .modal-body input { width: 100%; box-sizing: border-box; }
+  #tune-table input { width: 110px; }
   .pick-list { max-height: 50vh; overflow: auto; }
 </style>
 </head>
@@ -98,6 +99,23 @@
       </div>
     </div>
 
+    <div class="module-section" id="section-settings" hidden>
+      <div class="panel">
+        <div class="panel-header"><h2>How each metric is judged</h2><span class="scan-status" id="tune-status" role="status"></span></div>
+        <p class="hint" id="tune-hint">loading…</p>
+        <div class="table-scroll">
+          <table id="tune-table">
+            <thead><tr><th>Metric</th><th>Band width (± deviations)</th><th>Outside for (hours)</th><th></th></tr></thead>
+            <tbody id="tune-body"><tr><td class="empty" colspan="4">loading…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="actions u-mt-12" id="tune-actions" hidden>
+          <button class="primary" id="tune-save">Save</button>
+          <button id="tune-reset">Use the defaults</button>
+        </div>
+      </div>
+    </div>
+
     </main>
   </div>
 
@@ -119,11 +137,13 @@ document.addEventListener("mustra:user", (e) => {
     { hash: "anomalies", label: "Anomalies" },
     { hash: "history", label: "History" },
     { hash: "suppressions", label: "Suppressions" },
+    { hash: "settings", label: "Settings" },
     { href: "/health", hash: "health", label: "Endpoint Health" },
   ]);
   loadList();
   loadHistory();
   loadSuppressions();
+  loadTuning();
 });
 window.addEventListener("popstate", renderView);
 
@@ -184,7 +204,7 @@ function renderRanked() {
   el.innerHTML = `<div class="panel">
     <div class="panel-header"><h2>Ranked across the fleet</h2><span class="scan-status">${escapeHtml(rows.length)} pattern(s)</span></div>
     <p class="hint">Each endpoint is judged against its own last two weeks: the median of its hourly values, give or take four robust standard deviations.
-      An anomaly opens when a value stays outside that band for ${escapeHtml(Math.round(data.sustain_minutes / 60))} hours and closes an hour after it settles back.
+      An anomaly opens when a value stays outside that band for ${escapeHtml(Math.round(data.sustain_minutes / 60))} hours and closes an hour after it settles back${tunedLabels()}.
       The same metric moving the same way on several endpoints is one row, ranked by severity times the endpoints showing it.
       A new endpoint is learning for its first ${escapeHtml(data.min_hours)} hours and is never anomalous meanwhile.</p>
     <div class="filters">
@@ -208,6 +228,57 @@ function renderRanked() {
   el.querySelectorAll("[data-group]").forEach(b => b.addEventListener("click", ev => { ev.preventDefault(); go({ group: b.dataset.group }); }));
   document.getElementById("an-show-sup").addEventListener("change", loadList);
 }
+
+// The hint above states the defaults; say which metrics no longer follow them.
+function tunedLabels() {
+  const t = data.metrics.filter(m => m.band_width !== 4 || m.sustain_minutes !== data.sustain_minutes).map(m => m.label);
+  return t.length ? ` (${escapeHtml(t.join(", "))}: tuned under Settings)` : "";
+}
+
+let tuning = null;
+async function loadTuning() {
+  const resp = await fetch("/api/anomalies/settings");
+  if (!resp.ok) { document.getElementById("tune-body").innerHTML = `<tr><td class="empty" colspan="4">could not load: ${escapeHtml(await resp.text())}</td></tr>`; return; }
+  tuning = await resp.json();
+  renderTuning();
+}
+function renderTuning() {
+  const t = tuning, edit = can("settings.manage");
+  document.getElementById("tune-hint").textContent = `A wider band or a longer wait means fewer anomalies. The defaults are ${t.default_band_width} deviations and ${t.default_sustain_minutes / 60} hours. ` +
+    `The band can be ${t.min_band_width} to ${t.max_band_width} deviations and the wait ${t.min_sustain_minutes / 60} to ${t.max_sustain_minutes / 60} hours. ` +
+    `Changes apply to every endpoint within five minutes.${edit ? "" : " Changing them needs Manage settings."}`;
+  document.getElementById("tune-body").innerHTML = t.metrics.map(m => {
+    const tuned = m.band_width !== t.default_band_width || m.sustain_minutes !== t.default_sustain_minutes;
+    return `<tr data-metric="${escapeHtml(m.metric)}">
+      <td class="what">${escapeHtml(m.label)}</td>
+      <td><input type="number" data-f="band" aria-label="${escapeHtml(m.label)}: band width in deviations" min="${escapeHtml(t.min_band_width)}" max="${escapeHtml(t.max_band_width)}" step="0.1" value="${escapeHtml(m.band_width)}" ${edit ? "" : "disabled"}></td>
+      <td><input type="number" data-f="sustain" aria-label="${escapeHtml(m.label)}: hours outside the band" min="${escapeHtml(t.min_sustain_minutes / 60)}" max="${escapeHtml(t.max_sustain_minutes / 60)}" step="0.25" value="${escapeHtml(m.sustain_minutes / 60)}" ${edit ? "" : "disabled"}></td>
+      <td class="state">${tuned ? "tuned" : "default"}</td></tr>`;
+  }).join("");
+  document.getElementById("tune-actions").hidden = !edit;
+}
+async function saveTuning(metrics) {
+  const st = document.getElementById("tune-status");
+  st.textContent = "saving…";
+  const resp = await fetch("/api/anomalies/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ metrics }) });
+  if (!resp.ok) { st.textContent = ""; showToast((await resp.text()).trim(), "error"); return; }
+  tuning = await resp.json();
+  st.textContent = "saved";
+  renderTuning();
+  loadList();
+}
+document.getElementById("tune-save").addEventListener("click", () => {
+  const inputs = [...document.querySelectorAll("#tune-body input")];
+  const bad = inputs.find(i => i.value === "" || !i.checkValidity());
+  if (bad) { bad.reportValidity(); if (bad.value === "") showToast("Every metric needs a band width and a wait.", "error"); return; }
+  saveTuning([...document.querySelectorAll("#tune-body tr[data-metric]")].map(tr => ({ metric: tr.dataset.metric,
+    band_width: Number(tr.querySelector("[data-f=band]").value),
+    sustain_minutes: Math.round(Number(tr.querySelector("[data-f=sustain]").value) * 60) })));
+});
+document.getElementById("tune-body").addEventListener("input", () => { document.getElementById("tune-status").textContent = ""; });
+document.getElementById("tune-reset").addEventListener("click", () => {
+  if (confirm("Return every metric to its defaults?")) saveTuning([]);
+});
 
 function crumbs(parts) {
   return `<p class="crumbs"><a href="/anomalies#anomalies" data-home>Anomalies</a>${parts.map(p => p.group

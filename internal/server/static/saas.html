@@ -133,7 +133,16 @@
               <input type="number" id="saas-retention" min="1" max="365"></div>
             <div class="field"><label for="saas-extid">Extension ID (only for a package hosted elsewhere)</label>
               <input id="saas-extid" placeholder="32 letters a–p" maxlength="32" autocomplete="off"></div>
+            <div class="field"><label><input type="checkbox" id="saas-alerts"> Alert when an app's score falls</label></div>
+            <div class="field"><label for="saas-drop">Fallen means this many points lower</label>
+              <input type="number" id="saas-drop" min="5" max="80"></div>
+            <div class="field"><label for="saas-minloads">Page loads needed in the hour</label>
+              <input type="number" id="saas-minloads" min="10" max="100000"></div>
           </div>
+          <p class="hint u-mt-12">
+            Each app's last hour is compared with its own week before, across the fleet and at each site. A fall raises one
+            alert and stays in the Guide until half of it is won back. At least two endpoints must have loaded the app.
+          </p>
           <div class="panel-actions"><button class="primary" id="saas-save">Save</button><span class="sub" id="saas-save-status"></span></div>
         </div>
 
@@ -392,8 +401,10 @@ function renderSetup() {
   const v = settingsView;
   const s = v.settings;
   const en = document.getElementById("saas-enabled"), ret = document.getElementById("saas-retention"), ext = document.getElementById("saas-extid");
+  const al = document.getElementById("saas-alerts"), drop = document.getElementById("saas-drop"), loads = document.getElementById("saas-minloads");
   en.checked = !!s.enabled; ret.value = s.retention_days; ext.value = s.extension_id || "";
-  for (const el of [en, ret, ext, document.getElementById("saas-save"), document.getElementById("saas-crx")]) el.disabled = !canManage;
+  al.checked = s.score_alerts !== false; drop.value = s.score_drop; loads.value = s.min_page_loads;
+  for (const el of [en, ret, ext, al, drop, loads, document.getElementById("saas-save"), document.getElementById("saas-crx")]) el.disabled = !canManage;
   const e = v.extension;
   document.getElementById("saas-ext-info").innerHTML = e ? [
     ["Extension", e.name + " " + e.version], ["Extension ID", e.extension_id], ["SHA-256", e.sha256],
@@ -437,6 +448,9 @@ document.getElementById("saas-save").addEventListener("click", async () => {
     enabled: document.getElementById("saas-enabled").checked,
     retention_days: Number(document.getElementById("saas-retention").value) || 30,
     extension_id: document.getElementById("saas-extid").value.trim(),
+    score_alerts: document.getElementById("saas-alerts").checked,
+    score_drop: Number(document.getElementById("saas-drop").value),
+    min_page_loads: Number(document.getElementById("saas-minloads").value),
   }) });
   if (!r.ok) { status.textContent = (await r.text()).trim(); return; }
   showToast("SaaS monitoring saved: agents pick it up within five minutes", "ok");

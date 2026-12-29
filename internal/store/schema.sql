@@ -3259,6 +3259,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_anomalies_open ON anomalies (agent_id, met
 CREATE INDEX IF NOT EXISTS idx_anomalies_started ON anomalies (started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_anomalies_ended ON anomalies (ended_at) WHERE ended_at IS NOT NULL;
 
+-- The fleet patterns open now (one metric moving one way on several
+-- endpoints), so each is announced once, when it opens. below_since is when
+-- it last became too small to be a pattern; it closes after staying so.
+CREATE TABLE IF NOT EXISTS anomaly_patterns (
+    key         TEXT PRIMARY KEY, -- metric and direction: cpu-high
+    opened_at   TIMESTAMPTZ NOT NULL,
+    below_since TIMESTAMPTZ
+);
+
 -- A suppression hides one metric's anomalies on one computer group (or on
 -- every endpoint when group_id is empty) until it expires or is removed.
 -- Detection carries on underneath: a suppressed anomaly is still recorded,
@@ -3345,6 +3354,20 @@ CREATE TABLE IF NOT EXISTS saas_endpoints (
     agent_id          TEXT PRIMARY KEY REFERENCES agents(agent_id) ON DELETE CASCADE,
     extension_version TEXT NOT NULL DEFAULT '',
     last_report_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Apps whose score has fallen, fleet-wide (site empty) or at one site: one
+-- row while it lasts, so each fall is announced once. usual is the score it
+-- fell from.
+CREATE TABLE IF NOT EXISTS saas_score_alerts (
+    app_id    TEXT NOT NULL REFERENCES saas_apps(id) ON DELETE CASCADE,
+    site      TEXT NOT NULL DEFAULT '',
+    opened_at TIMESTAMPTZ NOT NULL,
+    judged_at TIMESTAMPTZ NOT NULL,
+    usual     INTEGER NOT NULL,
+    score     INTEGER NOT NULL,
+    lowest    INTEGER NOT NULL,
+    PRIMARY KEY (app_id, site)
 );
 
 -- The packaged extension the server hands browsers (one at a time).
@@ -3554,6 +3577,15 @@ CREATE TABLE IF NOT EXISTS network_survey_devices (
     last_seen   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_network_survey_devices_ip ON network_survey_devices (ip);
+ALTER TABLE network_survey_devices ADD COLUMN IF NOT EXISTS label TEXT NOT NULL DEFAULT '';
+ALTER TABLE network_survey_devices ADD COLUMN IF NOT EXISTS ignored BOOLEAN NOT NULL DEFAULT false;
+-- alerted and baseline as in network_devices. Devices recorded before these
+-- columns existed are not news: the columns arrive true for those rows, and
+-- default to false from then on.
+ALTER TABLE network_survey_devices ADD COLUMN IF NOT EXISTS alerted BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE network_survey_devices ALTER COLUMN alerted SET DEFAULT false;
+ALTER TABLE network_survey_devices ADD COLUMN IF NOT EXISTS baseline BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE network_survey_devices ALTER COLUMN baseline SET DEFAULT false;
 
 -- OS provisioning: network boot and reimaging (#95).
 --

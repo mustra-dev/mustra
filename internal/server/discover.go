@@ -54,13 +54,17 @@ type discoveredHost struct {
 	// Surveyed marks a device only a survey found: no neighbour table
 	// lists it.
 	Surveyed bool `json:"surveyed,omitempty"`
+	// Key names the device in PUT /api/discover/devices/{mac}: its MAC, or
+	// "ip:<address>" for one a survey found without learning its MAC. Empty
+	// until the server has recorded the device.
+	Key string `json:"device_id,omitempty"`
 }
 
 func (h *discoveredHost) applyMemory(d store.NetworkDevice) {
-	h.Name, h.Label, h.Ignored = d.Name, d.Label, d.Ignored
+	h.Key, h.Name, h.Label, h.Ignored = d.MAC, d.Name, d.Label, d.Ignored
 	first := d.FirstSeen
 	h.FirstSeen = &first
-	h.New = !d.Baseline && time.Since(first) < 24*time.Hour
+	h.New = !d.Baseline && time.Since(first) < discoverNewFor
 	if h.Absent {
 		h.SeenCount = 0
 	}
