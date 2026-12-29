@@ -160,6 +160,8 @@ func resolveMDMBulk(s *Server, r *http.Request, body []byte) (endpointAction, er
 		case t.Device == nil:
 		case t.Device.AgentID == "":
 			unlinked = true
+			// Counted by an approval policy like any other; see resolveMDMDevice.
+			a.Explicit = append(a.Explicit, t.UDID)
 		default:
 			a.Explicit = append(a.Explicit, t.Device.AgentID)
 		}
@@ -171,6 +173,13 @@ func resolveMDMBulk(s *Server, r *http.Request, body []byte) (endpointAction, er
 		}
 		if scope != nil {
 			return a, httpError{http.StatusForbidden, mdmUnlinkedOutOfScope}
+		}
+		ceiling, err := s.actionCeiling(r.Context(), "mdm")
+		if err != nil {
+			return a, err
+		}
+		if ceiling != nil {
+			return a, httpError{http.StatusForbidden, mdmUnlinkedOutOfGroup}
 		}
 	}
 	return a, nil

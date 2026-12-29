@@ -328,7 +328,10 @@ type mdmParkedResponse struct {
 	Message          string    `json:"message"`
 }
 
-const mdmUnlinkedOutOfScope = "this Mac is not linked to a mustra endpoint, so it is in none of the computer groups your management rights cover"
+const (
+	mdmUnlinkedOutOfScope = "this Mac is not linked to a mustra endpoint, so it is in none of the computer groups your management rights cover"
+	mdmUnlinkedOutOfGroup = "this Mac is not linked to a mustra endpoint, so it is outside the mdm action group"
+)
 
 // resolveMDMDevice is the gate's view of an MDM command: the endpoint the
 // Mac is linked to. A Mac with no mustra agent belongs to no computer
@@ -356,16 +359,20 @@ func resolveMDMDevice(s *Server, r *http.Request, _ []byte) (endpointAction, err
 	}
 	// The gate checks the module's action group by endpoint, and here there
 	// is none to check. Forgetting a record reaches no Mac, so it is exempt.
-	if r.Method != http.MethodDelete {
-		ceiling, err := s.actionCeiling(r.Context(), "mdm")
-		if err != nil {
-			return endpointAction{}, err
-		}
-		if ceiling != nil {
-			return endpointAction{}, httpError{http.StatusForbidden, "this Mac is not linked to a mustra endpoint, so it is outside the mdm action group"}
-		}
+	if r.Method == http.MethodDelete {
+		return endpointAction{Summary: summary}, nil
 	}
-	return endpointAction{Summary: summary}, nil
+	ceiling, err := s.actionCeiling(r.Context(), "mdm")
+	if err != nil {
+		return endpointAction{}, err
+	}
+	if ceiling != nil {
+		return endpointAction{}, httpError{http.StatusForbidden, mdmUnlinkedOutOfGroup}
+	}
+	// In no computer group, but one device to an approval policy that asks
+	// from a number of them on. Named by UDID, which is no agent ID; the
+	// checks that would refuse an unknown ID were made above.
+	return endpointAction{Explicit: []string{dev.UDID}, Summary: summary}, nil
 }
 
 // POST /api/mdm/devices/{id}/commands
