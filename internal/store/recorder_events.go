@@ -35,10 +35,12 @@ type RecorderEvent struct {
 }
 
 func (s *Store) InsertRecorderEvents(ctx context.Context, events []RecorderEvent) error {
-	if len(events) == 0 {
-		return nil
-	}
-	batch := &pgx.Batch{}
+	queue := &pgx.Batch{}
+	queueRecorderEvents(queue, events)
+	return s.sendEvents(ctx, queue)
+}
+
+func queueRecorderEvents(batch *pgx.Batch, events []RecorderEvent) {
 	for _, e := range events {
 		count := e.Count
 		if count <= 0 {
@@ -52,14 +54,6 @@ func (s *Store) InsertRecorderEvents(ctx context.Context, events []RecorderEvent
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
 			e.AgentID, e.Kind, e.At, count, e.PID, e.Process, e.Username, e.Op, e.Summary, fields, e.Source, e.MatchedSignal)
 	}
-	br := s.pool.SendBatch(ctx, batch)
-	defer br.Close()
-	for range events {
-		if _, err := br.Exec(); err != nil {
-			return fmt.Errorf("insert recorder event: %w", err)
-		}
-	}
-	return nil
 }
 
 // ListRecorderEvents returns the newest events of one kind (or all), with
@@ -237,12 +231,15 @@ type SignalFinding struct {
 // fires again is un-acknowledged: the operator said "seen" about the last
 // occurrence, not about the next.
 func (s *Store) RecordSignalFinding(ctx context.Context, f SignalFinding) (bool, error) {
-	var inserted bool
-	err := s.pool.QueryRow(ctx, `INSERT INTO signal_findings (id, signal_id, agent_id, kind, summary, count)
-		VALUES ($1,$2,$3,$4,$5,$6)
+	return recordSignalFinding(ctx, s.pool, f)
+}
+
+func recordSignalFinding(ctx context.Context, q queryer, f SignalFinding) (bool, error) {
+	inserted, _, err := newRow(q.QueryRow(ctx, `INSERT INTO signal_findings (id, signal_id, agent_id, kind, summary, count)
+		SELECT $1, id, $3, $4, $5, $6 FROM signals WHERE id = $2
 		ON CONFLICT (signal_id, agent_id) DO UPDATE SET last_seen = now(), summary = EXCLUDED.summary, kind = EXCLUDED.kind,
 		  count = signal_findings.count + EXCLUDED.count, acknowledged = false
-		RETURNING (xmax = 0)`, f.ID, f.SignalID, f.AgentID, f.Kind, f.Summary, max(f.Count, 1)).Scan(&inserted)
+		RETURNING (xmax = 0)`, f.ID, f.SignalID, f.AgentID, f.Kind, f.Summary, max(f.Count, 1)))
 	if err != nil {
 		return false, fmt.Errorf("record signal finding: %w", err)
 	}

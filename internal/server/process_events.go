@@ -57,7 +57,7 @@ func (s *Server) consumeProcessEvents(ctx context.Context) (jetstream.ConsumeCon
 			return
 		}
 		batch.AgentID = id
-		if err := s.handleProcessEvents(ctx, batch); err != nil {
+		if err := s.handleProcessEvents(ctx, messageID(msg), batch); err != nil {
 			s.retryOrTerm(msg, "process events", err)
 			return
 		}
@@ -65,7 +65,7 @@ func (s *Server) consumeProcessEvents(ctx context.Context) (jetstream.ConsumeCon
 	})
 }
 
-func (s *Server) handleProcessEvents(ctx context.Context, batch proto.ProcessEventBatch) error {
+func (s *Server) handleProcessEvents(ctx context.Context, message string, batch proto.ProcessEventBatch) error {
 	iocs, err := s.store.ListIOCs(ctx)
 	if err != nil {
 		return err
@@ -85,8 +85,13 @@ func (s *Server) handleProcessEvents(ctx context.Context, batch proto.ProcessEve
 
 	rows := make([]store.ProcessEvent, 0, len(batch.Events)+2)
 	hits := map[string][]proto.ProcessEvent{}
+	var found eventHits
 
 	for _, ev := range batch.Events {
+		what := ev.Name
+		if ev.Cmdline != "" {
+			what = ev.Name + " " + ev.Cmdline
+		}
 		row := store.ProcessEvent{
 			AgentID: batch.AgentID, PID: ev.PID, PPID: ev.PPID, Name: ev.Name,
 			Cmdline: ev.Cmdline, Username: ev.Username, At: ev.At,
@@ -100,19 +105,20 @@ func (s *Server) handleProcessEvents(ctx context.Context, batch proto.ProcessEve
 			if strings.EqualFold(ev.Name, ioc.Value) {
 				row.MatchedIOC = ioc.ID
 				hits[ioc.ID] = append(hits[ioc.ID], ev)
+				found.iocs = append(found.iocs, store.IOCFinding{
+					ID: idgen.New("ioc-f-"), IOCID: ioc.ID, AgentID: batch.AgentID, MatchedValue: ev.Name,
+					Context: fmt.Sprintf("started at %s as %s: %s",
+						ev.At.UTC().Format(time.RFC3339), userOrUnknown(ev.Username), firstNonEmptyString(ev.Cmdline, ev.Name)),
+				})
 				break
 			}
 		}
 		// Signals see the same event; a rule hit is recorded on its own
 		// findings list and, when no indicator claimed the row, marks it.
-		what := ev.Name
-		if ev.Cmdline != "" {
-			what = ev.Name + " " + ev.Cmdline
-		}
-		if sig := s.matchSignals(ctx, batch.AgentID, "process", processFields(ev), what, max(ev.Count, 1), ev.At); sig != "" && row.MatchedIOC == "" {
+		if sig := s.matchSignals(ctx, &found, batch.AgentID, "process", processFields(ev), what, max(ev.Count, 1), ev.At); sig != "" && row.MatchedIOC == "" {
 			row.MatchedIOC = sig
 		}
-		if rule := s.matchSigmaRules(ctx, batch.AgentID, processSigmaEvent(ev), what, max(ev.Count, 1), ev.At); rule != "" && row.MatchedIOC == "" {
+		if rule := s.matchSigmaRules(ctx, &found, batch.AgentID, processSigmaEvent(ev), what, max(ev.Count, 1), ev.At); rule != "" && row.MatchedIOC == "" {
 			row.MatchedIOC = rule
 		}
 		rows = append(rows, row)
@@ -129,38 +135,16 @@ func (s *Server) handleProcessEvents(ctx context.Context, batch proto.ProcessEve
 			Kind: "unidentified", Count: batch.Unidentified,
 		})
 	}
-	if err := s.store.InsertProcessEvents(ctx, rows); err != nil {
+	recorded, err := s.recordEvents(ctx, store.EventBatch{AgentID: batch.AgentID, MessageID: message, Processes: rows}, found)
+	if err != nil {
 		return err
 	}
-
-	if len(hits) == 0 {
+	if len(recorded.NewIOCs) == 0 {
 		return nil
 	}
 	hostname := s.hostnameFor(ctx, batch.AgentID)
-	for iocID, evs := range hits {
-		ioc := byID[iocID]
-		newHere := false
-		for _, ev := range evs {
-			what := ev.Name
-			if ev.Cmdline != "" {
-				what = ev.Cmdline
-			}
-			isNew, err := s.store.RecordIOCFinding(ctx, store.IOCFinding{
-				ID: idgen.New("ioc-f-"), IOCID: iocID, AgentID: batch.AgentID,
-				MatchedValue: ev.Name,
-				Context: fmt.Sprintf("started at %s as %s: %s",
-					ev.At.UTC().Format(time.RFC3339), userOrUnknown(ev.Username), what),
-			})
-			if err != nil {
-				s.logger.Warn("could not record a real-time process finding",
-					"ioc", ioc.Name, "error", err)
-				continue
-			}
-			newHere = newHere || isNew
-		}
-		if !newHere {
-			continue
-		}
+	for iocID := range recorded.NewIOCs {
+		ioc, evs := byID[iocID], hits[iocID]
 		severity := ioc.Severity
 		if severity != "critical" && severity != "info" {
 			severity = "warning"

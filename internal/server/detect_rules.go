@@ -260,10 +260,10 @@ func (s *Server) agentOS(ctx context.Context, agentID string) string {
 }
 
 // matchSigmaRules evaluates the enabled Sigma rules for this event kind,
-// records a finding for each that matches and returns the first one's ID
-// for the event row. As with signals, notification is on the first hit
+// adds a finding to hits for each that matches and returns the first one's
+// ID for the event row. As with signals, notification is on the first hit
 // per (rule, endpoint); later hits raise the count.
-func (s *Server) matchSigmaRules(ctx context.Context, agentID string, ev sigma.Event, summary string, count int, at time.Time) string {
+func (s *Server) matchSigmaRules(ctx context.Context, hits *eventHits, agentID string, ev sigma.Event, summary string, count int, at time.Time) string {
 	s.loadDetectionRules(ctx, false)
 	s.detect.mu.RLock()
 	rules, counter := s.detect.sigma[ev.Kind], s.detect.counter
@@ -296,25 +296,9 @@ func (s *Server) matchSigmaRules(ctx context.Context, agentID string, ev sigma.E
 			detail["counted"], detail["first"], detail["last"] = hit.Count, hit.First, hit.Last
 			detail["count"] = cr.rule.Count.String()
 		}
-		isNew, err := s.store.RecordRuleFinding(ctx, store.RuleFinding{
-			ID: idgen.New("rule-f-"), RuleID: cr.ID, AgentID: agentID, Context: safeTruncate(summary, 1000),
-			Detail: detail, Count: int64(max(count, 1)),
-		})
-		if err != nil {
-			s.logger.Warn("record sigma finding", "rule", cr.Name, "error", err)
-			if hit != nil {
-				counter.Undo(hit)
-			}
-			continue
-		}
-		if isNew {
-			host := s.hostnameFor(ctx, agentID)
-			s.logger.Warn("sigma rule matched", "rule", cr.Name, "host", host, "kind", ev.Kind, "event", summary)
-			s.notifyDetection(ctx, cr.DetectionRule, agentID, host,
-				fmt.Sprintf("%s on %s: %s", cr.Logsource, host, safeTruncate(summary, 200)),
-				map[string]any{"category": cr.Logsource})
-			s.findingRaised(ctx, detectionFinding{Kind: "sigma", RuleID: cr.ID, Name: cr.Name, Severity: cr.Severity, AgentID: agentID, At: at})
-		}
+		hits.rules = append(hits.rules, ruleHit{rule: cr.DetectionRule, event: ev.Kind, summary: summary, at: at, counted: hit, counter: counter,
+			finding: store.RuleFinding{ID: idgen.New("rule-f-"), RuleID: cr.ID, AgentID: agentID, Context: safeTruncate(summary, 1000),
+				Detail: detail, Count: int64(max(count, 1))}})
 	}
 	return first
 }

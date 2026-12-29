@@ -112,15 +112,18 @@ func (s *Store) DeleteIOC(ctx context.Context, id string) error {
 // re-reporting the same finding every fifteen minutes trains people to
 // ignore it.
 func (s *Store) RecordIOCFinding(ctx context.Context, f IOCFinding) (bool, error) {
+	return recordIOCFinding(ctx, s.pool, f)
+}
+
+func recordIOCFinding(ctx context.Context, db queryer, f IOCFinding) (bool, error) {
 	const q = `
 INSERT INTO ioc_findings (id, ioc_id, agent_id, matched_value, context)
-VALUES ($1,$2,$3,$4,$5)
+SELECT $1, id, $3, $4, $5 FROM iocs WHERE id = $2
 ON CONFLICT (ioc_id, agent_id, matched_value) DO UPDATE SET
   last_seen = now(), context = EXCLUDED.context
 RETURNING (xmax = 0) AS inserted`
-	var inserted bool
-	if err := s.pool.QueryRow(ctx, q, f.ID, f.IOCID, f.AgentID,
-		f.MatchedValue, f.Context).Scan(&inserted); err != nil {
+	inserted, _, err := newRow(db.QueryRow(ctx, q, f.ID, f.IOCID, f.AgentID, f.MatchedValue, f.Context))
+	if err != nil {
 		return false, fmt.Errorf("record indicator finding: %w", err)
 	}
 	return inserted, nil

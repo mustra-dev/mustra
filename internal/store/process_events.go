@@ -53,10 +53,12 @@ type ProcessEvent struct {
 // into anybody's count. Everything else is a timeline, and a command that
 // runs once a second does not need sixty rows a minute to say so.
 func (s *Store) InsertProcessEvents(ctx context.Context, events []ProcessEvent) error {
-	if len(events) == 0 {
-		return nil
-	}
-	batch := &pgx.Batch{}
+	queue := &pgx.Batch{}
+	queueProcessEvents(queue, events)
+	return s.sendEvents(ctx, queue)
+}
+
+func queueProcessEvents(batch *pgx.Batch, events []ProcessEvent) {
 	for _, e := range events {
 		count := e.Count
 		if count <= 0 {
@@ -104,14 +106,6 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 			e.AgentID, e.PID, e.PPID, e.Name, e.Cmdline, e.Username, e.At, e.Source,
 			kind, count, e.MatchedIOC, e.Exe, e.Cwd, e.ParentName, e.ParentExe, e.ParentCmdline)
 	}
-	results := s.pool.SendBatch(ctx, batch)
-	defer results.Close()
-	for range events {
-		if _, err := results.Exec(); err != nil {
-			return fmt.Errorf("insert process event: %w", err)
-		}
-	}
-	return nil
 }
 
 // ListProcessEvents returns the most recent starts, newest first. search
