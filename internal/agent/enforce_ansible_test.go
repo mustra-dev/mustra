@@ -2,7 +2,12 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mustra-dev/mustra/internal/ansiblebundle"
 	"github.com/mustra-dev/mustra/internal/proto"
 )
 
@@ -140,15 +146,18 @@ func TestTidyDiffDropsStagingPaths(t *testing.T) {
 }
 
 func TestSummarizeAnsibleApply(t *testing.T) {
-	failed, report := summarizeAnsibleApply(ansibleRun{Stdout: []byte(reportFailed), Err: errors.New("exit status 2")})
+	failed, report, rows := summarizeAnsibleApply(ansibleRun{Stdout: []byte(reportFailed), Err: errors.New("exit status 2")})
 	if !strings.Contains(failed, "app config") || !strings.Contains(report, "changed: motd") || !strings.Contains(report, "failed: app config") {
 		t.Errorf("failed %q report %q", failed, report)
 	}
-	failed, report = summarizeAnsibleApply(ansibleRun{Stdout: []byte(reportChanged)})
+	if len(rows) != 2 || rows[0].State != "changed" || rows[1].State != "failed" || rows[1].Name != "app config" {
+		t.Errorf("rows %+v", rows)
+	}
+	failed, report, _ = summarizeAnsibleApply(ansibleRun{Stdout: []byte(reportChanged)})
 	if failed != "" || !strings.Contains(report, "recap: ok=3 changed=2") {
 		t.Errorf("clean run: failed %q report %q", failed, report)
 	}
-	failed, _ = summarizeAnsibleApply(ansibleRun{TimedOut: true, Budget: time.Minute})
+	failed, _, _ = summarizeAnsibleApply(ansibleRun{TimedOut: true, Budget: time.Minute})
 	if !strings.Contains(failed, "did not finish") {
 		t.Errorf("timeout: %q", failed)
 	}
@@ -268,7 +277,7 @@ func TestAnsibleStagingIsPrivateAndRemoved(t *testing.T) {
 	f := &fakeAnsible{runs: []ansibleRun{{Stdout: []byte(reportCompliant)}}}
 	f.seen = func(args []string) {
 		pb := args[len(args)-1]
-		dir = filepath.Dir(pb)
+		dir = filepath.Dir(filepath.Dir(pb))
 		for _, p := range []string{pb, filepath.Join(dir, "vars.json"), filepath.Join(dir, "callbacks", "mustra_json.py")} {
 			fi, err := os.Stat(p)
 			if err != nil {
@@ -321,5 +330,104 @@ func TestAnsibleRuleIsUnknownToTheRuleEngine(t *testing.T) {
 	got := evaluateCheck(context.Background(), proto.ComplianceCheck{ID: "x", Rules: []string{"ansible:playbook"}})
 	if got.State != "unknown" || got.Pass {
 		t.Fatalf("ansible rule evaluated as %+v, want unknown", got)
+	}
+}
+
+// Roles and files are unpacked beside the playbook, the password goes in a
+// file of its own, and nothing of either is left behind.
+func TestAnsibleRunsWithItsFilesAndVaultPassword(t *testing.T) {
+	files := []ansiblebundle.File{{Path: "roles/web/tasks/main.yml", Data: []byte("- debug:\n")}}
+	archive, err := ansiblebundle.Pack(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldOS, oldFind, oldExec, oldFetch := ansibleGOOS, findAnsiblePlaybook, execAnsible, fetchAnsibleBundle
+	t.Cleanup(func() {
+		ansibleGOOS, findAnsiblePlaybook, execAnsible, fetchAnsibleBundle = oldOS, oldFind, oldExec, oldFetch
+	})
+	ansibleGOOS = "linux"
+	findAnsiblePlaybook = func() (string, error) { return "ansible-playbook", nil }
+	fetchAnsibleBundle = func(_ context.Context, f proto.PackageFileRef) ([]byte, error) { return archive, nil }
+	var dirs []string
+	execAnsible = func(_ context.Context, _ string, args, _ []string, dir string, _ time.Duration) ansibleRun {
+		dirs = append(dirs, dir)
+		if b, err := os.ReadFile(filepath.Join(dir, "roles", "web", "tasks", "main.yml")); err != nil || len(b) == 0 {
+			t.Errorf("the role is not beside the playbook: %v", err)
+		}
+		i := slices.Index(args, "--vault-password-file")
+		if i < 0 {
+			t.Fatalf("no vault password in %q", args)
+		}
+		if b, err := os.ReadFile(args[i+1]); err != nil || string(b) != "open sesame\n" || filepath.Dir(args[i+1]) == dir {
+			t.Errorf("vault password file %q: %q, %v", args[i+1], b, err)
+		}
+		if slices.Contains(args, "open sesame") {
+			t.Error("the password is on the command line, where every user of the endpoint can read it")
+		}
+		return ansibleRun{Stdout: []byte(strings.ReplaceAll(reportChanged, `"motd"`, `"motd says open sesame"`))}
+	}
+	setting := proto.EnforceSetting{ID: "s", Rules: []string{"ansible:playbook"}, Ansible: &proto.AnsiblePlaybook{
+		Playbook: "- hosts: localhost\n", VaultPassword: "open sesame", Bundle: &proto.PackageFileRef{Name: "site.zip"}}}
+	res := enforceAnsible(context.Background(), setting)
+	if res.State != "drifted" || len(res.Tasks) != 2 || res.Tasks[0].State != "would_change" || res.Tasks[1].Name != "chronyd running" {
+		t.Fatalf("%+v", res)
+	}
+	if raw, _ := json.Marshal(res); strings.Contains(string(raw), "sesame") {
+		t.Errorf("the result holds the vault password: %s", raw)
+	}
+	for _, d := range dirs {
+		if _, err := os.Stat(d); !os.IsNotExist(err) {
+			t.Errorf("%s was left behind", d)
+		}
+	}
+
+	// Without its files the playbook is not run at all.
+	dirs = nil
+	fetchAnsibleBundle = func(context.Context, proto.PackageFileRef) ([]byte, error) {
+		return nil, errors.New("connection refused")
+	}
+	setting.Enforce = true
+	if res := enforceAnsible(context.Background(), setting); res.State != "unknown" || !strings.Contains(res.Detail, "connection refused") || len(dirs) != 0 {
+		t.Errorf("no files: %+v after %d runs", res, len(dirs))
+	}
+}
+
+// A bundle is downloaded once, checked against its checksum, and an error
+// does not repeat the address, whose token is a credential.
+func TestCachedDownload(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LocalAppData", t.TempDir())
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits++; w.Write([]byte("bundle")) }))
+	ref := proto.PackageFileRef{URL: srv.URL + "/x?t=secret-token", Size: 6, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("bundle")))}
+	for range 2 {
+		if b, err := cachedDownload(context.Background(), "test", ref, 100, 1000); err != nil || string(b) != "bundle" {
+			t.Fatalf("%q, %v", b, err)
+		}
+	}
+	if hits != 1 {
+		t.Errorf("downloaded %d times", hits)
+	}
+	bad := ref
+	bad.SHA256 = strings.Repeat("0", 64)
+	if _, err := cachedDownload(context.Background(), "test", bad, 100, 1000); err == nil {
+		t.Error("another checksum was accepted")
+	}
+	srv.Close()
+	if _, err := cachedDownload(context.Background(), "test", bad, 100, 1000); err == nil || strings.Contains(err.Error(), "secret-token") {
+		t.Errorf("error %v", err)
+	}
+}
+
+// systemd starts the agent without HOME; downloads must still have a place.
+func TestAgentCacheDirWithoutHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Windows service has its own LocalAppData")
+	}
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	if dir, err := agentCacheDir(); err != nil || !filepath.IsAbs(dir) {
+		t.Fatalf("%q %v", dir, err)
 	}
 }

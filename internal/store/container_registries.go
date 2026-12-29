@@ -14,6 +14,9 @@ import (
 type ContainerRegistry struct {
 	Host     string `json:"host"`
 	Username string `json:"username"`
+	// SignInHost is the other host the login may be sent to, for a registry
+	// whose sign-in service is not on its own; empty for none.
+	SignInHost string `json:"sign_in_host,omitempty"`
 	// Images is how many different images the endpoints run from it.
 	Images int `json:"images"`
 	// CheckedAt is when the server last looked for updates there; null when
@@ -27,11 +30,11 @@ type ContainerRegistry struct {
 	SecretCipher []byte `json:"-"`
 }
 
-const containerRegistryColumns = `host, username, images, checked_at, error, created_by, updated_at, secret_cipher`
+const containerRegistryColumns = `host, username, sign_in_host, images, checked_at, error, created_by, updated_at, secret_cipher`
 
 func scanContainerRegistry(row pgx.CollectableRow) (ContainerRegistry, error) {
 	var r ContainerRegistry
-	err := row.Scan(&r.Host, &r.Username, &r.Images, &r.CheckedAt, &r.Error, &r.CreatedBy, &r.UpdatedAt, &r.SecretCipher)
+	err := row.Scan(&r.Host, &r.Username, &r.SignInHost, &r.Images, &r.CheckedAt, &r.Error, &r.CreatedBy, &r.UpdatedAt, &r.SecretCipher)
 	return r, err
 }
 
@@ -46,9 +49,9 @@ func (s *Store) ListContainerRegistries(ctx context.Context) ([]ContainerRegistr
 // SaveContainerRegistry stores a login, replacing the host's previous one, and
 // forgets how checks with that went.
 func (s *Store) SaveContainerRegistry(ctx context.Context, r ContainerRegistry) (*ContainerRegistry, error) {
-	rows, err := s.pool.Query(ctx, `INSERT INTO container_registries (host, username, secret_cipher, created_by) VALUES ($1,$2,$3,$4)
-		ON CONFLICT (host) DO UPDATE SET username=EXCLUDED.username, secret_cipher=EXCLUDED.secret_cipher, created_by=EXCLUDED.created_by,
-		checked_at=NULL, error='', images=0, updated_at=now() RETURNING `+containerRegistryColumns, r.Host, r.Username, r.SecretCipher, r.CreatedBy)
+	rows, err := s.pool.Query(ctx, `INSERT INTO container_registries (host, username, sign_in_host, secret_cipher, created_by) VALUES ($1,$2,$3,$4,$5)
+		ON CONFLICT (host) DO UPDATE SET username=EXCLUDED.username, sign_in_host=EXCLUDED.sign_in_host, secret_cipher=EXCLUDED.secret_cipher, created_by=EXCLUDED.created_by,
+		checked_at=NULL, error='', images=0, updated_at=now() RETURNING `+containerRegistryColumns, r.Host, r.Username, r.SignInHost, r.SecretCipher, r.CreatedBy)
 	if err != nil {
 		return nil, fmt.Errorf("save container registry: %w", err)
 	}

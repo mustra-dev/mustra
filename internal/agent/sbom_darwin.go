@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"slices"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -22,13 +23,43 @@ func sbomDefaultExcludes() []string {
 		"/Users/*/Pictures", "/Users/*/Movies", "/Users/*/Music"}
 }
 
-// sbomManagedBy marks what macOS itself installed. Homebrew and the like
-// are not the OS, and their components are matched like any other.
-func sbomManagedBy(p string) string {
-	if strings.HasPrefix(p, "/System/") || (strings.HasPrefix(p, "/usr/") && !strings.HasPrefix(p, "/usr/local/")) {
+// macSystemDirs are the places only macOS itself can write. All but the last
+// are on the sealed system volume, which is mounted read-only and checked
+// against Apple's signature; before macOS 11 they relied on System Integrity
+// Protection alone. /Library/Apple is on the data volume and relies on it
+// still, so it counts only while the folder carries its flag.
+//
+// Homebrew, the Command Line Tools and everything in /Applications can be
+// written by an administrator or an installer, and are matched like any other
+// software.
+var macSystemDirs = []string{"/System/", "/usr/", "/bin/", "/sbin/"}
+
+const macProtectedLibrary = "/Library/Apple/"
+
+// macWritableDirs are the exceptions inside them: the data volume, which is
+// mounted below /System, and what System Integrity Protection leaves open.
+var macWritableDirs = []string{"/System/Volumes/", "/usr/local/", "/usr/libexec/cups/", "/usr/share/man/", "/usr/share/snmp/"}
+
+// sbomManagedBy marks what macOS itself installed and updates.
+func sbomManagedBy(p string) string { return macManagedBy(p, sipProtected) }
+
+func macManagedBy(p string, protected func(dir string) bool) string {
+	under := func(dir string) bool { return strings.HasPrefix(p, dir) }
+	if slices.ContainsFunc(macWritableDirs, under) {
+		return ""
+	}
+	if slices.ContainsFunc(macSystemDirs, under) || under(macProtectedLibrary) && protected(macProtectedLibrary) {
 		return "os"
 	}
 	return ""
+}
+
+// sipProtected reports whether System Integrity Protection guards a folder
+// (the "restricted" flag of ls -lO).
+func sipProtected(dir string) bool {
+	const restricted = 0x00080000 // SF_RESTRICTED
+	var st unix.Stat_t
+	return unix.Lstat(strings.TrimSuffix(dir, "/"), &st) == nil && st.Flags&restricted != 0
 }
 
 var sbomSkipFSTypes = map[string]bool{

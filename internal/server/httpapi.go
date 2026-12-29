@@ -78,6 +78,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /deploy-files/{job}/{file}", s.handleDeployFile)
 	mux.HandleFunc("GET /deploy-artifacts/{job}/{key}", s.handleDeployArtifact)
 	mux.HandleFunc("GET /sensor-artifacts/{key}", s.handleGoSensorArtifact)
+	mux.HandleFunc("GET /enforce-files/{sha256}", s.handleDownloadAnsibleFiles)
 	mux.HandleFunc("GET /install.sh", s.handleInstallSh)
 	mux.HandleFunc("GET /install.ps1", s.handleInstallPs1)
 	mux.HandleFunc("GET /ca.crt", s.handleCACert)
@@ -94,6 +95,15 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /mdm/enroll/{token}", s.handleMDMEnroll)
 	mux.HandleFunc("PUT /mdm/checkin", s.handleMDMCheckin)
 	mux.HandleFunc("PUT /mdm/connect", s.handleMDMConnect)
+
+	// OAuth for the MCP endpoint (mcp_oauth.go): what an AI client reads
+	// and calls before anybody has signed in. All 404 while it is off.
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource", s.withMCPOAuth(s.handleMCPResourceMetadata))
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource"+auth.MCPPath, s.withMCPOAuth(s.handleMCPResourceMetadata))
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.withMCPOAuth(s.handleMCPAuthServerMetadata))
+	mux.HandleFunc("POST /oauth/register", s.withMCPOAuth(s.handleMCPRegister))
+	mux.HandleFunc("POST /oauth/token", s.withMCPOAuth(s.handleMCPToken))
+	mux.HandleFunc("POST /oauth/revoke", s.withMCPOAuth(s.handleMCPRevoke))
 
 	// OS provisioning's boot endpoints (provisioning_boot.go): firmware has
 	// no session. Off until provisioning is turned on; on a listener of
@@ -120,6 +130,9 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("POST /api/me/mfa/enable", s.handleEnableMFA)
 	protected.HandleFunc("POST /api/me/mfa/recovery-codes", s.handleMFARecoveryCodes)
 	protected.HandleFunc("POST /api/me/mfa/disable", s.handleDisableMFA)
+	// The AI clients this person let in (mcp_oauth.go).
+	protected.HandleFunc("GET /api/me/mcp-clients", s.handleListMyMCPClients)
+	protected.HandleFunc("DELETE /api/me/mcp-clients/{id}", s.handleRevokeMyMCPClient)
 	protected.HandleFunc("GET /api/notifications", s.handleListNotifications)
 	protected.HandleFunc("GET /api/notifications/count", s.handleNotificationCount)
 	protected.HandleFunc("POST /api/notifications/{id}/read", s.handleReadNotification)
@@ -550,6 +563,8 @@ func (s *Server) routes() http.Handler {
 	protected.HandleFunc("GET /api/openapi.yaml", s.handleOpenAPIYAML)
 	protected.Handle("GET /api-docs", staticPageHandler("static/api-docs.html"))
 	protected.HandleFunc("GET /api/containers", s.handleContainers)
+	protected.HandleFunc("GET /api/containers/images", s.handleContainerImages)
+	protected.HandleFunc("GET /api/containers/images/{id}", s.handleContainerImage)
 	protected.Handle("GET /api/containers/registries", perm(auth.PermSettingsManage, hf(s.handleListContainerRegistries)))
 	protected.Handle("POST /api/containers/registries", perm(auth.PermSettingsManage, hf(s.handleSaveContainerRegistry)))
 	protected.Handle("DELETE /api/containers/registries/{host}", perm(auth.PermSettingsManage, hf(s.handleDeleteContainerRegistry)))
@@ -565,6 +580,13 @@ func (s *Server) routes() http.Handler {
 	// A POST only because MCP is JSON-RPC: every tool it offers reads.
 	protected.HandleFunc("POST /api/mcp", s.handleMCP)
 	protected.HandleFunc("GET /api/mcp", s.handleMCPNoStream)
+	// Letting an AI client in, asked of the signed-in person (mcp_oauth.go).
+	protected.Handle("GET "+mcpAuthorizePath, staticPageHandler("static/authorize.html"))
+	protected.HandleFunc("GET /api/oauth/authorize", s.handleMCPConsent)
+	protected.Handle("POST /api/oauth/authorize", perm(auth.PermFleetRead, hf(s.handleMCPConsentDecision)))
+	protected.Handle("GET /api/admin/mcp-oauth", perm(auth.PermSettingsManage, hf(s.handleGetMCPOAuth)))
+	protected.Handle("PUT /api/admin/mcp-oauth", perm(auth.PermSettingsManage, hf(s.handlePutMCPOAuth)))
+	protected.Handle("DELETE /api/admin/mcp-oauth/clients/{id}", perm(auth.PermSettingsManage, hf(s.handleRevokeMCPClient)))
 	// The console assistant (ai_api.go): configured with settings.manage,
 	// used with ai.use, and its tools still need their own permissions.
 	protected.Handle("GET /api/ai/settings", perm(auth.PermSettingsManage, hf(s.handleGetAISettings)))
@@ -843,6 +865,8 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("POST /api/enforce/policies/{id}/run", perm(auth.PermDeployManage, hf(s.handleRunEnforcePolicy)))
 	protected.Handle("POST /api/enforce/policies/{id}/reset", perm(auth.PermDeployManage, hf(s.handleResetEnforcePolicy)))
 	protected.HandleFunc("GET /api/enforce/results", s.handleListEnforceResults)
+	protected.Handle("POST /api/enforce/ansible/files", perm(auth.PermDeployManage, hf(s.handleUploadAnsibleFiles)))
+	protected.Handle("GET /api/enforce/ansible/files/{sha256}", perm(auth.PermDeployManage, hf(s.handleGetAnsibleFiles)))
 	protected.HandleFunc("GET /api/enforce/kinds", s.handleEnforceKinds)
 	protected.Handle("POST /api/enforce/compile", perm(auth.PermDeployManage, hf(s.handleEnforceCompile)))
 	// Settings made from hardening checks are Enforce settings with
@@ -1049,7 +1073,9 @@ func (s *Server) routes() http.Handler {
 	protected.Handle("GET /endpoint/{id}", endpointPageHandler())
 	protected.Handle("GET /", consoleUIHandler())
 	protected.HandleFunc("GET /api/idnums", s.handleIDNumbers)
-	mux.Handle("/", s.auth.RequireAuth(s.resolveShortIDs(protected)))
+	signedIn := s.auth.RequireAuth(s.resolveShortIDs(protected))
+	mux.HandleFunc("GET "+mcpAuthorizePath, s.mcpAuthorizePage(signedIn))
+	mux.Handle("/", signedIn)
 
 	// Cross-origin refusal and the shared security headers wrap everything,
 	// the unauthenticated routes included: /login/local and /setup are

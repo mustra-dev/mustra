@@ -157,13 +157,26 @@ type saveAIConnectionRequest struct {
 	Name     string `json:"name" api:"required"`
 	Provider string `json:"provider" api:"required"`
 	// BaseURL is required for Azure OpenAI (the resource endpoint) and
-	// OpenAI-compatible servers; optional for the others.
+	// OpenAI-compatible servers; optional for the others, except Bedrock
+	// and Vertex AI, which take none.
 	BaseURL string `json:"base_url"`
+	// Region is the AWS region (Bedrock) or Google Cloud location (Vertex
+	// AI, also global, us or eu) the model is called in. Required for
+	// those two.
+	Region string `json:"region"`
+	// Project is the Google Cloud project for Vertex AI. Empty means the
+	// service account's own.
+	Project string `json:"project"`
 	// Model is the model ID, or for Azure OpenAI the deployment name.
 	Model string `json:"model" api:"required"`
 	// APIKey replaces the stored key when set. Leave it empty to keep the
-	// current one; it is never returned.
+	// current one; it is never returned. For Bedrock it is the secret
+	// access key, for Vertex AI the service account's whole JSON key file.
 	APIKey string `json:"api_key" api:"writeonly"`
+	// AccessKeyID goes with a Bedrock secret access key.
+	AccessKeyID string `json:"access_key_id" api:"writeonly"`
+	// SessionToken goes with a temporary Bedrock access key.
+	SessionToken string `json:"session_token" api:"writeonly"`
 	// ClearKey removes the stored key (a local server that needs none).
 	ClearKey  bool `json:"clear_key"`
 	MaxTokens int  `json:"max_tokens"`
@@ -198,7 +211,7 @@ func (s *Server) handleSaveAIConnection(w http.ResponseWriter, r *http.Request) 
 	}
 	req.Name, req.Model, req.BaseURL = strings.TrimSpace(req.Name), strings.TrimSpace(req.Model), strings.TrimSpace(req.BaseURL)
 	if _, ok := aiProviders[req.Provider]; !ok {
-		http.Error(w, "provider must be anthropic, openai, azure_openai, gemini or openai_compatible", http.StatusBadRequest)
+		http.Error(w, "provider must be anthropic, openai, azure_openai, gemini, bedrock, vertex or openai_compatible", http.StatusBadRequest)
 		return
 	}
 	if req.Name == "" || req.Model == "" {
@@ -213,6 +226,11 @@ func (s *Server) handleSaveAIConnection(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "this provider needs a base URL", http.StatusBadRequest)
 		return
 	}
+	secret, err := req.cloudSecret()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if req.BaseURL != "" {
 		if err := aiCheckURL(req.BaseURL, s.webhookAllowedHosts(r.Context())); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -220,7 +238,7 @@ func (s *Server) handleSaveAIConnection(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	c := store.AIConnection{ID: r.PathValue("id"), Name: req.Name, Provider: req.Provider, BaseURL: req.BaseURL,
-		Model: req.Model, MaxTokens: req.MaxTokens, CreatedBy: auth.CurrentUser(r.Context()).Username}
+		Region: req.Region, Project: req.Project, Model: req.Model, MaxTokens: req.MaxTokens, CreatedBy: auth.CurrentUser(r.Context()).Username}
 	if c.ID == "" {
 		c.ID = idgen.New("aic-")
 	} else {
@@ -249,7 +267,7 @@ func (s *Server) handleSaveAIConnection(w http.ResponseWriter, r *http.Request) 
 			http.Error(w, "API keys are stored encrypted, and no credential encryption key is configured (MUSTRA_CREDENTIAL_ENCRYPTION_KEY)", http.StatusServiceUnavailable)
 			return
 		}
-		sealed, err := sealWith(s.vault, aiKeyAAD(c.ID), strings.TrimSpace(req.APIKey))
+		sealed, err := sealWith(s.vault, aiKeyAAD(c.ID), secret)
 		if err != nil {
 			http.Error(w, "could not encrypt the API key", http.StatusInternalServerError)
 			return
@@ -262,7 +280,7 @@ func (s *Server) handleSaveAIConnection(w http.ResponseWriter, r *http.Request) 
 	}
 	if err := s.auditStrict(r.Context(), auditEvent{Action: "settings.ai_connection", Actor: auth.CurrentUser(r.Context()).Username,
 		Target: c.Name, Severity: "notice", Detail: map[string]any{"id": c.ID, "provider": c.Provider, "base_url": c.BaseURL,
-			"model": c.Model, "key_changed": req.APIKey != "" || req.ClearKey}}); err != nil {
+			"region": c.Region, "project": c.Project, "model": c.Model, "key_changed": req.APIKey != "" || req.ClearKey}}); err != nil {
 		http.Error(w, "the change could not be recorded in the audit log, so it was not made", http.StatusServiceUnavailable)
 		return
 	}
@@ -297,14 +315,94 @@ func (s *Server) handleDeleteAIConnection(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// cloudSecret checks what only a cloud provider's connection has, and is
+// the key to store: for Bedrock and Vertex AI the parts of it that are used,
+// as JSON. Neither takes a base URL: their credentials go to the provider's
+// own host, worked out from the region.
+func (req *saveAIConnectionRequest) cloudSecret() (string, error) {
+	key := strings.TrimSpace(req.APIKey)
+	req.Region, req.Project = strings.TrimSpace(req.Region), strings.TrimSpace(req.Project)
+	if req.Provider != aiBedrock && req.Provider != aiVertex {
+		req.Region, req.Project = "", ""
+		return key, nil
+	}
+	if req.BaseURL != "" {
+		return "", errors.New("this provider takes no base URL: its address follows from the region")
+	}
+	if req.Provider == aiBedrock {
+		req.Project = ""
+		if !awsRegion.MatchString(req.Region) {
+			return "", errors.New("enter the AWS region the model is called in, such as us-east-1")
+		}
+		if len(req.Model) > 2048 || !bedrockModel.MatchString(req.Model) {
+			return "", errors.New("the model must be a Bedrock model ID, inference profile ID or ARN")
+		}
+		c := awsCredentials{AccessKeyID: strings.TrimSpace(req.AccessKeyID), SecretAccessKey: key, SessionToken: strings.TrimSpace(req.SessionToken)}
+		if key == "" {
+			if c.AccessKeyID != "" || c.SessionToken != "" {
+				return "", errors.New("enter the secret access key together with the access key ID and session token")
+			}
+			return "", nil
+		}
+		if err := c.check(); err != nil {
+			return "", err
+		}
+		raw, err := json.Marshal(c)
+		return string(raw), err
+	}
+	if !vertexLocation.MatchString(req.Region) {
+		return "", errors.New("enter the Google Cloud location the model is called in, such as us-central1 or global")
+	}
+	if !vertexModel.MatchString(req.Model) {
+		return "", errors.New("the model must be a model ID, such as gemini-2.5-pro")
+	}
+	if req.Project != "" && !googleProject.MatchString(req.Project) {
+		return "", errors.New("that is not a Google Cloud project ID")
+	}
+	if key == "" {
+		if req.Project == "" {
+			return "", errors.New("enter the Google Cloud project")
+		}
+		return "", nil
+	}
+	a, err := parseGoogleKeyFile(key)
+	if err != nil {
+		return "", err
+	}
+	if req.Project = firstNonEmpty(req.Project, a.ProjectID); req.Project == "" {
+		return "", errors.New("enter the Google Cloud project: the key file does not name one")
+	}
+	raw, err := json.Marshal(a)
+	return string(raw), err
+}
+
 // aiClientFor opens a connection's key and builds its client.
 func (s *Server) aiClientFor(ctx context.Context, c store.AIConnection) (*aiClient, error) {
 	key, err := openWith(s.vault, aiKeyAAD(c.ID), c.APIKey)
 	if err != nil {
 		return nil, errors.New("the stored API key cannot be decrypted; enter it again")
 	}
-	return &aiClient{provider: c.Provider, baseURL: c.BaseURL, model: c.Model, apiKey: key, maxTokens: c.MaxTokens,
-		http: guardedHTTPClient(s.webhookAllowedHosts(ctx), aiTimeout)}, nil
+	client := &aiClient{provider: c.Provider, baseURL: c.BaseURL, model: c.Model, apiKey: key, maxTokens: c.MaxTokens,
+		http: guardedHTTPClient(s.webhookAllowedHosts(ctx), aiTimeout)}
+	switch c.Provider {
+	case aiBedrock:
+		if client.aws, err = parseAWSCredentials(key); err != nil {
+			return nil, err
+		}
+		client.secrets = []string{client.aws.SecretAccessKey, client.aws.SessionToken, client.aws.AccessKeyID}
+	case aiVertex:
+		if client.google, err = parseGoogleAccount(key); err != nil {
+			return nil, err
+		}
+		client.secrets, client.tokenCache = []string{client.google.PrivateKey}, &s.googleTokens
+	default:
+		return client, nil
+	}
+	// The stored key is JSON around the credentials and is never sent
+	// itself. Nor is anything sent on to where an answer points.
+	client.apiKey, client.region, client.project = "", c.Region, c.Project
+	client.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return client, nil
 }
 
 // aiTestResponse is what POST /api/ai/connections/{id}/test answers.

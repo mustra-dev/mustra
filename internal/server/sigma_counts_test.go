@@ -46,7 +46,12 @@ func TestSigmaCountsAcrossRestart(t *testing.T) {
 	start := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	event := func(s *Server, n int) string {
 		ev := proto.ProcessEvent{PID: int32(n), Name: "sh", Username: "root", Cmdline: fmt.Sprint(marker, n), At: start.Add(time.Duration(n) * time.Second)}
-		return s.matchSigmaRules(f.ctx, f.agent, processSigmaEvent(ev), "sh "+ev.Cmdline, 1, ev.At)
+		var found eventHits
+		hit := s.matchSigmaRules(f.ctx, &found, f.agent, processSigmaEvent(ev), "sh "+ev.Cmdline, 1, ev.At)
+		if _, err := s.recordEvents(f.ctx, store.EventBatch{AgentID: f.agent, Processes: []store.ProcessEvent{{AgentID: f.agent, PID: ev.PID, Name: ev.Name, At: ev.At}}}, found); err != nil {
+			t.Fatal(err)
+		}
+		return hit
 	}
 	findings := func() []store.RuleFinding {
 		t.Helper()

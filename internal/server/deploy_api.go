@@ -117,9 +117,14 @@ func (s *Server) annotateWithKnownAgents(ctx context.Context, results []ScanResu
 }
 
 type createCredentialRequest struct {
-	Name       string `json:"name" api:"required"`
-	Username   string `json:"username" api:"required"`
-	AuthType   string `json:"auth_type" api:"required"`        // "password" | "private_key"
+	Name string `json:"name" api:"required"`
+	// Username signs in with a password or a private_key; an ansible_vault
+	// password has none.
+	Username string `json:"username"`
+	// AuthType is password, private_key or ansible_vault. The last is for
+	// Ansible Enforce policies only, which send it to their endpoints; the
+	// others never leave the server.
+	AuthType   string `json:"auth_type" api:"required"`
 	Secret     string `json:"secret" api:"required,writeonly"` // password, or PEM private key contents
 	Passphrase string `json:"passphrase" api:"writeonly"`      // optional: only for a passphrase-protected private_key
 }
@@ -152,12 +157,27 @@ func (s *Server) handleCreateCredential(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if req.Name == "" || req.Username == "" || req.Secret == "" {
-		http.Error(w, "name, username, and secret are all required", http.StatusBadRequest)
+	if req.Name == "" || req.AuthType == "" || req.Secret == "" {
+		http.Error(w, "name, auth_type and secret are all required", http.StatusBadRequest)
 		return
 	}
-	if req.AuthType != "password" && req.AuthType != "private_key" {
-		http.Error(w, `auth_type must be "password" or "private_key"`, http.StatusBadRequest)
+	if req.AuthType != "password" && req.AuthType != "private_key" && req.AuthType != credentialAnsibleVault {
+		http.Error(w, `auth_type must be "password", "private_key" or "ansible_vault"`, http.StatusBadRequest)
+		return
+	}
+	if req.AuthType == credentialAnsibleVault {
+		// ansible-vault takes the first line of a password file, trimmed.
+		req.Username, req.Secret = "", strings.TrimSpace(req.Secret)
+		if strings.ContainsAny(req.Secret, "\r\n") {
+			http.Error(w, "an Ansible Vault password is one line", http.StatusBadRequest)
+			return
+		}
+	} else if req.Username == "" {
+		http.Error(w, "a username is required", http.StatusBadRequest)
+		return
+	}
+	if req.Secret == "" {
+		http.Error(w, "the secret is empty", http.StatusBadRequest)
 		return
 	}
 	u := auth.CurrentUser(r.Context())

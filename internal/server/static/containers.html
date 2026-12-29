@@ -24,6 +24,14 @@
   .stat-tile-value.warn { color: var(--warn); }
   .rg-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 14px; align-items: end; margin-top: 12px; }
   .rg-form .field { margin: 0; } .rg-form input { width: 100%; }
+  .pill.critical, .pill.high { background: var(--off-bg); color: var(--off); }
+  .pill.medium { background: var(--ok-bg); color: var(--accent); }
+  .pill.low, .pill.unknown { background: var(--surface-2); color: var(--text-muted); }
+  .im-counts { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+  .im-facts { margin: 0 0 12px; line-height: 1.6; font-size: 13px; overflow-wrap: anywhere; }
+  .im-body h4 { margin: 18px 0 8px; font-size: 13px; }
+  .im-body details { margin-top: 14px; } .im-body summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+  .im-body details .table-scroll { margin-top: 8px; }
   .ct-changes { font-size: var(--fs-meta); margin-left: 6px; white-space: nowrap; }
 </style>
 </head>
@@ -53,12 +61,28 @@
         </div>
       </div>
 
+      <div class="panel" id="im-panel">
+        <div class="panel-header"><h2>Software in images</h2><span class="scan-status" id="im-status"></span></div>
+        <p class="hint">
+          What is installed in the images of running containers, and its known vulnerabilities, looked up by the image's own
+          distribution and release. These are not counted as the endpoint's: the fix is a newer image, not a patch on the host.
+          Only an image that says <b>None known</b> was read and looked up completely.
+        </p>
+        <div class="table-scroll rows-10">
+          <table class="table-compact">
+            <thead><tr><th>Image</th><th>Vulnerabilities</th><th>Distribution</th><th class="num">Packages</th><th>Runs on</th><th>Read</th><th>Action</th></tr></thead>
+            <tbody id="im-body"><tr><td class="empty" colspan="7">loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
       <div class="panel" id="rg-panel" hidden>
         <div class="panel-header"><h2>Registry logins</h2></div>
         <p class="hint">
           Endpoints ask registries without a login, so an image in a private one reads <b>Could not check</b>. With a login
           stored here, this server checks that registry's images itself. The login is stored encrypted, is sent only to the
-          registry it is for, over https, and never goes to an endpoint. Use a token that can only read.
+          hosts you name, over https, and never goes to an endpoint. Use a token that can only read.
+          Some registries sign in at another host, as GitLab's does; the last check names it, and you decide whether to add it.
         </p>
         <div class="table-scroll">
           <table class="table-compact">
@@ -68,6 +92,7 @@
         </div>
         <form class="rg-form" id="rg-form" autocomplete="off" hidden>
           <div class="field"><label for="rg-host">Registry, as image names give it</label><input type="text" id="rg-host" placeholder="registry.example.com:5000" required></div>
+          <div class="field"><label for="rg-signin">Sign-in host, if it is another (optional)</label><input type="text" id="rg-signin" placeholder="gitlab.example.com"></div>
           <div class="field"><label for="rg-user">User name</label><input type="text" id="rg-user" autocomplete="off" required></div>
           <div class="field"><label for="rg-secret">Password or token</label><input type="password" id="rg-secret" autocomplete="new-password" required></div>
           <div class="field"><button class="primary" id="rg-save" type="submit">Save login</button></div>
@@ -87,8 +112,96 @@ const onlyUpdates = document.getElementById("ct-only-updates");
 document.addEventListener("mustra:user", (e) => {
   renderPageHead("containers-page-head", "/containers", { title: "Containers" });
   load();
+  loadImages();
   if (hasPermission(e.detail, "settings.manage")) loadRegistries();
 });
+
+// ---- software in images ----
+
+const severities = ["critical", "high", "medium", "low", "unknown"];
+const plural = (n, one) => `${Number(n).toLocaleString()} ${n === 1 ? one : one + "s"}`;
+const imageName = im => im.names[0] || im.image_id.slice(0, 19);
+
+function vulnCountsHTML(im) {
+  const found = severities.filter(s => im.severities[s] > 0);
+  const pills = found.map(s => `<span class="pill ${escapeHtml(s)}">${escapeHtml(im.severities[s])} ${escapeHtml(s)}</span>`);
+  if (im.coverage === "pending") pills.push('<span class="pill not_checked">Waiting for the next scan</span>');
+  else if (im.coverage !== "complete") pills.push(`<span class="pill update_available">${found.length ? "Incomplete" : "Not fully checked"}</span>`);
+  else if (!found.length) pills.push('<span class="pill up_to_date">None known</span>');
+  return `<span class="im-counts">${/* safe-html: built above from escaped values */ pills.join("")}</span>`;
+}
+
+async function loadImages() {
+  const body = document.getElementById("im-body");
+  const r = await fetch("/api/containers/images");
+  if (!r.ok) { body.innerHTML = `<tr><td class="empty" colspan="7">could not load images: ${escapeHtml(await r.text())}</td></tr>`; return; }
+  const d = await r.json(), list = d.images || [];
+  document.getElementById("im-status").textContent = d.reporting ? `${plural(list.length, "image")}, ${plural(d.reporting, "endpoint")} reporting` : "";
+  if (!list.length) {
+    body.innerHTML = `<tr><td class="empty" colspan="7">${d.reporting ? "no container was running at the last software scan"
+      : "no endpoint has reported its images yet: agents from 1.12.0 read them with the daily software scan"}</td></tr>`;
+    return;
+  }
+  body.innerHTML = list.map(im => {
+    const hosts = im.endpoints.slice(0, 3).map(e => `<a href="/endpoint/${escapeHtml(e.agent_id)}">${escapeHtml(e.hostname)}</a>`).join(", ");
+    const worst = severities.reduce((n, s) => n * 10000 + Math.min(im.severities[s], 9999), 0);
+    return `<tr>
+      <td><strong class="mono">${escapeHtml(imageName(im))}</strong>${im.names.length > 1 ? `<span class="muted ct-sub">and ${escapeHtml(plural(im.names.length - 1, "more name"))}</span>` : ""}${im.engine_user ? `<span class="muted ct-sub" title="This user's own engine reports it; the user controls what it says">${escapeHtml(im.engine_user)}'s own engine</span>` : ""}</td>
+      <td class="u-ws-normal" data-sort="${escapeHtml(worst)}">${vulnCountsHTML(im)}${im.notes.map(n => `<span class="muted ct-sub">${escapeHtml(n)}</span>`).join("")}</td>
+      <td class="u-ws-normal">${escapeHtml(im.os || "—")}</td>
+      <td class="num">${escapeHtml(im.packages + im.components)}</td>
+      <td class="u-ws-normal">${hosts}${im.endpoints.length > 3 ? ` and ${escapeHtml(im.endpoints.length - 3)} more` : ""}</td>
+      <td data-sort="${escapeHtml(im.read_at || "")}">${im.read_at ? escapeHtml(fmtAgo(im.read_at)) : "—"}</td>
+      <td><button class="tiny" type="button" data-image="${escapeHtml(im.id)}" aria-label="Details of ${escapeHtml(imageName(im))}">Details</button></td></tr>`;
+  }).join("");
+  const dt = initDataTable(body.closest("table"), { storageKey: "container-images" });
+  if (dt) dt.refresh();
+}
+document.getElementById("im-body").addEventListener("click", e => {
+  const b = e.target.closest("[data-image]");
+  if (b) showImage(b);
+});
+
+const imageRowsShown = 500;
+
+async function showImage(button) {
+  button.disabled = true;
+  const r = await fetch(`/api/containers/images/${encodeURIComponent(button.dataset.image)}`);
+  button.disabled = false;
+  if (!r.ok) { showToast(await r.text(), "error"); return; }
+  const d = await r.json(), im = d.image;
+  // One row a vulnerability, as they are counted; it can be in several packages.
+  const byID = new Map();
+  for (const v of d.vulnerabilities) {
+    const g = byID.get(v.vuln_id);
+    if (!g) byID.set(v.vuln_id, { ...v, packages: [v] });
+    else if (g.suppressed === v.suppressed) g.packages.push(v);
+  }
+  const open = [...byID.values()].filter(v => !v.suppressed), aside = [...byID.values()].filter(v => v.suppressed);
+  const table = (heads, rows, all) => `<div class="table-scroll rows-10"><table class="table-compact"><thead><tr>${heads.map(h => `<th>${escapeHtml(h)}</th>`).join("")}</tr></thead>
+      <tbody>${/* safe-html: callers escape their cells */ rows.join("")}</tbody></table></div>${all > rows.length ? `<p class="modal-note">The first ${escapeHtml(rows.length)} of ${escapeHtml(all)}. The API returns them all.</p>` : ""}`;
+  const finding = v => `<tr><td>${v.suppressed ? "" : `<span class="pill ${escapeHtml(v.severity)}">${escapeHtml(v.severity)}</span> `}<a class="mono" href="https://osv.dev/vulnerability/${escapeHtml(encodeURIComponent(v.vuln_id))}" target="_blank" rel="noopener noreferrer">${escapeHtml(v.cve_ids[0] || v.vuln_id)}</a></td>
+      <td class="u-ws-normal">${v.packages.map(p => `<div class="mono">${escapeHtml(p.package)} ${escapeHtml(p.version)}${p.fixed_version ? `<span class="muted"> fixed in ${escapeHtml(p.fixed_version)}</span>` : ""}</div>`).join("")}</td>
+      <td class="u-ws-normal">${escapeHtml(v.suppressed ? v.suppressed_reason : v.summary || "—")}</td></tr>`;
+  const vulns = open.length ? `<p class="modal-note">Use a newer build of the image, or rebuild it, and recreate the containers. Patching the endpoint does not change it.</p>
+      ${table(["Vulnerability", "Package", "About"], open.slice(0, imageRowsShown).map(finding), open.length)}`
+    : `<p class="modal-note">${im.coverage === "complete" ? "None known." : im.coverage === "pending" ? "Not looked up yet. The next vulnerability scan does; Risk &amp; Compliance can start one." : "None found in what could be checked, which is not everything."}</p>`;
+  const software = [...d.packages.map(p => ["Distribution", p.name, p.version, ""]), ...d.components.map(c => [c.ecosystem, c.name, c.version, c.path])];
+  openModal(imageName(im), `<div class="im-body">
+    <p class="im-facts">${vulnCountsHTML(im)}<br>${escapeHtml(im.os || "No distribution")} · <span class="mono">${escapeHtml(im.image_id)}</span>${im.matched_at ? `<br>Looked up ${escapeHtml(fmtAgo(im.matched_at))}` : ""}</p>
+    ${im.notes.map(n => `<p class="modal-note">${escapeHtml(n)}</p>`).join("")}
+    <h4>Runs on</h4>
+    ${table(["Endpoint", "Containers"], im.endpoints.map(e => `<tr><td><a href="/endpoint/${escapeHtml(e.agent_id)}">${escapeHtml(e.hostname)}</a>${e.online ? "" : ' <span class="muted">offline</span>'}</td><td class="u-ws-normal">${escapeHtml(e.containers.join(", ") || "—")}</td></tr>`), im.endpoints.length)}
+    <h4>Known vulnerabilities</h4>
+    ${vulns}
+    ${aside.length ? `<details><summary>${escapeHtml(aside.length)} the distribution says need no action</summary>${table(["Vulnerability", "Package", "Why"], aside.slice(0, imageRowsShown).map(finding), aside.length)}</details>` : ""}
+    <details><summary>Software in it (${escapeHtml(software.length)})</summary>
+      ${table(["Kind", "Name", "Version", "Path"], software.slice(0, imageRowsShown).map(x => `<tr><td>${escapeHtml(x[0])}</td><td class="mono u-ws-normal">${escapeHtml(x[1])}</td><td class="mono">${escapeHtml(x[2])}</td><td class="mono u-ws-normal">${escapeHtml(x[3] || "—")}</td></tr>`), software.length)}</details>
+  </div>`, wrap => {
+    wrap.querySelector(".modal").classList.add("rec-modal");
+    wrap.querySelector(".modal-close").focus();
+  });
+}
 
 // ---- registry logins ----
 
@@ -101,7 +214,7 @@ async function loadRegistries() {
   if (!d.vault_configured) document.getElementById("rg-msg").textContent = "No login can be stored: this server has no MUSTRA_CREDENTIAL_ENCRYPTION_KEY.";
   const body = document.getElementById("rg-body");
   body.innerHTML = list.length ? list.map(x => `<tr>
-      <td class="mono">${escapeHtml(x.host)}</td><td>${escapeHtml(x.username)}</td><td class="num">${escapeHtml(x.images)}</td>
+      <td class="mono">${escapeHtml(x.host)}${x.sign_in_host ? `<span class="muted ct-sub">signs in at ${escapeHtml(x.sign_in_host)}</span>` : ""}</td><td>${escapeHtml(x.username)}</td><td class="num">${escapeHtml(x.images)}</td>
       <td class="u-ws-normal">${x.error ? `<span class="pill check_failed">failed</span> ${escapeHtml(x.error)}` : x.checked_at ? `<span class="pill up_to_date">ok</span> ${escapeHtml(fmtAgo(x.checked_at))}` : "waiting for the first check"}</td>
       <td>${d.can_change ? `<button class="tiny danger" type="button" data-host="${escapeHtml(x.host)}">Delete</button>` : ""}</td></tr>`).join("")
     : '<tr><td class="empty" colspan="5">no login is stored: only public images are checked</td></tr>';
@@ -118,7 +231,7 @@ document.getElementById("rg-form").addEventListener("submit", async (e) => {
   const msg = document.getElementById("rg-msg"), secret = document.getElementById("rg-secret"), save = document.getElementById("rg-save");
   save.disabled = true;
   const resp = await fetch("/api/containers/registries", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ host: document.getElementById("rg-host").value, username: document.getElementById("rg-user").value, secret: secret.value }) });
+    body: JSON.stringify({ host: document.getElementById("rg-host").value, sign_in_host: document.getElementById("rg-signin").value, username: document.getElementById("rg-user").value, secret: secret.value }) });
   save.disabled = false;
   if (!resp.ok) { msg.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
   const saved = await resp.json();
@@ -182,7 +295,7 @@ function render() {
       <td><strong>${escapeHtml(c.name)}</strong>${compose ? `<span class="muted ct-sub">${escapeHtml(compose)}</span>` : ""}${c.compose_file ? `<span class="mono muted ct-sub">${escapeHtml(c.compose_file)}</span>` : ""}${c.engine_user ? `<span class="muted ct-sub" title="This user's own ${escapeHtml(c.engine || "")} engine reports it; the user controls what it says">${escapeHtml(c.engine_user)}'s own ${escapeHtml(c.engine || "engine")}</span>` : ""}</td>
       <td><a href="/endpoint/${escapeHtml(c.agent_id)}">${escapeHtml(c.hostname)}</a>${c.online ? "" : ' <span class="muted">offline</span>'}</td>
       <td class="mono">${escapeHtml(c.image)}</td>
-      <td data-sort="${escapeHtml(updateRank[c.update] ?? 9)}" title="${escapeHtml(c.update_detail || "")}">
+      <td class="u-ws-normal" data-sort="${escapeHtml(updateRank[c.update] ?? 9)}" title="${escapeHtml(c.update_detail || "")}">
         <span class="pill ${escapeHtml(c.update)}">${escapeHtml(updateLabel[c.update] || c.update)}</span>${changes}${targetHTML(c)}</td>
       <td data-sort="${escapeHtml(c.state)}" title="${escapeHtml(c.status || "")}">${escapeHtml(c.state || "—")}</td>
       <td data-sort="${escapeHtml(c.checked_at || "")}" title="${escapeHtml(c.checked_at || "")}">${c.checked_at ? fmtAgo(c.checked_at) : "—"}</td>

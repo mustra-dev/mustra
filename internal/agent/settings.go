@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"math/rand/v2"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -215,6 +216,9 @@ func (a *Agent) sbomConfig() sbomConfig {
 	if len(cfg.Roots) == 0 {
 		cfg.Roots = sbomLocalPaths(roots)
 		cfg.ServerRoots = len(cfg.Roots) > 0
+	}
+	if !a.cfg.NoContainerImageScan && a.cfg.DataDir != "" {
+		cfg.Images = &imageScanner{engines: a.containers.engines, dir: filepath.Dir(a.cfg.DataDir), logger: a.logger}
 	}
 	return cfg
 }

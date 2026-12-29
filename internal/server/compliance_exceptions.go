@@ -12,10 +12,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -28,21 +30,27 @@ func exceptionKey(title string) string {
 	return strings.TrimRight(strings.Join(strings.Fields(strings.ToLower(title)), " "), ".")
 }
 
+// exceptedCheck is a check's title in one benchmark, or with an empty
+// policy in all of them.
+type exceptedCheck struct{ policy, key string }
+
 // exceptionSet answers "is this check excepted on this endpoint".
 type exceptionSet struct {
-	fleet   map[string]bool            // key → excepted everywhere
-	byAgent map[string]map[string]bool // agent → key → excepted
+	fleet   map[exceptedCheck]bool            // excepted everywhere
+	byAgent map[string]map[exceptedCheck]bool // agent → excepted there
 }
 
-func (x exceptionSet) excepted(agentID, title string) bool {
-	k := exceptionKey(title)
-	return x.fleet[k] || x.byAgent[agentID][k]
+func (x exceptionSet) excepted(agentID, policyID, title string) bool {
+	every := exceptedCheck{"", exceptionKey(title)}
+	one := exceptedCheck{policyID, every.key}
+	mine := x.byAgent[agentID]
+	return x.fleet[every] || x.fleet[one] || mine[every] || mine[one]
 }
 
 // apply marks excepted results in place.
 func (x exceptionSet) apply(results []store.ComplianceResult) {
 	for i := range results {
-		if x.excepted(results[i].AgentID, results[i].Title) {
+		if x.excepted(results[i].AgentID, results[i].PolicyID, results[i].Title) {
 			results[i].State = stateExcepted
 		}
 	}
@@ -52,19 +60,19 @@ func (x exceptionSet) apply(results []store.ComplianceResult) {
 // exceptions are skipped; members maps a group ID to its agents, and a
 // group missing from it (deleted) matches nobody.
 func buildExceptionSet(excs []store.ComplianceException, members map[string]map[string]bool, now time.Time) exceptionSet {
-	x := exceptionSet{fleet: map[string]bool{}, byAgent: map[string]map[string]bool{}}
+	x := exceptionSet{fleet: map[exceptedCheck]bool{}, byAgent: map[string]map[exceptedCheck]bool{}}
 	for _, e := range excs {
 		if e.ExpiresAt != nil && !e.ExpiresAt.After(now) {
 			continue
 		}
-		k := exceptionKey(e.Title)
+		k := exceptedCheck{e.PolicyID, exceptionKey(e.Title)}
 		if e.GroupID == "" {
 			x.fleet[k] = true
 			continue
 		}
 		for id := range members[e.GroupID] {
 			if x.byAgent[id] == nil {
-				x.byAgent[id] = map[string]bool{}
+				x.byAgent[id] = map[exceptedCheck]bool{}
 			}
 			x.byAgent[id][k] = true
 		}
@@ -134,11 +142,14 @@ func (s *Server) handleListComplianceExceptions(w http.ResponseWriter, r *http.R
 type createComplianceExceptionRequest struct {
 	Title   string `json:"title" api:"required"`
 	GroupID string `json:"group_id"`
-	Reason  string `json:"reason" api:"required"`
-	Expires string `json:"expires"`
+	// PolicyID limits the exception to one benchmark. Left out, it covers
+	// every benchmark that has a check with this title.
+	PolicyID string `json:"policy_id"`
+	Reason   string `json:"reason" api:"required"`
+	Expires  string `json:"expires"`
 }
 
-// POST /api/compliance/exceptions {"title","group_id","reason","expires"}
+// POST /api/compliance/exceptions {"title","group_id","policy_id","reason","expires"}
 // expires is a date (2027-01-31) or empty for no end.
 func (s *Server) handleCreateComplianceException(w http.ResponseWriter, r *http.Request) {
 	var body createComplianceExceptionRequest
@@ -157,7 +168,7 @@ func (s *Server) handleCreateComplianceException(w http.ResponseWriter, r *http.
 		http.Error(w, "reason is required", http.StatusBadRequest)
 		return
 	}
-	e := store.ComplianceException{ID: idgen.New("cex-"), Title: body.Title, GroupID: body.GroupID, Reason: body.Reason,
+	e := store.ComplianceException{ID: idgen.New("cex-"), Title: body.Title, GroupID: body.GroupID, PolicyID: body.PolicyID, Reason: body.Reason,
 		CreatedBy: auth.CurrentUser(r.Context()).Username}
 	if body.Expires != "" {
 		t, err := time.Parse("2006-01-02", body.Expires)
@@ -179,6 +190,22 @@ func (s *Server) handleCreateComplianceException(w http.ResponseWriter, r *http.
 			return
 		}
 	}
+	if e.PolicyID != "" {
+		p, checks, err := s.benchmark(r.Context(), e.PolicyID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if p == nil {
+			http.Error(w, "no such benchmark", http.StatusBadRequest)
+			return
+		}
+		// One that matches nothing would look like it works.
+		if !slices.ContainsFunc(checks, func(c proto.ComplianceCheck) bool { return exceptionKey(c.Title) == exceptionKey(e.Title) }) {
+			http.Error(w, "that benchmark has no check with this title", http.StatusBadRequest)
+			return
+		}
+	}
 	e, err := s.store.CreateComplianceException(r.Context(), e)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -189,7 +216,7 @@ func (s *Server) handleCreateComplianceException(w http.ResponseWriter, r *http.
 		scope = "group " + e.GroupID
 	}
 	s.audit(r.Context(), auditEvent{Action: "compliance.exception.create", Actor: e.CreatedBy, Target: e.Title, Severity: "notice",
-		Detail: map[string]any{"id": e.ID, "scope": scope, "reason": e.Reason, "expires": body.Expires}})
+		Detail: map[string]any{"id": e.ID, "scope": scope, "benchmark": e.PolicyID, "reason": e.Reason, "expires": body.Expires}})
 	go s.rescoreAll(context.WithoutCancel(r.Context()))
 	writeJSONResponse(w, e)
 }
@@ -206,7 +233,7 @@ func (s *Server) handleDeleteComplianceException(w http.ResponseWriter, r *http.
 		return
 	}
 	s.audit(r.Context(), auditEvent{Action: "compliance.exception.delete", Actor: auth.CurrentUser(r.Context()).Username,
-		Target: e.Title, Severity: "notice", Detail: map[string]any{"id": e.ID, "group_id": e.GroupID, "reason": e.Reason}})
+		Target: e.Title, Severity: "notice", Detail: map[string]any{"id": e.ID, "group_id": e.GroupID, "benchmark": e.PolicyID, "reason": e.Reason}})
 	go s.rescoreAll(context.WithoutCancel(r.Context()))
 	w.WriteHeader(http.StatusNoContent)
 }

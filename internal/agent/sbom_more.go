@@ -7,10 +7,10 @@ import (
 	"debug/macho"
 	"debug/pe"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -77,22 +77,17 @@ func (s *sbomScanner) condaPackage(p string) error {
 		Version string `json:"version"`
 		License string `json:"license"`
 	}
-	fi, err := os.Stat(p)
-	if err != nil {
-		return err
-	}
-	if fi.Size() > s.lim.MaxManifest {
+	data, err := s.readManifest(p)
+	var large errTooLarge
+	switch {
+	case errors.As(err, &large):
 		if m := condaRecordFile.FindStringSubmatch(filepath.Base(p)); m != nil {
 			rec.Name, rec.Version = m[1], m[2]
 		}
-	} else {
-		data, err := s.readManifest(p)
-		if err != nil {
-			return err
-		}
-		if json.Unmarshal(data, &rec) != nil {
-			return nil
-		}
+	case err != nil:
+		return err
+	case json.Unmarshal(data, &rec) != nil:
+		return nil
 	}
 	return s.add(proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemConda, Name: rec.Name, Version: rec.Version,
 		PURL: "pkg:conda/" + url.PathEscape(rec.Name) + "@" + url.PathEscape(rec.Version), Path: p,
@@ -111,7 +106,7 @@ const rustSection = ".dep-v0"
 // registry, can share a name with an unrelated crate there and would be
 // matched against its advisories. Build dependencies ran at build time and
 // are not in the program.
-func (s *sbomScanner) rustBinary(f *os.File, magic []byte) error {
+func (s *sbomScanner) rustBinary(f io.ReaderAt, p string, magic []byte) error {
 	raw := s.rustAuditData(f, magic)
 	if raw == nil {
 		return nil
@@ -125,7 +120,7 @@ func (s *sbomScanner) rustBinary(f *os.File, magic []byte) error {
 		return nil
 	}
 	if int64(len(data)) > s.lim.MaxManifest {
-		return fmt.Errorf("%s: its Rust dependency list is larger than %d bytes, skipped", f.Name(), s.lim.MaxManifest)
+		return fmt.Errorf("%s: its Rust dependency list is larger than %d bytes, skipped", p, s.lim.MaxManifest)
 	}
 	var info struct {
 		Packages []struct {
@@ -143,8 +138,8 @@ func (s *sbomScanner) rustBinary(f *os.File, magic []byte) error {
 			continue
 		}
 		if err := s.add(proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemCratesIO, Name: c.Name, Version: c.Version,
-			PURL: "pkg:cargo/" + url.PathEscape(c.Name) + "@" + url.PathEscape(c.Version), Path: f.Name(),
-			Owner: filepath.Base(f.Name())}); err != nil {
+			PURL: "pkg:cargo/" + url.PathEscape(c.Name) + "@" + url.PathEscape(c.Version), Path: p,
+			Owner: filepath.Base(p)}); err != nil {
 			return err
 		}
 	}
@@ -153,7 +148,7 @@ func (s *sbomScanner) rustBinary(f *os.File, magic []byte) error {
 
 // rustAuditData is the section's raw content, or nil. A section larger than
 // what it may expand to is not read at all.
-func (s *sbomScanner) rustAuditData(f *os.File, magic []byte) []byte {
+func (s *sbomScanner) rustAuditData(f io.ReaderAt, magic []byte) []byte {
 	limit := uint64(s.lim.MaxManifest)
 	switch {
 	case bytes.HasPrefix(magic, []byte("\x7fELF")):

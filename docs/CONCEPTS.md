@@ -328,10 +328,35 @@ anything under `/usr` other than `/usr/local`, and `/lib`) are inventoried
 but not matched: the distribution backports fixes without changing the
 upstream version, so an upstream advisory against them would be a false
 positive, and its own tracker already covers the OS package that put them
-there. Windows and macOS endpoints, which have no OS package scan, get
+there. The same holds for what macOS and Windows manage themselves, where only
+the system can write: on a Mac the sealed system volume (`/System`, `/usr`
+other than `/usr/local`, `/bin`, `/sbin`) and `/Library/Apple` while System
+Integrity Protection guards it; on Windows a file that belongs to
+TrustedInstaller and that nobody else may write, since the folder alone says
+nothing there. Windows and macOS endpoints, which have no OS package scan, get
 findings from their components alone. A component finding cannot be
 fixed by a patch deployment; the remediation is to update the application
 that bundles it.
+
+**Container images.** The same scan reads the images of running containers and
+reports them apart from the endpoint's components. The agent asks the engine
+for a container's filesystem as one tar stream (`GET /containers/{id}/export`):
+that is read-only, and leaves layers and storage formats to the engine. It
+takes the image's own `os-release`, the dpkg, apk or rpm database, and the
+manifests in the table above, leaving out language packages a distribution
+package owns. What is in an image is treated as hostile: links are not
+followed, nothing is executed, time, bytes, entries and memory are bounded, and
+only a program or archive too large for memory goes through a temporary file.
+An image is read once per image ID, and a container whose software was not
+changed is preferred. Users' own engines come after the host's, with smaller
+limits.
+
+The server looks the packages up by the image's distribution and release
+(Debian, Ubuntu and Alpine), and shows them per image with who runs it. They
+never enter the endpoint's findings, counts or patch advice, because the fix is
+a newer image. An image that was cut short, or whose distribution has no
+vulnerability source, says so instead of reading as clean.
+`--no-container-image-scan` turns the reading off.
 
 **Exports.** CycloneDX 1.5 and SPDX 2.3 JSON, for one endpoint or for a
 group or the whole fleet, with OS packages included by default
@@ -1395,8 +1420,8 @@ orphaned by a deleted group ends or halts the promotion with that reason.
 
 Several policy types come with their own editor — **Windows Firewall**,
 **BitLocker**, **Microsoft Defender**, **AppLocker**, **Linux Firewall**,
-**Windows accounts and audit** and **Browser extensions** — because the settings that matter are the same on every machine
-of a kind and nobody should have to type `Get-NetFirewallProfile` into a
+**Windows accounts and audit**, **Windows Update** and **Browser extensions** —
+because the settings that matter are the same on every machine of a kind and nobody should have to type `Get-NetFirewallProfile` into a
 rule box. Each form
 compiles into ordinary settings (the editor shows them, read-only), so the
 engine above is the only engine: report mode, dry run, the give-up counter
@@ -1424,8 +1449,12 @@ endpoint opened are always allowed, so the agent's outbound connection to
 the server — and an SSH session already open — survive, and outbound
 traffic is never touched. Before a fix can bring a firewall up or tighten
 its default it adds SSH, and activation puts every allowed service in place
-first. On firewalld (its default zone) and ufw the policy adds what it lists
-and removes nothing; changing firewalld's zone target takes a `--reload`,
+first. On firewalld it holds the default zone, or every zone in use if you
+choose that; the zones Docker, libvirt and Podman use for their own networks
+are left alone. On firewalld and ufw the policy adds what it lists and removes
+nothing, unless you choose to allow only what it lists: then it first adds
+that and next removes every other inbound allowance, and names them in report
+mode. Rules that refuse something, routed traffic and DHCPv6 stay; changing firewalld's zone target takes a `--reload`,
 which keeps established connections. On nftables it owns one table,
 `inet mustra`, written to `/etc/nftables.d/mustra.nft`, checked with
 `nft -c` before it replaces the old one, loaded atomically and included from
@@ -1442,6 +1471,17 @@ asked for. A number left blank is not checked. A fix writes only the values
 that failed. On a domain member the domain's Group Policy still wins; a
 domain controller reads `unknown` and is never changed, because there these
 are the domain's own rules.
+
+A **Windows Update** policy is for machines where Windows installs updates by
+itself, next to mustra's patch jobs: a patch list's Windows hold and driver
+choice bind only mustra's own runs. It holds Windows Update at a Windows
+version (`TargetReleaseVersion`), which also takes older machines up to that
+version, and leaves drivers out (`ExcludeWUDriversInQualityUpdate`). Windows
+10 is held at 22H2, its last release, when the version is a later one.
+Windows Home follows neither setting and Windows Server has no feature updates
+to hold, so they read `unknown`. Group Policy or an MDM that sets the same
+values puts its own back. Deleting the policy leaves the values; *must not be
+held* and *include* remove them.
 
 A **Browser extensions** policy, one for Windows and one for Linux, adds
 extensions to the browsers' `ExtensionInstallForcelist`, which installs them
@@ -1467,10 +1507,27 @@ that matches nothing, a non-Linux endpoint or one without `ansible-playbook`
 installed is `unknown`, and is never run. Results are read from a JSON
 callback the agent ships, not scraped from text. The server refuses a
 playbook that is not YAML, has plays for hosts other than `localhost` or
-`all`, or imports other playbooks; only the playbook itself is sent, so
-roles and collections it uses must already be on the endpoint. Saving one
-needs `deploy.manage`, as for every policy. Agents older than the release
-that added it report such a policy `unknown`.
+`all`, or imports other playbooks. Collections it uses must already be on
+the endpoint. Saving one needs `deploy.manage`, as for every policy. Agents
+older than the release that added it report such a policy `unknown`.
+
+Roles, templates and other files can go with the playbook: one archive per
+policy (.zip or .tar.gz, at most 4 MiB, no links), stored on the server by
+its checksum. An endpoint downloads it with a short-lived token, checks the
+checksum, keeps a copy for later passes, and unpacks it next to the playbook
+for each run. For values encrypted with **Ansible Vault**, whether whole
+files or single variables, a policy names a stored credential of the type
+*Ansible Vault password*. No other type is accepted, so a policy cannot be
+used to send another stored secret to an endpoint. The password is sent with
+each run to the endpoints the policy targets, lies in the run's private
+directory while it lasts, and is removed from what the endpoint reports.
+Values a task decrypts are not: mark such tasks `no_log: true`. Agents before
+1.12.0 are not sent a policy that has either, and show as `unknown`.
+
+Each result also carries its tasks as rows (would change, changed, failed),
+at most 200 per endpoint. The Standing tab counts them across the endpoints
+shown, so that one wrong task on forty endpoints reads as one problem, and
+narrows the list to the endpoints of a task.
 
 The **security posture** sensor reports firewall, disk encryption,
 antimalware and application control on every platform — LUKS and FileVault
@@ -2190,7 +2247,7 @@ Every probe asks a device to identify itself and nothing else:
 | SNMP v2c/v3 | GET of the system group, then GETNEXT walks of `ifTable` (64 rows), Printer-MIB supplies (32) and a few ENTITY-MIB columns | GET and GETNEXT read; no SET is ever built. Retries are off. |
 | IPP | `Get-Printer-Attributes` over HTTP to port 631 | The query a print dialog sends. No job, no cancel, no setting; no redirects or proxies. |
 | Modbus TCP | function 43/14 (Read Device Identification), unit 255 then 0 | The one function that cannot reach coils, registers or files. No other function code is built. |
-| BACnet/IP | unconfirmed `Who-Is`, unicast and to the attached subnet's broadcast | Its only effect is an `I-Am`. No confirmed service, no destination network, so routers do not forward it; an `I-Am` that came through a router is ignored. |
+| BACnet/IP | unconfirmed `Who-Is`, unicast and to the attached subnet's broadcast; then `ReadProperty` of the name, vendor, model and firmware of each device that answered | `Who-Is` only makes a device announce itself. The four properties are read from its device object, one at a time, and never written; no other confirmed service is built. No destination network, so routers do not forward it; an `I-Am` that came through a router is ignored. |
 | EtherNet/IP | encapsulation `ListIdentity`, UDP 44818, then TCP | Answered before any session exists; carries no CIP request. |
 | Profinet | DCP `Identify All`, one multicast frame per attached network | What engineering tools send to list stations; DCP `Set` is never built. Linux only (raw socket); other endpoints report it unsupported. |
 
@@ -2239,8 +2296,8 @@ on their list.
 ## Containers — what's behind, and nothing changed for you
 
 The Containers sensor reads the Docker and Podman APIs over their local
-sockets (on Windows, Docker's named pipe), with GET requests only. On Linux that
-includes the engines users run for themselves. Such a socket is under that
+sockets (on Windows, Docker's named pipe), with GET requests only. On Linux and
+macOS that includes the engines users run for themselves. Such a socket is under that
 user's control, so the agent connects only to a real socket the user owns,
 bounds what it reads, and labels the containers with the user's name. It takes each container's name, image, state
 and Compose labels. It never reads environment variables, commands or mounts,
@@ -2270,9 +2327,10 @@ keeps the inventory.
 Private registries are the exception. For one an operator stored a login for,
 the server asks, and its answer replaces the endpoint's. On the endpoints the
 login would be readable by whoever takes over any one of them. It is sealed in
-the credential vault for that registry's host and sent only there, over https:
-not to a host a redirect names, nor to a sign-in service elsewhere, which is why
-registries built that way are not supported yet.
+the credential vault for that registry's host, and for the host it signs in at
+when the operator named another, and sent only there, over https: not to a host
+a redirect names, nor to a sign-in service nobody named. When a registry asks
+for one, the console says which, and the operator decides.
 
 An endpoint's page has the same list for that endpoint. It tells an endpoint
 with no containers from one that does not report them.
@@ -2427,8 +2485,8 @@ checks a site has decided not to apply — a reinstall for separate
 partitions, a default-deny firewall on a hypervisor, audit rules inside a
 container. The
 check still runs and keeps its real result, shown as `excepted`. Exceptions
-match by title, so one covers every benchmark version with the check; a
-deleted group's exceptions apply to nobody.
+match by title, so one covers every benchmark with the check unless it is
+limited to one; a deleted group's exceptions apply to nobody.
 
 **Corrections** (Comply → Corrections) are for a check whose published rule
 is wrong, and so answers the same whatever the endpoint looks like. A
@@ -2561,6 +2619,27 @@ permissions still decide which tools appear, so a read-only client gets
 `fleet.read` alone, and one that may ask for changes gets `deploy.manage` or
 `patches.manage` too without being able to call the deploy routes itself.
 
+**Signing in from a client (OAuth 2.1).** For clients that cannot be given a
+token, mustra is its own authorization server, as the MCP authorization
+specification describes; off until an administrator turns it on. A person signs
+in with whatever sign-in the console has, and a page names the client, who
+publishes it and where the answer goes. It asks every time, defaults to read
+only, and cannot be framed; a decision counts only with the ticket that page
+was given. PKCE (S256) is required, redirect addresses match exactly (but for a
+loopback port), codes work once and for two minutes, and using a code or a
+rotated refresh token a second time ends the grant. Codes and tokens are stored
+as hashes. An access token lasts an hour, is good for `/api/mcp` at the
+configured public URL only, and carries `fleet.read`, or with **ask for
+changes** also `deploy.manage` and `patches.manage`, as far as the person holds
+them when it is used. In approvals and the audit log it acts as `mcp:` and the
+person's username, since a client chooses its own name.
+
+A client is known by a metadata document at its own https address, or by
+registering itself. The document is fetched for signed-in people only, through
+the outbound guard, without redirects and within 5 seconds and 16 KB.
+Registration is limited per address and in total, and a client nobody let in is
+removed after a day. Only https and loopback redirect addresses are accepted.
+
 Values that endpoints report (hostnames, labels, sensor output, alert text)
 and release notes from third parties reach the model as data; the server's
 instructions tell it so, and tell it that a request is waiting for approval,
@@ -2577,7 +2656,8 @@ offered no tools, so it has to answer) or three minutes. Tool results reach the
 model cut to 24 KB each.
 
 **Connections** are Anthropic (Messages API), OpenAI (Chat Completions), Azure
-OpenAI, Google Gemini, or any OpenAI-compatible server (Ollama, LM Studio,
+OpenAI, Google Gemini, Amazon Bedrock (Converse), Google Vertex AI (Gemini and
+Claude models), or any OpenAI-compatible server (Ollama, LM Studio,
 vLLM, OpenRouter), each with a model ID, a base URL where the provider needs
 one, an optional answer length, and an API key sealed with the credential
 vault. The key is never returned; the API says only whether one is set, and
@@ -2585,6 +2665,13 @@ changing a connection's provider or base URL needs the key typed again, so a
 stored key cannot be redirected to another host. Requests go through the same
 outbound guard as webhooks: an internal address only for an allowlisted host,
 plain HTTP only to one. **Test connection** sends a one-word prompt.
+
+Bedrock and Vertex AI have a region instead of a base URL, and mustra derives
+the provider's own host from it; an answer that redirects is not followed. A
+Bedrock access key signs each request (AWS Signature Version 4). A Vertex AI
+service-account key signs a statement that Google exchanges for an access token
+of an hour, kept in memory; of a pasted key file only the account, its key and
+its project are stored, and one whose token address is not Google's is refused.
 
 **Off until configured.** The assistant needs an administrator's switch and a
 connection, and using it needs `ai.use`. It runs every tool as the signed-in

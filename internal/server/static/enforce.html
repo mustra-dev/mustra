@@ -97,6 +97,15 @@
             <option value="unknown">Unknown</option>
           </select>
         </div>
+        <div id="enf-tasks" class="u-mb-14" hidden>
+          <h3 class="u-fs-13 u-m-0">Ansible tasks, by how many endpoints they concern</h3>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Task</th><th>Policy</th><th class="num">Would change</th><th class="num">Changed</th><th class="num">Failed</th><th>Action</th></tr></thead>
+              <tbody id="enf-tasks-body"></tbody>
+            </table>
+          </div>
+        </div>
         <div class="table-scroll table-scroll-y">
           <table>
             <thead><tr><th>Endpoint</th><th>Policy</th><th>Setting</th><th>State</th><th>What happened</th>
@@ -421,21 +430,62 @@ function renderFilters() {
   sel.innerHTML = `<option value="">Every policy</option>` +
     policies.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
   sel.value = keep;
-  sel.onchange = renderResults;
-  document.getElementById("enf-filter-state").onchange = renderResults;
+  const changed = () => { taskFilter = null; renderResults(); };
+  sel.onchange = changed;
+  document.getElementById("enf-filter-state").onchange = changed;
+}
+
+// The task the results are narrowed to ({policy, name}), or null.
+let taskFilter = null;
+
+// Drift per task over the results shown: one task that is wrong on forty
+// endpoints is one problem, not forty.
+function renderTasks(shown) {
+  const byTask = new Map();
+  for (const r of shown) {
+    const seen = new Set();
+    for (const t of r.tasks || []) {
+      const key = JSON.stringify([r.policy_id, t.name]);
+      if (!byTask.has(key)) byTask.set(key, { policy: r.policy_id, name: t.name, action: t.action || "", would_change: 0, changed: 0, failed: 0 });
+      if (seen.has(key + t.state)) continue; // a loop or a role run twice
+      seen.add(key + t.state);
+      byTask.get(key)[t.state]++;
+    }
+  }
+  const rows = [...byTask.values()].sort((a, b) => (b.failed + b.would_change) - (a.failed + a.would_change) || b.changed - a.changed || a.name.localeCompare(b.name));
+  document.getElementById("enf-tasks").hidden = rows.length === 0;
+  const names = Object.fromEntries(policies.map(p => [p.id, p.name]));
+  const body = document.getElementById("enf-tasks-body");
+  const on = t => taskFilter && taskFilter.policy === t.policy && taskFilter.name === t.name;
+  body.innerHTML = rows.slice(0, 50).map((t, i) => `<tr>
+      <td class="detail-cell"><b>${escapeHtml(t.name)}</b>${t.action && t.action !== t.name ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(t.action)}</div>` : ""}</td>
+      <td>${escapeHtml(names[t.policy] || t.policy)}</td>
+      <td class="num">${escapeHtml(t.would_change)}</td><td class="num">${escapeHtml(t.changed)}</td><td class="num">${escapeHtml(t.failed)}</td>
+      <td><button class="tiny" type="button" data-task="${i}" aria-pressed="${on(t) ? "true" : "false"}">${on(t) ? "Show all" : "Endpoints"}</button></td></tr>`).join("")
+    + (rows.length > 50 ? `<tr><td class="empty" colspan="6">and ${escapeHtml(rows.length - 50)} more tasks; choose a policy to see fewer</td></tr>` : "");
+  body.querySelectorAll("[data-task]").forEach(b => b.addEventListener("click", () => {
+    const t = rows[Number(b.dataset.task)];
+    taskFilter = on(t) ? null : { policy: t.policy, name: t.name };
+    renderResults();
+    const again = document.querySelector(`#enf-tasks-body [data-task="${CSS.escape(b.dataset.task)}"]`);
+    if (again) again.focus();
+  }));
 }
 
 function renderResults() {
   const wantPolicy = document.getElementById("enf-filter-policy").value;
   const wantState = document.getElementById("enf-filter-state").value;
-  const shown = results.filter(r => {
+  const matching = results.filter(r => {
     if (wantPolicy && r.policy_id !== wantPolicy) return false;
     if (!wantState) return true;
     if (wantState === "problem") return ["drifted", "failed", "failing"].includes(r.state);
     return r.state === wantState;
   });
+  renderTasks(matching);
+  const shown = !taskFilter ? matching
+    : matching.filter(r => r.policy_id === taskFilter.policy && (r.tasks || []).some(t => t.name === taskFilter.name));
   document.getElementById("enf-results-status").textContent =
-    `${shown.length} of ${results.length}`;
+    `${shown.length} of ${results.length}` + (taskFilter ? `, with the task “${taskFilter.name}”` : "");
   const body = document.getElementById("enf-results-body");
   if (shown.length === 0) {
     body.innerHTML = `<tr><td class="empty" colspan="7">nothing matches — which for "needs attention" is the good answer</td></tr>`;
@@ -854,9 +904,10 @@ function renderKindForm() {
   } else if (draftKind === "linux_firewall") {
     if (!Array.isArray(c.services)) c.services = [];
     if (c.allow_ssh === undefined) c.allow_ssh = true;
-    html += `<div class="form-grid">${kindField("Firewall", sel("backend", c.backend || "auto", [["auto", "auto — detect on each endpoint"], ["firewalld", "firewalld"], ["ufw", "ufw"], ["nftables", "nftables (plain)"]]))}${kindField("Inbound default", sel("default_inbound", c.default_inbound || "drop", [["drop", "drop — discard silently"], ["deny", "deny — refuse with a reset or ICMP error"]]))}${kindField("SSH", chk("allow_ssh", c.allow_ssh !== false, "always allow SSH (avoids locking yourself out)"))}${kindField("SSH port", `<input type="number" min="1" max="65535" data-k="ssh_port" value="${Number(c.ssh_port) || 22}"${c.allow_ssh === false ? " disabled" : ""}>`)}</div>
+    html += `<div class="form-grid">${kindField("Firewall", sel("backend", c.backend || "auto", [["auto", "auto — detect on each endpoint"], ["firewalld", "firewalld"], ["ufw", "ufw"], ["nftables", "nftables (plain)"]]))}${kindField("Inbound default", sel("default_inbound", c.default_inbound || "drop", [["drop", "drop — discard silently"], ["deny", "deny — refuse with a reset or ICMP error"]]))}${kindField("SSH", chk("allow_ssh", c.allow_ssh !== false, "always allow SSH (avoids locking yourself out)"))}${kindField("SSH port", `<input type="number" min="1" max="65535" data-k="ssh_port" value="${Number(c.ssh_port) || 22}"${c.allow_ssh === false ? " disabled" : ""}>`)}${["auto", "firewalld"].includes(c.backend || "auto") ? kindField("firewalld zones", chk("all_zones", c.all_zones === true, "every zone in use, not only the default one")) : ""}${c.backend !== "nftables" ? kindField("Anything else allowed", chk("only_listed", c.only_listed === true, "remove it: allow in only what this policy lists")) : ""}</div>
+      ${c.only_listed && c.backend !== "nftables" ? `<div class="scope-note warn">Enforcing this removes every other inbound allowance: services such as Cockpit, ports other tools opened, forwarded ports, and rules that accept a source. Run it in report mode first; the result lists what would go.</div>` : ""}
       ${c.allow_ssh === false ? `<div class="scope-note warn">SSH is not allowed by this policy. Unless one of the services below opens it, enforcing this policy refuses new SSH connections to every targeted endpoint — sessions already open stay up, and the agent keeps reporting, but nobody can log in over the network to undo it.</div>` : ""}
-      <p class="hint">Also always allowed: replies to connections the endpoint opened (the agent's own connection to mustra among them), loopback and ICMP. Outbound traffic is never touched. On firewalld (default zone) and ufw the policy adds what it lists and removes nothing; on nftables it owns one table, <code>inet mustra</code>. A host with none of these firewalls, or one whose configuration can't be read, reports unknown and is never changed.</p>
+      <p class="hint">Also always allowed: replies to connections the endpoint opened (the agent's own connection to mustra among them), loopback and ICMP. Outbound traffic is never touched. On firewalld and ufw the policy adds what it lists and removes nothing unless told to; rules that refuse something, routed traffic and DHCPv6 are never touched. On nftables it owns one table, <code>inet mustra</code>. The zones Docker, libvirt and Podman use for their own networks (<code>docker</code>, <code>libvirt</code>, <code>trusted</code>), and <code>nm-shared</code>, are never held, unless one is the default zone. A host with none of these firewalls, or one whose configuration can't be read, reports unknown and is never changed.</p>
       <h4 class="u-fs-12 u-c-text-muted u-m-12-0-6">Allowed inbound services</h4><div id="lfw-services">` +
       c.services.map((r, i) => `<div class="form-grid u-ai-end u-bt-1-solid-border u-pt-8">
         ${kindField("Name", `<input data-s="${i}" data-f="name" value="${escapeHtml(r.name || "")}" placeholder="HTTPS">`)}
@@ -876,6 +927,11 @@ function renderKindForm() {
       <p class="hint">Leave a number blank to leave it out of the policy. A stricter value already on the endpoint passes. These rules cover local accounts; a domain controller reads unknown and is never changed.</p>
       <h4 class="u-fs-12 u-c-text-muted u-m-12-0-6">Audit events</h4>
       <div class="form-grid">${auditSubcategories.map(a => kindField(a.label, sel("audit." + a.id, c.audit[a.id] || "", [["", "not checked"], ["success", "success"], ["failure", "failure"], ["both", "success and failure"], ["none", "no auditing"]]))).join("")}</div>`;
+  } else if (draftKind === "windows_update") {
+    const held = c.feature_updates === "hold";
+    html += `<div class="form-grid">${kindField("Feature updates", sel("feature_updates", c.feature_updates || "", [["hold", "hold at a version"], ["any", "must not be held"], ["", "not checked"]]))}${held ? kindField("Windows version", `<input data-k="version" value="${escapeHtml(c.version || "")}" placeholder="24H2" spellcheck="false">`) : ""}${kindField("Drivers", sel("drivers", c.drivers || "", [["exclude", "leave out"], ["include", "include"], ["", "not checked"]]))}</div>
+      ${held ? `<div class="scope-note">Windows Update also takes machines on an older release up to this version. Use the version of the hold in your patch lists.</div>` : ""}
+      <p class="hint">For machines where Windows installs updates by itself, next to mustra's patch jobs. Windows 10 is held at 22H2, its last release, when the version is a later one. Windows ends a hold some weeks after the version goes out of support. Windows Home follows neither setting and reads unknown; on Windows Server the version does, and drivers are checked. Deleting the policy does not undo it; to end a hold, choose "must not be held".</p>`;
   } else if (draftKind === "browser_extensions_windows" || draftKind === "browser_extensions_linux") {
     if (!Array.isArray(c.extensions)) c.extensions = [];
     const browsers = [["chrome", "Chrome"], ["edge", "Edge"]].concat(draftKind === "browser_extensions_linux" ? [["chromium", "Chromium"]] : []);
@@ -897,16 +953,28 @@ function renderKindForm() {
         <div class="field u-gc-full"><label for="ans-vars">Extra variables (YAML mapping, optional — passed with <code>-e</code>)</label>
           <textarea id="ans-vars" class="vars-input" data-k="vars" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="motd: Managed by mustra">${escapeHtml(c.vars || "")}</textarea></div>
       </div>
+      <div class="form-grid">
+        <div class="field"><label for="ans-files">Roles, templates and files (optional)</label>
+          <input type="file" id="ans-files" accept=".zip,.tar,.gz,.tgz">
+          <div class="hint u-m-4-0-0" id="ans-files-now" aria-live="polite"></div></div>
+        <div class="field"><label for="ans-vault">Ansible Vault password (optional)</label>
+          <select id="ans-vault" data-k="vault_credential_id"><option value="">None</option></select>
+          <div class="hint u-m-4-0-0">Stored encrypted under <a href="/agents#vault">Agents → Credential Vault</a>. It is sent to the endpoints this policy runs on, and removed there after each run.</div></div>
+      </div>
       <div class="form-grid u-ai-end">${kindField("Severity", sel("severity", c.severity || "medium", [["low", "low"], ["medium", "medium"], ["high", "high"], ["critical", "critical"]]))}${kindField("Diffs", chk("diff", !!c.diff, "record what each task would change (--diff)"))}</div>
       ${c.diff ? `<div class="scope-note warn">Diffs show file contents, and every console user who can read Enforce results can read them. Mark tasks that handle secrets <code>no_log: true</code>.</div>` : ""}
-      <p class="hint">Every pass the endpoint runs the check below against itself: no task to change is <b>compliant</b>, tasks to change are <b>drifted</b>. Enforce mode runs the playbook, then checks again. A task failing in check mode, a playbook that does not parse, or no <code>ansible-playbook</code> on the endpoint reads <b>unknown</b> and is never run. Only this playbook is sent, so roles and collections must already be installed.</p>`;
+      <p class="hint">Every pass the endpoint runs the check below against itself: no task to change is <b>compliant</b>, tasks to change are <b>drifted</b>. Enforce mode runs the playbook, then checks again. A task failing in check mode, a playbook that does not parse, or no <code>ansible-playbook</code> on the endpoint reads <b>unknown</b> and is never run. Files are unpacked next to the playbook, so <code>roles/web</code> in the archive is the role <code>web</code>; at most 4 MB, without links. Roles and collections that are not sent must already be installed. Files and a vault password need agent 1.12.0.</p>`;
   }
   host.innerHTML = html;
+  if (draftKind === "ansible") wireAnsible();
   const setPath = (path, value) => { const parts = path.split("."); let o = draftConfig; for (let i = 0; i < parts.length - 1; i++) o = o[parts[i]]; o[parts[parts.length - 1]] = value; };
   host.querySelectorAll("[data-k]").forEach(el => el.addEventListener("change", () => {
     setPath(el.dataset.k, el.type === "checkbox" ? el.checked : ("optional" in el.dataset && el.value === "" ? null : el.type === "number" ? Number(el.value) : el.value));
     // Turning SSH off changes the form itself: the warning and the port.
     if (el.dataset.k === "allow_ssh") { renderKindForm(); return; }
+    // Zones are firewalld's only, and the warning goes with the box.
+    if (draftKind === "linux_firewall" && ["backend", "only_listed"].includes(el.dataset.k)) { renderKindForm(); return; }
+    if (draftKind === "windows_update" && el.dataset.k === "feature_updates") { renderKindForm(); return; }
     // The lockout times mean nothing without the lockout.
     if (el.dataset.k === "lockout_threshold") { renderKindForm(); return; }
     // The diff warning comes and goes with the box.
@@ -933,6 +1001,46 @@ function renderKindForm() {
   if (!canManage) host.querySelectorAll("input, select, textarea, button").forEach(el => { el.disabled = true; });
   compilePreview();
 }
+// The two parts of the Ansible form that are stored apart from the policy.
+async function wireAnsible() {
+  const config = draftConfig, now = document.getElementById("ans-files-now"), input = document.getElementById("ans-files");
+  let known = null; // what the server says is in the chosen files
+  const show = set => {
+    const f = config.files;
+    if (set) known = set;
+    set = f && known;
+    if (!f) { now.textContent = "A .zip or .tar.gz with folders such as roles/ and templates/."; return; }
+    now.innerHTML = `<b>${escapeHtml(f.name || "files")}</b>${set ? ` · ${escapeHtml(set.files.length)} file${set.files.length === 1 ? "" : "s"}` : ""} <button type="button" class="tiny" id="ans-files-drop">Remove</button>`
+      + (set ? `<details><summary>What is in it</summary><pre class="out-pre">${escapeHtml(set.files.join("\n"))}</pre></details>` : "");
+    const drop = document.getElementById("ans-files-drop");
+    drop.disabled = !canManage;
+    drop.addEventListener("click", () => { delete config.files; input.value = ""; show(); compilePreview(); input.focus(); });
+  };
+  show();
+  input.addEventListener("change", async () => {
+    if (!input.files[0]) return;
+    const form = new FormData();
+    form.append("file", input.files[0]);
+    now.textContent = "Uploading…";
+    const r = await fetch("/api/enforce/ansible/files", { method: "POST", body: form });
+    if (!r.ok) { const why = (await r.text()).trim(); input.value = ""; show(); showToast(why, "error"); return; }
+    const set = await r.json();
+    config.files = { sha256: set.sha256, name: set.name };
+    show(set);
+    compilePreview();
+  });
+  if (!canManage) return;
+  if (config.files) {
+    const r = await fetch("/api/enforce/ansible/files/" + encodeURIComponent(config.files.sha256));
+    if (r.ok) show(await r.json());
+  }
+  const pick = document.getElementById("ans-vault");
+  const r = await fetch("/api/deploy/credentials");
+  if (r.ok) for (const c of ((await r.json()).credentials || []).filter(c => c.auth_type === "ansible_vault")) pick.add(new Option(c.name, c.id));
+  const chosen = config.vault_credential_id || "";
+  if (chosen && ![...pick.options].some(o => o.value === chosen)) pick.add(new Option("A credential that was deleted", chosen));
+  pick.value = chosen;
+}
 async function compilePreview() {
   const host = document.getElementById("p-settings");
   const resp = await fetch("/api/enforce/compile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: draftKind, config: draftConfig }) });
@@ -940,8 +1048,8 @@ async function compilePreview() {
   if (!resp.ok) { host.innerHTML = `<div class="scope-note warn">${escapeHtml(text.trim())}</div>`; draftSettings = []; return; }
   draftSettings = JSON.parse(text).settings || [];
   host.innerHTML = draftSettings.map(s => s.ansible ? `<div class="setting-card"><div class="setting-card-head"><b>${escapeHtml(s.name)}</b><span class="spacer"></span><span class="sev-pill none">${escapeHtml(s.severity || "medium")}</span></div>
-    <div class="u-fs-12 u-c-text-muted">Check</div><pre class="u-ws-pre u-fs-meta u-m-4-0-8">ansible-playbook -c local -i localhost, --check${s.ansible.diff ? " --diff" : ""}${s.ansible.vars ? " -e @vars.json" : ""} playbook.yml</pre>
-    <div class="u-fs-12 u-c-text-muted">Fix (enforce mode only)</div><pre class="u-ws-pre u-fs-meta u-m-4-0-0">ansible-playbook -c local -i localhost,${s.ansible.vars ? " -e @vars.json" : ""} playbook.yml</pre></div>` : `<div class="setting-card"><div class="setting-card-head"><b>${escapeHtml(s.name)}</b><span class="spacer"></span><span class="sev-pill none">${escapeHtml(s.severity || "medium")}</span></div>
+    <div class="u-fs-12 u-c-text-muted">Check</div><pre class="u-ws-pre u-fs-meta u-m-4-0-8">ansible-playbook -c local -i localhost, --check${s.ansible.diff ? " --diff" : ""}${s.ansible.vars ? " -e @vars.json" : ""}${s.ansible.vault_credential_id ? " --vault-password-file …" : ""} playbook.yml</pre>
+    <div class="u-fs-12 u-c-text-muted">Fix (enforce mode only)</div><pre class="u-ws-pre u-fs-meta u-m-4-0-0">ansible-playbook -c local -i localhost,${s.ansible.vars ? " -e @vars.json" : ""}${s.ansible.vault_credential_id ? " --vault-password-file …" : ""} playbook.yml</pre></div>` : `<div class="setting-card"><div class="setting-card-head"><b>${escapeHtml(s.name)}</b><span class="spacer"></span><span class="sev-pill none">${escapeHtml(s.severity || "medium")}</span></div>
     <div class="u-fs-12 u-c-text-muted">Checks</div><pre class="u-ws-pre u-fs-meta u-m-4-0-8">${escapeHtml((s.rules || []).join("\n"))}</pre>
     ${s.remediate_windows ? `<div class="u-fs-12 u-c-text-muted">Fix (PowerShell)</div><pre class="u-ws-pre u-fs-meta u-m-4-0-0">${escapeHtml(s.remediate_windows)}</pre>` : ""}
     ${s.remediate_linux ? `<div class="u-fs-12 u-c-text-muted">Fix (shell)</div><pre class="u-ws-pre u-fs-meta u-m-4-0-0">${escapeHtml(s.remediate_linux)}</pre>` : ""}

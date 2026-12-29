@@ -122,6 +122,10 @@ func (s *Server) mcpRunTool(ctx context.Context, name string, args json.RawMessa
 		return nil, &mcpError{mcpInvalidParams, "unknown tool"}
 	}
 	if !s.mcpMayUse(ctx, t) {
+		if tok, ok := auth.Token(ctx); ok && t.Action && strings.HasPrefix(tok.ID, auth.MCPGrantPrefix) {
+			return mcpToolError(t.Name + " is not available: this client was let in to read only, or the person who let it in does not hold " + t.Permission +
+				". They can disconnect it in mustra's Preferences and connect it again, choosing to let it ask for changes"), nil
+		}
 		return mcpToolError(fmt.Sprintf("%s needs the %q permission, which this caller does not hold", t.Name, t.Permission)), nil
 	}
 	return t.Call(ctx, s, args)

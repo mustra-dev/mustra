@@ -41,6 +41,11 @@ type SBOMScan struct {
 	// StreamAt is when the report entered the agent stream; an older report
 	// than the stored one is ignored. Zero when unknown.
 	StreamAt time.Time
+	// Images are the endpoint's container images; nil when the report did not
+	// say, and what is stored then stays for a while.
+	Images []ContainerImage
+	// ImagesRead is whether any report so far did.
+	ImagesRead bool
 }
 
 // ReplaceAgentSBOM replaces one endpoint's components with a new scan's,
@@ -101,6 +106,9 @@ JOIN sbom_components c ON c.ecosystem = t.e AND c.name = t.n AND c.version = t.v
 ON CONFLICT DO NOTHING`, scan.AgentID, eco, name, ver, path, owner, kind, managed); err != nil {
 		return fmt.Errorf("insert agent sbom: %w", err)
 	}
+	if err := replaceContainerImages(ctx, tx, scan.AgentID, scan.Images); err != nil {
+		return err
+	}
 	var streamAt *time.Time
 	if !scan.StreamAt.IsZero() {
 		streamAt = &scan.StreamAt
@@ -108,13 +116,14 @@ ON CONFLICT DO NOTHING`, scan.AgentID, eco, name, ver, path, owner, kind, manage
 	errs, _ := json.Marshal(nonNilStrings(scan.Errors))
 	roots, _ := json.Marshal(nonNilStrings(scan.Roots))
 	if _, err := tx.Exec(ctx, `
-INSERT INTO sbom_scans (agent_id, scanned_at, received_at, duration_ms, files_examined, components, truncated, truncated_reason, errors, roots, trigger, stream_at)
-VALUES ($1, $2, now(), $3, $4, $5, $6, $7, $8, $9, $10, $11)
+INSERT INTO sbom_scans (agent_id, scanned_at, received_at, duration_ms, files_examined, components, truncated, truncated_reason, errors, roots, trigger, stream_at, images_read)
+VALUES ($1, $2, now(), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 ON CONFLICT (agent_id) DO UPDATE SET scanned_at = EXCLUDED.scanned_at, received_at = now(), duration_ms = EXCLUDED.duration_ms,
   files_examined = EXCLUDED.files_examined, components = EXCLUDED.components, truncated = EXCLUDED.truncated,
-  truncated_reason = EXCLUDED.truncated_reason, errors = EXCLUDED.errors, roots = EXCLUDED.roots, trigger = EXCLUDED.trigger, stream_at = EXCLUDED.stream_at`,
+  truncated_reason = EXCLUDED.truncated_reason, errors = EXCLUDED.errors, roots = EXCLUDED.roots, trigger = EXCLUDED.trigger, stream_at = EXCLUDED.stream_at,
+  images_read = sbom_scans.images_read OR EXCLUDED.images_read`,
 		scan.AgentID, scan.ScannedAt, scan.DurationMS, scan.FilesExamined, len(rows), scan.Truncated, scan.TruncatedReason,
-		errs, roots, scan.Trigger, streamAt); err != nil {
+		errs, roots, scan.Trigger, streamAt, scan.Images != nil); err != nil {
 		return fmt.Errorf("record sbom scan: %w", err)
 	}
 	return tx.Commit(ctx)
@@ -321,7 +330,7 @@ func (s *Store) ListSBOMScans(ctx context.Context) ([]SBOMScan, error) {
 }
 
 func (s *Store) listSBOMScans(ctx context.Context, agentID string) ([]SBOMScan, error) {
-	q := `SELECT agent_id, scanned_at, received_at, duration_ms, files_examined, components, truncated, truncated_reason, errors, roots, trigger FROM sbom_scans`
+	q := `SELECT agent_id, scanned_at, received_at, duration_ms, files_examined, components, truncated, truncated_reason, errors, roots, trigger, images_read FROM sbom_scans`
 	args := []any{}
 	if agentID != "" {
 		q += ` WHERE agent_id = $1`
@@ -337,7 +346,7 @@ func (s *Store) listSBOMScans(ctx context.Context, agentID string) ([]SBOMScan, 
 		var sc SBOMScan
 		var errs, roots []byte
 		if err := rows.Scan(&sc.AgentID, &sc.ScannedAt, &sc.ReceivedAt, &sc.DurationMS, &sc.FilesExamined, &sc.Components,
-			&sc.Truncated, &sc.TruncatedReason, &errs, &roots, &sc.Trigger); err != nil {
+			&sc.Truncated, &sc.TruncatedReason, &errs, &roots, &sc.Trigger, &sc.ImagesRead); err != nil {
 			return nil, fmt.Errorf("scan sbom scan: %w", err)
 		}
 		_ = json.Unmarshal(errs, &sc.Errors)
@@ -380,7 +389,8 @@ func (s *Store) SBOMVulnCounts(ctx context.Context, agentID string) (map[string]
 // apart from ReplaceAgentSBOM.
 const sbomIdentityLock = "sbom_components identities"
 
-// PruneSBOMComponents removes identities no endpoint carries any longer.
+// PruneSBOMComponents removes identities no endpoint carries any longer, and
+// the contents of images none runs.
 // It holds the identity lock exclusively, so it waits for reports in
 // flight and they wait for it: without that, a report that upserted an
 // existing identity could have it deleted (and its fresh link with it, by
@@ -398,6 +408,9 @@ func (s *Store) PruneSBOMComponents(ctx context.Context) (int64, error) {
 	tag, err := tx.Exec(ctx, `DELETE FROM sbom_components c WHERE NOT EXISTS (SELECT 1 FROM agent_sbom_components a WHERE a.component_id = c.id)`)
 	if err != nil {
 		return 0, fmt.Errorf("prune sbom components: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM container_image_contents c WHERE NOT EXISTS (SELECT 1 FROM container_images i WHERE i.content_id = c.id)`); err != nil {
+		return 0, fmt.Errorf("prune container image contents: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit prune sbom: %w", err)

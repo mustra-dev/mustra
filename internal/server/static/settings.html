@@ -766,6 +766,13 @@
           deploy a catalog package or apply patches. It never does these itself: each one waits under
           <a href="/access#approvals">Access → Approvals</a> until somebody else approves it.
         </p>
+        <label class="pa-opt"><input type="checkbox" id="mcp-oauth"><span><b>Let people connect a client by signing in</b><span class="pa-hint" id="mcp-oauth-hint">For clients that cannot be given a token. The client opens mustra, the person signs in as usual and chooses what it may do, at most what they may do themselves. Off, no such client can connect.</span></span></label>
+        <div class="table-scroll u-mt-12 u-mb-14" id="mcp-oauth-clients" hidden>
+          <table>
+            <thead><tr><th>Client</th><th>Person</th><th>Access</th><th>Returns to</th><th>Connected</th><th>Last used</th><th>Action</th></tr></thead>
+            <tbody id="mcp-oauth-body"></tbody>
+          </table>
+        </div>
         <div class="ai-endpoint"><code class="mono" id="mcp-url"></code><button class="tiny" type="button" id="mcp-url-copy">Copy</button></div>
         <div class="ai-snippet-head">
           <div class="seg" role="radiogroup" aria-label="AI client" id="mcp-clients"></div>
@@ -792,7 +799,7 @@
           OpenAI-compatible server (Ollama, LM Studio, vLLM) and tick <b>Only self-hosted connections</b>.
         </div>
         <label class="pa-opt"><input type="checkbox" id="ai-enabled"><span><b>Turn the assistant on</b><span class="pa-hint">Off, nobody can use it, whatever connections exist.</span></span></label>
-        <label class="pa-opt"><input type="checkbox" id="ai-selfhosted"><span><b>Only self-hosted connections</b><span class="pa-hint">The assistant uses OpenAI-compatible connections only; Anthropic, OpenAI, Azure OpenAI and Gemini connections are kept but not used.</span></span></label>
+        <label class="pa-opt"><input type="checkbox" id="ai-selfhosted"><span><b>Only self-hosted connections</b><span class="pa-hint">The assistant uses OpenAI-compatible connections only; connections to any other provider are kept but not used.</span></span></label>
         <div class="field"><label for="ai-keep-days">Keep conversations for (days)</label><input id="ai-keep-days" class="u-w-180" type="number" min="0" max="365" required>
           <span class="pa-hint">Counted from a conversation's last answer. Only the person who had it can open it; administrators cannot. 0 keeps none and deletes everybody's.</span></div>
         <div class="save-row">
@@ -1470,6 +1477,45 @@ document.getElementById("token-create").addEventListener("click", async () => {
   loadTokens();
 });
 
+// --- AI clients that sign in (OAuth for the MCP endpoint) ---
+
+function renderMCPOAuth(st) {
+  const box = document.getElementById("mcp-oauth");
+  box.checked = st.enabled;
+  mcpSignInURL = st.enabled ? st.public_url + "/api/mcp" : "";
+  renderMCPConnect();
+  document.getElementById("mcp-oauth-clients").hidden = !st.enabled && st.clients.length === 0;
+  const body = document.getElementById("mcp-oauth-body");
+  body.innerHTML = st.clients.map(c => `<tr>
+      <td>${escapeHtml(c.client_name)}<div class="u-fs-meta u-c-text-muted">${escapeHtml(c.client_host || "name not verified")}</div></td>
+      <td>${escapeHtml(c.username)}</td>
+      <td>${c.may_request ? "reads, asks for changes" : "reads only"}</td>
+      <td>${escapeHtml(c.redirect_host)}</td>
+      <td data-sort="${escapeHtml(c.created_at)}">${fmtAgo(c.created_at)}</td>
+      <td data-sort="${escapeHtml(c.last_used_at || "")}">${c.last_used_at ? fmtAgo(c.last_used_at) : "never"}</td>
+      <td class="inline-actions"><button class="tiny danger" data-mcp-revoke="${escapeHtml(c.id)}">disconnect</button></td>
+    </tr>`).join("") || '<tr><td class="empty" colspan="7">Nobody has connected a client by signing in yet.</td></tr>';
+  body.querySelectorAll("[data-mcp-revoke]").forEach(b => b.addEventListener("click", async () => {
+    if (!confirm("Disconnect this client? It stops working at once; its owner can connect it again.")) return;
+    const r = await fetch(`/api/admin/mcp-oauth/clients/${encodeURIComponent(b.dataset.mcpRevoke)}`, { method: "DELETE" });
+    if (!r.ok) showToast((await r.text()).trim(), "error");
+    loadMCPOAuth();
+  }));
+}
+
+async function loadMCPOAuth() {
+  const r = await fetch("/api/admin/mcp-oauth");
+  if (r.ok) renderMCPOAuth(await r.json());
+}
+
+document.getElementById("mcp-oauth").addEventListener("change", async e => {
+  const on = e.target.checked;
+  if (!on && !confirm("Turn this off? Clients people connected by signing in stop working at once.")) { e.target.checked = true; return; }
+  const r = await fetch("/api/admin/mcp-oauth", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: on }) });
+  if (!r.ok) { e.target.checked = !on; showToast((await r.text()).trim(), "error"); return; }
+  renderMCPOAuth(await r.json());
+});
+
 // --- AI assistant ---
 
 let aiState = null;
@@ -1478,7 +1524,16 @@ const AI_URL_HINT = {
   openai: "Optional. Leave empty for https://api.openai.com/v1.",
   azure_openai: "Required: the resource endpoint, such as https://contoso.openai.azure.com. The model is the deployment name.",
   gemini: "Optional. Leave empty for https://generativelanguage.googleapis.com.",
+  // Bedrock and Vertex AI have no base URL: see AI_CLOUD.
   openai_compatible: "Required: the server's /v1 address, such as http://ollama.internal:11434/v1. A host on your network must be on Network Allowlists.",
+};
+
+// What the form asks for a cloud provider in place of a base URL.
+const AI_CLOUD = {
+  bedrock: { region: "AWS region", regionHint: "Where the model is called, such as us-east-1.", key: "Secret access key",
+    model: "model ID, inference profile ID or ARN", keyHint: "Of an IAM user or role allowed bedrock:InvokeModel and bedrock:InvokeModelWithResponseStream." },
+  vertex: { region: "Location", regionHint: "Where the model is called, such as us-central1, europe-west4 or global.", key: "Service account key",
+    model: "gemini-… or claude-…", keyHint: "Paste the whole JSON key file. The service account needs the Vertex AI User role." },
 };
 
 async function loadAI() {
@@ -1496,7 +1551,7 @@ async function loadAI() {
   }
   body.innerHTML = aiState.connections.map(c => `<tr>
       <td>${escapeHtml(c.name)}${c.self_hosted ? ' <span class="chip builtin">self-hosted</span>' : ""}</td>
-      <td>${escapeHtml(aiState.providers[c.provider] || c.provider)}<div class="u-fs-meta u-c-text-muted">${escapeHtml(c.base_url || "")}</div></td>
+      <td>${escapeHtml(aiState.providers[c.provider] || c.provider)}<div class="u-fs-meta u-c-text-muted">${escapeHtml(c.base_url || [c.project, c.region].filter(Boolean).join(" · "))}</div></td>
       <td><code class="mono">${escapeHtml(c.model)}</code></td>
       <td>${c.key_set ? '<span class="badge-flag on">set</span>' : '<span class="badge-flag off">none</span>'}</td>
       <td class="inline-actions"><button class="tiny" data-ai-test="${escapeHtml(c.id)}">Test connection</button><button class="tiny" data-ai-edit="${escapeHtml(c.id)}">edit</button><button class="tiny danger" data-ai-del="${escapeHtml(c.id)}">delete</button><span class="ai-test-result" data-ai-result="${escapeHtml(c.id)}"></span></td>
@@ -1546,16 +1601,33 @@ function editAIConnection(c) {
     <div class="field"><label for="aic-name">Name</label><input id="aic-name" value="${escapeHtml(cur.name)}" placeholder="Claude, or Ollama on the GPU box"></div>
     <div class="field"><label for="aic-provider">Provider</label><select id="aic-provider">${Object.keys(providers).sort().map(k =>
       `<option value="${escapeHtml(k)}"${k === cur.provider ? " selected" : ""}>${escapeHtml(providers[k])}</option>`).join("")}</select></div>
-    <div class="field"><label for="aic-url">Base URL</label><input id="aic-url" value="${escapeHtml(cur.base_url || "")}" spellcheck="false"><div class="pa-hint" id="aic-url-hint"></div></div>
+    <div class="field" id="aic-url-field"><label for="aic-url">Base URL</label><input id="aic-url" value="${escapeHtml(cur.base_url || "")}" spellcheck="false"><div class="pa-hint" id="aic-url-hint"></div></div>
+    <div class="field" id="aic-region-field"><label for="aic-region" id="aic-region-label">Region</label><input id="aic-region" value="${escapeHtml(cur.region || "")}" spellcheck="false" autocomplete="off"><div class="pa-hint" id="aic-region-hint"></div></div>
+    <div class="field" id="aic-project-field"><label for="aic-project">Project</label><input id="aic-project" value="${escapeHtml(cur.project || "")}" spellcheck="false" autocomplete="off"><div class="pa-hint">The Google Cloud project ID. Leave empty for the service account's own.</div></div>
     <div class="field"><label for="aic-model">Model ID</label><input id="aic-model" value="${escapeHtml(cur.model)}" placeholder="the model, or Azure's deployment name" spellcheck="false"></div>
-    <div class="field"><label for="aic-key">API key</label><input id="aic-key" type="password" autocomplete="new-password" placeholder="${c && c.key_set ? "set — leave empty to keep it" : "not set"}">
-      <div class="pa-hint">Stored encrypted and never shown again.${c && c.key_set ? ' <label class="ai-clear"><input type="checkbox" id="aic-clear"> remove the stored key</label>' : ""}</div></div>
+    <div class="field" id="aic-akid-field"><label for="aic-akid">Access key ID</label><input id="aic-akid" autocomplete="off" spellcheck="false" placeholder="${c && c.key_set ? "set — leave empty to keep it" : "not set"}"></div>
+    <div class="field"><label for="aic-key" id="aic-key-label">API key</label><input id="aic-key" type="password" autocomplete="new-password" placeholder="${c && c.key_set ? "set — leave empty to keep it" : "not set"}">
+      <div class="pa-hint"><span id="aic-key-hint"></span> Stored encrypted and never shown again.${c && c.key_set ? ' <label class="ai-clear"><input type="checkbox" id="aic-clear"> remove the stored key</label>' : ""}</div></div>
+    <div class="field" id="aic-session-field"><label for="aic-session">Session token (only for a temporary key)</label><input id="aic-session" type="password" autocomplete="new-password"></div>
     <div class="field"><label for="aic-max">Max tokens per answer</label><input id="aic-max" type="number" min="0" max="200000" value="${escapeHtml(String(cur.max_tokens || ""))}" placeholder="4096"></div>
     <div class="modal-actions u-d-flex u-gap-8 u-mt-16 u-ai-center">
       <button class="primary" id="aic-save" type="button">Save</button><button class="tiny" id="aic-cancel" type="button">Cancel</button>
       <span class="muted" id="aic-status"></span></div>`, wrap => {
     const prov = wrap.querySelector("#aic-provider");
-    const hint = () => { wrap.querySelector("#aic-url-hint").textContent = AI_URL_HINT[prov.value] || ""; };
+    const hint = () => {
+      const cloud = AI_CLOUD[prov.value];
+      wrap.querySelector("#aic-url-hint").textContent = AI_URL_HINT[prov.value] || "";
+      wrap.querySelector("#aic-url-field").hidden = !!cloud;
+      wrap.querySelector("#aic-region-field").hidden = !cloud;
+      wrap.querySelector("#aic-project-field").hidden = prov.value !== "vertex";
+      wrap.querySelector("#aic-akid-field").hidden = prov.value !== "bedrock";
+      wrap.querySelector("#aic-session-field").hidden = prov.value !== "bedrock";
+      wrap.querySelector("#aic-region-label").textContent = cloud ? cloud.region : "Region";
+      wrap.querySelector("#aic-region-hint").textContent = cloud ? cloud.regionHint : "";
+      wrap.querySelector("#aic-key-label").textContent = cloud ? cloud.key : "API key";
+      wrap.querySelector("#aic-key-hint").textContent = cloud ? cloud.keyHint : "";
+      wrap.querySelector("#aic-model").placeholder = cloud ? cloud.model : "the model, or Azure's deployment name";
+    };
     prov.addEventListener("change", hint);
     hint();
     wrap.querySelector("#aic-cancel").addEventListener("click", () => wrap.remove());
@@ -1563,10 +1635,18 @@ function editAIConnection(c) {
       const status = wrap.querySelector("#aic-status");
       const body = {
         name: wrap.querySelector("#aic-name").value.trim(), provider: prov.value,
-        base_url: wrap.querySelector("#aic-url").value.trim(), model: wrap.querySelector("#aic-model").value.trim(),
+        base_url: AI_CLOUD[prov.value] ? "" : wrap.querySelector("#aic-url").value.trim(), model: wrap.querySelector("#aic-model").value.trim(),
         api_key: wrap.querySelector("#aic-key").value, clear_key: !!(wrap.querySelector("#aic-clear") || {}).checked,
         max_tokens: parseInt(wrap.querySelector("#aic-max").value, 10) || 0,
       };
+      if (AI_CLOUD[prov.value]) {
+        body.region = wrap.querySelector("#aic-region").value.trim();
+        body.project = wrap.querySelector("#aic-project").value.trim();
+      }
+      if (prov.value === "bedrock") {
+        body.access_key_id = wrap.querySelector("#aic-akid").value.trim();
+        body.session_token = wrap.querySelector("#aic-session").value.trim();
+      }
       status.textContent = "saving…";
       const r = await fetch(c ? `/api/ai/connections/${encodeURIComponent(c.id)}` : "/api/ai/connections", {
         method: c ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -1609,6 +1689,16 @@ const mcpClients = [
     note: "Any client that speaks MCP over Streamable HTTP: POST JSON-RPC to the endpoint with the token as a bearer token. Answers are JSON; there is no event stream and no session.",
     code: () => `URL:    ${/* safe-html: a snippet set with textContent */ mcpURL}\nHeader: Authorization: Bearer <your MCP-only token>\n\ncurl -s ${/* safe-html: a snippet set with textContent */ mcpURL} \\\n  -H "Authorization: Bearer $MUSTRA_TOKEN" -H "Content-Type: application/json" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` },
 ];
+// The address for clients that sign in, while an administrator allows it:
+// always the console's public URL, which is what their access is bound to.
+let mcpSignInURL = "";
+mcpClients.push({ id: "signin", label: "Clients that sign in",
+  get note() {
+    return mcpSignInURL
+      ? "No token needed. Add this address as a custom connector (Claude, ChatGPT) or a remote MCP server; the client opens mustra, and the person signs in and decides what it may do. ChatGPT and Claude on the web connect from their own servers, so this address must be reachable from the internet."
+      : "Turn on “Let people connect a client by signing in” above first.";
+  },
+  code: () => mcpSignInURL ? `${/* safe-html: a snippet set with textContent */ mcpSignInURL}\n\n# Claude Code: add it, then run /mcp and choose mustra to sign in\nclaude mcp add --transport http mustra ${/* safe-html: a snippet set with textContent */ mcpSignInURL}` : "" });
 let mcpClient = mcpClients[0].id;
 
 function renderMCPConnect() {
@@ -3155,6 +3245,7 @@ document.addEventListener("mustra:user", (e) => {
     loadDirectory();
     loadIdps();
     loadTokens();
+    loadMCPOAuth();
     loadIntegrations();
     loadEmailTemplates();
     loadAbout();

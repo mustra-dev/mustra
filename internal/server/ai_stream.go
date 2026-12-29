@@ -18,6 +18,7 @@ import (
 // Streaming a model's turn. Anthropic, OpenAI-compatible servers and Gemini
 // all stream over server-sent events, each with its own idea of a piece;
 // the fold functions in ai_providers.go turn those into one aiPartial.
+// Bedrock does the same in a framing of its own (ai_bedrock.go).
 //
 // Not every server or proxy can stream. One that refuses the request, or
 // answers it with nothing, is asked again for the whole turn; one that
@@ -92,6 +93,8 @@ type aiStreamRequest struct {
 	target string
 	extra  map[string]any
 	fold   func(p *aiPartial, data []byte) error
+	// aws is set when the events come in AWS's binary framing.
+	aws bool
 }
 
 // send asks for the model's next turn. With onText set it asks for a
@@ -128,7 +131,11 @@ func (c *aiClient) send(ctx context.Context, target string, headers map[string]s
 		return nil, c.decode(br, out)
 	}
 	p := &aiPartial{onText: c.onText}
-	if err := c.readStream(br, p, sr.fold); errors.Is(err, errAINoEvents) {
+	read := c.readStream
+	if sr.aws {
+		read = c.readAWSStream
+	}
+	if err := read(br, p, sr.fold); errors.Is(err, errAINoEvents) {
 		c.wholeTurns = true
 		return nil, c.post(ctx, target, headers, body, out)
 	} else if err != nil {

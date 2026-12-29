@@ -485,11 +485,68 @@ func TestLoginIsNotSentToAnotherHost(t *testing.T) {
 	}
 }
 
+// The operator names the sign-in host: the login goes there and to the
+// registry, and still to no third.
+func TestLoginAtTheNamedSignInHost(t *testing.T) {
+	signIn := newLoginRegistry(t, true)
+	other, hits := collector(t)
+	f := newLoginRegistry(t, true)
+	named := func() *Checker {
+		return New(slog.New(slog.DiscardHandler), Options{Client: f.Client(),
+			Login: &Login{Host: f.host(), SignInHost: signIn.host(), Username: "robot", Secret: "s3cret-value"}})
+	}
+	image, digest := f.host()+"/team/app:latest", f.host()+"/team/app@"+digestOld
+
+	f.realm = signIn.URL + "/token"
+	if got := rated(t, f.checker("s3cret-value"), image, digest); !strings.Contains(got.UpdateDetail, signIn.host()) || signIn.asked.Load() != 0 {
+		t.Errorf("not named: %+v after %d requests", got, signIn.asked.Load())
+	}
+	if got := rated(t, named(), image, digest); got.Update != proto.ContainerUpdateAvailable || signIn.asked.Load() != 1 {
+		t.Errorf("named: %+v", got)
+	}
+
+	f.realm = other.URL + "/token"
+	if got := rated(t, named(), image, digest); !strings.Contains(got.UpdateDetail, strings.TrimPrefix(other.URL, "https://")) || hits.Load() != 0 {
+		t.Errorf("a third host: %+v after %d requests", got, hits.Load())
+	}
+	f.realm = "http://" + signIn.host() + "/token"
+	if got := rated(t, named(), image, digest); !strings.Contains(got.UpdateDetail, "other than https") {
+		t.Errorf("without https: %+v", got)
+	}
+
+	// The sign-in host passes it on.
+	redirect := httptest.NewTLSServer(http.RedirectHandler(other.URL+"/token", http.StatusTemporaryRedirect))
+	defer redirect.Close()
+	f.realm = redirect.URL + "/token"
+	c := New(slog.New(slog.DiscardHandler), Options{Client: f.Client(),
+		Login: &Login{Host: f.host(), SignInHost: strings.TrimPrefix(redirect.URL, "https://"), Username: "robot", Secret: "s3cret-value"}})
+	if got := rated(t, c, image, digest); !strings.Contains(got.UpdateDetail, "redirected to another host") || hits.Load() != 0 {
+		t.Errorf("a redirect: %+v after %d requests", got, hits.Load())
+	}
+}
+
+func TestSignInElsewhereNamesOnlyAHost(t *testing.T) {
+	for realm, want := range map[string]string{"https://Auth.example.com/jwt": "auth.example.com,", "https://a%20b/x": "not usable", "https://[::1]/x": "not usable"} {
+		u, err := url.Parse(realm)
+		if err != nil {
+			continue
+		}
+		if got := signInElsewhere(u); !strings.Contains(got, want) {
+			t.Errorf("%s: %s", realm, got)
+		}
+	}
+}
+
 func TestMaySignIn(t *testing.T) {
 	cases := []struct {
 		login, realm string
 		want         bool
 	}{
+		{"registry.gitlab.example+gitlab.example", "https://gitlab.example/jwt/auth", true},
+		{"registry.gitlab.example+gitlab.example", "https://registry.gitlab.example/jwt/auth", true},
+		{"registry.gitlab.example+gitlab.example", "https://gitlab.example:8443/jwt/auth", false},
+		{"registry.gitlab.example+gitlab.example", "https://sub.gitlab.example/jwt/auth", false},
+		{"registry.gitlab.example+gitlab.example", "https://gitlab.example.evil.example/jwt/auth", false},
 		{"docker.io", "https://auth.docker.io/token", true},
 		{"docker.io", "https://auth.docker.io.evil.example/token", false},
 		{"ghcr.io", "https://ghcr.io/token", true},
@@ -505,7 +562,8 @@ func TestMaySignIn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := New(slog.New(slog.DiscardHandler), Options{Login: &Login{Host: c.login}}).maySignIn(u); got != c.want {
+		host, signIn, _ := strings.Cut(c.login, "+")
+		if got := New(slog.New(slog.DiscardHandler), Options{Login: &Login{Host: host, SignInHost: signIn}}).maySignIn(u); got != c.want {
 			t.Errorf("%s to %s: %v", c.login, c.realm, got)
 		}
 	}

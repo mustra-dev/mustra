@@ -50,6 +50,9 @@ func TestRequestsAreExactlyTheIdentificationFrames(t *testing.T) {
 		// BVLC unicast/broadcast, NPDU v1 no addressing, unconfirmed Who-Is.
 		{"bacnet who-is unicast", bacnetWhoIs(false), "810a000801001008"},
 		{"bacnet who-is broadcast", bacnetWhoIs(true), "810b000801001008"},
+		// NPDU expecting a reply; confirmed ReadProperty (12), invoke 2, of
+		// device 4711's model-name (70).
+		{"bacnet read-property", bacnetReadProperty(4711, 2, bacnetModelName), "810a001101040005020c0c020012671946"},
 		// Encapsulation header: ListIdentity, length 0, session 0, status 0, context, options 0.
 		{"enip list identity", enipListIdentityRequest(), "630000000000000000000000" + "6d75737472610000" + "00000000"},
 	}
@@ -129,6 +132,54 @@ func TestBACnetFixture(t *testing.T) {
 	if _, err := parseBACnetIAm(short); err == nil {
 		t.Error("accepted a BVLC length mismatch")
 	}
+}
+
+func TestBACnetReadAnswers(t *testing.T) {
+	answer := func(apdu string) []byte {
+		b := mustHex(t, "810a00000100"+apdu)
+		b[3] = byte(len(b))
+		return b
+	}
+	const model = "30020c0c0200126719463e"
+	for name, c := range map[string]struct {
+		frame []byte
+		text  string
+		ok    bool
+	}{
+		"utf-8":                 {answer(model + "75080050" + "4c432d3230" + "30" + "3f"), "PLC-200", true},
+		"ucs-2":                 {answer(model + "7505040041" + "00e9" + "3f"), "A\u00e9", true},
+		"latin-1":               {answer(model + "7305" + "41e9" + "3f"), "A\u00e9", true},
+		"empty":                 {answer(model + "7100" + "3f"), "", true},
+		"not text":              {answer(model + "2105" + "3f"), "", true},
+		"longer than the frame": {answer(model + "75ff0041" + "3f"), "", true},
+		"no value at all":       {answer(model), "", true},
+		"unknown property":      {answer("50020c91029120"), "", true},
+		"rejected":              {answer("600209"), "", true},
+		"another property":      {answer("30020c0c02001267194d3e" + "72" + "0041" + "3f"), "", false},
+		"another object type":   {answer("30020c0c0000126719463e" + "72" + "0041" + "3f"), "", false},
+		"through a router":      {append(mustHex(t, "810a001a01080005010730020c0c0200126719463e"), 0x72, 0, 0x41, 0x3f), "", false},
+		"an I-Am":               {fixture(t, "bacnet_i_am.bin"), "", false},
+	} {
+		if name == "through a router" {
+			c.frame[3] = byte(len(c.frame))
+		}
+		_, text, ok := parseBACnetRead(c.frame)
+		if text != c.text || ok != c.ok {
+			t.Errorf("%s: %q %v, want %q %v", name, text, ok, c.text, c.ok)
+		}
+	}
+}
+
+func FuzzBACnetRead(f *testing.F) {
+	f.Add(bacnetReadProperty(1, 1, bacnetModelName))
+	f.Add([]byte("\x81\x0a\x00\x16\x01\x00\x30\x02\x0c\x0c\x02\x00\x12\x67\x19\x46\x3e\x73\x05A\xe9?"))
+	f.Fuzz(func(_ *testing.T, b []byte) {
+		if len(b) >= 4 {
+			b[2], b[3] = byte(len(b)>>8), byte(len(b))
+		}
+		_, _, _ = parseBACnetRead(b)
+		_, _ = parseBACnetIAm(b)
+	})
 }
 
 func TestENIPFixture(t *testing.T) {

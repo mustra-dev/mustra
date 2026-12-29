@@ -56,7 +56,7 @@ func (s *Server) consumeFileEvents(ctx context.Context) (jetstream.ConsumeContex
 			return
 		}
 		batch.AgentID = id
-		if err := s.handleFileEvents(ctx, batch); err != nil {
+		if err := s.handleFileEvents(ctx, messageID(msg), batch); err != nil {
 			s.retryOrTerm(msg, "file events", err)
 			return
 		}
@@ -64,7 +64,7 @@ func (s *Server) consumeFileEvents(ctx context.Context) (jetstream.ConsumeContex
 	})
 }
 
-func (s *Server) handleFileEvents(ctx context.Context, batch proto.FileEventBatch) error {
+func (s *Server) handleFileEvents(ctx context.Context, message string, batch proto.FileEventBatch) error {
 	// Indicators are read once per batch rather than once per event: a
 	// package install can produce two hundred paths, and two hundred
 	// round-trips to answer the same question is how a security feature
@@ -81,7 +81,8 @@ func (s *Server) handleFileEvents(ctx context.Context, batch proto.FileEventBatc
 	}
 
 	rows := make([]store.FileEvent, 0, len(batch.Events)+1)
-	hits := map[string][]string{} // ioc id -> paths it matched here
+	var found eventHits
+	hits := map[string]int{} // ioc id -> paths it matched here
 	hitAt := map[string]time.Time{}
 	byID := map[string]store.IOC{}
 	for _, i := range iocs {
@@ -96,15 +97,19 @@ func (s *Server) handleFileEvents(ctx context.Context, batch proto.FileEventBatc
 		for _, ioc := range pathIOCs {
 			if strings.Contains(lower, strings.ToLower(ioc.Value)) {
 				row.MatchedIOC = ioc.ID
-				hits[ioc.ID] = append(hits[ioc.ID], ev.Path)
+				hits[ioc.ID]++
+				found.iocs = append(found.iocs, store.IOCFinding{
+					ID: idgen.New("ioc-f-"), IOCID: ioc.ID, AgentID: batch.AgentID, MatchedValue: ev.Path,
+					Context: fmt.Sprintf("seen in real time: %s was written to %s", ioc.Value, ev.Path),
+				})
 				hitAt[ioc.ID] = ev.At
 				break
 			}
 		}
-		if sig := s.matchSignals(ctx, batch.AgentID, "file", fileFields(ev), ev.Op+" "+ev.Path, 1, ev.At); sig != "" && row.MatchedIOC == "" {
+		if sig := s.matchSignals(ctx, &found, batch.AgentID, "file", fileFields(ev), ev.Op+" "+ev.Path, 1, ev.At); sig != "" && row.MatchedIOC == "" {
 			row.MatchedIOC = sig
 		}
-		if rule := s.matchSigmaRules(ctx, batch.AgentID, fileSigmaEvent(ev), ev.Op+" "+ev.Path, 1, ev.At); rule != "" && row.MatchedIOC == "" {
+		if rule := s.matchSigmaRules(ctx, &found, batch.AgentID, fileSigmaEvent(ev), ev.Op+" "+ev.Path, 1, ev.At); rule != "" && row.MatchedIOC == "" {
 			row.MatchedIOC = rule
 		}
 		row.Labels, _, _ = s.labelChange(ctx, batch.AgentID, ev.Path, ev.Op, ev.At)
@@ -119,7 +124,8 @@ func (s *Server) handleFileEvents(ctx context.Context, batch proto.FileEventBatc
 			Count: batch.Suppressed,
 		})
 	}
-	if err := s.store.InsertFileEvents(ctx, rows); err != nil {
+	recorded, err := s.recordEvents(ctx, store.EventBatch{AgentID: batch.AgentID, MessageID: message, Files: rows}, found)
+	if err != nil || recorded.Duplicate {
 		return err
 	}
 	// YARA rules that scan on change see these files at the next flush.
@@ -130,45 +136,27 @@ func (s *Server) handleFileEvents(ctx context.Context, batch proto.FileEventBatc
 			"watching", batch.Watching)
 	}
 
-	if len(hits) == 0 {
+	if len(recorded.NewIOCs) == 0 {
 		return nil
 	}
 	// Resolved only once there is something to announce: this is a full
 	// agents scan, and doing it per batch per endpoint every five seconds
 	// in steady state is a lot of database for nothing.
 	hostname := s.hostnameFor(ctx, batch.AgentID)
-	for iocID, paths := range hits {
+	for iocID, paths := range recorded.NewIOCs {
 		ioc := byID[iocID]
-		newPath := ""
-		for _, path := range paths {
-			isNew, err := s.store.RecordIOCFinding(ctx, store.IOCFinding{
-				ID: idgen.New("ioc-f-"), IOCID: iocID, AgentID: batch.AgentID,
-				MatchedValue: path,
-				Context:      fmt.Sprintf("seen in real time: %s was written to %s", ioc.Value, path),
-			})
-			if err != nil {
-				s.logger.Warn("could not record a real-time finding", "ioc", ioc.Name, "error", err)
-				continue
-			}
-			if isNew && newPath == "" {
-				newPath = path
-			}
-		}
-		if newPath == "" {
-			continue
-		}
 		severity := ioc.Severity
 		if severity != "critical" && severity != "info" {
 			severity = "warning"
 		}
 		s.logger.Warn("indicator matched in real time", "ioc", ioc.Name,
-			"host", hostname, "paths", len(paths))
+			"host", hostname, "paths", hits[iocID])
 		s.notify(ctx, severity, "Threat Response",
 			"Indicator seen as it happened: "+ioc.Name,
 			fmt.Sprintf("%s on %s, within seconds of the write.",
 				summariseCount(paths, "paths"), hostname), "/hunt#findings")
 		s.findingRaised(ctx, detectionFinding{Kind: "indicator", RuleID: ioc.ID, Name: ioc.Name, Severity: ioc.Severity,
-			AgentID: batch.AgentID, Value: newPath, At: hitAt[iocID]})
+			AgentID: batch.AgentID, Value: paths[0], At: hitAt[iocID]})
 	}
 
 	return nil
@@ -199,6 +187,9 @@ func (s *Server) fileEventPruneLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if _, err := s.store.PruneEventMessages(ctx, store.EventMessageRetention); err != nil {
+				s.logger.Warn("prune event messages failed", "error", err)
+			}
 			n, err := s.store.PruneFileEvents(ctx, store.FileEventRetention)
 			if err != nil {
 				s.logger.Warn("prune file events failed", "error", err)

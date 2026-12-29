@@ -4,6 +4,69 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.17.0 — 2026-12-29
+
+Server 1.17.0 and agents 1.12.0. Update the server first, then agents when it suits you; each item says what
+needs agent 1.12.0. An older agent keeps working.
+`nats.conf` does not change. The server updates its database itself on start.
+
+### Added
+- **Software inside container images** (agent 1.12.0). Containers → *Software in images* lists what is installed in
+  the images of running containers and its known vulnerabilities, with the containers and endpoints that run each.
+  Debian, Ubuntu and Alpine packages are looked up for the image's own release, and npm, Python, Java, Go, .NET,
+  Ruby, PHP and Rust packages as everywhere else. Packages of Red Hat, SUSE and other distributions are listed but
+  not matched yet, and the image says so, as does one that could not be read completely. None of it counts as the
+  endpoint's own: the fix is a newer image. Images are read with the daily software scan, each once; turn it off on
+  a host with `--no-container-image-scan`.
+- **Registries that sign in at another host**, such as GitLab's. Name that host with the login; it is sent to those
+  two only, over https. When a registry asks for a host you did not name, nothing is sent and the console says
+  which one it was. Changing a host takes the password or token again. Works with any agent version.
+- **Docker Desktop, Colima and Podman machine on Macs** (agent 1.12.0). Containers in a user's own engine are listed
+  with the user's name, also without Docker Desktop's default socket.
+- **Connect an AI client by signing in** (OAuth 2.1), for clients that cannot be given a token, such as custom
+  connectors in Claude and ChatGPT. The person signs in to mustra as usual and chooses whether the client may
+  only read or also ask for changes, which still wait for somebody else's approval. The client reaches the MCP
+  endpoint only and never has more access than the person has at that moment. People disconnect their own
+  clients under Preferences, administrators everybody's. Off until an administrator turns it on under
+  Administration → API Tokens. It needs the console's public URL to be set. API tokens work as before.
+- **Amazon Bedrock and Google Vertex AI for the assistant**, under Administration → AI. Bedrock takes an access
+  key and a region; Vertex AI a service account's key file and a location, for Gemini and Claude models.
+  Credentials are stored encrypted, never shown again, and used only with the provider's own address.
+- **Enforce: Windows Update policy.** Hold Windows' own automatic updates at a Windows version and leave drivers
+  out of them, so that they follow the same choices as your patch lists. Those bind only mustra's own runs.
+- **Enforce: Linux Firewall in every firewalld zone.** *Every zone in use* holds each zone that has an interface
+  or a source, not only the default one. The zones Docker, libvirt and Podman use for their own networks are left
+  alone.
+- **Enforce: Linux Firewall with nothing else open.** *Allow in only what this policy lists* also removes the
+  inbound allowances the policy does not list, on firewalld and ufw. Report mode names them first.
+- **Enforce: roles, templates and files with an Ansible playbook** (agent 1.12.0). Upload one archive with the
+  policy, and endpoints no longer need the roles beforehand. An older agent is not sent such a policy.
+- **Enforce: Ansible Vault** (agent 1.12.0). Store the vault password as a credential of its own type and choose it
+  in the policy, for encrypted files and encrypted variables. It is removed from the endpoint after each run.
+- **Enforce: drift per Ansible task** (agent 1.12.0). Results count how many endpoints each task would change, was
+  changed on or failed on, and narrow the list to those endpoints.
+- **Benchmark exceptions for one benchmark.** An exception covers every benchmark with a check of that title, as
+  before, or only the one you choose.
+- **Network surveys name BACnet devices.** After a device answers, the endpoint reads its name, vendor, model
+  and firmware. Nothing else is read and nothing is written. Needs agent 1.12.0.
+
+### Changed
+- **Software that macOS and Windows manage themselves** is listed but no longer matched against upstream versions
+  (agent 1.12.0), as with `/usr` on Linux: on a Mac the sealed system volume, on Windows files that only
+  Windows' own installer service can write. Findings on those copies disappear after the next software scan.
+- On a Mac whose default Docker socket leads to a user's Docker Desktop, the containers now carry that user's name,
+  and that engine gets the smaller limits of a user's own (agent 1.12.0).
+- **A message that arrives twice is counted once.** When the broker delivers events again, because the server
+  restarted or an answer got lost, signals, Sigma rules, YARA scans and the event lists no longer count them a
+  second time. A finding and the events it came from are now saved together or not at all.
+- **Quarantine recognises the broker's own machine behind another address.** An endpoint that runs mustra's
+  message broker, but reaches it through a public address or a proxy, now refuses to be quarantined too. Needs
+  agent 1.12.0.
+
+### Fixed
+- **Compiled Go sensors on endpoints where the agent runs as a system service** (agent 1.12.0). On Linux and macOS
+  such an agent found no folder for its downloads, and the sensor failed. It now uses the system's cache folder.
+
 ## 1.16.0 — 2026-12-29
 
 Server 1.16.0 and agents 1.11.0. Update the server first, then agents when it suits you; each item says what

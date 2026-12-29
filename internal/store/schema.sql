@@ -2806,6 +2806,8 @@ CREATE TABLE IF NOT EXISTS compliance_exceptions (
     created_by TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Limited to one benchmark; '' is every benchmark that has the check.
+ALTER TABLE compliance_exceptions ADD COLUMN IF NOT EXISTS policy_id TEXT NOT NULL DEFAULT '';
 
 -- Retirement notes (0.87.2): why a published version was retired ("Superseded
 -- by 2.0.0"), by whom and when.
@@ -3912,6 +3914,53 @@ CREATE TABLE IF NOT EXISTS sbom_scans (
 );
 -- As agent_sensor_data.stream_at.
 ALTER TABLE sbom_scans ADD COLUMN IF NOT EXISTS stream_at TIMESTAMPTZ;
+-- Whether the endpoint has ever reported its container images.
+ALTER TABLE sbom_scans ADD COLUMN IF NOT EXISTS images_read BOOLEAN NOT NULL DEFAULT false;
+
+-- What is installed in container images (internal/server/container_images.go),
+-- apart from the endpoints' own components: it is fixed by a newer image, not
+-- by patching the endpoint. Contents are stored once however many endpoints
+-- run the image, under a digest of the lists themselves and not the image's
+-- ID, which is only what an endpoint says: no endpoint can change what
+-- another one's image is seen to hold.
+CREATE TABLE IF NOT EXISTS container_image_contents (
+    id         BIGSERIAL PRIMARY KEY,
+    digest     TEXT NOT NULL UNIQUE,
+    os_id      TEXT NOT NULL DEFAULT '',
+    os_version TEXT NOT NULL DEFAULT '',
+    os_name    TEXT NOT NULL DEFAULT '',
+    packages   JSONB NOT NULL DEFAULT '[]'::jsonb,   -- the distribution's
+    components JSONB NOT NULL DEFAULT '[]'::jsonb,   -- language packages
+    matched_at TIMESTAMPTZ,                          -- last looked up in the vulnerability sources
+    packages_unmatched BOOLEAN NOT NULL DEFAULT false -- those have nothing about the distribution or its release
+);
+CREATE TABLE IF NOT EXISTS container_images (
+    id          BIGSERIAL PRIMARY KEY,
+    agent_id    TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    engine      TEXT NOT NULL DEFAULT '',
+    engine_user TEXT NOT NULL DEFAULT '',            -- whose own engine; '' for the host's
+    image_id    TEXT NOT NULL,
+    content_id  BIGINT NOT NULL REFERENCES container_image_contents(id),
+    names       JSONB NOT NULL DEFAULT '[]'::jsonb,
+    containers  JSONB NOT NULL DEFAULT '[]'::jsonb,
+    read_at     TIMESTAMPTZ,
+    incomplete  TEXT NOT NULL DEFAULT '',            -- why the lists are not all there is
+    changed     BOOLEAN NOT NULL DEFAULT false,
+    reported_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (agent_id, engine, engine_user, image_id)
+);
+CREATE INDEX IF NOT EXISTS idx_container_images_content ON container_images (content_id);
+CREATE TABLE IF NOT EXISTS container_image_vulnerabilities (
+    content_id        BIGINT NOT NULL REFERENCES container_image_contents(id) ON DELETE CASCADE,
+    ecosystem         TEXT NOT NULL DEFAULT '',      -- '' for a distribution package
+    package_name      TEXT NOT NULL,
+    package_version   TEXT NOT NULL,
+    vuln_id           TEXT NOT NULL,
+    severity          TEXT NOT NULL DEFAULT '',
+    suppressed        BOOLEAN NOT NULL DEFAULT false,
+    suppressed_reason TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (content_id, ecosystem, package_name, package_version, vuln_id)
+);
 
 -- Where a vulnerability finding came from: '' for an installed OS package
 -- (installed_apps), 'sbom' for a component the SBOM scan found inside
@@ -4229,3 +4278,75 @@ CREATE TABLE IF NOT EXISTS container_registries (
     created_by    TEXT NOT NULL DEFAULT '',
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Messages of real-time events that are recorded (event_batches.go), for
+-- about an hour: one that the broker delivers again is not counted twice.
+CREATE TABLE IF NOT EXISTS event_messages (
+    agent_id    TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    message_id  TEXT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (agent_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_event_messages_at ON event_messages (recorded_at);
+
+-- OAuth 2.1 for the MCP endpoint (mcp_oauth.go). A client is a program
+-- that registered itself, or one described by the document its client_id
+-- points to. A grant is one person letting one client in; the codes and
+-- tokens belong to it and stop with it. Codes and tokens are 256-bit
+-- random values kept as SHA-256 only, like sessions.
+CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+    id            TEXT PRIMARY KEY,                 -- the OAuth client_id
+    kind          TEXT NOT NULL,                    -- registered | metadata
+    name          TEXT NOT NULL DEFAULT '',         -- as the client calls itself
+    redirect_uris TEXT[] NOT NULL DEFAULT '{}',
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS mcp_oauth_grants (
+    id            TEXT PRIMARY KEY,
+    client_id     TEXT NOT NULL REFERENCES mcp_oauth_clients(id) ON DELETE CASCADE,
+    client_name   TEXT NOT NULL DEFAULT '',
+    user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    redirect_uri  TEXT NOT NULL,
+    resource      TEXT NOT NULL,                    -- the audience of its tokens
+    scope         TEXT NOT NULL,                    -- space-separated
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at    TIMESTAMPTZ NOT NULL,
+    activated_at  TIMESTAMPTZ,                      -- when its code was exchanged
+    last_used_at  TIMESTAMPTZ,
+    revoked_at    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_grants_user ON mcp_oauth_grants (user_id);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_grants_client ON mcp_oauth_grants (client_id);
+-- used_at is kept rather than the row deleted: a second use of a code or of
+-- a rotated refresh token is how a stolen one shows.
+CREATE TABLE IF NOT EXISTS mcp_oauth_secrets (
+    hash           TEXT PRIMARY KEY,
+    kind           TEXT NOT NULL,                   -- code | access | refresh
+    grant_id       TEXT NOT NULL REFERENCES mcp_oauth_grants(id) ON DELETE CASCADE,
+    code_challenge TEXT NOT NULL DEFAULT '',        -- a code's PKCE challenge (S256)
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at     TIMESTAMPTZ NOT NULL,
+    used_at        TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_oauth_secrets_grant ON mcp_oauth_secrets (grant_id);
+
+-- Where a cloud model runs: the Bedrock or Vertex AI region, and the
+-- Google Cloud project. Empty for every other provider.
+ALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS region TEXT NOT NULL DEFAULT '';
+ALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS project TEXT NOT NULL DEFAULT '';
+
+-- Where the registry signs in, when that is another host. The secret is
+-- sealed for the two together.
+ALTER TABLE container_registries ADD COLUMN IF NOT EXISTS sign_in_host TEXT NOT NULL DEFAULT '';
+
+-- What an Ansible Enforce policy sends with its playbook (enforce_files.go),
+-- and the tasks its last run on an endpoint named.
+CREATE TABLE IF NOT EXISTS enforce_ansible_files (
+    sha256     TEXT PRIMARY KEY,
+    name       TEXT NOT NULL DEFAULT '',
+    files      TEXT[] NOT NULL DEFAULT '{}',
+    data       BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_by TEXT NOT NULL DEFAULT ''
+);
+ALTER TABLE enforce_results ADD COLUMN IF NOT EXISTS tasks JSONB NOT NULL DEFAULT '[]';

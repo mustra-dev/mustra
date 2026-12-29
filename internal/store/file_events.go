@@ -38,10 +38,12 @@ type FileEvent struct {
 // capped by the agent, so this is a straight insert with no dedupe: two
 // identical writes a minute apart are two facts, not one.
 func (s *Store) InsertFileEvents(ctx context.Context, events []FileEvent) error {
-	if len(events) == 0 {
-		return nil
-	}
-	batch := &pgx.Batch{}
+	queue := &pgx.Batch{}
+	queueFileEvents(queue, events)
+	return s.sendEvents(ctx, queue)
+}
+
+func queueFileEvents(batch *pgx.Batch, events []FileEvent) {
 	for _, e := range events {
 		count := e.Count
 		if count <= 0 {
@@ -54,14 +56,6 @@ func (s *Store) InsertFileEvents(ctx context.Context, events []FileEvent) error 
 		batch.Queue(`INSERT INTO file_events (agent_id, path, op, at, count, matched_ioc, labels)
 VALUES ($1,$2,$3,$4,$5,$6,$7)`, e.AgentID, e.Path, e.Op, e.At, count, e.MatchedIOC, labels)
 	}
-	results := s.pool.SendBatch(ctx, batch)
-	defer results.Close()
-	for range events {
-		if _, err := results.Exec(); err != nil {
-			return fmt.Errorf("insert file event: %w", err)
-		}
-	}
-	return nil
 }
 
 // ListFileEvents returns the most recent events, newest first, optionally

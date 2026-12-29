@@ -42,6 +42,7 @@ func main() {
 		factsEvry       = flag.Duration("facts-interval", 60*time.Second, "facts publish interval")
 		sensorEvry      = flag.Duration("sensor-interval", 15*time.Minute, "processes/services/installed-apps sensor publish interval (default: 15m)")
 		noImageChecks   = flag.Bool("no-container-update-checks", envOr("MUSTRA_NO_CONTAINER_UPDATE_CHECKS", "") != "", "report containers without asking their registries whether images have updates")
+		noImageScan     = flag.Bool("no-container-image-scan", envOr("MUSTRA_NO_CONTAINER_IMAGE_SCAN", "") != "", "leave the software inside running containers' images out of the software bill of materials scan")
 		sbomRoots       = flag.String("sbom-roots", envOr("MUSTRA_SBOM_ROOTS", ""), "directories the software bill of materials scan searches, separated by the path-list separator or commas (default: a client profile's, or the platform's install locations)")
 		sbomExclude     = flag.String("sbom-exclude", envOr("MUSTRA_SBOM_EXCLUDE", ""), "paths or patterns the SBOM scan leaves out, in addition to the defaults and a client profile's")
 		sbomEvery       = flag.Duration("sbom-interval", envDuration("MUSTRA_SBOM_INTERVAL", 24*time.Hour), "how often the SBOM scan runs; 0 turns scheduled scans off (an operator's rescan still runs). Set here, it wins over a client profile")
@@ -142,6 +143,7 @@ func main() {
 		FactsInterval:           *factsEvry,
 		SensorInterval:          *sensorEvry,
 		NoContainerUpdateChecks: *noImageChecks,
+		NoContainerImageScan:    *noImageScan,
 		SBOMRoots:               agent.ParseSBOMPathList(*sbomRoots),
 		SBOMExclude:             agent.ParseSBOMPathList(*sbomExclude),
 		SBOMInterval:            sbomInterval(*sbomEvery, sbomIntervalSet()),

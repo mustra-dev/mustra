@@ -149,9 +149,12 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/proto.AnsiblePlaybook": {
 		Doc: "AnsiblePlaybook is an Ansible playbook held as an Enforce setting on a Linux endpoint. The agent writes it to a private temporary file and runs it against the endpoint itself (connection local, inventory localhost).",
 		Fields: map[string]string{
-			"Diff":     "Diff records what each changed task would change (--diff). Diffs can show file contents, and results are readable by every console user.",
-			"Playbook": "Playbook is the playbook's YAML.",
-			"Vars":     "Vars is a JSON object of extra variables, passed with -e @file.",
+			"Bundle":            "Bundle is the archive of roles, templates and files unpacked next to the playbook. The server adds its address when it sends the policy.",
+			"Diff":              "Diff records what each changed task would change (--diff). Diffs can show file contents, and results are readable by every console user.",
+			"Playbook":          "Playbook is the playbook's YAML.",
+			"Vars":              "Vars is a JSON object of extra variables, passed with -e @file.",
+			"VaultCredentialID": "VaultCredentialID names the stored Ansible Vault password. It stays on the server, which sends VaultPassword in its place.",
+			"VaultPassword":     "VaultPassword is set only in the command sent to an endpoint, never in a stored policy.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.AppControlCollection": {
@@ -270,6 +273,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Output":     "Output of the remediation command, when one ran. Kept even on success: \"what did that command actually print on my domain controller\" is not a question to answer by running it again.",
 			"State":      "compliant | drifted | remediated | failed | unknown",
+			"Tasks":      "Tasks are an Ansible playbook's tasks that would change, changed or failed, the first 200. Agents before 1.12.0 never send them.",
 			"Unverified": "Unverified marks a \"failed\" whose re-check could not tell whether the setting is right. Agents before 1.10.0 never set it.",
 		},
 	},
@@ -280,6 +284,13 @@ var typeDocs = map[string]typeDoc{
 			"Benchmark": "Benchmark names the hardening check this setting was created from, when it was (Comply's \"Create Enforce setting\"). The server uses it to link a second request for the same check to this setting rather than copy it; it is not sent to agents.",
 			"Condition": "all (default) | any | none",
 			"Enforce":   "Enforce is decided per (endpoint, setting) by the server and sent with the command, rather than being a property of the policy the agent reads for itself. The server is the only party that knows this remediation has already failed three times in a row on this machine, and a remediation that has failed three times will fail a fourth — while still running, every half hour, forever. False here means \"check it and report; do not touch it\".",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/proto.EnforceTask": {
+		Doc: "EnforceTask is what one task of an Ansible playbook did, or would do.",
+		Fields: map[string]string{
+			"Action": "the module",
+			"State":  "would_change | changed | failed",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.InstalledApp": {
@@ -386,6 +397,9 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Validate": "\"\" | luhn | ssn | iban",
 		},
+	},
+	"github.com/mustra-dev/mustra/internal/proto.SBOMImagePackage": {
+		Doc: "SBOMImagePackage is one distribution package in an image. Source and SourceVersion are the source package it was built from, when they differ from its own name and version.",
 	},
 	"github.com/mustra-dev/mustra/internal/proto.SecurityPosture": {
 		Fields: map[string]string{
@@ -949,6 +963,44 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.confidenceResponse": {
 		Doc: "confidenceResponse is what GET /api/confidence answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.containerImageComponent": {
+		Doc: "containerImageComponent is a language package in an image.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.containerImageDetail": {
+		Doc: "containerImageDetail is what GET /api/containers/images/{id} answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.containerImageEndpoint": {
+		Doc: "containerImageEndpoint is an endpoint that runs containers of an image.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.containerImageFinding": {
+		Doc: "containerImageFinding is a known vulnerability of a package in an image.",
+		Fields: map[string]string{
+			"Ecosystem":    "Ecosystem is the language package's; empty for a distribution package.",
+			"FixedVersion": "FixedVersion is the package version with the fix, when known; an image built with it is what brings it.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.containerImageRow": {
+		Doc: "containerImageRow is an image and who runs it. Endpoints that report different contents for one image are listed apart.",
+		Fields: map[string]string{
+			"Components": "language packages no distribution package owns",
+			"Coverage":   "Coverage is \"complete\" when everything in the image was read and looked up, \"partial\" when not (Notes say what is missing), and \"pending\" until the next vulnerability scan. Only a complete image without vulnerabilities has none that are known.",
+			"EngineUser": "EngineUser is whose own engine it runs on; what that engine says is the user's word. Empty for the host's.",
+			"ID":         "ID names this row in GET /api/containers/images/{id}.",
+			"ImageID":    "ImageID is the engine's, sha256:<hex>.",
+			"MatchedAt":  "MatchedAt is when the vulnerability scan last looked it up.",
+			"Notes":      "Coverage is \"complete\" when everything in the image was read and looked up, \"partial\" when not (Notes say what is missing), and \"pending\" until the next vulnerability scan. Only a complete image without vulnerabilities has none that are known.",
+			"OS":         "OS is the image's own distribution; empty when it has none.",
+			"Packages":   "the distribution's",
+			"Severities": "Severities counts the open vulnerabilities (critical, high, medium, low, unknown), one in several packages once.",
+			"Suppressed": "Suppressed counts those the distribution says need no action.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.containerImagesResponse": {
+		Doc: "containerImagesResponse is what GET /api/containers/images answers.",
+		Fields: map[string]string{
+			"Reporting": "Reporting is how many of the endpoints asked about have reported what is in their images; it takes agent 1.12.0.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.containerRegistriesResponse": {
 		Doc: "containerRegistriesResponse is what GET /api/containers/registries answers.",
 		Fields: map[string]string{
@@ -959,8 +1011,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.containerRegistryRequest": {
 		Doc: "containerRegistryRequest is the body of POST /api/containers/registries.",
 		Fields: map[string]string{
-			"Host":   "Host is the registry as image names give it, with a port if they have one: registry.example.com:5000, ghcr.io, docker.io.",
-			"Secret": "Secret is a password or, better, a token that can only read. It is stored encrypted and never returned.",
+			"Host":       "Host is the registry as image names give it, with a port if they have one: registry.example.com:5000, ghcr.io, docker.io.",
+			"Secret":     "Secret is a password or, better, a token that can only read. It is stored encrypted and never returned.",
+			"SignInHost": "SignInHost is where the registry signs in when that is another host, as for GitLab's: gitlab.example.com. The login goes to these two and nowhere else; changing either takes the secret again.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.containerRow": {
@@ -1013,12 +1066,16 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.createComplianceExceptionRequest": {
 		Doc: "createComplianceExceptionRequest is the body of POST /api/compliance/exceptions.",
+		Fields: map[string]string{
+			"PolicyID": "PolicyID limits the exception to one benchmark. Left out, it covers every benchmark that has a check with this title.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.createCredentialRequest": {
 		Fields: map[string]string{
-			"AuthType":   "\"password\" | \"private_key\"",
+			"AuthType":   "AuthType is password, private_key or ansible_vault. The last is for Ansible Enforce policies only, which send it to their endpoints; the others never leave the server.",
 			"Passphrase": "optional: only for a passphrase-protected private_key",
 			"Secret":     "password, or PEM private key contents",
+			"Username":   "Username signs in with a password or a private_key; an ansible_vault password has none.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.createEnrollTokenRequest": {
@@ -2035,6 +2092,47 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.maintenanceWindowView": {
 		Doc: "maintenanceWindowView is an entry of what GET /api/maintenance-windows answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.mcpConsent": {
+		Doc: "mcpConsent is what the consent page shows.",
+		Fields: map[string]string{
+			"AskedRequest": "AskedRequest is true when the client asked for that itself.",
+			"ClientHost":   "ClientHost is the site that publishes the client's metadata document, or empty for a client that registered itself.",
+			"ClientName":   "ClientName is what the client calls itself: its own claim.",
+			"Local":        "Local is true when that is a program on the person's own computer.",
+			"MayRequest":   "MayRequest is true when the person holds a permission the client could ask for changes with.",
+			"Problem":      "Problem is why the request cannot be granted; ReturnURL then tells the client, if the person chooses to go back to it.",
+			"RedirectHost": "RedirectHost is where the browser goes with the answer.",
+			"ReturnURL":    "Problem is why the request cannot be granted; ReturnURL then tells the client, if the person chooses to go back to it.",
+			"Ticket":       "Ticket goes back with the decision.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mcpConsentDecision": {
+		Doc: "mcpConsentDecision is the body of POST /api/oauth/authorize.",
+		Fields: map[string]string{
+			"Query":   "Query is the consent page's own query string, as the client sent it.",
+			"Request": "Request also lets the client ask for changes, each of which waits for somebody else's approval. Without it the client can only read.",
+			"Ticket":  "Ticket is the one GET /api/oauth/authorize gave for that query.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mcpConsentResult": {
+		Fields: map[string]string{
+			"RedirectTo": "RedirectTo is where to send the browser: back to the client.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mcpGrantView": {
+		Doc: "mcpGrantView is one connected AI client.",
+		Fields: map[string]string{
+			"ClientHost": "ClientHost is the site that publishes the client's metadata document, or empty for a client that registered itself.",
+			"ClientName": "ClientName is what the client calls itself: its own claim.",
+			"MayRequest": "MayRequest is true when the client may ask for changes and not only read.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mcpOAuthState": {
+		Doc: "mcpOAuthState is what GET /api/admin/mcp-oauth answers.",
+		Fields: map[string]string{
+			"PublicURL": "PublicURL is the address clients are sent to; without one it cannot be turned on.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mcpRequest": {
 		Doc: "mcpRequest is a JSON-RPC 2.0 request or notification; a notification has no id. The methods are initialize, ping, tools/list and tools/call.",
 	},
@@ -2220,6 +2318,12 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.myAccessResponse": {
 		Doc: "myAccessResponse is what GET /api/access/me answers. endpoints and hostnames are there only when the caller's reach is limited.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.myMCPClientsResponse": {
+		Doc: "myMCPClientsResponse is what GET /api/me/mcp-clients answers.",
+		Fields: map[string]string{
+			"Enabled": "Enabled is false while an administrator has sign-in from AI clients turned off; the clients listed then cannot connect.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.netSurveyCancelView": {
 		Doc: "netSurveyCancelView is one endpoint's answer to a cancelled survey.",
@@ -2505,6 +2609,12 @@ var typeDocs = map[string]typeDoc{
 			"AllowHTTP":     "AllowHTTP accepts an http:// public URL. It is checked together with the URL, stored or sent, so false under an http:// URL is refused.",
 			"LegacyAllowed": "LegacyAllowed may only be false: the shared credential is retired, and asking for true is refused with 409.",
 			"PublicURL":     "PublicURL is the root agents download from; empty clears it.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.putMCPOAuthRequest": {
+		Doc: "putMCPOAuthRequest is the body of PUT /api/admin/mcp-oauth.",
+		Fields: map[string]string{
+			"Enabled": "Enabled lets people connect AI clients by signing in. Turned off, connected clients stop at once; turned on again, those not revoked meanwhile work again.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.quarantineBulkRequest": {
@@ -2969,10 +3079,14 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.saveAIConnectionRequest": {
 		Doc: "saveAIConnectionRequest is the body of POST /api/ai/connections and PUT /api/ai/connections/{id}.",
 		Fields: map[string]string{
-			"APIKey":   "APIKey replaces the stored key when set. Leave it empty to keep the current one; it is never returned.",
-			"BaseURL":  "BaseURL is required for Azure OpenAI (the resource endpoint) and OpenAI-compatible servers; optional for the others.",
-			"ClearKey": "ClearKey removes the stored key (a local server that needs none).",
-			"Model":    "Model is the model ID, or for Azure OpenAI the deployment name.",
+			"APIKey":       "APIKey replaces the stored key when set. Leave it empty to keep the current one; it is never returned. For Bedrock it is the secret access key, for Vertex AI the service account's whole JSON key file.",
+			"AccessKeyID":  "AccessKeyID goes with a Bedrock secret access key.",
+			"BaseURL":      "BaseURL is required for Azure OpenAI (the resource endpoint) and OpenAI-compatible servers; optional for the others, except Bedrock and Vertex AI, which take none.",
+			"ClearKey":     "ClearKey removes the stored key (a local server that needs none).",
+			"Model":        "Model is the model ID, or for Azure OpenAI the deployment name.",
+			"Project":      "Project is the Google Cloud project for Vertex AI. Empty means the service account's own.",
+			"Region":       "Region is the AWS region (Bedrock) or Google Cloud location (Vertex AI, also global, us or eu) the model is called in. Required for those two.",
+			"SessionToken": "SessionToken goes with a temporary Bedrock access key.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveAppCredConnectionResponse": {
@@ -3137,8 +3251,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.sbomScanView": {
 		Doc: "sbomScanView is an endpoint's last SBOM scan.",
 		Fields: map[string]string{
-			"Trigger":   "Trigger is \"schedule\" or \"request\".",
-			"Truncated": "Truncated: a limit ended the scan early, so the list is partial.",
+			"ImagesRead": "ImagesRead is whether the endpoint reports what is inside its containers' images (agent 1.12.0 and later); see GET /api/containers/images.",
+			"Trigger":    "Trigger is \"schedule\" or \"request\".",
+			"Truncated":  "Truncated: a limit ended the scan early, so the list is partial.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.sbomSearchResponse": {
@@ -3863,7 +3978,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.AIConnection": {
 		Fields: map[string]string{
-			"Provider": "anthropic | openai | azure_openai | gemini | openai_compatible",
+			"Project":  "the Google Cloud project, for Vertex AI",
+			"Provider": "anthropic | openai | azure_openai | gemini | bedrock | vertex | openai_compatible",
+			"Region":   "where Bedrock or Vertex AI runs the model",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.AIConversation": {
@@ -3929,6 +4046,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.AnomalySuppression": {
 		Doc: "AnomalySuppression hides one metric's anomalies on one computer group, or on every endpoint when GroupID is empty.",
 	},
+	"github.com/mustra-dev/mustra/internal/store.AnsibleFileSet": {
+		Doc: "AnsibleFileSet is an uploaded archive an Ansible policy sends with its playbook: roles, templates, files. It is named by its checksum, so the same files are stored once. It is a few megabytes at most and lives in the database, where a backup of the policies has it too.",
+	},
 	"github.com/mustra-dev/mustra/internal/store.AppCredConnection": {
 		Doc: "AppCredConnection is an API login to one identity provider.",
 		Fields: map[string]string{
@@ -3991,6 +4111,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.ComplianceException": {
 		Doc: "ComplianceException takes one benchmark check out of the hardening score, for every endpoint or one group, with a reason and an optional end date.",
+		Fields: map[string]string{
+			"PolicyID": "PolicyID limits it to one benchmark; empty means every benchmark that has a check with this title.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.CompliancePolicy": {
 		Doc: "CompliancePolicy is a named set of checks. Imported policies keep their source so it is always clear where a check came from.",
@@ -4014,9 +4137,10 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.ContainerRegistry": {
 		Doc: "ContainerRegistry is a stored login to one container registry, without its secret, and how the server's last check with it went.",
 		Fields: map[string]string{
-			"CheckedAt": "CheckedAt is when the server last looked for updates there; null when it has not yet.",
-			"Error":     "Error is why the last check could not answer for some image.",
-			"Images":    "Images is how many different images the endpoints run from it.",
+			"CheckedAt":  "CheckedAt is when the server last looked for updates there; null when it has not yet.",
+			"Error":      "Error is why the last check could not answer for some image.",
+			"Images":     "Images is how many different images the endpoints run from it.",
+			"SignInHost": "SignInHost is the other host the login may be sent to, for a registry whose sign-in service is not on its own; empty for none.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.ContentSet": {
@@ -4042,7 +4166,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.DeployCredential": {
 		Doc: "DeployCredential is the metadata for one stored SSH credential — never carries the decrypted secret; that only ever exists transiently in internal/server/vault, decrypted just-in-time for an SSH connection.",
 		Fields: map[string]string{
-			"AuthType": "\"password\" | \"private_key\"",
+			"AuthType": "\"password\" | \"private_key\" | \"ansible_vault\"",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.DeploymentPlan": {
@@ -4163,6 +4287,11 @@ var typeDocs = map[string]typeDoc{
 			"SetBy":         "SetBy is who saved the policy with this on. The quarantine acts as them, and their permissions are checked again each time.",
 			"StoppedAt":     "StoppedAt and StoppedReason say when and why it turned itself off.",
 			"StoppedReason": "StoppedAt and StoppedReason say when and why it turned itself off.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.EnforceResult": {
+		Fields: map[string]string{
+			"Tasks": "Tasks are the tasks of an Ansible playbook that would change, changed or failed. From agent 1.12.0.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.EnrollmentToken": {

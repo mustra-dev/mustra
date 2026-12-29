@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/user"
 	"strconv"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -63,7 +63,7 @@ func userEnginesIn(root string, logger *slog.Logger) []containerEngine {
 			}
 			unix.Close(fd)
 			found = true
-			out = append(out, containerEngine{name: s.name, user: accountName(uid), at: root + "/" + name,
+			out = append(out, containerEngine{name: s.name, user: accountName(uid), at: strings.Join(append([]string{root, name}, s.path...), "/"),
 				dial: func(ctx context.Context) (net.Conn, error) { return dialUserSocket(ctx, root, uid, s.path) }})
 		}
 		if found {
@@ -73,14 +73,6 @@ func userEnginesIn(root string, logger *slog.Logger) []containerEngine {
 		}
 	}
 	return out
-}
-
-func accountName(uid uint32) string {
-	id := strconv.FormatUint(uint64(uid), 10)
-	if u, err := user.LookupId(id); err == nil && u.Username != "" {
-		return u.Username
-	}
-	return "uid " + id
 }
 
 // openUserSocket opens (without connecting) the socket at path under the
@@ -132,18 +124,17 @@ func dialUserSocket(ctx context.Context, root string, uid uint32, path []string)
 	if err != nil {
 		return nil, err
 	}
-	var cred *unix.Ucred
-	raw, err := conn.(*net.UnixConn).SyscallConn()
-	if err == nil {
-		cerr := raw.Control(func(s uintptr) { cred, err = unix.GetsockoptUcred(int(s), unix.SOL_SOCKET, unix.SO_PEERCRED) })
-		err = errors.Join(err, cerr)
-	}
-	if err == nil && cred.Uid != uid {
-		err = fmt.Errorf("the process listening belongs to uid %d", cred.Uid)
-	}
-	if err != nil {
+	if err := peerIs(conn, uid); err != nil {
 		conn.Close()
 		return nil, err
 	}
 	return conn, nil
+}
+
+func socketPeer(fd int) (uint32, error) {
+	cred, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
+	if err != nil {
+		return 0, err
+	}
+	return cred.Uid, nil
 }

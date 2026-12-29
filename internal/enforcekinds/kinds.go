@@ -50,6 +50,7 @@ func Kinds() []Info {
 		{Kind: KindAppLocker, Label: "AppLocker", OS: "windows", Description: "Application control: audit or enforce, default allow rules for Windows and Program Files, and your own path, publisher or hash rules.", Defaults: DefaultAppLocker()},
 		{Kind: KindLinuxFirewall, Label: "Linux Firewall", OS: "linux", Description: "Host firewall active and enabled at boot, a default inbound policy and the inbound services to allow, on firewalld, ufw or plain nftables — detected on each endpoint.", Defaults: DefaultLinuxFirewall()},
 		{Kind: KindWindowsAccounts, Label: "Windows accounts and audit", OS: "windows", Description: "Password and lockout rules for local accounts, and what Windows audits, for machines that Group Policy does not reach. On a domain member the domain's Group Policy wins; domain controllers are left alone.", Defaults: DefaultWindowsAccounts()},
+		{Kind: KindWindowsUpdate, Label: "Windows Update", OS: "windows", Description: "Which Windows version Windows' own automatic updates may go to, and whether they include drivers, so that they follow the same choices as your patch lists. Group Policy or an MDM that sets the same wins.", Defaults: DefaultWindowsUpdate()},
 		{Kind: KindExtensionsWindows, Label: "Browser extensions (Windows)", OS: "windows", Description: "Extensions Chrome and Edge install for every user, added to the list that is already there. Extensions from outside the browsers' own stores also need the machine to be joined to a domain or managed by an MDM.", Defaults: DefaultBrowserExtensions()},
 		{Kind: KindExtensionsLinux, Label: "Browser extensions (Linux)", OS: "linux", Description: "Extensions Chrome, Edge and Chromium install for every user. Where another policy file already sets the list, the endpoint reports unknown and is not changed.", Defaults: DefaultBrowserExtensions()},
 		{Kind: KindAnsible, Label: "Ansible playbook", OS: "linux", Description: "A playbook the endpoint runs against itself: checked with ansible-playbook --check, and applied only in enforce mode. Needs ansible-core installed on the endpoint.", Defaults: DefaultAnsible()},
@@ -107,6 +108,12 @@ func Compile(kind Kind, config json.RawMessage) ([]proto.EnforceSetting, error) 
 			return nil, err
 		}
 		return compileWindowsAccounts(c)
+	case KindWindowsUpdate:
+		var c WindowsUpdateConfig
+		if err := decode(config, &c); err != nil {
+			return nil, err
+		}
+		return compileWindowsUpdate(c)
 	case KindExtensionsWindows, KindExtensionsLinux:
 		var c BrowserExtensionsConfig
 		if err := decode(config, &c); err != nil {
