@@ -84,7 +84,7 @@
           <div class="panel-header"><h2>Send to several Macs</h2></div>
           <p class="hint">
             Queries, profile commands, macOS update deadlines and update settings, to the enrolled Macs of a computer group or to Macs you choose,
-            200 at most. Restart, lock and erase are sent from one Mac's page. A Mac without a mustra endpoint is in no group.
+            200 at most, once. To keep a group up to date, make an <a href="#updates">update policy</a>. Restart, lock and erase are sent from one Mac's page. A Mac without a mustra endpoint is in no group.
           </p>
           <div class="form-grid">
             <div><label for="bulk-type">Command</label><select id="bulk-type"></select></div>
@@ -208,6 +208,46 @@
             <span class="muted">Removes it and its history here and revokes its identity. It does not unenroll the Mac:
               remove the profile on the Mac, or erase it, first.</span>
           </div>
+        </div>
+      </div>
+
+      <div class="module-section" id="section-updates" hidden>
+        <div class="panel">
+          <div class="panel-header"><h2>macOS update policies</h2><span class="scan-status" id="pol-status"></span></div>
+          <p class="hint">
+            A policy keeps the supervised Macs of computer groups on the newest macOS Apple offers them, also Macs that join later.
+            It sets each Mac's deadline by itself. For a Mac that several policies cover, the first in this list that may act on it decides.
+          </p>
+          <p class="notebox" id="pol-versions" hidden></p>
+          <div class="table-scroll rows-10">
+            <table class="table-compact">
+              <thead><tr><th>Order</th><th>Name</th><th>Groups</th><th>Deadline</th><th>State</th><th>Macs with a deadline</th><th>Last run</th><th><span class="sr-only">Actions</span></th></tr></thead>
+              <tbody id="pol-body"><tr><td class="empty" colspan="8">loading…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="actions u-mt-14"><button class="primary" id="pol-new">New policy</button></div>
+        </div>
+
+        <div class="panel u-mt-14" id="pol-form" hidden>
+          <div class="panel-header"><h2 id="pol-form-title" tabindex="-1">New policy</h2></div>
+          <div class="form-grid">
+            <div><label for="pol-name">Name</label><input id="pol-name" maxlength="120" autocomplete="off" placeholder="Office Macs"></div>
+            <div><label for="pol-days">Days the person has</label><input id="pol-days" type="number" min="1" max="60" value="14" aria-describedby="pol-days-note"></div>
+            <div><label for="pol-time">Time of the deadline, on each Mac's clock</label><input id="pol-time" type="time" value="18:00"></div>
+            <div><label for="pol-url">Web page that explains it (optional)</label><input id="pol-url" type="url" autocomplete="off" placeholder="https://"></div>
+          </div>
+          <p class="hint" id="pol-days-note">Counted from the day Apple released the version, or from when it was first on offer to that Mac here, whichever is later.</p>
+          <fieldset class="bulk-macs"><legend class="muted">Computer groups</legend><div id="pol-groups"></div></fieldset>
+          <fieldset class="bulk-macs"><legend class="muted">Days a deadline may fall on (none ticked: any day)</legend><div id="pol-weekdays"></div></fieldset>
+          <label class="check-line"><input type="checkbox" id="pol-major"> Also install newer major versions of macOS</label>
+          <div class="warnbox">At a deadline a Mac closes every app and restarts, and unsaved work is lost. A policy goes on doing this for every new version, with nobody confirming each one.</div>
+          <div class="actions"><button class="primary" id="pol-preview">Preview</button><button class="secondary" id="pol-close">Close</button><span class="muted" id="pol-form-status" role="status"></span></div>
+          <div id="pol-result"></div>
+        </div>
+
+        <div class="panel u-mt-14" id="pol-macs" hidden>
+          <div class="panel-header"><h2 id="pol-macs-title" tabindex="-1">Macs</h2><span class="scan-status" id="pol-macs-sub"></span></div>
+          <div id="pol-macs-body"></div>
         </div>
       </div>
 
@@ -382,12 +422,12 @@ function fileBase64(file) {
 document.addEventListener("mustra:user", async (e) => {
   me = e.detail;
   const items = [{ hash: "devices", label: "Macs" }];
-  if (can("deploy.manage")) items.push({ hash: "profiles", label: "Profile Library" }, { hash: "enroll", label: "Enrollment" });
+  if (can("deploy.manage")) items.push({ hash: "updates", label: "Update Policies" }, { hash: "profiles", label: "Profile Library" }, { hash: "enroll", label: "Enrollment" });
   if (can("settings.manage")) items.push({ hash: "setup", label: "Setup" });
   initModuleSections(items);
   renderPageHead("mdm-page-head", "/mdm", { title: "Apple MDM" });
   await loadDevices();
-  if (can("deploy.manage")) { loadProfiles(); loadTokens(); loadBulk(); }
+  if (can("deploy.manage")) { loadProfiles(); loadTokens(); loadBulk().then(loadPolicies); }
   if (can("settings.manage")) loadSetup();
   const want = new URLSearchParams(window.location.search).get("udid");
   if (want) openDevice(want);
@@ -657,7 +697,7 @@ document.getElementById("ddl-send").addEventListener("click", async () => {
 });
 async function withdrawDeadline() {
   const udid = current.udid, x = updates.declarative.declared;
-  if (!confirm(`Withdraw the deadline for macOS ${x.target_version} on ${current.device_name || current.serial_number}?\n\nUntil the Mac has fetched the change it may still install the update.`)) return;
+  if (!confirm(`Withdraw the deadline for macOS ${x.target_version} on ${current.device_name || current.serial_number}?\n\nUntil the Mac has fetched the change it may still install the update.${x.policy_id ? " No update policy sets this version on it again." : ""}`)) return;
   document.getElementById("ddl-status").textContent = "sending…";
   try { showToast((await api("DELETE", osUpdatePath(udid))).data.message); openDevice(udid); loadDevices(); }
   catch (err) { document.getElementById("ddl-status").textContent = err.message; }
@@ -819,10 +859,10 @@ const BULK = [["DeviceInformation", "Device information"], ["SecurityInfo", "Sec
 const OSU = { set_deadline: ["Set a macOS update deadline", "Set the deadline on"], withdraw_deadline: ["Withdraw update deadlines", "Withdraw it from"],
   set_settings: ["Set update settings", "Set them on"], clear_settings: ["Remove update settings", "Remove them from"] };
 const bulkChosen = new Set();
+let groups = [];
 async function loadBulk() {
   document.getElementById("bulk-type").innerHTML = BULK.map(([v, l]) => `<option value="${escapeHtml(v)}">${escapeHtml(l)}</option>`).join("")
     + `<optgroup label="macOS updates">${Object.entries(OSU).map(([v, l]) => `<option value="${escapeHtml(v)}">${escapeHtml(l[0])}</option>`).join("")}</optgroup>`;
-  let groups = [];
   try { groups = (await api("GET", "/api/groups")).data.groups || []; } catch (err) { /* Macs can still be chosen one by one */ }
   document.getElementById("bulk-to").innerHTML = '<option value="">choose…</option><option value="macs">Macs I choose</option>'
     + (groups.length ? `<optgroup label="Computer group">${groups.map(g => `<option value="g:${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join("")}</optgroup>` : "");
@@ -895,7 +935,7 @@ async function previewUpdates(t, who) {
   try {
     const d = (await api("POST", "/api/mdm/os-updates/preview", { ...body, ...who })).data;
     osuBody = body; st.textContent = d.message;
-    out.innerHTML = osuTable(d, true) + (d.ready ? `<p class="hint u-mt-8">${t === "set_deadline" ? "At the deadline each Mac closes every app and restarts, and unsaved work is lost. " : ""}This is done once, for the Macs ticked here. A Mac that joins the group later is not included.</p>
+    out.innerHTML = osuTable(d, true) + (d.ready ? `<p class="hint u-mt-8">${t === "set_deadline" ? "At the deadline each Mac closes every app and restarts, and unsaved work is lost. " : ""}This is done once, for the Macs ticked here. A Mac that joins the group later is not included; an <a href="#updates">update policy</a> includes it.</p>
       <div class="actions"><button class="primary" id="osu-apply"></button><span class="muted" id="osu-status" role="status"></span></div>` : "");
     if (!d.ready) return;
     const apply = document.getElementById("osu-apply"), ticked = () => [...out.querySelectorAll("[data-osu]:checked")].map(x => x.dataset.osu);
@@ -919,6 +959,139 @@ async function applyUpdates(t, udids) {
     loadDevices();
     if (current && udids.includes(current.udid)) refreshDevice();
   } catch (err) { st.textContent = err.message; apply.disabled = false; }
+}
+
+// --- update policies -------------------------------------------------------
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+let policies = [], editing = null;
+const policyPath = id => "/api/mdm/update-policies" + (id ? "/" + encodeURIComponent(id) : "");
+const groupName = id => (groups.find(g => g.id === id) || {}).name || id;
+const macCount = n => `${n} Mac${n === 1 ? "" : "s"}`;
+const policyBody = (p, enabled) => ({ name: p.name, group_ids: p.group_ids, major_upgrades: p.major_upgrades, days: p.days, time_of_day: p.time_of_day,
+  weekdays: p.weekdays, details_url: p.details_url || "", enabled });
+function policyState(p) {
+  if (p.group_deleted) return ["bad", "Paused", "a computer group was deleted; choose again"];
+  if (!p.enabled) return ["idle", "Paused", ""];
+  return p.last_error ? ["bad", "Stopped", p.last_error] : ["ok", "On", ""];
+}
+async function loadPolicies() {
+  const body = document.getElementById("pol-body");
+  let d;
+  try { d = (await api("GET", policyPath())).data; } catch (err) { body.innerHTML = `<tr><td class="empty" colspan="8">${escapeHtml(err.message)}</td></tr>`; return; }
+  policies = d.policies;
+  const note = document.getElementById("pol-versions");
+  note.hidden = !!d.versions_checked_at;
+  note.textContent = `mustra has no recent list of the versions Apple offers, so policies set no new deadline until it has.${d.versions_error ? " The last try failed: " + d.versions_error : ""}`;
+  document.getElementById("pol-status").textContent = policies.length ? `${policies.filter(p => p.enabled).length} of ${policies.length} on` : "";
+  body.innerHTML = policies.length ? policies.map((p, i) => {
+    const [cls, text, why] = policyState(p);
+    return `<tr><td>${i + 1}</td><td><b>${escapeHtml(p.name)}</b><div class="muted">saved by ${escapeHtml(p.updated_by)}</div></td>
+      <td class="u-ws-normal">${escapeHtml(p.group_ids.map(groupName).join(", ") || "none")}</td>
+      <td class="u-ws-normal">${escapeHtml(`${p.days} day${p.days === 1 ? "" : "s"}, at ${p.time_of_day}${p.weekdays.length ? " on " + p.weekdays.map(w => WEEKDAYS[w].slice(0, 3)).join(", ") : ""}`)}<div class="muted">${p.major_upgrades ? "newer major versions too" : "same major version"}</div></td>
+      <td class="u-ws-normal"><span class="pill ${escapeHtml(cls)}">${escapeHtml(text)}</span> <span class="muted">${escapeHtml(why)}</span></td>
+      <td>${escapeHtml(String(p.deadlines))}</td>
+      <td class="u-ws-normal">${escapeHtml(when(p.last_run_at))}<div class="muted">${escapeHtml(p.last_result || "")}</div></td>
+      <td class="actions"><button class="secondary tiny" data-pol="macs" data-i="${i}">Macs</button><button class="secondary tiny" data-pol="edit" data-i="${i}">Edit</button>
+        <button class="secondary tiny" data-pol="${p.enabled ? "pause" : "resume"}" data-i="${i}">${p.enabled ? "Pause" : "Turn on…"}</button><button class="secondary tiny danger" data-pol="delete" data-i="${i}">Delete</button></td></tr>`;
+  }).join("") : '<tr><td class="empty" colspan="8">No policy yet. Without one, every deadline is set by hand.</td></tr>';
+}
+document.getElementById("pol-body").addEventListener("click", ev => {
+  const b = ev.target.closest("[data-pol]"), p = b && policies[Number(b.dataset.i)];
+  if (!p) return;
+  if (b.dataset.pol === "macs") showPolicyMacs(p);
+  else if (b.dataset.pol === "edit") openPolicy(p);
+  else if (b.dataset.pol === "resume") { openPolicy(p); if (!p.group_deleted) previewPolicy(); }
+  else changePolicy(b, p);
+});
+async function changePolicy(b, p) {
+  const pause = b.dataset.pol === "pause", has = p.deadlines ? `\n\nThe deadlines it set on ${macCount(p.deadlines)} are withdrawn. Until a Mac has fetched the change it may still install the update.` : "";
+  if (!confirm(`${pause ? "Pause" : "Delete"} the policy ${p.name}?${has}`)) return;
+  b.disabled = true;
+  try {
+    const d = (await api(pause ? "PUT" : "DELETE", policyPath(p.id), pause ? policyBody(p, false) : undefined)).data;
+    showToast(d.message || "Deleted");
+    if (editing === p.id) document.getElementById("pol-form").hidden = true;
+    document.getElementById("pol-macs").hidden = true;
+    policiesChanged();
+  } catch (err) { showToast(err.message, "error"); b.disabled = false; }
+}
+// The server applies a change right after it answers.
+function policiesChanged() { loadPolicies(); setTimeout(() => { loadPolicies(); loadDevices(); }, 3000); }
+function openPolicy(p) {
+  const el = id => document.getElementById(id);
+  editing = p ? p.id : null;
+  p = p || { name: "", group_ids: [], days: 14, time_of_day: "18:00", weekdays: [], major_upgrades: false };
+  const box = (v, label, on) => `<label><input type="checkbox" value="${escapeHtml(String(v))}"${on ? " checked" : ""}> <span>${escapeHtml(label)}</span></label>`;
+  el("pol-form-title").textContent = editing ? `Edit ${p.name}` : "New policy";
+  el("pol-name").value = p.name; el("pol-days").value = p.days; el("pol-time").value = p.time_of_day; el("pol-url").value = p.details_url || "";
+  el("pol-major").checked = p.major_upgrades;
+  el("pol-groups").innerHTML = groups.length ? groups.map(g => box(g.id, g.name, p.group_ids.includes(g.id))).join("") : '<span class="muted">No computer groups yet. <a href="/groups">Make one</a> first.</span>';
+  el("pol-weekdays").innerHTML = WEEKDAYS.map((n, i) => box(i, n, p.weekdays.includes(i))).join("");
+  dropPolicyPreview(); el("pol-form-status").textContent = "";
+  el("pol-macs").hidden = true; el("pol-form").hidden = false;
+  el("pol-form").scrollIntoView({ block: "start", behavior: "smooth" });
+  el("pol-form-title").focus({ preventScroll: true });
+}
+let polBody = null, polTry = 0;
+function dropPolicyPreview() { polTry++; polBody = null; document.getElementById("pol-result").innerHTML = ""; }
+["input", "change"].forEach(e => document.getElementById("pol-form").addEventListener(e, ev => { if (!ev.target.closest("#pol-result")) { dropPolicyPreview(); document.getElementById("pol-form-status").textContent = ""; } }));
+document.getElementById("pol-new").addEventListener("click", () => openPolicy(null));
+document.getElementById("pol-close").addEventListener("click", () => { dropPolicyPreview(); document.getElementById("pol-form").hidden = true; });
+document.getElementById("pol-preview").addEventListener("click", previewPolicy);
+function policyMacsTable(macs) {
+  const pill = { ready: ["wait", "Gets a deadline"], in_force: ["ok", "Has its deadline"], up_to_date: ["ok", "Up to date"], withdraw: ["bad", "Deadline withdrawn"], left_out: ["idle", "Left out"] };
+  if (!macs.length) return '<p class="hint u-mt-8">No Mac is in its groups now. One that joins later is looked after from then on.</p>';
+  return `<div class="table-scroll rows-10 u-mt-14"><table class="table-compact"><thead><tr><th>Mac</th><th>macOS</th><th>Its deadline, on its clock</th><th>Has now</th><th>What the policy does</th></tr></thead><tbody>${macs.map(x => {
+    const [cls, text] = pill[x.state] || ["idle", x.state], f = x.in_force;
+    return `<tr><td>${escapeHtml(x.device_name || x.udid)}<div class="muted">${escapeHtml(x.serial_number || "")}</div></td><td>${escapeHtml(x.os_version || "—")}</td>
+      <td class="u-ws-normal">${x.deadline ? `macOS ${escapeHtml(x.target_version)} by ${escapeHtml(localTime(x.deadline))}<div class="muted">${escapeHtml([x.time_zone, x.deadline_at && untilText(x.deadline_at)].filter(Boolean).join(" · "))}</div>` : "—"}</td>
+      <td class="u-ws-normal">${!f ? "—" : x.state === "in_force" ? "The same" : escapeHtml(`macOS ${f.target_version} by ${localTime(f.deadline)}, set by ${f.requested_by}`)}</td>
+      <td class="u-ws-normal"><span class="pill ${escapeHtml(cls)}">${escapeHtml(text)}</span> <span class="muted">${escapeHtml(x.reason || "")}</span></td></tr>`;
+  }).join("")}</tbody></table></div>`;
+}
+const policyCounts = macs => { const n = s => macs.filter(x => x.state === s).length;
+  return [[n("ready"), "get a deadline"], [n("in_force"), "have theirs"], [n("up_to_date"), "up to date"], [n("withdraw"), "withdrawn"], [n("left_out"), "left out"]].filter(x => x[0]).map(x => x.join(" ")).join(", "); };
+async function previewPolicy() {
+  const val = id => document.getElementById(id).value.trim(), st = document.getElementById("pol-form-status"), btn = document.getElementById("pol-preview"), out = document.getElementById("pol-result");
+  const ticked = id => [...document.querySelectorAll(`#${id} input:checked`)].map(x => x.value);
+  const body = { name: val("pol-name"), group_ids: ticked("pol-groups"), major_upgrades: document.getElementById("pol-major").checked, days: Number(val("pol-days")),
+    time_of_day: val("pol-time"), weekdays: ticked("pol-weekdays").map(Number), details_url: val("pol-url") };
+  dropPolicyPreview();
+  const missing = !body.name ? ["pol-name", "enter a name"] : !(body.days >= 1 && body.days <= 60) ? ["pol-days", "enter 1 to 60 days"] : !body.time_of_day ? ["pol-time", "enter the time"]
+    : !body.group_ids.length ? ["pol-groups", "choose at least one computer group"] : null;
+  if (missing) { st.textContent = missing[1]; const x = document.getElementById(missing[0]); (x.matches("input") ? x : x.querySelector("input") || x).focus(); return; }
+  const mine = polTry;
+  st.textContent = "checking each Mac…"; btn.disabled = true;
+  try {
+    const d = (await api("POST", policyPath() + "/preview", { ...body, id: editing || undefined })).data;
+    if (mine !== polTry) return;
+    polBody = body; st.textContent = `${policyCounts(d.macs) || "no Macs now"}. Nothing has been saved.`;
+    out.innerHTML = policyMacsTable(d.macs) + `<p class="hint u-mt-8">This is what it would do now, turned on. It goes on by itself for new versions and for Macs that join the groups, with the rights you have.</p>
+      <div class="actions"><button class="primary" id="pol-save-on">Save and turn on</button><button class="secondary" id="pol-save-off">Save paused</button><span class="muted" id="pol-save-status" role="status"></span></div>`;
+    document.getElementById("pol-save-on").addEventListener("click", () => savePolicy(true));
+    document.getElementById("pol-save-off").addEventListener("click", () => savePolicy(false));
+  } catch (err) { if (mine === polTry) st.textContent = err.message; }
+  finally { btn.disabled = false; }
+}
+async function savePolicy(enabled) {
+  const st = document.getElementById("pol-save-status"), buttons = document.querySelectorAll("#pol-save-on, #pol-save-off"), id = editing;
+  if (enabled && !confirm(`Turn on ${polBody.name}?\n\nIt covers ${polBody.group_ids.map(groupName).join(", ")}, now and later. At a deadline a Mac closes every app and restarts. Unsaved work is lost.`)) return;
+  st.textContent = "saving…"; buttons.forEach(b => { b.disabled = true; });
+  try {
+    const d = (await api(id ? "PUT" : "POST", policyPath(id), { ...polBody, enabled })).data;
+    if (d.approval_required) { st.textContent = d.message; return; }
+    document.getElementById("pol-form").hidden = true; dropPolicyPreview(); showToast(d.message); policiesChanged();
+  } catch (err) { st.textContent = err.message; buttons.forEach(b => { b.disabled = false; }); }
+}
+async function showPolicyMacs(p) {
+  const el = id => document.getElementById(id);
+  el("pol-form").hidden = true; el("pol-macs").hidden = false;
+  el("pol-macs-title").textContent = `Macs of ${p.name}`; el("pol-macs-sub").textContent = ""; el("pol-macs-body").innerHTML = '<p class="hint">checking each Mac…</p>';
+  el("pol-macs").scrollIntoView({ block: "start", behavior: "smooth" }); el("pol-macs-title").focus({ preventScroll: true });
+  try {
+    const d = (await api("GET", policyPath(p.id))).data;
+    el("pol-macs-sub").textContent = policyCounts(d.macs); el("pol-macs-body").innerHTML = policyMacsTable(d.macs);
+  } catch (err) { el("pol-macs-body").innerHTML = `<p class="hint">${escapeHtml(err.message)}</p>`; }
 }
 // From a Mac's page: the same form, for that Mac alone.
 function settingsFor(udid, action, x) {

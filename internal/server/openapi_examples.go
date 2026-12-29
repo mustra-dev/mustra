@@ -752,6 +752,13 @@ var bodyExamples = map[string]string{
 		"update": {"target_version": "27.1", "deadline": "2027-01-15T18:00:00"}}`,
 	"POST /api/mdm/os-updates/preview": `{"action": "set_deadline", "group_id": "grp-4b7d1f9a2c3e",
 		"update": {"target_version": "27.1", "deadline": "2027-01-15T18:00:00"}}`,
+	// Saved paused: sent as written it sets no deadline.
+	"POST /api/mdm/update-policies": `{"name": "Office Macs", "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "days": 14, "time_of_day": "18:00", "weekdays": [1, 2, 3, 4],
+		"details_url": "https://intranet.example.com/macos-updates"}`,
+	"POST /api/mdm/update-policies/preview": `{"name": "Office Macs", "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "days": 14, "time_of_day": "18:00", "weekdays": [1, 2, 3, 4],
+		"details_url": "https://intranet.example.com/macos-updates"}`,
+	"PUT /api/mdm/update-policies/{id}": `{"name": "Office Macs", "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "days": 14, "time_of_day": "18:00", "weekdays": [1, 2, 3, 4],
+		"details_url": "https://intranet.example.com/macos-updates"}`,
 	"PUT /api/mdm/devices/{id}/os-update": `{"target_version": "27.1", "deadline": "2027-01-15T18:00:00", "details_url": "https://intranet.example.com/macos-27-1"}`,
 	"PUT /api/mdm/profiles/{id}":          `{"name": "Screen saver after 10 minutes", "content": "<.mobileconfig file, base64>"}`,
 	"POST /api/mdm/profiles":              `{"name": "Screen saver after 5 minutes", "content": "<.mobileconfig file, base64>"}`,

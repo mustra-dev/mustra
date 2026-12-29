@@ -99,7 +99,7 @@ A Mac's page has a **macOS updates** section. What it offers depends on the macO
 | macOS 14 to 26 | A deadline | A command |
 | macOS 27 and later | A deadline | Install them on the Mac |
 
-Either way it needs `deploy.manage` and follows your management rights and approval policies. A command goes to one Mac at a time; a deadline can be set for [several at once](#deadlines-for-several-macs).
+Either way it needs `deploy.manage` and follows your management rights and approval policies. A command goes to one Mac at a time; a deadline can be set for [several at once](#deadlines-for-several-macs), or by a [policy for a group](#keep-a-group-up-to-date).
 
 **Why a deadline from macOS 14 on, when the commands work up to 26?** Apple deprecated the commands in macOS 26 and removed them in 27, so the deadline is the way that keeps working when the Mac is upgraded. It also gives the person a date to plan for, and the Mac reports its progress by itself. If a Mac on macOS 14 to 26 refuses it, the page offers the command again. The two are never in force together: while a deadline is set, mustra refuses to send a command for macOS itself.
 
@@ -136,11 +136,49 @@ A deadline ends when the Mac leaves or enrolls again.
 4. To change Macs that have another deadline, tick **Also change Macs that have another deadline** and preview again.
 5. Untick the Macs you do not want, then choose **Set the deadline on … Macs**. The table then says what happened to each. Each Mac changed also has its own entry in the audit log, and one more entry lists the Macs left out.
 
-**This is done once, for the Macs in the preview. It is not a policy for the group.** A Mac that joins the group later gets no deadline, and one that leaves the group keeps its own. To include newcomers, do it again: Macs that have the deadline already are left out.
+**This is done once, for the Macs in the preview.** A Mac that joins the group later gets no deadline, and one that leaves the group keeps its own. To look after a group for good, make an [update policy](#keep-a-group-up-to-date).
 
 An approval is for exactly the Macs that were ticked, also if the group changes or is deleted before somebody approves. The request names the first 20 and counts the rest. When it is approved each Mac is checked again: one that was given another deadline meanwhile keeps that one. If you may not act on one of the Macs, the whole request is refused.
 
 **Withdraw update deadlines** works the same way and needs no approval. A deadline is withdrawn from every Mac you tick, whoever set it.
+
+### Keep a group up to date
+
+An update policy sets the deadlines by itself: for every new version, and for Macs that join the group later. It is for supervised Macs on macOS 14 and later that run the mustra agent, because only those are in a computer group.
+
+1. Open **Apple MDM → Update Policies** and choose **New policy**.
+2. Enter a name, the **days the person has** (1 to 60), and the **time** on each Mac's own clock.
+3. Tick the computer groups. There is always at least one; a policy cannot mean every Mac.
+4. Optionally limit the **weekdays** a deadline may fall on, add a web page that explains it, and allow **newer major versions**. Without that a Mac stays on the major version it runs.
+5. Choose **Preview**. Nothing is saved yet. The table shows what the policy would do with each Mac now, and why it leaves some out.
+6. Choose **Save and turn on**, or **Save paused**.
+
+**At a deadline the Mac closes every app and restarts, and unsaved work is lost.** A policy goes on doing this for each new version, and nobody confirms each one.
+
+**Which version.** The newest [Apple offers](#which-versions-apple-offers) to that model. mustra never guesses: a policy sets nothing while there is no list from the last 7 days, or for a Mac that has not said which model it is. Send that Mac **Device information**.
+
+**Which deadline.** The first time of day, on an allowed weekday, that is at least the given number of days after the latest of these: the day Apple released the version, the time mustra first saw it on offer to that Mac under a policy, and the Mac's enrollment. When that is too close or past, because the policy was paused or another deadline was in the way, the person still gets 3 days, or the policy's days if those are fewer. If the Mac's time zone is not known, the days are counted on the clock furthest ahead in the world, so the person gets up to a day more.
+
+**A newer version comes out before the deadline.** The Mac keeps the deadline it has, and gets the next one once it has installed that version. Otherwise frequent releases would put the update off for ever. Only when Apple drops the version does the newest take its place.
+
+**What people decide comes first.** A policy never changes or withdraws a deadline somebody set. If you withdraw a policy's deadline from a Mac, no policy sets that version on it again; the next version it does.
+
+**Several policies for one Mac.** The one made first decides, if it is on and may act on the Mac. The list is in that order, and the Macs of the other policy say which one decides.
+
+**When a policy no longer applies, its deadlines go.** They are withdrawn, each with an entry in the audit log, when:
+
+- the Mac leaves the group, or is no longer supervised;
+- the policy is paused or deleted;
+- one of its computer groups is deleted. That pauses the policy, also when it has other groups, until somebody chooses the groups again and turns it on;
+- the person who saved it may no longer act on the Mac.
+
+As with every withdrawal, a Mac may still install the update until it has fetched the change. After an edit, deadlines are worked out again if the days, the time, the weekdays, the web page or the choice of major versions changed.
+
+**Whose rights.** Saving, previewing and deleting need `deploy.manage` and management rights over every endpoint in the groups, and all but deleting also the **mdm** action group. At each run the policy acts with the rights of whoever saved it last, as they are then, so a Mac that joins the group outside those rights is left out. If that person is gone, inactive or without `deploy.manage`, the policy stops, withdraws its deadlines and raises a notification; save it again to take it over. An API token can save a policy only paused.
+
+**Approval.** Turning a policy on, and changing one that is on, waits for approval if an approval policy covers the **mdm** module. The approval policy's groups and number of devices are compared with the endpoints in the computer groups at that moment. The approval is for the policy, so the Macs and versions that follow need no other. Pausing and deleting need none.
+
+The policies run every 15 minutes and after each change, and give at most 200 Macs a new deadline per run. **Macs** on a policy shows how each one stands. Every deadline is recorded in the audit log with the name of the policy, and is followed on the Mac's page like any other. While Apple MDM is off, policies set nothing.
 
 ### Which versions Apple offers
 
@@ -149,7 +187,7 @@ A Mac accepts a deadline for a version Apple does not offer, and then never inst
 - The server fetches the list once a day while Apple MDM is on, directly from Apple. The request says nothing about your Macs. Allow the server to reach `gdmf.apple.com` on port 443. Its certificate is issued by Apple's own root, which mustra brings along for this one address.
 - The list is by model. A Mac says which model it is in its **Device information** up to macOS 26, and from macOS 15 on once update deadlines are on. Until then mustra can only tell whether Apple offers the version to any Mac, and says so.
 - A version Apple does not offer to the Mac is refused. **Also when Apple does not offer this version** overrides that, for a test version for example.
-- **Not offered by Apple** marks a deadline whose version Apple has since dropped, in the list of Macs and on the Mac's page. mustra does not withdraw it: choose a newer version or withdraw it yourself.
+- **Not offered by Apple** marks a deadline whose version Apple has since dropped, in the list of Macs and on the Mac's page. mustra does not withdraw it: choose a newer version or withdraw it yourself. An update policy replaces its own.
 - When the list cannot be fetched, mustra uses the last one for 7 days. After that deadlines can still be set, and mustra says that the version was not checked.
 
 ### Update settings
@@ -218,4 +256,4 @@ Retiring cannot be undone. If the number of Macs changed while you were reading,
 
 ## Not in this release
 
-iPhone and iPad, Automated Device Enrollment (Apple Business Manager), declarative management of anything but macOS updates, a standing update policy for a computer group, and apps from Apple Business Manager are not supported yet.
+iPhone and iPad, Automated Device Enrollment (Apple Business Manager), declarative management of anything but macOS updates, and apps from Apple Business Manager are not supported yet.

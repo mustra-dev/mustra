@@ -1255,7 +1255,8 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.deleteComputerGroupResponse": {
 		Doc: "deleteComputerGroupResponse is what DELETE /api/groups/{id} answers.",
 		Fields: map[string]string{
-			"SaaSMonitoring": "SaaSMonitoring says SaaS monitoring was limited to this group; the endpoints it held are no longer measured.",
+			"DisabledMDMUpdatePolicies": "DisabledMDMUpdatePolicies counts the Apple MDM update policies made for this group. They are paused, and their deadlines withdrawn.",
+			"SaaSMonitoring":            "SaaSMonitoring says SaaS monitoring was limited to this group; the endpoints it held are no longer measured.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.deleteDeployDraftResponse": {
@@ -2306,6 +2307,7 @@ var typeDocs = map[string]typeDoc{
 			"Acceptance":   "Acceptance is unknown (the Mac has not said), accepted, inactive (the Mac has it but it is not in force) or rejected; Reason is the Mac's.",
 			"Availability": "Availability says whether Apple offers the version to this Mac now: offered, not_offered (the Mac keeps the deadline and does not install it), unknown_model (the Mac has not said which model it is) or unchecked (there is no recent list). Absent once it is installed.",
 			"Deadline":     "Deadline is the Mac's local time.",
+			"PolicyID":     "PolicyID is the update policy that set it; absent when a person did.",
 			"Reason":       "Acceptance is unknown (the Mac has not said), accepted, inactive (the Mac has it but it is not in force) or rejected; Reason is the Mac's.",
 		},
 	},
@@ -2458,14 +2460,55 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.mdmUpdateMac": {
 		Doc: "mdmUpdateMac is one Mac of a request.",
 		Fields: map[string]string{
-			"Availability": "Availability says whether Apple offers the version to this Mac: offered, not_offered, unknown_model (the Mac has not said which model it is) or unchecked (there is no recent list).",
-			"DeadlineAt":   "LocalTime is the Mac's clock now, and DeadlineAt the moment its clock reaches the deadline. Both are absent when the Mac's time zone is not known.",
-			"InForce":      "InForce is the deadline the Mac had before this request.",
-			"LocalTime":    "LocalTime is the Mac's clock now, and DeadlineAt the moment its clock reaches the deadline. Both are absent when the Mac's time zone is not known.",
-			"Reason":       "State is ready (in a preview: it would be done), done, left_out or failed; Reason says why for the last two.",
-			"Settings":     "Settings are the update settings the Mac had before this request.",
-			"State":        "State is ready (in a preview: it would be done), done, left_out or failed; Reason says why for the last two.",
-			"UDID":         "UDID is absent for a Mac of the group that is not enrolled in Apple MDM.",
+			"Availability":  "Availability says whether Apple offers the version to this Mac: offered, not_offered, unknown_model (the Mac has not said which model it is) or unchecked (there is no recent list).",
+			"Deadline":      "TargetVersion and Deadline, in the Mac's local time, are what an update policy sets or has set; absent for a request that names them itself.",
+			"DeadlineAt":    "LocalTime is the Mac's clock now, and DeadlineAt the moment its clock reaches the deadline. Both are absent when the Mac's time zone is not known.",
+			"InForce":       "InForce is the deadline the Mac had before this request.",
+			"LocalTime":     "LocalTime is the Mac's clock now, and DeadlineAt the moment its clock reaches the deadline. Both are absent when the Mac's time zone is not known.",
+			"Reason":        "State is ready (in a preview: it would be done), done, left_out or failed; Reason says why for the last two. For an update policy it can also be in_force (it has the policy's deadline), up_to_date, or withdraw (the policy takes its deadline back; Reason says why).",
+			"Settings":      "Settings are the update settings the Mac had before this request.",
+			"State":         "State is ready (in a preview: it would be done), done, left_out or failed; Reason says why for the last two. For an update policy it can also be in_force (it has the policy's deadline), up_to_date, or withdraw (the policy takes its deadline back; Reason says why).",
+			"TargetVersion": "TargetVersion and Deadline, in the Mac's local time, are what an update policy sets or has set; absent for a request that names them itself.",
+			"UDID":          "UDID is absent for a Mac of the group that is not enrolled in Apple MDM.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdatePoliciesResponse": {
+		Doc: "mdmUpdatePoliciesResponse is what GET /api/mdm/update-policies answers.",
+		Fields: map[string]string{
+			"Active":            "Active says whether Apple MDM is on; while it is off no deadline is set.",
+			"Policies":          "Policies are in the order in which they decide: for a Mac that several cover, the first one that may act on it does.",
+			"VersionsCheckedAt": "VersionsCheckedAt is the date of Apple's list of versions. Without a recent one it is absent, no new deadline is set, and VersionsError says why the last fetch failed, if it did.",
+			"VersionsError":     "VersionsCheckedAt is the date of Apple's list of versions. Without a recent one it is absent, no new deadline is set, and VersionsError says why the last fetch failed, if it did.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdatePolicyMacs": {
+		Doc: "mdmUpdatePolicyMacs is what an update policy does about each Mac.",
+		Fields: map[string]string{
+			"Macs":              "Macs are the Macs of the policy's groups and those that still have a deadline from it. The state is ready (it gets a deadline with the next run), in_force, up_to_date, withdraw (its deadline is taken back) or left_out, with the reason.",
+			"Policy":            "Policy is the policy looked at; in a preview, as it would be saved.",
+			"VersionsCheckedAt": "VersionsCheckedAt is the date of Apple's list of versions; absent when there is no recent one.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdatePolicyRequest": {
+		Doc: "mdmUpdatePolicyRequest is the body that creates, changes or previews an update policy.",
+		Fields: map[string]string{
+			"Days":          "Days is how long the person has, 1 to 60: the deadline is the first TimeOfDay at least this many days after Apple released the version, or after it was first on offer to that Mac here, whichever is later.",
+			"DetailsURL":    "DetailsURL is an https page the person can open to read why.",
+			"Enabled":       "Enabled puts the policy to work. Without it the policy is saved paused, and deadlines it set are withdrawn. A preview is always of a policy at work.",
+			"GroupIDs":      "GroupIDs are the computer groups, 1 to 50. There is no way to say \"every Mac\".",
+			"ID":            "ID, in a preview, is the policy this would change; absent for a new one. Saving takes it from the address.",
+			"MajorUpgrades": "MajorUpgrades also takes Macs to newer major versions of macOS. Without it a Mac stays on the major version it runs.",
+			"TimeOfDay":     "TimeOfDay is when the deadline falls on the Mac's own clock, as 18:00.",
+			"Weekdays":      "Weekdays are the days a deadline may fall on, 0 being Sunday. Without any, it may fall on every day.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdatePolicySaved": {
+		Doc: "mdmUpdatePolicySaved is what saving an update policy answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.mdmUpdatePolicyView": {
+		Doc: "mdmUpdatePolicyView is an update policy as listed.",
+		Fields: map[string]string{
+			"Deadlines": "Deadlines counts the Macs that have a deadline from it now.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmUpdateRequest": {
@@ -4683,6 +4726,23 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Action":  "Action is added, replaced, renamed or deleted.",
 			"Changes": "Changes names what differs from the version before: payload types and setting names, never a setting's value.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.MDMUpdatePolicy": {
+		Doc: "MDMUpdatePolicy keeps the supervised Macs of computer groups on the newest macOS version Apple offers them.",
+		Fields: map[string]string{
+			"ApprovalID":    "ApprovalID is the approval it was saved under, if one was needed.",
+			"Days":          "Days is how long the person has: the deadline is the first TimeOfDay at least this many days after Apple released the version, or after it was first on offer to that Mac here, whichever is later.",
+			"DetailsURL":    "DetailsURL is an https page the person can open to read why.",
+			"GroupDeleted":  "GroupDeleted means one of the groups was deleted. The policy is paused until somebody saves it again with the groups it should have.",
+			"GroupIDs":      "GroupIDs are the computer groups. A policy without one reaches nobody.",
+			"LastError":     "LastResult says what the last run did, and LastError why the policy could not act at all.",
+			"LastResult":    "LastResult says what the last run did, and LastError why the policy could not act at all.",
+			"LastRunAt":     "LastResult says what the last run did, and LastError why the policy could not act at all.",
+			"MajorUpgrades": "MajorUpgrades also takes a Mac to a newer major version. Without it a Mac stays on the major version it runs.",
+			"TimeOfDay":     "TimeOfDay is on the Mac's own clock, such as 18:00.",
+			"UpdatedBy":     "UpdatedBy saved it last. It acts with the rights this person has at each run.",
+			"Weekdays":      "Weekdays are the days a deadline may fall on, 0 being Sunday; empty means any day.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.MDMUser": {

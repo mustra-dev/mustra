@@ -55,6 +55,18 @@ func TestOSVersions(t *testing.T) {
 	if got := l.For("J314sAP", now); !slices.Equal(got, []string{"27.1", "27.0.1", "15.8.5"}) {
 		t.Errorf("%v", got)
 	}
+	for _, c := range []struct {
+		device          string
+		major           int
+		version, posted string
+	}{
+		{"J314sAP", 0, "27.1", "2026-12-21"}, {"J314sAP", 15, "15.8.5", ""}, {"J314sAP", 26, "", ""},
+		{"j700ap", 27, "27.1", "2026-12-21"}, {"Mac-937A206F2EE63C01", 0, "15.8.5", ""}, {"J999AP", 0, "", ""}, {"", 0, "", ""},
+	} {
+		if v, posted := l.Newest(c.device, c.major, now); v != c.version || posted != c.posted {
+			t.Errorf("newest for %+v: %q %q", c, v, posted)
+		}
+	}
 	if got := l.For("J413AP", now); !slices.Equal(got, []string{"27.1"}) {
 		t.Errorf("%v", got)
 	}

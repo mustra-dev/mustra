@@ -3640,6 +3640,48 @@ CREATE TABLE IF NOT EXISTS mdm_os_updates (
 );
 CREATE INDEX IF NOT EXISTS idx_mdm_os_updates_udid ON mdm_os_updates (udid, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mdm_os_updates_current ON mdm_os_updates (udid) WHERE ended_at IS NULL;
+-- Set for a deadline an update policy set: which, and the policy's terms it
+-- was worked out from. ended_by_policy tells a policy taking its own back
+-- from a person who did, whom the policy then does not overrule.
+ALTER TABLE mdm_os_updates ADD COLUMN IF NOT EXISTS policy_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE mdm_os_updates ADD COLUMN IF NOT EXISTS policy_terms TEXT NOT NULL DEFAULT '';
+ALTER TABLE mdm_os_updates ADD COLUMN IF NOT EXISTS ended_by_policy BOOLEAN NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS idx_mdm_os_updates_policy ON mdm_os_updates (udid) WHERE policy_id <> '';
+
+-- Standing update policies: the Macs of computer groups are kept on the
+-- newest macOS version Apple offers them (mdm_update_policies.go). There is
+-- always a group: group_ids is never read as "every Mac", and deleting one of
+-- the groups pauses the policy and sets group_deleted. It acts with the
+-- rights of updated_by, who saved it last.
+CREATE TABLE IF NOT EXISTS mdm_update_policies (
+    id             TEXT PRIMARY KEY,
+    name           TEXT NOT NULL,
+    group_ids      TEXT[] NOT NULL DEFAULT '{}',
+    group_deleted  BOOLEAN NOT NULL DEFAULT false,
+    major_upgrades BOOLEAN NOT NULL DEFAULT false,
+    days           INTEGER NOT NULL,
+    time_of_day    TEXT NOT NULL,                -- HH:MM on the Mac's clock
+    weekdays       INTEGER[] NOT NULL DEFAULT '{}', -- 0 is Sunday; empty: any day
+    details_url    TEXT NOT NULL DEFAULT '',
+    enabled        BOOLEAN NOT NULL DEFAULT false,
+    approval_id    TEXT NOT NULL DEFAULT '',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_by     TEXT NOT NULL DEFAULT '',
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_by     TEXT NOT NULL DEFAULT '',
+    last_run_at    TIMESTAMPTZ,
+    last_result    TEXT NOT NULL DEFAULT '',
+    last_error     TEXT NOT NULL DEFAULT ''
+);
+
+-- When a version was first on offer to a Mac under a policy: its deadline
+-- counts from then, also across restarts.
+CREATE TABLE IF NOT EXISTS mdm_versions_seen (
+    udid    TEXT NOT NULL REFERENCES mdm_devices(udid) ON DELETE CASCADE,
+    version TEXT NOT NULL,
+    seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (udid, version)
+);
 
 -- The macOS user channel: the local users a Mac opened one for, each with
 -- its own push credentials and profiles, kept apart from the Mac's own.

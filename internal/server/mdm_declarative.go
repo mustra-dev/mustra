@@ -94,6 +94,8 @@ type mdmDeclaredView struct {
 	DetailsURL  string    `json:"details_url,omitempty"`
 	RequestedBy string    `json:"requested_by"`
 	RequestedAt time.Time `json:"requested_at"`
+	// PolicyID is the update policy that set it; absent when a person did.
+	PolicyID string `json:"policy_id,omitempty"`
 	// Acceptance is unknown (the Mac has not said), accepted, inactive (the
 	// Mac has it but it is not in force) or rejected; Reason is the Mac's.
 	Acceptance string `json:"acceptance"`
@@ -193,7 +195,7 @@ func (s *Server) mdmDeclarativeView(ctx context.Context, dev *store.MDMDevice, a
 		} else {
 			row.UpdateProgress = mdm.DeclaredProgress(*current, reports)
 			d := mdmDeclaredView{ID: u.ID, TargetVersion: u.TargetVersion, TargetBuild: u.TargetBuild, Deadline: u.Deadline, DetailsURL: u.DetailsURL,
-				RequestedBy: u.RequestedBy, RequestedAt: u.CreatedAt}
+				RequestedBy: u.RequestedBy, RequestedAt: u.CreatedAt, PolicyID: u.PolicyID}
 			d.Acceptance, d.Reason = current.Acceptance(dev.DDMStatus)
 			if row.State != mdm.UpdateInstalled {
 				d.Availability = versions.check(*current, dev)
@@ -433,6 +435,8 @@ type mdmDeclareCheck struct {
 	before *store.MDMOSUpdate // the one in force, or nil
 	zone   *time.Location     // nil when not known
 	offer  string             // mdm.OfferYes and so on
+	// policy is the update policy that sets it, nil for a person.
+	policy *store.MDMUpdatePolicy
 }
 
 // mdmCheckDeclare says whether a Mac can be given this deadline. A refusal
@@ -492,8 +496,15 @@ func (s *Server) mdmDeclare(ctx context.Context, dev *store.MDMDevice, u mdm.Dec
 	who := auth.CurrentUser(ctx).Username
 	rec := store.MDMOSUpdate{ID: idgen.New("mdmu-"), UDID: dev.UDID, TargetVersion: u.Version, TargetBuild: u.Build, Deadline: u.Deadline,
 		DetailsURL: u.DetailsURL, RequestedBy: who, ApprovalID: approvalID}
+	if p := c.policy; p != nil {
+		who, approvalID = mdmPolicyActor(p.Name), p.ApprovalID
+		rec.RequestedBy, rec.ApprovalID, rec.PolicyID, rec.PolicyTerms = who, approvalID, p.ID, p.Terms()
+	}
 	detail := map[string]any{"udid": dev.UDID, "serial": dev.SerialNumber, "update": rec.ID, "target_version": u.Version, "target_build": u.Build,
 		"deadline": u.Deadline, "details_url": u.DetailsURL, "from_version": dev.OSVersion, "approval_id": approvalID, "apple_offers": c.offer}
+	if c.policy != nil {
+		detail["policy"], detail["policy_id"], detail["author"] = c.policy.Name, c.policy.ID, c.policy.UpdatedBy
+	}
 	replaces := ""
 	if c.before != nil {
 		replaces = c.before.ID
@@ -530,40 +541,59 @@ func (s *Server) handleWithdrawMDMOSUpdate(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "no such device", http.StatusNotFound)
 		return
 	}
-	cmd, err := s.mdmWithdraw(ctx, dev)
+	cur, cmd, err := s.mdmWithdraw(ctx, dev)
 	if err != nil {
 		writeHTTPError(w, err)
 		return
 	}
+	note := ""
+	if cur.PolicyID != "" {
+		note = " No update policy sets macOS " + cur.TargetVersion + " on this Mac again."
+	}
 	if cmd == nil {
-		writeJSONResponse(w, mdmOSUpdateResponse{Message: "Withdrawn."})
+		writeJSONResponse(w, mdmOSUpdateResponse{Message: "Withdrawn." + note})
 		return
 	}
 	go s.mdmPush(context.WithoutCancel(ctx), dev.UDID)
-	writeJSONResponse(w, mdmOSUpdateResponse{Command: cmd, Message: "Withdrawn. Until the Mac has fetched the change it may still install the update."})
+	writeJSONResponse(w, mdmOSUpdateResponse{Command: cmd, Message: "Withdrawn. Until the Mac has fetched the change it may still install the update." + note})
 }
 
-// mdmWithdraw takes a Mac's deadline back and queues what has the Mac fetch
-// the change, or nothing when the Mac has left. The caller wakes the Mac.
-func (s *Server) mdmWithdraw(ctx context.Context, dev *store.MDMDevice) (*store.MDMCommand, error) {
-	none := httpError{http.StatusNotFound, "no update deadline is set for this Mac"}
+// mdmWithdraw takes back a Mac's deadline, whoever set it, and says which
+// that was. See mdmTakeBack.
+func (s *Server) mdmWithdraw(ctx context.Context, dev *store.MDMDevice) (*store.MDMOSUpdate, *store.MDMCommand, error) {
 	cur, err := s.store.CurrentMDMOSUpdate(ctx, dev.UDID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if cur == nil {
-		return nil, none
+		return nil, nil, errMDMNoDeadline
 	}
-	who := auth.CurrentUser(ctx).Username
-	ok, err := s.store.WithdrawMDMOSUpdate(ctx, dev.UDID, who)
+	cmd, err := s.mdmTakeBack(ctx, dev, cur, auth.CurrentUser(ctx).Username, "")
+	return cur, cmd, err
+}
+
+var errMDMNoDeadline = httpError{http.StatusNotFound, "no update deadline is set for this Mac"}
+
+// mdmTakeBack withdraws this very update and queues what has the Mac fetch
+// the change, or nothing when the Mac has left. The caller wakes the Mac.
+// policyReason is why the update policy that set it does so, "" for a person.
+func (s *Server) mdmTakeBack(ctx context.Context, dev *store.MDMDevice, cur *store.MDMOSUpdate, who, policyReason string) (*store.MDMCommand, error) {
+	ok, err := s.store.WithdrawMDMOSUpdate(ctx, dev.UDID, cur.ID, who, policyReason != "")
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
-		return nil, none
+		return nil, errMDMNoDeadline
+	}
+	detail := map[string]any{"udid": dev.UDID, "serial": dev.SerialNumber, "update": cur.ID, "target_version": cur.TargetVersion, "deadline": cur.Deadline}
+	if cur.PolicyID != "" {
+		detail["policy_id"], detail["set_by"] = cur.PolicyID, cur.RequestedBy
+	}
+	if policyReason != "" {
+		detail["reason"] = policyReason
 	}
 	s.audit(ctx, auditEvent{Action: "mdm.os_update_withdrawn", Actor: who, Target: mdmOSUpdateSummary(cur.Declared(), dev), AgentID: dev.AgentID,
-		Severity: "notice", Detail: map[string]any{"udid": dev.UDID, "serial": dev.SerialNumber, "update": cur.ID, "target_version": cur.TargetVersion, "deadline": cur.Deadline}})
+		Severity: "notice", Detail: detail})
 	if !dev.Enrolled {
 		return nil, nil
 	}

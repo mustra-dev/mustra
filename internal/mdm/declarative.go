@@ -107,11 +107,18 @@ func (u DeclaredUpdate) Validate() error {
 	if _, err := time.Parse(LocalTimeLayout, u.Deadline); err != nil {
 		return errors.New("deadline must be a local date and time such as 2027-01-15T18:00:00")
 	}
-	if u.DetailsURL != "" {
-		p, err := url.Parse(u.DetailsURL)
-		if err != nil || len(u.DetailsURL) > 1000 || p.Scheme != "https" || p.Hostname() == "" || p.User != nil {
-			return errors.New("details_url must be an https address of at most 1000 characters")
-		}
+	return ValidateDetailsURL(u.DetailsURL)
+}
+
+// ValidateDetailsURL checks the page a person can open to read why; "" is
+// none.
+func ValidateDetailsURL(s string) error {
+	if s == "" {
+		return nil
+	}
+	p, err := url.Parse(s)
+	if err != nil || len(s) > 1000 || p.Scheme != "https" || p.Hostname() == "" || p.User != nil {
+		return errors.New("details_url must be an https address of at most 1000 characters")
 	}
 	return nil
 }

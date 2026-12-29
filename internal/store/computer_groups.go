@@ -161,6 +161,15 @@ WHERE group_id = $1`, id)
 	}
 	playbooks = int(tag.RowsAffected())
 
+	// One group of several counts too: the policy was made for all of them,
+	// so what is left is for a person to decide. Not counted here; the caller
+	// lists them (MDMUpdatePoliciesOfGroup).
+	if _, err := tx.Exec(ctx, `
+UPDATE mdm_update_policies SET enabled = false, group_deleted = true, group_ids = array_remove(group_ids, $1), updated_at = now()
+WHERE $1 = ANY(group_ids)`, id); err != nil {
+		return 0, 0, fmt.Errorf("orphan mdm update policies: %w", err)
+	}
+
 	if _, err := tx.Exec(ctx, `DELETE FROM computer_groups WHERE id = $1`, id); err != nil {
 		return 0, 0, fmt.Errorf("delete computer group: %w", err)
 	}

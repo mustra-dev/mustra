@@ -14,6 +14,11 @@ rather than a page that can drift from it.
   agent reads each image once more.
 - **Amazon Bedrock and Google Vertex AI without a stored key.** An AI connection can use the server's own identity: an
   EC2, ECS or EKS role, a Google Cloud service account, or workload identity federation.
+- **Update policies** in Apple MDM keep the supervised Macs of computer groups on the newest macOS Apple offers them,
+  without anybody setting each deadline. Choose the groups, how many days people have, the time of day and weekdays, and
+  whether newer major versions count. Macs that join later are included. A preview and each policy's page show what happens
+  to every Mac and why. A deadline a person set is never touched, and pausing or deleting a policy, or deleting its group,
+  withdraws the deadlines it set. Turning one on follows your approval policies. Needs only the server.
 
 ## 1.19.0 — 2026-12-29
 
