@@ -241,9 +241,9 @@
         <div class="panel-header"><h2>Action groups</h2><span class="scan-status" id="ag-status"></span></div>
         <div class="scope-note">
           An action group is a ceiling on a module, not a permission on a person: it says which endpoints may receive
-          actions from Deploy, Patches, Playbooks, Direct Connect, Enforce or Reveal <b>at all</b>. An administrator is
+          actions from Deploy, Patches, Playbooks, Direct Connect, Enforce, Reveal and the rest <b>at all</b>. An administrator is
           subject to it too, which is the whole point — it is how a domain controller stays out of reach of a module
-          regardless of who is signed in. A module with no action group, or a disabled one, can reach the whole fleet.
+          regardless of who is signed in. A module with no action group, or a disabled one, can reach the whole fleet. Discover is the exception: until it has its own, the one for Deploy covers it.
         </div>
         <div class="table-scroll">
           <table>

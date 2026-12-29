@@ -632,7 +632,7 @@ function renderQuery(kind, snap) {
   body.insertAdjacentHTML("beforeend", html);
   document.getElementById("query-counter").innerHTML =
     `<b>${escapeHtml(snap.responded)}</b> / <b>${escapeHtml(snap.expected)}</b> responded` +
-    (queryAnswersShown < snap.responded ? `, the first ${escapeHtml(queryAnswersShown)} shown` : "");
+    (queryAnswersShown < snap.responded ? `, answers of the first ${escapeHtml(queryAnswersShown)} shown` : "");
   document.getElementById("query-head").innerHTML =
     "<tr>" + QUERY_HEADERS[kind].map(h => `<th>${escapeHtml(h)}</th>`).join("") + "</tr>";
   if (snap.responded === 0) {
