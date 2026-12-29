@@ -35,6 +35,9 @@ type indexFixture struct {
 
 func newIndexFixture(t *testing.T) *indexFixture {
 	t.Helper()
+	if !canQuarantine(t) {
+		t.Skip("the index's folder belongs to Administrators, as the quarantine does")
+	}
 	settle := revealSettle
 	revealSettle = 0
 	t.Cleanup(func() { revealSettle = settle })
