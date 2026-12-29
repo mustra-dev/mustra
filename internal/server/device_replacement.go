@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1173,7 +1174,10 @@ func (s *Server) handleStartDeviceReplacement(w http.ResponseWriter, r *http.Req
 	// install refused) finishes now, and its ticket hears about it without
 	// this request waiting on ServiceNow.
 	bg := context.WithoutCancel(ctx)
-	go s.finishReplacementIfDone(bg, job, false)
+	// Its own copy: it updates the results while this answer is written.
+	closing := job
+	closing.Items, closing.OptionResults = slices.Clone(job.Items), slices.Clone(job.OptionResults)
+	go s.finishReplacementIfDone(bg, closing, false)
 	writeJSONResponse(w, replacementView(job))
 }
 
