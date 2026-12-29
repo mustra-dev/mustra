@@ -372,6 +372,18 @@ on the ticket through the integration's URL and credentials. The integration
 raises incidents, but notes go to any task table: INC, RITM, REQ, SCTASK and
 CHG numbers are looked up in theirs, a bare sys_id is an incident's.
 
+A job can do more than install, each part only when asked for. As it starts,
+after the installs are sent, it can copy the old endpoint's static group
+memberships (never a rule group's), its owner and location attributes
+(keeping any value the new endpoint has), and its approved Self Service
+requests, as new approvals by whoever started the job. Joining a group
+decides access, so each one passes the check that saving the group does. As
+it ends, and only as *completed*, it can set the old endpoint's lifecycle
+state or retire it; the rights of whoever started it are checked again then,
+since hours may have passed. Something refused or failed makes the job
+*partial*, which leaves the old endpoint alone. All of it needs management
+rights on both endpoints.
+
 ## Patch lists, block lists, and what a patch run reports
 
 macOS itself on Apple Silicon installs only through an MDM; everything else needs
@@ -586,6 +598,13 @@ than their own. An edit of a patch schedule keeps the due time unless the cadenc
 and leaves a pause, a health-check hold and a rollout already under way as they are. A
 patch schedule whose author may no longer override maintenance windows
 respects them again.
+
+A patch schedule, a software schedule or a scheduled playbook can **wake its
+offline targets first**. The firing then waits the chosen minutes, keeping
+its due time, and reaches whoever is online by then. It wakes as the author,
+who needs `endpoints.wake`. A software schedule that would be skipped for
+its rollout, and any whose group was deleted, wakes nobody. An edit during
+the wait is what runs, and one that changes the cadence cancels that firing.
 
 An Enforce promotion is described under Enforce below.
 

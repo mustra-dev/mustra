@@ -641,15 +641,8 @@ func (s *Server) readPatchSchedule(w http.ResponseWriter, r *http.Request) (stor
 	}
 
 	u := auth.CurrentUser(r.Context())
-	if req.WakeMinutes < 0 || req.WakeMinutes > 60 {
-		http.Error(w, "wake_minutes is 0 (off) to 60", http.StatusBadRequest)
+	if !s.requireWakeFirst(w, r, req.WakeMinutes) {
 		return none, false
-	}
-	if req.WakeMinutes > 0 {
-		if canWake, err := s.auth.HasPermission(r.Context(), u, auth.PermEndpointsWake); err != nil || !canWake {
-			http.Error(w, "waking targets first needs the endpoints.wake permission", http.StatusForbidden)
-			return none, false
-		}
 	}
 	return store.PatchSchedule{
 		Name: req.Name, TargetOS: req.TargetOS, TargetSite: req.TargetSite,

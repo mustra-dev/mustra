@@ -6,6 +6,20 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+Server only; agents do not need an upgrade. The server adds its new columns to the database itself
+on start.
+
+### Added
+- **Device Replacement carries over more than software.** Tick what to copy from the old endpoint:
+  its manual computer groups, its owner and location, and its approved Self Service requests. Each
+  result is in the job's report and the audit log. Groups with rules are never changed, and a value
+  the new endpoint already has is kept.
+- **Retire the old endpoint, or set its lifecycle state, when a replacement completes.** Never when
+  the job failed or was only partly done.
+- **Wake before software schedules and playbooks.** Set **Wake offline endpoints first**, as on
+  patch schedules: sleeping targets are woken, and the run starts that many minutes later. It needs
+  the **Wake endpoints** permission.
+
 ## 1.10.0 — 2026-12-29
 
 Server 1.10.0; agents stay on 1.8.0 and do not need an upgrade. The server adds its new columns

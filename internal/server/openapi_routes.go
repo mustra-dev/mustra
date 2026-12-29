@@ -684,11 +684,11 @@ var routeDocs = map[string]routeDoc{
 
 	// playbooks
 	"GET /api/playbooks":           {Resp: listPlaybooksResponse{}, Errors: []int{500}},
-	"POST /api/playbooks":          {Body: playbookRequest{}, Resp: playbookResponse{}, Errors: []int{400, 500}},
+	"POST /api/playbooks":          {Body: playbookRequest{}, Resp: playbookResponse{}, Errors: []int{400, 403, 500}},
 	"GET /api/playbooks/runs":      {Query: []queryParam{{Name: "limit", Type: "integer", Desc: "at most this many"}}, Resp: listPlaybookRunsResponse{}, Errors: []int{500}},
 	"GET /api/playbooks/runs/{id}": {Resp: getPlaybookRunResponse{}, Errors: []int{404, 500}},
 	"GET /api/playbooks/{id}":      {Resp: playbookResponse{}, Errors: []int{404}},
-	"PUT /api/playbooks/{id}":      {Body: playbookRequest{}, Resp: playbookResponse{}, Errors: []int{400, 500}},
+	"PUT /api/playbooks/{id}":      {Body: playbookRequest{}, Resp: playbookResponse{}, Errors: []int{400, 403, 500}},
 	"DELETE /api/playbooks/{id}":   {Resp: deletePlaybookResponse{}, Errors: []int{404, 500}},
 	"POST /api/playbooks/{id}/run": {Body: runPlaybookRequest{}, BodyOptional: true, Resp: runPlaybookResponse{}, Also: []int{202}, Errors: []int{400, 403, 404, 500}},
 

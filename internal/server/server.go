@@ -224,6 +224,9 @@ type Server struct {
 	// person can otherwise start the same one twice, concurrently. See
 	// inflight.go.
 	runs *inflight
+
+	// replClose lets one goroutine at a time finish a device replacement.
+	replClose sync.Mutex
 	// rolloutPasses remembers which Enforce rollout rings have had their
 	// first pass since being promoted (ring_rollouts_drivers.go).
 	rolloutPasses sync.Map

@@ -113,6 +113,19 @@ RETURNING ` + computerGroupColumns
 	return out, nil
 }
 
+// AddStaticGroupMember adds one endpoint to a group with a member list,
+// leaving the rest of the group as whoever else is editing it has it. It
+// reports false when it changed nothing: the group is gone, has rules
+// instead of members, or has the endpoint already.
+func (s *Store) AddStaticGroupMember(ctx context.Context, groupID, agentID string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE computer_groups SET member_ids = array_append(member_ids, $2)
+WHERE id = $1 AND kind = 'static' AND NOT ($2 = ANY(member_ids))`, groupID, agentID)
+	if err != nil {
+		return false, fmt.Errorf("add computer group member: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // OrphanTargetingOnGroupDelete disables everything that targeted a group,
 // and marks it as having lost its targeting, before the group goes.
 //

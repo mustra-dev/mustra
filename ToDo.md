@@ -63,8 +63,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Device replacement
 
 - [ ] Match products to packages across operating systems by vendor and name when replacing a Windows laptop with a Mac (or back): today a package matches only through a variant for the old endpoint's OS.
-- [ ] Copy what is not software as well: the old endpoint's computer-group memberships, attributes (owner, location) and Self Service grants.
-- [ ] Retire the old endpoint, or set its lifecycle state, when the job finishes.
+- [ ] Retire an old endpoint that is still online when its job completes once it has gone offline: today it returns to management at its next report, and the job says so.
 
 ## Sensor examples
 
@@ -244,7 +243,7 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 - [ ] IPv6-only networks: send to the all-nodes multicast group (ff02::1) on the relay's interface; today only IPv4 networks are woken.
 - [ ] Honour **Ignore maintenance windows** on a software schedule without a rollout plan whose package has no published version. Such a run always respects windows, and skips an endpoint outside its own; with a plan it is honoured.
-- [ ] Wake before a scheduled deployment (Deploy schedules) and before playbooks, as patch schedules already can.
+- [ ] Do not wake for a patch schedule whose rollout is still open or halted: its firing is skipped, but its offline targets are woken first. Software schedules already check.
 - [ ] Use the default gateway, which the network sensor does not report yet, to tell apart identical private networks at different places when no site is set.
 - [ ] Remember a per-endpoint SecureOn password (sealed) instead of asking for it at each wake.
 - [ ] A Wake-on-LAN readiness signal from the agent (Windows adapter power settings, `ethtool` Wake-on flags) to warn before a wake that the card is not armed.

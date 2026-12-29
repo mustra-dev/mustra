@@ -32,9 +32,15 @@ The endpoint's page then shows its last wake: who asked, when, and what happened
 
 The API also takes a computer group: `POST /api/wake` with `group_id` wakes the members you manage.
 
-## Wake before patching
+## Wake before a schedule runs
 
-When you create a patch schedule under **Patch → Deploy & Schedule**, set **Wake offline endpoints first**. When the schedule fires, mustra wakes its offline targets, waits the chosen number of minutes, then patches every target that is online by then. Endpoints that could not be woken are skipped as usual. If none of the offline targets could be woken, it patches straight away rather than waiting for nothing. The wake is done as the schedule's author, within their management rights, and needs their **Wake endpoints** permission.
+Set **Wake offline endpoints first** on:
+
+- a patch schedule, under **Patch → Deploy & Schedule**;
+- a software schedule, under **Deploy → Schedules** or in the deploy window with **Once**, **Daily** or **Weekly**;
+- a playbook with a schedule.
+
+When the schedule fires, mustra wakes its offline targets, waits the chosen number of minutes, then runs on every target that is online by then. Endpoints that could not be woken are skipped as usual. If none of the offline targets could be woken, it runs straight away rather than waiting for nothing. Starting a schedule or playbook by hand, or by a trigger, wakes nobody. The wake is done as the schedule's author, within their management rights, and needs their **Wake endpoints** permission.
 
 ## What the results mean
 

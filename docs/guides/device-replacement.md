@@ -19,9 +19,27 @@ Give someone a new laptop with the software their old one had: mustra compares t
    - **No matching package:** software no package covers, or whose package cannot be used here (outside its computer groups, not in your content sets, no install for that system). Install these by hand.
    - **Already on the new endpoint.**
    Libraries, runtimes, drivers and system updates are left out: they come with the system or with the applications that need them.
-5. Untick anything you do not want, then choose **Install N packages on** the new endpoint.
+5. Untick anything you do not want.
+6. Optionally tick what else to carry over and what to do with the old endpoint. See the next two sections. Everything is off unless you tick it.
+7. Choose **Install N packages on** the new endpoint.
 
 Endpoints running different systems (Windows to macOS) are refused unless you tick **Allow a different operating system**.
+
+## Carry over more than software
+
+Under **Also carry over**, tick any of:
+
+- **Manual computer groups:** the new endpoint joins the groups with a member list that the old one is in. Groups with rules are never changed: their rules decide. A group you may not change yourself is refused and says so.
+- **Owner and location:** copies these two [attributes](computer-groups.md). A value the new endpoint already has is kept.
+- **Approved Self Service requests:** the person can install on the new endpoint what was approved for the old one, without asking again. Requests that were denied, revoked or are still waiting are not copied. The new approval is recorded as yours, with the name of whoever approved the original.
+
+They are copied when the job starts, after the installs are sent, and each result is in the job's report and the audit log. You need the old endpoint within your management rights as well. Groups and attributes also need **Manage computer groups** (`groups.manage`), and are shown only if you have it.
+
+## Retire the old endpoint
+
+Under **When everything succeeded**, choose a **lifecycle state** for the old endpoint (such as *spare*), tick **Retire**, or both. This happens only if the job ends as **Completed**: every package installed, and nothing you asked to carry over refused or failed. Otherwise the old endpoint is left as it is, and the report says so. A job with nothing to install completes at once.
+
+Your permissions and management rights are checked again at that moment. An endpoint that is still online when it is retired comes back at its next report, so turn it off or remove its agent; the report tells you when that applies.
 
 ## Follow it
 
@@ -31,7 +49,7 @@ A job finishes when every package has a result; one still installing after three
 
 ## Report to ServiceNow
 
-When a ServiceNow integration is enabled under **Administration → Integrations** and the job names a ServiceNow ticket, the final report is added to the ticket's **work notes**: what was installed, what failed and why, and what had no package. Numbers starting INC, RITM, REQ, SCTASK or CHG are looked up in their table; a 32-character sys_id is taken to be an incident's. The integration's account needs to read and update those records. Other ticket references are kept on the job but not posted anywhere.
+When a ServiceNow integration is enabled under **Administration → Integrations** and the job names a ServiceNow ticket, the final report is added to the ticket's **work notes**: what was installed, what failed and why, what else was carried over, and what had no package. Numbers starting INC, RITM, REQ, SCTASK or CHG are looked up in their table; a 32-character sys_id is taken to be an incident's. The integration's account needs to read and update those records. Other ticket references are kept on the job but not posted anywhere.
 
 ## Start one from ServiceNow
 
@@ -42,5 +60,7 @@ curl -X POST https://mustra.example.com/api/device-replacements \
   -H "Authorization: Bearer $MUSTRA_TOKEN" -H "Content-Type: application/json" \
   -d '{"old_serial": "PF2RX8KD", "new_hostname": "FIN-LT-0142", "ticket": "RITM0012345"}'
 ```
+
+Add `carry_groups`, `carry_attributes`, `carry_requests` or `retire_old` (each `true`), or `old_lifecycle_state` with the state's name, for the options above.
 
 A hostname or serial that matches more than one endpoint is refused with the matches listed; send the agent ID instead. `POST /api/device-replacements/preview` returns the comparison without installing anything. A token cannot wait for an approval: where a policy covers the new endpoint, the request is refused unless the token is approval-exempt.

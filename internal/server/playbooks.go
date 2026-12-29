@@ -805,7 +805,22 @@ func (s *Server) runDuePlaybooks(ctx context.Context) {
 		s.logger.Warn("playbook: could not check for due runs", "error", err)
 		return
 	}
-	for _, pb := range due {
+	for _, d := range due {
+		// Read again: waking the targets of the ones before this can take a
+		// while, and it may have been edited or disabled meanwhile.
+		current, err := s.store.GetPlaybook(ctx, d.ID)
+		if err != nil {
+			s.logger.Warn("playbook: could not read a due playbook", "playbook", d.Name, "error", err)
+			continue
+		}
+		if current == nil || !current.Enabled || current.NextRunAt == nil || current.NextRunAt.After(time.Now()) {
+			continue
+		}
+		pb := *current
+		allowed := unattendedPlaybookAllowed(pb)
+		if allowed == nil && s.playbookWaking(ctx, pb) {
+			continue
+		}
 		// The next run is computed and stored before launching. A playbook
 		// whose steps take longer than its interval must not pile up on
 		// itself, and a launch that fails must not leave it due forever.
@@ -814,11 +829,17 @@ func (s *Server) runDuePlaybooks(ctx context.Context) {
 			s.logger.Warn("playbook: bad schedule", "playbook", pb.Name, "error", err)
 			next = nil
 		}
-		if err := s.store.MarkPlaybookRun(ctx, pb.ID, time.Now().UTC(), next); err != nil {
-			s.logger.Warn("playbook: could not update the schedule", "playbook", pb.Name, "error", err)
+		booked, err := s.store.MarkPlaybookRun(ctx, pb.ID, pb.NextRunAt, time.Now().UTC(), next)
+		if err != nil {
+			// Started unbooked, it would start again every minute.
+			s.logger.Warn("playbook: could not update the schedule; not starting", "playbook", pb.Name, "error", err)
+			continue
 		}
-		if err := unattendedPlaybookAllowed(pb); err != nil {
-			s.logger.Warn("scheduled playbook not started", "playbook", pb.Name, "error", err)
+		if !booked {
+			continue // edited since it was read; the edit decides when it runs
+		}
+		if allowed != nil {
+			s.logger.Warn("scheduled playbook not started", "playbook", pb.Name, "error", allowed)
 			continue
 		}
 		// As whoever last saved it, the schedule included (playbook_authz.go).
@@ -833,4 +854,24 @@ func (s *Server) runDuePlaybooks(ctx context.Context) {
 			s.logger.Warn("playbook: scheduled run did not start", "playbook", pb.Name, "error", err)
 		}
 	}
+}
+
+// playbookWaking is the wake-first step (wake_first.go) of a scheduled
+// playbook run.
+func (s *Server) playbookWaking(ctx context.Context, pb store.Playbook) bool {
+	return s.wakeBeforeFiring(ctx, wakeFirst{
+		What: "playbook", Name: pb.Name, Source: "playbook", Author: playbookAuthor(pb), Module: "playbooks",
+		Minutes: pb.WakeMinutes, DueAt: pb.NextRunAt, StartedAt: pb.WakeStartedAt,
+		Targets: func(context.Context) ([]string, error) {
+			// Still walking its last run: this one will be skipped.
+			if !s.runs.claim("playbook:" + pb.ID) {
+				return nil, nil
+			}
+			s.runs.release("playbook:" + pb.ID)
+			return s.playbookReachIDs(ctx, pb.GroupID, pb.OS, pb.GroupDeleted)
+		},
+		Started: func(at time.Time) (bool, error) {
+			return s.store.SetPlaybookWakeStarted(ctx, pb.ID, pb.NextRunAt, at)
+		},
+	})
 }

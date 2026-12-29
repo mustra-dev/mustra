@@ -3866,3 +3866,19 @@ ALTER TABLE process_events ADD COLUMN IF NOT EXISTS cwd TEXT NOT NULL DEFAULT ''
 ALTER TABLE process_events ADD COLUMN IF NOT EXISTS parent_name TEXT NOT NULL DEFAULT '';
 ALTER TABLE process_events ADD COLUMN IF NOT EXISTS parent_exe TEXT NOT NULL DEFAULT '';
 ALTER TABLE process_events ADD COLUMN IF NOT EXISTS parent_cmdline TEXT NOT NULL DEFAULT '';
+
+-- Wake before a software schedule or a playbook runs, as patch schedules do:
+-- wake_minutes > 0 wakes the offline targets at the due time and runs that
+-- many minutes later; wake_started_at marks a firing in that wait.
+ALTER TABLE scheduled_actions ADD COLUMN IF NOT EXISTS wake_minutes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE scheduled_actions ADD COLUMN IF NOT EXISTS wake_started_at TIMESTAMPTZ;
+ALTER TABLE playbooks ADD COLUMN IF NOT EXISTS wake_minutes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE playbooks ADD COLUMN IF NOT EXISTS wake_started_at TIMESTAMPTZ;
+
+-- What a device replacement carries over besides software, and what it does
+-- with the old endpoint; the defaults are a job that only installs software.
+-- requested_token is the API token that asked, so that what happens when the
+-- job finishes is checked against that token's rights as they are then.
+ALTER TABLE device_replacements ADD COLUMN IF NOT EXISTS options JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE device_replacements ADD COLUMN IF NOT EXISTS option_results JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE device_replacements ADD COLUMN IF NOT EXISTS requested_token TEXT NOT NULL DEFAULT '';
