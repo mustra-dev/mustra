@@ -283,6 +283,18 @@ func TestEnforceResultsFollowTheGroup(t *testing.T) {
 	if got := standing(); len(got) != 0 {
 		t.Errorf("an emptied group still has results: %v", got)
 	}
+	// Three failed fixes are three failed fixes, also for a playbook that
+	// runs the policy outside the group or after the endpoint comes back.
+	if counts, err := f.st.EnforceFailureCounts(f.ctx, p.ID); err != nil || counts[f.agent]["set-1"] != 3 {
+		t.Errorf("leaving the group started the failure count over: %v (%v)", counts, err)
+	}
+	f.s.live.staleAfter = time.Hour
+	members(f.agent)
+	f.result.State = "drifted" // what an agent answers that is not asked to fix it
+	run()
+	if got := standing(); len(got) != 1 || got[f.agent] != 3 {
+		t.Errorf("after coming back: %v, want its 3 failures and no new attempt", got)
+	}
 }
 
 // Deleting the group leaves the policy targeting nothing, with no results.

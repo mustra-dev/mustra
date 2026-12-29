@@ -75,7 +75,7 @@ func (s *Server) runAllEnforcePolicies(ctx context.Context) {
 		if p.GroupDeleted {
 			// It targets nothing, and is not run to find that out.
 			if err := s.store.KeepEnforceResultsOf(ctx, p.ID, nil); err != nil {
-				s.logger.Warn("enforce: could not drop old results", "policy", p.Name, "error", err)
+				s.logger.Warn("enforce: could not set old results aside", "policy", p.Name, "error", err)
 			}
 		}
 		if !p.Enabled {
@@ -186,7 +186,7 @@ func (s *Server) runEnforcePolicyOn(ctx context.Context, p store.EnforcePolicy, 
 			ids[i] = a.AgentID
 		}
 		if err := s.store.KeepEnforceResultsOf(ctx, p.ID, ids); err != nil {
-			s.logger.Warn("enforce: could not drop old results", "policy", p.Name, "error", err)
+			s.logger.Warn("enforce: could not set old results aside", "policy", p.Name, "error", err)
 		}
 	}
 	targets = onlineOnly(targets)
@@ -244,8 +244,8 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 	if err != nil {
 		s.logger.Warn("enforce: could not read failure history; running in report mode",
 			"policy", p.Name, "error", err)
-		failures = map[string]map[string]int{}
 	}
+	historyKnown := err == nil
 
 	// Endpoints a ring rollout has promoted enforce while the policy is
 	// still in report mode everywhere else (ring_rollouts_drivers.go).
@@ -287,7 +287,7 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 				// whether this particular pass is going to.
 				enforcing := p.Mode == "enforce" || promoted[target.AgentID]
 				wouldEnforce := enforcing || p.Mode == dryRunMode
-				out.Enforce = enforcing && count < store.MaxRemediationAttempts
+				out.Enforce = enforcing && historyKnown && count < store.MaxRemediationAttempts
 				if wouldEnforce && count >= store.MaxRemediationAttempts {
 					suppressed[setting.ID] = true
 				}

@@ -32,7 +32,10 @@ None of these needs an agent update.
 - **Editing a software schedule** no longer switches it to the first package in the list when you visit another section
   in between, and changing its target keeps the parameter values you filled in.
 - **Enforce no longer counts endpoints that left a policy.** Their last results stayed on the page, in reports and in
-  dashboards for as long as the policy existed. They now go at the next run, or at once when the group is deleted.
+  dashboards for as long as the policy existed. They now go at the next run, or at once when the group is deleted. An endpoint
+  that comes back keeps its count of failed fixes.
+- **Enforce applies no fix when it cannot read how often earlier ones failed.** It only reports in that run; before, it
+  could go past the limit of three failed fixes.
 - **Imported benchmarks with similar names** no longer replace each other, such as two long names that differ only at the
   end, or names in a non-Latin script. Importing the same name again still updates it. A benchmark that was replaced has
   to be imported again.
