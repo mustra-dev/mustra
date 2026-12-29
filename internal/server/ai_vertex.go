@@ -171,11 +171,10 @@ func (t *googleTokens) put(key, value string, now, until time.Time) {
 	}
 }
 
-// googleTokenKey names the service-account key a cached token came from, so
-// replacing the key does not leave the old one's in use.
+// googleTokenKey names the service-account key a cached token came from, by
+// its public half, so replacing the key does not leave the old one's in use.
 func (c *aiClient) googleTokenKey() string {
-	sum := sha256.Sum256([]byte(c.google.ClientEmail + "\n" + c.google.PrivateKey))
-	return string(sum[:])
+	return c.google.ClientEmail + "\n" + c.google.key.N.Text(62)
 }
 
 // googleAccessToken is an access token for the connection's service account.

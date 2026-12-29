@@ -881,6 +881,15 @@ func TestMCPOAuthClientMetadataDocument(t *testing.T) {
 			t.Errorf("%s taken for a metadata address", bad)
 		}
 	}
+	for id, want := range map[string]bool{
+		"https://client.example/oauth/client.json": true, "https://client.example:8443/a?b=c": true, "https://xn--bcher-kva.example/a": true,
+		"https://127.0.0.1/a": false, "https://[::1]/a": false, "https://0x7f.1/a": false, "https://2130706433/a": false,
+		"https://localhost/a": false, "https://server/a": false, "https://client.example\\@evil.example/a": false, "https://client.example/a\nb": false,
+	} {
+		if mcpMetadataPattern.MatchString(id) != want {
+			t.Errorf("%q fetched: want %v", id, want)
+		}
+	}
 	for v, want := range map[string]time.Duration{"": 5 * time.Minute, "max-age=10": 5 * time.Minute, "public, max-age=3600": time.Hour, "max-age=999999": 24 * time.Hour, "max-age=99999999999999": 5 * time.Minute} {
 		if got := mcpMetadataKeep(v); got != want {
 			t.Errorf("kept %v for %q", got, v)

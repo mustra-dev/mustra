@@ -122,7 +122,7 @@ func (s *sbomScanner) npmOwner(p string) string {
 		return o
 	}
 	owner := project
-	if _, err := os.Stat(filepath.Join(project, "package.json")); err != nil {
+	if !s.hasFile(filepath.Join(project, "package.json")) {
 		owner = filepath.Join(project, "node_modules", top)
 	}
 	s.npmOwners[key] = owner

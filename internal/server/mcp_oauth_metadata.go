@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -71,6 +72,11 @@ func (c *mcpMetadataCache) put(client store.MCPOAuthClient, now time.Time, keep 
 	c.clients[client.ID] = mcpCachedClient{client, now.Add(keep)}
 }
 
+// mcpMetadataPattern is a stranger's address the server is ready to fetch:
+// https, a host with a domain name rather than an IP address or a bare name
+// of the local network, and a path.
+var mcpMetadataPattern = regexp.MustCompile(`^https://(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]*(?::[0-9]{1,5})?/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]+$`)
+
 // mcpMetadataURL reports whether id can be a metadata document's address.
 func mcpMetadataURL(id string) bool {
 	u, ok := mcpAbsoluteURL(id)
@@ -82,7 +88,7 @@ func mcpMetadataURL(id string) bool {
 
 // mcpMetadataClient is the client described by the document at id.
 func (s *Server) mcpMetadataClient(ctx context.Context, id string) (*store.MCPOAuthClient, error) {
-	if !mcpMetadataURL(id) {
+	if !mcpMetadataPattern.MatchString(id) || !mcpMetadataURL(id) {
 		return nil, errors.New("its identifier is not a valid address")
 	}
 	if c := s.mcpMetadata.get(id, time.Now()); c != nil {

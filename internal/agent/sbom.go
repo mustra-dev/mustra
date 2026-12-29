@@ -137,9 +137,9 @@ type sbomScanner struct {
 
 	// open and hasDir are how the parsers see files: the host's, or, for a
 	// container image, only the entry of its archive being read (image).
-	open   func(path string, max int64) (sbomFile, error)
-	hasDir func(path string) bool
-	image  *imageReader
+	open            func(path string, max int64) (sbomFile, error)
+	hasDir, hasFile func(path string) bool
+	image           *imageReader
 
 	entries    int
 	comps      []proto.SBOMComponent
@@ -157,7 +157,7 @@ func newSBOMScanner(ctx context.Context, lim sbomLimits, exclude []string, skipM
 	}
 	return &sbomScanner{
 		ctx: ctx, lim: lim, deadline: time.Now().Add(lim.Budget), exclude: exclude, skipMount: skipMount,
-		seen: map[string]bool{}, npmOwners: map[string]string{}, open: openSBOMFile, hasDir: isDir,
+		seen: map[string]bool{}, npmOwners: map[string]string{}, open: openSBOMFile, hasDir: isDir, hasFile: exists,
 	}
 }
 
@@ -199,6 +199,11 @@ func openSBOMFile(p string, max int64) (sbomFile, error) {
 		return nil, err
 	}
 	return hostFile{f, fi.Size()}, nil
+}
+
+func exists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 func isDir(p string) bool {

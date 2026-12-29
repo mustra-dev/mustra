@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -238,6 +237,5 @@ func (s *sbomScanner) yarnUnplugged(dir string) bool {
 		return false
 	}
 	lock := filepath.Join(filepath.Dir(yarn), "yarn.lock")
-	_, err := os.Stat(lock)
-	return err == nil && s.lockIsInventory(lock)
+	return s.hasFile(lock) && s.lockIsInventory(lock)
 }

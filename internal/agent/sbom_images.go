@@ -542,6 +542,8 @@ func newImageReader(ctx context.Context, lim imageLimits, tmp string) *imageRead
 		modules: map[string]bool{}, locks: map[string][]byte{}}
 	r.scan = newSBOMScanner(ctx, lim.Files, nil, nil)
 	r.scan.image, r.scan.open, r.scan.hasDir = r, r.open, func(p string) bool { return r.modules[filepath.ToSlash(p)] }
+	// A path in an image must never be looked up on the host.
+	r.scan.hasFile = func(string) bool { return false }
 	return r
 }
 

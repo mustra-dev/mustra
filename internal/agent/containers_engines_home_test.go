@@ -20,7 +20,9 @@ import (
 // folders in them.
 func macHome(t *testing.T) (root, home, temp string) {
 	t.Helper()
-	root, err := os.MkdirTemp("", "mh")
+	// Not the temporary directory: on macOS its path alone nearly fills the 104
+	// bytes a socket's address has.
+	root, err := os.MkdirTemp("/tmp", "mh")
 	if err != nil {
 		t.Fatal(err)
 	}
