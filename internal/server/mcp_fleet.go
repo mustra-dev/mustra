@@ -750,7 +750,7 @@ func (s *Server) mcpNeedsAttention(ctx context.Context, raw json.RawMessage) (an
 		}
 		out.Total++
 		if len(out.Items) < args.Limit {
-			out.Items = append(out.Items, it)
+			out.Items = append(out.Items, it.GuideNotification)
 		} else {
 			out.Truncated = true
 		}

@@ -393,11 +393,13 @@
           Files, directories, process memory and triage bundles pulled off endpoints. Each is hashed (SHA-256)
           on the endpoint, uploaded in resumable chunks, and hashed again on arrival; a mismatch fails it.
           Every request, download and deletion is in the item's <b>chain of custody</b> and the audit log.
-          Collect from an endpoint's page (<b>Respond → Collect evidence…</b>) or from a process row.
+          Collect from an endpoint's page (<b>Respond → Collect evidence…</b>) or from a process row, or the same thing
+          from several endpoints with the button below.
           Deleting or expiring evidence removes the file and keeps the record.
         </div>
         <div class="panel-actions u-mb-12">
           <input class="search-input u-maxw-320" id="ev-search" type="search" placeholder="Filter by endpoint, reason or requester…" aria-label="Filter evidence">
+          <button class="tiny" id="ev-collect">Collect from several endpoints…</button>
           <button class="tiny" id="ev-refresh">Refresh</button>
         </div>
         <div class="table-scroll">
@@ -979,6 +981,7 @@ function initEvidence() {
   readAgent();
   window.addEventListener("hashchange", () => { const before = evidenceAgent; readAgent(); if (before !== evidenceAgent) loadEvidence(); });
   document.getElementById("ev-refresh").addEventListener("click", loadEvidence);
+  document.getElementById("ev-collect").addEventListener("click", () => openCollectEvidence({ choose: true }));
   let t = null;
   document.getElementById("ev-search").addEventListener("input", () => { clearTimeout(t); t = setTimeout(renderEvidence, 150); });
   document.getElementById("ev-set-save").addEventListener("click", saveEvidenceSettings);

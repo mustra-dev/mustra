@@ -183,8 +183,8 @@
           </div>
         </div>
         <p class="u-fs-12 u-c-text-muted u-mt-n8 u-lh-1_55">
-          The libraries inside installed software &mdash; npm, Python, Java (including jars inside jars), Go, .NET and Ruby &mdash;
-          found on disk by each endpoint's daily SBOM scan. Search by name, narrow to an ecosystem, a version range such as
+          The libraries inside installed software &mdash; npm, Python, Java (including jars inside jars), Go, .NET, Ruby, PHP, Rust and Conda &mdash;
+          found on disk by each endpoint's SBOM scan. Search by name, narrow to an ecosystem, a version range such as
           <code>&lt;2.17.1</code> or <code>&gt;=2.0 &lt;2.17.1</code>, or a computer group. Click a row for every endpoint and path it is on.
           Exports cover the search's group, or the whole fleet.
         </p>
@@ -798,7 +798,7 @@ async function loadRemediation() {
 // range; the tiles are the ecosystems and double as a filter. A link from
 // a finding arrives as #components?q=name.
 
-const SB_ECOSYSTEMS = ["npm", "PyPI", "Maven", "Go", "NuGet", "RubyGems"];
+const SB_ECOSYSTEMS = ["npm", "PyPI", "Maven", "Go", "NuGet", "RubyGems", "Packagist", "crates.io", "Conda"];
 let sbInit = false;
 let sbLast = { components: [] };
 

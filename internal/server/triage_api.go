@@ -13,9 +13,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 
+	"github.com/mustra-dev/mustra/internal/anomaly"
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -113,7 +116,7 @@ func (s *Server) handleCreateTriage(w http.ResponseWriter, r *http.Request) {
 		Assignee: body.Assignee, Note: body.Note,
 	}, auth.CurrentUser(r.Context()).Username)
 	if err != nil {
-		writeTriageError(w, err)
+		writeHTTPError(w, err)
 		return
 	}
 	if created {
@@ -144,7 +147,56 @@ func (s *Server) handleGuideToTriage(w http.ResponseWriter, r *http.Request) {
 		Endpoint: triageEndpointRef{AgentID: triageAlertAgent(n.Link)},
 	}, auth.CurrentUser(r.Context()).Username)
 	if err != nil {
-		writeTriageError(w, err)
+		writeHTTPError(w, err)
+		return
+	}
+	if created {
+		w.WriteHeader(http.StatusCreated)
+	}
+	writeJSONResponse(w, triageItemResponse{Item: it, Created: created})
+}
+
+// POST /api/anomalies/{id}/triage: an operator sends one endpoint's anomaly
+// to the queue; sending it again returns the item it already became.
+func (s *Server) handleAnomalyToTriage(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	a, err := s.store.GetAnomaly(ctx, r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	access, err := s.anomalyAccess(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if a == nil || !access.sees(a.AgentID, a.Metric) {
+		http.Error(w, "no such anomaly", http.StatusNotFound)
+		return
+	}
+	metrics, err := s.anomalyMetrics(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	m := metrics[a.Metric]
+	v := newAnomalyView(m, *a, "")
+	num := func(x float64) string { return strconv.FormatFloat(math.Round(x*10)/10, 'f', -1, 64) }
+	desc := fmt.Sprintf("%s was %s%s at its peak; %s–%s%s is normal for this endpoint. Severity %s, since %s UTC.",
+		m.Label, num(a.PeakValue), m.Unit, num(v.BandLo), num(v.BandHi), m.Unit, a.Severity, a.StartedAt.UTC().Format("2006-01-02 15:04"))
+	where := "above normal"
+	if a.Direction == anomaly.Low {
+		where = "below normal"
+	}
+	if a.Change != "" {
+		desc += " Shortly before: " + a.Change + "."
+	}
+	it, created, err := s.openTriageItem(ctx, triageInput{
+		Source: "anomaly", ExternalRef: a.ID, Title: a.Hostname + ": " + m.Label + " " + where,
+		Description: desc + "\n\nAnomaly: /anomalies?id=" + a.ID, Endpoint: triageEndpointRef{AgentID: a.AgentID},
+	}, auth.CurrentUser(ctx).Username)
+	if err != nil {
+		writeHTTPError(w, err)
 		return
 	}
 	if created {
@@ -422,7 +474,7 @@ func (s *Server) handleTriageFix(w http.ResponseWriter, r *http.Request) {
 	}
 	rt, err := s.triageFixRoute(ctx, body, []string{it.AgentID})
 	if err != nil {
-		writeTriageError(w, err)
+		writeHTTPError(w, err)
 		return
 	}
 	who := auth.CurrentUser(ctx).Username
@@ -529,7 +581,7 @@ func (s *Server) handleTriageSimilar(w http.ResponseWriter, r *http.Request) {
 	}
 	ro, err := s.requestTriageRollout(r.Context(), *it, *fix, pv, u)
 	if err != nil {
-		writeTriageError(w, err)
+		writeHTTPError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -599,9 +651,9 @@ func (s *Server) handleTriageSync(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, triageSyncResponse{Item: *updated})
 }
 
-// writeTriageError answers a validation error with its status and
+// writeHTTPError answers a validation error with its status and
 // anything else as a server error.
-func writeTriageError(w http.ResponseWriter, err error) {
+func writeHTTPError(w http.ResponseWriter, err error) {
 	var he httpError
 	if errors.As(err, &he) {
 		http.Error(w, he.msg, he.code)

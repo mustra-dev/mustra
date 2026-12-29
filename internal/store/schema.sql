@@ -3707,6 +3707,11 @@ CREATE TABLE IF NOT EXISTS provisioning_installs (
 );
 CREATE INDEX IF NOT EXISTS idx_provisioning_installs_created ON provisioning_installs (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_provisioning_installs_machine ON provisioning_installs (machine_id, created_at DESC);
+-- A reimage whose new endpoint takes over the old one's groups, owner,
+-- location and approvals; carried is what came of it, NULL until done.
+ALTER TABLE provisioning_machines ADD COLUMN IF NOT EXISTS keep_place BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE provisioning_installs ADD COLUMN IF NOT EXISTS keep_place BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE provisioning_installs ADD COLUMN IF NOT EXISTS carried JSONB;
 
 -- Network quarantine (host isolation): the current state of each endpoint
 -- that has ever been quarantined. One row per endpoint; the history of who
@@ -3766,6 +3771,9 @@ CREATE TABLE IF NOT EXISTS wake_targets (
     woke_at    TIMESTAMPTZ,
     PRIMARY KEY (run_id, agent_id)
 );
+-- What the endpoint last said about its network card when it was woken: yes,
+-- no or unknown (internal/server/wake.go), '' on runs from before.
+ALTER TABLE wake_targets ADD COLUMN IF NOT EXISTS wake_ready TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_wake_targets_waiting ON wake_targets (deadline) WHERE status = 'sent';
 CREATE INDEX IF NOT EXISTS idx_wake_targets_agent ON wake_targets (agent_id);
 

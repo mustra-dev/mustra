@@ -34,8 +34,9 @@ Give clients that are not iPXE yet an iPXE binary over TFTP (option 66, the TFTP
 ## Install a new machine
 
 1. Open **Provisioning → Machines**, enter its MAC address, a name and its image, and save.
-2. Choose **Install next boot**. Its disk is erased at its next network boot.
-3. Boot it from the network. **Installs** shows the boot script served, the answer file fetched, the installer's reports and, last, the agent enrolling.
+2. Choose **Preview** to read the answer file its installer would get. `HIDDEN` stands for passwords, the product key and the tokens each install gets its own of. On Windows the commands that enroll the agent are encoded. Previewing starts nothing.
+3. Choose **Install next boot**. Its disk is erased at its next network boot.
+4. Boot it from the network. **Installs** shows the boot script served, the answer file fetched, the installer's reports and, last, the agent enrolling.
 
 A machine boots its own disk after its answer file is fetched, and an arming nobody used lapses after a day.
 
@@ -45,6 +46,8 @@ A machine boots its own disk after its answer file is fetched, and an arming nob
 2. Type the endpoint's hostname and choose **Request reimage**.
 3. Somebody else approves it under **Access → Approvals**. Then the endpoint is set to boot from the network once and restarts a minute later.
 4. If the answer says the next boot could not be set (BIOS, macOS, an older agent), restart the machine and choose network boot from its boot menu, usually F12. It stays armed until it boots or the arming lapses.
+
+The reimaged machine enrolls as a new endpoint. With **Keep its place** ticked, the new endpoint takes over the old one's manual groups, owner, location and approved software requests, and the old one is retired. This happens a few minutes after the new agent enrolls, once the old one is offline. An owner or location the new endpoint already has is kept. History stays with the old endpoint. The option needs **Manage groups**, and the person who asked must still have it, and the endpoint inside their management rights, when it happens. **Installs** shows what was carried over.
 
 ## If a machine boots its disk instead
 

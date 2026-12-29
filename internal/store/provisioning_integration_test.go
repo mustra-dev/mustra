@@ -38,7 +38,7 @@ func TestProvisioningAnswerTokenLifecycle(t *testing.T) {
 	}
 	arm := func() {
 		t.Helper()
-		if _, err := s.SetProvisioningArmed(ctx, m.ID, true, "tester", time.Now().Add(time.Hour)); err != nil {
+		if _, err := s.SetProvisioningArmed(ctx, m.ID, true, "tester", time.Now().Add(time.Hour), false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -106,7 +106,7 @@ func TestProvisioningAnswerTokenLifecycle(t *testing.T) {
 	// Disarming withdraws a served script.
 	arm()
 	start("ans-withdrawn-"+run, "st-withdrawn-"+run, time.Now().Add(time.Hour))
-	if _, err := s.SetProvisioningArmed(ctx, m.ID, false, "tester", time.Time{}); err != nil {
+	if _, err := s.SetProvisioningArmed(ctx, m.ID, false, "tester", time.Time{}, false); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := s.ClaimProvisioningAnswer(ctx, "ans-withdrawn-"+run, "10.0.0.9"); c != nil {

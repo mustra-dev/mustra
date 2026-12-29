@@ -162,7 +162,7 @@ func TestTriageRoutePermissions(t *testing.T) {
 	s.routes()
 	seen := 0
 	for _, e := range s.routeLog.entries {
-		if !strings.Contains(e.Pattern, "/api/triage/") && e.Pattern != "POST /api/guide/{id}/triage" {
+		if !strings.Contains(e.Pattern, "/api/triage/") && e.Pattern != "POST /api/guide/{id}/triage" && e.Pattern != "POST /api/anomalies/{id}/triage" {
 			continue
 		}
 		seen++
@@ -179,7 +179,7 @@ func TestTriageRoutePermissions(t *testing.T) {
 			t.Errorf("%s needs %v, want %s", e.Pattern, pg.perms, want)
 		}
 	}
-	if seen != 11 {
-		t.Errorf("found %d triage routes, want 11", seen)
+	if seen != 12 {
+		t.Errorf("found %d triage routes, want 12", seen)
 	}
 }

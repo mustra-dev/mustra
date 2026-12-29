@@ -292,11 +292,14 @@ function wireCrumbs(el) {
 
 // The hand-offs: the dispatch stays on the page that owns it (Deploy,
 // Patch), with these endpoints already chosen, the way Interact hands off.
-function actionButtons(agentIDs, ids, metric) {
+// The gallery entry that usually settles a metric that went above normal.
+const FIX_FOR = { disk: ["free-disk-space", "Free disk space…"], services_failed: ["restart-service", "Restart a service…"] };
+function actionButtons(agentIDs, ids, metric, direction) {
   const out = [];
   if (canTriage() && ids.length) out.push(`<button class="tiny" data-ack="${escapeHtml(ids.join(","))}">Acknowledge${ids.length > 1 ? ` all ${escapeHtml(ids.length)}` : ""}</button>`);
   if (canTriage() && metric) out.push(`<button class="tiny" data-suppress="${escapeHtml(metric)}">Suppress on a group…</button>`);
   if (can("deploy.manage") && agentIDs.length) out.push(`<button class="tiny" data-deploy="${escapeHtml(agentIDs.join(","))}">Run a package or action…</button>`);
+  if (can("deploy.manage") && agentIDs.length && direction === "high" && FIX_FOR[metric]) out.push(`<a class="link" href="${escapeHtml(safeUrl(remediationLink(FIX_FOR[metric][0], agentIDs)))}">${escapeHtml(FIX_FOR[metric][1])}</a>`);
   if (can("patches.manage") && agentIDs.length) out.push(`<a class="link" href="/patches?agents=${encodeURIComponent(agentIDs.join(","))}#deploy">Apply patches →</a>`);
   if (can("deploy.manage")) out.push(`<a class="link" href="/playbooks#playbooks">Playbooks →</a>`);
   return out.join("");
@@ -324,7 +327,7 @@ function renderGroup(key) {
     <div class="panel-header"><h2>${escapeHtml(what(g.metric_label, g.direction))} on ${escapeHtml(g.endpoints)} endpoint(s)</h2><span class="sev ${escapeHtml(g.severity)}">${escapeHtml(g.severity)}</span></div>
     <p class="hint">${escapeHtml(metric.source || "")}</p>
     ${g.change ? `<p class="change"><strong>${escapeHtml(g.change_endpoints)} of ${escapeHtml(g.endpoints)}</strong> had <strong>${escapeHtml(g.change)}</strong> finish in the day before their anomaly began.</p>` : ""}
-    <div class="actions">${actionButtons(g.agent_ids, unacked, g.metric)}</div>
+    <div class="actions">${actionButtons(g.agent_ids, unacked, g.metric, g.direction)}</div>
     <div class="table-scroll"><table>
       <thead><tr><th>Endpoint</th><th>Severity</th><th>Since</th><th class="num">Now</th><th class="num">Peak</th><th class="num">Normal</th><th>Change before</th><th>State</th><th></th></tr></thead>
       <tbody>${members.map(a => `<tr class="${a.acknowledged_at || a.suppressed ? "quiet" : ""}">
@@ -375,7 +378,8 @@ async function renderDetail(id) {
       <a class="link" href="/endpoint/${encodeURIComponent(a.agent_id)}#${escapeHtml(tab)}">Investigate →</a>
       ${tab !== "activity" ? `<a class="link" href="/endpoint/${encodeURIComponent(a.agent_id)}#activity">Activity →</a>` : ""}
       ${can("deploy.manage") ? `<a class="link" href="/shell?agent=${encodeURIComponent(a.agent_id)}">Direct Connect →</a>` : ""}
-      ${actionButtons([a.agent_id], open && !a.acknowledged_at ? [a.id] : [], a.metric)}
+      ${can("alerts.triage") ? `<button class="tiny" id="an-to-triage">Send to triage</button>` : ""}
+      ${actionButtons([a.agent_id], open && !a.acknowledged_at ? [a.id] : [], a.metric, a.direction)}
     </div>
     <div class="panel-header"><h2>${escapeHtml(a.metric_label)} against its normal</h2>
       <span class="seg"><button class="tiny" data-range="day" aria-pressed="${chartRange === "day"}">24 hours</button><button class="tiny" data-range="weeks" aria-pressed="${chartRange === "weeks"}">2 weeks</button></span></div>
@@ -386,6 +390,12 @@ async function renderDetail(id) {
   </div>`;
   wireCrumbs(el);
   wireActions(el);
+  // Sending it twice opens the same item.
+  el.querySelector("#an-to-triage")?.addEventListener("click", async () => {
+    const resp = await fetch(`/api/anomalies/${encodeURIComponent(a.id)}/triage`, { method: "POST" });
+    if (!resp.ok) { showToast(await resp.text(), "error"); return; }
+    location.href = "/triage?id=" + encodeURIComponent((await resp.json()).item.id);
+  });
   el.querySelectorAll("a[data-id]").forEach(x => x.addEventListener("click", ev => { ev.preventDefault(); go({ id: x.dataset.id }); }));
   el.querySelectorAll("[data-range]").forEach(b => b.addEventListener("click", () => {
     chartRange = b.dataset.range;

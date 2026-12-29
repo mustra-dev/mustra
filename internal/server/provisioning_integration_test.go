@@ -117,7 +117,7 @@ func TestProvisioningBootFlow(t *testing.T) {
 	if code, body := get("/boot/ipxe?mac=" + strings.ToUpper(strings.ReplaceAll(mac, ":", "-"))); code != 200 || body != ipxeLocalBoot {
 		t.Fatalf("unarmed machine: %d %q", code, body)
 	}
-	if _, err := st.SetProvisioningArmed(ctx, m.ID, true, "tester", time.Now().Add(time.Hour)); err != nil {
+	if _, err := st.SetProvisioningArmed(ctx, m.ID, true, "tester", time.Now().Add(time.Hour), false); err != nil {
 		t.Fatal(err)
 	}
 	code, script := get("/boot/ipxe?mac=" + mac)
@@ -314,7 +314,7 @@ func TestReimageIsApprovalGated(t *testing.T) {
 	t.Cleanup(func() { _, _ = st.DeleteProvisioningMachine(context.Background(), mm.ID) })
 
 	// The machines API will not arm an endpoint's MAC around the reimage.
-	if _, err := st.SetProvisioningArmed(ctx, mm.ID, false, "t", time.Time{}); err != nil {
+	if _, err := st.SetProvisioningArmed(ctx, mm.ID, false, "t", time.Time{}, false); err != nil {
 		t.Fatal(err)
 	}
 	r := httptest.NewRequest(http.MethodPost, "/api/provisioning/machines/"+mm.ID+"/arm", strings.NewReader(`{"install_next_boot":true}`)).WithContext(userCtx)

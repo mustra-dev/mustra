@@ -1708,6 +1708,7 @@ const (
 		"has_admin_password": false,
 		"agent_id": "",
 		"install_next_boot": true,
+		"keep_place": false,
 		"armed_by": "jdoe",
 		"armed_at": "2026-11-03T08:00:12Z",
 		"arm_expires_at": "2026-11-04T08:00:12Z",
@@ -1903,7 +1904,8 @@ var respExamples = map[string]string{
 		],
 		"sent_at": "2026-10-20T06:58:03Z",
 		"deadline": "2026-10-20T07:08:03Z",
-		"woke_at": null
+		"woke_at": null,
+		"wake_ready": "yes"
 	}]}`,
 	"GET /api/wake/runs/{id}": `{"run": {
 		"id": "wake-7c3e9a1f5b2d48e6a0c4b8d2f6e1a3b5",
@@ -1928,7 +1930,8 @@ var respExamples = map[string]string{
 		],
 		"sent_at": "2026-10-20T06:58:03Z",
 		"deadline": "2026-10-20T07:08:03Z",
-		"woke_at": "2026-10-20T07:00:41Z"
+		"woke_at": "2026-10-20T07:00:41Z",
+		"wake_ready": "yes"
 	}]}`,
 	"GET /api/wake/runs": `{"runs": [{
 		"id": "wake-7c3e9a1f5b2d48e6a0c4b8d2f6e1a3b5",
@@ -1951,12 +1954,14 @@ var respExamples = map[string]string{
 			"relays": [
 				{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0098", "seen_mac": true, "same_site": true},
 				{"agent_id": "agt-2d6f0b4a8c1e47d3a9e5c7b1d3f5a0c2", "hostname": "FIN-PR-01", "seen_mac": false, "same_site": true}
-			]
+			],
+			"wake_ready": "no"
 		}]
 	}`,
 	"GET /api/wake/settings":         `{"server_fallback": false}`,
 	"PUT /api/wake/settings":         `{"server_fallback": false}`,
 	"POST /api/agents/{id}/evidence": `{"id": "ev-3c9e1a7f5b2d48e6a0c4f8b2d6e1a9c3", "run_id": "run-7a2c48e6b0a4c8d2f6e1a3b51f5b9d3e", "state": "collecting", "message": "The endpoint is collecting. The evidence appears under Threat Response → Evidence once it has uploaded and its hash is verified."}`,
+	"POST /api/evidence/bulk":        `{"run_id": "run-7a2c48e6b0a4c8d2f6e1a3b51f5b9d3e", "started": 1, "failed": 1, "results": [{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "ok": true, "evidence_id": "ev-3c9e1a7f5b2d48e6a0c4f8b2d6e1a9c3"}, {"agent_id": "agt-9b1d3f5a7c2e48d6b0a4c8e2f6d1b3a7", "ok": false, "error": "the endpoint did not respond: nats: no responders available for request"}]}`,
 	"GET /api/evidence":              `{"evidence": [` + evidenceMemoryExample + `], "settings": ` + evidenceSettingsExample + `}`,
 	"GET /api/evidence/settings":     evidenceSettingsExample,
 	"PUT /api/evidence/settings":     evidenceSettingsExample,
@@ -1992,6 +1997,10 @@ var respExamples = map[string]string{
 	"GET /api/provisioning/machines":           `{"machines": [` + provisioningMachineExample + `]}`,
 	"POST /api/provisioning/machines":          provisioningMachineExample,
 	"PUT /api/provisioning/machines/{id}":      provisioningMachineExample,
+	"GET /api/provisioning/machines/{id}/answer": `{
+		"file": "preseed.cfg",
+		"content": "d-i netcfg/hostname string lab-07\nd-i passwd/user-password-crypted password HIDDEN\n"
+	}`,
 	"POST /api/provisioning/machines/{id}/arm": provisioningMachineExample,
 	"GET /api/provisioning/installs": `{"installs": [{
 		"id": "pin-5a9c3e7b1d2f48a6c0e4b8d2f6a1c9e3",
@@ -2010,6 +2019,7 @@ var respExamples = map[string]string{
 		"detail": "",
 		"armed_by": "jdoe",
 		"reimage_of": "",
+		"keep_place": false,
 		"created_at": "2026-11-03T08:02:30Z",
 		"updated_at": "2026-11-03T08:19:12Z",
 		"agent_id": "agt-9e3c7a1f5b2d48e6a0c4d8b2f6e1a3c7",
@@ -2109,6 +2119,22 @@ var respExamples = map[string]string{
 			}
 		]
 	}`,
+	"POST /api/anomalies/{id}/triage": `{"item": {
+		"id": "tri-2f6b0a4c1e47e9b3a5c7d9f1e3a5b98d",
+		"source": "anomaly",
+		"external_ref": "anom-1d8b3f5a7c9e42b6a4d0e2f8c6b1a3e5",
+		"title": "web-01: CPU above normal",
+		"description": "CPU was 94% at its peak; 8.2–31.4% is normal for this endpoint. Severity high, since 2026-10-20 06:15 UTC.\n\nAnomaly: /anomalies?id=anom-1d8b3f5a7c9e42b6a4d0e2f8c6b1a3e5",
+		"status": "new",
+		"assignee": "",
+		"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4",
+		"hostname": "web-01",
+		"ref_agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4",
+		"endpoint_match": "matched by agent ID",
+		"created_by": "jdoe",
+		"created_at": "2026-10-20T08:44:02Z",
+		"updated_at": "2026-10-20T08:44:02Z"
+	}, "created": true}`,
 	"POST /api/anomalies/suppressions": anomalySuppressionExample,
 
 	// approval-policies: the first enabled policy that covers an
@@ -3142,7 +3168,8 @@ var respExamples = map[string]string{
 				"description": "Faster reporting for the web tier",
 				"priority": 10,
 				"group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"],
-				"settings": {"sensor_interval_seconds": 60, "log_level": "info", "random_delay_seconds": 30},
+				"settings": {"sensor_interval_seconds": 60, "log_level": "info", "random_delay_seconds": 30, "container_update_checks": "off",
+					"sbom_roots": ["/opt", "/srv"], "sbom_exclude": ["/srv/archive"], "sbom_interval_seconds": 604800},
 				"upgrade_ring": 2,
 				"enabled": true,
 				"created_by": "jdoe",
@@ -3195,7 +3222,8 @@ var respExamples = map[string]string{
 				"last_heartbeat": "2026-10-20T08:41:52Z",
 				"last_facts": "2026-10-20T08:40:07Z",
 				"transport": "NATS over TLS",
-				"settings": {"sensor_interval_seconds": 60, "log_level": "info", "random_delay_seconds": 30, "profile": "Web servers"},
+				"settings": {"sensor_interval_seconds": 60, "log_level": "info", "random_delay_seconds": 30, "profile": "Web servers",
+					"container_update_checks": "off", "sbom_roots": ["/opt", "/srv"], "sbom_exclude": ["/srv/archive"], "sbom_interval_seconds": 604800, "recursive_globs": true},
 				"profile": "Web servers",
 				"profile_id": "cpf-5b9d1f3a7c2e48e6a0d4b8f2c6e1a3d7",
 				"upgrade_ring": 2,
@@ -6941,6 +6969,7 @@ var respExamples = map[string]string{
 		"compliance": {"counts": [{"state": "fail", "count": 4}, {"state": "pass", "count": 118}], "failing": [{"policy": "CIS Ubuntu 24.04 Level 1", "title": "Ensure auditd is installed", "severity": "high", "state": "fail", "checked_at": "2026-10-20T06:00:12Z"}]},
 		"enforce": {"counts": [{"state": "compliant", "count": 9}], "failing": []},
 		"alerts": [],
+		"anomalies": [],
 		"changes": {"total": 2, "recent": [{"path": "/etc/nginx/nginx.conf", "kind": "modified", "what": "contents", "expected": false, "detected_at": "2026-10-19T22:14:03Z"}]},
 		"actions": [],
 		"deployments": [{"run_id": "run-5d1f9b3e7a2c46e8b0d4f6a8c2e1b3d5", "package_id": "sw-7d3b9f1a5e2c48b6a0d4f8e2c6b1a9d5", "package": "jq", "operation": "install", "status": "succeeded", "created_at": "2026-10-20T08:12:40Z", "updated_at": "2026-10-20T08:13:20Z"}],

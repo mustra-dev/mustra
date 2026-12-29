@@ -104,6 +104,30 @@ type AgentSettings struct {
 	// NoRemoteCode says this endpoint runs in inventory-and-patching mode.
 	// Reported, never applied: only a file on the endpoint sets it.
 	NoRemoteCode bool `json:"no_remote_code,omitempty"`
+
+	// ContainerUpdateChecks is "off" to keep the endpoint from asking
+	// container registries about updates, "on" to undo an earlier "off".
+	// A host started with --no-container-update-checks stays off. An agent
+	// that knows this setting always reports "on" or "off", which is how the
+	// server tells it from one that needs an upgrade.
+	ContainerUpdateChecks string `json:"container_update_checks,omitempty"`
+	// SBOMRoots are the folders the software component scan searches instead
+	// of the platform's own; each endpoint uses the ones written for its
+	// system. SBOMExclude are paths or patterns left out in addition to the
+	// platform's and the host's own. The single entry "default" goes back to
+	// the platform's list.
+	SBOMRoots   []string `json:"sbom_roots,omitempty"`
+	SBOMExclude []string `json:"sbom_exclude,omitempty"`
+	// SBOMIntervalSeconds is how often the component scan runs, 3600 to
+	// 2592000; -1 turns scheduled scans off and leaves rescans on request.
+	SBOMIntervalSeconds int `json:"sbom_interval_seconds,omitempty"`
+	// HostSet names the settings a flag on the host decides, which a profile
+	// does not change: container_update_checks, sbom_roots,
+	// sbom_interval_seconds. Reported, never applied.
+	HostSet []string `json:"host_set,omitempty"`
+	// RecursiveGlobs says evidence collection understands ** in a pattern.
+	// Reported, never applied.
+	RecursiveGlobs bool `json:"recursive_globs,omitempty"`
 }
 
 // QueryKind enumerates the fixed set of safe, canned queries/sensors
@@ -565,6 +589,14 @@ type NetworkInterfaceInfo struct {
 	Addresses []string `json:"addresses,omitempty"`
 	MTU       int      `json:"mtu"`
 	Up        bool     `json:"up"`
+	// WakeOnLAN says whether a wired card is armed to wake the machine on a
+	// magic packet: "yes", "no" or "unknown". Empty for anything that is not
+	// a wired card, and from agents that do not report it.
+	WakeOnLAN string `json:"wake_on_lan,omitempty"`
+	// WakeRelayIPv6 is true when this agent can wake a machine on this
+	// interface's IPv6 networks. The server asks no other agent to: older
+	// ones relay on IPv4 only.
+	WakeRelayIPv6 bool `json:"wake_relay_ipv6,omitempty"`
 }
 
 // LoggedInUser is one active login session.
@@ -1215,7 +1247,8 @@ type QuarantineReport struct {
 // kernel that oopses minutes after boot.
 type PatchHealth struct {
 	// Checked is true when services were compared. Unchecked says why not
-	// (no systemd, an OS whose services are not checked yet).
+	// (no systemd, an OS whose services are not checked, or a list that
+	// could not be read).
 	Checked   bool   `json:"checked"`
 	Unchecked string `json:"unchecked,omitempty"`
 	// KernelBefore is the kernel running when the job started, Kernel the
@@ -1245,7 +1278,9 @@ type UnitRegression struct {
 	Unit   string `json:"unit"`
 	Before string `json:"before"` // "active (running)"
 	After  string `json:"after"`  // "failed (failed)", "not installed"
-	// Restarts is how many times systemd restarted it since the job began.
+	// Restarts is how many times systemd restarted it since the job began;
+	// on Windows and macOS, how many times it was seen to restart while the
+	// services were watched after the job.
 	Restarts int `json:"restarts,omitempty"`
 }
 

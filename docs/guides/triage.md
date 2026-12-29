@@ -12,6 +12,7 @@ Work support tickets and alerts with the endpoint they are about in front of you
 
 - **ServiceNow**: a business rule or flow in ServiceNow calls mustra's API when a ticket is opened or changes (below). mustra never polls ServiceNow.
 - **The Guide**: **Send to triage** on any open Guide item. An item that links to an endpoint's page is attached to that endpoint. Sending it again opens the same item.
+- **An anomaly**: **Send to triage** on an endpoint's anomaly under **Performance → Anomalies**, in the same way.
 - **By hand**: **Triage → New item**, with the endpoint's hostname or serial number if you know it.
 - **Any script**: `POST /api/triage/items` with an API token holding `alerts.triage` (see the API reference).
 
@@ -30,7 +31,7 @@ The **Unattached** tile on the queue counts open items waiting for somebody to c
 
 ## Work an item
 
-The item page shows what was reported, and **The endpoint now**: online state, Performance score, pending patches, vulnerabilities, failing compliance checks, Enforce settings not holding, open Guide alerts, file changes in the last week, recent deployments and actions, recently installed software and the endpoint's other open items. Each links to the page it comes from. It is read from what mustra already holds; nothing new is collected.
+The item page shows what was reported, and **The endpoint now**: online state, Performance score, pending patches, vulnerabilities, failing compliance checks, Enforce settings not holding, open Guide alerts and anomalies, file changes in the last week, recent deployments and actions, recently installed software and the endpoint's other open items. Each links to the page it comes from. It is read from what mustra already holds; nothing new is collected.
 
 **Work it** moves the item between **New**, **In progress**, **Waiting on someone** and **Resolved**, assigns it, and adds a note. A resolved item can be reopened to **In progress**. Every change is on the item's timeline and in the audit log.
 

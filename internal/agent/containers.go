@@ -14,6 +14,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -37,8 +38,16 @@ const (
 
 type containerCollector struct {
 	sockets []string
-	checker *imageChecker // nil when update checks are turned off
-	logger  *slog.Logger
+	checker *imageChecker // nil when the host turned update checks off
+	// checksOff is a client profile turning them off (settings.go).
+	checksOff atomic.Bool
+	logger    *slog.Logger
+}
+
+func (c *containerCollector) setChecksOff(off bool) {
+	if c != nil {
+		c.checksOff.Store(off)
+	}
 }
 
 func newContainerCollector(checkUpdates bool, logger *slog.Logger) *containerCollector {
@@ -80,19 +89,23 @@ type seenContainer struct {
 // rate asks the registries about every image in use, then concludes per
 // container: two containers of one tag can be running different images.
 func (c *containerCollector) rate(ctx context.Context, seen []seenContainer) []proto.ContainerInfo {
-	if c.checker != nil {
+	checker := c.checker
+	if c.checksOff.Load() {
+		checker = nil
+	}
+	if checker != nil {
 		refs := make([]imageRef, 0, len(seen))
 		for _, s := range seen {
 			if ref, err := parseImageRef(s.info.Image); err == nil && ref.digest == "" {
 				refs = append(refs, ref)
 			}
 		}
-		c.checker.refresh(ctx, refs)
+		checker.refresh(ctx, refs)
 	}
 	out := make([]proto.ContainerInfo, 0, len(seen))
 	for _, s := range seen {
 		info := s.info
-		rateContainer(&info, s.digests, c.checker)
+		rateContainer(&info, s.digests, checker)
 		out = append(out, info)
 	}
 	return out
@@ -118,7 +131,7 @@ func rateContainer(info *proto.ContainerInfo, digests []string, checker *imageCh
 		return
 	}
 	if checker == nil {
-		info.UpdateDetail = "Update checks are turned off on this agent."
+		info.UpdateDetail = "Update checks are turned off for this endpoint, on the host or by a client profile."
 		return
 	}
 	res, ok := checker.result(ref)

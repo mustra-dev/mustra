@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -50,7 +51,8 @@ type sbomLimits struct {
 	MaxEntries    int
 	MaxComponents int
 	// MaxManifest is the largest manifest (package.json, METADATA,
-	// pom.properties, *.deps.json, *.gemspec) read.
+	// pom.properties, *.deps.json, *.gemspec, a lock file) read, and the
+	// most a Rust dependency list may expand to.
 	MaxManifest int64
 	// MaxArchive is the largest jar opened; only its central directory
 	// and the entries of interest are read, never the whole file.
@@ -61,7 +63,8 @@ type sbomLimits struct {
 	MaxNested      int64
 	MaxNestedTotal int64
 	MaxDepth       int
-	// MaxBinary is the largest executable checked for Go build info.
+	// MaxBinary is the largest executable checked for Go build info or a
+	// Rust dependency list.
 	MaxBinary int64
 	// MaxReportBytes keeps the published report well under the broker's
 	// message size.
@@ -94,6 +97,13 @@ var sbomSkipDirNames = map[string]bool{
 type sbomConfig struct {
 	Roots   []string
 	Exclude []string
+	// HostExclude is what the host itself leaves out: its --sbom-exclude and
+	// the agent's own data.
+	HostExclude []string
+	// ServerRoots says a client profile chose Roots, so one the host leaves
+	// out, or on a network or virtual filesystem, is refused. The same root
+	// given on the host is meant.
+	ServerRoots bool
 }
 
 // ParseSBOMPathList splits a configured list of paths: the platform's
@@ -253,6 +263,8 @@ func (s *sbomScanner) walk(root string) error {
 			switch {
 			case strings.HasSuffix(name, ".dist-info"):
 				return s.stopOr(s.pythonDistInfo(path), fs.SkipDir)
+			case name == "unplugged" && yarnUnplugged(path):
+				return fs.SkipDir
 			case strings.HasSuffix(name, ".egg-info"):
 				return s.stopOr(s.pythonEggInfo(filepath.Join(path, "PKG-INFO"), path), fs.SkipDir)
 			}
@@ -289,6 +301,14 @@ func (s *sbomScanner) file(path, name string, d fs.DirEntry) error {
 		return nil
 	case name == "package-lock.json":
 		return s.npmLock(path)
+	case name == "yarn.lock":
+		return s.yarnLock(path)
+	case name == "pnpm-lock.yaml":
+		return s.pnpmLock(path)
+	case name == "installed.json" && filepath.Base(filepath.Dir(path)) == "composer":
+		return s.composerInstalled(path)
+	case strings.HasSuffix(lower, ".json") && filepath.Base(filepath.Dir(path)) == "conda-meta":
+		return s.condaPackage(path)
 	case strings.HasSuffix(lower, ".egg-info"):
 		return s.pythonEggInfo(path, path)
 	case strings.HasSuffix(lower, ".jar") || strings.HasSuffix(lower, ".war") || strings.HasSuffix(lower, ".ear"):
@@ -299,7 +319,7 @@ func (s *sbomScanner) file(path, name string, d fs.DirEntry) error {
 		return s.rubyGemspec(path)
 	}
 	if sbomMaybeExecutable(lower, d) {
-		return s.goBinary(path, d)
+		return s.binary(path, d)
 	}
 	return nil
 }
@@ -373,13 +393,21 @@ func scanSBOM(ctx context.Context, cfg sbomConfig, lim sbomLimits) proto.SBOMRep
 		if len(roots) == 0 {
 			roots = sbomDefaultRoots()
 		}
-		exclude := append(sbomDefaultExcludes(), cfg.Exclude...)
+		exclude := slices.Concat(sbomDefaultExcludes(), cfg.HostExclude, cfg.Exclude)
 		s := newSBOMScanner(ctx, lim, exclude, sbomMountFilter())
 		var used []string
 		for _, root := range roots {
 			root = filepath.Clean(root)
 			if _, err := os.Stat(root); err != nil {
 				continue
+			}
+			if cfg.ServerRoots {
+				resolved, err := s.serverRoot(root, cfg.HostExclude)
+				if err != nil {
+					s.fail(err)
+					continue
+				}
+				root = resolved
 			}
 			used = append(used, root)
 			if err := s.walk(root); errors.Is(err, errSBOMStop) {
@@ -391,6 +419,31 @@ func scanSBOM(ctx context.Context, cfg sbomConfig, lim sbomLimits) proto.SBOMRep
 	return <-done
 }
 
+// serverRoot resolves a root a client profile chose and refuses it when the
+// host excludes it or a folder above it. Links are resolved first, or a link
+// would be a way around the exclusion.
+func (s *sbomScanner) serverRoot(root string, hostExclude []string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	host := &sbomScanner{exclude: hostExclude}
+	for _, start := range []string{root, resolved} {
+		for p := start; ; p = filepath.Dir(p) {
+			if host.excluded(p) {
+				return "", fmt.Errorf("%s: not scanned, this host excludes it", root)
+			}
+			if s.skipMount(p) {
+				return "", fmt.Errorf("%s: not scanned, it is on a network or virtual filesystem", root)
+			}
+			if p == filepath.Dir(p) {
+				break
+			}
+		}
+	}
+	return resolved, nil
+}
+
 // sbomScanRunning keeps two scans from overlapping.
 var sbomScanRunning atomic.Bool
 
@@ -398,10 +451,7 @@ var sbomScanRunning atomic.Bool
 // request. The time of the last finished scan is kept beside the identity
 // database, so a restart does not mean a rescan.
 func (a *Agent) runSBOMLoop(ctx context.Context, intervalCh <-chan time.Duration) {
-	interval := a.cfg.SBOMInterval
-	if interval == 0 {
-		interval = sbomDefaultInterval
-	}
+	interval := a.sbomInterval()
 	lastFile := filepath.Join(filepath.Dir(a.cfg.DataDir), sbomLastScanFile)
 	next := func() time.Duration {
 		if interval < 0 {
@@ -436,6 +486,16 @@ func (a *Agent) runSBOMLoop(ctx context.Context, intervalCh <-chan time.Duration
 				}
 			}
 			run("request")
+		case <-a.sbomReschedule:
+			interval = a.sbomInterval()
+			a.logger.Info("sbom interval changed by the client profile", "interval", interval)
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(next())
 		case d, ok := <-intervalCh:
 			if !ok {
 				continue
@@ -461,7 +521,7 @@ func (a *Agent) runSBOMScan(ctx context.Context, trigger string) {
 	}
 	defer sbomScanRunning.Store(false)
 	a.logger.Info("sbom scan starting", "trigger", trigger)
-	rep := scanSBOM(ctx, sbomConfig{Roots: a.cfg.SBOMRoots, Exclude: a.sbomExcludes()}, defaultSBOMLimits)
+	rep := scanSBOM(ctx, a.sbomConfig(), defaultSBOMLimits)
 	if ctx.Err() != nil {
 		return
 	}
@@ -485,7 +545,7 @@ func (a *Agent) runSBOMScan(ctx context.Context, trigger string) {
 		"duration_ms", rep.DurationMS, "truncated", rep.TruncatedReason)
 }
 
-// sbomExcludes is the configured exclusions plus the agent's own data
+// sbomExcludes is the exclusions set on this host plus the agent's own data
 // directory, whose outbox may hold copies of earlier reports.
 func (a *Agent) sbomExcludes() []string {
 	out := append([]string(nil), a.cfg.SBOMExclude...)

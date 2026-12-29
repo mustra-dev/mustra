@@ -11,21 +11,16 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Run memory and triage collection on real Windows and macOS endpoints; so far only Linux has been exercised live, and the Windows minidump path is cross-compiled only.
 - [ ] Thread registers in Linux memory dumps (`NT_PRSTATUS`), which need the process briefly stopped with ptrace.
-- [ ] Recursive `**` patterns for file collection.
 - [ ] Include evidence in server backups as an option; today the `evidence` volume is backed up separately or not at all.
-- [ ] Collect from several endpoints at once (a triage bundle from every member of a group).
 
 ## Containers
 
 - [ ] Check private registries using registry logins the operator provides; checks are anonymous today.
-- [ ] Turn registry checks off from a client profile; today it is an agent flag per host.
 - [ ] Read Docker on Windows through its named pipe, and rootless engines' per-user sockets.
 
 ## Software bill of materials
 
-- [ ] More ecosystems: PHP Composer (`installed.json`), `yarn.lock` and `pnpm-lock.yaml` without `node_modules`, Rust binaries built with `cargo auditable`, Conda environments.
 - [ ] Scan container images and container filesystems; container storage is excluded today.
-- [ ] Set scan roots, exclusions and the interval from a client profile; today they are agent flags per host.
 - [ ] Run a live scan on real Windows and macOS endpoints (default roots, background priority, the network-drive check); only Linux was exercised end to end.
 - [ ] Recognise distribution-managed copies on macOS and Windows the way `/usr` is on Linux, so vendor-bundled runtimes are not matched upstream.
 - [ ] Report a component's upgrade advice per owner (which application to update to which version), not only the fixed library version.
@@ -128,13 +123,12 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Patch health checks
 
-- [ ] Check services after patching on Windows (automatic services that were running) and macOS (launchd daemons). Only Linux with systemd compares services today; other endpoints get the server's restart watch alone.
+- [ ] Run the service comparison on real Windows and macOS endpoints through a patch job and a restart. Reading and comparing the services was checked on Windows Server 2025 and macOS 27; a job was not.
 - [ ] Optional application probes (an HTTP URL or TCP port per endpoint or group) for apps whose systemd unit stays active while the app is broken.
 
 ## Remediation gallery
 
 - [ ] Run each fix on real Windows, Linux (Debian/Ubuntu, RHEL-family, with systemd-networkd and NetworkManager) and macOS endpoints and record the result. The scripts were parse-checked (PowerShell) and linted (shellcheck) while writing them; the tests check their conventions, not their behaviour on those platforms.
-- [ ] Offer a fix from Guide items such as low disk space, as the endpoint page now does.
 
 ## Triage queue
 
@@ -164,7 +158,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Crash and service-restart counts as metrics. Agents report no crash events (Windows Error Reporting, systemd-coredump, macOS diagnostic reports) and only the services' state now, not how often they restarted; both need agent collection and a sensor catalog entry.
 - [ ] Time-of-day baselines, so a workstation idle at night and busy by day has a band per part of the day rather than one wide band for both.
-- [ ] Open anomalies in the triage queue (link by `/anomalies?id=`).
 - [ ] Use Telemetry's node_exporter series as a source where it is turned on (load, network, pressure stall), without making anomaly detection depend on it.
 
 ## SaaS Experience
@@ -207,27 +200,25 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Windows from an HTTP source: WinPE has no HTTP client, so the first slice installs only from an SMB share. Options: a WinPE with curl added, or staging `install.wim` through wimboot.
 - [ ] Windows on arm64, and Linux images for arm64: the built-in templates and iPXE scripts assume x86-64.
 - [ ] Report Windows progress from WinPE (it has no HTTP client); today Windows reports only `installed`, from the first sign-in.
-- [ ] Preview a machine's rendered answer file (secrets masked) before arming it, rather than only test-rendering the template with sample values on save.
 - [ ] A built-in TFTP server, or serving the iPXE binaries, for networks without one. Documented as external for now.
 - [ ] Secure Boot: document (or automate) signing iPXE with an enrolled key, or boot shim → GRUB over HTTP for Linux instead of iPXE.
 - [ ] macOS reimage (no supported way to choose a one-time network boot; Apple silicon has none).
 - [ ] BIOS endpoints: the agent cannot choose a one-time network boot there; a temporary boot-order change with automatic restore would be possible on some firmwares.
 - [ ] Tested end to end only with Debian 12 in QEMU (BIOS, iPXE ROM): install, enrollment, and an approved reimage that fell back to manual network boot. Not yet tested: Ubuntu autoinstall end to end, any Windows install, UEFI (`efibootmgr --bootnext` on a real machine), `bcdedit` on a real Windows endpoint, real hardware, Secure Boot.
-- [ ] Link the new endpoint to the one a reimage replaced (carry over its groups, attributes and history), instead of it enrolling as a new endpoint.
 
 ## Network quarantine
 
 - [ ] Run quarantine on real Windows and macOS endpoints, and on a Linux endpoint without `nft` (the iptables fallback): apply (including whether connections already open are cut, which Windows leaves to WFP re-authorising existing flows), the reachability check and its roll-back, a restart while quarantined, and release putting the firewall back as it was. Only the Linux nftables path was run, in a container; the others were tested with their generated rules.
 - [ ] FreeBSD: a pf anchor like macOS's. The agent answers that quarantine is unsupported there today.
+- [ ] Check the Group Policy detection on a real domain-joined Windows endpoint. Reading the firewall's state was checked on Windows Server 2025 with no policy; a policy that overrides it was tested with documented values only.
 - [ ] Windows blocks by address only: the addresses it keeps (the broker, resolvers, DHCP servers) stay reachable on every port, not only the broker's port or DNS, and link-local IPv6 (ICMPv6 neighbour discovery) stays open. Block rules override allow rules in Windows Firewall, so per-port exceptions need the block rules split by port as well as address.
-- [ ] Detect a Windows endpoint whose Group Policy stops local firewall rules from applying (`AllowLocalFirewallRules` off) and report the quarantine as failed rather than in force: the reachability check passes there because nothing was blocked.
 - [x] Quarantine from a finding, a playbook step, and for several endpoints at once.
 - [ ] Quarantine as an Enforce response, and a playbook trigger that runs on the endpoint a finding is about (Guide items carry no endpoint today, which is why a quarantine playbook cannot have triggers).
 ## Wake-on-LAN
 
-- [ ] IPv6-only networks: send to the all-nodes multicast group (ff02::1) on the relay's interface; today only IPv4 networks are woken.
+- [ ] IPv6-only networks where endpoints have only DHCPv6 addresses, which they report as a /128: match them on the on-link prefix from the routing table.
+- [ ] Check the readiness signal against real wired cards on Linux and Windows. macOS was checked on a real Mac; Windows only on a virtual machine, whose card answers unknown.
 - [ ] Honour **Ignore maintenance windows** on a software schedule without a rollout plan whose package has no published version. Such a run always respects windows, and skips an endpoint outside its own; with a plan it is honoured.
 - [ ] Use the default gateway, which the network sensor does not report yet, to tell apart identical private networks at different places when no site is set.
 - [ ] Remember a per-endpoint SecureOn password (sealed) instead of asking for it at each wake.
-- [ ] A Wake-on-LAN readiness signal from the agent (Windows adapter power settings, `ethtool` Wake-on flags) to warn before a wake that the card is not armed.
 - [ ] Tested live only on Linux with two agents on one host (packets captured on the wire); relaying from Windows and macOS agents and waking real sleeping hardware are not yet tested.

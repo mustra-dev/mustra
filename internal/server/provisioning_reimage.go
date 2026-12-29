@@ -50,6 +50,11 @@ type reimageRequest struct {
 	// set. False only sets it, for a restart at a time of somebody's
 	// choosing.
 	Restart *bool `json:"restart"`
+	// KeepPlace gives the endpoint that enrolls afterwards the manual
+	// computer groups, owner, location and approved Self Service requests of
+	// this one, and then retires this one. It needs groups.manage too, and
+	// runs with the requester's rights at that time.
+	KeepPlace bool `json:"keep_place"`
 }
 
 // reimageResponse is what POST /api/agents/{id}/reimage answers once the
@@ -175,6 +180,12 @@ func (s *Server) handleReimage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if req.KeepPlace {
+		if err := s.checkReplacementOptions(ctx, reimageKeeps, store.AgentRecord{AgentID: agentID, Hostname: hostname}); err != nil {
+			writeHTTPError(w, err)
+			return
+		}
+	}
 	summary := fmt.Sprintf("Reimage %s with %s (erases it)", hostname, im.Name)
 	if s.requireReimageApproval(w, r, summary, agentID, req) {
 		return
@@ -188,7 +199,7 @@ func (s *Server) handleReimage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if _, err := s.store.SetProvisioningArmed(ctx, saved.ID, true, who, time.Now().Add(time.Duration(cfg.ArmHours)*time.Hour)); err != nil {
+	if _, err := s.store.SetProvisioningArmed(ctx, saved.ID, true, who, time.Now().Add(time.Duration(cfg.ArmHours)*time.Hour), req.KeepPlace); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -205,7 +216,7 @@ func (s *Server) handleReimage(w http.ResponseWriter, r *http.Request) {
 	}
 	// Audited before the endpoint is told anything, like Direct Connect.
 	s.audit(ctx, auditEvent{Action: "provisioning.reimage", Actor: who, Target: hostname, AgentID: agentID, Severity: "warning",
-		Detail: map[string]any{"image": im.Name, "mac": mac, "machine": saved.ID, "approval": approvalID, "restart": restart, "run_id": runID}})
+		Detail: map[string]any{"image": im.Name, "mac": mac, "machine": saved.ID, "approval": approvalID, "restart": restart, "keep_place": req.KeepPlace, "run_id": runID}})
 
 	resp := reimageResponse{OK: true, MachineID: saved.ID, RunID: runID}
 	res, sendErr := s.sendNetBoot(ctx, agentID, proto.NetBootJob{MAC: mac, Restart: restart, RestartMinutes: 1}, runID, actionID)
@@ -267,6 +278,68 @@ func (s *Server) sendNetBoot(ctx context.Context, agentID string, job proto.NetB
 		return res, fmt.Errorf("%s", res.Error)
 	}
 	return res, nil
+}
+
+// reimageKeeps is what keep_place carries over: everything a device
+// replacement can.
+var reimageKeeps = store.DeviceReplacementOptions{CarryGroups: true, CarryAttributes: true, CarryRequests: true, RetireOld: true}
+
+// settleReimages gives endpoints that enrolled after a reimage the place of
+// the one they replace. Which one that is comes from the enrollment token in
+// the install's answer file, never from a matching hostname or MAC.
+func (s *Server) settleReimages(ctx context.Context) {
+	installs, err := s.store.ReimagesToSettle(ctx)
+	if err != nil {
+		s.logger.Warn("listing reimaged endpoints failed", "error", err)
+		return
+	}
+	if len(installs) == 0 {
+		return
+	}
+	agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	if err != nil {
+		s.logger.Warn("listing endpoints for reimages failed", "error", err)
+		return
+	}
+	find := func(id string) *store.AgentRecord {
+		for i := range agents {
+			if agents[i].AgentID == id {
+				return &agents[i]
+			}
+		}
+		return nil
+	}
+	for _, in := range installs {
+		oldA, newA := find(in.ReimageOf), find(in.AgentID)
+		if newA == nil || (oldA != nil && oldA.Online) {
+			continue // not listed yet, or the old agent was heard minutes ago
+		}
+		var results []replResult
+		if oldA == nil {
+			results = []replResult{{Kind: "retire", Status: replKept, Detail: "The reimaged endpoint is no longer in the inventory, so there was nothing to carry over"}}
+		} else {
+			// A replacement job in all but name: same rules, same audit trail.
+			job := store.DeviceReplacement{ID: in.ID, OldAgentID: oldA.AgentID, OldHostname: oldA.Hostname,
+				NewAgentID: newA.AgentID, NewHostname: newA.Hostname, RequestedBy: in.ArmedBy, Options: reimageKeeps}
+			status, detail := s.mayTouchOld(ctx, job, *oldA, reimageKeeps)
+			if status == replFailed {
+				s.logger.Warn("checking who asked for a reimage failed", "install", in.ID, "error", detail)
+				continue // could not be told; the next sweep asks again
+			}
+			if status != "" {
+				results = []replResult{{Kind: "retire", Name: oldA.Hostname, Status: status, Detail: detail}}
+			} else {
+				rctx, err := s.replacementRequester(ctx, job)
+				if err != nil {
+					continue
+				}
+				results = append(s.carryReplacement(rctx, job), s.retireReplaced(ctx, job, *oldA))
+			}
+		}
+		if err := s.store.SetProvisioningCarried(ctx, in.ID, results); err != nil {
+			s.logger.Warn("recording what a reimaged endpoint kept failed", "install", in.ID, "error", err)
+		}
+	}
 }
 
 // requireReimageApproval parks a reimage for a second person's decision:

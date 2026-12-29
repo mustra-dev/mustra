@@ -285,12 +285,15 @@ by guessing from a file name when better evidence exists:
 
 | Ecosystem | Evidence |
 | --- | --- |
-| npm | `package.json` directly under `node_modules`; a `package-lock.json` (v1–v3) only where nothing is installed beside it |
+| npm | `package.json` directly under `node_modules`; a `package-lock.json` (v1–v3), `yarn.lock` (classic and berry) or `pnpm-lock.yaml` only where nothing is installed beside it |
 | PyPI | `*.dist-info/METADATA`, `*.egg-info/PKG-INFO` |
 | Maven | `META-INF/maven/*/*/pom.properties` inside jar/war/ear, then `MANIFEST.MF`, then the file name; jars nested inside jars are opened in memory up to three levels deep |
 | Go | the build information compiled into every Go binary (`debug/buildinfo`): main module, dependencies and the standard library version |
 | NuGet | `*.deps.json` of .NET applications |
 | RubyGems | `specifications/*.gemspec` |
+| Packagist (PHP) | `vendor/composer/installed.json` |
+| crates.io (Rust) | the dependency list `cargo auditable` stores in a program (the `.dep-v0` section). Only crates from crates.io: the program itself, and crates from git or a private registry, may share a name with an unrelated crate there |
+| Conda | `conda-meta/*.json` in an environment. Listed only, since OSV has no Conda ecosystem to match against |
 
 Each component carries a package URL (purl), the path it was found at
 (`outer.jar!/BOOT-INF/lib/inner.jar` for nested jars) and an *owner*: the
@@ -311,9 +314,12 @@ the agent starts, and the last run's time survives restarts), and on
 demand with **Rescan**, which goes through the same action gate as other
 endpoint actions. The default roots are the whole disk on Linux (minus
 caches, temporary and system-virtual paths), and the application, library
-and user folders on macOS and Windows. `--sbom-roots`, `--sbom-exclude` and
-`--sbom-interval` on the agent change them; a negative interval leaves only
-on-demand scans.
+and user folders on macOS and Windows. A client configuration profile can
+change the folders, the exclusions and the interval for a group; a folder on
+a network or virtual filesystem is refused there. So can `--sbom-roots`,
+`--sbom-exclude` and `--sbom-interval` on the agent, where an interval of 0
+leaves only on-demand scans, and those win: see
+[Client Management](#client-management--status-health-profiles) for the rule.
 
 **Vulnerabilities.** Components are matched against OSV in the same scan as
 OS packages and appear in the same Vulnerabilities table, labelled *SBOM*
@@ -425,16 +431,22 @@ user acceptance" is not modelled: mustra does not prompt users before
 installing patches.
 
 A patch job checks that the endpoint **still works**, not only that the
-updates are installed. Before it starts, the agent notes the systemd
-services that are running and enabled, the ones already failed, and the
-running kernel. Afterwards it checks those services again for between 30
+updates are installed. Before it starts, the agent notes the services that
+are running and meant to be, the ones already failed, and the running
+kernel. Those are, on Linux, enabled systemd services; on Windows, automatic
+services, less the delayed, trigger-started and per-user ones, which stop by
+themselves; on macOS, launchd daemons that launchd keeps alive, and
+installed ones that start at boot and are not periodic. Afterwards it checks those services again for between 30
 seconds and two minutes. The watch lasts long enough that a service
 restarting after its upgrade is not misread, and that one which
 crash-loops into `failed`, or keeps restarting, is caught. A service that
 ran before and does not now makes the job *degraded*, names the service,
 and cancels the job's restart. Services already failed beforehand do not
-count. This runs on Linux with systemd; other endpoints report that their
-services were not checked.
+count, and neither does a service of Windows or macOS itself that an update
+removed. Endpoints with another service manager report that their services
+were not checked. So does a Windows or macOS endpoint whose list of services
+cannot be read: that is neither a failure nor a pass. On Linux, systemd not
+answering after the updates fails the job.
 
 A job that **restarts** its endpoint is watched by the server, not the
 agent: an endpoint hung by a bad kernel cannot report anything. The
@@ -1447,6 +1459,24 @@ is measured rather than assumed. Each profile names an **upgrade ring**;
 Client Health upgrades the fleet ring by ring, and ring 0 is the deferral
 ring a roll never reaches unless you say so.
 
+A profile can also turn **container update checks** off, and set the
+**software component scan's** folders, exclusions and interval. These decide
+what the agent contacts and reads, so here the host's administrator has the
+last word, where the sensor interval, log level and delay of a profile
+replace the agent's flags:
+
+- A flag on the host wins: `--no-container-update-checks`, `--sbom-roots` and
+  `--sbom-interval` (or their environment variables). The server cannot turn
+  on what was turned off there, and Client Status says what the host set.
+- Exclusions add up. A folder the host leaves out with `--sbom-exclude` stays
+  out even when a profile names it as a folder to scan.
+- A blank field leaves the endpoint as it is, including what an earlier
+  profile set. **on**, and `default` as the only path, undo an earlier
+  profile.
+
+The server and the agent both check these settings. An agent too old to know
+them keeps its own and is shown as needing a newer one.
+
 ## Exploitability, levels, and remediation
 
 Findings come from the packages each Debian, Ubuntu and Alpine endpoint
@@ -1602,7 +1632,7 @@ not the moment it starts.
 
 Killing the process destroys what it had in memory, so **Respond → Collect
 evidence** comes first: files, a directory, the process's memory, or a fixed
-triage bundle per OS. Four decisions shape it:
+triage bundle per OS. Five decisions shape it:
 
 - **It needs its own permission.** `threats.collect`, not `deploy.manage`:
   evidence is the endpoint's contents, secrets included, and being allowed to
@@ -1621,6 +1651,12 @@ triage bundle per OS. Four decisions shape it:
   hash, and every download with its source address are kept per item. Expiry
   and deletion remove the bytes and leave that record; a download the audit
   log cannot record is refused.
+- **A search stays where it was sent.** `**` in a path searches folders
+  recursively. Below the part the operator wrote out no link is followed, and
+  network and virtual filesystems are left out, so a link planted in a
+  searched folder can neither widen the collection nor trap it in a loop. The
+  file cap, a million entries and ten minutes bound it, and the manifest says
+  what was left out.
 - **Memory is read, not stopped.** Linux reads `/proc/<pid>/maps` and
   `/proc/<pid>/mem` into an ELF core with an `NT_FILE` note, skipping
   read-only file mappings that are on disk anyway; Windows calls
@@ -2139,7 +2175,8 @@ that succeeded says up to date.
 
 The endpoint asks rather than the server because it can already reach the
 registries its images came from. It is the one built-in sensor that contacts a
-third party; `--no-container-update-checks` stops that and keeps the inventory.
+third party; a client profile or `--no-container-update-checks` stops that and
+keeps the inventory.
 
 An endpoint's page has the same list for that endpoint. It tells an endpoint
 with no containers from one that does not report them.

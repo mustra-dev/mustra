@@ -34,7 +34,7 @@ func TestWakeRunsSettle(t *testing.T) {
 	targets := []WakeTarget{
 		{AgentID: woken, Hostname: "w", Status: WakeSent, MACs: []string{"aa:00:00:00:00:01"}, Subnets: []string{"192.0.2.0/24"},
 			Relays: []WakeRelayUse{{AgentID: "agt-relay", Hostname: "r", Subnet: "192.0.2.0/24", Sent: 12}}, SentAt: &sent, Deadline: &deadline},
-		{AgentID: asleep, Hostname: "a", Status: WakeSent, SentAt: &sent, Deadline: &deadline},
+		{AgentID: asleep, Hostname: "a", Status: WakeSent, WakeReady: proto.WakeNotArmed, SentAt: &sent, Deadline: &deadline},
 		{AgentID: "agt-unknown", Status: WakeNoRelay, Reason: "no network inventory"},
 	}
 	if err := s.CreateWakeRun(ctx, run, targets); err != nil {
@@ -57,6 +57,9 @@ func TestWakeRunsSettle(t *testing.T) {
 	status := map[string]WakeTarget{}
 	for _, tg := range ts {
 		status[tg.AgentID] = tg
+	}
+	if status[asleep].WakeReady != proto.WakeNotArmed || status[woken].WakeReady != "" {
+		t.Errorf("wake_ready = %q and %q", status[asleep].WakeReady, status[woken].WakeReady)
 	}
 	if status[woken].Status != WakeWoke || status[woken].WokeAt == nil || len(status[woken].Relays) != 1 || status[woken].Relays[0].Sent != 12 {
 		t.Errorf("woken: %+v", status[woken])

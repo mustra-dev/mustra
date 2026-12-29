@@ -218,10 +218,11 @@ func TestComplementRanges(t *testing.T) {
 }
 
 func TestWindowsQuarantineScripts(t *testing.T) {
-	s := windowsQuarantineApplyScript(testPlan(t))
+	s := windowsQuarantineApplyScript(testPlan(t), []string{"Domain", "Public"})
 	for _, want := range []string{
 		"$g = 'Mustra Quarantine'",
 		"Get-NetFirewallRule -Group $g -ErrorAction SilentlyContinue | Remove-NetFirewallRule",
+		"$inUse = @('Domain','Public')",
 		"AllowLocalFirewallRules",
 		"Add-QuarantineRule 'broker 203.0.113.10:4222' @{Direction='Outbound'; Action='Allow'; Protocol='TCP'; RemoteAddress='203.0.113.10'; RemotePort='4222'}",
 		"Add-QuarantineRule 'DNS UDP 192.0.2.53' @{Direction='Outbound'; Action='Allow'; Protocol='UDP'; RemoteAddress='192.0.2.53'; RemotePort='53'}",

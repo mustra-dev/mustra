@@ -38,7 +38,7 @@ A playbook with a **Quarantine or release** step only runs when a person starts 
 
 Approval policies, management rights and the audit trail apply to both. When a newer version of a fix ships with mustra, its card offers **Update**, which publishes the new version to the package; the imported playbook runs it from then on. If somebody published their own version of the package in the meantime, the card says so, and **Update** and **Run…** ask before the gallery's version replaces it. Theirs stays in the package's versions. If the new version needs an input the imported playbook has no value for, **Update** asks for it.
 
-To fix one endpoint, open its page and choose **Deploy → Remediation…**. The gallery opens on fixes for its platform, and **Run…** has the endpoint selected.
+To fix one endpoint, open its page and choose **Deploy → Remediation…**. The gallery opens on fixes for its platform, and **Run…** has the endpoint selected. Guide items and anomalies link here in the same way, with the suggested fix outlined.
 
 ## Run it now
 

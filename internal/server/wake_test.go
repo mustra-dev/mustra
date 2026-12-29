@@ -91,7 +91,7 @@ func TestPlanWakeExplainsWhyNot(t *testing.T) {
 	want := map[string][2]string{
 		"up":        {"already_online", "online"},
 		"noinv":     {"no_relay", "no network inventory"},
-		"nomac":     {"no_relay", "no IPv4 network with a MAC"},
+		"nomac":     {"no_relay", "no network with a MAC"},
 		"alone":     {"no_relay", "no other endpoint has reported an address on 198.51.100.0/24"},
 		"allasleep": {"no_relay", "the 1 other endpoint(s) on 192.0.2.0/24 are all offline"},
 		"scoped":    {"no_relay", "outside your management rights"},
@@ -131,6 +131,76 @@ func TestWakeRequestBounds(t *testing.T) {
 	for _, bad := range []wakeRequest{{RelaysPerTarget: 6}, {WaitMinutes: 61}, {RelaysPerTarget: -1}, {SecureOn: "zz"}} {
 		if err := bad.normalise(); err == nil {
 			t.Errorf("%+v accepted", bad)
+		}
+	}
+}
+
+func nic6(name, mac string, relays bool, addrs ...string) proto.NetworkInterfaceInfo {
+	n := nic(name, mac, addrs...)
+	n.WakeRelayIPv6 = relays
+	return n
+}
+
+func TestPlanWakeOnAnIPv6OnlyNetwork(t *testing.T) {
+	now := time.Now()
+	const mac = "3c:52:82:1a:4e:07"
+	target := wakeEP("target", "", false, now.Add(-time.Hour), nic("eth0", mac, "2001:db8:1::17/64", "fe80::17/64"))
+	old := wakeEP("old", "", true, now, nic("eth0", "aa:00:00:00:00:01", "2001:db8:1::30/64", "fe80::30/64"))
+	fleet := []wakeEndpoint{
+		target, old,
+		wakeEP("new", "", true, now.Add(-time.Minute), nic6("eth0", "aa:00:00:00:00:02", true, "2001:db8:1::31/64")),
+		// Another network; the link-local prefix they share says nothing.
+		wakeEP("elsewhere", "", true, now, nic6("eth0", "aa:00:00:00:00:03", true, "2001:db8:2::31/64", "fe80::31/64")),
+	}
+	p := planWake([]wakeEndpoint{target}, fleet, nil, nil)[0]
+	if p.Status != "ready" || len(p.Candidates) != 1 || p.Candidates[0].AgentID != "new" {
+		t.Fatalf("plan = %+v", p)
+	}
+	if ts := p.Candidates[0].Targets; len(ts) != 1 || ts[0].MAC != mac || ts[0].Subnet != "2001:db8:1::/64" {
+		t.Errorf("would send %+v", ts)
+	}
+	if len(p.Wakeable) != 0 {
+		t.Errorf("the server would broadcast on IPv6: %+v", p.Wakeable)
+	}
+	// Only an older agent there: it is not asked, and the reason says so.
+	p = planWake([]wakeEndpoint{target}, []wakeEndpoint{target, old}, nil, nil)[0]
+	if p.Status != "no_relay" || !strings.Contains(p.Reason, "needs a newer agent") {
+		t.Errorf("plan = %+v", p)
+	}
+	// A card that also has IPv4 is woken on that, by any agent.
+	both := wakeEP("both", "", false, now, nic("eth0", mac, "192.0.2.17/24", "2001:db8:1::17/64"))
+	fleet = []wakeEndpoint{both, wakeEP("v4", "", true, now, nic("eth0", "aa:00:00:00:00:04", "192.0.2.30/24")),
+		wakeEP("v6", "", true, now, nic6("eth0", "aa:00:00:00:00:05", true, "2001:db8:1::31/64"))}
+	p = planWake([]wakeEndpoint{both}, fleet, nil, nil)[0]
+	if len(p.Candidates) != 1 || p.Candidates[0].AgentID != "v4" || strings.Join(p.Subnets, ",") != "192.0.2.0/24" {
+		t.Errorf("plan = %+v", p)
+	}
+}
+
+func TestPlanWakeReadiness(t *testing.T) {
+	now := time.Now()
+	card := func(name, mac, armed string, addrs ...string) proto.NetworkInterfaceInfo {
+		n := nic(name, mac, addrs...)
+		n.WakeOnLAN = armed
+		return n
+	}
+	const m1, m2 = "3c:52:82:1a:4e:07", "3c:52:82:1a:4e:08"
+	for name, c := range map[string]struct {
+		want   string
+		ifaces []proto.NetworkInterfaceInfo
+	}{
+		"armed":                   {"yes", []proto.NetworkInterfaceInfo{card("eth0", m1, "yes", "192.0.2.17/24")}},
+		"not armed":               {"no", []proto.NetworkInterfaceInfo{card("eth0", m1, "no", "192.0.2.17/24")}},
+		"older agent or wireless": {"unknown", []proto.NetworkInterfaceInfo{card("eth0", m1, "", "192.0.2.17/24")}},
+		"one of two armed":        {"yes", []proto.NetworkInterfaceInfo{card("eth0", m1, "no", "192.0.2.17/24"), card("eth1", m2, "yes", "198.51.100.17/24")}},
+		"one of two unknown":      {"unknown", []proto.NetworkInterfaceInfo{card("eth0", m1, "no", "192.0.2.17/24"), card("eth1", m2, "unknown", "198.51.100.17/24")}},
+		"below a bridge":          {"no", []proto.NetworkInterfaceInfo{card("eth0", m1, "no"), card("vmbr0", m1, "", "192.0.2.17/24")}},
+	} {
+		target := wakeEP("target", "", false, now, c.ifaces...)
+		relay := wakeEP("relay", "", true, now, nic("eth0", "aa:00:00:00:00:01", "192.0.2.30/24"))
+		p := planWake([]wakeEndpoint{target}, []wakeEndpoint{target, relay}, nil, nil)[0]
+		if p.WakeReady != c.want || p.Status != "ready" {
+			t.Errorf("%s: %q (%s), want %q and still woken", name, p.WakeReady, p.Status, c.want)
 		}
 	}
 }

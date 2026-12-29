@@ -2103,6 +2103,12 @@ function wakeReason(r) { r = String(r || ""); return escapeHtml(r.charAt(0).toUp
 function wakeHostCell(t) {
   return `<td><a href="/endpoint/${encodeURIComponent(t.agent_id)}">${escapeHtml(t.hostname || t.agent_id)}</a></td>`;
 }
+// wakeNotReady warns that the endpoint's agent said its network card is not
+// set to wake it. "unknown" says nothing: many cards cannot be asked.
+function wakeNotReady(t) {
+  if (t.wake_ready !== "no" || t.status === "already_online" || t.status === "woke") return "";
+  return `<div class="wake-warning">Its network card was not set to wake it when it last reported, so this may not work. <a href="/help#wake-on-lan">How to turn it on</a></div>`;
+}
 function wakePreviewDetail(t) {
   if (t.status === "ready") {
     const relays = (t.relays || []).map(r => `<b>${escapeHtml(r.hostname || r.agent_id)}</b>${r.seen_mac ? " (has seen it on the network)" : r.same_site ? " (same site)" : ""}`).join(", ");
@@ -2131,7 +2137,7 @@ function renderWakeResults(wrap, body, res, opts) {
       <span>requested by ${escapeHtml(res.run.requested_by || "?")} ${escapeHtml(fmtAgo(res.run.created_at))}</span></div>
     <div class="table-scroll table-scroll-y wake-table"><table class="table-compact">
       <thead><tr><th>Endpoint</th><th>Outcome</th><th>Detail</th></tr></thead>
-      <tbody>${ts.map(t => `<tr>${wakeHostCell(t)}<td>${wakePill(t.status)}</td><td class="wake-detail">${wakeResultDetail(t)}</td></tr>`).join("")}</tbody>
+      <tbody>${ts.map(t => `<tr>${wakeHostCell(t)}<td>${wakePill(t.status)}</td><td class="wake-detail">${wakeResultDetail(t)}${/* safe-html: fixed text */ wakeNotReady(t)}</td></tr>`).join("")}</tbody>
     </table></div>
     <p class="modal-note">${waiting ? `Waiting for ${escapeHtml(waiting)} endpoint(s) to check in. This updates by itself, and each endpoint's page shows its last wake.` : "Finished."}</p>
     <div class="modal-actions u-d-flex u-gap-8 u-mt-16"><button class="tiny" id="wake-close" type="button">Close</button></div>`;
@@ -2169,13 +2175,15 @@ function openWakeDialog(opts) {
       const ts = data.targets || [];
       const n = s => ts.filter(t => t.status === s).length;
       const wakeable = ts.filter(t => t.status === "ready" || t.server_fallback).length;
+      const notReady = ts.filter(t => (t.status === "ready" || t.server_fallback) && t.wake_ready === "no").length;
       body.innerHTML = `
         <div class="wake-summary"><span><b>${escapeHtml(wakeable)}</b> can be woken</span>
           <span><b>${escapeHtml(n("no_relay") - ts.filter(t => t.server_fallback).length)}</b> cannot</span>
-          <span><b>${escapeHtml(n("already_online"))}</b> already online</span></div>
+          <span><b>${escapeHtml(n("already_online"))}</b> already online</span>${notReady ? `
+          <span><b>${escapeHtml(notReady)}</b> not set to wake</span>` : ""}</div>
         <div class="table-scroll table-scroll-y wake-table"><table class="table-compact">
           <thead><tr><th>Endpoint</th><th>Status</th><th>How</th></tr></thead>
-          <tbody>${ts.map(t => `<tr>${wakeHostCell(t)}<td>${wakePill(t.server_fallback ? "ready" : t.status)}</td><td class="wake-detail">${wakePreviewDetail(t)}</td></tr>`).join("") || '<tr><td colspan="3" class="empty">no endpoints</td></tr>'}</tbody>
+          <tbody>${ts.map(t => `<tr>${wakeHostCell(t)}<td>${wakePill(t.server_fallback ? "ready" : t.status)}</td><td class="wake-detail">${wakePreviewDetail(t)}${/* safe-html: fixed text */ wakeNotReady(t)}</td></tr>`).join("") || '<tr><td colspan="3" class="empty">no endpoints</td></tr>'}</tbody>
         </table></div>
         <div class="wake-opts">
           <label>Relays per endpoint<select id="wake-relays">${[1, 2, 3, 5].map(v => `<option value="${escapeHtml(v)}"${v === relays ? " selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
@@ -2206,29 +2214,47 @@ function openWakeDialog(opts) {
   });
 }
 
+// remediationLink opens the remediation gallery on one fix for endpoints.
+function remediationLink(id, agentIds) {
+  return `/playbooks?for=${encodeURIComponent(agentIds.join(","))}&fix=${encodeURIComponent(id)}#remediations`;
+}
+
 // openCollectEvidence is the "Collect evidence" dialog: what to take off
 // one endpoint, how much at most, and why. target is {agentId, hostname,
 // os, kind?, pid?, name?}; a pid and name start it on process memory. The
 // endpoint checks the process is still the one named before reading it.
+// {agents: [{agent_id, hostname, os}]} collects the same from each of
+// several, and {choose: true} lets the user pick them in the dialog.
 // Resolves when the dialog closes.
-function openCollectEvidence(target) {
+async function openCollectEvidence(target) {
+  const EV_MAX = 100; // evidenceBulkMax on the server
+  let fleet = target.agents || null;
+  if (target.choose) {
+    const resp = await fetch("/api/agents");
+    if (!resp.ok) { showToast(await resp.text(), "error"); return; }
+    fleet = ((await resp.json()).agents || []).filter(a => a.managed !== false);
+  }
+  const bulk = !!fleet;
+  if (bulk && !target.choose && fleet.length > EV_MAX) { showToast(`Evidence is collected from at most ${EV_MAX} endpoints at a time.`, "error"); return; }
+  if (bulk) target = { ...target, os: fleet.length && fleet.every(a => a.os === fleet[0].os) ? fleet[0].os : "" };
   const isMac = target.os === "darwin";
   const kinds = [
-    { v: "files", t: "Files", h: "One or more files, or glob patterns (* matches within one folder). One file comes back as is; several as a zip." },
+    { v: "files", t: "Files", h: "One or more files, or glob patterns: * matches within one folder, ** any number of folders (needs a newer agent than 1.8.0), without following links. One file comes back as is; several as a zip." },
     { v: "directory", t: "A directory", h: "Everything under one folder, as a zip. Links are not followed." },
     { v: "memory", t: "Process memory", h: isMac ? "Not supported on macOS: the agent cannot read another process's memory there." : (target.os === "windows" ? "A full-memory minidump (MiniDumpWriteDump)." : "An ELF core of the process's writable and anonymous memory.") },
     { v: "triage", t: "Triage bundle", h: "The usual first look: shell histories, auth and event logs, scheduled tasks, autoruns, accounts, connections, processes." },
-  ];
+  ].filter(k => !bulk || k.v !== "memory"); // a pid belongs to one endpoint
   const kind0 = target.kind || (target.pid ? "memory" : "files");
   const defaults = { files: 512, directory: 1024, memory: 4096, triage: 2048 };
   const opt = k => `<label class="pa-opt"><input type="radio" name="ev-kind" value="${escapeHtml(k.v)}"${k.v === kind0 ? " checked" : ""}${k.v === "memory" && isMac ? " disabled" : ""}>
     <span><b>${escapeHtml(k.t)}</b><span class="pa-hint">${escapeHtml(k.h)}</span></span></label>`;
   return new Promise(resolve => {
-    openModal(`Collect evidence from ${target.hostname || target.agentId}`, `
+    openModal(`Collect evidence from ${target.choose ? "several endpoints" : bulk ? `${fleet.length} endpoint(s)` : target.hostname || target.agentId}`, `
       <div class="ev-form">
+        ${target.choose ? `<div class="field"><label for="ev-group">Add everyone in a group</label><select id="ev-group"><option value="">Choose a group…</option></select></div><div id="ev-agents" class="u-mb-12"></div>` : ""}
         <fieldset class="pa-group u-mt-0"><legend>What to collect</legend>${kinds.map(opt).join("")}</fieldset>
         <div class="field u-mt-12" id="ev-paths-f"><label for="ev-paths" id="ev-paths-l">Paths, one per line</label>
-          <textarea id="ev-paths" rows="3" spellcheck="false" placeholder="${escapeHtml(target.os === "windows" ? "C:\\Users\\*\\Downloads\\invoice.exe" : "/tmp/.x/*")}"></textarea></div>
+          <textarea id="ev-paths" rows="3" spellcheck="false" placeholder="${escapeHtml(target.os === "windows" ? "C:\\Users\\**\\invoice.exe" : "/var/www/**/*.php")}"></textarea></div>
         <div class="ev-grid u-mt-12" id="ev-proc-f">
           <div class="field"><label for="ev-pid">PID</label><input id="ev-pid" type="number" min="1" value="${escapeHtml(target.pid || "")}"></div>
           <div class="field"><label for="ev-pname">Process name</label><input id="ev-pname" value="${escapeHtml(target.name || "")}" spellcheck="false"></div>
@@ -2262,6 +2288,24 @@ function openCollectEvidence(target) {
         $("ev-max").value = defaults[k];
       };
       wrap.querySelectorAll('input[name="ev-kind"]').forEach(r => r.addEventListener("change", sync)); sync();
+      let picked = () => (fleet || []).map(a => a.agent_id);
+      if (target.choose) {
+        const cl = mountChecklist($("ev-agents"), { label: "Endpoints", searchPlaceholder: "Search endpoints", noneText: "choose at least one",
+          items: fleet.map(a => ({ value: a.agent_id, label: a.hostname || a.agent_id, hint: osLabel(a.os) + (a.online ? "" : " · offline") })) });
+        picked = () => cl.values();
+        fetch("/api/groups").then(r => r.ok ? r.json() : {}).then(d => {
+          $("ev-group")?.insertAdjacentHTML("beforeend", (d.groups || []).map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join(""));
+        }).catch(() => {});
+        $("ev-group").addEventListener("change", async e => {
+          const id = e.target.value;
+          if (!id) return;
+          const r = await fetch(`/api/groups/${encodeURIComponent(id)}/members`);
+          if (!r.ok) { showToast(await r.text(), "error"); return; }
+          const known = new Set(fleet.map(a => a.agent_id));
+          cl.setValues([...new Set([...cl.values(), ...((await r.json()).members || []).map(m => m.agent_id).filter(x => known.has(x))])]);
+          e.target.value = "";
+        });
+      }
       $("ev-cancel").addEventListener("click", () => wrap.remove());
       $("ev-go").addEventListener("click", async () => {
         const k = kind();
@@ -2275,15 +2319,25 @@ function openCollectEvidence(target) {
         const err = $("ev-error");
         err.hidden = true;
         if (!body.reason) { err.textContent = "Give a reason: it is the first entry in the chain of custody."; err.hidden = false; $("ev-reason").focus(); return; }
+        const ids = picked();
+        if (bulk && (!ids.length || ids.length > EV_MAX)) {
+          err.textContent = ids.length ? `Choose at most ${EV_MAX} endpoints at a time; ${ids.length} are selected.` : "Choose at least one endpoint."; err.hidden = false; return;
+        }
         const go = $("ev-go");
-        go.disabled = true; go.textContent = "Asking the endpoint…";
+        go.disabled = true; go.textContent = bulk ? `Asking ${ids.length} endpoint(s)…` : "Asking the endpoint…";
         try {
-          const resp = await fetch(`/api/agents/${encodeURIComponent(target.agentId)}/evidence`, {
-            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+          const resp = await fetch(bulk ? "/api/evidence/bulk" : `/api/agents/${encodeURIComponent(target.agentId)}/evidence`, {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bulk ? { agent_ids: ids, collect: body } : body) });
           const text = await resp.text();
           let data = {}; try { data = JSON.parse(text); } catch (e) {}
           if (!resp.ok) throw new Error(text.trim() || resp.statusText);
-          wrap.querySelector(".modal-body").innerHTML = `<p class="u-m-0 u-lh-1_55">${escapeHtml(data.message || "Requested.")}</p>
+          const nameOf = id => (fleet.find(a => a.agent_id === id) || {}).hostname || id;
+          const failed = (data.results || []).filter(r => !r.ok);
+          const said = data.results
+            ? `<p class="u-m-0 u-lh-1_55">${escapeHtml(data.started ? `${data.started} of ${data.results.length} endpoint(s) are collecting. Each one's evidence appears in the list once it has uploaded and its hash is verified.` : "No endpoint is collecting.")}</p>${
+              failed.length ? `<p class="u-lh-1_55">Not collected:</p><ul>${failed.map(r => `<li><b>${escapeHtml(nameOf(r.agent_id))}</b>: ${escapeHtml(r.error)}</li>`).join("")}</ul>` : ""}`
+            : `<p class="u-m-0 u-lh-1_55">${escapeHtml(data.message || "Requested.")}</p>`; // approval, or one endpoint
+          wrap.querySelector(".modal-body").innerHTML = `${said}
             <div class="modal-actions u-d-flex u-gap-8 u-mt-16">
               <button class="primary" type="button" id="ev-open">Open Evidence</button>
               <button class="tiny" type="button" id="ev-close">Close</button></div>`;

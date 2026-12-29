@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -34,15 +35,20 @@ const (
 )
 
 // errUnitsUnsupported: this endpoint's services are not checked.
-var errUnitsUnsupported = errors.New("service checks run on Linux with systemd only")
+var errUnitsUnsupported = errors.New("services are checked on Windows, macOS and Linux with systemd only")
 
-// unitState is one service as systemd describes it.
+// unitState is one service as systemd describes it, or a Windows service or
+// launchd daemon in the same terms (patch_health_services.go).
 type unitState struct {
 	Load     string `json:"load,omitempty"`
 	Active   string `json:"active"`
 	Sub      string `json:"sub,omitempty"`
 	File     string `json:"file,omitempty"` // UnitFileState: enabled, static, ...
 	Restarts int    `json:"restarts,omitempty"`
+	// OS marks one that is part of Windows or macOS: an update may remove
+	// it, so its absence afterwards is not a regression.
+	OS  bool   `json:"os,omitempty"`
+	PID uint32 `json:"-"`
 }
 
 func (u unitState) String() string {
@@ -57,7 +63,7 @@ func (u unitState) String() string {
 
 // running: up, or reloading its configuration.
 func (u unitState) running() bool {
-	return u.Active == "active" || u.Active == "reloading"
+	return u.Active == "active" || u.Active == "reloading" || u.Active == "running"
 }
 
 // enabled: started at boot, so expected to be running after a restart.
@@ -100,8 +106,11 @@ func takeBaseline(units map[string]unitState) healthBaseline {
 // unsettled names watched units not running in cur, or restarted by systemd
 // since prev: either way, too early to tell.
 func unsettled(watched map[string]unitState, prev, cur map[string]unitState) bool {
-	for name := range watched {
+	for name, before := range watched {
 		c, ok := cur[name]
+		if !ok && before.OS {
+			continue
+		}
 		if !ok || !c.running() {
 			return true
 		}
@@ -151,6 +160,9 @@ func unitRegressions(watched, ref, final map[string]unitState) []proto.UnitRegre
 	var out []proto.UnitRegression
 	for name, before := range watched {
 		after, present := final[name]
+		if !present && before.OS {
+			continue
+		}
 		if !present {
 			after = unitState{Active: "inactive", Load: "not-found"}
 		}
@@ -232,25 +244,43 @@ func (a *Agent) patchHealthBaseline(ctx context.Context) healthBaseline {
 	return b
 }
 
-// checkPatchHealth compares the endpoint with its baseline. err is set
-// when the services could not be checked at all on an endpoint where they
-// were before: a box too sick to answer systemctl is not healthy.
+// checkPatchHealth compares the endpoint with its baseline. On Linux, err is
+// set when the services could not be checked at all on an endpoint where they
+// were before: a box too sick to answer systemctl is not healthy. Elsewhere a
+// list that cannot be read is only "not checked".
 func (a *Agent) checkPatchHealth(ctx context.Context, base healthBaseline, sameBoot bool) (*proto.PatchHealth, error) {
 	h := &proto.PatchHealth{
 		KernelBefore: base.Kernel, Kernel: runningKernel(ctx),
 		AlreadyFailed: base.Failed, Unchecked: base.Unchecked,
 		AgentConnected: a.nc != nil && a.nc.IsConnected(),
 	}
+	return h, checkUnits(ctx, h, base, sampleUnits, sleepCtx, sameBoot, runtime.GOOS)
+}
+
+func checkUnits(ctx context.Context, h *proto.PatchHealth, base healthBaseline, sample unitSampler, sleep func(context.Context, time.Duration) error, sameBoot bool, goos string) error {
 	if base.Unchecked != "" {
-		return h, nil
+		return nil
 	}
-	regs, err := settleUnits(ctx, base, sampleUnits, sleepCtx, sameBoot)
+	regs, err := settleUnits(ctx, base, countRestarts(sample), sleep, sameBoot)
 	if err != nil {
 		h.Unchecked = err.Error()
-		return h, err
+		if goos != "linux" {
+			return nil
+		}
+		return err
 	}
 	h.Checked, h.Regressed = true, regs
-	return h, nil
+	return nil
+}
+
+// uncheckedNote is the line a result carries when the services should have
+// been compared and could not be, so silence is not taken for a pass. An
+// endpoint with no supported service manager says so in the health block only.
+func uncheckedNote(h *proto.PatchHealth, err error) string {
+	if err != nil || h.Checked || h.Unchecked == "" || h.Unchecked == errUnitsUnsupported.Error() {
+		return ""
+	}
+	return "Services were not checked: " + h.Unchecked
 }
 
 // parseSystemctlShow reads `systemctl show -p ...` output: one block of

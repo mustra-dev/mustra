@@ -26,21 +26,11 @@ func collectServicesNative(ctx context.Context) ([]proto.ServiceInfo, error) {
 		return nil, fmt.Errorf("open service control manager: %w", err)
 	}
 	defer windows.CloseServiceHandle(scm)
-	var needed, count, resume uint32
-	buf := make([]byte, 64*1024)
-	for {
-		err = windows.EnumServicesStatusEx(scm, windows.SC_ENUM_PROCESS_INFO, windows.SERVICE_WIN32,
-			windows.SERVICE_STATE_ALL, &buf[0], uint32(len(buf)), &needed, &count, &resume, nil)
-		if err == nil {
-			break
-		}
-		if err != windows.ERROR_MORE_DATA || needed <= uint32(len(buf)) {
-			return nil, fmt.Errorf("enumerate services: %w", err)
-		}
-		buf, resume = make([]byte, needed), 0
+	entries, err := enumWin32Services(scm)
+	if err != nil {
+		return nil, err
 	}
-	entries := unsafe.Slice((*windows.ENUM_SERVICE_STATUS_PROCESS)(unsafe.Pointer(&buf[0])), count)
-	out := make([]proto.ServiceInfo, 0, count)
+	out := make([]proto.ServiceInfo, 0, len(entries))
 	for _, e := range entries {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -54,6 +44,25 @@ func collectServicesNative(ctx context.Context) ([]proto.ServiceInfo, error) {
 		})
 	}
 	return out, nil
+}
+
+// enumWin32Services lists every Win32 service with its state. The strings
+// the entries point to are in the same buffer, which they keep alive.
+func enumWin32Services(scm windows.Handle) ([]windows.ENUM_SERVICE_STATUS_PROCESS, error) {
+	var needed, count, resume uint32
+	buf := make([]byte, 64*1024)
+	for {
+		err := windows.EnumServicesStatusEx(scm, windows.SC_ENUM_PROCESS_INFO, windows.SERVICE_WIN32,
+			windows.SERVICE_STATE_ALL, &buf[0], uint32(len(buf)), &needed, &count, &resume, nil)
+		if err == nil {
+			break
+		}
+		if err != windows.ERROR_MORE_DATA || needed <= uint32(len(buf)) {
+			return nil, fmt.Errorf("enumerate services: %w", err)
+		}
+		buf, resume = make([]byte, needed), 0
+	}
+	return unsafe.Slice((*windows.ENUM_SERVICE_STATUS_PROCESS)(unsafe.Pointer(&buf[0])), count), nil
 }
 
 // serviceStartType reads a service's start type from its registry key, the

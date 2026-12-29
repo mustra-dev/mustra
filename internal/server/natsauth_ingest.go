@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
@@ -168,4 +169,31 @@ func normalizeFacts(f *proto.Facts) {
 	if len(st.Profile) > 200 {
 		st.Profile = st.Profile[:200]
 	}
+	if st.ContainerUpdateChecks != proto.SettingOn && st.ContainerUpdateChecks != proto.SettingOff {
+		st.ContainerUpdateChecks = ""
+	}
+	// A host's own flags are not held to a profile's bounds, so these are
+	// cleaned rather than refused.
+	if st.SBOMIntervalSeconds < proto.SBOMIntervalOff || st.SBOMIntervalSeconds > 10*365*24*3600 {
+		st.SBOMIntervalSeconds = 0
+	}
+	st.SBOMRoots = clipPaths(st.SBOMRoots, proto.MaxSBOMRoots)
+	st.SBOMExclude = clipPaths(st.SBOMExclude, proto.MaxSBOMExcludes)
+	st.HostSet = slices.DeleteFunc(st.HostSet, func(n string) bool {
+		return n != proto.HostSetContainerChecks && n != proto.HostSetSBOMRoots && n != proto.HostSetSBOMInterval
+	})
+	if len(st.HostSet) > 3 {
+		st.HostSet = st.HostSet[:3]
+	}
+}
+
+func clipPaths(paths []string, most int) []string {
+	if len(paths) > most {
+		paths = paths[:most]
+	}
+	for i, p := range paths {
+		// Postgres refuses a NUL in JSON, which would lose the whole report.
+		paths[i] = clipUTF8(strings.ReplaceAll(p, "\x00", ""), 1024)
+	}
+	return paths
 }

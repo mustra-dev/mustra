@@ -181,7 +181,7 @@ func collectTriage(ctx context.Context, job proto.EvidenceJob, dst, work string,
 		runTriageCommand(ctx, z, work, i, c)
 	}
 
-	files, _ := expandEvidencePaths(spec.Files)
+	files, _ := expandEvidencePaths(spec.Files, newEvidenceWalk(ctx, job.MaxFiles, filepath.Dir(dst)))
 	for _, f := range files {
 		if ctx.Err() != nil {
 			break

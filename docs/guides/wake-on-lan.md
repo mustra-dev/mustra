@@ -15,6 +15,18 @@ Wake-on-LAN is a feature of the machine, not of mustra. On each endpoint you wan
 3. The machine must be on **mains power** and on a **wired** connection. Most Wi-Fi cards cannot be woken, and an unplugged laptop cannot be.
 4. The endpoint must have reported its network inventory at least once while it was online: that is where mustra learns its MAC address and network.
 
+## See which endpoints are ready
+
+The **Network** tab of an endpoint's page has a **Wake-on-LAN** column for its wired cards:
+
+- **Armed:** the card is set to wake the machine on a magic packet.
+- **Not armed:** it is not. Turn it on in the operating system as above.
+- **Unknown:** the operating system does not say. This is usual in virtual machines, and where the agent does not run as root.
+
+The firmware setting cannot be read, so an armed card is not a promise. On Windows and macOS a change can take an hour to show. On a Mac the setting covers the whole machine. This needs an agent newer than 1.8.0; a dash means an older agent or a card that is not wired.
+
+When you wake an endpoint whose card is not armed, the dialog warns you and sends the packet all the same. A schedule that wakes endpoints first works as before; its wake shows the same warning on the endpoint's page.
+
 ## Wake one endpoint
 
 1. Open the endpoint's page. While it is offline, a **Wake** button is shown.
@@ -48,12 +60,12 @@ When the schedule fires, mustra wakes its offline targets, waits the chosen numb
 - **Waiting:** the magic packet was sent; mustra is waiting for the endpoint to check in.
 - **Woke:** the endpoint checked in after the packet was sent.
 - **Didn't wake:** the packet was sent but the endpoint did not check in in time. Check its firmware, network card and power settings (see *Before you start*), and that it was asleep or shut down rather than unplugged.
-- **No relay:** nothing could send the packet. The reason says which: no network inventory for the endpoint; no wired network with a MAC address; no other endpoint has ever reported an address on its network; every endpoint on its network is offline; or the ones online are outside your management rights.
+- **No relay:** nothing could send the packet. The reason says which: no network inventory for the endpoint; no wired network with a MAC address; every online endpoint on an IPv6-only network has an agent too old to wake others there; no other endpoint has ever reported an address on its network; every endpoint on its network is offline; or the ones online are outside your management rights.
 - **Send failed:** relays were found but none could send (for example an agent too old to relay; update it).
 
 ## How relays are chosen
 
-A relay must be online and on exactly the same IPv4 network as the sleeping endpoint (the same network address and prefix length). Container bridges, hypervisor networks, VPN tunnels and loopback are ignored, so two machines that both run Docker are not mistaken for neighbours. Among the candidates mustra prefers, in order:
+A relay must be online and on exactly the same network as the sleeping endpoint (the same network address and prefix length). Container bridges, hypervisor networks, VPN tunnels and loopback are ignored, so two machines that both run Docker are not mistaken for neighbours. Among the candidates mustra prefers, in order:
 
 1. an endpoint that has the sleeping machine's MAC in its own neighbour (ARP) table, which proves they share a network segment;
 2. an endpoint at the same site, because the same private network range at two offices is not the same network;
@@ -63,13 +75,15 @@ If the first relays cannot send, mustra asks the next ones. You can only use end
 
 Each relay sends the packet three times to its network's broadcast address and to 255.255.255.255, on UDP ports 9 and 7, from its own interface on that network. A relay sends only magic packets, only to the networks it is on, and at most for 256 machines a minute.
 
+A card with no IPv4 network is woken over IPv6: the relay sends the packet to every device on the link (`ff02::1`), out of its interface on the same IPv6 network. Only endpoints whose agent reports that it can do this are asked, which needs an agent newer than 1.8.0 on the relay. The sleeping endpoint can have an older one.
+
 ## Let the server send as a last resort
 
 **Administration → Agent Behavior → Wake-on-LAN** has one setting: let the server send a directed broadcast itself when no endpoint on the network can relay. This works only if the server is on that network, or if the routers in between forward directed broadcasts to it, which most do not by default. It is off until you turn it on.
 
 ## Limits
 
-- IPv4 only. IPv6 has no broadcast; IPv6-only networks cannot be woken yet.
+- On IPv6-only networks, both endpoints must report the network itself, such as a /64. One that has only a DHCPv6 address, reported as a /128, or only a link-local address cannot be matched. The server fallback is IPv4 only.
 - A machine on a network with no other managed endpoint cannot be woken unless the server fallback reaches it.
 - Endpoints in inventory-and-patching mode can relay: sending a magic packet runs no code.
 - Waking needs the **Wake endpoints** permission (`endpoints.wake`). Every wake request is recorded in the audit log before anything is sent. Changing the server setting needs **Manage settings**.

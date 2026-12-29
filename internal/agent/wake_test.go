@@ -119,3 +119,34 @@ func TestWakeRelayReportsSendErrors(t *testing.T) {
 		t.Errorf("%+v", res.Wake.Targets[0])
 	}
 }
+
+func TestWakeRelayIPv6(t *testing.T) {
+	var sent []sentPacket
+	w := testWakeRelay(&sent)
+	w.ifaces = func() ([]wakeIface, error) {
+		return []wakeIface{
+			{Name: "eth0", Addr: netip.MustParseAddr("2001:db8:1::5"), Prefix: netip.MustParsePrefix("2001:db8:1::/64")},
+			{Name: "eth1", Addr: netip.MustParseAddr("2001:db8:2::5"), Prefix: netip.MustParsePrefix("2001:db8:2::/64")},
+		}, nil
+	}
+	res := w.run(context.Background(), &proto.WakeJob{Targets: []proto.WakeTarget{
+		{MAC: "aa:bb:cc:00:11:22", Subnet: "2001:db8:2::/64"},
+		{MAC: "aa:bb:cc:00:11:33", Subnet: "2001:db8:3::/64"}, // not ours
+		{MAC: "aa:bb:cc:00:11:44", Subnet: "fe80::/64"},       // on every link
+		{MAC: "aa:bb:cc:00:11:55", Subnet: "ff02::/16"},
+	}})
+	r := res.Wake.Targets
+	if r[0].Error != "" || r[0].Sent != 2*wakeRepeats || r[0].Interface != "eth1" {
+		t.Errorf("target 0 = %+v", r[0])
+	}
+	for i := 1; i < 4; i++ {
+		if r[i].Error == "" || r[i].Sent != 0 {
+			t.Errorf("target %d = %+v", i, r[i])
+		}
+	}
+	for _, p := range sent {
+		if p.dst.String() != "ff02::1%eth1" || p.local.String() != "2001:db8:2::5" {
+			t.Errorf("packet from %s to %s", p.local, p.dst)
+		}
+	}
+}

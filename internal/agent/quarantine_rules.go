@@ -431,12 +431,6 @@ const winProfileReadScript = `$ErrorActionPreference = 'Stop'
     DefaultInboundAction = "$($_.DefaultInboundAction)"; DefaultOutboundAction = "$($_.DefaultOutboundAction)" }
 }) | ConvertTo-Json -Compress`
 
-// winPresentScript prints "present" when the quarantine's block rules are
-// enabled and every profile is on with both defaults blocking.
-const winPresentScript = `$r = @(Get-NetFirewallRule -Group 'Mustra Quarantine' -ErrorAction SilentlyContinue | Where-Object { "$($_.Enabled)" -eq 'True' -and "$($_.Action)" -eq 'Block' })
-$p = @(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { "$($_.Enabled)" -ne 'True' -or "$($_.DefaultInboundAction)" -ne 'Block' -or "$($_.DefaultOutboundAction)" -ne 'Block' })
-if ($r.Count -ge 8 -and $p.Count -eq 0) { 'present' } else { 'missing' }`
-
 // winResolverScript lists the DNS servers Windows is configured with.
 const winResolverScript = `Get-DnsClientServerAddress -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses } | Sort-Object -Unique`
 
@@ -561,14 +555,19 @@ func psList(items []string) string {
 
 // windowsQuarantineApplyScript builds the PowerShell that installs the
 // quarantine. It removes the group's old rules first so a re-apply
-// replaces them, refuses when Group Policy makes local rules inert (the
-// quarantine would be a no-op that reports success), and finally enables
-// every profile with both defaults set to block.
-func windowsQuarantineApplyScript(p quarantinePlan) string {
+// replaces them, refuses when Group Policy makes local rules inert on a
+// profile in use (the quarantine would be a no-op that reports success), and
+// finally enables every profile with both defaults set to block.
+// quarantine_policy.go has checked the policy already; the script looks again
+// for when that could not be read, and because only it can see whether the
+// profiles came on.
+func windowsQuarantineApplyScript(p quarantinePlan, inUse []string) string {
 	var b strings.Builder
 	b.WriteString("$ErrorActionPreference = 'Stop'\n")
 	fmt.Fprintf(&b, "$g = %s\n", psQuote(quarantineWinGroup))
+	fmt.Fprintf(&b, "$inUse = %s\n", psList(inUse))
 	b.WriteString(`foreach ($x in @(Get-NetFirewallProfile -PolicyStore ActiveStore)) {
+  if ($inUse -notcontains "$($x.Name)") { continue }
   if ("$($x.AllowLocalFirewallRules)" -eq 'False') { throw "Group Policy ignores local firewall rules on the $($x.Name) profile, so a quarantine cannot be applied here" }
 }
 Get-NetFirewallRule -Group $g -ErrorAction SilentlyContinue | Remove-NetFirewallRule
@@ -646,6 +645,7 @@ function Add-QuarantineRule([string]$n, [hashtable]$a) { $a.Group = $g; $a.Displ
 	rule("block ICMPv6 in", "Direction='Inbound'", "Action='Block'", "Protocol='ICMPv6'", "RemoteAddress=$others6")
 	b.WriteString("Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True -DefaultInboundAction Block -DefaultOutboundAction Block\n")
 	b.WriteString(`foreach ($x in @(Get-NetFirewallProfile -PolicyStore ActiveStore)) {
+  if ($inUse -notcontains "$($x.Name)") { continue }
   if ("$($x.Enabled)" -ne 'True') { throw "the $($x.Name) firewall profile stays disabled (Group Policy?), so a quarantine cannot be applied here" }
 }
 `)

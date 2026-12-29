@@ -178,7 +178,7 @@ The quarantine survives a restart: the agent applies it again when it starts. Ev
 - **While quarantined** the endpoint cannot download agent updates, software packages or patches, unless their source is an exception.
 - **DNS** stays open to the resolvers the endpoint was using. On a machine whose resolver is a local stub (systemd-resolved, for example) mustra allows the stub's upstream servers too.
 - **macOS** needs the stock `/etc/pf.conf`, which evaluates `com.apple` anchors. If pf.conf was replaced and no longer does, quarantine fails without changing anything. Applying it clears pf's table of open connections, so other connections pf was tracking start again.
-- **Windows** with Group Policy firewall settings: if the policy stops local rules from applying (`AllowLocalFirewallRules` off), the quarantine rules have no effect. The check that mustra is still reachable passes in that case, so check such endpoints by hand.
+- **Windows** with Group Policy firewall settings: if a policy makes the firewall ignore local rules (`AllowLocalPolicyMerge` off) or turns it off on a network profile in use, the quarantine's rules would block nothing. The endpoint then changes nothing and reports **Quarantine failed: not isolated** with the reason. If such a policy arrives during a quarantine, the page says it is no longer in force. If it covers only a profile not in use, or the policy could not be read, the endpoint is quarantined and the page says so. Isolate those endpoints through Group Policy or the network instead. This needs an agent newer than 1.8.0.
 
 ## Collect evidence
 
@@ -186,7 +186,7 @@ Pull files, a directory, a process's memory or a triage bundle off an endpoint, 
 
 1. Open the endpoint and choose **Respond → Collect evidence…**. To take a running process's memory, use **Memory** on its row in the **Processes** tab, or **Memory…** on a row of **Live Activity**.
 2. Choose what to collect:
-   - **Files**: one path per line. `*` and `?` match within one folder (`/tmp/.x/*`, `C:\Users\*\Downloads\*.exe`); there is no `**`. One named file comes back as it is; anything else comes back as a zip.
+   - **Files**: one path per line. `*` and `?` match within one folder (`/tmp/.x/*`, `C:\Users\*\Downloads\*.exe`). `**` stands for any number of folders (`/var/www/**/*.php`, `C:\Users\**\*.lnk`); it needs a full path and an agent newer than 1.8.0, follows no links, and leaves out network and virtual filesystems unless the path starts in one. The search stops at the file cap, a million files and folders, or ten minutes, and the details say so. One named file comes back as it is; anything else comes back as a zip.
    - **A directory**: everything under one folder, as a zip. Symbolic links are listed, not followed.
    - **Process memory**: the PID and the process name. The endpoint refuses if that PID now belongs to a process with another name (the PID was reused), and fails the collection if the process exits while it is read. Linux returns an ELF core file, Windows a full-memory minidump. macOS is not supported.
    - **Triage bundle**: a fixed set per operating system, below.
@@ -196,6 +196,12 @@ Pull files, a directory, a process's memory or a triage bundle off an endpoint, 
 6. Open **Threat Response → Evidence**. The item goes from **collecting** to **uploading** to **uploaded**, or to **failed** with the reason.
 7. Choose **Details** to see both hashes, what is inside, what was left out and why, and the chain of custody. Choose **Download** to save it. Every download is recorded with who and from which address. If the audit log cannot record a download, the download is refused.
 8. To record what you found or who you handed the item to, write it under **Add a note** in **Details** and choose **Add note**. The note joins the chain of custody with your name and the time. It cannot be edited or removed, and it can still be added after the file is deleted.
+
+### From several endpoints at once
+
+On **Threat Response → Evidence**, choose **Collect from several endpoints…**, then choose endpoints one by one or add everyone in a computer group. You can also select endpoints under **Client Management → Client status** and choose **Collect evidence…**.
+
+Files, a directory or a triage bundle can be collected this way, from at most 100 endpoints at a time. Process memory cannot, because a PID belongs to one endpoint. Every endpoint must be inside your management rights, or nothing is collected. Each endpoint gets its own item with its own chain of custody, and the answer lists any that did not start, such as those that are offline. The size cap is per endpoint, so check the storage quota first.
 
 ### What the triage bundle contains
 

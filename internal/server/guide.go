@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -200,8 +201,8 @@ func (s *Server) guideAgents(ctx context.Context) ([]guideItem, error) {
 		link:   "/agents#overview"}}, nil
 }
 
-// Per-endpoint conditions: a Mac without Full Disk Access, an endpoint
-// offline for more than a day.
+// Per-endpoint conditions: a Mac without Full Disk Access, a system disk
+// that is nearly full, an endpoint offline for more than a day.
 func (s *Server) guideEndpoints(ctx context.Context) ([]guideItem, error) {
 	agents, err := s.store.ListAgents(ctx, s.staleAfter())
 	if err != nil {
@@ -234,7 +235,46 @@ func (s *Server) guideEndpoints(ctx context.Context) ([]guideItem, error) {
 				link:   "/endpoint/" + a.AgentID + "#privileges"})
 		}
 	}
+	rows, err = s.store.ListSensorDataForSensor(ctx, string(proto.SensorDisks))
+	if err != nil {
+		return out, err
+	}
+	for _, row := range rows {
+		a, ok := byID[row.AgentID]
+		if !ok {
+			continue
+		}
+		var disks []proto.DiskInfo
+		if json.Unmarshal(row.Data, &disks) != nil {
+			continue
+		}
+		if d := fullSystemDisk(a.OS, disks); d != nil {
+			out = append(out, guideItem{key: guideDiskKey + a.AgentID, kind: "guidance", severity: "high",
+				title:  a.Hostname + " is nearly out of disk space",
+				detail: fmt.Sprintf("%s has %.1f GB free of %.0f GB. Updates and applications fail when it is full.", d.Mountpoint, d.FreeGB, d.TotalGB),
+				link:   "/endpoint/" + a.AgentID + "#disks"})
+		}
+	}
 	return out, nil
+}
+
+const guideDiskKey = "disk:"
+
+// fullSystemDisk is the volume the OS runs from when it is nearly full, or
+// nil. Both limits have to be met: 5% of a large disk is still plenty, and a
+// small one runs with little free space all its life.
+func fullSystemDisk(goos string, disks []proto.DiskInfo) *proto.DiskInfo {
+	system := map[string]string{"windows": "C:", "darwin": "/System/Volumes/Data"}[goos]
+	if system == "" {
+		system = "/"
+	}
+	for i := range disks {
+		d := &disks[i]
+		if strings.EqualFold(strings.TrimRight(d.Mountpoint, `\`), system) && d.TotalGB > 0 && d.FreeGB < 0.05*d.TotalGB && d.FreeGB < 10 {
+			return d
+		}
+	}
+	return nil
 }
 
 func (s *Server) guideReveal(ctx context.Context) ([]guideItem, error) {
@@ -393,10 +433,42 @@ func sortedMapKeys(m map[string][]string) []string {
 
 // ---- API ----
 
+// guideFix is a remediation gallery entry that fixes what an item is about.
+type guideFix struct {
+	// Remediation is the gallery entry's ID, for /api/remediations.
+	Remediation string `json:"remediation"`
+	Name        string `json:"name"`
+	AgentID     string `json:"agent_id"`
+}
+
+// guideItemView is one Guide item as the console shows it.
+type guideItemView struct {
+	store.GuideNotification
+	// Fix is present when the remediation gallery has a fix for it.
+	Fix *guideFix `json:"fix,omitempty"`
+}
+
 // guideResponse is what GET /api/guide answers.
 type guideResponse struct {
-	Counts store.GuideCounts         `json:"counts"`
-	Items  []store.GuideNotification `json:"items"`
+	Counts store.GuideCounts `json:"counts"`
+	Items  []guideItemView   `json:"items"`
+}
+
+// fixForGuide is worked out when an item is read, from what it is about, so
+// items need no column for it and a renamed entry shows its new name.
+func fixForGuide(n store.GuideNotification) *guideFix {
+	if agent, ok := strings.CutPrefix(n.SubjectKey, "endpoint:"+guideDiskKey); ok {
+		return galleryFix("free-disk-space", agent)
+	}
+	return nil
+}
+
+func galleryFix(id, agent string) *guideFix {
+	e, err := findRemediation(id)
+	if err != nil || e == nil {
+		return nil
+	}
+	return &guideFix{Remediation: id, Name: e.Name, AgentID: agent}
 }
 
 func (s *Server) handleGuide(w http.ResponseWriter, r *http.Request) {
@@ -407,7 +479,15 @@ func (s *Server) handleGuide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	counts, _ := s.store.GuideCounts(r.Context())
-	writeJSONResponse(w, guideResponse{Items: items, Counts: counts})
+	views := make([]guideItemView, 0, len(items))
+	for _, n := range items {
+		v := guideItemView{GuideNotification: n}
+		if n.ResolvedAt == nil {
+			v.Fix = fixForGuide(n)
+		}
+		views = append(views, v)
+	}
+	writeJSONResponse(w, guideResponse{Items: views, Counts: counts})
 }
 
 func (s *Server) handleGuideDismiss(w http.ResponseWriter, r *http.Request) {

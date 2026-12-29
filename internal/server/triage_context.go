@@ -25,17 +25,19 @@ type triageContextResponse struct {
 	Endpoint *triageContextEndpoint `json:"endpoint,omitempty"`
 	// Restricted names the sensors left out because the caller's content
 	// sets do not grant them.
-	Restricted      []string                   `json:"restricted,omitempty"`
-	Health          *triageContextHealth       `json:"health,omitempty"`
-	Software        *triageContextSoftware     `json:"software,omitempty"`
-	Patches         *triageContextPatches      `json:"patches,omitempty"`
-	Vulnerabilities []store.StateCount         `json:"vulnerabilities"`
-	Compliance      triageContextFindings      `json:"compliance"`
-	Enforce         triageContextFindings      `json:"enforce"`
-	Alerts          []store.GuideNotification  `json:"alerts"`
-	Changes         triageContextChanges       `json:"changes"`
-	Actions         []store.AgentAction        `json:"actions"`
-	Deployments     []store.EndpointDeployment `json:"deployments"`
+	Restricted      []string                  `json:"restricted,omitempty"`
+	Health          *triageContextHealth      `json:"health,omitempty"`
+	Software        *triageContextSoftware    `json:"software,omitempty"`
+	Patches         *triageContextPatches     `json:"patches,omitempty"`
+	Vulnerabilities []store.StateCount        `json:"vulnerabilities"`
+	Compliance      triageContextFindings     `json:"compliance"`
+	Enforce         triageContextFindings     `json:"enforce"`
+	Alerts          []store.GuideNotification `json:"alerts"`
+	// Anomalies are the endpoint's open anomalies the caller may see.
+	Anomalies   []anomalyView              `json:"anomalies"`
+	Changes     triageContextChanges       `json:"changes"`
+	Actions     []store.AgentAction        `json:"actions"`
+	Deployments []store.EndpointDeployment `json:"deployments"`
 	// OtherItems are the endpoint's other open triage items.
 	OtherItems []store.TriageItem `json:"other_items"`
 }
@@ -104,7 +106,8 @@ const triageContextRows = 10
 // hide the patches.
 func (s *Server) triageContext(ctx context.Context, it store.TriageItem) (triageContextResponse, error) {
 	out := triageContextResponse{Vulnerabilities: []store.StateCount{}, Alerts: []store.GuideNotification{},
-		Actions: []store.AgentAction{}, Deployments: []store.EndpointDeployment{}, OtherItems: []store.TriageItem{},
+		Anomalies: []anomalyView{},
+		Actions:   []store.AgentAction{}, Deployments: []store.EndpointDeployment{}, OtherItems: []store.TriageItem{},
 		Compliance: triageContextFindings{Counts: []store.StateCount{}, Failing: []store.EndpointFinding{}},
 		Enforce:    triageContextFindings{Counts: []store.StateCount{}, Failing: []store.EndpointFinding{}},
 		Changes:    triageContextChanges{Recent: []store.EndpointChange{}}}
@@ -213,6 +216,11 @@ func (s *Server) triageContext(ctx context.Context, it store.TriageItem) (triage
 		out.Alerts = a
 	} else {
 		warn("alerts", err)
+	}
+	if a, err := s.openAnomaliesFor(ctx, it.AgentID); err == nil {
+		out.Anomalies = a
+	} else {
+		warn("anomalies", err)
 	}
 	if c, n, err := s.store.RecentEndpointChanges(ctx, it.AgentID, time.Now().Add(-7*24*time.Hour), triageContextRows); err == nil {
 		out.Changes = triageContextChanges{Total: n, Recent: c}

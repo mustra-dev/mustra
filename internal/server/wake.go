@@ -6,7 +6,7 @@ package server
 //
 // A sleeping machine can be woken only by a broadcast on its own network
 // segment, and the server is rarely on it. So, for each target, the plan
-// looks for endpoints that are online on the same IPv4 network (the same
+// looks for endpoints that are online on the same network (the same
 // network address and prefix length, as both last reported them) and asks
 // a few of them to send the magic packet. Ranking, best first:
 //
@@ -16,6 +16,9 @@ package server
 //  2. a relay at the same site, since 192.168.1.0/24 at one office is not
 //     192.168.1.0/24 at another;
 //  3. the relay heard from most recently.
+//
+// A card with no IPv4 network is matched on its IPv6 ones the same way, and
+// only with relays whose agent reports that it can send there.
 //
 // Host-only networks (container bridges, hypervisor NAT, VPN tunnels) are
 // left out on both sides: two laptops both running Docker share
@@ -40,11 +43,17 @@ const (
 	wakeMaxTargets    = 1000
 )
 
-// wakeNIC is one IPv4 network an endpoint reported, with the card's MAC.
+// wakeNIC is one network an endpoint reported, with the card's MAC.
 type wakeNIC struct {
 	Interface string
 	MAC       string // normalised, "" when the interface reported none
 	Prefix    netip.Prefix
+	// CanRelay: this endpoint can send a wake here. Any agent can on IPv4
+	// (or says it is too old when asked); on IPv6 only one that said so.
+	CanRelay bool
+	// Armed is whether the card wakes on a magic packet: proto.WakeArmed,
+	// WakeNotArmed or WakeArmedUnknown.
+	Armed string
 }
 
 // wakeEndpoint is what the planner knows about one endpoint.
@@ -82,8 +91,12 @@ type wakePlanTarget struct {
 	// Candidates are every usable relay, best first; the dispatcher uses
 	// the first few and falls back to the rest.
 	Candidates []wakeCandidate
-	// Wakeable is the (MAC, subnet) pairs, for the server fallback.
+	// Wakeable is the (MAC, subnet) pairs the server fallback can send to:
+	// IPv4 only, since a directed broadcast is all it has.
 	Wakeable []proto.WakeTarget
+	// WakeReady is whether the endpoint's cards are armed for a magic
+	// packet: "yes" when one is, "no" when it said none is, else "unknown".
+	WakeReady string
 }
 
 // virtualIfacePrefixes are interface names that are host-only networks.
@@ -106,11 +119,68 @@ func isVirtualIface(name string) bool {
 		strings.Contains(n, "loopback") || n == "lo" || strings.HasPrefix(n, "lo0")
 }
 
-// wakeNICsFromSnapshot reads the IPv4 networks out of a network sensor
-// snapshot, skipping host-only, loopback and link-local ones.
+// wakeArmedByMAC is each card's answer by its address. A bridge, bond or
+// VLAN carries the address of the card below it, which is the one that
+// reports; cards sharing an address are armed when any of them is.
+func wakeArmedByMAC(ifaces []proto.NetworkInterfaceInfo) map[string]string {
+	out := map[string]string{}
+	for _, ifc := range ifaces {
+		m, err := wol.ParseMAC(ifc.MAC)
+		if err != nil || ifc.WakeOnLAN == "" {
+			continue
+		}
+		answers := []string{ifc.WakeOnLAN}
+		if prev := out[m.String()]; prev != "" {
+			answers = append(answers, prev)
+		}
+		out[m.String()] = combineArmed(answers)
+	}
+	return out
+}
+
+// combineArmed is yes when any answer is, no only when every one is.
+func combineArmed(answers []string) string {
+	no := 0
+	for _, a := range answers {
+		switch a {
+		case proto.WakeArmed:
+			return proto.WakeArmed
+		case proto.WakeNotArmed:
+			no++
+		}
+	}
+	if no > 0 && no == len(answers) {
+		return proto.WakeNotArmed
+	}
+	return proto.WakeArmedUnknown
+}
+
+// wakeTargetNICs is what a sleeping endpoint can be woken through: a card's
+// IPv4 networks, or its IPv6 ones when it has no other. A card with both is
+// reached on IPv4, which every relay can do.
+func wakeTargetNICs(nics []wakeNIC) []wakeNIC {
+	v4 := map[string]bool{}
+	for _, n := range nics {
+		if n.Prefix.Addr().Is4() {
+			v4[n.MAC] = true
+		}
+	}
+	var out []wakeNIC
+	for _, n := range nics {
+		if n.Prefix.Addr().Is4() || !v4[n.MAC] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// wakeNICsFromSnapshot reads the networks out of a network sensor snapshot,
+// skipping host-only, loopback and link-local ones. A single address (an
+// IPv6 lease is often reported as a /128) names no network to match on.
 func wakeNICsFromSnapshot(ifaces []proto.NetworkInterfaceInfo) []wakeNIC {
 	var out []wakeNIC
 	seen := map[string]bool{}
+	armed := wakeArmedByMAC(ifaces)
 	for _, ifc := range ifaces {
 		if isVirtualIface(ifc.Name) {
 			continue
@@ -125,7 +195,7 @@ func wakeNICsFromSnapshot(ifaces []proto.NetworkInterfaceInfo) []wakeNIC {
 				continue
 			}
 			addr := p.Addr().Unmap()
-			if !addr.Is4() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || p.Bits() > 30 || p.Bits() < 8 {
+			if !addr.IsGlobalUnicast() || p.Bits() < 8 || p.Bits() > addr.BitLen()-2 {
 				continue
 			}
 			pfx := netip.PrefixFrom(addr, p.Bits()).Masked()
@@ -134,7 +204,8 @@ func wakeNICsFromSnapshot(ifaces []proto.NetworkInterfaceInfo) []wakeNIC {
 				continue
 			}
 			seen[key] = true
-			out = append(out, wakeNIC{Interface: ifc.Name, MAC: mac, Prefix: pfx})
+			out = append(out, wakeNIC{Interface: ifc.Name, MAC: mac, Prefix: pfx,
+				CanRelay: addr.Is4() || ifc.WakeRelayIPv6, Armed: combineArmed([]string{armed[mac]})})
 		}
 	}
 	return out
@@ -160,8 +231,9 @@ func planWake(targets []wakeEndpoint, fleet []wakeEndpoint, inScope map[string]b
 	}
 	out := make([]wakePlanTarget, 0, len(targets))
 	for _, t := range targets {
-		p := wakePlanTarget{AgentID: t.AgentID, Hostname: t.Hostname}
-		for _, nic := range t.NICs {
+		p := wakePlanTarget{AgentID: t.AgentID, Hostname: t.Hostname, WakeReady: proto.WakeArmedUnknown}
+		nics := wakeTargetNICs(t.NICs)
+		for _, nic := range nics {
 			if nic.MAC != "" && !containsString(p.MACs, nic.MAC) {
 				p.MACs = append(p.MACs, nic.MAC)
 			}
@@ -180,23 +252,28 @@ func planWake(targets []wakeEndpoint, fleet []wakeEndpoint, inScope map[string]b
 			continue
 		}
 		var wakeable []wakeNIC
-		for _, nic := range t.NICs {
+		var armed []string
+		for _, nic := range nics {
 			if nic.MAC != "" {
 				wakeable = append(wakeable, nic)
+				armed = append(armed, nic.Armed)
 			}
 		}
+		p.WakeReady = combineArmed(armed)
 		if len(wakeable) == 0 {
-			p.Status, p.Reason = "no_relay", "its last network inventory has no IPv4 network with a MAC address (only virtual, loopback or link-local interfaces)"
+			p.Status, p.Reason = "no_relay", "its last network inventory has no network with a MAC address (only virtual, loopback or link-local interfaces)"
 			out = append(out, p)
 			continue
 		}
 		for _, nic := range wakeable {
-			p.Wakeable = append(p.Wakeable, proto.WakeTarget{MAC: nic.MAC, Subnet: nic.Prefix.String()})
+			if nic.Prefix.Addr().Is4() {
+				p.Wakeable = append(p.Wakeable, proto.WakeTarget{MAC: nic.MAC, Subnet: nic.Prefix.String()})
+			}
 		}
 		cands := map[string]*wakeCandidate{}
 		var why []string
 		for _, nic := range wakeable {
-			total, online, outside := 0, 0, 0
+			total, online, outside, unable := 0, 0, 0, 0
 			for _, m := range byNet[nic.Prefix] {
 				if m.ep.AgentID == t.AgentID {
 					continue
@@ -208,6 +285,10 @@ func planWake(targets []wakeEndpoint, fleet []wakeEndpoint, inScope map[string]b
 				online++
 				if inScope != nil && !inScope[m.ep.AgentID] {
 					outside++
+					continue
+				}
+				if !m.nic.CanRelay {
+					unable++
 					continue
 				}
 				c := cands[m.ep.AgentID]
@@ -231,6 +312,8 @@ func planWake(targets []wakeEndpoint, fleet []wakeEndpoint, inScope map[string]b
 				why = append(why, fmt.Sprintf("the %d other endpoint(s) on %s are all offline", total, nic.Prefix))
 			case online == outside:
 				why = append(why, fmt.Sprintf("the %d online endpoint(s) on %s are outside your management rights", online, nic.Prefix))
+			case online == outside+unable:
+				why = append(why, fmt.Sprintf("the %d online endpoint(s) you manage on %s cannot wake an IPv6 network, which needs a newer agent", unable, nic.Prefix))
 			}
 		}
 		if len(cands) == 0 {

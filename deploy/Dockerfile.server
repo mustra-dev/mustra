@@ -82,7 +82,9 @@ FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c60
 # with an error nobody sees until the day they need one.
 # apk upgrade: the pinned base digest only moves with Alpine's point
 # releases, and security fixes (OpenSSL, zlib) land in the repository first.
-RUN apk upgrade --no-cache && apk add --no-cache postgresql18-client \
+# The package mirror times out now and then, which should not fail a release.
+RUN n=0; until apk upgrade --no-cache && apk add --no-cache postgresql18-client; do \
+        n=$((n+1)); [ $n -lt 4 ] || exit 1; sleep $((n*10)); done \
     && mkdir -p /var/lib/mustra/output /var/lib/mustra/package-files /var/lib/mustra/evidence \
     && chown -R 65532:65532 /var/lib/mustra
 # GHCR links a package to a repository by reading this label off the pushed

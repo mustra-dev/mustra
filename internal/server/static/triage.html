@@ -268,7 +268,7 @@ async function loadItem() {
   if (head) head.textContent = item.title;
   const sub = document.querySelector("#triage-page-head .page-sub");
   if (sub) sub.textContent = `Opened ${fmtAgo(item.created_at)} by ${item.created_by || "mustra"}`;
-  const srcLabel = { servicenow: "ServiceNow", alert: "Guide alert", api: "API", manual: "Filed by hand", self_service: "Self Service" }[item.source] || item.source;
+  const srcLabel = { servicenow: "ServiceNow", alert: "Guide alert", anomaly: "Anomaly", api: "API", manual: "Filed by hand", self_service: "Self Service" }[item.source] || item.source;
   const ext = item.external_url && safeUrl(item.external_url) ? ` · <a href="${escapeHtml(safeUrl(item.external_url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.external_number || "open the ticket")} ↗</a>`
     : (item.external_number ? " · " + escapeHtml(item.external_number) : "");
   document.getElementById("ti-source").innerHTML = escapeHtml(srcLabel) + ext;
@@ -415,6 +415,10 @@ function renderContext(cx) {
 
   out.push(sub("Open alerts", "/guide", "Guide →"));
   out.push(list(cx.alerts.map(a => `<li><span class="st ${a.severity === "critical" || a.severity === "high" ? "bad" : "muted"}">${escapeHtml(a.severity)}</span><span class="grow">${escapeHtml(a.title)}</span>${when(a.last_seen)}</li>`), "No open alerts about this endpoint."));
+  if (cx.anomalies.length) {
+    out.push(sub("Open anomalies", "/anomalies", "Anomalies →"));
+    out.push(list(cx.anomalies.map(a => `<li><span class="st ${a.severity === "critical" || a.severity === "high" ? "bad" : "muted"}">${escapeHtml(a.severity)}</span><span class="grow"><a class="tq-title" href="/anomalies?id=${encodeURIComponent(a.id)}">${escapeHtml(a.metric_label)} ${a.direction === "low" ? "below" : "above"} normal</a></span>${when(a.started_at)}</li>`), ""));
+  }
 
   out.push(sub("Recent deployments and actions", `/endpoint/${id}#actions`));
   const acts = [
