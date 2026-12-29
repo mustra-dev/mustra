@@ -21,6 +21,7 @@ rather than a page that can drift from it.
   decide what matches, and nothing there is deleted. Off until you create the export.
 
 ### Fixed
+- **Run now** on an export in Connect says why it failed, instead of only that it did.
 - The BitLocker policy's fix for endpoints without a TPM no longer clears other BitLocker policy values
   set on the same endpoint.
 

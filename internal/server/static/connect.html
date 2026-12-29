@@ -186,9 +186,11 @@ function render() {
   body.querySelectorAll("[data-run]").forEach(b => b.addEventListener("click", async () => {
     b.disabled = true; b.textContent = "running…";
     const resp = await fetch(`/api/connect/exports/${b.dataset.run}/run`, { method: "POST" });
-    const txt = resp.ok ? `sent ${(await resp.json()).rows} row(s)` : await resp.text();
-    alert(txt);
-    load();
+    const sent = resp.ok ? (await resp.json()).rows : 0, failure = resp.ok ? "" : await resp.text();
+    await load();
+    // The run's own record says why it failed; the answer only that it did.
+    const x = exports_.find(e => e.id === b.dataset.run);
+    alert(resp.ok ? `sent ${sent} row(s)` : "The export failed: " + ((x && x.last_error) || failure.trim()));
   }));
   body.querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => edit(b.dataset.edit)));
   body.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", () => {
