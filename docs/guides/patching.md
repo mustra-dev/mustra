@@ -93,9 +93,29 @@ Each patch run reports per endpoint which updates installed, which failed, and w
 A patch run also checks that the endpoint still works afterwards, not only that the updates are there:
 
 - **degraded**: a service that was running before the run is not running after it (for example an app whose new version needs a newer library). This compares enabled systemd services on Linux, automatic services on Windows (not delayed, trigger-started or per-user ones) and launchd daemons meant to stay running on macOS. Windows and macOS need an agent newer than 1.8.0. If the services could not be read there, the job's detail says they were not checked. The job names the service and does not restart the endpoint.
+  An application you check with a probe (below) counts in the same way.
 - **verifying**: the job restarted the endpoint and is waiting for it. The endpoint must check in again within 10 minutes and stay up for 10 minutes. If it does not, the job fails, names the kernel it installed and the kernel it booted, and raises a critical notification. Endpoints in the same run still waiting for their maintenance window are held back rather than given the same updates, and the schedule the run came from skips its firings. When you have looked and accept the updates, open the run under **Deployments** and choose **Release**: the held endpoints wait for their windows again and the schedule fires at its next time. A schedule that rolls out in rings is stopped by its halted rollout instead; use **Resume** or **Abort** there.
 
 On Windows, a job that names an update Windows Update has since replaced with a newer one (Defender's security intelligence updates change several times a day) fails and shows both titles, rather than installing the newer one your patch lists may not yet allow. The next patch run sees the newer title and installs it if the lists permit.
+
+### Check that an app still answers
+
+A service can stay active while the app behind it is broken. **Patch → Application Probes** lets you name what to check:
+
+1. Give the probe a name and choose **Web address** or **TCP port**.
+2. Enter the address as the endpoint itself reaches it, such as `http://localhost:8080/health` or `localhost:5432`.
+3. For a web address, optionally set the status you expect (any 2xx otherwise) and a text the page must contain.
+4. Choose the groups or endpoints it is for, then **Save probe**. A deleted group covers no endpoint.
+
+The endpoint runs its probes before a patch job, after it, and again after the restart. An app that is still starting gets 90 seconds.
+
+- **Worked before, fails after:** the job is **degraded** and names the probe. The endpoint is not restarted and the rest of the run is held.
+- **Failed before as well:** reported, but not held against the updates.
+- **Not checked:** the agent is older than 1.10.0, nothing was installed, or the job ran out of time. This is never shown as passed.
+
+**Only the endpoint itself, unless you say otherwise.** The agent runs with full rights inside your network, so a probe reaches only the endpoint's own addresses, whatever name the address uses. **May connect to another machine** lifts that for one probe. Use it with care: a fault on the other machine then stops this endpoint's patching. A container's own address counts as another machine; use the port it publishes. Link-local addresses, where cloud providers serve credentials, are never reached.
+
+**Other limits:** addresses cannot hold a user name or password. A redirect to another host is not followed. Each try takes at most 10 seconds and reads at most 1 MiB, nothing of the page is sent to the server, and an endpoint runs at most 10 probes. A certificate is checked only for probes that may connect to another machine, because an app's certificate rarely names `localhost`.
 
 ## If something goes wrong
 

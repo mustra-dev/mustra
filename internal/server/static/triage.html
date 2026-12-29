@@ -49,6 +49,11 @@
   .tq-list li:last-child { border-bottom: 0; }
   .tq-list .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .tq-list .when { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+  .tq-wrap { white-space: pre-wrap; }
+  .tq-scroll { max-height: 340px; overflow-y: auto; }
+  .tq-patches { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 6px 10px 8px; margin: 0 0 10px; max-height: 260px; overflow-y: auto; font-size: 13px; }
+  .tq-patches legend { color: var(--text-muted); font-size: 12px; padding: 0 4px; }
+  .tq-patches label { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; overflow-wrap: anywhere; }
   .tq-empty { color: var(--text-muted); font-size: 13px; padding: 4px 0; }
   .tq-side .panel { margin-bottom: 16px; }
   .tq-side .field select, .tq-side .field input, .tq-side .field textarea, .tq-new .field select, .tq-new .field textarea {
@@ -135,7 +140,7 @@
 <script src="/static/app.js"></script>
 <script>
 const STATUS = { new: "New", in_progress: "In progress", waiting: "Waiting on someone", resolved: "Resolved" };
-let me = null, canWork = false, canRun = false;
+let me = null, canWork = false, canRun = false, canDeploy = false, canPatch = false;
 let queue = { items: [], counts: {}, sources: {} };
 let tileFilter = "";
 const itemId = new URLSearchParams(location.search).get("id");
@@ -143,7 +148,9 @@ const itemId = new URLSearchParams(location.search).get("id");
 document.addEventListener("mustra:user", (e) => {
   me = e.detail || {};
   canWork = hasPermission(me, "alerts.triage");
-  canRun = canWork && hasPermission(me, "deploy.manage");
+  canDeploy = hasPermission(me, "deploy.manage");
+  canPatch = hasPermission(me, "patches.manage");
+  canRun = canWork && (canDeploy || canPatch);
   if (itemId) {
     renderPageHead("triage-page-head", "/triage", { title: "Triage item" });
     document.getElementById("tq-item").hidden = false;
@@ -504,31 +511,42 @@ async function renderFix() {
     if (canRun && !item.agent_id) el.innerHTML += '<div class="tq-empty">Attach the endpoint first.</div>';
     return;
   }
-  el.innerHTML = `<p class="hint u-m-0-0-8">Runs on ${escapeHtml(item.hostname || item.agent_id)} only, as you, through the same checks as Deploy and Playbooks.</p>
-    <div class="field"><label for="tf-what">Package or playbook</label><select id="tf-what"><option value="">loading…</option></select></div>
+  el.innerHTML = `<p class="hint u-m-0-0-8">Runs on ${escapeHtml(item.hostname || item.agent_id)} only, as you, through the same checks as Deploy, Patches, Enforce and Playbooks.</p>
+    <div class="field"><label for="tf-what">What to run</label><select id="tf-what"><option value="">loading…</option></select></div>
+    <div id="tf-more"></div>
     <button class="primary" type="button" id="tf-run">Run on this endpoint</button>
     <div class="tq-msg" id="tf-msg" role="status"></div>${runList ? `<div class="tq-sub">Run from this item</div>${runList}` : ""}`;
   if (!fixChoices) {
-    const [sw, pb] = await Promise.all([
-      fetch("/api/software").then(r => r.ok ? r.json() : { packages: [] }),
-      fetch("/api/playbooks").then(r => r.ok ? r.json() : { playbooks: [] }),
+    const [sw, pb, enf] = await Promise.all([
+      canDeploy ? fetch("/api/software").then(r => r.ok ? r.json() : { packages: [] }) : { packages: [] },
+      canDeploy ? fetch("/api/playbooks").then(r => r.ok ? r.json() : { playbooks: [] }) : { playbooks: [] },
+      canDeploy ? fetch("/api/enforce/policies").then(r => r.ok ? r.json() : { policies: [] }) : { policies: [] },
     ]);
     fixChoices = {
       action: (sw.packages || []).filter(p => p.deploy_revision && p.kind === "action").sort((a, b) => a.name.localeCompare(b.name)),
       software: (sw.packages || []).filter(p => p.deploy_revision && p.kind !== "action").sort((a, b) => a.name.localeCompare(b.name)),
       playbooks: (pb.playbooks || []).filter(p => p.enabled !== false).sort((a, b) => a.name.localeCompare(b.name)),
+      // One in report mode fixes nothing.
+      enforce: (enf.policies || []).filter(p => p.mode === "enforce" && !p.group_deleted).sort((a, b) => a.name.localeCompare(b.name)),
     };
   }
   const opt = (v, label) => `<option value="${escapeHtml(v)}">${escapeHtml(label)}</option>`;
   document.getElementById("tf-what").innerHTML = '<option value="">choose…</option>' +
     (fixChoices.playbooks.length ? `<optgroup label="Playbooks">${fixChoices.playbooks.map(p => opt("playbook:" + p.id, p.name)).join("")}</optgroup>` : "") +
     (fixChoices.action.length ? `<optgroup label="Actions">${fixChoices.action.map(p => opt("package:run:" + p.id, p.name)).join("")}</optgroup>` : "") +
+    (canPatch ? `<optgroup label="Patches">${opt("patches", "Install pending patches")}</optgroup>` : "") +
+    (fixChoices.enforce.length ? `<optgroup label="Enforce policies">${fixChoices.enforce.map(p => opt("enforce:" + p.id, p.name)).join("")}</optgroup>` : "") +
     (fixChoices.software.length ? `<optgroup label="Install software">${fixChoices.software.map(p => opt("package:install:" + p.id, p.name)).join("")}</optgroup>` : "");
+  document.getElementById("tf-what").addEventListener("change", showFixDetail);
   document.getElementById("tf-run").addEventListener("click", ev => withButtonState(ev.currentTarget, async () => {
     const v = document.getElementById("tf-what").value, msg = document.getElementById("tf-msg");
     if (!v) { msg.className = "tq-msg err"; msg.textContent = "Choose what to run."; return; }
     const parts = v.split(":");
+    const only = [...document.querySelectorAll("#tf-more [data-patch]:checked")].map(c => c.value);
+    if (parts[0] === "patches" && !only.length) { msg.className = "tq-msg err"; msg.textContent = "Tick at least one update."; return; }
     const body = parts[0] === "playbook" ? { kind: "playbook", playbook_id: parts.slice(1).join(":") }
+      : parts[0] === "enforce" ? { kind: "enforce", policy_id: parts.slice(1).join(":") }
+      : parts[0] === "patches" ? { kind: "patches", patches: only, restart_mode: document.getElementById("tf-restart").value }
       : { kind: "package", operation: parts[1], package_id: parts.slice(2).join(":") };
     const resp = await fetch(`/api/triage/items/${encodeURIComponent(item.id)}/fix`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!resp.ok) { msg.className = "tq-msg err"; msg.textContent = await failText(resp); await loadItem(); return; }
@@ -536,6 +554,36 @@ async function renderFix() {
     showToast(data.message, "ok");
     await loadItem();
   }));
+}
+
+// What a patches or Enforce fix would do here, before it is run.
+async function showFixDetail() {
+  const v = document.getElementById("tf-what").value, el = document.getElementById("tf-more"), run = document.getElementById("tf-run");
+  el.innerHTML = "";
+  run.disabled = false;
+  if (v.startsWith("enforce:")) {
+    const p = fixChoices.enforce.find(x => "enforce:" + x.id === v);
+    const fixes = s => [["Linux", s.remediate_linux], ["Windows", s.remediate_windows], ["macOS", s.remediate_darwin]].filter(f => f[1]).map(f => `${f[0]}: ${f[1]}`).join("\n");
+    el.innerHTML = `<div class="tq-sub">Checks these settings, and fixes what does not hold</div><ul class="tq-list">${(p.settings || []).map(s =>
+      `<li><span class="grow">${escapeHtml(s.name)}<div class="tq-meta tq-wrap">${escapeHtml(s.ansible ? "runs its Ansible playbook" : (fixes(s) || "checked only, it has no fix"))}</div></span></li>`).join("")}</ul>
+      ${p.quarantine && p.quarantine.enabled ? `<div class="tq-meta">Quarantines the endpoint after ${escapeHtml(p.quarantine.after_failures)} failed fix(es) in a row.</div>` : ""}`;
+    return;
+  }
+  if (v !== "patches") return;
+  run.disabled = true;
+  el.innerHTML = '<div class="tq-meta">loading…</div>';
+  const resp = await fetch("/api/patches/deploy/preview", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target_agents: [item.agent_id] }) });
+  if (document.getElementById("tf-what").value !== v) return;
+  if (!resp.ok) { el.innerHTML = `<div class="tq-msg err">${escapeHtml(await failText(resp))}</div>`; return; }
+  const row = ((await resp.json()).endpoints || [])[0];
+  const names = (row && row.updates) || [];
+  if (!names.length) { el.innerHTML = `<div class="tq-empty">${row ? "No pending update the patch lists allow." : "The endpoint is offline."}</div>`; return; }
+  run.disabled = false;
+  el.innerHTML = `<fieldset class="tq-patches"><legend>Updates to install</legend>${names.map(n =>
+      `<label><input type="checkbox" data-patch value="${escapeHtml(n)}"> ${escapeHtml(n)}</label>`).join("")}</fieldset>
+    <div class="field"><label for="tf-restart">Restart</label><select id="tf-restart"><option value="none">Do not restart</option><option value="if_required">Where an update needs it</option></select></div>
+    ${row.waiting ? `<div class="tq-meta">Waits for the maintenance window: ${escapeHtml(row.waiting)}</div>` : ""}`;
 }
 
 function renderSimilar() {
@@ -579,14 +627,16 @@ function renderSimilar() {
     const resp = await fetch(`/api/triage/items/${encodeURIComponent(item.id)}/similar/preview`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) });
     if (!resp.ok) { out.innerHTML = `<div class="tq-msg err">${escapeHtml(await failText(resp))}</div>`; return; }
     const pv = await resp.json();
-    out.innerHTML = `<div class="tq-sub">${escapeHtml(pv.endpoints.length)} endpoint(s) of ${escapeHtml(pv.target_name)}</div>
+    out.innerHTML = `<div class="tq-sub">What runs on each</div>
+      <ul class="tq-list">${(pv.runs || []).map(x => `<li><span class="grow tq-wrap">${escapeHtml(x)}</span></li>`).join("")}</ul>
+      <div class="tq-sub">${escapeHtml(pv.endpoints.length)} endpoint(s) of ${escapeHtml(pv.target_name)}</div>
+      ${pv.not_targeted ? `<div class="tq-meta">${escapeHtml(pv.not_targeted)} more are not targets of the policy and are left out.</div>` : ""}
       ${pv.dropped ? `<div class="tq-meta">${escapeHtml(pv.dropped)} more are outside your management rights and are left out.</div>` : ""}
-      <ul class="tq-list">${pv.endpoints.slice(0, 50).map(e => `<li><span class="grow">${escapeHtml(e.hostname)} <span class="tq-meta">${escapeHtml(osLabel(e.os))}</span></span><span class="tq-meta">${e.online ? "online" : "offline"}</span></li>`).join("")}
-      ${pv.endpoints.length > 50 ? `<li class="tq-meta">and ${escapeHtml(pv.endpoints.length - 50)} more</li>` : ""}</ul>
+      <ul class="tq-list tq-scroll" tabindex="0" aria-label="Endpoints it runs on">${pv.endpoints.map(e => `<li><span class="grow tq-wrap">${escapeHtml(e.hostname)} <span class="tq-meta">${escapeHtml(osLabel(e.os))}${e.detail ? " · " + escapeHtml(e.detail) : ""}</span></span><span class="tq-meta">${e.online ? "online" : "offline"}</span></li>`).join("")}</ul>
       <button class="primary u-m-8-0-0" type="button" id="ts-ask">Ask for approval on these ${escapeHtml(pv.endpoints.length)}</button>
       <div class="tq-msg" id="ts-msg" role="status"></div>`;
     document.getElementById("ts-ask").addEventListener("click", ev2 => withButtonState(ev2.currentTarget, async () => {
-      const r2 = await fetch(`/api/triage/items/${encodeURIComponent(item.id)}/similar`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) });
+      const r2 = await fetch(`/api/triage/items/${encodeURIComponent(item.id)}/similar`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...b, agent_ids: pv.endpoints.map(e => e.agent_id) }) });
       const msg = document.getElementById("ts-msg");
       if (!r2.ok) { msg.className = "tq-msg err"; msg.textContent = await failText(r2); return; }
       showToast((await r2.json()).message, "ok");

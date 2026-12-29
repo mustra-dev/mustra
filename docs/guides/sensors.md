@@ -1,7 +1,7 @@
 # Sensors and custom sensors
 <!-- group: See your fleet; order: 22; pages: /sensors -->
 
-Sensors are what every agent measures about its own machine. Thirteen are built in; write your own custom sensor to answer questions only your organisation has.
+Sensors are what every agent measures about its own machine. Many are built in; write your own custom sensor to answer questions only your organisation has.
 
 ## Before you start
 
@@ -9,7 +9,7 @@ Sensors are what every agent measures about its own machine. Thirteen are built 
 
 ## The built-in sensors
 
-Processes, services, installed applications, patches, disks, network interfaces, signed-in users, hardware, privileges, network neighbours, certificates, performance and file integrity.
+Processes, services, installed applications, patches, disks, network interfaces, signed-in users, hardware, privileges, network neighbours, certificates, performance, stability (program crashes and service restarts), file integrity and more. The catalog has the full list.
 
 Each runs on a timer (every 15 minutes by default) and the server keeps the latest result per endpoint. That is why questions in Interact are instant.
 

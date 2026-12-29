@@ -206,6 +206,15 @@ func (a *Agent) addHealthAfterRestart(ctx context.Context, res *proto.AgentActio
 	if note := uncheckedNote(h, err); note != "" {
 		res.Detail += "\n" + note
 	}
+	regressed, note := describeProbes(h.Probes)
+	if len(regressed) > 0 {
+		res.OK, res.RebootRequired = false, false
+		res.Detail = fmt.Sprintf("After the restart, %d application(s) that answered before the updates do not: %s\n%s",
+			len(regressed), strings.Join(regressed, "; "), res.Detail)
+	}
+	if note != "" {
+		res.Detail += "\n" + note
+	}
 	if h.KernelBefore != "" && h.Kernel != "" && h.Kernel != h.KernelBefore {
 		res.Detail += fmt.Sprintf("\nRunning kernel %s (was %s).", h.Kernel, h.KernelBefore)
 	}

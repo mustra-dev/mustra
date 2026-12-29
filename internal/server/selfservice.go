@@ -59,6 +59,7 @@ func (s *Server) handleSelfService(ctx context.Context, agentID string, req prot
 		// Branding goes out even when the state itself failed: a device not
 		// in inventory yet should still see its organisation's window.
 		s.selfServiceBrandingReply(ctx, &reply, req.BrandingVersion)
+		s.selfServiceHelpReply(ctx, agentID, &reply)
 		return reply
 	case "install":
 		return s.selfServiceInstall(ctx, agentID, req)

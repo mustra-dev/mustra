@@ -13,6 +13,7 @@ Work support tickets and alerts with the endpoint they are about in front of you
 - **ServiceNow**: a business rule or flow in ServiceNow calls mustra's API when a ticket is opened or changes (below). mustra never polls ServiceNow.
 - **The Guide**: **Send to triage** on any open Guide item. An item that links to an endpoint's page is attached to that endpoint. Sending it again opens the same item.
 - **An anomaly**: **Send to triage** on an endpoint's anomaly under **Performance → Anomalies**, in the same way.
+- **Self Service**: somebody writes what is wrong under **Get help** in the Self Service window on their computer (see [Self Service](self-service.md#get-help)). The item is attached to that endpoint and says which account sent it. Anyone who can open the window can write anything there, so check before you act on what it asks.
 - **By hand**: **Triage → New item**, with the endpoint's hostname or serial number if you know it.
 - **Any script**: `POST /api/triage/items` with an API token holding `alerts.triage` (see the API reference).
 
@@ -37,12 +38,12 @@ The item page shows what was reported, and **The endpoint now**: online state, P
 
 ## Fix this endpoint, then the others
 
-1. Under **Fix this endpoint**, choose a playbook, an action package or a software package, then **Run on this endpoint**. It runs on the item's endpoint and nowhere else, as you, through the same checks as Deploy and Playbooks. A playbook runs only if its own targeting already includes the endpoint: naming the endpoint narrows a playbook's targets, never widens them. A patch or an Enforce policy runs as a playbook step. If an approval policy covers it, it waits for approval like any other run.
+1. Under **Fix this endpoint**, choose a playbook, an action package, a software package, **Install pending patches** or an Enforce policy, then **Run on this endpoint**. It runs on the item's endpoint and nowhere else, as you, through the same checks as Deploy and Playbooks. A playbook runs only if its own targeting already includes the endpoint: naming the endpoint narrows a playbook's targets, never widens them. For patches (**Manage patches**, `patches.manage`), tick the updates and choose whether the endpoint may restart; your patch lists and the endpoint's maintenance window still apply. An Enforce policy has to be in enforce mode and target the endpoint already. If an approval policy covers it, it waits for approval like any other run.
 2. Its outcome comes from the run itself. Once it shows **succeeded**, **Apply to similar endpoints** appears.
-3. Choose the fix and a computer group or a saved query, then **Show the endpoints**. The list leaves out the item's own endpoint and any endpoint outside your management rights or the module's action group.
+3. Choose the fix and a computer group or a saved query, then **Show the endpoints**. The list leaves out the item's own endpoint and any endpoint outside your management rights or the module's action group. For an Enforce policy it also leaves out endpoints the policy does not target. **What runs on each** says what will be done.
 4. **Ask for approval on these**. Nothing runs yet: the request waits under **Access → Approvals** (and the `/approve` page) for somebody else with **Decide approvals** (`approvals.decide`). You cannot approve your own request, and it expires after eight hours.
 
-The request names the endpoints you saw. If the group is deleted or changes while it waits, the approved run still reaches exactly those endpoints and no others. A group already deleted cannot be chosen.
+The request names the endpoints you saw. If the group changed between looking and asking, nothing is filed and you are asked to look again. If the group is deleted or changes while it waits, the approved run still reaches exactly those endpoints and no others. A group already deleted cannot be chosen.
 
 ## Close the loop with ServiceNow
 
@@ -95,5 +96,6 @@ mustra reads the state's label first (Resolved, Closed, Closed Complete, Cancele
 
 ## Good to know
 
-- The queue accepts items from other parts of mustra by source; Self Service does not file help requests yet.
+- The queue accepts items from other parts of mustra by source.
+- The audit log and approval requests call a Self Service item "Self Service request from" its endpoint, and leave out what the person wrote.
 - Removing an endpoint from inventory does not delete its items; the item says the endpoint is gone and you can attach another.

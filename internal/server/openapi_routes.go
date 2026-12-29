@@ -683,6 +683,10 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/patches/lists":                     {Resp: listPatchListsResponse{}, Errors: []int{500}},
 	"POST /api/patches/lists":                    {Body: createPatchListRequest{}, Resp: store.PatchList{}, Errors: []int{400, 500}},
 	"DELETE /api/patches/lists/{id}":             {Status: 204, Errors: []int{404, 500}},
+	"GET /api/patches/probes":                    {Resp: listPatchProbesResponse{}, Errors: []int{500}},
+	"POST /api/patches/probes":                   {Body: savePatchProbeRequest{}, Resp: store.PatchProbe{}, Errors: []int{400, 409, 500}},
+	"PUT /api/patches/probes/{id}":               {Body: savePatchProbeRequest{}, Resp: store.PatchProbe{}, Errors: []int{400, 404, 409, 500}},
+	"DELETE /api/patches/probes/{id}":            {Status: 204, Errors: []int{404, 500}},
 	"POST /api/patches/rescan":                   {Body: patchRescanRequest{}, BodyOptional: true, Resp: patchRescanResponse{}, Errors: []int{400, 500}},
 	"GET /api/patches/schedules":                 {Resp: listPatchSchedulesResponse{}, Errors: []int{500}},
 	"POST /api/patches/schedules":                {Body: createPatchScheduleRequest{}, Resp: store.PatchSchedule{}, Errors: []int{400, 403, 500}},
@@ -746,7 +750,7 @@ var routeDocs = map[string]routeDoc{
 
 	// query
 	"POST /api/query":            {Body: startQueryRequest{}, BodyOptional: true, Resp: startQueryResponse{}, Errors: []int{400, 403, 500}},
-	"GET /api/query/{id}/stream": {Content: "text/event-stream", Errors: []int{404, 500}},
+	"GET /api/query/{id}/stream": {Query: []queryParam{{Name: "changes", Desc: "1: each message holds only the results that arrived since the one before, and `from`, how many came before them (0 starts over)"}}, Content: "text/event-stream", Errors: []int{404, 500}},
 
 	// recorder-events
 	"GET /api/recorder-events": {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, {Name: "kind", Desc: "only events of this kind"}, {Name: "limit", Type: "integer", Desc: "at most this many"}, {Name: "matched", Desc: "any value: only events that matched a rule"}, {Name: "q", Desc: "search text"}}, Resp: listRecorderEventsResponse{}, Errors: []int{500}},
@@ -811,6 +815,8 @@ var routeDocs = map[string]routeDoc{
 	// selfservice
 	"GET /api/selfservice/branding":           {Resp: selfServiceBrandingResponse{}},
 	"PUT /api/selfservice/branding":           {Body: proto.SelfServiceBranding{}, Resp: selfServiceBrandingResponse{}, Errors: []int{400, 500}},
+	"GET /api/selfservice/help":               {Resp: selfServiceHelpSettings{}, Errors: []int{500}},
+	"PUT /api/selfservice/help":               {Body: selfServiceHelpSettings{}, Resp: selfServiceHelpSettings{}, Errors: []int{400, 500}},
 	"GET /api/selfservice/categories":         {Resp: selfServiceCategoriesResponse{}, Errors: []int{500}},
 	"POST /api/selfservice/categories":        {Body: selfServiceCategoryRequest{}, Resp: store.SelfServiceCategory{}, Status: 201, Errors: []int{400, 409, 500}},
 	"PUT /api/selfservice/categories/order":   {Body: selfServiceCategoryOrderRequest{}, Resp: selfServiceCategoriesResponse{}, Errors: []int{400, 409, 500}},

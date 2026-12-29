@@ -150,7 +150,7 @@ func (s *Server) syncTriageResolution(ctx context.Context, it store.TriageItem, 
 		s.logger.Warn("triage: could not record the ServiceNow result", "item", it.ID, "error", e)
 	}
 	s.triageNote(ctx, it.ID, "sync", who, body, map[string]any{"state": state})
-	s.audit(ctx, auditEvent{Action: "triage.servicenow", Actor: who, Target: it.Title, AgentID: it.AgentID, Outcome: outcome,
+	s.audit(ctx, auditEvent{Action: "triage.servicenow", Actor: who, Target: triageItemLabel(it), AgentID: it.AgentID, Outcome: outcome,
 		Severity: map[bool]string{true: "warning", false: "info"}[err != nil],
 		Detail:   map[string]any{"item": it.ID, "ticket": firstNonEmpty(it.ExternalNumber, it.ExternalRef), "error": errText}})
 	return state, errText

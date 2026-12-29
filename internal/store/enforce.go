@@ -53,6 +53,9 @@ type EnforcePolicy struct {
 	UpdatedAt    time.Time       `json:"updated_at"`
 	UpdatedBy    string          `json:"updated_by"`
 	LastRunAt    *time.Time      `json:"last_run_at,omitempty"`
+	// Quarantine is the response to a policy that keeps failing on an
+	// endpoint. Off unless somebody turned it on.
+	Quarantine EnforceQuarantine `json:"quarantine"`
 }
 
 type EnforceResult struct {
@@ -73,14 +76,18 @@ type EnforceResult struct {
 
 const enforcePolicyColumns = `p.id, p.name, p.description, p.os, coalesce(p.group_id,''),
        coalesce(g.name,''), p.group_deleted, p.mode, p.enabled, p.settings, p.created_at, p.created_by,
-       p.updated_at, p.updated_by, p.last_run_at, p.kind, p.config`
+       p.updated_at, p.updated_by, p.last_run_at, p.kind, p.config,
+       p.quarantine_enabled, p.quarantine_after, p.quarantine_per_hour, p.quarantine_by,
+       p.quarantine_stopped_at, p.quarantine_stopped_reason`
 
 func scanEnforcePolicy(scan func(dest ...any) error) (EnforcePolicy, error) {
 	var p EnforcePolicy
 	var settings, config []byte
 	err := scan(&p.ID, &p.Name, &p.Description, &p.OS, &p.GroupID, &p.GroupName,
 		&p.GroupDeleted, &p.Mode, &p.Enabled, &settings, &p.CreatedAt, &p.CreatedBy,
-		&p.UpdatedAt, &p.UpdatedBy, &p.LastRunAt, &p.Kind, &config)
+		&p.UpdatedAt, &p.UpdatedBy, &p.LastRunAt, &p.Kind, &config,
+		&p.Quarantine.Enabled, &p.Quarantine.AfterFailures, &p.Quarantine.MaxPerHour, &p.Quarantine.SetBy,
+		&p.Quarantine.StoppedAt, &p.Quarantine.StoppedReason)
 	if len(config) == 0 {
 		config = []byte("{}")
 	}
@@ -147,18 +154,24 @@ func (s *Store) UpsertEnforcePolicy(ctx context.Context, p EnforcePolicy) error 
 	if len(settings) == 0 {
 		settings = []byte("[]")
 	}
+	q := p.Quarantine.withDefaults()
 	_, err := s.pool.Exec(ctx, `
-INSERT INTO enforce_policies (id, name, description, os, group_id, mode, enabled, settings, created_by, updated_by, kind, config)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11)
+INSERT INTO enforce_policies (id, name, description, os, group_id, mode, enabled, settings, created_by, updated_by, kind, config,
+  quarantine_enabled, quarantine_after, quarantine_per_hour, quarantine_by, quarantine_stopped_at, quarantine_stopped_reason)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name, description = EXCLUDED.description, os = EXCLUDED.os,
   group_id = EXCLUDED.group_id, mode = EXCLUDED.mode, enabled = EXCLUDED.enabled,
   settings = EXCLUDED.settings, updated_at = now(), updated_by = EXCLUDED.updated_by,
   kind = EXCLUDED.kind, config = EXCLUDED.config,
+  quarantine_enabled = EXCLUDED.quarantine_enabled, quarantine_after = EXCLUDED.quarantine_after,
+  quarantine_per_hour = EXCLUDED.quarantine_per_hour, quarantine_by = EXCLUDED.quarantine_by,
+  quarantine_stopped_at = EXCLUDED.quarantine_stopped_at, quarantine_stopped_reason = EXCLUDED.quarantine_stopped_reason,
   -- Saving targeting is a person choosing it, which is the only thing that
   -- may clear the orphan flag.
   group_deleted = false`,
-		p.ID, p.Name, p.Description, p.OS, group, p.Mode, p.Enabled, settings, p.UpdatedBy, p.Kind, config)
+		p.ID, p.Name, p.Description, p.OS, group, p.Mode, p.Enabled, settings, p.UpdatedBy, p.Kind, config,
+		q.Enabled, q.AfterFailures, q.MaxPerHour, q.SetBy, q.StoppedAt, q.StoppedReason)
 	if err != nil {
 		return fmt.Errorf("upsert enforce policy: %w", err)
 	}
@@ -277,6 +290,11 @@ ORDER BY CASE r.state WHEN 'failing' THEN 0 WHEN 'failed' THEN 1 WHEN 'drifted' 
 // rules have changed underneath it, is a claim about something that is no
 // longer being checked.
 func (s *Store) ClearEnforceResultsForPolicy(ctx context.Context, policyID string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM enforce_results WHERE policy_id = $1`, policyID)
+	if _, err := s.pool.Exec(ctx, `DELETE FROM enforce_results WHERE policy_id = $1`, policyID); err != nil {
+		return err
+	}
+	// The failures that led to a quarantine are gone with them, so new
+	// ones are news. The rows stay: they count toward the hourly limit.
+	_, err := s.pool.Exec(ctx, `UPDATE enforce_quarantines SET cleared_at = now() WHERE policy_id = $1 AND cleared_at IS NULL`, policyID)
 	return err
 }

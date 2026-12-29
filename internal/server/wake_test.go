@@ -204,3 +204,52 @@ func TestPlanWakeReadiness(t *testing.T) {
 		}
 	}
 }
+
+func nicVia(gateways []proto.GatewayInfo, name, mac string, addrs ...string) proto.NetworkInterfaceInfo {
+	n := nic(name, mac, addrs...)
+	n.Gateways = gateways
+	return n
+}
+
+// Two places that both use 192.168.1.0/24 behind 192.168.1.1 are told apart
+// by the router's MAC address.
+func TestPlanWakePrefersTheSameRouter(t *testing.T) {
+	now := time.Now()
+	via := func(addr, mac string) []proto.GatewayInfo { return []proto.GatewayInfo{{Address: addr, MAC: mac}} }
+	home, office := via("192.168.1.1", "3C-37-86-00-00-01"), via("192.168.1.1", "3c:37:86:00:00:02")
+	ep := func(id, site string, ago int, gw []proto.GatewayInfo) wakeEndpoint {
+		return wakeEP(id, site, true, now.Add(-time.Duration(ago)*time.Minute), nicVia(gw, "eth0", "aa:00:00:00:00:0"+string(rune('0'+ago)), "192.168.1.3"+string(rune('0'+ago))+"/24"))
+	}
+	plan := func(gw []proto.GatewayInfo, site string, relays ...wakeEndpoint) string {
+		t.Helper()
+		target := wakeEP("target", site, false, now.Add(-time.Hour), nicVia(gw, "eth0", "3c:52:82:1a:4e:07", "192.168.1.17/24"))
+		p := planWake([]wakeEndpoint{target}, append([]wakeEndpoint{target}, relays...), nil, nil)[0]
+		var out []string
+		for _, c := range p.Candidates {
+			out = append(out, strings.TrimSuffix(c.AgentID+":"+c.Gateway, ":"))
+		}
+		return strings.Join(out, " ")
+	}
+	relays := []wakeEndpoint{ep("elsewhere", "", 0, office), ep("oldagent", "", 1, nil), ep("nomac", "", 2, via("192.168.1.1", "")), ep("here", "", 3, home)}
+	if got := plan(home, "", relays...); got != "here:same oldagent nomac elsewhere:different" {
+		t.Errorf("no site set: %s", got)
+	}
+	// A target whose agent reports no gateway is ranked as before.
+	if got := plan(nil, "", relays...); got != "elsewhere oldagent nomac here" {
+		t.Errorf("an older target: %s", got)
+	}
+	// A site an operator set outranks a router that differs, which may have
+	// been replaced since; the same router outranks the site.
+	if got := plan(home, "hq", ep("a", "", 0, nil), ep("b", "hq", 1, office), ep("c", "", 2, home)); got != "c:same b:different a" {
+		t.Errorf("with a site: %s", got)
+	}
+	// Two routers of one place, and one router with several addresses.
+	if got := plan(home, "", ep("a", "", 0, via("192.168.1.2", "3c:37:86:00:00:09")), ep("b", "", 1, via("fe80::1", "3c:37:86:00:00:01"))); got != "b:same a" {
+		t.Errorf("other addresses: %s", got)
+	}
+	// A virtual router's MAC address is the same at every place that uses it.
+	vrrp := via("192.168.1.1", "00:00:5e:00:01:01")
+	if got := plan(vrrp, "", ep("a", "", 0, vrrp), ep("b", "", 1, home)); got != "a b" {
+		t.Errorf("a virtual router: %s", got)
+	}
+}

@@ -135,6 +135,19 @@
       </div>
     </div>
 
+    <div class="module-section" id="section-help" hidden>
+      <div class="panel">
+        <div class="panel-header"><h2>Help requests</h2><span class="scan-status" id="help-status" role="status"></span></div>
+        <p class="hint">
+          The Self Service window can offer <strong>Get help</strong>: a short form that files an item in the
+          <a href="/triage">triage queue</a>, attached to the endpoint it came from. It sends what the person writes and their
+          account name, and nothing else about them. Anyone who can open the window can write anything in it, so read it as
+          you would mail from a stranger. Endpoints need agent 1.10.0.
+        </p>
+        <div class="checks"><label><input type="checkbox" id="help-enabled" disabled> Offer “Get help” on every endpoint</label></div>
+      </div>
+    </div>
+
     <div class="module-section" id="section-appearance" hidden>
       <div class="ss-appear">
         <div class="panel">
@@ -252,6 +265,7 @@ document.addEventListener("mustra:user", (e) => {
     { hash: "items", label: "Offered Packages" },
     { hash: "categories", label: "Categories" },
     { hash: "requests", label: "Requests" },
+    { hash: "help", label: "Help Requests" },
     { hash: "appearance", label: "Appearance" },
   ]);
   renderPageHead("catalog-page-head", "/software", { title: "Self Service",
@@ -264,6 +278,31 @@ document.addEventListener("mustra:user", (e) => {
   loadItems();
   loadRequests();
   loadAppearance();
+  loadHelpSetting();
+});
+
+// "Get help" in the window, on or off for the whole fleet.
+const helpBox = document.getElementById("help-enabled"), helpStatus = document.getElementById("help-status");
+async function loadHelpSetting() {
+  const resp = await fetch("/api/selfservice/help");
+  if (!resp.ok) { helpStatus.textContent = "could not load this setting"; return; }
+  helpBox.checked = (await resp.json()).enabled;
+  helpBox.disabled = false;
+  postHelpPreview();
+}
+// The Appearance preview shows the menu entry only when endpoints do.
+function postHelpPreview() {
+  if (helpBox.disabled) return;
+  document.getElementById("ss-frame").contentWindow.postMessage({ type: "mustra-help", enabled: helpBox.checked }, location.origin);
+}
+helpBox.addEventListener("change", async () => {
+  helpBox.disabled = true;
+  helpStatus.textContent = "saving…";
+  const resp = await fetch("/api/selfservice/help", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: helpBox.checked }) });
+  helpStatus.textContent = resp.ok ? "saved; endpoints pick it up when the window is next opened" : (await resp.text()).trim();
+  if (!resp.ok) helpBox.checked = !helpBox.checked;
+  helpBox.disabled = false;
+  postHelpPreview();
 });
 
 async function loadGroups() {
@@ -930,6 +969,7 @@ window.addEventListener("message", (ev) => {
   if (ev.origin !== location.origin || !ev.data || ev.data.type !== "mustra-preview-ready") return;
   ssChanged();
   ssPostCategories();
+  postHelpPreview();
 });
 
 async function ssSave(b) {

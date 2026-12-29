@@ -62,6 +62,11 @@ func (a *Agent) startYaraScan(ctx context.Context, job *proto.YaraScanJob) proto
 	if _, err := compileYaraJob(*job); err != nil {
 		return proto.AgentCommandResult{Error: err.Error()}
 	}
+	for _, p := range job.Paths {
+		if err := proto.CheckEvidencePattern(p, runtime.GOOS == "windows"); err != nil && yaraPathIsOurs(p) {
+			return proto.AgentCommandResult{Error: err.Error()}
+		}
+	}
 	a.yara.mu.Lock()
 	defer a.yara.mu.Unlock()
 	if a.yara.running != "" {
@@ -205,12 +210,28 @@ func yaraLimitsFor(job proto.YaraScanJob) yaraLimits {
 	return l
 }
 
+// yaraPathIsOurs is false for a path written for the other kind of system: a
+// scan of a mixed group carries both, and the ones that are not this
+// endpoint's match nothing here.
+func yaraPathIsOurs(p string) bool {
+	return proto.IsWindowsPath(p) == (runtime.GOOS == "windows")
+}
+
 // expandYaraPath turns one requested path into the roots to visit: a
-// glob's matches, or the path itself.
-func expandYaraPath(p string) []string {
+// glob's matches, or the path itself. A pattern with ** is searched by walk
+// and means what it does in evidence paths; its matches are files.
+func expandYaraPath(p string, walk *evidenceWalk) []string {
 	p = strings.TrimSpace(p)
 	if p == "" {
 		return nil
+	}
+	if proto.RecursiveEvidencePattern(p, runtime.GOOS == "windows") {
+		if !yaraPathIsOurs(p) {
+			return nil
+		}
+		// An error is a start folder that is not there, or a cancelled scan.
+		files, _ := walk.find(p)
+		return files
 	}
 	if strings.ContainsAny(p, "*?[") {
 		m, err := filepath.Glob(p)
@@ -228,12 +249,37 @@ func scanYara(ctx context.Context, job proto.YaraScanJob, rules []compiledYaraRu
 	var excludePrefixes []string
 	for _, x := range job.Exclude {
 		if strings.ContainsAny(x, `/\`) {
-			excludePrefixes = append(excludePrefixes, filepath.Clean(x))
+			x = filepath.Clean(x)
+			excludePrefixes = append(excludePrefixes, x)
+			// A search for ** reports paths with links resolved, like
+			// /private/var for /var on a Mac.
+			if real, err := filepath.EvalSymlinks(x); err == nil && real != x {
+				excludePrefixes = append(excludePrefixes, real)
+			}
 		} else if x != "" {
 			excludeNames[x] = true
 		}
 	}
+	excluded := func(path, name string) bool {
+		if excludeNames[name] {
+			return true
+		}
+		for _, list := range [][]string{excludePrefixes, yaraSkipPrefixes} {
+			for _, p := range list {
+				if path == p || strings.HasPrefix(path, p+string(filepath.Separator)) {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	seen := map[string]bool{}
+	walk := newEvidenceWalk(ctx, lim.maxFiles, "")
+	// Nothing is written while scanning, so there is no folder to avoid.
+	walk.staging, walk.deadline = "", lim.deadline
+	otherMount := walk.skipMount
+	walk.skipMount = func(path string) bool { return excluded(path, filepath.Base(path)) || otherMount(path) }
+	defer func() { report.Truncated = report.Truncated || walk.truncated }()
 	stop := func() bool {
 		if ctx.Err() != nil {
 			report.Cancelled = true
@@ -246,7 +292,7 @@ func scanYara(ctx context.Context, job proto.YaraScanJob, rules []compiledYaraRu
 		return false
 	}
 	for _, requested := range job.Paths {
-		for _, root := range expandYaraPath(requested) {
+		for _, root := range expandYaraPath(requested, walk) {
 			if stop() {
 				return
 			}
@@ -277,13 +323,8 @@ func scanYara(ctx context.Context, job proto.YaraScanJob, rules []compiledYaraRu
 					if path == root {
 						return nil
 					}
-					if excludeNames[d.Name()] {
+					if excluded(path, d.Name()) {
 						return filepath.SkipDir
-					}
-					for _, p := range append(excludePrefixes, yaraSkipPrefixes...) {
-						if path == p || strings.HasPrefix(path, p+string(filepath.Separator)) {
-							return filepath.SkipDir
-						}
 					}
 					return nil
 				}

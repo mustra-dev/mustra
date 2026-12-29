@@ -128,6 +128,14 @@ type AgentSettings struct {
 	// RecursiveGlobs says evidence collection understands ** in a pattern.
 	// Reported, never applied.
 	RecursiveGlobs bool `json:"recursive_globs,omitempty"`
+	// YaraLevel is what the agent's YARA scans understand: 2 is the xor,
+	// base64 and base64wide string modifiers and ** in scan paths. Agents
+	// before that report nothing. Reported, never applied.
+	YaraLevel int `json:"yara_level,omitempty"`
+	// ProtectsBroker says the endpoint refuses to be quarantined when it
+	// runs mustra's message broker, which would cut every other endpoint
+	// off. Reported, never applied.
+	ProtectsBroker bool `json:"protects_broker,omitempty"`
 }
 
 // QueryKind enumerates the fixed set of safe, canned queries/sensors
@@ -363,6 +371,9 @@ const (
 	// and is enrolled for them (HotpatchStatus). Published on Windows only;
 	// servers before it refuse the unknown kind and drop it.
 	SensorHotpatch SensorKind = "hotpatch"
+	// SensorStability is how many programs crashed and how many services
+	// were restarted in the last 24 hours (StabilityInfo).
+	SensorStability SensorKind = "stability"
 )
 
 // What a container's update check concluded. Only ContainerUpToDate says
@@ -597,6 +608,46 @@ type NetworkInterfaceInfo struct {
 	// interface's IPv6 networks. The server asks no other agent to: older
 	// ones relay on IPv4 only.
 	WakeRelayIPv6 bool `json:"wake_relay_ipv6,omitempty"`
+	// Gateways are the routers this interface's default routes go through.
+	// Empty when it has none, and from agents that do not report them.
+	Gateways []GatewayInfo `json:"gateways,omitempty"`
+}
+
+// GatewayInfo is one default gateway. MAC is what the endpoint's neighbour
+// table held for it, empty when it held nothing: nothing is sent to ask.
+type GatewayInfo struct {
+	Address string `json:"address"`
+	MAC     string `json:"mac,omitempty"`
+}
+
+// StabilityInfo counts the last 24 hours, to the hour. A count that is
+// missing was not available on this endpoint, and its reason says why: it
+// is not zero.
+type StabilityInfo struct {
+	Crashes *int `json:"crashes,omitempty"`
+	// CrashesHours is how many hours the count covers without a gap: fewer
+	// than 24 until the agent has watched for a day.
+	CrashesHours int `json:"crashes_hours,omitempty"`
+	// CrashesCapped is true when more was logged than the agent reads at
+	// once, so there were at least this many.
+	CrashesCapped      bool             `json:"crashes_capped,omitempty"`
+	CrashSource        string           `json:"crash_source,omitempty"`
+	CrashesUnavailable string           `json:"crashes_unavailable,omitempty"`
+	CrashPrograms      []StabilityCount `json:"crash_programs,omitempty"`
+
+	ServiceRestarts     *int             `json:"service_restarts,omitempty"`
+	RestartsHours       int              `json:"restarts_hours,omitempty"`
+	RestartsCapped      bool             `json:"restarts_capped,omitempty"`
+	RestartSource       string           `json:"restart_source,omitempty"`
+	RestartsUnavailable string           `json:"restarts_unavailable,omitempty"`
+	RestartedServices   []StabilityCount `json:"restarted_services,omitempty"`
+}
+
+// StabilityCount is one program or service, by name only, of the ten with
+// the most.
+type StabilityCount struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
 }
 
 // LoggedInUser is one active login session.
@@ -795,6 +846,8 @@ type AgentCommand struct {
 	// MacOSViaMDM tells a Mac agent that the server hands macOS updates to
 	// an MDM after this job, so a skipped one is not left to the user.
 	MacOSViaMDM bool `json:"macos_via_mdm,omitempty"`
+	// Probes are the applications "apply_patches" checks before and after.
+	Probes []PatchProbe `json:"probes,omitempty"`
 	// IncludeDrivers lets "apply_patches" install Windows driver updates;
 	// FeatureTarget lets it install the one feature update that moves
 	// Windows to that version ("24H2"). Both are set only for what a patch
@@ -1180,6 +1233,8 @@ type AgentActionResult struct {
 	// re-applied it at boot. Older servers ignore it and close the action
 	// from OK alone.
 	Quarantine *QuarantineReport `json:"quarantine,omitempty"`
+	// Help is a request typed into the Self Service window (help_request.go).
+	Help *HelpRequest `json:"help,omitempty"`
 }
 
 // Network quarantine (host isolation).
@@ -1271,6 +1326,9 @@ type PatchHealth struct {
 	// AgentConnected is whether the agent had its broker connection when
 	// the check ran.
 	AgentConnected bool `json:"agent_connected"`
+	// Probes are the application probes sent with the job. An agent before
+	// 1.10.0 does not run them and leaves this out.
+	Probes []PatchProbeResult `json:"probes,omitempty"`
 }
 
 // UnitRegression is one service a patch job left worse than it found it.
@@ -1469,6 +1527,9 @@ type EnforceResult struct {
 	// success: "what did that command actually print on my domain
 	// controller" is not a question to answer by running it again.
 	Output string `json:"output,omitempty"`
+	// Unverified marks a "failed" whose re-check could not tell whether the
+	// setting is right. Agents before 1.10.0 never set it.
+	Unverified bool `json:"unverified,omitempty"`
 }
 
 // Real-time file events: a change reported as it happens.
@@ -1765,6 +1826,10 @@ type SelfServiceReply struct {
 	// monitoring is on and which apps the browser extension measures
 	// (saas.go). An older server never sets it, which the agent reads as off.
 	SaaS *SaaSConfig `json:"saas,omitempty"`
+
+	// Help is set on a state reply. An older server never sets it, which
+	// the agent reads as "no help form".
+	Help *SelfServiceHelp `json:"help,omitempty"`
 }
 
 // PatchListQuery is sent by an agent to the server (request/reply, agent as

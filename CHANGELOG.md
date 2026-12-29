@@ -4,6 +4,67 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.15.0 — 2026-12-29
+
+Server 1.15.0 and agents 1.10.0. Each item below says what an older agent does, so update agents when it
+suits you. `nats.conf` does not change. The server updates its database itself on start.
+
+### Added
+- **Get help in the Self Service window.** People write what is wrong and it becomes an item in the triage
+  queue, attached to their endpoint. It sends what they wrote and their account name, and the form says so.
+  A request written offline is sent later, once. The window shows whether it was received and how it is
+  going. On by default; turn it off under Deploy → Self Service → Help requests. Needs agent 1.10.0; older
+  agents do not show the form.
+- **Application probes for patch jobs.** Name a web address or a port, for groups or single endpoints, under
+  Patch → Application Probes. The endpoint checks it before and after a patch job, and again after the
+  restart. An app that worked before and does not now marks the job degraded, stops its restart and holds
+  the rest of the run. Needs agent 1.10.0; jobs on older agents say "not checked".
+- **Install patches or run an Enforce policy straight from a triage item**, on its endpoint and then, with
+  approval, on similar ones. The item lists exactly which endpoints and what will run on each. If the group
+  changes after you looked, you are asked to look again.
+- **Quarantine as the response to an Enforce policy** that keeps failing on an endpoint. Off until you turn
+  it on, for policies in enforce mode only. It never acts on an unknown result, stops itself with a Guide
+  item at its hourly limit, and leaves release to a person. Turning it on, and saving a policy that has it
+  on, needs *Quarantine endpoints*; approval policies apply. Needs agent 1.10.0 on the endpoint.
+- **Program crashes and service restarts** are counted on every endpoint, by name, for the last 24 hours
+  (agent 1.10.0). See them on the endpoint page's **Stability** tab, use them in groups, and let Anomalies
+  say when an endpoint has far more than its own normal. An endpoint that cannot count them, such as a
+  container, says so and is never shown as zero.
+- **The default gateway** of each network interface, IPv4 and IPv6, is on the endpoint page's Network tab,
+  with the router's MAC address where the endpoint already knows it (agent 1.10.0).
+- **Wake-on-LAN tells places apart** that use the same private addresses: it prefers a relay behind the
+  same router as the sleeping endpoint, by the router's MAC address. Both endpoints need agent 1.10.0;
+  otherwise relays are chosen as before.
+- **`**` in YARA scan paths** searches folders to any depth, as in evidence paths: `/var/www/**/*.php`
+  (agent 1.10.0).
+- **The `xor`, `base64` and `base64wide` modifiers in YARA rules**, with key ranges and custom alphabets
+  (agent 1.10.0 to scan with them).
+- **Discover has its own access module.** Action groups and approval policies can now treat network surveys
+  apart from deployments. Until you make a rule for Discover, your rules for Deploy keep covering surveys.
+- **Replacing a Windows computer with a Mac, or back, finds more of its software.** What no package detects
+  is matched by name and vendor, and marked so you can check it before installing.
+- **The API reference describes deployment jobs, deployment previews, benchmark checks and the dashboard
+  list field by field**, and groups the administration routes.
+
+### Changed
+- **An endpoint that runs the NATS broker refuses quarantine**, also by hand: isolating it would cut off
+  every other endpoint. It recognises the broker by a loopback address or one of its own. Needs agent
+  1.10.0.
+- `POST /api/enforce/policies/{id}/run` accepts `agent_ids` to run on some of the policy's endpoints. A
+  body that is not valid JSON, or an empty list, is now refused; before, it was ignored.
+- A YARA scan of an endpoint whose agent is too old for some of its rules or paths runs the rest, and
+  **Recent scans** says what was left out. Before, one rule the agent did not know made it refuse the scan.
+- YARA scans on macOS run in the background state, with the lowest CPU priority and throttled disk use
+  (agent 1.10.0).
+- **Live queries send far less to the browser.** The console gets each endpoint's answer once instead of
+  every answer again with each update; an installed-apps query over 5,000 endpoints sent about 1.4 GB. The
+  Home table stops at about 20,000 rows and says so. API clients can ask for the same with `?changes=1`.
+
+### Fixed
+- In a YARA rule, `@a[1]` for a string that is both `ascii` and `wide` is now the first match in the file.
+  It was the first `ascii` match, even when a `wide` one came before it.
+- An answer that arrived just as a live query's page connected could stay missing until the next one came.
+
 ## 1.14.0 — 2026-12-29
 
 Server 1.14.0; agents stay on 1.9.0, and no agent update is needed. The server updates its database

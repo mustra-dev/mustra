@@ -142,6 +142,18 @@
         </div>
         <div id="p-mode-warning"></div>
 
+        <h3 class="u-fs-12 u-tt-upper u-ls-006em u-c-text-muted u-m-18-0-10">If it keeps failing</h3>
+        <div id="p-q-stopped" hidden></div>
+        <div class="u-d-flex u-gap-14 u-fw-wrap u-fs-12_5 u-mb-12">
+          <label class="u-d-flex u-ai-center u-gap-6"><input type="checkbox" id="p-q-enabled" aria-describedby="p-q-hint"> Quarantine the endpoint</label>
+        </div>
+        <div class="form-grid" id="p-q-fields" hidden>
+          <div class="field"><label for="p-q-after">After this many failed fixes in a row</label><select id="p-q-after">
+            <option value="1">1</option><option value="2">2</option><option value="3" selected>3</option></select></div>
+          <div class="field"><label for="p-q-max">Endpoints an hour, at most</label><input id="p-q-max" type="number" min="1" max="100" value="5"></div>
+        </div>
+        <p class="hint" id="p-q-hint"></p>
+
         <div id="p-kind-form" hidden></div>
         <h3 class="u-fs-12 u-tt-upper u-ls-006em u-c-text-muted u-m-18-0-10" id="p-settings-title">Settings</h3>
         <div id="p-settings"></div>
@@ -213,6 +225,7 @@ let groups = [];
 let editing = null;      // the policy being edited, or null for a new one
 let draftSettings = [];  // the editor's working copy
 let canManage = false;
+let canQuarantine = false;
 let maxAttempts = 3;
 let openRollouts = {};   // policy id -> its running or halted rollout
 
@@ -256,6 +269,7 @@ const TEMPLATES = [
 
 document.addEventListener("mustra:user", (e) => {
   canManage = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("deploy.manage")));
+  canQuarantine = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("threats.quarantine")));
   initModuleSections([
     { hash: "standing", label: "Standing" },
     { hash: "policies", label: "Policies" },
@@ -341,6 +355,12 @@ function targetLabel(p) {
   return p.os ? `${where} · ${escapeHtml(osLabel(p.os))}` : where;
 }
 
+function quarantineNote(p) {
+  const q = p.quarantine || {};
+  if (q.enabled) return `<div class="u-fs-meta u-c-text-muted">quarantines after ${escapeHtml(q.after_failures)} failed</div>`;
+  return q.stopped_at ? `<div class="u-fs-meta u-c-off u-fwt-600">quarantine turned itself off</div>` : "";
+}
+
 function renderPolicies() {
   const body = document.getElementById("enf-policies-body");
   if (policies.length === 0) {
@@ -351,7 +371,7 @@ function renderPolicies() {
     <tr${p.enabled ? "" : ' class="u-op-055"'}>
       <td><b>${escapeHtml(p.name)}</b>${p.enabled ? "" : " <span class=\"state-pill state-unknown\">disabled</span>"}
         ${p.description ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(p.description)}</div>` : ""}</td>
-      <td>${modePill(p.mode)}${rolloutNote(p)}</td>
+      <td>${modePill(p.mode)}${rolloutNote(p)}${quarantineNote(p)}</td>
       <td>${targetLabel(p)}</td>
       <td>${escapeHtml(p.setting_count)}</td>
       <td>${escapeHtml(p.compliant)}</td>
@@ -475,6 +495,7 @@ function wireEditor() {
   document.getElementById("p-save").addEventListener("click", savePolicy);
   document.getElementById("p-cancel").addEventListener("click", resetEditor);
   document.getElementById("p-mode").addEventListener("change", syncModeWarning);
+  document.getElementById("p-q-enabled").addEventListener("change", syncQuarantine);
   if (!canManage) {
     document.querySelectorAll("#section-policies input, #section-policies select, #section-policies textarea, #p-save, #p-add-setting")
       .forEach(el => { el.disabled = true; });
@@ -491,6 +512,32 @@ function syncModeWarning() {
        changing anything.</div>`
     : `<div class="scope-note">In report mode nothing is ever changed: settings are checked and their state recorded.
        This is where a policy should live until you have read what it found.</div>`;
+  syncQuarantine();
+}
+
+// Loads a policy's quarantine setting into the editor, or empties it.
+function setQuarantine(q) {
+  q = q || {};
+  document.getElementById("p-q-enabled").checked = !!q.enabled;
+  document.getElementById("p-q-after").value = String(q.after_failures || 3);
+  document.getElementById("p-q-max").value = q.max_per_hour || 5;
+  const stopped = document.getElementById("p-q-stopped");
+  stopped.hidden = !q.stopped_at || !!q.enabled;
+  stopped.innerHTML = stopped.hidden ? "" : `<div class="scope-note warn">This turned itself off ${escapeHtml(fmtAgo(q.stopped_at))}: ${escapeHtml(q.stopped_reason)}.
+    Check whether the policy is right before turning it back on. Endpoints it isolated stay isolated until somebody releases them.</div>`;
+}
+
+function syncQuarantine() {
+  const box = document.getElementById("p-q-enabled");
+  const enforcing = document.getElementById("p-mode").value === "enforce";
+  // Somebody without the permission may still turn it off.
+  box.disabled = !canManage || (!box.checked && (!enforcing || !canQuarantine));
+  document.getElementById("p-q-fields").hidden = !box.checked || !enforcing;
+  document.getElementById("p-q-hint").textContent = !enforcing
+    ? "Only a policy in enforce mode can quarantine endpoints."
+    : !canQuarantine
+      ? "This needs the Quarantine endpoints permission (threats.quarantine). A policy with it on can be changed only by somebody who has it."
+      : "Cuts an endpoint off the network, except for mustra, when a setting's fix keeps failing there. Results that are unknown never count. It acts as whoever saved the policy last, waits for approval where a policy asks for it, turns itself off when one endpoint more than the hourly number fails, and needs agent 1.10.0. Releasing an endpoint is always up to a person.";
 }
 
 function renderSettings() {
@@ -554,6 +601,7 @@ async function editPolicy(id) {
   document.getElementById("p-group").value = p.group_id || "";
   document.getElementById("p-mode").value = p.mode;
   document.getElementById("p-enabled").checked = !!p.enabled;
+  setQuarantine(p.quarantine);
   draftSettings = Array.isArray(p.settings) ? p.settings : JSON.parse(p.settings || "[]");
   draftKind = p.kind || "";
   draftConfig = draftKind ? (typeof p.config === "string" ? JSON.parse(p.config || "{}") : (p.config || {})) : null;
@@ -573,6 +621,7 @@ function resetEditor() {
   document.getElementById("p-group").value = "";
   document.getElementById("p-mode").value = "report";
   document.getElementById("p-enabled").checked = true;
+  setQuarantine(null);
   draftKind = ""; draftConfig = null;
   document.getElementById("p-kind").value = "";
   syncModeWarning();
@@ -593,7 +642,15 @@ async function savePolicy() {
     settings: draftSettings,
     kind: draftKind,
     config: draftConfig || {},
+    quarantine: {
+      enabled: document.getElementById("p-q-enabled").checked && document.getElementById("p-mode").value === "enforce",
+      after_failures: Number(document.getElementById("p-q-after").value),
+      max_per_hour: Number(document.getElementById("p-q-max").value),
+    },
   };
+  const target = document.getElementById("p-group");
+  if (body.quarantine.enabled && !(editing && editing.quarantine && editing.quarantine.enabled) &&
+      !confirm(`Let "${body.name}" quarantine endpoints by itself?\n\nTargets: ${target.selectedOptions[0].textContent}\nAfter ${body.quarantine.after_failures} failed fix(es) in a row an endpoint is cut off the network until somebody releases it, up to ${body.quarantine.max_per_hour} endpoint(s) an hour. Endpoints mustra has already given up on count from the next pass.`)) return;
   status.textContent = "saving…";
   try {
     const resp = await fetch("/api/enforce/policies", {

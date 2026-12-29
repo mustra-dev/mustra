@@ -1,0 +1,37 @@
+{
+  "notes": "Lists what the system logged about crashed programs in the last 24 hours, one line each: program names only. It does not keep a position between runs or count service restarts, as the built-in sensor does.",
+  "commands": {
+    "linux": "# Standalone example: Lists what the system logged about crashed programs in the last 24 hours, one line each: program names only. It does not keep a position between runs or count service restarts, as the built-in sensor does.\njournalctl -q --no-pager -o json --output-fields=COREDUMP_COMM MESSAGE_ID=fc2e22bc6ee647b6b90729ab34a250b1 --since=-24h |\n  sed -n 's/.*\"COREDUMP_COMM\":\"\\([^\"]*\\)\".*/\\1/p'\n",
+    "darwin": "# Standalone example: Lists what the system logged about crashed programs in the last 24 hours, one line each: program names only. It does not keep a position between runs or count service restarts, as the built-in sensor does.\nfind /Library/Logs/DiagnosticReports /Users/*/Library/Logs/DiagnosticReports -name '*.ips' -mtime -1 -exec head -n 1 {} \\; 2>/dev/null |\n  sed -n '/\"bug_type\":\"309\"/s/.*\"app_name\":\"\\([^\"]*\\)\".*/\\1/p'\n",
+    "windows": "# Standalone example: Lists what the system logged about crashed programs in the last 24 hours, one line each: program names only. It does not keep a position between runs or count service restarts, as the built-in sensor does.\nGet-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error'; Id = 1000; StartTime = (Get-Date).AddDays(-1) } -MaxEvents 500 -ErrorAction SilentlyContinue |\n  ForEach-Object { $_.Properties[0].Value }\n"
+  },
+  "interval_seconds": 900,
+  "timeout_seconds": 30,
+  "enabled": false,
+  "fields": [
+    {
+      "name": "value",
+      "type": "string"
+    }
+  ],
+  "platforms": {
+    "linux": {
+      "language": "shell",
+      "output": {
+        "format": "text"
+      }
+    },
+    "darwin": {
+      "language": "shell",
+      "output": {
+        "format": "text"
+      }
+    },
+    "windows": {
+      "language": "powershell",
+      "output": {
+        "format": "text"
+      }
+    }
+  }
+}

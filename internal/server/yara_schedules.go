@@ -306,6 +306,15 @@ func (s *Server) fireYaraSchedule(ctx context.Context, y store.YaraSchedule, now
 	if res.Failed > 0 {
 		out += fmt.Sprintf(" · %d refused or did not answer", res.Failed)
 	}
+	partial := 0
+	for _, sc := range res.Scans {
+		if sc.LeftOut != "" {
+			partial++
+		}
+	}
+	if partial > 0 {
+		out += fmt.Sprintf(" · %d without the rules or paths that need agent %s", partial, yaraLevel2Agent)
+	}
 	return out + skipped, nil
 }
 

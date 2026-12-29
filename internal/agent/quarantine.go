@@ -245,6 +245,9 @@ func (a *Agent) applyQuarantine(ctx context.Context, be quarantineBackend, spec 
 		return
 	}
 	plan, err := a.buildQuarantinePlan(ctx, be, allow, prev)
+	if err == nil {
+		err = brokerIsHere(plan.Brokers, ownAddresses())
+	}
 	if err != nil {
 		fail(err.Error())
 		return
@@ -426,6 +429,19 @@ func (a *Agent) buildQuarantinePlan(ctx context.Context, be quarantineBackend, a
 		resolvers = parseAddrs(prev.Resolvers)
 	}
 	return quarantinePlan{Brokers: brokers, Resolvers: resolvers, Allow: allow}.normalize(), nil
+}
+
+// brokerIsHere refuses a quarantine on the machine the broker runs on: its
+// own connection would survive over loopback, and be verified, while every
+// other endpoint was cut off from mustra.
+func brokerIsHere(brokers []netip.AddrPort, own map[string]bool) error {
+	for _, b := range brokers {
+		ip := b.Addr().Unmap().WithZone("")
+		if ip.IsLoopback() || ip.IsUnspecified() || own[ip.String()] {
+			return fmt.Errorf("this endpoint reaches mustra's message broker at its own address %s, so it runs the broker (or a proxy to it) and isolating it could cut every endpoint off from mustra; nothing was changed", ip)
+		}
+	}
+	return nil
 }
 
 // brokerHostPorts lists the broker URLs the agent may connect to: its

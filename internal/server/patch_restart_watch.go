@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -261,7 +262,7 @@ func (s *Server) reportPatchHealthFailure(ctx context.Context, agentID, hostname
 	}
 	title := hostname + " did not come back healthy after patching"
 	if status == "degraded" {
-		title = "Patching broke services on " + hostname
+		title = "Patching broke services or applications on " + hostname
 	}
 	body := detail
 	reason := fmt.Sprintf("Held back: %s failed its check after patching in this run, so these updates were not rolled to more endpoints. %s",
@@ -290,9 +291,11 @@ func (s *Server) reportPatchHealthFailure(ctx context.Context, agentID, hostname
 }
 
 // patchHealthStatus is a patch result's status once its health block is
-// read: an install that left services broken is degraded, not failed.
+// read: an install that left services, or an application a probe checks,
+// broken is degraded, not failed.
 func patchHealthStatus(res proto.AgentActionResult, status string) string {
-	if !res.OK && res.Health != nil && len(res.Health.Regressed) > 0 {
+	if !res.OK && res.Health != nil && (len(res.Health.Regressed) > 0 ||
+		slices.ContainsFunc(res.Health.Probes, func(p proto.PatchProbeResult) bool { return p.State == proto.PatchProbeRegressed })) {
 		return "degraded"
 	}
 	return status

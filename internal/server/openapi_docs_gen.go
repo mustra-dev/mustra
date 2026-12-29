@@ -125,11 +125,13 @@ var typeDocs = map[string]typeDoc{
 			"LogLevel":              "debug | info | warn | error",
 			"NoRemoteCode":          "NoRemoteCode says this endpoint runs in inventory-and-patching mode. Reported, never applied: only a file on the endpoint sets it.",
 			"Profile":               "Profile names the profile these came from, echoed back so drift is judged against the right one.",
+			"ProtectsBroker":        "ProtectsBroker says the endpoint refuses to be quarantined when it runs mustra's message broker, which would cut every other endpoint off. Reported, never applied.",
 			"RandomDelaySeconds":    "RandomDelaySeconds spreads each sensor publish over a random wait up to this long, so a thousand agents sharing an interval do not all report in the same second.",
 			"RecursiveGlobs":        "RecursiveGlobs says evidence collection understands ** in a pattern. Reported, never applied.",
 			"SBOMExclude":           "SBOMRoots are the folders the software component scan searches instead of the platform's own; each endpoint uses the ones written for its system. SBOMExclude are paths or patterns left out in addition to the platform's and the host's own. The single entry \"default\" goes back to the platform's list.",
 			"SBOMIntervalSeconds":   "SBOMIntervalSeconds is how often the component scan runs, 3600 to 2592000; -1 turns scheduled scans off and leaves rescans on request.",
 			"SBOMRoots":             "SBOMRoots are the folders the software component scan searches instead of the platform's own; each endpoint uses the ones written for its system. SBOMExclude are paths or patterns left out in addition to the platform's and the host's own. The single entry \"default\" goes back to the platform's list.",
+			"YaraLevel":             "YaraLevel is what the agent's YARA scans understand: 2 is the xor, base64 and base64wide string modifiers and ** in scan paths. Agents before that report nothing. Reported, never applied.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.AnsiblePlaybook": {
@@ -244,8 +246,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/proto.EnforceResult": {
 		Doc: "EnforceResult is one setting's outcome on one endpoint.\n\nThe states are deliberately more than pass/fail, because \"it was wrong and I fixed it\" and \"it was wrong and I could not fix it\" are the two answers anyone actually wants, and both are invisible in a boolean.",
 		Fields: map[string]string{
-			"Output": "Output of the remediation command, when one ran. Kept even on success: \"what did that command actually print on my domain controller\" is not a question to answer by running it again.",
-			"State":  "compliant | drifted | remediated | failed | unknown",
+			"Output":     "Output of the remediation command, when one ran. Kept even on success: \"what did that command actually print on my domain controller\" is not a question to answer by running it again.",
+			"State":      "compliant | drifted | remediated | failed | unknown",
+			"Unverified": "Unverified marks a \"failed\" whose re-check could not tell whether the setting is right. Agents before 1.10.0 never set it.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/proto.EnforceSetting": {
@@ -876,6 +879,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.completeCustomSensorScriptResponse": {
 		Doc: "completeCustomSensorScriptResponse is what POST /api/sensors/custom/complete answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.complianceCheckSummary": {
+		Doc: "complianceCheckSummary counts the endpoints in each state for one check of one benchmark.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.complianceControl": {
 		Doc: "complianceControl is one control and the evidence for it. State is \"fail\" when a mapped check fails anywhere, \"unknown\" when none fails but one could not be evaluated, \"pass\" when every result passed, and \"untested\" when its checks have not run on any endpoint yet. An exception neither passes nor fails a control.",
 		Fields: map[string]string{
@@ -1042,6 +1048,12 @@ var typeDocs = map[string]typeDoc{
 			"Width":     "Width is 1 (a third), 2 (two thirds) or 3 (full).",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.dashboardSummary": {
+		Doc: "dashboardSummary is one dashboard in the list, without its panels.",
+		Fields: map[string]string{
+			"Editable": "Editable is whether the caller may change it.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.decideApprovalRequest": {
 		Doc: "decideApprovalRequest is the body of POST /api/approvals/{id}/decide.",
 	},
@@ -1096,6 +1108,21 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.deployAutoScanResponse": {
 		Doc: "deployAutoScanResponse is what POST /api/deploy/autoscan answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.deployJobPackageView": {
+		Doc: "deployJobPackageView is one package of a job as the API shows it: the names of its files, never its parameters or credentials.",
+		Fields: map[string]string{
+			"Files":    "Files are the names of the files sent along.",
+			"Identity": "Identity is the account the commands run as, and Username which one when it is a named account.",
+			"Username": "Identity is the account the commands run as, and Username which one when it is a named account.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.deployJobView": {
+		Doc: "deployJobView is one endpoint's part of a run.",
+		Fields: map[string]string{
+			"SilentSeconds": "Stalled is present and true when the job is unfinished and its endpoint has stopped answering, for SilentSeconds so far.",
+			"Stalled":       "Stalled is present and true when the job is unfinished and its endpoint has stopped answering, for SilentSeconds so far.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.deployJobsResponse": {
 		Doc: "deployJobsResponse is what GET /api/deploy/jobs answers.",
 	},
@@ -1128,6 +1155,9 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"RolloutID": "RolloutID is set when the run goes out through a rollout plan: RunID is then its first ring's run, and Started and Failed that ring's.",
 		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.deployPlanView": {
+		Doc: "deployPlanView is what a run would send to one endpoint.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.deployPreviewResponse": {
 		Doc: "deployPreviewResponse is what POST /api/deploy/preview answers: the jobs a run would send, without sending them.",
@@ -1346,8 +1376,17 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.enforcePolicyRequest": {
 		Fields: map[string]string{
-			"Config": "Kind and Config describe a typed policy (internal/enforcekinds); when Kind is set the settings are compiled from Config and whatever arrived in Settings is ignored.",
-			"Kind":   "Kind and Config describe a typed policy (internal/enforcekinds); when Kind is set the settings are compiled from Config and whatever arrived in Settings is ignored.",
+			"Config":     "Kind and Config describe a typed policy (internal/enforcekinds); when Kind is set the settings are compiled from Config and whatever arrived in Settings is ignored.",
+			"Kind":       "Kind and Config describe a typed policy (internal/enforcekinds); when Kind is set the settings are compiled from Config and whatever arrived in Settings is ignored.",
+			"Quarantine": "Quarantine isolates an endpoint on which the policy keeps failing. Left out, the setting stays as it is.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.enforceQuarantineRequest": {
+		Doc: "enforceQuarantineRequest is a policy's quarantine setting as saved.",
+		Fields: map[string]string{
+			"AfterFailures": "AfterFailures is how many fixes of one setting have to fail in a row on an endpoint first, 1 to 3. 0 or left out is 3.",
+			"Enabled":       "Enabled needs the policy in enforce mode, and whoever saves it needs the threats.quarantine permission.",
+			"MaxPerHour":    "MaxPerHour is how many endpoints the policy may quarantine in an hour, 1 to 100; one more turns this off. 0 or left out is 5.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.enrollTokenRow": {
@@ -1617,6 +1656,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listActionGroupsResponse": {
 		Doc: "listActionGroupsResponse is what GET /api/action-groups answers.",
+		Fields: map[string]string{
+			"CoveredBy": "CoveredBy names, for a module with no action group of its own, the module whose action group covers it until it has one.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listAgentDeploymentsResponse": {
 		Doc: "listAgentDeploymentsResponse is what GET /api/deploy/deployments answers.",
@@ -1781,6 +1823,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listPatchPoliciesResponse": {
 		Doc: "listPatchPoliciesResponse is what GET /api/patch-policies answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.listPatchProbesResponse": {
+		Doc: "listPatchProbesResponse is what GET /api/patches/probes answers.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.listPatchSchedulesResponse": {
 		Doc: "listPatchSchedulesResponse is what GET /api/patches/schedules answers.",
@@ -2257,6 +2302,15 @@ var typeDocs = map[string]typeDoc{
 			"Drivers":        "Drivers and FeatureUpdates are how many of the updates the run would install are Windows drivers and Windows feature updates.",
 			"FeatureUpdates": "Drivers and FeatureUpdates are how many of the updates the run would install are Windows drivers and Windows feature updates.",
 			"Only":           "Only lists the pending updates the run would install when the request names only_packages; empty there means nothing to install.",
+			"Updates":        "Updates names what the run would install, when the request names one endpoint.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.patchProbeView": {
+		Doc: "patchProbeView is an entry of what GET /api/patches/probes answers.",
+		Fields: map[string]string{
+			"Endpoints":     "Endpoints is how many endpoints the probe covers now.",
+			"GroupsDeleted": "GroupsDeleted is how many of its groups no longer exist.",
+			"NotSupported":  "NotSupported is how many of them run an agent that does not know probes; their patch jobs say \"not checked\".",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.patchRescanResponse": {
@@ -2707,6 +2761,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.runEnforcePolicyRequest": {
 		Doc: "runEnforcePolicyRequest is the body of POST /api/enforce/policies/{id}/run.",
+		Fields: map[string]string{
+			"AgentIDs": "AgentIDs runs the policy on these endpoints only, as far as it targets them. Left out, it runs on every endpoint it targets.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.runExportResponse": {
 		Doc: "runExportResponse is what POST /api/connect/exports/{id}/run answers.",
@@ -2894,6 +2951,17 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.savePatchPolicyResponse": {
 		Doc: "savePatchPolicyResponse is what POST /api/patch-policies and PUT /api/patch-policies/{id} answer.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.savePatchProbeRequest": {
+		Doc: "savePatchProbeRequest is the body of POST /api/patches/probes and PUT /api/patches/probes/{id}. At least one group or endpoint is required.",
+		Fields: map[string]string{
+			"AllowRemote":  "AllowRemote lets the probe reach another machine. Without it the agent connects only to its own endpoint's addresses.",
+			"Enabled":      "Enabled is true when omitted.",
+			"ExpectStatus": "ExpectStatus is the HTTP status that passes; 0 or omitted is any 2xx.",
+			"ExpectText":   "ExpectText has to appear in the first 1 MiB of the HTTP response.",
+			"Kind":         "Kind is http or tcp.",
+			"Target":       "Target is an http or https URL without credentials, or host:port for tcp, as the endpoint itself reaches it: http://localhost:8080/health.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.saveRemoteConfigRequest": {
 		Doc: "saveRemoteConfigRequest is the body of POST /api/admin/remote.",
 	},
@@ -3015,6 +3083,12 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Icon": "Icon is one of the response's Icons, or empty for none.",
 			"Name": "Name is what the Self Service window shows: at most 40 characters, unique ignoring case, and not \"All\" or \"Other\", which the window uses itself.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.selfServiceHelpSettings": {
+		Doc: "selfServiceHelpSettings is what GET and PUT /api/selfservice/help carry.",
+		Fields: map[string]string{
+			"Enabled": "Enabled offers \"Get help\" in the Self Service window of every endpoint. Off, the form goes and a request already on its way is discarded.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.sendEUNResponse": {
@@ -3390,16 +3464,22 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.triageEndpointBrief": {
 		Doc: "triageEndpointBrief is one endpoint a rollout would reach.",
+		Fields: map[string]string{
+			"Detail": "Detail is what runs there, when that differs per endpoint: the updates a patches fix installs.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.triageFixRequest": {
 		Doc: "triageFixRequest is the body of POST /api/triage/items/{id}/fix.",
 		Fields: map[string]string{
-			"Kind":       "Kind is package (a software or action package, through Deploy) or playbook.",
-			"Operation":  "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
-			"PackageID":  "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
-			"Parameters": "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
-			"PlaybookID": "PlaybookID is the playbook to run.",
-			"RevisionID": "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
+			"Kind":        "Kind is package (a software or action package, through Deploy), playbook, patches or enforce.",
+			"Operation":   "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
+			"PackageID":   "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
+			"Parameters":  "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
+			"Patches":     "Patches narrows a patches fix to these packages or updates; left out, every pending update the patch lists allow is installed. Maintenance windows apply either way.",
+			"PlaybookID":  "PlaybookID is the playbook to run.",
+			"PolicyID":    "PolicyID is the Enforce policy to run. It has to be in enforce mode and to target the endpoint.",
+			"RestartMode": "RestartMode is a patches fix's: none (the default), if_required or always.",
+			"RevisionID":  "PackageID, RevisionID, Operation and Parameters are a package run's, as POST /api/deploy/run takes them. Operation defaults to run for an action package and install for software; RevisionID to the package's published revision.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.triageFixResponse": {
@@ -3417,11 +3497,16 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.triageSimilarPreview": {
 		Doc: "triageSimilarPreview is what POST /api/triage/items/{id}/similar/preview answers: the endpoints a request would name, exactly.",
 		Fields: map[string]string{
-			"Dropped": "Dropped counts members left out because they are outside the caller's management rights or the module's action group.",
+			"Dropped":     "Dropped counts members left out because they are outside the caller's management rights or the module's action group.",
+			"NotTargeted": "NotTargeted counts members left out because the fix's Enforce policy does not apply to them.",
+			"Runs":        "Runs is what the fix does on each endpoint, one line per step.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.triageSimilarRequest": {
 		Doc: "triageSimilarRequest is the body of POST /api/triage/items/{id}/similar and its preview: which fix, and either a computer group or a saved question choosing the endpoints.",
+		Fields: map[string]string{
+			"AgentIDs": "AgentIDs are the endpoints the preview showed. When the group or question matches others by now, the request is refused.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.triageSimilarResponse": {
 		Doc: "triageSimilarResponse is what POST /api/triage/items/{id}/similar answers once the approval request exists.",
@@ -3546,6 +3631,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.wakePlanRelay": {
 		Doc: "wakePlanRelay is a relay in a preview.",
 		Fields: map[string]string{
+			"Gateway":  "Gateway compares the routers the two go through, by MAC address: \"same\", \"different\" (another place that uses the same addresses, or a router replaced since), or left out when it cannot be told.",
 			"SameSite": "SeenMAC is true when this relay has the target's MAC in its own neighbour table; SameSite when it is at the target's site.",
 			"SeenMAC":  "SeenMAC is true when this relay has the target's MAC in its own neighbour table; SameSite when it is at the target's site.",
 		},
@@ -3936,7 +4022,18 @@ var typeDocs = map[string]typeDoc{
 			"GroupDeleted": "GroupDeleted means this policy was targeted at a group that no longer exists. It targets nothing until somebody chooses again — see schema.sql. Without it a blank group_id would read as \"everything\".",
 			"Kind":         "Kind is '' for a hand-written policy or an internal/enforcekinds kind; Config is that kind's form, from which Settings was compiled.",
 			"Mode":         "report | enforce",
+			"Quarantine":   "Quarantine is the response to a policy that keeps failing on an endpoint. Off unless somebody turned it on.",
 			"Settings":     "Kind is '' for a hand-written policy or an internal/enforcekinds kind; Config is that kind's form, from which Settings was compiled.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/store.EnforceQuarantine": {
+		Doc: "EnforceQuarantine is a policy's setting to isolate an endpoint on which it keeps failing.",
+		Fields: map[string]string{
+			"AfterFailures": "AfterFailures is how many fixes of one setting have to fail in a row on an endpoint first, 1 to MaxRemediationAttempts: after that many, mustra stops trying and the count stops with it.",
+			"MaxPerHour":    "MaxPerHour is how many endpoints the policy may quarantine in an hour. One more turns the setting off.",
+			"SetBy":         "SetBy is who saved the policy with this on. The quarantine acts as them, and their permissions are checked again each time.",
+			"StoppedAt":     "StoppedAt and StoppedReason say when and why it turned itself off.",
+			"StoppedReason": "StoppedAt and StoppedReason say when and why it turned itself off.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.EnrollmentToken": {
@@ -4112,6 +4209,16 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.PatchPolicy": {
 		Doc: "PatchPolicy is a patch list (Kind \"allow\") or a block list (Kind \"block\"); see internal/patchpolicy for how the rules resolve.",
+	},
+	"github.com/mustra-dev/mustra/internal/store.PatchProbe": {
+		Doc: "PatchProbe is an application check around patch jobs, on the endpoints it names and those in its groups. It always names at least one: a group deleted since then covers nothing, never every endpoint.",
+		Fields: map[string]string{
+			"AllowRemote":  "AllowRemote lets the probe reach another machine. Without it only the endpoint's own addresses are.",
+			"ExpectStatus": "ExpectStatus is the HTTP status that passes; 0 is any 2xx.",
+			"ExpectText":   "ExpectText has to appear in the first 1 MiB of the HTTP response.",
+			"Kind":         "Kind is http or tcp.",
+			"Target":       "Target is an http or https URL, or host:port for tcp, as the endpoint itself reaches it.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.PatchSchedule": {
 		Doc: "PatchSchedule is one scheduled or recurring patch-deployment job — see schema.sql for the field semantics.",
@@ -4408,9 +4515,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.TriageFix": {
 		Doc: "TriageFix is a fix run from an item on its endpoint.",
 		Fields: map[string]string{
-			"Kind":    "package | playbook",
-			"Outcome": "Outcome is read from the run when the fix is listed: the deploy job's status for a package (queued, running, succeeded, failed, timed_out…), the playbook run's for a playbook (running, succeeded, partial, failed); empty until the run exists.",
-			"State":   "dispatched | parked | skipped",
+			"Kind":    "package | playbook | patches | enforce",
+			"Outcome": "Outcome is read from the run when the fix is listed: the deploy job's status for a package (queued, running, succeeded, failed, timed_out…), the playbook run's for a playbook (running, succeeded, partial, failed), the endpoint's patch job for patches; an Enforce run answers at once. Empty until the run exists.",
+			"State":   "dispatched | parked | skipped; for enforce, succeeded | failed",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.TriageItem": {
@@ -4489,6 +4596,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.YaraScan": {
 		Doc: "YaraScan is one scan on one endpoint.",
 		Fields: map[string]string{
+			"LeftOut":    "LeftOut says which of the rules and paths asked for were not sent because the endpoint's agent is too old for them. Paths and RuleIDs hold only what was sent.",
 			"ScheduleID": "ScheduleID names the schedule that started the scan, if one did.",
 		},
 	},

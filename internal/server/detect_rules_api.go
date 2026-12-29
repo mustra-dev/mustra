@@ -538,9 +538,13 @@ var errNoScanPaths = httpError{http.StatusBadRequest, "name at least one path, d
 func yaraScanPaths(in []string) ([]string, error) {
 	paths := []string{}
 	for _, p := range in {
-		if p = strings.TrimSpace(p); p != "" {
-			paths = append(paths, p)
+		if p = strings.TrimSpace(p); p == "" {
+			continue
 		}
+		if err := proto.CheckEvidencePattern(p, proto.IsWindowsPath(p)); err != nil {
+			return nil, httpError{http.StatusBadRequest, err.Error()}
+		}
+		paths = append(paths, p)
 	}
 	if len(paths) == 0 {
 		return nil, errNoScanPaths

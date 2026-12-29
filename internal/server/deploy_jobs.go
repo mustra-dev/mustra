@@ -423,7 +423,7 @@ type deployRunResponse struct {
 // deployPreviewResponse is what POST /api/deploy/preview answers: the jobs
 // a run would send, without sending them.
 type deployPreviewResponse struct {
-	Plans   []map[string]any    `json:"plans"`
+	Plans   []deployPlanView    `json:"plans"`
 	Skipped []map[string]string `json:"skipped"`
 	Targets int                 `json:"targets"`
 }
@@ -660,18 +660,44 @@ func writeJSONStatus(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
-func redactedDeployJobs(jobs []proto.DeployJob) []map[string]any {
-	out := []map[string]any{}
+
+// deployPlanView is what a run would send to one endpoint.
+type deployPlanView struct {
+	ID       string                 `json:"id"`
+	AgentID  string                 `json:"agent_id"`
+	Packages []deployJobPackageView `json:"packages"`
+}
+
+// deployJobPackageView is one package of a job as the API shows it: the
+// names of its files, never its parameters or credentials.
+type deployJobPackageView struct {
+	Name      string `json:"name"`
+	Revision  string `json:"revision"`
+	Variant   string `json:"variant"`
+	Operation string `json:"operation"`
+	// Files are the names of the files sent along.
+	Files []string `json:"files"`
+	// Identity is the account the commands run as, and Username which one
+	// when it is a named account.
+	Identity    string `json:"identity"`
+	Username    string `json:"username"`
+	SuccessMode string `json:"success_mode"`
+}
+
+func redactedDeployJobs(jobs []proto.DeployJob) []deployPlanView {
+	out := []deployPlanView{}
 	for _, j := range jobs {
-		packages := []map[string]any{}
+		packages := []deployJobPackageView{}
 		for _, p := range j.Packages {
 			files := []string{}
 			for _, f := range p.Files {
 				files = append(files, f.Name)
 			}
-			packages = append(packages, map[string]any{"name": p.Name, "revision": p.RevisionID, "variant": p.Variant.ID, "operation": p.Operation, "files": files, "identity": p.Variant.Actions[p.Operation].Identity, "username": p.Variant.Actions[p.Operation].Username, "success_mode": p.Variant.Actions[p.Operation].SuccessMode})
+			action := p.Variant.Actions[p.Operation]
+			packages = append(packages, deployJobPackageView{Name: p.Name, Revision: p.RevisionID, Variant: p.Variant.ID, Operation: p.Operation, Files: files,
+				Identity: action.Identity, Username: action.Username, SuccessMode: action.SuccessMode})
 		}
-		out = append(out, map[string]any{"id": j.ID, "agent_id": j.AgentID, "packages": packages})
+		out = append(out, deployPlanView{ID: j.ID, AgentID: j.AgentID, Packages: packages})
 	}
 	return out
 }
@@ -854,7 +880,26 @@ func (s *Server) consumeDeployEvent(ctx context.Context, event proto.DeployEvent
 
 // deployJobsResponse is what GET /api/deploy/jobs answers.
 type deployJobsResponse struct {
-	Jobs []map[string]any `json:"jobs"`
+	Jobs []deployJobView `json:"jobs"`
+}
+
+// deployJobView is one endpoint's part of a run.
+type deployJobView struct {
+	ID         string                 `json:"id"`
+	RunID      string                 `json:"run_id"`
+	AgentID    string                 `json:"agent_id"`
+	PackageID  string                 `json:"package_id"`
+	RevisionID string                 `json:"revision_id"`
+	Operation  string                 `json:"operation"`
+	Status     string                 `json:"status"`
+	Detail     string                 `json:"detail"`
+	CreatedAt  time.Time              `json:"created_at"`
+	ExpiresAt  time.Time              `json:"expires_at"`
+	Packages   []deployJobPackageView `json:"packages"`
+	// Stalled is present and true when the job is unfinished and its
+	// endpoint has stopped answering, for SilentSeconds so far.
+	Stalled       bool `json:"stalled,omitempty"`
+	SilentSeconds *int `json:"silent_seconds,omitempty"`
 }
 
 func (s *Server) handleDeployJobs(w http.ResponseWriter, r *http.Request) {
@@ -864,17 +909,18 @@ func (s *Server) handleDeployJobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stale := s.staleAfter()
-	out := []map[string]any{}
+	out := []deployJobView{}
 	for _, record := range records {
 		j := record.Job
-		row := map[string]any{"id": j.ID, "run_id": j.RunID, "agent_id": j.AgentID, "package_id": j.PackageID, "revision_id": j.RevisionID, "operation": j.Operation, "status": record.Status, "detail": record.Detail, "created_at": j.CreatedAt, "expires_at": j.ExpiresAt, "packages": redactedDeployJobs([]proto.DeployJob{j})[0]["packages"]}
+		row := deployJobView{ID: j.ID, RunID: j.RunID, AgentID: j.AgentID, PackageID: j.PackageID, RevisionID: j.RevisionID, Operation: j.Operation,
+			Status: record.Status, Detail: record.Detail, CreatedAt: j.CreatedAt, ExpiresAt: j.ExpiresAt, Packages: redactedDeployJobs([]proto.DeployJob{j})[0].Packages}
 		if silent, stalled := deployJobStalled(record, stale); stalled {
 			// A job whose endpoint has gone quiet is reported as such rather
 			// than left showing "running", which is what an agent update
 			// that killed the agent looked like: the job never finishes, and
 			// nothing said the endpoint had stopped answering.
-			row["stalled"] = true
-			row["silent_seconds"] = int(silent.Seconds())
+			seconds := int(silent.Seconds())
+			row.Stalled, row.SilentSeconds = true, &seconds
 		}
 		out = append(out, row)
 	}

@@ -23,6 +23,7 @@ import (
 var (
 	modwevtapi       = windows.NewLazySystemDLL("wevtapi.dll")
 	procEvtSubscribe = modwevtapi.NewProc("EvtSubscribe")
+	procEvtQuery     = modwevtapi.NewProc("EvtQuery")
 	procEvtNext      = modwevtapi.NewProc("EvtNext")
 	procEvtRender    = modwevtapi.NewProc("EvtRender")
 	procEvtClose     = modwevtapi.NewProc("EvtClose")
@@ -31,6 +32,8 @@ var (
 const (
 	evtSubscribeToFutureEvents = 1
 	evtRenderEventXML          = 1
+	evtQueryChannelPath        = 0x1
+	evtQueryForwardDirection   = 0x100
 	errEvtChannelNotFound      = windows.Errno(15007)
 	errEvtQueryResultStale     = windows.Errno(15011)
 )
@@ -124,6 +127,55 @@ func (s *eventSubscription) drain(max int) ([]winEvent, error) {
 		}
 		for _, h := range handles[:returned] {
 			procEvtClose.Call(h)
+		}
+	}
+}
+
+// queryEvents reads the events already in a channel that match an XPath
+// query, oldest first, up to most. more is true when there were others.
+func queryEvents(ctx context.Context, channel, query string, most int) (out []winEvent, more bool, err error) {
+	if err := modwevtapi.Load(); err != nil {
+		return nil, false, err
+	}
+	ch, err := windows.UTF16PtrFromString(channel)
+	if err != nil {
+		return nil, false, err
+	}
+	q, err := windows.UTF16PtrFromString(query)
+	if err != nil {
+		return nil, false, err
+	}
+	h, _, callErr := procEvtQuery.Call(0, uintptr(unsafe.Pointer(ch)), uintptr(unsafe.Pointer(q)), evtQueryChannelPath|evtQueryForwardDirection)
+	if h == 0 {
+		return nil, false, callErr
+	}
+	defer procEvtClose.Call(h)
+	handles := make([]uintptr, 64)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		var returned uint32
+		r, _, err := procEvtNext.Call(h, uintptr(len(handles)), uintptr(unsafe.Pointer(&handles[0])), 5000, 0,
+			uintptr(unsafe.Pointer(&returned)))
+		if r == 0 {
+			if errors.Is(err, windows.ERROR_NO_MORE_ITEMS) {
+				return out, false, nil
+			}
+			return nil, false, err
+		}
+		for _, e := range handles[:returned] {
+			if len(out) < most {
+				if ev, err := renderEvent(e); err == nil {
+					out = append(out, ev)
+				}
+			} else {
+				more = true
+			}
+			procEvtClose.Call(e)
+		}
+		if more {
+			return out, true, nil
 		}
 	}
 }

@@ -129,3 +129,66 @@ func TestStartYaraScanRefusesBadRules(t *testing.T) {
 		t.Error("nil job accepted")
 	}
 }
+
+func TestScanYaraRecursivePaths(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(yaraTree(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := yaraTree(t)
+	if err := os.Symlink(outside, filepath.Join(dir, "sub", "link")); err != nil {
+		t.Skip(err)
+	}
+	scan := func(job proto.YaraScanJob) (map[string]bool, proto.YaraScanReport) {
+		t.Helper()
+		job.Rules = []proto.YaraRuleSpec{{ID: "r1", Name: "EICAR", Source: yaraTestRule}}
+		rules, err := compileYaraJob(job)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var report proto.YaraScanReport
+		scanYara(context.Background(), job, rules, &report)
+		got := map[string]bool{}
+		for _, m := range report.Matches {
+			got[filepath.ToSlash(strings.TrimPrefix(m.Path, dir))] = true
+		}
+		return got, report
+	}
+	want := func(name string, got map[string]bool, paths ...string) {
+		t.Helper()
+		if len(got) != len(paths) {
+			t.Errorf("%s: got %v, want %v", name, got, paths)
+		}
+		for _, p := range paths {
+			if !got[p] {
+				t.Errorf("%s: %s missing from %v", name, p, got)
+			}
+		}
+	}
+	got, _ := scan(proto.YaraScanJob{Paths: []string{filepath.Join(dir, "**", "*.com")}, Exclude: []string{"skipme"}})
+	want("a name at any depth, not through the link", got, "/sub/eicar.com")
+	got, _ = scan(proto.YaraScanJob{Paths: []string{filepath.Join(dir, "sub", "**")}})
+	want("everything below", got, "/sub/eicar.com", "/sub/deeper/x.txt")
+	got, _ = scan(proto.YaraScanJob{Paths: []string{filepath.Join(dir, "**", "*.com")}, Exclude: []string{filepath.Join(dir, "sub")}})
+	want("excluded by path", got, "/skipme/eicar2.com")
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Skip(err)
+	}
+	got, _ = scan(proto.YaraScanJob{Paths: []string{filepath.Join(alias, "**", "*.com")}, Exclude: []string{filepath.Join(alias, "sub")}})
+	want("excluded by a path that goes through a link", got, "/skipme/eicar2.com")
+	got, report := scan(proto.YaraScanJob{Paths: []string{filepath.Join(dir, "**")}, MaxFiles: 2})
+	if !report.Truncated || report.FilesScanned+report.FilesSkipped > 2 {
+		t.Errorf("file limit: %v %+v", got, report)
+	}
+	got, report = scan(proto.YaraScanJob{Paths: []string{`C:\Users\**\*.exe`, filepath.Join(dir, "nowhere", "**")}})
+	if len(got) != 0 || report.Error != "" || report.Truncated {
+		t.Errorf("another platform's pattern and a missing folder: %v %+v", got, report)
+	}
+	a := &Agent{}
+	res := a.startYaraScan(context.Background(), &proto.YaraScanJob{ScanID: "x", Paths: []string{"/tmp/a**"},
+		Rules: []proto.YaraRuleSpec{{ID: "r", Name: "ok", Source: yaraTestRule}}})
+	if res.OK || !strings.Contains(res.Error, "whole folders") {
+		t.Errorf("a ** within a name: %+v", res)
+	}
+}

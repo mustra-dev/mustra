@@ -128,6 +128,8 @@ jobs:
       - name: Code signing self-test
         run: tools/signing/selftest.sh
       - run: go test ./...
+      - name: Read this machine's own logs and routes
+        run: go test -count=1 -v ./internal/agent -run OnThisMachine
       # go-sensors' macOS leg, folded in here: see runs-on.
       - name: Go sensor execution
         if: runner.os == 'macOS'
@@ -350,6 +352,8 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: go test -count=1 ./internal/agent/... ./cmd/agent/... ./internal/selfservice/... ./internal/updatesig/... ./internal/wol/...
+      - name: Read this machine's own logs and routes
+        run: go test -count=1 -v ./internal/agent -run OnThisMachine
 
   go-sensors:
     # Linux always; Windows for agent changes. The macOS run is a step of

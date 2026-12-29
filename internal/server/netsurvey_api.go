@@ -761,7 +761,7 @@ func (s *Server) cancelNetSurveyRun(ctx context.Context, run store.NetworkSurvey
 // dispatchNetSurvey starts one run per endpoint of the survey. Asked for
 // by a person, it acts with their reach (the route's gate already checked
 // it); started by the schedule, with the reach of whoever created the
-// survey, narrowed by the deploy action group, and not at all once that
+// survey, narrowed by the discover action group, and not at all once that
 // account is gone.
 func (s *Server) dispatchNetSurvey(ctx context.Context, n store.NetworkSurvey, requestedBy string) ([]netSurveyRunView, error) {
 	if !n.Enabled {
@@ -804,7 +804,7 @@ func (s *Server) dispatchNetSurvey(ctx context.Context, n store.NetworkSurvey, r
 		if !ok {
 			return nil, fmt.Errorf("the survey's creator %q can no longer act on endpoints", n.CreatedBy)
 		}
-		kept, dropped, err := s.narrowTargets(pctx, "deploy", targets)
+		kept, dropped, err := s.narrowTargets(pctx, "discover", targets)
 		if err != nil {
 			return nil, err
 		}

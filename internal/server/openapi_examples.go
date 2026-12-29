@@ -901,6 +901,22 @@ var bodyExamples = map[string]string{
 	"POST /api/patches/deploy":           patchDeployExample,
 	"POST /api/patches/deploy/preview":   patchDeployExample,
 	"POST /api/patches/list-assignments": `{"patch_list_id": "plist-3a7e1c9b5d2f48a6b0e4c8d2f6a1b3e5", "target_agent": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"}`,
+	"POST /api/patches/probes": `{
+		"name": "Wiki answers",
+		"kind": "http",
+		"target": "http://localhost:8080/health",
+		"expect_status": 200,
+		"expect_text": "ok",
+		"group_ids": ["<group-id>"]
+	}`,
+	"PUT /api/patches/probes/{id}": `{
+		"name": "Wiki answers",
+		"kind": "http",
+		"target": "http://localhost:8080/health",
+		"expect_status": 200,
+		"expect_text": "ok",
+		"group_ids": ["<group-id>"]
+	}`,
 	"POST /api/patches/lists": `{
 		"name": "Debian internal mirror",
 		"os_family": "apt",

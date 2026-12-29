@@ -47,10 +47,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Check the Self Service category column on a real Windows and macOS desktop (`endpoint-ui-testing`): it was tested in the console's preview frame only, at desktop and narrow widths, in both themes.
 - [ ] Decide whether catalog package names should be unique. Nothing prevents two packages with the same name, which is how four entries called ShareX happened; the causes of that are fixed, but the shape is still possible. Uniqueness is not obviously right — the same application from two vendors is a real case — so this is a decision, not a fix.
 
-## Device replacement
-
-- [ ] Match products to packages across operating systems by vendor and name when replacing a Windows laptop with a Mac (or back): today a package matches only through a variant for the old endpoint's OS.
-
 ## Sensor examples
 
 - [ ] Expand standalone examples to typed schemas and closer built-in parity where useful. Current examples use text records and explicitly document omitted fields, agent state, and integrations; they are not exact collector copies.
@@ -67,10 +63,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] A macOS equivalent. The gap there is smaller — the agent already reaches the console user's session through `osascript`, so notifications are native — but there is no menu-bar item. A real `NSStatusItem` needs Cocoa, so cgo, so a darwin-only build path separate from the `CGO_ENABLED=0` matrix the other five targets are cross-compiled from.
 - [ ] Let the toast carry a deadline countdown that updates in place. Windows supports it, and a restart prompt that silently goes stale is the kind of thing people learn to ignore.
 
-## Scale
-
-- [ ] Stream live-query deltas to the console instead of whole snapshots: an installed-apps query over 5,000 endpoints sends ~1.4 GB of cumulative snapshots to each viewer.
-
 ## Fleet integrations
 
 - [ ] Entra ID / Intune: verified against a simulated Microsoft Graph only; check against a real tenant (paging sizes, throttling 429 + Retry-After, Intune devices without an Entra device ID).
@@ -78,7 +70,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Interactive Slack/Teams buttons that decide in the chat itself (needs a registered app and a signed callback endpoint); today's buttons open /approve.
 - [ ] Verify the Rubrik Security Cloud provider against a live account (it follows Rubrik's documentation and passes against a stand-in server).
 - [ ] ServiceNow CMDB sync (configuration items from endpoints); today ServiceNow receives incidents only.
-- [ ] Request/response schemas in the OpenAPI document; today bodies are described as JSON objects.
 
 ## Hardening
 
@@ -100,9 +91,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## API reference
 
-- [ ] Type the rows still built as maps inside typed responses: fields such as the jobs of `GET /api/deploy/jobs`, the plans of `POST /api/deploy/preview` and the rows of a dashboard panel are `[]map[string]any` or `map[string]any`.
 - [ ] Check the spec against the official OAS 3.2 JSON Schema in CI. validated it by hand (Python `jsonschema` with `schema-base/2026-08-30` and the 3.2 dialect); `TestOpenAPIIsStructurallyValid` covers only the rules it spells out. CI would need the schemas vendored and a draft 2020-12 validator.
-- [ ] Nest the admin tags with OpenAPI 3.2's tag `parent`.
 
 ## Windows
 
@@ -121,7 +110,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Patch health checks
 
 - [ ] Run the service comparison on real Windows and macOS endpoints through a patch job and a restart. Reading and comparing the services was checked on Windows Server 2025 and macOS 27; a job was not.
-- [ ] Optional application probes (an HTTP URL or TCP port per endpoint or group) for apps whose systemd unit stays active while the app is broken.
 
 ## Remediation gallery
 
@@ -129,27 +117,23 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Triage queue
 
-- [ ] Self Service help requests: a "Get help" form in the Self Service window that files a
-  triage item (source `self_service`, already accepted by the queue) for the endpoint it runs
-  on. Needs an agent change, a durable message type and broker ACL; deferred from #89.
-- [ ] Apply to similar endpoints for patches and Enforce runs directly; today they go
-  through a playbook step.
+- [ ] Try "Get help" in the Self Service window on real Windows and macOS desktops, with a signed-in user and at the login screen. It was run on Linux only.
 
 ## Detection rules (YARA and Sigma)
 
 - [ ] YARA process memory scanning; scans read files only.
-- [ ] YARA modules (pe, elf, math, hash), `for` loops, rule references and the `xor`/`base64`
-  modifiers; all refused at import today.
+- [ ] YARA modules (pe, elf, math, hash), `for` loops and rule references; all refused at import
+  today.
 - [ ] Sigma aggregations (`| count()`, `near`), `timeframe` and correlation rules, which need
   state across events; refused at import today.
 - [ ] Sigma logsources by `service` (auditd, sysmon, Windows Security) once the agent collects
   those logs.
-- [ ] Lower a YARA scan's I/O priority on macOS (Linux uses nice and idle I/O, Windows its
-  background mode) and support `**` globs in scan paths.
+- [ ] Measure a YARA scan's background state on a real Mac: it uses the documented per-thread
+  setpriority call, and has only been compiled.
 
 ## Anomalies
 
-- [ ] Crash and service-restart counts as metrics. Agents report no crash events (Windows Error Reporting, systemd-coredump, macOS diagnostic reports) and only the services' state now, not how often they restarted; both need agent collection and a sensor catalog entry.
+- [ ] Check the stability sensor on real machines: Windows (Application Error 1000, Service Control Manager 7031), macOS (.ips reports, `launchctl print`), and a Linux host with and without systemd-coredump. Its parsers were tested on text written from the documented formats, and its Linux restart counts on a real systemd.
 - [ ] Use Telemetry's node_exporter series as a source where it is turned on (load, network, pressure stall), without making anomaly detection depend on it.
 
 ## SaaS Experience
@@ -172,7 +156,6 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Bootstrap token escrow (`SetBootstrapToken`/`GetBootstrapToken`), and with it macOS software updates through this MDM rather than Fleet (`ScheduleOSUpdate`, `AvailableOSUpdates`).
 - [ ] The macOS user channel (`UserAuthenticate` answers 410 today) and per-user profiles.
 - [ ] Test against a real Mac and Apple's real APNs, identity renewal above all: it was all tested with a stand-in Mac (signed requests built from the same libraries) and a local HTTP/2 stand-in for APNs only.
-- [ ] Use the Apple sandbox APNs for development push certificates (`UseDevelopmentAPNS`).
 - [ ] Rotate the MDM CA (issue identities from a new CA while the old one is still trusted).
 
 ## Network surveys (Discover)
@@ -181,7 +164,6 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Test against real hardware: no real PLC, BACnet controller, Profinet device or managed switch has been surveyed yet, only simulators (net-snmp, pymodbus, bacpypes3, cpppo, ippeveprinter); the Profinet frame parser is tested only against a frame built from the specification.
 - [ ] BACnet `ReadProperty` (vendor name, model, firmware) of the devices that answered Who-Is; the first slice has instance and vendor ID only.
 - [ ] Larger vendor tables: ODVA (EtherNet/IP), ASHRAE (BACnet) and PI (Profinet) vendor IDs are named for a handful of vendors; the rest show as numbers.
-- [ ] A separate `discover` access module, so action groups and approval policies can treat surveys apart from deployments (they use `deploy` today).
 - [ ] Allow surveys in inventory-and-patching mode if operators ask for it; the mode refuses them now, like every command not on its list.
 
 ## OS provisioning
@@ -202,10 +184,11 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Check the Group Policy detection on a real domain-joined Windows endpoint. Reading the firewall's state was checked on Windows Server 2025 with no policy; a policy that overrides it was tested with documented values only.
 - [ ] Windows blocks by address only: the addresses it keeps (the broker, resolvers, DHCP servers) stay reachable on every port, not only the broker's port or DNS, and link-local IPv6 (ICMPv6 neighbour discovery) stays open. Block rules override allow rules in Windows Firewall, so per-port exceptions need the block rules split by port as well as address.
 - [x] Quarantine from a finding, a playbook step, and for several endpoints at once.
-- [ ] Quarantine as an Enforce response.
+- [ ] Recognise the broker's own host when agents reach it through another address, such as a public one in front of it. The agent refuses quarantine only when a broker address is loopback or its own.
+
 ## Wake-on-LAN
 
 - [ ] IPv6-only networks where endpoints have only DHCPv6 addresses, which they report as a /128: match them on the on-link prefix from the routing table.
 - [ ] Check the readiness signal against real wired cards on Linux and Windows. macOS was checked on a real Mac; Windows only on a virtual machine, whose card answers unknown.
-- [ ] Use the default gateway, which the network sensor does not report yet, to tell apart identical private networks at different places when no site is set.
+- [ ] Check the reported gateways on real Windows and macOS machines, and add a Windows IPv6 gateway's MAC address, which `arp -a` does not list.
 - [ ] Tested live only on Linux with two agents on one host (packets captured on the wire); relaying from Windows and macOS agents and waking real sleeping hardware are not yet tested.

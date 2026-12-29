@@ -20,7 +20,7 @@ To install the agent on Linux and macOS devices found here, use **Client Managem
 
 ## Identify devices with a network survey
 
-A neighbour table says a device is there, not what it is. A survey asks the devices themselves, using read-only requests: SNMP, IPP for printers, Modbus device identification, BACnet Who-Is, EtherNet/IP List Identity and Profinet DCP Identify. Nothing is ever written to a device. Creating and running surveys needs **Deploy software**; SNMP needs the server's credential encryption key.
+A neighbour table says a device is there, not what it is. A survey asks the devices themselves, using read-only requests: SNMP, IPP for printers, Modbus device identification, BACnet Who-Is, EtherNet/IP List Identity and Profinet DCP Identify. Nothing is ever written to a device. Creating and running surveys needs **Deploy software**, and the endpoints that run them must be inside the **Discover** [action group](access.md), if there is one; SNMP needs the server's credential encryption key.
 
 1. Under **Network surveys**, choose **New survey**.
 2. Pick one or more endpoints that sit on the network you want to look at, and enter the subnets, one per line (for example `192.168.10.0/24`, at most a /22 each). Each subnet must be a network the endpoint is directly attached to; tick **Allow subnets the endpoints are not directly attached to** only when you mean to probe across a router.

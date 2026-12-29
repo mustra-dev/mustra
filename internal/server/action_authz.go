@@ -189,6 +189,7 @@ func (s *Server) modulePolicyExists(ctx context.Context, module string) (bool, e
 	if err != nil {
 		return false, err
 	}
+	module = policyModule(policies, module)
 	for _, p := range policies {
 		if p.Enabled && p.Module == module {
 			return true, nil

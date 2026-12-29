@@ -440,6 +440,7 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 		// up without polling.
 		runID, actionID := cmd.RunID, cmd.ActionID
 		names, selective := cmd.Patches, cmd.Selective
+		probes := cmd.Probes
 		rebootMode, rebootWarn := cmd.RebootMode, cmd.RebootWarnMinutes
 		opts := patchApplyOptions{ViaMDM: cmd.MacOSViaMDM, IncludeDrivers: cmd.IncludeDrivers, FeatureTarget: cmd.FeatureTarget}
 		go func() {
@@ -472,6 +473,7 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 			}
 			// And what it must not break: checked again once it is done.
 			baseline := a.patchHealthBaseline(actx)
+			baseline.Probes = probesBefore(actx, probes, runPatchProbe, sleepCtx)
 			res, err := applyPatches(actx, a.nc, a.agentID, names, opts, progress)
 			for _, u := range res.PrepareForUser {
 				go a.prepareMacOSUpdate(context.WithoutCancel(ctx), runID, actionID, u)
@@ -563,6 +565,13 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 			// before the job must still run after it (patch_health.go).
 			health := &proto.PatchHealth{KernelBefore: baseline.Kernel, Unchecked: baseline.Unchecked}
 			degraded := ""
+			if len(baseline.Probes) > 0 {
+				why := "nothing was installed"
+				if timedOut {
+					why = "the job ran out of time"
+				}
+				health.Probes = probesUnchecked(baseline.Probes, why)
+			}
 			if !timedOut && len(targeted) > 0 {
 				var herr error
 				health, herr = a.checkPatchHealth(ctx, baseline, true)
@@ -576,6 +585,17 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 				if note := uncheckedNote(health, herr); note != "" {
 					out = note + "\n" + out
 				}
+			}
+			regressed, probeNote := describeProbes(health.Probes)
+			if len(regressed) > 0 {
+				broken := fmt.Sprintf("%d application(s) stopped answering after the updates: %s", len(regressed), strings.Join(regressed, "; "))
+				if degraded != "" {
+					broken = degraded + "\n" + broken
+				}
+				degraded = broken
+			}
+			if probeNote != "" {
+				out = probeNote + "\n" + out
 			}
 			health.KernelUpdates = kernelUpdates(targeted, pending)
 			if degraded != "" {
@@ -607,7 +627,7 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 			blocked := ""
 			switch {
 			case degraded != "":
-				blocked = "services stopped working after the updates; look at them before restarting."
+				blocked = "services or applications stopped working after the updates; look at them before restarting."
 			case err != nil || timedOut:
 				blocked = "the updates did not finish cleanly."
 			}

@@ -15,6 +15,8 @@ type winEvent struct {
 	Record int64
 	At     time.Time
 	Data   map[string]string
+	// Values are all of them in order, for events whose data has no names.
+	Values []string
 }
 
 // parseEventXML reads the System and EventData parts of a rendered event.
@@ -40,8 +42,10 @@ func parseEventXML(s string) (winEvent, error) {
 	ev := winEvent{ID: x.System.EventID, Record: x.System.EventRecordID, Data: map[string]string{}}
 	ev.At, _ = time.Parse(time.RFC3339Nano, x.System.TimeCreated.SystemTime)
 	for _, d := range x.EventData.Data {
+		v := strings.TrimSpace(d.Value)
+		ev.Values = append(ev.Values, v)
 		if d.Name != "" {
-			ev.Data[d.Name] = strings.TrimSpace(d.Value)
+			ev.Data[d.Name] = v
 		}
 	}
 	return ev, nil

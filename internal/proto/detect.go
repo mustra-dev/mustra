@@ -26,7 +26,8 @@ type YaraScanJob struct {
 	ScanID string         `json:"scan_id"`
 	Rules  []YaraRuleSpec `json:"rules"`
 	// Paths are files, directories (walked recursively) or glob patterns
-	// (filepath.Match syntax, no **).
+	// (filepath.Match syntax). From YaraLevel 2, ** stands for any number of
+	// folders, as in evidence paths; an older agent reads it as *.
 	Paths []string `json:"paths"`
 	// Exclude names directories never entered: a bare name matches at any
 	// depth, a path matches by prefix.

@@ -15,6 +15,7 @@ var allSensorKinds = []proto.SensorKind{
 	proto.SensorHardware, proto.SensorPrivileges, proto.SensorNeighbors,
 	proto.SensorCertificates, proto.SensorPerformance, proto.SensorIntegrity,
 	proto.SensorLocalAdmins, proto.SensorSecurityPosture, proto.SensorReveal, proto.SensorHotpatch,
+	proto.SensorStability,
 	"custom_abc", "unknown_kind", "custom_bad.kind",
 }
 
