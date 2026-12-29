@@ -3766,6 +3766,9 @@ CREATE TABLE IF NOT EXISTS wake_targets (
     woke_at    TIMESTAMPTZ,
     PRIMARY KEY (run_id, agent_id)
 );
+-- What the endpoint last said about its network card when it was woken: yes,
+-- no or unknown (internal/server/wake.go), '' on runs from before.
+ALTER TABLE wake_targets ADD COLUMN IF NOT EXISTS wake_ready TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_wake_targets_waiting ON wake_targets (deadline) WHERE status = 'sent';
 CREATE INDEX IF NOT EXISTS idx_wake_targets_agent ON wake_targets (agent_id);
 

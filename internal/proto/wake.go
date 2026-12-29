@@ -9,6 +9,13 @@ package proto
 // relays into several commands; an agent refuses a command over it.
 const WakeMaxTargets = 64
 
+// The values of NetworkInterfaceInfo.WakeOnLAN.
+const (
+	WakeArmed        = "yes"
+	WakeNotArmed     = "no"
+	WakeArmedUnknown = "unknown"
+)
+
 // WakeJob is the payload of the "wake_on_lan" command.
 type WakeJob struct {
 	Targets []WakeTarget `json:"targets"`
@@ -19,10 +26,12 @@ type WakeTarget struct {
 	// MAC is the sleeping machine's network card, as its network sensor
 	// last reported it.
 	MAC string `json:"mac"`
-	// Subnet is the IPv4 network (CIDR) the card was on. The relay sends
-	// only if it has an address in exactly this network, and only to its
-	// broadcast address and 255.255.255.255 out of that interface: a relay
-	// never puts a packet anywhere the server could aim it.
+	// Subnet is the network (CIDR) the card was on. The relay sends only if
+	// it has an address in exactly this network, and only out of that
+	// interface: to the broadcast address and 255.255.255.255 on IPv4, to
+	// all nodes on the link (ff02::1) on IPv6. A relay never puts a packet
+	// anywhere the server could aim it. IPv6 goes only to agents that
+	// report NetworkInterfaceInfo.WakeRelayIPv6.
 	Subnet string `json:"subnet"`
 	// SecureOn is an optional six-byte password some cards require,
 	// written like a MAC.

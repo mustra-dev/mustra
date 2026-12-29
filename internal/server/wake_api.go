@@ -75,6 +75,10 @@ type wakePreviewTarget struct {
 	// ServerFallback is true when no relay is available but the server
 	// would send a directed broadcast itself (Wake-on-LAN settings).
 	ServerFallback bool `json:"server_fallback,omitempty"`
+	// WakeReady is whether the endpoint's network card is set to wake it on
+	// a magic packet, as its agent last reported: yes, no or unknown. "no"
+	// is a warning; the endpoint is woken all the same.
+	WakeReady string `json:"wake_ready"`
 }
 
 // wakePreviewResponse is what POST /api/wake/preview answers.
@@ -283,7 +287,8 @@ func (s *Server) handleWakePreview(w http.ResponseWriter, r *http.Request) {
 	out := wakePreviewResponse{Targets: make([]wakePreviewTarget, 0, len(plan)), ServerFallback: fallback}
 	for _, p := range plan {
 		t := wakePreviewTarget{AgentID: p.AgentID, Hostname: p.Hostname, Status: p.Status, Reason: p.Reason,
-			MACs: nonNilStringSlice(p.MACs), Subnets: nonNilStringSlice(p.Subnets), Relays: []wakePlanRelay{}}
+			MACs: nonNilStringSlice(p.MACs), Subnets: nonNilStringSlice(p.Subnets), Relays: []wakePlanRelay{},
+			WakeReady: firstNonEmptyString(p.WakeReady, proto.WakeArmedUnknown)}
 		for i, c := range p.Candidates {
 			if i == req.RelaysPerTarget {
 				break
@@ -373,7 +378,8 @@ func (s *Server) dispatchWake(ctx context.Context, plan []wakePlanTarget, req wa
 	sentOK := make([]int, len(plan))
 	for i, p := range plan {
 		out[i] = store.WakeTarget{AgentID: p.AgentID, Hostname: p.Hostname, Status: p.Status, Reason: p.Reason,
-			MACs: p.MACs, Subnets: p.Subnets, Relays: []store.WakeRelayUse{}}
+			MACs: p.MACs, Subnets: p.Subnets, Relays: []store.WakeRelayUse{},
+			WakeReady: firstNonEmptyString(p.WakeReady, proto.WakeArmedUnknown)}
 	}
 	// Two rounds: the first asks relays_per_target relays per target; the
 	// second asks as many again for targets with no successful send,

@@ -52,6 +52,16 @@ func (q winQuarantine) ps(ctx context.Context, script string) (string, error) {
 }
 
 func (q winQuarantine) Apply(ctx context.Context, p quarantinePlan, saved *quarantineSaved, persist func() error) error {
+	state, serr := q.state(ctx)
+	if serr != nil {
+		saved.Note = winPolicyUnread(serr.Error())
+	} else {
+		note, err := state.check()
+		if err != nil {
+			return err
+		}
+		saved.Note = note
+	}
 	if len(saved.WinProfiles) == 0 {
 		out, err := q.ps(ctx, winProfileReadScript)
 		if err != nil {
@@ -66,7 +76,7 @@ func (q winQuarantine) Apply(ctx context.Context, p quarantinePlan, saved *quara
 	if err := persist(); err != nil {
 		return err
 	}
-	_, err := q.ps(ctx, windowsQuarantineApplyScript(p))
+	_, err := q.ps(ctx, windowsQuarantineApplyScript(p, state.inUse()))
 	return err
 }
 
@@ -79,14 +89,24 @@ func (q winQuarantine) Release(ctx context.Context, saved quarantineSaved) error
 	return err
 }
 
-// Present checks the group's rules are there and the profiles still block
-// by default; either can be undone by an administrator on the machine.
+// state reads the firewall's profiles, rules and policy.
+func (q winQuarantine) state(ctx context.Context) (winFirewallState, error) {
+	out, err := q.ps(ctx, winFirewallStateScript)
+	if err != nil {
+		return winFirewallState{}, err
+	}
+	return parseWinFirewallState(out)
+}
+
+// Present checks the group's rules are there and take effect, and the
+// profiles in use still block by default; an administrator on the machine or
+// a policy that arrived since can undo either.
 func (q winQuarantine) Present(ctx context.Context) bool {
-	out, err := q.ps(ctx, winPresentScript)
+	s, err := q.state(ctx)
 	if err != nil {
 		return true // the check itself failed: unknown, not missing
 	}
-	return strings.TrimSpace(out) == "present"
+	return s.present()
 }
 
 func (q winQuarantine) Resolvers(ctx context.Context) []netip.Addr {

@@ -70,6 +70,17 @@ type quarantineSaved struct {
 	PFToken string `json:"pf_token,omitempty"`
 	// WinProfiles are the firewall profiles as they were (Windows).
 	WinProfiles []winProfile `json:"win_profiles,omitempty"`
+	// Note is something the operator should know about the last Apply. It
+	// goes into the report, not the store.
+	Note string `json:"-"`
+}
+
+// withNote adds a backend's note to a report's text.
+func (s quarantineSaved) withNote(detail string) string {
+	if s.Note == "" {
+		return detail
+	}
+	return detail + ". " + s.Note
 }
 
 // quarantineState is the record in the agent's store.
@@ -293,7 +304,7 @@ func (a *Agent) applyQuarantine(ctx context.Context, be quarantineBackend, spec 
 	rep.Active = true
 	rep.Kept = plan.kept()
 	a.logger.Warn("network quarantine in place", "backend", be.Name())
-	a.quarantineResult(ctx, runID, actionID, true, "Quarantined: only the control plane, DHCP, DNS and the listed exceptions are reachable", rep)
+	a.quarantineResult(ctx, runID, actionID, true, saved.withNote("Quarantined: only the control plane, DHCP, DNS and the listed exceptions are reachable"), rep)
 }
 
 // releaseQuarantine runs with quarantineMu held. It is idempotent: with no
@@ -599,7 +610,7 @@ func (a *Agent) resumeQuarantine(ctx context.Context) {
 			rep.Active = true
 			rep.Kept = plan.kept()
 			a.logger.Warn("network quarantine re-applied at start", "backend", be.Name())
-			a.setBootReport(st, true, "Quarantine re-applied after the agent restarted", rep)
+			a.setBootReport(st, true, saved.withNote("Quarantine re-applied after the agent restarted"), rep)
 			return
 		}
 	}
@@ -607,7 +618,8 @@ func (a *Agent) resumeQuarantine(ctx context.Context) {
 	// release is what clears it.
 	rep.Active = false
 	a.logger.Error("re-applying the network quarantine at start failed", "error", err)
-	a.setBootReport(st, false, "re-applying the quarantine after a restart failed, so the endpoint may not be isolated: "+err.Error(), rep)
+	a.quarantineLapse = "re-applying the quarantine after a restart failed, so the endpoint may not be isolated: " + err.Error()
+	a.setBootReport(st, false, a.quarantineLapse, rep)
 }
 
 func (a *Agent) setBootReport(st *quarantineState, ok bool, detail string, rep proto.QuarantineReport) {
@@ -662,9 +674,14 @@ func (a *Agent) refreshQuarantine(ctx context.Context) {
 	old := quarantinePlan{Brokers: parseAddrPorts(st.Brokers), Resolvers: parseAddrs(st.Resolvers), Allow: allow}.normalize()
 	present := be.Present(ctx)
 	if plan.equal(old) && present {
+		if a.quarantineLapse != "" {
+			a.quarantineLapse = ""
+			a.quarantineResult(ctx, st.RunID, st.ActionID, true, "The quarantine is in force again",
+				proto.QuarantineReport{Op: "reapply", Backend: be.Name(), Active: true, Kept: plan.kept()})
+		}
 		return
 	}
-	if !present {
+	if !present && a.quarantineLapse == "" {
 		a.logger.Warn("the quarantine rules were removed outside mustra; re-applying them", "backend", be.Name())
 	}
 	saved := st.Saved
@@ -675,19 +692,26 @@ func (a *Agent) refreshQuarantine(ctx context.Context) {
 		// time is enough. Missing rules are an endpoint that is not
 		// isolated, which the console must show.
 		a.logger.Warn("re-applying the quarantine failed", "error", err)
-		if !present {
-			a.quarantineResult(ctx, st.RunID, st.ActionID, false,
-				"the quarantine rules were removed outside mustra, and re-applying them failed, so the endpoint may not be isolated: "+err.Error(),
+		detail := "the quarantine rules were removed outside mustra, and re-applying them failed, so the endpoint may not be isolated: " + err.Error()
+		if errors.Is(err, errFirewallPolicy) {
+			detail = "the quarantine is no longer in force: " + err.Error()
+		}
+		// Once per reason: a policy stays for days, and every report raises
+		// a notification.
+		if !present && detail != a.quarantineLapse {
+			a.quarantineLapse = detail
+			a.quarantineResult(ctx, st.RunID, st.ActionID, false, detail,
 				proto.QuarantineReport{Op: "reapply", Backend: be.Name()})
 		}
 		return
 	}
+	a.quarantineLapse = ""
 	st.Saved = saved
 	st.Brokers, st.Resolvers = planStrings(plan)
 	_ = a.store.saveQuarantine(*st)
 	if !present {
 		a.quarantineResult(ctx, st.RunID, st.ActionID, true,
-			"The quarantine rules were removed outside mustra and have been re-applied",
+			saved.withNote("The quarantine rules were removed outside mustra and have been re-applied"),
 			proto.QuarantineReport{Op: "reapply", Backend: be.Name(), Active: true, Kept: plan.kept()})
 		return
 	}

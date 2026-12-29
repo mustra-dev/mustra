@@ -8,7 +8,8 @@ package agent
 // What a relay will send is deliberately narrow, because a command that
 // sends packets is a command that could be aimed: the destination is never
 // taken from the server. It is the broadcast address of one of this
-// endpoint's own IPv4 networks, plus the limited broadcast out of that
+// endpoint's own IPv4 networks plus the limited broadcast, or for one of its
+// IPv6 networks the all-nodes group of that link, always out of that
 // interface, on the two Wake-on-LAN ports, and the payload is always a
 // magic packet for a unicast MAC. A subnet this endpoint is not on is
 // refused, not routed. Commands are bounded in size and rate.
@@ -37,7 +38,7 @@ const (
 	wakeRateWindow  = time.Minute
 )
 
-// wakeIface is one IPv4 address of an up, non-loopback interface.
+// wakeIface is one address of an up, non-loopback interface.
 type wakeIface struct {
 	Name   string
 	Addr   netip.Addr
@@ -60,7 +61,7 @@ func newWakeRelay() *wakeRelay {
 	return &wakeRelay{ifaces: localWakeIfaces, send: wol.Send, sleep: time.Sleep, now: time.Now}
 }
 
-// localWakeIfaces lists this machine's IPv4 networks on up, non-loopback
+// localWakeIfaces lists this machine's networks on up, non-loopback
 // interfaces, from the standard library so it works on every OS.
 func localWakeIfaces() ([]wakeIface, error) {
 	ifs, err := net.Interfaces()
@@ -82,13 +83,26 @@ func localWakeIfaces() ([]wakeIface, error) {
 				continue
 			}
 			p, ok := ipNetPrefix(ipn)
-			if !ok || !p.Addr().Is4() {
+			if !ok || (!p.Addr().Is4() && (ifc.Flags&net.FlagMulticast == 0 || !wakeIPv6(p))) {
 				continue
 			}
 			out = append(out, wakeIface{Name: ifc.Name, Addr: p.Addr(), Prefix: p.Masked()})
 		}
 	}
 	return out, nil
+}
+
+// wakeIPv6 reports whether p is an IPv6 network two machines can be matched
+// on. Link-local addresses are left out: every link has the same prefix, so
+// sharing it says nothing.
+func wakeIPv6(p netip.Prefix) bool {
+	a := p.Addr()
+	return a.Is6() && !a.Is4In6() && a.IsGlobalUnicast() && p.Bits() > 0 && p.Bits() < 127
+}
+
+func parsePrefix(s string) (netip.Prefix, bool) {
+	p, err := netip.ParsePrefix(s)
+	return p, err == nil
 }
 
 func ipNetPrefix(n *net.IPNet) (netip.Prefix, bool) {
@@ -168,8 +182,8 @@ func (w *wakeRelay) run(ctx context.Context, job *proto.WakeJob) proto.AgentComm
 			continue
 		}
 		want, err := netip.ParsePrefix(t.Subnet)
-		if err != nil || !want.Addr().Is4() {
-			res.Targets[i].Error = fmt.Sprintf("%q is not an IPv4 network", t.Subnet)
+		if err != nil || (!want.Addr().Is4() && !wakeIPv6(want)) {
+			res.Targets[i].Error = fmt.Sprintf("%q is not a network a relay can send to", t.Subnet)
 			continue
 		}
 		want = want.Masked()
@@ -191,10 +205,14 @@ func (w *wakeRelay) run(ctx context.Context, job *proto.WakeJob) proto.AgentComm
 			continue
 		}
 		dsts := []netip.Addr{}
-		if b, ok := wol.DirectedBroadcast(want); ok {
-			dsts = append(dsts, b)
+		if want.Addr().Is4() {
+			if b, ok := wol.DirectedBroadcast(want); ok {
+				dsts = append(dsts, b)
+			}
+			dsts = append(dsts, wol.Limited)
+		} else {
+			dsts = append(dsts, wol.AllNodes.WithZone(ifc.Name))
 		}
-		dsts = append(dsts, wol.Limited)
 		plan = append(plan, planned{i: i, ifc: ifc, dsts: dsts, packet: packet})
 	}
 	errs := map[int]error{}

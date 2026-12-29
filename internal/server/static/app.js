@@ -2103,6 +2103,12 @@ function wakeReason(r) { r = String(r || ""); return escapeHtml(r.charAt(0).toUp
 function wakeHostCell(t) {
   return `<td><a href="/endpoint/${encodeURIComponent(t.agent_id)}">${escapeHtml(t.hostname || t.agent_id)}</a></td>`;
 }
+// wakeNotReady warns that the endpoint's agent said its network card is not
+// set to wake it. "unknown" says nothing: many cards cannot be asked.
+function wakeNotReady(t) {
+  if (t.wake_ready !== "no" || t.status === "already_online" || t.status === "woke") return "";
+  return `<div class="wake-warning">Its network card was not set to wake it when it last reported, so this may not work. <a href="/help#wake-on-lan">How to turn it on</a></div>`;
+}
 function wakePreviewDetail(t) {
   if (t.status === "ready") {
     const relays = (t.relays || []).map(r => `<b>${escapeHtml(r.hostname || r.agent_id)}</b>${r.seen_mac ? " (has seen it on the network)" : r.same_site ? " (same site)" : ""}`).join(", ");
@@ -2131,7 +2137,7 @@ function renderWakeResults(wrap, body, res, opts) {
       <span>requested by ${escapeHtml(res.run.requested_by || "?")} ${escapeHtml(fmtAgo(res.run.created_at))}</span></div>
     <div class="table-scroll table-scroll-y wake-table"><table class="table-compact">
       <thead><tr><th>Endpoint</th><th>Outcome</th><th>Detail</th></tr></thead>
-      <tbody>${ts.map(t => `<tr>${wakeHostCell(t)}<td>${wakePill(t.status)}</td><td class="wake-detail">${wakeResultDetail(t)}</td></tr>`).join("")}</tbody>
+      <tbody>${ts.map(t => `<tr>${wakeHostCell(t)}<td>${wakePill(t.status)}</td><td class="wake-detail">${wakeResultDetail(t)}${/* safe-html: fixed text */ wakeNotReady(t)}</td></tr>`).join("")}</tbody>
     </table></div>
     <p class="modal-note">${waiting ? `Waiting for ${escapeHtml(waiting)} endpoint(s) to check in. This updates by itself, and each endpoint's page shows its last wake.` : "Finished."}</p>
     <div class="modal-actions u-d-flex u-gap-8 u-mt-16"><button class="tiny" id="wake-close" type="button">Close</button></div>`;
@@ -2169,13 +2175,15 @@ function openWakeDialog(opts) {
       const ts = data.targets || [];
       const n = s => ts.filter(t => t.status === s).length;
       const wakeable = ts.filter(t => t.status === "ready" || t.server_fallback).length;
+      const notReady = ts.filter(t => (t.status === "ready" || t.server_fallback) && t.wake_ready === "no").length;
       body.innerHTML = `
         <div class="wake-summary"><span><b>${escapeHtml(wakeable)}</b> can be woken</span>
           <span><b>${escapeHtml(n("no_relay") - ts.filter(t => t.server_fallback).length)}</b> cannot</span>
-          <span><b>${escapeHtml(n("already_online"))}</b> already online</span></div>
+          <span><b>${escapeHtml(n("already_online"))}</b> already online</span>${notReady ? `
+          <span><b>${escapeHtml(notReady)}</b> not set to wake</span>` : ""}</div>
         <div class="table-scroll table-scroll-y wake-table"><table class="table-compact">
           <thead><tr><th>Endpoint</th><th>Status</th><th>How</th></tr></thead>
-          <tbody>${ts.map(t => `<tr>${wakeHostCell(t)}<td>${wakePill(t.server_fallback ? "ready" : t.status)}</td><td class="wake-detail">${wakePreviewDetail(t)}</td></tr>`).join("") || '<tr><td colspan="3" class="empty">no endpoints</td></tr>'}</tbody>
+          <tbody>${ts.map(t => `<tr>${wakeHostCell(t)}<td>${wakePill(t.server_fallback ? "ready" : t.status)}</td><td class="wake-detail">${wakePreviewDetail(t)}${/* safe-html: fixed text */ wakeNotReady(t)}</td></tr>`).join("") || '<tr><td colspan="3" class="empty">no endpoints</td></tr>'}</tbody>
         </table></div>
         <div class="wake-opts">
           <label>Relays per endpoint<select id="wake-relays">${[1, 2, 3, 5].map(v => `<option value="${escapeHtml(v)}"${v === relays ? " selected" : ""}>${escapeHtml(v)}</option>`).join("")}</select></label>
