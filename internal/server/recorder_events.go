@@ -44,7 +44,7 @@ func (s *Server) consumeRecorderEvents(ctx context.Context) (jetstream.ConsumeCo
 			return
 		}
 		batch.AgentID = id
-		if err := s.handleRecorderEvents(ctx, batch); err != nil {
+		if err := s.handleRecorderEvents(ctx, messageID(msg), batch); err != nil {
 			s.retryOrTerm(msg, "recorder events", err)
 			return
 		}
@@ -74,9 +74,10 @@ func recorderFields(ev proto.RecorderEvent) map[string]string {
 	return f
 }
 
-func (s *Server) handleRecorderEvents(ctx context.Context, batch proto.RecorderBatch) error {
+func (s *Server) handleRecorderEvents(ctx context.Context, message string, batch proto.RecorderBatch) error {
 	rows := make([]store.RecorderEvent, 0, len(batch.Events)+1)
 	perKind := map[string]int{}
+	var found eventHits
 	for _, ev := range batch.Events {
 		if ev.Kind == "" {
 			continue
@@ -88,18 +89,18 @@ func (s *Server) handleRecorderEvents(ctx context.Context, batch proto.RecorderB
 			Process: ev.Process, Username: ev.User, Op: ev.Op, Summary: ev.Summary, Fields: fields,
 			Source: batch.Sources[ev.Kind],
 		}
-		if hit := s.matchSignals(ctx, batch.AgentID, ev.Kind, fields, ev.Summary, max(ev.Count, 1), ev.At); hit != "" {
+		if hit := s.matchSignals(ctx, &found, batch.AgentID, ev.Kind, fields, ev.Summary, max(ev.Count, 1), ev.At); hit != "" {
 			row.MatchedSignal = hit
 		}
 		if sev, ok := recorderSigmaEvent(ev.Kind, fields); ok {
-			if hit := s.matchSigmaRules(ctx, batch.AgentID, sev, ev.Summary, max(ev.Count, 1), ev.At); hit != "" && row.MatchedSignal == "" {
+			if hit := s.matchSigmaRules(ctx, &found, batch.AgentID, sev, ev.Summary, max(ev.Count, 1), ev.At); hit != "" && row.MatchedSignal == "" {
 				row.MatchedSignal = hit
 			}
 		}
 		rows = append(rows, row)
 	}
 	rows = append(rows, suppressedRecorderRows(batch)...)
-	if err := s.store.InsertRecorderEvents(ctx, rows); err != nil {
+	if _, err := s.recordEvents(ctx, store.EventBatch{AgentID: batch.AgentID, MessageID: message, Recorder: rows}, found); err != nil {
 		return err
 	}
 	if len(rows) > 0 {

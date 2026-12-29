@@ -2806,6 +2806,8 @@ CREATE TABLE IF NOT EXISTS compliance_exceptions (
     created_by TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Limited to one benchmark; '' is every benchmark that has the check.
+ALTER TABLE compliance_exceptions ADD COLUMN IF NOT EXISTS policy_id TEXT NOT NULL DEFAULT '';
 
 -- Retirement notes (0.87.2): why a published version was retired ("Superseded
 -- by 2.0.0"), by whom and when.
@@ -4229,3 +4231,13 @@ CREATE TABLE IF NOT EXISTS container_registries (
     created_by    TEXT NOT NULL DEFAULT '',
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Messages of real-time events that are recorded (event_batches.go), for
+-- about an hour: one that the broker delivers again is not counted twice.
+CREATE TABLE IF NOT EXISTS event_messages (
+    agent_id    TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    message_id  TEXT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (agent_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_event_messages_at ON event_messages (recorded_at);

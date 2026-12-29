@@ -21,6 +21,9 @@ const metaKeyAgentID = "agent_id"
 // published to NATS immediately. Order is preserved: messages are drained
 // in the order they were enqueued.
 type BufferedMessage struct {
+	// ID is the message's own, and the same each time it is sent. Messages
+	// that an agent before 1.12 queued have none.
+	ID      string    `json:"id,omitempty"`
 	Subject string    `json:"subject"`
 	Payload []byte    `json:"payload"`
 	Queued  time.Time `json:"queued"`

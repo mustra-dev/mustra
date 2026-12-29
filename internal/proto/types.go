@@ -1617,6 +1617,11 @@ type FileEvent struct {
 	At   time.Time `json:"at"`
 }
 
+// MessageIDPrefix starts the Nats-Msg-Id of a message whose ID is its own:
+// random, and the same when the agent sends the message again. An ID without
+// it is a place in an outbox, which another message can have later.
+const MessageIDPrefix = "m-"
+
 // FileEventBatch is what the agent publishes on a flush.
 //
 // Suppressed is load-bearing rather than diagnostic. A package install can

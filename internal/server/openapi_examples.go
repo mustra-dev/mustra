@@ -512,6 +512,7 @@ var bodyExamples = map[string]string{
 		"title": "Ensure separate partition exists for /var/log",
 		"reason": "Needs a reinstall; planned with the hardware refresh in CHG-1187",
 		"group_id": "cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3",
+		"policy_id": "imported-cis-ubuntu-24-04-lts-benchmark-v1-0-0",
 		"expires": "2027-03-31"
 	}`,
 	"POST /api/compliance/scan": `{"agent_ids": ["agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4"]}`,

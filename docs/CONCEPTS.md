@@ -1395,8 +1395,8 @@ orphaned by a deleted group ends or halts the promotion with that reason.
 
 Several policy types come with their own editor — **Windows Firewall**,
 **BitLocker**, **Microsoft Defender**, **AppLocker**, **Linux Firewall**,
-**Windows accounts and audit** and **Browser extensions** — because the settings that matter are the same on every machine
-of a kind and nobody should have to type `Get-NetFirewallProfile` into a
+**Windows accounts and audit**, **Windows Update** and **Browser extensions** —
+because the settings that matter are the same on every machine of a kind and nobody should have to type `Get-NetFirewallProfile` into a
 rule box. Each form
 compiles into ordinary settings (the editor shows them, read-only), so the
 engine above is the only engine: report mode, dry run, the give-up counter
@@ -1424,8 +1424,12 @@ endpoint opened are always allowed, so the agent's outbound connection to
 the server — and an SSH session already open — survive, and outbound
 traffic is never touched. Before a fix can bring a firewall up or tighten
 its default it adds SSH, and activation puts every allowed service in place
-first. On firewalld (its default zone) and ufw the policy adds what it lists
-and removes nothing; changing firewalld's zone target takes a `--reload`,
+first. On firewalld it holds the default zone, or every zone in use if you
+choose that; the zones Docker, libvirt and Podman use for their own networks
+are left alone. On firewalld and ufw the policy adds what it lists and removes
+nothing, unless you choose to allow only what it lists: then it first adds
+that and next removes every other inbound allowance, and names them in report
+mode. Rules that refuse something, routed traffic and DHCPv6 stay; changing firewalld's zone target takes a `--reload`,
 which keeps established connections. On nftables it owns one table,
 `inet mustra`, written to `/etc/nftables.d/mustra.nft`, checked with
 `nft -c` before it replaces the old one, loaded atomically and included from
@@ -1442,6 +1446,17 @@ asked for. A number left blank is not checked. A fix writes only the values
 that failed. On a domain member the domain's Group Policy still wins; a
 domain controller reads `unknown` and is never changed, because there these
 are the domain's own rules.
+
+A **Windows Update** policy is for machines where Windows installs updates by
+itself, next to mustra's patch jobs: a patch list's Windows hold and driver
+choice bind only mustra's own runs. It holds Windows Update at a Windows
+version (`TargetReleaseVersion`), which also takes older machines up to that
+version, and leaves drivers out (`ExcludeWUDriversInQualityUpdate`). Windows
+10 is held at 22H2, its last release, when the version is a later one.
+Windows Home follows neither setting and Windows Server has no feature updates
+to hold, so they read `unknown`. Group Policy or an MDM that sets the same
+values puts its own back. Deleting the policy leaves the values; *must not be
+held* and *include* remove them.
 
 A **Browser extensions** policy, one for Windows and one for Linux, adds
 extensions to the browsers' `ExtensionInstallForcelist`, which installs them
@@ -2190,7 +2205,7 @@ Every probe asks a device to identify itself and nothing else:
 | SNMP v2c/v3 | GET of the system group, then GETNEXT walks of `ifTable` (64 rows), Printer-MIB supplies (32) and a few ENTITY-MIB columns | GET and GETNEXT read; no SET is ever built. Retries are off. |
 | IPP | `Get-Printer-Attributes` over HTTP to port 631 | The query a print dialog sends. No job, no cancel, no setting; no redirects or proxies. |
 | Modbus TCP | function 43/14 (Read Device Identification), unit 255 then 0 | The one function that cannot reach coils, registers or files. No other function code is built. |
-| BACnet/IP | unconfirmed `Who-Is`, unicast and to the attached subnet's broadcast | Its only effect is an `I-Am`. No confirmed service, no destination network, so routers do not forward it; an `I-Am` that came through a router is ignored. |
+| BACnet/IP | unconfirmed `Who-Is`, unicast and to the attached subnet's broadcast; then `ReadProperty` of the name, vendor, model and firmware of each device that answered | `Who-Is` only makes a device announce itself. The four properties are read from its device object, one at a time, and never written; no other confirmed service is built. No destination network, so routers do not forward it; an `I-Am` that came through a router is ignored. |
 | EtherNet/IP | encapsulation `ListIdentity`, UDP 44818, then TCP | Answered before any session exists; carries no CIP request. |
 | Profinet | DCP `Identify All`, one multicast frame per attached network | What engineering tools send to list stations; DCP `Set` is never built. Linux only (raw socket); other endpoints report it unsupported. |
 
@@ -2427,8 +2442,8 @@ checks a site has decided not to apply — a reinstall for separate
 partitions, a default-deny firewall on a hypervisor, audit rules inside a
 container. The
 check still runs and keeps its real result, shown as `excepted`. Exceptions
-match by title, so one covers every benchmark version with the check; a
-deleted group's exceptions apply to nobody.
+match by title, so one covers every benchmark with the check unless it is
+limited to one; a deleted group's exceptions apply to nobody.
 
 **Corrections** (Comply → Corrections) are for a check whose published rule
 is wrong, and so answers the same whatever the endpoint looks like. A

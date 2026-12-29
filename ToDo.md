@@ -73,10 +73,8 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Hardening
 
-- [ ] Wazuh's CIS content has rules that can never pass as written (Debian "shadowed passwords" inverted, `ucredit … compare < 0` with a `(\d+)` capture, `ENCRYPT_METHOD` SHA512 *and* YESCRYPT). Consider reporting upstream, or a per-policy rule override in Mustra so a bad rule can be corrected rather than excepted.
-- [ ] Exceptions by check title cover every benchmark sharing the title; add optional per-benchmark scoping if two benchmarks ever share a title with different meaning.
-- [ ] Run the Linux Firewall Enforce policy on real firewalld, ufw and nftables hosts (Debian, Ubuntu, a RHEL family release): its checks and fixes are tested against stubs that answer like the real tools, not against the tools themselves.
-- [ ] Linux Firewall holds firewalld's default zone only; interfaces bound to another zone, and rules the policy does not list, are left alone. Consider an option to cover every active zone and to remove unlisted allowances.
+- [ ] Report the rules of Wazuh's CIS content that can never pass as written upstream (Debian "shadowed passwords" inverted, `ucredit … compare < 0` with a `(\d+)` capture, `ENCRYPT_METHOD` SHA512 *and* YESCRYPT). Corrections hold them here meanwhile.
+- [ ] Run the Windows Update Enforce policy on a real Windows 11 and Windows 10 client; its commands were checked on Windows Server only.
 - [ ] Ansible Enforce policies send one playbook: roles, collections, templates and files it uses must already be on the endpoint, and Ansible Vault is not supported. Shipping a role bundle (as package payloads are) and a vault password from the credential store would remove both limits.
 - [ ] Ansible Enforce results list the tasks that would change as text in the result's output. Storing them as structured rows would let the console filter endpoints by task and count drift per task across the fleet.
 
@@ -100,7 +98,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 ## Windows drivers, feature updates and Hotpatch
 
 - [ ] Run the driver, feature-update and hotpatch paths on real Windows machines: a driver offered by Windows Update, a feature update (24H2 → 25H2) through to its restart and verification, and a hotpatch-enrolled Windows 11 Enterprise device. The first slice was built and tested only with recorded Windows Update output.
-- [ ] Set the Windows-side policies too (`TargetReleaseVersion`, `ExcludeWUDriversInQualityUpdate`) so Windows' own automatic updates follow the same hold and driver choices; today only mustra's runs do.
 - [ ] Choose drivers per device or hardware ID, and roll a driver back (`pnputil`), rather than only by name pattern.
 - [ ] Report a feature update's compatibility holds (safeguard holds) and setup's own result codes when it fails.
 - [ ] Read hotpatch enrolment from a documented source if Microsoft publishes one; the agent reads the PolicyManager registry location of `Update/AllowRebootlessUpdates`, which is not documented as an interface.
@@ -160,7 +157,6 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 - [ ] Profinet DCP on Windows and macOS. It needs a raw Ethernet socket (Npcap, BPF); those endpoints report Profinet as unsupported.
 - [ ] Test against real hardware: no real PLC, BACnet controller, Profinet device or managed switch has been surveyed yet, only simulators (net-snmp, pymodbus, bacpypes3, cpppo, ippeveprinter); the Profinet frame parser is tested only against a frame built from the specification.
-- [ ] BACnet `ReadProperty` (vendor name, model, firmware) of the devices that answered Who-Is; the first slice has instance and vendor ID only.
 - [ ] Larger vendor tables: ODVA (EtherNet/IP), ASHRAE (BACnet) and PI (Profinet) vendor IDs are named for a handful of vendors; the rest show as numbers.
 - [ ] Allow surveys in inventory-and-patching mode if operators ask for it; the mode refuses them now, like every command not on its list.
 
@@ -182,7 +178,6 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Check the Group Policy detection on a real domain-joined Windows endpoint. Reading the firewall's state was checked on Windows Server 2025 with no policy; a policy that overrides it was tested with documented values only.
 - [ ] Windows blocks by address only: the addresses it keeps (the broker, resolvers, DHCP servers) stay reachable on every port, not only the broker's port or DNS, and link-local IPv6 (ICMPv6 neighbour discovery) stays open. Block rules override allow rules in Windows Firewall, so per-port exceptions need the block rules split by port as well as address.
 - [x] Quarantine from a finding, a playbook step, and for several endpoints at once.
-- [ ] Recognise the broker's own host when agents reach it through another address, such as a public one in front of it. The agent refuses quarantine only when a broker address is loopback or its own.
 
 ## Wake-on-LAN
 

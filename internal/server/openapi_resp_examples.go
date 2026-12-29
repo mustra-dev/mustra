@@ -3343,6 +3343,7 @@ var respExamples = map[string]string{
 				"id": "cex-4d8b2f6a0c1e47e9b3a5c7d9f1e3a5b7",
 				"title": "Ensure separate partition exists for /var/log",
 				"group_id": "cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3",
+				"policy_id": "imported-cis-ubuntu-24-04-lts-benchmark-v1-0-0",
 				"reason": "Needs a reinstall; planned with the hardware refresh in CHG-1187",
 				"expires_at": "2027-04-01T00:00:00Z",
 				"created_by": "jdoe",
@@ -3355,6 +3356,7 @@ var respExamples = map[string]string{
 		"id": "cex-4d8b2f6a0c1e47e9b3a5c7d9f1e3a5b7",
 		"title": "Ensure separate partition exists for /var/log",
 		"group_id": "cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3",
+		"policy_id": "imported-cis-ubuntu-24-04-lts-benchmark-v1-0-0",
 		"reason": "Needs a reinstall; planned with the hardware refresh in CHG-1187",
 		"expires_at": "2027-04-01T00:00:00Z",
 		"created_by": "jdoe",
@@ -4385,6 +4387,13 @@ var respExamples = map[string]string{
 				"os": "windows",
 				"description": "Password and lockout rules for local accounts, and what Windows audits, for machines that Group Policy does not reach. On a domain member the domain's Group Policy wins; domain controllers are left alone.",
 				"defaults": {"min_length": 14, "complexity": true, "history": 24, "max_age_days": 365, "min_age_days": 1, "lockout_threshold": 10, "lockout_minutes": 15, "lockout_reset_minutes": 15, "audit": {"account_lockout": "failure", "audit_policy_change": "success", "credential_validation": "both", "logon": "both", "process_creation": "success", "security_group_management": "success", "special_logon": "success", "user_account_management": "both"}}
+			},
+			{
+				"kind": "windows_update",
+				"label": "Windows Update",
+				"os": "windows",
+				"description": "Which Windows version Windows' own automatic updates may go to, and whether they include drivers, so that they follow the same choices as your patch lists. Group Policy or an MDM that sets the same wins.",
+				"defaults": {"feature_updates": "hold", "version": "24H2", "drivers": "exclude"}
 			},
 			{
 				"kind": "browser_extensions_windows",

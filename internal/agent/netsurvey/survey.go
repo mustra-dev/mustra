@@ -133,7 +133,7 @@ feed:
 			}
 			_ = bac.whoIs(rctx, lim, l.Broadcast(), true)
 		}
-		for _, d := range bac.finish(rctx, timeout) {
+		for _, d := range bac.finish(rctx, lim, timeout) {
 			res.add(d)
 		}
 		if bac.errs > 0 {
