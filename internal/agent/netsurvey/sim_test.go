@@ -66,7 +66,7 @@ func TestSimulators(t *testing.T) {
 			if d := by[hosts["modbus"]]; d.Vendor != "Acme Automation" || d.Model != "PLC-200" || d.Firmware != "4.2.1" {
 				t.Errorf("modbus device: %+v", d)
 			}
-			if d := by[hosts["bacnet"]]; d.BACnetInstance == nil || *d.BACnetInstance != 4711 {
+			if d := by[hosts["bacnet"]]; d.BACnetInstance == nil || *d.BACnetInstance != 4711 || d.Name != "simdev" || d.Vendor == "" || d.Model == "" || d.Firmware == "" {
 				t.Errorf("bacnet device: %+v", d)
 			}
 			if d := by[hosts["enip"]]; d.Model == "" || !contains(d.Protocols, proto.NetSurveyENIP) {

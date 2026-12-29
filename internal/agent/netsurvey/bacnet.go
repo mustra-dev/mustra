@@ -13,14 +13,21 @@ import (
 	"github.com/mustra-dev/mustra/internal/proto"
 )
 
-// BACnet/IP: the unconfirmed Who-Is service, answered by I-Am.
+// BACnet/IP: the unconfirmed Who-Is service, answered by I-Am, and then
+// ReadProperty of what the device that answered is called.
 //
 // Why this is safe: Who-Is is how every BACnet workstation finds devices,
 // and its only effect is that a device announces itself. It names no
 // object and no property, so it cannot read a point, let alone write one,
-// command an output or change a schedule. No confirmed service
-// (ReadProperty, WriteProperty, DeviceCommunicationControl,
-// ReinitializeDevice…) is ever built here.
+// command an output or change a schedule.
+//
+// ReadProperty is the one confirmed service built here, and only for the
+// four properties in bacnetIdentity, of the device object: its name,
+// vendor, model and firmware. Reading them changes nothing. It goes only to
+// a device that answered, one request at a time, and a device that leaves
+// one unanswered is not asked again. No service that writes, commands or
+// restarts anything (WriteProperty, DeviceCommunicationControl,
+// ReinitializeDevice…) is ever built.
 //
 // Who-Is is sent without a destination network, so BACnet routers do not
 // forward it to other BACnet networks; an I-Am that arrives through a
@@ -148,6 +155,19 @@ var bacnetVendors = map[int]string{
 	24: "Automated Logic", 260: "BACnet Stack (open source)",
 }
 
+// bacnetFound is a device that answered, and where its answer came from.
+type bacnetFound struct {
+	bacnetIAm
+	from  netip.AddrPort
+	texts map[byte]string // by property
+}
+
+// bacnetRead is a ReadProperty that is waiting for its answer.
+type bacnetRead struct {
+	from   netip.AddrPort
+	invoke byte
+}
+
 // bacnetSession owns the one UDP socket a run uses for BACnet: unicast
 // Who-Is go out from it and every I-Am is read from it. It binds 47808
 // when that is free, since many devices answer Who-Is with a broadcast
@@ -157,7 +177,8 @@ type bacnetSession struct {
 	conn  *net.UDPConn
 	plan  *Plan
 	mu    sync.Mutex
-	found map[netip.Addr]bacnetIAm
+	found map[netip.Addr]bacnetFound
+	reads map[bacnetRead]chan string
 	done  chan struct{}
 	errs  int
 }
@@ -169,7 +190,7 @@ func newBACnetSession(plan *Plan) (*bacnetSession, error) {
 			return nil, err
 		}
 	}
-	s := &bacnetSession{conn: conn, plan: plan, found: map[netip.Addr]bacnetIAm{}, done: make(chan struct{})}
+	s := &bacnetSession{conn: conn, plan: plan, found: map[netip.Addr]bacnetFound{}, reads: map[bacnetRead]chan string{}, done: make(chan struct{})}
 	go s.read()
 	return s, nil
 }
@@ -190,13 +211,18 @@ func (s *bacnetSession) read() {
 		if !s.plan.InScope(src) {
 			continue
 		}
+		at := netip.AddrPortFrom(src, from.Port())
+		if invoke, text, ok := parseBACnetRead(buf[:n]); ok {
+			s.answered(bacnetRead{at, invoke}, text)
+			continue
+		}
 		iam, err := parseBACnetIAm(buf[:n])
 		if err != nil {
 			continue
 		}
 		s.mu.Lock()
 		if _, ok := s.found[src]; !ok {
-			s.found[src] = iam
+			s.found[src] = bacnetFound{bacnetIAm: iam, from: at}
 		}
 		s.mu.Unlock()
 	}
@@ -216,14 +242,16 @@ func (s *bacnetSession) whoIs(ctx context.Context, lim *Limiter, addr netip.Addr
 	return nil
 }
 
-// finish waits for late answers, closes the socket and returns devices.
-func (s *bacnetSession) finish(ctx context.Context, wait time.Duration) []proto.NetSurveyDevice {
+// finish waits for late answers, asks the devices what they are called,
+// closes the socket and returns them.
+func (s *bacnetSession) finish(ctx context.Context, lim *Limiter, wait time.Duration) []proto.NetSurveyDevice {
 	t := time.NewTimer(wait)
 	select {
 	case <-ctx.Done():
 	case <-t.C:
 	}
 	t.Stop()
+	s.identify(ctx, lim, wait)
 	s.conn.Close()
 	<-s.done
 	s.mu.Lock()
@@ -236,6 +264,10 @@ func (s *bacnetSession) finish(ctx context.Context, wait time.Duration) []proto.
 		d.Vendor = bacnetVendors[iam.VendorID]
 		if d.Vendor == "" {
 			d.Vendor = fmt.Sprintf("BACnet vendor %d", iam.VendorID)
+		}
+		d.Name, d.Model, d.Firmware = iam.texts[bacnetObjectName], iam.texts[bacnetModelName], iam.texts[bacnetFirmware]
+		if v := iam.texts[bacnetVendorName]; v != "" {
+			d.Vendor = v
 		}
 		out = append(out, d)
 	}

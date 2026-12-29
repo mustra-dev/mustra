@@ -246,7 +246,10 @@ func (a *Agent) applyQuarantine(ctx context.Context, be quarantineBackend, spec 
 	}
 	plan, err := a.buildQuarantinePlan(ctx, be, allow, prev)
 	if err == nil {
-		err = brokerIsHere(plan.Brokers, ownAddresses())
+		own := ownAddresses()
+		if err = brokerIsHere(plan.Brokers, own); err == nil {
+			err = localBroker(ctx, a.brokerID(), plan.Brokers, own)
+		}
 	}
 	if err != nil {
 		fail(err.Error())
