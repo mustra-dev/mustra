@@ -44,7 +44,9 @@ func (f *findingFile) Close() {
 }
 
 func (f *findingFile) Meta() revealKept {
-	return revealKept{Mode: uint32(f.st.Mode) & 0o777, UID: f.st.Uid, GID: f.st.Gid, Modified: time.Unix(f.st.Mtim.Unix())}
+	k := revealKept{Mode: uint32(f.st.Mode) & 0o777, UID: f.st.Uid, GID: f.st.Gid, Modified: time.Unix(f.st.Mtim.Unix())}
+	k.Attrs, k.Left = readRevealAttrs(int(f.File.Fd()))
+	return k
 }
 
 const openDirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
@@ -224,21 +226,22 @@ func linkNoReplace(fromDir int, from string, toDir int, to string) error {
 	return unix.Unlinkat(fromDir, from, 0)
 }
 
-// placeRevealFile puts a quarantined file back, with its owner, mode and
-// modification time, never over a file that is there. It is built in a private
-// folder, so it is not reachable until it is complete.
-func placeRevealFile(meta revealKept, data []byte) error {
+// placeRevealFile puts a quarantined file back, with its owner, mode,
+// extended attributes and modification time, never over a file that is there.
+// It is built in a private folder, so it is not reachable until it is
+// complete. whole is false when the file system refused some attributes.
+func placeRevealFile(meta revealKept, data []byte) (whole bool, err error) {
 	dir, base, err := openParent(meta.Path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return errors.New("the folder the file was in is gone; the file is still in quarantine")
+			return false, errors.New("the folder the file was in is gone; the file is still in quarantine")
 		}
-		return err
+		return false, err
 	}
 	defer unix.Close(dir)
 	private, name, err := privateDir(dir)
 	if err != nil {
-		return fmt.Errorf("the file could not be restored: %w", err)
+		return false, fmt.Errorf("the file could not be restored: %w", err)
 	}
 	const placed = "file"
 	defer func() {
@@ -248,7 +251,7 @@ func placeRevealFile(meta revealKept, data []byte) error {
 	}()
 	fd, err := openatRetry(private, placed, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
-		return fmt.Errorf("the file could not be restored: %w", err)
+		return false, fmt.Errorf("the file could not be restored: %w", err)
 	}
 	f := os.NewFile(uintptr(fd), meta.Path)
 	defer f.Close()
@@ -260,6 +263,8 @@ func placeRevealFile(meta revealKept, data []byte) error {
 		err = f.Chmod(os.FileMode(meta.Mode & 0o777))
 	}
 	if err == nil {
+		// After the mode, which would change an access list.
+		whole = writeRevealAttrs(fd, meta.Attrs)
 		tv := unix.NsecToTimeval(meta.Modified.UnixNano())
 		err = unix.Futimes(fd, []unix.Timeval{tv, tv})
 	}
@@ -270,12 +275,12 @@ func placeRevealFile(meta revealKept, data []byte) error {
 		err = renameNoReplace(private, placed, dir, base)
 	}
 	if err == unix.EEXIST {
-		return errRevealTaken
+		return false, errRevealTaken
 	}
 	if err != nil {
-		return fmt.Errorf("the file could not be restored and is still in quarantine: %w", err)
+		return false, fmt.Errorf("the file could not be restored and is still in quarantine: %w", err)
 	}
-	return nil
+	return whole, nil
 }
 
 func makeAdminDir(dir string) error {
