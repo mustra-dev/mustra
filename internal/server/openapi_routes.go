@@ -110,6 +110,7 @@ var routeDocs = map[string]routeDoc{
 		{Name: "limit", Desc: "at most this many runs, newest first (default 100, at most 500)"},
 	}, Resp: wakeRunsResponse{}, Errors: []int{500}},
 	"GET /api/wake/runs/{id}":                 {Resp: wakeRunResponse{}, Errors: []int{404, 500}},
+	"DELETE /api/agents/{id}/wake-password":   {Status: 204, Errors: []int{500}},
 	"GET /api/wake/settings":                  {Resp: wakeSettings{}, Errors: []int{500}},
 	"PUT /api/wake/settings":                  {Body: wakeSettings{}, Resp: wakeSettings{}, Errors: []int{400, 500}},
 	"POST /api/agents/{id}/managed":           {Body: setAgentManagedRequest{}, Resp: setAgentManagedResponse{}, Errors: []int{400, 500}},
@@ -775,14 +776,15 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/reveal/templates":         {Resp: revealTemplatesResponse{}},
 
 	// risk
-	"GET /api/risk":                {Resp: riskSummaryResponse{}, Errors: []int{500}},
-	"POST /api/risk/criticality":   {Body: setCriticalityRequest{}, Resp: setCriticalityResponse{}, Errors: []int{400, 404, 500}},
-	"GET /api/risk/exploitability": {Resp: exploitabilityResponse{}, Errors: []int{500}},
-	"POST /api/risk/intel/refresh": {NoBody: true, Resp: exploitIntelFeeds{}},
-	"GET /api/risk/levels":         {Resp: vulnLevelsResponse{}, Errors: []int{500}},
-	"GET /api/risk/remediation":    {Resp: remediationResponse{}, Errors: []int{500}},
-	"POST /api/risk/scan":          {NoBody: true, Resp: riskScanNowResponse{}, Errors: []int{500}},
-	"GET /api/risk/scores":         {Resp: riskScoresResponse{}, Errors: []int{500}},
+	"GET /api/risk":                          {Resp: riskSummaryResponse{}, Errors: []int{500}},
+	"POST /api/risk/criticality":             {Body: setCriticalityRequest{}, Resp: setCriticalityResponse{}, Errors: []int{400, 404, 500}},
+	"GET /api/risk/exploitability":           {Resp: exploitabilityResponse{}, Errors: []int{500}},
+	"POST /api/risk/intel/refresh":           {NoBody: true, Resp: exploitIntelFeeds{}},
+	"GET /api/risk/levels":                   {Resp: vulnLevelsResponse{}, Errors: []int{500}},
+	"GET /api/risk/remediation":              {Resp: remediationResponse{}, Errors: []int{500}},
+	"GET /api/risk/remediation/applications": {Query: []queryParam{{Name: "package", Desc: "the component's name, as GET /api/risk/remediation lists it", Required: true}}, Resp: remediationApplicationsResponse{}, Errors: []int{400, 500}},
+	"POST /api/risk/scan":                    {NoBody: true, Resp: riskScanNowResponse{}, Errors: []int{500}},
+	"GET /api/risk/scores":                   {Resp: riskScoresResponse{}, Errors: []int{500}},
 
 	// roles
 	"GET /api/admin/roles":         {Resp: listRolesResponse{}, Errors: []int{500}},

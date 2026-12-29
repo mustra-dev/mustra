@@ -378,7 +378,7 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 		}
 		return runID, len(targets), nil
 	}
-	go s.runSoftwareDeployment(ctx, *pkg, act.Operation, targets, runID, who, false)
+	go s.runSoftwareDeployment(ctx, *pkg, act.Operation, targets, runID, who, act.OverrideWindows)
 	return runID, len(targets), nil
 }
 

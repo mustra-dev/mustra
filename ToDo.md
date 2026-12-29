@@ -11,7 +11,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Run memory and triage collection on real Windows and macOS endpoints; so far only Linux has been exercised live, and the Windows minidump path is cross-compiled only.
 - [ ] Thread registers in Linux memory dumps (`NT_PRSTATUS`), which need the process briefly stopped with ptrace.
-- [ ] Include evidence in server backups as an option; today the `evidence` volume is backed up separately or not at all.
 
 ## Containers
 
@@ -23,7 +22,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Scan container images and container filesystems; container storage is excluded today.
 - [ ] Run a live scan on real Windows and macOS endpoints (default roots, background priority, the network-drive check); only Linux was exercised end to end.
 - [ ] Recognise distribution-managed copies on macOS and Windows the way `/usr` is on Linux, so vendor-bundled runtimes are not matched upstream.
-- [ ] Report a component's upgrade advice per owner (which application to update to which version), not only the fixed library version.
 
 ## AI clients (MCP)
 
@@ -218,7 +216,5 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 - [ ] IPv6-only networks where endpoints have only DHCPv6 addresses, which they report as a /128: match them on the on-link prefix from the routing table.
 - [ ] Check the readiness signal against real wired cards on Linux and Windows. macOS was checked on a real Mac; Windows only on a virtual machine, whose card answers unknown.
-- [ ] Honour **Ignore maintenance windows** on a software schedule without a rollout plan whose package has no published version. Such a run always respects windows, and skips an endpoint outside its own; with a plan it is honoured.
 - [ ] Use the default gateway, which the network sensor does not report yet, to tell apart identical private networks at different places when no site is set.
-- [ ] Remember a per-endpoint SecureOn password (sealed) instead of asking for it at each wake.
 - [ ] Tested live only on Linux with two agents on one host (packets captured on the wire); relaying from Windows and macOS agents and waking real sleeping hardware are not yet tested.

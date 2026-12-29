@@ -4,6 +4,24 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Added
+- **Evidence in backups**, as an option for a backup taken by hand and for the nightly one. Choosing it
+  and downloading such a backup need *Collect forensic evidence*, and a download is written into each
+  item's chain of custody. A restore checks each file against the hash recorded when it was collected.
+- **Which application to update** for a vulnerable library inside other software: **Applications** on
+  Risk → Remediation names the software that carries it, its version, and a newer one if the endpoint's
+  pending updates or your catalog have it. Also `GET /api/risk/remediation/applications`.
+- **Remember an endpoint's SecureOn password**, encrypted, so later wakes and schedules that wake
+  endpoints first can use it.
+
+### Fixed
+- **Restoring a backup that includes package files works in the standard Docker deployment.** The
+  database was restored, then the package files failed with an error and the server did not restart.
+- **Override maintenance windows applies to every software schedule.** One without a rollout plan, for a
+  package with no published version, skipped endpoints outside their window.
+
 ## 1.13.0 — 2026-12-29
 
 Server 1.13.0 and agents 1.9.0. The entries that say so need the new agent; agents on 1.8.0 keep

@@ -475,3 +475,28 @@ func (s *Store) CountSBOMPlaces(ctx context.Context, agentIDs []string) (int, er
 	err := s.pool.QueryRow(ctx, q, args...).Scan(&n)
 	return n, err
 }
+
+// VulnerableComponentPlace is where one endpoint carries a component version
+// with an open finding.
+type VulnerableComponentPlace struct {
+	AgentID, Hostname, OS, Version, Path, Owner, FixedVersion string
+}
+
+// VulnerableComponentPlaces lists them for a component name, by endpoint.
+// Copies the operating system manages are left out, as in the scan.
+func (s *Store) VulnerableComponentPlaces(ctx context.Context, name string, limit int) ([]VulnerableComponentPlace, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT ag.agent_id, ag.hostname, ag.os, c.version, a.path, a.owner, max(coalesce(d.fixed_versions ->> v.package_name, ''))
+FROM agent_vulnerabilities v
+JOIN agents ag ON ag.agent_id = v.agent_id
+JOIN sbom_components c ON c.ecosystem = v.ecosystem AND c.name = v.package_name AND c.version = v.package_version
+JOIN agent_sbom_components a ON a.component_id = c.id AND a.agent_id = v.agent_id
+LEFT JOIN vuln_details_cache d ON d.vuln_id = v.vuln_id
+WHERE v.source = 'sbom' AND NOT v.suppressed AND v.package_name = $1 AND a.managed = ''
+GROUP BY ag.agent_id, ag.hostname, ag.os, c.version, a.path, a.owner
+ORDER BY ag.agent_id, a.path LIMIT $2`, name, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list vulnerable component places: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[VulnerableComponentPlace])
+}

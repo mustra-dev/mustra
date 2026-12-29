@@ -97,11 +97,16 @@ func (f *softwareRolloutFixture) auditRows(action, target string) []store.AuditE
 // closedWindow covers the endpoints with a patch window that is not open.
 func (f *softwareRolloutFixture) closedWindow(ids ...string) {
 	f.t.Helper()
+	f.closedWindowFor("patch", ids...)
+}
+
+func (f *softwareRolloutFixture) closedWindowFor(kind string, ids ...string) {
+	f.t.Helper()
 	ctx := context.Background()
 	id := idgen.New("mw-")
 	if err := f.st.UpsertMaintenanceWindow(ctx, store.MaintenanceWindow{ID: id, Name: id, Enabled: true,
 		GroupIDs: []string{staticGroup(f.t, f.st, "window", ids...)}, Weekdays: []int{(int(time.Now().UTC().Weekday()) + 3) % 7},
-		StartTime: "03:00", DurationMinutes: 60, Timezone: "UTC", AppliesTo: []string{"patch"}}); err != nil {
+		StartTime: "03:00", DurationMinutes: 60, Timezone: "UTC", AppliesTo: []string{kind}}); err != nil {
 		f.t.Fatal(err)
 	}
 	f.t.Cleanup(func() { _ = f.st.DeleteMaintenanceWindow(context.Background(), id) })

@@ -2418,6 +2418,23 @@ var typeDocs = map[string]typeDoc{
 			"StillHeld": "StillHeld says, by endpoint ID, why an endpoint was not released.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.remediationApplication": {
+		Doc: "remediationApplication is one application, or folder, that carries it.",
+		Fields: map[string]string{
+			"CatalogPackages":   "CatalogPackages are packages of that name in the software catalog.",
+			"ComponentVersions": "ComponentVersions are the vulnerable versions found in it.",
+			"Installed":         "Installed is true when Name is software the endpoints list as installed; otherwise it is the folder or file the component is in.",
+			"Path":              "Path is one place it was found.",
+			"UpdateVersion":     "UpdateVersion is a newer version of the application that an endpoint's pending updates offer now.",
+			"Versions":          "Versions are the installed versions of the application.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.remediationApplicationsResponse": {
+		Doc: "remediationApplicationsResponse is what GET /api/risk/remediation/applications answers.",
+		Fields: map[string]string{
+			"More": "More is set when there were more places than were read.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.remediationImportRequest": {
 		Doc: "remediationImportRequest is the body of POST /api/remediations/{id}/import. Every field is optional.",
 		Fields: map[string]string{
@@ -2455,6 +2472,7 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.remediationRow": {
 		Fields: map[string]string{
+			"Component":            "Component is true when it was found inside installed software. It is fixed by updating what carries it, which GET /api/risk/remediation/applications names.",
 			"PatchPending":         "PatchPending: endpoints whose patches sensor lists an update for this package right now, so \"Deploy now\" would fix it.",
 			"PatchPendingAgentIDs": "PatchPendingAgentIDs: the agent IDs of those endpoints, parallel to patch_pending. Deploy pending patches targets these, not hostnames, which two endpoints can share.",
 		},
@@ -3467,11 +3485,15 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.wakePreviewResponse": {
 		Doc: "wakePreviewResponse is what POST /api/wake/preview answers.",
+		Fields: map[string]string{
+			"CanRemember": "CanRemember is false when there is no credential encryption key to seal a SecureOn password with.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.wakePreviewTarget": {
 		Doc: "wakePreviewTarget is one target in POST /api/wake/preview.",
 		Fields: map[string]string{
 			"Relays":         "Relays are the relays that would be asked, best first.",
+			"SecureOnSaved":  "SecureOnSaved is true when the endpoint's SecureOn password is remembered.",
 			"ServerFallback": "ServerFallback is true when no relay is available but the server would send a directed broadcast itself (Wake-on-LAN settings).",
 			"Status":         "Status is ready, already_online or no_relay.",
 			"WakeReady":      "WakeReady is whether the endpoint's network card is set to wake it on a magic packet, as its agent last reported: yes, no or unknown. \"no\" is a warning; the endpoint is woken all the same.",
@@ -3480,11 +3502,12 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.wakeRequest": {
 		Doc: "wakeRequest is the body of POST /api/wake and POST /api/wake/preview.",
 		Fields: map[string]string{
-			"AgentIDs":        "AgentIDs are the endpoints to wake. Either these or GroupID.",
-			"GroupID":         "GroupID wakes the members of a computer group. A group that no longer exists wakes nothing.",
-			"RelaysPerTarget": "RelaysPerTarget is how many online endpoints send for each target (1-5, default 2). More than one survives a relay that is on the subnet but cannot broadcast (a firewall, a VPN client).",
-			"SecureOn":        "SecureOn is an optional six-byte SecureOn password, as aa:bb:cc:dd:ee:ff, for network cards configured to require one.",
-			"WaitMinutes":     "WaitMinutes is how long a target has to check in before it counts as not woken (1-60, default 10).",
+			"AgentIDs":         "AgentIDs are the endpoints to wake. Either these or GroupID.",
+			"GroupID":          "GroupID wakes the members of a computer group. A group that no longer exists wakes nothing.",
+			"RelaysPerTarget":  "RelaysPerTarget is how many online endpoints send for each target (1-5, default 2). More than one survives a relay that is on the subnet but cannot broadcast (a firewall, a VPN client).",
+			"RememberSecureOn": "RememberSecureOn keeps the password, sealed, for these endpoints' later wakes, scheduled ones included. It needs the credential encryption key to be set. Ignored by a preview.",
+			"SecureOn":         "SecureOn is an optional six-byte SecureOn password, as aa:bb:cc:dd:ee:ff, for network cards configured to require one. Left out, an endpoint's remembered password is used, if it has one.",
+			"WaitMinutes":      "WaitMinutes is how long a target has to check in before it counts as not woken (1-60, default 10).",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.wakeRunResponse": {
