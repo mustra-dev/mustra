@@ -42,4 +42,5 @@ Download the OpenAPI description from the same page (`/api/openapi.json` or `/ap
 
 - One token per system, so you can revoke one without breaking the others.
 - Give it an expiry, and rotate it before then.
+- An AI client can also connect without a token, by a person signing in; that reaches the MCP endpoint only. See [Connect an AI client](ai-clients.md).
 - Everything a token does is in the audit log under the token's name.

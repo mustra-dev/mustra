@@ -1650,6 +1650,9 @@ a.env-legend-item { color: inherit; text-decoration: none; border-radius: 4px; }
 .pf-mfa-setup .mfa-qr { margin: 0; width: 148px; }
 .pf-mfa-setup p { margin: 0 0 8px; font-size: 13px; line-height: 1.45; }
 .pf-mfa .mfa-codes { margin-top: 4px; }
+.pf-ai-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 13px; }
+.pf-ai-text { min-width: 0; overflow-wrap: anywhere; }
+.pf-ai-text span { color: var(--text-muted); }
 .mfa-require { display: flex; align-items: center; gap: 8px; font-size: 13.5px; margin: 4px 0 6px; cursor: pointer; }
 .pref-help {
   display: inline-flex; align-items: center; justify-content: center;

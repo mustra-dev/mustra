@@ -67,6 +67,8 @@ var tagDescriptions = map[string]string{
 	"mail-test":           "Sends a test email.",
 	"maintenance-windows": "When endpoints may be changed.",
 	"mcp":                 "The MCP endpoint for AI clients.",
+	"mcp-oauth":           "Signing in from AI clients: the switch, and everybody's connected clients.",
+	"oauth":               "The page where a person lets an AI client in.",
 	"mdm":                 "Apple device management: devices, profiles, enrollment and signing.",
 	"me":                  "The caller's own account and multi-factor sign-in.",
 	"notifications":       "The caller's notifications.",

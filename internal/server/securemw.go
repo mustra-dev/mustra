@@ -97,7 +97,7 @@ func applyBodyLimits(w http.ResponseWriter, r *http.Request) {
 	limit := int64(defaultBodyLimit)
 	switch {
 	case r.URL.Path == "/login/local" || r.URL.Path == "/setup" || r.URL.Path == "/logout" ||
-		strings.HasPrefix(r.URL.Path, "/hooks/") || strings.HasPrefix(r.URL.Path, "/boot/"):
+		mcpOAuthClientPath(r.URL.Path) || strings.HasPrefix(r.URL.Path, "/hooks/") || strings.HasPrefix(r.URL.Path, "/boot/"):
 		limit = unauthBodyLimit
 	default:
 		for _, u := range uploadLimits {
@@ -125,16 +125,23 @@ func safeMethod(m string) bool {
 //   - /hooks/playbook/{token} — called server-to-server by outside systems;
 //     the unguessable token in the path is the whole credential and no
 //     cookie is consulted.
+//   - the OAuth endpoints an AI client calls itself (mcp_oauth.go) — the
+//     code or token in the body is the whole credential, and registering
+//     needs none. Letting a client in is not among them.
 //
 // Agent-facing downloads are all GET and never reach the check.
 func csrfExempt(r *http.Request) bool {
-	if strings.HasPrefix(r.URL.Path, "/hooks/playbook/") {
+	if strings.HasPrefix(r.URL.Path, "/hooks/playbook/") || mcpOAuthClientPath(r.URL.Path) {
 		return true
 	}
 	if a := r.Header.Get("Authorization"); len(a) > 7 && strings.EqualFold(a[:7], "bearer ") {
 		return true
 	}
 	return false
+}
+
+func mcpOAuthClientPath(path string) bool {
+	return path == "/oauth/register" || path == "/oauth/token" || path == "/oauth/revoke"
 }
 
 // crossOriginReason returns why a state-changing request must be refused,

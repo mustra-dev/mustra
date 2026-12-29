@@ -376,6 +376,7 @@ var bodyExamples = map[string]string{
 	"PUT /api/ai/connections/{id}":   `{"name": "Claude", "provider": "anthropic", "model": "claude-sonnet-4-5", "api_key": "<api key>", "max_tokens": 4096}`,
 	"POST /api/ai/chat":              `{"messages": [{"role": "user", "content": "Which endpoints in the group Web servers have critical vulnerabilities?"}]}`,
 	"PUT /api/ai/conversations/{id}": `{"title": "Critical vulnerabilities on the web servers"}`,
+	"POST /api/oauth/authorize":      `{"query": "response_type=code&client_id=https%3A%2F%2Fclient.example%2Foauth%2Fclient.json&redirect_uri=https%3A%2F%2Fclient.example%2Fcallback&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256", "ticket": "<ticket from GET /api/oauth/authorize>", "allow": false, "request": false}`,
 	"POST /api/mcp":                  `{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_containers", "arguments": {"update": "update_available", "hostname": "docker-01"}}}`,
 	"POST /api/action-groups":        `{"module": "deploy", "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "enabled": true}`,
 

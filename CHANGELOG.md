@@ -10,6 +10,15 @@ Server and agents. Update the server first; an older agent keeps working, and wh
 `nats.conf` does not change. The server updates its database itself on start.
 
 ### Added
+- **Connect an AI client by signing in** (OAuth 2.1), for clients that cannot be given a token, such as custom
+  connectors in Claude and ChatGPT. The person signs in to mustra as usual and chooses whether the client may
+  only read or also ask for changes, which still wait for somebody else's approval. The client reaches the MCP
+  endpoint only and never has more access than the person has at that moment. People disconnect their own
+  clients under Preferences, administrators everybody's. Off until an administrator turns it on under
+  Administration → API Tokens. It needs the console's public URL to be set. API tokens work as before.
+- **Amazon Bedrock and Google Vertex AI for the assistant**, under Administration → AI. Bedrock takes an access
+  key and a region; Vertex AI a service account's key file and a location, for Gemini and Claude models.
+  Credentials are stored encrypted, never shown again, and used only with the provider's own address.
 - **Enforce: Windows Update policy.** Hold Windows' own automatic updates at a Windows version and leave drivers
   out of them, so that they follow the same choices as your patch lists. Those bind only mustra's own runs.
 - **Enforce: Linux Firewall in every firewalld zone.** *Every zone in use* holds each zone that has an interface

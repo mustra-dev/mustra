@@ -6,10 +6,16 @@ The assistant answers questions about your fleet in plain words: what needs atte
 ## Turn it on (administrators)
 
 1. **Administration → AI**, then **Add connection**.
-2. Pick the provider: Anthropic, OpenAI, Azure OpenAI, Google Gemini, or an OpenAI-compatible server you run yourself (Ollama, LM Studio, vLLM) or a gateway such as OpenRouter.
+2. Pick the provider: Anthropic, OpenAI, Azure OpenAI, Google Gemini, Amazon Bedrock, Google Vertex AI, or an OpenAI-compatible server you run yourself (Ollama, LM Studio, vLLM) or a gateway such as OpenRouter.
 3. Enter the model ID (for Azure, the deployment name), the base URL where the provider needs one, and the API key. The key is stored encrypted and never shown again; a self-hosted server may need none.
 4. **Test connection**, then tick **Turn the assistant on** and save.
 5. Give the people who should use it the **Use the assistant** (`ai.use`) permission in a role.
+
+For **Amazon Bedrock**, enter the AWS region, the model ID (or an inference profile ID or ARN), and an access key: its ID, its secret, and the session token if it is a temporary one. The IAM user or role needs `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`. The key signs each request and is never sent itself.
+
+For **Google Vertex AI**, enter the location (such as `us-central1` or `global`), the model ID of a Gemini or Claude model, and paste a service account's whole JSON key file. The service account needs the **Vertex AI User** role. The project is the key's own unless you enter another. A key file that names a token address other than Google's is refused.
+
+Both are called at the provider's own address only, so they take no base URL.
 
 A server on your own network must be on **Network Allowlists**, the same as a webhook. Plain `http://` is accepted only for an allowlisted host.
 

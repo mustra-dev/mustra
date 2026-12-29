@@ -51,6 +51,9 @@ func HashToken(token string) (string, error) { return HashPassword(token) }
 // (nil, nil) when the token isn't valid. An unknown token is not an error:
 // the caller falls through to the normal 401.
 func (a *Auth) authenticateToken(ctx context.Context, token string) (*store.User, tokenGrant) {
+	if strings.HasPrefix(token, MCPTokenPrefix) {
+		return a.authenticateMCPToken(ctx, token)
+	}
 	if !strings.HasPrefix(token, TokenPrefix) || len(token) <= prefixLen {
 		return nil, tokenGrant{}
 	}
@@ -140,8 +143,11 @@ var ErrTokenNotLive = errors.New("the API token is revoked, expired or no longer
 // request presenting it would: the same synthetic user, the same bounded
 // permissions, and only while the token is live. It is how work a token
 // asked for and somebody else approved later runs as that token rather
-// than as whoever approved it.
+// than as whoever approved it. An OAuth grant's ID works the same way.
 func (a *Auth) TokenContext(ctx context.Context, tokenID string) (context.Context, error) {
+	if strings.HasPrefix(tokenID, MCPGrantPrefix) {
+		return a.mcpGrantContext(ctx, tokenID)
+	}
 	t, err := a.store.GetAPIToken(ctx, tokenID)
 	if err != nil {
 		return nil, err

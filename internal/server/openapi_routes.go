@@ -255,6 +255,16 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/mcp":  {Errors: []int{405}},
 	"POST /api/mcp": {Body: mcpRequest{}, Resp: mcpResponse{}, Also: []int{202}, Errors: []int{400, 413}},
 
+	// signing in from AI clients (mcp_oauth.go)
+	"GET /api/oauth/authorize": {Query: []queryParam{{Name: "query", Required: true, Desc: "the consent page's query string: the client's authorization request (client_id, redirect_uri, response_type, code_challenge, code_challenge_method, resource, scope, state)"}},
+		Resp: mcpConsent{}, Errors: []int{400, 403, 404}},
+	"POST /api/oauth/authorize":                {Body: mcpConsentDecision{}, Resp: mcpConsentResult{}, Errors: []int{400, 403, 404, 409, 415, 500, 503}},
+	"GET /api/admin/mcp-oauth":                 {Resp: mcpOAuthState{}, Errors: []int{500}},
+	"PUT /api/admin/mcp-oauth":                 {Body: putMCPOAuthRequest{}, Resp: mcpOAuthState{}, Errors: []int{400, 409, 500, 503}},
+	"DELETE /api/admin/mcp-oauth/clients/{id}": {Status: 204, Errors: []int{404, 500, 503}},
+	"GET /api/me/mcp-clients":                  {Resp: myMCPClientsResponse{}, Errors: []int{403, 500}},
+	"DELETE /api/me/mcp-clients/{id}":          {Status: 204, Errors: []int{403, 404, 500, 503}},
+
 	// ai
 	"GET /api/ai/settings":               {Resp: aiSettingsResponse{}, Errors: []int{500}},
 	"PUT /api/ai/settings":               {Body: putAISettingsRequest{}, Resp: aiSettingsResponse{}, Errors: []int{400, 500, 503}},

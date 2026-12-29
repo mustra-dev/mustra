@@ -2038,6 +2038,47 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.maintenanceWindowView": {
 		Doc: "maintenanceWindowView is an entry of what GET /api/maintenance-windows answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.mcpConsent": {
+		Doc: "mcpConsent is what the consent page shows.",
+		Fields: map[string]string{
+			"AskedRequest": "AskedRequest is true when the client asked for that itself.",
+			"ClientHost":   "ClientHost is the site that publishes the client's metadata document, or empty for a client that registered itself.",
+			"ClientName":   "ClientName is what the client calls itself: its own claim.",
+			"Local":        "Local is true when that is a program on the person's own computer.",
+			"MayRequest":   "MayRequest is true when the person holds a permission the client could ask for changes with.",
+			"Problem":      "Problem is why the request cannot be granted; ReturnURL then tells the client, if the person chooses to go back to it.",
+			"RedirectHost": "RedirectHost is where the browser goes with the answer.",
+			"ReturnURL":    "Problem is why the request cannot be granted; ReturnURL then tells the client, if the person chooses to go back to it.",
+			"Ticket":       "Ticket goes back with the decision.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mcpConsentDecision": {
+		Doc: "mcpConsentDecision is the body of POST /api/oauth/authorize.",
+		Fields: map[string]string{
+			"Query":   "Query is the consent page's own query string, as the client sent it.",
+			"Request": "Request also lets the client ask for changes, each of which waits for somebody else's approval. Without it the client can only read.",
+			"Ticket":  "Ticket is the one GET /api/oauth/authorize gave for that query.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mcpConsentResult": {
+		Fields: map[string]string{
+			"RedirectTo": "RedirectTo is where to send the browser: back to the client.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mcpGrantView": {
+		Doc: "mcpGrantView is one connected AI client.",
+		Fields: map[string]string{
+			"ClientHost": "ClientHost is the site that publishes the client's metadata document, or empty for a client that registered itself.",
+			"ClientName": "ClientName is what the client calls itself: its own claim.",
+			"MayRequest": "MayRequest is true when the client may ask for changes and not only read.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.mcpOAuthState": {
+		Doc: "mcpOAuthState is what GET /api/admin/mcp-oauth answers.",
+		Fields: map[string]string{
+			"PublicURL": "PublicURL is the address clients are sent to; without one it cannot be turned on.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.mcpRequest": {
 		Doc: "mcpRequest is a JSON-RPC 2.0 request or notification; a notification has no id. The methods are initialize, ping, tools/list and tools/call.",
 	},
@@ -2223,6 +2264,12 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.myAccessResponse": {
 		Doc: "myAccessResponse is what GET /api/access/me answers. endpoints and hostnames are there only when the caller's reach is limited.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.myMCPClientsResponse": {
+		Doc: "myMCPClientsResponse is what GET /api/me/mcp-clients answers.",
+		Fields: map[string]string{
+			"Enabled": "Enabled is false while an administrator has sign-in from AI clients turned off; the clients listed then cannot connect.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.netSurveyCancelView": {
 		Doc: "netSurveyCancelView is one endpoint's answer to a cancelled survey.",
@@ -2508,6 +2555,12 @@ var typeDocs = map[string]typeDoc{
 			"AllowHTTP":     "AllowHTTP accepts an http:// public URL. It is checked together with the URL, stored or sent, so false under an http:// URL is refused.",
 			"LegacyAllowed": "LegacyAllowed may only be false: the shared credential is retired, and asking for true is refused with 409.",
 			"PublicURL":     "PublicURL is the root agents download from; empty clears it.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.putMCPOAuthRequest": {
+		Doc: "putMCPOAuthRequest is the body of PUT /api/admin/mcp-oauth.",
+		Fields: map[string]string{
+			"Enabled": "Enabled lets people connect AI clients by signing in. Turned off, connected clients stop at once; turned on again, those not revoked meanwhile work again.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.quarantineBulkRequest": {
@@ -2972,10 +3025,14 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.saveAIConnectionRequest": {
 		Doc: "saveAIConnectionRequest is the body of POST /api/ai/connections and PUT /api/ai/connections/{id}.",
 		Fields: map[string]string{
-			"APIKey":   "APIKey replaces the stored key when set. Leave it empty to keep the current one; it is never returned.",
-			"BaseURL":  "BaseURL is required for Azure OpenAI (the resource endpoint) and OpenAI-compatible servers; optional for the others.",
-			"ClearKey": "ClearKey removes the stored key (a local server that needs none).",
-			"Model":    "Model is the model ID, or for Azure OpenAI the deployment name.",
+			"APIKey":       "APIKey replaces the stored key when set. Leave it empty to keep the current one; it is never returned. For Bedrock it is the secret access key, for Vertex AI the service account's whole JSON key file.",
+			"AccessKeyID":  "AccessKeyID goes with a Bedrock secret access key.",
+			"BaseURL":      "BaseURL is required for Azure OpenAI (the resource endpoint) and OpenAI-compatible servers; optional for the others, except Bedrock and Vertex AI, which take none.",
+			"ClearKey":     "ClearKey removes the stored key (a local server that needs none).",
+			"Model":        "Model is the model ID, or for Azure OpenAI the deployment name.",
+			"Project":      "Project is the Google Cloud project for Vertex AI. Empty means the service account's own.",
+			"Region":       "Region is the AWS region (Bedrock) or Google Cloud location (Vertex AI, also global, us or eu) the model is called in. Required for those two.",
+			"SessionToken": "SessionToken goes with a temporary Bedrock access key.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveAppCredConnectionResponse": {
@@ -3866,7 +3923,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.AIConnection": {
 		Fields: map[string]string{
-			"Provider": "anthropic | openai | azure_openai | gemini | openai_compatible",
+			"Project":  "the Google Cloud project, for Vertex AI",
+			"Provider": "anthropic | openai | azure_openai | gemini | bedrock | vertex | openai_compatible",
+			"Region":   "where Bedrock or Vertex AI runs the model",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.AIConversation": {

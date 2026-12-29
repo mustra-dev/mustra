@@ -2769,6 +2769,11 @@ function openPreferences() {
       <div class="pf-mfa" aria-labelledby="pf-mfa-label" aria-live="polite"></div>
     </div>
 
+    <div class="pref-field" id="pf-ai" hidden>
+      <label id="pf-ai-label">Connected AI clients</label>
+      <div class="pf-ai" role="group" aria-labelledby="pf-ai-label" aria-live="polite"></div>
+    </div>
+
     <div class="pref-field">
       <label id="pf-mode-label">Mode</label>
       <div class="seg" id="pf-mode" role="radiogroup" aria-labelledby="pf-mode-label">
@@ -2850,6 +2855,7 @@ function openPreferences() {
   `, wrap => {
     const appearance = mountAppearance(wrap, p);
     mountMFA(wrap.querySelector("#pf-mfa"));
+    mountMCPClients(wrap.querySelector("#pf-ai"));
     const keys = { ...OMNI_DEFAULT_KEYS, ...(p.shortcuts || {}) };
     const drawKeys = () => wrap.querySelectorAll(".pf-key").forEach(b => {
       if (!b.classList.contains("is-recording")) b.innerHTML = keysMarkup(keys[b.dataset.mode]);
@@ -2923,6 +2929,28 @@ function openPreferences() {
       setTimeout(() => wrap.remove(), 650);
     });
   });
+}
+
+// The AI clients this person let in by signing in (OAuth for the MCP
+// endpoint). Shown once there is one, or while they can be connected.
+async function mountMCPClients(field) {
+  const box = field.querySelector(".pf-ai");
+  const r = await fetch("/api/me/mcp-clients");
+  if (!r.ok) return;
+  const st = await r.json();
+  field.hidden = !st.enabled && st.clients.length === 0;
+  box.innerHTML = st.clients.map(c => `
+    <div class="pf-ai-row"><div class="pf-ai-text"><b>${escapeHtml(c.client_name)}</b> <span>${escapeHtml(c.client_host || "from " + c.redirect_host)}</span>
+      <div class="pref-hint">${c.may_request ? "Reads, and asks for changes" : "Reads only"} · ${c.last_used_at ? "used " + escapeHtml(fmtAgo(c.last_used_at)) : "not used yet"}</div></div>
+      <button class="tiny danger" type="button" data-id="${escapeHtml(c.id)}" aria-label="Disconnect ${escapeHtml(c.client_name)}">Disconnect</button></div>`).join("")
+    || '<div class="pref-hint">None. A client you add with this server’s MCP address appears here once you let it in.</div>';
+  if (!st.enabled && st.clients.length) box.insertAdjacentHTML("beforeend", '<div class="pref-hint">An administrator turned this off, so none of these can connect now.</div>');
+  box.querySelectorAll("[data-id]").forEach(b => b.addEventListener("click", async () => {
+    b.disabled = true;
+    const d = await fetch("/api/me/mcp-clients/" + encodeURIComponent(b.dataset.id), { method: "DELETE" });
+    if (!d.ok) showToast((await d.text()).trim(), "error");
+    mountMCPClients(field);
+  }));
 }
 
 // Two-step sign-in for a local account, managed in place in Preferences:
