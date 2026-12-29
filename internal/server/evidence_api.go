@@ -864,24 +864,20 @@ func (s *Server) evidenceVisible(ctx context.Context, agentID string) (bool, err
 
 func (s *Server) handleListEvidence(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	list, err := s.store.ListEvidence(ctx, r.URL.Query().Get("agent_id"), 500)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
 	scope, err := s.endpointScope(ctx)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	out := make([]store.Evidence, 0, len(list))
-	for _, e := range list {
-		if scope == nil || scope[e.AgentID] {
-			e.Manifest = nil // the detail route carries it
-			out = append(out, e)
-		}
+	list, err := s.store.ListEvidence(ctx, r.URL.Query().Get("agent_id"), scopeIDs(scope), 500)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-	writeJSONResponse(w, listEvidenceResponse{Evidence: out, Settings: s.loadEvidenceSettings(ctx)})
+	for i := range list {
+		list[i].Manifest = nil // the detail route carries it
+	}
+	writeJSONResponse(w, listEvidenceResponse{Evidence: list, Settings: s.loadEvidenceSettings(ctx)})
 }
 
 type evidenceDetailResponse struct {

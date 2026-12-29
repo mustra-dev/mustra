@@ -687,6 +687,20 @@ func selectReplacementItems(planned []store.DeviceReplacementItem, include, excl
 
 // --- dispatch -----------------------------------------------------------------
 
+// dispatchReplacementItems sends every item and records each as it goes, so
+// that a server stopping halfway still knows which runs it started. The job
+// exists by now: whoever asked for it closing the page does not stop it.
+func (s *Server) dispatchReplacementItems(deploy http.HandlerFunc, r *http.Request, job *store.DeviceReplacement) {
+	ctx := context.WithoutCancel(r.Context())
+	r = r.WithContext(ctx)
+	for i := range job.Items {
+		job.Items[i] = dispatchReplacementItem(deploy, r, job.NewAgentID, job.Items[i])
+		if err := s.store.SetDeviceReplacementItems(ctx, job.ID, job.Items); err != nil {
+			s.logger.Warn("recording device replacement items failed", "id", job.ID, "error", err)
+		}
+	}
+}
+
 // dispatchReplacementItem hands one package to the ordinary software
 // deployment, aimed at exactly the new endpoint. deploy is
 // handleDeploySoftware; a parameter so a test can see what it is asked.
@@ -840,6 +854,11 @@ func (s *Server) refreshReplacement(ctx context.Context, job *store.DeviceReplac
 			}
 		}
 		if it.RunID == "" {
+			if it.Status == replPending && now.Sub(job.CreatedAt) >= replacementCarryTimeout {
+				// The server stopped before it recorded this one. It may
+				// have been sent all the same.
+				it.Status, it.Detail = replFailed, "Interrupted while it was being sent; look for it under Software → Deployments before deploying it again"
+			}
 			if !replacementItemFinal(it.Status) {
 				done = false
 			}
@@ -1190,12 +1209,7 @@ func (s *Server) handleStartDeviceReplacement(w http.ResponseWriter, r *http.Req
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	for i := range job.Items {
-		job.Items[i] = dispatchReplacementItem(s.handleDeploySoftware, r, newA.AgentID, job.Items[i])
-	}
-	if err := s.store.SetDeviceReplacementItems(ctx, job.ID, job.Items); err != nil {
-		s.logger.Warn("recording device replacement items failed", "id", job.ID, "error", err)
-	}
+	s.dispatchReplacementItems(s.handleDeploySoftware, r, &job)
 	// After the installs are sent: joining a group first could put them under
 	// that group's approval policy, which the comparison did not show.
 	if len(job.OptionResults) > 0 {

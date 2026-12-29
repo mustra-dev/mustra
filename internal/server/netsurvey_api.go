@@ -901,7 +901,8 @@ func (s *Server) recordNetSurveyReport(ctx context.Context, snap proto.SensorSna
 	// Cancelled without a report: the endpoint no longer knew the run, and
 	// this may be the report it had just sent.
 	unreported := run.Status == "cancelled" && run.HostsPlanned == 0 && run.Probes == 0
-	if run.Status != "dispatched" && run.Status != "running" && run.Status != "timed_out" && !unreported {
+	// no_response: the endpoint got the command and its answer came too late.
+	if run.Status != "dispatched" && run.Status != "running" && run.Status != "timed_out" && run.Status != "no_response" && !unreported {
 		return nil // a redelivery of a report already recorded
 	}
 	status, detail, keep, dropped := surveyReportOutcome(*run, rep)

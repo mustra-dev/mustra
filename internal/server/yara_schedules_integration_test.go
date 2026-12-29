@@ -320,3 +320,41 @@ func TestYaraScheduleRefusals(t *testing.T) {
 		t.Errorf("schedule outside management rights: %d %s", w.Code, w.Body)
 	}
 }
+
+// A scan whose agent restarted never reports: it ends as failed, and a report
+// that comes after all still counts.
+func TestLostYaraScansAreClosed(t *testing.T) {
+	f := newMCPFixture(t)
+	now := time.Now()
+	scan := func(status string, age time.Duration) string {
+		t.Helper()
+		id := idgen.New("yscan-")
+		if err := f.st.CreateYaraScan(f.ctx, store.YaraScan{ID: id, AgentID: f.agent, Paths: []string{"/tmp"}, Origin: "manual", Status: status}); err != nil {
+			t.Fatal(err)
+		}
+		mdmTestExec(t, `UPDATE yara_scans SET status = $2, requested_at = $3 WHERE id = $1`, id, status, now.Add(-age))
+		return id
+	}
+	lost, queued, recent := scan("dispatched", yaraScanLost+time.Minute), scan("queued", yaraScanLost+time.Minute), scan("dispatched", yaraScanLost-time.Minute)
+	done := scan("dispatched", yaraScanLost+time.Hour)
+	if _, err := f.st.FinishYaraScan(f.ctx, f.agent, store.YaraScan{ID: done, Status: "finished"}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.closeLostYaraScans(f.ctx, now)
+	want := func(id, status string) {
+		t.Helper()
+		got, err := f.st.GetYaraScan(f.ctx, id)
+		if err != nil || got == nil || got.Status != status || (got.FinishedAt == nil) != (status == "dispatched") || (got.Error != "") != (status == "failed") {
+			t.Errorf("%+v %v, want %s", got, err, status)
+		}
+	}
+	want(lost, "failed")
+	want(queued, "failed")
+	want(recent, "dispatched")
+	want(done, "finished")
+	data, _ := json.Marshal(proto.YaraScanReport{ScanID: lost, AgentID: f.agent, FilesScanned: 3})
+	if err := f.s.recordYaraReport(f.ctx, proto.SensorSnapshot{AgentID: f.agent, Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	want(lost, "finished")
+}

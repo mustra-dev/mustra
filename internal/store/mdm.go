@@ -507,7 +507,8 @@ func (s *Store) queryMDMDevices(ctx context.Context, rest string, args ...any) (
 // Under another identity it is a new enrollment, and what the one before
 // left is dropped with it: whoever holds an enrollment link can name a UDID
 // that is not enrolled, and must not be handed that Mac's bootstrap token
-// or its users' commands.
+// or its commands. The Mac itself may have been erased since: an erase it
+// never confirmed must not reach it again.
 func (s *Store) MDMAuthenticate(ctx context.Context, m *mdm.CheckinMessage, identitySerial string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -530,8 +531,8 @@ ON CONFLICT (udid) DO UPDATE SET serial_number = $2, model = $3, model_name = $4
 	return tx.Commit(ctx)
 }
 
-// mdmForgetEnrollment drops the bootstrap token, the users and the declared
-// update of a device's enrollment, unless its identity is still keepIdentity.
+// mdmForgetEnrollment drops the bootstrap token, the users, the open commands
+// and the declared update of a device's enrollment, unless its identity is still keepIdentity.
 func mdmForgetEnrollment(ctx context.Context, tx pgx.Tx, udid, keepIdentity string) error {
 	tag, err := tx.Exec(ctx, `UPDATE mdm_devices SET bootstrap_token_sealed = '', bootstrap_token_at = NULL, `+mdmForgetDDM+`
 WHERE udid = $1 AND identity_serial <> $2`, udid, keepIdentity)
@@ -542,7 +543,7 @@ WHERE udid = $1 AND identity_serial <> $2`, udid, keepIdentity)
 		return nil
 	}
 	if _, err := tx.Exec(ctx, `UPDATE mdm_commands SET state = 'cancelled', finished_at = now(), updated_at = now()
-WHERE udid = $1 AND user_id <> '' AND state IN ('queued','sent','not_now')`, udid); err != nil {
+WHERE udid = $1 AND state IN ('queued','sent','not_now')`, udid); err != nil {
 		return fmt.Errorf("forget mdm enrollment: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM mdm_users WHERE udid = $1`, udid); err != nil {
@@ -592,7 +593,7 @@ func (s *Store) MDMTokenUpdate(ctx context.Context, udid string, token []byte, p
 }
 
 // MDMCheckOut records that the device removed its enrollment. What it had
-// not yet been sent will never arrive, so it is cancelled.
+// not yet answered it will not do any more, so it is cancelled.
 func (s *Store) MDMCheckOut(ctx context.Context, udid string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

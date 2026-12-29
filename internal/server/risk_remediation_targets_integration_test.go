@@ -107,3 +107,21 @@ func TestRemediationTargetsTheEndpointsThatOfferThePatch(t *testing.T) {
 	}
 	t.Fatalf("no remediation row for %s", pkg)
 }
+
+// A patch aimed at a CVE goes to the endpoints the Risk page shows for it,
+// not to those whose distribution says they are not affected.
+func TestPatchByCVELeavesOutRuledOutFindings(t *testing.T) {
+	f := newMCPFixture(t)
+	ruledOut := f.online("ruled-out")
+	cve := "CVE-2026-" + idgen.New("")[:8]
+	for id, suppressed := range map[string]bool{f.agent: false, ruledOut: true} {
+		if err := f.st.ReplaceAgentVulnerabilities(f.ctx, id, []store.AgentVulnerability{{AgentID: id, PackageName: "openssl",
+			PackageVersion: "3.0", VulnID: cve, Severity: "high", Suppressed: suppressed}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := f.s.resolvePatchTargets(f.ctx, "", "", "", cve)
+	if err != nil || len(got) != 1 || got[0].AgentID != f.agent {
+		t.Fatalf("targets %v %v, want only %s", got, err, f.agent)
+	}
+}

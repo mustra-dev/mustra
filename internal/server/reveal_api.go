@@ -419,12 +419,6 @@ type revealResultsResponse struct {
 
 func (s *Server) handleRevealResults(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	rows, err := s.store.ListRevealMatches(r.Context(), store.RevealMatchFilter{
-		RuleID: q.Get("rule"), AgentID: q.Get("agent"), PatternID: q.Get("pattern"), ConfirmedOnly: q.Get("confirmed") == "1"})
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
 	// What a scan found on an endpoint is as sensitive as the endpoint:
 	// management rights bound what is read, as they bound what is scanned.
 	scope, err := s.endpointScope(r.Context())
@@ -432,14 +426,11 @@ func (s *Server) handleRevealResults(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if scope != nil {
-		kept := rows[:0:0]
-		for _, m := range rows {
-			if scope[m.AgentID] {
-				kept = append(kept, m)
-			}
-		}
-		rows = kept
+	rows, err := s.store.ListRevealMatches(r.Context(), store.RevealMatchFilter{
+		RuleID: q.Get("rule"), AgentID: q.Get("agent"), PatternID: q.Get("pattern"), ConfirmedOnly: q.Get("confirmed") == "1", Scope: scopeIDs(scope)})
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
 	}
 	writeJSONResponse(w, revealResultsResponse{Matches: rows})
 }

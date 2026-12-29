@@ -263,9 +263,9 @@ async function renderStalledWork() {
   try {
     // Deploy jobs need their own permission. A reader who cannot see them
     // just does not get this banner.
-    const resp = await fetch("/api/deploy/jobs");
+    const resp = await fetch(`/api/deploy/jobs?agent_id=${encodeURIComponent(agentId)}`);
     if (!resp.ok) return;
-    jobs = ((await resp.json()).jobs || []).filter(j => j.agent_id === agentId && j.stalled);
+    jobs = ((await resp.json()).jobs || []).filter(j => j.stalled);
   } catch (e) { return; }
   if (!jobs.length) { box.hidden = true; return; }
   const rows = jobs.map(j => `<li>${escapeHtml(j.operation === "remove" ? "uninstall" : j.operation)} ·

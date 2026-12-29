@@ -147,11 +147,13 @@ func (s *Store) FinishRevealFileAction(ctx context.Context, agentID, id, state, 
 }
 
 // ListRevealFileActions is every file in quarantine and the latest other
-// actions, newest first.
-func (s *Store) ListRevealFileActions(ctx context.Context) ([]RevealFileAction, error) {
+// actions, newest first. scope, unless nil, is the endpoints the reader may
+// see.
+func (s *Store) ListRevealFileActions(ctx context.Context, scope []string) ([]RevealFileAction, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+revealFileActionColumns+` FROM reveal_file_actions f LEFT JOIN agents a ON a.agent_id = f.agent_id
-		WHERE `+revealInQuarantine+` OR f.id IN (SELECT id FROM reveal_file_actions ORDER BY requested_at DESC LIMIT 1000)
-		ORDER BY f.requested_at DESC`)
+		WHERE ($1::text[] IS NULL OR f.agent_id = ANY($1)) AND (`+revealInQuarantine+` OR f.id IN (SELECT id FROM reveal_file_actions
+			WHERE $1::text[] IS NULL OR agent_id = ANY($1) ORDER BY requested_at DESC LIMIT 1000))
+		ORDER BY f.requested_at DESC`, scope)
 	if err != nil {
 		return nil, fmt.Errorf("list reveal file actions: %w", err)
 	}

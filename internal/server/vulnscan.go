@@ -345,7 +345,7 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 
 	s.logger.Info("vuln scan starting", "agents", len(scannable), "sbom_only_agents", sbomAgents, "container_images", len(contents), "unique_packages", len(uniqueQueries))
 
-	matchResults, err := osv.QueryBatch(ctx, uniqueQueries)
+	matchResults, modified, err := osv.QueryBatchModified(ctx, uniqueQueries)
 	if err != nil {
 		return fmt.Errorf("osv querybatch: %w", err)
 	}
@@ -405,7 +405,7 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 			idList = append(idList, id)
 		}
 	}
-	cached, err := s.vulnDetails(ctx, idList, ubuntuIDs)
+	cached, err := s.vulnDetails(ctx, idList, ubuntuIDs, modified)
 	if err != nil {
 		return err
 	}
@@ -443,7 +443,7 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 		}
 	}
 	streams, err := rhelStreamFixes(ctx, needs, func(ids []string) map[string]store.VulnDetail {
-		d, err := s.vulnDetails(ctx, ids, nil)
+		d, err := s.vulnDetails(ctx, ids, nil, nil)
 		if err != nil {
 			s.logger.Warn("details of Red Hat's extended-support advisories", "error", err)
 		}
@@ -584,13 +584,14 @@ func uncoveredReason(d distroSource) string {
 }
 
 // vulnDetails returns what is known of each vulnerability, fetching what is
-// not cached. ubuntu are the ones that need Ubuntu's priority.
-func (s *Server) vulnDetails(ctx context.Context, ids []string, ubuntu map[string]bool) (map[string]store.VulnDetail, error) {
+// not cached, or has changed since. ubuntu are the ones that need Ubuntu's
+// priority; modified is when OSV last changed each, where that is known.
+func (s *Server) vulnDetails(ctx context.Context, ids []string, ubuntu map[string]bool, modified map[string]time.Time) (map[string]store.VulnDetail, error) {
 	cached, err := s.store.GetCachedVulnDetails(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("get cached vuln details: %w", err)
 	}
-	var missing []string
+	var missing, changed []string
 	for _, id := range ids {
 		// A detail cached before Ubuntu's priority was recorded is fetched
 		// again when an Ubuntu host needs it, and one with no summary (a
@@ -598,10 +599,16 @@ func (s *Server) vulnDetails(ctx context.Context, ids []string, ubuntu map[strin
 		// details) is fetched again to fill it in.
 		if d, ok := cached[id]; !ok || (ubuntu[id] && d.UbuntuPriority == nil) || d.Summary == "" {
 			missing = append(missing, id)
+		} else if modified[id].After(d.FetchedAt) {
+			changed = append(changed, id)
 		}
 	}
+	// The ones read longest ago first, so that each gets its turn. One that
+	// cannot be fetched now keeps what is cached.
+	slices.SortFunc(changed, func(a, b string) int { return cached[a].FetchedAt.Compare(cached[b].FetchedAt) })
+	missing = append(missing, changed[:min(len(changed), maxChangedDetails)]...)
 	if len(missing) > 0 {
-		s.logger.Info("vuln scan: fetching details for newly-seen vulnerabilities", "count", len(missing))
+		s.logger.Info("vuln scan: fetching details of new and changed vulnerabilities", "count", len(missing), "changed", len(changed))
 		fetched := s.fetchVulnDetails(ctx, missing)
 		incomplete := s.rateByCVEs(ctx, fetched)
 		if err := s.store.UpsertVulnDetails(ctx, slices.DeleteFunc(slices.Clone(fetched), func(d store.VulnDetail) bool { return incomplete[d.VulnID] })); err != nil {
@@ -613,6 +620,10 @@ func (s *Server) vulnDetails(ctx context.Context, ids []string, ubuntu map[strin
 	}
 	return cached, nil
 }
+
+// maxChangedDetails bounds how many changed records one scan reads again; the
+// next scans read the rest. OSV can touch thousands of records in one day.
+const maxChangedDetails = 2000
 
 // maxCVERatings bounds how many CVEs one round looks up to rate advisories;
 // the rest are rated by the next scans.

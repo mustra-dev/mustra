@@ -788,10 +788,10 @@ CREATE TABLE IF NOT EXISTS agent_vulnerabilities (
 CREATE INDEX IF NOT EXISTS idx_agent_vulnerabilities_agent ON agent_vulnerabilities (agent_id);
 
 -- Full vulnerability details (severity/summary/CVE aliases), fetched from
--- OSV once per vuln ID and cached indefinitely — a CVE's severity/summary
--- doesn't change after publication, and this is what lets a vulnerability
--- shared across many hosts/packages cost one OSV detail lookup instead of
--- one per match.
+-- OSV once per vuln ID, and again when OSV says the record changed after
+-- fetched_at: a severity or a fixed version is often added days after
+-- publication. This is what lets a vulnerability shared across many
+-- hosts/packages cost one OSV detail lookup instead of one per match.
 CREATE TABLE IF NOT EXISTS vuln_details_cache (
     vuln_id        TEXT PRIMARY KEY,
     severity       TEXT NOT NULL DEFAULT '',

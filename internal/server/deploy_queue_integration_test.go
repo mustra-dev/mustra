@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -249,6 +250,29 @@ func TestDeployOutcomeWithoutItsLog(t *testing.T) {
 		}
 		if got, detail := f.jobStatus(j.ID); got != status || !strings.Contains(detail, "exit status 7") {
 			t.Errorf("job is %q (%s), want %s", got, detail, status)
+		}
+	}
+}
+
+// One endpoint's jobs, and one job by its ID, are found behind any number of
+// newer ones.
+func TestOldDeployJobsAreFoundByEndpointAndID(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	old := f.queueJob(f.ids[0], "running", 48*time.Hour, nil)
+	run := idgen.New("run-")
+	f.exec(`INSERT INTO deploy_jobs(id,run_id,agent_id,package_id,revision_id,job,status)
+		SELECT $1||g, $1, $2, $3, $4, jsonb_build_object('id',$1||g,'run_id',$1::text,'agent_id',$2::text), 'succeeded' FROM generate_series(1,1000) g`, run, f.ids[1], old.PackageID, old.RevisionID)
+	t.Cleanup(func() { f.exec(`DELETE FROM deploy_jobs WHERE run_id=$1`, run) })
+	s := f.server()
+	admin := &store.User{ID: f.author.ID, Username: f.author.Username, IsAdmin: true}
+	for query, want := range map[string]int{"agent_id=" + f.ids[0]: 1, "id=" + old.ID: 1, "id=" + old.ID + "&agent_id=" + f.ids[1]: 0, "run_id=" + run: 1000} {
+		rec := serveGated(s, "GET /api/deploy/jobs", "GET", "/api/deploy/jobs?"+query, "", admin, nil)
+		var got deployJobsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(rec.Code, err)
+		}
+		if len(got.Jobs) != want || want == 1 && got.Jobs[0].ID != old.ID {
+			t.Errorf("%s: %d jobs, want %d", query, len(got.Jobs), want)
 		}
 	}
 }

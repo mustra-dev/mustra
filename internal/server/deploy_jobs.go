@@ -947,7 +947,8 @@ type deployJobView struct {
 }
 
 func (s *Server) handleDeployJobs(w http.ResponseWriter, r *http.Request) {
-	records, e := s.store.ListDeployJobs(r.Context(), false, r.URL.Query().Get("run_id"))
+	q := r.URL.Query()
+	records, e := s.store.ListDeployJobs(r.Context(), store.DeployJobFilter{RunID: q.Get("run_id"), AgentID: q.Get("agent_id"), ID: q.Get("id")})
 	if e != nil {
 		http.Error(w, e.Error(), 500)
 		return
