@@ -39,6 +39,12 @@ updates:
     groups:
       compose-images:
         patterns: ["*"]
+    ignore:
+      # A new Postgres major cannot read the old one's data directory, so
+      # changing the tag would stop every existing install from starting.
+      # It needs a documented dump and restore, or pg_upgrade.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
 
   # tools/script-editor builds internal/server/static/vendor/script-editor.js.
   # A bump must include the rebuilt bundle (CI fails on a stale one), so
