@@ -473,6 +473,12 @@ function editContentSet(c) {
 }
 
 // ---- action groups ------------------------------------------------------
+// Saving replaces the module's ceiling, so the form starts from the current one.
+function showActionGroup() {
+  const a = actionGroups.find(x => x.module === document.getElementById("g-module").value);
+  chooseGroups(document.getElementById("g-groups"), a && a.group_ids);
+  document.getElementById("g-enabled").value = String(!a || a.enabled);
+}
 async function loadActionGroups() {
   const r = await fetch("/api/action-groups");
   if (!r.ok) { document.getElementById("ag-body").innerHTML = '<tr><td class="empty" colspan="6">needs settings.manage</td></tr>'; return; }
@@ -480,7 +486,10 @@ async function loadActionGroups() {
   actionGroups = d.action_groups || []; modules = d.modules || [];
   const resolved = d.resolved || {}, total = d.total_endpoints || 0;
   const isCapped = m => { const a = actionGroups.find(x => x.module === m); return !!(a && a.enabled && a.group_ids.length); };
-  document.getElementById("g-module").innerHTML = modules.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
+  const pick = document.getElementById("g-module"), module = pick.value;
+  pick.innerHTML = modules.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
+  if (modules.includes(module)) pick.value = module;
+  showActionGroup();
   document.getElementById("ag-status").textContent = `${actionGroups.filter(a => a.enabled && a.group_ids.length).length} of ${modules.length} module(s) capped`;
   document.getElementById("ag-body").innerHTML = modules.map(m => {
     const a = actionGroups.find(x => x.module === m);
@@ -581,6 +590,7 @@ function wire() {
     if (!r.ok) { document.getElementById("c-error").textContent = await r.text(); return; }
     editContentSet(null); loadContentSets();
   });
+  document.getElementById("g-module").addEventListener("change", showActionGroup);
   document.getElementById("g-save").addEventListener("click", async () => {
     const body = { module: document.getElementById("g-module").value,
       group_ids: Array.from(document.getElementById("g-groups").selectedOptions).map(o => o.value),

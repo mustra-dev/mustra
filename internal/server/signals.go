@@ -143,7 +143,8 @@ type saveSignalResponse struct {
 }
 
 func (s *Server) handleSaveSignal(w http.ResponseWriter, r *http.Request) {
-	var in store.Signal
+	// A new signal is on unless the body says otherwise.
+	in := store.Signal{Enabled: r.PathValue("id") == ""}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
 		http.Error(w, "invalid signal", 400)
 		return
@@ -170,7 +171,6 @@ func (s *Server) handleSaveSignal(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.ID == "" {
 		in.ID = idgen.New("sig-")
-		in.Enabled = true
 	}
 	in.CreatedBy = auth.CurrentUser(r.Context()).Username
 	if err := s.store.UpsertSignal(r.Context(), in); err != nil {

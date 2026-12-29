@@ -126,6 +126,26 @@ func TestCreatedDisabledStaysDisabled(t *testing.T) {
 	}
 }
 
+func TestSignalCreatedDisabledStaysDisabled(t *testing.T) {
+	s, st := saveRouteServer(t)
+	for sent, want := range map[string]bool{`,"enabled":false`: false, `,"enabled":true`: true, ``: true} {
+		w := callSave(s.handleSaveSignal, "POST", "/api/hunt/signals", "", `{"name":"saved","severity":"info","expression":"process.name contains \"no-such\""`+sent+`}`)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		id := idOf(t, w)
+		t.Cleanup(func() { _ = st.DeleteSignal(context.Background(), id) })
+		all, err := st.ListSignals(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(all, func(x store.Signal) bool { return x.ID == id })
+		if i < 0 || all[i].Enabled != want {
+			t.Errorf("created with %q: %+v", sent, all)
+		}
+	}
+}
+
 // A record that names a group deleted since could not be switched off or
 // edited any more. The group may stay, and still no unknown one is added.
 func TestRecordOfADeletedGroupCanStillBeSaved(t *testing.T) {
