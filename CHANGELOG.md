@@ -12,6 +12,8 @@ rather than a page that can drift from it.
 - **The architecture of container images** (agent 1.15.0). Containers shows what each image was built for and which
   endpoints run it emulated, and arm64 images of Oracle Linux are matched with the arm64 advisories. After the update an
   agent reads each image once more.
+- **Amazon Bedrock and Google Vertex AI without a stored key.** An AI connection can use the server's own identity: an
+  EC2, ECS or EKS role, a Google Cloud service account, or workload identity federation.
 
 ## 1.19.0 — 2026-12-29
 

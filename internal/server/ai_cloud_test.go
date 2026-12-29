@@ -582,18 +582,21 @@ func TestCloudAIConnectionsThroughTheAPI(t *testing.T) {
 		"access_key_id": testAWS.AccessKeyID, "api_key": testAWS.SecretAccessKey, "session_token": testAWS.SessionToken}
 	google := map[string]any{"name": "Vertex", "provider": "vertex", "region": "global", "model": "gemini-2.5-pro", "api_key": testGoogleKey(nil)}
 	for name, body := range map[string]map[string]any{
-		"no region":               with(aws, map[string]any{"region": ""}),
-		"a host as region":        with(aws, map[string]any{"region": "us-east-1.evil.example"}),
-		"a base URL":              with(aws, map[string]any{"base_url": "https://evil.example"}),
-		"no access key ID":        with(aws, map[string]any{"access_key_id": ""}),
-		"no secret":               with(aws, map[string]any{"api_key": ""}),
-		"no key at all":           with(aws, map[string]any{"api_key": "", "access_key_id": "", "session_token": ""}),
-		"a model with a query":    with(aws, map[string]any{"model": "x?y"}),
-		"a location as path":      with(google, map[string]any{"region": "global/x"}),
-		"a Google base URL":       with(google, map[string]any{"base_url": "https://evil.example"}),
-		"a foreign token address": with(google, map[string]any{"api_key": testGoogleKey(map[string]any{"token_uri": "https://evil.example/token"})}),
-		"an API key":              with(google, map[string]any{"api_key": "AIza-something"}),
-		"a project as path":       with(google, map[string]any{"project": "a/b/c"}),
+		"no region":                  with(aws, map[string]any{"region": ""}),
+		"a host as region":           with(aws, map[string]any{"region": "us-east-1.evil.example"}),
+		"a base URL":                 with(aws, map[string]any{"base_url": "https://evil.example"}),
+		"no access key ID":           with(aws, map[string]any{"access_key_id": ""}),
+		"no secret":                  with(aws, map[string]any{"api_key": ""}),
+		"no key at all":              with(aws, map[string]any{"api_key": "", "access_key_id": "", "session_token": ""}),
+		"a model with a query":       with(aws, map[string]any{"model": "x?y"}),
+		"a location as path":         with(google, map[string]any{"region": "global/x"}),
+		"a Google base URL":          with(google, map[string]any{"base_url": "https://evil.example"}),
+		"a foreign token address":    with(google, map[string]any{"api_key": testGoogleKey(map[string]any{"token_uri": "https://evil.example/token"})}),
+		"an API key":                 with(google, map[string]any{"api_key": "AIza-something"}),
+		"its own identity and a key": with(aws, map[string]any{"server_identity": true}),
+		"an identity elsewhere":      {"name": "x", "provider": "anthropic", "model": "m", "server_identity": true},
+		"an identity, no project":    {"name": "x", "provider": "vertex", "region": "global", "model": "gemini-2.5-pro", "server_identity": true},
+		"a project as path":          with(google, map[string]any{"project": "a/b/c"}),
 	} {
 		if _, status, answer := save("POST", "", body); status != 400 {
 			t.Errorf("%s: %d %s", name, status, answer)
@@ -626,5 +629,21 @@ func TestCloudAIConnectionsThroughTheAPI(t *testing.T) {
 	c, err = f.s.aiClientFor(f.ctx, *stored)
 	if err != nil || c.google == nil || c.google.key == nil || c.apiKey != "" || c.project != "example-project" {
 		t.Errorf("client %+v, %v", c, err)
+	}
+
+	// With the server's own identity no key stays behind.
+	f.s.cloudIdentity.getenv = func(k string) string {
+		return map[string]string{"AWS_ACCESS_KEY_ID": testAWS.AccessKeyID, "AWS_SECRET_ACCESS_KEY": testAWS.SecretAccessKey, "AWS_SESSION_TOKEN": testAWS.SessionToken}[k]
+	}
+	own, status, answer := save("PUT", a.ID, map[string]any{"name": "Bedrock", "provider": "bedrock", "region": "eu-west-1", "model": "amazon.nova-pro-v1:0", "server_identity": true})
+	if status != 200 || own.KeySet || !own.ServerIdentity {
+		t.Fatalf("its own identity: %d %s", status, answer)
+	}
+	stored, _ = f.st.GetAIConnection(f.ctx, a.ID)
+	if c, err = f.s.aiClientFor(f.ctx, *stored); err != nil || stored.APIKey != "" || *c.aws != testAWS || len(c.secrets) != 3 {
+		t.Errorf("stored %+v, client %+v, %v", stored, c, err)
+	}
+	if _, status, _ := save("PUT", a.ID, map[string]any{"name": "Bedrock", "provider": "bedrock", "region": "eu-west-1", "model": "amazon.nova-pro-v1:0"}); status != 400 {
+		t.Errorf("back to a key without one: %d", status)
 	}
 }

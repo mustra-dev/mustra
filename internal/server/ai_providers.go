@@ -118,7 +118,7 @@ func (e *aiProviderError) Error() string {
 		}
 		return msg
 	case e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden:
-		return fmt.Sprintf("the provider refused the API key (HTTP %d): %s", e.Status, e.Message)
+		return fmt.Sprintf("the provider refused the credentials (HTTP %d): %s", e.Status, e.Message)
 	}
 	return fmt.Sprintf("the provider answered HTTP %d: %s", e.Status, e.Message)
 }
@@ -138,6 +138,7 @@ type aiClient struct {
 	aws        *awsCredentials
 	google     *googleServiceAccount
 	tokenCache *googleTokens
+	identity   *cloudIdentity // in place of google: the server's own
 	secrets    []string
 	// onText receives the model's text as it arrives. Without it every
 	// turn is asked for whole.
@@ -212,7 +213,7 @@ func (c *aiClient) refusal(resp *http.Response) error {
 	if err != nil {
 		return c.readError(err)
 	}
-	if resp.StatusCode == http.StatusUnauthorized && c.google != nil && c.tokenCache != nil {
+	if resp.StatusCode == http.StatusUnauthorized && (c.google != nil || c.identity != nil) && c.tokenCache != nil {
 		// Withdrawn before its time; the next question signs in again.
 		c.tokenCache.put(c.googleTokenKey(), "", time.Now(), time.Time{})
 	}

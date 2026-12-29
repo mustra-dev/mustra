@@ -2724,6 +2724,11 @@ Bedrock access key signs each request (AWS Signature Version 4). A Vertex AI
 service-account key signs a statement that Google exchanges for an access token
 of an hour, kept in memory; of a pasted key file only the account, its key and
 its project are stored, and one whose token address is not Google's is refused.
+Either can instead use the server's own identity in that cloud
+(`internal/server/ai_identity.go`): variables, web identity, the container's or
+the EC2 instance's role for AWS, the metadata server or workload identity
+federation for Google. The metadata addresses come from the server's
+environment only; a connection says no more than that it wants this.
 
 **Off until configured.** The assistant needs an administrator's switch and a
 connection, and using it needs `ai.use`. It runs every tool as the signed-in

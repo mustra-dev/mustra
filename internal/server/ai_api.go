@@ -177,6 +177,10 @@ type saveAIConnectionRequest struct {
 	AccessKeyID string `json:"access_key_id" api:"writeonly"`
 	// SessionToken goes with a temporary Bedrock access key.
 	SessionToken string `json:"session_token" api:"writeonly"`
+	// ServerIdentity calls Bedrock or Vertex AI as the machine or workload
+	// mustra runs on (an instance's role, workload identity) in place of a
+	// key; a stored key is removed.
+	ServerIdentity bool `json:"server_identity"`
 	// ClearKey removes the stored key (a local server that needs none).
 	ClearKey  bool `json:"clear_key"`
 	MaxTokens int  `json:"max_tokens"`
@@ -226,6 +230,14 @@ func (s *Server) handleSaveAIConnection(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "this provider needs a base URL", http.StatusBadRequest)
 		return
 	}
+	if req.ServerIdentity && req.Provider != aiBedrock && req.Provider != aiVertex {
+		http.Error(w, "server_identity is for Amazon Bedrock and Google Vertex AI", http.StatusBadRequest)
+		return
+	}
+	if req.ServerIdentity && (req.APIKey != "" || req.AccessKeyID != "" || req.SessionToken != "") {
+		http.Error(w, "with server_identity no key is stored: leave the key out", http.StatusBadRequest)
+		return
+	}
 	secret, err := req.cloudSecret()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -238,7 +250,7 @@ func (s *Server) handleSaveAIConnection(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	c := store.AIConnection{ID: r.PathValue("id"), Name: req.Name, Provider: req.Provider, BaseURL: req.BaseURL,
-		Region: req.Region, Project: req.Project, Model: req.Model, MaxTokens: req.MaxTokens, CreatedBy: auth.CurrentUser(r.Context()).Username}
+		Region: req.Region, Project: req.Project, Model: req.Model, ServerIdentity: req.ServerIdentity, MaxTokens: req.MaxTokens, CreatedBy: auth.CurrentUser(r.Context()).Username}
 	if c.ID == "" {
 		c.ID = idgen.New("aic-")
 	} else {
@@ -254,13 +266,13 @@ func (s *Server) handleSaveAIConnection(w http.ResponseWriter, r *http.Request) 
 		c.CreatedBy, c.APIKey = cur.CreatedBy, cur.APIKey
 		// The key follows its provider: sending the stored key somewhere
 		// else needs it typed again.
-		if cur.APIKey != "" && req.APIKey == "" && !req.ClearKey && (cur.Provider != req.Provider || cur.BaseURL != req.BaseURL) {
+		if cur.APIKey != "" && req.APIKey == "" && !req.ClearKey && !req.ServerIdentity && (cur.Provider != req.Provider || cur.BaseURL != req.BaseURL) {
 			http.Error(w, "the provider or base URL changed: enter the API key again", http.StatusBadRequest)
 			return
 		}
 	}
 	switch {
-	case req.ClearKey:
+	case req.ClearKey, req.ServerIdentity:
 		c.APIKey = ""
 	case req.APIKey != "":
 		if s.vault == nil {
@@ -274,13 +286,13 @@ func (s *Server) handleSaveAIConnection(w http.ResponseWriter, r *http.Request) 
 		}
 		c.APIKey = sealed
 	}
-	if c.APIKey == "" && c.Provider != aiOpenAICompatible {
+	if c.APIKey == "" && !c.ServerIdentity && c.Provider != aiOpenAICompatible {
 		http.Error(w, "this provider needs an API key", http.StatusBadRequest)
 		return
 	}
 	if err := s.auditStrict(r.Context(), auditEvent{Action: "settings.ai_connection", Actor: auth.CurrentUser(r.Context()).Username,
 		Target: c.Name, Severity: "notice", Detail: map[string]any{"id": c.ID, "provider": c.Provider, "base_url": c.BaseURL,
-			"region": c.Region, "project": c.Project, "model": c.Model, "key_changed": req.APIKey != "" || req.ClearKey}}); err != nil {
+			"region": c.Region, "project": c.Project, "model": c.Model, "server_identity": c.ServerIdentity, "key_changed": req.APIKey != "" || req.ClearKey}}); err != nil {
 		http.Error(w, "the change could not be recorded in the audit log, so it was not made", http.StatusServiceUnavailable)
 		return
 	}
@@ -386,15 +398,27 @@ func (s *Server) aiClientFor(ctx context.Context, c store.AIConnection) (*aiClie
 		http: guardedHTTPClient(s.webhookAllowedHosts(ctx), aiTimeout)}
 	switch c.Provider {
 	case aiBedrock:
-		if client.aws, err = parseAWSCredentials(key); err != nil {
+		if !c.ServerIdentity {
+			client.aws, err = parseAWSCredentials(key)
+		} else if awsRegion.MatchString(c.Region) {
+			client.aws, err = s.cloudIdentity.awsCredentials(ctx, client.http, c.Region)
+		} else {
+			err = errors.New("the connection's AWS region is not valid")
+		}
+		if err != nil {
 			return nil, err
 		}
 		client.secrets = []string{client.aws.SecretAccessKey, client.aws.SessionToken, client.aws.AccessKeyID}
 	case aiVertex:
+		client.tokenCache = &s.googleTokens
+		if c.ServerIdentity {
+			client.identity = &s.cloudIdentity
+			break // signed in when a token is needed
+		}
 		if client.google, err = parseGoogleAccount(key); err != nil {
 			return nil, err
 		}
-		client.secrets, client.tokenCache = []string{client.google.PrivateKey}, &s.googleTokens
+		client.secrets = []string{client.google.PrivateKey}
 	default:
 		return client, nil
 	}

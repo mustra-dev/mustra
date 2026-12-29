@@ -3311,14 +3311,15 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.saveAIConnectionRequest": {
 		Doc: "saveAIConnectionRequest is the body of POST /api/ai/connections and PUT /api/ai/connections/{id}.",
 		Fields: map[string]string{
-			"APIKey":       "APIKey replaces the stored key when set. Leave it empty to keep the current one; it is never returned. For Bedrock it is the secret access key, for Vertex AI the service account's whole JSON key file.",
-			"AccessKeyID":  "AccessKeyID goes with a Bedrock secret access key.",
-			"BaseURL":      "BaseURL is required for Azure OpenAI (the resource endpoint) and OpenAI-compatible servers; optional for the others, except Bedrock and Vertex AI, which take none.",
-			"ClearKey":     "ClearKey removes the stored key (a local server that needs none).",
-			"Model":        "Model is the model ID, or for Azure OpenAI the deployment name.",
-			"Project":      "Project is the Google Cloud project for Vertex AI. Empty means the service account's own.",
-			"Region":       "Region is the AWS region (Bedrock) or Google Cloud location (Vertex AI, also global, us or eu) the model is called in. Required for those two.",
-			"SessionToken": "SessionToken goes with a temporary Bedrock access key.",
+			"APIKey":         "APIKey replaces the stored key when set. Leave it empty to keep the current one; it is never returned. For Bedrock it is the secret access key, for Vertex AI the service account's whole JSON key file.",
+			"AccessKeyID":    "AccessKeyID goes with a Bedrock secret access key.",
+			"BaseURL":        "BaseURL is required for Azure OpenAI (the resource endpoint) and OpenAI-compatible servers; optional for the others, except Bedrock and Vertex AI, which take none.",
+			"ClearKey":       "ClearKey removes the stored key (a local server that needs none).",
+			"Model":          "Model is the model ID, or for Azure OpenAI the deployment name.",
+			"Project":        "Project is the Google Cloud project for Vertex AI. Empty means the service account's own.",
+			"Region":         "Region is the AWS region (Bedrock) or Google Cloud location (Vertex AI, also global, us or eu) the model is called in. Required for those two.",
+			"ServerIdentity": "ServerIdentity calls Bedrock or Vertex AI as the machine or workload mustra runs on (an instance's role, workload identity) in place of a key; a stored key is removed.",
+			"SessionToken":   "SessionToken goes with a temporary Bedrock access key.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveAppCredConnectionResponse": {
@@ -4237,9 +4238,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.AIConnection": {
 		Fields: map[string]string{
-			"Project":  "the Google Cloud project, for Vertex AI",
-			"Provider": "anthropic | openai | azure_openai | gemini | bedrock | vertex | openai_compatible",
-			"Region":   "where Bedrock or Vertex AI runs the model",
+			"Project":        "the Google Cloud project, for Vertex AI",
+			"Provider":       "anthropic | openai | azure_openai | gemini | bedrock | vertex | openai_compatible",
+			"Region":         "where Bedrock or Vertex AI runs the model",
+			"ServerIdentity": "ServerIdentity: Bedrock or Vertex AI is called as the machine or workload the server runs on, and no key is stored.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.AIConversation": {

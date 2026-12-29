@@ -4451,6 +4451,9 @@ CREATE INDEX IF NOT EXISTS idx_mcp_oauth_secrets_grant ON mcp_oauth_secrets (gra
 -- Google Cloud project. Empty for every other provider.
 ALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS region TEXT NOT NULL DEFAULT '';
 ALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS project TEXT NOT NULL DEFAULT '';
+-- Whether it is called as the machine or workload the server runs on, with no
+-- key of its own.
+ALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS server_identity BOOLEAN NOT NULL DEFAULT false;
 
 -- Where the registry signs in, when that is another host. The secret is
 -- sealed for the two together.

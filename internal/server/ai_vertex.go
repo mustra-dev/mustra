@@ -174,13 +174,16 @@ func (t *googleTokens) put(key, value string, now, until time.Time) {
 // googleTokenKey names the service-account key a cached token came from, by
 // its public half, so replacing the key does not leave the old one's in use.
 func (c *aiClient) googleTokenKey() string {
+	if c.google == nil {
+		return "the server's own"
+	}
 	return c.google.ClientEmail + "\n" + c.google.key.N.Text(62)
 }
 
 // googleAccessToken is an access token for the connection's service account.
 func (c *aiClient) googleAccessToken(ctx context.Context) (string, error) {
 	now := time.Now()
-	if c.google == nil {
+	if c.google == nil && c.identity == nil {
 		return "", errors.New("the connection has no service-account key")
 	}
 	cacheKey := c.googleTokenKey()
@@ -189,6 +192,22 @@ func (c *aiClient) googleAccessToken(ctx context.Context) (string, error) {
 			c.secrets = append(c.secrets, t)
 			return t, nil
 		}
+	}
+	if c.google == nil {
+		access, err := c.identity.googleAccess(ctx, c.http)
+		if err != nil {
+			return "", err
+		}
+		if access.account == nil {
+			c.secrets = append(c.secrets, access.token)
+			if c.tokenCache != nil {
+				c.tokenCache.put(cacheKey, access.token, now, access.until.Add(-identityEarly))
+			}
+			return access.token, nil
+		}
+		c.google = access.account
+		c.secrets = append(c.secrets, c.google.PrivateKey)
+		return c.googleAccessToken(ctx)
 	}
 	jwt, err := c.google.assertion(now)
 	if err != nil {
