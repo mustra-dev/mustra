@@ -296,9 +296,7 @@ func (b *Buffer) run(r *Rule, opt ScanOptions) *ruleResult {
 		res.state, res.reason = ruleNotEvaluated, c.abort
 	case ok:
 		res.state = ruleTrue
-		if !r.Private {
-			res.match = c.report(r, opt)
-		}
+		res.match = c.report(r, opt)
 	}
 	if b.results == nil {
 		b.results = map[string]*ruleResult{}
@@ -321,6 +319,22 @@ func (c *evalCtx) report(r *Rule, opt ScanOptions) *Match {
 			hit := StringMatch{ID: s.display, Offset: int64(sm.off), Length: sm.n}
 			if c.b.mem == nil {
 				hit.Data = append([]byte(nil), c.b.data[sm.off:sm.off+min(sm.n, opt.MaxData)]...)
+			}
+			m.Strings = append(m.Strings, hit)
+		}
+	}
+	if len(r.strs) > 0 {
+		return m
+	}
+	// A rule made only of other rules says where those matched.
+	for _, u := range r.uses {
+		dep := c.b.results[u.key]
+		if dep == nil || dep.match == nil {
+			continue
+		}
+		for _, hit := range dep.match.Strings[:min(len(dep.match.Strings), opt.MaxStrings-len(m.Strings))] {
+			if len(u.strs) > 0 {
+				hit.ID = u.Name + " " + hit.ID
 			}
 			m.Strings = append(m.Strings, hit)
 		}

@@ -121,11 +121,12 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Detection rules (YARA and Sigma)
 
-- [ ] YARA process memory scanning; scans read files only.
-- [ ] YARA modules (pe, elf, math, hash), `for` loops and rule references; all refused at import
-  today.
-- [ ] Sigma aggregations (`| count()`, `near`), `timeframe` and correlation rules, which need
-  state across events; refused at import today.
+- [ ] YARA `pe` signatures, rich header and delayed imports, `elf.telfhash` and `elf.import_md5`;
+  refused by name at import today.
+- [ ] YARA scans of process memory on macOS, which need a debugger entitlement. The Windows scan has
+  only been compiled: run it on a real machine, also next to security software.
+- [ ] Sigma `near` and temporal correlations, which relate different events in time, and counts across
+  endpoints; refused or not offered today.
 - [ ] Sigma logsources by `service` (auditd, sysmon, Windows Security) once the agent collects
   those logs.
 - [ ] Measure a YARA scan's background state on a real Mac: it uses the documented per-thread

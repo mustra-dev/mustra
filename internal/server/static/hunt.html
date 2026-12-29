@@ -115,7 +115,7 @@
       <div class="panel">
         <div class="panel-header"><h2>Rule findings</h2><span class="scan-status" id="rulef-status"></span></div>
         <div class="scope-note">
-          Hits from imported <b>YARA</b> rules (file contents, scanned on the endpoint) and <b>Sigma</b> rules (process, file,
+          Hits from imported <b>YARA</b> rules (files and process memory, scanned on the endpoint) and <b>Sigma</b> rules (process, file,
           network, DNS and registry events, evaluated as they arrive). A YARA finding is one rule on one file version, or on one process;
           a Sigma finding is one rule on one endpoint, counted. Acknowledging hides a row until the rule fires there again.
         </div>
@@ -1708,7 +1708,7 @@ async function loadYaraScans() {
       <td><a href="/endpoint/${escapeHtml(x.agent_id)}">${escapeHtml(x.hostname || x.agent_id)}</a></td>
       <td>${escapeHtml(x.origin === "file_change" ? "file change" : x.origin === "schedule" ? "schedule" : "manual")}</td>
       <td class="ioc-value u-maxw-340">${escapeHtml(scanned)}</td>
-      <td><span class="sev-pill ${cls}">${escapeHtml(SCAN_STATUS[x.status] || x.status)}</span>${x.truncated ? ' <span class="kind-badge" title="stopped at a limit (time, size, files or matches)">partial</span>' : ""}
+      <td class="u-ws-normal"><span class="sev-pill ${cls}">${escapeHtml(SCAN_STATUS[x.status] || x.status)}</span>${x.truncated ? ' <span class="kind-badge" title="stopped at a limit (time, size, files or matches)">partial</span>' : ""}
         ${x.error ? `<div class="u-fs-meta u-c-off">${escapeHtml(x.error)}</div>` : ""}${x.left_out ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(x.left_out)}</div>` : ""}
         ${x.processes_partial ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(x.processes_partial)} process(es) read only in part</div>` : ""}
         ${undecided.length ? `<details class="u-fs-meta"><summary>${escapeHtml(undecided.length)} rule(s) not evaluated</summary><ul class="hit-strings">${undecided.map(n => `<li>${escapeHtml(n.rule)}: ${escapeHtml(n.reason)}${n.count ? ` · on ${escapeHtml(n.count)}` : ""}${n.example ? `, such as ${escapeHtml(n.example)}` : ""}</li>`).join("")}</ul></details>` : ""}</td>

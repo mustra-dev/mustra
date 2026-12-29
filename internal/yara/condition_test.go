@@ -330,3 +330,21 @@ rule digest { strings: $a = "needle two" condition: hash.md5(@a, 6) == hash.md5(
 		t.Error("ReadsFile")
 	}
 }
+
+// A rule without strings of its own says where the rules it uses matched.
+func TestStringsOfUsedRules(t *testing.T) {
+	rs, errs := Parse(`private rule inner { strings: $a = "needle" condition: $a }
+private rule other { strings: $b = "absent" condition: $b }
+rule middle { condition: inner or other }
+rule outer { condition: middle }`)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	res := rs.Only("outer").Scan([]byte("a needle"), ScanOptions{MaxStrings: 5, MaxData: 10})
+	if len(res.Matches) != 1 || len(res.Matches[0].Strings) != 1 || res.Matches[0].Strings[0].ID != "inner $a" || res.Matches[0].Strings[0].Offset != 2 {
+		t.Errorf("%+v", res)
+	}
+	if res := rs.Scan([]byte("a needle"), ScanOptions{MaxStrings: 5}); len(res.Matches) != 2 {
+		t.Errorf("private rules are reported: %+v", res)
+	}
+}

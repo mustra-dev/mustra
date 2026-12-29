@@ -5,7 +5,7 @@ Look for signs of an attack: known-bad files, processes and addresses (indicator
 
 ## Before you start
 
-- Reading findings and activity needs **See the fleet**. Creating indicators, signals and rules, scanning with YARA, and acknowledging findings, needs **Manage settings** (`settings.manage`).
+- Reading findings and activity needs **See the fleet**. Creating indicators, signals and rules, scanning with YARA, and acknowledging findings, needs **Manage settings** (`settings.manage`). Scanning process memory needs **Collect forensic evidence** (`threats.collect`) as well.
 - Quarantining and releasing an endpoint needs **Quarantine endpoints** (`threats.quarantine`). Administrators have it; give it to other roles under **Administration → Roles**.
 - Collecting evidence, and reading, downloading or deleting what was collected, needs **Collect forensic evidence** (`threats.collect`). Changing where evidence is kept and for how long needs **Manage settings**.
 
@@ -34,10 +34,10 @@ process.name contains 'powershell' AND process.command_line contains '-enc'
 
 ## Import YARA and Sigma rules
 
-**Rules** holds detection rules written by others or by you: **YARA** rules, which look inside files on endpoints, and **Sigma** rules, which match the process, file, network, DNS and registry events mustra already collects. A hit is a finding under **Findings → Rule findings**, a notification, and an `alert` event to your integrations, with the rule, the endpoint and what matched.
+**Rules** holds detection rules written by others or by you: **YARA** rules, which look inside files and process memory on endpoints, and **Sigma** rules, which match the process, file, network, DNS and registry events mustra already collects. A hit is a finding under **Findings → Rule findings**, a notification, and an `alert` event to your integrations, with the rule, the endpoint and what matched.
 
 1. Open **Threat Response → Rules**.
-2. Paste a YARA file or Sigma rules into **Import rules**, or choose **Load from files** (several files at once). A Sigma file can hold several rules, one per YAML document separated by `---`.
+2. Paste a YARA file or Sigma rules into **Import rules**, or choose **Load from files** (several files at once). A Sigma file can hold several rules, one per YAML document separated by `---`. A rule that depends on others (a YARA condition that names another rule, a Sigma correlation) must come in one text with them; they are stored with it.
 3. Each rule is checked as you type. A rule mustra cannot evaluate faithfully is **refused**, with its line and column (choose the position to jump to it). Nothing is half-loaded: a rule that would load but never fire, or fire differently from the YARA or Sigma tools you know, is worse than one refused.
 4. To import the valid rules from a file and leave out the refused ones, tick **Import the valid rules and skip refused ones**. Otherwise one refused rule stops the whole import.
 5. Choose **Import**. Importing a rule whose name already exists updates it.
@@ -48,8 +48,8 @@ Each rule can be enabled or disabled, carries a severity (from the rule's own `s
 
 With a rule in the editor, use **Test** on the right. Nothing is saved or recorded.
 
-- **YARA**: paste sample text, or choose a sample file (up to 4 MiB). The test shows which rules matched and the matched strings with their offsets.
-- **Sigma**: write one event as JSON, by Sigma field name (`{"Image": "/usr/bin/curl", "CommandLine": "curl -k https://…"}`). Tick **Also run over the last 1,000 stored events** to see what the rule would have caught already.
+- **YARA**: paste sample text, or choose a sample file (up to 4 MiB). The test shows which rules matched and the matched strings with their offsets, and any rule that could not be evaluated.
+- **Sigma**: write one event as JSON, by Sigma field name (`{"Image": "/usr/bin/curl", "CommandLine": "curl -k https://…"}`). Tick **Also run over the last 1,000 stored events** to see what the rule would have caught already. A rule that counts events only counts the one you write; over the stored events it counts from zero, in the order they happened.
 
 ### Scan endpoints with YARA
 
@@ -59,7 +59,27 @@ With a rule in the editor, use **Test** on the right. Nothing is saved or record
 
 The endpoint scans at background priority (lowest CPU and disk priority on Linux, background mode on Windows, the background state on macOS from agent 1.10.0), one scan at a time with a short queue behind it, and pauses between files. Limits: files over 16 MiB are skipped (the API's `max_file_bytes` raises it per scan, up to 64 MiB), at most 20,000 files are visited, and a scan stops at its time budget (5 minutes unless you set one, at most 30). `/proc`, `/sys`, `/dev` and `/run` are never walked into. **Recent scans** shows each scan's progress and result; **Cancel** stops a running scan. If an endpoint's agent is too old for some of the rules or paths, it scans with the rest, and the scan's row says what was left out and which agent version it needs.
 
+A rule gets a fixed amount of work on each file. If that is not enough (a loop over a very large range, headers made to be slow), the rule is **not evaluated** there, and the scan's row lists the rule, the reason, how many files, and one of them. That is not the same as no match: look at those files another way, or make the rule narrower.
+
 A file that matches is reported with the rule, the file's SHA-256 and size, and the matched strings with their offsets (the first few, each cut short). One finding is kept per rule per file version, so a rescan of the same file counts again rather than adding rows.
+
+### Scan process memory
+
+Malware that never touches the disk, or is packed on it, can still be found in memory. On Linux and Windows, with agent 1.11.0:
+
+1. Under **Scan endpoints with YARA**, set **Scan** to **Memory of running processes**.
+2. Name the processes, with `*` and `?` if needed (`nginx`, `python*`), or leave it empty for every process.
+3. Select the endpoints. They are named one by one, at most 100 at a time.
+4. Give a **reason**. It goes into the audit log with your name, the rules and the endpoints, before anything is sent.
+5. Choose **Start scan**. If an approval policy covers the **evidence** module, the request waits for approval.
+
+Memory holds passwords and keys, and a rule is a question put to it. So this needs the permission to collect evidence as well as the one for rules, follows the action groups and approval policies for evidence, and cannot be scheduled. A finding names the rule, the process with its PID, program, account and start time, and the addresses and regions where strings matched. It never contains what is in memory; to get that, collect the process's memory as [evidence](#collect-evidence).
+
+The scan only reads. Processes keep running, so it does not see one single moment. It reads at most 256 MiB of each process and 2 GiB in all, at background priority. Left out and counted: the agent itself, processes the system protects, processes that end meanwhile, and on Windows `lsass.exe`, because opening it sets off security software. Also not read: programs and libraries that are unchanged from their files (scan the files instead), and on Linux memory that is in swap. If a process was not read completely, the result says so.
+
+In memory a rule's offsets are addresses. `filesize` has no value there, as in YARA, so a condition that needs it does not match. Rules that use the `pe` or `elf` module are listed as not evaluated. macOS is not supported: reading another process's memory needs a debugger entitlement the agent does not have.
+
+A program that contains your rules' strings for its own reasons, such as another security product, will match.
 
 ### Scan on a schedule
 
@@ -76,7 +96,7 @@ Tick **Scan files when integrity monitoring sees them change** on a YARA rule. F
 
 ### What YARA mustra supports
 
-mustra runs its own YARA engine, so it works on every endpoint without extra libraries. It covers the part of the language that file rules use:
+mustra runs its own YARA engine, so it works on every endpoint without extra libraries. It covers the part of the language that most published rules use:
 
 - text strings with `nocase`, `wide`, `ascii`, `fullword` and `private`;
 - text strings with `xor` (every key, or a range as in `xor(0x01-0x7f)`), `base64` and `base64wide` (with your own 64-character alphabet if the malware uses one), on endpoints with agent 1.10.0 or later. As in YARA, `xor` cannot be combined with `nocase` or `base64`, and `base64` not with `nocase` or `fullword`;
@@ -84,7 +104,16 @@ mustra runs its own YARA engine, so it works on every endpoint without extra lib
 - regular expressions (`/…/is`);
 - conditions with `and`, `or`, `not`, arithmetic, comparisons, `#a`, `@a[i]`, `!a[i]`, `$a at n`, `$a in (a..b)`, `filesize`, `any/all/none/N of them` or of a set, and `uint8/16/32` (and `int`, and the `be` forms).
 
-Refused, with the reason: modules (`import "pe"`, `pe.…`, `math.…`, `hash.…`), `include`, `private` and `global` rules, rules that refer to other rules, `for` loops, `entrypoint`, `defined`, wide regular expressions and percentages in `of`.
+With agent 1.11.0 also:
+
+- loops: `for any of ($a*) : ( … )` and `for all i in (1..#a) : ( … )`, also over lists and over a module's arrays, such as `for any s in pe.sections : ( s.name == ".upx" )`;
+- other rules in a condition, by name or as `any of (Rule*)`. As in YARA, a `private` rule is not reported itself, and a rule matches only where every `global` rule in the same text matches too;
+- the modules `math` and `hash`, and `pe` and `elf` with the exceptions below;
+- `defined`, decimal numbers, and comparing text with `==`, `contains`, `startswith`, `endswith`, `iequals`, `matches` and their case-insensitive forms.
+
+Refused, with the reason: other modules, `include`, `entrypoint` (use `pe.entry_point`), external variables, wide regular expressions, `#a in (…)` and percentages in `of`. In `pe`: signatures and certificates, the rich header and delayed imports. In `elf`: `telfhash` and `import_md5`. A rule that names one of these is refused at import, not evaluated as if the file had none.
+
+An endpoint with an older agent scans with the rules it knows, and the scan says which were left out.
 
 Regular expressions use Go's engine: backreferences and lookaround are refused, and `#a` for a regular expression can be lower than YARA's own count, because matches do not overlap.
 
@@ -95,11 +124,12 @@ A Sigma rule is matched against each event as it arrives. Supported:
 - logsource categories `process_creation`, `file_event`, `file_change`, `file_delete`, `file_rename`, `network_connection`, `dns_query`, and `registry_event`, `registry_set`, `registry_add` and `registry_delete` (Windows); with or without a `product` (`windows`, `linux`, `macos`);
 - selections as maps, lists of maps and keyword lists, with `*` and `?` wildcards;
 - the modifiers `contains`, `startswith`, `endswith`, `all`, `re` (with `i`, `m`, `s`), `cased`, `base64`, `base64offset`, `wide`/`utf16…`, `windash`, `cidr`, `gt`, `gte`, `lt`, `lte` and `exists`;
-- conditions with `and`, `or`, `not`, parentheses, `1 of selection*`, `all of selection*`, `N of …` and `… of them`.
+- conditions with `and`, `or`, `not`, parentheses, `1 of selection*`, `all of selection*`, `N of …` and `… of them`;
+- a number of events, as described next.
 
 Matching ignores case unless the rule says `|cased`.
 
-Refused, with the reason: aggregations and `near` (`| count() > 5`), `timeframe`, correlation rules and `action: global` collections, `service`-only logsources (`auditd`, `sysmon`, `security` …), categories mustra does not collect, and fields its events do not carry. **What Sigma rules can read**, at the bottom of **Rules**, lists every supported field and where it comes from, for example:
+Refused, with the reason: `near` and the aggregations `sum`, `min`, `max` and `avg`, temporal correlations, `action: global` collections, `service`-only logsources (`auditd`, `sysmon`, `security` …), categories mustra does not collect, and fields its events do not carry. **What Sigma rules can read**, at the bottom of **Rules**, lists every supported field and where it comes from, for example:
 
 | Sigma field | mustra field |
 | --- | --- |
@@ -113,6 +143,56 @@ Refused, with the reason: aggregations and `near` (`| count() > 5`), `timeframe`
 | `TargetObject`, `Details` | registry key and value data |
 
 A Sigma rule sees only what mustra collects: on Windows and macOS, processes that live shorter than a few seconds can be missed (see [Watch live activity](#watch-live-activity)), and file rules fire only inside the integrity watch set.
+
+### Sigma rules that count events
+
+A rule can wait for a number of events instead of one. In the condition, with a `timeframe`:
+
+```yaml
+title: Many reconnaissance commands
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    Image|endswith: [/id, /whoami, /uname]
+  timeframe: 5m
+  condition: selection | count() by User > 5
+level: medium
+```
+
+`count()` counts events, `count(DestinationIp)` counts different values of a field, and `by` keeps a separate count for each value of up to five fields. The newer form is a correlation of type `event_count` or `value_count`, in one text with the rules it names:
+
+```yaml
+title: Outbound connection
+name: outbound
+logsource:
+  category: network_connection
+detection:
+  selection:
+    Initiated: 'true'
+  condition: selection
+---
+title: One program, many destinations
+correlation:
+  type: value_count
+  rules: [outbound]
+  group-by: [Image]
+  timespan: 10m
+  condition:
+    field: DestinationIp
+    gte: 50
+level: high
+```
+
+The rules a correlation names are not imported as rules of their own, unless it says `generate: true`.
+
+- **Each endpoint is counted by itself.** `by ComputerName` is accepted and changes nothing. A count across endpoints is not possible.
+- Only "more than" and "at least" are supported (`>`, `>=`, `gt`, `gte`), up to 5,000 events in at most 7 days.
+- Events count by when they happened, not when they arrived, so an endpoint that was offline is counted correctly when it reports. An event that arrives twice counts once.
+- When the number is reached, the finding says how many, in what time and for which values, and the count starts over with new events.
+- Counts survive a server restart. If the server is killed, up to the last minute of counting is lost. Editing a rule's text, or disabling it, starts its count again.
+- Memory is limited: 20,000 events for one rule and 400,000 for all. Beyond that the values that have been quiet longest are forgotten, and the server log says so. Make a very common selection narrower rather than counting it.
 
 ## Watch live activity
 

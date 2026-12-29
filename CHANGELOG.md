@@ -4,6 +4,30 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+The YARA additions need agent 1.11.0 on the endpoint. An older agent scans with the rules it knows, and the
+scan says which were left out. The Sigma additions are in the server and work with every agent.
+
+### Added
+- **YARA `for` loops, rules that use other rules, and `private` and `global` rules.** A rule is stored
+  together with the rules it depends on. Needs agent 1.11.0.
+- **The YARA modules `pe`, `elf`, `math` and `hash`**, with most of their fields and functions. A rule that
+  uses a field mustra does not have (signatures, the rich header, delayed imports) is refused by name when
+  you import it. Needs agent 1.11.0.
+- **YARA scans of process memory** on Linux and Windows, under Threat Response → Rules. Results name the
+  process, its PID and where the rule matched, never what is in memory. It needs *Collect forensic evidence*
+  as well as *Manage settings*, named endpoints and a reason; approval policies for evidence apply. macOS is
+  not supported. Needs agent 1.11.0.
+- **Sigma rules that count events**: `| count()` with `by` and `timeframe`, and `event_count` and
+  `value_count` correlations. Each endpoint is counted by itself, by the time of the event, and counts
+  survive a server restart. `near` and temporal correlations are still refused.
+
+### Changed
+- **A YARA rule that takes too much work on a file is reported as not evaluated** in Recent scans, with the
+  reason and an example. Before, a hex string with many jumps could give up and look like no match.
+- In a YARA condition, `0 of them` now means none of them, as in YARA. Before, it was always true.
+
 ## 1.15.0 — 2026-12-29
 
 Server 1.15.0 and agents 1.10.0. Each item below says what an older agent does, so update agents when it
