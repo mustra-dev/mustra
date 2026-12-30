@@ -694,8 +694,8 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		return res, fmt.Errorf("no supported package manager found (tried apt-get, dnf, yum, apk, pacman)")
 	}
 	args := func(extra ...string) []string {
-		a := append([]string{"-y"}, extra...)
-		a = append(a, verb)
+		// Options of the command go after it: dnf 5 refuses them before.
+		a := append([]string{"-y", verb}, extra...)
 		if override.OSFamily == "dnf" && len(override.Repos) > 0 {
 			a = append(a, "--disablerepo=*")
 			for _, r := range override.Repos {

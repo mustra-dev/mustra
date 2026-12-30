@@ -163,3 +163,19 @@ func TestPatchJobDoesNotWaitForADaemonLeftBehind(t *testing.T) {
 		t.Errorf("the job waited %s for the daemon", took)
 	}
 }
+
+// dnf 5 (Fedora 41 and later) takes --downloadonly only after the command, and
+// refuses it before. dnf 4 and yum take it in either place.
+func TestDNFOptionsFollowTheCommand(t *testing.T) {
+	for _, names := range [][]string{nil, {"bash"}} {
+		log := fakeAptSystem(t, map[string]string{"dnf": `for a; do case "$a" in
+upgrade|needs-restarting) exit 0 ;; -y) ;;
+*) echo "Unknown argument \"$a\" for command \"dnf5\"." >&2; exit 2 ;; esac; done`})
+		if res, err := applyLinux(t, names...); err != nil {
+			t.Errorf("names %v: %v\n%s", names, err, res.Output)
+		}
+		if calls := aptCalls(t, log); len(calls) < 2 || !strings.HasPrefix(calls[0], "dnf -y upgrade --downloadonly") || strings.Contains(calls[1], "--downloadonly") {
+			t.Errorf("names %v: calls %q", names, calls)
+		}
+	}
+}
