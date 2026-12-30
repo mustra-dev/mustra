@@ -1241,6 +1241,7 @@ const (
 		"unused_seats": 389,
 		"est_annual_cents": 3000,
 		"est_waste_cents": 1500,
+		"costs": [{"currency": "USD", "est_annual_cents": 3000, "est_waste_cents": 1500}],
 		"window_days": 30,
 		"history_days": 90`
 

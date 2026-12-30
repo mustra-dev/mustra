@@ -3897,9 +3897,15 @@ var typeDocs = map[string]typeDoc{
 			"Sentiment":   "Sentiment is 0–100, nil when there is not enough to say.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.swCost": {
+		Doc: "swCost is what the tracked products priced in one currency come to.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.swSummary": {
 		Fields: map[string]string{
-			"RolledUpAt": "RolledUpAt is null until the first rollup, a minute after the server starts.",
+			"AnnualCents": "AnnualCents and WasteCents are the sums of every tracked product, whatever its currency; Costs has them for each currency.",
+			"Costs":       "AnnualCents and WasteCents are the sums of every tracked product, whatever its currency; Costs has them for each currency.",
+			"RolledUpAt":  "RolledUpAt is null until the first rollup, a minute after the server starts.",
+			"WasteCents":  "AnnualCents and WasteCents are the sums of every tracked product, whatever its currency; Costs has them for each currency.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.telemetryLabels": {

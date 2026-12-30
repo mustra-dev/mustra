@@ -201,7 +201,8 @@
             directory, so <code>msiexec /i setup.msi /qn</code> means the file you upload here;
             <code>$MUSTRA_PACKAGE_DIR</code> holds the absolute path. Each file's SHA-256 is checked on the
             endpoint after download — a file that silently truncated is worse than one that failed to arrive,
-            because the command would run against it anyway.
+            because the command would run against it anyway. A command package with files is not offered
+            through Self Service; publish a version for that.
           </p>
           <div id="files-list"></div>
           <div class="panel-actions u-mb-12">
@@ -2125,13 +2126,14 @@ async function loadInventory() {
   const data = await resp.json();
   inventory = data.products || []; inventorySummary = data.summary || {};
   const sm = inventorySummary;
+  const costs = field => (sm.costs || []).filter(c => c[field]).map(c => fmtCents(c[field], c.currency)).join(" + ") || "—";
   document.getElementById("inv-tiles").innerHTML = [
     { label: "Products", value: sm.products || 0 },
     { label: "Applications", value: sm.applications || 0 },
     { label: "Tracked", value: sm.tracked || 0 },
     { label: "Unused seats (apps)", value: sm.unused_seats || 0, cls: sm.unused_seats ? "off" : "ok" },
-    { label: "Est. annual cost (tracked)", value: fmtCents(sm.est_annual_cents) },
-    { label: "Est. waste (tracked)", value: fmtCents(sm.est_waste_cents), cls: sm.est_waste_cents ? "off" : "" },
+    { label: "Est. annual cost (tracked)", value: costs("est_annual_cents") },
+    { label: "Est. waste (tracked)", value: costs("est_waste_cents"), cls: sm.est_waste_cents ? "off" : "" },
   ].map(t => `<div class="stat-tile"><div class="stat-tile-label">${escapeHtml(t.label)}</div><div class="stat-tile-value ${escapeHtml(t.cls || "")}">${escapeHtml(String(t.value))}</div></div>`).join("");
   const total = document.getElementById("inv-filter").value === "apps" ? (sm.applications || 0) : (sm.products || 0);
   document.getElementById("inv-count").innerHTML = `<strong>${escapeHtml(inventory.length.toLocaleString())}</strong> of <strong>${escapeHtml(Math.max(total, inventory.length).toLocaleString())}</strong> Items`;
