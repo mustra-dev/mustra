@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -137,7 +138,13 @@ ON CONFLICT (survey_id, agent_id) DO UPDATE SET run_id = EXCLUDED.run_id, sent_a
 // RecordSurveyResponse stores one answer set. agentID/hostname are written
 // only when the survey is not anonymous; the caller has already had them
 // stripped by the agent, and this refuses to re-attach them.
-func (s *Store) RecordSurveyResponse(ctx context.Context, r SurveyResponse, anonymous bool) error {
+//
+// actionID is the prompt the answers belong to. A report can be delivered
+// twice, so the answers are stored and the prompt closed in one step, and a
+// prompt already closed by its answers takes no more. Nothing that names the
+// prompt goes into the response, which for an anonymous survey would name the
+// endpoint.
+func (s *Store) RecordSurveyResponse(ctx context.Context, actionID string, r SurveyResponse, anonymous bool) error {
 	agentID := any(r.AgentID)
 	host, who := r.Hostname, r.Respondent
 	if anonymous || r.AgentID == "" {
@@ -147,23 +154,42 @@ func (s *Store) RecordSurveyResponse(ctx context.Context, r SurveyResponse, anon
 	if answers == nil {
 		answers = []proto.SurveyAnswer{}
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("record survey response: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	var status string
+	err = tx.QueryRow(ctx, `SELECT status FROM agent_actions WHERE id = $1 AND agent_id = $2 AND kind = 'survey' FOR UPDATE`,
+		actionID, r.AgentID).Scan(&status)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("record survey response: %w", err)
+	}
+	if status == "succeeded" {
+		return nil
+	}
 	const q = `
 INSERT INTO survey_responses (id, survey_id, run_id, agent_id, hostname, respondent, answers, declined)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`
-	if _, err := s.pool.Exec(ctx, q, r.ID, r.SurveyID, r.RunID, agentID, host, who, answers, r.Declined); err != nil {
+	if _, err := tx.Exec(ctx, q, r.ID, r.SurveyID, r.RunID, agentID, host, who, answers, r.Declined); err != nil {
+		return fmt.Errorf("record survey response: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE agent_actions SET status = 'succeeded', finished_at = now()
+WHERE id = $1 AND agent_id = $2 AND kind = 'survey'`, actionID, r.AgentID); err != nil {
+		return fmt.Errorf("record survey response: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("record survey response: %w", err)
 	}
 	return nil
 }
 
-func (s *Store) ListSurveyResponses(ctx context.Context, surveyID string, limit int) ([]SurveyResponse, error) {
-	if limit <= 0 {
-		limit = 500
-	}
+// ListSurveyResponses returns a survey's responses, newest first.
+func (s *Store) ListSurveyResponses(ctx context.Context, surveyID string) ([]SurveyResponse, error) {
 	const q = `
 SELECT id, survey_id, run_id, coalesce(agent_id,''), hostname, respondent, answers, declined, submitted_at
-FROM survey_responses WHERE survey_id = $1 ORDER BY submitted_at DESC LIMIT $2`
-	rows, err := s.pool.Query(ctx, q, surveyID, limit)
+FROM survey_responses WHERE survey_id = $1 ORDER BY submitted_at DESC`
+	rows, err := s.pool.Query(ctx, q, surveyID)
 	if err != nil {
 		return nil, fmt.Errorf("list survey responses: %w", err)
 	}

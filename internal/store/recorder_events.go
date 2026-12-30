@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -74,7 +75,7 @@ WHERE ($1 = '' OR e.kind = $1 OR ($1 <> 'suppressed' AND e.kind = 'suppressed' A
   AND ($2 = '' OR e.agent_id = $2)
   AND (NOT $3 OR e.matched_signal <> '')
   AND ($4 = '' OR e.summary ILIKE '%' || $4 || '%' OR e.process ILIKE '%' || $4 || '%' OR e.username ILIKE '%' || $4 || '%')
-ORDER BY e.at DESC, e.id DESC LIMIT $5`, kind, agentID, matchedOnly, search, limit)
+ORDER BY e.at DESC, e.id DESC LIMIT $5`, kind, agentID, matchedOnly, escapeLike(search), limit)
 	if err != nil {
 		return nil, fmt.Errorf("list recorder events: %w", err)
 	}
@@ -206,9 +207,15 @@ func (s *Store) UpsertSignal(ctx context.Context, sg Signal) error {
 	return nil
 }
 
-func (s *Store) DeleteSignal(ctx context.Context, id string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM signals WHERE id = $1`, id)
-	return err
+// DeleteSignal returns the name of the signal it deleted, "" when there was
+// none.
+func (s *Store) DeleteSignal(ctx context.Context, id string) (string, error) {
+	var name string
+	err := s.pool.QueryRow(ctx, `DELETE FROM signals WHERE id = $1 RETURNING name`, id).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
 }
 
 type SignalFinding struct {

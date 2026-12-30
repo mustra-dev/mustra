@@ -174,3 +174,22 @@ func TestWindowsSupersededBy(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+// Windows PowerShell prints in the console's code page unless told otherwise.
+// A title with an umlaut then arrives as another one, and an update is
+// installed by its title.
+func TestWindowsScriptsPrintUTF8(t *testing.T) {
+	const title = "Sicherheitsupdate f\u00fcr Windows"
+	got, err := decodeWUASearch([]byte("[{\"Title\":\"Sicherheitsupdate f\x81r Windows\"}]")) // code page 850
+	if err != nil || len(got) != 1 || got[0].Name == title {
+		t.Fatalf("code page 850 reads as %+v, %v: this test has lost its reason", got, err)
+	}
+	if got, err = decodeWUASearch([]byte(`[{"Title":"` + title + `"}]`)); err != nil || got[0].Name != title {
+		t.Fatalf("UTF-8 reads as %+v, %v", got, err)
+	}
+	for name, script := range map[string]string{"update search": wuaSearchScript, "directory": directoryScript, "update install": windowsInstallScript([]string{title}, nil)} {
+		if !strings.HasPrefix(script, psUTF8Output) {
+			t.Errorf("the %s script does not ask for UTF-8 first", name)
+		}
+	}
+}

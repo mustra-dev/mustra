@@ -54,7 +54,7 @@ import (
 // properties exist only on driver updates (IWindowsDriverUpdate), so they
 // are read for Type 2 alone; each read is guarded so one odd update cannot
 // fail the whole list.
-const wuaSearchScript = `
+const wuaSearchScript = psUTF8Output + `
 $s = New-Object -ComObject Microsoft.Update.Session
 $r = $s.CreateUpdateSearcher().Search("IsInstalled=0 and IsHidden=0")
 $out = @()

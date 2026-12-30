@@ -268,15 +268,33 @@ func (s *Server) scanBenchmarks(ctx context.Context, only map[string]bool, maxAg
 	return counts, nil
 }
 
+// rescoreExpired records today's scores again when an exception has expired
+// since the last look, and returns the time looked up to.
+func (s *Server) rescoreExpired(ctx context.Context, since, now time.Time) time.Time {
+	excs, err := s.store.ListComplianceExceptions(ctx)
+	if err != nil {
+		s.logger.Warn("compliance exceptions unavailable", "error", err)
+		return since
+	}
+	if exceptionExpired(excs, since, now) {
+		s.rescoreAll(ctx)
+	}
+	return now
+}
+
 func (s *Server) complianceScanLoop(ctx context.Context) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
+	// The first look also covers what expired while the server was off
+	// overnight.
+	scored := time.Now().Add(-24 * time.Hour)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
+		scored = s.rescoreExpired(ctx, scored, time.Now())
 		if v, _ := s.store.GetSetting(ctx, settingComplianceAutoScan); v == "daily" {
 			if _, err := s.scanBenchmarks(ctx, nil, 23*time.Hour); err != nil {
 				s.logger.Warn("scheduled benchmark scan failed", "error", err)

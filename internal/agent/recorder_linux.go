@@ -55,7 +55,11 @@ func (r *recorder) followLogons(ctx context.Context, files []string) {
 }
 
 var (
-	pamOpened   = regexp.MustCompile(`session opened for user (\S+?)(?:\(uid=\d+\))? by (\S+)?`)
+	pamOpened = regexp.MustCompile(`session opened for user (\S+?)(?:\(uid=\d+\))? by (\S+)?`)
+	// A refused command is logged with its COMMAND as well, after the reason:
+	// "alice : 3 incorrect password attempts ; TTY=pts/0 ; ... ; COMMAND=/bin/ls".
+	// The parts of one that ran are all NAME=value.
+	sudoRefused = regexp.MustCompile(`^\s*(\S+) : ([^;=]+?) ; .*?COMMAND=(.*)$`)
 	sudoCommand = regexp.MustCompile(`^\s*(\S+) : .*COMMAND=(.*)$`)
 )
 
@@ -135,6 +139,14 @@ func logonFromJournal(comm, msg string) (proto.RecorderEvent, bool) {
 			return ev, true
 		}
 	case "sudo":
+		if m := sudoRefused.FindStringSubmatch(msg); m != nil {
+			ev.Op, ev.User, ev.LogonType, ev.Source, ev.Reason = "failure", m[1], "sudo", "local", m[2]
+			if strings.Contains(m[2], "incorrect password attempt") {
+				ev.Reason = "bad password"
+			}
+			ev.Summary = "sudo failure by " + m[1] + ": " + strings.TrimSpace(m[3])
+			return ev, true
+		}
 		if m := sudoCommand.FindStringSubmatch(msg); m != nil {
 			ev.Op, ev.User, ev.LogonType, ev.Source = "success", m[1], "sudo", "local"
 			ev.Summary = "sudo by " + m[1] + ": " + strings.TrimSpace(m[2])

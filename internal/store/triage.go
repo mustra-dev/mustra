@@ -63,6 +63,13 @@ const triageItemColumns = `t.id, t.source, t.external_ref, t.external_number, t.
 	t.endpoint_match, t.created_by, t.created_at, t.updated_at, t.resolved_at, t.resolved_by, t.sync_state, t.sync_error, t.sync_at,
 	t.external_state, t.external_state_at`
 
+// The timeline entries of an edit by hand. They are also how a source's update
+// knows to leave the title or description alone.
+const (
+	TriageTitleChanged       = "Title changed"
+	TriageDescriptionChanged = "Description changed"
+)
+
 const triageItemFrom = ` FROM triage_items t LEFT JOIN agents a ON a.agent_id = t.agent_id AND t.agent_id <> ''`
 
 func scanTriageItem(row pgx.Row) (TriageItem, error) {
@@ -78,7 +85,8 @@ func scanTriageItem(row pgx.Row) (TriageItem, error) {
 // external reference exists, refreshes it from the source: title,
 // description and the source's references change; status, assignee and
 // notes are the operators' and stay. An endpoint already attached stays
-// attached; one found now is attached only to an item that had none.
+// attached; one found now is attached only to an item that had none. A title
+// or description somebody edited here is theirs too.
 // created reports which happened.
 func (s *Store) UpsertTriageItem(ctx context.Context, in TriageItem) (TriageItem, bool, error) {
 	const q = `
@@ -86,8 +94,10 @@ INSERT INTO triage_items (id, source, external_ref, external_number, external_ur
 	title, description, status, assignee, agent_id, ref_agent_id, ref_hostname, ref_serial, endpoint_match, created_by)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'new',$10,$11,$12,$13,$14,$15,$16)
 ON CONFLICT (source, external_ref) WHERE external_ref <> '' DO UPDATE SET
-	title = EXCLUDED.title,
-	description = CASE WHEN EXCLUDED.description <> '' THEN EXCLUDED.description ELSE triage_items.description END,
+	title = CASE WHEN EXISTS (SELECT 1 FROM triage_notes n WHERE n.item_id = triage_items.id AND n.kind = 'updated' AND n.body = $17)
+		THEN triage_items.title ELSE EXCLUDED.title END,
+	description = CASE WHEN EXCLUDED.description <> '' AND NOT EXISTS
+		(SELECT 1 FROM triage_notes n WHERE n.item_id = triage_items.id AND n.kind = 'updated' AND n.body = $18) THEN EXCLUDED.description ELSE triage_items.description END,
 	external_number = CASE WHEN EXCLUDED.external_number <> '' THEN EXCLUDED.external_number ELSE triage_items.external_number END,
 	external_url = CASE WHEN EXCLUDED.external_url <> '' THEN EXCLUDED.external_url ELSE triage_items.external_url END,
 	external_table = CASE WHEN EXCLUDED.external_table <> '' THEN EXCLUDED.external_table ELSE triage_items.external_table END,
@@ -100,7 +110,8 @@ RETURNING id, (xmax = 0)`
 	var id string
 	var created bool
 	err := s.pool.QueryRow(ctx, q, in.ID, in.Source, in.ExternalRef, in.ExternalNumber, in.ExternalURL, in.ExternalTable, in.IntegrationID,
-		in.Title, in.Description, in.Assignee, in.AgentID, in.RefAgentID, in.RefHostname, in.RefSerial, in.EndpointMatch, in.CreatedBy).Scan(&id, &created)
+		in.Title, in.Description, in.Assignee, in.AgentID, in.RefAgentID, in.RefHostname, in.RefSerial, in.EndpointMatch, in.CreatedBy,
+		TriageTitleChanged, TriageDescriptionChanged).Scan(&id, &created)
 	if err != nil {
 		return TriageItem{}, false, fmt.Errorf("upsert triage item: %w", err)
 	}

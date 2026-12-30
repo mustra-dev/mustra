@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,6 +38,56 @@ type backupStatus struct {
 }
 
 func (b backupStatus) key() string { return b.Node + "/" + strconv.Itoa(b.VMID) }
+
+// backupAlertKeys names each guest for its alert. Several clusters can have a
+// node of the same name ("pve" is what the installer suggests) with a guest of
+// the same number; those are told apart by the agent on their node.
+func backupAlertKeys(list []backupStatus) []string {
+	n := map[string]int{}
+	for _, b := range list {
+		n[b.key()]++
+	}
+	keys := make([]string, len(list))
+	for i, b := range list {
+		keys[i] = b.key()
+		if n[keys[i]] > 1 {
+			keys[i] += "@" + b.HostAgentID
+		}
+	}
+	return keys
+}
+
+// guestOfBackup finds the guest a PBS group belongs to. Guests of different
+// clusters can share a number, and the group holds nothing else, so the one
+// whose newest backup is the group's is it. When that does not tell, the
+// result names them all and no endpoint.
+func guestOfBackup(guests []backupStatus, it backupsrc.Item) (backupStatus, bool) {
+	var same, newest []backupStatus
+	for _, g := range guests {
+		if g.VMID != it.VMID || pveType(g.Type) != it.Type {
+			continue
+		}
+		same = append(same, g)
+		if it.LastBackup != nil && g.LastBackup == it.LastBackup.UTC().Format(time.RFC3339) {
+			newest = append(newest, g)
+		}
+	}
+	switch {
+	case len(same) == 0:
+		return backupStatus{}, false
+	case len(same) == 1:
+		return same[0], true
+	case len(newest) == 1:
+		return newest[0], true
+	}
+	var names []string
+	for _, g := range same {
+		if g.Name != "" && !slices.Contains(names, g.Name) {
+			names = append(names, g.Name)
+		}
+	}
+	return backupStatus{BackupGuest: proto.BackupGuest{Name: strings.Join(names, " or ")}}, true
+}
 
 func (s *Server) backupStaleHours(ctx context.Context) float64 {
 	settings, _ := s.store.GetAllSettings(ctx)
@@ -224,10 +275,6 @@ func (s *Server) backupSystems(ctx context.Context, guests []backupStatus) ([]ba
 		short, _, _ := strings.Cut(strings.ToLower(a.Hostname), ".")
 		byName[short] = i
 	}
-	byVMID := map[int]backupStatus{}
-	for _, g := range guests {
-		byVMID[g.VMID] = g
-	}
 	stale, now := s.backupStaleHours(ctx), time.Now()
 	for _, src := range sources {
 		if !src.Enabled {
@@ -245,9 +292,9 @@ func (s *Server) backupSystems(ctx context.Context, guests []backupStatus) ([]ba
 			}
 			for _, it := range r.Items {
 				st := backupItemState{Item: it}
-				g, known := byVMID[it.VMID]
+				g, known := guestOfBackup(guests, it)
 				switch {
-				case it.VMID != 0 && known && pveType(g.Type) == it.Type:
+				case it.VMID != 0 && known:
 					st.GuestName, st.AgentID, st.Hostname, st.InProxmox = g.Name, g.AgentID, g.Hostname, true
 				case it.VMID == 0:
 					if i, ok := byName[strings.ToLower(it.Name)]; ok {
@@ -363,8 +410,9 @@ func (s *Server) checkBackups(ctx context.Context) {
 	}
 	stale := s.backupStaleHours(ctx)
 	present := map[string]bool{}
-	for _, b := range list {
-		present[b.key()] = true
+	keys := backupAlertKeys(list)
+	for _, k := range keys {
+		present[k] = true
 	}
 	// Backup systems' items alert too, except a PBS group for a Proxmox
 	// guest, which the guest's own row already covers.
@@ -416,9 +464,9 @@ func (s *Server) checkBackups(ctx context.Context) {
 			_ = s.store.SetBackupAlert(ctx, k, false)
 		}
 	}
-	for _, b := range list {
+	for i, b := range list {
 		bad := b.State == "overdue" || b.State == "never"
-		_, alerted := open[b.key()]
+		_, alerted := open[keys[i]]
 		name := firstNonEmpty(b.Hostname, b.Name, "guest "+strconv.Itoa(b.VMID))
 		switch {
 		case bad && !alerted:
@@ -429,10 +477,10 @@ func (s *Server) checkBackups(ctx context.Context) {
 			s.notify(ctx, "warning", "Backups", "Backup overdue: "+name, why+" (Proxmox "+b.Node+", VM "+strconv.Itoa(b.VMID)+")", "/backup-status")
 			s.audit(ctx, auditEvent{Action: "backups.overdue", Actor: "system", Target: name, AgentID: b.AgentID, Severity: "warning",
 				Detail: map[string]any{"vmid": b.VMID, "node": b.Node, "last_backup": b.LastBackup}})
-			_ = s.store.SetBackupAlert(ctx, b.key(), true)
+			_ = s.store.SetBackupAlert(ctx, keys[i], true)
 		case !bad && alerted:
 			s.notify(ctx, "info", "Backups", "Backup recovered: "+name, "newest backup "+b.LastBackup, "/backup-status")
-			_ = s.store.SetBackupAlert(ctx, b.key(), false)
+			_ = s.store.SetBackupAlert(ctx, keys[i], false)
 		}
 	}
 }

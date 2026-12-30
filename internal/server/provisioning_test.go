@@ -49,6 +49,10 @@ func TestValidateVariablesRefusesInjection(t *testing.T) {
 	good := map[string]string{"hostname": "lab-07", "locale": "en_US.UTF-8", "keyboard": "us", "timezone": "W. Europe Standard Time",
 		"disk": "/dev/nvme0n1", "admin_user": "localadmin", "image_index": "6", "product_key": "VK7JG-NPHTM-C97JM-9MPGT-3V66T",
 		"ssh_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGqmXc7bS1nJ7aN7rL0Q5r3S4V6y7z8x9w0v1u2t3s4r ops@example"}
+	// Windows names some zones with parentheses.
+	if _, err := validateVariables(map[string]string{"timezone": "Central Standard Time (Mexico)"}); err != nil {
+		t.Errorf("a Windows time zone was refused: %v", err)
+	}
 	out, err := validateVariables(good)
 	if err != nil {
 		t.Fatalf("valid variables refused: %v", err)

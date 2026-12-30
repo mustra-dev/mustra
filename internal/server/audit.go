@@ -376,9 +376,14 @@ func syslogLine(format string, ev auditEvent, detail string) string {
 		// CEF severity is 0-10; audit events map to a narrow band because
 		// they are records of intent, not detections.
 		sev := map[string]int{"info": 3, "notice": 5, "warning": 7, "critical": 9}[ev.Severity]
-		line = fmt.Sprintf("CEF:0|mustra|mustra|1.0|%s|%s|%d|suser=%s target=%s outcome=%s %s",
+		line = fmt.Sprintf("CEF:0|mustra|mustra|1.0|%s|%s|%d|suser=%s target=%s outcome=%s",
 			cefEscape(ev.Action), cefEscape(ev.Action), sev,
-			cefEscape(ev.Actor), cefEscape(ev.Target), cefEscape(ev.Outcome), cefEscape(detail))
+			cefValue(ev.Actor), cefValue(ev.Target), cefValue(ev.Outcome))
+		if detail != "" {
+			// Under a key of its own: text without one belongs to the value
+			// before it.
+			line += " msg=" + cefValue(detail)
+		}
 	case "json":
 		b, _ := json.Marshal(map[string]any{
 			"ts": time.Now().UTC().Format(time.RFC3339), "host": host,
@@ -412,6 +417,12 @@ func syslogLine(format string, ev auditEvent, detail string) string {
 			pri, time.Now().UTC().Format(time.RFC3339), host, ev.Action, body)
 	}
 	return line
+}
+
+// cefValue escapes a value of the extension, where an equals sign would start
+// another field and a pipe is plain text.
+func cefValue(s string) string {
+	return strings.NewReplacer(`\`, `\\`, "=", `\=`, "\r\n", `\n`, "\n", `\n`, "\r", `\n`).Replace(s)
 }
 
 func cefEscape(s string) string {

@@ -4119,6 +4119,8 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.upsertOIDCProviderRequest": {
 		Fields: map[string]string{
 			"ClientSecret": "\"\" on an edit keeps the stored secret",
+			"Enabled":      "Enabled and SortOrder keep their stored values when left out of an edit; a new provider is enabled.",
+			"SortOrder":    "Enabled and SortOrder keep their stored values when left out of an edit; a new provider is enabled.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.validateCustomSensorScriptsRequest": {

@@ -4,6 +4,45 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.28.0 — 2026-12-30
+
+Server 1.28.0 and agents 1.22.0. Update the server first, then agents when it suits you; each item says what needs agent
+1.22.0. An older agent keeps working. The database does not change.
+
+### Fixed
+- **Survey results count every answer, once.** The score read only the newest 2,000 answers, and an answer whose report
+  arrived twice was counted twice. The list of single answers still shows the newest 2,000.
+- **Sending a triage item again keeps what somebody edited.** A title or description changed in mustra was overwritten by
+  the next update from ServiceNow or the API.
+- **The compliance trend follows an exception that expires.** The day's score kept leaving the check out until the next
+  scan. Scores are now worked out again within an hour.
+- **Guests of several Proxmox clusters are told apart.** Two clusters with a node of the same name and a guest of the same
+  number shared one alert, so an overdue backup was reported and at once reported as recovered, at every check. A backup
+  on Proxmox Backup Server could be shown under the other cluster's guest; when the newest backup does not tell which
+  guest it is, both are named.
+- **Editing an identity provider that is switched off no longer switches it on.** Its place in the order is kept too, and
+  the page confirms that it was saved.
+- **Process and recorder events can be searched for Windows paths and registry keys.** A search with a backslash found
+  nothing, and `_` and `%` matched anything.
+- **Queries that filter a custom sensor's values can be saved.** `custom sensor name contains web` could be asked but not
+  saved.
+- **The audit log in CEF format puts the details in a field of their own,** `msg`. They ran into the outcome, and a value
+  with an equals sign started another field. A rule in your log system that reads the details from `outcome` needs a
+  change.
+- **The audit log records who deleted a signal, and who saved or deleted a saved query.**
+- **Windows time zones with parentheses can be used for provisioning,** such as Central Standard Time (Mexico).
+- **A refused sudo is recorded as a failed logon.** Wrong passwords, users who may not use sudo and commands that are not
+  allowed were recorded as successful ones. Needs agent 1.22.0.
+- **Signing out of a Mac is no longer recorded as another logon.** Needs agent 1.22.0.
+- **Updates with accented titles install on Windows in other languages.** A title such as "Sicherheitsupdate für …"
+  reached mustra garbled, so the update was not found when it was to be installed. Names of domain groups and
+  organizational units were garbled too. Needs agent 1.22.0.
+- **Domain groups with spaces in their names are read whole on Linux.** "domain users" was listed as two groups. Needs
+  agent 1.22.0.
+
+### Security
+- **The script checking service uses a corrected version of minimatch,** a library its analyzers bring along.
+
 ## 1.27.0 — 2026-12-29
 
 Server 1.27.0 and agents 1.21.0. Update the server first, then agents when it suits you; each item says what needs agent

@@ -225,6 +225,8 @@ func checkSensorReferences(ctx context.Context, tx pgx.Tx, old CustomSensor, nex
 		return nil
 	}
 	affected := func(field string) bool {
+		field, _, _ = strings.Cut(field, "[") // a saved query's entry can carry value filters
+		field = strings.TrimSpace(field)
 		return removed[field] || next == nil && strings.HasPrefix(field, old.SensorKind()+".")
 	}
 	rulesAffected := func(raw []byte) (bool, error) {

@@ -843,49 +843,7 @@ func applyPatchesWindows(ctx context.Context, names []string, opts patchApplyOpt
 		res.Output = "no pending updates selected"
 		return res, nil
 	}
-	script := psStringList("sel", install) + psStringList("eula", eula) + `
-if ($sel.Count -eq 0) { Write-Output "no pending updates selected"; exit 0 }
-$s = New-Object -ComObject Microsoft.Update.Session
-$searcher = $s.CreateUpdateSearcher()
-$result = $searcher.Search("IsInstalled=0 and IsHidden=0")
-$wanted = New-Object -ComObject Microsoft.Update.UpdateColl
-foreach ($u in $result.Updates) {
-  if ($sel -contains $u.Title) {
-    # A feature update or driver an administrator opted in to may carry
-    # licence terms; without accepting them its install fails.
-    if (($eula -contains $u.Title) -and -not $u.EulaAccepted) { $u.AcceptEula() }
-    $wanted.Add($u) | Out-Null
-  }
-}
-# Not an error by itself: an update can install on its own between the
-# listing and now (Defender's definitions do). The check afterwards says
-# whether the selection is still pending.
-if ($wanted.Count -eq 0) { Write-Output ("none of the " + $sel.Count + " selected update(s) is offered by Windows Update now"); exit 0 }
-# One update at a time, so the person at the computer (Self Service) and
-# the console see "3 of 7: <title>" rather than one long silence.
-$n = $wanted.Count; $i = 0; $late = @{}
-foreach ($u in $wanted) {
-  $i++; Write-Output ("STEP downloading " + $i + " " + $n + " " + $u.Title)
-  $one = New-Object -ComObject Microsoft.Update.UpdateColl; $one.Add($u) | Out-Null
-  $d = $s.CreateUpdateDownloader(); $d.Updates = $one; $dr = $d.Download()
-  try { if ($dr.ResultCode -ne 2) { $late[$i] = ", error 0x{0:X8}" -f [int]$dr.GetUpdateResult(0).HResult } } catch {}
-}
-$ok = $true; $reboot = $false; $i = 0
-foreach ($u in $wanted) {
-  $i++
-  if (-not $u.IsDownloaded) { Write-Output ("not downloaded: " + $u.Title + $late[$i]); $ok = $false; continue }
-  Write-Output ("STEP installing " + $i + " " + $n + " " + $u.Title)
-  $one = New-Object -ComObject Microsoft.Update.UpdateColl; $one.Add($u) | Out-Null
-  $inst = $s.CreateUpdateInstaller(); $inst.Updates = $one
-  $r = $inst.Install()
-  $why = ""
-  if ($r.ResultCode -ne 2) { try { $why = ", error 0x{0:X8}" -f [int]$r.GetUpdateResult(0).HResult } catch {} }
-  Write-Output ("installed " + $u.Title + ": result code " + $r.ResultCode + ", reboot required: " + $r.RebootRequired + $why)
-  if ($r.RebootRequired) { $reboot = $true }
-  if ($r.ResultCode -ne 2) { $ok = $false }
-}
-if ($reboot) { Write-Output "REBOOT_REQUIRED" }
-if (-not $ok) { exit 1 }`
+	script := windowsInstallScript(install, eula)
 	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -929,6 +887,61 @@ if (-not $ok) { exit 1 }`
 	res.Output = out.String() + stderr.String()
 	return res, err
 }
+
+// windowsInstallScript installs the pending updates with these titles.
+func windowsInstallScript(install, eula []string) string {
+	return psUTF8Output + psStringList("sel", install) + psStringList("eula", eula) + `
+if ($sel.Count -eq 0) { Write-Output "no pending updates selected"; exit 0 }
+$s = New-Object -ComObject Microsoft.Update.Session
+$searcher = $s.CreateUpdateSearcher()
+$result = $searcher.Search("IsInstalled=0 and IsHidden=0")
+$wanted = New-Object -ComObject Microsoft.Update.UpdateColl
+foreach ($u in $result.Updates) {
+  if ($sel -contains $u.Title) {
+    # A feature update or driver an administrator opted in to may carry
+    # licence terms; without accepting them its install fails.
+    if (($eula -contains $u.Title) -and -not $u.EulaAccepted) { $u.AcceptEula() }
+    $wanted.Add($u) | Out-Null
+  }
+}
+# Not an error by itself: an update can install on its own between the
+# listing and now (Defender's definitions do). The check afterwards says
+# whether the selection is still pending.
+if ($wanted.Count -eq 0) { Write-Output ("none of the " + $sel.Count + " selected update(s) is offered by Windows Update now"); exit 0 }
+# One update at a time, so the person at the computer (Self Service) and
+# the console see "3 of 7: <title>" rather than one long silence.
+$n = $wanted.Count; $i = 0; $late = @{}
+foreach ($u in $wanted) {
+  $i++; Write-Output ("STEP downloading " + $i + " " + $n + " " + $u.Title)
+  $one = New-Object -ComObject Microsoft.Update.UpdateColl; $one.Add($u) | Out-Null
+  $d = $s.CreateUpdateDownloader(); $d.Updates = $one; $dr = $d.Download()
+  try { if ($dr.ResultCode -ne 2) { $late[$i] = ", error 0x{0:X8}" -f [int]$dr.GetUpdateResult(0).HResult } } catch {}
+}
+$ok = $true; $reboot = $false; $i = 0
+foreach ($u in $wanted) {
+  $i++
+  if (-not $u.IsDownloaded) { Write-Output ("not downloaded: " + $u.Title + $late[$i]); $ok = $false; continue }
+  Write-Output ("STEP installing " + $i + " " + $n + " " + $u.Title)
+  $one = New-Object -ComObject Microsoft.Update.UpdateColl; $one.Add($u) | Out-Null
+  $inst = $s.CreateUpdateInstaller(); $inst.Updates = $one
+  $r = $inst.Install()
+  $why = ""
+  if ($r.ResultCode -ne 2) { try { $why = ", error 0x{0:X8}" -f [int]$r.GetUpdateResult(0).HResult } catch {} }
+  Write-Output ("installed " + $u.Title + ": result code " + $r.ResultCode + ", reboot required: " + $r.RebootRequired + $why)
+  if ($r.RebootRequired) { $reboot = $true }
+  if ($r.ResultCode -ne 2) { $ok = $false }
+}
+if ($reboot) { Write-Output "REBOOT_REQUIRED" }
+if (-not $ok) { exit 1 }`
+}
+
+// psUTF8Output makes Windows PowerShell print UTF-8. It prints in the
+// console's code page otherwise, where the u umlaut in a German update's title
+// is not a character here: the title then matches no update when it is to be
+// installed.
+const psUTF8Output = `
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {}
+`
 
 // psStringList is PowerShell that sets $name to the given strings as an
 // array. They travel as base64 JSON, so titles with quotes or brackets
