@@ -36,7 +36,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Read PDFs that open without a password but are encrypted with RC4 or AES-128. RC4 is part of all the methods before AES-256, and CodeQL reports any use of it as a weak algorithm (`go/weak-cryptographic-algorithm`), also for reading. A reader with tests is in commit 97504a8; it needs that alert dismissed for the file.
 - [ ] A quick search for text still reads every text file, because the index holds no text. Answering it in seconds on a large home directory would need a word index, which is the text again in another form: decide whether that is acceptable on an endpoint at all.
-- [ ] Quarantine and delete refuse files over 8 MB, like every Reveal read except the search by hash.
 - [ ] Run a rescan of a large folder on a real Windows and macOS endpoint. The index's tests pass as SYSTEM on Windows Server (they need an administrator, so CI skips them there); its speed was only measured on Linux.
 - [ ] Reveal scans run at normal priority, YARA scans at background priority. Lowering it for scheduled rules is one call (`lowerThreadPriority`), but a scan has 15 minutes and would be cut short more often on a busy endpoint: measure that first.
 - [ ] Text in pictures (OCR). They are counted as not readable today.

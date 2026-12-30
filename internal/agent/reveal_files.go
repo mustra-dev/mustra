@@ -18,11 +18,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"time"
+
+	"github.com/shirou/gopsutil/v4/disk"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -31,6 +34,13 @@ import (
 // no extension of their own, so a later scan does not find them again.
 const revealQuarantineDir = "reveal-quarantine"
 
+// revealFileCap is the largest file acted on: the largest any search reports.
+// A quarantine leaves revealDiskSpare free on the disk of the agent's data.
+const (
+	revealFileCap   = proto.RevealHashMaxMB << 20
+	revealDiskSpare = 256 << 20
+)
+
 var (
 	errRevealChanged  = errors.New("the file is not the one the finding was about: its content has changed since the scan, or another file has taken its place. Nothing was done; scan again")
 	errRevealNotPlain = errors.New("the path is not a regular file (it is a link, a folder or a device). Nothing was done")
@@ -38,6 +48,8 @@ var (
 	errRevealPath     = errors.New("a folder on the way to the file is a link that an ordinary user could have made. Nothing was done")
 	errRevealGone     = errors.New("the file is no longer there")
 	errRevealTaken    = errors.New("there is a file at the original path now, and it was left alone; the quarantined file is still in quarantine")
+
+	errRevealKeptOther = errors.New("the file in quarantine is not the one asked for; nothing was done")
 
 	revealIDRe  = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
 	revealSumRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -115,11 +127,15 @@ func revealFile(dir string, job proto.RevealFileJob) (string, error) {
 	kept := filepath.Join(dir, job.ID)
 	switch job.Op {
 	case proto.RevealFileDelete:
-		f, _, err := openRevealFinding(job)
+		f, err := openRevealFinding(job.Path)
 		if err != nil {
 			return "", err
 		}
 		defer f.Close()
+		if err := f.unchanged(job.SHA256); err != nil {
+			return "", err
+		}
+		revealBeforeTake()
 		if err := f.Remove(job.SHA256); err != nil {
 			return "", err
 		}
@@ -132,20 +148,28 @@ func revealFile(dir string, job proto.RevealFileJob) (string, error) {
 		if _, err := os.Lstat(kept); !errors.Is(err, os.ErrNotExist) {
 			return "", errors.New("there is already a quarantined file with this id")
 		}
-		f, data, err := openRevealFinding(job)
+		sweepRevealParts(dir)
+		f, err := openRevealFinding(job.Path)
 		if err != nil {
 			return "", err
 		}
 		defer f.Close()
-		meta := f.Meta()
-		meta.Path, meta.SHA256, meta.At = job.Path, job.SHA256, time.Now().UTC()
-		raw, err := json.Marshal(meta)
-		if err != nil {
+		if err := roomForReveal(dir, f.File); err != nil {
 			return "", err
 		}
 		// The copy is complete before the original is touched, so there is
 		// no moment at which a crash loses the file.
-		if err = writeSecretFile(kept, data); err == nil {
+		if err := writeSecretFrom(kept, newSummed(f.File, job.SHA256)); err != nil {
+			if errors.Is(err, errRevealChanged) {
+				return "", errRevealChanged
+			}
+			return "", fmt.Errorf("the file could not be copied into quarantine: %w", err)
+		}
+		revealBeforeTake()
+		meta := f.Meta()
+		meta.Path, meta.SHA256, meta.At = job.Path, job.SHA256, time.Now().UTC()
+		raw, err := json.Marshal(meta)
+		if err == nil {
 			err = writeSecretFile(kept+".meta", raw)
 		}
 		if err != nil {
@@ -161,11 +185,12 @@ func revealFile(dir string, job proto.RevealFileJob) (string, error) {
 		return "moved to " + kept, nil
 
 	case proto.RevealFileRestore:
-		meta, data, err := readRevealKept(kept, job.SHA256)
+		meta, content, err := openRevealKept(kept, job.SHA256)
 		if err != nil {
 			return "", err
 		}
-		whole, err := placeRevealFile(meta, data)
+		whole, err := placeRevealFile(meta, newSummed(content, job.SHA256))
+		content.Close() // before it is removed, which Windows needs
 		if err != nil {
 			return "", err
 		}
@@ -179,9 +204,11 @@ func revealFile(dir string, job proto.RevealFileJob) (string, error) {
 		return detail, nil
 
 	case proto.RevealFileDiscard:
-		if _, _, err := readRevealKept(kept, job.SHA256); err != nil {
+		_, content, err := openRevealKept(kept, job.SHA256)
+		if err != nil {
 			return "", err
 		}
+		content.Close()
 		if err := removeRevealKept(kept); err != nil {
 			return "", err
 		}
@@ -190,43 +217,57 @@ func revealFile(dir string, job proto.RevealFileJob) (string, error) {
 	return "", fmt.Errorf("unknown operation %q", job.Op)
 }
 
-// openRevealFinding opens the file a finding names and checks it is still the
-// one that was found.
-func openRevealFinding(job proto.RevealFileJob) (*findingFile, []byte, error) {
-	f, err := openFinding(job.Path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			err = errRevealGone
-		}
-		return nil, nil, err
+// openRevealFinding opens the file a finding names. Whether it is still the one
+// that was found is for the caller to check, on the open file.
+func openRevealFinding(path string) (*findingFile, error) {
+	f, err := openFinding(path)
+	if errors.Is(err, os.ErrNotExist) {
+		err = errRevealGone
 	}
-	data, err := io.ReadAll(io.LimitReader(f.File, revealReadCap+1))
-	if err != nil {
-		f.Close()
-		return nil, nil, fmt.Errorf("the file could not be read: %w", err)
-	}
-	// A scan reads nothing larger, so a file that is has changed.
-	if len(data) > revealReadCap || revealSum(data) != job.SHA256 {
-		f.Close()
-		return nil, nil, errRevealChanged
-	}
-	revealBeforeTake()
-	return f, data, nil
+	return f, err
 }
 
-// unchanged reads the open file again, after nobody else can reach it by name.
+// summed passes a file's content on, and fails at its end with errRevealChanged
+// if that was not the content with this hash, or was larger than any search
+// reports. So a copy made from it is either right or not finished.
+type summed struct {
+	from io.Reader
+	left int64
+	h    hash.Hash
+	want string
+}
+
+func newSummed(from io.Reader, want string) *summed {
+	return &summed{from: from, left: revealFileCap, h: sha256.New(), want: want}
+}
+
+func (s *summed) Read(p []byte) (int, error) {
+	n, err := s.from.Read(p)
+	s.h.Write(p[:n])
+	if s.left -= int64(n); s.left < 0 {
+		return 0, errRevealChanged
+	}
+	if err == io.EOF && hex.EncodeToString(s.h.Sum(nil)) != s.want {
+		err = errRevealChanged
+	}
+	return n, err
+}
+
+// unchanged reads the open file from its start and checks it is the content
+// with this hash.
 func (f *findingFile) unchanged(sum string) error {
-	if _, err := f.File.Seek(0, io.SeekStart); err != nil {
+	return checkRevealSum(f.File, sum)
+}
+
+func checkRevealSum(f *os.File, sum string) error {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	h := sha256.New()
-	if _, err := io.Copy(h, io.LimitReader(f.File, revealReadCap+1)); err != nil {
-		return err
+	_, err := io.Copy(io.Discard, newSummed(f, sum))
+	if err != nil && !errors.Is(err, errRevealChanged) {
+		err = fmt.Errorf("the file could not be read: %w", err)
 	}
-	if hex.EncodeToString(h.Sum(nil)) != sum {
-		return errRevealChanged
-	}
-	return nil
+	return err
 }
 
 func revealSum(data []byte) string {
@@ -234,10 +275,46 @@ func revealSum(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func readRevealKept(kept, sum string) (meta revealKept, data []byte, err error) {
+// revealDiskFree is a variable so a test can fill the disk.
+var revealDiskFree = func(dir string) (uint64, error) {
+	u, err := disk.Usage(dir)
+	if err != nil {
+		return 0, err
+	}
+	return u.Free, nil
+}
+
+// roomForReveal refuses a file whose copy would fill the disk the agent and
+// often the whole system run from. An unknown amount of space is no reason to
+// refuse: the copy itself then fails, and the original stays.
+func roomForReveal(dir string, f *os.File) error {
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	free, err := revealDiskFree(dir)
+	if err != nil || free >= uint64(fi.Size())+revealDiskSpare {
+		return nil
+	}
+	return fmt.Errorf("there is not enough room for the file in quarantine: it has %d MB, and %d MB are free on the disk of the agent's data. Nothing was done",
+		fi.Size()>>20, free>>20)
+}
+
+// sweepRevealParts removes copies that a stopped agent left unfinished. Only
+// one operation runs at a time, so none of them is still being written.
+func sweepRevealParts(dir string) {
+	parts, _ := filepath.Glob(filepath.Join(dir, ".rq-*"))
+	for _, p := range parts {
+		_ = os.Remove(p)
+	}
+}
+
+// openRevealKept opens a quarantined file at its start, after checking it is
+// the one with this hash.
+func openRevealKept(kept, sum string) (meta revealKept, content *os.File, err error) {
 	raw, err := os.ReadFile(kept + ".meta")
 	if err == nil {
-		data, err = os.ReadFile(kept)
+		content, err = os.Open(kept)
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		return meta, nil, errors.New("the file is not in this endpoint's quarantine")
@@ -245,13 +322,20 @@ func readRevealKept(kept, sum string) (meta revealKept, data []byte, err error) 
 	if err != nil {
 		return meta, nil, err
 	}
-	if err := json.Unmarshal(raw, &meta); err != nil {
-		return meta, nil, fmt.Errorf("the quarantine record is damaged: %w", err)
+	if err = json.Unmarshal(raw, &meta); err != nil {
+		err = fmt.Errorf("the quarantine record is damaged: %w", err)
+	} else if meta.SHA256 != sum {
+		err = errRevealKeptOther
+	} else if err = checkRevealSum(content, sum); errors.Is(err, errRevealChanged) {
+		err = errRevealKeptOther
+	} else if err == nil {
+		_, err = content.Seek(0, io.SeekStart)
 	}
-	if meta.SHA256 != sum || revealSum(data) != sum {
-		return meta, nil, errors.New("the file in quarantine is not the one asked for; nothing was done")
+	if err != nil {
+		content.Close()
+		return meta, nil, err
 	}
-	return meta, data, nil
+	return meta, content, nil
 }
 
 // removeRevealKept removes the content first: a record without content says

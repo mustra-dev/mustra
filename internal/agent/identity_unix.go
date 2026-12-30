@@ -3,6 +3,8 @@
 package agent
 
 import (
+	"bytes"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,6 +14,12 @@ import (
 // temporary file in the same directory so a crash never leaves half a
 // credential behind.
 func writeSecretFile(path string, data []byte) error {
+	return writeSecretFrom(path, bytes.NewReader(data))
+}
+
+// writeSecretFrom is writeSecretFile for content too large to hold in memory.
+// Nothing is left behind when r fails.
+func writeSecretFrom(path string, r io.Reader) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
@@ -22,7 +30,7 @@ func writeSecretFile(path string, data []byte) error {
 		tmp.Close()
 		return err
 	}
-	if _, err := tmp.Write(data); err != nil {
+	if _, err := io.Copy(tmp, r); err != nil {
 		tmp.Close()
 		return err
 	}

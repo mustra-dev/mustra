@@ -762,9 +762,10 @@ type RevealPair struct {
 // RevealLevel is what an agent's Reveal understands, reported in
 // AgentSettings: 1 is pattern groups, PDF text, file hashes in the report and
 // the "reveal_file" command; 2 is a search for files by their hash
-// (the "sha256" validator), RevealJob.Full and the "reveal_forget" command.
+// (the "sha256" validator), RevealJob.Full and the "reveal_forget" command;
+// 3 is a "reveal_file" command for files over 8 MB.
 // Agents before 1 report nothing.
-const RevealLevel = 2
+const RevealLevel = 3
 
 // RevealHashMaxMB is the largest file a search by hash compares. An agent
 // before 1.16.0 stops at 8 MB, whatever the job allows.

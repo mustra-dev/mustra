@@ -3,7 +3,9 @@
 package agent
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -24,6 +26,12 @@ const secretFileSDDL = "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
 // which leaves a window — and renames it into place. A rename within a
 // volume keeps the file's own DACL.
 func writeSecretFile(path string, data []byte) error {
+	return writeSecretFrom(path, bytes.NewReader(data))
+}
+
+// writeSecretFrom is writeSecretFile for content too large to hold in memory.
+// Nothing is left behind when r fails.
+func writeSecretFrom(path string, r io.Reader) error {
 	sd, err := windows.SecurityDescriptorFromString(secretFileSDDL)
 	if err != nil {
 		return err
@@ -40,7 +48,7 @@ func writeSecretFile(path string, data []byte) error {
 	}
 	f := os.NewFile(uintptr(h), tmp)
 	defer os.Remove(tmp)
-	if _, err := f.Write(data); err != nil {
+	if _, err := io.Copy(f, r); err != nil {
 		f.Close()
 		return err
 	}

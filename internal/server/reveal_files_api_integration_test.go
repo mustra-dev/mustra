@@ -129,6 +129,18 @@ func TestRevealFileActions(t *testing.T) {
 	if w := f.do(f.requester, revealFilesRoute, body("delete", sum)); w.Code != 422 || !strings.Contains(w.Body.String(), "1.11.0") {
 		t.Errorf("an agent too old: %d %s", w.Code, w.Body)
 	}
+	// An agent that reads 8 MB of a file is not asked about a larger one.
+	f.level(2)
+	large := match
+	large.Path, large.Size = "/home/x/disk.img", 9<<20
+	f.report(match, large, proto.RevealMatch{Path: "/home/x/old.csv", PatternID: "email", Count: 1})
+	for _, action := range []string{"delete", "quarantine"} {
+		b := `{"action":"` + action + `","path":"/home/x/disk.img","sha256":"` + sum + `"}`
+		if w := f.do(f.requester, revealFilesRoute, b); w.Code != 422 || !strings.Contains(w.Body.String(), revealLevel3Agent) {
+			t.Errorf("%s of a large file by an agent too old: %d %s", action, w.Code, w.Body)
+		}
+	}
+	f.report(match, proto.RevealMatch{Path: "/home/x/old.csv", PatternID: "email", Count: 1})
 	f.level(1)
 	if len(f.agents.sent) != 0 {
 		t.Fatalf("sent %+v", f.agents.sent)

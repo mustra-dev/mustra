@@ -6,7 +6,7 @@ Find which endpoints hold card numbers, national ID numbers, private keys or clo
 ## Before you start
 
 - Everything here needs **Deploy software and run actions** (`deploy.manage`).
-- PDF files, patterns near each other, labels, quarantine and delete need agent 1.11.0. Searching by file hash, and rescans that read only what changed, need agent 1.15.0. An older agent says so under **Scans**, or reads every file as before.
+- PDF files, patterns near each other, labels, quarantine and delete need agent 1.11.0. Searching by file hash, and rescans that read only what changed, need agent 1.15.0. An older agent says so under **Scans**, or reads every file as before. Quarantine, delete and restore of a file over 8 MB (up to 2 GB) need agent 1.30.0.
 
 ## How it protects the data
 
@@ -61,7 +61,7 @@ Open **Results** and choose **Handle…** beside the file.
 
 - **Label** it, for example *accepted* or *test data*, with a note. The label stays while the file's content is the same and goes when it changes. Filter the list by label to see what is left to do.
 - **Send notification** asks the signed-in user to deal with it. The message is yours to edit.
-- **Move to quarantine** takes the file to a folder on the same endpoint that only administrators can read.
+- **Move to quarantine** takes the file to a folder on the same endpoint that only administrators can read. If the copy would leave less than 256 MB free on that disk, nothing is done and the console says so.
 - **Delete for good** removes it. It cannot be undone.
 
 Before it moves or deletes anything, the endpoint checks that the path is still a normal file with the content that was found. If the file has changed, is a link, or has a second name (a hard link), nothing is done and the console says why. Scan again and look at the new result.

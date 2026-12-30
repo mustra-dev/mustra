@@ -4,6 +4,13 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Fixed
+- **Reveal quarantines, deletes and restores files of up to 2 GB.** A search by hash finds files that large, but over 8 MB
+  the endpoint said that the content had changed. A quarantine that would fill the endpoint's disk is refused, and the file
+  stays where it is. Needs agent 1.30.0; the console says so for an older one.
+
 ## 1.39.0 — 2026-12-30
 
 Server 1.39.0 and agents 1.29.0. Update the server first; older agents keep working. No new tables or columns.

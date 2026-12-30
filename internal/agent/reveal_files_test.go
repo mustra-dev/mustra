@@ -171,3 +171,89 @@ func TestRevealFileRefusals(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A search by hash reports files far larger than the 8 MB a search for text
+// reads, and they can be acted on too.
+func TestRevealFileLarge(t *testing.T) {
+	if !canQuarantine(t) {
+		t.Skip("needs an administrator")
+	}
+	kept, home := fileActionDirs(t)
+	path := filepath.Join(home, "disk.img")
+	content := strings.Repeat("mustra", revealReadCap/4)
+	putFile(t, path, content)
+	do := func(op, sum string) error {
+		_, err := revealFile(kept, proto.RevealFileJob{Op: op, ID: revealTestID, Path: path, SHA256: sum})
+		return err
+	}
+	sum := revealSum([]byte(content))
+	// The hash of its beginning is not the hash of the file.
+	for _, op := range []string{proto.RevealFileDelete, proto.RevealFileQuarantine} {
+		if err := do(op, revealSum([]byte(content[:revealReadCap]))); err != errRevealChanged {
+			t.Errorf("%s by the hash of its first 8 MB: %v", op, err)
+		}
+	}
+	wantOnly(t, kept)
+	for _, op := range []string{proto.RevealFileQuarantine, proto.RevealFileRestore} {
+		if err := do(op, sum); err != nil {
+			t.Fatalf("%s: %v", op, err)
+		}
+	}
+	wantOnly(t, kept)
+	if got, err := os.ReadFile(path); err != nil || string(got) != content {
+		t.Errorf("restored %d bytes, %v; want %d", len(got), err, len(content))
+	}
+	if err := do(proto.RevealFileDelete, sum); err != nil {
+		t.Fatal(err)
+	}
+	wantOnly(t, home)
+}
+
+func TestRevealQuarantineRoom(t *testing.T) {
+	if !canQuarantine(t) {
+		t.Skip("needs an administrator")
+	}
+	was := revealDiskFree
+	defer func() { revealDiskFree = was }()
+	kept, home := fileActionDirs(t)
+	path := filepath.Join(home, "a.txt")
+	putFile(t, path, "secret")
+	job := proto.RevealFileJob{Op: proto.RevealFileQuarantine, ID: revealTestID, Path: path, SHA256: revealSum([]byte("secret"))}
+	revealDiskFree = func(string) (uint64, error) { return revealDiskSpare, nil }
+	if _, err := revealFile(kept, job); err == nil || !strings.Contains(err.Error(), "not enough room") {
+		t.Errorf("onto a full disk: %v", err)
+	}
+	wantContent(t, path, "secret")
+	wantOnly(t, kept)
+
+	// What an agent that was stopped left half-copied goes with the next one.
+	putFile(t, filepath.Join(kept, ".rq-9876543210.123"), "half")
+	revealDiskFree = func(string) (uint64, error) { return 0, os.ErrInvalid }
+	if _, err := revealFile(kept, job); err != nil {
+		t.Fatalf("with an unknown amount of room: %v", err)
+	}
+	wantOnly(t, kept, revealTestID, revealTestID+".meta")
+}
+
+// A quarantined copy that was tampered with is neither restored nor deleted.
+func TestRevealKeptTampered(t *testing.T) {
+	if !canQuarantine(t) {
+		t.Skip("needs an administrator")
+	}
+	kept, home := fileActionDirs(t)
+	path := filepath.Join(home, "a.txt")
+	putFile(t, path, "secret")
+	job := proto.RevealFileJob{Op: proto.RevealFileQuarantine, ID: revealTestID, Path: path, SHA256: revealSum([]byte("secret"))}
+	if _, err := revealFile(kept, job); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(kept, revealTestID), "other")
+	for _, op := range []string{proto.RevealFileRestore, proto.RevealFileDiscard} {
+		job.Op = op
+		if _, err := revealFile(kept, job); err != errRevealKeptOther {
+			t.Errorf("%s: %v", op, err)
+		}
+	}
+	wantOnly(t, home)
+	wantOnly(t, kept, revealTestID, revealTestID+".meta")
+}

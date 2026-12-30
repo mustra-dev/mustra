@@ -49,6 +49,18 @@ func (s *Store) RevealFindingHashes(ctx context.Context, agentID, path string) (
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// RevealFindingSize is the size in bytes of a file as it was found with this
+// content, 0 when nothing says.
+func (s *Store) RevealFindingSize(ctx context.Context, agentID, path, sum string) (int64, error) {
+	var size int64
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE(max(size), 0) FROM reveal_matches WHERE agent_id = $1 AND path = $2 AND sha256 = $3`,
+		agentID, path, sum).Scan(&size)
+	if err != nil {
+		return 0, fmt.Errorf("reveal finding size: %w", err)
+	}
+	return size, nil
+}
+
 // The states of a RevealFileAction. Only the endpoint's own report makes one
 // done or failed after it was sent.
 const (
