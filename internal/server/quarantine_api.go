@@ -154,7 +154,8 @@ type quarantineOp struct {
 // changeQuarantine is the single-endpoint route's side of
 // startQuarantineChange: the endpoint in the URL, the signed-in caller.
 func (s *Server) changeQuarantine(w http.ResponseWriter, r *http.Request, op quarantineOp) {
-	res := s.startQuarantineChange(r.Context(), auth.CurrentUser(r.Context()).Username, r.PathValue("id"), op, "")
+	// The endpoint does it whether or not the page is still open.
+	res := s.startQuarantineChange(context.WithoutCancel(r.Context()), auth.CurrentUser(r.Context()).Username, r.PathValue("id"), op, "")
 	// Spelled out per status rather than http.Error(w, res.Error,
 	// res.Status), so the API reference's drift check can read which
 	// statuses this route answers with.

@@ -51,7 +51,10 @@ func (s *Server) unattendedPlaybookReach(ctx context.Context, pb store.Playbook,
 			continue
 		}
 		seen[who] = true
-		pctx, ok := s.endpointActionPrincipal(ctx, who)
+		pctx, ok, err := s.endpointActionAuthor(ctx, who)
+		if err != nil {
+			return nil, 0, err
+		}
 		if !ok {
 			return nil, 0, fmt.Errorf("it acts as %q, who no longer exists or is inactive; save it again under an active account", who)
 		}

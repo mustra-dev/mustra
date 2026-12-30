@@ -471,8 +471,8 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 		// shrunk since the schedule was saved, and inside the patches
 		// action group, which binds everyone. A schedule whose author is
 		// gone or inactive is paused rather than run under nobody.
-		agents, paused := s.narrowPatchScheduleTargets(ctx, sched, agents)
-		if paused {
+		agents, held := s.narrowPatchScheduleTargets(ctx, sched, agents)
+		if held {
 			continue
 		}
 		if len(agents) == 0 {
@@ -521,10 +521,15 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 
 // narrowPatchScheduleTargets applies the schedule author's current reach
 // and the patches action group to a firing, returning what may still be
-// patched. paused is true when the schedule was disabled because its
-// author no longer exists or is inactive, with the reason recorded.
-func (s *Server) narrowPatchScheduleTargets(ctx context.Context, sched store.PatchSchedule, agents []store.AgentRecord) (kept []store.AgentRecord, paused bool) {
-	pctx, ok := s.endpointActionPrincipal(ctx, sched.CreatedBy)
+// patched. held is true when it must not fire now: its author no longer
+// exists or is inactive, and it was disabled with the reason recorded, or
+// the rights could not be read, and it stays due for the next minute.
+func (s *Server) narrowPatchScheduleTargets(ctx context.Context, sched store.PatchSchedule, agents []store.AgentRecord) (kept []store.AgentRecord, held bool) {
+	pctx, ok, err := s.endpointActionAuthor(ctx, sched.CreatedBy)
+	if err != nil {
+		s.logger.Warn("reading patch schedule author failed; not running", "schedule", sched.Name, "error", err)
+		return nil, true
+	}
 	if !ok {
 		s.logger.Warn("patch schedule paused: its author no longer exists or is inactive",
 			"schedule", sched.Name, "created_by", sched.CreatedBy)
@@ -544,7 +549,7 @@ func (s *Server) narrowPatchScheduleTargets(ctx context.Context, sched store.Pat
 	if err != nil {
 		// Fail closed: a run whose rights could not be checked does not run.
 		s.logger.Warn("checking patch schedule targets failed; not running", "schedule", sched.Name, "error", err)
-		return nil, false
+		return nil, true
 	}
 	if dropped == 0 {
 		return agents, false

@@ -75,7 +75,10 @@ func (s *Server) patchRolloutAgents(ctx context.Context, r *store.RingRollout) (
 		return nil, err
 	}
 	agents = filterToAgents(agents, p.TargetAgents)
-	pctx, ok := s.endpointActionPrincipal(ctx, r.CreatedBy)
+	pctx, ok, err := s.endpointActionAuthor(ctx, r.CreatedBy)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, nil
 	}

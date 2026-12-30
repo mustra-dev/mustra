@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -444,12 +445,26 @@ func (s *Server) groupMembers(ctx context.Context, groupIDs []string) ([]string,
 // firing): the author's management rights and the module ceiling still
 // apply. ok is false when the author no longer exists or is inactive.
 func (s *Server) endpointActionPrincipal(ctx context.Context, username string) (context.Context, bool) {
+	pctx, ok, err := s.endpointActionAuthor(ctx, username)
+	return pctx, ok && err == nil
+}
+
+// errAccountUnread is why endpointActionAuthor could not answer.
+var errAccountUnread = errors.New("the account could not be read")
+
+// endpointActionAuthor is endpointActionPrincipal for callers that do
+// something lasting when the author is gone: err says that the account
+// could not be read, which is no reason to pause or end anything.
+func (s *Server) endpointActionAuthor(ctx context.Context, username string) (context.Context, bool, error) {
 	if username == "" {
-		return ctx, false
+		return ctx, false, nil
 	}
 	u, err := s.store.GetUserByUsername(ctx, username)
-	if err != nil || u == nil || !u.Active {
-		return ctx, false
+	if err != nil {
+		return ctx, false, fmt.Errorf("%w: %s: %w", errAccountUnread, username, err)
 	}
-	return auth.WithUser(ctx, u), true
+	if u == nil || !u.Active {
+		return ctx, false, nil
+	}
+	return auth.WithUser(ctx, u), true, nil
 }

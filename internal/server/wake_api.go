@@ -347,7 +347,9 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 	if _, isToken := auth.Token(r.Context()); isToken {
 		source = "api"
 	}
-	run, targets, err := s.wake(r.Context(), who, source, ids, req)
+	// Relays are asked in turn, which takes a while; closing the page must
+	// not stop the rest or lose the record of what was sent.
+	run, targets, err := s.wake(context.WithoutCancel(r.Context()), who, source, ids, req)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

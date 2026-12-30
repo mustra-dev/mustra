@@ -74,16 +74,19 @@ func (s *Server) handleKillProcess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// From here on it is recorded and sent, and its outcome belongs on
+	// record also when the page is closed before the endpoint answers.
+	ctx := context.WithoutCancel(r.Context())
 	label := "Kill " + req.Name
 	runID := idgen.New("run-")
-	if err := s.store.RecordPatchJobRun(r.Context(), store.PatchJobRun{
+	if err := s.store.RecordPatchJobRun(ctx, store.PatchJobRun{
 		ID: runID, TargetDesc: "device: " + hostname, AgentCount: 1,
 		ScheduleName: label, TriggeredBy: who,
 	}); err != nil {
 		s.logger.Warn("record kill run failed", "error", err)
 	}
 	actionID := idgen.New("act-")
-	if err := s.store.StartAgentAction(r.Context(), store.AgentAction{
+	if err := s.store.StartAgentAction(ctx, store.AgentAction{
 		ID: actionID, RunID: runID, AgentID: agentID, Kind: "live_response",
 		Summary: label, RequestedBy: who,
 	}); err != nil {
@@ -92,7 +95,7 @@ func (s *Server) handleKillProcess(w http.ResponseWriter, r *http.Request) {
 
 	// Logged before it is sent, matching Direct Connect: what was asked for
 	// is worth recording even if the endpoint never answers.
-	s.audit(r.Context(), auditEvent{
+	s.audit(ctx, auditEvent{
 		Action: "live_response.kill", Actor: who, Target: hostname, Severity: "warning",
 		Detail: map[string]any{"pid": req.PID, "process": req.Name, "run_id": runID},
 	})
@@ -105,28 +108,28 @@ func (s *Server) handleKillProcess(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	rctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(agentID), payload)
 	if err != nil {
-		_ = s.store.FinishAgentAction(r.Context(), agentID, actionID, "failed", "agent did not respond: "+err.Error())
+		_ = s.store.FinishAgentAction(ctx, agentID, actionID, "failed", "agent did not respond: "+err.Error())
 		http.Error(w, "the endpoint did not respond: "+err.Error(), http.StatusGatewayTimeout)
 		return
 	}
 	var res proto.AgentCommandResult
 	if err := json.Unmarshal(msg.Data, &res); err != nil {
-		_ = s.store.FinishAgentAction(r.Context(), agentID, actionID, "failed", "malformed response")
+		_ = s.store.FinishAgentAction(ctx, agentID, actionID, "failed", "malformed response")
 		http.Error(w, "malformed response from the endpoint", http.StatusBadGateway)
 		return
 	}
 	if !res.OK {
-		_ = s.store.FinishAgentAction(r.Context(), agentID, actionID, "failed", res.Error)
+		_ = s.store.FinishAgentAction(ctx, agentID, actionID, "failed", res.Error)
 		http.Error(w, res.Error, http.StatusBadRequest)
 		return
 	}
 	// Unlike a patch, this one really is finished when the agent says so:
 	// a kill either happened or it did not.
-	_ = s.store.FinishAgentAction(r.Context(), agentID, actionID, "succeeded", res.Output)
+	_ = s.store.FinishAgentAction(ctx, agentID, actionID, "succeeded", res.Output)
 	s.logger.Warn("process killed", "host", hostname, "pid", req.PID, "by", who)
 	writeJSONResponse(w, killProcessResponse{OK: true, RunID: runID, Message: res.Output})
 }

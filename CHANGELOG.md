@@ -4,6 +4,43 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.27.0 — 2026-12-29
+
+Server 1.27.0 and agents 1.21.0. Update the server first, then agents when it suits you; each item says what needs agent
+1.21.0. An older agent keeps working. The database does not change.
+
+### Fixed
+- **Maintenance windows hold when somebody closes a page.** Closing one at the wrong moment let every deployment and
+  patch job through for up to 30 seconds, also on endpoints whose window was closed.
+- **A short database error no longer ends a patch schedule.** It was paused as if its author had left, and a one-time
+  schedule could be used up without running. It now runs a minute later. Rollouts no longer halt for the same reason,
+  and an endpoint that was replaced or reimaged is still retired.
+- **A patch job that waited for a maintenance window gets its full time.** The wait was counted as time it had been
+  running, so the deployment read "stalled" at once, and the job could be closed as "No result" minutes after it began.
+- **Closing the page no longer loses what an endpoint did.** A quarantine could read "did not respond", a killed process
+  stayed open until it timed out, and a wake was not recorded and did not try its remaining relays.
+- **ServiceNow gets the resolution of a triage item when the page is closed early.**
+- **Metrics for Prometheus survive a short database error.** Everything waiting to be sent was dropped, or counted as
+  sent. After a restart of the server, metrics of endpoints outside the chosen groups could be sent. Endpoints that asked
+  for their settings at that moment also stopped collecting for a while.
+- **A patch job that waited for a maintenance window keeps its restart choice** when the database fails for a moment. It
+  was sent without one.
+- **Rescan now on Patches keeps the results when you close the page.**
+- **Survey options can contain a comma.** Editing a survey that had one split it in two. In the form, such an option is
+  written in double quotes.
+- **A Mac whose firewall blocks all incoming connections counts as having its firewall on.** It was shown as off, also to
+  compliance rules and computer groups. Needs agent 1.21.0.
+- **Self Service shows a versioned package as installed when it is.** It looked for an app with the name of the package,
+  not for what the package itself checks.
+- **A survey whose deadline has passed can no longer be sent.** People were told to open Self Service, where nothing was
+  waiting.
+- **Closing the Self Service window during an installation no longer stops it half way.** Needs agent 1.21.0.
+- **Self Service records who asked.** Installations, requests and survey answers were recorded as root or SYSTEM instead
+  of the person signed in. Anonymous surveys stay anonymous. Needs agent 1.21.0.
+- **Homebrew commands with a full path, or several in one line, work on Macs.** `brew update && brew upgrade jq` ran only
+  its first part as the owner of Homebrew, and `/opt/homebrew/bin/brew install jq` did not run at all. Only brew itself
+  now runs as that owner; the rest of the command keeps the agent's rights. Needs agent 1.21.0.
+
 ## 1.26.0 — 2026-12-29
 
 Server 1.26.0 and agents 1.20.0. Update the server first, then agents when it suits you; each item says what needs agent

@@ -103,7 +103,8 @@
         <div class="sec-head">Questions</div>
         <p class="hint">
           A rating is scored. A choice is scored only if you mark the positive options (comma-separated, matching the
-          options exactly). Text is collected and shown, never scored.
+          options exactly). Put an option that contains a comma in "double quotes". Text is collected and shown,
+          never scored.
         </p>
         <div id="q-rows"></div>
         <button class="ghost" id="q-add" type="button">Add a question</button>
@@ -219,8 +220,13 @@ function resetForm() {
   renderQRows();
 }
 
+// An option that contains a comma is written in double quotes, as in CSV.
 function splitList(s) {
-  return (s || "").split(",").map(x => x.trim()).filter(Boolean);
+  return [...(s || "").matchAll(/\s*(?:"((?:[^"]|"")*)"|([^,]*))\s*(?:,|$)/g)]
+    .map(m => (m[1] !== undefined ? m[1].replace(/""/g, '"') : m[2]).trim()).filter(Boolean);
+}
+function joinList(items) {
+  return (items || []).map(x => /[",]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x).join(", ");
 }
 
 async function saveSurvey() {
@@ -302,7 +308,7 @@ async function rowAction(act, id) {
     document.getElementById("f-deadline").value = localInputValue(s.deadline_at);
     qRows = (s.questions || []).map(q => ({
       id: q.id, kind: q.kind, text: q.text, required: !!q.required,
-      options: (q.options || []).join(", "), positive: (q.positive || []).join(", "),
+      options: joinList(q.options), positive: joinList(q.positive),
     }));
     if (!qRows.length) qRows = [blankQ()];
     document.getElementById("sv-form-title").textContent = "Editing " + s.name;

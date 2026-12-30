@@ -272,7 +272,10 @@ func (s *Server) replacementRequester(ctx context.Context, job store.DeviceRepla
 	if job.RequestedToken != "" {
 		return s.auth.TokenContext(ctx, job.RequestedToken)
 	}
-	pctx, ok := s.endpointActionPrincipal(ctx, job.RequestedBy)
+	pctx, ok, err := s.endpointActionAuthor(ctx, job.RequestedBy)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, errors.New(firstNonEmpty(job.RequestedBy, "the requester") + " no longer exists or is inactive")
 	}
@@ -345,6 +348,9 @@ func (s *Server) settleOldEndpoint(job store.DeviceReplacement, status string) [
 // o says to the old endpoint. The status is "" when they may.
 func (s *Server) mayTouchOld(ctx context.Context, job store.DeviceReplacement, oldA store.AgentRecord, o store.DeviceReplacementOptions) (status, detail string) {
 	rctx, err := s.replacementRequester(ctx, job)
+	if errors.Is(err, errAccountUnread) {
+		return replFailed, err.Error()
+	}
 	if err != nil {
 		return replRefused, err.Error()
 	}

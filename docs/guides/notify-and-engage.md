@@ -23,5 +23,5 @@ Each person's answer is recorded and shown against the message. A message stays 
 1. Open **Engage → Surveys** and choose **New survey**.
 2. Choose **Add a question** for each question: a rating, a choice or free text.
 3. Choose **Save survey**.
-4. Under **Ask the fleet**, choose the survey and the endpoints or groups, and **Ask**.
+4. Under **Ask the fleet**, choose the survey and the endpoints or groups, and **Ask**. A survey whose deadline has passed needs a later one first.
 5. Open **Results** on the survey. Scores appear once at least five people have answered, so no one person's answer can be singled out.

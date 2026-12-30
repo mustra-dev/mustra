@@ -113,7 +113,7 @@ func (a *Agent) answerSurvey(ctx context.Context, ans proto.SurveyAnswers) strin
 	if p.Anonymous {
 		ans.User = ""
 	} else if ans.User == "" {
-		ans.User = localUser()
+		ans.User = windowUser()
 	}
 	a.survey.clear()
 	a.savePrompts()
