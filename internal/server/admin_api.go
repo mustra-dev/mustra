@@ -621,6 +621,20 @@ func (s *Server) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "name is required", http.StatusBadRequest)
 		return
 	}
+	// Left out is not emptied: no groups means the whole fleet, and no
+	// content sets means all content.
+	if req.Permissions == nil {
+		req.Permissions = existing.Permissions
+	}
+	if req.ComputerGroupIDs == nil {
+		req.ComputerGroupIDs = existing.ComputerGroupIDs
+	}
+	if req.ContentSetIDs == nil {
+		if req.ContentSetIDs, err = s.store.RoleContentSetIDs(r.Context(), id); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	if !validPermissions(req.Permissions) {
 		http.Error(w, "unknown permission key — see available_permissions on GET /api/admin/roles", http.StatusBadRequest)
 		return

@@ -450,3 +450,28 @@ func TestPlaybookPackageRequirements(t *testing.T) {
 		}
 	}
 }
+
+// A role that names no groups reaches the whole fleet, so a script that only
+// renamed one lifted its limits.
+func TestRoleKeepsItsLimits(t *testing.T) {
+	f := newLeftOut(t)
+	ctx := context.Background()
+	role, err := f.st.CreateRole(ctx, idgen.New("role-"), idgen.New("left out "), "", []string{"groups.manage"}, []string{f.group})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.exec(`DELETE FROM roles WHERE id = $1`, role.ID) })
+	name := idgen.New("renamed ")
+	f.save("PUT /api/admin/roles/{id}", role.ID, `{"name":"`+name+`"}`)
+	now, err := f.st.GetRole(ctx, role.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if now.Name != name || !slices.Equal(now.ComputerGroupIDs, []string{f.group}) || !slices.Equal(now.Permissions, role.Permissions) {
+		t.Fatalf("a rename left %+v", now)
+	}
+	f.save("PUT /api/admin/roles/{id}", role.ID, `{"name":"`+name+`","computer_group_ids":[]}`)
+	if now, err = f.st.GetRole(ctx, role.ID); err != nil || len(now.ComputerGroupIDs) != 0 {
+		t.Fatalf("an empty list chooses the whole fleet: %+v, %v", now, err)
+	}
+}
