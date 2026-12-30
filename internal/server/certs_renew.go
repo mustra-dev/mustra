@@ -521,6 +521,9 @@ func (s *Server) renewManagedCert(ctx context.Context, id, by string) error {
 		return fail(err.Error())
 	}
 	cb, _ := pem.Decode([]byte(certPEM))
+	if cb == nil {
+		return fail("the CA returned no certificate")
+	}
 	leaf, err := x509.ParseCertificate(cb.Bytes)
 	if err != nil {
 		return fail("the CA returned an unreadable certificate")
@@ -642,6 +645,20 @@ func (s *Server) certRenewLoop(ctx context.Context) {
 	}
 }
 
+// renewBefore is how long before its expiry a certificate is renewed: its
+// renew_days, but at most two thirds of the life of the one last issued. CAs
+// decide how long that is, and a 90-day certificate renewed 90 days before
+// expiry would be due again as soon as it is installed, every hour.
+func renewBefore(mc store.ManagedCert) time.Duration {
+	before := time.Duration(mc.RenewDays) * 24 * time.Hour
+	if mc.LastRenewedAt != nil && mc.ExpiresAt != nil {
+		if life := mc.ExpiresAt.Sub(*mc.LastRenewedAt); life > 0 {
+			before = min(before, life*2/3)
+		}
+	}
+	return before
+}
+
 func (s *Server) checkManagedCerts(ctx context.Context) {
 	list, err := s.store.ListManagedCerts(ctx)
 	if err != nil {
@@ -660,7 +677,7 @@ func (s *Server) checkManagedCerts(ctx context.Context) {
 			mc.State = "interrupted" // not a failure to wait twelve hours after
 		}
 		// An uploaded certificate is renewed by uploading; expiry alerts remind.
-		if !mc.Enabled || mc.CA == "upload" || mc.ExpiresAt == nil || time.Until(*mc.ExpiresAt) > time.Duration(mc.RenewDays)*24*time.Hour {
+		if !mc.Enabled || mc.CA == "upload" || mc.ExpiresAt == nil || time.Until(*mc.ExpiresAt) > renewBefore(mc) {
 			if mc.State == "awaiting_approval" {
 				_ = s.store.EndManagedCertApproval(ctx, mc.ID)
 			}

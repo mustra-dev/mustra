@@ -222,7 +222,7 @@
         <div class="nc-step"><span class="nc-num">4</span><h3>Renewal</h3></div>
         <p class="hint nc-upload-note" hidden>Mustra cannot renew a certificate it did not issue. Expiry alerts remind you (Cert Manager → Alerts), and <b>Upload new version</b> under Renewals installs the replacement the same way.</p>
         <div class="form-grid nc-renew-grid">
-          <div class="field"><label for="mc-days">Renew before expiry <button type="button" class="help-q" data-help="How long before the certificate expires Mustra replaces it. 30 days leaves time to notice and fix a failed renewal.">?</button></label>
+          <div class="field"><label for="mc-days">Renew before expiry <button type="button" class="help-q" data-help="How long before the certificate expires Mustra replaces it. 30 days leaves time to notice and fix a failed renewal. A certificate issued for a shorter time is renewed once a third of that time has passed.">?</button></label>
             <select id="mc-days"><option value="14">14 days</option><option value="30" selected>30 days</option><option value="60">60 days</option><option value="90">90 days</option></select></div>
           <div class="field"><label for="mc-approval">When due <button type="button" class="help-q" data-help="Renew automatically, or wait until someone approves it under Renewals (you get a notification when one is waiting).">?</button></label>
             <select id="mc-approval"><option value="auto">Renew automatically</option><option value="approve">Wait for approval</option></select></div>
