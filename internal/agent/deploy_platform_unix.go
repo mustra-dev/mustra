@@ -109,6 +109,9 @@ func deployFileVersion(ctx context.Context, path string) (string, error) {
 	if runtime.GOOS != "darwin" {
 		return "", fmt.Errorf("file version metadata unavailable; use a sensor or package version check")
 	}
+	if _, e := os.Stat(path); e != nil {
+		return "", e
+	}
 	out, e := exec.CommandContext(ctx, "/usr/bin/defaults", "read", path, "CFBundleShortVersionString").Output()
 	return strings.TrimSpace(string(out)), e
 }
