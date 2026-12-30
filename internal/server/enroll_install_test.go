@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -243,8 +244,9 @@ func TestPinnedCommandRefusesATamperedScript(t *testing.T) {
 	dir := t.TempDir()
 	script := []byte("echo RAN > " + filepath.Join(dir, "ran") + "\n")
 	sum := sha256.Sum256(script)
-	served := script
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(served) }))
+	var served atomic.Pointer[[]byte]
+	served.Store(&script)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(*served.Load()) }))
 	defer ts.Close()
 	cmd := strings.ReplaceAll(installCommands(ts.URL, "t", "", false, hex.EncodeToString(sum[:]), "x")["unix"], "sudo bash", "bash")
 	run := func() (string, error) {
@@ -258,7 +260,8 @@ func TestPinnedCommandRefusesATamperedScript(t *testing.T) {
 		t.Fatal("the genuine script did not run")
 	}
 	_ = os.Remove(filepath.Join(dir, "ran"))
-	served = []byte("echo RAN > " + filepath.Join(dir, "ran") + "\necho evil\n")
+	changed := []byte("echo RAN > " + filepath.Join(dir, "ran") + "\necho evil\n")
+	served.Store(&changed)
 	out, err := run()
 	if err == nil || !strings.Contains(out, "no longer matches") {
 		t.Errorf("a changed script: err=%v\n%s", err, out)
