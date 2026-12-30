@@ -11,7 +11,9 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"regexp"
@@ -316,7 +318,11 @@ type scanBenchmarksResponse struct {
 // POST /api/compliance/scan {"agent_ids":[…]} — empty: the whole fleet.
 func (s *Server) handleScanBenchmarks(w http.ResponseWriter, r *http.Request) {
 	var body scanBenchmarksRequest
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body)
+	// A list that cannot be read is not "the whole fleet".
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxGatedBody)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
 	var only map[string]bool
 	if len(body.AgentIDs) > 0 {
 		only = map[string]bool{}
