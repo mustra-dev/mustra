@@ -39,7 +39,7 @@ func pacmanPresent() bool {
 }
 
 func collectPatchesPacman(ctx context.Context) ([]proto.PatchInfo, error) {
-	out, err := exec.CommandContext(ctx, "pacman", "-Qu").Output()
+	out, err := inEnglish(exec.CommandContext(ctx, "pacman", "-Qu")).Output() // "[ignored]" is translated
 	// pacman -Qu exits 1 when nothing is upgradable, with no output.
 	var exit *exec.ExitError
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1 && len(strings.TrimSpace(string(out))) == 0) {
@@ -119,9 +119,14 @@ func parsePacmanDesc(f *os.File) proto.InstalledApp {
 }
 
 // pacmanUpgradeRefusal says why a selection of updates cannot be applied on
-// Arch, or "" when it can: only a full upgrade is supported, so a list must
-// name every pending update.
+// Arch, or "" when it can.
 func pacmanUpgradeRefusal(names []string, pending []proto.PatchInfo) string {
+	return wholeUpgradeRefusal("Arch Linux", names, pending)
+}
+
+// wholeUpgradeRefusal is for a system of which only a full upgrade is
+// supported, so that a selection must name every pending update.
+func wholeUpgradeRefusal(system string, names []string, pending []proto.PatchInfo) string {
 	if len(names) == 0 {
 		return ""
 	}
@@ -142,6 +147,6 @@ func pacmanUpgradeRefusal(names []string, pending []proto.PatchInfo) string {
 	if len(left) > 10 {
 		left = append(left[:10], fmt.Sprintf("and %d more", len(left)-10))
 	}
-	return "Arch Linux supports only full upgrades, and this run would leave out " + strings.Join(left, ", ") +
+	return system + " supports only full upgrades, and this run would leave out " + strings.Join(left, ", ") +
 		". Apply all pending updates on this endpoint, or update it by hand."
 }

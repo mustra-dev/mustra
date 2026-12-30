@@ -193,7 +193,7 @@ func TestOpenAPIDeclaredRoutes(t *testing.T) {
 		t.Errorf("CustomSensor requires %v; only its save routes should", req)
 	}
 	assertJSON(t, "save requires a name", jsonBodySchema(t, specOp(t, spec, "post", "/api/sensors/custom")),
-		`{"required":true,"schema":{"allOf":[{"$ref":"#/components/schemas/CustomSensor"},{"required":["name","commands"]}]}}`)
+		`{"required":true,"schema":{"allOf":[{"$ref":"#/components/schemas/SaveCustomSensorRequest"},{"required":["name","commands"]}]}}`)
 	for _, name := range []string{"SetSensorIntervalRequest", "AgentCommandResult", "EUNMessage"} {
 		if _, ok := components[name]; !ok {
 			t.Errorf("components/schemas has no %s", name)

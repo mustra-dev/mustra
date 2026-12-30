@@ -143,7 +143,9 @@ func Sync(ctx context.Context, cfg Config) (*Result, error) {
 			AdminCount:  e.GetAttributeValue("adminCount") == "1",
 			Description: e.GetAttributeValue("description"),
 		})
-		groupMembers[sid] = e.GetAttributeValues("member")
+		if groupMembers[sid], err = memberDNs(ctx, conn, e); err != nil {
+			return nil, fmt.Errorf("members of %s: %w", e.GetAttributeValue("sAMAccountName"), err)
+		}
 	}
 
 	computers, err := search(ctx, conn, cfg.BaseDN, "(objectClass=computer)",
@@ -295,6 +297,80 @@ func search(ctx context.Context, conn *ldap.Conn, base, filter string, attrs []s
 		return nil, fmt.Errorf("search %s: %w", filter, err)
 	}
 	return res.Entries, nil
+}
+
+// maxMemberRanges bounds how often one group is asked for more members. At
+// Active Directory's 1,500 a time that is 15 million, more than a domain holds.
+const maxMemberRanges = 10000
+
+// memberDNs is a group's members. Active Directory returns at most 1,500
+// values of an attribute at once: a larger group comes with an empty member
+// attribute and the first part under member;range=0-1499, and the rest has to
+// be asked for part by part, until one ends in "*". Anything unexpected is an
+// error, since a sync replaces the stored memberships.
+func memberDNs(ctx context.Context, conn *ldap.Conn, group *ldap.Entry) ([]string, error) {
+	part, first, last, ranged, err := memberRange(group)
+	if err != nil {
+		return nil, err
+	}
+	if !ranged {
+		return group.GetAttributeValues("member"), nil
+	}
+	if first != 0 {
+		return nil, fmt.Errorf("the directory's first part starts at member %d", first)
+	}
+	members := part
+	for range maxMemberRanges {
+		if last < 0 {
+			return members, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		next := last + 1
+		req := ldap.NewSearchRequest(group.DN, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 0, 0, false,
+			"(objectClass=*)", []string{fmt.Sprintf("member;range=%d-*", next)}, nil)
+		res, err := conn.Search(req)
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) {
+			return members, nil // deleted since the group was listed
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(res.Entries) != 1 {
+			return nil, fmt.Errorf("%d entries instead of the members from %d on", len(res.Entries), next)
+		}
+		if part, first, last, ranged, err = memberRange(res.Entries[0]); err != nil {
+			return nil, err
+		}
+		if !ranged || first != next {
+			return nil, fmt.Errorf("the directory did not return the members from %d on", next)
+		}
+		members = append(members, part...)
+	}
+	return nil, fmt.Errorf("more than %d parts", maxMemberRanges)
+}
+
+// memberRange finds an entry's member;range=first-last attribute. last is -1
+// for the final part.
+func memberRange(e *ldap.Entry) (values []string, first, last int, ranged bool, err error) {
+	const prefix = "member;range="
+	for _, a := range e.Attributes {
+		if len(a.Name) < len(prefix) || !strings.EqualFold(a.Name[:len(prefix)], prefix) {
+			continue
+		}
+		from, to, _ := strings.Cut(a.Name[len(prefix):], "-")
+		if first, err = strconv.Atoi(from); err == nil {
+			if last = -1; to != "*" {
+				last, err = strconv.Atoi(to)
+			}
+		}
+		if err != nil || first < 0 || (to != "*" && last < first) {
+			return nil, 0, 0, false, fmt.Errorf("unreadable attribute %q", a.Name)
+		}
+		return a.Values, first, last, true, nil
+	}
+	return nil, 0, 0, false, nil
 }
 
 // domainNames returns the DNS domain from the base DN and the NetBIOS name

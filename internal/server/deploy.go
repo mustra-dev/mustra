@@ -741,6 +741,13 @@ if [ "$goos" = "linux" ] && [ "${MUSTRA_NO_SERVICE:-}" != 1 ] && [ ! -d /run/sys
   exit 1
 fi
 
+# A push over SSH brings this script with it, so nothing has shown yet that the
+# host can download anything.
+if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1 && [ ! -x /usr/bin/fetch ]; then
+  echo "neither curl nor wget is installed, and the agent is downloaded with one of them. Install curl and run this again. Nothing was changed." >&2
+  exit 1
+fi
+
 # The ?v= is a cache-buster, not a server-side selector: the filename is
 # stable across releases, so any CDN in front of this (Cloudflare, here)
 # would otherwise keep serving the previous build long after a deploy.
@@ -765,8 +772,9 @@ chmod 700 "$DATA_DIR"
 
 fetch() {
   # FreeBSD has fetch(1) in its base system and curl only as a package.
+  # A minimal Debian has neither until curl or wget is added.
   if ! command -v curl >/dev/null 2>&1; then
-    /usr/bin/fetch -q -o "$2" "$1"
+    if command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"; else /usr/bin/fetch -q -o "$2" "$1"; fi
     return
   fi
   # The first attempt is speculative, so its noise is suppressed: curl
@@ -820,6 +828,24 @@ if [ -z "$agent_expected" ] || [ "$agent_sha" != "$agent_expected" ]; then
   exit 1
 fi
 chmod 755 "$python_stage/mustra-agent"
+
+# The CA that signed the control plane's certificate. Fetched over the
+# console's HTTPS, which is already trusted, so the agent can verify the
+# bus rather than merely encrypt to it — encryption without verification
+# stops eavesdropping but not an impostor, and an impostor on this bus
+# owns every endpoint.
+#
+# Staged like the binary: it used to be fetched once the old agent had been
+# stopped, and a download that failed there left the endpoint without one.
+if [ -n "$HAS_CA" ]; then
+  fetch "${DOWNLOAD_BASE}/ca.crt?v=${AGENT_VERSION}" "$python_stage/ca.crt" ||
+    { echo "could not fetch the control plane's CA; nothing was changed" >&2; exit 1; }
+  ca_expected=$(pinned_sha ca.crt)
+  if [ -n "$ca_expected" ] && [ "$(file_sha "$python_stage/ca.crt")" != "$ca_expected" ]; then
+    echo "the control plane's CA does not match this install command; nothing was changed" >&2
+    exit 1
+  fi
+fi
 
 # Stop any already-running agent first: overwriting a binary that's
 # currently executing fails (ETXTBSY) on a re-install/update, since the
@@ -911,22 +937,9 @@ if [ -n "$ENROLL_TOKEN" ]; then
   fi
 fi
 
-# The CA that signed the control plane's certificate. Fetched over the
-# console's HTTPS, which is already trusted, so the agent can verify the
-# bus rather than merely encrypt to it — encryption without verification
-# stops eavesdropping but not an impostor, and an impostor on this bus
-# owns every endpoint.
 NATS_CA_ARGS=""
-case "$NATS_URL" in tls://*) HAS_CA=1 ;; esac
 if [ -n "$HAS_CA" ]; then
-  fetch "${DOWNLOAD_BASE}/ca.crt?v=${AGENT_VERSION}" "$INSTALL_DIR/ca.crt.new"
-  ca_expected=$(pinned_sha ca.crt)
-  if [ -n "$ca_expected" ] && [ "$(file_sha "$INSTALL_DIR/ca.crt.new")" != "$ca_expected" ]; then
-    rm -f "$INSTALL_DIR/ca.crt.new"
-    echo "the control plane's CA does not match this install command; stopping" >&2
-    exit 1
-  fi
-  mv -f "$INSTALL_DIR/ca.crt.new" "$INSTALL_DIR/ca.crt"
+  mv -f "$python_stage/ca.crt" "$INSTALL_DIR/ca.crt"
   chmod 644 "$INSTALL_DIR/ca.crt"
   NATS_CA_ARGS="--nats-ca $INSTALL_DIR/ca.crt"
 fi
@@ -1481,6 +1494,25 @@ if [ "$goos" = "darwin" ]; then
   echo "        $INSTALL_DIR/mustra-agent"
   echo ""
 fi
+
+# Running is not connected. The agent keeps trying while it cannot reach the
+# control plane, so it passes the checks above, and an install that never
+# shows up in the console used to end like a good one. It removes the token
+# once the control plane has accepted it.
+if [ -n "$ENROLL_TOKEN" ]; then
+  waited=0
+  while [ -e "$DATA_DIR/enroll.token" ] && [ "$waited" -lt 20 ]; do sleep 1; waited=$((waited + 1)); done
+  if [ -e "$DATA_DIR/enroll.token" ]; then
+    echo "" >&2
+    echo "WARNING: the agent is running but has not connected to $NATS_URL, so this endpoint is not in the console yet." >&2
+    echo "It keeps trying. Check that this machine can reach that address. Its last log lines:" >&2
+    if [ -d /run/systemd/system ]; then
+      journalctl -u mustra-agent -n 5 --no-pager -o cat >&2 2>/dev/null || true
+    else
+      tail -n 5 /var/log/mustra-agent.log >&2 2>/dev/null || true
+    fi
+  fi
+fi
 `
 
 const installPs1Script = `# mustra agent installer (Windows). Run from an elevated PowerShell.
@@ -1626,6 +1658,18 @@ if ($Actual -ne $Expected) {
   throw "agent checksum mismatch: downloaded $Actual, expected $Expected. Nothing was changed."
 }
 
+# The control plane's CA, also while the old agent still runs: it used to be
+# fetched after the service had been stopped, and a download that failed there
+# left the endpoint without an agent.
+$CaStage = "$InstallDir\ca.crt.new"
+if ($HasCa) {
+  Invoke-WebRequest -UseBasicParsing -Uri "$DownloadBase/ca.crt?v=$AgentVersion" -OutFile $CaStage
+  if ($Pins["ca.crt"] -and (Get-FileHash $CaStage -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Pins["ca.crt"]) {
+    Remove-Item -Force $CaStage, $AgentStage -ErrorAction SilentlyContinue
+    throw "The control plane's CA does not match this install command. Nothing was changed."
+  }
+}
+
 # Stop (and remove) any existing service first: Windows locks a running
 # executable's file, so overwriting mustra-agent.exe while the service is
 # still using it fails on a re-install/update.
@@ -1692,12 +1736,8 @@ if ($EnrollToken) {
 }
 
 $CaArgs = ""
-if ($HasCa -or $NatsUrl -like "tls://*") {
-  Invoke-WebRequest -UseBasicParsing -Uri "$DownloadBase/ca.crt?v=$AgentVersion" -OutFile "$InstallDir\ca.crt"
-  if ($Pins["ca.crt"] -and (Get-FileHash "$InstallDir\ca.crt" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Pins["ca.crt"]) {
-    Remove-Item -Force "$InstallDir\ca.crt" -ErrorAction SilentlyContinue
-    throw "The control plane's CA does not match this install command. Stopping."
-  }
+if ($HasCa) {
+  Move-Item -Force $CaStage "$InstallDir\ca.crt"
   $CaArgs = ' --nats-ca "' + $InstallDir + '\ca.crt"'
 }
 
@@ -1950,4 +1990,13 @@ Write-Host "mustra removed. The endpoint will stop reporting to the console."
 Set-ItemProperty -Path $Uninstall -Name UninstallString -Value ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $UninstallScript + '"')
 
 Write-Host "Mustra Self Service added to the Start Menu and Desktop."
+
+# Running is not connected: see the end of the shell installer.
+if ($EnrollToken) {
+  for ($i = 0; $i -lt 20 -and (Test-Path "$DataDir\enroll.token"); $i++) { Start-Sleep -Seconds 1 }
+  if (Test-Path "$DataDir\enroll.token") {
+    Write-Warning "the agent is running but has not connected to $NatsUrl, so this endpoint is not in the console yet. It keeps trying. Check that this machine can reach that address. Its last log lines:"
+    Get-Content "$DataDir\agent.log" -Tail 5 -ErrorAction SilentlyContinue | Write-Host
+  }
+}
 `

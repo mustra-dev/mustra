@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -40,6 +41,10 @@ const latestPublishTimeout = 8 * time.Second
 // timed out every five seconds, and held a completed patch result hostage
 // behind it while heartbeats (which publish directly) carried on as though
 // nothing were wrong.
+//
+// Only a message that fails while the broker takes others is undeliverable.
+// A broker whose disk is full takes none, and dropping the head then threw
+// away one result after another until somebody made room.
 const maxOutboxAttempts = 10
 
 // flushBatch is how many outbox messages are in flight at once during a
@@ -72,6 +77,9 @@ func agentJetStream(nc *nats.Conn) (jetstream.JetStream, error) {
 const (
 	telemetryMaxAge = 40 * time.Hour
 	outboxMaxCount  = 100000
+	// offlinePruneEvery is how often these limits are applied while there is
+	// no connection. Each time reads the whole outbox.
+	offlinePruneEvery = 10 * time.Minute
 )
 
 // isReportSubject says whether a subject carries the report of one scan or
@@ -119,6 +127,11 @@ type durablePublisher struct {
 	// flush goroutine, so it needs no lock.
 	stuckKey      []byte
 	stuckAttempts int
+	stuckSince    time.Time
+	// acked is when the broker last took a message, in Unix nanoseconds.
+	acked atomic.Int64
+	// pruned is when the limits were last applied without a connection.
+	pruned time.Time
 
 	// sent is when the last snapshot that went out directly was made, by
 	// subject. A buffered one from before that is out of date, and the server
@@ -145,6 +158,7 @@ func (p *durablePublisher) Publish(ctx context.Context, subject string, payload 
 		_, err := p.js.Publish(pctx, subject, payload, jetstream.WithMsgID(id))
 		cancel()
 		if err == nil {
+			p.noteAck()
 			return nil
 		}
 		p.logger.Warn("publish failed, buffering", "subject", subject, "error", err)
@@ -174,6 +188,7 @@ func (p *durablePublisher) PublishLatest(ctx context.Context, subject string, pa
 			}
 			p.sent[subject] = made
 			p.sentMu.Unlock()
+			p.noteAck()
 			return nil
 		}
 		if errors.Is(err, nats.ErrMaxPayload) {
@@ -202,6 +217,11 @@ func (p *durablePublisher) runFlushLoop(ctx context.Context, interval time.Durat
 
 func (p *durablePublisher) flushOnce(ctx context.Context) {
 	if !p.nc.IsConnected() {
+		// The outbox grows now, so this is when its limits matter.
+		if time.Since(p.pruned) >= offlinePruneEvery {
+			p.pruned = time.Now()
+			p.pruneOutbox()
+		}
 		return
 	}
 	pending, err := p.store.Pending()
@@ -212,11 +232,7 @@ func (p *durablePublisher) flushOnce(ctx context.Context) {
 	if pending == 0 {
 		return
 	}
-	if dropped, err := p.store.PruneOutbox(time.Now(), telemetryMaxAge, outboxMaxCount, isExpirableSubject); err != nil {
-		p.logger.Warn("outbox prune failed", "error", err)
-	} else if dropped > 0 {
-		p.logger.Info("dropped stale buffered telemetry", "count", dropped, "pending_before", pending)
-	}
+	p.pruneOutbox()
 
 	// Latest-wins subjects first, one at a time: there are at most a
 	// handful (one per subject) and they are what marks the endpoint
@@ -231,6 +247,9 @@ func (p *durablePublisher) flushOnce(ctx context.Context) {
 		pctx, cancel := context.WithTimeout(ctx, latestPublishTimeout)
 		defer cancel()
 		_, err := p.js.Publish(pctx, msg.Subject, msg.Payload)
+		if err == nil {
+			p.noteAck()
+		}
 		return err
 	})
 	if err != nil {
@@ -241,6 +260,29 @@ func (p *durablePublisher) flushOnce(ctx context.Context) {
 	}
 
 	p.flushBacklog(ctx)
+}
+
+func (p *durablePublisher) noteAck() { p.acked.Store(time.Now().UnixNano()) }
+
+// noteAnyAck notes that the broker took a message behind one it did not.
+func (p *durablePublisher) noteAnyAck(futures []jetstream.PubAckFuture) {
+	for _, f := range futures {
+		select {
+		case <-f.Ok():
+			p.noteAck()
+			return
+		default:
+		}
+	}
+}
+
+// pruneOutbox drops buffered telemetry that is too old or too much to keep.
+func (p *durablePublisher) pruneOutbox() {
+	if dropped, err := p.store.PruneOutbox(time.Now(), telemetryMaxAge, outboxMaxCount, isExpirableSubject); err != nil {
+		p.logger.Warn("outbox prune failed", "error", err)
+	} else if dropped > 0 {
+		p.logger.Info("dropped stale buffered telemetry", "count", dropped)
+	}
 }
 
 // flushBacklog sends the ordered backlog, pipelined, up to the first failure.
@@ -266,6 +308,7 @@ func (p *durablePublisher) flushBacklog(ctx context.Context) {
 				return
 			}
 			flushed += acked
+			p.noteAck()
 		}
 		if failed == nil {
 			continue
@@ -275,9 +318,9 @@ func (p *durablePublisher) flushBacklog(ctx context.Context) {
 		if key := batch[acked].Key; bytes.Equal(key, p.stuckKey) {
 			p.stuckAttempts++
 		} else {
-			p.stuckKey, p.stuckAttempts = key, 1
+			p.stuckKey, p.stuckAttempts, p.stuckSince = key, 1, time.Now()
 		}
-		if p.stuckAttempts >= maxOutboxAttempts {
+		if p.stuckAttempts >= maxOutboxAttempts && p.acked.Load() >= p.stuckSince.UnixNano() {
 			dropped, derr := p.store.DropFirst()
 			if derr != nil {
 				p.logger.Error("could not drop the stuck outbox message", "error", derr)
@@ -341,8 +384,10 @@ func (p *durablePublisher) publishBatch(ctx context.Context, batch []OutboxEntry
 		case <-f.Ok():
 			continue
 		case err := <-f.Err():
+			p.noteAnyAck(futures[i+1:])
 			return i, &batch[i].Msg, err
 		default:
+			p.noteAnyAck(futures[i+1:])
 			return i, &batch[i].Msg, errors.New("no ack within the flush window")
 		}
 	}

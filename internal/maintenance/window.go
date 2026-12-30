@@ -269,8 +269,7 @@ func (w Window) NextOpen(at time.Time) (time.Time, bool) {
 	return w.NextOpenIn(at, loc)
 }
 
-// NextOpenIn is NextOpen evaluated in loc. It looks a little over a year
-// ahead, which covers a monthly window every 12 months.
+// NextOpenIn is NextOpen evaluated in loc.
 func (w Window) NextOpenIn(at time.Time, loc *time.Location) (time.Time, bool) {
 	h, m, err := w.startClock()
 	if err != nil {
@@ -278,7 +277,19 @@ func (w Window) NextOpenIn(at time.Time, loc *time.Location) (time.Time, bool) {
 	}
 	local := at.In(loc)
 	today := civil(local.Year(), local.Month(), local.Day())
-	for i := 0; i <= 400; i++ {
+	// Nothing occurs before the start date, and from there on something does
+	// within one interval; the second one is for an occurrence already begun.
+	if d, err := time.Parse("2006-01-02", w.StartDate); err == nil && d.After(today) {
+		today = d
+	}
+	unit := 7
+	switch w.Recurrence {
+	case Once, Daily:
+		unit = 1
+	case Monthly:
+		unit = 31
+	}
+	for i := 0; i <= 2*unit*(w.interval()+1); i++ {
 		day := today.AddDate(0, 0, i)
 		if !w.occursOn(day) {
 			continue

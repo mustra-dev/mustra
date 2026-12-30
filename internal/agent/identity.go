@@ -142,9 +142,23 @@ func newNonce() string {
 	return hex.EncodeToString(b)
 }
 
+// isAuthRefusal says the broker answered and did not accept the credentials.
+// It gives the same answer while the control plane is away, which decides
+// every connection, so on its own this is no proof that they are bad.
+func isAuthRefusal(err error) bool {
+	return errors.Is(err, gonats.ErrAuthorization) || strings.Contains(strings.ToLower(err.Error()), "authorization violation")
+}
+
 // enrollOnce opens a short-lived connection authenticated with the token
 // (or, legacy, the shared password) and asks for a credential.
 func (a *Agent) enrollOnce(ctx context.Context, priorID, token string, legacy bool) (*agentCredential, error) {
+	return a.enrollIf(ctx, priorID, token, legacy, nil)
+}
+
+// enrollIf is enrollOnce with a last check: stillNeeded runs once the token
+// has been accepted and before it is spent, and an error from it ends the
+// enrolment with the token unused.
+func (a *Agent) enrollIf(ctx context.Context, priorID, token string, legacy bool, stillNeeded func() error) (*agentCredential, error) {
 	nonce := newNonce()
 	creds := bnats.Creds{CAFile: a.cfg.NATSCreds.CAFile, InboxPrefix: bnats.EnrollInboxPrefix(nonce)}
 	subject := bnats.EnrollToken()
@@ -158,13 +172,18 @@ func (a *Agent) enrollOnce(ctx context.Context, priorID, token string, legacy bo
 	}
 	nc, err := bnats.ConnectWithCreds(a.cfg.NATSURL, "enroll:"+a.info.Hostname, creds, a.logger)
 	if err != nil {
-		if errors.Is(err, gonats.ErrAuthorization) || strings.Contains(strings.ToLower(err.Error()), "authorization violation") {
+		if isAuthRefusal(err) {
 			return nil, fmt.Errorf("%w: the broker did not accept the %s", errEnrollRefused,
 				map[bool]string{true: "legacy shared credential", false: "enrollment token"}[legacy])
 		}
 		return nil, err
 	}
 	defer nc.Close()
+	if stillNeeded != nil {
+		if err := stillNeeded(); err != nil {
+			return nil, err
+		}
+	}
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
@@ -208,8 +227,15 @@ func (a *Agent) establishIdentity(ctx context.Context, priorID string) (bnats.Cr
 	credPath := filepath.Join(a.dataDir(), credentialFile)
 	cred, err := loadCredential(credPath)
 	if err != nil {
-		return bnats.Creds{}, fmt.Errorf("%s: %w", credPath, err)
+		// A new token is how an administrator repairs this endpoint; it
+		// used to be ignored, and the agent exited on the same file again.
+		if a.readEnrollToken() == "" {
+			return bnats.Creds{}, fmt.Errorf("%s: %w", credPath, err)
+		}
+		a.logger.Warn("the credential file cannot be used; enrolling again with the token", "path", credPath, "error", err)
+		cred = nil
 	}
+	loaded := cred != nil
 	if cred == nil {
 		if token := a.readEnrollToken(); token != "" {
 			cred, err = a.enrollWithRetry(ctx, priorID, token, false, 0)
@@ -236,14 +262,68 @@ func (a *Agent) establishIdentity(ctx context.Context, priorID string) (bnats.Cr
 			a.scrubLegacyCredential()
 		}
 	}
-	// Whatever brought us here, a token is spent or no longer needed.
 	if cred != nil {
-		_ = os.Remove(filepath.Join(a.dataDir(), enrollTokenFile))
+		// A token this agent did not need stays until its credential has
+		// been accepted (Run): if it was revoked, the token is the way back.
+		if !loaded {
+			a.dropEnrollToken()
+		}
 		a.cred = cred
-		return bnats.Creds{CAFile: a.cfg.NATSCreds.CAFile, User: cred.AgentID, Password: cred.Secret,
-			InboxPrefix: bnats.AgentInboxPrefix(cred.AgentID)}, nil
+		return a.credentialCreds(), nil
 	}
 	return a.cfg.NATSCreds, nil
+}
+
+// credentialCreds is how this agent connects as itself.
+func (a *Agent) credentialCreds() bnats.Creds {
+	return bnats.Creds{CAFile: a.cfg.NATSCreds.CAFile, User: a.cred.AgentID, Password: a.cred.Secret,
+		InboxPrefix: bnats.AgentInboxPrefix(a.cred.AgentID)}
+}
+
+// dropEnrollToken removes a token that is spent or no longer needed.
+func (a *Agent) dropEnrollToken() {
+	_ = os.Remove(filepath.Join(a.dataDir(), enrollTokenFile))
+}
+
+// errCredentialAccepted: the credential works after all.
+var errCredentialAccepted = errors.New("the credential is accepted again")
+
+// replaceRefusedCredential enrolls again with the token a reinstall left,
+// once the broker has refused this agent's own credential: it was revoked, or
+// the server no longer has it. The console tells the administrator to
+// reinstall with a new token, and an agent that then kept to its revoked
+// credential could never come back.
+//
+// The broker refuses everyone while the control plane is away. So the token
+// is spent only after it was accepted, which shows somebody is deciding, and
+// the credential was then refused once more.
+func (a *Agent) replaceRefusedCredential(ctx context.Context, priorID string) error {
+	token := a.readEnrollToken()
+	if a.cred == nil || token == "" {
+		return errors.New("no enrollment token to replace the credential with")
+	}
+	cred, err := a.enrollIf(ctx, priorID, token, false, func() error {
+		nc, err := bnats.ConnectWithCreds(a.cfg.NATSURL, "agent:"+a.info.Hostname, a.credentialCreds(), a.logger)
+		if err == nil {
+			nc.Close()
+			return errCredentialAccepted
+		}
+		if !isAuthRefusal(err) {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if err := saveCredential(filepath.Join(a.dataDir(), credentialFile), *cred); err != nil {
+		return fmt.Errorf("save credential: %w", err)
+	}
+	a.logger.Warn("this agent's credential was refused; enrolled again with the token, as a new endpoint",
+		"refused", a.cred.AgentID, "agent_id", cred.AgentID)
+	a.cred = cred
+	a.dropEnrollToken()
+	return nil
 }
 
 // enrollWithRetry retries network failures, with backoff, until ctx ends

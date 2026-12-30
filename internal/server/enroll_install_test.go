@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -243,8 +244,9 @@ func TestPinnedCommandRefusesATamperedScript(t *testing.T) {
 	dir := t.TempDir()
 	script := []byte("echo RAN > " + filepath.Join(dir, "ran") + "\n")
 	sum := sha256.Sum256(script)
-	served := script
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(served) }))
+	var served atomic.Pointer[[]byte]
+	served.Store(&script)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(*served.Load()) }))
 	defer ts.Close()
 	cmd := strings.ReplaceAll(installCommands(ts.URL, "t", "", false, hex.EncodeToString(sum[:]), "x")["unix"], "sudo bash", "bash")
 	run := func() (string, error) {
@@ -258,13 +260,34 @@ func TestPinnedCommandRefusesATamperedScript(t *testing.T) {
 		t.Fatal("the genuine script did not run")
 	}
 	_ = os.Remove(filepath.Join(dir, "ran"))
-	served = []byte("echo RAN > " + filepath.Join(dir, "ran") + "\necho evil\n")
+	changed := []byte("echo RAN > " + filepath.Join(dir, "ran") + "\necho evil\n")
+	served.Store(&changed)
 	out, err := run()
 	if err == nil || !strings.Contains(out, "no longer matches") {
 		t.Errorf("a changed script: err=%v\n%s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "ran")); err == nil {
 		t.Error("a changed script ran")
+	}
+}
+
+// Running a single-use command a second time, or an old one, says why. curl
+// alone prints only "The requested URL returned error: 401".
+func TestInstallCommandExplainsARefusedToken(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("needs curl")
+	}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "this enrollment token is not valid", http.StatusUnauthorized)
+	}))
+	defer ts.Close()
+	cmd := strings.ReplaceAll(installCommands(ts.URL, "t", "", false, "a", "b")["unix"], "sudo bash", "bash")
+	out, err := exec.Command("bash", "-c", cmd).CombinedOutput()
+	if err == nil {
+		t.Error("the command succeeded without an installer")
+	}
+	if !strings.Contains(string(out), "enrollment token has expired, was revoked or is used up") || strings.Contains(string(out), "no longer matches") {
+		t.Errorf("the reason is missing:\n%s", out)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -76,15 +77,36 @@ func TestSlowBacklogDropsNothing(t *testing.T) {
 	}
 }
 
-// A message nobody ever acknowledges still gives way to the ones behind it.
+// A message that is never acknowledged, while others are, gives way to the
+// ones behind it.
 func TestUndeliverableMessageIsDropped(t *testing.T) {
 	p, pending := backlog(t, 0, 3)
 	for range maxOutboxAttempts - 1 {
 		p.flushBacklog(context.Background())
 	}
+	p.noteAck() // a heartbeat
 	if got := pending(); got != 3 {
 		t.Fatalf("dropped too early: %d left", got)
 	}
+	p.flushBacklog(context.Background())
+	if got := pending(); got != 2 {
+		t.Fatalf("%d left, want 2", got)
+	}
+}
+
+// A broker that takes nothing, because its disk is full, costs no message.
+func TestNothingIsDroppedWhileTheBrokerTakesNothing(t *testing.T) {
+	p, pending := backlog(t, 0, 3)
+	p.noteAck()
+	time.Sleep(time.Millisecond)
+	for range 5 * maxOutboxAttempts {
+		p.flushBacklog(context.Background())
+	}
+	if got := pending(); got != 3 {
+		t.Fatalf("%d left, want 3", got)
+	}
+	// It takes messages again, but still not this one.
+	p.noteAck()
 	p.flushBacklog(context.Background())
 	if got := pending(); got != 2 {
 		t.Fatalf("%d left, want 2", got)

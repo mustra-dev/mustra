@@ -46,6 +46,12 @@ func TestApprovalActionsInChat(t *testing.T) {
 	if out := send("teams"); !strings.Contains(out, "Action.OpenUrl") || !strings.Contains(out, want) || !strings.Contains(out, `"style":"destructive"`) {
 		t.Errorf("teams: %s", out)
 	}
+	short := ev.Body
+	ev.Body = strings.Repeat("long ", 1000)
+	if out := send("discord"); !strings.Contains(out, "id=jg-1\\u0026decision=deny)") || len(body["content"].(string)) > 1900 {
+		t.Errorf("discord, a long text: %s", out)
+	}
+	ev.Body = short
 	if out := send("discord"); !strings.Contains(out, "[Approve](https://m.example/approve?kind=jump") {
 		t.Errorf("discord: %s", out)
 	}

@@ -629,7 +629,7 @@ var routeDocs = map[string]routeDoc{
 	// integrations
 	"GET /api/admin/integrations":            {Resp: listIntegrationsResponse{}, Errors: []int{500}},
 	"POST /api/admin/integrations":           {Body: saveIntegrationRequest{}, Resp: listIntegrationsResponse{}, Errors: []int{400, 403, 500}},
-	"PUT /api/admin/integrations/{id}":       {Body: saveIntegrationRequest{}, Resp: listIntegrationsResponse{}, Errors: []int{400, 403, 500}},
+	"PUT /api/admin/integrations/{id}":       {Body: saveIntegrationRequest{}, Resp: listIntegrationsResponse{}, Errors: []int{400, 403, 404, 500}},
 	"DELETE /api/admin/integrations/{id}":    {Status: 204, Errors: []int{403, 500}},
 	"POST /api/admin/integrations/{id}/test": {NoBody: true, Resp: testIntegrationResponse{}, Errors: []int{404, 422, 500}},
 
@@ -868,12 +868,12 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/sensors":                       {Resp: listSensorsResponse{}},
 	"GET /api/sensors/builtin/{kind}/source": {Resp: sensorSourceResponse{}, Errors: []int{404, 500}},
 	"GET /api/sensors/custom":                {Resp: listCustomSensorsResponse{}, Errors: []int{500}},
-	"POST /api/sensors/custom":               {Required: []string{"name", "commands"}, Body: store.CustomSensor{}, Resp: store.CustomSensor{}, Errors: []int{400, 409, 500, 503}, ErrorBody: map[int]any{422: scriptValidation{}}},
+	"POST /api/sensors/custom":               {Required: []string{"name", "commands"}, Body: saveCustomSensorRequest{}, Resp: store.CustomSensor{}, Errors: []int{400, 409, 500, 503}, ErrorBody: map[int]any{422: scriptValidation{}}},
 	"POST /api/sensors/custom/complete":      {Body: completeCustomSensorScriptRequest{}, Resp: completeCustomSensorScriptResponse{}, Errors: []int{400, 503}},
 	"POST /api/sensors/custom/parse":         {Body: parseCustomOutputRequest{}, Resp: parseCustomOutputResponse{}, Errors: []int{400, 422}},
 	"POST /api/sensors/custom/test":          {Body: testCustomSensorRequest{}, Resp: testCustomSensorResponse{}, Errors: []int{400, 409, 422, 500, 502, 503}},
 	"POST /api/sensors/custom/validate":      {Body: validateCustomSensorScriptsRequest{}, Resp: scriptValidation{}, Errors: []int{400, 503}},
-	"PUT /api/sensors/custom/{id}":           {Required: []string{"name", "commands"}, Body: store.CustomSensor{}, Resp: store.CustomSensor{}, Errors: []int{400, 409, 500, 503}, ErrorBody: map[int]any{422: scriptValidation{}}},
+	"PUT /api/sensors/custom/{id}":           {Required: []string{"name", "commands"}, Body: saveCustomSensorRequest{}, Resp: store.CustomSensor{}, Errors: []int{400, 409, 500, 503}, ErrorBody: map[int]any{422: scriptValidation{}}},
 	"DELETE /api/sensors/custom/{id}":        {Status: 204, Errors: []int{409}},
 	"GET /api/sensors/custom/{id}/results":   {Resp: customSensorResultsResponse{}, Errors: []int{403, 404, 500}},
 

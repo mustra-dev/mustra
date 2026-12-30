@@ -380,18 +380,21 @@ func (s *Server) deliverEvent(ctx context.Context, in store.Integration, ev inte
 		return integrationPostJSON(ctx, target, map[string]any{"text": text}, nil)
 	case "discord":
 		title, body := noMaskedLinks(title), noMaskedLinks(body)
-		text := fmt.Sprintf("**[%s] %s**\n%s", sev, title, body)
+		text, links := fmt.Sprintf("**[%s] %s**\n%s", sev, title, body), ""
 		if len(actions) > 0 {
 			// A plain Discord webhook cannot carry buttons; links can.
 			var parts []string
 			for _, a := range actions {
 				parts = append(parts, "["+a.Label+"]("+a.Link+")")
 			}
-			text += "\n" + strings.Join(parts, " · ")
+			links = "\n" + strings.Join(parts, " · ")
 		} else if link != "" {
-			text += "\n" + link
+			links = "\n" + link
 		}
-		return integrationPostJSON(ctx, target, map[string]any{"content": safeTruncate(text, 1900),
+		// Discord takes 2,000 characters. A long text is cut, not the links
+		// under it: half of one leads nowhere.
+		text = safeTruncate(text, max(1900-len(links), 200))
+		return integrationPostJSON(ctx, target, map[string]any{"content": text + links,
 			"allowed_mentions": map[string]any{"parse": []string{}}}, nil)
 	case "teams":
 		title, body := noMaskedLinks(title), noMaskedLinks(body)
@@ -607,9 +610,12 @@ func (s *Server) integrationOverview(ctx context.Context) map[string]any {
 }
 
 // saveIntegrationRequest is the body of POST /api/admin/integrations and
-// PUT /api/admin/integrations/{id}.
+// PUT /api/admin/integrations/{id}. Enabled, events and min_severity left
+// out of an update stay as they are; a new integration is on, and is sent
+// alerts of warning and up.
 type saveIntegrationRequest struct {
 	store.Integration
+	// Secret left out keeps the stored one.
 	Secret *string `json:"secret" api:"writeonly"`
 }
 
@@ -617,14 +623,36 @@ func (s *Server) handleSaveIntegration(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdminOr(w, r, auth.PermIntegrationsManage, "change integrations") {
 		return
 	}
-	var body saveIntegrationRequest
+	var old *store.Integration
+	if id := r.PathValue("id"); id != "" {
+		var err error
+		if old, err = s.store.GetIntegration(r.Context(), id); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if old == nil {
+			http.Error(w, "no such integration", http.StatusNotFound)
+			return
+		}
+	}
+	// A body without "enabled" does not switch it off.
+	body := saveIntegrationRequest{Integration: store.Integration{Enabled: old == nil || old.Enabled}}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid body", http.StatusBadRequest)
 		return
 	}
 	in := body.Integration
-	if id := r.PathValue("id"); id != "" {
-		in.ID = id
+	// The path decides which one is written, not an ID in the body.
+	in.ID, in.CreatedBy = "", ""
+	if old != nil {
+		in.ID, in.CreatedBy = old.ID, old.CreatedBy
+		// Nor do left-out events and severity change what it is sent.
+		if in.Events == nil {
+			in.Events = old.Events
+		}
+		if in.MinSeverity == "" {
+			in.MinSeverity = old.MinSeverity
+		}
 	}
 	if integrationKinds[in.Kind] == "" {
 		http.Error(w, "unknown integration kind", http.StatusBadRequest)

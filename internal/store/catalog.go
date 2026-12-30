@@ -40,6 +40,9 @@ VALUES ($1, $2, $3, $4, $5)`
 	return nil
 }
 
+// ListCatalogRequests returns, newest first, every request that waits or is
+// approved, since those can be decided or revoked, and what else is among the
+// 200 newest.
 func (s *Store) ListCatalogRequests(ctx context.Context) ([]CatalogRequest, error) {
 	const q = `
 SELECT r.id, r.item_id, i.name, r.agent_id, a.hostname, r.requested_by, r.reason,
@@ -50,7 +53,9 @@ FROM catalog_requests r
 -- place the requested item usually is not.
 JOIN software_packages i ON i.id = r.item_id
 JOIN agents a ON a.agent_id = r.agent_id
-ORDER BY r.requested_at DESC LIMIT 200`
+WHERE r.status IN ('pending', 'approved')
+   OR r.id IN (SELECT id FROM catalog_requests ORDER BY requested_at DESC LIMIT 200)
+ORDER BY r.requested_at DESC`
 	rows, err := s.pool.Query(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("list catalog requests: %w", err)

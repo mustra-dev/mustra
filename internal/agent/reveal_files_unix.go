@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -230,7 +231,7 @@ func linkNoReplace(fromDir int, from string, toDir int, to string) error {
 // extended attributes and modification time, never over a file that is there.
 // It is built in a private folder, so it is not reachable until it is
 // complete. whole is false when the file system refused some attributes.
-func placeRevealFile(meta revealKept, data []byte) (whole bool, err error) {
+func placeRevealFile(meta revealKept, content io.Reader) (whole bool, err error) {
 	dir, base, err := openParent(meta.Path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -255,7 +256,7 @@ func placeRevealFile(meta revealKept, data []byte) (whole bool, err error) {
 	}
 	f := os.NewFile(uintptr(fd), meta.Path)
 	defer f.Close()
-	_, err = f.Write(data)
+	_, err = io.Copy(f, content)
 	if err == nil {
 		err = f.Chown(int(meta.UID), int(meta.GID))
 	}

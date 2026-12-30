@@ -285,6 +285,16 @@ func (s *Server) startRevealFile(ctx context.Context, who, agentID string, req r
 		if levels[agentID] < 1 {
 			return none, http.StatusUnprocessableEntity, "this endpoint's agent is too old for this; it needs " + revealLevel1Agent
 		}
+		if (req.Action == "quarantine" || req.Action == "delete") && levels[agentID] < 3 {
+			// Such an agent reads 8 MB and then says the file has changed.
+			size, err := s.store.RevealFindingSize(ctx, agentID, req.Path, req.SHA256)
+			if err != nil {
+				return none, http.StatusInternalServerError, err.Error()
+			}
+			if size > 8<<20 {
+				return none, http.StatusUnprocessableEntity, "this endpoint's agent is too old for a file over 8 MB; it needs " + revealLevel3Agent
+			}
+		}
 		cmd.RevealFile = &proto.RevealFileJob{Op: req.Action, ID: f.FileID, SHA256: f.SHA256}
 		if req.Action == "quarantine" || req.Action == "delete" {
 			cmd.RevealFile.Path = f.Path

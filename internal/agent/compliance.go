@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"regexp"
@@ -58,7 +59,9 @@ import (
 // is worse than no check at all — it is a false assurance, which is the
 // specific failure mode compliance tooling must not have.
 
-const complianceCommandTimeout = 20 * time.Second
+var complianceCommandTimeout = 20 * time.Second // a variable for the tests
+
+const checkCutShort = "the check's command did not finish in time"
 
 // evaluateCheck runs one check's rules and returns its state.
 func evaluateCheck(ctx context.Context, check proto.ComplianceCheck) proto.ComplianceResult {
@@ -167,8 +170,27 @@ func evaluateRuleNote(ctx context.Context, rule string) (bool, bool, string) {
 	}
 	if target, matcher, hasMatcher := strings.Cut(rule, " -> "); strings.HasPrefix(strings.TrimSpace(target), "u:") {
 		return evaluateUnsureCommand(ctx, strings.TrimPrefix(strings.TrimSpace(target), "u:"), strings.TrimSpace(matcher), hasMatcher)
+	} else if strings.HasPrefix(strings.TrimSpace(target), "c:") {
+		return evaluateCommand(ctx, strings.TrimPrefix(strings.TrimSpace(target), "c:"), strings.TrimSpace(matcher), hasMatcher)
 	}
 	ok, known := evaluateKnownRule(ctx, rule)
+	return ok, known, ""
+}
+
+// evaluateCommand handles c:<command> [-> <matcher>].
+func evaluateCommand(ctx context.Context, command, matcher string, hasMatcher bool) (bool, bool, string) {
+	// Not evaluated is not a pass or a fail: it reads as unknown.
+	if hasMatcher && !matcherUnderstood(matcher) || checkCommandsDisabled(ctx) {
+		return false, false, ""
+	}
+	out, finished := runCheckCommand(ctx, command)
+	if !finished {
+		return false, false, checkCutShort
+	}
+	if !hasMatcher {
+		return out != "", true, ""
+	}
+	ok, known := applyContentMatcher(out, matcher)
 	return ok, known, ""
 }
 
@@ -180,7 +202,10 @@ func evaluateUnsureCommand(ctx context.Context, command, matcher string, hasMatc
 	if checkCommandsDisabled(ctx) {
 		return false, false, ""
 	}
-	out := runCheckCommand(ctx, command)
+	out, finished := runCheckCommand(ctx, command)
+	if !finished {
+		return false, false, checkCutShort
+	}
 	first := firstLine(out)
 	if reason, ok := strings.CutPrefix(first, "unknown:"); ok {
 		reason = strings.TrimSpace(reason)
@@ -251,17 +276,6 @@ func evaluateKnownRule(ctx context.Context, rule string) (bool, bool) {
 			return false, true
 		}
 		return applyContentMatcher(string(data), matcher)
-
-	case strings.HasPrefix(target, "c:"):
-		// Not evaluated is not a pass or a fail: it reads as unknown.
-		if checkCommandsDisabled(ctx) {
-			return false, false
-		}
-		out := runCheckCommand(ctx, strings.TrimPrefix(target, "c:"))
-		if !hasMatcher {
-			return out != "", true
-		}
-		return applyContentMatcher(out, matcher)
 
 	case strings.HasPrefix(target, "p:"):
 		name := strings.TrimPrefix(target, "p:")
@@ -609,17 +623,25 @@ func evaluateDirRule(dir, rest string, hasMatcher bool) (bool, bool) {
 	return found, true
 }
 
-func runCheckCommand(ctx context.Context, command string) string {
+// runCheckCommand returns what the command wrote, and whether it ran to its
+// end. Output cut short by the time limit is no answer: read as one, a slow
+// endpoint failed the check, or passed one that looks for the absence of
+// something, and Enforce remediated what was in order.
+func runCheckCommand(ctx context.Context, command string) (string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, complianceCommandTimeout)
 	defer cancel()
 	cmd := shellCommand(ctx, command)
 	cmd.Env = append(childEnv(), "LC_ALL=C")
-	out, _ := cmd.CombinedOutput() // a non-zero exit is itself an answer
+	out, err := combinedOutput(cmd)
+	var exit *exec.ExitError
+	if err != nil && (ctx.Err() != nil || !errors.As(err, &exit)) {
+		return "", false
+	} // any other non-zero exit is itself an answer
 	// PowerShell ends every line with CRLF, and a rule anchored with $
 	// (r:^True$) would then fail on "True\r" — every typed Enforce policy
 	// read as drifted on every Windows machine before this. Normalising
 	// here keeps rules platform-neutral; nothing legitimately matches \r.
-	return strings.ReplaceAll(consoleText(out), "\r\n", "\n")
+	return strings.ReplaceAll(consoleText([]byte(out)), "\r\n", "\n"), true
 }
 
 // collectCompliance runs whatever policy the server has assigned. The

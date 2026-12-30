@@ -75,7 +75,7 @@ func (s *Server) saveSigmaCounts(ctx context.Context) {
 
 // countSummary describes a count that was reached, and the event that did it.
 func countSummary(c *sigma.Count, h *sigma.Hit, last string) string {
-	what := "events"
+	what := safeTruncate(c.What(), 300)
 	if c.Field != "" {
 		what = "different values of " + c.Field
 	}

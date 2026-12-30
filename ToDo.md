@@ -4,6 +4,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Security hardening
 
+- [ ] Show in the console when two machines use one agent identity (a disk cloned with the agent on it): they take turns as one endpoint, and nothing says so. The server sees two hostnames register under one ID.
 - [ ] Ship the Python runtime and the Windows tray through the signed Go update path; today only the agent binary updates that way and the others need the installer re-run.
 - [ ] Run inventory-and-patching mode on a real Home Assistant host. The add-on has been tested with a stand-in Supervisor only.
 
@@ -36,7 +37,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Read PDFs that open without a password but are encrypted with RC4 or AES-128. RC4 is part of all the methods before AES-256, and CodeQL reports any use of it as a weak algorithm (`go/weak-cryptographic-algorithm`), also for reading. A reader with tests is in commit 97504a8; it needs that alert dismissed for the file.
 - [ ] A quick search for text still reads every text file, because the index holds no text. Answering it in seconds on a large home directory would need a word index, which is the text again in another form: decide whether that is acceptable on an endpoint at all.
-- [ ] Quarantine and delete refuse files over 8 MB, like every Reveal read except the search by hash.
 - [ ] Run a rescan of a large folder on a real Windows and macOS endpoint. The index's tests pass as SYSTEM on Windows Server (they need an administrator, so CI skips them there); its speed was only measured on Linux.
 - [ ] Reveal scans run at normal priority, YARA scans at background priority. Lowering it for scheduled rules is one call (`lowerThreadPriority`), but a scan has 15 minutes and would be cut short more often on a busy endpoint: measure that first.
 - [ ] Text in pictures (OCR). They are counted as not readable today.
@@ -107,7 +107,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Remediation gallery
 
-- [ ] Run each fix on real Windows, Linux (Debian/Ubuntu, RHEL-family, with systemd-networkd and NetworkManager) and macOS endpoints and record the result. The scripts were parse-checked (PowerShell) and linted (shellcheck) while writing them; the tests check their conventions, not their behaviour on those platforms.
+- [ ] Run each fix on real Windows and macOS endpoints and record the result. Those scripts were parse-checked (PowerShell) and linted (shellcheck) only. The Linux ones were run in containers on 2026-12-30: Debian 12 and 13, Ubuntu 24.04, Fedora 43 and Rocky 9 with systemd, a DHCP server (systemd-networkd and NetworkManager), queued print jobs, a held dpkg lock and a half-installed package. Setting the clock could not be tried there, nor could OpenRC.
 
 ## Triage queue
 
@@ -119,7 +119,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
   which some old signing tools wrote, are not read either.
 - [ ] YARA scans of process memory on macOS, which need a debugger entitlement. The Windows scan has
   only been compiled: run it on a real machine, also next to security software.
-- [ ] Sigma correlations of correlations; refused today.
 - [ ] Sigma rules on macOS logs. Windows analytic and debug channels cannot be subscribed to.
 - [ ] Measure a YARA scan's background state on a real Mac: it uses the documented per-thread
   setpriority call, and has only been compiled.
@@ -167,7 +166,7 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 ## Network quarantine
 
-- [ ] Run quarantine on real Windows and macOS endpoints, and on a Linux endpoint without `nft` (the iptables fallback): apply (including whether connections already open are cut, which Windows leaves to WFP re-authorising existing flows), the reachability check and its roll-back, a restart while quarantined, and release putting the firewall back as it was. Only the Linux nftables path was run, in a container; the others were tested with their generated rules.
+- [ ] Run quarantine on real Windows and macOS endpoints: apply (including whether connections already open are cut, which Windows leaves to WFP re-authorising existing flows), the reachability check and its roll-back, a restart while quarantined, and release putting the firewall back as it was. Both Linux paths were run in containers, nftables and iptables (`MUSTRA_LIVE_IPTABLES=1`, in `quarantine_live_linux_test.go`); the others were tested with their generated rules.
 - [ ] FreeBSD: a pf anchor like macOS's. The agent answers that quarantine is unsupported there today.
 - [ ] Check the Group Policy detection on a real domain-joined Windows endpoint. Reading the firewall's state was checked on Windows Server 2025 with no policy; a policy that overrides it was tested with documented values only.
 - [ ] Windows blocks by address only: the addresses it keeps (the broker, resolvers, DHCP servers) stay reachable on every port, not only the broker's port or DNS, and link-local IPv6 (ICMPv6 neighbour discovery) stays open. Block rules override allow rules in Windows Firewall, so per-port exceptions need the block rules split by port as well as address.

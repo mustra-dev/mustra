@@ -1,6 +1,6 @@
 {
   "name": "Fix time synchronisation",
-  "version": 1,
+  "version": 2,
   "category": "System",
   "summary": "Makes sure the endpoint's time service is running and synchronises the clock now against the time sources it is already configured to use.",
   "risk": "medium",
@@ -13,9 +13,10 @@
       "Reports w32tm /query /status. Refuses, with an explanation, if the service is disabled."
     ],
     "linux": [
-      "chrony: starts it (and enables it at boot) if it is not running, takes a burst of measurements and steps the clock (chronyc makestep).",
+      "chrony: starts it (and enables it at boot, with systemd or OpenRC) if it is not running, takes a burst of measurements and steps the clock (chronyc makestep).",
       "systemd-timesyncd: switches network time on (timedatectl set-ntp true) and restarts the service.",
       "ntpd: restarts it so it re-syncs.",
+      "In a container, which has the clock of its host, says whether that clock is synchronised and changes nothing.",
       "Fails with an explanation where no time service is installed."
     ],
     "darwin": [

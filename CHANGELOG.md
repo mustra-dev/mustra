@@ -4,6 +4,105 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.40.0 — 2026-12-30
+
+Server 1.40.0 and agents 1.30.0. Update the server first; older agents keep working. The `jump_grants` table gets two
+columns at the first start.
+
+What behaves differently afterwards:
+- Patch jobs on Fedora and RHEL that restart "if required" do restart after a kernel update.
+- Self Service hides command packages that have parameters or files.
+- A revoked endpoint that is reinstalled with a token appears as a new endpoint, next to the old one.
+- An API update of an integration that does not exist answers 404.
+
+### Security
+- **Jump Gate: nobody approves their own request through an API token.** Somebody who may both ask for and approve access
+  could approve their own request with a token of theirs, or their token's request themselves. An approval for one token
+  could also be used by another of the same name, and a session whose reason held a character the database cannot store
+  had no time limit. Update the server; requests from before the update keep working by name.
+
+### Added
+- **Patching on openSUSE and SUSE Linux Enterprise.** Their updates are listed and installed through zypper, all or only
+  those a patch job selects. Tumbleweed is upgraded as a whole, as Arch is. On read-only systems such as MicroOS updates are
+  listed but not installed. Needs agent 1.30.0.
+- **Sigma correlations of correlations.** A rule can wait for another count, such as many failed sign-ins and then a
+  successful one. Rules on event logs that do so need agent 1.30.0; an older agent says that it does not support them.
+
+### Fixed
+- **Reveal quarantines, deletes and restores files of up to 2 GB.** A search by hash finds files that large, but over 8 MB
+  the endpoint said that the content had changed. A quarantine that would fill the endpoint's disk is refused, and the file
+  stays where it is. Needs agent 1.30.0; the console says so for an older one.
+- **Network quarantine on Linux endpoints without `nft` holds.** When the allowed addresses changed and the new iptables
+  rules could not be applied, the endpoint was no longer isolated. Rules that another firewall put in front, and missing
+  IPv6 rules, are now noticed and corrected too. Endpoints with `nft` were not affected. Needs agent 1.30.0.
+- **A Mac comes back online when its old agent hangs while exiting.** The hung process kept the agent's database locked, so
+  no agent could start until the Mac was restarted, and an update was rolled back. The agent now continues on a checked
+  copy of the database (#218). Needs agent 1.30.0.
+- **Patch jobs work on Fedora 41 and later.** dnf 5 refused an option, so every job failed at the download. Needs agent
+  1.30.0.
+- **Patch jobs on Debian and Ubuntu keep a configuration file that you edited.** The job failed there and left the package
+  half installed. The package's new version of the file is saved beside yours as `.dpkg-dist`. Needs agent 1.30.0.
+- **Updates that Ubuntu is still phasing in are left alone** until they reach the endpoint, as held packages are. They made
+  jobs fail on 24.04 and were installed early on 22.04. Needs agent 1.30.0.
+- **Fedora and RHEL say that a restart is needed after a kernel update,** also without `yum-utils`. Jobs set to restart if
+  required did not restart there, and now do. Needs agent 1.30.0.
+- **Patch jobs on Linux no longer end the session of whoever is signed in.** Display managers, consoles and VNC servers are
+  reported as running old code instead of being restarted. Needs agent 1.30.0.
+- **Arch: packages held back by `IgnorePkg` are not listed as pending** on a system in a language other than English. Needs
+  agent 1.30.0.
+- **A program left running does not hold up a Linux or FreeBSD patch job,** nor make a custom sensor that succeeded fail.
+  Needs agent 1.30.0.
+- **File integrity and certificate checks that run out of time are not sent as complete.** Files were recorded as removed
+  and then as added again. Both checks also get more time. Needs agent 1.30.0.
+- **An answer counts only for the notification or survey it was given to.** A click could answer a newer one that had
+  arrived meanwhile, such as a restart prompt that nobody had seen. Needs agent 1.30.0.
+- **A network mount that hangs no longer stops the Linux agent after about two days.** Needs agent 1.30.0.
+- **The agent's buffer keeps to its limits while the endpoint is offline.** Needs agent 1.30.0.
+- **Buffered results are kept while the message broker takes none,** for example because its disk is full. Agents dropped one
+  after another. Needs agent 1.30.0.
+- **A compliance check whose command runs out of time is unknown.** What it had written so far was judged as its answer, so
+  an Enforce policy could remediate what was in order. Needs agent 1.30.0.
+- **A folder that you take out of the integrity watch set is let go at once.** It was reported on until the agent
+  restarted. Needs agent 1.30.0.
+- **Directory sync reads groups with more than 1,500 members.** Active Directory sends those in parts, and they were
+  synced with no members at all, which hid them from Impact.
+- **A certificate is not renewed again as soon as it is issued.** With "renew before expiry" as long as the certificate's
+  life, it was renewed and its service reloaded every hour. It is now renewed once a third of its life has passed, at the
+  earliest.
+- **An API update that leaves out `enabled` changes nothing about it.** It switched integrations and custom sensors off, and
+  paused update probes and backup sources on. An integration also keeps its events and minimum severity, and an update of
+  one that does not exist answers 404 instead of creating it.
+- **Self Service no longer offers command packages with parameters or files.** They ran with the parameters unfilled or
+  without the files. Publish a version of the package to offer it; the Self Service page says so.
+- **Waiting and approved Self Service requests always stay in the list.** They dropped out behind 200 newer ones, and could
+  no longer be decided or revoked.
+- **A Self Service request notifies the console** and the chat and email integrations that follow notices. Nobody was told
+  before. An endpoint can no longer ask for a package that is disabled or not offered to it.
+- **Long Discord messages keep their links.** The end was cut off, and with it Approve and Deny.
+- **Maintenance windows that open less than once a year show their next opening.**
+- **Software costs in different currencies are not added together.** They were shown as US dollars. The CSV export has a new
+  last column for the currency, and the API lists the totals per currency in `costs`.
+- **SBOM exports attach a vulnerability to the right package** when two ecosystems have one of the same name and version. An
+  export that cannot read the findings fails instead of listing none.
+- **The console says when part of a page did not load,** with a button to reload it. Lists stayed on "loading…" or looked
+  empty when the server reported an error or could not be reached.
+- **The pages say when a downloaded exploit feed could not be stored.** The old one was shown as current.
+- **Two fixes of the remediation gallery work where they did not.** "Recover an interrupted dpkg" always gave up on Debian
+  and Ubuntu endpoints without `fuser`, because it took a process of unattended-upgrades that only waits for the shutdown
+  for a running installation. "Fix time synchronisation" reported success in a container, where no time service runs, and
+  could not start chrony on Alpine. If you have added them, the gallery offers their version 2.
+- **Reinstalling with an enrollment token brings back an endpoint whose credential was revoked or damaged.** The agent
+  ignored the new token and stayed away. It returns as a new endpoint. Needs agent 1.30.0.
+- **The install command says why the server refused it,** such as an expired or used-up token, instead of only error 401.
+- **The installer warns when the agent runs but has not connected,** and shows its last log lines.
+- **The Linux installer works with `wget` when `curl` is missing.** With neither, it stops before it changes anything.
+- **A failed download of the server's CA no longer leaves an endpoint with its agent stopped.**
+- **Installing the agent on Windows over SSH works.** The command was longer than Windows accepts, so it never started.
+- **A new server starts on Docker versions before 29.** They refused the network settings; `init.sh` now records two free
+  subnets for them.
+- **`init.sh` shows the address that agents really use,** keeps the CA when that address changes, and issues a missing
+  server certificate again. The guides' steps for changing the address and for upgrading Postgres are corrected.
+
 ## 1.39.0 — 2026-12-30
 
 Server 1.39.0 and agents 1.29.0. Update the server first; older agents keep working. No new tables or columns.

@@ -1,6 +1,6 @@
 {
   "name": "Recover an interrupted dpkg",
-  "version": 1,
+  "version": 2,
   "category": "Updates",
   "summary": "Finishes package installations that were interrupted (dpkg --configure -a) and, optionally, completes missing dependencies, without ever deleting lock files or removing packages.",
   "risk": "medium",

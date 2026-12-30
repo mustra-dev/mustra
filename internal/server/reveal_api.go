@@ -774,10 +774,11 @@ func (s *Server) askRevealAgent(ctx context.Context, agentID string, cmd proto.A
 	return res, err
 }
 
-// The first agents that report AgentSettings.RevealLevel 1 and 2.
+// The first agents that report AgentSettings.RevealLevel 1, 2 and 3.
 const (
 	revealLevel1Agent = "1.11.0"
 	revealLevel2Agent = "1.15.0"
+	revealLevel3Agent = "1.30.0"
 )
 
 // revealJobFor is a job as an agent of that level can run it. An older agent

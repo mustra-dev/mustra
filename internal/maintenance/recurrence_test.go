@@ -130,3 +130,23 @@ func TestStandardTimeOffset(t *testing.T) {
 		}
 	}
 }
+
+// A window that opens rarely, or for the first time in years, has a next
+// opening too: without one the console said that it never opens.
+func TestNextOpenLooksFarEnough(t *testing.T) {
+	for _, c := range []struct {
+		w          Window
+		from, want string
+	}{
+		{Window{Recurrence: Monthly, Interval: 24, MonthDay: 1, StartDate: "2026-01-01", Start: "02:00", DurationMinutes: 60}, "2026-01-01 05:00", "2028-01-01 02:00"},
+		{Window{Recurrence: Weekly, Interval: 104, Weekdays: []int{4}, StartDate: "2026-01-01", Start: "02:00", DurationMinutes: 60}, "2026-01-01 05:00", "2027-12-30 02:00"},
+		{Window{Recurrence: Daily, Interval: 366, StartDate: "2026-01-01", Start: "02:00", DurationMinutes: 60}, "2026-01-01 05:00", "2027-01-02 02:00"},
+		{Window{Recurrence: Once, StartDate: "2029-06-01", Start: "02:00", DurationMinutes: 60}, "2026-01-01 05:00", "2029-06-01 02:00"},
+		{Window{Recurrence: Once, StartDate: "2025-06-01", Start: "02:00", DurationMinutes: 60}, "2026-01-01 05:00", ""},
+	} {
+		got, ok := c.w.NextOpen(at(c.from, time.UTC))
+		if ok != (c.want != "") || ok && !got.Equal(at(c.want, time.UTC)) {
+			t.Errorf("%s every %d from %s: %v %v, want %q", c.w.Recurrence, c.w.Interval, c.w.StartDate, got, ok, c.want)
+		}
+	}
+}

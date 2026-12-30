@@ -16,10 +16,11 @@
 // conditions (ORed). A condition may end in "| count(field) by field, ... >
 // N" (or >=) together with a timeframe, and a document may be an
 // event_count, value_count, temporal or temporal_ordered correlation of
-// rules in the same text, with aliases; Counter keeps what they wait for.
+// rules in the same text, with aliases, also of such as count themselves;
+// Counter keeps what they wait for.
 //
 // Refused with a line and column: near and the other aggregations, upper
-// limits on a count, correlations of correlations, conditions that are an
+// limits on a count, conditions that are an
 // expression over rules, collection (action: global) documents, logsource
 // services or categories mustra does not collect, and fields
 // its events do not carry. Matching is case-insensitive unless |cased is
@@ -99,19 +100,35 @@ type Rule struct {
 	cond     cnode
 	searches map[string]search
 	name     string  // what correlations call it, besides its ID
-	parts    []*Rule // of a correlation: the rules whose events it counts
+	parts    []*Rule // of a correlation: the rules it names, some of which can count themselves
+	own      string  // its own document; Source also has those of its parts
 	cat      category
 	ids      []string // of a log category: its events
 	pins     []string // of a log: the event IDs that can match; see setPins
 }
 
 // Parts are the rules that match single events: the rule itself, or the
-// ones a correlation refers to.
+// ones a correlation refers to, also through other correlations.
 func (r *Rule) Parts() []*Rule {
-	if len(r.parts) > 0 {
-		return r.parts
+	var out []*Rule
+	r.walk(map[*Rule]bool{}, func(p *Rule) {
+		if len(p.parts) == 0 {
+			out = append(out, p)
+		}
+	})
+	return out
+}
+
+// walk visits the rules that r refers to and then r, each once.
+func (r *Rule) walk(seen map[*Rule]bool, visit func(*Rule)) {
+	if seen[r] {
+		return
 	}
-	return []*Rule{r}
+	seen[r] = true
+	for _, p := range r.parts {
+		p.walk(seen, visit)
+	}
+	visit(r)
 }
 
 // Kinds are the event streams the rule reads.
@@ -205,19 +222,41 @@ func Parse(src string) ([]*Rule, []*Error) {
 		if err == nil {
 			lead := chunk[:len(chunk)-len(strings.TrimLeft(chunk, " \t\r\n"))]
 			r.Line = lineOffset + 1 + strings.Count(lead, "\n")
-			r.Source = strings.TrimSpace(chunk)
+			r.own = strings.TrimSpace(chunk)
+			r.Source = r.own
 		}
 		docs = append(docs, document{r, corr, err})
 	}
 	if len(docs) == 0 {
 		return nil, []*Error{{Doc: 1, Line: 1, Col: 1, Msg: "no rules found"}}
 	}
-	// A correlation may come before the rules it refers to.
-	var plain []*Rule
-	for _, d := range docs {
-		if d.err == nil && d.corr == nil {
+	// A correlation may come before the rules it refers to, which may be
+	// correlations as well.
+	var plain, corrs []*Rule
+	index := map[*Rule]int{}
+	for i, d := range docs {
+		switch {
+		case d.err != nil:
+		case d.corr == nil:
 			plain = append(plain, d.rule)
+		default:
+			corrs = append(corrs, d.rule)
+			index[d.rule] = i
 		}
+	}
+	started := map[int]bool{}
+	var resolve func(i int) (circle bool)
+	resolve = func(i int) bool {
+		if started[i] {
+			return !docs[i].corr.done
+		}
+		started[i] = true
+		docs[i].err = docs[i].corr.resolve(docs[i].rule, plain, corrs, func(r *Rule) (bool, *Error) {
+			circle := resolve(index[r])
+			return circle, docs[index[r]].err
+		})
+		docs[i].corr.done = true
+		return false
 	}
 	part := map[*Rule]bool{}
 	alone := map[*Rule]bool{}
@@ -225,7 +264,7 @@ func Parse(src string) ([]*Rule, []*Error) {
 		if d.err != nil || d.corr == nil {
 			continue
 		}
-		if docs[i].err = d.corr.resolve(d.rule, plain); docs[i].err != nil {
+		if resolve(i); docs[i].err != nil {
 			continue
 		}
 		for _, p := range d.rule.parts {
@@ -527,7 +566,7 @@ func (p *docParser) detection(r *Rule, det *yaml.Node) {
 		p.fail(timeNode, "timeframe is only for a condition that counts (| count() > N)")
 	case r.Count != nil:
 		r.Count.Window = p.window(timeNode)
-		for _, f := range r.Count.fields() {
+		for _, f := range r.Count.fields(nil) {
 			fieldsUsed[f] = true
 		}
 	}

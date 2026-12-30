@@ -210,7 +210,7 @@ func deleteByHandle(h windows.Handle) error {
 // with its owner, access list and the mark of a download. The folder is held
 // open meanwhile, which stops it and those above it from being renamed. whole
 // is false when the file has the folder's permissions instead, or no mark.
-func placeRevealFile(meta revealKept, data []byte) (whole bool, err error) {
+func placeRevealFile(meta revealKept, content io.Reader) (whole bool, err error) {
 	parent := filepath.Dir(meta.Path)
 	name, err := extendedPath(parent)
 	if err != nil {
@@ -251,7 +251,7 @@ func placeRevealFile(meta revealKept, data []byte) (whole bool, err error) {
 		_ = deleteByHandle(h)
 		return false, errRevealPath
 	}
-	_, err = f.Write(data)
+	_, err = io.Copy(f, content)
 	if err == nil {
 		whole = meta.Security != "" && secureRevealFile(h, meta.Security) == nil
 		if mark, ok := meta.Attrs[markStream]; ok && writeMark(meta.Path, mark) != nil {

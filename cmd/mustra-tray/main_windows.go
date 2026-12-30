@@ -37,8 +37,8 @@ func main() {
 	// Activated by a toast button: answer, then get out of the way. This
 	// copy is not the tray -- the shell started it purely to carry the URI.
 	if len(os.Args) > 1 {
-		if action, minutes, ok := parseActivation(os.Args[1]); ok {
-			if err := answer(action, minutes); err != nil {
+		if id, action, minutes, ok := parseActivation(os.Args[1]); ok {
+			if err := answer(id, action, minutes); err != nil {
 				log.Printf("could not send that answer: %v", err)
 				os.Exit(1)
 			}

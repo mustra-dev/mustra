@@ -94,7 +94,7 @@ func (s *Server) jumpGate(w http.ResponseWriter, r *http.Request, agentID, hostn
 		}
 		return true, "", expires
 	}
-	grant, err := s.store.ActiveJumpGrant(r.Context(), u.Username, agentID)
+	grant, err := s.store.ActiveJumpGrant(r.Context(), u.Username, shellPrincipal(r.Context()), agentID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return false, "", nil
@@ -189,11 +189,13 @@ func (s *Server) handleRequestJumpAccess(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	u := auth.CurrentUser(r.Context())
-	if existing, _ := s.store.ActiveJumpGrant(r.Context(), u.Username, body.AgentID); existing != nil {
+	if existing, _ := s.store.ActiveJumpGrant(r.Context(), u.Username, shellPrincipal(r.Context()), body.AgentID); existing != nil {
 		writeJSONResponse(w, jumpAlreadyGrantedResponse{AlreadyGranted: true, Grant: existing})
 		return
 	}
+	person, _, _ := accessPrincipal(r.Context())
 	g := store.JumpGrant{
+		RequesterID: person, RequesterPrincipal: shellPrincipal(r.Context()),
 		ID: idgen.New("jg-"), AgentID: body.AgentID, Hostname: hostname,
 		PolicyID: policy.ID, PolicyName: policy.Name, RequestedBy: u.Username,
 		Reason: reason, MaxMinutes: policy.MaxMinutes, State: "pending",
@@ -321,7 +323,10 @@ func (s *Server) handleDecideJumpGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := auth.CurrentUser(r.Context())
-	if g.RequestedBy == u.Username {
+	// By the person, not only the name: approving through your own API token,
+	// or your token's request yourself, is still approving your own.
+	person, _, _ := accessPrincipal(r.Context())
+	if g.RequestedBy == u.Username || g.RequesterID != "" && g.RequesterID == person {
 		http.Error(w, "you asked for this one; somebody else has to approve it", http.StatusForbidden)
 		return
 	}

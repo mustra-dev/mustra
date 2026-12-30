@@ -85,8 +85,10 @@ If **Administration → Uninstall Password** is set, the uninstaller asks for it
 ## If something goes wrong
 
 - **The command fails with a certificate error:** the server's agent certificate does not name the address the endpoint used. Ask the server's administrator to re-run the server setup with that address.
+- **The installer warns that the agent has not connected:** the agent runs and keeps trying, but cannot reach the server's agent address. The log lines below the warning say why.
 - **The endpoint never appears:** check that port 4222 (or the port in the command) is reachable from the endpoint, and look at the agent's log: `journalctl -u mustra-agent` on Linux, `/var/log/mustra-agent.log` on macOS, `C:\ProgramData\mustra-agent\agent.log` on Windows.
-- **"token is not valid":** it has expired, been revoked or used up. Create another.
+- **"token is not valid", or error 401 from the install command:** it has expired, been revoked or used up. Create another.
+- **Two machines share one endpoint in the console:** one was cloned from a disk that already had the agent. Leave the agent out of templates and images. On the copy, run `sudo /opt/mustra-agent/uninstall.sh` (Windows: uninstall it), then the install command.
 
 ## Inventory and patching only
 

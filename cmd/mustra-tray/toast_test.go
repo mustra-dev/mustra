@@ -55,6 +55,7 @@ func TestCustomButtonsBecomeActions(t *testing.T) {
 		`content="Remind me"`,
 		"action=acknowledged",
 		"minutes=90",
+		"id=eun-1",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("missing %q in:\n%s", want, doc)
@@ -138,8 +139,8 @@ func TestActivationRoundTrips(t *testing.T) {
 		{Action: "restart_now"},
 		{Action: "postponed", Minutes: 45},
 	} {
-		action, minutes, ok := parseActivation(b.activationURI())
-		if !ok || action != b.Action {
+		id, action, minutes, ok := parseActivation(b.activationURI("eun-1&action=x"))
+		if !ok || action != b.Action || id != "eun-1&action=x" {
 			t.Fatalf("%s did not round-trip: %q %v", b.Action, action, ok)
 		}
 		if b.Action == "postponed" && minutes != 45 {
@@ -159,7 +160,7 @@ func TestUnknownActivationIsRefused(t *testing.T) {
 		"not a uri at all",
 		"",
 	} {
-		if _, _, ok := parseActivation(arg); ok {
+		if _, _, _, ok := parseActivation(arg); ok {
 			t.Fatalf("%q was accepted", arg)
 		}
 	}

@@ -90,17 +90,46 @@ func (q iptQuarantine) Apply(ctx context.Context, p quarantinePlan, saved *quara
 	if err := persist(); err != nil {
 		return err
 	}
-	// Old jumps first, so a re-apply does not stack a second set.
-	_ = q.Release(ctx, *saved)
-	if _, err := runQuarantineCmd(ctx, iptablesQuarantineRestore(p, false), "iptables-restore", "--noflush"); err != nil {
+	if err := q.restore(ctx, p, false); err != nil {
 		return err
 	}
 	if v6err == nil {
-		if _, err := runQuarantineCmd(ctx, iptablesQuarantineRestore(p, true), "ip6tables-restore", "--noflush"); err != nil {
+		// A kernel without IPv6 has no table for it, and no traffic either.
+		if err := q.restore(ctx, p, true); err != nil && ipv6Enabled() {
 			return err
 		}
 	}
 	return nil
+}
+
+// restore replaces the rules of one family, counting the jumps from before
+// first. Should another program change them in between, it fails and the old
+// rules stay.
+func (iptQuarantine) restore(ctx context.Context, p quarantinePlan, v6 bool) error {
+	bin := "iptables"
+	if v6 {
+		bin = "ip6tables"
+	}
+	jumps := make([]int, len(iptablesQuarantineJumps))
+	for i, j := range iptablesQuarantineJumps {
+		rules, err := runQuarantineCmd(ctx, "", bin, "-w", "-t", "filter", "-S", j[0])
+		if err != nil {
+			return err
+		}
+		for _, l := range strings.Split(rules, "\n") {
+			if strings.TrimSpace(l) == "-A "+j[0]+" -j "+j[1] {
+				jumps[i]++
+			}
+		}
+	}
+	rules := iptablesQuarantineRestore(p, v6, jumps)
+	// Other programs hold the lock for a moment. Before 1.6.2 there was no
+	// option to wait for it.
+	out, err := runQuarantineCmd(ctx, rules, bin+"-restore", "-w", "20", "--noflush")
+	if err != nil && (strings.Contains(out, "invalid option") || strings.Contains(out, "unrecognized option")) {
+		_, err = runQuarantineCmd(ctx, rules, bin+"-restore", "--noflush")
+	}
+	return err
 }
 
 func (iptQuarantine) Release(ctx context.Context, _ quarantineSaved) error {
@@ -134,15 +163,24 @@ func (iptQuarantine) Release(ctx context.Context, _ quarantineSaved) error {
 
 func (iptQuarantine) Resolvers(context.Context) []netip.Addr { return linuxResolvers() }
 
-// Present checks every jump and the chains' final drop: an emptied chain
-// with its jump still in place isolates nothing.
+// Present checks that every jump comes first and every chain ends in its
+// drop: an emptied chain with its jump still in place isolates nothing, nor
+// does one behind a rule that accepts, which is where a firewall that is
+// started later leaves it.
 func (iptQuarantine) Present(ctx context.Context) bool {
-	for _, j := range iptablesQuarantineJumps {
-		if _, err := runQuarantineCmd(ctx, "", "iptables", "-w", "-t", "filter", "-C", j[0], "-j", j[1]); err != nil {
-			return false
-		}
-		if _, err := runQuarantineCmd(ctx, "", "iptables", "-w", "-t", "filter", "-C", j[1], "-j", "DROP"); err != nil {
-			return false
+	bins := []string{"iptables"}
+	if ipv6Enabled() {
+		bins = append(bins, "ip6tables")
+	}
+	for _, bin := range bins {
+		for _, j := range iptablesQuarantineJumps {
+			first, err := runQuarantineCmd(ctx, "", bin, "-w", "-t", "filter", "-S", j[0], "1")
+			if err != nil || first != "-A "+j[0]+" -j "+j[1] {
+				return false
+			}
+			if _, err := runQuarantineCmd(ctx, "", bin, "-w", "-t", "filter", "-C", j[1], "-j", "DROP"); err != nil {
+				return false
+			}
 		}
 	}
 	return true

@@ -129,15 +129,12 @@ func (a *Agent) runSelfService(ctx context.Context, addr string) {
 	// restart prompt nobody can prove was postponed twice is
 	// indistinguishable from one that was never shown.
 	mux.HandleFunc("POST /api/notification-response", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Action          string `json:"action"`
-			PostponeMinutes int    `json:"postpone_minutes"`
-		}
+		var body notificationAnswer
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeLocalJSON(w, map[string]any{"ok": false, "error": "bad request"})
 			return
 		}
-		if problem := a.answerNotification(context.WithoutCancel(r.Context()), body.Action, body.PostponeMinutes); problem != "" {
+		if problem := a.answerNotification(context.WithoutCancel(r.Context()), body); problem != "" {
 			writeLocalJSON(w, map[string]any{"ok": false, "error": problem})
 			return
 		}

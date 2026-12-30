@@ -114,8 +114,8 @@ func TestNftQuarantineScript(t *testing.T) {
 
 func TestIptablesQuarantineRestore(t *testing.T) {
 	p := testPlan(t)
-	v4 := iptablesQuarantineRestore(p, false)
-	v6 := iptablesQuarantineRestore(p, true)
+	v4 := iptablesQuarantineRestore(p, false, []int{2, 0, 1})
+	v6 := iptablesQuarantineRestore(p, true, nil)
 	for _, want := range []string{
 		"*filter\n:MUSTRA-QUARANTINE-IN - [0:0]",
 		"-A MUSTRA-QUARANTINE-IN -i lo -j RETURN",
@@ -124,7 +124,9 @@ func TestIptablesQuarantineRestore(t *testing.T) {
 		"-A MUSTRA-QUARANTINE-OUT -d 192.0.2.53/32 -p udp --dport 53 -j RETURN",
 		"-A MUSTRA-QUARANTINE-OUT -p udp --sport 68 --dport 67 -j RETURN",
 		"-A MUSTRA-QUARANTINE-IN -j DROP", "-A MUSTRA-QUARANTINE-OUT -j DROP", "-A MUSTRA-QUARANTINE-FWD -j DROP",
-		"-I INPUT 1 -j MUSTRA-QUARANTINE-IN", "-I OUTPUT 1 -j MUSTRA-QUARANTINE-OUT", "-I FORWARD 1 -j MUSTRA-QUARANTINE-FWD",
+		// The jumps from before go in the same step, each as often as it is there.
+		"\n-D INPUT -j MUSTRA-QUARANTINE-IN\n-D INPUT -j MUSTRA-QUARANTINE-IN\n-I INPUT 1 -j MUSTRA-QUARANTINE-IN\n" +
+			"-I OUTPUT 1 -j MUSTRA-QUARANTINE-OUT\n-D FORWARD -j MUSTRA-QUARANTINE-FWD\n-I FORWARD 1 -j MUSTRA-QUARANTINE-FWD\n",
 		"COMMIT\n",
 	} {
 		if !strings.Contains(v4, want) {

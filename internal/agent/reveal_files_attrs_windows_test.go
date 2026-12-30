@@ -66,7 +66,7 @@ func TestRestoredFileHasItsAccessList(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if whole, err := placeRevealFile(meta, []byte("secret")); err != nil || !whole {
+			if whole, err := placeRevealFile(meta, strings.NewReader("secret")); err != nil || !whole {
 				t.Fatalf("whole=%v err=%v, kept %+v", whole, err, meta)
 			}
 			wantContent(t, path, "secret")

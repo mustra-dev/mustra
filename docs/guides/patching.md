@@ -6,7 +6,7 @@ See which operating system and application updates each endpoint is missing, and
 ## Before you start
 
 - You need **Manage patches** (`patches.manage`).
-- Each endpoint reports its missing updates through its own update system: Windows Update on Windows, `softwareupdate` on macOS, and apt or dnf on Linux. A Windows search can take several minutes the first time.
+- Each endpoint reports its missing updates through its own update system: Windows Update on Windows, `softwareupdate` on macOS, and the package manager on Linux (apt, dnf, zypper, apk or pacman). openSUSE Tumbleweed and Arch are updated as a whole: a job for only some of their updates is refused, and says so. A Windows search can take several minutes the first time.
 
 ## See what is missing
 
@@ -99,6 +99,10 @@ A patch run also checks that the endpoint still works afterwards, not only that 
 - **verifying**: the job restarted the endpoint and is waiting for it. The endpoint must check in again within 10 minutes and stay up for 10 minutes. If it does not, the job fails, names the kernel it installed and the kernel it booted, and raises a critical notification. Endpoints in the same run still waiting for their maintenance window are held back rather than given the same updates, and the schedule the run came from skips its firings (a one-time schedule is switched off; give it a new time and enable it). When you have looked and accept the updates, open the run under **Deployments** and choose **Release**: the held endpoints wait for their windows again and the schedule fires at its next time. A schedule that rolls out in rings is stopped by its halted rollout instead; use **Resume** or **Abort** there.
 
 On Windows, a job that names an update Windows Update has since replaced with a newer one (Defender's security intelligence updates change several times a day) fails and shows both titles, rather than installing the newer one your patch lists may not yet allow. The next patch run sees the newer title and installs it if the lists permit.
+
+On Debian and Ubuntu, a configuration file somebody edited is kept when the package brings a new version of it. The new one is put beside it, ending in `.dpkg-dist`.
+
+Ubuntu gives many updates to a growing share of machines over some days (phased updates). mustra lists and installs such an update on an endpoint once Ubuntu's own `apt upgrade` would, so two endpoints can show different updates for a while. Security updates are not phased.
 
 ### Check that an app still answers
 

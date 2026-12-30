@@ -52,6 +52,20 @@ func (s *Store) ListIntegrations(ctx context.Context) ([]Integration, error) {
 	return out, rows.Err()
 }
 
+// GetIntegration returns one, or nil when there is none.
+func (s *Store) GetIntegration(ctx context.Context, id string) (*Integration, error) {
+	list, err := s.ListIntegrations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if list[i].ID == id {
+			return &list[i], nil
+		}
+	}
+	return nil, nil
+}
+
 // SaveIntegration creates or updates one. A nil secret keeps the stored one.
 func (s *Store) SaveIntegration(ctx context.Context, in Integration, secret *string) error {
 	cfg, _ := json.Marshal(in.Config)

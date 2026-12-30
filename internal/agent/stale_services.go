@@ -22,12 +22,14 @@ import (
 // staleRestartExclude names the services that are reported but never
 // restarted: restarting them would cut the session or the bus the agent
 // depends on, or would be more disruptive than running stale (databases,
-// the hypervisor stack). Anchored on the full unit name so that, for
+// the hypervisor stack), or would end the session of whoever is signed in
+// (display managers, consoles, VNC servers). Anchored on the full unit name so that, for
 // example, prometheus-pve-exporter.service is still restarted while
-// prometheus.service is not. Kept identical to stale_restart_exclude in
+// prometheus.service is not. Started from stale_restart_exclude in
 // the ansible heal_stale_services.yml playbook.
 var staleRestartExclude = regexp.MustCompile(`^(systemd-|user@)|^(ssh|sshd|salt-minion|salt-master|dbus|docker|containerd|` +
 	`postgresql.*|mariadb.*|mysql.*|mongod.*|redis.*|prometheus|` +
+	`display-manager|gdm3?|sddm|lightdm|lxdm|xdm|slim|greetd|ly|(serial-|container-)?getty@.*|console-getty|(tiger)?vncserver@.*|` +
 	`prometheus-alertmanager|pve.*|corosync|mustra-agent|beacon-agent)\.service$`)
 
 const staleRestartTimeout = 90 * time.Second

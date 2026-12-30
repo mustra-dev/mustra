@@ -701,7 +701,7 @@ func (a *Agent) refreshQuarantine(ctx context.Context) {
 		return
 	}
 	if !present && a.quarantineLapse == "" {
-		a.logger.Warn("the quarantine rules were removed outside mustra; re-applying them", "backend", be.Name())
+		a.logger.Warn("the quarantine rules were removed or overridden outside mustra; re-applying them", "backend", be.Name())
 	}
 	saved := st.Saved
 	persist := func() error { st.Saved = saved; return a.store.saveQuarantine(*st) }
@@ -711,7 +711,7 @@ func (a *Agent) refreshQuarantine(ctx context.Context) {
 		// time is enough. Missing rules are an endpoint that is not
 		// isolated, which the console must show.
 		a.logger.Warn("re-applying the quarantine failed", "error", err)
-		detail := "the quarantine rules were removed outside mustra, and re-applying them failed, so the endpoint may not be isolated: " + err.Error()
+		detail := "the quarantine rules were removed or overridden outside mustra, and re-applying them failed, so the endpoint may not be isolated: " + err.Error()
 		if errors.Is(err, errFirewallPolicy) {
 			detail = "the quarantine is no longer in force: " + err.Error()
 		}
@@ -730,7 +730,7 @@ func (a *Agent) refreshQuarantine(ctx context.Context) {
 	_ = a.store.saveQuarantine(*st)
 	if !present {
 		a.quarantineResult(ctx, st.RunID, st.ActionID, true,
-			saved.withNote("The quarantine rules were removed outside mustra and have been re-applied"),
+			saved.withNote("The quarantine rules were removed or overridden outside mustra and have been re-applied"),
 			proto.QuarantineReport{Op: "reapply", Backend: be.Name(), Active: true, Kept: plan.kept()})
 		return
 	}

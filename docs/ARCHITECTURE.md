@@ -347,9 +347,8 @@ install script pushed over SSH directly (`golang.org/x/crypto/ssh`), OS
 detected via a `uname -s` probe (falls back to assuming Windows, since
 OpenSSH Server on Windows defaults to `cmd.exe`, not bash) — same
 `install.sh`/`install.ps1` templates, piped over stdin for the POSIX case
-and passed via PowerShell's `-EncodedCommand` for Windows (avoids the shell
--escaping mess of trying to pipe a script containing quotes through an SSH
-exec string). One bug this surfaced during testing and fixed: re-installing
+and as base64 for Windows, where a short `-EncodedCommand` decodes and runs it
+(the script itself is longer than a Windows command line may be). One bug this surfaced during testing and fixed: re-installing
 over an already-running agent failed with `ETXTBSY` — you can't
 truncate+write a binary a running process is currently mapped from — fixed
 by stopping the service before overwriting the file rather than after.

@@ -139,7 +139,7 @@ A Sigma rule is matched against each event as it arrives. Supported:
 
 Matching ignores case unless the rule says `|cased`.
 
-Refused, with the reason: `near` and the aggregations `sum`, `min`, `max` and `avg`, correlations of correlations, `action: global` collections, services and categories mustra does not read, and fields its events do not carry. **What Sigma rules can read**, at the bottom of **Rules**, lists every supported field and where it comes from, for example:
+Refused, with the reason: `near` and the aggregations `sum`, `min`, `max` and `avg`, `action: global` collections, services and categories mustra does not read, and fields its events do not carry. **What Sigma rules can read**, at the bottom of **Rules**, lists every supported field and where it comes from, for example:
 
 | Sigma field | mustra field |
 | --- | --- |
@@ -308,6 +308,54 @@ Where the same thing has a different name in each rule's events, give it an alia
 - `Image` is a full path in process events, but usually only a name in network and DNS events, so grouping by it across the two finds nothing. `User` works for both.
 - Network connections, and processes on Windows and macOS, are read every few seconds, so their times are that exact. Use `temporal_ordered` for steps that are further apart than that.
 - For `temporal_ordered` one event is never two steps in a row. For `temporal`, one event that matches two of the rules counts for both.
+
+### Sigma rules built on other counts
+
+A correlation can also name rules that count themselves. This one fires when a user fails five times and then succeeds:
+
+```yaml
+title: Failed sign-in
+name: failed
+logsource:
+  product: linux
+  service: sshd
+detection:
+  selection:
+    message|startswith: 'Failed '
+  condition: selection
+---
+title: Many failed sign-ins
+name: many_failed
+correlation:
+  type: event_count
+  rules: [failed]
+  group-by: [src_ip]
+  timespan: 5m
+  condition: {gte: 5}
+---
+title: Successful sign-in
+name: accepted
+logsource:
+  product: linux
+  service: sshd
+detection:
+  selection:
+    message|startswith: 'Accepted '
+  condition: selection
+---
+title: Many failed sign-ins and then a successful one
+correlation:
+  type: temporal_ordered
+  rules: [many_failed, accepted]
+  group-by: [src_ip]
+  timespan: 10m
+level: high
+```
+
+- The inner count happens at the time of the event that completed it, and then starts again with new events.
+- All that is known of it are the values it groups by, so the outer rule can only group by or count those, here `src_ip`.
+- A rule that counts over all endpoints belongs to none of them, so a correlation of it needs `mustra_fleet: true` too.
+- For event logs the endpoint needs agent 1.30.0. An older one says that it does not support the rule.
 
 ### Sigma rules that count endpoints
 

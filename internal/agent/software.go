@@ -103,18 +103,33 @@ func runProcessTree(cmd *exec.Cmd) error {
 		_ = cmd.Wait()
 		return fmt.Errorf("configure command process: %w", err)
 	}
-	err = cmd.Wait()
-	// The command itself finished cleanly; only something it left running
-	// in the background kept the output open past WaitDelay.
+	return ignoreLeftBehind(cmd, cmd.Wait())
+}
+
+// ignoreLeftBehind clears the error of a command that itself finished cleanly
+// when only something it left running in the background kept the output open
+// past WaitDelay.
+func ignoreLeftBehind(cmd *exec.Cmd, err error) error {
 	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
-		err = nil
+		return nil
 	}
 	return err
 }
 
+// combinedOutput is cmd.CombinedOutput for a package manager: a daemon that a
+// package's script started, and that still holds the output, does not keep the
+// call from returning, not even past the command's time limit.
+func combinedOutput(cmd *exec.Cmd) (string, error) {
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.WaitDelay = softwareWaitDelay
+	err := ignoreLeftBehind(cmd, cmd.Run())
+	return out.String(), err
+}
+
 // softwareWaitDelay bounds how long the agent keeps reading output after the
-// command exited or was killed.
-const softwareWaitDelay = 5 * time.Second
+// command exited or was killed. A variable for the tests.
+var softwareWaitDelay = 5 * time.Second
 
 // wingetPreamble puts the real winget on PATH before an operator's command
 // runs.

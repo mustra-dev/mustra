@@ -76,7 +76,7 @@ func TestWindowsExtensionFix(t *testing.T) {
 	if res := enforceSetting(context.Background(), s); res.State != "compliant" {
 		t.Fatalf("second pass: %+v", res)
 	}
-	out := runCheckCommand(context.Background(), "$k = Get-Item -LiteralPath '"+key+"'; foreach ($n in $k.GetValueNames()) { $n + '=' + $k.GetValue($n) }")
+	out, _ := runCheckCommand(context.Background(), "$k = Get-Item -LiteralPath '"+key+"'; foreach ($n in $k.GetValueNames()) { $n + '=' + $k.GetValue($n) }")
 	if !strings.Contains(out, "100="+keep) || !strings.Contains(out, "101="+id+";https://console.example.com/u.xml") {
 		t.Errorf("values are %q", out)
 	}
