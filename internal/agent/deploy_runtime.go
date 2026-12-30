@@ -57,6 +57,13 @@ func (r *deployRunner) wait(w deployWait) {
 	r.st.Waiting, r.st.WaitingAt = key, time.Now()
 }
 
+// sameBoot is how many seconds the boot time may move without a restart: on
+// Windows and in containers it is the clock less the uptime, and clocks are
+// corrected.
+const sameBoot = 10
+
+var hostBootTime = host.BootTimeWithContext // replaced by tests
+
 type deployWait struct{ status, message string }
 type deployStop struct{ status, message string }
 
@@ -266,11 +273,11 @@ func (r *deployRunner) work(ctx context.Context) error {
 		return e
 	}
 	if r.st.RebootAt > 0 {
-		boot, e := host.BootTimeWithContext(ctx)
+		boot, e := hostBootTime(ctx)
 		if e != nil {
 			return e
 		}
-		if boot == r.st.RebootAt {
+		if max(boot, r.st.RebootAt)-min(boot, r.st.RebootAt) <= sameBoot {
 			return deployWait{"reboot_required", "Waiting for the required reboot"}
 		}
 		r.st.RebootAt = 0
@@ -357,7 +364,7 @@ func (r *deployRunner) work(ctx context.Context) error {
 			return e
 		}
 		if a.ValidateAfterReboot && !r.st.Done[p.PackageID+":reboot"] {
-			boot, e := host.BootTimeWithContext(ctx)
+			boot, e := hostBootTime(ctx)
 			if e != nil {
 				return e
 			}

@@ -71,3 +71,26 @@ func TestDeployExpiryBoundsWaiting(t *testing.T) {
 		t.Fatalf("validation after a late restart: %v", e)
 	}
 }
+
+// Windows, and Linux in a container, work the boot time out from the clock and
+// the uptime, so the same boot is a second or two off once the clock is
+// corrected. That was taken for the restart, and validation ran before it.
+func TestDeployRebootIsNotAClockCorrection(t *testing.T) {
+	r, _ := expiringJob(t, true)
+	r.st.Job.ExpiresAt = time.Time{}
+	old := hostBootTime
+	t.Cleanup(func() { hostBootTime = old })
+	boot := uint64(1_800_000_000)
+	hostBootTime = func(context.Context) (uint64, error) { return boot, nil }
+	var wait deployWait
+	for _, at := range []uint64{boot, boot + 1, boot - 2} {
+		boot = at
+		if e := r.run(context.Background()); !errors.As(e, &wait) || wait.status != "reboot_required" {
+			t.Fatalf("boot time %d: %v", at, e)
+		}
+	}
+	boot += 90
+	if e := r.run(context.Background()); e != nil {
+		t.Fatalf("after the restart: %v", e)
+	}
+}
