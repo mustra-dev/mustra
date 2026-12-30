@@ -44,6 +44,23 @@ rather than a page that can drift from it.
   an Enforce policy could remediate what was in order. Needs agent 1.30.0.
 - **A folder that you take out of the integrity watch set is let go at once.** It was reported on until the agent
   restarted. Needs agent 1.30.0.
+- **Directory sync reads groups with more than 1,500 members.** Active Directory sends those in parts, and they were
+  synced with no members at all, which hid them from Impact.
+- **A certificate is not renewed again as soon as it is issued.** With "renew before expiry" as long as the certificate's
+  life, it was renewed and its service reloaded every hour. It is now renewed once a third of its life has passed, at the
+  earliest.
+- **An API update that leaves out `enabled` changes nothing about it.** It switched integrations and custom sensors off, and
+  paused update probes and backup sources on. An integration also keeps its events and minimum severity, and an update of
+  one that does not exist answers 404 instead of creating it.
+- **Self Service no longer offers command packages with parameters or files.** They ran with the parameters unfilled or
+  without the files. Publish a version of the package to offer it; the Self Service page says so.
+- **Waiting and approved Self Service requests always stay in the list.** They dropped out behind 200 newer ones, and could
+  no longer be decided or revoked.
+- **Software costs in different currencies are not added together.** They were shown as US dollars. The CSV export has a new
+  last column for the currency, and the API lists the totals per currency in `costs`.
+- **SBOM exports attach a vulnerability to the right package** when two ecosystems have one of the same name and version. An
+  export that cannot read the findings fails instead of listing none.
+- **The pages say when a downloaded exploit feed could not be stored.** The old one was shown as current.
 - **Two fixes of the remediation gallery work where they did not.** "Recover an interrupted dpkg" always gave up on Debian
   and Ubuntu endpoints without `fuser`, because it took a process of unattended-upgrades that only waits for the shutdown
   for a running installation. "Fix time synchronisation" reported success in a container, where no time service runs, and
