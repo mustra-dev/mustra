@@ -829,6 +829,24 @@ if [ -z "$agent_expected" ] || [ "$agent_sha" != "$agent_expected" ]; then
 fi
 chmod 755 "$python_stage/mustra-agent"
 
+# The CA that signed the control plane's certificate. Fetched over the
+# console's HTTPS, which is already trusted, so the agent can verify the
+# bus rather than merely encrypt to it — encryption without verification
+# stops eavesdropping but not an impostor, and an impostor on this bus
+# owns every endpoint.
+#
+# Staged like the binary: it used to be fetched once the old agent had been
+# stopped, and a download that failed there left the endpoint without one.
+if [ -n "$HAS_CA" ]; then
+  fetch "${DOWNLOAD_BASE}/ca.crt?v=${AGENT_VERSION}" "$python_stage/ca.crt" ||
+    { echo "could not fetch the control plane's CA; nothing was changed" >&2; exit 1; }
+  ca_expected=$(pinned_sha ca.crt)
+  if [ -n "$ca_expected" ] && [ "$(file_sha "$python_stage/ca.crt")" != "$ca_expected" ]; then
+    echo "the control plane's CA does not match this install command; nothing was changed" >&2
+    exit 1
+  fi
+fi
+
 # Stop any already-running agent first: overwriting a binary that's
 # currently executing fails (ETXTBSY) on a re-install/update, since the
 # kernel won't let you truncate+write a file a running process is mapped
@@ -919,22 +937,9 @@ if [ -n "$ENROLL_TOKEN" ]; then
   fi
 fi
 
-# The CA that signed the control plane's certificate. Fetched over the
-# console's HTTPS, which is already trusted, so the agent can verify the
-# bus rather than merely encrypt to it — encryption without verification
-# stops eavesdropping but not an impostor, and an impostor on this bus
-# owns every endpoint.
 NATS_CA_ARGS=""
-case "$NATS_URL" in tls://*) HAS_CA=1 ;; esac
 if [ -n "$HAS_CA" ]; then
-  fetch "${DOWNLOAD_BASE}/ca.crt?v=${AGENT_VERSION}" "$INSTALL_DIR/ca.crt.new"
-  ca_expected=$(pinned_sha ca.crt)
-  if [ -n "$ca_expected" ] && [ "$(file_sha "$INSTALL_DIR/ca.crt.new")" != "$ca_expected" ]; then
-    rm -f "$INSTALL_DIR/ca.crt.new"
-    echo "the control plane's CA does not match this install command; stopping" >&2
-    exit 1
-  fi
-  mv -f "$INSTALL_DIR/ca.crt.new" "$INSTALL_DIR/ca.crt"
+  mv -f "$python_stage/ca.crt" "$INSTALL_DIR/ca.crt"
   chmod 644 "$INSTALL_DIR/ca.crt"
   NATS_CA_ARGS="--nats-ca $INSTALL_DIR/ca.crt"
 fi
@@ -1653,6 +1658,18 @@ if ($Actual -ne $Expected) {
   throw "agent checksum mismatch: downloaded $Actual, expected $Expected. Nothing was changed."
 }
 
+# The control plane's CA, also while the old agent still runs: it used to be
+# fetched after the service had been stopped, and a download that failed there
+# left the endpoint without an agent.
+$CaStage = "$InstallDir\ca.crt.new"
+if ($HasCa) {
+  Invoke-WebRequest -UseBasicParsing -Uri "$DownloadBase/ca.crt?v=$AgentVersion" -OutFile $CaStage
+  if ($Pins["ca.crt"] -and (Get-FileHash $CaStage -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Pins["ca.crt"]) {
+    Remove-Item -Force $CaStage, $AgentStage -ErrorAction SilentlyContinue
+    throw "The control plane's CA does not match this install command. Nothing was changed."
+  }
+}
+
 # Stop (and remove) any existing service first: Windows locks a running
 # executable's file, so overwriting mustra-agent.exe while the service is
 # still using it fails on a re-install/update.
@@ -1719,12 +1736,8 @@ if ($EnrollToken) {
 }
 
 $CaArgs = ""
-if ($HasCa -or $NatsUrl -like "tls://*") {
-  Invoke-WebRequest -UseBasicParsing -Uri "$DownloadBase/ca.crt?v=$AgentVersion" -OutFile "$InstallDir\ca.crt"
-  if ($Pins["ca.crt"] -and (Get-FileHash "$InstallDir\ca.crt" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Pins["ca.crt"]) {
-    Remove-Item -Force "$InstallDir\ca.crt" -ErrorAction SilentlyContinue
-    throw "The control plane's CA does not match this install command. Stopping."
-  }
+if ($HasCa) {
+  Move-Item -Force $CaStage "$InstallDir\ca.crt"
   $CaArgs = ' --nats-ca "' + $InstallDir + '\ca.crt"'
 }
 

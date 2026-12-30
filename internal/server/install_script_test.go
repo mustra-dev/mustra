@@ -97,6 +97,44 @@ func TestInstallShStagesTheAgentBinary(t *testing.T) {
 	}
 }
 
+// Nothing is fetched once the old agent has been stopped: the CA was, and a
+// download that failed there left an endpoint that was only being updated
+// with no agent running.
+func TestInstallersFetchNothingAfterStoppingTheAgent(t *testing.T) {
+	sh := renderInstallSh(t)
+	stop := strings.Index(sh, "\nsystemctl stop mustra-agent")
+	if stop < 0 {
+		t.Fatal("could not find where install.sh stops the running agent")
+	}
+	if i := strings.Index(sh[stop:], "\nfetch "); i >= 0 || strings.Contains(sh[stop:], "  fetch \"") {
+		t.Error("install.sh still downloads something it cannot do without after stopping the agent")
+	}
+	if ca := strings.Index(sh, "/ca.crt?v="); ca < 0 || ca > stop {
+		t.Error("install.sh does not fetch the CA before it stops the agent")
+	}
+
+	var ps bytes.Buffer
+	if err := installPs1Template.Execute(&ps, installScriptData{DownloadBase: "https://console.example.com",
+		NatsURL: "tls://192.0.2.5:4222", HasCA: true, Site: "lab", AgentVersion: "1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	ps1 := ps.String()
+	stop = strings.Index(ps1, "Stop-Service mustra-agent -Force")
+	if ca := strings.Index(ps1, "/ca.crt?v="); stop < 0 || ca < 0 || ca > stop {
+		t.Error("install.ps1 does not fetch the CA before it stops the service")
+	}
+}
+
+// A push over SSH pipes the script in, so a host without curl got as far as
+// creating directories and then "/usr/bin/fetch: No such file or directory".
+func TestInstallShSaysWhenItCannotDownload(t *testing.T) {
+	sh := renderInstallSh(t)
+	check := strings.Index(sh, "neither curl nor wget is installed")
+	if touch := strings.Index(sh, `mkdir -p "$INSTALL_DIR"`); check < 0 || touch < 0 || check > touch {
+		t.Error("install.sh changes the host before finding out that it cannot download anything")
+	}
+}
+
 // TestInstallShCarriesTheMacMenuBar pins the helper into the script. It is
 // embedded from its own file rather than written inline, because the
 // install script is a Go raw string and one backtick in the JavaScript
