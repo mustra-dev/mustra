@@ -486,14 +486,15 @@ async function loadMachines() {
   document.getElementById("pv-machines-status").textContent = `${machines.length} machine(s) · ${armed} armed`;
   const body = document.getElementById("pv-machines");
   body.innerHTML = machines.length ? machines.map(m => `<tr>
-      <td><strong>${escapeHtml(m.name || "—")}</strong>${m.agent_id ? ` <span class="muted">reimage of <a href="/endpoint/${escapeHtml(m.agent_id)}">${escapeHtml(m.hostname || m.agent_id)}</a></span>` : ""}</td>
+      <td><strong>${escapeHtml(m.name || "—")}</strong>${m.agent_id ? ` <span class="muted">reimage of ${m.hostname ? `<a href="/endpoint/${escapeHtml(m.agent_id)}">${escapeHtml(m.hostname)}</a>` : "an endpoint since deleted"}</span>` : ""}${m.reported_by
+        ? `<div class="muted">managed as <a href="/endpoint/${escapeHtml(m.reported_by)}">${escapeHtml(m.reported_by_hostname || m.reported_by)}</a>: reimage it to install again</div>` : ""}</td>
       <td class="mono">${escapeHtml(m.mac)}</td>
       <td>${escapeHtml(m.image_name || (m.image_id ? "(deleted image)" : "none"))}</td>
       <td>${m.armed ? `<span class="pill warn">installs · until ${escapeHtml(fmtTime(m.arm_expires_at))}</span>` : '<span class="pill">boots its disk</span>'}</td>
       <td>${m.last_boot_at ? `${escapeHtml(fmtAgo(m.last_boot_at))} <span class="muted">${escapeHtml(m.last_boot_ip)}</span>` : '<span class="muted">never</span>'}</td>
       <td><div class="row-actions">
         ${m.armed ? `<button class="tiny" data-disarm="${escapeHtml(m.id)}">Disarm</button>`
-                  : (m.agent_id ? "" : `<button class="tiny" data-arm="${escapeHtml(m.id)}">Install next boot</button>`)}
+                  : (m.reported_by ? "" : `<button class="tiny" data-arm="${escapeHtml(m.id)}">Install next boot</button>`)}
         ${m.image_id ? `<button class="tiny" data-preview-machine="${escapeHtml(m.id)}">Preview</button>` : ""}
         <button class="tiny" data-edit-machine="${escapeHtml(m.id)}">Edit</button>
         <button class="tiny danger" data-del-machine="${escapeHtml(m.id)}">Delete</button></div></td>

@@ -558,7 +558,7 @@ async function loadEnrollTokens() {
   body.querySelectorAll("[data-revoke-token]").forEach(btn => btn.addEventListener("click", async () => {
     if (!confirm("Revoke this enrollment token? Endpoints that already enrolled with it are not affected.")) return;
     btn.disabled = true;
-    await fetch("/api/enrollment-tokens/" + encodeURIComponent(btn.dataset.revokeToken), { method: "DELETE" });
+    await sendChange("/api/enrollment-tokens/" + encodeURIComponent(btn.dataset.revokeToken), "DELETE");
     loadEnrollTokens();
   }));
 }
@@ -658,7 +658,7 @@ function renderCredentials() {
   body.querySelectorAll("button.danger").forEach(btn => {
     btn.addEventListener("click", async () => {
       if (!confirm("Delete this credential? Any host you deployed with it stays as-is; you just won't be able to push with it again.")) return;
-      await fetch(`/api/deploy/credentials/${btn.dataset.id}`, { method: "DELETE" });
+      await sendChange(`/api/deploy/credentials/${btn.dataset.id}`, "DELETE");
       loadCredentials();
     });
   });
@@ -1537,7 +1537,7 @@ async function loadProfiles() {
   body.querySelectorAll("[data-cp-del]").forEach(b => b.addEventListener("click", async () => {
     const p = profilesList.find(x => x.id === b.dataset.cpDel);
     if (!confirm(`Delete the profile "${p.name}"? Agents keep the settings they have until another profile covers them.`)) return;
-    await fetch(`/api/clients/profiles/${encodeURIComponent(p.id)}`, { method: "DELETE" }); loadProfiles();
+    await sendChange(`/api/clients/profiles/${encodeURIComponent(p.id)}`, "DELETE"); loadProfiles();
   }));
 }
 function editProfile(p) {
@@ -1622,7 +1622,7 @@ async function loadAssets() {
   document.querySelectorAll("[data-adel]").forEach(b => b.addEventListener("click", async () => {
     const a = assetAttrs.find(x => x.id === b.dataset.adel);
     if (!confirm(`Delete "${a.label}"? Its value on every endpoint goes with it, and any computer group targeting attr.${a.name} stops matching.`)) return;
-    await fetch(`/api/asset-attributes/${encodeURIComponent(a.id)}`, { method: "DELETE" });
+    await sendChange(`/api/asset-attributes/${encodeURIComponent(a.id)}`, "DELETE");
     loadAssets();
   }));
 }

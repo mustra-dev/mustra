@@ -454,7 +454,15 @@ async function loadContentSets() {
     if (!resp.ok) showToast((await resp.text()).trim(), "error");
     loadContentSets();
   }));
-  renderKindPickers(null);
+  // What is chosen in the editor is not saved yet: another set was.
+  renderKindPickers({ contents: chosenContents() });
+}
+function chosenContents() {
+  const contents = {};
+  document.querySelectorAll("#c-kinds select[data-kind]").forEach(sel => {
+    contents[sel.dataset.kind] = Array.from(sel.selectedOptions).map(o => o.value);
+  });
+  return contents;
 }
 function renderKindPickers(c) {
   const labels = { sensors: "Sensors", packages: "Packages", dashboards: "Dashboards", questions: "Saved queries" };
@@ -509,7 +517,7 @@ async function loadActionGroups() {
   document.querySelectorAll("[data-gdel]").forEach(b => b.addEventListener("click", async () => {
     const parent = (d.covered_by || {})[b.dataset.gdel];
     if (!confirm(`Remove the ${b.dataset.gdel} ceiling? That module will ${parent && isCapped(parent) ? `follow the ${parent} ceiling` : "reach the whole fleet"} again.`)) return;
-    await fetch(`/api/action-groups/${encodeURIComponent(b.dataset.gdel)}`, { method: "DELETE" }); loadActionGroups();
+    await sendChange(`/api/action-groups/${encodeURIComponent(b.dataset.gdel)}`, "DELETE"); loadActionGroups();
   }));
 }
 
@@ -519,7 +527,7 @@ async function loadPolicies() {
   if (!r.ok) { document.getElementById("pol-body").innerHTML = '<tr><td class="empty" colspan="6">needs settings.manage</td></tr>'; return; }
   const d = await r.json();
   policies = d.policies || []; policyModules = d.modules || [];
-  document.getElementById("p-module").innerHTML = policyModules.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
+  refillSelect(document.getElementById("p-module"), policyModules.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join(""));
   document.getElementById("pol-status").textContent = policies.length ? `${policies.filter(p => p.enabled).length} enabled of ${policies.length}` : "";
   document.getElementById("pol-body").innerHTML = policies.length ? policies.map(p => `<tr${sx(p.enabled ? "" : "opacity:.55")}>
     <td><b>${escapeHtml(p.name)}</b></td><td>${escapeHtml(p.module)}</td>
@@ -531,14 +539,15 @@ async function loadPolicies() {
   document.querySelectorAll("[data-pdel]").forEach(b => b.addEventListener("click", async () => {
     const p = policies.find(x => x.id === b.dataset.pdel);
     if (!confirm(`Delete "${p.name}"? Those operations stop waiting for approval.`)) return;
-    await fetch(`/api/approval-policies/${encodeURIComponent(p.id)}`, { method: "DELETE" }); loadPolicies();
+    await sendChange(`/api/approval-policies/${encodeURIComponent(p.id)}`, "DELETE"); loadPolicies();
   }));
 }
 function editPolicy(p) {
   editingPol = p ? p.id : null;
   document.getElementById("pol-editor-title").textContent = p ? `Edit ${p.name}` : "New approval policy";
   document.getElementById("p-name").value = p ? p.name : "";
-  if (p) document.getElementById("p-module").value = p.module;
+  const module = document.getElementById("p-module");
+  if (p) module.value = p.module; else module.selectedIndex = 0;
   chooseGroups(document.getElementById("p-groups"), p && p.group_ids);
   document.getElementById("p-min").value = p ? p.min_devices : 0;
   document.getElementById("p-enabled").value = p ? String(!!p.enabled) : "true";
@@ -582,11 +591,7 @@ function wire() {
   document.getElementById("ap-filter").addEventListener("change", loadApprovals);
   document.getElementById("c-cancel").addEventListener("click", () => editContentSet(null));
   document.getElementById("c-save").addEventListener("click", async () => {
-    const contents = {};
-    document.querySelectorAll("#c-kinds select[data-kind]").forEach(sel => {
-      contents[sel.dataset.kind] = Array.from(sel.selectedOptions).map(o => o.value);
-    });
-    const body = { name: document.getElementById("c-name").value, description: document.getElementById("c-desc").value, contents };
+    const body = { name: document.getElementById("c-name").value, description: document.getElementById("c-desc").value, contents: chosenContents() };
     const r = await fetch(editingCS ? `/api/content-sets/${encodeURIComponent(editingCS)}` : "/api/content-sets",
       { method: editingCS ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) { document.getElementById("c-error").textContent = await r.text(); return; }
@@ -623,7 +628,7 @@ async function loadJump() {
   if (!r.ok) { document.getElementById("jg-body").innerHTML = '<tr><td class="empty" colspan="8">could not load</td></tr>'; return; }
   const d = await r.json();
   grants = d.grants || []; canApprove = !!d.can_approve;
-  const active = grants.filter(g => g.state === "approved" && g.expires_at && new Date(g.expires_at) > new Date()).length;
+  const active = d.open || 0;
   document.getElementById("jg-tiles").innerHTML = [
     { label: "Waiting on a decision", value: d.pending || 0, cls: (d.pending || 0) ? "bad" : "ok" },
     { label: "Access open now", value: active, cls: active ? "off" : "ok" },
@@ -678,7 +683,7 @@ async function loadJumpPolicies() {
   if (!r.ok) { document.getElementById("jp-body").innerHTML = '<tr><td class="empty" colspan="8">needs settings.manage</td></tr>'; return; }
   const d = await r.json();
   jumpPolicies = d.policies || [];
-  document.getElementById("jp-groups").innerHTML = acGroups.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join("");
+  refillSelect(document.getElementById("jp-groups"), acGroups.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join(""));
   document.getElementById("jp-status").textContent = (jumpPolicies.length ? `${jumpPolicies.filter(p => p.enabled).length} enabled of ${jumpPolicies.length}` : "") + (d.webhook_set ? " · chat webhook set" : "");
   document.getElementById("jp-body").innerHTML = jumpPolicies.length ? jumpPolicies.map(p => `<tr${sx(p.enabled ? "" : "opacity:.55")}>
     <td><b>${escapeHtml(p.name)}</b></td>
@@ -692,7 +697,7 @@ async function loadJumpPolicies() {
   document.querySelectorAll("[data-jpd]").forEach(b => b.addEventListener("click", async () => {
     const p = jumpPolicies.find(x => x.id === b.dataset.jpd);
     if (!confirm(`Delete "${p.name}"? Those endpoints stop needing a reason or approval.`)) return;
-    await fetch(`/api/jump/policies/${encodeURIComponent(p.id)}`, { method: "DELETE" }); loadJumpPolicies();
+    await sendChange(`/api/jump/policies/${encodeURIComponent(p.id)}`, "DELETE"); loadJumpPolicies();
   }));
 }
 function editJumpPolicy(p) {

@@ -407,6 +407,11 @@ type provisioningMachineRow struct {
 	Armed bool `json:"armed"`
 	// Hostname is the endpoint the machine was reimaged from, if any.
 	Hostname string `json:"hostname,omitempty"`
+	// ReportedBy is the managed endpoint that reports this MAC address now,
+	// and ReportedByHostname its name. While there is one, the machine
+	// cannot be armed here: it has to be reimaged.
+	ReportedBy         string `json:"reported_by,omitempty"`
+	ReportedByHostname string `json:"reported_by_hostname,omitempty"`
 }
 
 // listProvisioningMachinesResponse is what GET /api/provisioning/machines
@@ -432,12 +437,20 @@ func (s *Server) handleListProvisioningMachines(w http.ResponseWriter, r *http.R
 	for _, im := range images {
 		names[im.ID] = im.Name
 	}
+	owners, err := s.endpointsByMAC(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	now := time.Now()
 	rows := make([]provisioningMachineRow, 0, len(machines))
 	for _, m := range machines {
 		row := provisioningMachineRow{ProvisioningMachine: m, ImageName: names[m.ImageID], Armed: m.Armed(now)}
 		if m.AgentID != "" {
 			row.Hostname, _ = s.store.GetAgentHostname(ctx, m.AgentID)
+		}
+		if o, ok := owners[m.MAC]; ok {
+			row.ReportedBy, row.ReportedByHostname = o.AgentID, o.Hostname
 		}
 		rows = append(rows, row)
 	}
@@ -626,6 +639,15 @@ func (s *Server) handleArmProvisioningMachine(w http.ResponseWriter, r *http.Req
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if m.AgentID != "" {
+		// Reimaged once, and no endpoint has the MAC any more: this is a
+		// plain install, not another reimage of that endpoint.
+		m.AgentID = ""
+		if m, err = s.store.SaveProvisioningMachine(ctx, *m); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	until := time.Now().Add(time.Duration(cfg.ArmHours) * time.Hour)
 	out, err := s.store.SetProvisioningArmed(ctx, m.ID, true, who, until, false)
 	if err != nil {
@@ -747,18 +769,25 @@ func (s *Server) checkMachineInstallable(ctx context.Context, m *store.Provision
 // endpointWithMAC returns the managed endpoint whose network sensor
 // reports mac, or "".
 func (s *Server) endpointWithMAC(ctx context.Context, mac string) (string, error) {
+	owners, err := s.endpointsByMAC(ctx)
+	return owners[mac].AgentID, err
+}
+
+// endpointsByMAC is which managed endpoint reports each MAC address.
+func (s *Server) endpointsByMAC(ctx context.Context) (map[string]store.AgentSensorRow, error) {
 	rows, err := s.store.ListSensorDataForSensor(ctx, "network")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
+	out := map[string]store.AgentSensorRow{}
 	for _, row := range rows {
 		for _, m := range macsInNetworkSnapshot(row.Data) {
-			if m == mac {
-				return row.AgentID, nil
+			if _, taken := out[m]; !taken {
+				out[m] = row
 			}
 		}
 	}
-	return "", nil
+	return out, nil
 }
 
 // --- installs ------------------------------------------------------------------

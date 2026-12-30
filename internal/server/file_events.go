@@ -64,6 +64,23 @@ func (s *Server) consumeFileEvents(ctx context.Context) (jetstream.ConsumeContex
 	})
 }
 
+// fileOpText says what happened to a file in a finding's words.
+func fileOpText(op string) string {
+	switch op {
+	case "create":
+		return "was created"
+	case "write":
+		return "was written to"
+	case "remove":
+		return "was deleted"
+	case "rename":
+		return "was renamed or moved away"
+	case "chmod":
+		return "had its permissions or attributes changed"
+	}
+	return "was changed"
+}
+
 func (s *Server) handleFileEvents(ctx context.Context, message string, batch proto.FileEventBatch) error {
 	// Indicators are read once per batch rather than once per event: a
 	// package install can produce two hundred paths, and two hundred
@@ -100,7 +117,7 @@ func (s *Server) handleFileEvents(ctx context.Context, message string, batch pro
 				hits[ioc.ID]++
 				found.iocs = append(found.iocs, store.IOCFinding{
 					ID: idgen.New("ioc-f-"), IOCID: ioc.ID, AgentID: batch.AgentID, MatchedValue: ev.Path,
-					Context: fmt.Sprintf("seen in real time: %s was written to %s", ioc.Value, ev.Path),
+					Context: fmt.Sprintf("seen in real time: %s %s (matches %s)", ev.Path, fileOpText(ev.Op), ioc.Value),
 				})
 				hitAt[ioc.ID] = ev.At
 				break
@@ -153,7 +170,7 @@ func (s *Server) handleFileEvents(ctx context.Context, message string, batch pro
 			"host", hostname, "paths", hits[iocID])
 		s.notify(ctx, severity, "Threat Response",
 			"Indicator seen as it happened: "+ioc.Name,
-			fmt.Sprintf("%s on %s, within seconds of the write.",
+			fmt.Sprintf("%s on %s, within seconds.",
 				summariseCount(paths, "paths"), hostname), "/hunt#findings")
 		s.findingRaised(ctx, detectionFinding{Kind: "indicator", RuleID: ioc.ID, Name: ioc.Name, Severity: ioc.Severity,
 			AgentID: batch.AgentID, Value: paths[0], At: hitAt[iocID]})

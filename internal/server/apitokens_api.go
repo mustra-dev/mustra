@@ -18,8 +18,41 @@ import (
 
 // listAPITokensResponse is what GET /api/admin/tokens answers.
 type listAPITokensResponse struct {
-	Permissions []string         `json:"permissions"`
-	Tokens      []store.APIToken `json:"tokens"`
+	Permissions []string      `json:"permissions"`
+	Tokens      []apiTokenRow `json:"tokens"`
+}
+
+// apiTokenRow is an API token as the list shows it.
+type apiTokenRow struct {
+	store.APIToken
+	// RefusedBecause says why the token is refused although it is neither
+	// revoked nor expired itself: a token that made it is no longer live,
+	// or the account behind it is gone or deactivated. Absent otherwise.
+	RefusedBecause string `json:"refused_because,omitempty"`
+}
+
+// tokenRefusal is why the server refuses t for something other than t
+// itself, in the order auth.grantToken checks it.
+func tokenRefusal(t store.APIToken, byID map[string]store.APIToken, active map[string]bool, now time.Time) string {
+	if !active[t.CreatedByID] {
+		return "the account that created it is deactivated or deleted"
+	}
+	parent := t.ParentTokenID
+	for depth := 0; parent != ""; depth++ {
+		p, ok := byID[parent]
+		switch {
+		case depth >= auth.MaxTokenChain:
+			return "it was made by too long a chain of tokens"
+		case !ok:
+			return "the token that created it was deleted"
+		case p.Revoked:
+			return "the token that created it, " + p.Name + ", is revoked"
+		case p.ExpiresAt != nil && !p.ExpiresAt.After(now):
+			return "the token that created it, " + p.Name + ", has expired"
+		}
+		parent = p.ParentTokenID
+	}
+	return ""
 }
 
 func (s *Server) handleListAPITokens(w http.ResponseWriter, r *http.Request) {
@@ -28,7 +61,29 @@ func (s *Server) handleListAPITokens(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, listAPITokensResponse{Tokens: tokens, Permissions: auth.AllPermissions})
+	users, err := s.store.ListAllUsers(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	active := map[string]bool{}
+	for _, u := range users {
+		active[u.ID] = u.Active
+	}
+	byID := make(map[string]store.APIToken, len(tokens))
+	for _, t := range tokens {
+		byID[t.ID] = t
+	}
+	now := time.Now()
+	rows := make([]apiTokenRow, 0, len(tokens))
+	for _, t := range tokens {
+		row := apiTokenRow{APIToken: t}
+		if !t.Revoked && (t.ExpiresAt == nil || t.ExpiresAt.After(now)) {
+			row.RefusedBecause = tokenRefusal(t, byID, active, now)
+		}
+		rows = append(rows, row)
+	}
+	writeJSONResponse(w, listAPITokensResponse{Tokens: rows, Permissions: auth.AllPermissions})
 }
 
 type createAPITokenRequest struct {
@@ -258,7 +313,26 @@ func (s *Server) handleUpdateAPIToken(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, cur)
 }
 
+// tokenExists answers 404 for an ID no token has. Saying "revoked" there
+// would leave somebody who mistyped the ID of a leaked token believing it
+// no longer works.
+func (s *Server) tokenExists(w http.ResponseWriter, r *http.Request) bool {
+	t, err := s.store.GetAPIToken(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return false
+	}
+	if t == nil {
+		http.Error(w, "no such token", http.StatusNotFound)
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleRevokeAPIToken(w http.ResponseWriter, r *http.Request) {
+	if !s.tokenExists(w, r) {
+		return
+	}
 	if !s.auditIdentity(w, r, "tokens.revoke", r.PathValue("id"), nil) {
 		return
 	}
@@ -272,6 +346,9 @@ func (s *Server) handleRevokeAPIToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteAPIToken(w http.ResponseWriter, r *http.Request) {
+	if !s.tokenExists(w, r) {
+		return
+	}
 	if !s.auditIdentity(w, r, "tokens.delete", r.PathValue("id"), nil) {
 		return
 	}

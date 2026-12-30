@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mustra-dev/mustra/internal/deploy"
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/sensoroutput"
@@ -103,7 +104,17 @@ func (s *Server) handleTestCustomSensor(w http.ResponseWriter, r *http.Request) 
 	if timeout > 60 {
 		timeout = 60
 	}
-	def := proto.CustomSensorDef{Command: script, Platform: p, TimeoutSeconds: timeout}
+	// With its inputs' defaults, as periodic collection runs it.
+	if len(c.Parameters) > 0 && caps[body.AgentID] < 3 {
+		http.Error(w, "endpoint needs an agent upgrade: its agent does not support sensor inputs", 409)
+		return
+	}
+	inputs, err := deploy.Parameters(c.Parameters, nil)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	def := proto.CustomSensorDef{Inputs: inputs, Command: script, Platform: p, TimeoutSeconds: timeout}
 	if p.Language == "go" {
 		if caps[body.AgentID] < 2 {
 			http.Error(w, "endpoint needs Go sensor capability version 2", 409)

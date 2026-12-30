@@ -194,7 +194,11 @@ func TestSavingAnIdentityProviderKeepsWhatIsLeftOut(t *testing.T) {
 	save := func(more string) store.OIDCProviderRow {
 		t.Helper()
 		body := `{"id":"` + id + `","label":"Example","kind":"generic","issuer_url":"https://issuer.example.com","client_id":"c","redirect_url":"https://console.example.com/cb"` + more + `}`
-		w := callSaveUser(f.s.handleUpsertOIDCProvider, admin, "POST", "/api/admin/oidc-providers", body)
+		method, path := "POST", "/api/admin/oidc-providers"
+		if cur, _ := f.st.GetOIDCProvider(f.ctx, id); cur != nil {
+			method, path = "PUT", path+"/"+id
+		}
+		w := saveIDP(f.s, admin, method, path, id, body)
 		if w.Code >= 300 {
 			t.Fatalf("save: %d %s", w.Code, w.Body.String())
 		}

@@ -3235,6 +3235,18 @@ function localInputValue(iso) {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
+// Rebuilds a select's options and keeps what was chosen, for a list that is
+// loaded again while somebody fills in the form the select belongs to.
+function refillSelect(select, html) {
+  const had = new Set([...select.selectedOptions].map(o => o.value));
+  const gone = [...select.options].filter(o => o.dataset.gone);
+  select.innerHTML = /* safe-html: the caller escapes, as for any markup */ html;
+  gone.forEach(o => select.add(o));
+  if (select.multiple || [...select.options].some(o => had.has(o.value))) {
+    [...select.options].forEach(o => { o.selected = had.has(o.value); });
+  }
+}
+
 // Sends a change made with one click and says why when it was refused, which
 // the list redrawn afterwards does not.
 async function sendChange(url, method, body) {

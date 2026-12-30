@@ -431,15 +431,16 @@ function groupedVulns() {
       g = {
         vuln_id: v.vuln_id, severity: v.severity, summary: v.summary,
         cve_ids: v.cve_ids && v.cve_ids.length ? v.cve_ids : [v.vuln_id],
-        package_name: v.package_name, rows: [], kev: !!v.kev, ransomware: !!v.ransomware, epss: v.epss || 0,
+        package_name: v.package_name, rows: [], devices: new Set(), kev: !!v.kev, ransomware: !!v.ransomware, epss: v.epss || 0,
         sbom: false, ecosystem: "",
       };
       groups.set(v.vuln_id, g);
     }
     g.rows.push(v);
+    g.devices.add(v.agent_id);
     if (v.source === "sbom") { g.sbom = true; g.ecosystem = v.ecosystem || g.ecosystem; }
   }
-  return [...groups.values()].sort((a, b) => (b.kev - a.kev) || severityRank(b.severity) - severityRank(a.severity) || (b.epss - a.epss) || b.rows.length - a.rows.length);
+  return [...groups.values()].sort((a, b) => (b.kev - a.kev) || severityRank(b.severity) - severityRank(a.severity) || (b.epss - a.epss) || b.devices.size - a.devices.size);
 }
 
 // sbomPill labels a finding the SBOM scan found inside installed software,
@@ -478,7 +479,7 @@ function renderVulns() {
       <td>${exploitBadge(g)}</td>
       <td><div class="cve-list">${g.cve_ids.map(id => `<span class="cve-chip">${escapeHtml(id)}</span>`).join("")}</div></td>
       <td>${escapeHtml(g.package_name)}${sbomPill(g)}</td>
-      <td>${escapeHtml(g.rows.length)} device(s)</td>
+      <td data-sort="${escapeHtml(g.devices.size)}">${escapeHtml(g.devices.size)} device(s)</td>
       <td class="summary-cell">${escapeHtml(g.summary || "—")}</td>
     </tr>
   `).join("");
@@ -520,7 +521,7 @@ function openCveDrawer(group) {
   }
 
   const mostRecent = group.rows.reduce((max, r) => r.checked_at > max ? r.checked_at : max, group.rows[0].checked_at);
-  document.getElementById("cve-drawer-affected-count").textContent = String(group.rows.length);
+  document.getElementById("cve-drawer-affected-count").textContent = String(group.devices.size);
   document.getElementById("cve-drawer-affected-body").innerHTML = group.rows.map(r => `
     <tr>
       <td>${escapeHtml(r.hostname)}</td>
@@ -552,7 +553,7 @@ document.getElementById("cve-overlay").addEventListener("click", closeCveDrawer)
 
 document.getElementById("cve-deploy-now-btn").addEventListener("click", async () => {
   if (!activeCveGroup) return;
-  if (!confirm(`Deploy patches now to all ${activeCveGroup.rows.length} online device(s) affected by ${activeCveGroup.cve_ids.join(", ")}? This can take several minutes per device.`)) return;
+  if (!confirm(`Deploy patches now to every online device of the ${activeCveGroup.devices.size} affected by ${activeCveGroup.cve_ids.join(", ")}? This can take several minutes per device.`)) return;
   const status = document.getElementById("cve-action-status");
   status.textContent = "deploying…";
   try {

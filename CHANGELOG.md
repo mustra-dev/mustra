@@ -4,6 +4,37 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+Update the server first, then agents when it suits you; the item that needs agent 1.23.0 says so. An older agent keeps
+working. The database does not change.
+
+### Fixed
+- **Adding an identity provider no longer replaces one with the same ID.** The new one is refused, and the page says so. A
+  script that changes a provider by sending it to `POST /api/admin/oidc-providers` again has to use
+  `PUT /api/admin/oidc-providers/{id}`.
+- **The list of API tokens says which ones no longer work.** A token created by a token that was revoked, deleted or has
+  expired, or by an account that was deactivated or deleted, was shown as active. Revoking or deleting a token that does
+  not exist answers 404.
+- **A machine that was reimaged can be installed again.** Once its endpoint is deleted, **Install next boot** is offered
+  as for any other machine. While a managed endpoint reports the MAC address, reimaging stays the only way.
+- **A finding for a file says what happened to it.** A deleted file was reported as "was written to".
+- **A Mac that is still encrypting is no longer shown as encrypted.** FileVault read 100% while the encryption was
+  running. Needs agent 1.23.0.
+- **A custom sensor with inputs says "unsupported" on agents that are too old for it,** not "never reported". Running it
+  on a test endpoint uses the default values of its inputs, as collection does; the script used to run without them.
+- **Mistyped sensor inputs are pointed out.** With invalid JSON in **Reusable sensor inputs**, Save and Cancel did
+  nothing.
+- **Forms on Access, Integrity and Hunt keep what you were editing** when another entry in the list is deleted. The module,
+  watchlist or groups could jump back unnoticed, and an indicator being edited was closed.
+- **Buttons that change something say why it was refused.** On Settings, Access, Integrity, Hunt, Interact and the
+  endpoint list, a refused change such as deleting a user looked as if it had worked.
+- **The counts at the top of Access cover everything.** They followed the filter of the list below, so
+  "Waiting on a decision" showed 0 while you looked at approved requests.
+- **Vulnerabilities count endpoints, not packages.** One endpoint with three affected packages was shown as three devices,
+  also in the question before patches are deployed.
+- **The audit log says when it shows only the newest 300 events,** and an error while loading it is shown as one.
+
 ## 1.28.0 — 2026-12-30
 
 Server 1.28.0 and agents 1.22.0. Update the server first, then agents when it suits you; each item says what needs agent

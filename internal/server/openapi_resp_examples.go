@@ -5548,7 +5548,8 @@ var respExamples = map[string]string{
 			}
 		],
 		"me": "jdoe",
-		"pending": 0
+		"pending": 0,
+		"open": 1
 	}`,
 	"POST /api/jump/grants/{id}/decide": `{"id": "jg-7c1e5a9f3b2d48e6a0c4b8d2f6e1a3c5", "minutes": 30, "state": "approved"}`,
 	"POST /api/jump/grants/{id}/revoke": `{"id": "jg-7c1e5a9f3b2d48e6a0c4b8d2f6e1a3c5", "state": "revoked"}`,

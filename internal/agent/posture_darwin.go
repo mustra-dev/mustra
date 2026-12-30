@@ -5,7 +5,6 @@ package agent
 import (
 	"context"
 	"os/exec"
-	"strings"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -25,16 +24,9 @@ func collectPosturePlatform(ctx context.Context) proto.SecurityPosture {
 		p.Errors = append(p.Errors, "firewall: "+err.Error())
 	}
 	if out, err := exec.CommandContext(cctx, "fdesetup", "status").CombinedOutput(); err == nil {
-		on := strings.Contains(string(out), "FileVault is On")
-		p.OSVolumeEncrypted = on
-		status := "FullyDecrypted"
-		if on {
-			status = "FullyEncrypted"
-		}
-		if strings.Contains(string(out), "Encryption in progress") {
-			status = "EncryptionInProgress"
-		}
-		p.Volumes = []proto.VolumeEncryption{{Mount: "/", Type: "os", Status: status, ProtectionOn: on, Method: "FileVault", Percent: map[bool]int{true: 100, false: 0}[on]}}
+		vol := fileVaultVolume(string(out))
+		p.OSVolumeEncrypted = vol.ProtectionOn && vol.Status == "FullyEncrypted"
+		p.Volumes = []proto.VolumeEncryption{vol}
 	} else {
 		p.Errors = append(p.Errors, "filevault: "+err.Error())
 	}

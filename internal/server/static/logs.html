@@ -130,15 +130,20 @@ document.getElementById("refresh").addEventListener("click", load);
 ["f-action", "f-actor"].forEach(id =>
   document.getElementById(id).addEventListener("keydown", e => { if (e.key === "Enter") load(); }));
 
+const SHOWN = 300; // the newest that match; the filters reach older ones
 async function load() {
-  const q = new URLSearchParams();
+  const q = new URLSearchParams({ limit: SHOWN });
   const a = document.getElementById("f-action").value.trim();
   const w = document.getElementById("f-actor").value.trim();
   if (a) q.set("action", a);
   if (w) q.set("actor", w);
   const resp = await fetch("/api/audit?" + q);
   if (resp.status === 401) { window.location.href = "/login"; return; }
-  if (!resp.ok) return;
+  if (!resp.ok) {
+    document.getElementById("audit-status").textContent = "";
+    document.getElementById("audit-body").innerHTML = `<tr><td class="empty" colspan="6">could not load the audit log: ${escapeHtml((await resp.text()).trim())}</td></tr>`;
+    return;
+  }
   const d = await resp.json();
   const events = d.events || [];
 
@@ -154,9 +159,10 @@ async function load() {
   ].map(t => `<div class="stat-tile"><div class="stat-tile-label">${escapeHtml(t.label)}</div>
       <div class="stat-tile-value ${escapeHtml(t.cls || "")}"${sx(`font-size:${String(t.value).length > 8 ? "16px" : ""}`)}>${escapeHtml(String(t.value))}</div></div>`).join("");
 
-  document.getElementById("audit-status").textContent = `${events.length} event(s)`;
+  document.getElementById("audit-status").textContent = events.length < SHOWN ? `${events.length} event(s)`
+    : `the newest ${SHOWN} ${a || w ? "that match" : "events"}; narrow the filter to reach older ones`;
   document.getElementById("audit-body").innerHTML = events.length === 0
-    ? '<tr><td class="empty" colspan="6">no events recorded yet</td></tr>'
+    ? '<tr><td class="empty" colspan="6">' + (a || w ? "no event matches the filter" : "no events recorded yet") + '</td></tr>'
     : events.map(e => `
       <tr>
         <td data-sort="${escapeHtml(e.at || "")}">${fmtAgo(e.at)}</td>
