@@ -151,3 +151,21 @@ func TestInflightOwnerHoldsTwice(t *testing.T) {
 		t.Fatal("not free after both releases")
 	}
 }
+
+// An enforce step whose policy could not be judged at all was a success.
+func TestPlaybookEnforceStepNobodyCouldJudge(t *testing.T) {
+	for _, c := range []struct {
+		sum  enforceRunSummary
+		want string
+	}{
+		{enforceRunSummary{Endpoints: 1, Unknown: 2}, "failed"},
+		{enforceRunSummary{Endpoints: 1, Unknown: 1, Compliant: 1}, "succeeded"}, // a setting for another platform
+		{enforceRunSummary{Endpoints: 1, Drifted: 1}, "succeeded"},               // report mode
+		{enforceRunSummary{Endpoints: 1, Failed: 1, Compliant: 1}, "failed"},
+		{enforceRunSummary{Endpoints: 1, Unreached: 1}, "failed"},
+	} {
+		if got := enforceStepStatus(c.sum); got != c.want {
+			t.Errorf("%+v: %s, want %s", c.sum, got, c.want)
+		}
+	}
+}

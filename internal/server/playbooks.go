@@ -708,10 +708,18 @@ func (s *Server) stepEnforce(ctx context.Context, step playbookStep,
 	}
 	detail := fmt.Sprintf("compliant %d, remediated %d, drifted %d, failed %d, unknown %d",
 		summary.Compliant, summary.Remediated, summary.Drifted, summary.Failed, summary.Unknown)
-	if summary.Failed > 0 || summary.Unreached > 0 {
-		return "failed", detail
+	return enforceStepStatus(summary), detail
+}
+
+// enforceStepStatus is how one endpoint's enforce step went. A setting nobody
+// could judge is no failure by itself (it may be for another platform), but
+// when that is all there is, nothing was enforced or even looked at.
+func enforceStepStatus(sum enforceRunSummary) string {
+	judged := sum.Compliant + sum.Remediated + sum.Drifted
+	if sum.Failed > 0 || sum.Unreached > 0 || sum.Unknown > 0 && judged == 0 {
+		return "failed"
 	}
-	return "succeeded", detail
+	return "succeeded"
 }
 
 // stepWait is how a playbook survives a reboot.
