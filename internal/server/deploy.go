@@ -1481,6 +1481,25 @@ if [ "$goos" = "darwin" ]; then
   echo "        $INSTALL_DIR/mustra-agent"
   echo ""
 fi
+
+# Running is not connected. The agent keeps trying while it cannot reach the
+# control plane, so it passes the checks above, and an install that never
+# shows up in the console used to end like a good one. It removes the token
+# once the control plane has accepted it.
+if [ -n "$ENROLL_TOKEN" ]; then
+  waited=0
+  while [ -e "$DATA_DIR/enroll.token" ] && [ "$waited" -lt 20 ]; do sleep 1; waited=$((waited + 1)); done
+  if [ -e "$DATA_DIR/enroll.token" ]; then
+    echo "" >&2
+    echo "WARNING: the agent is running but has not connected to $NATS_URL, so this endpoint is not in the console yet." >&2
+    echo "It keeps trying. Check that this machine can reach that address. Its last log lines:" >&2
+    if [ -d /run/systemd/system ]; then
+      journalctl -u mustra-agent -n 5 --no-pager -o cat >&2 2>/dev/null || true
+    else
+      tail -n 5 /var/log/mustra-agent.log >&2 2>/dev/null || true
+    fi
+  fi
+fi
 `
 
 const installPs1Script = `# mustra agent installer (Windows). Run from an elevated PowerShell.
@@ -1950,4 +1969,13 @@ Write-Host "mustra removed. The endpoint will stop reporting to the console."
 Set-ItemProperty -Path $Uninstall -Name UninstallString -Value ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $UninstallScript + '"')
 
 Write-Host "Mustra Self Service added to the Start Menu and Desktop."
+
+# Running is not connected: see the end of the shell installer.
+if ($EnrollToken) {
+  for ($i = 0; $i -lt 20 -and (Test-Path "$DataDir\enroll.token"); $i++) { Start-Sleep -Seconds 1 }
+  if (Test-Path "$DataDir\enroll.token") {
+    Write-Warning "the agent is running but has not connected to $NatsUrl, so this endpoint is not in the console yet. It keeps trying. Check that this machine can reach that address. Its last log lines:"
+    Get-Content "$DataDir\agent.log" -Tail 5 -ErrorAction SilentlyContinue | Write-Host
+  }
+}
 `
