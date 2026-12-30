@@ -492,12 +492,16 @@ async function acknowledge(ids) {
 async function computerGroups() {
   if (groupsCache) return groupsCache;
   const resp = await fetch("/api/groups");
-  groupsCache = resp.ok ? ((await resp.json()).groups || []) : [];
+  if (!resp.ok) throw new Error((await resp.text()).trim());
+  groupsCache = (await resp.json()).groups || [];
   return groupsCache;
 }
 
 async function suppressDialog(metric) {
-  const groups = await computerGroups();
+  // Without the groups the only choice left would be every endpoint.
+  let groups;
+  try { groups = await computerGroups(); }
+  catch (e) { showToast("Could not load the computer groups: " + e.message, "error"); return; }
   const metrics = data ? data.metrics : [];
   openModal("Suppress anomalies", `
     <p class="hint">Keeps this metric's anomalies on the group's endpoints out of the ranked list. They are still recorded. Choose a group whose endpoints you all manage.</p>

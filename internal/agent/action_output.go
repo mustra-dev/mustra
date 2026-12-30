@@ -39,7 +39,7 @@ func (w *actionOutput) flush() {
 			}
 		}
 	} else if len(w.line) > 0 && w.used < 10_000_000 {
-		w.emit(string(w.line))
+		w.emit(consoleText(w.line))
 		w.used += len(w.line) + 256
 		if w.used >= 10_000_000 {
 			w.emit("[Output truncated after 10 MB]")

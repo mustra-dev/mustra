@@ -76,13 +76,54 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, agentID, c.Path, c.Kind, c.What, c.Was, c.
 	return true, nil
 }
 
-func (s *Store) ListIntegrityChanges(ctx context.Context, limit int) ([]IntegrityChange, error) {
-	rows, err := s.pool.Query(ctx, `
-SELECT c.id, c.agent_id, coalesce(a.hostname, ''), c.path, c.kind, c.what,
-       c.was, c.now_value, c.expected, c.because, c.labels, c.detected_at, c.acknowledged_at, c.acknowledged_by
+// IntegrityFilter narrows a list of changes; the zero value matches all.
+type IntegrityFilter struct {
+	Unexpected bool   // leave out changes a deployment or label explains
+	Open       bool   // only unexpected changes nobody has acknowledged
+	Search     string // part of a path, hostname or label, in any case
+}
+
+const integrityFrom = `
 FROM integrity_changes c
 LEFT JOIN agents a ON a.agent_id = c.agent_id
-ORDER BY c.detected_at DESC LIMIT $1`, limit)
+WHERE (NOT $1 OR NOT c.expected)
+  AND (NOT $2 OR (NOT c.expected AND c.acknowledged_at IS NULL))
+  AND ($3 = '' OR c.path ILIKE '%' || $3 || '%' OR a.hostname ILIKE '%' || $3 || '%'
+    OR EXISTS (SELECT 1 FROM unnest(c.labels) l WHERE l ILIKE '%' || $3 || '%'))`
+
+// IntegrityCounts says how much a capped list of changes leaves out.
+type IntegrityCounts struct {
+	Total, Unexpected, Matching int
+}
+
+// CountIntegrityChanges counts every recorded change, and those f matches.
+func (s *Store) CountIntegrityChanges(ctx context.Context, f IntegrityFilter) (IntegrityCounts, error) {
+	var n IntegrityCounts
+	if err := s.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE NOT expected) FROM integrity_changes`).
+		Scan(&n.Total, &n.Unexpected); err != nil {
+		return n, fmt.Errorf("count integrity changes: %w", err)
+	}
+	if f == (IntegrityFilter{}) {
+		n.Matching = n.Total
+		return n, nil
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*)`+integrityFrom, f.Unexpected, f.Open, escapeLike(f.Search)).Scan(&n.Matching); err != nil {
+		return n, fmt.Errorf("count matching integrity changes: %w", err)
+	}
+	return n, nil
+}
+
+func (s *Store) ListIntegrityChanges(ctx context.Context, limit int) ([]IntegrityChange, error) {
+	return s.FilterIntegrityChanges(ctx, IntegrityFilter{}, limit)
+}
+
+// FilterIntegrityChanges lists the newest changes f matches.
+func (s *Store) FilterIntegrityChanges(ctx context.Context, f IntegrityFilter, limit int) ([]IntegrityChange, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT c.id, c.agent_id, coalesce(a.hostname, ''), c.path, c.kind, c.what,
+       c.was, c.now_value, c.expected, c.because, c.labels, c.detected_at, c.acknowledged_at, c.acknowledged_by`+
+		integrityFrom+`
+ORDER BY c.detected_at DESC, c.id DESC LIMIT $4`, f.Unexpected, f.Open, escapeLike(f.Search), limit)
 	if err != nil {
 		return nil, fmt.Errorf("list integrity changes: %w", err)
 	}

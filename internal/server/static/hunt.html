@@ -693,26 +693,33 @@ async function load() {
     fetch("/api/hunt/iocs"), fetch("/api/hunt/findings"),
   ]);
   if (iocResp.ok) iocs = (await iocResp.json()).iocs || [];
-  let outstanding = 0;
   if (findResp.ok) {
     const d = await findResp.json();
     findings = d.findings || [];
     findingsLoaded = true;
-    outstanding = d.outstanding || 0;
+    findingCounts = { outstanding: d.outstanding || 0, total: d.total || 0, endpoints: d.endpoints || 0 };
   }
-  renderTiles(outstanding);
+  renderTiles();
   renderIOCs();
   renderFindings();
 }
 
-function renderTiles(outstanding) {
+// findingCounts are the server's, over every finding: the list is capped.
+let findingCounts = { outstanding: 0, total: 0, endpoints: 0 };
+
+// listedOf says how many rows a capped findings list left out.
+function listedOf(listed, total, text) {
+  return total > listed ? `${text}; the first ${listed} are listed, open ones first` : text;
+}
+
+function renderTiles() {
   const enabled = iocs.filter(i => i.enabled).length;
-  const hosts = new Set(findings.filter(f => !f.acknowledged).map(f => f.agent_id)).size;
+  const { outstanding, total, endpoints: hosts } = findingCounts;
   document.getElementById("hunt-tiles").innerHTML = [
     { label: "Indicators watched", value: enabled, cls: "" },
     { label: "Outstanding findings", value: outstanding, cls: outstanding > 0 ? "bad" : "ok" },
     { label: "Endpoints affected", value: hosts, cls: hosts > 0 ? "bad" : "ok" },
-    { label: "Total sightings", value: findings.length, cls: "" },
+    { label: "Total sightings", value: total, cls: "" },
   ].map(t => `
     <div class="stat-tile">
       <div class="stat-tile-label">${escapeHtml(t.label)}</div>
@@ -760,7 +767,7 @@ function sevPill(sev) {
 function renderFindings() {
   const body = document.getElementById("findings-body");
   document.getElementById("findings-status").textContent =
-    findings.length ? `${findings.length} sighting(s)` : "";
+    findings.length ? listedOf(findings.length, findingCounts.total, `${findingCounts.total} sighting(s)`) : "";
   body.innerHTML = findings.length === 0
     ? '<tr><td class="empty" colspan="6">nothing found. That means none of the watched indicators appear in the sensor data mustra holds — read it with the scope above in mind.</td></tr>'
     : findings.map(f => `
@@ -980,17 +987,20 @@ document.getElementById("s-test").addEventListener("click", async () => {
 async function loadSignalFindings() {
   const resp = await fetch("/api/hunt/signal-findings");
   if (!resp.ok) return;
-  sigFindings = (await resp.json()).findings || [];
+  const d = await resp.json();
+  sigFindings = d.findings || [];
+  sigCounts = { outstanding: d.outstanding || 0, total: d.total || 0 };
   renderSignalFindings();
 }
 
 // sigFindings is the last list loaded, so the quarantine list can redraw
 // the rows' quarantine column without fetching it again.
 let sigFindings = null;
+let sigCounts = { outstanding: 0, total: 0 };
 function renderSignalFindings() {
   const list = sigFindings || [];
-  const open = list.filter(f => !f.acknowledged).length;
-  document.getElementById("sigf-status").textContent = list.length ? `${open} open of ${list.length}` : "";
+  document.getElementById("sigf-status").textContent = list.length
+    ? listedOf(list.length, sigCounts.total, `${sigCounts.outstanding} open of ${sigCounts.total}`) : "";
   const body = document.getElementById("sigf-body");
   if (!list.length) { body.innerHTML = '<tr><td class="empty" colspan="8">No signal has fired. Signals are evaluated as events arrive; write one under Signals.</td></tr>'; return; }
   body.innerHTML = list.map(f => `<tr class="${f.acknowledged ? "muted" : ""}">
@@ -1770,7 +1780,8 @@ async function loadRuleFindings() {
   if (!resp.ok) { body.innerHTML = '<tr><td class="empty" colspan="7">couldn\'t load rule findings</td></tr>'; return; }
   const d = await resp.json();
   const list = d.findings || [];
-  document.getElementById("rulef-status").textContent = list.length ? `${d.outstanding || 0} open of ${list.length}` : "";
+  document.getElementById("rulef-status").textContent = list.length
+    ? listedOf(list.length, d.total || 0, `${d.outstanding || 0} open of ${d.total || 0}`) : "";
   if (!list.length) { body.innerHTML = '<tr><td class="empty" colspan="7">No YARA or Sigma rule has matched. Import rules under Rules.</td></tr>'; return; }
   body.innerHTML = list.map(f => {
     const det = f.detail || {};

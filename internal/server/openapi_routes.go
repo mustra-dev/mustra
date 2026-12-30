@@ -634,7 +634,7 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/admin/integrations/{id}/test": {NoBody: true, Resp: testIntegrationResponse{}, Errors: []int{404, 422, 500}},
 
 	// integrity
-	"GET /api/integrity":                     {Resp: integrityResponse{}, Errors: []int{500}},
+	"GET /api/integrity":                     {Query: []queryParam{{Name: "unexpected", Desc: "true to leave out changes a deployment or label explains"}, {Name: "open", Desc: "true for unexpected changes nobody has acknowledged"}, {Name: "q", Desc: "only changes whose path, endpoint or a label contains this, in any case"}}, Resp: integrityResponse{}, Errors: []int{500}},
 	"POST /api/integrity/changes/{id}/ack":   {NoBody: true, Resp: ackIntegrityChangeResponse{}, Errors: []int{400, 500}},
 	"GET /api/integrity/labels":              {Resp: listIntegrityLabelsResponse{}, Errors: []int{500}},
 	"POST /api/integrity/labels":             {Required: []string{"name"}, Body: store.IntegrityLabel{}, Resp: store.IntegrityLabel{}, Errors: []int{400, 404, 500}},

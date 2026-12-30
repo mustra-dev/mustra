@@ -89,6 +89,8 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Windows
 
+- [ ] AppLocker rules that come from Group Policy are not reported (the sensor reads the local policy), and the firewall Enforce policy checks the machine's own setting while the sensor reports the one in effect. Decide what an Enforce policy should do when Group Policy overrides it.
+- [ ] Look at package script output and the directory sensor on a real Windows in a language other than English, and at group names on a Mac bound to Active Directory; they are tested against documented output only.
 - [x] Sign the Windows agent. The release pipeline signs the agent and tray with Authenticode once a certificate is configured (docs/SIGNING.md).
 - [ ] Obtain a publicly trusted code-signing certificate (in an HSM-backed service with a PKCS#11 library, or as a `.pfx`), add it to the `release` environment, and set `MUSTRA_SIGN_REQUIRED=1` (docs/SIGNING.md).
 - [ ] Support Microsoft Trusted Signing in `tools/signing/sign.sh` (through `jsign`'s `TRUSTEDSIGNING` store); osslsigncode cannot use it.

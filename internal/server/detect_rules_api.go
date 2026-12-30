@@ -834,24 +834,29 @@ func resolveRuleSave(s *Server, _ *http.Request, body []byte) (endpointAction, e
 
 // listRuleFindingsResponse is what GET /api/hunt/rule-findings answers.
 type listRuleFindingsResponse struct {
-	Findings    []store.RuleFinding `json:"findings"`
-	Outstanding int                 `json:"outstanding"`
+	Findings []store.RuleFinding `json:"findings"`
+	// Outstanding counts every finding not acknowledged, listed or not; of
+	// one rule when rule_id is given.
+	Outstanding int `json:"outstanding"`
+	// Total counts every finding recorded, listed or not; of one rule when
+	// rule_id is given.
+	Total int `json:"total"`
 }
 
 func (s *Server) handleListRuleFindings(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	list, err := s.store.ListRuleFindings(r.Context(), r.URL.Query().Get("rule_id"), limit)
+	ruleID := r.URL.Query().Get("rule_id")
+	list, err := s.store.ListRuleFindings(r.Context(), ruleID, limit)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	open := 0
-	for _, f := range list {
-		if !f.Acknowledged {
-			open++
-		}
+	n, err := s.store.CountRuleFindings(r.Context(), ruleID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-	writeJSONResponse(w, listRuleFindingsResponse{Findings: list, Outstanding: open})
+	writeJSONResponse(w, listRuleFindingsResponse{Findings: list, Outstanding: n.Outstanding, Total: n.Total})
 }
 
 // ackRuleFindingRequest is the body of POST /api/hunt/rule-findings/{id}/ack.

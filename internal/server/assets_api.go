@@ -204,6 +204,9 @@ func (s *Server) handleAgentAttributes(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, a.Label+": "+err.Error(), http.StatusBadRequest)
 			return
 		}
+	}
+	// Only once all of it is valid, so that a refusal changes nothing.
+	for id, value := range body {
 		if err := s.store.SetAssetAttributeValue(r.Context(), agentID, id, value, who); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

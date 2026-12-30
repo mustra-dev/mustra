@@ -256,12 +256,12 @@ func runReload(ctx context.Context, cmdline string) (string, error) {
 	defer cancel()
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(cctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", cmdline)
+		cmd = exec.CommandContext(cctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", psWithUTF8(cmdline))
 	} else {
 		cmd = exec.CommandContext(cctx, "/bin/sh", "-c", cmdline)
 	}
 	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return consoleText(out), err
 }
 
 func copyFile(src, dst string, st fs.FileInfo) error {

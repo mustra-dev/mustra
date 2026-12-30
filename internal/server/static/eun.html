@@ -406,7 +406,7 @@ async function load() {
   body.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", () => {
     const row = b.closest("tr"), id = b.dataset.del;
     undoable({ text: "Message deleted", hide: () => row.classList.add("is-undoable"), restore: () => row.classList.remove("is-undoable"),
-      commit: async () => { await fetch(`/api/eun/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: true }); reset(); load(); } });
+      commit: async () => { await deleteNow(`/api/eun/${encodeURIComponent(id)}`); if (editingID === id) reset(); load(); } });
   }));
   document.getElementById("s-message").innerHTML = messages.map(m =>
     `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} — ${escapeHtml(m.title)}</option>`).join("");
@@ -492,8 +492,8 @@ document.getElementById("e-save").addEventListener("click", async () => {
     body: JSON.stringify(body),
   });
   if (!resp.ok) { status.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
+  reset(); // clears the status too
   status.innerHTML = '<span class="u-c-ok">saved</span>';
-  reset();
   load();
 });
 

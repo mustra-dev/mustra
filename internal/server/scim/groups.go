@@ -75,8 +75,7 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		err = s.store.MarkGroupSCIMManaged(r.Context(), g.ID)
 	}
 	if err != nil {
-		s.logger.Error("scim create group failed", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.writeSaveError(w, "scim create group failed", err)
 		return
 	}
 	var initial []string
@@ -119,8 +118,7 @@ func (s *Server) handleReplaceGroup(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	g, err := s.store.RenameGroup(r.Context(), id, req.DisplayName)
 	if err != nil {
-		s.logger.Error("scim replace group failed", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.writeSaveError(w, "scim replace group failed", err)
 		return
 	}
 	if g == nil {
@@ -191,8 +189,7 @@ func (s *Server) handlePatchGroup(w http.ResponseWriter, r *http.Request) {
 		case op.Path == "displayName" && op.Op != "remove":
 			if name, ok := op.Value.(string); ok {
 				if _, err := s.store.RenameGroup(r.Context(), id, name); err != nil {
-					s.logger.Error("scim rename group failed", "error", err)
-					writeError(w, http.StatusInternalServerError, "internal error")
+					s.writeSaveError(w, "scim rename group failed", err)
 					return
 				}
 			}

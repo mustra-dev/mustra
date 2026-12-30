@@ -18,7 +18,7 @@ An indicator is one thing known to be bad: a file hash, a file name, a process n
 3. Choose **Save indicator**.
 4. Choose **Hunt now** to check every endpoint. Process names are also matched the moment a process starts.
 
-Matches appear under **Findings**. mustra never kills a matching process by itself; that is your decision, from the endpoint's page.
+Matches appear under **Findings**. mustra never kills a matching process by itself; that is your decision, from the endpoint's page. The figures at the top count every finding; the list shows the first 500, open ones first, and says so when there are more.
 
 ## Write a signal
 

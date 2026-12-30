@@ -129,6 +129,37 @@ RETURNING (xmax = 0) AS inserted`
 	return inserted, nil
 }
 
+// FindingCounts says how much a capped list of findings leaves out.
+type FindingCounts struct {
+	Total       int // findings recorded
+	Outstanding int // of those, not acknowledged
+	Endpoints   int // endpoints with an outstanding one
+}
+
+const findingCounts = `SELECT count(*), count(*) FILTER (WHERE NOT acknowledged),
+       count(DISTINCT agent_id) FILTER (WHERE NOT acknowledged) FROM `
+
+func (s *Store) CountIOCFindings(ctx context.Context) (FindingCounts, error) {
+	return s.countFindings(ctx, findingCounts+`ioc_findings`)
+}
+
+func (s *Store) CountSignalFindings(ctx context.Context) (FindingCounts, error) {
+	return s.countFindings(ctx, findingCounts+`signal_findings`)
+}
+
+// CountRuleFindings counts one rule's findings, or all with no ruleID.
+func (s *Store) CountRuleFindings(ctx context.Context, ruleID string) (FindingCounts, error) {
+	return s.countFindings(ctx, findingCounts+`rule_findings WHERE ($1 = '' OR rule_id = $1)`, ruleID)
+}
+
+func (s *Store) countFindings(ctx context.Context, q string, args ...any) (FindingCounts, error) {
+	var n FindingCounts
+	if err := s.pool.QueryRow(ctx, q, args...).Scan(&n.Total, &n.Outstanding, &n.Endpoints); err != nil {
+		return n, fmt.Errorf("count findings: %w", err)
+	}
+	return n, nil
+}
+
 func (s *Store) ListIOCFindings(ctx context.Context, limit int) ([]IOCFinding, error) {
 	if limit <= 0 {
 		limit = 500

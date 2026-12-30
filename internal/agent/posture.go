@@ -82,3 +82,85 @@ func fileVaultVolume(out string) proto.VolumeEncryption {
 	}
 	return v
 }
+
+// postureScript is the Windows probe. Each part is its own try/catch so one
+// missing module (BitLocker on a Home edition, say) does not blank the
+// others.
+//
+// The firewall is read from the active store, what Windows applies once
+// Group Policy is merged in. Without a store the cmdlet answers with the
+// machine's own settings, which a policy overrides without changing them.
+const postureScript = `
+$ErrorActionPreference = 'Stop'
+$out = [ordered]@{ errors = @() }
+try {
+  $profiles = Get-NetFirewallProfile -PolicyStore ActiveStore | ForEach-Object { [ordered]@{ name = $_.Name; enabled = [bool]$_.Enabled; default_inbound = "$($_.DefaultInboundAction)"; default_outbound = "$($_.DefaultOutboundAction)"; log_blocked = [bool]$_.LogBlocked } }
+  $out.firewall_profiles = @($profiles)
+} catch { $out.errors += "firewall: $($_.Exception.Message)" }
+try {
+  $vols = Get-BitLockerVolume | ForEach-Object {
+    $rp = @($_.KeyProtector | Where-Object KeyProtectorType -eq 'RecoveryPassword')
+    [ordered]@{
+      mount = $_.MountPoint; type = "$($_.VolumeType)"; status = "$($_.VolumeStatus)"; protection_on = ("$($_.ProtectionStatus)" -eq 'On')
+      method = "$($_.EncryptionMethod)"; percent = [int]$_.EncryptionPercentage
+      protectors = @($_.KeyProtector | ForEach-Object { "$($_.KeyProtectorType)" })
+      recovery_key_ids = @($rp | ForEach-Object { "$($_.KeyProtectorId)" })
+      recovery_keys = @($rp | Where-Object { $_.RecoveryPassword } | ForEach-Object { [ordered]@{ key_id = "$($_.KeyProtectorId)"; password = "$($_.RecoveryPassword)" } })
+    }
+  }
+  $out.volumes = @($vols)
+} catch { $out.errors += "bitlocker: $($_.Exception.Message)" }
+try {
+  $st = Get-MpComputerStatus
+  $pref = Get-MpPreference
+  $age = -1
+  if ($st.AntivirusSignatureLastUpdated) { $age = [int]((Get-Date) - $st.AntivirusSignatureLastUpdated).TotalHours }
+  $out.defender = [ordered]@{
+    service = [bool]$st.AMServiceEnabled; realtime = [bool]$st.RealTimeProtectionEnabled; signature_age_hours = $age
+    last_quick_scan = if ($st.QuickScanEndTime) { $st.QuickScanEndTime.ToString('o') } else { '' }
+    tamper = [bool]$st.IsTamperProtected; maps = [int]$pref.MAPSReporting
+  }
+} catch { $out.errors += "defender: $($_.Exception.Message)" }
+try {
+  $p = [xml](Get-AppLockerPolicy -Local -Xml)
+  $cols = @($p.AppLockerPolicy.RuleCollection | Where-Object { $_ } | ForEach-Object { [ordered]@{ type = "$($_.Type)"; mode = "$($_.EnforcementMode)"; rules = @($_.ChildNodes).Count } })
+  $svc = Get-Service AppIDSvc -ErrorAction SilentlyContinue
+  $out.applocker = [ordered]@{ collections = $cols; service_running = ($svc -and $svc.Status -eq 'Running') }
+} catch { $out.errors += "applocker: $($_.Exception.Message)" }
+try {
+  $ts = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+  $rdp = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
+  $v = (Get-ItemProperty $ts -Name Shadow -ErrorAction SilentlyContinue).Shadow; $src = 'policy'
+  if ($null -eq $v) { $v = (Get-ItemProperty $rdp -Name Shadow -ErrorAction SilentlyContinue).Shadow; $src = 'default' }
+  if ($null -eq $v) { $v = 1 }
+  $rule = @(Get-NetFirewallRule -Group '@FirewallAPI.dll,-28752' -Direction Inbound -ErrorAction SilentlyContinue | Where-Object { "$($_.Enabled)" -eq 'True' -and ($_ | Get-NetFirewallApplicationFilter).Program -like '*RdpSa.exe' })
+  $svc = Get-Service TermService -ErrorAction SilentlyContinue
+  $out.shadow = [ordered]@{ value = [int]$v; source = $src; firewall_rule = ($rule.Count -gt 0); service = [bool]($svc -and $svc.Status -eq 'Running') }
+} catch { $out.errors += "shadow: $($_.Exception.Message)" }
+$out | ConvertTo-Json -Depth 6 -Compress`
+
+// appLockerState is the engine and mode for the console. A collection that is
+// not configured and has no rules restricts nothing and does not count; one
+// that has rules is enforced, as Microsoft documents.
+func appLockerState(cols []proto.AppControlCollection, serviceRunning bool) (engine, mode string) {
+	enforced, audited := false, false
+	for _, c := range cols {
+		switch {
+		case c.Mode == "AuditOnly":
+			audited = true
+		case c.Mode == "Enabled", c.Rules > 0:
+			enforced = true
+		}
+	}
+	switch {
+	case !enforced && !audited:
+		return "none", "off"
+	case !serviceRunning:
+		return "applocker", "off"
+	case enforced && audited:
+		return "applocker", "mixed"
+	case enforced:
+		return "applocker", "enforce"
+	}
+	return "applocker", "audit"
+}

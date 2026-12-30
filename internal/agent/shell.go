@@ -107,10 +107,10 @@ func (a *Agent) runShellCommand(ctx context.Context, req proto.ShellRequest) pro
 	out, err := cmd.CombinedOutput()
 	reply := proto.ShellReply{WorkingDir: cwd}
 	if len(out) > maxShellOutput {
-		out = out[:maxShellOutput]
+		out = dropPartialRune(out[:maxShellOutput])
 		reply.Truncated = true
 	}
-	reply.Output = string(out)
+	reply.Output = consoleText(out)
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			reply.ExitCode = exitErr.ExitCode()

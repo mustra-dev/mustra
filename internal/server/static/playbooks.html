@@ -1009,7 +1009,7 @@ async function loadTriggers() {
   document.querySelectorAll("#tg-body button[data-tg]").forEach(b => b.addEventListener("click", () => {
     const row = b.closest("tr"), id = b.dataset.tg;
     undoable({ text: "Trigger deleted", hide: () => row.classList.add("is-undoable"), restore: () => row.classList.remove("is-undoable"),
-      commit: async () => { await fetch(`/api/playbook-triggers/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: true }); loadTriggers(); } });
+      commit: async () => { await deleteNow(`/api/playbook-triggers/${encodeURIComponent(id)}`); loadTriggers(); } });
   }));
   document.querySelectorAll("#tg-body button[data-tg-edit]").forEach(b => b.addEventListener("click", () =>
     editFindingTrigger(triggers.find(t => t.id === b.dataset.tgEdit))));

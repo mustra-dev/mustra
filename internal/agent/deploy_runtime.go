@@ -549,11 +549,7 @@ func (r *deployRunner) command(ctx context.Context, p proto.DeployPackagePlan, a
 		return -1, fmt.Errorf("unsupported language %s", s.Language)
 	}
 	if s.Language != "go" {
-		source := s.Source
-		if s.Language == "powershell" {
-			source = "\xef\xbb\xbf" + source + "\nif ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }\n"
-		}
-		if e := writeFresh(filename, []byte(source), 0700); e != nil {
+		if e := writeFresh(filename, []byte(deployScriptSource(s.Language, s.Source)), 0700); e != nil {
 			return -1, e
 		}
 	}

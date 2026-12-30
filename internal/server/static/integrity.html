@@ -245,20 +245,52 @@ document.addEventListener("mustra:user", () => {
   loadEvents();
   loadGroupsIM().then(() => { loadWatchlists(); loadMonitors(); loadLabels(); });
 });
-document.getElementById("only-open").addEventListener("change", render);
-document.getElementById("fim-q").addEventListener("input", render);
+document.getElementById("only-open").addEventListener("change", load);
+let fimTyping = 0;
+document.getElementById("fim-q").addEventListener("input", () => {
+  clearTimeout(fimTyping);
+  fimTyping = setTimeout(load, 250);
+});
 document.getElementById("refresh").addEventListener("click", load);
-document.getElementById("only-unexpected").addEventListener("change", render);
+document.getElementById("only-unexpected").addEventListener("change", load);
 document.getElementById("ev-refresh").addEventListener("click", loadEvents);
 document.getElementById("only-matched").addEventListener("change", loadEvents);
 
+// The server applies the filters: the list is capped, and filtering the
+// capped list here would hide an unexpected change behind newer expected ones.
+let fimLoad = 0;
 async function load() {
-  const resp = await fetch("/api/integrity");
+  const turn = ++fimLoad;
+  const filter = {
+    hideExpected: document.getElementById("only-unexpected").checked,
+    onlyOpen: document.getElementById("only-open").checked,
+    q: document.getElementById("fim-q").value.trim(),
+  };
+  const params = new URLSearchParams();
+  if (filter.hideExpected) params.set("unexpected", "true");
+  if (filter.onlyOpen) params.set("open", "true");
+  if (filter.q) params.set("q", filter.q);
+  const resp = await fetch("/api/integrity?" + params);
   if (resp.status === 401) { window.location.href = "/login"; return; }
-  if (!resp.ok) return;
-  meta = await resp.json();
+  const body = resp.ok ? await resp.json() : null;
+  if (turn !== fimLoad) return; // the filters changed while this one loaded
+  if (!body) { document.getElementById("fim-status").textContent = "couldn't load the changes; the list is not up to date"; return; }
+  meta = body;
   changes = meta.changes || [];
-  render();
+  render(filter);
+}
+
+// changesShown says how many changes the table holds, and when the cap
+// left some out.
+function changesShown(listed, matching, total) {
+  if (matching > listed) return `newest ${listed} of ${matching} matching shown, ${total} recorded; narrow the filter to see older ones`;
+  return `${listed} shown of ${total}`;
+}
+
+function noChangesText(filter, total) {
+  if (!total) return "no changes detected yet — the first snapshot from each endpoint is its baseline, so changes appear from the second interval onward (agent 0.9.0 or newer)";
+  if (filter.q || filter.onlyOpen) return "no change matches the filter";
+  return "every recorded change was expected: a deployment mustra ran or a label explains it";
 }
 
 // A file's hash is recorded in full; the table shows its first 12
@@ -269,7 +301,7 @@ function isHash(c, v) {
 function deltaText(c, v) { return isHash(c, v) ? v.slice(0, 12) + "…" : v; }
 function deltaTitle(c, v) { return isHash(c, v) ? ` title="${escapeHtml(v)}"` : ""; }
 
-function render() {
+function render(filter) {
   const mt = meta.metrics || {}, cov = meta.coverage || {};
   const mtti = mt.mean_time_to_investigate_hours == null ? "—" : (mt.mean_time_to_investigate_hours < 1 ? Math.round(mt.mean_time_to_investigate_hours * 60) + "m" : mt.mean_time_to_investigate_hours.toFixed(1) + "h");
   document.getElementById("fim-tiles").innerHTML = [
@@ -285,19 +317,11 @@ function render() {
   document.getElementById("fim-byep").innerHTML = (mt.by_endpoint || []).length
     ? mt.by_endpoint.map(e => `<tr><td><a href="/endpoint/${escapeHtml(e.agent_id)}">${escapeHtml(e.hostname || e.agent_id)}</a></td><td>${escapeHtml(e.unexpected)}</td></tr>`).join("")
     : '<tr><td class="empty" colspan="2">no unexpected change in the last 7 days</td></tr>';
-  const hideExpected = document.getElementById("only-unexpected").checked;
-  const onlyOpen = document.getElementById("only-open").checked;
-  const q = document.getElementById("fim-q").value.trim().toLowerCase();
-  const shown = changes.filter(c => (!hideExpected || !c.expected) && (!onlyOpen || (!c.acknowledged_at && !c.expected))
-    && (!q || c.path.toLowerCase().includes(q) || (c.hostname || "").toLowerCase().includes(q) || (c.labels || []).some(l => l.toLowerCase().includes(q))));
-  document.getElementById("fim-status").textContent = `${shown.length} shown of ${changes.length}`;
+  document.getElementById("fim-status").textContent = changesShown(changes.length, meta.matching || 0, meta.total || 0);
 
-  document.getElementById("fim-body").innerHTML = shown.length === 0
-    ? `<tr><td class="empty" colspan="8">${changes.length === 0
-        ? "no changes detected yet — the first snapshot from each endpoint is its baseline, so changes appear from the second interval onward (agent 0.9.0 or newer)"
-        : q || onlyOpen ? "no change matches the filter"
-        : "every recorded change was caused by a deployment mustra ran"}</td></tr>`
-    : shown.map(c => `
+  document.getElementById("fim-body").innerHTML = changes.length === 0
+    ? `<tr><td class="empty" colspan="8">${escapeHtml(noChangesText(filter, meta.total || 0))}</td></tr>`
+    : changes.map(c => `
       <tr>
         <td data-sort="${escapeHtml(c.detected_at || "")}">${fmtAgo(c.detected_at)}</td>
         <td><a href="/endpoint/${escapeHtml(c.agent_id)}">${escapeHtml(c.hostname || c.agent_id)}</a></td>
@@ -446,7 +470,7 @@ async function loadLabels() {
   document.querySelectorAll("[data-ldel]").forEach(b => b.addEventListener("click", () => {
     const l = labels.find(x => x.id === b.dataset.ldel), row = b.closest("tr");
     undoable({ text: `Label "${l.name}" deleted`, hide: () => row.classList.add("is-undoable"), restore: () => row.classList.remove("is-undoable"),
-      commit: async () => { await fetch(`/api/integrity/labels/${encodeURIComponent(l.id)}`, { method: "DELETE", keepalive: true }); loadLabels(); } });
+      commit: async () => { await deleteNow(`/api/integrity/labels/${encodeURIComponent(l.id)}`); loadLabels(); } });
   }));
 }
 function editLabel(l) {

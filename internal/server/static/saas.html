@@ -528,7 +528,12 @@ function renderSetup() {
     "# each version: pack, then upload dist/mustra-saas-monitor-<version>.crx above\n" +
     `go run ./cmd/saas-extension-pack -key saas-monitor.pem -update-url ${upd} -out dist extension/saas-monitor`;
   const pol = document.getElementById("saas-policies");
-  if (!v.policies) return;
+  if (!v.policies) {
+    // Not left as they were: a policy of the extension removed since would
+    // still be there to copy.
+    pol.innerHTML = '<p class="sub">Upload a package (or give an extension ID) and set the console\'s public URL to see the policies.</p>';
+    return;
+  }
   const blocks = [
     ["Windows: Chrome and Edge (.reg, value 100)", v.policies.windows_reg, "mustra-saas-forcelist.reg"],
     ["Linux: /etc/opt/chrome/policies/managed/mustra-saas.json (and /etc/chromium, /etc/opt/edge)", v.policies.linux_json, "mustra-saas.json"],

@@ -4,6 +4,57 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.30.0 — 2026-12-30
+
+Server 1.30.0 and agents 1.24.0. Update the server first, then agents when it suits you; an older agent keeps working.
+The database does not change.
+
+### Fixed
+- **Integrity finds unexpected changes behind newer expected ones.** The page looked only at the newest 500 changes, so
+  after a large deployment it could say that every change was expected. Its filters now search the whole history, and it
+  says when more than 500 changes match. `GET /api/integrity` takes `unexpected`, `open` and `q`.
+- **Hunt counts all findings.** Outstanding findings, endpoints affected and total sightings stopped at the 500 listed.
+  The indicator, signal and rule findings say when there are more than the list shows.
+- **An identity provider that sends a name or external ID already in use over SCIM gets a clear conflict (409),** not an
+  internal error.
+- **The Attributes tab saves only what you changed.** It sent every field, so it undid somebody else's edit made in the
+  meantime, and cleared a value that is no longer one of the field's options. A refused save now changes nothing.
+- **A refused delete is reported and the entry comes back.** Schedules, maintenance windows, deployment templates, package
+  files, messages, playbook triggers, dashboard alerts, integrity labels and exports said "deleted" either way.
+- **Deleting a schedule or a message no longer clears the form of another one you are editing,** and saving a schedule,
+  template or message shows that it was saved.
+- **A deployment template keeps its package and plan when you edit it.** Opened before the catalog had loaded, or with a
+  deleted package, it was saved for any package.
+- **Deploying a package uses the parameters you typed.** With the same package chosen on Schedules, the deployment got the
+  values of that form.
+- **Switching tabs on an endpoint's page shows the tab you chose.** A slow tab opened before could replace it.
+- **Processes offers Refresh live for an endpoint that never reported any,** and says when a live request broke off.
+- **Suppressing anomalies needs the list of computer groups.** After it failed to load once, "Every endpoint" was the only
+  choice until the page was reloaded.
+- **SaaS Experience stops showing browser policies after the extension is removed.**
+- **Endpoint links work** in Inventory & Usage on Deploy, and on pages of Client Management, Enforce and Administration.
+  They opened "not found".
+
+### Fixed on endpoints (needs agent 1.24.0)
+- **Output of Windows commands is readable in every language.** Umlauts, accents and other non-ASCII characters in the
+  output of package scripts, commands, the live shell, compliance checks and certificate reload commands arrived as
+  "�" on Windows that is not English. The same goes for the names of signed-in users. PowerShell and batch scripts of
+  packages now run with UTF-8 output; what a program still prints in the system's code page is converted.
+- **Groups on a Mac keep the spaces in their names.** "domain users" was listed as the two groups "domain" and "users".
+- **Apps on a Mac no longer miss their version.** An app whose Info.plist holds a date or binary data was listed without
+  one, so its vulnerabilities were not matched.
+- **Groups inside a Mac's admin group are listed by name,** not by GUID.
+- **Directory names with a comma are complete.** A manager or group called "Doe, John" in Active Directory was shown as
+  `Doe\`.
+- **An account whose lockout has expired is no longer shown as locked.** It stayed so until the next sign-in.
+- **The domain controller is found on Windows in every language,** and the Entra tenant is no longer filled with the next
+  line of output, or with the tenant of a user's work account on a device that is only registered.
+- **The firewall state on Windows includes Group Policy.** A firewall turned on or off by policy was reported with the
+  machine's own setting, so an endpoint can change state after the agent update. Enforce policies still check the
+  machine's own setting.
+- **AppLocker says "enforce" when only some rule collections are configured,** not "mixed", and "none" when there is no
+  policy at all.
+
 ## 1.29.0 — 2026-12-30
 
 Server 1.29.0 and agents 1.23.0. Update the server first, then agents when it suits you; the item that needs agent 1.23.0

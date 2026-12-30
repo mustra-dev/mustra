@@ -3,6 +3,7 @@ package scim
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -135,6 +136,21 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, detail string) {
 	writeJSON(w, status, scimError{Schemas: []string{schemaError}, Status: httpStatusText(status), Detail: detail})
+}
+
+// writeSaveError answers a user or group that could not be saved. A name
+// already taken is a 409 the identity provider can report as such, where a
+// 500 has it retry the same request for ever.
+func (s *Server) writeSaveError(w http.ResponseWriter, what string, err error) {
+	if errors.Is(err, store.ErrNameTaken) {
+		writeJSON(w, http.StatusConflict, scimError{
+			Schemas: []string{schemaError}, Status: httpStatusText(http.StatusConflict),
+			ScimType: "uniqueness", Detail: store.ErrNameTaken.Error(),
+		})
+		return
+	}
+	s.logger.Error(what, "error", err)
+	writeError(w, http.StatusInternalServerError, "internal error")
 }
 
 func httpStatusText(status int) string {

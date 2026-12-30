@@ -14,6 +14,9 @@ parameter names and types must stay consistent. Scripts read `MUSTRA_PARAM_name`
 environment variables. Inputs are data, not substituted executable source.
 Supported languages reuse Deploy: Shell on Linux/macOS, PowerShell or Batch on
 Windows, and bundled Python or compiled Go on all supported platforms.
+From agent 1.24.0, PowerShell and Batch scripts run with UTF-8 output, except a
+PowerShell script that starts with `param` or `using`: what that prints is
+converted from the system's code page, which has no character for some symbols.
 
 Upload files, import HTTPS sources through the server (optionally using a vault
 credential), or specify a direct HTTPS download with a pinned SHA-256. Each

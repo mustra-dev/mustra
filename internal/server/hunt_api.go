@@ -118,8 +118,14 @@ func (s *Server) handleDeleteIOC(w http.ResponseWriter, r *http.Request) {
 
 // listIOCFindingsResponse is what GET /api/hunt/findings answers.
 type listIOCFindingsResponse struct {
-	Findings    []store.IOCFinding `json:"findings"`
-	Outstanding int                `json:"outstanding"`
+	// Findings are at most 500, outstanding ones first, then newest first.
+	Findings []store.IOCFinding `json:"findings"`
+	// Outstanding counts every finding not acknowledged, listed or not.
+	Outstanding int `json:"outstanding"`
+	// Total counts every finding recorded, listed or not.
+	Total int `json:"total"`
+	// Endpoints counts the endpoints with an outstanding finding.
+	Endpoints int `json:"endpoints"`
 }
 
 func (s *Server) handleListIOCFindings(w http.ResponseWriter, r *http.Request) {
@@ -131,13 +137,14 @@ func (s *Server) handleListIOCFindings(w http.ResponseWriter, r *http.Request) {
 	if findings == nil {
 		findings = []store.IOCFinding{}
 	}
-	outstanding := 0
-	for _, f := range findings {
-		if !f.Acknowledged {
-			outstanding++
-		}
+	n, err := s.store.CountIOCFindings(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-	writeJSONResponse(w, listIOCFindingsResponse{Findings: findings, Outstanding: outstanding})
+	writeJSONResponse(w, listIOCFindingsResponse{
+		Findings: findings, Outstanding: n.Outstanding, Total: n.Total, Endpoints: n.Endpoints,
+	})
 }
 
 // ackIOCFindingRequest is the body of POST /api/hunt/findings/{id}/ack.

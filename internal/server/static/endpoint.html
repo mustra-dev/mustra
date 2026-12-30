@@ -188,7 +188,7 @@ document.addEventListener("mustra:user", (e) => {
   // The user arrives after the first paint, so a Processes tab drawn before
   // then has no kill column. Redraw it rather than leave the operator
   // wondering why the button is missing.
-  if (currentTab() === "processes") renderProcessTree(document.getElementById("ep-content"));
+  if (agent && currentTab() === "processes") renderTabContent("processes");
 });
 
 // Reported by the agent in its facts; only a file on the endpoint sets it.
@@ -732,8 +732,11 @@ function renderTabs() {
 window.addEventListener("hashchange", renderTabs);
 
 async function renderTabContent(tab) {
-  const el = document.getElementById("ep-content");
-  el.innerHTML = "loading…";
+  // Each drawing gets an element of its own, and looks things up inside it:
+  // a slow tab left before it loaded must not paint over the one now open.
+  const el = document.createElement("div");
+  el.textContent = "loading…";
+  document.getElementById("ep-content").replaceChildren(el);
   if (tab !== "processes" && procLiveStream) { procLiveStream.close(); procLiveStream = null; }
   if (tab === "overview") return renderOverview(el);
   if (tab === "risk") return renderRisk(el);
@@ -937,7 +940,7 @@ async function renderOverview(el) {
       </div>
     </section>
   `;
-  if (history.length) initDataTable(document.getElementById("ep-history"), { storageKey: "endpoint-version-history" });
+  if (history.length) initDataTable(el.querySelector("#ep-history"), { storageKey: "endpoint-version-history" });
   el.querySelectorAll("[data-intune]").forEach(b => b.addEventListener("click", async () => {
     const what = b.dataset.intune;
     if (what === "restart" && !confirm(`Ask Intune to restart ${agent.hostname} now?`)) return;
@@ -1112,9 +1115,9 @@ async function renderSensorTab(el, kind) {
   `;
 
   function draw() {
-    const q = (document.getElementById("sensor-search").value || "").toLowerCase().trim();
+    const q = (el.querySelector("#sensor-search").value || "").toLowerCase().trim();
     const shown = !q ? rows : rows.filter(r => cols.some(c => String(r[c[0]] ?? "").toLowerCase().includes(q)));
-    document.getElementById("sensor-body").innerHTML = shown.length === 0
+    el.querySelector("#sensor-body").innerHTML = shown.length === 0
       ? `<tr><td class="empty" colspan="${escapeHtml(cols.length)}">no matches</td></tr>`
       : shown.map(r => `<tr>${cols.map(c => {
           const v = r[c[0]];
@@ -1123,10 +1126,10 @@ async function renderSensorTab(el, kind) {
           }
           return `<td>${escapeHtml(String(v ?? "—"))}</td>`;
         }).join("")}</tr>`).join("");
-    const dt = initDataTable(document.querySelector("#ep-content table"), { storageKey: "endpoint-" + kind });
+    const dt = initDataTable(el.querySelector("table"), { storageKey: "endpoint-" + kind });
     if (dt) dt.refresh();
   }
-  document.getElementById("sensor-search").addEventListener("input", draw);
+  el.querySelector("#sensor-search").addEventListener("input", draw);
   draw();
 }
 
@@ -1151,7 +1154,7 @@ async function renderProcessTree(el, note) {
   try {
     const resp = await fetch(`/api/agents/${encodeURIComponent(agentId)}/sensor/processes`);
     if (resp.status === 404) {
-      el.innerHTML = '<div class="empty">This endpoint hasn\'t reported processes yet — sensors publish on their own interval after an agent registers. Try <b>Refresh live</b>.</div>';
+      paintProcessTree(el, [], { source: "This endpoint hasn't reported processes yet: sensors publish on their own interval after an agent registers." }, note);
       return;
     }
     if (!resp.ok) throw new Error(await resp.text());
@@ -1169,7 +1172,7 @@ async function renderProcessTree(el, note) {
 // Ask this one endpoint for its process list right now. Same fixed query
 // kind Interact uses — nothing arbitrary runs on the endpoint.
 async function liveProcessRefresh(el) {
-  const status = document.getElementById("proc-source");
+  const status = el.querySelector("#proc-source");
   if (status) status.textContent = "Asking the endpoint…";
   if (procLiveStream) { procLiveStream.close(); procLiveStream = null; }
   let queryID;
@@ -1216,12 +1219,18 @@ async function liveProcessRefresh(el) {
     clearTimeout(giveUp);
     stream.close();
     if (procLiveStream === stream) procLiveStream = null;
+    renderProcessTree(el, { tone: "bad", text: "The connection closed before the endpoint answered — showing the cached snapshot." });
   };
 }
 
 function paintProcessTree(el, rows, meta, note) {
   if (rows.length === 0) {
-    el.innerHTML = `<div class="empty">${escapeHtml(meta.source)} Nothing reported.</div>`;
+    el.innerHTML = `
+      <p class="stale-note" id="proc-source">${escapeHtml(meta.source)}</p>
+      ${note ? `<p class="proc-note ${escapeHtml(note.tone)}">${escapeHtml(note.text)}</p>` : ""}
+      <button id="proc-live" class="primary u-w-auto u-p-6-12 u-fs-12">Refresh live</button>
+      <div class="empty">No processes to show.</div>`;
+    el.querySelector("#proc-live").addEventListener("click", () => liveProcessRefresh(el));
     return;
   }
   const { roots, children } = buildProcessTree(rows);
@@ -1289,7 +1298,7 @@ function paintProcessTree(el, rows, meta, note) {
 
     const cols = canKill || canCollect ? 7 : 6;
     const canMem = canCollect && agent.os !== "darwin";
-    document.getElementById("proc-body").innerHTML = flat.length === 0
+    el.querySelector("#proc-body").innerHTML = flat.length === 0
       ? `<tr><td class="empty" colspan="${cols}">no matches</td></tr>`
       : flat.map(({ p, depth, kids, collapsed }) => {
           const twist = kids > 0
@@ -1320,16 +1329,16 @@ function paintProcessTree(el, rows, meta, note) {
     }));
   }
 
-  document.getElementById("proc-search").addEventListener("input", (ev) => {
+  el.querySelector("#proc-search").addEventListener("input", (ev) => {
     procFilter = ev.target.value;
     draw();
   });
-  document.getElementById("proc-expand").addEventListener("click", () => { collapsedPids.clear(); draw(); });
-  document.getElementById("proc-collapse").addEventListener("click", () => {
+  el.querySelector("#proc-expand").addEventListener("click", () => { collapsedPids.clear(); draw(); });
+  el.querySelector("#proc-collapse").addEventListener("click", () => {
     for (const pid of children.keys()) collapsedPids.add(pid);
     draw();
   });
-  document.getElementById("proc-live").addEventListener("click", () => liveProcessRefresh(el));
+  el.querySelector("#proc-live").addEventListener("click", () => liveProcessRefresh(el));
   draw();
 }
 
@@ -1571,7 +1580,7 @@ async function renderContainers(el) {
         </tr>`).join("")}</tbody>
       </table>
     </div>`;
-  initDataTable(document.getElementById("ep-containers"), { storageKey: "endpoint-containers" });
+  initDataTable(el.querySelector("#ep-containers"), { storageKey: "endpoint-containers" });
 }
 
 // This endpoint's open anomalies, each linked to its own page. The server
@@ -1607,7 +1616,7 @@ async function renderAnomalies(el) {
         </tr>`).join("")}</tbody>
       </table>
     </div>`;
-  initDataTable(document.getElementById("ep-anomalies"), { storageKey: "endpoint-anomalies" });
+  initDataTable(el.querySelector("#ep-anomalies"), { storageKey: "endpoint-anomalies" });
 }
 
 async function renderRisk(el) {
@@ -1650,7 +1659,7 @@ async function renderRisk(el) {
       </table>
     </div>
   `;
-  const dt = initDataTable(document.querySelector("#ep-content table"), { storageKey: "endpoint-risk" });
+  const dt = initDataTable(el.querySelector("table"), { storageKey: "endpoint-risk" });
   if (dt) dt.refresh();
 }
 
@@ -1726,7 +1735,7 @@ async function renderSBOM(el) {
   el.querySelectorAll("[data-sbom-export]").forEach(b => b.addEventListener("click", () => {
     window.location.href = `/api/agents/${encodeURIComponent(agentId)}/sbom/export?format=${encodeURIComponent(b.dataset.sbomExport)}`;
   }));
-  const rb = document.getElementById("sbom-rescan");
+  const rb = el.querySelector("#sbom-rescan");
   if (rb) rb.addEventListener("click", () => withButtonState(rb, async () => {
     const r = await fetch("/api/sbom/scan", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ agent_ids: [agentId] }) });
@@ -1739,7 +1748,7 @@ async function renderSBOM(el) {
     else showToast("Not started: " + ((out.not_started || [])[0] || {}).reason, "error");
   }, "Started").catch(() => {}));
   if (comps.length) {
-    const dt = initDataTable(document.getElementById("sbom-table"), { storageKey: "endpoint-sbom" });
+    const dt = initDataTable(el.querySelector("#sbom-table"), { storageKey: "endpoint-sbom" });
     if (dt) dt.refresh();
   }
 }
@@ -1783,7 +1792,7 @@ async function renderPosture(el) {
     if (!kr.ok) return;
     const kd = await kr.json();
     const keys = kd.keys || [];
-    const host = document.getElementById("ep-keys");
+    const host = el.querySelector("#ep-keys");
     if (!keys.length) { host.innerHTML = kd.escrow_available ? '<p class="stale-note">No BitLocker recovery key escrowed for this endpoint.</p>' : '<p class="stale-note">Recovery-key escrow is off: the server has no credential encryption key configured.</p>'; return; }
     host.innerHTML = `<h4 class="u-m-0-0-6 u-fs-12 u-c-text-muted u-tt-upper u-ls-005em">Escrowed BitLocker recovery keys</h4>` +
       keys.map(k => `<div class="detail-row"><span class="k">${escapeHtml(k.mount)} · ${escapeHtml(k.key_id)}</span><span class="v">escrowed ${escapeHtml(fmtAgo(k.first_escrowed))}, last confirmed ${escapeHtml(fmtAgo(k.last_seen))} ${kd.can_reveal ? `<button class="tiny" data-reveal="${escapeHtml(k.key_id)}">Reveal</button> <code data-pw="${escapeHtml(k.key_id)}"></code>` : '<span class="u-c-text-muted">(reveal needs enforce.recovery_keys)</span>'}</span></div>`).join("");
@@ -1817,7 +1826,10 @@ async function renderAttributes(el) {
   const field = a => {
     const v = values[a.id] || "";
     if (a.kind === "select") {
-      return `<select data-attr="${escapeHtml(a.id)}"><option value=""></option>${(a.options || [])
+      // A value whose option was removed since stays the value until
+      // somebody picks another.
+      const options = a.options || [], gone = v && !options.includes(v);
+      return `<select data-attr="${escapeHtml(a.id)}"><option value=""></option>${gone ? `<option value="${escapeHtml(v)}" selected>${escapeHtml(v)} (no longer an option)</option>` : ""}${options
         .map(o => `<option value="${escapeHtml(o)}" ${o === v ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}</select>`;
     }
     if (a.kind === "boolean") {
@@ -1837,13 +1849,18 @@ async function renderAttributes(el) {
     </div>
     <button class="tiny go" id="at-save">Save attributes</button>
   </div>`;
-  document.getElementById("at-save").addEventListener("click", async () => {
-    const body = {};
-    el.querySelectorAll("[data-attr]").forEach(f => { body[f.dataset.attr] = f.value; });
-    const status = document.getElementById("at-status");
+  const fields = [...el.querySelectorAll("[data-attr]")];
+  fields.forEach(f => { f.dataset.was = f.value; });
+  el.querySelector("#at-save").addEventListener("click", async () => {
+    // Only what was changed here: the rest may have been edited by somebody
+    // else since this page loaded.
+    const body = Object.fromEntries(fields.filter(f => f.value !== f.dataset.was).map(f => [f.dataset.attr, f.value]));
+    const status = el.querySelector("#at-status");
+    if (!Object.keys(body).length) { status.textContent = "nothing changed"; return; }
     status.textContent = "saving…";
     const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/attributes`,
       { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (res.ok) fields.forEach(f => { if (f.dataset.attr in body) f.dataset.was = body[f.dataset.attr]; });
     status.textContent = res.ok ? "saved" : await res.text();
   });
 }
