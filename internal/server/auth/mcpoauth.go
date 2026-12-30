@@ -54,42 +54,41 @@ func (a *Auth) currentMCPResource(ctx context.Context) string {
 	return a.mcpResource(ctx)
 }
 
-// authenticateMCPToken resolves an OAuth access token, or a nil user.
-func (a *Auth) authenticateMCPToken(ctx context.Context, token string) (*store.User, tokenGrant) {
+// authenticateMCPToken is authenticateToken for an OAuth access token.
+func (a *Auth) authenticateMCPToken(ctx context.Context, token string) (*store.User, tokenGrant, error) {
 	sec, g, err := a.store.FindMCPOAuthSecret(ctx, store.MCPSecretAccess, HashSessionToken(token))
 	if err != nil {
-		a.logger.Error("mcp token lookup failed", "error", err)
-		return nil, tokenGrant{}
+		return nil, tokenGrant{}, err
 	}
 	if sec == nil || !sec.ExpiresAt.After(time.Now()) {
-		return nil, tokenGrant{}
+		return nil, tokenGrant{}, ErrTokenNotLive
 	}
-	user, grant, ok := a.mcpGrant(ctx, g)
-	if !ok {
-		return nil, tokenGrant{}
+	user, grant, err := a.mcpGrant(ctx, g)
+	if err != nil {
+		return nil, tokenGrant{}, err
 	}
 	if err := a.store.TouchMCPOAuthGrant(ctx, g.ID); err != nil {
 		a.logger.Warn("recording mcp client use failed", "grant", g.ID, "error", err)
 	}
-	return user, grant
+	return user, grant, nil
 }
 
 // mcpGrant decides what a grant may do right now. The person is re-read on
 // every use, by the same rules as an API token's creator.
-func (a *Auth) mcpGrant(ctx context.Context, g *store.MCPOAuthGrant) (*store.User, tokenGrant, bool) {
+func (a *Auth) mcpGrant(ctx context.Context, g *store.MCPOAuthGrant) (*store.User, tokenGrant, error) {
 	resource := a.currentMCPResource(ctx)
 	if resource == "" || !g.Live(time.Now()) || g.Resource != resource {
-		return nil, tokenGrant{}, false
+		return nil, tokenGrant{}, ErrTokenNotLive
 	}
-	user, grant, ok := a.grantToken(ctx, store.APITokenCandidate{ID: g.ID, Name: g.ClientName,
+	user, grant, err := a.grantToken(ctx, store.APITokenCandidate{ID: g.ID, Name: g.ClientName,
 		Permissions: MCPScopePermissions(g.Scope), CreatedByID: g.UserID, MCPOnly: true})
-	if !ok {
-		return nil, tokenGrant{}, false
+	if err != nil {
+		return nil, tokenGrant{}, err
 	}
 	// The person's name, not the client's: the client chose its own, and
 	// this one stands in the audit log and on approval requests.
 	user.Username = "mcp:" + grant.info.CreatorUsername
-	return user, grant, true
+	return user, grant, nil
 }
 
 // mcpGrantContext is TokenContext for an OAuth grant.
@@ -101,9 +100,9 @@ func (a *Auth) mcpGrantContext(ctx context.Context, id string) (context.Context,
 	if g == nil {
 		return nil, ErrTokenNotLive
 	}
-	user, grant, ok := a.mcpGrant(ctx, g)
-	if !ok {
-		return nil, ErrTokenNotLive
+	user, grant, err := a.mcpGrant(ctx, g)
+	if err != nil {
+		return nil, err
 	}
 	return WithToken(withUser(ctx, user), grant.perms, grant.info), nil
 }

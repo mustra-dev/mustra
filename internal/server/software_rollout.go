@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -169,6 +170,9 @@ func (s *Server) checkSoftwareRollout(ctx context.Context, r *store.RingRollout,
 	// author's.
 	if pl.TokenID != "" {
 		actx, terr := s.auth.TokenContext(context.Background(), pl.TokenID)
+		if terr != nil && !errors.Is(terr, auth.ErrTokenNotLive) {
+			return scope, "", terr
+		}
 		if terr != nil {
 			return scope, "the API token that started it can no longer act: " + terr.Error(), nil
 		}
