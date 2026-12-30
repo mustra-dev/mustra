@@ -809,6 +809,12 @@ func resolveYaraScanCancel(s *Server, r *http.Request, _ []byte) (endpointAction
 	return endpointAction{Explicit: []string{sc.AgentID}, Summary: "cancel YARA scan " + sc.ID}, nil
 }
 
+// readsEndpointLogs reports whether text holds a Sigma rule about event logs.
+func readsEndpointLogs(text string) bool {
+	rules, _ := sigma.Parse(text)
+	return slices.ContainsFunc(rules, func(r *sigma.Rule) bool { return slices.Contains(r.Kinds(), sigma.KindLog) })
+}
+
 // resolveRuleSave: a YARA rule that scans on change runs unattended on
 // every endpoint that reports a file event, and a Sigma rule about event logs
 // has every endpoint send what it matches there, so saving one is checked
@@ -820,8 +826,7 @@ func resolveRuleSave(s *Server, _ *http.Request, body []byte) (endpointAction, e
 		Source       string `json:"source"` // of an update
 	}
 	_ = json.Unmarshal(body, &b)
-	rules, _ := sigma.Parse(b.Text + "\n---\n" + b.Source)
-	if slices.ContainsFunc(rules, func(r *sigma.Rule) bool { return slices.Contains(r.Kinds(), sigma.KindLog) }) {
+	if readsEndpointLogs(b.Text + "\n---\n" + b.Source) {
 		return endpointAction{Fleet: s.allAgentIDs, Summary: "Sigma rule reading endpoints' event logs"}, nil
 	}
 	if !b.ScanOnChange {

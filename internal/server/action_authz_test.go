@@ -48,6 +48,8 @@ var dispatchingRoutes = []string{
 	"DELETE /api/schedules/{id}", "POST /api/playbooks", "PUT /api/playbooks/{id}", "DELETE /api/playbooks/{id}", "POST /api/playbook-triggers", "PUT /api/playbook-triggers/{id}", "DELETE /api/playbook-triggers/{id}",
 	"POST /api/reveal/rules", "DELETE /api/reveal/rules/{id}", "POST /api/reveal/rule-sets", "PUT /api/reveal/rule-sets/{id}", "DELETE /api/reveal/rule-sets/{id}",
 	"DELETE /api/patches/list-assignments/{id}", "DELETE /api/patches/lists/{id}", "POST /api/clients/profiles", "PUT /api/clients/profiles/{id}", "DELETE /api/clients/profiles/{id}",
+	"POST /api/hunt/rules/import", "PUT /api/hunt/rules/{id}", "DELETE /api/hunt/rules/{id}", "POST /api/hunt/rule-schedules", "PUT /api/hunt/rule-schedules/{id}", "DELETE /api/hunt/rule-schedules/{id}", "POST /api/hunt/findings/{id}/ack", "POST /api/hunt/signal-findings/{id}/ack", "POST /api/hunt/rule-findings/{id}/ack", "POST /api/integrity/changes/{id}/ack",
+	"POST /api/integrity/monitors", "PUT /api/integrity/monitors/{id}", "DELETE /api/integrity/monitors/{id}", "PUT /api/watchlists/{id}", "DELETE /api/watchlists/{id}", "DELETE /api/discover/surveys/{id}", "POST /api/deploy/jobs/{job}/cancel",
 }
 
 func TestEndpointActionRoutesAreGated(t *testing.T) {

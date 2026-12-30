@@ -30,6 +30,7 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// endpoints out of reach before any work is done.
 		"POST /api/deploy/run":                                     {Module: "deploy", Resolve: explicitThen("agent_ids")},
 		"POST /api/deploy/preview":                                 {Module: "deploy", Resolve: explicitThen("agent_ids")},
+		"POST /api/deploy/jobs/{job}/cancel":                       {Resolve: over("job", (*Server).deployJobReach)},
 		"POST /api/deploy/test":                                    {Module: "deploy", Resolve: explicitThen("agent_ids")},
 		"POST /api/software/deploy":                                {Module: "deploy", Resolve: explicitThen("agent_ids")},
 		"POST /api/software-inventory/product/{key}/remove-unused": {Module: "deploy", Resolve: explicitThen()},
@@ -214,15 +215,28 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"DELETE /api/reveal/rule-sets/{id}": {Resolve: over("id", (*Server).revealSetReach)},
 		// A YARA rule saved to scan on file change runs unattended on
 		// every endpoint that reports one (resolveRuleSave).
-		"POST /api/hunt/rules/import":       {Resolve: definition(resolveRuleSave)},
-		"PUT /api/hunt/rules/{id}":          {Resolve: definition(resolveRuleSave)},
-		"POST /api/hunt/rule-schedules":     {Resolve: definition(resolveYaraScheduleSave)},
-		"PUT /api/hunt/rule-schedules/{id}": {Resolve: definition(resolveYaraScheduleSave)},
-		"POST /api/sensors/custom":          {Resolve: definition(fleetOnly)},
-		"PUT /api/sensors/custom/{id}":      {Resolve: definition(fleetOnly)},
-		"POST /api/clients/profiles":        {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
-		"PUT /api/clients/profiles/{id}":    {Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).clientProfileReach))},
-		"DELETE /api/clients/profiles/{id}": {Resolve: over("id", (*Server).clientProfileReach)},
+		"POST /api/hunt/rules/import":          {Resolve: definition(resolveRuleSave)},
+		"PUT /api/hunt/rules/{id}":             {Resolve: definition(edit(resolveRuleSave, (*Server).huntRuleReach))},
+		"DELETE /api/hunt/rules/{id}":          {Resolve: over("id", (*Server).huntRuleReach)},
+		"POST /api/hunt/rule-schedules":        {Resolve: definition(resolveYaraScheduleSave)},
+		"PUT /api/hunt/rule-schedules/{id}":    {Resolve: definition(edit(resolveYaraScheduleSave, (*Server).huntScheduleReach))},
+		"DELETE /api/hunt/rule-schedules/{id}": {Resolve: over("id", (*Server).huntScheduleReach)},
+		// Acknowledging hides a finding for everybody.
+		"POST /api/hunt/findings/{id}/ack":        {Resolve: over("id", findingReach(store.IOCFindings))},
+		"POST /api/hunt/signal-findings/{id}/ack": {Resolve: over("id", findingReach(store.SignalFindings))},
+		"POST /api/hunt/rule-findings/{id}/ack":   {Resolve: over("id", findingReach(store.RuleFindings))},
+		"POST /api/integrity/changes/{id}/ack":    {Resolve: over("id", findingReach(store.IntegrityChanges))},
+		// A monitor's watchlist is pushed to its groups' endpoints.
+		"POST /api/integrity/monitors":        {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"PUT /api/integrity/monitors/{id}":    {Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).monitorReach))},
+		"DELETE /api/integrity/monitors/{id}": {Resolve: over("id", (*Server).monitorReach)},
+		"PUT /api/watchlists/{id}":            {Resolve: over("id", (*Server).watchlistReach)},
+		"DELETE /api/watchlists/{id}":         {Resolve: over("id", (*Server).watchlistReach)},
+		"POST /api/sensors/custom":            {Resolve: definition(fleetOnly)},
+		"PUT /api/sensors/custom/{id}":        {Resolve: definition(fleetOnly)},
+		"POST /api/clients/profiles":          {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"PUT /api/clients/profiles/{id}":      {Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).clientProfileReach))},
+		"DELETE /api/clients/profiles/{id}":   {Resolve: over("id", (*Server).clientProfileReach)},
 
 		// --- device replacement -------------------------------------------
 		// Exactly one target, the new endpoint, and one approval for the
@@ -242,8 +256,9 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 
 		// A survey names its endpoints explicitly (never a group, so a
 		// deleted group cannot widen it) and runs on them unattended.
-		"POST /api/discover/surveys":     {Module: "discover", Resolve: definition(resolveNetSurveySave)},
-		"PUT /api/discover/surveys/{id}": {Module: "discover", Resolve: definition(resolveNetSurveySave)},
+		"POST /api/discover/surveys":        {Module: "discover", Resolve: definition(resolveNetSurveySave)},
+		"PUT /api/discover/surveys/{id}":    {Module: "discover", Resolve: definition(edit(resolveNetSurveySave, (*Server).surveyReach))},
+		"DELETE /api/discover/surveys/{id}": {Resolve: over("id", (*Server).surveyReach)},
 	}
 }
 

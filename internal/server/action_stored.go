@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -333,4 +334,81 @@ func (s *Server) repoAssignmentsReach(ctx context.Context, which func(store.Patc
 		}
 	}
 	return ids, nil
+}
+
+func (s *Server) huntScheduleReach(ctx context.Context, id string) ([]string, error) {
+	y, err := s.store.GetYaraSchedule(ctx, id)
+	if err != nil || y == nil {
+		return nil, err
+	}
+	return s.yaraScheduleTargets(ctx, *y)
+}
+
+// huntRuleReach: a rule that runs on endpoints by itself runs on all of
+// them, as resolveRuleSave has it.
+func (s *Server) huntRuleReach(ctx context.Context, id string) ([]string, error) {
+	rule, err := s.store.GetDetectionRule(ctx, id)
+	if err != nil || rule == nil || (!rule.ScanOnChange && !readsEndpointLogs(rule.Source)) {
+		return nil, err
+	}
+	return s.allAgentIDs(ctx)
+}
+
+// findingReach is the endpoint a finding was made on.
+func findingReach(table store.FindingTable) storedReach {
+	return func(s *Server, ctx context.Context, id string) ([]string, error) {
+		var key any = id
+		if table == store.IntegrityChanges {
+			n, err := strconv.ParseInt(id, 10, 64)
+			if err != nil {
+				return nil, nil // the handler refuses it
+			}
+			key = n
+		}
+		agentID, err := s.store.FindingAgentID(ctx, table, key)
+		if err != nil || agentID == "" {
+			return nil, err
+		}
+		return []string{agentID}, nil
+	}
+}
+
+func (s *Server) monitorReach(ctx context.Context, id string) ([]string, error) {
+	m, err := s.store.GetIntegrityMonitor(ctx, id)
+	if err != nil || m == nil {
+		return nil, err
+	}
+	return s.groupMembers(ctx, m.GroupIDs)
+}
+
+// watchlistReach is the endpoints whose monitors use a watchlist: a change to
+// it is pushed to them.
+func (s *Server) watchlistReach(ctx context.Context, id string) ([]string, error) {
+	monitors, err := s.store.ListIntegrityMonitors(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var groupIDs []string
+	for _, m := range monitors {
+		if m.WatchlistID == id {
+			groupIDs = append(groupIDs, m.GroupIDs...)
+		}
+	}
+	return s.groupMembers(ctx, groupIDs)
+}
+
+func (s *Server) surveyReach(ctx context.Context, id string) ([]string, error) {
+	n, err := s.store.GetNetworkSurvey(ctx, id)
+	if err != nil || n == nil {
+		return nil, err
+	}
+	return n.AgentIDs, nil
+}
+
+func (s *Server) deployJobReach(ctx context.Context, id string) ([]string, error) {
+	job, err := s.store.GetDeployJob(ctx, id)
+	if err != nil || job == nil {
+		return nil, err
+	}
+	return []string{job.Job.AgentID}, nil
 }
