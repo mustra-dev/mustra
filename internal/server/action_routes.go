@@ -170,7 +170,9 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// A repository list assignment points endpoints at the package
 		// repositories their scans and patch runs then install from, as
 		// root: an action on every endpoint it matches.
-		"POST /api/patches/list-assignments": {Module: "patches", Resolve: definition(resolvePatchListAssignment)},
+		"POST /api/patches/list-assignments":        {Module: "patches", Resolve: definition(resolvePatchListAssignment)},
+		"DELETE /api/patches/list-assignments/{id}": {Resolve: over("id", (*Server).repoAssignmentReach)},
+		"DELETE /api/patches/lists/{id}":            {Resolve: over("id", (*Server).repoListReach)},
 		// An application probe is a connection the endpoint makes around its
 		// patch jobs, and a failing one stops the job's restart.
 		"POST /api/patches/probes":        {Module: "patches", Resolve: definition(resolvePatchProbeSave)},
@@ -179,7 +181,7 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// A patch list (allow or block) decides what its groups' endpoints
 		// receive; one with no groups decides for every endpoint.
 		"POST /api/patch-policies":        {Module: "patches", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
-		"PUT /api/patch-policies/{id}":    {Module: "patches", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"PUT /api/patch-policies/{id}":    {Module: "patches", Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).patchPolicyReach))},
 		"DELETE /api/patch-policies/{id}": {Module: "patches", Resolve: definition(resolvePatchPolicy)},
 		"POST /api/patch-policies/import": {Module: "patches", Resolve: definition(resolvePatchPolicyImport)},
 		// Re-enabling or deleting a schedule changes what runs unattended
@@ -219,7 +221,8 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"POST /api/sensors/custom":          {Resolve: definition(fleetOnly)},
 		"PUT /api/sensors/custom/{id}":      {Resolve: definition(fleetOnly)},
 		"POST /api/clients/profiles":        {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
-		"PUT /api/clients/profiles/{id}":    {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"PUT /api/clients/profiles/{id}":    {Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).clientProfileReach))},
+		"DELETE /api/clients/profiles/{id}": {Resolve: over("id", (*Server).clientProfileReach)},
 
 		// --- device replacement -------------------------------------------
 		// Exactly one target, the new endpoint, and one approval for the

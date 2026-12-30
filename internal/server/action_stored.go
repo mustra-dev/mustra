@@ -285,3 +285,52 @@ func resolveRevealSetSave(s *Server, r *http.Request, body []byte) (endpointActi
 	}
 	return a, err
 }
+
+func (s *Server) patchPolicyReach(ctx context.Context, id string) ([]string, error) {
+	p, err := s.store.GetPatchPolicy(ctx, id)
+	if err != nil || p == nil {
+		return nil, err
+	}
+	return s.groupsReach(ctx, p.GroupIDs)
+}
+
+func (s *Server) clientProfileReach(ctx context.Context, id string) ([]string, error) {
+	p, err := s.store.GetClientProfile(ctx, id)
+	if err != nil || p == nil {
+		return nil, err
+	}
+	return s.groupsReach(ctx, p.GroupIDs)
+}
+
+func (s *Server) repoAssignmentReach(ctx context.Context, id string) ([]string, error) {
+	return s.repoAssignmentsReach(ctx, func(a store.PatchListAssignment) bool { return a.ID == id })
+}
+
+// repoListReach: deleting a repository list deletes its assignments.
+func (s *Server) repoListReach(ctx context.Context, id string) ([]string, error) {
+	return s.repoAssignmentsReach(ctx, func(a store.PatchListAssignment) bool { return a.PatchListID == id })
+}
+
+func (s *Server) repoAssignmentsReach(ctx context.Context, which func(store.PatchListAssignment) bool) ([]string, error) {
+	assignments, err := s.store.ListPatchListAssignments(ctx)
+	if err != nil {
+		return nil, err
+	}
+	agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, a := range assignments {
+		if !which(a) {
+			continue
+		}
+		target := createPatchListAssignmentRequest{TargetPlatform: a.TargetPlatform, TargetSite: a.TargetSite, TargetAgent: a.TargetAgent}
+		for _, ag := range agents {
+			if patchListAssignmentMatches(target, ag) {
+				ids = append(ids, ag.AgentID)
+			}
+		}
+	}
+	return ids, nil
+}
