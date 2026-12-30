@@ -55,6 +55,32 @@ type counted struct {
 	n      int // entries in all groups
 	dirty  bool
 	swept  time.Time
+	// inner has, for each rule of a correlation that counts itself, that
+	// count; nil for the others. It is empty when there is none.
+	inner []*counted
+}
+
+func newCounted(r *Rule, sum [sha256.Size]byte) *counted {
+	c := &counted{count: *r.Count, rule: r, sum: sum, groups: map[[16]byte]*group{}, dirty: true}
+	if slices.ContainsFunc(r.parts, func(p *Rule) bool { return p.Count != nil }) {
+		c.inner = make([]*counted, len(r.parts))
+		for i, p := range r.parts {
+			if p.Count != nil {
+				c.inner[i] = newCounted(p, sum)
+			}
+		}
+	}
+	return c
+}
+
+// each visits the count and those within it.
+func (c *counted) each(visit func(*counted)) {
+	visit(c)
+	for _, in := range c.inner {
+		if in != nil {
+			in.each(visit)
+		}
+	}
 }
 
 // group is one endpoint (all of them, for a count over the fleet) and set of
@@ -97,12 +123,12 @@ func (c *Counter) SetRules(rules map[string]*Rule) {
 			next[id] = old
 			continue
 		}
-		next[id] = &counted{count: *r.Count, rule: r, sum: sum, groups: map[[16]byte]*group{}, dirty: true}
+		next[id] = newCounted(r, sum)
 	}
 	c.rules = next
 	c.total = 0
 	for _, r := range next {
-		c.total += r.n
+		r.each(func(r *counted) { c.total += r.n })
 	}
 }
 
@@ -124,6 +150,9 @@ type Hit struct {
 
 	group *group
 	also  *Hit // in another group, by the same event
+	// inner are the hits of rules that count themselves which the same event
+	// completed on the way to this one.
+	inner []*Hit
 }
 
 // RuleTime is when a rule matched.
@@ -146,33 +175,29 @@ func (c *Counter) Add(id, endpoint string, ev Event, at time.Time, n int) *Hit {
 	if at.IsZero() {
 		at = now
 	}
-	e := entry{At: at.UnixMicro(), N: int32(min(max(n, 1), MaxCount))}
-	if r.count.Endpoints {
-		e.Key, e.N, e.V = hash64(endpoint), 1, endpoint
-	} else if r.count.Field != "" {
-		v := ev.Fields[r.count.Field]
-		if v == "" {
-			return nil
-		}
-		e.Key, e.N = hash64(strings.ToLower(v)), 1
-	} else {
-		e.Key = eventKey(ev, e.At)
+	r.dirty = true
+	return c.add(r, endpoint, ev, at.UnixMicro(), n, now)
+}
+
+func (c *Counter) add(r *counted, endpoint string, ev Event, at int64, n int, now time.Time) *Hit {
+	if r.inner != nil {
+		return c.addNested(r, endpoint, ev, at, n, now)
+	}
+	e, ok := r.entry(endpoint, ev.Fields, at, n, func() uint64 { return eventKey(ev, at) })
+	if !ok {
+		return nil
 	}
 	if r.count.Fleet && !r.count.Endpoints {
-		if e.V = endpoint; r.count.Field == "" {
-			e.Key = hash64(fmt.Sprintf("%s\x00%d", endpoint, e.Key)) // the same can happen on two at once
-		}
 		endpoint = ""
 	}
-	r.dirty = true
 	if len(r.count.Rules) > 0 {
 		return c.addTemporal(r, endpoint, ev, e, now)
 	}
 	part := 0
 	if r.count.aliases != nil {
-		part = max(slices.IndexFunc(r.rule.Parts(), func(p *Rule) bool { return p.Match(ev) }), 0)
+		part = max(slices.IndexFunc(r.rule.parts, func(p *Rule) bool { return p.Match(ev) }), 0)
 	}
-	by := r.count.values(part, ev)
+	by := r.count.values(part, ev.Fields)
 	if r.count.Endpoints {
 		endpoint = "" // one group for all of them
 	}
@@ -181,6 +206,107 @@ func (c *Counter) Add(id, endpoint string, ev Event, at time.Time, n int) *Hit {
 		hit.By = by
 	}
 	return hit
+}
+
+// entry is what the count remembers of an event with these fields, which is
+// nothing if it has no value to count.
+func (r *counted) entry(endpoint string, fields map[string]string, at int64, n int, key func() uint64) (entry, bool) {
+	e := entry{At: at, N: int32(min(max(n, 1), MaxCount))}
+	if r.count.Endpoints {
+		e.Key, e.N, e.V = hash64(endpoint), 1, endpoint
+	} else if r.count.Field != "" {
+		v := fields[r.count.Field]
+		if v == "" {
+			return e, false
+		}
+		e.Key, e.N = hash64(strings.ToLower(v)), 1
+	} else {
+		e.Key = key()
+	}
+	if r.count.Fleet && !r.count.Endpoints {
+		if e.V = endpoint; r.count.Field == "" {
+			e.Key = hash64(fmt.Sprintf("%s\x00%d", endpoint, e.Key)) // the same can happen on two at once
+		}
+	}
+	return e, true
+}
+
+// addNested adds an event to a correlation of rules some of which count
+// themselves. For each of those the event is first added to that count, and
+// what happened for this one is that the count was reached, at the time of its
+// last event and with the values its events share.
+func (c *Counter) addNested(r *counted, endpoint string, ev Event, at int64, n int, now time.Time) *Hit {
+	type target struct {
+		key [16]byte
+		at  int64
+	}
+	groups := map[target][]entry{}
+	bys := map[target][]string{}
+	var order []target
+	temporal := len(r.count.Rules) > 0
+	place := func(part int, fields map[string]string, at int64, n int, key uint64) {
+		e, ok := r.entry(endpoint, fields, at, n, func() uint64 { return key })
+		by := r.count.values(part, fields)
+		if !ok || temporal && slices.Contains(by, "") {
+			return
+		}
+		if temporal {
+			e.N, e.Part = 1, uint8(part)
+		}
+		in := endpoint
+		if r.count.Fleet || r.count.Endpoints {
+			in = ""
+		}
+		k := target{groupKey(in, by), at}
+		if _, there := groups[k]; !there {
+			order, bys[k] = append(order, k), by
+		}
+		groups[k] = append(groups[k], e)
+	}
+	raw := eventKey(ev, at)
+	var inner []*Hit
+	single := false
+	for i, p := range r.rule.parts {
+		if !p.Match(ev) {
+			continue
+		}
+		if r.inner[i] == nil {
+			// An event is counted once, however many rules it matches.
+			if temporal || !single {
+				place(i, ev.Fields, at, n, raw)
+			}
+			single = true
+			continue
+		}
+		for h := c.add(r.inner[i], endpoint, ev, at, n, now); h != nil; h = h.also {
+			inner = append(inner, h)
+			fields := map[string]string{}
+			for j, f := range r.inner[i].count.By {
+				fields[f] = h.By[j]
+			}
+			key := raw
+			if !temporal {
+				// Two counts reached by one event are two matches.
+				key = hash64(fmt.Sprintf("%d\x00%d\x00%q", raw, i, h.By))
+			}
+			place(i, fields, h.Last.UnixMicro(), 1, key)
+		}
+	}
+	var first, last *Hit
+	for _, k := range order {
+		h := c.addTo(r, k.key, now, groups[k]...)
+		if h == nil {
+			continue
+		}
+		h.By = bys[k]
+		if first == nil {
+			first, h.inner = h, inner
+		} else {
+			last.also = h
+		}
+		last = h
+	}
+	return first
 }
 
 // addTemporal adds an event once for each rule of the correlation that it
@@ -194,11 +320,11 @@ func (c *Counter) addTemporal(r *counted, endpoint string, ev Event, e entry, no
 	}
 	groups := map[[16]byte]*target{}
 	var order [][16]byte
-	for i, p := range r.rule.Parts() {
+	for i, p := range r.rule.parts {
 		if !p.Match(ev) {
 			continue
 		}
-		by := r.count.values(i, ev)
+		by := r.count.values(i, ev.Fields)
 		if slices.Contains(by, "") {
 			continue // two events that both lack a value have nothing in common
 		}
@@ -499,7 +625,14 @@ func (g *group) use(first, last int64, at []int64, parts []int, rules []string) 
 func (c *Counter) Undo(h *Hit) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	h.undo()
+}
+
+func (h *Hit) undo() {
 	for ; h != nil; h = h.also {
+		for _, in := range h.inner {
+			in.undo()
+		}
 		for i := range h.group.E {
 			if at := h.group.E[i].At; at >= h.First.UnixMicro() && at <= h.Last.UnixMicro() {
 				h.group.E[i].Used = false
@@ -527,9 +660,11 @@ func (c *Counter) bound(r *counted, keep *group, now time.Time) {
 	if c.total > c.maxTotal {
 		// The rule that holds most gives way.
 		for _, o := range c.rules {
-			if o.n > r.n {
-				r = o
-			}
+			o.each(func(o *counted) {
+				if o.n > r.n {
+					r = o
+				}
+			})
 		}
 		c.shrink(r, keep, r.n-c.maxTotal/10)
 	}
@@ -571,6 +706,17 @@ func (c *Counter) Forgotten() int64 {
 type savedCount struct {
 	Sum    [sha256.Size]byte
 	Groups map[[16]byte]*group
+	Inner  []savedCount // see counted.inner; without a Sum where there is none
+}
+
+func (c *counted) saved() savedCount {
+	s := savedCount{Sum: c.sum, Groups: c.groups, Inner: make([]savedCount, len(c.inner))}
+	for i, in := range c.inner {
+		if in != nil {
+			s.Inner[i] = in.saved()
+		}
+	}
+	return s
 }
 
 // Save returns the state of the rules that changed since the last time, by
@@ -584,7 +730,7 @@ func (c *Counter) Save() (map[string][]byte, error) {
 			continue
 		}
 		var b bytes.Buffer
-		if err := gob.NewEncoder(&b).Encode(savedCount{Sum: r.sum, Groups: r.groups}); err != nil {
+		if err := gob.NewEncoder(&b).Encode(r.saved()); err != nil {
 			return nil, fmt.Errorf("save the counts of rule %s: %w", id, err)
 		}
 		out[id] = b.Bytes()
@@ -615,18 +761,31 @@ func (c *Counter) Restore(id string, data []byte) error {
 	if r == nil || r.sum != s.Sum || s.Groups == nil {
 		return nil
 	}
-	c.total -= r.n
-	r.groups, r.n, r.dirty = s.Groups, 0, false
+	r.each(func(r *counted) { c.total -= r.n })
+	r.restore(s)
+	r.dirty = false
+	r.each(func(r *counted) { c.total += r.n })
+	return nil
+}
+
+func (r *counted) restore(s savedCount) {
+	// An empty map comes back as none.
+	if r.groups, r.n = s.Groups, 0; r.groups == nil {
+		r.groups = map[[16]byte]*group{}
+	}
 	parts := uint8(max(len(r.count.Rules), 1))
 	for k, g := range r.groups {
-		if slices.ContainsFunc(g.E, func(e entry) bool { return e.Part >= parts }) {
+		if g == nil || slices.ContainsFunc(g.E, func(e entry) bool { return e.Part >= parts }) {
 			delete(r.groups, k) // not written by this code; Part is an index
 			continue
 		}
 		r.n += len(g.E)
 	}
-	c.total += r.n
-	return nil
+	for i, in := range r.inner {
+		if in != nil && i < len(s.Inner) {
+			in.restore(s.Inner[i])
+		}
+	}
 }
 
 func hash64(s string) uint64 {

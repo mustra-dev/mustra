@@ -205,3 +205,44 @@ func TestSigmaFleetFinding(t *testing.T) {
 		t.Errorf("%+v", got[0])
 	}
 }
+
+// A correlation of a count becomes a finding, and goes on where it was when
+// the server restarts between the two.
+func TestSigmaNestedFinding(t *testing.T) {
+	f := newMCPFixture(t)
+	user := f.user(auth.PermFleetRead, auth.PermSettingsManage)
+	marker := strings.ReplaceAll(idgen.New("m"), "-", "")
+	part := func(name string) string {
+		return "title: " + name + " " + marker + "\nname: " + name + "\nlogsource: {category: process_creation}\ndetection: {s: {CommandLine|contains: " + marker + name + "}, condition: s}\n---\n"
+	}
+	text := part("fail") + part("good") + "title: many " + marker + "\nname: many\ncorrelation: {type: event_count, rules: [fail], group-by: [User], timespan: 5m, condition: {gte: 3}}\n---\n" +
+		"title: then " + marker + "\ncorrelation: {type: temporal_ordered, rules: [many, good], group-by: [User], timespan: 5m}\nlevel: high\n"
+	body, _ := json.Marshal(map[string]any{"text": text})
+	w := f.route(user, "POST /api/hunt/rules/import", "", string(body))
+	var imported importRulesResponse
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &imported) != nil || len(imported.Created) != 1 {
+		t.Fatalf("import: %d %s", w.Code, w.Body)
+	}
+	rule := imported.Created[0]
+	t.Cleanup(func() { _ = f.st.DeleteDetectionRule(f.ctx, rule.ID) })
+	start := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	for i, name := range []string{"good", "fail", "fail", "fail", "good"} {
+		if i == 4 {
+			f.s.saveSigmaCounts(f.ctx)
+			f.s = &Server{store: f.st, logger: f.s.logger, auth: f.s.auth}
+		}
+		ev := proto.ProcessEvent{PID: int32(i), Name: "sh", Username: "root", Cmdline: marker + name, At: start.Add(time.Duration(i) * time.Second)}
+		var found eventHits
+		hit := f.s.matchSigmaRules(f.ctx, &found, f.agent, processSigmaEvent(ev), "sh "+ev.Cmdline, 1, ev.At)
+		if (hit == rule.ID) != (i == 4) {
+			t.Fatalf("event %d: %q", i, hit)
+		}
+		if _, err := f.s.recordEvents(f.ctx, store.EventBatch{AgentID: f.agent, Processes: []store.ProcessEvent{{AgentID: f.agent, PID: ev.PID, Name: ev.Name, At: ev.At}}}, found); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := f.st.ListRuleFindings(f.ctx, rule.ID, 10)
+	if err != nil || len(got) != 1 || !strings.HasPrefix(got[0].Context, "many "+marker+", then good "+marker+" in 1s with User root; last: sh ") {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

@@ -32,6 +32,10 @@ type category struct {
 	ids      []string // the only event IDs of the category
 	pin      string   // the field that says what kind of event it is
 	needPin  bool     // a rule has to name values of pin
+
+	// of is the title of a rule that counts, whose fields are those it
+	// counts by: all that the events of one count have in common.
+	of string
 }
 
 func (c category) has(field string) bool { return c.anyField || c.fields[field] }

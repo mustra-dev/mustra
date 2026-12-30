@@ -41,6 +41,9 @@ type Count struct {
 	aliases map[string][]string
 	// byEndpoint is the name for the endpoint that was given after "by".
 	byEndpoint string
+	// Of are the titles of the rules whose matches an event_count of rules
+	// that count themselves adds up.
+	Of []string
 }
 
 const (
@@ -50,6 +53,9 @@ const (
 	MaxWindow = 7 * 24 * time.Hour
 	maxBy     = 5
 	maxParts  = 20
+	// maxNested bounds the counts within counts of one rule, each of which
+	// remembers events of its own.
+	maxNested = 40
 )
 
 // endpointFields are names Sigma rules use for the computer. mustra counts
@@ -81,7 +87,10 @@ func (p *docParser) fleet(r *Rule, n *yaml.Node) {
 
 const byInFleet = "with " + fleetKey + " the events of all endpoints are counted together, so not by %s; leave one of the two out"
 
-func (c *Count) fields() []string {
+// parts are the rules of a correlation. What one that counts itself is grouped
+// by are its own fields already.
+func (c *Count) fields(parts []*Rule) []string {
+	plain := len(parts) == 0 || slices.ContainsFunc(parts, func(p *Rule) bool { return p.Count == nil })
 	var out []string
 	add := func(f string) {
 		if !contains(out, f) {
@@ -90,34 +99,38 @@ func (c *Count) fields() []string {
 	}
 	for _, f := range c.By {
 		if per := c.aliases[f]; per != nil {
-			for _, f := range per {
-				add(f)
+			for i, f := range per {
+				if parts[i].Count == nil {
+					add(f)
+				}
 			}
 			continue
 		}
-		add(f)
+		if plain {
+			add(f)
+		}
 	}
-	if c.Field != "" && !c.Endpoints {
+	if c.Field != "" && !c.Endpoints && plain {
 		add(c.Field)
 	}
 	return out
 }
 
 // values are those of By for an event that the rule numbered part matched.
-func (c *Count) values(part int, ev Event) []string {
+func (c *Count) values(part int, fields map[string]string) []string {
 	out := make([]string, len(c.By))
 	for i, f := range c.By {
 		if per := c.aliases[f]; per != nil {
 			f = per[part]
 		}
-		out[i] = ev.Fields[f]
+		out[i] = fields[f]
 	}
 	return out
 }
 
 // String says the count in words.
 func (c *Count) String() string {
-	what := "events"
+	what := c.What()
 	if c.Field != "" {
 		what = "different values of " + c.Field
 	}
@@ -147,6 +160,14 @@ func (c *Count) String() string {
 		out += " with the same " + strings.Join(c.By, " and ")
 	}
 	return out
+}
+
+// What is counted, when that is neither values of a field nor endpoints.
+func (c *Count) What() string {
+	if len(c.Of) == 0 {
+		return "events"
+	}
+	return "matches of " + strings.Join(c.Of, " or ")
 }
 
 func shortDuration(d time.Duration) string {
@@ -291,12 +312,18 @@ func checkCountField(name string, by bool, cats ...category) (string, string) {
 		return name, ""
 	}
 	for _, cat := range cats {
+		if !cat.has(name) && len(cat.fields) == 0 && cat.of != "" {
+			return "", fmt.Sprintf("rule %q does not count by any field, so there is no %q to use of it", cat.of, name)
+		}
 		if !cat.has(name) {
 			known := make([]string, 0, len(cat.fields))
 			for f := range cat.fields {
 				known = append(known, f)
 			}
 			slices.Sort(known)
+			if cat.of != "" {
+				return "", fmt.Sprintf("field %q is not one that rule %q counts by; available: %s", name, cat.of, strings.Join(known, ", "))
+			}
 			return "", fmt.Sprintf("field %q is not in mustra's %s events; available: %s", name, cat.kind, strings.Join(known, ", "))
 		}
 	}
@@ -313,6 +340,7 @@ type correlation struct {
 	min      *yaml.Node // the number in the condition
 	temporal bool
 	generate bool
+	done     bool // resolve has returned
 }
 
 func (p *docParser) correlation(r *Rule, n, generate *yaml.Node) *correlation {
@@ -428,8 +456,10 @@ func (p *docParser) names(n *yaml.Node) []*yaml.Node {
 }
 
 // resolve finds the rules a correlation names among the others of the text
-// and completes r with them.
-func (c *correlation) resolve(r *Rule, among []*Rule) (err *Error) {
+// and completes r with them. A plain rule goes before a correlation of the same
+// name. ready completes a correlation first; it says whether that one is
+// waiting for this one, and what is wrong with it.
+func (c *correlation) resolve(r *Rule, plain, corrs []*Rule, ready func(*Rule) (circle bool, err *Error)) (err *Error) {
 	defer func() {
 		if x := recover(); x != nil {
 			b, ok := x.(bail)
@@ -440,33 +470,48 @@ func (c *correlation) resolve(r *Rule, among []*Rule) (err *Error) {
 		}
 	}()
 	var cats []category
-	var sources, catNames []string
+	var catNames []string
 	for _, ref := range c.refs {
 		var found *Rule
-		for _, o := range among {
-			if o.ID == ref.Value || o.name == ref.Value {
-				if found != nil {
-					c.p.fail(ref, "more than one rule here is called %q", ref.Value)
+		for _, among := range [][]*Rule{plain, corrs} {
+			for _, o := range among {
+				if o.ID == ref.Value || o.name == ref.Value {
+					if found != nil {
+						c.p.fail(ref, "more than one rule here is called %q", ref.Value)
+					}
+					found = o
 				}
-				found = o
+			}
+			if found != nil {
+				break
+			}
+		}
+		if found != nil && slices.Contains(corrs, found) {
+			circle, bad := ready(found)
+			if circle {
+				c.p.fail(ref, "rule %q waits for this one in turn", ref.Value)
+			}
+			if bad != nil {
+				found = nil
 			}
 		}
 		switch {
 		case found == nil:
-			c.p.fail(ref, "no usable rule here has the name or id %q: a correlation comes in one text with the rules it names, separated by ---, and correlations of correlations are not supported", ref.Value)
-		case found.Count != nil:
-			c.p.fail(ref, "rule %q counts events itself, and a correlation of counts is not supported", ref.Value)
+			c.p.fail(ref, "no usable rule here has the name or id %q: a correlation comes in one text with the rules it names, separated by ---", ref.Value)
+		case found.Count != nil && (found.Count.Fleet || found.Count.Endpoints) && (!r.Count.Fleet || r.Count.Endpoints):
+			c.p.fail(ref, "rule %q counts over all endpoints, so it belongs to none of them; add %s: true to this correlation", ref.Value, fleetKey)
 		case slices.Contains(r.parts, found) && c.temporal:
 			c.p.fail(ref, "rule %q is named twice; to wait for several events of one rule, use event_count", ref.Value)
 		case slices.Contains(r.parts, found):
 			continue
 		}
 		r.parts = append(r.parts, found)
-		cats = append(cats, found.cat)
-		if name := found.Logsource.String(); !contains(catNames, name) {
-			catNames = append(catNames, name)
+		cats = append(cats, found.groupedBy())
+		for _, name := range strings.Split(found.Logsource.String(), ", ") {
+			if !contains(catNames, name) {
+				catNames = append(catNames, name)
+			}
 		}
-		sources = append(sources, found.Source)
 		for _, f := range found.Fields {
 			if !contains(r.Fields, f) {
 				r.Fields = append(r.Fields, f)
@@ -500,6 +545,14 @@ func (c *correlation) resolve(r *Rule, among []*Rule) (err *Error) {
 		r.Count.Field = use(c.field, false)
 		r.Count.Endpoints = endpointFields[r.Count.Field]
 	}
+	if n := r.counts(); n > maxNested {
+		c.p.fail(c.refs[0], "with those it names, and those they name, this correlation needs %d counts of its own; at most %d are supported", n, maxNested)
+	}
+	if !c.temporal && c.field == nil && slices.ContainsFunc(r.parts, func(p *Rule) bool { return p.Count != nil }) {
+		for _, part := range r.parts {
+			r.Count.Of = append(r.Count.Of, part.Title)
+		}
+	}
 	aliases := c.readAliases(r, cats)
 	for _, n := range c.by {
 		per, ok := aliases[n.Value]
@@ -526,15 +579,43 @@ func (c *correlation) resolve(r *Rule, among []*Rule) (err *Error) {
 			r.Count.By = append(r.Count.By, f)
 		}
 	}
-	for _, f := range r.Count.fields() {
+	for _, f := range r.Count.fields(r.parts) {
 		if !contains(r.Fields, f) {
 			r.Fields = append(r.Fields, f)
 		}
 	}
 	slices.Sort(r.Fields)
 	r.Logsource.Category = strings.Join(catNames, ", ")
-	r.Source = strings.Join(append(sources, r.Source), "\n---\n")
+	var sources []string
+	r.walk(map[*Rule]bool{}, func(p *Rule) { sources = append(sources, p.own) })
+	r.Source = strings.Join(sources, "\n---\n")
 	return nil
+}
+
+// groupedBy is what another rule can know of an event of this one: its fields,
+// or for a rule that counts, the values its events share.
+func (r *Rule) groupedBy() category {
+	if r.Count == nil {
+		return r.cat
+	}
+	c := category{of: r.Title, fields: map[string]bool{}}
+	for _, f := range r.Count.By {
+		c.fields[f] = true
+	}
+	return c
+}
+
+// counts is how many counts it takes to evaluate the rule. One that two others
+// name is counted for each of them.
+func (r *Rule) counts() int {
+	if r.Count == nil {
+		return 0
+	}
+	n := 1
+	for _, p := range r.parts {
+		n = min(n+p.counts(), 1<<20)
+	}
+	return n
 }
 
 // readAliases returns the field each part has an alias in, or nil for one

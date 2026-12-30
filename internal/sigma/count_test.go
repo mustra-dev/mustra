@@ -162,7 +162,7 @@ func TestCountRefusals(t *testing.T) {
 		{cor("  timespan: 1d", "  timespan: 1d\n  aliases: [x]"), 21, 12, "aliases must be"},
 		{cor("  timespan: 1d\n", ""), 14, 3, "needs a timespan"},
 		{cor("level: high", "detection: {a: {User: x}, condition: a}"), 24, 12, "no detection of its own"},
-		{cor("Initiated: 'true'\n  condition: selection", "Initiated: 'true'\n  timeframe: 1m\n  condition: selection | count() > 3"), 17, 7, "a correlation of counts"},
+		{cor("Initiated: 'true'\n  condition: selection", "Initiated: 'true'\n  timeframe: 1m\n  condition: selection | count() > 3"), 23, 12, "does not count by any field"},
 	} {
 		_, errs := Parse(c.src)
 		if len(errs) == 0 {
@@ -323,18 +323,20 @@ func TestCounterRestart(t *testing.T) {
 func (c *Counter) check(t *testing.T) {
 	t.Helper()
 	total := 0
-	for _, r := range c.rules {
-		n := 0
-		for _, g := range r.groups {
-			n += len(g.E)
-			if !slices.IsSortedFunc(g.E, func(a, b entry) int { return int(a.At - b.At) }) {
-				t.Fatal("entries out of order")
+	for _, top := range c.rules {
+		top.each(func(r *counted) {
+			n := 0
+			for _, g := range r.groups {
+				n += len(g.E)
+				if !slices.IsSortedFunc(g.E, func(a, b entry) int { return int(a.At - b.At) }) {
+					t.Fatal("entries out of order")
+				}
 			}
-		}
-		if n != r.n {
-			t.Fatalf("%d entries, counted as %d", n, r.n)
-		}
-		total += n
+			if n != r.n {
+				t.Fatalf("%d entries, counted as %d", n, r.n)
+			}
+			total += n
+		})
 	}
 	if total != c.total {
 		t.Fatalf("%d entries in all, counted as %d", total, c.total)

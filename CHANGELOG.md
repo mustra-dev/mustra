@@ -6,6 +6,10 @@ rather than a page that can drift from it.
 
 ## Unreleased
 
+### Added
+- **Sigma correlations of correlations.** A rule can wait for another count, such as many failed sign-ins and then a
+  successful one. Rules on event logs that do so need agent 1.30.0; an older agent says that it does not support them.
+
 ### Fixed
 - **Reveal quarantines, deletes and restores files of up to 2 GB.** A search by hash finds files that large, but over 8 MB
   the endpoint said that the content had changed. A quarantine that would fill the endpoint's disk is refused, and the file
