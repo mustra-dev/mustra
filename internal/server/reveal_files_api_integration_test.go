@@ -71,7 +71,7 @@ func (f *revealFixture) report(matches ...proto.RevealMatch) {
 
 func (f *revealFixture) findings() []store.RevealMatch {
 	f.t.Helper()
-	rows, err := f.st.ListRevealMatches(f.ctx, store.RevealMatchFilter{AgentID: f.agent})
+	rows, _, err := f.st.ListRevealMatches(f.ctx, store.RevealMatchFilter{AgentID: f.agent})
 	if err != nil {
 		f.t.Fatal(err)
 	}

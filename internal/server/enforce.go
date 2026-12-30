@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -267,6 +268,21 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
+			changed, err := s.enforcePolicyChanged(ctx, p, settings)
+			if changed || err != nil {
+				mu.Lock()
+				if changed {
+					summary.Endpoints--
+				} else {
+					summary.Unreached++
+				}
+				mu.Unlock()
+				if err != nil {
+					s.logger.Warn("enforce: could not read the policy again", "policy", p.Name, "hostname", target.Hostname, "error", err)
+				}
+				return
+			}
+
 			spec := proto.EnforcePolicySpec{ID: p.ID, Name: p.Name}
 			suppressed := map[string]bool{}
 			var held []proto.EnforceResult // not sent, with the reason
@@ -301,7 +317,6 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 			}
 
 			var results []proto.EnforceResult
-			var err error
 			if len(spec.Settings) > 0 {
 				results, err = s.dispatchEnforce(ctx, target, spec)
 			}
@@ -335,8 +350,12 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 					AgentID: target.AgentID, PolicyID: p.ID, SettingID: res.SettingID,
 					Name: nameFor(byID[res.SettingID], res), Severity: byID[res.SettingID].Severity,
 					State: state, Detail: detail, Output: trimOutput(res.Output), Tasks: cleanEnforceTasks(res.Tasks),
-				})
+				}, p.Settings)
 				if err != nil {
+					// Not kept, but what ran on the endpoint ran.
+					if errors.Is(err, store.ErrEnforcePolicyChanged) && (state == "remediated" || state == "failed") {
+						s.auditRemediation(ctx, p, target, row, who)
+					}
 					s.logger.Warn("enforce: could not record result", "policy", p.Name, "error", err)
 					rows = append(rows, store.EnforceResult{SettingID: res.SettingID, State: "unknown"})
 					continue
@@ -395,6 +414,21 @@ func (s *Server) runEnforceOn(ctx context.Context, p store.EnforcePolicy,
 		"remediated", summary.Remediated, "drifted", summary.Drifted,
 		"failed", summary.Failed, "unreached", summary.Unreached)
 	return summary, nil
+}
+
+// enforcePolicyChanged reports a policy that no longer says what a pass was
+// started with. A pass over a fleet takes minutes, and somebody who switches
+// a policy to report, off or to other endpoints, or deletes it, means the
+// endpoints it has not reached yet as well. The next pass runs what it says
+// now.
+func (s *Server) enforcePolicyChanged(ctx context.Context, p store.EnforcePolicy, settings []proto.EnforceSetting) (bool, error) {
+	now, err := s.store.GetEnforcePolicy(ctx, p.ID)
+	if err != nil {
+		return false, err
+	}
+	return now == nil || now.GroupDeleted != p.GroupDeleted || now.GroupID != p.GroupID || now.OS != p.OS ||
+		p.Enabled && !now.Enabled || p.Mode == "enforce" && now.Mode != "enforce" ||
+		settingsDiffer(now.Settings, settings), nil
 }
 
 func (s *Server) dispatchEnforce(ctx context.Context, target store.AgentRecord,

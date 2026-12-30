@@ -312,7 +312,7 @@ func TestEnforceResultsGoWithADeletedGroup(t *testing.T) {
 		t.Errorf("%d result(s) left for a policy that targets nothing (%v)", len(rows), err)
 	}
 	// One whose group went before results did.
-	if _, err := f.st.RecordEnforceResult(f.ctx, store.EnforceResult{AgentID: f.agent, PolicyID: p.ID, SettingID: "set-1", State: "failed"}); err != nil {
+	if _, err := f.st.RecordEnforceResult(f.ctx, store.EnforceResult{AgentID: f.agent, PolicyID: p.ID, SettingID: "set-1", State: "failed"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.s.runAllEnforcePolicies(f.ctx)

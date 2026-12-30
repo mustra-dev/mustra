@@ -235,6 +235,9 @@ func (s *Server) handleListMDMDevices(w http.ResponseWriter, r *http.Request) {
 type mdmDeviceResponse struct {
 	Device   store.MDMDevice    `json:"device"`
 	Commands []store.MDMCommand `json:"commands"`
+	// CommandsTotal is how many commands there are; commands lists the
+	// newest 200.
+	CommandsTotal int `json:"commands_total"`
 	// CommandTypes are the commands this server can send.
 	CommandTypes []mdm.CommandInfo `json:"command_types"`
 	// Updates is what the Mac said about macOS updates and what became of
@@ -261,6 +264,11 @@ func (s *Server) handleGetMDMDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	total, err := s.store.CountMDMCommands(ctx, dev.UDID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	updates, err := s.mdmUpdatesView(ctx, dev)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -271,7 +279,7 @@ func (s *Server) handleGetMDMDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, mdmDeviceResponse{Device: *dev, Commands: cmds, CommandTypes: mdm.Commands, Updates: updates, Users: users})
+	writeJSONResponse(w, mdmDeviceResponse{Device: *dev, Commands: cmds, CommandsTotal: total, CommandTypes: mdm.Commands, Updates: updates, Users: users})
 }
 
 // mdmCommandRequest is the body of POST /api/mdm/devices/{id}/commands.

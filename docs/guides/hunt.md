@@ -11,10 +11,11 @@ Look for signs of an attack: known-bad files, processes and addresses (indicator
 
 ## Add an indicator
 
-An indicator is one thing known to be bad: a file hash, a file name, a process name, an IP address or a domain.
+An indicator is one thing known to be bad: a file hash, a file name, a process name, an IP address or an application name.
 
 1. Open **Threat Response → Indicators**, then **New indicator**.
 2. Choose its kind, paste the value, give it a name, a severity and where it came from (for example an incident number).
+   An IP address is one address, without a port or a range. Endpoints report the IPv4 neighbours they talked to.
 3. Choose **Save indicator**.
 4. Choose **Hunt now** to check every endpoint. Process names are also matched the moment a process starts.
 

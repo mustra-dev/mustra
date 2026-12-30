@@ -441,13 +441,17 @@ func thresholdValue(t panelThreshold, d panelData) float64 {
 	if bars == nil {
 		bars = d.Stacked
 	}
-	v := 0.0
+	v, total := 0.0, 0.0
 	for _, b := range bars {
 		for _, sp := range b.Parts {
+			total += float64(sp.Value)
 			if strings.EqualFold(sp.Label, t.Label) {
 				v += float64(sp.Value)
 			}
 		}
+	}
+	if t.Percent && total > 0 {
+		return v * 100 / total
 	}
 	return v
 }

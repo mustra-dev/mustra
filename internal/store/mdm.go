@@ -755,6 +755,15 @@ func (s *Store) ListMDMCommands(ctx context.Context, udid string, limit int) ([]
 	return s.queryMDMCommands(ctx, ` WHERE udid = $1 ORDER BY created_at DESC LIMIT $2`, udid, limit)
 }
 
+// CountMDMCommands is how many commands ListMDMCommands lists without a limit.
+func (s *Store) CountMDMCommands(ctx context.Context, udid string) (int, error) {
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM mdm_commands WHERE udid = $1`, udid).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count mdm commands: %w", err)
+	}
+	return n, nil
+}
+
 // ListMDMUpdateCommands lists the macOS updates asked of a device, newest
 // first: the history above is cut, and queries would push them out of it.
 func (s *Store) ListMDMUpdateCommands(ctx context.Context, udid string) ([]MDMCommand, error) {

@@ -120,7 +120,7 @@ func TestEnforceRolloutPromotesRingByRing(t *testing.T) {
 
 	// The pilot passes once its pass has run and its results are in.
 	s.rolloutPasses.Store(ro.ID+"#0", time.Now())
-	if _, err := st.RecordEnforceResult(ctx, store.EnforceResult{AgentID: ids[0], PolicyID: p.ID, SettingID: "set-fw", Name: "Firewall on", State: "remediated"}); err != nil {
+	if _, err := st.RecordEnforceResult(ctx, store.EnforceResult{AgentID: ids[0], PolicyID: p.ID, SettingID: "set-fw", Name: "Firewall on", State: "remediated"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	// The rest ring's group goes away before it starts.
@@ -166,7 +166,7 @@ func TestEnforceRolloutFinishSwitchesPolicy(t *testing.T) {
 	}
 	s.rolloutPasses.Store(ro.ID+"#0", time.Now())
 	for _, id := range ids[:2] {
-		if _, err := st.RecordEnforceResult(ctx, store.EnforceResult{AgentID: id, PolicyID: p.ID, SettingID: "set-fw", Name: "Firewall on", State: "compliant"}); err != nil {
+		if _, err := st.RecordEnforceResult(ctx, store.EnforceResult{AgentID: id, PolicyID: p.ID, SettingID: "set-fw", Name: "Firewall on", State: "compliant"}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -421,6 +421,8 @@ func revealHashPatterns(query string) ([]proto.RevealPattern, error) {
 // revealResultsResponse is what GET /api/reveal/results answers.
 type revealResultsResponse struct {
 	Matches []store.RevealMatch `json:"matches"`
+	// Total is how many findings fit the filters; matches stops at 2000.
+	Total int `json:"total"`
 }
 
 func (s *Server) handleRevealResults(w http.ResponseWriter, r *http.Request) {
@@ -432,13 +434,13 @@ func (s *Server) handleRevealResults(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	rows, err := s.store.ListRevealMatches(r.Context(), store.RevealMatchFilter{
-		RuleID: q.Get("rule"), AgentID: q.Get("agent"), PatternID: q.Get("pattern"), ConfirmedOnly: q.Get("confirmed") == "1", Scope: scopeIDs(scope)})
+	rows, total, err := s.store.ListRevealMatches(r.Context(), store.RevealMatchFilter{
+		RuleID: q.Get("rule"), AgentID: q.Get("agent"), PatternID: q.Get("pattern"), Hostname: strings.TrimSpace(q.Get("host")), ConfirmedOnly: q.Get("confirmed") == "1", Scope: scopeIDs(scope)})
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	writeJSONResponse(w, revealResultsResponse{Matches: rows})
+	writeJSONResponse(w, revealResultsResponse{Matches: rows, Total: total})
 }
 
 // revealScansResponse is what GET /api/reveal/scans answers.

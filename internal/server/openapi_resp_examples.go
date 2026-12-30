@@ -4753,7 +4753,7 @@ var respExamples = map[string]string{
 	"GET /api/mdm/devices/{id}": `{"device": {` + mdmDeviceFields + `, "pending_commands": 0,
 		"device_info": {"DeviceName": "build-mac-02", "OSVersion": "15.1", "SerialNumber": "C02ZK1EXMD6R", "IsSupervised": false},
 		"device_info_at": "2026-10-20T08:12:45Z"},
-		"commands": [` + mdmCommandExample + `],
+		"commands": [` + mdmCommandExample + `], "commands_total": 1,
 		"command_types": [{"request_type": "DeviceInformation", "label": "Device information", "destructive": false, "needs_pin": false, "query": true, "bulk": true, "user": false, "update": false},
 			{"request_type": "EraseDevice", "label": "Erase", "destructive": true, "needs_pin": true, "query": false, "bulk": false, "user": false, "update": false}],
 		"updates": {"supported": true, "available": [{"product_key": "MSU_UPDATE_24C101_patch_15.2_minor", "name": "macOS Sequoia 15.2", "version": "15.2",
@@ -6330,7 +6330,8 @@ var respExamples = map[string]string{
 			"files_matched": 4,
 			"confirmed_files": 4,
 			"by_pattern": {"aws_access_key": 1, "credit_card": 1, "password_assignment": 1, "quick": 1},
-			"by_endpoint": {"FIN-LT-0142": 1, "web-01": 3}
+			"by_endpoint": {"FIN-LT-0142": 1, "web-01": 3},
+			"by_rule": {"quick-5c1a9e3f7b2d4086a4e8c0f2b6d9a1e7": 1, "rvl-3a7c1e9f5b2d48a6c0e4f8b2d6a1c9e3": 1, "rvl-8e2d6b0f4a1c47e9b3d5f7a9c1e0b2d4": 2}
 		}
 	}`,
 	// The built-in patterns, the same on every server.
@@ -6421,7 +6422,8 @@ var respExamples = map[string]string{
 				"first_seen": "2026-10-19T15:31:52Z",
 				"last_seen": "2026-10-19T15:31:52Z"
 			}
-		]
+		],
+		"total": 4
 	}`,
 	"GET /api/reveal/rule-sets": `{
 		"regimes": ["PCI-DSS", "HIPAA", "GDPR", "CCPA", "SOX", "Custom"],

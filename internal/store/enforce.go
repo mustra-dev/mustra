@@ -193,6 +193,10 @@ func (s *Store) MarkEnforcePolicyRun(ctx context.Context, id string) error {
 	return err
 }
 
+// ErrEnforcePolicyChanged is a result for settings the policy no longer has,
+// or for a policy that is gone.
+var ErrEnforcePolicyChanged = errors.New("the enforce policy was changed or deleted meanwhile")
+
 // RecordEnforceResult writes one setting's outcome and maintains the
 // failure counter.
 //
@@ -201,7 +205,12 @@ func (s *Store) MarkEnforcePolicyRun(ctx context.Context, id string) error {
 // a manual "run now", cannot interleave into a count that never reaches the
 // ceiling. It returns the row as stored, so the caller can see the count it
 // landed on without reading back.
-func (s *Store) RecordEnforceResult(ctx context.Context, r EnforceResult) (EnforceResult, error) {
+//
+// ran is the policy's settings the endpoint was sent. A pass can outlast an
+// edit, which clears the results of the settings it replaces: an answer
+// about those written afterwards would never be cleared again, so it is
+// refused with ErrEnforcePolicyChanged. nil skips the check.
+func (s *Store) RecordEnforceResult(ctx context.Context, r EnforceResult, ran json.RawMessage) (EnforceResult, error) {
 	// Only 'failed' advances the counter, because only 'failed' is an
 	// attempt. 'drifted' means nothing was tried (report mode), and
 	// 'failing' means nothing was tried any more — counting either would
@@ -214,11 +223,12 @@ func (s *Store) RecordEnforceResult(ctx context.Context, r EnforceResult) (Enfor
 	row := s.pool.QueryRow(ctx, `
 INSERT INTO enforce_results (agent_id, policy_id, setting_id, name, severity, state, detail, output,
                              consecutive_failures, remediation_count, checked_at, last_remediated_at, tasks)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
+SELECT $1,p.id,$3,$4,$5,$6,$7,$8,
         CASE WHEN $6 = 'failed' THEN 1 ELSE 0 END,
         CASE WHEN $6 = 'remediated' THEN 1 ELSE 0 END,
         now(),
-        CASE WHEN $6 = 'remediated' THEN now() ELSE NULL END, $9)
+        CASE WHEN $6 = 'remediated' THEN now() ELSE NULL END, $9::jsonb
+FROM enforce_policies p WHERE p.id = $2 AND ($10::jsonb IS NULL OR p.settings = $10::jsonb) FOR SHARE
 ON CONFLICT (agent_id, policy_id, setting_id) DO UPDATE SET
   name = EXCLUDED.name, severity = EXCLUDED.severity, state = EXCLUDED.state,
   detail = EXCLUDED.detail, output = EXCLUDED.output, checked_at = now(), tasks = EXCLUDED.tasks, out_of_scope = false,
@@ -231,8 +241,12 @@ ON CONFLICT (agent_id, policy_id, setting_id) DO UPDATE SET
   last_remediated_at = CASE WHEN EXCLUDED.state = 'remediated' THEN now()
                             ELSE enforce_results.last_remediated_at END
 RETURNING consecutive_failures, remediation_count`,
-		r.AgentID, r.PolicyID, r.SettingID, r.Name, r.Severity, r.State, r.Detail, r.Output, tasks)
-	if err := row.Scan(&r.ConsecutiveFailures, &r.RemediationCount); err != nil {
+		r.AgentID, r.PolicyID, r.SettingID, r.Name, r.Severity, r.State, r.Detail, r.Output, tasks, ran)
+	err := row.Scan(&r.ConsecutiveFailures, &r.RemediationCount)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r, ErrEnforcePolicyChanged
+	}
+	if err != nil {
 		return r, fmt.Errorf("record enforce result: %w", err)
 	}
 	return r, nil

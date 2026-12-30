@@ -445,7 +445,7 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 		if sched.HeldRunID != "" {
 			next, err := computeNextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, time.Now().UTC())
 			if err == nil {
-				err = s.store.SkipHeldPatchSchedule(ctx, sched.ID, next)
+				err = s.store.SkipHeldPatchSchedule(ctx, sched.ID, sched.NextRunAt, next)
 			}
 			if err != nil {
 				s.logger.Warn("skip held patch schedule failed", "schedule", sched.Name, "error", err)

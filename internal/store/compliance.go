@@ -38,6 +38,16 @@ func (s *Store) ReplaceComplianceResults(ctx context.Context, agentID, policyID 
 		return fmt.Errorf("begin replace compliance results: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	// A run takes minutes, and the policy may have been deleted meanwhile:
+	// its results went with it, and these would stay for good.
+	var one int
+	err = tx.QueryRow(ctx, `SELECT 1 FROM compliance_policies WHERE id = $1 FOR SHARE`, policyID).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("the policy was deleted")
+	}
+	if err != nil {
+		return fmt.Errorf("read the policy of compliance results: %w", err)
+	}
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM compliance_results WHERE agent_id = $1 AND policy_id = $2`, agentID, policyID); err != nil {
 		return fmt.Errorf("clear compliance results: %w", err)
@@ -146,9 +156,33 @@ ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, os = EXCLUDED.os,
 	return nil
 }
 
+// DeleteCompliancePolicy removes a policy with its results and scores: left
+// behind, they would count in every total and never be checked again.
 func (s *Store) DeleteCompliancePolicy(ctx context.Context, id string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM compliance_policies WHERE id = $1`, id)
-	return err
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin delete compliance policy: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	// The policy first: a run storing its results holds it until it is done.
+	for _, q := range []string{
+		`DELETE FROM compliance_policies WHERE id = $1`,
+		`DELETE FROM compliance_results WHERE policy_id = $1`,
+		`DELETE FROM compliance_scores WHERE policy_id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, q, id); err != nil {
+			return fmt.Errorf("delete compliance policy: %w", err)
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// DropComplianceResults removes one endpoint's results of the policies named.
+func (s *Store) DropComplianceResults(ctx context.Context, agentID string, policyIDs []string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM compliance_results WHERE agent_id = $1 AND policy_id = ANY($2)`, agentID, nonNilStrings(policyIDs)); err != nil {
+		return fmt.Errorf("drop compliance results: %w", err)
+	}
+	return nil
 }
 
 // ComplianceScore is one endpoint's hardening score against one policy on

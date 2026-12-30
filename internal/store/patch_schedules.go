@@ -252,9 +252,13 @@ WHERE id = $1`
 }
 
 // SkipHeldPatchSchedule moves a held schedule on to its next firing
-// without recording a run.
-func (s *Store) SkipHeldPatchSchedule(ctx context.Context, id string, nextRunAt *time.Time) error {
-	if _, err := s.pool.Exec(ctx, `UPDATE patch_schedules SET next_run_at = $2, wake_started_at = NULL WHERE id = $1`, id, nextRunAt); err != nil {
+// without recording a run. A one-time schedule has none (nil) and is
+// switched off: left on, it would look armed and never fire. As in
+// MarkPatchScheduleRun, firedFor is the next_run_at that came due.
+func (s *Store) SkipHeldPatchSchedule(ctx context.Context, id string, firedFor, nextRunAt *time.Time) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE patch_schedules SET next_run_at = $2, wake_started_at = NULL,
+  enabled = enabled AND $2::timestamptz IS NOT NULL
+WHERE id = $1 AND next_run_at IS NOT DISTINCT FROM $3::timestamptz`, id, nextRunAt, firedFor); err != nil {
 		return fmt.Errorf("skip held patch schedule: %w", err)
 	}
 	return nil

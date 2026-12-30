@@ -83,6 +83,16 @@ func (s *Server) handleUpsertIOC(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The same for an address: a range or a port never equals one.
+	if body.Kind == store.IOCIPAddress {
+		addr, ok := indicatorAddress(body.Value)
+		if !ok {
+			http.Error(w, "an IP address indicator is one address, without a port or a range, such as 203.0.113.42",
+				http.StatusBadRequest)
+			return
+		}
+		body.Value = addr.String()
+	}
 
 	if id := r.PathValue("id"); id != "" {
 		body.ID = id

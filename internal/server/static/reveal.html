@@ -278,10 +278,8 @@ async function loadRules() {
   rules = ((await resp.json()).rules || []).filter(r => r.kind !== "quick");
   const scansResp = await fetch("/api/reveal/scans");
   const scans = scansResp.ok ? ((await scansResp.json()).scans || []) : [];
-  const resultsResp = await fetch("/api/reveal/results?confirmed=1");
-  const confirmed = resultsResp.ok ? ((await resultsResp.json()).matches || []) : [];
-  const confirmedByRule = {};
-  confirmed.forEach(m => { const k = m.rule_id + "|" + m.agent_id + "|" + m.path; confirmedByRule[m.rule_id] = (confirmedByRule[m.rule_id] || new Set()).add(k); });
+  const sumResp = await fetch("/api/reveal/overview");
+  const confirmedByRule = sumResp.ok ? ((await sumResp.json()).summary || {}).by_rule || {} : {};
   rules.forEach(r => (r.custom_patterns || []).forEach(c => { patternNames[c.id] = c.name; }));
   document.getElementById("rules-status").textContent = rules.length ? `${rules.length}` : "";
   document.getElementById("rf-rule").innerHTML = '<option value="">all</option>' + rules.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}</option>`).join("");
@@ -299,7 +297,7 @@ async function loadRules() {
         <td class="u-ws-normal u-maxw-200">${escapeHtml(targets)}</td>
         <td>${escapeHtml(r.interval_hours)}h</td>
         <td>${r.enabled ? '<span class="pill ok">enabled</span>' : '<span class="pill muted">disabled</span>'} ${running ? `<span class="pill running">${escapeHtml(running)} running</span>` : ""} ${done ? `<span class="pill muted">${escapeHtml(done)} scanned</span>` : ""}</td>
-        <td class="num">${escapeHtml((confirmedByRule[r.id] || new Set()).size)}</td>
+        <td class="num">${escapeHtml(confirmedByRule[r.id] || 0)}</td>
         <td class="row-actions"><button class="tiny go" data-run="${escapeHtml(r.id)}" title="Reads new and changed files. Unchanged ones are answered from the endpoint's index.">scan now</button> <button class="tiny" data-run="${escapeHtml(r.id)}" data-full title="Reads every file again and ignores the index on the endpoints. Slower.">full scan</button></td>
       </tr>`;
     }).join("");
@@ -439,24 +437,30 @@ async function runRule(id, full = false) {
 
 // ---- results ----
 
-let lastResults = [];
+// How many findings are shown, and whether there are more than the list holds.
+const foundOf = (shown, listed, total) => `${shown} finding(s)` + (total > listed ? ` · only the first ${listed} of ${total} are listed` : "");
+let lastResults = [], resultsTurn = 0;
 async function loadResults() {
+  const turn = ++resultsTurn;
   const q = new URLSearchParams();
   const rule = document.getElementById("rf-rule").value, pat = document.getElementById("rf-pattern").value;
   if (rule) q.set("rule", rule); if (pat) q.set("pattern", pat);
   if (document.getElementById("rf-confirmed").checked) q.set("confirmed", "1");
+  const host = document.getElementById("rf-endpoint").value.trim();
+  if (host) q.set("host", host);
   const resp = await fetch("/api/reveal/results?" + q);
   if (!resp.ok) return;
-  let rows = (await resp.json()).matches || [];
-  const host = document.getElementById("rf-endpoint").value.trim().toLowerCase();
-  if (host) rows = rows.filter(m => (m.hostname || "").toLowerCase().includes(host));
+  const found = await resp.json();
+  if (turn !== resultsTurn) return; // the filters changed meanwhile
+  let rows = found.matches || [];
+  const listed = rows.length, total = found.total || 0;
   const labels = [...new Set(rows.map(m => m.label).filter(Boolean))].sort(), pick = document.getElementById("rf-label"), want = pick.value;
   pick.innerHTML = '<option value="">all</option><option value="none">without a label</option>' + labels.map(l => `<option value="=${escapeHtml(l)}">${escapeHtml(l)}</option>`).join("");
   pick.value = want === "none" || labels.includes(want.slice(1)) ? want : "";
   if (pick.value === "none") rows = rows.filter(m => !m.label);
   else if (pick.value) rows = rows.filter(m => m.label === pick.value.slice(1));
   lastResults = rows;
-  document.getElementById("results-status").textContent = rows.length ? `${rows.length} file(s)` : "";
+  document.getElementById("results-status").textContent = foundOf(rows.length, listed, total) + (total > listed ? "; narrow the filters to see the others" : "");
   const body = document.getElementById("results-body");
   body.innerHTML = rows.length === 0 ? '<tr><td class="empty" colspan="10">nothing matched — or nothing has been scanned yet</td></tr>'
     : rows.map((m, i) => `<tr>
@@ -472,7 +476,7 @@ async function loadResults() {
         <td class="row-actions"><button class="tiny" data-file="${i}" aria-label="Handle ${escapeHtml(m.path)}">Handle…</button></td></tr>`).join("");
   body.querySelectorAll("[data-file]").forEach(b => { const m = rows[Number(b.dataset.file)]; b.addEventListener("click", () => openFile(m)); });
   const dt = initDataTable(body.closest("table"), { storageKey: "reveal-results" });
-  if (dt) dt.refresh();
+  if (dt) dt.refresh(total > listed);
 }
 function fmtSize(n) { if (!n) return "0 B"; if (n < 1024) return n + " B"; if (n < 1048576) return (n / 1024).toFixed(0) + " KB"; return (n / 1048576).toFixed(1) + " MB"; }
 
@@ -624,9 +628,9 @@ async function pollQuick() {
   if (!quickRule) return;
   const [sr, rr] = await Promise.all([fetch(`/api/reveal/scans?rule=${encodeURIComponent(quickRule)}`), fetch(`/api/reveal/results?rule=${encodeURIComponent(quickRule)}`)]);
   if (!sr.ok || !rr.ok) return;
-  const scans = (await sr.json()).scans || [], rows = (await rr.json()).matches || [];
+  const scans = (await sr.json()).scans || [], found = await rr.json(), rows = found.matches || [];
   const done = scans.filter(s => s.finished_at).length, failed = scans.filter(s => s.error).length;
-  document.getElementById("qs-progress").innerHTML = `${escapeHtml(done)} of ${escapeHtml(scans.length)} endpoint(s) reported${failed ? `, ${escapeHtml(failed)} could not run it` : ""} · ${escapeHtml(rows.length)} file(s) matched`;
+  document.getElementById("qs-progress").innerHTML = `${escapeHtml(done)} of ${escapeHtml(scans.length)} endpoint(s) reported${failed ? `, ${escapeHtml(failed)} could not run it` : ""} · ${escapeHtml(foundOf(rows.length, rows.length, found.total || 0))}`;
   document.getElementById("qs-body").innerHTML = rows.length === 0 ? `<tr><td class="empty" colspan="5">${done === scans.length && scans.length ? "nothing matched" : "waiting for endpoints…"}</td></tr>`
     : rows.map(m => `<tr><td><a href="/endpoint/${encodeURIComponent(m.agent_id)}">${escapeHtml(m.hostname || m.agent_id)}</a></td><td class="path">${escapeHtml(m.path)}</td><td class="num">${escapeHtml(m.count)}</td><td class="snippet">${escapeHtml((quickHash ? m.sha256 : m.snippet) || "")}</td><td>${canCollect ? `<button class="tiny" data-collect="${escapeHtml(m.agent_id)}" data-host="${escapeHtml(m.hostname || m.agent_id)}" data-path="${escapeHtml(m.path)}">Collect as evidence</button>` : ""}</td></tr>`).join("");
   if (scans.length && done === scans.length) { clearInterval(quickTimer); quickTimer = null; }

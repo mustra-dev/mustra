@@ -198,19 +198,26 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 			add(f.Path, "added", "file", "", f.Hash)
 			continue
 		}
+		// Each on its own: a replaced file that also became setuid is two
+		// changes, and the second is the one to see.
 		switch {
-		case old.Hash != "" && f.Hash != "" && old.Hash != f.Hash:
-			add(f.Path, "modified", "contents", old.Hash, f.Hash)
-		case old.Mode != f.Mode:
-			add(f.Path, "modified", "permissions", old.Mode, f.Mode)
-		case old.Owner != f.Owner || old.Group != f.Group:
-			add(f.Path, "modified", "ownership", old.Owner+":"+old.Group, f.Owner+":"+f.Group)
-		case old.SymlinkTarget != f.SymlinkTarget:
-			add(f.Path, "modified", "symlink target", old.SymlinkTarget, f.SymlinkTarget)
-		case old.Hash == "" && f.Hash == "" && old.Size != f.Size:
+		case old.Hash != "" && f.Hash != "":
+			if old.Hash != f.Hash {
+				add(f.Path, "modified", "contents", old.Hash, f.Hash)
+			}
+		case old.Size != f.Size:
 			// Files too large to hash still report size, which catches the
 			// common case rather than reporting nothing at all.
 			add(f.Path, "modified", "size", itoa(old.Size), itoa(f.Size))
+		}
+		if old.Mode != f.Mode {
+			add(f.Path, "modified", "permissions", old.Mode, f.Mode)
+		}
+		if old.Owner != f.Owner || old.Group != f.Group {
+			add(f.Path, "modified", "ownership", old.Owner+":"+old.Group, f.Owner+":"+f.Group)
+		}
+		if old.SymlinkTarget != f.SymlinkTarget {
+			add(f.Path, "modified", "symlink target", old.SymlinkTarget, f.SymlinkTarget)
 		}
 	}
 	for _, f := range before {

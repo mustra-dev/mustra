@@ -709,8 +709,8 @@ async function savePolicy() {
     });
     const text = await resp.text();
     if (!resp.ok) { status.textContent = text.trim(); return; }
-    status.textContent = "saved";
     resetEditor();
+    showToast("Policy saved.", "ok");
     await load();
   } catch (e) {
     status.textContent = "failed: " + e.message;
