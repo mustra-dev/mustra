@@ -4,9 +4,9 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.37.0 — 2026-12-30
 
-Server only; agents stay on 1.27.0. No new tables or columns.
+Server 1.37.0; agents stay on 1.27.0. No new tables or columns.
 
 ### Fixed
 - **A scheduled package made of commands tells the people it should.** The notice to the person at the computer and "Notify
