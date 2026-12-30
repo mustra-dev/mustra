@@ -2,6 +2,8 @@ package server
 
 import (
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -144,4 +146,59 @@ checks:
 	if checks[0].Condition != "all" {
 		t.Errorf("condition after the compliance block was lost: %q", checks[0].Condition)
 	}
+}
+
+// A quoted YAML scalar is written escaped: a quote doubled inside single
+// quotes, a backslash doubled inside double quotes. Read literally, both
+// change the rule: the first two lines below are from the published Ubuntu
+// 24.04 policy, and the second passed on endpoints that had Apport enabled.
+func TestParseSCAUnescapesQuotedRules(t *testing.T) {
+	checks, err := parseSCAPolicy([]byte(`checks:
+  - id: 1
+    name: 'Ensure root''s "umask" is set'
+    condition: any
+    rules:
+      - 'c:awk -F: ''($2 == "") {print $1}'' /etc/shadow -> r:\w+'
+      - "not f:/etc/default/apport -> n:enabled=(\\d+) compare != 0"
+      - "f:/etc/x -> r:\"a\\\\b\""
+      - "f:/etc/x -> r:^\s*a\d$"
+      - f:/etc/x -> r:a\\b''c
+      - 'r:it''s'
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `Ensure root's "umask" is set`; checks[0].Title != want {
+		t.Errorf("title = %q, want %q", checks[0].Title, want)
+	}
+	want := []string{
+		`c:awk -F: '($2 == "") {print $1}' /etc/shadow -> r:\w+`,
+		`not f:/etc/default/apport -> n:enabled=(\d+) compare != 0`,
+		`f:/etc/x -> r:"a\\b"`,
+		// Not a YAML escape: a hand-written pattern, kept as it stands.
+		`f:/etc/x -> r:^\s*a\d$`,
+		// Unquoted scalars have no escapes.
+		`f:/etc/x -> r:a\\b''c`,
+		`r:it's`,
+	}
+	if !slices.Equal(checks[0].Rules, want) {
+		t.Errorf("rules:\n%s\nwant:\n%s", strings.Join(checks[0].Rules, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func FuzzParseSCAPolicy(f *testing.F) {
+	f.Add("checks:\n  - id: 1\n    name: 'a''b'\n    rules:\n      - \"c:x -> r:\\\\d\"\n")
+	f.Add("checks:\n  - id: \"\\\n    rules:\n      - '\n      - \"\\\"\n")
+	f.Add("checks:\n - id: 1\n   compliance:\n    - \"\n    - a: [\"\\\"]\n   rules:\n    - a\n")
+	f.Fuzz(func(t *testing.T, data string) {
+		checks, err := parseSCAPolicy([]byte(data))
+		if err == nil && len(checks) == 0 {
+			t.Fatal("no checks and no error")
+		}
+		for _, c := range checks {
+			if len(c.Rules) == 0 {
+				t.Fatal("a check without rules was kept")
+			}
+		}
+	})
 }

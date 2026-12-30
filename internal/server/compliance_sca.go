@@ -184,15 +184,17 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 	return checks, nil
 }
 
-// unquote strips the surrounding quotes YAML scalars often carry, and
-// nothing else. Escape handling is deliberately absent: SCA rules are
-// mostly regexes, and "helpfully" unescaping them would corrupt patterns.
+// unquote reads a YAML scalar: quotes off, and that quote style's escapes
+// undone. Published policies write their commands and patterns escaped, with
+// quotes or backslashes doubled; left as written, the endpoint would run a
+// different command or look for a different pattern.
 func unquote(s string) string {
 	s = strings.TrimSpace(s)
-	if len(s) >= 2 {
-		if (s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'') {
-			return s[1 : len(s)-1]
-		}
+	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
+		return strings.ReplaceAll(s[1:len(s)-1], "''", "'")
+	}
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		return yamlEscapes.Replace(s[1 : len(s)-1])
 	}
 	// A bare numeric id parses fine as a string; this just normalizes it.
 	if n, err := strconv.Atoi(s); err == nil {
@@ -200,6 +202,11 @@ func unquote(s string) string {
 	}
 	return s
 }
+
+// yamlEscapes covers the escapes SCA policies use. Any other backslash is
+// kept: a hand-written "\s" is not valid YAML, and can only have been meant
+// as the pattern.
+var yamlEscapes = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\/`, `/`, `\t`, "\t", `\n`, "\n", `\r`, "\r")
 
 // normalizeFramework gives one key per framework whichever way a file
 // spells it: "nist_sp_800-53" and "nist_800_53" are the same catalogue.
