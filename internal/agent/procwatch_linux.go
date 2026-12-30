@@ -218,7 +218,8 @@ func readConnector(ctx context.Context, fd int, done <-chan struct{},
 			}
 			select {
 			case out <- ev:
-			default: // full: the flusher counts what it could not take
+			default: // full, so this one is lost: counted like the kernel's own losses
+				degraded(nil)
 			}
 		}
 	}

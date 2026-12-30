@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mustra-dev/mustra/internal/updatesig"
 )
 
 // Two updaters on the same files once left an endpoint with no agent
@@ -122,5 +125,61 @@ func TestConfirmHelperStarted(t *testing.T) {
 	}
 	if _, err := os.Stat(staged); !os.IsNotExist(err) {
 		t.Fatal("the staged build was left behind")
+	}
+}
+
+// The updater leaves its result behind after the new build has started, so it
+// is still there at the next update. It was taken for that update's, and an
+// updater that never started was reported as "updating".
+func TestAnOldResultDoesNotHideAnUpdaterThatDidNotStart(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "mustra-agent")
+	staged := exe + ".new"
+	for _, p := range []string{exe, staged} {
+		if err := os.WriteFile(p, []byte("build"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old, _ := json.Marshal(updateResult{OK: true, Version: "1.27.0", At: time.Now().Add(-24 * time.Hour)})
+	if err := os.WriteFile(filepath.Join(dir, updateResultFile), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spawn, wait := spawnUpdateHelper, helperStartWait
+	t.Cleanup(func() { spawnUpdateHelper, helperStartWait = spawn, wait })
+	helperStartWait = 300 * time.Millisecond
+	spawnUpdateHelper = func(context.Context, string, string) error { return nil } // blocked: started, says the launcher
+	a := &Agent{cfg: Config{DataDir: filepath.Join(dir, "mustra-agent.db")}, logger: slog.New(slog.DiscardHandler)}
+	if out, err := a.applyStagedUpdate(t.Context(), exe, staged, updatesig.Manifest{Version: "1.29.0"}, nil); err == nil {
+		t.Fatalf("answered %q for an updater that never started", out)
+	}
+	if v, busy := updateInProgress(dir); busy {
+		t.Errorf("the next try is refused: an update to %q is in progress", v)
+	}
+}
+
+// With no room for the updater's own copy nothing is being applied, and the
+// next try must not be told that something is.
+func TestAnUpdateThatCannotBeStagedIsWithdrawn(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "mustra-agent")
+	staged := exe + ".new"
+	for _, p := range []string{exe, staged} {
+		if err := os.WriteFile(p, []byte("build"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A folder in the way stands in for a full disk.
+	if err := os.Mkdir(filepath.Join(dir, "mustra-agent-updater"+exeSuffix()+".tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{cfg: Config{DataDir: filepath.Join(dir, "mustra-agent.db")}, logger: slog.New(slog.DiscardHandler)}
+	if _, err := a.applyStagedUpdate(t.Context(), exe, staged, updatesig.Manifest{Version: "1.29.0"}, nil); err == nil {
+		t.Fatal("staged over a folder")
+	}
+	if v, busy := updateInProgress(dir); busy {
+		t.Errorf("the next try is refused: an update to %q is in progress", v)
+	}
+	if _, err := os.Stat(staged); !os.IsNotExist(err) {
+		t.Error("the downloaded build was left behind")
 	}
 }

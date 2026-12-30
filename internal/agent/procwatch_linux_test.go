@@ -5,8 +5,11 @@ package agent
 import (
 	"encoding/binary"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/mustra-dev/mustra/internal/proto"
 )
 
 // buildConnectorMessage assembles what the kernel sends, so the parser is
@@ -101,4 +104,41 @@ func TestWalkNetlinkSurvivesALyingLength(t *testing.T) {
 	if got := walkNetlink(msg); len(got) != 0 {
 		t.Fatalf("got %d messages from an over-long length, want 0", len(got))
 	}
+}
+
+// A start the watcher had no room for was neither sent nor counted, so the
+// batch said nothing was missing.
+func TestAFullFeedCountsWhatItLoses(t *testing.T) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fds[0])
+	defer unix.Close(fds[1])
+	for i := range 3 {
+		if _, err := unix.Write(fds[1], buildConnectorMessage(procEventExec, 1, int32(1<<30+i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lost := make(chan error, 10)
+	out := make(chan proto.ProcessEvent, 1)
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		readConnector(t.Context(), fds[0], done, out, func(err error) { lost <- err })
+	}()
+	for range 2 {
+		select {
+		case err := <-lost:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Error("a lost start was not counted")
+		}
+	}
+	close(done)
+	_, _ = unix.Write(fds[1], []byte("x")) // wakes the read
+	<-finished
 }

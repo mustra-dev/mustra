@@ -407,7 +407,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	a.logger.Info("registered", "hostname", info.Hostname, "os", info.OS, "arch", info.Arch, "site", info.Site)
 
-	js, err := bnats.JetStream(nc)
+	js, err := agentJetStream(nc)
 	if err != nil {
 		return fmt.Errorf("init jetstream: %w", err)
 	}

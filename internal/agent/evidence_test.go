@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -182,4 +183,45 @@ func keys(m map[string][]byte) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// An upload that a restart cut off is resumed by the next start. A second
+// restart used to end it as failed and delete the evidence, which cannot be
+// collected again.
+func TestAStopDuringAResumedUploadKeepsTheEvidence(t *testing.T) {
+	dir := t.TempDir()
+	a := &Agent{cfg: Config{DataDir: filepath.Join(dir, "agent.db")}, logger: slog.New(slog.DiscardHandler), agentID: "agt-1"}
+	id := "ev-0123456789abcdef"
+	st := evidenceState{Job: proto.EvidenceJob{ID: id, Kind: proto.EvidenceMemory, Token: strings.Repeat("t", 32)}, Staged: true, Name: "x.core", Size: 4}
+	if err := os.MkdirAll(a.evidenceDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	statePath, artifact := a.evidencePaths(id)
+	if err := os.WriteFile(artifact, []byte("dump"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.saveEvidenceState(&st); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	a.resumeEvidence(ctx) // no connection: it keeps trying
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	for i := 0; ; i++ {
+		evidenceMu.Lock()
+		running := evidenceRunning[id]
+		evidenceMu.Unlock()
+		if !running {
+			break
+		}
+		if i == 100 {
+			t.Fatal("the upload did not stop")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for _, p := range []string{statePath, artifact} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("gone after the stop: %v", err)
+		}
+	}
 }

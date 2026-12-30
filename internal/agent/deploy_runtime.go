@@ -397,7 +397,8 @@ func (r *deployRunner) stage(ctx context.Context, p proto.DeployPackagePlan, a p
 
 	// An exclusively created, unpredictable workspace prevents another local
 	// account from planting a symlink before a privileged job stages its files.
-	if r.st.Workspace == "" {
+	// A restart may have emptied the temporary directory between two steps.
+	if _, e := os.Lstat(r.st.Workspace); r.st.Workspace == "" || os.IsNotExist(e) {
 		workspace, e := os.MkdirTemp("", "mustra-deploy-")
 		if e != nil {
 			return "", e

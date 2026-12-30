@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,9 +44,17 @@ const (
 	yaraMaxPause            = 50 * time.Millisecond
 )
 
-// Never entered unless a path names them directly: pseudo-filesystems
-// whose "files" are kernel state, devices or endless streams.
+// Not entered by a scan of what is above them: pseudo-filesystems whose
+// "files" are kernel state, devices or endless streams.
 var yaraSkipPrefixes = []string{"/proc", "/sys", "/dev", "/run"}
+
+// yaraSkipsFor is yaraSkipPrefixes without the one a requested path is in:
+// /dev/shm and /run hold ordinary files too. /proc and /sys never do.
+func yaraSkipsFor(requested string) []string {
+	return slices.DeleteFunc(slices.Clone(yaraSkipPrefixes), func(p string) bool {
+		return (p == "/dev" || p == "/run") && (requested == p || strings.HasPrefix(requested, p+"/"))
+	})
+}
 
 type yaraState struct {
 	mu      sync.Mutex
@@ -280,11 +289,12 @@ func scanYara(ctx context.Context, job proto.YaraScanJob, rules []compiledYaraRu
 			excludeNames[x] = true
 		}
 	}
+	skips := yaraSkipPrefixes
 	excluded := func(path, name string) bool {
 		if excludeNames[name] {
 			return true
 		}
-		for _, list := range [][]string{excludePrefixes, yaraSkipPrefixes} {
+		for _, list := range [][]string{excludePrefixes, skips} {
 			for _, p := range list {
 				if path == p || strings.HasPrefix(path, p+string(filepath.Separator)) {
 					return true
@@ -314,6 +324,7 @@ func scanYara(ctx context.Context, job proto.YaraScanJob, rules []compiledYaraRu
 	// Within a file, only time and a cancellation end the work.
 	lim.interrupted = func() bool { return ctx.Err() != nil || time.Now().After(lim.deadline) }
 	for _, requested := range job.Paths {
+		skips = yaraSkipsFor(filepath.Clean(strings.TrimSpace(requested)))
 		for _, root := range expandYaraPath(requested, walk) {
 			if stop() {
 				return

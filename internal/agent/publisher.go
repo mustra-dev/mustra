@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 )
 
@@ -48,6 +49,20 @@ const maxOutboxAttempts = 10
 // connection, so a batch is acked in order and deleted up to the first
 // failure.
 const flushBatch = 64
+
+// asyncAckTimeout is when a message sent in a batch counts as unanswered, as
+// long as a full batch is waited for. The library keeps one that never is (the
+// broker does not answer a publish it does not allow) until then: without a
+// limit every later batch waits for it as well, and at 4,000 of them the
+// library takes no more.
+const asyncAckTimeout = publishTimeout + flushBatch*ackTimePerMessage
+
+// ackTimePerMessage is what each message adds to the wait for its batch.
+const ackTimePerMessage = 50 * time.Millisecond
+
+func agentJetStream(nc *nats.Conn) (jetstream.JetStream, error) {
+	return bnats.JetStream(nc, jetstream.WithPublishAsyncTimeout(asyncAckTimeout))
+}
 
 // Buffered telemetry has a shelf life. The server keeps the process
 // timeline for 48 hours, so a batch queued longer than that would be
@@ -314,7 +329,7 @@ func (p *durablePublisher) publishBatch(ctx context.Context, batch []OutboxEntry
 		}
 		futures = append(futures, f)
 	}
-	timeout := publishTimeout + time.Duration(len(futures))*50*time.Millisecond
+	timeout := publishTimeout + time.Duration(len(futures))*ackTimePerMessage
 	select {
 	case <-p.js.PublishAsyncComplete():
 	case <-time.After(timeout):

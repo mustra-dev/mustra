@@ -88,6 +88,6 @@ func EnsureAgentStream(ctx context.Context, nc *nats.Conn, retention time.Durati
 // JetStream returns a jetstream.JetStream handle for nc. Thin wrapper kept
 // here so callers don't need to import the jetstream package directly for
 // this one call.
-func JetStream(nc *nats.Conn) (jetstream.JetStream, error) {
-	return jetstream.New(nc)
+func JetStream(nc *nats.Conn, opts ...jetstream.JetStreamOpt) (jetstream.JetStream, error) {
+	return jetstream.New(nc, opts...)
 }

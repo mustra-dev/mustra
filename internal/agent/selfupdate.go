@@ -47,6 +47,10 @@ import (
 // updater helper (selfupdate_apply.go), run with paths the agent chose,
 // after the update it applies has been verified against the pinned key.
 
+// spawnUpdateHelper is spawnDetachedHelper; a variable so a test can stand in
+// for an updater that never starts.
+var spawnUpdateHelper = spawnDetachedHelper
+
 // spawnDetachedHelper starts "<helper> --apply-update <state>" detached.
 func spawnDetachedHelper(ctx context.Context, helper, statePath string) error {
 	if runtime.GOOS == "windows" {
