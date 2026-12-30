@@ -116,3 +116,32 @@ esac`
 		t.Errorf("calls:\n%s", calls)
 	}
 }
+
+// Fedora and RHEL do not install the needs-restarting program by default; the
+// dnf command of the same name mostly is there. Its exit code alone says
+// nothing: 1 is also "no such command" and "no repository data".
+func TestDNFSaysWhenARestartIsNeeded(t *testing.T) {
+	for _, c := range []struct {
+		name, dnf, program string
+		want               bool
+	}{
+		{"dnf, needed", `echo "  * kernel-core"; echo "Reboot is required to fully utilize these updates."; exit 1`, "", true},
+		{"dnf, not needed", `echo "Reboot should not be necessary."`, "", false},
+		{"dnf without the plugin", `echo "No such command: needs-restarting. Please use /usr/bin/dnf --help" >&2; exit 1`, "", false},
+		{"dnf without repository data", `echo 'Cache-only enabled but no cache for repository "updates"' >&2; exit 1`, "", false},
+		{"the program, needed", `exit 1`, `exit 1`, true},
+		{"the program, not needed", `echo "Reboot is required"; exit 1`, `exit 0`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			scripts := map[string]string{"dnf": `case "$1" in needs-restarting) ;; *) exit 0 ;; esac` + "\n" + c.dnf}
+			if c.program != "" {
+				scripts["needs-restarting"] = c.program
+			}
+			fakeAptSystem(t, scripts)
+			res, err := applyLinux(t)
+			if err != nil || res.RebootRequired != c.want {
+				t.Errorf("restart needed %v, %v; want %v", res.RebootRequired, err, c.want)
+			}
+		})
+	}
+}

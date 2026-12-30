@@ -713,16 +713,26 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 	report("installing", "restarting services that still run a replaced binary", res.Attempts)
 	buf.WriteString(restartStaleServices(ctx).summary())
 	res.Output = buf.String()
-	// needs-restarting -r exits 1 when a reboot is required (dnf-utils);
-	// absent tool means unknown, reported as no reboot rather than guessed.
-	if nr, lookErr := exec.LookPath("needs-restarting"); lookErr == nil {
-		if rerr := exec.CommandContext(ctx, nr, "-r").Run(); rerr != nil {
-			if exitErr, ok := rerr.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
-				res.RebootRequired = true
-			}
-		}
-	}
+	res.RebootRequired = dnfRebootRequired(ctx, mgr)
 	return res, err
+}
+
+// dnfRebootRequired asks whether something was updated that only a restart
+// puts to use, such as the kernel. The needs-restarting program (yum-utils)
+// exits 1 for yes. Fedora and RHEL do not install it by default; there the dnf
+// command of the same name answers, from a plugin that mostly is installed.
+// dnf exits 1 for its own failures as well, so its answer is read instead. When
+// neither can say, no restart is reported rather than guessed.
+func dnfRebootRequired(ctx context.Context, mgr string) bool {
+	if nr, err := exec.LookPath("needs-restarting"); err == nil {
+		var exit *exec.ExitError
+		return errors.As(exec.CommandContext(ctx, nr, "-r").Run(), &exit) && exit.ExitCode() == 1
+	}
+	// It may refresh the repository data first.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	out, _ := inEnglish(exec.CommandContext(ctx, mgr, "needs-restarting", "-r")).Output()
+	return bytes.Contains(out, []byte("Reboot is required"))
 }
 
 // applyPatchesDarwin downloads then installs. softwareupdate reports
