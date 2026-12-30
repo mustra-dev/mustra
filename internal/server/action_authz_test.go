@@ -28,7 +28,7 @@ var dispatchingRoutes = []string{
 	"POST /api/schedules", "PUT /api/schedules/{id}", "POST /api/schedules/{id}/run",
 	"POST /api/sensors/custom/test", "POST /api/eun/{id}/send", "POST /api/surveys/{id}/send",
 	"DELETE /api/agents/{id}", "POST /api/agents/{id}/sensor-interval", "POST /api/playbooks/{id}/run",
-	"POST /api/shell/sessions", "POST /api/remote/sessions", "POST /api/certificates/managed", "PUT /api/certificates/managed/{id}", "POST /api/certificates/managed/{id}/renew", "POST /api/certificates/managed/{id}/upload", "POST /api/patches/list-assignments", "POST /api/certificates/apps/credentials", "PUT /api/certificates/apps/credentials/{id}", "POST /api/certificates/apps/credentials/{id}/renew", "POST /api/jump/requests", "POST /api/shell/sessions/{id}/exec", "POST /api/compliance/policies/{id}/run",
+	"POST /api/shell/sessions", "POST /api/remote/sessions", "POST /api/certificates/managed", "PUT /api/certificates/managed/{id}", "POST /api/certificates/managed/{id}/renew", "POST /api/certificates/managed/{id}/upload", "DELETE /api/certificates/managed/{id}", "POST /api/certificates/issued/{id}/revoke", "POST /api/patches/list-assignments", "POST /api/certificates/apps/credentials", "PUT /api/certificates/apps/credentials/{id}", "POST /api/certificates/apps/credentials/{id}/renew", "DELETE /api/certificates/apps/credentials/{id}", "POST /api/jump/requests", "POST /api/shell/sessions/{id}/exec", "POST /api/compliance/policies/{id}/run",
 	"POST /api/catalog/requests/{id}/decide", "POST /api/integrity/watch-status/apply", "PUT /api/deploy/settings",
 	"POST /api/patches/schedules", "POST /api/enforce/policies", "PUT /api/enforce/policies/{id}", "POST /api/enforce/from-checks",
 	"POST /api/sensors/custom", "PUT /api/sensors/custom/{id}",

@@ -39,14 +39,20 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"POST /api/shell/sessions":                                 {Module: "shell", Resolve: explicitThen("agent_id")},
 		"POST /api/remote/sessions":                                {Module: "shell", Resolve: explicitThen("agent_id")},
 		"POST /api/certificates/managed":                           {Module: "deploy", Resolve: explicitThen("agent_id")},
-		"PUT /api/certificates/managed/{id}":                       {Module: "deploy", Resolve: explicitThen("agent_id")},
+		"PUT /api/certificates/managed/{id}":                       {Module: "deploy", Resolve: resolveManagedCertEdit},
 		"POST /api/certificates/managed/{id}/renew":                {Module: "deploy", Resolve: resolveManagedCert},
 		"POST /api/certificates/managed/{id}/upload":               {Module: "deploy", Resolve: resolveManagedCert},
+		// Neither always reaches the endpoint, but both decide over the
+		// certificate its services run on, and a revocation can install a
+		// replacement there first.
+		"DELETE /api/certificates/managed/{id}":     {Module: "deploy", Resolve: resolveManagedCert},
+		"POST /api/certificates/issued/{id}/revoke": {Module: "deploy", Resolve: resolveIssuedCert},
 		// An app credential in push mode names an endpoint its renewal
 		// writes to and runs a reload command on, unattended once saved.
 		"POST /api/certificates/apps/credentials":            {Module: "deploy", Resolve: resolveAppCredSave},
-		"PUT /api/certificates/apps/credentials/{id}":        {Module: "deploy", Resolve: resolveAppCredSave},
+		"PUT /api/certificates/apps/credentials/{id}":        {Module: "deploy", Resolve: resolveAppCredEdit},
 		"POST /api/certificates/apps/credentials/{id}/renew": {Module: "deploy", Resolve: resolveAppCredRenew},
+		"DELETE /api/certificates/apps/credentials/{id}":     {Module: "deploy", Resolve: resolveAppCredRenew},
 		"POST /api/jump/requests":                            {Module: "shell", Resolve: explicitThen("agent_id")},
 		// Ownership and the Jump Gate window are the handler's; the gate
 		// re-applies rights and the shell action group per command.
@@ -356,7 +362,57 @@ func resolveManagedCert(s *Server, r *http.Request, _ []byte) (endpointAction, e
 	if strings.HasSuffix(r.URL.Path, "/upload") {
 		verb = "install uploaded certificate "
 	}
+	if r.Method == http.MethodDelete {
+		verb = "stop managing certificate "
+	}
 	return endpointAction{Explicit: []string{mc.AgentID}, Summary: verb + mc.Name, ApprovalByCaller: true}, nil
+}
+
+// resolveManagedCertEdit names the endpoint the request asks for and the one
+// the certificate is on now: moving it away is a decision over both.
+func resolveManagedCertEdit(s *Server, r *http.Request, body []byte) (endpointAction, error) {
+	a, err := resolveManagedCert(s, r, body)
+	if err != nil {
+		return a, err
+	}
+	a.Summary = "change certificate" + strings.TrimPrefix(a.Summary, "renew certificate")
+	a.Explicit = append(a.Explicit, bodyStrings(body, "agent_id")...)
+	return a, nil
+}
+
+// resolveAppCredEdit does the same for the endpoint a credential is pushed to.
+func resolveAppCredEdit(s *Server, r *http.Request, body []byte) (endpointAction, error) {
+	now, err := resolveAppCredRenew(s, r, body)
+	if err != nil {
+		return now, err
+	}
+	a, err := resolveAppCredSave(s, r, body)
+	a.Explicit = append(a.Explicit, now.Explicit...)
+	return a, err
+}
+
+// resolveIssuedCert names the endpoint an issued certificate was made for,
+// and the one a replacement would go to when that has changed since.
+func resolveIssuedCert(s *Server, r *http.Request, _ []byte) (endpointAction, error) {
+	c, err := s.store.GetCertIssuance(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return endpointAction{}, err
+	}
+	if c == nil {
+		return endpointAction{}, httpError{http.StatusNotFound, "no such certificate"}
+	}
+	a := endpointAction{Summary: "revoke certificate " + c.Name, ApprovalByCaller: true}
+	if c.AgentID != "" {
+		a.Explicit = append(a.Explicit, c.AgentID)
+	}
+	mc, err := s.store.GetManagedCert(r.Context(), c.ManagedCertID)
+	if err != nil {
+		return endpointAction{}, err
+	}
+	if mc != nil && mc.AgentID != "" && mc.AgentID != c.AgentID {
+		a.Explicit = append(a.Explicit, mc.AgentID)
+	}
+	return a, nil
 }
 
 // resolvePatchSchedule names what a stored patch schedule reaches: the
@@ -415,7 +471,11 @@ func resolveAppCredRenew(s *Server, r *http.Request, _ []byte) (endpointAction, 
 	if c == nil {
 		return endpointAction{}, httpError{http.StatusNotFound, "no such credential"}
 	}
-	a := endpointAction{Summary: "renew app credential " + c.AppName, ApprovalByCaller: true}
+	verb := "renew app credential "
+	if r.Method == http.MethodDelete {
+		verb = "delete app credential "
+	}
+	a := endpointAction{Summary: verb + c.AppName, ApprovalByCaller: true}
 	if c.Mode == "push" && c.PushAgentID != "" {
 		a.Explicit = []string{c.PushAgentID}
 	}
