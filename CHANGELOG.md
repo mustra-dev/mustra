@@ -4,9 +4,11 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.31.0 — 2026-12-30
 
-The fixes for macOS and Windows inventory need agent 1.25.0. The database does not change.
+Server 1.31.0 and agents 1.25.0. Update the server first, then agents when it suits you; the items that need agent 1.25.0
+say so. An older agent keeps working. The database does not change. Macs list more apps after the agent update, so new
+vulnerabilities can appear for them.
 
 ### Fixed
 - **iPhone and iPad apps on Apple silicon Macs are listed with their version** (agent 1.25.0).
