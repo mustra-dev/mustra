@@ -1,10 +1,12 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/xml"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -410,6 +412,61 @@ func TestEnrollCommandFailsWhenTheDownloadFails(t *testing.T) {
 	}
 	if !strings.Contains(firstbootScript(unix), "until "+unix+"; do") {
 		t.Fatal("the first-boot script does not retry the command")
+	}
+}
+
+// firstLogonCommand is the command the answer file's first sign-in runs.
+func firstLogonCommand(t *testing.T, answer []byte) string {
+	t.Helper()
+	var doc struct {
+		Settings []struct {
+			Components []struct {
+				Commands []string `xml:"FirstLogonCommands>SynchronousCommand>CommandLine"`
+			} `xml:"component"`
+		} `xml:"settings"`
+	}
+	if err := xml.Unmarshal(answer, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range doc.Settings {
+		for _, c := range st.Components {
+			if len(c.Commands) > 0 {
+				return c.Commands[0]
+			}
+		}
+	}
+	t.Fatal("the answer file has no first sign-in command")
+	return ""
+}
+
+// Windows takes at most 1024 characters in a first sign-in command. A
+// longer one makes Setup refuse the answer file, after the disk is erased.
+func TestWindowsFirstLogonFitsItsLimit(t *testing.T) {
+	im := &store.ProvisioningImage{Family: "windows", InstallSource: `\\files\win11`}
+	answer := func(base, site string) ([]byte, string, error) {
+		_, enroll := enrollCommands(base, newEnrollToken(), site)
+		b, err := buildAnswer(im, &store.ProvisioningMachine{MAC: "52:54:00:aa:bb:cc"}, answerInstance{hostname: "lab-07", adminPassword: "Passw0rd!",
+			statusURL: "http://provisioning.example.com:8069/boot/status/" + newProvisioningToken(provisioningStatusTokenPrefix), enrollWindows: enroll, installID: "pin-1"})
+		return b, enroll, err
+	}
+	b, enroll, err := answer("https://mustra-console.branch-office.example.com:8443", strings.Repeat("s", 60))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := firstLogonCommand(t, b)
+	if len(cmd) > 1024 {
+		t.Errorf("the first sign-in command is %d characters", len(cmd))
+	}
+	m := regexp.MustCompile(`FromBase64String\('([A-Za-z0-9+/=]+)'\)`).FindStringSubmatch(cmd)
+	if m == nil {
+		t.Fatalf("no encoded script in %q", cmd)
+	}
+	if script, err := base64.StdEncoding.DecodeString(m[1]); err != nil || !strings.Contains(string(script), enroll) || !strings.Contains(string(script), "status=installed") {
+		t.Errorf("the script does not report and enroll: %v\n%s", err, script)
+	}
+	// One that cannot fit is refused before anything is erased.
+	if _, _, err := answer("https://"+strings.Repeat("a", 600)+".example.com", ""); err == nil || !strings.Contains(err.Error(), "1024") {
+		t.Errorf("a command over the limit was written: %v", err)
 	}
 }
 

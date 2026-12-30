@@ -2,8 +2,8 @@ package server
 
 import (
 	"encoding/base64"
+	"fmt"
 	"strings"
-	"unicode/utf16"
 )
 
 // The built-in answer templates, one per family. An image may carry its
@@ -83,22 +83,26 @@ func (d answerData) DebianLateCommand() string {
 	return strings.Join(parts, "; ")
 }
 
+// windowsFirstLogonMax is the most characters Windows takes in a first
+// sign-in command. Setup refuses an answer file with a longer one.
+const windowsFirstLogonMax = 1024
+
 // WindowsFirstLogon is the command the first sign-in runs: report the
-// install finished, then enroll, retrying until the console answers. It
-// is a PowerShell -EncodedCommand, so nothing in it is parsed by cmd or by
-// the answer file's XML.
-func (d answerData) WindowsFirstLogon() string {
+// install finished, then enroll, retrying until the console answers. The
+// script travels as base64, so nothing in it is parsed by cmd or by the
+// answer file's XML; -EncodedCommand would need UTF-16, twice the length.
+func (d answerData) WindowsFirstLogon() (string, error) {
 	script := "$ErrorActionPreference='Stop'\n" +
 		"try { Invoke-RestMethod -UseBasicParsing -Method Post -Body 'status=installed' -Uri " + psQuoteString(d.StatusURL) + " | Out-Null } catch {}\n" +
 		"for ($i = 0; $i -lt 30; $i++) {\n" +
 		"  try { " + d.EnrollWindows + "; break } catch { Start-Sleep -Seconds 20 }\n" +
 		"}\n"
-	u := utf16.Encode([]rune(script))
-	b := make([]byte, 0, len(u)*2)
-	for _, c := range u {
-		b = append(b, byte(c), byte(c>>8))
+	cmd := `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('` +
+		base64.StdEncoding.EncodeToString([]byte(script)) + `')))"`
+	if len(cmd) > windowsFirstLogonMax {
+		return "", fmt.Errorf("the first sign-in command is %d characters and Windows takes %d: shorten the console's public URL, the boot URL or the site name", len(cmd), windowsFirstLogonMax)
 	}
-	return "powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand " + base64.StdEncoding.EncodeToString(b)
+	return cmd, nil
 }
 
 var defaultAnswerTemplates = map[string]string{
