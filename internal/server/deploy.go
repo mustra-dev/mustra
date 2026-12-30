@@ -741,6 +741,13 @@ if [ "$goos" = "linux" ] && [ "${MUSTRA_NO_SERVICE:-}" != 1 ] && [ ! -d /run/sys
   exit 1
 fi
 
+# A push over SSH brings this script with it, so nothing has shown yet that the
+# host can download anything.
+if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1 && [ ! -x /usr/bin/fetch ]; then
+  echo "neither curl nor wget is installed, and the agent is downloaded with one of them. Install curl and run this again. Nothing was changed." >&2
+  exit 1
+fi
+
 # The ?v= is a cache-buster, not a server-side selector: the filename is
 # stable across releases, so any CDN in front of this (Cloudflare, here)
 # would otherwise keep serving the previous build long after a deploy.
@@ -765,8 +772,9 @@ chmod 700 "$DATA_DIR"
 
 fetch() {
   # FreeBSD has fetch(1) in its base system and curl only as a package.
+  # A minimal Debian has neither until curl or wget is added.
   if ! command -v curl >/dev/null 2>&1; then
-    /usr/bin/fetch -q -o "$2" "$1"
+    if command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"; else /usr/bin/fetch -q -o "$2" "$1"; fi
     return
   fi
   # The first attempt is speculative, so its noise is suppressed: curl
