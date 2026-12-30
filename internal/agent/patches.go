@@ -86,6 +86,9 @@ func collectPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string) (
 		}
 		return collectPatchesAPT(ctx, repos)
 	}
+	if zypperPresent() {
+		return collectPatchesZypper(ctx)
+	}
 	if mgr, err := exec.LookPath("dnf"); err == nil {
 		var repos []string
 		if override.OSFamily == "dnf" {
@@ -106,7 +109,7 @@ func collectPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string) (
 	if pacmanPresent() {
 		return collectPatchesPacman(ctx)
 	}
-	return nil, fmt.Errorf("no supported package manager found (tried apt-get, dnf, yum, apk, pacman)")
+	return nil, fmt.Errorf("no supported package manager found (tried apt-get, dnf, yum, zypper, apk, pacman)")
 }
 
 // writeSourcesTempFile writes a Scan Management patch list's repo lines
@@ -441,7 +444,8 @@ func packageManagerBusy(out string) bool {
 	l := strings.ToLower(out)
 	return strings.Contains(l, "could not get lock") || strings.Contains(l, "unable to acquire the dpkg frontend lock") ||
 		strings.Contains(l, "waiting for cache lock") || strings.Contains(l, "another app is currently holding") ||
-		strings.Contains(l, "is another process using it") || strings.Contains(l, "unable to lock database")
+		strings.Contains(l, "is another process using it") || strings.Contains(l, "unable to lock database") ||
+		strings.Contains(l, "system management is locked")
 }
 
 // runWithLockRetry runs one package-manager step, retrying a few times
@@ -684,6 +688,13 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		}
 		return res, err
 	}
+	if zypperPresent() {
+		err := applyPatchesZypper(ctx, names, &res, step)
+		report("installing", "restarting services that still run a replaced binary", res.Attempts)
+		buf.WriteString(restartStaleServices(ctx).summary())
+		res.Output = buf.String()
+		return res, err
+	}
 	mgr, err := exec.LookPath("dnf")
 	verb := "upgrade"
 	if err != nil {
@@ -691,7 +702,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		verb = "update"
 	}
 	if err != nil {
-		return res, fmt.Errorf("no supported package manager found (tried apt-get, dnf, yum, apk, pacman)")
+		return res, fmt.Errorf("no supported package manager found (tried apt-get, dnf, yum, zypper, apk, pacman)")
 	}
 	args := func(extra ...string) []string {
 		// Options of the command go after it: dnf 5 refuses them before.

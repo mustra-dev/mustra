@@ -7,6 +7,9 @@ rather than a page that can drift from it.
 ## Unreleased
 
 ### Added
+- **Patching on openSUSE and SUSE Linux Enterprise.** Their updates are listed and installed through zypper, all or only
+  those a patch job selects. Tumbleweed is upgraded as a whole, as Arch is. On read-only systems such as MicroOS updates are
+  listed but not installed. Needs agent 1.30.0.
 - **Sigma correlations of correlations.** A rule can wait for another count, such as many failed sign-ins and then a
   successful one. Rules on event logs that do so need agent 1.30.0; an older agent says that it does not support them.
 
@@ -30,6 +33,8 @@ rather than a page that can drift from it.
   required did not restart there, and now do. Needs agent 1.30.0.
 - **Patch jobs on Linux no longer end the session of whoever is signed in.** Display managers, consoles and VNC servers are
   reported as running old code instead of being restarted. Needs agent 1.30.0.
+- **Arch: packages held back by `IgnorePkg` are not listed as pending** on a system in a language other than English. Needs
+  agent 1.30.0.
 - **A program left running does not hold up a Linux or FreeBSD patch job,** nor make a custom sensor that succeeded fail.
   Needs agent 1.30.0.
 - **File integrity and certificate checks that run out of time are not sent as complete.** Files were recorded as removed

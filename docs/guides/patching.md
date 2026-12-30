@@ -6,7 +6,7 @@ See which operating system and application updates each endpoint is missing, and
 ## Before you start
 
 - You need **Manage patches** (`patches.manage`).
-- Each endpoint reports its missing updates through its own update system: Windows Update on Windows, `softwareupdate` on macOS, and apt or dnf on Linux. A Windows search can take several minutes the first time.
+- Each endpoint reports its missing updates through its own update system: Windows Update on Windows, `softwareupdate` on macOS, and the package manager on Linux (apt, dnf, zypper, apk or pacman). openSUSE Tumbleweed and Arch are updated as a whole: a job for only some of their updates is refused, and says so. A Windows search can take several minutes the first time.
 
 ## See what is missing
 
