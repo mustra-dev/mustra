@@ -22,7 +22,7 @@ A backup is a full copy of the server's database: endpoints, packages, policies,
 - **include package files**: the installers sent to endpoints.
 - **include evidence**: the files collected under **Threat Response → Evidence**. This also needs **Collect forensic evidence** (`threats.collect`), and so does downloading such a backup, which is written into each item's chain of custody. The page shows how much it adds to every backup kept. Evidence you delete, or that expires, stays in backups already taken.
 
-1. Open **Backup** and choose **Back up now**. Add a note to say why.
+1. Open **Backup** and choose **Back up now**. Add a note to say why. It finishes even if you close the page or a proxy in front of the console gives up waiting: reload **Backup** to see it in the list.
 2. To back up every night, set the time under **Nightly backup** and choose **Save schedule**. If the server was off at that time, the backup is taken when it is back, and one that fails is tried again every hour. A backup you take by hand does not replace it. Old backups are pruned automatically.
 3. Download backups and keep a copy away from the server.
 
@@ -42,6 +42,6 @@ To restore onto a new host: take `config.tar.age` out of the backup, run `age -d
 ## Restore
 
 1. **Backup → Restore**: choose **restore** on a backup in the list, or upload a file and choose **Restore from this file**.
-2. Confirm. A restore replaces everything, including accounts and API tokens, with the backup's contents. Everyone is signed out.
+2. Confirm. A restore replaces everything, including accounts and API tokens, with the backup's contents. Everyone is signed out. Closing the page does not stop it, and a second restore is refused while one is running.
 
 Package files in the backup replace the ones on the server. Evidence in it is checked against the hash recorded when it was collected and added to what the server holds; a damaged file is left out and named in the result. An uploaded archive can be up to 8 GB: copy a larger one into the server's backup folder, `backups` on the `output` volume, and restore it from the list.

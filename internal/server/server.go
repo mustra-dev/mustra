@@ -252,6 +252,8 @@ type Server struct {
 	// which is what separates a live finding from a CVE the distribution
 	// already backported a fix for. Refreshed daily in the background.
 	debsec *debsec.Index
+	// restoring is held while a backup is being restored (backup_api.go).
+	restoring sync.Mutex
 	// debsecTried is closed once the first download of debsec has ended, well
 	// or not: the first vulnerability scan waits for it.
 	debsecTried chan struct{}
