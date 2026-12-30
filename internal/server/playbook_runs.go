@@ -127,9 +127,12 @@ func playbookTally(steps []playbookStep, rows []store.PlaybookStepResult) (succe
 			continue
 		case "running":
 			continue
+		case "succeeded", "skipped":
 		case stepInterrupted:
 			e.failed = true
-		case "failed":
+		default:
+			// "failed", or how a published package's job ended without
+			// succeeding: timed out, expired, cancelled, unsupported.
 			// Only a failure the author did not anticipate; see walkPlaybook.
 			// A refused approval always stops the endpoint.
 			e.failed = e.failed || step.Kind == "approval" || step.OnFailure != "continue"
