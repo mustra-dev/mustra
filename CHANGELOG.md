@@ -4,7 +4,15 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.41.0 — 2026-12-30
+
+Server 1.41.0 and agents 1.31.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- Playbooks skip endpoints outside the computer groups of a command package.
+- Compliance checks can change to unknown where a program is missing or a folder is too large to search.
+- After a restore, rollouts, queued deployments and overdue one-time schedules wait for somebody to start them again.
+- Compliance benchmarks imported before have to be imported again to correct their checks.
 
 ### Fixed
 - **A playbook's "wait until it checks in again" waits for the restart.** It ended at the first heartbeat, before the
