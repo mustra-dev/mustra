@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -225,15 +226,32 @@ func (s *Store) RecordRevealReport(ctx context.Context, rep proto.RevealReport, 
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// A scan sent again while the endpoint was away, or still busy with the
+	// last one: the earlier report has findings worth keeping, but says
+	// nothing about the scan that is under way.
+	var late bool
+	if at != nil {
+		err := tx.QueryRow(ctx, `SELECT scan_id <> $3 AND finished_at IS NULL FROM reveal_scans WHERE rule_id = $1 AND agent_id = $2 FOR UPDATE`,
+			rep.RuleID, rep.AgentID, rep.ScanID).Scan(&late)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("record reveal scan: %w", err)
+		}
+	}
 	started, _ := time.Parse(time.RFC3339, rep.Started)
 	finished, _ := time.Parse(time.RFC3339, rep.Finished)
-	tag, err := tx.Exec(ctx, `INSERT INTO reveal_scans (rule_id, agent_id, scan_id, dispatched_at, started_at, finished_at, files_seen, files_scanned, files_matched, skipped, truncated, error, stream_at, unreadable, files_read, from_index)
+	var tag pgconn.CommandTag
+	if late {
+		tag, err = tx.Exec(ctx, `UPDATE reveal_scans SET stream_at = $3::timestamptz WHERE rule_id = $1 AND agent_id = $2 AND NOT `+
+			fmt.Sprintf(streamNewer, "stream_at", "$3::timestamptz"), rep.RuleID, rep.AgentID, at)
+	} else {
+		tag, err = tx.Exec(ctx, `INSERT INTO reveal_scans (rule_id, agent_id, scan_id, dispatched_at, started_at, finished_at, files_seen, files_scanned, files_matched, skipped, truncated, error, stream_at, unreadable, files_read, from_index)
 		SELECT $1,$2,$3,now(),$4,$5,$6,$7,$8,$9,$10,$11,$12::timestamptz,$13,$14,$15 WHERE EXISTS (SELECT 1 FROM reveal_rules WHERE id = $1)
 		ON CONFLICT (rule_id, agent_id) DO UPDATE SET scan_id=EXCLUDED.scan_id, started_at=EXCLUDED.started_at, finished_at=EXCLUDED.finished_at,
 		files_seen=EXCLUDED.files_seen, files_scanned=EXCLUDED.files_scanned, files_matched=EXCLUDED.files_matched, skipped=EXCLUDED.skipped, unreadable=EXCLUDED.unreadable,
 		files_read=EXCLUDED.files_read, from_index=EXCLUDED.from_index, truncated=EXCLUDED.truncated, error=EXCLUDED.error, stream_at=coalesce(EXCLUDED.stream_at, reveal_scans.stream_at)
 		WHERE EXCLUDED.stream_at IS NULL OR NOT `+fmt.Sprintf(streamNewer, "reveal_scans.stream_at", "EXCLUDED.stream_at"),
-		rep.RuleID, rep.AgentID, rep.ScanID, started, finished, rep.FilesSeen, rep.FilesScanned, rep.FilesMatched, rep.Skipped, rep.Truncated, rep.Error, at, rep.Unreadable, rep.FilesRead, rep.FromIndex)
+			rep.RuleID, rep.AgentID, rep.ScanID, started, finished, rep.FilesSeen, rep.FilesScanned, rep.FilesMatched, rep.Skipped, rep.Truncated, rep.Error, at, rep.Unreadable, rep.FilesRead, rep.FromIndex)
+	}
 	if err != nil {
 		return fmt.Errorf("record reveal scan: %w", err)
 	}

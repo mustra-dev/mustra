@@ -57,6 +57,19 @@ func TestHostInternalNeighbors(t *testing.T) {
 
 // An endpoint that is off keeps its last neighbour table. The address in it
 // may be somebody else's by now.
+// Agents from 1.27.0 report IPv6 neighbours too. They must not announce every
+// device of the network as new, nor take the place of the address shown.
+func TestDiscoverLeavesIPv6Neighbours(t *testing.T) {
+	now := time.Now()
+	got := mergeNeighborTables([]store.AgentSensorRow{
+		{AgentID: "new", Hostname: "new", CollectedAt: now, Data: []byte(`[{"ip":"2001:db8::5","mac":"00:11:22:33:44:55"},{"ip":"fe80::9","mac":"00:11:22:33:44:99"}]`)},
+		{AgentID: "old", Hostname: "old", CollectedAt: now.Add(-time.Hour), Data: []byte(`[{"ip":"192.0.2.5","mac":"00:11:22:33:44:55"}]`)},
+	}, nil, nil, func(_ store.AgentSensorRow, err error) { t.Error(err) })
+	if len(got) != 1 || got[0].IP != "192.0.2.5" {
+		t.Errorf("devices: %+v", got)
+	}
+}
+
 func TestDiscoverTrustsTheNewestTable(t *testing.T) {
 	now := time.Now()
 	row := func(host string, age time.Duration, neighbors string) store.AgentSensorRow {

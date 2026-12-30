@@ -39,4 +39,7 @@ func TestPostureReadsTheFirewallInEffect(t *testing.T) {
 	if !strings.Contains(postureScript, "Get-NetFirewallProfile -PolicyStore ActiveStore |") {
 		t.Error("the firewall is not read from the active store")
 	}
+	if !strings.Contains(postureScript, "Get-AppLockerPolicy -Effective -Xml") || strings.Contains(postureScript, "AppLockerPolicy -Local") {
+		t.Error("AppLocker rules from Group Policy are left out")
+	}
 }

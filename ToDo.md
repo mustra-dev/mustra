@@ -45,6 +45,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Deploy
 
+- [ ] The notice to the person at the computer and "Notify me when it finishes" are ignored for a scheduled package made of commands (a published version honours both).
 - [ ] Check the Self Service category column on a real Windows and macOS desktop (`endpoint-ui-testing`): it was tested in the console's preview frame only, at desktop and narrow widths, in both themes.
 - [ ] Decide whether catalog package names should be unique. Nothing prevents two packages with the same name, which is how four entries called ShareX happened; the causes of that are fixed, but the shape is still possible. Uniqueness is not obviously right — the same application from two vendors is a real case — so this is a decision, not a fix.
 
@@ -89,7 +90,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Windows
 
-- [ ] AppLocker rules that come from Group Policy are not reported (the sensor reads the local policy), and the firewall Enforce policy checks the machine's own setting while the sensor reports the one in effect. Decide what an Enforce policy should do when Group Policy overrides it.
+- [ ] Check on a real domain-joined Windows endpoint that AppLocker rules from Group Policy are reported, that the Enforce firewall check follows a policy that overrides it, and that IPv6 neighbours are read; all three were only tested for what they ask Windows. Decide what an Enforce policy should do when Group Policy overrides it: today it keeps failing.
 - [ ] Look at package script output and the directory sensor on a real Windows in a language other than English, and at group names on a Mac bound to Active Directory; they are tested against documented output only.
 - [x] Sign the Windows agent. The release pipeline signs the agent and tray with Authenticode once a certificate is configured (docs/SIGNING.md).
 - [ ] Obtain a publicly trusted code-signing certificate (in an HSM-backed service with a PKCS#11 library, or as a `.pfx`), add it to the `release` environment, and set `MUSTRA_SIGN_REQUIRED=1` (docs/SIGNING.md).

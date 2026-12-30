@@ -230,10 +230,30 @@ func TestLateReportsDoNotReplaceNewerOnes(t *testing.T) {
 		}
 		return scan, path
 	}
-	if err := s.MarkRevealDispatched(ctx, rule, agent, "scan-1", ""); err != nil {
-		t.Fatal(err)
+	dispatched := func(scan string) {
+		t.Helper()
+		if err := s.MarkRevealDispatched(ctx, rule, agent, scan, ""); err != nil {
+			t.Fatal(err)
+		}
 	}
+	running := func(want bool) {
+		t.Helper()
+		scans, err := s.ListRevealScans(ctx, rule)
+		if err != nil || len(scans) != 1 || (scans[0].FinishedAt == nil) != want {
+			t.Errorf("running = %v expected: %+v %v", want, scans, err)
+		}
+	}
+	// The report of a scan sent before keeps its findings, while the scan
+	// sent since goes on running.
+	dispatched("scan-0")
+	dispatched("scan-2")
+	reveal("scan-0", "/early", older.Add(-time.Minute))
+	if scan, path := state(); scan != "scan-2" || path != "/early" {
+		t.Errorf("the report of the scan before: %s %s", scan, path)
+	}
+	running(true)
 	reveal("scan-2", "/new", newer)
+	running(false)
 	reveal("scan-1", "/old", older)
 	if scan, path := state(); scan != "scan-2" || path != "/new" {
 		t.Errorf("a late report replaced a newer one: %s %s", scan, path)

@@ -108,7 +108,10 @@ func mergeNeighborTables(rows []store.AgentSensorRow, managedByIP, managedByAgen
 			continue
 		}
 		for _, n := range neighbors {
-			if n.MAC == "" || hostInternalNeighbor(n) {
+			// IPv6 neighbours (agents from 1.27.0) are for Hunt. Here they would
+			// announce as new every device a fleet already lives with, and name
+			// known ones by an address that changes daily.
+			if n.MAC == "" || hostInternalNeighbor(n) || net.ParseIP(n.IP).To4() == nil {
 				continue
 			}
 			h, ok := hosts[n.MAC]

@@ -569,7 +569,9 @@ func positiveForm(op string) string {
 // write it.
 func splitList(v string) []string {
 	v = strings.TrimSpace(v)
-	v = strings.TrimSuffix(strings.TrimPrefix(v, "("), ")")
+	if wrapped(v) {
+		v = v[1 : len(v)-1]
+	}
 	var out []string
 	for _, part := range strings.Split(v, ",") {
 		if part = strings.TrimSpace(part); part != "" {
@@ -577,6 +579,27 @@ func splitList(v string) []string {
 		}
 	}
 	return out
+}
+
+// wrapped reports whether one pair of parentheses goes around all of v. The
+// last value may end in one of its own: "7-Zip (x64)".
+func wrapped(v string) bool {
+	if !strings.HasPrefix(v, "(") {
+		return false
+	}
+	depth := 0
+	for i, c := range v {
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+		if depth == 0 {
+			return i == len(v)-1
+		}
+	}
+	return false
 }
 
 // inventoryValue returns a field's string values (usually one, several for
@@ -644,7 +667,7 @@ func inventoryValue(d Device, field string) (values []string, numeric *float64, 
 // us" are different answers, and collapsing them is how inventory tools
 // end up quietly wrong.
 func Values(d Device, field string) []string {
-	if sensor, key, ok := strings.Cut(field, "."); ok {
+	if sensor, key, ok := strings.Cut(field, "."); ok && sensor != "attr" {
 		if strings.HasPrefix(key, "_") {
 			if v, ok := d.SensorStatus[sensor][key]; ok {
 				return []string{v}
@@ -685,7 +708,7 @@ func Values(d Device, field string) []string {
 
 	values, numeric, present := inventoryValue(d, field)
 	switch {
-	case numeric != nil:
+	case numeric != nil && len(values) == 0:
 		return []string{strconv.FormatFloat(*numeric, 'f', -1, 64)}
 	case !present:
 		return nil

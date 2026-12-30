@@ -3703,7 +3703,8 @@ var respExamples = map[string]string{
 				"last_evaluated": "2026-10-20T08:40:00Z",
 				"created_by": "jdoe",
 				"created_at": "2026-09-22T15:47:31Z",
-				"updated_at": "2026-09-22T15:47:31Z"
+				"updated_at": "2026-09-22T15:47:31Z",
+				"panel_title": "Critical vulnerabilities"
 			}
 		]
 	}`,
@@ -3726,7 +3727,8 @@ var respExamples = map[string]string{
 				"last_evaluated": "2026-10-20T09:12:31Z",
 				"created_by": "jdoe",
 				"created_at": "2026-09-22T15:47:31Z",
-				"updated_at": "2026-10-20T09:05:12Z"
+				"updated_at": "2026-10-20T09:05:12Z",
+				"panel_title": "Critical vulnerabilities"
 			}
 		]
 	}`,
@@ -4743,7 +4745,7 @@ var respExamples = map[string]string{
 	"PUT /api/mdm/signing-identity":    mdmSettingsExample,
 	"DELETE /api/mdm/signing-identity": mdmSettingsExample,
 	"POST /api/mdm/push-csr":           `{"csr_pem": "-----BEGIN CERTIFICATE REQUEST-----\nMIICrzCCAZcCAQAwajEaMBgGA1UEAwwRRXhhbXBsZSBNRE0gcHVzaDEUMBIGA1UE…\n-----END CERTIFICATE REQUEST-----\n"}`,
-	"GET /api/mdm/enroll-tokens":       `{"tokens": [{` + mdmEnrollTokenFields + `, "usable": true}]}`,
+	"GET /api/mdm/enroll-tokens":       `{"tokens": [{` + mdmEnrollTokenFields + `, "usable": true}], "total": 1}`,
 	"POST /api/mdm/enroll-tokens": `{"token": "<enrollment token, shown once>", "url": "https://console.example.com/mdm/enroll/<enrollment token, shown once>",
 		"record": {` + mdmEnrollTokenFields + `}}`,
 	"DELETE /api/mdm/enroll-tokens/{id}": `{"revoked": true}`,
@@ -4831,7 +4833,7 @@ var respExamples = map[string]string{
 	"GET /api/mdm/profiles/{id}/history": `{"changes": [
 		{"at": "2026-11-02T09:41:00Z", "actor": "bob", "action": "replaced", "sha256": "4d7f1a3c5e8b0d2f6a9c1e3b5d7f9a0c2e4b6d8f1a3c5e7b9d0f2a4c6e8b1d3f",
 			"changes": ["com.apple.screensaver: changed idleTime; added askForPassword"]},
-		{"at": "2026-10-19T15:30:02Z", "actor": "alice", "action": "added", "sha256": "9b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c2e4b6d8f1a3c5e7b9d0f2a4c6e8b1d", "changes": []}]}`,
+		{"at": "2026-10-19T15:30:02Z", "actor": "alice", "action": "added", "sha256": "9b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c2e4b6d8f1a3c5e7b9d0f2a4c6e8b1d", "changes": []}], "total": 2}`,
 	"GET /api/mdm/profiles/{id}/macs": `{"macs": [{"udid": "6D1A9C3E-2F4B-5A7D-8E0C-1B3D5F7A9C2E", "device_name": "build-mac-02", "serial_number": "C02ZK1EXMD6R",
 		"agent_id": "agt-a5f17ac9d34a0b8dd362373426b5497f", "version": "older", "reported_at": "2026-11-02T09:30:11Z", "unconfirmed": true,
 		"sent_state": "queued", "sent_at": "2026-11-02T09:42:00Z", "sent_by": "bob"}], "without": 3, "not_reported": 1}`,
@@ -5357,7 +5359,7 @@ var respExamples = map[string]string{
 	"POST /api/hunt/rules/scan":        `{"dispatched": 1, "failed": 0, "scans": [{"id": "yscan-4f1a8c2e6b9d4a7e8c3f1b5d9a2e6c0f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2026-12-23T10:14:58Z", "status": "dispatched", "files_scanned": 0, "files_skipped": 0, "bytes_scanned": 0, "matches": 0, "truncated": false}]}`,
 	"POST /api/hunt/rules/scan-memory": `{"dispatched": 1, "failed": 0, "scans": [{"id": "yscan-9c3e7a1f5b2d4c8e6a0f4b8d1e7c3a5b", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": [], "memory": true, "processes": ["mustra-yara-test*"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2027-01-04T10:14:58Z", "status": "dispatched", "files_scanned": 0, "files_skipped": 0, "bytes_scanned": 0, "matches": 0, "truncated": false}]}`,
 	"GET /api/hunt/rule-scans": `{"scans": [{"id": "yscan-4f1a8c2e6b9d4a7e8c3f1b5d9a2e6c0f", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": ["/tmp/mustra-yara-test"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2026-12-23T10:14:58Z", "status": "finished", "finished_at": "2026-12-23T10:15:02Z", "files_scanned": 3, "files_skipped": 0, "bytes_scanned": 212, "matches": 1, "truncated": false},
-		{"id": "yscan-9c3e7a1f5b2d4c8e6a0f4b8d1e7c3a5b", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": [], "memory": true, "processes": ["mustra-yara-test*"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2027-01-04T10:14:58Z", "status": "finished", "finished_at": "2027-01-04T10:15:01Z", "files_scanned": 0, "files_skipped": 0, "bytes_scanned": 18350080, "matches": 1, "truncated": false, "processes_scanned": 1, "processes_partial": 1, "processes_skipped": {"protected by the operating system": 2}, "not_evaluated": [{"rule_id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "rule": "EICAR_Test_File", "reason": "the work allowed for one rule on one file was used up", "count": 1, "example": "mustra-yara-test (pid 4711)"}]}]}`,
+		{"id": "yscan-9c3e7a1f5b2d4c8e6a0f4b8d1e7c3a5b", "agent_id": "a1b2c3d4-0000-4000-8000-00000000c0de", "hostname": "web-01", "paths": [], "memory": true, "processes": ["mustra-yara-test*"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "origin": "manual", "requested_by": "admin", "requested_at": "2027-01-04T10:14:58Z", "status": "finished", "finished_at": "2027-01-04T10:15:01Z", "files_scanned": 0, "files_skipped": 0, "bytes_scanned": 18350080, "matches": 1, "truncated": false, "processes_scanned": 1, "processes_partial": 1, "processes_skipped": {"protected by the operating system": 2}, "not_evaluated": [{"rule_id": "rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f", "rule": "EICAR_Test_File", "reason": "the work allowed for one rule on one file was used up", "count": 1, "example": "mustra-yara-test (pid 4711)"}]}], "total": 2}`,
 	"GET /api/hunt/rule-schedules":          `{"schedules": [{"id": "ysch-6a1e9c4f7b2d48e3a0c5d8b1f6e2a9c4", "name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "exclude": [], "max_file_bytes": 0, "time_budget_seconds": 300, "all_endpoints": false, "agent_ids": [], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "enabled": true, "last_run_at": "2027-01-03T03:00:21Z", "next_run_at": "2027-01-10T03:00:00Z", "last_result": "11 scan(s) started · 1 offline", "created_at": "2026-12-30T09:12:44Z", "created_by": "jdoe"}]}`,
 	"POST /api/hunt/rule-schedules":         `{"id": "ysch-6a1e9c4f7b2d48e3a0c5d8b1f6e2a9c4", "name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "exclude": [], "max_file_bytes": 0, "time_budget_seconds": 300, "all_endpoints": false, "agent_ids": [], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "enabled": true, "next_run_at": "2027-01-10T03:00:00Z", "last_result": "", "created_at": "2027-01-04T09:12:44Z", "created_by": "jdoe"}`,
 	"PUT /api/hunt/rule-schedules/{id}":     `{"id": "ysch-6a1e9c4f7b2d48e3a0c5d8b1f6e2a9c4", "name": "Weekly scan of /tmp on web servers", "paths": ["/tmp"], "rule_ids": ["rule-7c2e9a4f1b3d4e8a9c0f2b6d1e5a3c7f"], "exclude": [], "max_file_bytes": 0, "time_budget_seconds": 300, "all_endpoints": false, "agent_ids": [], "group_ids": ["cgrp-1c8e4a2f6b9d43e7a5c0f2b8d6e4a1c3"], "kind": "weekly", "time_of_day": "03:00", "weekday": 0, "enabled": true, "last_run_at": "2027-01-03T03:00:21Z", "next_run_at": "2027-01-10T03:00:00Z", "last_result": "11 scan(s) started · 1 offline", "created_at": "2026-12-30T09:12:44Z", "created_by": "jdoe"}`,
@@ -5375,7 +5377,8 @@ var respExamples = map[string]string{
 	"POST /api/hunt/signals/test": `{
 		"hits": [{"kind": "file", "hostname": "web-01", "at": "2026-10-20T03:14:51Z", "summary": "write /etc/sudoers.d/deploy"}],
 		"objects": ["file"],
-		"scanned": 1000
+		"scanned": 1000,
+		"total": 1
 	}`,
 	"PUT /api/hunt/signals/{id}": `{"id": "sig-3e9c5a1f7b2d48e6a0c4b8d2f6e1a3c9", "objects": ["file"]}`,
 

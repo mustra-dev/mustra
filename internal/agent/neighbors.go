@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"regexp"
@@ -38,31 +39,58 @@ var (
 	macPattern = regexp.MustCompile(`\b([0-9a-fA-F]{1,2}(?::[0-9a-fA-F]{1,2}){5}|[0-9a-fA-F]{2}(?:-[0-9a-fA-F]{2}){5})\b`)
 )
 
+// maxNeighbors6 bounds the IPv6 neighbours of one snapshot. One device has
+// several IPv6 addresses, and privacy addresses add another every day, so on
+// a router that table grows far longer than the IPv4 one.
+const maxNeighbors6 = 1000
+
 func collectNeighbors(ctx context.Context) ([]proto.NeighborInfo, error) {
 	out, err := neighborTable(ctx)
 	if err != nil {
 		return nil, err
 	}
-
 	// The endpoint's own addresses are not neighbours, and including them
 	// would make every agent look like an unmanaged device to every other.
-	own := ownAddresses()
+	return parseNeighbors(out, windowsNeighbors6(), ownAddresses()), nil
+}
 
+// parseNeighbors reads the text of ip neigh, arp and ndp. more6 is what the
+// system told without text. IPv4 comes first and is never cut: a server that
+// names a device by its first address goes on showing the IPv4 one.
+func parseNeighbors(table string, more6 []proto.NeighborInfo, own map[string]bool) []proto.NeighborInfo {
 	seen := map[string]bool{}
-	neighbors := []proto.NeighborInfo{}
-	for _, line := range strings.Split(out, "\n") {
+	neighbors, global, local := []proto.NeighborInfo{}, []proto.NeighborInfo{}, []proto.NeighborInfo{}
+	add6 := func(n proto.NeighborInfo) {
+		a, err := netip.ParseAddr(n.IP)
+		if err != nil || !a.Is6() || a.Is4In6() {
+			return
+		}
+		if n.Interface == "" {
+			n.Interface = a.Zone()
+		}
+		a = a.WithZone("")
+		n.IP, n.MAC = a.String(), normalizeMAC(n.MAC)
+		// The same link-local address can be another device on another link.
+		if key := n.IP + "%" + n.Interface; !own[n.IP] && !seen[key] && !a.IsMulticast() && !a.IsUnspecified() && usableMAC(n.IP, n.MAC) {
+			seen[key] = true
+			if a.IsLinkLocalUnicast() {
+				local = append(local, n)
+			} else {
+				global = append(global, n)
+			}
+		}
+	}
+	for _, line := range strings.Split(table, "\n") {
+		if n, ok := neighbor6(line); ok {
+			add6(n)
+			continue
+		}
 		ip := ipPattern.FindString(line)
 		if ip == "" || own[ip] {
 			continue
 		}
 		mac := normalizeMAC(macPattern.FindString(line))
-		// An entry with no MAC is an incomplete/failed ARP resolution —
-		// the address was asked about but never answered, so reporting it
-		// would invent a device that may not exist.
-		if mac == "" || mac == "00:00:00:00:00:00" || notADevice(ip, mac) {
-			continue
-		}
-		if seen[ip] {
+		if !usableMAC(ip, mac) || seen[ip] {
 			continue
 		}
 		seen[ip] = true
@@ -73,7 +101,42 @@ func collectNeighbors(ctx context.Context) ([]proto.NeighborInfo, error) {
 			State:     stateFrom(line),
 		})
 	}
-	return neighbors, nil
+	for _, n := range more6 {
+		add6(n)
+	}
+	six := append(global, local...)
+	return append(neighbors, six[:min(len(six), maxNeighbors6)]...)
+}
+
+// usableMAC: an entry with no MAC is an incomplete/failed resolution — the
+// address was asked about but never answered, so reporting it would invent a
+// device that may not exist.
+func usableMAC(ip, mac string) bool {
+	return mac != "" && mac != "00:00:00:00:00:00" && !notADevice(ip, mac)
+}
+
+// neighbor6 reads a line of ip neigh or ndp that starts with an IPv6 address.
+// Words are compared whole: part of an IPv6 address can look like a MAC.
+func neighbor6(line string) (n proto.NeighborInfo, ok bool) {
+	f := strings.Fields(line)
+	if len(f) < 2 {
+		return n, false
+	}
+	if a, err := netip.ParseAddr(f[0]); err != nil || !a.Is6() {
+		return n, false
+	}
+	n = proto.NeighborInfo{IP: f[0], Interface: interfaceFrom(line), State: stateFrom(line)}
+	for i, w := range f[1:] {
+		if macPattern.FindString(w) != w {
+			continue
+		}
+		n.MAC = w
+		if i == 0 && n.Interface == "" && len(f) > 2 { // ndp: address, MAC, interface
+			n.Interface = f[2]
+		}
+		break
+	}
+	return n, true
 }
 
 func neighborTable(ctx context.Context) (string, error) {

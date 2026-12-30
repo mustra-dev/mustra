@@ -1228,6 +1228,7 @@ async function openProfile(id, scroll) {
   document.getElementById("prof-history").innerHTML = `<div class="table-scroll rows-10"><table class="table-compact">
     <thead><tr><th>When</th><th>Who</th><th>What</th><th>Changed</th></tr></thead><tbody>${h.changes.map(c => `<tr><td>${escapeHtml(fmtTime(c.at))}</td><td>${escapeHtml(c.actor)}</td>
       <td>${escapeHtml(verb[c.action] || c.action)}</td><td class="u-ws-normal">${c.changes.length ? `<ul class="changes">${c.changes.map(t => `<li>${escapeHtml(t)}</li>`).join("")}</ul>` : ""}</td></tr>`).join("")}</tbody></table></div>
+    ${h.total > h.changes.length ? `<p class="muted">The newest ${escapeHtml(h.changes.length)} of ${escapeHtml(h.total)} changes are listed.</p>` : ""}
     <p class="muted">Settings are named, their values never: a profile can hold passwords.</p>`;
   if (scroll) panel.scrollIntoView({ block: "start", behavior: "smooth" });
 }
@@ -1256,9 +1257,11 @@ document.getElementById("prof-upload").addEventListener("click", async () => {
 
 // --- enrollment links ------------------------------------------------------
 async function loadTokens() {
-  let toks = [];
-  try { toks = (await api("GET", "/api/mdm/enroll-tokens")).data.tokens || []; } catch (err) { return; }
-  document.getElementById("tok-status").textContent = toks.filter(t => t.usable).length + " usable";
+  let toks = [], total = 0;
+  try { const d = (await api("GET", "/api/mdm/enroll-tokens")).data; toks = d.tokens || []; total = d.total; } catch (err) { return; }
+  // Usable links come first, so a cut list of nothing else says only how many there are at least.
+  const usable = toks.filter(t => t.usable).length;
+  document.getElementById("tok-status").textContent = (total > toks.length && usable === toks.length ? "at least " : "") + usable + " usable" + (total > toks.length ? `; ${toks.length} of ${total} are listed, usable ones first` : "");
   const body = document.getElementById("tok-body");
   body.innerHTML = toks.length ? toks.map(t => `<tr>
     <td>${escapeHtml(t.label || t.id)}</td><td>${escapeHtml(t.uses + " of " + t.max_uses)}</td>

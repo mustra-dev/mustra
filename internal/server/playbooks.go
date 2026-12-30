@@ -469,6 +469,9 @@ func (s *Server) stepPackage(ctx context.Context, runID string, step playbookSte
 		}
 		return s.publishedPlaybookPackage(ctx, runID, *pkg, operation, step.Params, target, who)
 	}
+	if !pkg.Enabled {
+		return "failed", disabledPackage(*pkg)
+	}
 	command := legacyCommand(*pkg, pkg.Commands[target.OS], operation)
 	if strings.TrimSpace(command) == "" {
 		// Not a failure. A package with nothing to run on this platform is
@@ -491,8 +494,11 @@ func (s *Server) stepPackage(ctx context.Context, runID string, step playbookSte
 	}
 	sctx, cancel := context.WithTimeout(ctx, step.timeout(defaultPackageStepTimeout))
 	defer cancel()
-	out, err := s.sendSoftwareCommand(sctx, target.AgentID, command,
-		pkg.CommandTimeoutSeconds, s.packageFileRefs(ctx, pkg.ID))
+	out := ""
+	files, err := s.packageFileRefs(ctx, pkg.ID)
+	if err == nil {
+		out, err = s.sendSoftwareCommand(sctx, target.AgentID, command, pkg.CommandTimeoutSeconds, files)
+	}
 	if err != nil {
 		// The endpoint's action keeps timeout and no-response apart from a
 		// failure; the step still halts the playbook as failed either way.

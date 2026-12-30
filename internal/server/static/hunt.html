@@ -484,7 +484,7 @@ const KIND_HINT = {
   file_hash: "Matched against the integrity sensor's SHA-256 hashes, so it can only find files inside the watched set (auth, sudoers, SSH, cron, systemd units). 64 hex characters.",
   file_path: "Matched as a substring against watched file paths — a filename is usually enough, and requiring the full path would mean knowing where it landed before going to look for it.",
   process_name: "Matched against the processes sensor. A snapshot, so something that ran and exited between two collections will not appear.",
-  ip: "Matched against the network-neighbours sensor — the endpoints that have recently talked to this address. One address, without a port or a range. Endpoints report IPv4 neighbours only.",
+  ip: "Matched against the network-neighbours sensor — the endpoints that have recently talked to this address. One address, without a port or a range. IPv6 neighbours need agent 1.27.0.",
   app_name: "Matched as a substring against installed applications.",
 };
 
@@ -980,7 +980,7 @@ document.getElementById("s-test").addEventListener("click", async () => {
   const text = await resp.text();
   if (!resp.ok) { out.innerHTML = `<div class="scope-note warn">${escapeHtml(text.trim())}</div>`; return; }
   const d = JSON.parse(text);
-  out.innerHTML = `<p class="hint">Reads ${escapeHtml((d.objects || []).join(", "))}; scanned ${escapeHtml(d.scanned)} recent event(s); <b>${escapeHtml((d.hits || []).length)} would have fired</b>.</p>` +
+  out.innerHTML = `<p class="hint">Reads ${escapeHtml((d.objects || []).join(", "))}; scanned ${escapeHtml(d.scanned)} recent event(s); <b>${escapeHtml(d.total)} would have fired</b>${d.total > d.hits.length ? escapeHtml(`; the newest ${d.hits.length} are listed`) : ""}.</p>` +
     ((d.hits || []).length ? `<div class="table-scroll"><table><thead><tr><th>When</th><th>Endpoint</th><th>Kind</th><th>Event</th></tr></thead><tbody>` +
       d.hits.map(h => `<tr><td>${fmtAgo(h.at)}</td><td>${escapeHtml(h.hostname)}</td><td>${escapeHtml(h.kind)}</td><td class="ioc-value u-maxw-520">${escapeHtml(h.summary)}</td></tr>`).join("") + "</tbody></table></div>" : "");
 });
@@ -1715,10 +1715,10 @@ const SCAN_STATUS = { dispatched: "running", queued: "queued", finished: "finish
 async function loadYaraScans() {
   const resp = await fetch("/api/hunt/rule-scans?limit=50");
   if (!resp.ok) return false;
-  const scans = (await resp.json()).scans || [];
+  const d = await resp.json(), scans = d.scans || [];
   const body = document.getElementById("ys-body");
   const busy = scans.some(x => !x.finished_at && x.status !== "failed");
-  document.getElementById("ys-status").textContent = busy ? "scans running…" : "";
+  document.getElementById("ys-status").textContent = [busy ? "scans running…" : "", d.total > scans.length ? `the newest ${scans.length} of ${d.total} scans are listed` : ""].filter(Boolean).join(" · ");
   if (!scans.length) { body.innerHTML = '<tr><td class="empty" colspan="8">No scans yet.</td></tr>'; return false; }
   body.innerHTML = scans.map(x => {
     const cls = x.status === "failed" ? "security" : (x.status === "finished" ? "u-bg-ok-bg u-c-ok" : "none");

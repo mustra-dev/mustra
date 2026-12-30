@@ -101,7 +101,10 @@ func (s *Store) DeleteAssetAttribute(ctx context.Context, id string) error {
 // clears it rather than storing a blank, so "not set" and "set to nothing"
 // stay the same thing.
 func (s *Store) SetAssetAttributeValue(ctx context.Context, agentID, attributeID, value, who string) error {
-	if strings.TrimSpace(value) == "" {
+	// Validated without the spaces around it, so stored without them too: a
+	// rule for "Finance" does not match "Finance ".
+	value = strings.TrimSpace(value)
+	if value == "" {
 		_, err := s.pool.Exec(ctx, `DELETE FROM asset_attribute_values WHERE agent_id = $1 AND attribute_id = $2`, agentID, attributeID)
 		return err
 	}

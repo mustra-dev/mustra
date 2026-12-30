@@ -90,6 +90,8 @@ func fileVaultVolume(out string) proto.VolumeEncryption {
 // The firewall is read from the active store, what Windows applies once
 // Group Policy is merged in. Without a store the cmdlet answers with the
 // machine's own settings, which a policy overrides without changing them.
+// AppLocker is read the same way: -Effective is the machine's own policy
+// merged with the ones from Group Policy, -Local leaves those out.
 const postureScript = `
 $ErrorActionPreference = 'Stop'
 $out = [ordered]@{ errors = @() }
@@ -122,7 +124,7 @@ try {
   }
 } catch { $out.errors += "defender: $($_.Exception.Message)" }
 try {
-  $p = [xml](Get-AppLockerPolicy -Local -Xml)
+  $p = [xml](Get-AppLockerPolicy -Effective -Xml)
   $cols = @($p.AppLockerPolicy.RuleCollection | Where-Object { $_ } | ForEach-Object { [ordered]@{ type = "$($_.Type)"; mode = "$($_.EnforcementMode)"; rules = @($_.ChildNodes).Count } })
   $svc = Get-Service AppIDSvc -ErrorAction SilentlyContinue
   $out.applocker = [ordered]@{ collections = $cols; service_running = ($svc -and $svc.Status -eq 'Running') }

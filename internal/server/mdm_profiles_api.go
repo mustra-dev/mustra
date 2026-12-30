@@ -195,11 +195,13 @@ func (s *Server) handleReplaceMDMProfile(w http.ResponseWriter, r *http.Request)
 type mdmProfileHistoryResponse struct {
 	// Changes are the newest 200, newest first.
 	Changes []store.MDMProfileChange `json:"changes"`
+	// Total counts every change, listed or not.
+	Total int `json:"total"`
 }
 
 // GET /api/mdm/profiles/{id}/history
 func (s *Server) handleMDMProfileHistory(w http.ResponseWriter, r *http.Request) {
-	list, err := s.store.ListMDMProfileHistory(r.Context(), r.PathValue("id"))
+	list, total, err := s.store.ListMDMProfileHistory(r.Context(), r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -208,7 +210,7 @@ func (s *Server) handleMDMProfileHistory(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "no such profile", http.StatusNotFound)
 		return
 	}
-	writeJSONResponse(w, mdmProfileHistoryResponse{Changes: list})
+	writeJSONResponse(w, mdmProfileHistoryResponse{Changes: list, Total: total})
 }
 
 // mdmProfileMac is one enrolled Mac a library profile concerns.

@@ -50,6 +50,31 @@ func TestDefaultsCompile(t *testing.T) {
 	}
 }
 
+// Without a store, Windows answers with the machine's own settings: a firewall
+// that Group Policy switched off was reported as on.
+func TestFirewallChecksWhatIsInEffect(t *testing.T) {
+	c := DefaultFirewall()
+	c.LogDropped = true
+	settings, err := Compile(KindFirewall, mustJSON(t, c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, s := range settings {
+		for _, r := range s.Rules {
+			if strings.Contains(r, "Get-NetFirewallProfile") {
+				checked++
+				if !strings.Contains(r, "-PolicyStore ActiveStore") {
+					t.Errorf("%s reads the configured value: %s", s.Name, r)
+				}
+			}
+		}
+	}
+	if checked != 10 {
+		t.Errorf("%d checks of a profile, want three for each of three profiles and one for the log", checked)
+	}
+}
+
 func TestFirewallRuleCompiles(t *testing.T) {
 	c := DefaultFirewall()
 	c.Rules = []FirewallRule{{Name: "RDP from LAN", Direction: "in", Action: "allow", Protocol: "tcp", LocalPorts: "3389", RemoteAddresses: "192.0.2.0/24", Enabled: true}}

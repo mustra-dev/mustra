@@ -99,7 +99,17 @@ func (s *Server) handleListSoftware(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpsertSoftware(w http.ResponseWriter, r *http.Request) {
-	var body store.SoftwarePackage
+	// A body without "enabled" does not ask to switch the package off: a new
+	// one is enabled, and an existing one stays as it is.
+	body := store.SoftwarePackage{Enabled: true}
+	if id := r.PathValue("id"); id != "" {
+		now, err := s.store.GetSoftwarePackage(r.Context(), id)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		body.Enabled = now == nil || now.Enabled
+	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
@@ -968,6 +978,11 @@ func (s *Server) handleDeploySoftware(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !pkg.Enabled {
+		http.Error(w, disabledPackage(*pkg), http.StatusConflict)
+		return
+	}
+
 	// Resolve parameters before anything is targeted: a bad value should
 	// stop the deployment here, not after it has been sent to half the
 	// fleet with a half-substituted command. The package as it was is kept
@@ -1159,6 +1174,13 @@ func agentVersionState(serving, running string, ops store.SoftwareOps, os string
 	}
 }
 
+// disabledPackage is why a package that is switched off is not deployed. A
+// published version is refused by planDeploy; one made of commands has no plan
+// and is asked about wherever it is sent.
+func disabledPackage(pkg store.SoftwarePackage) string {
+	return pkg.Name + " is disabled: read its commands and enable it in Deploy → Software Catalog first"
+}
+
 func operationApplies(pkg store.SoftwarePackage, operation, state string) bool {
 	if pkg.DeployDefinition != nil {
 		return state != stateNotApplicable
@@ -1196,31 +1218,39 @@ const softwareSendsAtOnce = 10
 func (s *Server) runSoftwareDeployment(ctx context.Context, pkg store.SoftwarePackage,
 	operation string, targets []applicabilityRow, runID, who string, overrideWindows bool) {
 
-	// Resolved once for the whole deployment rather than per endpoint: the
-	// token is per dispatch, not per machine, and minting a hundred of them
-	// for one push buys nothing.
-	files := s.packageFileRefs(ctx, pkg.ID)
-
-	sem := make(chan struct{}, softwareSendsAtOnce)
-	var wg sync.WaitGroup
+	type send struct {
+		target  applicabilityRow
+		command string
+		action  store.AgentAction
+	}
+	// Every endpoint is on record before the first command goes out. The
+	// queue lives in this process, and a run that stopped with it read as
+	// succeeded, on the strength of the endpoints that had their turn.
+	var sends []send
 	for _, target := range targets {
 		command := legacyCommand(pkg, pkg.Commands[target.OS], operation)
 		if command == "" {
 			continue
 		}
+		action := store.AgentAction{
+			ID: idgen.New("act-"), RunID: runID, AgentID: target.AgentID, Kind: "software_" + operation,
+			Summary: deploymentLabel(pkg, operation), RequestedBy: who,
+		}
+		if err := s.store.StartAgentAction(ctx, action); err != nil {
+			s.logger.Warn("record software action failed", "error", err)
+		}
+		sends = append(sends, send{target, command, action})
+	}
+
+	sem := make(chan struct{}, softwareSendsAtOnce)
+	var wg sync.WaitGroup
+	for _, x := range sends {
 		wg.Add(1)
-		go func(target applicabilityRow, command string) {
+		go func(target applicabilityRow, command string, action store.AgentAction) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			action := store.AgentAction{
-				ID: idgen.New("act-"), RunID: runID, AgentID: target.AgentID, Kind: "software_" + operation,
-				Summary: deploymentLabel(pkg, operation), RequestedBy: who,
-			}
-			if err := s.store.StartAgentAction(ctx, action); err != nil {
-				s.logger.Warn("record software action failed", "error", err)
-			}
 			// Legacy packages run synchronously, so a closed maintenance
 			// window skips the endpoint with the reason on its action
 			// rather than holding a goroutine open until the window opens.
@@ -1232,51 +1262,55 @@ func (s *Server) runSoftwareDeployment(ctx context.Context, pkg store.SoftwarePa
 					return
 				}
 			}
-			s.runSoftwareCommand(ctx, pkg, operation, target.AgentID, target.Hostname, command, action, files)
-		}(target, command)
+			s.runSoftwareCommand(ctx, pkg, operation, target.AgentID, target.Hostname, command, action)
+		}(x.target, x.command, x.action)
 	}
 	wg.Wait()
 	s.logger.Info("software deployment finished", "package", pkg.Name, "run_id", runID)
 }
 
-// sendSoftwareCommand asks one agent to run a package operation and waits
-// for its result. The timeout is generous because installers are slow;
-// the agent acknowledges immediately and streams nothing, so a long wait
-// here costs one goroutine and nothing on the endpoint.
 // packageFileRefs turns a package's stored files into fetchable references,
 // minting a download token for each. An empty result is the normal case —
-// most packages install from a repository and need no payload at all.
-func (s *Server) packageFileRefs(ctx context.Context, packageID string) []proto.PackageFileRef {
+// most packages install from a repository and need no payload at all. An
+// error means the command must not be sent: it would run against files that
+// are not there.
+//
+// Called as each endpoint's turn comes, because the tokens expire: ones made
+// when a large deployment began were refused by the time its last endpoints
+// were reached.
+func (s *Server) packageFileRefs(ctx context.Context, packageID string) ([]proto.PackageFileRef, error) {
 	files, err := s.store.ListPackageFiles(ctx, packageID)
-	if err != nil || len(files) == 0 {
-		if err != nil {
-			s.logger.Warn("could not list package files", "package_id", packageID, "error", err)
-		}
-		return nil
+	if err != nil {
+		s.logger.Warn("could not list package files", "package_id", packageID, "error", err)
+		return nil, errAgent("Not sent: the package's files could not be read")
+	}
+	if len(files) == 0 {
+		return nil, nil
 	}
 	base, err := s.agentPublicURLOrEmpty(ctx)
 	if err != nil || strings.TrimSpace(base) == "" {
-		// Without a URL an endpoint can reach, staging cannot work at all,
-		// and running the command anyway would execute against a file that
-		// is not there.
 		s.logger.Error("package has files but the server has not recorded a reachable console URL — "+
 			"set the console public URL in Settings", "package_id", packageID)
-		return nil
+		return nil, errAgent("Not sent: the package has files, and the server has no console URL to serve them from. Set the console public URL in Settings")
 	}
 	out := make([]proto.PackageFileRef, 0, len(files))
 	for _, f := range files {
 		tok := s.dlTokens.mint(f.ID)
 		if tok == "" {
-			continue
+			return nil, errAgent("Not sent: no download token could be made for " + f.Name)
 		}
 		out = append(out, proto.PackageFileRef{
 			Name: f.Name, SHA256: f.SHA256, Size: f.SizeBytes,
 			URL: strings.TrimRight(base, "/") + "/package-files/" + f.ID + "?t=" + tok,
 		})
 	}
-	return out
+	return out, nil
 }
 
+// sendSoftwareCommand asks one agent to run a package operation and waits
+// for its result. The timeout is generous because installers are slow;
+// the agent acknowledges immediately and streams nothing, so a long wait
+// here costs one goroutine and nothing on the endpoint.
 func (s *Server) sendSoftwareCommand(ctx context.Context, agentID, command string,
 	timeoutSeconds int, files []proto.PackageFileRef) (string, error) {
 

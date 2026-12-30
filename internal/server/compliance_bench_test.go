@@ -43,6 +43,33 @@ func TestPickBenchmark(t *testing.T) {
 	}
 }
 
+// CIS puts "Linux" or "OS" between the name and the version of most systems.
+func TestBenchmarkFromTheOfficialTitle(t *testing.T) {
+	for name, want := range map[string]struct {
+		family  string
+		version float64
+	}{
+		"CIS Debian Linux 12 Benchmark v1.1.0":                     {"debian", 12},
+		"CIS Debian 12":                                            {"debian", 12},
+		"CIS Ubuntu Linux 24.04 LTS Benchmark v1.0.0":              {"ubuntu", 24.04},
+		"CIS Red Hat Enterprise Linux 9 Benchmark v2.0.0":          {"rhel", 9},
+		"CIS Rocky Linux 9 Benchmark v2.0.0":                       {"rocky", 9},
+		"CIS AlmaLinux OS 9 Benchmark v2.0.0":                      {"alma", 9},
+		"CIS Fedora 28 Family Linux Benchmark v2.0.0":              {"fedora", 28},
+		"CIS Microsoft Windows 11 Enterprise Benchmark v3.0.0":     {"windows", 11},
+		"CIS Microsoft Windows Server 2022 Benchmark v3.0.0":       {"windows server", 2022},
+		"CIS Apple macOS 14.0 Sonoma Benchmark v1.1.0":             {"macos", 14},
+		"CIS Distribution Independent Linux Benchmark v2.0.0":      {},
+		"Linux baseline (built in)":                                {},
+		"Ubuntu Linux hardening, reviewed 2026 by the server team": {},
+	} {
+		family, version, ok := policyBenchmark(name)
+		if family != want.family || version != want.version || ok != (want.family != "") {
+			t.Errorf("%s: %q %v %v", name, family, version, ok)
+		}
+	}
+}
+
 func TestHardeningScore(t *testing.T) {
 	score, pass, fail, unknown := hardeningScore([]store.ComplianceResult{
 		{State: "pass", Severity: "high"}, {State: "fail", Severity: "low"}, {State: "unknown", Severity: "critical"}, {State: "pass"},

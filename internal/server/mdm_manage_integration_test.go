@@ -612,7 +612,7 @@ func TestMDMProfileCoverageAndHistory(t *testing.T) {
 	if rec := ts.call(t, op, "DELETE /api/mdm/profiles/{id}", p.ID, ""); rec.Code != http.StatusOK {
 		t.Fatal(rec.Code)
 	}
-	if l, _ := ts.st.ListMDMProfileHistory(ctx, p.ID); len(l) != 5 || l[0].Action != "deleted" || l[0].Actor != op.Username {
+	if l, _, _ := ts.st.ListMDMProfileHistory(ctx, p.ID); len(l) != 5 || l[0].Action != "deleted" || l[0].Actor != op.Username {
 		t.Fatalf("after deleting: %+v", l)
 	}
 }
