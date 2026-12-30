@@ -13,7 +13,7 @@ import (
 // Who may do what with Apple MDM, as registered: reading is fleet.read,
 // setup is settings.manage, commands are deploy.manage behind the
 // endpoint-action gate (module "mdm"), a lock or erase PIN is
-// enforce.recovery_keys like a recovery key.
+// enforce.recovery_keys like a recovery key, with rights over the Mac.
 func TestMDMRoutePermissions(t *testing.T) {
 	s := &Server{logger: slog.Default()}
 	s.routes()
@@ -61,7 +61,7 @@ func TestMDMRoutePermissions(t *testing.T) {
 		mdmDeclareRoute: true, mdmWithdrawRoute: true, mdmUpdatesRoute: true, mdmUpdatesPreviewRoute: true,
 		mdmPolicyCreateRoute: true, mdmPolicyPreviewRoute: true, mdmPolicyUpdateRoute: true, mdmPolicyDeleteRoute: true,
 		"POST /api/mdm/commands": true, "POST /api/mdm/devices/{id}/renew-identity": true,
-		"POST /api/mdm/devices/{id}/commands/{command}/cancel": true}
+		"POST /api/mdm/devices/{id}/commands/{command}/cancel": true, "POST /api/mdm/commands/{id}/reveal-pin": true}
 	seen := map[string]bool{}
 	for _, e := range s.routeLog.entries {
 		perm, ok := want[e.Pattern]

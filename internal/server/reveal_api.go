@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -201,8 +202,10 @@ func (s *Server) handleSaveRevealRule(w http.ResponseWriter, r *http.Request) {
 	who := auth.CurrentUser(r.Context()).Username
 	if rule.ID == "" || strings.HasPrefix(rule.ID, "template-") {
 		rule.ID = idgen.New("rvl-")
-		rule.CreatedBy = who
 	}
+	// The author of a new rule, whose rights it runs with; a stored rule
+	// keeps its own.
+	rule.CreatedBy = who
 	if err := s.store.UpsertRevealRule(r.Context(), rule); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -251,7 +254,10 @@ func (s *Server) handleRunRevealRule(w http.ResponseWriter, r *http.Request) {
 	// An optional list narrows "scan now" to chosen endpoints; without it
 	// the rule's own targets apply.
 	var req runRevealRuleRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid JSON body", 400)
+		return
+	}
 	var only map[string]bool
 	if len(req.AgentIDs) > 0 {
 		only = map[string]bool{}

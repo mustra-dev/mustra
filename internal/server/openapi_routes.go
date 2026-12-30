@@ -350,7 +350,7 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/compliance/results":            {Resp: complianceResultsResponse{}, Errors: []int{500}},
 	"GET /api/compliance/controls":           {Query: controlsQueryParams, Resp: complianceControlsResponse{}, Errors: []int{500}},
 	"GET /api/compliance/controls.csv":       {Query: controlsQueryParams, Content: "text/csv", Errors: []int{500}},
-	"POST /api/compliance/scan":              {Body: scanBenchmarksRequest{}, BodyOptional: true, Resp: scanBenchmarksResponse{}, Errors: []int{500}},
+	"POST /api/compliance/scan":              {Body: scanBenchmarksRequest{}, BodyOptional: true, Resp: scanBenchmarksResponse{}, Errors: []int{400, 500}},
 	"GET /api/compliance/scores":             {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}}, Resp: complianceScoresResponse{}, Errors: []int{500}},
 	"POST /api/compliance/settings":          {Body: complianceSettingsRequest{}, Status: 204, Errors: []int{400, 500}},
 
@@ -824,7 +824,7 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/reveal/rules":              {Resp: revealRulesResponse{}, Errors: []int{500}},
 	"POST /api/reveal/rules":             {Body: store.RevealRule{}, Resp: store.RevealRule{}, Errors: []int{400, 500}},
 	"DELETE /api/reveal/rules/{id}":      {Status: 204, Errors: []int{500}},
-	"POST /api/reveal/rules/{id}/run":    {Body: runRevealRuleRequest{}, BodyOptional: true, Resp: runRevealRuleResponse{}, Errors: []int{404, 500}},
+	"POST /api/reveal/rules/{id}/run":    {Body: runRevealRuleRequest{}, BodyOptional: true, Resp: runRevealRuleResponse{}, Errors: []int{400, 404, 500}},
 	"GET /api/reveal/scans":              {Query: []queryParam{{Name: "rule", Desc: "only this rule"}}, Resp: revealScansResponse{}, Errors: []int{500}},
 	"POST /api/reveal/search":            {Body: revealSearchRequest{}, Resp: revealSearchResponse{}, Errors: []int{400, 500}},
 	"GET /api/reveal/templates":          {Resp: revealTemplatesResponse{}},

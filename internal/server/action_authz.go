@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/mustra-dev/mustra/internal/server/auth"
 )
@@ -54,7 +56,12 @@ type endpointAction struct {
 	// NarrowFleet lets a fleet-wide operation drop what is out of reach
 	// (the caller then acts on what remains); otherwise it is refused.
 	NarrowFleet bool
-	Content     []contentRef
+	// Stored resolves what the record being changed reaches as it stands:
+	// editing, stopping or deleting one is a decision over those endpoints
+	// too. Checked against management rights only, so that an action group
+	// never keeps alive what it has come to forbid.
+	Stored  func(ctx context.Context) ([]string, error)
+	Content []contentRef
 	// Approval, when set, parks the operation if a policy covers it. The
 	// Handler key must be in s.replayable().
 	Approval *approvalRef
@@ -91,6 +98,9 @@ func (s *Server) authorizeEndpointAction(w http.ResponseWriter, r *http.Request,
 	scope, err := s.endpointScope(ctx)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return nil, false
+	}
+	if scope != nil && a.Stored != nil && !s.authorizeStored(w, r, a, scope) {
 		return nil, false
 	}
 	var ceiling map[string]bool
@@ -251,6 +261,10 @@ func (g *actionGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		body = b
 	}
+	if err := checkGatedBody(body); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	a, err := g.spec.Resolve(g.s, r, body)
 	if err != nil {
 		var he httpError
@@ -327,13 +341,64 @@ func setJSONField(body []byte, field string, v any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	maps.DeleteFunc(m, func(name string, _ json.RawMessage) bool { return strings.EqualFold(name, field) })
 	m[field] = raw
 	return json.Marshal(m)
 }
 
+// checkGatedBody refuses a JSON object that a resolver and the handler could
+// read differently: a decoder matches field names in any case, lets the last
+// of several win, and stops at the end of the object.
+func checkGatedBody(body []byte) error {
+	body = bytes.TrimSpace(body)
+	if len(body) == 0 || body[0] != '{' {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if _, err := dec.Token(); err != nil {
+		return nil // malformed, here and below: the handler says so
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		name, ok := t.(string)
+		if err != nil || !ok {
+			return nil
+		}
+		if key := foldName(name); seen[key] {
+			return fmt.Errorf("the request body names %q more than once", name)
+		} else {
+			seen[key] = true
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return nil
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil
+	}
+	if len(bytes.TrimSpace(body[dec.InputOffset():])) > 0 {
+		return errors.New("the request body has more after its JSON object")
+	}
+	return nil
+}
+
+// foldName maps names equal under strings.EqualFold to one string.
+func foldName(name string) string {
+	return strings.Map(func(r rune) rune {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		return least
+	}, name)
+}
+
 // --- resolvers --------------------------------------------------------------
 
-// bodyStrings reads string or []string fields out of a JSON body.
+// bodyStrings reads string or []string fields out of a JSON body, matching
+// their names in any case, as decoding into a struct does.
 func bodyStrings(body []byte, fields ...string) []string {
 	if len(bytes.TrimSpace(body)) == 0 {
 		return nil
@@ -353,6 +418,11 @@ func bodyStrings(body []byte, fields ...string) []string {
 	}
 	for _, f := range fields {
 		raw, ok := m[f]
+		for name, v := range m {
+			if !ok && strings.EqualFold(name, f) {
+				raw, ok = v, true
+			}
+		}
 		if !ok {
 			continue
 		}

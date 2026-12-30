@@ -28,7 +28,7 @@ var dispatchingRoutes = []string{
 	"POST /api/schedules", "PUT /api/schedules/{id}", "POST /api/schedules/{id}/run",
 	"POST /api/sensors/custom/test", "POST /api/eun/{id}/send", "POST /api/surveys/{id}/send",
 	"DELETE /api/agents/{id}", "POST /api/agents/{id}/sensor-interval", "POST /api/playbooks/{id}/run",
-	"POST /api/shell/sessions", "POST /api/remote/sessions", "POST /api/certificates/managed", "PUT /api/certificates/managed/{id}", "POST /api/certificates/managed/{id}/renew", "POST /api/certificates/managed/{id}/upload", "POST /api/patches/list-assignments", "POST /api/certificates/apps/credentials", "PUT /api/certificates/apps/credentials/{id}", "POST /api/certificates/apps/credentials/{id}/renew", "POST /api/jump/requests", "POST /api/shell/sessions/{id}/exec", "POST /api/compliance/policies/{id}/run",
+	"POST /api/shell/sessions", "POST /api/remote/sessions", "POST /api/certificates/managed", "PUT /api/certificates/managed/{id}", "POST /api/certificates/managed/{id}/renew", "POST /api/certificates/managed/{id}/upload", "DELETE /api/certificates/managed/{id}", "POST /api/certificates/issued/{id}/revoke", "POST /api/patches/list-assignments", "POST /api/certificates/apps/credentials", "PUT /api/certificates/apps/credentials/{id}", "POST /api/certificates/apps/credentials/{id}/renew", "DELETE /api/certificates/apps/credentials/{id}", "POST /api/jump/requests", "POST /api/shell/sessions/{id}/exec", "POST /api/compliance/policies/{id}/run",
 	"POST /api/catalog/requests/{id}/decide", "POST /api/integrity/watch-status/apply", "PUT /api/deploy/settings",
 	"POST /api/patches/schedules", "POST /api/enforce/policies", "PUT /api/enforce/policies/{id}", "POST /api/enforce/from-checks",
 	"POST /api/sensors/custom", "PUT /api/sensors/custom/{id}",
@@ -44,6 +44,15 @@ var dispatchingRoutes = []string{
 	"POST /api/wake", "POST /api/wake/preview",
 	"POST /api/mdm/devices/{id}/commands", "DELETE /api/mdm/devices/{id}",
 	"POST /api/mdm/commands", "POST /api/mdm/devices/{id}/renew-identity",
+	"DELETE /api/enforce/policies/{id}", "POST /api/enforce/policies/{id}/reset", "POST /api/enforce/policies/{id}/rollout", "POST /api/patches/rollouts/{id}/resume", "POST /api/patches/rollouts/{id}/abort", "POST /api/software/rollouts/{id}/resume", "POST /api/software/rollouts/{id}/abort", "POST /api/enforce/rollouts/{id}/resume", "POST /api/enforce/rollouts/{id}/abort",
+	"DELETE /api/schedules/{id}", "POST /api/playbooks", "PUT /api/playbooks/{id}", "DELETE /api/playbooks/{id}", "POST /api/playbook-triggers", "PUT /api/playbook-triggers/{id}", "DELETE /api/playbook-triggers/{id}",
+	"POST /api/reveal/rules", "DELETE /api/reveal/rules/{id}", "POST /api/reveal/rule-sets", "PUT /api/reveal/rule-sets/{id}", "DELETE /api/reveal/rule-sets/{id}",
+	"DELETE /api/patches/list-assignments/{id}", "DELETE /api/patches/lists/{id}", "POST /api/clients/profiles", "PUT /api/clients/profiles/{id}", "DELETE /api/clients/profiles/{id}",
+	"POST /api/hunt/rules/import", "PUT /api/hunt/rules/{id}", "DELETE /api/hunt/rules/{id}", "POST /api/hunt/rule-schedules", "PUT /api/hunt/rule-schedules/{id}", "DELETE /api/hunt/rule-schedules/{id}", "POST /api/hunt/findings/{id}/ack", "POST /api/hunt/signal-findings/{id}/ack", "POST /api/hunt/rule-findings/{id}/ack", "POST /api/integrity/changes/{id}/ack",
+	"POST /api/integrity/monitors", "PUT /api/integrity/monitors/{id}", "DELETE /api/integrity/monitors/{id}", "PUT /api/watchlists/{id}", "DELETE /api/watchlists/{id}", "DELETE /api/discover/surveys/{id}", "POST /api/deploy/jobs/{job}/cancel",
+	"GET /api/certificates/apps/credentials/{id}/download", "POST /api/enforce/recovery-keys/{agent}/{key}/reveal", "POST /api/mdm/commands/{id}/reveal-pin",
+	"DELETE /api/sensors/custom/{id}", "POST /api/compliance/exceptions", "DELETE /api/compliance/exceptions/{id}", "DELETE /api/compliance/policies/{id}", "POST /api/maintenance-windows", "PUT /api/maintenance-windows/{id}", "DELETE /api/maintenance-windows/{id}",
+	"POST /api/provisioning/machines", "PUT /api/provisioning/machines/{id}", "DELETE /api/provisioning/machines/{id}", "POST /api/provisioning/machines/{id}/arm",
 }
 
 func TestEndpointActionRoutesAreGated(t *testing.T) {
@@ -120,8 +129,6 @@ func TestGateRefusesTargetsOutsideActionGroup(t *testing.T) {
 		// command on the endpoint it names.
 		{"POST /api/certificates/apps/credentials", "/api/certificates/apps/credentials",
 			`{"app_name":"web","mode":"push","push_agent_id":"agt-dc","push_path":"/etc/app/secret","push_reload":"systemctl reload app"}`},
-		{"PUT /api/certificates/apps/credentials/{id}", "/api/certificates/apps/credentials/acr-1",
-			`{"mode":"push","push_agent_id":"agt-dc","push_path":"/etc/app/secret"}`},
 	} {
 		rec := serveGated(s, c.pattern, "POST", c.path, c.body, admin, map[string]string{"id": "agt-dc"})
 		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "action group") {

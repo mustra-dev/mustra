@@ -30,6 +30,7 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// endpoints out of reach before any work is done.
 		"POST /api/deploy/run":                                     {Module: "deploy", Resolve: explicitThen("agent_ids")},
 		"POST /api/deploy/preview":                                 {Module: "deploy", Resolve: explicitThen("agent_ids")},
+		"POST /api/deploy/jobs/{job}/cancel":                       {Resolve: over("job", (*Server).deployJobReach)},
 		"POST /api/deploy/test":                                    {Module: "deploy", Resolve: explicitThen("agent_ids")},
 		"POST /api/software/deploy":                                {Module: "deploy", Resolve: explicitThen("agent_ids")},
 		"POST /api/software-inventory/product/{key}/remove-unused": {Module: "deploy", Resolve: explicitThen()},
@@ -39,15 +40,26 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"POST /api/shell/sessions":                                 {Module: "shell", Resolve: explicitThen("agent_id")},
 		"POST /api/remote/sessions":                                {Module: "shell", Resolve: explicitThen("agent_id")},
 		"POST /api/certificates/managed":                           {Module: "deploy", Resolve: explicitThen("agent_id")},
-		"PUT /api/certificates/managed/{id}":                       {Module: "deploy", Resolve: explicitThen("agent_id")},
+		"PUT /api/certificates/managed/{id}":                       {Module: "deploy", Resolve: resolveManagedCertEdit},
 		"POST /api/certificates/managed/{id}/renew":                {Module: "deploy", Resolve: resolveManagedCert},
 		"POST /api/certificates/managed/{id}/upload":               {Module: "deploy", Resolve: resolveManagedCert},
+		// Neither always reaches the endpoint, but both decide over the
+		// certificate its services run on, and a revocation can install a
+		// replacement there first.
+		"DELETE /api/certificates/managed/{id}":     {Module: "deploy", Resolve: resolveManagedCert},
+		"POST /api/certificates/issued/{id}/revoke": {Module: "deploy", Resolve: resolveIssuedCert},
 		// An app credential in push mode names an endpoint its renewal
 		// writes to and runs a reload command on, unattended once saved.
 		"POST /api/certificates/apps/credentials":            {Module: "deploy", Resolve: resolveAppCredSave},
-		"PUT /api/certificates/apps/credentials/{id}":        {Module: "deploy", Resolve: resolveAppCredSave},
+		"PUT /api/certificates/apps/credentials/{id}":        {Module: "deploy", Resolve: resolveAppCredEdit},
 		"POST /api/certificates/apps/credentials/{id}/renew": {Module: "deploy", Resolve: resolveAppCredRenew},
-		"POST /api/jump/requests":                            {Module: "shell", Resolve: explicitThen("agent_id")},
+		"DELETE /api/certificates/apps/credentials/{id}":     {Module: "deploy", Resolve: resolveAppCredRenew},
+		// Reading a secret that opens an endpoint, or that it holds, is
+		// recorded as access to that endpoint and needs rights over it.
+		"GET /api/certificates/apps/credentials/{id}/download": {Resolve: resolveAppCredRenew},
+		"POST /api/enforce/recovery-keys/{agent}/{key}/reveal": {Resolve: pathAgent("agent")},
+		"POST /api/mdm/commands/{id}/reveal-pin":               {Resolve: resolveMDMPIN},
+		"POST /api/jump/requests":                              {Module: "shell", Resolve: explicitThen("agent_id")},
 		// Ownership and the Jump Gate window are the handler's; the gate
 		// re-applies rights and the shell action group per command.
 		"POST /api/shell/sessions/{id}/exec": {Module: "shell", Resolve: resolveShellSession},
@@ -119,7 +131,7 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// later, unattended: a fleet-wide definition.
 		"POST /api/certificates/trust/{id}": {Module: "deploy", Resolve: fleetOnly},
 		// Each endpoint's own benchmark; named endpoints, else the fleet.
-		"POST /api/compliance/scan": {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, nil, true)},
+		"POST /api/compliance/scan": {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, nil, true), NarrowField: "agent_ids"},
 		// An SBOM rescan walks each endpoint's disks; it runs nothing, so
 		// management rights decide its reach, like a benchmark scan.
 		"POST /api/sbom/scan": {Resolve: bodyAgentsOrFleet([]string{"agent_ids"}, []string{"group_ids"}, true), NarrowField: "agent_ids"},
@@ -156,14 +168,17 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// Saving one is checked against what it targets now; no approval
 		// is asked for (nothing runs yet), and the unattended runs apply
 		// the module's action group when they fire.
-		"POST /api/schedules":             {Module: "deploy", Resolve: definition(resolveScheduledActionBody)},
-		"PUT /api/schedules/{id}":         {Module: "deploy", Resolve: definition(resolveScheduledActionBody)},
+		"POST /api/schedules":             {Module: "deploy", Resolve: definition(edit(resolveScheduledActionBody, (*Server).scheduleReach))},
+		"PUT /api/schedules/{id}":         {Module: "deploy", Resolve: definition(edit(resolveScheduledActionBody, (*Server).scheduleReach))},
+		"DELETE /api/schedules/{id}":      {Resolve: over("id", (*Server).scheduleReach)},
 		"POST /api/patches/schedules":     {Module: "patches", Resolve: definition(bodyAgentsOrFleet([]string{"target_agents", "target_agent"}, nil, false))},
 		"PUT /api/patches/schedules/{id}": {Module: "patches", Resolve: definition(resolvePatchScheduleEdit)},
 		// A repository list assignment points endpoints at the package
 		// repositories their scans and patch runs then install from, as
 		// root: an action on every endpoint it matches.
-		"POST /api/patches/list-assignments": {Module: "patches", Resolve: definition(resolvePatchListAssignment)},
+		"POST /api/patches/list-assignments":        {Module: "patches", Resolve: definition(resolvePatchListAssignment)},
+		"DELETE /api/patches/list-assignments/{id}": {Resolve: over("id", (*Server).repoAssignmentReach)},
+		"DELETE /api/patches/lists/{id}":            {Resolve: over("id", (*Server).repoListReach)},
 		// An application probe is a connection the endpoint makes around its
 		// patch jobs, and a failing one stops the job's restart.
 		"POST /api/patches/probes":        {Module: "patches", Resolve: definition(resolvePatchProbeSave)},
@@ -172,33 +187,75 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// A patch list (allow or block) decides what its groups' endpoints
 		// receive; one with no groups decides for every endpoint.
 		"POST /api/patch-policies":        {Module: "patches", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
-		"PUT /api/patch-policies/{id}":    {Module: "patches", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"PUT /api/patch-policies/{id}":    {Module: "patches", Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).patchPolicyReach))},
 		"DELETE /api/patch-policies/{id}": {Module: "patches", Resolve: definition(resolvePatchPolicy)},
 		"POST /api/patch-policies/import": {Module: "patches", Resolve: definition(resolvePatchPolicyImport)},
 		// Re-enabling or deleting a schedule changes what runs unattended
 		// on its endpoints, so both cost what creating it cost.
 		"POST /api/patches/schedules/{id}/enabled": {Module: "patches", Resolve: definition(resolvePatchSchedule)},
 		"DELETE /api/patches/schedules/{id}":       {Module: "patches", Resolve: definition(resolvePatchSchedule)},
-		"POST /api/enforce/policies":               {Module: "enforce", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_id"}, false))},
-		"PUT /api/enforce/policies/{id}":           {Module: "enforce", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_id"}, false))},
+		// An edit is also a decision over what the record reaches already
+		// (action_stored.go); taking one back is only that.
+		"POST /api/enforce/policies":              {Module: "enforce", Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_id"}, false), (*Server).enforceReach))},
+		"PUT /api/enforce/policies/{id}":          {Module: "enforce", Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_id"}, false), (*Server).enforceReach))},
+		"DELETE /api/enforce/policies/{id}":       {Resolve: over("id", (*Server).enforceReach)},
+		"POST /api/enforce/policies/{id}/reset":   {Resolve: over("id", (*Server).enforceReach)},
+		"POST /api/enforce/policies/{id}/rollout": {Module: "enforce", Resolve: definition(resolveEnforceRollout)},
+		// Each ring applies the action group when it starts.
+		"POST /api/patches/rollouts/{id}/resume":  {Resolve: over("id", (*Server).storedRolloutReach)},
+		"POST /api/patches/rollouts/{id}/abort":   {Resolve: over("id", (*Server).storedRolloutReach)},
+		"POST /api/software/rollouts/{id}/resume": {Resolve: over("id", (*Server).storedRolloutReach)},
+		"POST /api/software/rollouts/{id}/abort":  {Resolve: over("id", (*Server).storedRolloutReach)},
+		"POST /api/enforce/rollouts/{id}/resume":  {Resolve: over("id", (*Server).storedRolloutReach)},
+		"POST /api/enforce/rollouts/{id}/abort":   {Resolve: over("id", (*Server).storedRolloutReach)},
 		// Settings made from benchmark checks are saved into a policy the
 		// server then runs unattended: the chosen one, or a new one.
 		"POST /api/enforce/from-checks": {Module: "enforce", Resolve: definition(resolveEnforceFromChecks)},
-		"POST /api/reveal/rules":        {Module: "reveal", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"POST /api/reveal/rules":        {Module: "reveal", Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).revealRuleReach))},
+		"DELETE /api/reveal/rules/{id}": {Resolve: over("id", (*Server).revealRuleReach)},
 		// A rule set writes its groups onto its rules, so saving one
 		// targets exactly as saving a rule does; no groups means the fleet.
-		"POST /api/reveal/rule-sets":     {Module: "reveal", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
-		"PUT /api/reveal/rule-sets/{id}": {Module: "reveal", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"POST /api/reveal/rule-sets":        {Module: "reveal", Resolve: definition(resolveRevealSetSave)},
+		"PUT /api/reveal/rule-sets/{id}":    {Module: "reveal", Resolve: definition(resolveRevealSetSave)},
+		"DELETE /api/reveal/rule-sets/{id}": {Resolve: over("id", (*Server).revealSetReach)},
 		// A YARA rule saved to scan on file change runs unattended on
 		// every endpoint that reports one (resolveRuleSave).
-		"POST /api/hunt/rules/import":       {Resolve: definition(resolveRuleSave)},
-		"PUT /api/hunt/rules/{id}":          {Resolve: definition(resolveRuleSave)},
-		"POST /api/hunt/rule-schedules":     {Resolve: definition(resolveYaraScheduleSave)},
-		"PUT /api/hunt/rule-schedules/{id}": {Resolve: definition(resolveYaraScheduleSave)},
-		"POST /api/sensors/custom":          {Resolve: definition(fleetOnly)},
-		"PUT /api/sensors/custom/{id}":      {Resolve: definition(fleetOnly)},
-		"POST /api/clients/profiles":        {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
-		"PUT /api/clients/profiles/{id}":    {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"POST /api/hunt/rules/import":          {Resolve: definition(resolveRuleSave)},
+		"PUT /api/hunt/rules/{id}":             {Resolve: definition(edit(resolveRuleSave, (*Server).huntRuleReach))},
+		"DELETE /api/hunt/rules/{id}":          {Resolve: over("id", (*Server).huntRuleReach)},
+		"POST /api/hunt/rule-schedules":        {Resolve: definition(resolveYaraScheduleSave)},
+		"PUT /api/hunt/rule-schedules/{id}":    {Resolve: definition(edit(resolveYaraScheduleSave, (*Server).huntScheduleReach))},
+		"DELETE /api/hunt/rule-schedules/{id}": {Resolve: over("id", (*Server).huntScheduleReach)},
+		// Acknowledging hides a finding for everybody.
+		"POST /api/hunt/findings/{id}/ack":        {Resolve: over("id", findingReach(store.IOCFindings))},
+		"POST /api/hunt/signal-findings/{id}/ack": {Resolve: over("id", findingReach(store.SignalFindings))},
+		"POST /api/hunt/rule-findings/{id}/ack":   {Resolve: over("id", findingReach(store.RuleFindings))},
+		"POST /api/integrity/changes/{id}/ack":    {Resolve: over("id", findingReach(store.IntegrityChanges))},
+		// A monitor's watchlist is pushed to its groups' endpoints.
+		"POST /api/integrity/monitors":        {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"PUT /api/integrity/monitors/{id}":    {Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).monitorReach))},
+		"DELETE /api/integrity/monitors/{id}": {Resolve: over("id", (*Server).monitorReach)},
+		"PUT /api/watchlists/{id}":            {Resolve: over("id", (*Server).watchlistReach)},
+		"DELETE /api/watchlists/{id}":         {Resolve: over("id", (*Server).watchlistReach)},
+		"POST /api/sensors/custom":            {Resolve: definition(fleetOnly)},
+		"PUT /api/sensors/custom/{id}":        {Resolve: definition(fleetOnly)},
+		"DELETE /api/sensors/custom/{id}":     {Resolve: fleetOnly},
+		// An exception takes a failed check out of its group's results.
+		"POST /api/compliance/exceptions":        {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_id"}, false))},
+		"DELETE /api/compliance/exceptions/{id}": {Resolve: over("id", (*Server).exceptionReach)},
+		"DELETE /api/compliance/policies/{id}":   {Resolve: fleetOnly},
+		// A window holds back, or lets through, deployments and patching.
+		"POST /api/maintenance-windows":        {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"PUT /api/maintenance-windows/{id}":    {Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).windowReach))},
+		"DELETE /api/maintenance-windows/{id}": {Resolve: over("id", (*Server).windowReach)},
+		// A machine's record decides what an endpoint's next reimage installs.
+		"POST /api/provisioning/machines":          {Resolve: resolveMachineSave},
+		"PUT /api/provisioning/machines/{id}":      {Resolve: edit(resolveMachineSave, (*Server).machineReach)},
+		"DELETE /api/provisioning/machines/{id}":   {Resolve: over("id", (*Server).machineReach)},
+		"POST /api/provisioning/machines/{id}/arm": {Resolve: over("id", (*Server).machineReach)},
+		"POST /api/clients/profiles":               {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"PUT /api/clients/profiles/{id}":           {Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).clientProfileReach))},
+		"DELETE /api/clients/profiles/{id}":        {Resolve: over("id", (*Server).clientProfileReach)},
 
 		// --- device replacement -------------------------------------------
 		// Exactly one target, the new endpoint, and one approval for the
@@ -209,15 +266,18 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// A playbook with a schedule, or with triggers, runs unattended on
 		// its targets, and so does a trigger's playbook; the runs act as
 		// their authors when they fire (playbook_authz.go).
-		"POST /api/playbooks":             {Module: "playbooks", Resolve: definition(resolvePlaybookSave)},
-		"PUT /api/playbooks/{id}":         {Module: "playbooks", Resolve: definition(resolvePlaybookSave)},
-		"POST /api/playbook-triggers":     {Module: "playbooks", Resolve: definition(resolvePlaybookTriggerSave)},
-		"PUT /api/playbook-triggers/{id}": {Module: "playbooks", Resolve: definition(resolvePlaybookTriggerSave)},
+		"POST /api/playbooks":                {Module: "playbooks", Resolve: definition(edit(resolvePlaybookSave, (*Server).playbookReach))},
+		"PUT /api/playbooks/{id}":            {Module: "playbooks", Resolve: definition(edit(resolvePlaybookSave, (*Server).playbookReach))},
+		"DELETE /api/playbooks/{id}":         {Resolve: over("id", (*Server).playbookReach)},
+		"POST /api/playbook-triggers":        {Module: "playbooks", Resolve: definition(resolvePlaybookTriggerSave)},
+		"PUT /api/playbook-triggers/{id}":    {Module: "playbooks", Resolve: definition(edit(resolvePlaybookTriggerSave, (*Server).triggerReach))},
+		"DELETE /api/playbook-triggers/{id}": {Resolve: over("id", (*Server).triggerReach)},
 
 		// A survey names its endpoints explicitly (never a group, so a
 		// deleted group cannot widen it) and runs on them unattended.
-		"POST /api/discover/surveys":     {Module: "discover", Resolve: definition(resolveNetSurveySave)},
-		"PUT /api/discover/surveys/{id}": {Module: "discover", Resolve: definition(resolveNetSurveySave)},
+		"POST /api/discover/surveys":        {Module: "discover", Resolve: definition(resolveNetSurveySave)},
+		"PUT /api/discover/surveys/{id}":    {Module: "discover", Resolve: definition(edit(resolveNetSurveySave, (*Server).surveyReach))},
+		"DELETE /api/discover/surveys/{id}": {Resolve: over("id", (*Server).surveyReach)},
 	}
 }
 
@@ -356,7 +416,57 @@ func resolveManagedCert(s *Server, r *http.Request, _ []byte) (endpointAction, e
 	if strings.HasSuffix(r.URL.Path, "/upload") {
 		verb = "install uploaded certificate "
 	}
+	if r.Method == http.MethodDelete {
+		verb = "stop managing certificate "
+	}
 	return endpointAction{Explicit: []string{mc.AgentID}, Summary: verb + mc.Name, ApprovalByCaller: true}, nil
+}
+
+// resolveManagedCertEdit names the endpoint the request asks for and the one
+// the certificate is on now: moving it away is a decision over both.
+func resolveManagedCertEdit(s *Server, r *http.Request, body []byte) (endpointAction, error) {
+	a, err := resolveManagedCert(s, r, body)
+	if err != nil {
+		return a, err
+	}
+	a.Summary = "change certificate" + strings.TrimPrefix(a.Summary, "renew certificate")
+	a.Explicit = append(a.Explicit, bodyStrings(body, "agent_id")...)
+	return a, nil
+}
+
+// resolveAppCredEdit does the same for the endpoint a credential is pushed to.
+func resolveAppCredEdit(s *Server, r *http.Request, body []byte) (endpointAction, error) {
+	now, err := resolveAppCredRenew(s, r, body)
+	if err != nil {
+		return now, err
+	}
+	a, err := resolveAppCredSave(s, r, body)
+	a.Explicit = append(a.Explicit, now.Explicit...)
+	return a, err
+}
+
+// resolveIssuedCert names the endpoint an issued certificate was made for,
+// and the one a replacement would go to when that has changed since.
+func resolveIssuedCert(s *Server, r *http.Request, _ []byte) (endpointAction, error) {
+	c, err := s.store.GetCertIssuance(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return endpointAction{}, err
+	}
+	if c == nil {
+		return endpointAction{}, httpError{http.StatusNotFound, "no such certificate"}
+	}
+	a := endpointAction{Summary: "revoke certificate " + c.Name, ApprovalByCaller: true}
+	if c.AgentID != "" {
+		a.Explicit = append(a.Explicit, c.AgentID)
+	}
+	mc, err := s.store.GetManagedCert(r.Context(), c.ManagedCertID)
+	if err != nil {
+		return endpointAction{}, err
+	}
+	if mc != nil && mc.AgentID != "" && mc.AgentID != c.AgentID {
+		a.Explicit = append(a.Explicit, mc.AgentID)
+	}
+	return a, nil
 }
 
 // resolvePatchSchedule names what a stored patch schedule reaches: the
@@ -415,7 +525,14 @@ func resolveAppCredRenew(s *Server, r *http.Request, _ []byte) (endpointAction, 
 	if c == nil {
 		return endpointAction{}, httpError{http.StatusNotFound, "no such credential"}
 	}
-	a := endpointAction{Summary: "renew app credential " + c.AppName, ApprovalByCaller: true}
+	verb := "renew app credential "
+	if r.Method == http.MethodDelete {
+		verb = "delete app credential "
+	}
+	if r.Method == http.MethodGet {
+		verb = "download app credential "
+	}
+	a := endpointAction{Summary: verb + c.AppName, ApprovalByCaller: true}
 	if c.Mode == "push" && c.PushAgentID != "" {
 		a.Explicit = []string{c.PushAgentID}
 	}
