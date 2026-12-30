@@ -35,6 +35,8 @@ const (
 	// sentimentThinRate is the response rate below which a score is given
 	// but flagged as unrepresentative rather than presented plainly.
 	sentimentThinRate = 0.30
+	// maxSurveyResponsesShown bounds the list of single responses.
+	maxSurveyResponsesShown = 2000
 )
 
 type surveySummary struct {
@@ -251,7 +253,7 @@ func (s *Server) handleListSurveys(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		resp, err := s.store.ListSurveyResponses(r.Context(), sv.ID, 2000)
+		resp, err := s.store.ListSurveyResponses(r.Context(), sv.ID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -282,12 +284,16 @@ func (s *Server) handleSurveyDetail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	resp, err := s.store.ListSurveyResponses(r.Context(), sv.ID, 2000)
+	resp, err := s.store.ListSurveyResponses(r.Context(), sv.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	summary := scoreSentiment(*sv, resp, counts)
+	// The score is of every answer; the list shows the newest.
+	if len(resp) > maxSurveyResponsesShown {
+		resp = resp[:maxSurveyResponsesShown]
+	}
 	// An anonymous survey's responses are returned without identity because
 	// there is none stored — but the raw list is still withheld from the
 	// default view, since a small fleet plus a timestamp is an identity.
@@ -615,7 +621,7 @@ func (s *Server) recordSurveyAnswers(ctx context.Context, res proto.AgentActionR
 			}
 		}
 	}
-	return s.store.RecordSurveyResponse(ctx, store.SurveyResponse{
+	return s.store.RecordSurveyResponse(ctx, res.ActionID, store.SurveyResponse{
 		ID: idgen.New("sr-"), SurveyID: sv.ID, RunID: res.RunID,
 		AgentID: res.AgentID, Hostname: hostname, Respondent: a.User,
 		Answers: a.Answers, Declined: a.Declined,

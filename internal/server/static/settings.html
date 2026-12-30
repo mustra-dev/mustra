@@ -1328,8 +1328,8 @@ document.getElementById("idp-save").addEventListener("click", async () => {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   if (!resp.ok) { status.innerHTML = `<span class="u-c-off">failed: ${escapeHtml(await resp.text())}</span>`; return; }
+  resetIdpForm(); // clears the status too
   status.innerHTML = `<span class="u-c-ok">saved</span> — discovery runs in the background; the row shows "ready" once it succeeds`;
-  resetIdpForm();
   loadIdps();
   loadSettings();
 });

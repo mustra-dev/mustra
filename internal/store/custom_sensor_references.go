@@ -48,7 +48,9 @@ func validateCustomReferences(ctx context.Context, tx pgx.Tx, get []string, rule
 		return nil
 	}
 	for _, field := range get {
-		if err = check(field); err != nil {
+		// An entry can carry value filters: custom_x.name[contains y].
+		field, _, _ = strings.Cut(field, "[")
+		if err = check(strings.TrimSpace(field)); err != nil {
 			return err
 		}
 	}

@@ -103,9 +103,16 @@ func (s *Server) loadExceptions(ctx context.Context) exceptionSet {
 	return buildExceptionSet(excs, members, time.Now())
 }
 
+// exceptionExpired says whether an exception ended after since.
+func exceptionExpired(excs []store.ComplianceException, since, now time.Time) bool {
+	return slices.ContainsFunc(excs, func(e store.ComplianceException) bool {
+		return e.ExpiresAt != nil && e.ExpiresAt.After(since) && !e.ExpiresAt.After(now)
+	})
+}
+
 // rescoreAll records today's score for every endpoint and benchmark with
-// results, so adding or removing an exception shows in the trend at once
-// rather than after the next scan.
+// results, so an exception that is added, removed or expires shows in the
+// trend at once rather than after the next scan.
 func (s *Server) rescoreAll(ctx context.Context) {
 	results, err := s.store.ListComplianceResults(ctx)
 	if err != nil {

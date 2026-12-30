@@ -200,8 +200,10 @@ type upsertOIDCProviderRequest struct {
 	ClientID     string `json:"client_id" api:"required"`
 	ClientSecret string `json:"client_secret" api:"writeonly"` // "" on an edit keeps the stored secret
 	RedirectURL  string `json:"redirect_url" api:"required"`
-	Enabled      *bool  `json:"enabled"`
-	SortOrder    int    `json:"sort_order"`
+	// Enabled and SortOrder keep their stored values when left out of an
+	// edit; a new provider is enabled.
+	Enabled   *bool `json:"enabled"`
+	SortOrder *int  `json:"sort_order"`
 }
 
 func (s *Server) handleUpsertOIDCProvider(w http.ResponseWriter, r *http.Request) {
@@ -223,14 +225,25 @@ func (s *Server) handleUpsertOIDCProvider(w http.ResponseWriter, r *http.Request
 	if !s.requireAdminOr(w, r, auth.PermIdentityManage, "add or change an identity provider") {
 		return
 	}
+	enabled, order := true, 0
+	cur, err := s.store.GetOIDCProvider(r.Context(), req.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if cur != nil {
+		enabled, order = cur.Enabled, cur.SortOrder
+	}
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	if req.SortOrder != nil {
+		order = *req.SortOrder
+	}
 	if !s.auditIdentity(w, r, "sso.provider_save", req.ID, map[string]any{"issuer": req.IssuerURL, "kind": req.Kind, "client_id": req.ClientID}) {
 		return
 	}
 
-	enabled := true
-	if req.Enabled != nil {
-		enabled = *req.Enabled
-	}
 	u := auth.CurrentUser(r.Context())
 	secret, err := sealWith(s.vault, oidcSecretAAD(req.ID), req.ClientSecret) // "" stays "": keep the stored one
 	if err != nil {
@@ -240,7 +253,7 @@ func (s *Server) handleUpsertOIDCProvider(w http.ResponseWriter, r *http.Request
 	row, err := s.store.UpsertOIDCProvider(r.Context(), store.OIDCProviderRow{
 		ID: req.ID, Label: req.Label, Kind: req.Kind, IssuerURL: req.IssuerURL,
 		ClientID: req.ClientID, ClientSecret: secret, RedirectURL: req.RedirectURL,
-		Enabled: enabled, SortOrder: req.SortOrder, CreatedBy: u.Username,
+		Enabled: enabled, SortOrder: order, CreatedBy: u.Username,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

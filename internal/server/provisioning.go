@@ -240,7 +240,7 @@ var provisioningVariables = map[string]*regexp.Regexp{
 	"hostname":    regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`),
 	"locale":      regexp.MustCompile(`^[A-Za-z]{2,3}([_-][A-Za-z]{2,4})?(\.[A-Za-z0-9-]{1,16})?$`),
 	"keyboard":    regexp.MustCompile(`^[A-Za-z0-9_:-]{1,40}$`),
-	"timezone":    regexp.MustCompile(`^[A-Za-z0-9_+./ -]{1,64}$`),
+	"timezone":    regexp.MustCompile(`^[A-Za-z0-9_+./ ()-]{1,64}$`),
 	"disk":        regexp.MustCompile(`^(/dev/[A-Za-z0-9/_.-]{1,64}|[0-9]{1,2})$`),
 	"admin_user":  regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,31}$`),
 	"ssh_key":     regexp.MustCompile(`^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-[a-z0-9@.-]{1,64}) [A-Za-z0-9+/=]{16,1000}( [A-Za-z0-9@._:+-]{0,128})?$`),

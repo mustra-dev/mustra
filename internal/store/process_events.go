@@ -130,7 +130,7 @@ LEFT JOIN detection_rules dr ON dr.id = e.matched_ioc
 WHERE ($1 = '' OR e.agent_id = $1)
   AND (NOT $2 OR e.matched_ioc <> '')
   AND ($3 = '' OR e.name ILIKE '%' || $3 || '%' OR e.cmdline ILIKE '%' || $3 || '%')
-ORDER BY e.at DESC, e.id DESC LIMIT $4`, agentID, matchedOnly, search, limit)
+ORDER BY e.at DESC, e.id DESC LIMIT $4`, agentID, matchedOnly, escapeLike(search), limit)
 	if err != nil {
 		return nil, fmt.Errorf("list process events: %w", err)
 	}

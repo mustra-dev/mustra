@@ -319,12 +319,12 @@ func (s *Server) handleUpdateTriage(w http.ResponseWriter, r *http.Request) {
 		}
 		if t != it.Title {
 			next.Title = safeTruncate(t, maxTriageTitle)
-			changes = append(changes, change{"updated", "Title changed", nil})
+			changes = append(changes, change{"updated", store.TriageTitleChanged, nil})
 		}
 	}
 	if body.Description != nil && strings.TrimSpace(*body.Description) != it.Description {
 		next.Description = safeTruncate(strings.TrimSpace(*body.Description), maxTriageDescription)
-		changes = append(changes, change{"updated", "Description changed", nil})
+		changes = append(changes, change{"updated", store.TriageDescriptionChanged, nil})
 	}
 	if body.Assignee != nil && strings.TrimSpace(*body.Assignee) != it.Assignee {
 		a := strings.TrimSpace(*body.Assignee)

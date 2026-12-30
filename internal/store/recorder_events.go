@@ -74,7 +74,7 @@ WHERE ($1 = '' OR e.kind = $1 OR ($1 <> 'suppressed' AND e.kind = 'suppressed' A
   AND ($2 = '' OR e.agent_id = $2)
   AND (NOT $3 OR e.matched_signal <> '')
   AND ($4 = '' OR e.summary ILIKE '%' || $4 || '%' OR e.process ILIKE '%' || $4 || '%' OR e.username ILIKE '%' || $4 || '%')
-ORDER BY e.at DESC, e.id DESC LIMIT $5`, kind, agentID, matchedOnly, search, limit)
+ORDER BY e.at DESC, e.id DESC LIMIT $5`, kind, agentID, matchedOnly, escapeLike(search), limit)
 	if err != nil {
 		return nil, fmt.Errorf("list recorder events: %w", err)
 	}

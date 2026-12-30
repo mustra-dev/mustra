@@ -7,8 +7,6 @@ import (
 	"os/exec"
 	"strings"
 	"time"
-
-	"github.com/mustra-dev/mustra/internal/proto"
 )
 
 // macOS: logons from `last`, which is cheap and needs no entitlement; the
@@ -30,22 +28,14 @@ func (r *recorder) lastLogons(ctx context.Context) {
 		cancel()
 		if err == nil {
 			for _, line := range strings.Split(string(out), "\n") {
-				f := strings.Fields(line)
-				if len(f) < 4 || f[0] == "reboot" || f[0] == "shutdown" || f[0] == "wtmp" {
+				session, ev, ok := logonFromLast(line)
+				if !ok || known[session] {
 					continue
 				}
-				if known[line] {
-					continue
+				known[session] = true
+				if !first {
+					r.emit(ev)
 				}
-				known[line] = true
-				if first {
-					continue
-				}
-				src := "console"
-				if len(f) > 2 && strings.Contains(f[2], ".") {
-					src = f[2]
-				}
-				r.emit(proto.RecorderEvent{Kind: "logon", Op: "success", User: f[0], LogonType: f[1], Source: src, Summary: "logon " + f[0] + " on " + f[1] + " from " + src})
 			}
 			first = false
 		}

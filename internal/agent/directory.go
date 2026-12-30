@@ -59,7 +59,7 @@ func signedInNames(ctx context.Context) []string {
 	return out
 }
 
-const directoryScript = `
+const directoryScript = psUTF8Output + `
 $ErrorActionPreference = 'SilentlyContinue'
 $cs = Get-CimInstance Win32_ComputerSystem
 $o = [ordered]@{ joined = [bool]$cs.PartOfDomain; kind = 'workgroup'; users = @() }
@@ -148,10 +148,7 @@ func directoryLinux(ctx context.Context) proto.DirectoryInfo {
 		if strings.Contains(n, "@") || (d.Domain != "" && strings.HasSuffix(strings.ToLower(n), "@"+strings.ToLower(d.Domain))) {
 			u.Source = "ad"
 		}
-		if out, err := exec.CommandContext(ctx, "id", "-Gn", n).Output(); err == nil {
-			u.Groups = strings.Fields(string(out))
-			sort.Strings(u.Groups)
-		}
+		u.Groups = groupsOf(ctx, n)
 		if out, err := exec.CommandContext(ctx, "getent", "passwd", n).Output(); err == nil {
 			if f := strings.Split(strings.TrimSpace(string(out)), ":"); len(f) > 4 {
 				u.DisplayName = strings.Split(f[4], ",")[0]
@@ -189,10 +186,7 @@ func directoryDarwin(ctx context.Context) proto.DirectoryInfo {
 	}
 	for _, n := range names {
 		u := proto.DirectoryUser{Name: n, Source: "local"}
-		if out, err := exec.CommandContext(ctx, "id", "-Gn", n).Output(); err == nil {
-			u.Groups = strings.Fields(string(out))
-			sort.Strings(u.Groups)
-		}
+		u.Groups = groupsOf(ctx, n)
 		if out, err := exec.CommandContext(ctx, "dscl", ".", "-read", "/Users/"+n, "RealName").Output(); err == nil {
 			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 			u.DisplayName = strings.TrimSpace(lines[len(lines)-1])
@@ -208,6 +202,24 @@ func directoryDarwin(ctx context.Context) proto.DirectoryInfo {
 		d.Users = append(d.Users, u)
 	}
 	return d
+}
+
+// groupsOf lists a user's groups. Those of Active Directory have spaces in
+// their names ("domain users"), which plain id prints like the spaces between
+// groups. Only GNU's id can end each name with NUL.
+func groupsOf(ctx context.Context, user string) []string {
+	var groups []string
+	if out, err := exec.CommandContext(ctx, "id", "-Gnz", user).Output(); err == nil {
+		for _, g := range strings.Split(string(out), "\x00") {
+			if g = strings.TrimSpace(g); g != "" {
+				groups = append(groups, g)
+			}
+		}
+	} else if out, err := exec.CommandContext(ctx, "id", "-Gn", user).Output(); err == nil {
+		groups = strings.Fields(string(out))
+	}
+	sort.Strings(groups)
+	return groups
 }
 
 func containsFold(list []string, v string) bool {
