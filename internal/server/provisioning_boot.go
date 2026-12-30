@@ -487,7 +487,7 @@ func buildAnswer(im *store.ProvisioningImage, m *store.ProvisioningMachine, in a
 		d.Locale, d.LocaleTag = posixLocale(locale), localeTag(locale)
 		d.Keyboard = firstNonEmptyString(d.Keyboard, "us")
 		d.Timezone = firstNonEmptyString(d.Timezone, "Etc/UTC")
-		d.MirrorHost, d.MirrorPath = mirrorParts(im.InstallSource)
+		d.MirrorProtocol, d.MirrorHost, d.MirrorPath = mirrorParts(im.InstallSource)
 		switch {
 		case in.adminPassword != "" && in.preview:
 			d.AdminPasswordHash = in.adminPassword

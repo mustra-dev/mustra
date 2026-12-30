@@ -149,9 +149,10 @@ d-i netcfg/get_hostname string {{line .Hostname}}
 d-i netcfg/hostname string {{line .Hostname}}
 d-i netcfg/get_domain string
 d-i mirror/country string manual
-d-i mirror/http/hostname string {{line .MirrorHost}}
-d-i mirror/http/directory string {{line .MirrorPath}}
-d-i mirror/http/proxy string
+d-i mirror/protocol select {{line .MirrorProtocol}}
+d-i mirror/{{line .MirrorProtocol}}/hostname string {{line .MirrorHost}}
+d-i mirror/{{line .MirrorProtocol}}/directory string {{line .MirrorPath}}
+d-i mirror/{{line .MirrorProtocol}}/proxy string
 d-i passwd/root-login boolean false
 d-i passwd/user-fullname string mustra administrator
 d-i passwd/username string {{line .AdminUser}}

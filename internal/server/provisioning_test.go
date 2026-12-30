@@ -412,3 +412,28 @@ func TestEnrollCommandFailsWhenTheDownloadFails(t *testing.T) {
 		t.Fatal("the first-boot script does not retry the command")
 	}
 }
+
+// The installer picks its mirror questions by protocol, so an https mirror
+// answered under mirror/http is fetched over plain http.
+func TestDebianMirrorKeepsItsProtocol(t *testing.T) {
+	for source, want := range map[string][]string{
+		"":                                  {"mirror/protocol select http", "mirror/http/hostname string deb.debian.org", "mirror/http/directory string /debian", "mirror/http/proxy string"},
+		"http://m.example/debian":           {"mirror/protocol select http", "mirror/http/hostname string m.example"},
+		"https://m.example:8443/pub/debian": {"mirror/protocol select https", "mirror/https/hostname string m.example:8443", "mirror/https/directory string /pub/debian", "mirror/https/proxy string"},
+		"HTTPS://m.example/debian":          {"mirror/protocol select https", "mirror/https/hostname string m.example"},
+	} {
+		b, err := buildAnswer(&store.ProvisioningImage{Family: "debian", InstallSource: source}, &store.ProvisioningMachine{},
+			answerInstance{hostname: "h", adminPassword: "x", statusURL: "http://b/s"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range want {
+			if !strings.Contains(string(b), "d-i "+w+"\n") {
+				t.Errorf("%q: the preseed lacks %q", source, w)
+			}
+		}
+		if strings.Contains(strings.ToLower(source), "https") && strings.Contains(string(b), "mirror/http/") {
+			t.Errorf("%q: the preseed still answers for http", source)
+		}
+	}
+}
