@@ -187,12 +187,27 @@ func evaluateCommand(ctx context.Context, command, matcher string, hasMatcher bo
 	if !finished {
 		return false, false, checkCutShort
 	}
-	if !hasMatcher {
-		return out != "", true, ""
+	judge := func(out string) (bool, bool) {
+		if !hasMatcher {
+			return out != "", true
+		}
+		return applyContentMatcher(out, matcher)
 	}
-	ok, known := applyContentMatcher(out, matcher)
+	ok, known := judge(out)
+	// What the shell says about a program that is not installed is not that
+	// program's output: "nft: not found" must not satisfy "nft list tables
+	// prints something". A rule that looks for those words still finds them.
+	if rest := shellNotFound.ReplaceAllString(out, ""); ok && rest != out && !strings.Contains(matcher, "not found") {
+		if still, _ := judge(rest); !still {
+			return false, false, "a program it runs is not installed"
+		}
+	}
 	return ok, known, ""
 }
+
+// shellNotFound is a shell reporting a missing program: dash, BusyBox, bash
+// and macOS each word it their own way.
+var shellNotFound = regexp.MustCompile(`(?m)^(?:/bin/)?(?:ba|da)?sh: (?:(?:line )?\d+: )?\S+: (?:command )?not found\n?`)
 
 // evaluateUnsureCommand handles u:<command> [-> <matcher>].
 func evaluateUnsureCommand(ctx context.Context, command, matcher string, hasMatcher bool) (bool, bool, string) {
