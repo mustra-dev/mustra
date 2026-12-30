@@ -103,6 +103,22 @@ END
 $mustra$;
 `
 
+// restoreSignOut ends every session and half-finished sign-in the dump
+// brought back: one signed out since the backup would work again, for whoever
+// still has its cookie. In the restore's transaction, because the server
+// answers requests until it restarts.
+const restoreSignOut = `DO $mustra$
+BEGIN
+  IF pg_catalog.to_regclass('public.sessions') IS NOT NULL THEN
+    DELETE FROM public.sessions;
+  END IF;
+  IF pg_catalog.to_regclass('public.login_challenges') IS NOT NULL THEN
+    DELETE FROM public.login_challenges;
+  END IF;
+END
+$mustra$;
+`
+
 // restoreWrapperFiles writes the preamble and postamble next to the dump
 // and returns them with a cleanup. They are ours, not the archive's, so
 // they are not put through the dump screen.
@@ -122,7 +138,7 @@ func restoreWrapperFiles() (pre, post string, cleanup func(), err error) {
 	if pre, err = write("mustra-restore-pre-*.sql", restoreFKPreamble); err != nil {
 		return "", "", nil, fmt.Errorf("preparing the restore: %w", err)
 	}
-	if post, err = write("mustra-restore-post-*.sql", restoreFKPostamble+restoreMark); err != nil {
+	if post, err = write("mustra-restore-post-*.sql", restoreFKPostamble+restoreMark+restoreSignOut); err != nil {
 		os.Remove(pre)
 		return "", "", nil, fmt.Errorf("preparing the restore: %w", err)
 	}
