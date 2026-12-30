@@ -4,9 +4,9 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.32.0 — 2026-12-30
 
-Server only. Agents do not need an update and the database does not change.
+Server 1.32.0; agents stay on 1.25.0. The database does not change.
 
 ### Fixed
 - **Commands that print binary output are recorded as finished.** One NUL byte in the output, as in `/proc/1/cmdline`, left
