@@ -607,9 +607,12 @@ func (s *Server) integrationOverview(ctx context.Context) map[string]any {
 }
 
 // saveIntegrationRequest is the body of POST /api/admin/integrations and
-// PUT /api/admin/integrations/{id}.
+// PUT /api/admin/integrations/{id}. Enabled, events and min_severity left
+// out of an update stay as they are; a new integration is on, and is sent
+// alerts of warning and up.
 type saveIntegrationRequest struct {
 	store.Integration
+	// Secret left out keeps the stored one.
 	Secret *string `json:"secret" api:"writeonly"`
 }
 
@@ -617,14 +620,36 @@ func (s *Server) handleSaveIntegration(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdminOr(w, r, auth.PermIntegrationsManage, "change integrations") {
 		return
 	}
-	var body saveIntegrationRequest
+	var old *store.Integration
+	if id := r.PathValue("id"); id != "" {
+		var err error
+		if old, err = s.store.GetIntegration(r.Context(), id); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if old == nil {
+			http.Error(w, "no such integration", http.StatusNotFound)
+			return
+		}
+	}
+	// A body without "enabled" does not switch it off.
+	body := saveIntegrationRequest{Integration: store.Integration{Enabled: old == nil || old.Enabled}}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid body", http.StatusBadRequest)
 		return
 	}
 	in := body.Integration
-	if id := r.PathValue("id"); id != "" {
-		in.ID = id
+	// The path decides which one is written, not an ID in the body.
+	in.ID, in.CreatedBy = "", ""
+	if old != nil {
+		in.ID, in.CreatedBy = old.ID, old.CreatedBy
+		// Nor do left-out events and severity change what it is sent.
+		if in.Events == nil {
+			in.Events = old.Events
+		}
+		if in.MinSeverity == "" {
+			in.MinSeverity = old.MinSeverity
+		}
 	}
 	if integrationKinds[in.Kind] == "" {
 		http.Error(w, "unknown integration kind", http.StatusBadRequest)

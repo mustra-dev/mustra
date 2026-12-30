@@ -2,11 +2,14 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -190,16 +193,26 @@ type swProduct struct {
 	devices     []swDevice
 }
 
+// swCost is what the tracked products priced in one currency come to.
+type swCost struct {
+	Currency    string `json:"currency"`
+	AnnualCents int64  `json:"est_annual_cents"`
+	WasteCents  int64  `json:"est_waste_cents"`
+}
+
 type swSummary struct {
-	Products     int   `json:"products"`
-	Applications int   `json:"applications"`
-	Tracked      int   `json:"tracked"`
-	Endpoints    int   `json:"endpoints"`
-	UnusedSeats  int   `json:"unused_seats"`
-	AnnualCents  int64 `json:"est_annual_cents"`
-	WasteCents   int64 `json:"est_waste_cents"`
-	WindowDays   int   `json:"window_days"`
-	HistoryDays  int   `json:"history_days"`
+	Products     int `json:"products"`
+	Applications int `json:"applications"`
+	Tracked      int `json:"tracked"`
+	Endpoints    int `json:"endpoints"`
+	UnusedSeats  int `json:"unused_seats"`
+	// AnnualCents and WasteCents are the sums of every tracked product,
+	// whatever its currency; Costs has them for each currency.
+	AnnualCents int64    `json:"est_annual_cents"`
+	WasteCents  int64    `json:"est_waste_cents"`
+	Costs       []swCost `json:"costs"`
+	WindowDays  int      `json:"window_days"`
+	HistoryDays int      `json:"history_days"`
 	// RolledUpAt is null until the first rollup, a minute after the
 	// server starts.
 	RolledUpAt *time.Time `json:"rolled_up_at"`
@@ -396,12 +409,21 @@ func (s *Server) buildSwinventory(ctx context.Context, windowDays int) (*swInven
 			prod.LastUsed = d.LastUsed
 		}
 	}
+	costs := map[string]*swCost{}
 	for _, p := range inv.products {
 		if p.Tracked {
 			p.AnnualCents = p.CostCents * int64(p.Installed)
 			p.WasteCents = p.CostCents * int64(p.Unused)
 			inv.summary.AnnualCents += p.AnnualCents
 			inv.summary.WasteCents += p.WasteCents
+			if p.CostCents != 0 {
+				cur := cmp.Or(strings.ToUpper(strings.TrimSpace(p.Currency)), "USD")
+				if costs[cur] == nil {
+					costs[cur] = &swCost{Currency: cur}
+				}
+				costs[cur].AnnualCents += p.AnnualCents
+				costs[cur].WasteCents += p.WasteCents
+			}
 			inv.summary.Tracked++
 		}
 		if !p.Component {
@@ -426,6 +448,10 @@ func (s *Server) buildSwinventory(ctx context.Context, windowDays int) (*swInven
 		}
 		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
 	})
+	inv.summary.Costs = make([]swCost, 0, len(costs))
+	for _, cur := range slices.Sorted(maps.Keys(costs)) {
+		inv.summary.Costs = append(inv.summary.Costs, *costs[cur])
+	}
 	inv.summary.Products = len(inv.products)
 	inv.summary.Endpoints = len(endpoints)
 	inv.summary.WindowDays = windowDays
@@ -500,12 +526,12 @@ func (s *Server) handleSoftwareInventory(w http.ResponseWriter, r *http.Request)
 	if r.URL.Query().Get("format") == "csv" {
 		var buf bytes.Buffer
 		cw := newSafeCSVWriter(&buf)
-		_ = cw.Write([]string{"product", "vendor", "component", "platforms", "versions", "installed", "used", "unused", "unknown", "heavy", "moderate", "light", "first_seen", "last_used", "tracked", "cost_per_seat", "est_annual_cost", "est_waste"})
+		_ = cw.Write([]string{"product", "vendor", "component", "platforms", "versions", "installed", "used", "unused", "unknown", "heavy", "moderate", "light", "first_seen", "last_used", "tracked", "cost_per_seat", "est_annual_cost", "est_waste", "currency"})
 		for _, p := range out {
 			_ = cw.Write([]string{p.Name, p.Vendor, strconv.FormatBool(p.Component), strings.Join(p.Platforms, " "), strings.Join(p.Versions, " "),
 				strconv.Itoa(p.Installed), strconv.Itoa(p.Used), strconv.Itoa(p.Unused), strconv.Itoa(p.Unknown),
 				strconv.Itoa(p.Levels[swinventory.UsageHeavy]), strconv.Itoa(p.Levels[swinventory.UsageModerate]), strconv.Itoa(p.Levels[swinventory.UsageLight]),
-				p.FirstSeen, p.LastUsed, strconv.FormatBool(p.Tracked), cents(p.CostCents), cents(p.AnnualCents), cents(p.WasteCents)})
+				p.FirstSeen, p.LastUsed, strconv.FormatBool(p.Tracked), cents(p.CostCents), cents(p.AnnualCents), cents(p.WasteCents), p.Currency})
 		}
 		cw.Flush()
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")

@@ -301,8 +301,17 @@ func (f *categoryFiler) used() []proto.SelfServiceCategory {
 
 // selfServiceVersion is the package as Self Service offers it: its pinned
 // self_service_revision, unless it follows the latest published version.
-// false means the pinned revision is gone, and the package is not offered.
+// false means the package is not offered: the pinned revision is gone, or it
+// is a command package with parameters or files. The window runs the command
+// as it stands, so nobody would fill in the one or fetch the other.
 func (s *Server) selfServiceVersion(ctx context.Context, it store.SoftwarePackage) (store.SoftwarePackage, bool) {
+	if it.DeployDefinition == nil {
+		if len(it.Parameters) > 0 {
+			return it, false
+		}
+		files, err := s.store.ListPackageFiles(ctx, it.ID)
+		return it, err == nil && len(files) == 0
+	}
 	if it.DeployRevision == "" || it.SelfServiceFollowLatest || it.SelfServiceRevision == "" {
 		return it, true
 	}

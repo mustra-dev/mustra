@@ -144,7 +144,8 @@ type savePatchProbeRequest struct {
 	// AllowRemote lets the probe reach another machine. Without it the
 	// agent connects only to its own endpoint's addresses.
 	AllowRemote bool `json:"allow_remote,omitempty"`
-	// Enabled is true when omitted.
+	// Enabled left out turns a new probe on and leaves an existing one as
+	// it is.
 	Enabled  *bool    `json:"enabled,omitempty"`
 	GroupIDs []string `json:"group_ids,omitempty"`
 	AgentIDs []string `json:"agent_ids,omitempty"`
@@ -177,6 +178,9 @@ func (s *Server) handleSavePatchProbe(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.ID, stored = old.ID, old.GroupIDs
+		if req.Enabled == nil {
+			p.Enabled = old.Enabled
+		}
 	} else if all, err := s.store.ListPatchProbes(ctx); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

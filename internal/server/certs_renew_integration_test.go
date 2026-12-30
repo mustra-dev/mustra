@@ -121,3 +121,37 @@ func TestCertificateDaysLeftCountDown(t *testing.T) {
 		t.Errorf("statuses are %v", got)
 	}
 }
+
+// A certificate that does not live as long as "renew this many days before
+// expiry" was due again the moment it was issued: every hour a new one, and a
+// reload of the service.
+func TestCertificateIsNotDueWhenJustIssued(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	f.broker.mu.Lock()
+	f.broker.fail[f.ids[0]] = true
+	f.broker.mu.Unlock()
+	s := f.server()
+	const day = 24 * time.Hour
+	cert := func(approval string, renewDays int, age, left time.Duration) string {
+		id := f.managedCert("idle", approval, left, age)
+		f.exec(`UPDATE managed_certs SET renew_days=$2, last_renewed_at=$3 WHERE id=$1`, id, renewDays, time.Now().Add(-age))
+		return id
+	}
+	fresh := cert("auto", 90, time.Hour, 90*day-time.Hour)
+	approve := cert("approve", 90, time.Hour, 90*day-time.Hour)
+	short := cert("auto", 30, day, 6*day)
+	old := cert("auto", 90, 31*day, 59*day)
+	usual := cert("auto", 30, 61*day, 29*day)
+	never := f.managedCert("idle", "auto", 10*day, time.Hour)
+	s.checkManagedCerts(context.Background())
+	for name, id := range map[string]string{"a third into its life": old, "inside its days": usual, "not issued by Mustra yet": never} {
+		if !f.tried(id) {
+			t.Errorf("%s: not renewed: %+v", name, f.certState(id))
+		}
+	}
+	for name, id := range map[string]string{"90 days": fresh, "approval": approve, "seven days": short} {
+		if mc := f.certState(id); mc.State != "idle" {
+			t.Errorf("%s: just issued, and due again: %s (%s)", name, mc.State, mc.LastDetail)
+		}
+	}
+}

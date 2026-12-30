@@ -147,12 +147,22 @@ func (s *Server) handleListCustomSensors(w http.ResponseWriter, r *http.Request)
 	writeJSONResponse(w, listCustomSensorsResponse{Sensors: defs})
 }
 
+// saveCustomSensorRequest is the body of POST /api/sensors/custom and
+// PUT /api/sensors/custom/{id}.
+type saveCustomSensorRequest struct {
+	store.CustomSensor
+	// Enabled left out turns a new sensor on and leaves an existing one as
+	// it is.
+	Enabled *bool `json:"enabled"`
+}
+
 func (s *Server) handleUpsertCustomSensor(w http.ResponseWriter, r *http.Request) {
-	var body store.CustomSensor
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+	var req saveCustomSensorRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
+	body := req.CustomSensor
 	body.Name = strings.TrimSpace(body.Name)
 	if body.Name == "" {
 		http.Error(w, "name is required", http.StatusBadRequest)
@@ -231,11 +241,16 @@ func (s *Server) handleUpsertCustomSensor(w http.ResponseWriter, r *http.Request
 		body.CreatedBy = auth.CurrentUser(r.Context()).Username
 	}
 
+	body.Enabled = true
 	if old, e := s.store.GetCustomSensor(r.Context(), body.ID); e != nil {
 		http.Error(w, e.Error(), 500)
 		return
 	} else if old != nil {
 		retainGoRevision(*old)
+		body.Enabled = old.Enabled
+	}
+	if req.Enabled != nil {
+		body.Enabled = *req.Enabled
 	}
 	out, err := s.store.UpsertCustomSensor(r.Context(), body)
 	if err != nil {

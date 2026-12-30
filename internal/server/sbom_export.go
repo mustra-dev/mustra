@@ -237,11 +237,14 @@ func (s *Server) sbomExportData(ctx context.Context, agents []store.AgentRecord,
 		}
 	}
 	vulnsByAgent := map[string][]store.AgentVulnRow{}
-	if vulns, err := s.store.ListAllAgentVulnerabilities(ctx); err == nil {
-		for _, v := range vulns {
-			if v.Source == vulnSourceSBOM && !v.Suppressed {
-				vulnsByAgent[v.AgentID] = append(vulnsByAgent[v.AgentID], v)
-			}
+	// Without the findings the document would say there are none.
+	vulns, err := s.store.ListAllAgentVulnerabilities(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range vulns {
+		if v.Source == vulnSourceSBOM && !v.Suppressed {
+			vulnsByAgent[v.AgentID] = append(vulnsByAgent[v.AgentID], v)
 		}
 	}
 	out := make([]sbomExportEndpoint, 0, len(agents))
@@ -473,8 +476,9 @@ func cdxTool() cdxComponent {
 // with every place it was found as an occurrence, and the OS packages.
 func cdxEndpoint(ep sbomExportEndpoint, refPrefix string) ([]cdxComponent, []cdxVulnerability) {
 	type acc struct {
-		c     cdxComponent
-		paths []string
+		c         cdxComponent
+		ecosystem string
+		paths     []string
 	}
 	byID := map[int64]*acc{}
 	var order []int64
@@ -493,7 +497,7 @@ func cdxEndpoint(ep sbomExportEndpoint, refPrefix string) ([]cdxComponent, []cdx
 			if row.Managed != "" {
 				props = append(props, cdxProperty{Name: "mustra:managed", Value: row.Managed})
 			}
-			a = &acc{c: cdxComponent{Type: typ, BOMRef: fmt.Sprintf("%scomponent-%d", refPrefix, row.ComponentID), Group: group,
+			a = &acc{ecosystem: row.Ecosystem, c: cdxComponent{Type: typ, BOMRef: fmt.Sprintf("%scomponent-%d", refPrefix, row.ComponentID), Group: group,
 				Name: name, Version: row.Version, PURL: row.PURL, Licenses: cdxLicenses(row.License), Properties: props}}
 			byID[row.ComponentID] = a
 			order = append(order, row.ComponentID)
@@ -501,7 +505,8 @@ func cdxEndpoint(ep sbomExportEndpoint, refPrefix string) ([]cdxComponent, []cdx
 		a.paths = append(a.paths, row.Path)
 	}
 	out := make([]cdxComponent, 0, len(order)+len(ep.OSPackages))
-	refByKey := map[string]string{}
+	// By ecosystem too: npm and PyPI both have a protobuf.
+	refByKey := map[[3]string]string{}
 	osRefs := map[string]string{}
 	for _, id := range order {
 		a := byID[id]
@@ -515,7 +520,7 @@ func cdxEndpoint(ep sbomExportEndpoint, refPrefix string) ([]cdxComponent, []cdx
 		if a.c.Group != "" {
 			key = a.c.Group + ":" + a.c.Name
 		}
-		refByKey[key+"\x00"+a.c.Version] = a.c.BOMRef
+		refByKey[[3]string{a.ecosystem, key, a.c.Version}] = a.c.BOMRef
 	}
 	for i, app := range ep.OSPackages {
 		if app.Name == "" {
@@ -538,7 +543,7 @@ func cdxEndpoint(ep sbomExportEndpoint, refPrefix string) ([]cdxComponent, []cdx
 	var vulns []cdxVulnerability
 	byVuln := map[string]*cdxVulnerability{}
 	for _, v := range ep.Vulns {
-		ref := refByKey[v.PackageName+"\x00"+v.PackageVersion]
+		ref := refByKey[[3]string{v.Ecosystem, v.PackageName, v.PackageVersion}]
 		if ep.Image != nil && v.Ecosystem == "" {
 			ref = osRefs[v.PackageName+"\x00"+v.PackageVersion]
 		}
