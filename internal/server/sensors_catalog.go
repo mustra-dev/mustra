@@ -100,7 +100,7 @@ func sensorCatalog() []sensorDoc {
 			Returns: "name, display_name, status, start_type",
 			Mechanism: []sensorMechanism{
 				{OS: "linux", How: "systemctl list-units --type=service, which reports the unit's active state and whether it is enabled at boot."},
-				{OS: "darwin", How: "launchctl list, which enumerates loaded launchd jobs along with their last exit status."},
+				{OS: "darwin", How: "launchctl list, which enumerates loaded launchd jobs along with their last exit status. Before agent 1.25.0 a label with a space was cut at the space."},
 				{OS: "freebsd", How: "service -e for the rc.d services enabled in rc.conf, then each script's onestatus for whether it is running."},
 				{OS: "windows", How: "EnumServicesStatusEx on the Service Control Manager, in the agent's own process (no PowerShell), with each service's start type from its Services registry key; the same state and start-type values Get-Service reports."},
 			},
@@ -117,7 +117,7 @@ func sensorCatalog() []sensorDoc {
 			Returns: "name, version, publisher, executable, install date, last used (where the platform records one)",
 			Mechanism: []sensorMechanism{
 				{OS: "linux", How: "dpkg-query -W on Debian/Ubuntu (install date from the package's dpkg file-list mtime), rpm -qa on RHEL-family and SUSE (INSTALLTIME; from agent 1.13.0 also the epoch, source package, vendor and module stream, which matching vulnerabilities needs), the apk database on Alpine, and pacman's local database on Arch (%INSTALLDATE%). From agent 1.17.0 a package tool that has no packages, such as dpkg on Fedora, is passed over"},
-				{OS: "darwin", How: "reads each app bundle's Info.plist (version, CFBundleExecutable; before agent 1.24.0 with plutil, which gave neither when the file holds a date or binary data), the bundle's mtime as install date, and Spotlight's kMDItemLastUsedDate via mdls as last used"},
+				{OS: "darwin", How: "reads each app bundle in /Applications and, from agent 1.25.0, its subfolders (three levels, at most 300 folders; before, only Utilities), without looking inside a bundle: its Info.plist (version, CFBundleExecutable; before agent 1.24.0 with plutil, which gave neither when the file holds a date or binary data; from agent 1.25.0 also for iPhone and iPad apps, whose Info.plist is in the app they wrap), the bundle's mtime as install date, and Spotlight's kMDItemLastUsedDate via mdls as last used"},
 				{OS: "freebsd", How: "pkg query for each package's name, version and install time."},
 				{OS: "windows", How: "reads the Uninstall registry keys (both 32- and 64-bit hives) in the agent's own process (no PowerShell) — the same source Add/Remove Programs uses — taking the executable from DisplayIcon and InstallDate, and last used from that executable's Prefetch file (when prefetch is enabled)"},
 			},
@@ -200,7 +200,7 @@ func sensorCatalog() []sensorDoc {
 			Answers: "Is anyone actually using this machine — which is the question you want answered before rebooting it.",
 			Returns: "user, terminal, host, started; on Windows also session_id and state (Active or Disc), which shadowing a session needs",
 			Mechanism: []sensorMechanism{
-				{OS: "all", How: "gopsutil's logged-in user list (utmp on Unix); quser on Windows, which also gives each session's id and state (names with non-ASCII characters need agent 1.24.0)."},
+				{OS: "all", How: "gopsutil's logged-in user list (utmp on Unix); quser on Windows, which also gives each session's id and state (names with non-ASCII characters need agent 1.24.0). Where Windows has no quser, agent 1.25.0 asks the Remote Desktop Services API for the same."},
 			},
 			Interval: "the agent's sensor interval (15 minutes by default)",
 			Timeout:  "30 seconds",

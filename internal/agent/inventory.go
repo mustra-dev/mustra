@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -115,7 +116,12 @@ func collectLoggedInUsers(ctx context.Context) ([]proto.LoggedInUser, error) {
 	if runtime.GOOS == "windows" {
 		// gopsutil has no Windows implementation, so Windows endpoints
 		// reported nobody signed in, ever. quser lists the sessions.
-		out, _ := exec.CommandContext(ctx, "quser").Output() // exits 1 when nobody is signed in
+		out, err := exec.CommandContext(ctx, "quser").Output() // exits 1 when nobody is signed in
+		if errors.Is(err, exec.ErrNotFound) {
+			// Not every edition of Windows has quser; without it nobody
+			// seemed to be signed in, ever.
+			return windowsSessions()
+		}
 		return parseQuser(consoleText(out), time.Local), nil
 	}
 	users, err := host.UsersWithContext(ctx)
@@ -256,6 +262,28 @@ func parseQuser(out string, loc *time.Location) []proto.LoggedInUser {
 		users = append(users, u)
 	}
 	return users
+}
+
+// The states of a Windows session that matter here (WTS_CONNECTSTATE_CLASS).
+const wtsDisconnected = 4
+
+// windowsSession turns what Windows says about a session into what parseQuser
+// makes of quser's row for it: lower-case names, no session name once it is
+// disconnected, and only sessions somebody is signed in to. logon is a
+// FILETIME, 0 when unknown.
+func windowsSession(user, station string, id, state uint32, logon int64) (proto.LoggedInUser, bool) {
+	if user == "" {
+		return proto.LoggedInUser{}, false // the services' session, or a sign-in screen
+	}
+	u := proto.LoggedInUser{User: strings.ToLower(user), Terminal: strings.ToLower(station), SessionID: int(id), State: "Active"}
+	if state == wtsDisconnected || station == "" {
+		u.Terminal, u.State = "disconnected", "Disc"
+	}
+	const filetimeToUnix = 116444736000000000 // 1601 to 1970, in 100 ns
+	if logon > filetimeToUnix {
+		u.Started = time.Unix((logon-filetimeToUnix)/1e7, 0).UTC().Format(time.RFC3339)
+	}
+	return u, true
 }
 
 func isDigits(s string) bool {

@@ -1436,6 +1436,14 @@ function readDeployParams() {
   return out;
 }
 
+// Remove reaches every endpoint that has the package, up to date or not.
+const removableCount = counts => (counts.installed || 0) + (counts.update_eligible || 0);
+
+// hiddenText says why an operation leaves endpoints out.
+function hiddenText(op, n) {
+  return `${n} ${op === "install" ? "already there" : op === "update" ? "up to date or not installed" : "not installed"}`;
+}
+
 function renderDrawer(counts) {
   // An action package is normally "never installed" — nothing is ever
   // already-rebooted — so it offers Run/Cancel and every endpoint is a
@@ -1489,7 +1497,7 @@ function renderDrawer(counts) {
         : `
           <option value="install">Install (${escapeHtml(counts.install_eligible || 0)} eligible)</option>
           <option value="update">Update (${escapeHtml(counts.update_eligible || 0)} eligible)</option>
-          <option value="remove">Remove (${escapeHtml(counts.installed || 0)} installed)</option>`}
+          <option value="remove">Remove (${escapeHtml(removableCount(counts))} installed)</option>`}
       </select>
       <span id="dep-scope" class="u-c-text-muted"></span>
       <span id="dep-eligible" class="u-c-text-muted u-fs-12"></span>
@@ -1527,7 +1535,7 @@ function renderDrawer(counts) {
     const hidden = rows.length - shown.length;
     document.getElementById("dep-rows").innerHTML = shown.length === 0
       ? `<tr><td class="empty" colspan="6">nothing needs this${
-           hidden ? ` — all ${hidden} are already there` : ""}</td></tr>`
+           hidden ? ` — ${escapeHtml(hiddenText(op, hidden))}` : ""}</td></tr>`
       : shown.map(r => `
             <tr>
               <td><input type="checkbox" class="dep-pick" value="${escapeHtml(r.agent_id)}" aria-label="Select ${escapeHtml(r.hostname || r.agent_id)}" checked></td>
@@ -1550,7 +1558,7 @@ function renderDrawer(counts) {
     // fewer endpoints than the fleet has is its own kind of wrong.
     document.getElementById("dep-eligible").textContent = hidden === 0
       ? `${shown.length} endpoint(s) need this`
-      : `${shown.length} need this · ${hidden} already there, not shown`;
+      : `${shown.length} need this · ${hiddenText(op, hidden)}, not shown`;
     refreshScope();
   }
 
@@ -2101,7 +2109,6 @@ document.getElementById("tpl-save").addEventListener("click", async () => {
 let inventory = [], inventorySummary = null;
 const usagePill = l => `<span class="state-pill usage-${escapeHtml(l || "unknown")}">${escapeHtml(l || "unknown")}</span>`;
 const fmtCents = (c, cur) => c ? `${cur || "USD"} ${(c / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—";
-const fmtDay = iso => fmtDate(iso);
 function invParams() {
   const q = document.getElementById("inv-q").value.trim(), f = document.getElementById("inv-filter").value, d = document.getElementById("inv-days").value;
   return `days=${encodeURIComponent(d)}&filter=${encodeURIComponent(f)}&q=${encodeURIComponent(q)}`;
@@ -2158,8 +2165,8 @@ function sparkline(history, days) {
     const v = byDay[d] || 0;
     out.push(`<i class="${v ? "" : "zero"}"${sx(`height:${Math.max(3, Math.round(v / max * 100))}%`)} title="${d}: ${escapeHtml(v)} device(s)"></i>`);
   }
-  const first = new Date(Date.now() - (days - 1) * 86400000).toLocaleDateString();
-  return `<div class="spark">${out.join("")}</div><div class="spark-axis"><span>${first}</span><span>devices launching it per day</span><span>today</span></div>`;
+  const first = fmtDay(new Date(Date.now() - (days - 1) * 86400000).toISOString().slice(0, 10)); // the days are UTC
+  return `<div class="spark">${out.join("")}</div><div class="spark-axis"><span>${escapeHtml(first)}</span><span>devices launching it per day</span><span>today</span></div>`;
 }
 async function openProduct(key) {
   const days = document.getElementById("inv-days").value;

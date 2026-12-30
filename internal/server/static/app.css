@@ -1229,6 +1229,7 @@ button.readiness-seg:focus-visible, button.readiness-item:focus-visible { outlin
 
 /* --- DataTable: sortable/filterable/configurable-column tables --- */
 .dt-toolbar { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 6px; }
+.dt-capped-note { margin-right: auto; align-self: center; color: var(--text-muted); font-size: 12.5px; }
 .dt-sort-select { display: none; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-md);
   padding: 5px 10px; color: var(--text-muted); font: inherit; font-size: 12.5px; }
 .dt-toolbar.rt-cards-on .dt-sort-select { display: block; margin-right: auto; min-width: 0; max-width: 60%; }

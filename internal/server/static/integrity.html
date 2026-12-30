@@ -343,7 +343,7 @@ function render(filter) {
     load();
   }));
   const dt = initDataTable(document.getElementById("fim-body").closest("table"), { storageKey: "integrity-changes" });
-  if (dt) dt.refresh();
+  if (dt) dt.refresh((meta.matching || 0) > changes.length);
 }
 
 // ---- watchlists, monitors, labels ---------------------------------------------

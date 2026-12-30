@@ -270,7 +270,10 @@ func truncateNotes(body string) string {
 
 // agentActionsResponse is what GET /api/agents/{id}/actions answers.
 type agentActionsResponse struct {
+	// The newest 100.
 	Actions []store.AgentAction `json:"actions"`
+	// How many are recorded, listed or not.
+	Total int `json:"total"`
 }
 
 // handleAgentActions returns everything mustra has done to one device,
@@ -282,7 +285,12 @@ func (s *Server) handleAgentActions(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, agentActionsResponse{Actions: actions})
+	total, err := s.store.CountAgentActions(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSONResponse(w, agentActionsResponse{Actions: actions, Total: total})
 }
 
 // agentVersionHistoryResponse is what GET /api/agents/{id}/versions

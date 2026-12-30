@@ -128,3 +128,42 @@ func collectAppsNative(ctx context.Context) ([]installedAppRaw, error) {
 	}
 	return out, nil
 }
+
+// wtsInfo is WTSINFOW, what WTSQuerySessionInformationW gives for WTSSessionInfo.
+type wtsInfo struct {
+	State, SessionID                           uint32
+	_                                          [6]uint32 // traffic counters
+	WinStationName                             [32]uint16
+	Domain                                     [17]uint16
+	UserName                                   [21]uint16
+	ConnectTime, DisconnectTime, LastInputTime int64
+	LogonTime, CurrentTime                     int64
+}
+
+const wtsSessionInfoClass = 24 // WTS_INFO_CLASS WTSSessionInfo
+
+// windowsSessions lists who is signed in as quser does, from the same service.
+func windowsSessions() ([]proto.LoggedInUser, error) {
+	var sessions *windows.WTS_SESSION_INFO
+	var count uint32
+	if err := windows.WTSEnumerateSessions(0, 0, 1, &sessions, &count); err != nil {
+		return nil, fmt.Errorf("list the sessions: %w", err)
+	}
+	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(sessions)))
+	users := []proto.LoggedInUser{}
+	for _, s := range unsafe.Slice(sessions, count) {
+		var info *wtsInfo
+		var size uint32
+		ok, _, _ := procWTSQuerySessionInfoJIT.Call(0, uintptr(s.SessionID), wtsSessionInfoClass, uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&size)))
+		if ok == 0 || info == nil {
+			continue // it ended meanwhile
+		}
+		if size >= uint32(unsafe.Sizeof(*info)) {
+			if u, ok := windowsSession(windows.UTF16ToString(info.UserName[:]), windows.UTF16ToString(info.WinStationName[:]), s.SessionID, info.State, info.LogonTime); ok {
+				users = append(users, u)
+			}
+		}
+		windows.WTSFreeMemory(uintptr(unsafe.Pointer(info)))
+	}
+	return users, nil
+}

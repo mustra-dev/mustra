@@ -626,6 +626,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.agentActionsResponse": {
 		Doc: "agentActionsResponse is what GET /api/agents/{id}/actions answers.",
+		Fields: map[string]string{
+			"Actions": "The newest 100.",
+			"Total":   "How many are recorded, listed or not.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.agentAttributesResponse": {
 		Doc: "agentAttributesResponse is what PUT /api/agents/{id}/attributes answers.",

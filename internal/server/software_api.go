@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
+	"github.com/mustra-dev/mustra/internal/swinventory"
 	"github.com/mustra-dev/mustra/internal/version"
 )
 
@@ -661,8 +663,10 @@ func detectFromInventory(c *proto.DeployCheck, rows []map[string]any) (installed
 		one := check
 		for _, row := range rows {
 			if hit, err := deploy.Rows([]map[string]any{row}, one, nil); err == nil && hit {
-				version, _ = row["version"].(string)
-				break
+				// The newest of several, as after an update that leaves the
+				// old version beside the new one.
+				v, _ := row["version"].(string)
+				version = newerVersion(version, v)
 			}
 		}
 	}
@@ -725,6 +729,14 @@ func legacyCommand(pkg store.SoftwarePackage, ops store.SoftwareOps, operation s
 	return ""
 }
 
+// newerVersion is the later of two versions; one that is not known loses.
+func newerVersion(a, b string) string {
+	if a == "" || swinventory.CompareVersions(b, a) > 0 {
+		return b
+	}
+	return a
+}
+
 // matchInstalled looks the package up in an endpoint's installed-apps
 // snapshot and returns the version found, or "".
 func matchInstalled(detect store.SoftwareDetect, fallbackName string, apps map[string]string) string {
@@ -736,18 +748,22 @@ func matchInstalled(detect store.SoftwareDetect, fallbackName string, apps map[s
 	if name == "" || apps == nil {
 		return ""
 	}
-	if detect.Match == "contains" {
-		for appName, version := range apps {
+	version, ok := apps[name]
+	if !ok && detect.Match == "contains" {
+		// Several can match ("java 8", "java 21"). An app of exactly that name
+		// is the one meant; otherwise the newest is, in a fixed order, so that
+		// the version and the state it leads to are the same on every request.
+		var names []string
+		for appName := range apps {
 			if strings.Contains(appName, name) {
-				if version == "" {
-					return "installed"
-				}
-				return version
+				names = append(names, appName)
 			}
 		}
-		return ""
+		sort.Strings(names)
+		for _, n := range names {
+			version, ok = newerVersion(version, apps[n]), true
+		}
 	}
-	version, ok := apps[name]
 	if !ok {
 		return ""
 	}

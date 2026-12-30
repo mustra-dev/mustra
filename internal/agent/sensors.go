@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -156,25 +157,25 @@ func collectServicesDarwin(ctx context.Context) ([]proto.ServiceInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("launchctl list: %w", err)
 	}
+	return parseLaunchdServices(string(out)), nil
+}
+
+// parseLaunchdServices reads `launchctl list`: a header, then "PID Status
+// Label" with "-" for a job that is not running. A label may hold spaces.
+func parseLaunchdServices(out string) []proto.ServiceInfo {
 	var services []proto.ServiceInfo
-	sc := bufio.NewScanner(bytes.NewReader(out))
-	first := true
-	for sc.Scan() {
-		if first { // header line: PID Status Label
-			first = false
-			continue
-		}
-		fields := strings.Fields(sc.Text())
-		if len(fields) < 3 {
+	for i, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if i == 0 || len(fields) < 3 {
 			continue
 		}
 		status := "stopped"
 		if fields[0] != "-" {
 			status = "running"
 		}
-		services = append(services, proto.ServiceInfo{Name: fields[2], Status: status})
+		services = append(services, proto.ServiceInfo{Name: strings.Join(fields[2:], " "), Status: status})
 	}
-	return services, sc.Err()
+	return services
 }
 
 // collectServicesWindows lists Win32 services from the Service Control
@@ -374,35 +375,72 @@ func parseTabbedApps(out []byte, installDate func(name, extra string) string) []
 
 func collectAppsDarwin(ctx context.Context) ([]proto.InstalledApp, error) {
 	var apps []proto.InstalledApp
-	for _, dir := range []string{"/Applications", "/Applications/Utilities"} {
-		entries, err := os.ReadDir(dir)
+	for _, bundle := range appBundles(ctx, "/Applications") {
+		if ctx.Err() != nil {
+			return apps, ctx.Err()
+		}
+		app := proto.InstalledApp{Name: strings.TrimSuffix(filepath.Base(bundle), ".app")}
+		app.Version, app.Executable = appBundleInfo(bundle)
+		if st, err := os.Stat(bundle); err == nil {
+			app.InstallDate = st.ModTime().UTC().Format("2006-01-02")
+		}
+		// Spotlight records the last launch; "(null)" when it never
+		// indexed the bundle or the app was never opened.
+		if out, err := exec.CommandContext(ctx, "mdls", "-name", "kMDItemLastUsedDate", "-raw", bundle).Output(); err == nil {
+			if t, err := time.Parse("2006-01-02 15:04:05 -0700", strings.TrimSpace(string(out))); err == nil {
+				app.LastUsed = t.UTC().Format(time.RFC3339)
+			}
+		}
+		apps = append(apps, app)
+	}
+	return apps, ctx.Err()
+}
+
+// How far below /Applications apps are looked for: vendors use a folder, some
+// one more inside it. The number of folders keeps a file share or a source
+// tree somebody put there from using up the sensor's time.
+const (
+	maxAppDepth   = 3
+	maxAppFolders = 300
+)
+
+// appBundles lists the app bundles in root and its subfolders, those nearest
+// to root first. It does not look inside a bundle, whose helpers are not
+// installed apps, nor through a link to a folder. A linked app counts: since
+// macOS 13 Safari is a link into a system volume.
+func appBundles(ctx context.Context, root string) []string {
+	type folder struct {
+		path  string
+		depth int
+	}
+	var bundles []string
+	seen := map[string]bool{}
+	queue := []folder{{root, 0}}
+	for i := 0; i < len(queue) && ctx.Err() == nil; i++ {
+		entries, err := os.ReadDir(queue[i].path)
 		if err != nil {
-			continue // directory may not exist (e.g. no /Applications/Utilities); not fatal to the sensor
+			continue // it may not be there or not be readable; the others still count
 		}
 		for _, e := range entries {
-			if !e.IsDir() || !strings.HasSuffix(e.Name(), ".app") {
+			path := filepath.Join(queue[i].path, e.Name())
+			if !strings.HasSuffix(e.Name(), ".app") {
+				if e.IsDir() && queue[i].depth < maxAppDepth && len(queue) < maxAppFolders {
+					queue = append(queue, folder{path, queue[i].depth + 1})
+				}
 				continue
 			}
-			if ctx.Err() != nil {
-				return apps, ctx.Err()
+			real, err := filepath.EvalSymlinks(path)
+			if err != nil || seen[real] {
+				continue
 			}
-			bundle := dir + "/" + e.Name()
-			app := proto.InstalledApp{Name: strings.TrimSuffix(e.Name(), ".app")}
-			app.Version, app.Executable = appBundleInfo(bundle)
-			if st, err := os.Stat(bundle); err == nil {
-				app.InstallDate = st.ModTime().UTC().Format("2006-01-02")
+			if st, err := os.Stat(real); err != nil || !st.IsDir() {
+				continue
 			}
-			// Spotlight records the last launch; "(null)" when it never
-			// indexed the bundle or the app was never opened.
-			if out, err := exec.CommandContext(ctx, "mdls", "-name", "kMDItemLastUsedDate", "-raw", bundle).Output(); err == nil {
-				if t, err := time.Parse("2006-01-02 15:04:05 -0700", strings.TrimSpace(string(out))); err == nil {
-					app.LastUsed = t.UTC().Format(time.RFC3339)
-				}
-			}
-			apps = append(apps, app)
+			seen[real] = true
+			bundles = append(bundles, path)
 		}
 	}
-	return apps, nil
+	return bundles
 }
 
 // appBundleInfo reads an app's version and program name from its Info.plist.
@@ -410,6 +448,9 @@ func collectAppsDarwin(ctx context.Context) ([]proto.InstalledApp, error) {
 // plutil refuses the whole file when any key holds one.
 func appBundleInfo(bundle string) (version, executable string) {
 	f, err := os.Open(bundle + "/Contents/Info.plist")
+	if err != nil {
+		f, err = openWrappedInfoPlist(bundle)
+	}
 	if err != nil {
 		return "", ""
 	}
@@ -425,6 +466,19 @@ func appBundleInfo(bundle string) (version, executable string) {
 	version, _ = info["CFBundleShortVersionString"].(string)
 	executable, _ = info["CFBundleExecutable"].(string)
 	return strings.TrimSpace(version), strings.ToLower(strings.TrimSpace(executable))
+}
+
+// openWrappedInfoPlist opens the Info.plist of an iPhone or iPad app on an
+// Apple silicon Mac. Its bundle only wraps the app: WrappedBundle links to
+// Wrapper/<Name>.app, which has no Contents folder. The link is followed
+// inside the bundle only, since whoever made the bundle chose its target.
+func openWrappedInfoPlist(bundle string) (*os.File, error) {
+	root, err := os.OpenRoot(bundle)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.Open("WrappedBundle/Info.plist")
 }
 
 const maxInfoPlist = 4 << 20

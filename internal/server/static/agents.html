@@ -640,7 +640,7 @@ function renderCredentials() {
   body.innerHTML = credentials.map(c => `
     <tr>
       <td>${escapeHtml(c.name)}</td><td>${escapeHtml(c.username || "—")}</td><td>${escapeHtml(c.auth_type)}</td>
-      <td>${fmtAgo(c.created_at)}</td><td>${escapeHtml(c.created_by || "—")}</td>
+      <td data-sort="${escapeHtml(c.created_at || "")}">${fmtAgo(c.created_at)}</td><td>${escapeHtml(c.created_by || "—")}</td>
       <td class="row-actions">
         ${c.auth_type === "private_key" ? `<button class="secondary u-w-auto u-p-6-10 u-fs-12" data-pubkey="${escapeHtml(c.id)}">Public key</button>` : ""}
         <button class="danger" data-id="${escapeHtml(c.id)}">Delete</button>
@@ -1177,8 +1177,9 @@ async function loadAgentVersionHistory() {
   if (!resp.ok) return;
   const changes = (await resp.json()).changes || [];
   const body = document.getElementById("agent-history-body");
+  const capped = changes.length >= 100; // the most the server lists
   document.getElementById("agent-history-note").textContent =
-    changes.length === 0 ? "" : `${changes.length} transition(s) recorded`;
+    changes.length === 0 ? "" : capped ? `the newest ${changes.length} transitions are listed` : `${changes.length} transition(s) recorded`;
   body.innerHTML = changes.length === 0
     ? '<tr><td class="empty" colspan="3">no version transitions recorded yet</td></tr>'
     : changes.map(c => `
@@ -1188,7 +1189,7 @@ async function loadAgentVersionHistory() {
           <td><code class="mono">${escapeHtml(c.version)}</code></td>
         </tr>`).join("");
   const dt = initDataTable(body.closest("table"), { storageKey: "agent-version-history" });
-  if (dt) dt.refresh();
+  if (dt) dt.refresh(capped);
 }
 
 let overviewTiles = [];
@@ -1372,7 +1373,7 @@ async function loadClientStatus() {
     <td>${escapeHtml((c.ips || []).join(", "))}</td>
     <td>${escapeHtml(osDisplay(c))}</td>
     <td>${escapeHtml(c.version)} ${c.current ? "" : '<span class="sev-pill medium">behind</span>'}</td>
-    <td>${fmtAgo(c.first_seen)}</td><td>${c.last_heartbeat ? fmtAgo(c.last_heartbeat) : "never"}</td><td>${c.last_facts ? fmtAgo(c.last_facts) : "never"}</td>
+    <td data-sort="${escapeHtml(c.first_seen || "")}">${fmtAgo(c.first_seen)}</td><td data-sort="${escapeHtml(c.last_heartbeat || "")}">${c.last_heartbeat ? fmtAgo(c.last_heartbeat) : "never"}</td><td data-sort="${escapeHtml(c.last_facts || "")}">${c.last_facts ? fmtAgo(c.last_facts) : "never"}</td>
     <td>${escapeHtml(c.transport)}</td>
     <td>${escapeHtml(c.profile || "—")}</td><td>${escapeHtml(c.upgrade_ring === 0 ? "deferral" : c.upgrade_ring)}</td>
     <td>${escapeHtml(st(c))}${(c.drift || []).length ? ` <span class="sev-pill security" title="${escapeHtml(c.drift.join("; "))}">drift</span>` : ""}</td>

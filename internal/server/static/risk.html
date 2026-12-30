@@ -786,7 +786,7 @@ function renderLevels() {
   const pill = l => ["critical", "high", "medium", "low"].includes(l) ? sevPill(l) : `<span class="sev-pill ${l === "no vulnerabilities" ? "u-bg-ok-bg u-c-ok" : "none"}">${escapeHtml(l)}</span>`;
   document.getElementById("lv-body").innerHTML = rows.map(e => `<tr>
     <td><a href="/endpoint/${escapeHtml(e.agent_id)}">${escapeHtml(e.hostname)}</a></td><td>${escapeHtml(e.os_release || e.platform || e.os)}${e.os_unsupported ? ` <span class="sev-pill critical" title="${escapeHtml("Security support ended" + (e.os_end_of_life ? " " + e.os_end_of_life : ""))}">OS end of life</span>` : ""}</td><td>${pill(e.level)}</td>
-    <td>${escapeHtml(e.scanned_at ? e.actionable : "—")}</td><td>${escapeHtml(e.scanned_at ? e.findings : "—")}</td><td>${e.scanned_at ? fmtAgo(e.scanned_at) : "never"}</td>
+    <td>${escapeHtml(e.scanned_at ? e.actionable : "—")}</td><td>${escapeHtml(e.scanned_at ? e.findings : "—")}</td><td data-sort="${escapeHtml(e.scanned_at || "")}">${e.scanned_at ? fmtAgo(e.scanned_at) : "never"}</td>
     <td class="u-c-text-muted u-fs-12">${escapeHtml(e.reason || "")}</td></tr>`).join("");
   const dt = initDataTable(document.getElementById("lv-body").closest("table"), { storageKey: "risk-levels" });
   if (dt) dt.refresh();

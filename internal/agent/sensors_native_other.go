@@ -18,3 +18,5 @@ type installedAppRaw struct {
 }
 
 func collectAppsNative(context.Context) ([]installedAppRaw, error) { return nil, errWindowsOnly }
+
+func windowsSessions() ([]proto.LoggedInUser, error) { return nil, errWindowsOnly }

@@ -320,7 +320,7 @@ function renderGrid() {
         <div class="tb-count ${b.vulnerable ? "bad" : ""}"><b>${escapeHtml(b.vulnerable)}</b><span>vulnerable</span></div>
         <div class="tb-count ${b.present ? "warn" : ""}"><b>${b.rule.checked ? escapeHtml(b.present) : "—"}</b><span>product present</span></div>
       </div>
-      <div class="tb-foot">${b.date_added ? `<span>added ${escapeHtml(fmtDate(b.date_added))}</span>` : ""}${b.due_date ? `<span>CISA due ${escapeHtml(fmtDate(b.due_date))}</span>` : ""}<span>EPSS ${escapeHtml(epssText(b.epss))}</span><span>${det}</span></div>
+      <div class="tb-foot">${b.date_added ? `<span>added ${escapeHtml(fmtDay(b.date_added))}</span>` : ""}${b.due_date ? `<span>CISA due ${escapeHtml(fmtDay(b.due_date))}</span>` : ""}<span>EPSS ${escapeHtml(epssText(b.epss))}</span><span>${det}</span></div>
     </a>`;
   }).join("");
 }
@@ -372,7 +372,7 @@ function renderDetail(d) {
       ${c.epss != null ? ` <span class="tb-badge">EPSS ${escapeHtml(epssText(c.epss))}${c.percentile != null ? `, top ${escapeHtml(Math.max(1, Math.round((1 - c.percentile) * 100)))}%` : ""}</span>` : ""}
       ${c.name ? `<div>${escapeHtml(c.name)}</div>` : ""}
       ${c.description ? `<div class="muted">${escapeHtml(c.description)}</div>` : ""}
-      ${c.required_action ? `<div><b>CISA's required action:</b> ${escapeHtml(c.required_action)}${c.due_date ? ` (federal agencies, by ${escapeHtml(fmtDate(c.due_date))})` : ""}</div>` : ""}
+      ${c.required_action ? `<div><b>CISA's required action:</b> ${escapeHtml(c.required_action)}${c.due_date ? ` (federal agencies, by ${escapeHtml(fmtDay(c.due_date))})` : ""}</div>` : ""}
     </div>`).join("");
   const det = d.rule.appliance ? `<b>Outside the fleet:</b> ${escapeHtml(d.rule.label)} runs on a network appliance or hosted service, which no endpoint agent sees. Check it in the vendor's own console.`
     : d.rule.checked ? `<b>How it is found:</b> ${escapeHtml(d.rule.label || "detection rule")}${d.rule.note ? " — " + escapeHtml(d.rule.note) : ""}`
@@ -398,8 +398,8 @@ function renderDetail(d) {
       </div>
       <div class="panel"><div class="panel-header"><h2>Facts</h2></div>
         <div class="tb-facts">
-          ${d.date_added ? `<div class="tb-fact"><span>Added to CISA KEV</span><b>${escapeHtml(fmtDate(d.date_added))}</b></div>` : ""}
-          ${d.due_date ? `<div class="tb-fact"><span>CISA due date</span><b>${escapeHtml(fmtDate(d.due_date))}</b></div>` : ""}
+          ${d.date_added ? `<div class="tb-fact"><span>Added to CISA KEV</span><b>${escapeHtml(fmtDay(d.date_added))}</b></div>` : ""}
+          ${d.due_date ? `<div class="tb-fact"><span>CISA due date</span><b>${escapeHtml(fmtDay(d.due_date))}</b></div>` : ""}
           ${d.vendor ? `<div class="tb-fact"><span>Vendor</span><b>${escapeHtml(d.vendor)}</b></div>` : ""}
           ${d.product ? `<div class="tb-fact"><span>Product</span><b>${escapeHtml(d.product)}</b></div>` : ""}
         </div>

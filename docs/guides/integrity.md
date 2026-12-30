@@ -18,7 +18,7 @@ Know when important files, folders and Windows registry keys change, on which en
 
 ## Read changes
 
-- **Changes** lists every change with the endpoint, the path, what happened (created, modified, deleted, permissions changed) and when. It shows the newest 500 that match the boxes and the search above it, and says how many more there are; the search looks through the whole history.
+- **Changes** lists every change with the endpoint, the path, what happened (created, modified, deleted, permissions changed) and when. It shows the newest 500 that match the boxes and the search above it, and says how many more there are; the search looks through the whole history. The filters under the column headings search only the changes listed.
 - **Unexpected change by endpoint, last 7 days** shows where unexplained changes cluster.
 - **Live events** streams changes as they arrive.
 

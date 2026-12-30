@@ -365,6 +365,15 @@ FROM agent_actions WHERE agent_id = $1 ORDER BY started_at DESC LIMIT $2`
 	return out, rows.Err()
 }
 
+// CountAgentActions counts every action recorded for one device.
+func (s *Store) CountAgentActions(ctx context.Context, agentID string) (int, error) {
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*)::int FROM agent_actions WHERE agent_id = $1`, agentID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count agent actions: %w", err)
+	}
+	return n, nil
+}
+
 // ActionsForRun returns the per-device rows belonging to one deployment,
 // joined with hostnames so a detail view doesn't need a second lookup.
 func (s *Store) ActionsForRun(ctx context.Context, runID string) ([]AgentActionWithHost, error) {

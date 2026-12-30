@@ -408,6 +408,8 @@ async function loadExceptions() {
   document.getElementById("exc-new").hidden = !canRun;
   document.getElementById("exc-status").textContent = list.length ? `${list.length} exception(s)` : "";
   const now = new Date();
+  // An exception ends at the midnight UTC after its last day.
+  const lastDay = at => fmtDay(new Date(new Date(at) - 86400000).toISOString());
   document.getElementById("exc-body").innerHTML = list.map(e => {
     const expired = e.expires_at && new Date(e.expires_at) <= now;
     const scope = e.group_id ? (groupNames[e.group_id] ? `group ${groupNames[e.group_id]}` : "deleted group (applies to nobody)") : "every endpoint";
@@ -415,7 +417,7 @@ async function loadExceptions() {
       <td>${escapeHtml(e.title)}${e.policy_id ? `<div class="mono u-c-text-muted">only in ${escapeHtml(benchNames[e.policy_id] || e.policy_id)}</div>` : ""}</td>
       <td>${escapeHtml(scope)}</td>
       <td class="u-ws-normal u-maxw-360">${escapeHtml(e.reason)}</td>
-      <td>${e.expires_at ? (expired ? '<span class="st fail">expired</span>' : escapeHtml(new Date(new Date(e.expires_at) - 1).toLocaleDateString())) : '<span class="muted">never</span>'}</td>
+      <td>${e.expires_at ? (expired ? '<span class="st fail">expired</span>' : escapeHtml(lastDay(e.expires_at))) : '<span class="muted">never</span>'}</td>
       <td data-sort="${escapeHtml(e.created_at)}">${fmtAgo(e.created_at)} <span class="muted">by ${escapeHtml(e.created_by)}</span></td>
       <td>${canRun ? `<button class="tiny danger" data-unexcept="${escapeHtml(e.id)}">remove</button>` : ""}</td>
     </tr>`;
@@ -509,13 +511,19 @@ function renderChecks() {
   renderPicked();
 }
 
+const RESULTS_LISTED = 500;
+function resultsShown(matching, total, onlyFail) {
+  if (matching <= RESULTS_LISTED) return `${matching} shown of ${total}`;
+  return `the first ${RESULTS_LISTED} of ${matching}${onlyFail ? " failing" : ""} shown, ${total} in all`;
+}
+
 function renderResults() {
   const onlyFail = document.getElementById("only-fail").checked;
   const shown = onlyFail ? results.filter(r => r.state === "fail") : results;
-  document.getElementById("results-status").textContent = `${shown.length} shown of ${results.length}`;
+  document.getElementById("results-status").textContent = resultsShown(shown.length, results.length, onlyFail);
   document.getElementById("results-body").innerHTML = shown.length === 0
     ? `<tr><td class="empty" colspan="6">${results.length === 0 ? "no results yet" : "nothing failing"}</td></tr>`
-    : shown.slice(0, 500).map(r => `
+    : shown.slice(0, RESULTS_LISTED).map(r => `
       <tr>
         <td><a href="/endpoint/${escapeHtml(r.agent_id)}">${escapeHtml(r.hostname || r.agent_id)}</a></td>
         <td>${escapeHtml(r.title || r.check_id)}</td>
@@ -526,7 +534,7 @@ function renderResults() {
           data-enforce-host="${escapeHtml(r.hostname || r.agent_id)}">create Enforce setting</button>` : ""}</td>
       </tr>`).join("");
   const dt = initDataTable(document.getElementById("results-body").closest("table"), { storageKey: "comply-results" });
-  if (dt) dt.refresh();
+  if (dt) dt.refresh(shown.length > RESULTS_LISTED);
 }
 
 async function loadPolicies() {

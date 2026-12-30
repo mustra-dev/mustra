@@ -1420,11 +1420,13 @@ async function killProcessHere(el, pid, name, btn) {
 
 // Every action mustra has taken against this device, whoever started it.
 async function renderActivity(el) {
-  let actions = [];
+  let actions = [], total = 0;
   try {
     const resp = await fetch(`/api/agents/${encodeURIComponent(agentId)}/actions`);
     if (!resp.ok) throw new Error(await resp.text());
-    actions = (await resp.json()).actions || [];
+    const body = await resp.json();
+    actions = body.actions || [];
+    total = body.total || 0;
   } catch (e) {
     el.innerHTML = `<div class="empty">couldn't load activity: ${escapeHtml(e.message)}</div>`;
     return;
@@ -1436,6 +1438,7 @@ async function renderActivity(el) {
   const KIND = { patch_apply: "Patch job", catalog_install: "Software install", agent_deploy: "Agent deployment" };
   const TONE = { succeeded: ["var(--ok-bg)", "var(--ok)"], failed: ["var(--off-bg)", "var(--off)"], degraded: ["var(--off-bg)", "var(--off)"] };
   el.innerHTML = `
+    ${total > actions.length ? `<p class="stale-note">The newest ${escapeHtml(actions.length)} of ${escapeHtml(total)} actions are listed.</p>` : ""}
     <div class="table-scroll table-scroll-y">
       <table>
         <thead><tr><th>When</th><th>Action</th><th>Summary</th><th>Status</th><th>Started by</th><th>Detail</th></tr></thead>
@@ -1455,7 +1458,7 @@ async function renderActivity(el) {
       </table>
     </div>`;
   const dt = initDataTable(el.querySelector("table"), { storageKey: "endpoint-activity" });
-  if (dt) dt.refresh();
+  if (dt) dt.refresh(total > actions.length);
 }
 
 async function renderHardware(el) {

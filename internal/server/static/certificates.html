@@ -1185,7 +1185,7 @@ async function loadTrust() {
         <td>${escapeHtml(e.hostname)}</td><td>${osPillFor(e.agent_id, e.os)}</td>
         <td data-sort="${escapeHtml(e.state || "")}"><span class="trust-state trust-${escapeHtml(e.state || "pending")}">${escapeHtml(trustLabels[e.state || ""] || e.state)}</span></td>
         <td>${escapeHtml(e.via === "mdm" ? "MDM profile" : e.via === "agent" ? "agent" : "")}</td>
-        <td>${e.state ? fmtAgo(e.updated_at) : "—"}</td>
+        <td data-sort="${escapeHtml(e.state && e.updated_at || "")}">${e.state ? fmtAgo(e.updated_at) : "—"}</td>
         <td class="trust-detail" title="${escapeHtml(e.detail || "")}">${escapeHtml((e.detail || "").split("\n")[0])}</td></tr>`).join("");
     return `<div class="trust-root">
       <div class="trust-head">
