@@ -29,9 +29,51 @@ func TestRecordCoalescesPerPath(t *testing.T) {
 	if len(fw.pending) != 1 {
 		t.Fatalf("got %d pending events, want 1", len(fw.pending))
 	}
-	// The last operation wins: it describes where the file ended up.
-	if fw.pending["/etc/cron.d/job"].Op != "chmod" {
-		t.Errorf("op = %q, want the last one seen", fw.pending["/etc/cron.d/job"].Op)
+	// Rules and scans of changed files go by create and write, so the chmod
+	// that usually follows must not take their place.
+	if got := fw.pending["/etc/cron.d/job"].Op; got != "write" {
+		t.Errorf("op = %q, want the write, not the chmod after it", got)
+	}
+}
+
+func windowOps(fw *fileWatcher, path string) []string {
+	var ops []string
+	for _, e := range fw.takeEvents() {
+		if e.Path == path {
+			ops = append(ops, e.Op)
+		}
+	}
+	return ops
+}
+
+// What happened to a file inside one window must not depend on what happened
+// to it last: a file that was written and is gone again was still written.
+func TestRecordKeepsThatAFileWasWritten(t *testing.T) {
+	const path = "/etc/cron.d/job"
+	for _, c := range []struct {
+		name string
+		ops  []fsnotify.Op
+		want []string
+	}{
+		{"written, then made executable", []fsnotify.Op{fsnotify.Write, fsnotify.Chmod}, []string{"write"}},
+		{"only its mode", []fsnotify.Op{fsnotify.Chmod, fsnotify.Chmod}, []string{"chmod"}},
+		{"mode, then written", []fsnotify.Op{fsnotify.Chmod, fsnotify.Write}, []string{"write"}},
+		{"dropped and removed", []fsnotify.Op{fsnotify.Create, fsnotify.Write, fsnotify.Remove}, []string{"write", "remove"}},
+		{"dropped, made executable, moved away", []fsnotify.Op{fsnotify.Create, fsnotify.Chmod, fsnotify.Rename}, []string{"create", "rename"}},
+		{"removed and made again", []fsnotify.Op{fsnotify.Remove, fsnotify.Create}, []string{"create"}},
+		{"written, removed, written again", []fsnotify.Op{fsnotify.Write, fsnotify.Remove, fsnotify.Create}, []string{"create"}},
+		{"only removed", []fsnotify.Op{fsnotify.Remove}, []string{"remove"}},
+	} {
+		fw := newTestWatcher()
+		for _, op := range c.ops {
+			fw.record(fsnotify.Event{Name: path, Op: op})
+		}
+		if got := windowOps(fw, path); !slices.Equal(got, c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+		if got := windowOps(fw, path); len(got) != 0 {
+			t.Errorf("%s: the next window starts with %v", c.name, got)
+		}
 	}
 }
 

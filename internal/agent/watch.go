@@ -89,6 +89,7 @@ type fileWatcher struct {
 
 	mu         sync.Mutex
 	pending    map[string]proto.FileEvent
+	written    map[string]proto.FileEvent // the write of a pending path that went away after it
 	suppressed int
 	since      time.Time
 
@@ -277,15 +278,46 @@ func (fw *fileWatcher) record(ev fsnotify.Event) {
 	}
 	fw.mu.Lock()
 	defer fw.mu.Unlock()
-	// Coalesce per path. The last operation wins, which is the one that
-	// describes where the file ended up — a write followed by a chmod is
-	// reported as a chmod on a file that is also newly written, and the
-	// hash sweep this triggers settles what it now contains.
-	if _, exists := fw.pending[ev.Name]; !exists && len(fw.pending) >= maxEventsPerBatch {
+	// Coalesce per path. The last operation wins, except over a write:
+	// detection rules and scans of changed files go by create and write, and
+	// "write it, make it executable, run it, remove it" fits in one window.
+	before, exists := fw.pending[ev.Name]
+	if !exists && len(fw.pending) >= maxEventsPerBatch {
 		fw.suppressed++
 		return
 	}
+	wasWritten := before.Op == "create" || before.Op == "write"
+	switch op {
+	case "chmod":
+		if wasWritten {
+			return
+		}
+	case "remove", "rename":
+		if wasWritten {
+			if fw.written == nil {
+				fw.written = map[string]proto.FileEvent{}
+			}
+			fw.written[ev.Name] = before
+		}
+	default:
+		delete(fw.written, ev.Name)
+	}
 	fw.pending[ev.Name] = proto.FileEvent{Path: ev.Name, Op: op, At: time.Now().UTC()}
+}
+
+// takeEvents empties the window: its events by path, a file's in the order
+// they happened. The caller holds fw.mu.
+func (fw *fileWatcher) takeEvents() []proto.FileEvent {
+	events := make([]proto.FileEvent, 0, len(fw.pending))
+	for _, m := range []map[string]proto.FileEvent{fw.written, fw.pending} {
+		for _, e := range m {
+			events = append(events, e)
+		}
+	}
+	fw.pending, fw.written = map[string]proto.FileEvent{}, nil
+	// Stable, because a clock can give both events of a file the same time.
+	sort.SliceStable(events, func(i, j int) bool { return events[i].Path < events[j].Path })
+	return events
 }
 
 func opName(op fsnotify.Op) string {
@@ -319,21 +351,15 @@ func (fw *fileWatcher) flush(ctx context.Context, force bool) {
 		fw.mu.Unlock()
 		return
 	}
-	events := make([]proto.FileEvent, 0, len(fw.pending))
-	for _, e := range fw.pending {
-		events = append(events, e)
-	}
 	watching := fw.watching
 	batch := proto.FileEventBatch{
-		AgentID: fw.agent.agentID, Events: events,
+		AgentID: fw.agent.agentID, Events: fw.takeEvents(),
 		Suppressed: fw.suppressed, Since: fw.since, Until: time.Now().UTC(),
 	}
-	fw.pending = map[string]proto.FileEvent{}
 	fw.suppressed = 0
 	fw.since = batch.Until
 	fw.mu.Unlock()
 
-	sort.Slice(batch.Events, func(i, j int) bool { return batch.Events[i].Path < batch.Events[j].Path })
 	batch.Watching = watching
 	fw.agent.saveDeployHistory("file_events", batch.Since, batch.Until, batch.Events, batch.Suppressed == 0 && batch.Watching > 0, fw.watcher.WatchList())
 
