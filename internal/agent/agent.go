@@ -352,7 +352,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	// spin for as long as the broker is unreachable (recovery.go).
 	goRun(func() { a.beatWhileRunning(ctx) })
 	var nc *gonats.Conn
-	var lastDiagnosis time.Time
+	var lastDiagnosis, lastReenroll time.Time
 	for {
 		nc, err = bnats.ConnectWithCreds(a.cfg.NATSURL, "agent:"+info.Hostname, natsCreds, a.logger, bnats.FleetReconnectBackoff())
 		if err == nil {
@@ -362,6 +362,17 @@ func (a *Agent) Run(ctx context.Context) error {
 			return fmt.Errorf("connect to nats: %w", err)
 		}
 		a.logger.Warn("could not connect to the control plane, retrying", "error", err)
+		if a.cred != nil && isAuthRefusal(err) && time.Since(lastReenroll) > time.Minute && a.readEnrollToken() != "" {
+			lastReenroll = time.Now()
+			err := a.replaceRefusedCredential(ctx, priorID)
+			if err == nil {
+				natsCreds = a.credentialCreds()
+				continue
+			}
+			if !errors.Is(err, errCredentialAccepted) {
+				a.logger.Warn("could not enroll again with the token either", "error", err)
+			}
+		}
 		// A certificate the agent cannot verify gets the detail needed to
 		// see why (which CA it trusts, what the server presented), at most
 		// every ten minutes so a long outage does not fill the log.
@@ -379,6 +390,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.nc = nc
 	a.deployMu.Unlock()
 	defer nc.Close()
+	if a.cred != nil {
+		a.dropEnrollToken()
+	}
 	agentID, err := a.register(ctx, priorID, a.openPromptActions(restarted))
 	if err != nil {
 		return fmt.Errorf("register: %w", err)
@@ -394,7 +408,10 @@ func (a *Agent) Run(ctx context.Context) error {
 			if err := store.SaveAgentID(agentID); err != nil {
 				return err
 			}
-			return fmt.Errorf("server changed persisted identity while local deployments may be active; restart to re-enroll")
+			// Not an error: the installer reads an exit as a build that does
+			// not run, and puts the previous one back.
+			a.logger.Info("this endpoint has a new identity; starting again as it", "was", priorID, "now", agentID)
+			return ErrRestart
 		}
 		a.agentID = agentID
 		if err := store.SaveAgentID(agentID); err != nil {
