@@ -140,13 +140,14 @@ func writeSourcesTempFile(repos []string) (string, error) {
 // bounded to just the assigned repos, never the host's real ones.
 func collectPatchesAPT(ctx context.Context, repos []string) ([]proto.PatchInfo, error) {
 	args := []string{"list", "--upgradable"}
+	var scopeArgs []string
 	if len(repos) > 0 {
 		sourceFile, err := writeSourcesTempFile(repos)
 		if err != nil {
 			return nil, err
 		}
 		defer os.Remove(sourceFile)
-		scopeArgs := []string{"-o", "Dir::Etc::sourcelist=" + sourceFile, "-o", "Dir::Etc::sourceparts=/dev/null"}
+		scopeArgs = []string{"-o", "Dir::Etc::sourcelist=" + sourceFile, "-o", "Dir::Etc::sourceparts=/dev/null"}
 		update := inEnglish(exec.CommandContext(ctx, "apt-get", append([]string{"update"}, scopeArgs...)...))
 		if out, err := update.CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("scoped apt-get update: %w: %s", err, out)
@@ -190,6 +191,15 @@ func collectPatchesAPT(ctx context.Context, repos []string) ([]proto.PatchInfo, 
 			severity = "security"
 		}
 		patches = append(patches, proto.PatchInfo{Name: name, CurrentVersion: currentVersion, NewVersion: newVersion, Severity: severity})
+	}
+	names := make([]string, 0, len(patches))
+	for _, p := range patches {
+		names = append(names, p.Name)
+	}
+	// As with a hold: listed, it failed every job, since apt does not
+	// install it here yet.
+	if phased := aptPhased(ctx, names, scopeArgs); len(phased) > 0 {
+		patches = slices.DeleteFunc(patches, func(p proto.PatchInfo) bool { return phased[p.Name] })
 	}
 	return patches, sc.Err()
 }
@@ -529,6 +539,29 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 			}
 			res.Notes = append(res.Notes, "Some repositories could not be refreshed; installed what the others offer:\n  "+strings.Join(broken, "\n  "))
 		}
+		// leaveOutPhased is asked wherever packages are installed by name, which
+		// apt takes as an order to ignore the phasing.
+		leaveOutPhased := func(pkgs []string) []string {
+			phased := aptPhased(ctx, pkgs, scopeArgs)
+			var keep, skipped []string
+			for _, n := range pkgs {
+				if phased[n] {
+					skipped = append(skipped, n)
+				} else {
+					keep = append(keep, n)
+				}
+			}
+			if len(skipped) > 0 {
+				res.Notes = append(res.Notes, "Left alone, Ubuntu is still phasing in the update and has not reached this endpoint: "+strings.Join(skipped, ", "))
+			}
+			return keep
+		}
+		if len(names) > 0 {
+			if names = leaveOutPhased(names); len(names) == 0 {
+				res.Output = buf.String()
+				return res, nil // not "everything", as above
+			}
+		}
 		if err := step("downloading", func() *exec.Cmd { return exec.CommandContext(ctx, "apt-get", upgradeArgs("-d")...) }); err != nil {
 			res.Output = buf.String()
 			return res, fmt.Errorf("apt-get download: %w", err)
@@ -543,6 +576,9 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		kept := parseAptKeptBack(buf.String()[before:])
 		if held := aptHeld(ctx); len(held) > 0 {
 			kept = slices.DeleteFunc(kept, func(n string) bool { return held[n] })
+		}
+		if err == nil && len(names) == 0 {
+			kept = leaveOutPhased(kept)
 		}
 		if err == nil && len(names) == 0 && len(kept) > 0 {
 			install := func(pkgs []string) error {
@@ -1093,6 +1129,47 @@ func aptHeld(ctx context.Context) map[string]bool {
 		held[strings.SplitN(f, ":", 2)[0]] = true
 	}
 	return held
+}
+
+// aptPhased says which of these packages have an update that Ubuntu is still
+// phasing in and that has not reached this machine. Ubuntu gives an update to
+// a growing share of machines and stops when it breaks some of them; apt
+// decides from the machine ID whether this one is included, and tells only by
+// what an upgrade would do. So the upgrade is simulated with and without the
+// phasing, and what differs is waiting. A failure reads as nothing phased.
+func aptPhased(ctx context.Context, names, scopeArgs []string) map[string]bool {
+	if len(names) == 0 {
+		return nil
+	}
+	// Two simulations are slow on a small machine. Most have nothing that is
+	// being phased in, and the policy says so.
+	policy, err := exec.CommandContext(ctx, "apt-cache", append(append([]string{"policy"}, scopeArgs...), names...)...).Output()
+	if err != nil || !bytes.Contains(policy, []byte("(phased ")) {
+		return nil
+	}
+	simulate := func(option ...string) (map[string]bool, error) {
+		args := append(append([]string{"-s"}, option...), scopeArgs...)
+		out, err := exec.CommandContext(ctx, "apt-get", append(args, "dist-upgrade")...).Output()
+		installs := map[string]bool{}
+		for _, line := range strings.Split(string(out), "\n") {
+			if f := strings.Fields(line); len(f) > 1 && f[0] == "Inst" {
+				installs[strings.SplitN(f[1], ":", 2)[0]] = true
+			}
+		}
+		return installs, err
+	}
+	phased, err := simulate("-o", "APT::Get::Always-Include-Phased-Updates=true")
+	if err != nil {
+		return nil
+	}
+	now, err := simulate()
+	if err != nil {
+		return nil
+	}
+	for n := range now {
+		delete(phased, n)
+	}
+	return phased
 }
 
 // parseAptUpdateErrors returns apt-get update's error lines, without the

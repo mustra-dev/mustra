@@ -65,3 +65,54 @@ case "$*" in *install*) ;; *) printf 'The following packages have been kept back
 		}
 	}
 }
+
+// Ubuntu gives an update to a growing share of machines. apt lists it on the
+// others as well: 22.04 then says "kept back", 24.04 "deferred due to phasing".
+func TestUpdatesUbuntuIsStillPhasingInAreLeftAlone(t *testing.T) {
+	aptGet := `case "$*" in
+*-s*Always-Include-Phased-Updates=true*dist-upgrade*) printf 'Inst demo [1] (2 Ubuntu:24.04 [all])\nInst demo:i386 [1] (2 Ubuntu:24.04 [i386])\nInst plain [1] (2 Ubuntu:24.04 [all])\nConf demo (2)\n' ;;
+*-s*dist-upgrade*) printf 'Inst plain [1] (2 Ubuntu:24.04 [all])\n' ;;
+*-d*) ;;
+*upgrade*) case "$*" in *install*) ;; *) printf 'The following packages have been kept back:\n  demo\n1 upgraded\n' ;; esac ;;
+esac`
+	scripts := map[string]string{
+		"apt-mark":  "",
+		"apt-get":   aptGet,
+		"apt":       `printf 'Listing...\ndemo/noble-updates 2 all [upgradable from: 1]\nplain/noble-updates 2 all [upgradable from: 1]\n'`,
+		"apt-cache": `printf 'demo:\n  Version table:\n     2 500 (phased 10%%)\n'`,
+	}
+	fakeAptSystem(t, scripts)
+	got, err := collectPatchesAPT(context.Background(), nil)
+	if err != nil || len(got) != 1 || got[0].Name != "plain" {
+		t.Errorf("listed %+v, %v; want only plain", got, err)
+	}
+	for _, names := range [][]string{nil, {"demo", "plain"}, {"demo"}} {
+		log := fakeAptSystem(t, scripts)
+		res, err := applyLinux(t, names...)
+		if err != nil || len(res.Notes) != 1 || !strings.Contains(res.Notes[0], "demo") {
+			t.Errorf("names %v: %v, notes %q", names, err, res.Notes)
+		}
+		for _, c := range aptCalls(t, log) {
+			if strings.Contains(c, " install ") && strings.Contains(c, "demo") {
+				t.Errorf("names %v: installed the phased update: %s", names, c)
+			}
+			if len(names) == 1 && strings.HasSuffix(c, " upgrade") {
+				t.Errorf("only the phased update was named, yet everything was upgraded: %s", c)
+			}
+		}
+	}
+
+	// Nothing is being phased in (Debian, or an update out for everyone): no
+	// simulation, and an update apt keeps back is still installed by name.
+	scripts["apt-cache"] = `printf 'demo:\n  Version table:\n     2 500\n'`
+	log := fakeAptSystem(t, scripts)
+	if got, err := collectPatchesAPT(context.Background(), nil); err != nil || len(got) != 2 {
+		t.Errorf("listed %+v, %v; want both", got, err)
+	}
+	if _, err := applyLinux(t); err != nil {
+		t.Error(err)
+	}
+	if calls := strings.Join(aptCalls(t, log), "\n"); strings.Contains(calls, " -s ") || !strings.Contains(calls, "install --only-upgrade --no-remove demo") {
+		t.Errorf("calls:\n%s", calls)
+	}
+}

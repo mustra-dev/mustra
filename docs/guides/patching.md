@@ -102,6 +102,8 @@ On Windows, a job that names an update Windows Update has since replaced with a 
 
 On Debian and Ubuntu, a configuration file somebody edited is kept when the package brings a new version of it. The new one is put beside it, ending in `.dpkg-dist`.
 
+Ubuntu gives many updates to a growing share of machines over some days (phased updates). mustra lists and installs such an update on an endpoint once Ubuntu's own `apt upgrade` would, so two endpoints can show different updates for a while. Security updates are not phased.
+
 ### Check that an app still answers
 
 A service can stay active while the app behind it is broken. **Patch → Application Probes** lets you name what to check:
