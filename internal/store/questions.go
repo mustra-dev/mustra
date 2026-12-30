@@ -139,6 +139,11 @@ func (s *Store) ListQuestionHistory(ctx context.Context, limit int) ([]QuestionH
 	return s.ListQuestionHistorySince(ctx, time.Time{}, limit)
 }
 
+// CountQuestionHistory counts every query on record.
+func (s *Store) CountQuestionHistory(ctx context.Context) (int, error) {
+	return s.countRows(ctx, "question_history")
+}
+
 // ListQuestionHistorySince is the queries asked at since or later; see
 // historyWindow for which ones when there are more than limit.
 func (s *Store) ListQuestionHistorySince(ctx context.Context, since time.Time, limit int) ([]QuestionHistory, error) {

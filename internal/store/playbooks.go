@@ -328,6 +328,21 @@ FROM (SELECT * FROM playbook_runs `+window+`) r ORDER BY started_at DESC`, args.
 	return out, rows.Err()
 }
 
+// CountPlaybookRuns counts every run kept.
+func (s *Store) CountPlaybookRuns(ctx context.Context) (int, error) {
+	return s.countRows(ctx, "playbook_runs")
+}
+
+// countRows is how many rows a table has, for a list that shows only the
+// newest of them.
+func (s *Store) countRows(ctx context.Context, table string) (int, error) {
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*)::int FROM `+table).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count %s: %w", table, err)
+	}
+	return n, nil
+}
+
 func (s *Store) GetPlaybookRun(ctx context.Context, id string) (*PlaybookRun, error) {
 	var r PlaybookRun
 	var steps []byte
@@ -369,6 +384,7 @@ ON CONFLICT (run_id, agent_id, step_index) DO UPDATE SET
 }
 
 func (s *Store) FinishPlaybookStep(ctx context.Context, runID, agentID string, index int, status, detail string) error {
+	detail = storableText(detail)
 	if len(detail) > 8000 {
 		// Rune boundary: invalid UTF-8 is rejected by Postgres, and the
 		// caller only logs the error — leaving the step "running" for ever

@@ -236,6 +236,13 @@ function formatOn(iso, opts, withZone) {
   return withZone ? `${text} ${zoneLabel(d)}`.trim() : text;
 }
 
+// listedOf counts a history that shows only its newest rows, and says so when
+// there are more.
+function listedOf(n, total, one, many) {
+  if (total > n) return `the newest ${n} of ${total} ${many} are listed`;
+  return n ? `${n} ${n === 1 ? one : many}` : "";
+}
+
 // fmtAgo says how long ago (or, for a time still to come, how soon) in
 // days and hours: "3d 13h ago", "5h ago", "in 2d 4h". Under an hour it
 // counts minutes ("12 min ago"), and under a minute it is "just now":

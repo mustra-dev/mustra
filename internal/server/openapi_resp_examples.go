@@ -2055,7 +2055,7 @@ var respExamples = map[string]string{
 		"enrolled_at": "2026-11-03T08:21:47Z",
 		"state": "enrolled",
 		"enrolled_hostname": "lab-07"
-	}]}`,
+	}], "total": 1}`,
 	"POST /api/agents/{id}/managed": `{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "managed": false}`,
 	// The agent had one live connection, closed at once.
 	"POST /api/agents/{id}/revoke-credential": `{"ok": true, "disconnected": 1}`,
@@ -5524,7 +5524,8 @@ var respExamples = map[string]string{
 		"history": [
 			{"id": "q-8b2f6d0a4c1e47e9b3a5c7d9f1e3a5b7", "text": "get platform_version from all machines with os equals linux and services.name equals nginx", "asked_by": "jdoe", "asked_at": "2026-10-20T09:18:44Z", "matched": 3, "total": 42},
 			{"id": "q-3e7a1c5f9b2d48e6a0c4b8d2f6e1a9c5", "text": "get installed_apps.name from all machines with hostname equals FIN-LT-0142", "asked_by": "rpatel", "asked_at": "2026-10-20T08:51:02Z", "matched": 1, "total": 42}
-		]
+		],
+		"total": 2
 	}`,
 	// The fields a question can get or filter on come with the list: the
 	// built-in vocabulary, then each custom sensor's (an excerpt here, the
@@ -6194,7 +6195,8 @@ var respExamples = map[string]string{
 	// playbooks
 	"GET /api/playbooks": `{
 		"playbooks": [` + playbookWeeklyRecord + `],
-		"runs": ` + playbookRunsJSON + `
+		"runs": ` + playbookRunsJSON + `,
+		"runs_total": 2
 	}`,
 	// A new playbook has not run yet.
 	"POST /api/playbooks": `{"playbook": {` + playbookWeeklyFields + `,
@@ -6525,6 +6527,7 @@ var respExamples = map[string]string{
 	"GET /api/reports": `{
 		"reports": [` + weeklyReportExample + `],
 		"runs": ` + weeklyReportRunsExample + `,
+		"runs_total": 2,
 		"sources": ` + reportSourcesExcerpt + `
 	}`,
 	"POST /api/reports": `{"report": {` + weeklyReportFields + `,

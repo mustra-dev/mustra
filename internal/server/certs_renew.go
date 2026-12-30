@@ -837,10 +837,21 @@ func (s *Server) handleSaveManagedCert(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteManagedCert(w http.ResponseWriter, r *http.Request) {
-	if err := s.store.DeleteManagedCert(r.Context(), r.PathValue("id")); err != nil {
+	mc, err := s.store.GetManagedCert(r.Context(), r.PathValue("id"))
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if mc == nil {
+		http.Error(w, "no such managed certificate", http.StatusNotFound)
+		return
+	}
+	if err := s.store.DeleteManagedCert(r.Context(), mc.ID); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.audit(r.Context(), auditEvent{Action: "certs.unmanage", Actor: auth.CurrentUser(r.Context()).Username, Target: mc.Name,
+		AgentID: mc.AgentID, Severity: "notice", Detail: map[string]any{"cert_path": mc.CertPath}})
 	w.WriteHeader(http.StatusNoContent)
 }
 

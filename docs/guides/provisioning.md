@@ -42,7 +42,7 @@ A machine boots its own disk after its answer file is fetched, and an arming nob
 
 ## Reimage an endpoint
 
-1. Open **Provisioning → Reimage** and pick the endpoint, its network interface and the image.
+1. Open **Provisioning → Reimage** and pick the endpoint, its network interface and the image. Endpoints that share a hostname are listed with their ID; pick the right one from the list.
 2. Type the endpoint's hostname and choose **Request reimage**.
 3. Somebody else approves it under **Access → Approvals**. Then the endpoint is set to boot from the network once and restarts a minute later.
 4. If the answer says the next boot could not be set (BIOS, macOS, an older agent), restart the machine and choose network boot from its boot menu, usually F12. It stays armed until it boots or the arming lapses.

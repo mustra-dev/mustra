@@ -354,12 +354,15 @@ func (s *Server) handleUploadProvisioningFile(w http.ResponseWriter, r *http.Req
 		http.Error(w, "no file was uploaded", http.StatusBadRequest)
 		return
 	}
-	old := im.Assets[role].FileID
-	im.Assets[role] = rec
-	saved, err := s.store.SaveProvisioningImage(ctx, *im)
+	saved, old, err := s.store.SetProvisioningImageFile(ctx, im.ID, im.Family, role, rec)
 	if err != nil {
 		removeProvisioningFile(rec.FileID)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if saved == nil {
+		removeProvisioningFile(rec.FileID)
+		http.Error(w, "the image was deleted or changed to another family during the upload", http.StatusNotFound)
 		return
 	}
 	if old != "" {
@@ -806,7 +809,10 @@ type provisioningInstallRow struct {
 // listProvisioningInstallsResponse is what GET /api/provisioning/installs
 // answers.
 type listProvisioningInstallsResponse struct {
+	// The newest 200.
 	Installs []provisioningInstallRow `json:"installs"`
+	// How many are recorded, listed or not.
+	Total int `json:"total"`
 }
 
 func installState(in store.ProvisioningInstall, now time.Time) string {
@@ -827,6 +833,11 @@ func (s *Server) handleListProvisioningInstalls(w http.ResponseWriter, r *http.R
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	total, err := s.store.CountProvisioningInstalls(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	now := time.Now()
 	rows := make([]provisioningInstallRow, 0, len(installs))
 	for _, in := range installs {
@@ -836,5 +847,5 @@ func (s *Server) handleListProvisioningInstalls(w http.ResponseWriter, r *http.R
 		}
 		rows = append(rows, row)
 	}
-	writeJSONResponse(w, listProvisioningInstallsResponse{Installs: rows})
+	writeJSONResponse(w, listProvisioningInstallsResponse{Installs: rows, Total: total})
 }

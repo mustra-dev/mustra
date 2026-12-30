@@ -280,7 +280,7 @@ func (s *Store) GetDeployJob(ctx context.Context, id string) (*DeployJobRecord, 
 	return &r, nil
 }
 func (s *Store) UpdateDeployJob(ctx context.Context, id, agentID, status, detail string) error {
-	_, e := s.pool.Exec(ctx, `UPDATE deploy_jobs SET status=$3,detail=$4,updated_at=now() WHERE id=$1 AND agent_id=$2 AND ($3<>'accepted' OR status='queued') AND status NOT IN ('succeeded','failed','timed_out','cancelled','interrupted','expired','skipped','unsupported')`, id, agentID, status, detail)
+	_, e := s.pool.Exec(ctx, `UPDATE deploy_jobs SET status=$3,detail=$4,updated_at=now() WHERE id=$1 AND agent_id=$2 AND ($3<>'accepted' OR status='queued') AND status NOT IN ('succeeded','failed','timed_out','cancelled','interrupted','expired','skipped','unsupported')`, id, agentID, status, storableText(detail))
 	return e
 }
 func (s *Store) CancelDeployJob(ctx context.Context, id string, force bool) error {

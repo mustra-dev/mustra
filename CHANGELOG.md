@@ -4,6 +4,32 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.32.0 — 2026-12-30
+
+Server 1.32.0; agents stay on 1.25.0. The database does not change.
+
+### Fixed
+- **Commands that print binary output are recorded as finished.** One NUL byte in the output, as in `/proc/1/cmdline`, left
+  a playbook step or action running and counted the endpoint as failed. A certificate renewal was not recorded and was
+  done again.
+- **"Run & send" on a report updates "Last run" and the error shown.** The report also stays on record when the page is
+  closed while it is sent, or when a mail or webhook server answers in another encoding.
+- **Two boot files uploaded to an image at the same time are both kept,** and an upload no longer undoes an edit made
+  meanwhile, brings back a deleted image or clears the URLs typed for the other files.
+- **A reimage no longer guesses between endpoints with the same hostname.** The first one was taken. The list now shows
+  their IDs, and the hostname alone chooses none.
+- **Running a playbook that needs approval says so.** The page reported that it could not load the run.
+- **Playbook approvals still waiting are always listed.** Behind 200 newer ones they disappeared and were not counted.
+- **Revoking a Cloudflare origin certificate finds it in zones with more than 20.**
+- **"Stop managing" on a certificate says when it was refused,** and is written to the audit log.
+- **More lists say when they stop at a limit:** query history (200), provisioning installs (200), playbook runs (now 100, was
+  25) and report renderings (now 200, was 30, so a daily report no longer hides the others). The API returns the totals.
+- **Provisioning shows a machine as no longer armed once it has booted,** without reloading the page.
+- **Saving a playbook, report or provisioning machine is confirmed,** and playbooks and reports that cannot be loaded say so
+  instead of "Nothing yet".
+- **The playbook flow picture is cleared with its steps.** It kept showing the playbook edited before.
+- **The Windows "users" sensor template works without `quser`.** Create the sensor from the template again to get the change.
+
 ## 1.31.0 — 2026-12-30
 
 Server 1.31.0 and agents 1.25.0. Update the server first, then agents when it suits you; the items that need agent 1.25.0

@@ -2057,6 +2057,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listPlaybooksResponse": {
 		Doc: "listPlaybooksResponse is what GET /api/playbooks answers.",
+		Fields: map[string]string{
+			"Runs":      "The newest 100 runs.",
+			"RunsTotal": "How many runs are recorded, listed or not.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listPoliciesResponse": {
 		Doc: "listPoliciesResponse is what GET /api/compliance/policies answers.",
@@ -2074,6 +2078,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listProvisioningInstallsResponse": {
 		Doc: "listProvisioningInstallsResponse is what GET /api/provisioning/installs answers.",
+		Fields: map[string]string{
+			"Installs": "The newest 200.",
+			"Total":    "How many are recorded, listed or not.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listProvisioningMachinesResponse": {
 		Doc: "listProvisioningMachinesResponse is what GET /api/provisioning/machines answers.",
@@ -2089,6 +2097,11 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listReportsResponse": {
 		Doc: "listReportsResponse is what GET /api/reports answers.",
+		Fields: map[string]string{
+			"Runs":      "The newest 200 renderings, of all reports.",
+			"RunsTotal": "How many are kept, listed or not.",
+			"Sources":   "How many are kept, listed or not.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listRevealRuleSetsResponse": {
 		Doc: "listRevealRuleSetsResponse is what GET /api/reveal/rule-sets answers.",
@@ -2978,6 +2991,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.questionHistoryResponse": {
 		Doc: "questionHistoryResponse is what GET /api/interact/history answers.",
+		Fields: map[string]string{
+			"History": "The newest 200.",
+			"Total":   "How many are recorded, listed or not.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.questionRequest": {
 		Fields: map[string]string{

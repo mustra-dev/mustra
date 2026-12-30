@@ -203,6 +203,20 @@ func (s *Store) SetReportError(ctx context.Context, id, errText string) error {
 	return nil
 }
 
+// SetReportRan records a run somebody started by hand, and why it failed if
+// it did. The schedule stays as it is.
+func (s *Store) SetReportRan(ctx context.Context, id string, ranAt time.Time, errText string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE reports SET last_run_at = $2, last_error = $3 WHERE id = $1`, id, ranAt, failureText(errText, 2000)); err != nil {
+		return fmt.Errorf("set report run: %w", err)
+	}
+	return nil
+}
+
+// CountReportRuns counts every rendering kept, of all reports.
+func (s *Store) CountReportRuns(ctx context.Context) (int, error) {
+	return s.countRows(ctx, "report_runs")
+}
+
 // SaveReportRun stores one rendering and prunes the oldest beyond
 // maxReportKept, so the table stays a shelf rather than an archive.
 // GeneratedAt is stored as given, so the caller's answer and the stored
@@ -212,7 +226,7 @@ func (s *Store) SaveReportRun(ctx context.Context, r ReportRun) error {
 INSERT INTO report_runs (id, report_id, name, generated_at, generated_by, section_count, row_count, html, summary, delivered, preview, error)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
 		r.ID, nullable(r.ReportID), r.Name, r.GeneratedAt, r.GeneratedBy, r.SectionCount, r.RowCount,
-		r.HTML, r.Summary, r.Delivered, r.Preview, r.Error); err != nil {
+		storableText(r.HTML), storableText(r.Summary), r.Delivered, r.Preview, storableText(r.Error)); err != nil {
 		return fmt.Errorf("save report run: %w", err)
 	}
 	if r.ReportID != "" {

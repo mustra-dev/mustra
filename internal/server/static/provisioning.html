@@ -238,7 +238,8 @@
 <script src="/static/app.js"></script>
 <script>
 let me = null, canSettings = false, cfg = null;
-let images = [], roles = {}, templates = {}, variables = [], machines = [], installs = [], agents = [];
+let images = [], roles = {}, templates = {}, variables = [], machines = [], installs = [];
+let agents = [];
 let editingMachine = null, editingImage = null;
 
 const stateInfo = {
@@ -263,8 +264,15 @@ document.addEventListener("mustra:user", (e) => {
   document.getElementById("i-new-wrap").hidden = !canSettings;
   if (!canSettings) document.getElementById("pv-off-who").textContent = "Ask an administrator to turn it on.";
   loadAll();
-  setInterval(() => { if (!document.hidden && !document.getElementById("section-installs").hidden) loadInstalls(); }, 15000);
+  setInterval(() => refreshLive().catch(() => {}), 15000);
 });
+
+// A machine that boots uses its arming up, so both lists are read again.
+async function refreshLive() {
+  if (document.hidden || ["section-installs", "section-machines"].every(id => document.getElementById(id).hidden)) return;
+  await loadMachines();
+  await loadInstalls();
+}
 
 async function getJSON(url) {
   const r = await fetch(url);
@@ -412,7 +420,11 @@ async function uploadAsset(role, file) {
   if (!r.ok) { st.textContent = "upload failed: " + (await r.text()).trim(); return; }
   editingImage = await r.json();
   st.textContent = `uploaded ${file.name}`;
+  // The rows are drawn from what is saved; keep what is typed for the others.
+  const typed = {};
+  document.querySelectorAll("[data-asset-url]").forEach(x => { typed[x.dataset.assetUrl] = x.value; });
   renderAssetRows(editingImage.family);
+  document.querySelectorAll("[data-asset-url]").forEach(x => { if (x.dataset.assetUrl !== role) x.value = typed[x.dataset.assetUrl] || ""; });
   loadImages();
 }
 
@@ -549,8 +561,8 @@ document.getElementById("m-save").addEventListener("click", async () => {
     image_id: document.getElementById("m-image").value, variables: readVars("mv-"), admin_password: document.getElementById("m-password").value };
   try {
     await send(editingMachine ? "PUT" : "POST", editingMachine ? "/api/provisioning/machines/" + encodeURIComponent(editingMachine.id) : "/api/provisioning/machines", body);
-    st.textContent = "saved";
     openMachine(null);
+    showToast("Machine saved", "ok");
     loadMachines();
   } catch (err) { st.textContent = "not saved: " + err.message; }
 });
@@ -578,7 +590,7 @@ async function loadInstalls() {
     { label: "Failed or expired, last 7 days", value: count("failed", "expired"), cls: count("failed", "expired") ? "off" : "ok" },
   ].map(t => `<div class="stat-tile"><div class="stat-tile-label">${escapeHtml(t.label)}</div>
       <div class="stat-tile-value ${escapeHtml(t.cls)}">${escapeHtml(t.value)}</div></div>`).join("");
-  document.getElementById("pv-installs-status").textContent = `${installs.length} install(s)`;
+  document.getElementById("pv-installs-status").textContent = listedOf(installs.length, d.total, "install", "installs");
   const body = document.getElementById("pv-installs");
   body.innerHTML = installs.length ? installs.map(i => {
     const [label, cls] = stateInfo[i.state] || [i.state, ""];
@@ -593,19 +605,30 @@ async function loadInstalls() {
     </tr>`;
   }).join("") : '<tr><td class="empty" colspan="7">No machine has network-booted an install yet.</td></tr>';
   const dt = initDataTable(body.closest("table"), { storageKey: "provisioning-installs" });
-  if (dt) dt.refresh();
+  if (dt) dt.refresh((d.total || 0) > installs.length);
 }
 
 // --- reimage ---------------------------------------------------------------
 async function loadAgents() {
   const d = await getJSON("/api/agents");
   agents = (d.agents || []).filter(a => a.managed !== false);
-  document.getElementById("r-hosts").innerHTML = agents.map(a => `<option value="${escapeHtml(a.hostname)}">${escapeHtml(osLabel(a.os))}</option>`).join("");
+  document.getElementById("r-hosts").innerHTML = agents.map(a => `<option value="${escapeHtml(endpointChoice(a))}">${escapeHtml(osLabel(a.os))} · ${a.online ? "online" : "last seen " + escapeHtml(fmtAgo(a.last_heartbeat))}</option>`).join("");
+}
+
+function endpointsNamed(name) {
+  const v = name.trim().toLowerCase();
+  return agents.filter(a => (a.hostname || "").toLowerCase() === v);
+}
+
+// Two endpoints can have one hostname: a clone, or the record an earlier
+// reimage left behind. Those are chosen by name and ID, never by name alone.
+function endpointChoice(a) {
+  return endpointsNamed(a.hostname || "").length > 1 ? `${a.hostname} (${a.agent_id})` : a.hostname || "";
 }
 
 function reimageTarget() {
   const v = document.getElementById("r-host").value.trim().toLowerCase();
-  return agents.find(a => (a.hostname || "").toLowerCase() === v) || null;
+  return (v && agents.find(a => endpointChoice(a).toLowerCase() === v)) || null;
 }
 
 async function pickEndpoint() {
@@ -613,6 +636,8 @@ async function pickEndpoint() {
   document.getElementById("r-confirm-name").textContent = a ? a.hostname : "—";
   document.getElementById("r-confirm").value = "";
   syncReimageButton();
+  const same = a ? 0 : endpointsNamed(document.getElementById("r-host").value).length;
+  document.getElementById("r-status").textContent = same > 1 ? `${same} endpoints have this name: pick one from the list by its ID` : "";
   if (!a) { sel.innerHTML = '<option value="">pick an endpoint first</option>'; return; }
   sel.innerHTML = '<option value="">loading…</option>';
   try {
