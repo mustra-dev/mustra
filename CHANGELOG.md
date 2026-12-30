@@ -64,6 +64,8 @@ rather than a page that can drift from it.
   last column for the currency, and the API lists the totals per currency in `costs`.
 - **SBOM exports attach a vulnerability to the right package** when two ecosystems have one of the same name and version. An
   export that cannot read the findings fails instead of listing none.
+- **The console says when part of a page did not load,** with a button to reload it. Lists stayed on "loading…" or looked
+  empty when the server reported an error or could not be reached.
 - **The pages say when a downloaded exploit feed could not be stored.** The old one was shown as current.
 - **Two fixes of the remediation gallery work where they did not.** "Recover an interrupted dpkg" always gave up on Debian
   and Ubuntu endpoints without `fuser`, because it took a process of unattended-upgrades that only waits for the shutdown

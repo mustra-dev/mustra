@@ -13,6 +13,58 @@ function escapeHtml(s) {
   }[c]));
 }
 
+// Most of a page's parts load on their own and, when the server cannot answer,
+// keep showing "loading…" or nothing, which reads as "there is none". So every
+// failed read is noticed here, in one place: a bar says that part of the page is
+// missing, and goes away once the same reads work again, as they do on pages
+// that refresh by themselves. A refusal (4xx), and a 5xx with an explanation of
+// its own ("that endpoint did not answer"), are left to the page.
+const failedLoads = new Map(); // path -> "server" or "network"
+let leavingPage = false;
+addEventListener("pagehide", () => { leavingPage = true; });
+addEventListener("pageshow", () => { leavingPage = false; });
+const plainFetch = window.fetch.bind(window);
+window.fetch = async (input, init) => {
+  const method = ((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
+  const url = new URL(input instanceof Request ? input.url : input, location.href);
+  if (method !== "GET" || url.origin !== location.origin || !url.pathname.startsWith("/api/")) return plainFetch(input, init);
+  let failure = "";
+  try {
+    const resp = await plainFetch(input, init);
+    // A proxy in front of a server that is restarting answers with a page.
+    if (resp.status === 500 || (resp.status > 500 && (resp.headers.get("Content-Type") || "").startsWith("text/html"))) failure = "server";
+    return resp;
+  } catch (e) {
+    if (e.name !== "AbortError" && e.name !== "TimeoutError") failure = "network";
+    throw e;
+  } finally {
+    if (!leavingPage && (failure || failedLoads.has(url.pathname))) {
+      if (failure) failedLoads.set(url.pathname, failure); else failedLoads.delete(url.pathname);
+      showFailedLoads();
+    }
+  }
+};
+
+function showFailedLoads() {
+  let bar = document.getElementById("load-failed");
+  if (!failedLoads.size) { if (bar) bar.remove(); return; }
+  const text = [...failedLoads.values()].includes("server")
+    ? "Part of this page did not load: the server reported an error."
+    : "Part of this page did not load: the server cannot be reached.";
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "load-failed";
+    bar.setAttribute("role", "status");
+    bar.innerHTML = `<span></span><button type="button" class="secondary">Reload</button><button type="button" class="secondary">Dismiss</button>`;
+    const [reload, dismiss] = bar.querySelectorAll("button");
+    reload.addEventListener("click", () => location.reload());
+    dismiss.addEventListener("click", () => { failedLoads.clear(); bar.remove(); });
+    document.body.appendChild(bar);
+  }
+  const span = bar.firstElementChild;
+  if (span.textContent !== text) span.textContent = text; // announced once, not at every retry
+}
+
 // sx carries a style computed at render time (a bar's width, a series'
 // colour) into markup built as a string. The console's CSP refuses style
 // attributes (#143), so markup that injection slipped into cannot restyle
