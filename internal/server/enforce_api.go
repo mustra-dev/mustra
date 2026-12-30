@@ -81,14 +81,16 @@ func (s *Server) handleListEnforceResults(w http.ResponseWriter, r *http.Request
 }
 
 type enforcePolicyRequest struct {
-	ID          string                 `json:"id"`
-	Name        string                 `json:"name" api:"required"`
-	Description string                 `json:"description"`
-	OS          string                 `json:"os"`
-	GroupID     string                 `json:"group_id"`
-	Mode        string                 `json:"mode"`
-	Enabled     *bool                  `json:"enabled"`
-	Settings    []proto.EnforceSetting `json:"settings"`
+	ID          string `json:"id"`
+	Name        string `json:"name" api:"required"`
+	Description string `json:"description"`
+	OS          string `json:"os"`
+	// GroupID is the computer group the policy covers, "" for every
+	// endpoint. Left out of an update it stays as it is.
+	GroupID  *string                `json:"group_id"`
+	Mode     string                 `json:"mode"`
+	Enabled  *bool                  `json:"enabled"`
+	Settings []proto.EnforceSetting `json:"settings"`
 	// Kind and Config describe a typed policy (internal/enforcekinds);
 	// when Kind is set the settings are compiled from Config and whatever
 	// arrived in Settings is ignored.
@@ -201,8 +203,8 @@ func (s *Server) handleSaveEnforcePolicy(w http.ResponseWriter, r *http.Request)
 		}
 		return
 	}
-	if req.GroupID != "" {
-		g, err := s.store.GetComputerGroup(r.Context(), req.GroupID)
+	if req.GroupID != nil && *req.GroupID != "" {
+		g, err := s.store.GetComputerGroup(r.Context(), *req.GroupID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -219,11 +221,6 @@ func (s *Server) handleSaveEnforcePolicy(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	who := auth.CurrentUser(r.Context()).Username
-	enabled := true
-	if req.Enabled != nil {
-		enabled = *req.Enabled
-	}
-
 	// A failed read is not "new": taken as one, an update audited itself as
 	// a create and kept the old settings' failure counters.
 	var existing *store.EnforcePolicy
@@ -234,6 +231,21 @@ func (s *Server) handleSaveEnforcePolicy(w http.ResponseWriter, r *http.Request)
 		}
 	} else {
 		req.ID = idgen.New("enf-")
+	}
+	group := ""
+	switch {
+	case req.GroupID != nil:
+		group = *req.GroupID
+	case existing != nil && existing.GroupDeleted:
+		http.Error(w, "this policy's computer group was deleted: name another in group_id, or send it empty for every endpoint", http.StatusBadRequest)
+		return
+	case existing != nil:
+		group = existing.GroupID
+	}
+	// Left out, a policy that was switched off stays off.
+	enabled := existing == nil || existing.Enabled
+	if req.Enabled != nil {
+		enabled = *req.Enabled
 	}
 	quarantine, err := s.enforceQuarantineFor(r.Context(), req.Quarantine, existing, req.Mode)
 	if err != nil {
@@ -250,7 +262,7 @@ func (s *Server) handleSaveEnforcePolicy(w http.ResponseWriter, r *http.Request)
 	}
 	policy := store.EnforcePolicy{
 		ID: req.ID, Name: req.Name, Description: strings.TrimSpace(req.Description),
-		OS: req.OS, GroupID: req.GroupID, Mode: req.Mode, Enabled: enabled,
+		OS: req.OS, GroupID: group, Mode: req.Mode, Enabled: enabled,
 		Settings: encoded, UpdatedBy: who, Kind: req.Kind, Config: req.Config,
 		Quarantine: quarantine,
 	}

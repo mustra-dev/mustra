@@ -4,6 +4,44 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.38.0 — 2026-12-30
+
+Server 1.38.0; agents stay on 1.27.0. No new tables or columns. Most of this release is about scripts that use the API: a
+field you leave out of an update now keeps its value. If you change things through the API, check the first two items.
+
+### Fixed
+- **An update through the API no longer lifts a limit it does not mention.** Only somebody who may edit the object could
+  do this, and the console always sent every field. Check these if a script of yours saves them:
+  - A module's **action group** saved without `enabled` was switched off, so the module could act on the whole fleet.
+  - A **jump policy** saved without them lost its approval and its reason, and its time limit went back to 30 minutes.
+  - An **API token** limited to AI clients (`mcp_only`) could use the whole API after a rename.
+  - A private **dashboard** saved without `shared` was shown to everybody.
+- **An update that does not mention its targets keeps them.** Leaving out `group_ids` meant every endpoint for maintenance
+  windows, client profiles, patch lists, jump policies, Reveal rules and rule sets, and schedules; leaving out `group_id`
+  did for Enforce policies. Send an empty value to choose every endpoint. An Enforce policy whose group was deleted asks
+  for one.
+- **An update without `enabled` leaves the switch as it is.** It switched off, or back on, action groups, AI settings,
+  certificate renewals, client profiles, exports, Enforce policies, integrity monitors and labels, jump policies,
+  maintenance windows, patch lists, playbooks and their triggers, reports, Reveal rules and rule sets, SaaS monitoring,
+  schedules, signals, threat remediation and YARA schedules.
+- **What is new and covers the whole fleet starts switched off** when the API call does not say otherwise: Reveal rules,
+  rule sets and schedules without targets. So does a new playbook trigger.
+- **Integrations hear when a deployment of commands has finished.** Only published versions and patch runs sent
+  "Deployment finished". Runs that ended before this update are not announced.
+- **"Deployment finished" counts each endpoint once.** One endpoint read as "2 of 2 succeeded" for a published version.
+- **A playbook respects what a package needs.** Its architecture, memory and free disk space were ignored for packages made
+  of commands. An endpoint that does not fit now skips the step, with the reason.
+- **No file integrity change is merged into the next one when the server restarts.** With many snapshots waiting, one could
+  be read ahead of an older one, and two changes to a file were recorded as one.
+- **Proxmox Backup Server: backups in namespaces are read.** Only the root namespace was. Old copies in a namespace can now
+  raise overdue alerts: remove the ones you no longer need.
+- **A backup job that ends with warnings is not shown as failed.**
+- **An AI client is told when a container's release notes are cut** at 20 releases, or when the running version is older
+  than the releases that were read.
+- **A webhook that fails does not put its address in the log.** Errors of exports, integrations, jump webhooks and package
+  imports held the whole URL, which can contain a token. They now name the host only. If your server log is kept or sent
+  elsewhere and shows such an error, replace that webhook's token.
+
 ## 1.37.0 — 2026-12-30
 
 Server 1.37.0; agents stay on 1.27.0. No new tables or columns.

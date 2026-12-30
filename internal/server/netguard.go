@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -193,6 +194,21 @@ func checkWebhookURL(raw string, allowed map[string]bool) error {
 		return fmt.Errorf("a webhook must use https unless %s is on the internal destinations allowlist (Administration → Network Allowlists)", host)
 	}
 	return fmt.Errorf("a webhook must be an https URL")
+}
+
+// hostOnlyError is a failed request's error with the host in place of the
+// URL. The path of a Slack or Discord webhook, and the query of a signed
+// download, are the secret that opens it, and errors end up in the log.
+func hostOnlyError(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	host := "the address"
+	if u, perr := url.Parse(ue.URL); perr == nil && u.Host != "" {
+		host = u.Host
+	}
+	return fmt.Errorf("%s: %w", host, ue.Err)
 }
 
 // webhookClient is the HTTP client for operator-configured webhooks.

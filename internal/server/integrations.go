@@ -555,7 +555,7 @@ func integrationSend(ctx context.Context, method, target string, raw []byte, hea
 	}
 	resp, err := integrationClient.Do(req)
 	if err != nil {
-		return err
+		return hostOnlyError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {

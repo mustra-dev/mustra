@@ -133,6 +133,55 @@ func TestIngestRetriesKeepAnAgentsOrder(t *testing.T) {
 	}
 }
 
+// The last server's messages do not come back in stream order, so a new one
+// begins once they are all here, or when it has waited long enough.
+func TestIngestWaitsForTheBacklog(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		backlog int
+		wait    time.Duration
+	}{{"all here", 3, time.Hour}, {"one never comes", 4, 100 * time.Millisecond}} {
+		t.Run(c.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var handled []uint64
+			p, log := testIngestPool(t, 0, func(_ context.Context, it *ingestItem) error {
+				mu.Lock()
+				defer mu.Unlock()
+				handled = append(handled, it.seq)
+				return nil
+			})
+			p.awaitBacklog(c.backlog, c.wait)
+			p.start(2, time.Hour)
+			t.Cleanup(func() { p.close(); p.drain(5 * time.Second) })
+			p.submit("a", &fakeMsg{log: log, seq: 3, delivered: 2})
+			p.submit("a", &fakeMsg{log: log, seq: 4, delivered: 1})
+			p.submit("a", &fakeMsg{log: log, seq: 1, delivered: 2})
+			time.Sleep(20 * time.Millisecond)
+			if got := log.list(); len(got) != 0 {
+				t.Errorf("began without the rest: %v", got)
+			}
+			p.submit("a", &fakeMsg{log: log, seq: 2, delivered: 2})
+			eventually(t, "four answers", func() bool { return len(log.list()) == 4 })
+			if want := []uint64{1, 2, 3, 4}; !slices.Equal(handled, want) {
+				t.Errorf("handled %v, want %v", handled, want)
+			}
+		})
+	}
+}
+
+// A full pool cannot wait: nothing makes room until the workers begin.
+func TestIngestBacklogLargerThanThePool(t *testing.T) {
+	p, log := testIngestPool(t, 0, func(context.Context, *ingestItem) error { return nil })
+	p.maxHeld = 2
+	p.awaitBacklog(4, time.Hour)
+	p.start(1, time.Hour)
+	t.Cleanup(func() { p.close(); p.drain(5 * time.Second) })
+	for seq := range uint64(4) {
+		p.submit("a", &fakeMsg{log: log, seq: seq + 1, delivered: 2})
+	}
+	eventually(t, "four answers", func() bool { return len(log.list()) == 4 })
+}
+
 // A redelivered message goes ahead of newer ones still waiting; one that is
 // still held is processed once, and the newer delivery gets the answer.
 func TestIngestPlacesRedeliveriesByStreamOrder(t *testing.T) {

@@ -153,9 +153,6 @@ func (s *Server) handleSaveDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	u := auth.CurrentUser(r.Context())
 	d := store.Dashboard{Name: body.Name, Description: strings.TrimSpace(body.Description), Panels: raw, Shared: true, CreatedBy: u.Username}
-	if body.Shared != nil {
-		d.Shared = *body.Shared
-	}
 	if id := r.PathValue("id"); id != "" {
 		existing, err := s.store.GetDashboard(r.Context(), id)
 		if err != nil {
@@ -170,9 +167,13 @@ func (s *Server) handleSaveDashboard(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "only the author or an administrator can edit this dashboard", http.StatusForbidden)
 			return
 		}
-		d.ID, d.CreatedBy = existing.ID, existing.CreatedBy
+		// Left out, a private dashboard stays private.
+		d.ID, d.CreatedBy, d.Shared = existing.ID, existing.CreatedBy, existing.Shared
 	} else {
 		d.ID = idgen.New("db-")
+	}
+	if body.Shared != nil {
+		d.Shared = *body.Shared
 	}
 	if err := s.store.UpsertDashboard(r.Context(), d); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

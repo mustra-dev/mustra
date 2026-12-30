@@ -719,7 +719,14 @@ func (s *Server) handleListManagedCerts(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleSaveManagedCert(w http.ResponseWriter, r *http.Request) {
-	var m store.ManagedCert
+	// A body without "enabled" does not switch it off: a new one is on, an
+	// existing one stays as it is.
+	enabled, err := enabledLeftOut(r, s.store.GetManagedCert, func(x *store.ManagedCert) bool { return x.Enabled })
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	m := store.ManagedCert{Enabled: enabled}
 	if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
 		http.Error(w, "invalid body", http.StatusBadRequest)
 		return

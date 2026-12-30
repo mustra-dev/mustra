@@ -3,6 +3,7 @@ package backupsrc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,13 +21,17 @@ import (
 //
 //   GET /admin/datastore                    the datastores
 //   GET /status/datastore-usage             used, total, estimated-full-date
+//   GET /admin/datastore/{store}/namespace  every namespace the token may see, the root one as ""
 //   GET /admin/datastore/{store}/groups     per group: type, id, last-backup, backup-count
 //   GET /admin/datastore/{store}/snapshots  per snapshot: verification state, size
+//                                           (both take ?ns=, and read the root without it)
 //   GET /admin/{verify,prune,gc,sync}       job status: last-run-state, last-run-endtime,
 //                                           next-run (best effort: a token without
 //                                           the right to list one kind skips it)
 //
 // A group with no snapshot has last-backup 0 (PBS 4 lists empty groups).
+
+var errPBSNotFound = errors.New("not found")
 
 func fetchPBS(ctx context.Context, client *http.Client, cfg Config) (Result, error) {
 	base := strings.TrimRight(cfg.URL, "/") + "/api2/json"
@@ -53,7 +58,11 @@ func fetchPBS(ctx context.Context, client *http.Client, cfg Config) (Result, err
 			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 				return fmt.Errorf("%s: %s (check the token and that it has DatastoreAudit on /datastore)", path, resp.Status)
 			}
-			return fmt.Errorf("%s: %s %s", path, resp.Status, msg)
+			err := fmt.Errorf("%s: %s %s", path, resp.Status, msg)
+			if resp.StatusCode == http.StatusNotFound {
+				err = errors.Join(err, errPBSNotFound)
+			}
+			return err
 		}
 		return json.Unmarshal(body, &struct {
 			Data any `json:"data"`
@@ -95,60 +104,79 @@ func fetchPBS(ctx context.Context, client *http.Client, cfg Config) (Result, err
 			continue
 		}
 		seen = true
-		var groups []struct {
-			Type  string      `json:"backup-type"`
-			ID    string      `json:"backup-id"`
-			Last  int64       `json:"last-backup"`
-			Count json.Number `json:"backup-count"`
+		// Groups and snapshots answer for one namespace only.
+		var spaces []struct {
+			NS string `json:"ns"`
 		}
-		if err := get("/admin/datastore/"+url.PathEscape(ds.Store)+"/groups", &groups); err != nil {
+		err := get("/admin/datastore/"+url.PathEscape(ds.Store)+"/namespace", &spaces)
+		if err != nil && !errors.Is(err, errPBSNotFound) { // before PBS 2.2 there are none
 			return Result{}, err
 		}
-		var snaps []struct {
-			Type         string `json:"backup-type"`
-			ID           string `json:"backup-id"`
-			Time         int64  `json:"backup-time"`
-			Size         int64  `json:"size"`
-			Verification *struct {
-				State string `json:"state"`
-			} `json:"verification"`
+		if len(spaces) == 0 {
+			spaces = append(spaces, struct {
+				NS string `json:"ns"`
+			}{})
 		}
-		if err := get("/admin/datastore/"+url.PathEscape(ds.Store)+"/snapshots", &snaps); err != nil {
-			return Result{}, err
-		}
-		type newest struct {
-			time     int64
-			size     int64
-			verified string
-		}
-		latest := map[string]newest{}
-		for _, sn := range snaps {
-			k := sn.Type + "/" + sn.ID
-			if cur, ok := latest[k]; ok && cur.time >= sn.Time {
-				continue
+		for _, space := range spaces {
+			query, prefix, location := "", "", ds.Store
+			if space.NS != "" {
+				query, prefix, location = "?ns="+url.QueryEscape(space.NS), space.NS+":", ds.Store+"/"+space.NS
 			}
-			v := "none"
-			if sn.Verification != nil && sn.Verification.State != "" {
-				v = sn.Verification.State
+			var groups []struct {
+				Type  string      `json:"backup-type"`
+				ID    string      `json:"backup-id"`
+				Last  int64       `json:"last-backup"`
+				Count json.Number `json:"backup-count"`
 			}
-			latest[k] = newest{time: sn.Time, size: sn.Size, verified: v}
-		}
-		for _, g := range groups {
-			it := Item{Key: ds.Store + ":" + g.Type + "/" + g.ID, Type: g.Type, Name: g.ID, Location: ds.Store, Protected: true}
-			if n, err := g.Count.Int64(); err == nil {
-				it.Count = int(n)
+			if err := get("/admin/datastore/"+url.PathEscape(ds.Store)+"/groups"+query, &groups); err != nil {
+				return Result{}, err
 			}
-			if g.Type == "vm" || g.Type == "ct" {
-				it.VMID, _ = strconv.Atoi(g.ID)
+			var snaps []struct {
+				Type         string `json:"backup-type"`
+				ID           string `json:"backup-id"`
+				Time         int64  `json:"backup-time"`
+				Size         int64  `json:"size"`
+				Verification *struct {
+					State string `json:"state"`
+				} `json:"verification"`
 			}
-			if g.Last > 0 {
-				t := time.Unix(g.Last, 0).UTC()
-				it.LastBackup = &t
+			if err := get("/admin/datastore/"+url.PathEscape(ds.Store)+"/snapshots"+query, &snaps); err != nil {
+				return Result{}, err
 			}
-			if n, ok := latest[g.Type+"/"+g.ID]; ok {
-				it.SizeBytes, it.Verified = n.size, n.verified
+			type newest struct {
+				time     int64
+				size     int64
+				verified string
 			}
-			r.Items = append(r.Items, it)
+			latest := map[string]newest{}
+			for _, sn := range snaps {
+				k := sn.Type + "/" + sn.ID
+				if cur, ok := latest[k]; ok && cur.time >= sn.Time {
+					continue
+				}
+				v := "none"
+				if sn.Verification != nil && sn.Verification.State != "" {
+					v = sn.Verification.State
+				}
+				latest[k] = newest{time: sn.Time, size: sn.Size, verified: v}
+			}
+			for _, g := range groups {
+				it := Item{Key: ds.Store + ":" + prefix + g.Type + "/" + g.ID, Type: g.Type, Name: g.ID, Location: location, Protected: true}
+				if n, err := g.Count.Int64(); err == nil {
+					it.Count = int(n)
+				}
+				if g.Type == "vm" || g.Type == "ct" {
+					it.VMID, _ = strconv.Atoi(g.ID)
+				}
+				if g.Last > 0 {
+					t := time.Unix(g.Last, 0).UTC()
+					it.LastBackup = &t
+				}
+				if n, ok := latest[g.Type+"/"+g.ID]; ok {
+					it.SizeBytes, it.Verified = n.size, n.verified
+				}
+				r.Items = append(r.Items, it)
+			}
 		}
 	}
 	if cfg.Datastore != "" && !seen {

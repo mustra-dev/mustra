@@ -2434,7 +2434,8 @@ guests as not covered).
 
 **Backup systems** are read directly as well (Backup Status → Connect a
 backup system; `settings.manage`), every 15 minutes: **Proxmox Backup
-Server** with a read-only API token (DatastoreAudit on `/datastore`), and
+Server** with a read-only API token (DatastoreAudit on `/datastore`; every
+namespace the token may see is read), and
 **Rubrik Security Cloud** with a read-only service account. They add what
 no Proxmox job made — a host backed up with the PBS client, a server Rubrik
 protects — with verification and each datastore's usage, rated like guests

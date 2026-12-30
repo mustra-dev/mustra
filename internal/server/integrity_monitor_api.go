@@ -155,8 +155,14 @@ func (s *Server) handleListIntegrityMonitors(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleSaveIntegrityMonitor(w http.ResponseWriter, r *http.Request) {
-	// A new monitor is on unless the body says otherwise.
-	in := store.IntegrityMonitor{Enabled: r.PathValue("id") == ""}
+	// A body without "enabled" does not switch it off: a new one is on, an
+	// existing one stays as it is.
+	enabled, err := enabledLeftOut(r, s.store.GetIntegrityMonitor, func(x *store.IntegrityMonitor) bool { return x.Enabled })
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	in := store.IntegrityMonitor{Enabled: enabled}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
@@ -286,8 +292,14 @@ func (s *Server) handleListIntegrityLabels(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleSaveIntegrityLabel(w http.ResponseWriter, r *http.Request) {
-	// A new label is on unless the body says otherwise.
-	in := store.IntegrityLabel{Enabled: r.PathValue("id") == ""}
+	// A body without "enabled" does not switch it off: a new one is on, an
+	// existing one stays as it is.
+	enabled, err := enabledLeftOut(r, s.store.GetIntegrityLabel, func(x *store.IntegrityLabel) bool { return x.Enabled })
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	in := store.IntegrityLabel{Enabled: enabled}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return

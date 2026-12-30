@@ -198,7 +198,17 @@ func (s *Server) handleListPlaybookTriggers(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleUpsertPlaybookTrigger(w http.ResponseWriter, r *http.Request) {
+	// Left out, a trigger keeps its state, and a new one is off: it starts
+	// playbooks with nobody watching, so somebody has to say so.
 	var in store.PlaybookTrigger
+	if id := r.PathValue("id"); id != "" {
+		now, err := s.store.GetPlaybookTrigger(r.Context(), id)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		in.Enabled = now != nil && now.Enabled
+	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return

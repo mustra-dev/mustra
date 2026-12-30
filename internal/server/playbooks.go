@@ -479,6 +479,22 @@ func (s *Server) stepPackage(ctx context.Context, runID string, step playbookSte
 		// that would halt a mixed-platform playbook on its first step.
 		return "skipped", fmt.Sprintf("%s has no %s command for %s", pkg.Name, operation, target.OS)
 	}
+	// The same gates a deployment has. Like there, a package can be removed
+	// from a full disk.
+	if ok, why := meetsRequirements(*pkg, target); !ok {
+		return "skipped", pkg.Name + " " + why
+	}
+	if operation != "remove" && pkg.Requirements.MinDiskGB > 0 {
+		rec, err := s.store.GetSensorData(ctx, target.AgentID, string(proto.SensorDisks))
+		if err != nil {
+			return "failed", "free disk space: " + err.Error()
+		}
+		if rec != nil {
+			if ok, why := enoughDisk(*pkg, agentApps{freeDiskGB: systemDiskFree(target.OS, rec.Data)}); !ok {
+				return "skipped", pkg.Name + " " + why
+			}
+		}
+	}
 	values, err := resolveParameters(pkg.Parameters, step.Params)
 	if err != nil {
 		return "failed", "parameters: " + err.Error()

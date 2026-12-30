@@ -47,6 +47,7 @@ func releasesURL(c proto.ContainerInfo) string {
 const (
 	releaseNotesCacheFor = time.Hour
 	maxReleasesListed    = 20
+	releasesRead         = 100 // the most GitHub answers in one page
 	maxReleaseBody       = 4000
 )
 
@@ -81,7 +82,7 @@ func fetchReleases(ctx context.Context, repo string) ([]githubRelease, error) {
 	}
 	owner, name, _ := strings.Cut(repo, "/")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		githubAPI+"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(name)+"/releases?per_page=100", nil)
+		githubAPI+"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(name)+"/releases?per_page="+strconv.Itoa(releasesRead), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -199,11 +200,13 @@ func changesFor(c proto.ContainerInfo, releases []githubRelease) ([]containerRel
 	from, haveFrom := releaseVersion(running)
 	to, haveTo := releaseVersion(target)
 	var out []containerReleaseNote
+	reached := false // a release no newer than the running version was read
 	for _, r := range releases {
 		if r.Draft || r.Prerelease {
 			continue
 		}
 		v, ok := releaseVersion(r.Tag)
+		reached = reached || ok && haveFrom && compareVersions(v, from) <= 0
 		// A tag such as 1.27 is every 1.27.x, so it is compared on the numbers
 		// it has.
 		if !ok || (haveFrom && compareVersions(v, from) <= 0) || (haveTo && compareVersions(v[:min(len(v), len(to))], to) > 0) {
@@ -214,16 +217,19 @@ func changesFor(c proto.ContainerInfo, releases []githubRelease) ([]containerRel
 			note.Notes, note.Truncated = strings.ToValidUTF8(note.Notes[:maxReleaseBody], ""), true
 		}
 		out = append(out, note)
-		if len(out) == maxReleasesListed {
-			break
-		}
 	}
+	newer := len(out)
+	out = out[:min(newer, maxReleasesListed)]
 	note := ""
 	switch {
 	case !haveFrom:
 		note = "The running version is not known (no version tag or label), so these are the newest releases rather than the ones since it."
 	case len(out) == 0:
 		note = "No releases newer than the running version were found on GitHub; the image may be rebuilt without a new release."
+	case newer > len(out):
+		note = fmt.Sprintf("Only the first %d of %d releases since the running version are listed; read the rest at releases_url.", len(out), newer)
+	case len(releases) == releasesRead && !reached:
+		note = fmt.Sprintf("Only the project's %d newest releases were read, and the running version is older than all of them; read the rest at releases_url.", releasesRead)
 	}
 	if !haveFrom && len(out) > 5 {
 		out = out[:5]

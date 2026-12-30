@@ -60,12 +60,24 @@ type saveRevealRuleSetResponse struct {
 	RulesUpdated int                  `json:"rules_updated"`
 }
 
+// saveRevealRuleSetRequest is the body of POST /api/reveal/rule-sets and PUT
+// /api/reveal/rule-sets/{id}.
+type saveRevealRuleSetRequest struct {
+	store.RevealRuleSet
+	// Enabled left out of an update stays as it is. A new set is then on if
+	// it names computer groups; one without any looks at every endpoint, and
+	// is saved switched off.
+	Enabled *bool `json:"enabled"`
+}
+
 func (s *Server) handleSaveRevealRuleSet(w http.ResponseWriter, r *http.Request) {
-	var in store.RevealRuleSet
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+	var req saveRevealRuleSetRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
+	in := req.RevealRuleSet
+	in.Enabled = len(in.GroupIDs) > 0
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
 		http.Error(w, "name is required", http.StatusBadRequest)
@@ -97,9 +109,16 @@ func (s *Server) handleSaveRevealRuleSet(w http.ResponseWriter, r *http.Request)
 			http.Error(w, "no such rule set", http.StatusNotFound)
 			return
 		}
-		in.ID, in.CreatedBy = existing.ID, existing.CreatedBy
+		in.ID, in.CreatedBy, in.Enabled = existing.ID, existing.CreatedBy, existing.Enabled
+		// Left out, the groups stay: none means every endpoint.
+		if in.GroupIDs == nil {
+			in.GroupIDs = existing.GroupIDs
+		}
 	} else {
 		in.ID, in.CreatedBy = idgen.New("rset-"), u.Username
+	}
+	if req.Enabled != nil {
+		in.Enabled = *req.Enabled
 	}
 	if err := s.store.UpsertRevealRuleSet(r.Context(), in); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

@@ -196,6 +196,20 @@ func (s *Store) ListSignals(ctx context.Context) ([]Signal, error) {
 	return out, rows.Err()
 }
 
+// GetSignal answers the signal with this ID, or nil if there is none.
+func (s *Store) GetSignal(ctx context.Context, id string) (*Signal, error) {
+	list, err := s.ListSignals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if list[i].ID == id {
+			return &list[i], nil
+		}
+	}
+	return nil, nil
+}
+
 func (s *Store) UpsertSignal(ctx context.Context, sg Signal) error {
 	_, err := s.pool.Exec(ctx, `INSERT INTO signals (`+signalColumns+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now(),now())
 		ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, description=EXCLUDED.description, severity=EXCLUDED.severity,

@@ -104,17 +104,26 @@ func (s *Server) handleGetAISettings(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, out)
 }
 
-// putAISettingsRequest is the body of PUT /api/ai/settings.
+// putAISettingsRequest is the body of PUT /api/ai/settings. A field left
+// out stays as it is.
 type putAISettingsRequest struct {
 	Enabled        bool `json:"enabled"`
 	SelfHostedOnly bool `json:"self_hosted_only"`
-	// ConversationDays is how many days conversations are kept, up to 365;
-	// left out, it stays as it is. 0 keeps none, and deletes everybody's.
+	// ConversationDays is how many days conversations are kept, up to 365.
+	// 0 keeps none, and deletes everybody's.
 	ConversationDays *int `json:"conversation_days"`
 }
 
 func (s *Server) handlePutAISettings(w http.ResponseWriter, r *http.Request) {
 	var req putAISettingsRequest
+	for key, dst := range map[string]*bool{settingAIEnabled: &req.Enabled, settingAISelfHostedOnly: &req.SelfHostedOnly} {
+		v, err := s.store.GetSetting(r.Context(), key)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		*dst = v == "true"
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return

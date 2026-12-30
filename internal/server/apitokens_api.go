@@ -240,10 +240,11 @@ type updateAPITokenRequest struct {
 	Name        string   `json:"name" api:"required"`
 	Permissions []string `json:"permissions" api:"required"`
 	// ApprovalExempt lets the token run operations an approval policy
-	// covers. Administrators only.
-	ApprovalExempt bool `json:"approval_exempt"`
-	// MCPOnly limits the token to the MCP endpoint.
-	MCPOnly bool `json:"mcp_only"`
+	// covers. Administrators only. Left out, it stays as it is.
+	ApprovalExempt *bool `json:"approval_exempt"`
+	// MCPOnly limits the token to the MCP endpoint. Left out, it stays as
+	// it is.
+	MCPOnly *bool `json:"mcp_only"`
 }
 
 // handleUpdateAPIToken changes a token's name, permissions and approval
@@ -288,17 +289,24 @@ func (s *Server) handleUpdateAPIToken(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "grant the token at least one permission, or it can't do anything", http.StatusBadRequest)
 		return
 	}
-	perms, ok := s.checkTokenGrant(w, r, req.Permissions, req.ApprovalExempt)
+	exempt, mcpOnly := cur.ApprovalExempt, cur.MCPOnly
+	if req.ApprovalExempt != nil {
+		exempt = *req.ApprovalExempt
+	}
+	if req.MCPOnly != nil {
+		mcpOnly = *req.MCPOnly
+	}
+	perms, ok := s.checkTokenGrant(w, r, req.Permissions, exempt)
 	if !ok {
 		return
 	}
 	if !s.auditIdentity(w, r, "tokens.update", req.Name, map[string]any{"token_id": id,
 		"permissions": perms, "permissions_before": cur.Permissions, "name_before": cur.Name,
-		"approval_exempt": req.ApprovalExempt, "approval_exempt_before": cur.ApprovalExempt,
-		"mcp_only": req.MCPOnly, "mcp_only_before": cur.MCPOnly}) {
+		"approval_exempt": exempt, "approval_exempt_before": cur.ApprovalExempt,
+		"mcp_only": mcpOnly, "mcp_only_before": cur.MCPOnly}) {
 		return
 	}
-	updated, err := s.store.UpdateAPIToken(r.Context(), id, req.Name, perms, req.ApprovalExempt, req.MCPOnly)
+	updated, err := s.store.UpdateAPIToken(r.Context(), id, req.Name, perms, exempt, mcpOnly)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -309,7 +317,7 @@ func (s *Server) handleUpdateAPIToken(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logger.Info("api token updated", "id", id, "name", req.Name, "permissions", perms,
 		"updated_by", auth.CurrentUser(r.Context()).Username)
-	cur.Name, cur.Permissions, cur.ApprovalExempt, cur.MCPOnly = req.Name, perms, req.ApprovalExempt, req.MCPOnly
+	cur.Name, cur.Permissions, cur.ApprovalExempt, cur.MCPOnly = req.Name, perms, exempt, mcpOnly
 	writeJSONResponse(w, cur)
 }
 

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -80,8 +81,8 @@ type Job struct {
 	Kind  string `json:"kind"` // verify, prune, gc, sync
 	ID    string `json:"id"`
 	Store string `json:"store"`
-	// State is "OK", "running", "never" or the failure as the system
-	// reports it.
+	// State is "OK", "WARNINGS: 2" (it finished, and its log has two
+	// warnings), "running", "never" or the failure as the system reports it.
 	State    string     `json:"state"`
 	LastEnd  *time.Time `json:"last_end,omitempty"`
 	NextRun  *time.Time `json:"next_run,omitempty"`
@@ -93,7 +94,7 @@ type Job struct {
 
 // Failed reports a job whose last run ended badly.
 func (j Job) Failed() bool {
-	return j.State != "" && j.State != "OK" && j.State != "running" && j.State != "never"
+	return j.State != "" && j.State != "OK" && j.State != "running" && j.State != "never" && !strings.HasPrefix(j.State, "WARNINGS")
 }
 
 // Result is one read of a system.

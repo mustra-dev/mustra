@@ -184,13 +184,14 @@ const jobKind = { verify: "Verify", prune: "Prune", gc: "Garbage collection", sy
 
 // A PBS maintenance job, one line: how its last run ended and when.
 function jobHTML(j) {
-  const failed = !["OK", "running", "never"].includes(j.state);
-  const state = j.state === "OK" ? "OK" : j.state === "running" ? "running now" : j.state === "never" ? "never run" : "failed";
+  const warned = j.state.startsWith("WARNINGS"); // it finished; its log has warnings
+  const failed = !warned && !["OK", "running", "never"].includes(j.state);
+  const state = j.state === "OK" ? "OK" : warned ? "finished with warnings" : j.state === "running" ? "running now" : j.state === "never" ? "never run" : "failed";
   const when = j.last_end ? ` ${escapeHtml(fmtAgo(j.last_end))}` : "";
   const next = j.next_run ? ` · next ${escapeHtml(fmtDate(j.next_run))}` : "";
-  return `<div class="bks-job${failed ? " failed" : ""}" title="${escapeHtml(`${j.id}${failed ? ": " + j.state : ""}`)}">
+  return `<div class="bks-job${failed ? " failed" : ""}" title="${escapeHtml(`${j.id}${failed || warned ? ": " + j.state : ""}`)}">
     <b>${escapeHtml(jobKind[j.kind] || j.kind)}</b> <span class="muted">${escapeHtml(j.store)}</span>:
-    <span class="pill ${failed ? "failed" : j.state === "OK" ? "ok" : ""}">${escapeHtml(state)}</span>${when}${next}${j.detail ? ` <span class="muted">· ${escapeHtml(j.detail)}</span>` : ""}</div>`;
+    <span class="pill ${failed ? "failed" : warned ? "not_covered" : j.state === "OK" ? "ok" : ""}">${escapeHtml(state)}</span>${when}${next}${j.detail ? ` <span class="muted">· ${escapeHtml(j.detail)}</span>` : ""}</div>`;
 }
 
 function renderSystems() {

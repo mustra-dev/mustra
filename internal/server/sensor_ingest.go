@@ -54,6 +54,9 @@ const (
 	// sensorDrainGrace is how long a stopping server lets writes that have
 	// started finish.
 	sensorDrainGrace = 5 * time.Second
+	// sensorBacklogWait is how long a starting server waits for what the one
+	// before it had not answered. See ingestPool.awaitBacklog.
+	sensorBacklogWait = 2 * time.Second
 	// maxSensorWorkers caps the workers however large the pool is: past
 	// this Postgres is the limit, not the waiting.
 	maxSensorWorkers = 16
@@ -135,6 +138,7 @@ type ingestPool struct {
 	bytes   int
 	lines   map[string]*ingestLine
 	ready   []*ingestLine
+	backlog int // redeliveries to see before the workers begin
 	closing bool
 }
 
@@ -156,6 +160,30 @@ func (p *ingestPool) start(workers int, touchEvery time.Duration) {
 		p.workers.Go(p.worker)
 	}
 	go p.touchLoop(touchEvery)
+}
+
+// awaitBacklog holds the workers back until n redelivered messages are here,
+// for wait at most. The broker does not hand them over in stream order: one it
+// was sending as the last server stopped goes ahead of the older ones that
+// server gave back. Once all are here, each line has them in order.
+func (p *ingestPool) awaitBacklog(n int, wait time.Duration) {
+	if n <= 0 {
+		return
+	}
+	p.mu.Lock()
+	p.backlog = n
+	p.mu.Unlock()
+	time.AfterFunc(wait, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.begin()
+	})
+}
+
+// begin lets the workers start on what awaitBacklog held. The lock is held.
+func (p *ingestPool) begin() {
+	p.backlog = 0
+	p.work.Broadcast()
 }
 
 // submit takes a message from the broker. It is called from the consumer's
@@ -180,6 +208,9 @@ func (p *ingestPool) submit(key string, msg jetstream.Msg) {
 		return
 	}
 	for !p.closing && len(p.held) > 0 && (len(p.held) >= p.maxHeld || p.bytes+len(it.data) > p.maxBytes) {
+		if p.backlog > 0 {
+			p.begin() // nothing is answered, and no room made, until they do
+		}
 		p.room.Wait()
 	}
 	p.held[it.seq] = it
@@ -194,6 +225,11 @@ func (p *ingestPool) submit(key string, msg jetstream.Msg) {
 	}
 	line.insert(it)
 	p.schedule(line)
+	if p.backlog > 0 && it.tries > 1 {
+		if p.backlog--; p.backlog == 0 {
+			p.begin()
+		}
+	}
 }
 
 // insert places it by stream position: a redelivered message goes ahead of
@@ -228,7 +264,7 @@ func (p *ingestPool) schedule(l *ingestLine) {
 func (p *ingestPool) worker() {
 	for {
 		p.mu.Lock()
-		for len(p.ready) == 0 && !p.closing {
+		for (len(p.ready) == 0 || p.backlog > 0) && !p.closing {
 			p.work.Wait()
 		}
 		if p.closing {
@@ -424,6 +460,11 @@ func (s *Server) consumeSensors(ctx context.Context) (*sensorIngest, error) {
 	}
 	workers := sensorWorkers(s.store.MaxConns())
 	pool := newIngestPool(ctx, s.logger, "sensor", s.ingestSensorMessage)
+	info, err := cons.Info(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read sensors consumer: %w", err)
+	}
+	pool.awaitBacklog(info.NumAckPending, sensorBacklogWait)
 	pool.start(workers, sensorTouchEvery)
 	// A single fetch is bounded in bytes too. The limit has to exceed the
 	// largest message the broker accepts, or that message could never be

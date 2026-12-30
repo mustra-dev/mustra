@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -247,7 +248,7 @@ func (s *Server) notifyJumpWebhook(ctx context.Context, g store.JumpGrant) {
 	req.Header.Set("User-Agent", "mustra-jump/1.0")
 	resp, err := client.Do(req)
 	if err != nil {
-		s.logger.Warn("jump webhook failed", "error", err)
+		s.logger.Warn("jump webhook failed", "error", hostOnlyError(err))
 		return
 	}
 	resp.Body.Close()
@@ -408,7 +409,21 @@ func (s *Server) handleListJumpPolicies(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleSaveJumpPolicy(w http.ResponseWriter, r *http.Request) {
-	var in store.JumpPolicy
+	// What a body leaves out is not lifted: a new policy asks for a reason
+	// and an approval, as the console's form does, and an existing one
+	// keeps what it asks for.
+	in := store.JumpPolicy{Enabled: true, RequireApproval: true, RequireReason: true}
+	var stored []string
+	if id := r.PathValue("id"); id != "" {
+		now, err := s.store.GetJumpPolicy(r.Context(), id)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if now != nil {
+			in, stored = *now, slices.Clone(now.GroupIDs)
+		}
+	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
@@ -425,7 +440,7 @@ func (s *Server) handleSaveJumpPolicy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a window longer than eight hours is not just-in-time access; use a shorter one", http.StatusBadRequest)
 		return
 	}
-	if !s.requireKnownGroups(w, r, in.GroupIDs, nil) {
+	if !s.requireKnownGroups(w, r, in.GroupIDs, stored) {
 		return
 	}
 	u := auth.CurrentUser(r.Context())

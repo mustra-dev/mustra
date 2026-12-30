@@ -624,11 +624,11 @@ func (s *Server) deliverWebhook(ctx context.Context, cfg store.ExportConfig, bod
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return hostOnlyError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("%s returned %s", cfg.Target, resp.Status)
+		return fmt.Errorf("%s returned %s", req.URL.Host, resp.Status)
 	}
 	return nil
 }
@@ -852,7 +852,15 @@ type exportBody struct {
 }
 
 func (s *Server) handleUpsertExport(w http.ResponseWriter, r *http.Request) {
+	// A body without "enabled" does not switch it off: a new one is on, an
+	// existing one stays as it is.
+	enabled, err := enabledLeftOut(r, s.store.GetExportConfig, func(x *store.ExportConfig) bool { return x.Enabled })
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	var in exportBody
+	in.Enabled = enabled
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return

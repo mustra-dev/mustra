@@ -252,8 +252,14 @@ type savePatchPolicyResponse struct {
 }
 
 func (s *Server) handleSavePatchPolicy(w http.ResponseWriter, r *http.Request) {
-	// A new list is on unless the body says otherwise.
-	in := store.PatchPolicy{Enabled: r.PathValue("id") == ""}
+	// A body without "enabled" does not switch it off: a new one is on, an
+	// existing one stays as it is.
+	enabled, err := enabledLeftOut(r, s.store.GetPatchPolicy, func(x *store.PatchPolicy) bool { return x.Enabled })
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	in := store.PatchPolicy{Enabled: enabled}
 	var stored []string
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
 		http.Error(w, "invalid list", 400)
@@ -275,6 +281,10 @@ func (s *Server) handleSavePatchPolicy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		in.ID, stored = old.ID, old.GroupIDs
+		// Left out, the groups stay: none means every endpoint.
+		if in.GroupIDs == nil {
+			in.GroupIDs = old.GroupIDs
+		}
 	}
 	if err := validatePatchPolicy(&in); err != nil {
 		http.Error(w, err.Error(), 400)
