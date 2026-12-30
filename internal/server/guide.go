@@ -278,7 +278,7 @@ func fullSystemDisk(goos string, disks []proto.DiskInfo) *proto.DiskInfo {
 }
 
 func (s *Server) guideReveal(ctx context.Context) ([]guideItem, error) {
-	sum, err := s.store.RevealSummary(ctx)
+	sum, err := s.store.RevealSummary(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +343,7 @@ func (s *Server) guideDirectory(ctx context.Context) ([]guideItem, error) {
 }
 
 func (s *Server) guideVulnerabilities(ctx context.Context) ([]guideItem, error) {
-	rows, err := s.store.ListAllAgentVulnerabilities(ctx)
+	rows, err := s.store.ListAgentFindings(ctx)
 	if err != nil {
 		return nil, err
 	}

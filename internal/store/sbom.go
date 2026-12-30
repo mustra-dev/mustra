@@ -231,8 +231,14 @@ type SBOMSearch struct {
 	Ecosystem string
 	// AgentIDs, when not nil, counts only these endpoints (a group).
 	AgentIDs []string
-	// Limit bounds the identities returned (the caller filters versions
-	// afterwards, so it asks for more than it shows).
+	// OnlyVulnerable keeps identities with an open vulnerability finding.
+	OnlyVulnerable bool
+	// VulnerableFirst puts those before the others.
+	VulnerableFirst bool
+	// Version, when not nil, says whether a version is wanted. It is asked
+	// before Limit counts, so a narrow search is never cut short.
+	Version func(string) bool
+	// Limit bounds the identities returned.
 	Limit int
 }
 
@@ -247,6 +253,9 @@ type SBOMComponentSummary struct {
 	License   string
 	Endpoints int
 	Places    int
+	// Vulns is how many distinct open vulnerabilities the scan matched to
+	// this version, on any endpoint.
+	Vulns int
 }
 
 // SearchSBOMComponents returns component identities matching the search,
@@ -269,23 +278,39 @@ func (s *Store) SearchSBOMComponents(ctx context.Context, f SBOMSearch) ([]SBOMC
 		args = append(args, f.AgentIDs)
 		where = append(where, fmt.Sprintf("a.agent_id = ANY($%d)", len(args)))
 	}
-	q := `SELECT c.id, c.ecosystem, c.name, c.version, c.purl, c.license, count(DISTINCT a.agent_id), count(*)
-FROM sbom_components c JOIN agent_sbom_components a ON a.component_id = c.id`
+	q := `SELECT c.id, c.ecosystem, c.name, c.version, c.purl, c.license, count(DISTINCT a.agent_id), count(*), coalesce(v.n, 0)
+FROM sbom_components c JOIN agent_sbom_components a ON a.component_id = c.id
+LEFT JOIN (SELECT ecosystem, package_name, package_version, count(DISTINCT vuln_id) AS n
+  FROM agent_vulnerabilities WHERE source = 'sbom' AND NOT suppressed GROUP BY 1, 2, 3) v
+  ON v.ecosystem = c.ecosystem AND v.package_name = c.name AND v.package_version = c.version`
+	if f.OnlyVulnerable {
+		where = append(where, "v.n > 0")
+	}
 	if len(where) > 0 {
 		q += ` WHERE ` + strings.Join(where, " AND ")
 	}
-	args = append(args, f.Limit)
-	q += fmt.Sprintf(` GROUP BY c.id ORDER BY count(DISTINCT a.agent_id) DESC, lower(c.name), c.version LIMIT $%d`, len(args))
+	q += ` GROUP BY c.id, v.n ORDER BY `
+	if f.VulnerableFirst {
+		q += `(v.n IS NOT NULL) DESC, `
+	}
+	q += `count(DISTINCT a.agent_id) DESC, lower(c.name), c.version`
+	if f.Version == nil {
+		args = append(args, f.Limit)
+		q += fmt.Sprintf(` LIMIT $%d`, len(args))
+	}
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("search sbom components: %w", err)
 	}
 	defer rows.Close()
 	var out []SBOMComponentSummary
-	for rows.Next() {
+	for len(out) < f.Limit && rows.Next() {
 		var c SBOMComponentSummary
-		if err := rows.Scan(&c.ID, &c.Ecosystem, &c.Name, &c.Version, &c.PURL, &c.License, &c.Endpoints, &c.Places); err != nil {
+		if err := rows.Scan(&c.ID, &c.Ecosystem, &c.Name, &c.Version, &c.PURL, &c.License, &c.Endpoints, &c.Places, &c.Vulns); err != nil {
 			return nil, fmt.Errorf("scan sbom component: %w", err)
+		}
+		if f.Version != nil && !f.Version(c.Version) {
+			continue
 		}
 		out = append(out, c)
 	}

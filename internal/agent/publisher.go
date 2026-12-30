@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -58,15 +59,31 @@ const (
 	outboxMaxCount  = 100000
 )
 
+// isReportSubject says whether a subject carries the report of one scan or
+// one batch of measurements. They travel as sensor snapshots, but each is the
+// only copy of what it says: a newer one does not replace it.
+func isReportSubject(subject string) bool {
+	for _, kind := range []proto.SensorKind{proto.SensorReveal, proto.SensorYara, proto.SensorSaaS, proto.SensorNetSurvey} {
+		if strings.HasSuffix(subject, ".sensor."+string(kind)) {
+			return true
+		}
+	}
+	return false
+}
+
 // isLatestSubject says whether a subject is latest-wins: the server keeps
 // only the newest heartbeat, facts and sensor snapshot per endpoint.
 func isLatestSubject(subject string) bool {
+	if isReportSubject(subject) {
+		return false
+	}
 	return strings.HasSuffix(subject, ".heartbeat") || strings.HasSuffix(subject, ".facts") || strings.Contains(subject, ".sensor.")
 }
 
 // isExpirableSubject says whether a buffered message may be dropped when
 // it is old or the outbox is full: telemetry streams and latest-wins
-// snapshots. Action results and file events are never dropped by age.
+// snapshots. Action results, file events and scan reports are never dropped
+// by age.
 func isExpirableSubject(subject string) bool {
 	return isLatestSubject(subject) || strings.HasSuffix(subject, ".procevents") || strings.HasSuffix(subject, ".recevents")
 }
@@ -87,6 +104,12 @@ type durablePublisher struct {
 	// flush goroutine, so it needs no lock.
 	stuckKey      []byte
 	stuckAttempts int
+
+	// sent is when the last snapshot that went out directly was made, by
+	// subject. A buffered one from before that is out of date, and the server
+	// takes the one that arrives last for the newest.
+	sentMu sync.Mutex
+	sent   map[string]time.Time
 }
 
 func newDurablePublisher(nc *nats.Conn, js jetstream.JetStream, store *Store, logger *slog.Logger) *durablePublisher {
@@ -124,12 +147,22 @@ func newMessageID() string {
 // and on failure the buffered copy replaces any older one for the same
 // subject. The flush loop sends these ahead of the telemetry backlog.
 func (p *durablePublisher) PublishLatest(ctx context.Context, subject string, payload []byte) error {
+	made := time.Now()
 	if p.nc.IsConnected() {
 		pctx, cancel := context.WithTimeout(ctx, latestPublishTimeout)
 		_, err := p.js.Publish(pctx, subject, payload)
 		cancel()
 		if err == nil {
+			p.sentMu.Lock()
+			if p.sent == nil {
+				p.sent = map[string]time.Time{}
+			}
+			p.sent[subject] = made
+			p.sentMu.Unlock()
 			return nil
+		}
+		if errors.Is(err, nats.ErrMaxPayload) {
+			return err // it would be refused from the buffer as well
 		}
 		p.logger.Warn("publish failed, buffering latest", "subject", subject, "error", err)
 	}
@@ -174,14 +207,22 @@ func (p *durablePublisher) flushOnce(ctx context.Context) {
 	// handful (one per subject) and they are what marks the endpoint
 	// online.
 	err = p.store.DrainWhere(isLatestSubject, func(msg BufferedMessage) error {
+		p.sentMu.Lock()
+		superseded := msg.Queued.Before(p.sent[msg.Subject])
+		p.sentMu.Unlock()
+		if superseded {
+			return nil
+		}
 		pctx, cancel := context.WithTimeout(ctx, latestPublishTimeout)
 		defer cancel()
 		_, err := p.js.Publish(pctx, msg.Subject, msg.Payload)
 		return err
 	})
 	if err != nil {
+		// Not a reason to hold back the backlog: one snapshot the broker
+		// refuses would keep every queued result here for good. In the
+		// backlog it is tried a few times and then dropped.
 		p.logger.Warn("outbox flush of latest snapshots stopped early, will retry", "error", err)
-		return
 	}
 
 	p.flushBacklog(ctx)

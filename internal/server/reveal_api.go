@@ -473,7 +473,23 @@ type revealOverviewResponse struct {
 }
 
 func (s *Server) handleRevealOverview(w http.ResponseWriter, r *http.Request) {
-	summary, err := s.store.RevealSummary(r.Context())
+	// Management rights bound the counts and the hostnames, as they bound the
+	// results they summarise.
+	scope, err := s.endpointScope(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	var visible []string // nil: every endpoint
+	if scope != nil {
+		visible = make([]string, 0, len(scope))
+		for id, in := range scope {
+			if in {
+				visible = append(visible, id)
+			}
+		}
+	}
+	summary, err := s.store.RevealSummary(r.Context(), visible)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -487,6 +503,9 @@ func (s *Server) handleRevealOverview(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
+	}
+	if scope != nil {
+		agents = slices.DeleteFunc(agents, func(a store.AgentRecord) bool { return !scope[a.AgentID] })
 	}
 	// Quick searches are kept as rules of kind "quick", but the tile reads
 	// "Rules enabled n / m" and the Rules tab leaves them out, so both
@@ -916,6 +935,11 @@ func (s *Server) revealSchedulerLoop(ctx context.Context) {
 			lastPurge = time.Now()
 			if n, err := s.store.PurgeQuickSearches(ctx, 24*time.Hour); err == nil && n > 0 {
 				s.logger.Info("reveal: retired quick searches", "count", n)
+			}
+			if n, err := s.store.PurgeOrphanedRevealMatches(ctx); err != nil {
+				s.logger.Warn("reveal: forgetting deleted endpoints' findings failed", "error", err)
+			} else if n > 0 {
+				s.logger.Info("reveal: forgot deleted endpoints' findings", "count", n)
 			}
 			if err := s.forgetRevealIndexes(ctx); err != nil {
 				s.logger.Warn("reveal: removing the index of endpoints no longer covered failed", "error", err)

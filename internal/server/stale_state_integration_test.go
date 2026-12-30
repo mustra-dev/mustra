@@ -325,7 +325,7 @@ func TestEnforceResultsGoWithADeletedGroup(t *testing.T) {
 // or after its sixtieth, are two benchmarks.
 func TestImportedBenchmarksWithSimilarNamesStayApart(t *testing.T) {
 	f := newMCPFixture(t)
-	who := f.user(auth.PermFleetRead, auth.PermPatchesManage)
+	who := f.user(auth.PermFleetRead, auth.PermDeployManage)
 	sca := "checks:\n  - id: 1\n    title: \"One\"\n    condition: all\n    rules:\n      - 'f:/etc/passwd'\n"
 	imp := func(name string) string {
 		t.Helper()

@@ -125,12 +125,12 @@ are kept for the reasoning; check the code before relying on any entry.
   authenticated user can do. Wire `is_admin` / group membership into actual
   authorization checks once there's a feature worth gating (e.g. command
   execution, once that exists).
-- **Full SCIM filter/PATCH grammar.** Only `attr eq "value"` filters and a
-  handful of PATCH paths (`active`, `displayName`, `members`) are
-  implemented — the shapes Authentik's SCIM provider actually sends. A
-  different IdP might send filter `and`/`or`, other operators, or PATCH
-  paths not yet handled; those are currently silently skipped rather than
-  applied.
+- **Full SCIM filter/PATCH grammar.** Only `attr eq "value"` filters (on
+  `userName`, `displayName` and `externalId`) and a handful of PATCH paths
+  (`active`, `displayName`, `members`) are implemented, the shapes
+  Authentik's SCIM provider actually sends. A different IdP might send
+  filter `and`/`or` or other operators, which are answered with 400, or
+  PATCH paths not yet handled, which are skipped rather than applied.
 - **CSRF tokens on state-changing forms.** Planned for the public release
   (see SECURITY.md); verify against the code. Original note: `/login/local` and `/logout`
   currently rely on `SameSite=Lax` cookies (which already block the

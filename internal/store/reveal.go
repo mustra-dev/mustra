@@ -352,25 +352,29 @@ type RevealSummary struct {
 	ByEndpoint               map[string]int `json:"by_endpoint"` // confirmed files per hostname
 }
 
-func (s *Store) RevealSummary(ctx context.Context) (RevealSummary, error) {
+// RevealSummary counts what scans found. scope, unless nil, is the endpoints
+// the reader may see; nothing of another one is counted or named.
+func (s *Store) RevealSummary(ctx context.Context, scope []string) (RevealSummary, error) {
 	out := RevealSummary{ByPattern: map[string]int{}, ByEndpoint: map[string]int{}}
+	const matches = `(SELECT * FROM reveal_matches WHERE $1::text[] IS NULL OR agent_id = ANY($1))`
+	const scans = `(SELECT * FROM reveal_scans WHERE $1::text[] IS NULL OR agent_id = ANY($1))`
 	err := s.pool.QueryRow(ctx, `SELECT
-		(SELECT count(DISTINCT agent_id) FROM reveal_matches WHERE confirmed > 0),
-		(SELECT count(DISTINCT agent_id) FROM reveal_matches m WHERE confirmed = 0 AND NOT EXISTS (SELECT 1 FROM reveal_matches c WHERE c.agent_id = m.agent_id AND c.confirmed > 0)),
+		(SELECT count(DISTINCT agent_id) FROM `+matches+` x WHERE confirmed > 0),
+		(SELECT count(DISTINCT agent_id) FROM `+matches+` m WHERE confirmed = 0 AND NOT EXISTS (SELECT 1 FROM `+matches+` c WHERE c.agent_id = m.agent_id AND c.confirmed > 0)),
 		-- A scan with an error never ran: the endpoint refused the command
 		-- (an agent older than Reveal) or could not compile the patterns.
 		-- reveal_scans keeps a deleted endpoint's rows; the tile divides by
 		-- the endpoints enrolled now.
-		(SELECT count(DISTINCT agent_id) FROM reveal_scans WHERE finished_at IS NOT NULL AND error = ''
+		(SELECT count(DISTINCT agent_id) FROM `+scans+` x WHERE finished_at IS NOT NULL AND error = ''
 		   AND agent_id IN (SELECT agent_id FROM agents)),
-		(SELECT count(DISTINCT agent_id) FROM reveal_scans WHERE finished_at IS NULL AND dispatched_at > now() - interval '1 hour'),
-		(SELECT count(DISTINCT (agent_id, path)) FROM reveal_matches),
-		(SELECT count(DISTINCT (agent_id, path)) FROM reveal_matches WHERE confirmed > 0)`).
+		(SELECT count(DISTINCT agent_id) FROM `+scans+` x WHERE finished_at IS NULL AND dispatched_at > now() - interval '1 hour'),
+		(SELECT count(DISTINCT (agent_id, path)) FROM `+matches+` x),
+		(SELECT count(DISTINCT (agent_id, path)) FROM `+matches+` x WHERE confirmed > 0)`, scope).
 		Scan(&out.EndpointsWithConfirmed, &out.EndpointsWithUnconfirmed, &out.EndpointsScanned, &out.EndpointsRunning, &out.FilesMatched, &out.ConfirmedFiles)
 	if err != nil {
 		return out, fmt.Errorf("reveal summary: %w", err)
 	}
-	rows, err := s.pool.Query(ctx, `SELECT pattern_id, count(DISTINCT (agent_id, path)) FROM reveal_matches WHERE confirmed > 0 GROUP BY pattern_id`)
+	rows, err := s.pool.Query(ctx, `SELECT pattern_id, count(DISTINCT (agent_id, path)) FROM `+matches+` x WHERE confirmed > 0 GROUP BY pattern_id`, scope)
 	if err == nil {
 		for rows.Next() {
 			var k string
@@ -381,7 +385,7 @@ func (s *Store) RevealSummary(ctx context.Context) (RevealSummary, error) {
 		}
 		rows.Close()
 	}
-	rows, err = s.pool.Query(ctx, `SELECT coalesce(a.hostname, m.agent_id), count(DISTINCT m.path) FROM reveal_matches m LEFT JOIN agents a ON a.agent_id = m.agent_id WHERE m.confirmed > 0 GROUP BY 1 ORDER BY 2 DESC LIMIT 12`)
+	rows, err = s.pool.Query(ctx, `SELECT coalesce(a.hostname, m.agent_id), count(DISTINCT m.path) FROM `+matches+` m LEFT JOIN agents a ON a.agent_id = m.agent_id WHERE m.confirmed > 0 GROUP BY 1 ORDER BY 2 DESC LIMIT 12`, scope)
 	if err == nil {
 		for rows.Next() {
 			var k string
@@ -393,6 +397,17 @@ func (s *Store) RevealSummary(ctx context.Context) (RevealSummary, error) {
 		rows.Close()
 	}
 	return out, nil
+}
+
+// PurgeOrphanedRevealMatches drops the findings of endpoints that are gone.
+// reveal_matches has no reference to agents, so removing a retired endpoint
+// left its findings, snippets included, counted and listed for good.
+func (s *Store) PurgeOrphanedRevealMatches(ctx context.Context) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM reveal_matches m WHERE NOT EXISTS (SELECT 1 FROM agents a WHERE a.agent_id = m.agent_id)`)
+	if err != nil {
+		return 0, fmt.Errorf("purge reveal findings of deleted endpoints: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 // PurgeQuickSearches drops ad-hoc searches older than a day, with their

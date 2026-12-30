@@ -112,10 +112,10 @@ ON CONFLICT DO NOTHING`
 // PruneNotifications drops anything older than the cutoff. A notification
 // nobody acted on three months ago is not going to be acted on now, and an
 // unbounded tray becomes something people stop opening.
-func (s *Store) PruneNotifications(ctx context.Context, olderThan time.Duration) error {
-	const q = `DELETE FROM notifications WHERE created_at < now() - $1::interval`
-	if _, err := s.pool.Exec(ctx, q, olderThan); err != nil {
-		return fmt.Errorf("prune notifications: %w", err)
+func (s *Store) PruneNotifications(ctx context.Context, before time.Time) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM notifications WHERE created_at < $1`, before)
+	if err != nil {
+		return 0, fmt.Errorf("prune notifications: %w", err)
 	}
-	return nil
+	return tag.RowsAffected(), nil
 }

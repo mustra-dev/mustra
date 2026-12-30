@@ -7,11 +7,16 @@ import (
 
 // How long finished records are kept. Replacement jobs and installs are
 // evidence of who did what to which machine, so they outlast a year's audit;
-// a device a survey keeps missing is only clutter after a month.
+// a device a survey keeps missing is only clutter after a month. A patch's
+// first sighting decides when a policy may install it, so it is kept long
+// after the last endpoint reported it: one switched off for a season still
+// counts from the original date.
 const (
 	deviceReplacementKeep    = 400 * 24 * time.Hour
 	provisioningInstallKeep  = 400 * 24 * time.Hour
 	networkSurveyDevicesKeep = 30 * 24 * time.Hour
+	notificationsKeep        = 90 * 24 * time.Hour
+	patchObservationsKeep    = 400 * 24 * time.Hour
 )
 
 // recordPruneLoop applies those limits every hour.
@@ -37,6 +42,8 @@ func (s *Server) pruneRecords(ctx context.Context, now time.Time) {
 		{"device replacement jobs", s.store.PruneDeviceReplacements, deviceReplacementKeep},
 		{"provisioning installs", s.store.PruneProvisioningInstalls, provisioningInstallKeep},
 		{"network survey devices", s.store.PruneNetworkSurveyDevices, networkSurveyDevicesKeep},
+		{"notifications", s.store.PruneNotifications, notificationsKeep},
+		{"patch sightings", s.store.PurgePatchObservations, patchObservationsKeep},
 	} {
 		if n, err := p.prune(ctx, now.Add(-p.keep)); err != nil {
 			s.logger.Warn("pruning old records failed", "what", p.what, "error", err)

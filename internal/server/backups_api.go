@@ -368,7 +368,13 @@ func (s *Server) checkBackups(ctx context.Context) {
 	}
 	// Backup systems' items alert too, except a PBS group for a Proxmox
 	// guest, which the guest's own row already covers.
-	systems, _ := s.backupSystems(ctx, list)
+	systems, err := s.backupSystems(ctx, list)
+	if err != nil {
+		// Their open alerts would look like those of deleted items, be
+		// cleared, and fire again at the next check.
+		s.logger.Warn("checking backups failed", "error", err)
+		return
+	}
 	for _, sys := range systems {
 		if sys.Error != "" && sys.OKAt == nil {
 			continue // never read: nothing to judge

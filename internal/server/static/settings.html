@@ -2597,7 +2597,7 @@ async function loadAll() {
   roleSetList.setItems((rolesData.content_sets || []).map(c => ({ value: c.id, label: c.name, hint: c.description || "" })));
   fetch("/api/groups").then(r => r.ok ? r.json() : { groups: [] }).then(d => {
     computerGroups = d.groups || [];
-    roleGroupList.setItems(computerGroups.map(g => ({ value: g.id, label: g.name, hint: g.description || "" })));
+    showRoleGroups();
   }).catch(() => {});
   renderPermChecks();
   renderUsers();
@@ -2748,6 +2748,20 @@ const roleGroupList = mountChecklist(document.getElementById("role-groups"), {
   label: "Management rights", searchPlaceholder: "Search computer groups", noneText: "the whole fleet",
   emptyHTML: 'No computer groups yet, so this role covers the whole fleet. <a href="/groups">Create a group</a>.',
 });
+// The groups the role being edited names. One deleted since, or not loaded,
+// stays listed and ticked: left out, saving anything else could empty the
+// list, and a role without groups covers the whole fleet.
+let roleGroupIDs = [];
+function showRoleGroups() {
+  const gone = roleGroupIDs.filter(id => !computerGroups.some(g => g.id === id));
+  roleGroupList.setItems([...gone.map(id => ({ value: id, label: "Deleted group", hint: id + ": covers no endpoint" })),
+    ...computerGroups.map(g => ({ value: g.id, label: g.name, hint: g.description || "" }))]);
+}
+function setRoleGroups(ids) {
+  roleGroupIDs = ids;
+  showRoleGroups();
+  roleGroupList.setValues(ids);
+}
 const roleSetList = mountChecklist(document.getElementById("role-content-sets"), {
   label: "Content sets", searchPlaceholder: "Search content sets", noneText: "all content",
   emptyHTML: 'No content sets yet, so this role may use all content. <a href="/access#content">Create one</a>.',
@@ -2982,7 +2996,7 @@ function duplicateRole(id) {
   document.getElementById("role-description").value =
     r.description || `Copied from the builtin ${r.name} role.`;
   rolePermList.setValues(r.permissions || []);
-  roleGroupList.setValues(r.computer_group_ids || []);
+  setRoleGroups(r.computer_group_ids || []);
   roleSetList.setValues(roleContentSets[r.id] || []);
   // Create mode, not edit mode: this is a new role that happens to start
   // with somebody else's permissions.
@@ -3007,7 +3021,7 @@ function editRole(id) {
   // The scope has to load with the permissions: saving sends all three, so
   // an editor that showed only permissions cleared the role's management
   // rights and content sets on every save.
-  roleGroupList.setValues(r.computer_group_ids || []);
+  setRoleGroups(r.computer_group_ids || []);
   roleSetList.setValues(roleContentSets[id] || []);
   document.getElementById("role-add").textContent = "Save changes";
   document.getElementById("role-cancel").hidden = false;
@@ -3020,7 +3034,7 @@ function resetRoleEditor() {
   document.getElementById("role-name").value = "";
   document.getElementById("role-description").value = "";
   rolePermList.setValues([]);
-  roleGroupList.setValues([]);
+  setRoleGroups([]);
   roleSetList.setValues([]);
   document.getElementById("role-add").textContent = "Create role";
   document.getElementById("role-cancel").hidden = true;

@@ -773,7 +773,8 @@ ALTER TABLE patch_job_runs ADD COLUMN IF NOT EXISTS notified_at TIMESTAMPTZ;
 -- job cross-references each agent's cached installed_apps sensor snapshot
 -- against OSV.dev (osv.dev — free, keyless, no data source to "obtain",
 -- see docs/ARCHITECTURE.md's Risk section for why). One row per
--- (agent, package, vulnerability) match currently known; the whole set for
+-- (agent, package, version, vulnerability) match currently known (the key
+-- gains the version and ecosystem further down); the whole set for
 -- a scanned agent is replaced on every scan, so a fixed package's row just
 -- stops existing rather than needing a "resolved" flag.
 CREATE TABLE IF NOT EXISTS agent_vulnerabilities (
@@ -908,6 +909,8 @@ CREATE TABLE IF NOT EXISTS export_configs (
 -- The rows already sent close behind the cursor, so one that commits late
 -- is still exported, and only once.
 ALTER TABLE export_configs ADD COLUMN IF NOT EXISTS cursor_seen TEXT[] NOT NULL DEFAULT '{}';
+-- The runs sent before they had ended, by ID, with the status that was sent.
+ALTER TABLE export_configs ADD COLUMN IF NOT EXISTS open_runs JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 -- One detected difference between consecutive snapshots of a watched file.
 -- Detection happens on the server rather than the endpoint on purpose: an
@@ -2023,6 +2026,16 @@ CREATE TABLE IF NOT EXISTS dashboard_alerts (
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- last_state without the errors: what the last answer was, which decides
+-- whether a change is announced.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'dashboard_alerts'::regclass
+                   AND attname = 'settled_state' AND NOT attisdropped) THEN
+        ALTER TABLE dashboard_alerts ADD COLUMN settled_state TEXT NOT NULL DEFAULT '';
+        UPDATE dashboard_alerts SET settled_state = last_state WHERE last_state <> 'error';
+    END IF;
+END $$;
 
 -- Integrity Monitor management objects (0.59.0). A watchlist is a named
 -- set of paths (and, on Windows, registry keys); a monitor applies one to
@@ -4147,6 +4160,19 @@ CREATE INDEX IF NOT EXISTS idx_image_vuln_alerts_last_seen ON image_vuln_alerts 
 ALTER TABLE agent_vulnerabilities ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT '';
 ALTER TABLE agent_vulnerabilities ADD COLUMN IF NOT EXISTS ecosystem TEXT NOT NULL DEFAULT '';
 ALTER TABLE agent_vulnerabilities ADD COLUMN IF NOT EXISTS fixed_version TEXT NOT NULL DEFAULT '';
+-- The key was (agent, package, vulnerability), so of two vulnerable versions
+-- of one library on an endpoint only one was recorded. The version is an
+-- agent's own text: it is cut to what fits an index entry, or one overlong
+-- value would keep the server from starting.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_vulnerabilities'::regclass
+               AND contype = 'p' AND array_length(conkey, 1) = 3) THEN
+        UPDATE agent_vulnerabilities SET package_version = left(package_version, 256) WHERE length(package_version) > 256;
+        ALTER TABLE agent_vulnerabilities DROP CONSTRAINT agent_vulnerabilities_pkey;
+        ALTER TABLE agent_vulnerabilities ADD PRIMARY KEY (agent_id, package_name, vuln_id, package_version, ecosystem);
+    END IF;
+END $$;
 -- Forensic evidence pulled off an endpoint (internal/server/evidence_api.go).
 -- The record outlives the file: deleting or expiring evidence removes the
 -- bytes and keeps who asked, why, what arrived with what hash, and every

@@ -317,15 +317,24 @@ func (s *Server) renderSection(ctx context.Context, sec reportSection) renderedS
 	return out
 }
 
-// defaultReportColumns is what a table shows when a section picks nothing:
-// the first few columns alphabetically, except where that would hide what the
-// source is for. For findings it would be agent_id and epss, with no severity.
+// sourceColumns is what a table of a source shows when nobody picked columns.
+// The first few alphabetically hide what a source is for: compliance without
+// the check or its state, findings without a severity.
+var sourceColumns = map[exportSource][]string{
+	sourceEndpoints:   {"hostname", "os", "platform_version", "site", "agent_version", "last_seen"},
+	sourceFindings:    {"hostname", "vuln_id", "package", "severity", "kev", "epss"},
+	sourceCompliance:  {"hostname", "title", "severity", "state", "detail", "checked_at"},
+	sourceEnforce:     {"hostname", "setting", "severity", "state", "detail", "checked_at"},
+	sourcePatches:     {"hostname", "patch", "installed", "available", "severity", "collected_at"},
+	sourceDeployments: {"what", "target", "devices", "status", "started_at", "by"},
+	sourcePlaybooks:   {"playbook", "target", "endpoints", "status", "started_at", "by"},
+	sourceComponents:  {"name", "version", "ecosystem", "license", "endpoints", "vulnerabilities"},
+}
+
+// defaultReportColumns is what a table shows when a section picks nothing.
 func defaultReportColumns(source string, rows []map[string]any) []string {
-	if source == string(sourceFindings) {
-		return []string{"hostname", "vuln_id", "package", "severity", "kev", "epss"}
-	}
-	if source == string(sourceComponents) {
-		return []string{"name", "version", "ecosystem", "license", "endpoints", "vulnerabilities"}
+	if cols := sourceColumns[exportSource(source)]; cols != nil {
+		return cols
 	}
 	cols := columnsOf(rows)
 	if len(cols) > 6 {

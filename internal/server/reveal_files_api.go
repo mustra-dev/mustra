@@ -272,7 +272,7 @@ func (s *Server) startRevealFile(ctx context.Context, who, agentID string, req r
 		f.FileID = idgen.New("rq-")
 	}
 	if req.Action == "notify" {
-		n := proto.EndUserNotification{ID: f.ID, Kind: "notice", Title: strings.TrimSpace(req.Title), Body: strings.TrimSpace(req.Message)}
+		n := proto.EndUserNotification{ID: f.ID, Kind: "notice", Title: withoutShell(strings.TrimSpace(req.Title)), Body: withoutShell(strings.TrimSpace(req.Message))}
 		if n.Title == "" || len(n.Title) > revealMaxTitle || len(n.Body) > revealMaxMessage {
 			return none, http.StatusBadRequest, fmt.Sprintf("a notification needs a title of at most %d characters, and its message is at most %d", revealMaxTitle, revealMaxMessage)
 		}

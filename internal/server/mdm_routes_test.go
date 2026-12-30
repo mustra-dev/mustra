@@ -60,7 +60,8 @@ func TestMDMRoutePermissions(t *testing.T) {
 	gatedRoutes := map[string]bool{mdmCommandRoute: true, "DELETE /api/mdm/devices/{id}": true,
 		mdmDeclareRoute: true, mdmWithdrawRoute: true, mdmUpdatesRoute: true, mdmUpdatesPreviewRoute: true,
 		mdmPolicyCreateRoute: true, mdmPolicyPreviewRoute: true, mdmPolicyUpdateRoute: true, mdmPolicyDeleteRoute: true,
-		"POST /api/mdm/commands": true, "POST /api/mdm/devices/{id}/renew-identity": true}
+		"POST /api/mdm/commands": true, "POST /api/mdm/devices/{id}/renew-identity": true,
+		"POST /api/mdm/devices/{id}/commands/{command}/cancel": true}
 	seen := map[string]bool{}
 	for _, e := range s.routeLog.entries {
 		perm, ok := want[e.Pattern]

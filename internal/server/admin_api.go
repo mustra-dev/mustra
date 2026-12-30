@@ -570,6 +570,9 @@ func (s *Server) handleCreateRole(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
+	if !s.requireKnownContentSets(w, r, req.ContentSetIDs) {
+		return
+	}
 	if !s.auditIdentity(w, r, "roles.create", req.Name, map[string]any{"permissions": req.Permissions,
 		"computer_group_ids": req.ComputerGroupIDs, "content_set_ids": req.ContentSetIDs}) {
 		return
@@ -620,6 +623,9 @@ func (s *Server) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.checkGrantable(r.Context(), req.Permissions, req.ComputerGroupIDs, req.ContentSetIDs); err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	if !s.requireKnownContentSets(w, r, req.ContentSetIDs) {
 		return
 	}
 	if !s.auditIdentity(w, r, "roles.update", req.Name, map[string]any{"role_id": id, "permissions": req.Permissions,

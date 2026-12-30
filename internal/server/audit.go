@@ -180,6 +180,10 @@ type syslogSink struct {
 	format  string // "rfc5424" | "cef" | "json"
 	conn    net.Conn
 
+	// retryAt is when a collector that could not be reached may be tried
+	// again; conn is nil until then.
+	retryAt time.Time
+
 	// dial connects to a collector; nil means dialSyslog. Tests replace it
 	// to act while a dial is in progress.
 	dial func(network, addr string) (net.Conn, error)
@@ -285,13 +289,52 @@ func (k *syslogSink) apply(ch syslogChange) {
 	}
 	k.enabled, k.target, k.format = ch.cfg.Enabled, ch.cfg.Target, ch.cfg.Format
 	k.network, k.addr = ch.network, ch.addr
+	k.retryAt = time.Time{}
+}
+
+// syslogRetryEvery spaces the attempts to reach a collector that is down.
+const syslogRetryEvery = 30 * time.Second
+
+// reconnectSyslog tries a collector that could not be reached again, and sends ev
+// when it answers. It dials apart from the caller: recording an audit event
+// must not wait for a collector.
+func (s *Server) reconnectSyslog(ev auditEvent, detail string) {
+	k := s.syslog
+	k.mu.Lock()
+	if !k.enabled || k.conn != nil || time.Now().Before(k.retryAt) {
+		k.mu.Unlock()
+		return
+	}
+	k.retryAt = time.Now().Add(syslogRetryEvery)
+	network, addr := k.network, k.addr
+	k.mu.Unlock()
+	go func() {
+		c, err := k.dialer()(network, addr)
+		if err != nil {
+			s.logger.Warn("syslog forwarding is still down", "target", addr, "error", err)
+			return
+		}
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		if !k.enabled || k.conn != nil || k.network != network || k.addr != addr {
+			c.Close() // reconfigured meanwhile
+			return
+		}
+		k.conn = c
+		s.logger.Info("syslog forwarding is back", "target", addr)
+		_, _ = c.Write([]byte(syslogLine(k.format, ev, detail) + "\n"))
+	}()
 }
 
 func (s *Server) forwardSyslog(ev auditEvent, detail string) {
 	s.syslog.mu.RLock()
 	enabled, format, conn := s.syslog.enabled, s.syslog.format, s.syslog.conn
 	s.syslog.mu.RUnlock()
-	if !enabled || conn == nil {
+	if !enabled {
+		return
+	}
+	if conn == nil {
+		s.reconnectSyslog(ev, detail)
 		return
 	}
 
@@ -318,6 +361,7 @@ func (s *Server) forwardSyslog(ev auditEvent, detail string) {
 			_, _ = c.Write([]byte(line + "\n"))
 		} else {
 			s.syslog.conn = nil
+			s.syslog.retryAt = time.Now().Add(syslogRetryEvery)
 			s.logger.Warn("syslog forwarding is down", "target", s.syslog.target, "error", derr)
 		}
 	}

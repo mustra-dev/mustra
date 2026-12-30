@@ -74,13 +74,23 @@ type listNotificationsResponse struct {
 	Unread        int                  `json:"unread"`
 }
 
+// notificationListRows is how many of the newest notifications the list holds.
+const notificationListRows = 50
+
 func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request) {
 	u := auth.CurrentUser(r.Context())
 	if u == nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	items, unread, err := s.store.ListNotifications(r.Context(), u.ID, 50)
+	items, _, err := s.store.ListNotifications(r.Context(), u.ID, notificationListRows)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// All of them, like the badge: counted in the list alone, older unread
+	// ones left a badge that nothing in the menu could clear.
+	unread, err := s.store.UnreadNotificationCount(r.Context(), u.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

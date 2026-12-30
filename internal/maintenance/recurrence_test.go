@@ -115,3 +115,18 @@ func TestOpenInEndpointZone(t *testing.T) {
 		t.Errorf("Los Angeles next = %v", next)
 	}
 }
+
+// Standard time is the winter offset in both hemispheres, and in Ireland,
+// whose summer time the time zone database calls the standard one.
+func TestStandardTimeOffset(t *testing.T) {
+	for zone, want := range map[string]int{"Europe/Dublin": 0, "Europe/London": 0, "Australia/Sydney": 10 * 3600,
+		"America/Los_Angeles": -8 * 3600, "Asia/Tokyo": 9 * 3600} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, got := time.Now().In(StandardTime(loc)).Zone(); got != want {
+			t.Errorf("%s: offset %d, want %d", zone, got, want)
+		}
+	}
+}

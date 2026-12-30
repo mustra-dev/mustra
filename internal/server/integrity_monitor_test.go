@@ -102,3 +102,27 @@ func TestSeededWindowsTaskLabelScope(t *testing.T) {
 		t.Error("an added task file is not a rewrite; it must stay unexpected")
 	}
 }
+
+// A window past midnight belongs to the day it opened, as a maintenance
+// window does: Friday 22:00-06:00 covers Saturday 02:00, not Friday 02:00.
+func TestLabelWindowPastMidnightKeepsItsDay(t *testing.T) {
+	s := &Server{}
+	l := compiledLabel{IntegrityLabel: store.IntegrityLabel{Name: "x"}, crit: labelCriteria{Weekdays: []int{5}, Start: "22:00", End: "06:00"}}
+	saturday := compiledLabel{IntegrityLabel: store.IntegrityLabel{Name: "y"}, crit: labelCriteria{Weekdays: []int{6}, Start: "22:00", End: "06:00"}}
+	for _, c := range []struct {
+		label compiledLabel
+		at    time.Time
+		want  bool
+	}{
+		{l, time.Date(2026, 9, 18, 23, 0, 0, 0, time.UTC), true}, // Friday
+		{l, time.Date(2026, 9, 19, 2, 0, 0, 0, time.UTC), true},  // Saturday
+		{l, time.Date(2026, 9, 18, 2, 0, 0, 0, time.UTC), false}, // Friday
+		{l, time.Date(2026, 9, 19, 6, 0, 0, 0, time.UTC), false},
+		{l, time.Date(2026, 9, 19, 23, 0, 0, 0, time.UTC), false},
+		{saturday, time.Date(2026, 9, 20, 2, 0, 0, 0, time.UTC), true}, // Saturday's, on Sunday
+	} {
+		if got := s.labelMatches(nil, c.label, "a", "/x", "added", c.at); got != c.want {
+			t.Errorf("%s: %v, want %v", c.at.Format("Mon 15:04"), got, c.want)
+		}
+	}
+}

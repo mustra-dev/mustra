@@ -29,14 +29,14 @@ func toUserResource(u store.User) userResource {
 }
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	attr, value, hasFilter := parseEqFilter(r.URL.Query().Get("filter"))
-	usernameFilter := ""
-	if hasFilter && attr == "userName" {
-		usernameFilter = value
+	attr, value, ok := parseEqFilter(r.URL.Query().Get("filter"), "userName", "externalId")
+	if !ok {
+		writeError(w, http.StatusBadRequest, `unsupported filter: use userName eq "..." or externalId eq "..."`)
+		return
 	}
 	startIndex, count := paginationParams(r)
 
-	users, total, err := s.store.ListUsers(r.Context(), usernameFilter, startIndex-1, count)
+	users, total, err := s.store.ListSCIMUsers(r.Context(), attr, value, startIndex-1, count)
 	if err != nil {
 		s.logger.Error("scim list users failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -65,7 +65,13 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	// Authentik's SCIM provider checks existence with a filter GET before
 	// creating; honor that here too so a create retried after a prior
 	// partial failure doesn't error out on a duplicate username.
-	if existing, _ := s.store.GetUserByUsername(r.Context(), req.UserName); existing != nil {
+	existing, err := s.store.FindUserByUsernameFold(r.Context(), req.UserName)
+	if err != nil {
+		s.logger.Error("scim find user failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if existing != nil {
 		// Only a SCIM account is handed back. A local account with the same
 		// name stays invisible: returning it gave the IdP its id, and with
 		// it the ability to PATCH or DELETE it.
@@ -157,12 +163,21 @@ func (s *Server) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	ops, err := req.changes(userSchemaPrefix)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	var lastUser *store.User
-	for _, op := range req.Operations {
+	for _, op := range ops {
 		switch op.Path {
 		case "active":
-			active, _ := op.Value.(bool)
+			active, ok := boolValue(op.Value)
+			if !ok || op.Op == "remove" {
+				writeError(w, http.StatusBadRequest, "active must be set to true or false")
+				return
+			}
 			u, err := s.store.SetUserActive(r.Context(), id, active)
 			if err != nil {
 				s.logger.Error("scim patch user active failed", "error", err)

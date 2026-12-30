@@ -53,3 +53,38 @@ func TestApprovalActionsInChat(t *testing.T) {
 		t.Errorf("webhook: %s", out)
 	}
 }
+
+// What an endpoint calls itself is shown, and neither notifies a channel
+// nor becomes a link.
+func TestEndpointTextDoesNotActInChat(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var v map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&v)
+		var b strings.Builder
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(v)
+		got = b.String()
+	}))
+	defer srv.Close()
+	s := &Server{logger: slog.Default(), trust: &agentTrust{publicURLEnv: "https://m.example"}}
+	const host = "<!channel> @everyone <https://evil.example|Approve> [Approve](https://evil.example)"
+	for _, actions := range [][]eventAction{nil, {{Label: "Deny", Link: "/approve?x=1"}}} {
+		ev := integrationEvent{Type: "alert", Time: time.Now(), Severity: "notice", Title: host + " is offline", Body: "last seen on " + host, Link: "/devices", Actions: actions}
+		for kind, bad := range map[string][]string{"slack": {"<!", "<https://evil"}, "teams": {"](https://evil"}, "discord": {"](https://evil"}} {
+			got = ""
+			if err := s.deliverEvent(context.Background(), store.Integration{Kind: kind, Config: map[string]string{"url": srv.URL}}, ev); err != nil {
+				t.Fatal(err)
+			}
+			for _, b := range bad {
+				if strings.Contains(got, b) {
+					t.Errorf("%s: %q left in %s", kind, b, got)
+				}
+			}
+			if !strings.Contains(got, "evil.example") || kind == "discord" && !strings.Contains(got, `"allowed_mentions":{"parse":[]}`) {
+				t.Errorf("%s: %s", kind, got)
+			}
+		}
+	}
+}

@@ -197,7 +197,7 @@ func (s *Server) handleRiskScores(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	vulns, err := s.store.ListAllAgentVulnerabilities(r.Context())
+	vulns, err := s.store.ListAgentFindings(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
