@@ -30,6 +30,18 @@ rather than a page that can drift from it.
 - **Alpine endpoints restart** after deployments and patching and from Self Service. Needs agent 1.31.0.
 - **A small clock correction is not taken for the restart that a deployment waits for.** Needs agent 1.31.0.
 - **Numeric package parameters refuse `NaN` and infinity,** and a value that contains `$(name)` stays as it was typed.
+- **A restored server does not repeat work that was done since the backup.** One-time schedules ran again, and commands to
+  Macs, queued deployments, armed installs and rollouts went on from where the backup had them. That work is now stopped,
+  and a notification says what to start again.
+- **A backup or restore that fails says why,** for example that the disk is full, and that nothing was changed. The API
+  answers 503 or 507 instead of 500.
+- **Windows installs can enroll at the first sign-in.** The command was longer than Windows Setup accepts. A computer name
+  of digits only, which Windows refuses, is now refused when the install is armed.
+- **Debian installs from an https mirror use https.**
+- **An empty file can be collected as evidence,** and a stored file whose size has changed is recorded as an integrity
+  failure when it is downloaded.
+- **Triage bundles keep the newest part of a large journal** and say what was cut. Needs agent 1.31.0.
+- **Files under `/proc` are collected with their contents.** They arrived empty. Needs agent 1.31.0.
 
 ## 1.40.0 — 2026-12-30
 
