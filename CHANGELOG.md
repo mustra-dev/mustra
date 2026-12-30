@@ -4,6 +4,45 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.39.0 — 2026-12-30
+
+Server 1.39.0 and agents 1.29.0. Update the server first; older agents keep working. No new tables or columns.
+
+### Fixed
+- **Killing a process and quarantining an endpoint work at once,** even while a package command is running there. The
+  console said that the endpoint did not respond, and the action still happened later. A package command sent during a
+  managed deployment is refused right away instead of running late. Needs agent 1.29.0.
+- **Agent results keep arriving after the message broker refuses some of them.** Refused messages piled up until later
+  results were lost. Needs agent 1.29.0.
+- **A command's answer that is too large for the broker is shortened** instead of showing as "no response". Needs agent
+  1.29.0.
+- **A slow live question, such as a search for patches, no longer holds up the others** to the same endpoint. Needs agent
+  1.29.0.
+- **Debian and Ubuntu packages that were removed but not purged are not listed as installed.** They also counted in
+  software detection and vulnerabilities. Needs agent 1.29.0.
+- **An agent update whose updater never started is not taken for one that did,** and one that failed while it was prepared
+  can be tried again at once. Needs agent 1.29.0.
+- **Collected evidence is kept when the agent restarts during its upload,** and a managed deployment continues after a
+  restart that emptied the temporary directory. Needs agent 1.29.0.
+- **YARA scans of a folder in `/dev` or `/run` that you name, such as `/dev/shm`, include its subfolders.** Needs agent
+  1.29.0.
+- **Recorded network events name the right process** when a process ID has been used again, and process starts missed under
+  heavy load on Linux are reported as a gap. Needs agent 1.29.0.
+- **No false new vulnerabilities after a server restart.** The first scan did not wait for Debian's security tracker, so
+  findings that Debian had fixed or dismissed were open again, and could be announced. When the tracker cannot be reached,
+  its earlier verdicts are kept and the download is tried every hour.
+- **Findings in software libraries stay when a scan cannot read the list of libraries.** They disappeared until the next
+  scan.
+- **Backups and restores finish when you close the page** or a proxy stops waiting. A second restore is refused while one
+  is running (409).
+- **An email that was sent is not reported as failed** when the mail server hangs up right after taking it. Long lists of
+  recipients are folded, as mail servers require.
+- **A refused save of the agent settings stores nothing.** Some of its fields took effect at the next restart.
+- **"Delete retired endpoints after" takes at most 36,500 days.** A very large number deleted them almost at once.
+- **AI clients are told what is unknown.** `list_vulnerabilities` names endpoints whose packages were not looked up,
+  `list_pending_updates` counts those that never checked and refuses an unknown endpoint, and `list_packages` shows the
+  platforms and parameters of published versions and marks disabled packages.
+
 ## 1.38.0 — 2026-12-30
 
 Server 1.38.0 and agents 1.28.0. Update the server first; older agents keep working. No new tables or columns. Most of

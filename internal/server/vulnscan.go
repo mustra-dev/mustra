@@ -331,7 +331,8 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 	}
 	sbomRows, err := s.store.ListSBOMForVulnScan(ctx)
 	if err != nil {
-		s.logger.Warn("listing SBOM components for the vuln scan failed", "error", err)
+		// Going on would save every endpoint as having no such findings.
+		return fmt.Errorf("list SBOM components: %w", err)
 	}
 	sbomAgents := 0
 	// Every endpoint that has reported an SBOM is rescanned, matches or
