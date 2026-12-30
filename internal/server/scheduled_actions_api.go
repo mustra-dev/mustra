@@ -46,11 +46,45 @@ func (s *Server) handleListScheduledActions(w http.ResponseWriter, r *http.Reque
 	writeJSONResponse(w, listScheduledActionsResponse{Schedules: acts})
 }
 
+// saveScheduledActionRequest is the body of POST /api/schedules and PUT
+// /api/schedules/{id}.
+type saveScheduledActionRequest struct {
+	store.ScheduledAction
+	// Enabled left out of an update stays as it is. A new schedule is then
+	// on if it names endpoints or computer groups; one that does not, and
+	// so may run on the whole fleet, is saved switched off.
+	Enabled *bool `json:"enabled"`
+}
+
 func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Request) {
-	var body store.ScheduledAction
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	var req saveScheduledActionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
+	}
+	body := req.ScheduledAction
+	id := r.PathValue("id")
+	if id == "" {
+		id = body.ID
+	}
+	now, err := s.store.GetScheduledAction(r.Context(), id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// An update that says nothing about targets keeps them: none means the
+	// whole fleet.
+	if now != nil && body.AgentIDs == nil && body.GroupIDs == nil && body.TargetOS == "" && body.TargetSite == "" && body.TargetAgent == "" {
+		body.AgentIDs, body.GroupIDs = now.AgentIDs, now.GroupIDs
+		body.TargetOS, body.TargetSite, body.TargetAgent = now.TargetOS, now.TargetSite, now.TargetAgent
+	}
+	switch {
+	case req.Enabled != nil:
+		body.Enabled = *req.Enabled
+	case now != nil:
+		body.Enabled = now.Enabled
+	default:
+		body.Enabled = body.TargetAgent != "" || len(cleanIDs(body.AgentIDs))+len(cleanIDs(body.GroupIDs)) > 0
 	}
 	body.Name = strings.TrimSpace(body.Name)
 	if body.Name == "" {

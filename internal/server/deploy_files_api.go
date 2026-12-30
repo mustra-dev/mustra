@@ -95,7 +95,7 @@ func (s *Server) handleImportDeployFile(w http.ResponseWriter, r *http.Request) 
 	client := guardedHTTPClient(allowed, 30*time.Minute)
 	response, e := client.Do(req)
 	if e != nil {
-		s.logger.Warn("package import failed", "host", host, "error", e)
+		s.logger.Warn("package import failed", "host", host, "error", hostOnlyError(e))
 		http.Error(w, "download failed; verify source URL and access", 502)
 		return
 	}

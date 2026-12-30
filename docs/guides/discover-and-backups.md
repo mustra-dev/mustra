@@ -39,6 +39,6 @@ You can **Label** and **Ignore** a device only a survey found, and a new one rai
 **Backup Status** shows whether each virtual machine, container and server has a recent, verified backup.
 
 - **Proxmox VE**: install the mustra agent on each Proxmox node. It reads every guest's newest backup and whether a backup job covers it.
-- **Proxmox Backup Server** and **Rubrik Security Cloud**: under **Connect a backup system**, enter the address and a read-only API token or service account, and choose **Connect**. They are read every 15 minutes; **Read now** reads them immediately.
+- **Proxmox Backup Server** and **Rubrik Security Cloud**: under **Connect a backup system**, enter the address and a read-only API token or service account, and choose **Connect**. They are read every 15 minutes; **Read now** reads them immediately. For Proxmox Backup Server, every namespace the token may see is read, and its name is shown after the datastore.
 
 Each guest or server is rated **ok**, **overdue** (no backup in the last 36 hours, by default), **never** backed up, or **not covered** by any job. Overdue and never raise a Guide item, once per episode. Change the threshold under the page's settings and choose **Save**.

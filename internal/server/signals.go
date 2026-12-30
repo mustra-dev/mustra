@@ -144,8 +144,14 @@ type saveSignalResponse struct {
 }
 
 func (s *Server) handleSaveSignal(w http.ResponseWriter, r *http.Request) {
-	// A new signal is on unless the body says otherwise.
-	in := store.Signal{Enabled: r.PathValue("id") == ""}
+	// A body without "enabled" does not switch it off: a new one is on, an
+	// existing one stays as it is.
+	enabled, err := enabledLeftOut(r, s.store.GetSignal, func(x *store.Signal) bool { return x.Enabled })
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	in := store.Signal{Enabled: enabled}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
 		http.Error(w, "invalid signal", 400)
 		return

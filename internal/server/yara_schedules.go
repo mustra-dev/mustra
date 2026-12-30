@@ -85,7 +85,14 @@ func (s *Server) checkYaraSchedule(ctx context.Context, y *store.YaraSchedule) e
 }
 
 func (s *Server) handleSaveYaraSchedule(w http.ResponseWriter, r *http.Request) {
-	var y store.YaraSchedule
+	// A body without "enabled" does not switch it off: a new one is on, an
+	// existing one stays as it is.
+	enabled, err := enabledLeftOut(r, s.store.GetYaraSchedule, func(x *store.YaraSchedule) bool { return x.Enabled })
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	y := store.YaraSchedule{Enabled: enabled}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&y); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
@@ -104,7 +111,6 @@ func (s *Server) handleSaveYaraSchedule(w http.ResponseWriter, r *http.Request) 
 	}
 	y.CreatedBy = auth.CurrentUser(r.Context()).Username
 	var out *store.YaraSchedule
-	var err error
 	y.ID = r.PathValue("id")
 	if y.ID != "" && y.Kind == "once" {
 		old, err := s.store.GetYaraSchedule(r.Context(), y.ID)

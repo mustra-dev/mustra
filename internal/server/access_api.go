@@ -248,18 +248,42 @@ func (s *Server) handleListActionGroups(w http.ResponseWriter, r *http.Request) 
 	writeJSONResponse(w, listActionGroupsResponse{ActionGroups: list, CoveredBy: moduleParent, Modules: accessModules, Resolved: counts, TotalEndpoints: total})
 }
 
+// saveActionGroupRequest is the body of POST /api/action-groups.
+type saveActionGroupRequest struct {
+	store.ActionGroup
+	// Enabled holds the module to its groups. Left out, a stored limit
+	// stays as it is and a new one is on.
+	Enabled *bool `json:"enabled"`
+}
+
 func (s *Server) handleSaveActionGroup(w http.ResponseWriter, r *http.Request) {
-	var in store.ActionGroup
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+	var req saveActionGroupRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
+	in := req.ActionGroup
 	if !validModule(in.Module) {
 		http.Error(w, "module must be one of "+strings.Join(accessModules, ", "), http.StatusBadRequest)
 		return
 	}
+	stored, err := s.store.ListActionGroups(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	in.Enabled = true
+	if i := slices.IndexFunc(stored, func(a store.ActionGroup) bool { return a.Module == in.Module }); i >= 0 {
+		in.Enabled = stored[i].Enabled
+		if in.GroupIDs == nil {
+			in.GroupIDs = stored[i].GroupIDs
+		}
+	}
+	if req.Enabled != nil {
+		in.Enabled = *req.Enabled
+	}
 	in.UpdatedBy = auth.CurrentUser(r.Context()).Username
-	in, err := s.store.UpsertActionGroup(r.Context(), in)
+	in, err = s.store.UpsertActionGroup(r.Context(), in)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

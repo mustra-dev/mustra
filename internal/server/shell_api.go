@@ -191,20 +191,26 @@ func (s *Server) handleShellExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	reply, err := s.sendShellCommand(r.Context(), sess.AgentID, proto.ShellRequest{
+	// It runs now whether or not anybody waits for it: a closed page must not
+	// leave the transcript without what the command did.
+	ctx := context.WithoutCancel(r.Context())
+	finish := func(output string, exitCode int) {
+		if err := s.store.FinishShellCommand(ctx, logID, output, exitCode); err != nil {
+			s.logger.Error("recording a shell command's outcome failed", "session", sess.ID, "error", err)
+		}
+	}
+	reply, err := s.sendShellCommand(ctx, sess.AgentID, proto.ShellRequest{
 		SessionID: sess.ID, Command: command, WorkingDir: sess.WorkingDir, TimeoutSec: 60,
 	})
 	if err != nil {
-		_ = s.store.FinishShellCommand(r.Context(), logID, "error: "+err.Error(), -1)
+		finish("error: "+err.Error(), -1)
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
 	reply.ExitCode = shellExitCode(reply)
-	if logID > 0 {
-		_ = s.store.FinishShellCommand(r.Context(), logID, shellLogOutput(reply), reply.ExitCode)
-	}
+	finish(shellLogOutput(reply), reply.ExitCode)
 	if reply.WorkingDir != "" && reply.WorkingDir != sess.WorkingDir {
-		_ = s.store.SetShellWorkingDir(r.Context(), sess.ID, reply.WorkingDir)
+		_ = s.store.SetShellWorkingDir(ctx, sess.ID, reply.WorkingDir)
 	}
 	writeJSONResponse(w, reply)
 }

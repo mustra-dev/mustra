@@ -3148,6 +3148,22 @@ CREATE INDEX IF NOT EXISTS idx_ring_rollouts_status ON ring_rollouts (status, cr
 -- last rollout is halted must not start a second one past the halt.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ring_rollouts_open_source ON ring_rollouts (kind, source_id)
     WHERE status IN ('running', 'halted') AND source_id <> '';
+-- Once: runs of command packages that had already finished when they began
+-- being announced are history too.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'migration.completion_backfill_commands') THEN
+    UPDATE patch_job_runs p SET completion_announced_at = now()
+     WHERE p.completion_announced_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM deploy_jobs d WHERE d.run_id = p.id)
+       AND EXISTS (SELECT 1 FROM agent_actions a WHERE a.run_id = p.id AND a.kind LIKE 'software\_%')
+       AND NOT EXISTS (SELECT 1 FROM ring_rollouts r WHERE r.kind = 'software' AND r.status IN ('running','halted') AND r.params->>'run_id' = p.id)
+       AND NOT EXISTS (SELECT 1 FROM agent_actions a WHERE a.run_id = p.id
+                        AND a.status IN ('pending','started','running','downloading','installing','waiting','pending_restart','verifying'));
+    INSERT INTO settings (key, value, updated_by) VALUES ('migration.completion_backfill_commands', 'done', 'schema')
+    ON CONFLICT (key) DO NOTHING;
+  END IF;
+END $$;
 -- What a software rollout needs to start a later ring and the API must not
 -- show: the endpoints it was authorized for and, for a command package, the
 -- package as it was and its sealed parameter values. Emptied when it ends.

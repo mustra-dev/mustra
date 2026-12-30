@@ -40,7 +40,7 @@ func dummyPasswordHash() string {
 // the OIDC flow.
 func (a *Auth) HandleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
-		redirectLoginError(w, r, "could not parse the login form: "+err.Error())
+		redirectLoginError(w, r, "could not parse the login form: "+err.Error(), "")
 		return
 	}
 	username := r.FormValue("username")
@@ -53,7 +53,7 @@ func (a *Auth) HandleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		if d := loginFloor - time.Since(started); d > 0 {
 			time.Sleep(d)
 		}
-		redirectLoginError(w, r, reason)
+		redirectLoginError(w, r, reason, next)
 	}
 
 	if wait := a.limiter.blocked(ip, username); wait > 0 {
@@ -95,15 +95,25 @@ func (a *Auth) HandleLocalLogin(w http.ResponseWriter, r *http.Request) {
 
 	if err := a.setSessionCookie(r.Context(), w, user.ID); err != nil {
 		a.logger.Error("create session failed", "error", err)
-		redirectLoginError(w, r, "creating the session failed: "+err.Error())
+		redirectLoginError(w, r, "creating the session failed: "+err.Error(), next)
 		return
 	}
 	a.logger.Info("local login succeeded", "username", username)
 	http.Redirect(w, r, next, http.StatusFound)
 }
 
-func redirectLoginError(w http.ResponseWriter, r *http.Request, reason string) {
-	http.Redirect(w, r, "/login?error="+url.QueryEscape(reason), http.StatusFound)
+// redirectLoginError goes back to the sign-in form, which keeps next: a
+// mistyped password must not cost the page somebody was on their way to.
+func redirectLoginError(w http.ResponseWriter, r *http.Request, reason, next string) {
+	http.Redirect(w, r, "/login?error="+url.QueryEscape(reason)+nextParam(next), http.StatusFound)
+}
+
+// nextParam carries next to the sign-in page, checked again on the way.
+func nextParam(next string) string {
+	if next = sanitizeNext(next); next == "/" {
+		return ""
+	}
+	return "&next=" + url.QueryEscape(next)
 }
 
 // HandleLogout clears the session both client- and server-side.

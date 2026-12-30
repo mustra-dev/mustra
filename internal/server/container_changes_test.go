@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -112,5 +113,23 @@ func TestChangesUpToAShortTag(t *testing.T) {
 	got, _, _ := changesFor(proto.ContainerInfo{Image: "app:1.26", NewerTag: "1.27"}, releases)
 	if len(got) != 2 || got[0].Tag != "v1.27.3" || got[1].Tag != "v1.27.0" {
 		t.Errorf("the changes up to 1.27 are %+v", got)
+	}
+}
+
+// A list that was cut read as everything that changed.
+func TestChangesSayWhenTheyAreCut(t *testing.T) {
+	var releases []githubRelease
+	for i := 100; i > 0; i-- {
+		releases = append(releases, githubRelease{Tag: fmt.Sprintf("v2.%d.0", i)})
+	}
+	got, _, note := changesFor(proto.ContainerInfo{Image: "app:2.70.0"}, releases)
+	if len(got) != maxReleasesListed || got[0].Tag != "v2.100.0" || !strings.Contains(note, "20 of 30") {
+		t.Errorf("30 newer releases: %d listed, %q", len(got), note)
+	}
+	if _, _, note = changesFor(proto.ContainerInfo{Image: "app:2.90.0"}, releases); note != "" {
+		t.Errorf("all 10 are listed: %q", note)
+	}
+	if _, _, note = changesFor(proto.ContainerInfo{Image: "app:1.0.0", NewerTag: "2.5.0"}, releases); !strings.Contains(note, "100 newest releases") {
+		t.Errorf("the running version is older than what was read: %q", note)
 	}
 }

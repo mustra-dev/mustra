@@ -188,11 +188,39 @@ func validateRevealRule(rule *store.RevealRule) error {
 	return nil
 }
 
+// saveRevealRuleRequest is the body of POST /api/reveal/rules, which updates
+// the rule whose id it carries.
+type saveRevealRuleRequest struct {
+	store.RevealRule
+	// Enabled left out of an update stays as it is. A new rule is then on if
+	// it names computer groups; one without any looks at every endpoint, and
+	// is saved switched off.
+	Enabled *bool `json:"enabled"`
+}
+
 func (s *Server) handleSaveRevealRule(w http.ResponseWriter, r *http.Request) {
-	var rule store.RevealRule
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&rule); err != nil {
+	var req saveRevealRuleRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		http.Error(w, "invalid rule: "+err.Error(), 400)
 		return
+	}
+	rule := req.RevealRule
+	now, err := s.store.GetRevealRule(r.Context(), rule.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// Left out, the groups stay: none means every endpoint.
+	if now != nil && rule.GroupIDs == nil {
+		rule.GroupIDs = now.GroupIDs
+	}
+	switch {
+	case req.Enabled != nil:
+		rule.Enabled = *req.Enabled
+	case now != nil:
+		rule.Enabled = now.Enabled
+	default:
+		rule.Enabled = len(rule.GroupIDs) > 0
 	}
 	rule.Kind = "rule"
 	if err := validateRevealRule(&rule); err != nil {

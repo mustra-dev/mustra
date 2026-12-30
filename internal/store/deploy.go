@@ -419,10 +419,11 @@ var deployFinalStatuses = []string{"succeeded", "failed", "timed_out", "cancelle
 func (s *Store) UnannouncedRunIDs(ctx context.Context, since time.Time) ([]string, error) {
 	rows, e := s.pool.Query(ctx, `
 SELECT p.id FROM patch_job_runs p
-WHERE p.completion_announced_at IS NULL AND p.started_at >= $1
+WHERE p.completion_announced_at IS NULL AND p.started_at >= $3
   AND NOT EXISTS (SELECT 1 FROM playbook_runs WHERE id = p.id)
   AND (EXISTS (SELECT 1 FROM deploy_jobs WHERE run_id = p.id)
-       OR EXISTS (SELECT 1 FROM agent_actions WHERE run_id = p.id AND kind = 'patch_apply'))`, since)
+       OR EXISTS (SELECT 1 FROM agent_actions WHERE run_id = p.id AND kind = 'patch_apply')
+       OR `+finishedRun+`)`, deployFinalStatuses, actionOpenStatuses, since)
 	if e != nil {
 		return nil, fmt.Errorf("list unannounced runs: %w", e)
 	}
@@ -450,14 +451,15 @@ func (s *Store) ClaimRunCompletion(ctx context.Context, runID string) (*PatchJob
 	var r PatchJobRun
 	e := s.pool.QueryRow(ctx, `
 UPDATE patch_job_runs p SET completion_announced_at = now()
-WHERE p.id = $1 AND p.completion_announced_at IS NULL
-  AND NOT EXISTS (SELECT 1 FROM playbook_runs WHERE id = $1)
-  AND NOT EXISTS (SELECT 1 FROM deploy_jobs WHERE run_id = $1 AND NOT (status = ANY($2)))
-  AND NOT EXISTS (SELECT 1 FROM agent_actions WHERE run_id = $1 AND status = ANY($3))
-  AND (EXISTS (SELECT 1 FROM deploy_jobs WHERE run_id = $1)
-       OR (SELECT count(*) FROM agent_actions WHERE run_id = $1 AND kind = 'patch_apply') >= GREATEST(p.agent_count, 1))
+WHERE p.id = $3 AND p.completion_announced_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM playbook_runs WHERE id = $3)
+  AND NOT EXISTS (SELECT 1 FROM deploy_jobs WHERE run_id = $3 AND NOT (status = ANY($1)))
+  AND NOT EXISTS (SELECT 1 FROM agent_actions WHERE run_id = $3 AND status = ANY($2))
+  AND (EXISTS (SELECT 1 FROM deploy_jobs WHERE run_id = $3)
+       OR (SELECT count(*) FROM agent_actions WHERE run_id = $3 AND kind = 'patch_apply') >= GREATEST(p.agent_count, 1)
+       OR `+finishedRun+`)
 RETURNING p.id, p.schedule_name, p.target_desc, p.agent_count, p.triggered_by, p.started_at`,
-		runID, deployFinalStatuses, actionOpenStatuses).
+		deployFinalStatuses, actionOpenStatuses, runID).
 		Scan(&r.ID, &r.ScheduleName, &r.TargetDesc, &r.AgentCount, &r.TriggeredBy, &r.StartedAt)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return nil, nil, nil
@@ -465,11 +467,12 @@ RETURNING p.id, p.schedule_name, p.target_desc, p.agent_count, p.triggered_by, p
 	if e != nil {
 		return nil, nil, e
 	}
-	counts := map[string]int{}
+	// A deploy job's action has the job's ID: one endpoint, counted once.
+	counts, reported := map[string]int{}, 0
 	rows, e := s.pool.Query(ctx, `
 SELECT status, count(*) FROM (
   SELECT status FROM deploy_jobs WHERE run_id = $1
-  UNION ALL SELECT status FROM agent_actions WHERE run_id = $1
+  UNION ALL SELECT status FROM agent_actions a WHERE run_id = $1 AND NOT EXISTS (SELECT 1 FROM deploy_jobs WHERE id = a.id)
 ) x GROUP BY status`, runID)
 	if e != nil {
 		return &r, counts, e
@@ -482,6 +485,11 @@ SELECT status, count(*) FROM (
 			return &r, counts, e
 		}
 		counts[st] = n
+		reported += n
+	}
+	// Endpoints a halted rollout never got to.
+	if missing := r.AgentCount - reported; missing > 0 {
+		counts["not_sent"] = missing
 	}
 	return &r, counts, rows.Err()
 }

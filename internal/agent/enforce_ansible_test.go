@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -320,6 +321,18 @@ func TestCappedBuffer(t *testing.T) {
 	}
 	if n, _ := b.Write([]byte("defgh")); n != 5 || b.String() != "abcde" || !b.overflow {
 		t.Fatalf("got %q overflow=%v", b.String(), b.overflow)
+	}
+}
+
+// A command's output reaches the buffer through io.Copy, which uses a
+// ReadFrom when there is one.
+func TestCappedBufferHoldsForCopiedOutput(t *testing.T) {
+	b := &cappedBuffer{max: 5}
+	if _, err := io.Copy(b, struct{ io.Reader }{strings.NewReader("hello world")}); err != nil {
+		t.Fatal(err)
+	}
+	if !b.overflow || b.String() != "hello" {
+		t.Errorf("overflow %v, kept %q", b.overflow, b.String())
 	}
 }
 

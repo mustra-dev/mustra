@@ -45,7 +45,8 @@ const (
 	saasMaxGroups        = 200
 )
 
-// saasSettings is GET/PUT /api/saas/settings's configuration.
+// saasSettings is GET/PUT /api/saas/settings's configuration. A field left
+// out of a PUT keeps its current value.
 type saasSettings struct {
 	// Enabled turns monitoring on for every endpoint whose browser has the
 	// extension, or those in GroupIDs.
@@ -466,7 +467,15 @@ func (s *Server) handleGetSaaSSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePutSaaSSettings(w http.ResponseWriter, r *http.Request) {
-	var t saasSettings
+	// What a body leaves out stays as it is: saving one setting must not
+	// switch monitoring off, or shorten the retention and delete what was
+	// measured.
+	cur, err := s.readSaaSSettings(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	t := saasSettings{Enabled: cur.Enabled, RetentionDays: cur.RetentionDays, ExtensionID: cur.ExtensionID}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&t); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
@@ -483,14 +492,7 @@ func (s *Server) handlePutSaaSSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "extension_id must be a 32-letter extension ID (letters a to p)", http.StatusBadRequest)
 		return
 	}
-	// A client from before score alerts existed does not send them, and
-	// must not switch them off by saving something else.
-	cur, err := s.readSaaSSettings(r.Context())
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	// The same for the groups, where forgetting them would measure everyone.
+	// Forgetting the groups would measure everyone.
 	if t.GroupIDs == nil {
 		t.GroupIDs = cur.GroupIDs
 	}

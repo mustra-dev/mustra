@@ -523,10 +523,20 @@ func (s *Server) handleListRoles(w http.ResponseWriter, r *http.Request) {
 	// Content sets ride along so the roles editor can offer them without a
 	// second round trip, and so a role's current sets are visible where
 	// they are edited rather than somewhere else.
-	sets, _ := s.store.ListContentSets(r.Context())
+	// Never left out when they cannot be read: the editor would show a
+	// limited role as unlimited, and save it that way.
+	sets, err := s.store.ListContentSets(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	byRole := map[string][]string{}
 	for i := range roles {
-		ids, _ := s.store.RoleContentSetIDs(r.Context(), roles[i].ID)
+		ids, err := s.store.RoleContentSetIDs(r.Context(), roles[i].ID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		byRole[roles[i].ID] = ids
 	}
 	writeJSONResponse(w, listRolesResponse{Roles: roles, AvailablePermissions: auth.AllPermissions,
@@ -610,6 +620,20 @@ func (s *Server) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
 		http.Error(w, "name is required", http.StatusBadRequest)
 		return
+	}
+	// Left out is not emptied: no groups means the whole fleet, and no
+	// content sets means all content.
+	if req.Permissions == nil {
+		req.Permissions = existing.Permissions
+	}
+	if req.ComputerGroupIDs == nil {
+		req.ComputerGroupIDs = existing.ComputerGroupIDs
+	}
+	if req.ContentSetIDs == nil {
+		if req.ContentSetIDs, err = s.store.RoleContentSetIDs(r.Context(), id); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	if !validPermissions(req.Permissions) {
 		http.Error(w, "unknown permission key — see available_permissions on GET /api/admin/roles", http.StatusBadRequest)

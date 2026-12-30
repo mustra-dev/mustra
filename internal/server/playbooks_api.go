@@ -208,12 +208,17 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 	if req.ID == "" {
 		req.ID = idgen.New("pb-")
 	}
-	enabled := true
+	who := auth.CurrentUser(r.Context()).Username
+	existing, err := s.store.GetPlaybook(r.Context(), req.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// Left out, one that was switched off stays off.
+	enabled := existing == nil || existing.Enabled
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	who := auth.CurrentUser(r.Context()).Username
-	existing, _ := s.store.GetPlaybook(r.Context(), req.ID)
 
 	if err := s.store.UpsertPlaybook(r.Context(), store.Playbook{
 		ID: req.ID, Name: req.Name, Description: strings.TrimSpace(req.Description),

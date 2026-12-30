@@ -441,7 +441,8 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 		}
 		if mfa == nil {
 			// Expired or never started: back to the password, saying why.
-			http.Redirect(w, r, "/login?error="+url.QueryEscape("that sign-in has expired; enter your password again"), http.StatusFound)
+			http.Redirect(w, r, "/login?error="+url.QueryEscape("that sign-in has expired; enter your password again")+
+				"&next="+url.QueryEscape(data.Next), http.StatusFound)
 			return
 		}
 		data.MFA = mfa

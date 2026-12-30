@@ -92,7 +92,16 @@ func (s *Server) handleGetThreatSettings(w http.ResponseWriter, r *http.Request)
 
 // PUT /api/threat-settings
 func (s *Server) handlePutThreatSettings(w http.ResponseWriter, r *http.Request) {
-	var cfg threatAutoRemediation
+	// What a body leaves out stays as it is stored.
+	cfg := defaultThreatAutoRemediation()
+	stored, err := s.store.GetSetting(r.Context(), settingThreatAutoRemediation)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if stored != "" {
+		_ = json.Unmarshal([]byte(stored), &cfg)
+	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&cfg); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return

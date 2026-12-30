@@ -1575,6 +1575,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.enforcePolicyRequest": {
 		Fields: map[string]string{
 			"Config":     "Kind and Config describe a typed policy (internal/enforcekinds); when Kind is set the settings are compiled from Config and whatever arrived in Settings is ignored.",
+			"GroupID":    "GroupID is the computer group the policy covers, \"\" for every endpoint. Left out of an update it stays as it is.",
 			"Kind":       "Kind and Config describe a typed policy (internal/enforcekinds); when Kind is set the settings are compiled from Config and whatever arrived in Settings is ignored.",
 			"Quarantine": "Quarantine isolates an endpoint on which the policy keeps failing. Left out, the setting stays as it is.",
 		},
@@ -2954,9 +2955,9 @@ var typeDocs = map[string]typeDoc{
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.putAISettingsRequest": {
-		Doc: "putAISettingsRequest is the body of PUT /api/ai/settings.",
+		Doc: "putAISettingsRequest is the body of PUT /api/ai/settings. A field left out stays as it is.",
 		Fields: map[string]string{
-			"ConversationDays": "ConversationDays is how many days conversations are kept, up to 365; left out, it stays as it is. 0 keeps none, and deletes everybody's.",
+			"ConversationDays": "ConversationDays is how many days conversations are kept, up to 365. 0 keeps none, and deletes everybody's.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.putAgentTrustRequest": {
@@ -3416,7 +3417,7 @@ var typeDocs = map[string]typeDoc{
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saasSettings": {
-		Doc: "saasSettings is GET/PUT /api/saas/settings's configuration.",
+		Doc: "saasSettings is GET/PUT /api/saas/settings's configuration. A field left out of a PUT keeps its current value.",
 		Fields: map[string]string{
 			"Enabled":       "Enabled turns monitoring on for every endpoint whose browser has the extension, or those in GroupIDs.",
 			"ExtensionID":   "ExtensionID is the extension's ID when it is not the uploaded package's: one packed and hosted elsewhere. An uploaded package's ID wins.",
@@ -3458,6 +3459,12 @@ var typeDocs = map[string]typeDoc{
 			"Region":         "Region is the AWS region (Bedrock) or Google Cloud location (Vertex AI, also global, us or eu) the model is called in. Required for those two.",
 			"ServerIdentity": "ServerIdentity calls Bedrock or Vertex AI as the machine or workload mustra runs on (an instance's role, workload identity) in place of a key; a stored key is removed.",
 			"SessionToken":   "SessionToken goes with a temporary Bedrock access key.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.saveActionGroupRequest": {
+		Doc: "saveActionGroupRequest is the body of POST /api/action-groups.",
+		Fields: map[string]string{
+			"Enabled": "Enabled holds the module to its groups. Left out, a stored limit stays as it is and a new one is on.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveAppCredConnectionResponse": {
@@ -3550,8 +3557,26 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.saveReportResponse": {
 		Doc: "saveReportResponse is what POST /api/reports and PUT /api/reports/{id} answer.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.saveRevealRuleRequest": {
+		Doc: "saveRevealRuleRequest is the body of POST /api/reveal/rules, which updates the rule whose id it carries.",
+		Fields: map[string]string{
+			"Enabled": "Enabled left out of an update stays as it is. A new rule is then on if it names computer groups; one without any looks at every endpoint, and is saved switched off.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.saveRevealRuleSetRequest": {
+		Doc: "saveRevealRuleSetRequest is the body of POST /api/reveal/rule-sets and PUT /api/reveal/rule-sets/{id}.",
+		Fields: map[string]string{
+			"Enabled": "Enabled left out of an update stays as it is. A new set is then on if it names computer groups; one without any looks at every endpoint, and is saved switched off.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.saveRevealRuleSetResponse": {
 		Doc: "saveRevealRuleSetResponse is what POST /api/reveal/rule-sets and PUT /api/reveal/rule-sets/{id} answer.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.saveScheduledActionRequest": {
+		Doc: "saveScheduledActionRequest is the body of POST /api/schedules and PUT /api/schedules/{id}.",
+		Fields: map[string]string{
+			"Enabled": "Enabled left out of an update stays as it is. A new schedule is then on if it names endpoints or computer groups; one that does not, and so may run on the whole fleet, is saved switched off.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveSignalResponse": {
 		Doc: "saveSignalResponse is what POST /api/hunt/signals and PUT /api/hunt/signals/{id} answer.",
@@ -4133,8 +4158,8 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.updateAPITokenRequest": {
 		Doc: "updateAPITokenRequest is the body of PUT /api/admin/tokens/{id}.",
 		Fields: map[string]string{
-			"ApprovalExempt": "ApprovalExempt lets the token run operations an approval policy covers. Administrators only.",
-			"MCPOnly":        "MCPOnly limits the token to the MCP endpoint.",
+			"ApprovalExempt": "ApprovalExempt lets the token run operations an approval policy covers. Administrators only. Left out, it stays as it is.",
+			"MCPOnly":        "MCPOnly limits the token to the MCP endpoint. Left out, it stays as it is.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.updateAgentsResponse": {
@@ -4353,7 +4378,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Detail": "Detail is what the run did, where the system says (garbage collection: what it freed and what is still pending).",
 			"Kind":   "verify, prune, gc, sync",
-			"State":  "State is \"OK\", \"running\", \"never\" or the failure as the system reports it.",
+			"State":  "State is \"OK\", \"WARNINGS: 2\" (it finished, and its log has two warnings), \"running\", \"never\" or the failure as the system reports it.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server/backupsrc.Store": {

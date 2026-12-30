@@ -32,6 +32,7 @@ func TestBackupSourceLifecycle(t *testing.T) {
 		data := map[string]string{
 			"/api2/json/admin/datastore":                   `[{"store":"backups"}]`,
 			"/api2/json/status/datastore-usage":            `[{"store":"backups","used":1,"total":4}]`,
+			"/api2/json/admin/datastore/backups/namespace": `[{"ns":""}]`,
 			"/api2/json/admin/datastore/backups/groups":    `[{"backup-type":"host","backup-id":"pihole-test","last-backup":` + jsonNum(last) + `,"backup-count":2}]`,
 			"/api2/json/admin/datastore/backups/snapshots": `[{"backup-type":"host","backup-id":"pihole-test","backup-time":` + jsonNum(last) + `,"size":9,"verification":{"state":"failed"}}]`,
 		}[r.URL.Path]

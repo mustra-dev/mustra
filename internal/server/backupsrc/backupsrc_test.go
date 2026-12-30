@@ -93,6 +93,59 @@ func TestFetchPBS(t *testing.T) {
 	}
 }
 
+// Groups and snapshots answer for one namespace: those below the root were
+// missing. A server from before namespaces has only the root.
+func TestFetchPBSNamespaces(t *testing.T) {
+	answers := map[string]string{
+		"/api2/json/admin/datastore":                             `[{"store":"b"}]`,
+		"/api2/json/status/datastore-usage":                      `[]`,
+		"/api2/json/admin/datastore/b/namespace":                 `[{"ns":""},{"ns":"site a/lab"}]`,
+		"/api2/json/admin/datastore/b/groups":                    `[{"backup-type":"vm","backup-id":"120","last-backup":1792722842,"backup-count":3}]`,
+		"/api2/json/admin/datastore/b/snapshots":                 `[]`,
+		"/api2/json/admin/datastore/b/groups?ns=site+a%2Flab":    `[{"backup-type":"vm","backup-id":"120","last-backup":1792700000,"backup-count":"1"}]`,
+		"/api2/json/admin/datastore/b/snapshots?ns=site+a%2Flab": `[{"backup-type":"vm","backup-id":"120","backup-time":1792700000,"size":7}]`,
+		"/api2/json/admin/verify":                                `[{"id":"v","last-run-state":"WARNINGS: 2","last-run-endtime":1793000000,"store":"b"}]`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data := answers[r.URL.RequestURI()]
+		if data == "" {
+			http.NotFound(w, r)
+			return
+		}
+		if data == "broken" {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":`+data+`}`)
+	}))
+	defer srv.Close()
+	read := func() (Result, error) {
+		return Fetch(context.Background(), srv.Client(), Config{Kind: "pbs", URL: srv.URL, TokenID: "x", Secret: "y"})
+	}
+	r, err := read()
+	if err != nil || len(r.Items) != 2 {
+		t.Fatalf("%v %+v: want the group of each namespace", err, r.Items)
+	}
+	if in := r.Items[0]; in.Key != "b:site a/lab:vm/120" || in.Location != "b/site a/lab" || in.SizeBytes != 7 || in.VMID != 120 {
+		t.Errorf("in the namespace: %+v", in)
+	}
+	if root := r.Items[1]; root.Key != "b:vm/120" || root.Location != "b" || root.SizeBytes != 0 {
+		t.Errorf("in the root: %+v", root)
+	}
+	if len(r.Jobs) != 1 || r.Jobs[0].Failed() {
+		t.Errorf("a job that ended with warnings failed: %+v", r.Jobs)
+	}
+	// Reading only the root would clear the alerts of the rest.
+	answers["/api2/json/admin/datastore/b/namespace"] = "broken"
+	if r, err := read(); err == nil {
+		t.Errorf("the namespaces could not be read: %+v", r.Items)
+	}
+	delete(answers, "/api2/json/admin/datastore/b/namespace")
+	if r, err := read(); err != nil || len(r.Items) != 1 {
+		t.Errorf("a server without namespaces: %v %+v", err, r.Items)
+	}
+}
+
 // A stand-in Rubrik Security Cloud: client-credentials sign-in, then two
 // pages of snappableConnection.
 func TestFetchRubrik(t *testing.T) {

@@ -4,6 +4,64 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.38.0 — 2026-12-30
+
+Server 1.38.0 and agents 1.28.0. Update the server first; older agents keep working. No new tables or columns. Most of
+this release is about scripts that use the API: a field you leave out of an update now keeps its value. If you change
+things through the API, check the first two items.
+
+### Fixed
+- **An update through the API no longer lifts a limit it does not mention.** Only somebody who may edit the object could
+  do this, and the console always sent every field. Check these if a script of yours saves them:
+  - A module's **action group** saved without `enabled` was switched off, so the module could act on the whole fleet.
+  - A **jump policy** saved without them lost its approval and its reason, and its time limit went back to 30 minutes.
+  - An **API token** limited to AI clients (`mcp_only`) could use the whole API after a rename.
+  - A **role** saved without `computer_group_ids` reached the whole fleet, and without `content_set_ids` all content.
+  - A private **dashboard** saved without `shared` was shown to everybody.
+- **An update that does not mention its targets keeps them.** Leaving out `group_ids` meant every endpoint for maintenance
+  windows, client profiles, patch lists, jump policies, Reveal rules and rule sets, and schedules; leaving out `group_id`
+  did for Enforce policies. Send an empty value to choose every endpoint. An Enforce policy whose group was deleted asks
+  for one.
+- **An update without `enabled` leaves the switch as it is.** It switched off, or back on, action groups, AI settings,
+  certificate renewals, client profiles, exports, Enforce policies, integrity monitors and labels, jump policies,
+  maintenance windows, patch lists, playbooks and their triggers, reports, Reveal rules and rule sets, SaaS monitoring,
+  schedules, signals, threat remediation and YARA schedules.
+- **What is new and covers the whole fleet starts switched off** when the API call does not say otherwise: Reveal rules,
+  rule sets and schedules without targets. So does a new playbook trigger.
+- **Integrations hear when a deployment of commands has finished.** Only published versions and patch runs sent
+  "Deployment finished". Runs that ended before this update are not announced.
+- **"Deployment finished" counts each endpoint once.** One endpoint read as "2 of 2 succeeded" for a published version.
+- **A playbook respects what a package needs.** Its architecture, memory and free disk space were ignored for packages made
+  of commands. An endpoint that does not fit now skips the step, with the reason.
+- **No file integrity change is merged into the next one when the server restarts.** With many snapshots waiting, one could
+  be read ahead of an older one, and two changes to a file were recorded as one.
+- **Proxmox Backup Server: backups in namespaces are read.** Only the root namespace was. Old copies in a namespace can now
+  raise overdue alerts: remove the ones you no longer need.
+- **A backup job that ends with warnings is not shown as failed.**
+- **An AI client is told when a container's release notes are cut** at 20 releases, or when the running version is older
+  than the releases that were read.
+- **A webhook that fails does not put its address in the log.** Errors of exports, integrations, jump webhooks and package
+  imports held the whole URL, which can contain a token. They now name the host only. If your server log is kept or sent
+  elsewhere and shows such an error, replace that webhook's token.
+- **One slow or background command no longer blocks Direct Connect** on that endpoint until the agent restarts, and a bare
+  `cd` goes to the right home directory. Needs agent 1.28.0.
+- **Command output is held to its limit while it is read** in Direct Connect, Ansible and triage. A command that printed
+  without end could fill the agent's memory. Needs agent 1.28.0.
+- **Direct Connect transcripts are complete.** Output with NUL bytes and answers that arrive after the page is closed are
+  kept, a command without an answer does not read as a success, and the API opens sessions older than the newest 500.
+- **Direct Connect runs one command at a time**, and never shows one endpoint's answer or typed command in the session of
+  another.
+- **An export started with "Run now" is recorded even if you close the page.** Exports that were just paused, edited or
+  deleted are not sent from an old list, and a second run at the same time is refused (409).
+- **A token that cannot be checked is not called invalid.** While the database restarts the API answers 503, so AI clients
+  keep their sign-in.
+- **SCIM: new names, addresses and external IDs sent by PATCH are applied.** Blank names are refused, and a failed lookup
+  no longer removes members from a group.
+- **A deleted last SSO provider stays deleted after a restart.** One deleted before this update can return once: delete it
+  again.
+- **A mistyped password or an expired code still leads to the page you were opening.**
+- **The roles list reports an error** when it cannot read the content limits, instead of showing none.
+
 ## 1.37.0 — 2026-12-30
 
 Server 1.37.0; agents stay on 1.27.0. No new tables or columns.

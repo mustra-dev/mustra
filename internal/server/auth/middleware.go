@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"html"
 	"net/http"
 	"net/url"
@@ -44,8 +45,16 @@ func (a *Auth) RequireAuth(next http.Handler) http.Handler {
 		// not a browser, so a failed token should 401 rather than redirect
 		// into a login page it can't use.
 		if token := bearerToken(r); token != "" {
-			user, grant := a.authenticateToken(r.Context(), token)
-			if user == nil {
+			user, grant, err := a.authenticateToken(r.Context(), token)
+			if err != nil && !errors.Is(err, ErrTokenNotLive) {
+				// A 401 would have an AI client drop its sign-in, and a
+				// script report a bad token, over a database restart.
+				a.logger.Error("api token could not be checked", "error", err)
+				w.Header().Set("Retry-After", "10")
+				http.Error(w, "the API token could not be checked right now; try again", http.StatusServiceUnavailable)
+				return
+			}
+			if err != nil {
 				a.challengeMCP(w, r, true)
 				http.Error(w, "invalid or expired API token", http.StatusUnauthorized)
 				return

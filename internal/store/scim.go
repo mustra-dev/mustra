@@ -45,12 +45,15 @@ func nameTaken(err error) error {
 }
 
 // ReplaceSCIMUser overwrites a SCIM-provisioned user's attributes (PUT).
-func (s *Store) ReplaceSCIMUser(ctx context.Context, id, username, email, displayName string, active bool) (*User, error) {
+// An external ID left out is kept: it is what later requests find the account
+// by.
+func (s *Store) ReplaceSCIMUser(ctx context.Context, id, externalID, username, email, displayName string, active bool) (*User, error) {
 	const q = `
-UPDATE users SET username = $2, email = $3, display_name = $4, active = $5, updated_at = now()
+UPDATE users SET username = $2, email = $3, display_name = $4, active = $5,
+  external_id = COALESCE(NULLIF($6, ''), external_id), updated_at = now()
 WHERE id = $1 AND source = 'scim' AND NOT is_admin
 RETURNING ` + userColumns
-	row := s.pool.QueryRow(ctx, q, id, username, email, displayName, active)
+	row := s.pool.QueryRow(ctx, q, id, username, email, displayName, active, externalID)
 	u, err := scanUser(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -61,9 +64,32 @@ RETURNING ` + userColumns
 	return u, nil
 }
 
-// SetUserActive is the common SCIM PATCH case: an IdP deprovisioning a user
-// sends {"op":"replace","path":"active","value":false} rather than a full
-// PUT.
+// SCIMUserChange is what a SCIM PATCH changes; nil leaves it as it is.
+type SCIMUserChange struct {
+	Username, Email, DisplayName, ExternalID *string
+	Active                                   *bool
+}
+
+// ChangeSCIMUser applies a PATCH to a SCIM-provisioned user, all of it or
+// nothing.
+func (s *Store) ChangeSCIMUser(ctx context.Context, id string, c SCIMUserChange) (*User, error) {
+	u, err := scanUser(s.pool.QueryRow(ctx, `
+UPDATE users SET username = COALESCE($2, username), email = COALESCE($3, email),
+  display_name = COALESCE($4, display_name),
+  external_id = CASE WHEN $5::text IS NULL THEN external_id ELSE NULLIF($5, '') END,
+  active = COALESCE($6, active), updated_at = now()
+WHERE id = $1 AND source = 'scim' AND NOT is_admin
+RETURNING `+userColumns, id, c.Username, c.Email, c.DisplayName, c.ExternalID, c.Active))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("change scim user: %w", nameTaken(err))
+	}
+	return u, nil
+}
+
+// SetUserActive enables or disables an account of any kind.
 func (s *Store) SetUserActive(ctx context.Context, id string, active bool) (*User, error) {
 	const q = `UPDATE users SET active = $2, updated_at = now() WHERE id = $1 RETURNING ` + userColumns
 	row := s.pool.QueryRow(ctx, q, id, active)

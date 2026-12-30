@@ -111,7 +111,7 @@ func (p patchOp) changes(schemaPrefix string) ([]patchOperation, error) {
 		if len(s) > len(schemaPrefix) && strings.EqualFold(s[:len(schemaPrefix)], schemaPrefix) {
 			s = s[len(schemaPrefix):]
 		}
-		for _, known := range []string{"active", "members", "displayName"} {
+		for _, known := range []string{"active", "members", "displayName", "userName", "externalId", "emails", "name", "name.formatted"} {
 			if strings.EqualFold(s, known) {
 				return known
 			}
@@ -137,6 +137,20 @@ func (p patchOp) changes(schemaPrefix string) ([]patchOperation, error) {
 		}
 	}
 	return out, nil
+}
+
+// emailValue is the one address kept of a user's emails: the one marked
+// primary, else the first.
+func emailValue(emails []email) string {
+	for _, e := range emails {
+		if e.Primary && e.Value != "" {
+			return e.Value
+		}
+	}
+	if len(emails) == 0 {
+		return ""
+	}
+	return emails[0].Value
 }
 
 // boolValue reads a boolean, which Entra ID also sends as text.

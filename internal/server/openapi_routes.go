@@ -73,7 +73,7 @@ var routeDocs = map[string]routeDoc{
 
 	// action-groups
 	"GET /api/action-groups":             {Resp: listActionGroupsResponse{}, Errors: []int{500}},
-	"POST /api/action-groups":            {Body: store.ActionGroup{}, Resp: store.ActionGroup{}, Errors: []int{400, 500}},
+	"POST /api/action-groups":            {Body: saveActionGroupRequest{}, Resp: store.ActionGroup{}, Errors: []int{400, 500}},
 	"DELETE /api/action-groups/{module}": {Status: 204, Errors: []int{500}},
 
 	// agent-identities
@@ -363,7 +363,7 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/connect/exports":          {Body: exportBody{}, Resp: exportView{}, Errors: []int{400, 404, 500}},
 	"PUT /api/connect/exports/{id}":      {Body: exportBody{}, Resp: exportView{}, Errors: []int{400, 404, 500}},
 	"DELETE /api/connect/exports/{id}":   {Status: 204, Errors: []int{500}},
-	"POST /api/connect/exports/{id}/run": {NoBody: true, Resp: runExportResponse{}, Errors: []int{404, 500}},
+	"POST /api/connect/exports/{id}/run": {NoBody: true, Resp: runExportResponse{}, Errors: []int{404, 409, 500}},
 
 	// content-sets
 	"GET /api/content-sets":         {Resp: listContentSetsResponse{}, Errors: []int{500}},
@@ -818,11 +818,11 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/reveal/patterns":           {Resp: revealPatternsResponse{}},
 	"GET /api/reveal/results":            {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, flag("confirmed", "only confirmed findings"), {Name: "host", Desc: "only endpoints with this in their hostname"}, {Name: "pattern", Desc: "only this pattern"}, {Name: "rule", Desc: "only this rule"}}, Resp: revealResultsResponse{}, Errors: []int{500}},
 	"GET /api/reveal/rule-sets":          {Resp: listRevealRuleSetsResponse{}, Errors: []int{500}},
-	"POST /api/reveal/rule-sets":         {Body: store.RevealRuleSet{}, Resp: saveRevealRuleSetResponse{}, Errors: []int{400, 404, 500}},
-	"PUT /api/reveal/rule-sets/{id}":     {Body: store.RevealRuleSet{}, Resp: saveRevealRuleSetResponse{}, Errors: []int{400, 404, 500}},
+	"POST /api/reveal/rule-sets":         {Body: saveRevealRuleSetRequest{}, Resp: saveRevealRuleSetResponse{}, Errors: []int{400, 404, 500}},
+	"PUT /api/reveal/rule-sets/{id}":     {Body: saveRevealRuleSetRequest{}, Resp: saveRevealRuleSetResponse{}, Errors: []int{400, 404, 500}},
 	"DELETE /api/reveal/rule-sets/{id}":  {Status: 204, Errors: []int{404, 500}},
 	"GET /api/reveal/rules":              {Resp: revealRulesResponse{}, Errors: []int{500}},
-	"POST /api/reveal/rules":             {Body: store.RevealRule{}, Resp: store.RevealRule{}, Errors: []int{400, 500}},
+	"POST /api/reveal/rules":             {Body: saveRevealRuleRequest{}, Resp: store.RevealRule{}, Errors: []int{400, 500}},
 	"DELETE /api/reveal/rules/{id}":      {Status: 204, Errors: []int{500}},
 	"POST /api/reveal/rules/{id}/run":    {Body: runRevealRuleRequest{}, BodyOptional: true, Resp: runRevealRuleResponse{}, Errors: []int{400, 404, 500}},
 	"GET /api/reveal/scans":              {Query: []queryParam{{Name: "rule", Desc: "only this rule"}}, Resp: revealScansResponse{}, Errors: []int{500}},
@@ -848,8 +848,8 @@ var routeDocs = map[string]routeDoc{
 
 	// schedules
 	"GET /api/schedules":           {Resp: listScheduledActionsResponse{}, Errors: []int{500}},
-	"POST /api/schedules":          {Body: store.ScheduledAction{}, Resp: store.ScheduledAction{}, Errors: []int{400, 403, 404, 500}},
-	"PUT /api/schedules/{id}":      {Body: store.ScheduledAction{}, Resp: store.ScheduledAction{}, Errors: []int{400, 403, 404, 500}},
+	"POST /api/schedules":          {Body: saveScheduledActionRequest{}, Resp: store.ScheduledAction{}, Errors: []int{400, 403, 404, 500}},
+	"PUT /api/schedules/{id}":      {Body: saveScheduledActionRequest{}, Resp: store.ScheduledAction{}, Errors: []int{400, 403, 404, 500}},
 	"DELETE /api/schedules/{id}":   {Status: 204, Errors: []int{500}},
 	"POST /api/schedules/{id}/run": {NoBody: true, Resp: runScheduledActionNowResponse{}, Errors: []int{400, 404, 500}},
 

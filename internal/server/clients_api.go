@@ -527,8 +527,14 @@ type saveClientProfileResponse struct {
 }
 
 func (s *Server) handleSaveClientProfile(w http.ResponseWriter, r *http.Request) {
-	// A new profile is on unless the body says otherwise.
-	in := store.ClientProfile{Enabled: r.PathValue("id") == ""}
+	// A body without "enabled" does not switch it off: a new one is on, an
+	// existing one stays as it is.
+	enabled, err := enabledLeftOut(r, s.store.GetClientProfile, func(x *store.ClientProfile) bool { return x.Enabled })
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	in := store.ClientProfile{Enabled: enabled}
 	var stored []string
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
 		http.Error(w, "invalid profile", 400)
@@ -549,6 +555,10 @@ func (s *Server) handleSaveClientProfile(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		in.ID, stored = old.ID, old.GroupIDs
+		// Left out, the groups stay: none means every endpoint.
+		if in.GroupIDs == nil {
+			in.GroupIDs = old.GroupIDs
+		}
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {

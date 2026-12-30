@@ -308,8 +308,14 @@ type saveMaintenanceWindowResponse struct {
 }
 
 func (s *Server) handleSaveMaintenanceWindow(w http.ResponseWriter, r *http.Request) {
-	// A new window is on unless the body says otherwise.
-	in := store.MaintenanceWindow{Enabled: r.PathValue("id") == ""}
+	// A body without "enabled" does not switch it off: a new one is on, an
+	// existing one stays as it is.
+	enabled, err := enabledLeftOut(r, s.store.GetMaintenanceWindow, func(x *store.MaintenanceWindow) bool { return x.Enabled })
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	in := store.MaintenanceWindow{Enabled: enabled}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil || json.Unmarshal(raw, &in) != nil {
 		http.Error(w, "invalid window", 400)
@@ -329,6 +335,10 @@ func (s *Server) handleSaveMaintenanceWindow(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		in.ID, stored = old.ID, old.GroupIDs
+		// Left out, the groups stay: none means every endpoint.
+		if in.GroupIDs == nil {
+			in.GroupIDs = old.GroupIDs
+		}
 	} else {
 		in.ID = idgen.New("mw-")
 	}
