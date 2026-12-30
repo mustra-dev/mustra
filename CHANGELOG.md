@@ -4,7 +4,15 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.40.0 — 2026-12-30
+
+Server 1.40.0 and agents 1.30.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- Patch jobs on Fedora and RHEL that restart "if required" do restart after a kernel update.
+- Self Service hides command packages that have parameters or files.
+- A revoked endpoint that is reinstalled with a token appears as a new endpoint, next to the old one.
+- An API update of an integration that does not exist answers 404.
 
 ### Added
 - **Patching on openSUSE and SUSE Linux Enterprise.** Their updates are listed and installed through zypper, all or only
