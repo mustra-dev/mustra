@@ -130,6 +130,11 @@ async function visit(ctx, theme, vp, route) {
   return found;
 }
 
+// Chromium drops its open requests when an interface appears or goes away,
+// as when another job on the same runner starts a container. That says
+// nothing about the page, so it is loaded again and every check repeated.
+const networkChanged = issue => issue.detail.includes('ERR_NETWORK_CHANGED');
+
 // Runs every job through `concurrency` workers and returns the results in
 // job order, so the report reads the same however the loads interleave.
 async function pool(jobs, run) {
@@ -167,7 +172,11 @@ async function pool(jobs, run) {
         }
         await setTheme(contexts[0], theme);
         const found = await pool(jobs, async j => {
-          const f = await visit(j.ctx, theme, j.vp, j.route);
+          let f = await visit(j.ctx, theme, j.vp, j.route);
+          for (let again = 0; again < 3 && f.some(networkChanged); again++) {
+            console.log(`network changed while loading ${j.route} [${theme}, ${j.vp.tag}]: loading it again`);
+            f = await visit(j.ctx, theme, j.vp, j.route);
+          }
           loads++;
           return f;
         });
