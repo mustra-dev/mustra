@@ -380,18 +380,21 @@ func (s *Server) deliverEvent(ctx context.Context, in store.Integration, ev inte
 		return integrationPostJSON(ctx, target, map[string]any{"text": text}, nil)
 	case "discord":
 		title, body := noMaskedLinks(title), noMaskedLinks(body)
-		text := fmt.Sprintf("**[%s] %s**\n%s", sev, title, body)
+		text, links := fmt.Sprintf("**[%s] %s**\n%s", sev, title, body), ""
 		if len(actions) > 0 {
 			// A plain Discord webhook cannot carry buttons; links can.
 			var parts []string
 			for _, a := range actions {
 				parts = append(parts, "["+a.Label+"]("+a.Link+")")
 			}
-			text += "\n" + strings.Join(parts, " · ")
+			links = "\n" + strings.Join(parts, " · ")
 		} else if link != "" {
-			text += "\n" + link
+			links = "\n" + link
 		}
-		return integrationPostJSON(ctx, target, map[string]any{"content": safeTruncate(text, 1900),
+		// Discord takes 2,000 characters. A long text is cut, not the links
+		// under it: half of one leads nowhere.
+		text = safeTruncate(text, max(1900-len(links), 200))
+		return integrationPostJSON(ctx, target, map[string]any{"content": text + links,
 			"allowed_mentions": map[string]any{"parse": []string{}}}, nil)
 	case "teams":
 		title, body := noMaskedLinks(title), noMaskedLinks(body)

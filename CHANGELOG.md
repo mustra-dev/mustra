@@ -56,6 +56,10 @@ rather than a page that can drift from it.
   without the files. Publish a version of the package to offer it; the Self Service page says so.
 - **Waiting and approved Self Service requests always stay in the list.** They dropped out behind 200 newer ones, and could
   no longer be decided or revoked.
+- **A Self Service request notifies the console** and the chat and email integrations that follow notices. Nobody was told
+  before. An endpoint can no longer ask for a package that is disabled or not offered to it.
+- **Long Discord messages keep their links.** The end was cut off, and with it Approve and Deny.
+- **Maintenance windows that open less than once a year show their next opening.**
 - **Software costs in different currencies are not added together.** They were shown as US dollars. The CSV export has a new
   last column for the currency, and the API lists the totals per currency in `costs`.
 - **SBOM exports attach a vulnerability to the right package** when two ecosystems have one of the same name and version. An

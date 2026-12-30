@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 
@@ -623,27 +624,45 @@ func (s *Server) selfServiceUpdateAgent(ctx context.Context, agentID string) pro
 		// they were getting a build that does not exist.
 		Message: "updating to " + serving}
 }
+
+// selfServiceRequest records that somebody asks for an item, and tells the
+// console. What may be asked for is read from the endpoint's own list, as for
+// an install: the window hides the button, but anything on the endpoint can
+// ask.
 func (s *Server) selfServiceRequest(ctx context.Context, agentID string, req proto.SelfServiceRequest) proto.SelfServiceReply {
-	item, err := s.store.GetSoftwarePackage(ctx, req.ItemID)
-	if err != nil || item == nil {
-		return proto.SelfServiceReply{Error: "no such catalog item"}
+	state := s.selfServiceState(ctx, agentID)
+	if state.Error != "" {
+		return proto.SelfServiceReply{Error: state.Error}
 	}
-	if !item.AllowRequests {
+	i := slices.IndexFunc(state.Items, func(it proto.SelfServiceItem) bool { return it.ID == req.ItemID })
+	if i < 0 {
+		return proto.SelfServiceReply{Error: "that item isn't in this device's catalog"}
+	}
+	item := state.Items[i]
+	switch {
+	case item.Pending:
+		return proto.SelfServiceReply{OK: true, Message: "you've already asked for this — it's awaiting a decision"}
+	case item.Entitled:
+		return proto.SelfServiceReply{Error: item.Name + " is already available on this device; no request is needed"}
+	case !item.CanRequest:
 		return proto.SelfServiceReply{Error: item.Name + " can't be requested"}
 	}
-	if pending, _ := s.store.PendingRequestFor(ctx, item.ID, agentID); pending {
-		return proto.SelfServiceReply{OK: true, Message: "you've already asked for this — it's awaiting a decision"}
-	}
-	user := req.User
+	user := safeTruncate(req.User, 200)
 	if user == "" {
 		user = "unknown"
 	}
+	reason := safeTruncate(strings.TrimSpace(req.Reason), 1000)
 	if err := s.store.CreateCatalogRequest(ctx, store.CatalogRequest{
-		ID: idgen.New("creq-"), ItemID: item.ID, AgentID: agentID, RequestedBy: user, Reason: req.Reason,
+		ID: idgen.New("creq-"), ItemID: item.ID, AgentID: agentID, RequestedBy: user, Reason: reason,
 	}); err != nil {
 		return proto.SelfServiceReply{Error: err.Error()}
 	}
 	s.logger.Info("self service request raised", "agent_id", agentID, "item", item.Name, "user", user)
+	body := user + " on " + s.hostnameFor(ctx, agentID)
+	if reason != "" {
+		body += ": " + safeTruncate(reason, 300)
+	}
+	s.notify(ctx, "notice", "Self Service", "Request waiting for a decision: "+item.Name, body, "/catalog#requests")
 	return proto.SelfServiceReply{OK: true, Message: "request sent — an administrator will review it"}
 }
 
