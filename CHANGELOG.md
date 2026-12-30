@@ -38,6 +38,12 @@ rather than a page that can drift from it.
   arrived meanwhile, such as a restart prompt that nobody had seen. Needs agent 1.30.0.
 - **A network mount that hangs no longer stops the Linux agent after about two days.** Needs agent 1.30.0.
 - **The agent's buffer keeps to its limits while the endpoint is offline.** Needs agent 1.30.0.
+- **Buffered results are kept while the message broker takes none,** for example because its disk is full. Agents dropped one
+  after another. Needs agent 1.30.0.
+- **A compliance check whose command runs out of time is unknown.** What it had written so far was judged as its answer, so
+  an Enforce policy could remediate what was in order. Needs agent 1.30.0.
+- **A folder that you take out of the integrity watch set is let go at once.** It was reported on until the agent
+  restarted. Needs agent 1.30.0.
 - **Two fixes of the remediation gallery work where they did not.** "Recover an interrupted dpkg" always gave up on Debian
   and Ubuntu endpoints without `fuser`, because it took a process of unattended-upgrades that only waits for the shutdown
   for a running installation. "Fix time synchronisation" reported success in a container, where no time service runs, and

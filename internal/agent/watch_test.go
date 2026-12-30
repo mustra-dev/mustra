@@ -2,9 +2,11 @@ package agent
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -163,5 +165,28 @@ func TestWatchBudgetCountsWhatThePlatformActuallySpends(t *testing.T) {
 	// let an unreadable tree past a budget it should be charged against.
 	if got := countEntries(filepath.Join(root, "does-not-exist")); got < 1 {
 		t.Errorf("an unreadable directory costs %d, want at least 1", got)
+	}
+}
+
+// A directory taken out of the watch set stops being reported.
+func TestRewatchLetsGoOfRemovedDirectories(t *testing.T) {
+	kept, dropped := t.TempDir(), t.TempDir()
+	old := watchConfig.Load()
+	defer watchConfig.Store(old)
+	w, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Skip(err)
+	}
+	defer w.Close()
+	fw := &fileWatcher{agent: &Agent{logger: slog.New(slog.DiscardHandler)}, watcher: w, pending: map[string]proto.FileEvent{}}
+	watchConfig.Store(&proto.WatchConfig{Paths: []string{kept, dropped}})
+	fw.rewatch()
+	if l := w.WatchList(); !slices.Contains(l, kept) || !slices.Contains(l, dropped) {
+		t.Skip("over the budget of directories here")
+	}
+	watchConfig.Store(&proto.WatchConfig{Paths: []string{kept}})
+	n := fw.rewatch()
+	if l := w.WatchList(); !slices.Contains(l, kept) || slices.Contains(l, dropped) || len(l) != n {
+		t.Errorf("watching %q (%d)", l, n)
 	}
 }

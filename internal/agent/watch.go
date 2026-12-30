@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -232,11 +233,18 @@ func countEntries(dir string) int {
 	return len(entries) + 1
 }
 
-// rewatch adds any directory not already watched and returns the total.
+// rewatch adds any directory not already watched, lets go of those that are no
+// longer in the watch set, and returns the total.
 // Adding one that is already watched is a no-op in fsnotify, so this is
 // cheap enough to run on a timer.
 func (fw *fileWatcher) rewatch() int {
 	dirs := watchDirs()
+	// First, because on macOS the ones to add may need their descriptors.
+	for _, d := range fw.watcher.WatchList() {
+		if _, wanted := slices.BinarySearch(dirs, d); !wanted {
+			_ = fw.watcher.Remove(d) // fails when it is deleted, and then it is not watched
+		}
+	}
 	added := 0
 	for _, d := range dirs {
 		if err := fw.watcher.Add(d); err != nil {
