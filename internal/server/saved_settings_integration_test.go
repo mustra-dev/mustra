@@ -134,7 +134,7 @@ func TestSignalCreatedDisabledStaysDisabled(t *testing.T) {
 			t.Fatalf("%d %s", w.Code, w.Body)
 		}
 		id := idOf(t, w)
-		t.Cleanup(func() { _ = st.DeleteSignal(context.Background(), id) })
+		t.Cleanup(func() { _, _ = st.DeleteSignal(context.Background(), id) })
 		all, err := st.ListSignals(context.Background())
 		if err != nil {
 			t.Fatal(err)

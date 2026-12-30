@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -219,5 +220,44 @@ func TestSavingAnIdentityProviderKeepsWhatIsLeftOut(t *testing.T) {
 	if w := callSaveUser(f.s.handleUpsertOIDCProvider, f.user(auth.PermFleetRead), "POST", "/api/admin/oidc-providers",
 		`{"id":"`+id+`","label":"x","kind":"generic","issuer_url":"https://issuer.example.com","client_id":"c","redirect_url":"https://console.example.com/cb"}`); w.Code != http.StatusForbidden {
 		t.Errorf("without the permission: %d", w.Code)
+	}
+}
+
+func TestDeletedSignalsAndSavedQueriesAreAudited(t *testing.T) {
+	f := newMCPFixture(t)
+	admin := f.user(auth.PermFleetRead, auth.PermDeployManage)
+	name := newID("audited-")
+	sig := store.Signal{ID: newID("sig-"), Name: name + " signal", Expression: `process.name is "x"`, Objects: []string{"process"}, Severity: "info", CreatedBy: admin.Username}
+	if err := f.st.UpsertSignal(f.ctx, sig); err != nil {
+		t.Fatal(err)
+	}
+	del := func(h http.HandlerFunc, id string) int {
+		r := httptest.NewRequest("DELETE", "/x", nil)
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		h(w, r.WithContext(auth.WithUser(r.Context(), admin)))
+		return w.Code
+	}
+	if code := del(f.s.handleDeleteSignal, sig.ID); code != http.StatusNoContent {
+		t.Fatalf("delete signal: %d", code)
+	}
+	w := callSaveUser(f.s.handleSaveQuestion, admin, "POST", "/x", `{"name":"`+name+` query","get":["hostname"]}`)
+	var q store.SavedQuestion
+	if err := json.Unmarshal(w.Body.Bytes(), &q); err != nil || q.ID == "" {
+		t.Fatalf("save query: %d %s", w.Code, w.Body.String())
+	}
+	if code := del(f.s.handleDeleteSavedQuestion, q.ID); code != http.StatusNoContent {
+		t.Fatalf("delete query: %d", code)
+	}
+	for action, target := range map[string]string{"hunt.signal.delete": sig.Name, "interact.question.save": q.Name, "interact.question.delete": q.Name} {
+		var n int
+		db, err := pgx.Connect(f.ctx, os.Getenv("MUSTRA_TEST_DEPLOY_DSN"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRow(f.ctx, `SELECT count(*) FROM audit_events WHERE action = $1 AND target = $2 AND actor = $3`, action, target, admin.Username).Scan(&n); err != nil || n != 1 {
+			t.Errorf("%s of %q: %d entries, %v", action, target, n, err)
+		}
+		_ = db.Close(f.ctx)
 	}
 }

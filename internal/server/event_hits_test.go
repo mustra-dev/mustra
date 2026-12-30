@@ -32,7 +32,7 @@ func TestRedeliveredEventsCountOnce(t *testing.T) {
 		Expression: `file.path contains "` + marker + `"`, Objects: []string{"file"}}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = f.st.DeleteSignal(f.ctx, signal) })
+	t.Cleanup(func() { _, _ = f.st.DeleteSignal(f.ctx, signal) })
 	ioc := idgen.New("ioc-")
 	if _, err := f.st.UpsertIOC(f.ctx, store.IOC{ID: ioc, Name: marker, Kind: store.IOCFilePath, Value: marker, Severity: "warning", Enabled: true}); err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func TestRedeliveredEventsCountOnce(t *testing.T) {
 
 	// Rules are read every half minute: one that is gone does not hold up
 	// the events it matched.
-	if err := f.st.DeleteSignal(f.ctx, signal); err != nil {
+	if _, err := f.st.DeleteSignal(f.ctx, signal); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.s.handleFileEvents(f.ctx, "3@1", batch(paths[0])); err != nil {

@@ -465,6 +465,8 @@ func (s *Server) handleSaveQuestion(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.audit(r.Context(), auditEvent{Action: "interact.question.save", Actor: me, Target: saved.Name, Severity: "info",
+		Detail: map[string]any{"id": saved.ID}})
 	writeJSONResponse(w, saved)
 }
 
@@ -488,6 +490,8 @@ func (s *Server) handleDeleteSavedQuestion(w http.ResponseWriter, r *http.Reques
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.audit(r.Context(), auditEvent{Action: "interact.question.delete", Actor: auth.CurrentUser(r.Context()).Username, Target: q.Name, Severity: "info",
+		Detail: map[string]any{"id": q.ID, "created_by": q.CreatedBy}})
 	w.WriteHeader(http.StatusNoContent)
 }
 

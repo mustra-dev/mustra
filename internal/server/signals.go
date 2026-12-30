@@ -184,11 +184,15 @@ func (s *Server) handleSaveSignal(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteSignal(w http.ResponseWriter, r *http.Request) {
-	if err := s.store.DeleteSignal(r.Context(), r.PathValue("id")); err != nil {
+	name, err := s.store.DeleteSignal(r.Context(), r.PathValue("id"))
+	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	s.loadSignals(r.Context(), true)
+	if name != "" {
+		s.audit(r.Context(), auditEvent{Action: "hunt.signal.delete", Actor: auth.CurrentUser(r.Context()).Username, Target: name, Severity: "notice"})
+	}
 	w.WriteHeader(204)
 }
 

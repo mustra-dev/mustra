@@ -58,7 +58,7 @@ func TestFileEventMatchedBySignalHasItsName(t *testing.T) {
 	if err := s.UpsertSignal(ctx, Signal{ID: sig, Name: "Cron or sudoers changed " + run, Severity: "high", Expression: `path contains "/etc/sudoers"`, Objects: []string{"file"}, Enabled: true, CreatedBy: "t"}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.DeleteSignal(context.Background(), sig) })
+	t.Cleanup(func() { _, _ = s.DeleteSignal(context.Background(), sig) })
 	if err := s.InsertFileEvents(ctx, []FileEvent{{AgentID: agent, Path: "/etc/sudoers.d/deploy", Op: "write", At: time.Now().UTC(), Count: 1, MatchedIOC: sig}}); err != nil {
 		t.Fatal(err)
 	}

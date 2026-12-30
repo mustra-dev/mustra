@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -206,9 +207,15 @@ func (s *Store) UpsertSignal(ctx context.Context, sg Signal) error {
 	return nil
 }
 
-func (s *Store) DeleteSignal(ctx context.Context, id string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM signals WHERE id = $1`, id)
-	return err
+// DeleteSignal returns the name of the signal it deleted, "" when there was
+// none.
+func (s *Store) DeleteSignal(ctx context.Context, id string) (string, error) {
+	var name string
+	err := s.pool.QueryRow(ctx, `DELETE FROM signals WHERE id = $1 RETURNING name`, id).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
 }
 
 type SignalFinding struct {

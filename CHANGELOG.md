@@ -4,9 +4,10 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.28.0 — 2026-12-30
 
-Some fixes need agent 1.22.0, as each says. An older agent keeps working. The database does not change.
+Server 1.28.0 and agents 1.22.0. Update the server first, then agents when it suits you; each item says what needs agent
+1.22.0. An older agent keeps working. The database does not change.
 
 ### Fixed
 - **Survey results count every answer, once.** The score read only the newest 2,000 answers, and an answer whose report
@@ -28,6 +29,7 @@ Some fixes need agent 1.22.0, as each says. An older agent keeps working. The da
 - **The audit log in CEF format puts the details in a field of their own,** `msg`. They ran into the outcome, and a value
   with an equals sign started another field. A rule in your log system that reads the details from `outcome` needs a
   change.
+- **The audit log records who deleted a signal, and who saved or deleted a saved query.**
 - **Windows time zones with parentheses can be used for provisioning,** such as Central Standard Time (Mexico).
 - **A refused sudo is recorded as a failed logon.** Wrong passwords, users who may not use sudo and commands that are not
   allowed were recorded as successful ones. Needs agent 1.22.0.
