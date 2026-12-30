@@ -98,25 +98,30 @@ type JumpGrant struct {
 	DecisionNote string     `json:"decision_note,omitempty"`
 	RequestedAt  time.Time  `json:"requested_at"`
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+	// RequesterID is the person who asked, also when it was through an API
+	// token, and RequesterPrincipal the account or token that did. Usernames
+	// change and token names repeat. Empty on grants from before 1.40.0.
+	RequesterID        string `json:"-"`
+	RequesterPrincipal string `json:"-"`
 }
 
 const jumpGrantColumns = `id, agent_id, hostname, policy_id, policy_name, requested_by, reason, max_minutes,
-	state, decided_by, decided_at, decision_note, requested_at, expires_at`
+	state, decided_by, decided_at, decision_note, requested_at, expires_at, requester_id, requester_principal`
 
 func scanJumpGrant(row interface{ Scan(...any) error }) (JumpGrant, error) {
 	var g JumpGrant
 	err := row.Scan(&g.ID, &g.AgentID, &g.Hostname, &g.PolicyID, &g.PolicyName, &g.RequestedBy, &g.Reason, &g.MaxMinutes,
-		&g.State, &g.DecidedBy, &g.DecidedAt, &g.DecisionNote, &g.RequestedAt, &g.ExpiresAt)
+		&g.State, &g.DecidedBy, &g.DecidedAt, &g.DecisionNote, &g.RequestedAt, &g.ExpiresAt, &g.RequesterID, &g.RequesterPrincipal)
 	return g, err
 }
 
 // CreateJumpGrant returns the grant as stored, with the requested_at the
 // database gave it.
 func (s *Store) CreateJumpGrant(ctx context.Context, g JumpGrant) (JumpGrant, error) {
-	stored, err := scanJumpGrant(s.pool.QueryRow(ctx, `INSERT INTO jump_grants (id, agent_id, hostname, policy_id, policy_name, requested_by, reason, max_minutes, state, requested_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
+	stored, err := scanJumpGrant(s.pool.QueryRow(ctx, `INSERT INTO jump_grants (id, agent_id, hostname, policy_id, policy_name, requested_by, reason, max_minutes, state, requested_at, requester_id, requester_principal)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now(),$10,$11)
 		RETURNING `+jumpGrantColumns,
-		g.ID, g.AgentID, g.Hostname, g.PolicyID, g.PolicyName, g.RequestedBy, g.Reason, g.MaxMinutes, g.State))
+		g.ID, g.AgentID, g.Hostname, g.PolicyID, g.PolicyName, g.RequestedBy, g.Reason, g.MaxMinutes, g.State, g.RequesterID, g.RequesterPrincipal))
 	if err != nil {
 		return JumpGrant{}, fmt.Errorf("create jump grant: %w", err)
 	}
@@ -168,11 +173,13 @@ func (s *Store) GetJumpGrant(ctx context.Context, id string) (*JumpGrant, error)
 
 // ActiveJumpGrant finds this person's live approved grant for an endpoint.
 // "Live" is the clock's answer, not a state column's: a grant whose window
-// has passed is not access, whatever the row still says.
-func (s *Store) ActiveJumpGrant(ctx context.Context, username, agentID string) (*JumpGrant, error) {
+// has passed is not access, whatever the row still says. principal is the
+// account or token itself: another token may have the same name.
+func (s *Store) ActiveJumpGrant(ctx context.Context, username, principal, agentID string) (*JumpGrant, error) {
 	g, err := scanJumpGrant(s.pool.QueryRow(ctx, `SELECT `+jumpGrantColumns+` FROM jump_grants
-		WHERE requested_by = $1 AND agent_id = $2 AND state = 'approved' AND expires_at > now()
-		ORDER BY expires_at DESC LIMIT 1`, username, agentID))
+		WHERE CASE WHEN requester_principal = '' THEN requested_by = $1 ELSE requester_principal = $3 END
+		  AND agent_id = $2 AND state = 'approved' AND expires_at > now()
+		ORDER BY expires_at DESC LIMIT 1`, username, agentID, principal))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
@@ -285,13 +292,6 @@ func (s *Store) GetSessionTranscript(ctx context.Context, id string) (*SessionTr
 		return nil, err
 	}
 	return found, nil
-}
-
-// SetSessionAccess records why a session exists and what allowed it.
-func (s *Store) SetSessionAccess(ctx context.Context, sessionID, reason, grantID string, expires *time.Time) error {
-	_, err := s.pool.Exec(ctx, `UPDATE shell_sessions SET reason = $2, grant_id = $3, expires_at = $4 WHERE id = $1`,
-		sessionID, reason, grantID, expires)
-	return err
 }
 
 // CloseExpiredSessions shuts sessions whose window has passed.

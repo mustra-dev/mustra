@@ -36,10 +36,13 @@ type ShellSession struct {
 	OpenedByID string `json:"-"`
 }
 
+// CreateShellSession writes the session together with why it exists, what
+// allowed it and when it ends, so there is never one without its deadline.
 func (s *Store) CreateShellSession(ctx context.Context, sess ShellSession) error {
 	_, err := s.pool.Exec(ctx, `
-INSERT INTO shell_sessions (id, agent_id, opened_by, working_dir, opened_by_id) VALUES ($1,$2,$3,$4,$5)`,
-		sess.ID, sess.AgentID, sess.OpenedBy, sess.WorkingDir, sess.OpenedByID)
+INSERT INTO shell_sessions (id, agent_id, opened_by, working_dir, opened_by_id, reason, grant_id, expires_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		sess.ID, sess.AgentID, sess.OpenedBy, sess.WorkingDir, sess.OpenedByID, storableText(sess.Reason), sess.GrantID, sess.ExpiresAt)
 	if err != nil {
 		return fmt.Errorf("create shell session: %w", err)
 	}

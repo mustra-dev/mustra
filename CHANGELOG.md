@@ -6,13 +6,20 @@ rather than a page that can drift from it.
 
 ## 1.40.0 — 2026-12-30
 
-Server 1.40.0 and agents 1.30.0. Update the server first; older agents keep working. No new tables or columns.
+Server 1.40.0 and agents 1.30.0. Update the server first; older agents keep working. The `jump_grants` table gets two
+columns at the first start.
 
 What behaves differently afterwards:
 - Patch jobs on Fedora and RHEL that restart "if required" do restart after a kernel update.
 - Self Service hides command packages that have parameters or files.
 - A revoked endpoint that is reinstalled with a token appears as a new endpoint, next to the old one.
 - An API update of an integration that does not exist answers 404.
+
+### Security
+- **Jump Gate: nobody approves their own request through an API token.** Somebody who may both ask for and approve access
+  could approve their own request with a token of theirs, or their token's request themselves. An approval for one token
+  could also be used by another of the same name, and a session whose reason held a character the database cannot store
+  had no time limit. Update the server; requests from before the update keep working by name.
 
 ### Added
 - **Patching on openSUSE and SUSE Linux Enterprise.** Their updates are listed and installed through zypper, all or only
