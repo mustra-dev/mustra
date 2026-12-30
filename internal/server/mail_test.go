@@ -33,6 +33,7 @@ type fakeSMTP struct {
 	implicit  bool
 	starttls  bool
 	authMechs string
+	hangsUp   bool // closes the connection after taking a message
 
 	mu       sync.Mutex
 	commands []string
@@ -156,6 +157,9 @@ func (f *fakeSMTP) serve(c net.Conn, tlsConf *tls.Config) {
 			f.data, f.wasTLS = b.String(), isTLS
 			f.mu.Unlock()
 			reply("250 queued")
+			if f.hangsUp {
+				return
+			}
 		case cmd == "QUIT":
 			reply("221 bye")
 			return
@@ -401,5 +405,44 @@ func TestSendMailThroughTheSettingsWithNoPassword(t *testing.T) {
 	}
 	if !strings.Contains(f.data, "Subject: hello") {
 		t.Errorf("message: %q", f.data)
+	}
+}
+
+// Once the server has taken the message it is sent. Reported as a failure, a
+// delivered report or alert is sent again by whoever reads that.
+func TestMailTakenByAServerThatHangsUpIsSent(t *testing.T) {
+	f := startFakeSMTP(t, true, false, "")
+	f.hangsUp = true
+	if err := deliverMail(context.Background(), f.config(mailSecurityTLS), loopbackAllowed, "mustra.test", testMail(), time.Now()); err != nil {
+		t.Errorf("a message the server took: %v", err)
+	}
+	if !strings.Contains(f.data, "Subject: hello") {
+		t.Errorf("message: %q", f.data)
+	}
+}
+
+// RFC 5322 allows 998 characters a line, and servers refuse longer ones: a
+// report to a long list of people was never delivered.
+func TestMailHeaderLinesStayWithinTheLimit(t *testing.T) {
+	var to []string
+	for i := range mailMaxRecipients {
+		to = append(to, fmt.Sprintf("firstname.lastname%02d@department.example.com", i))
+	}
+	raw, err := buildMailMessage(&mail.Address{Address: "m@example.com"}, mailMessage{To: to, Subject: strings.Repeat("ü", 200), Text: "x"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(raw), "\r\n") {
+		if len(line) > 998 {
+			t.Errorf("a line of %d characters: %.60s…", len(line), line)
+		}
+	}
+	msg, err := mail.ReadMessage(strings.NewReader(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := msg.Header.AddressList("To")
+	if err != nil || len(got) != len(to) || got[len(got)-1].Address != to[len(to)-1] {
+		t.Errorf("recipients %v, %v", got, err)
 	}
 }

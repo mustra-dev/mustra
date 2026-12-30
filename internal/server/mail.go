@@ -252,7 +252,10 @@ func deliverMail(ctx context.Context, cfg mailConfig, allowed map[string]bool, h
 	if err := w.Close(); err != nil {
 		return fmt.Errorf("SMTP server refused the message: %w", err)
 	}
-	return client.Quit()
+	// The server has the message now. One that hangs up instead of saying
+	// goodbye has still sent it, and an error here would say it had not.
+	_ = client.Quit()
+	return nil
 }
 
 func mailAuthenticate(client *smtp.Client, cfg mailConfig) error {
@@ -316,7 +319,7 @@ func buildMailMessage(from *mail.Address, msg mailMessage, now time.Time) ([]byt
 	var b bytes.Buffer
 	header := func(k, v string) { fmt.Fprintf(&b, "%s: %s\r\n", k, v) }
 	header("From", from.String())
-	header("To", strings.Join(msg.To, ", "))
+	header("To", strings.Join(msg.To, ",\r\n ")) // folded: a line may be 998 characters at most
 	header("Subject", mime.QEncoding.Encode("utf-8", safeTruncate(subject, 200)))
 	header("Date", now.Format(time.RFC1123Z))
 	header("Message-ID", "<"+hex.EncodeToString(idBytes)+"@"+domain+">")
