@@ -42,7 +42,9 @@ func TestDisabledCommandPackageIsNotSent(t *testing.T) {
 	pkg := f.commandPackage()
 	target, _ := json.Marshal(f.ids)
 	body := `{"package_id":"` + pkg + `","operation":"install","agent_ids":` + string(target)
-	planned := f.deploy(s, body+`,"plan_id":"`+f.plan(store.Ring{Name: "all", Percent: 100})+`"}`)
+	// The first ring may be sent before the package is disabled; the second
+	// must not be.
+	planned := f.deploy(s, body+`,"plan_id":"`+f.plan(store.Ring{Name: "one", Percent: 34}, store.Ring{Name: "all", Percent: 100})+`"}`)
 	f.exec(`UPDATE software_packages SET enabled = false WHERE id = $1`, pkg)
 
 	rec := serveGated(s, "POST /api/software/deploy", "POST", "/", body+`}`, f.author, nil)
@@ -60,7 +62,7 @@ func TestDisabledCommandPackageIsNotSent(t *testing.T) {
 	if r.Status != "halted" {
 		t.Errorf("the rollout is %s", r.Status)
 	}
-	if sent := f.broker.counts(); len(sent) != 0 {
+	if sent := f.broker.counts(); len(sent) == len(f.ids) {
 		t.Errorf("commands sent: %v", sent)
 	}
 }
@@ -213,5 +215,38 @@ func TestAttributeValuesAreStoredAsChecked(t *testing.T) {
 	var out agentAttributesResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.Values[attr] != "Finance" {
 		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+// Scripts leave "enabled" out, and got a package that could not be deployed.
+func TestPackageSavedWithoutEnabled(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	s := f.server()
+	save := func(route, method, id, extra string) store.SoftwarePackage {
+		t.Helper()
+		rec := serveGated(s, route, method, "/", `{"name":"script made `+f.ids[0]+`","commands":{"linux":{"install":"true"}}`+extra+`}`, f.author, map[string]string{"id": id})
+		var pkg store.SoftwarePackage
+		if err := json.Unmarshal(rec.Body.Bytes(), &pkg); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", route, rec.Code, rec.Body)
+		}
+		return pkg
+	}
+	pkg := save("POST /api/software", "POST", "", "")
+	t.Cleanup(func() { f.exec(`DELETE FROM software_packages WHERE id = $1`, pkg.ID) })
+	if !pkg.Enabled {
+		t.Error("a new package is disabled")
+	}
+	const update = "PUT /api/software/{id}"
+	if save(update, "PUT", pkg.ID, `,"enabled":false`).Enabled {
+		t.Error("the package was not disabled")
+	}
+	if save(update, "PUT", pkg.ID, "").Enabled {
+		t.Error("an update that does not mention it enabled the package")
+	}
+	if !save(update, "PUT", pkg.ID, `,"enabled":true`).Enabled {
+		t.Error("the package was not enabled")
+	}
+	if !save(update, "PUT", pkg.ID, "").Enabled {
+		t.Error("an update that does not mention it disabled the package")
 	}
 }

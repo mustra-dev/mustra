@@ -99,7 +99,17 @@ func (s *Server) handleListSoftware(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpsertSoftware(w http.ResponseWriter, r *http.Request) {
-	var body store.SoftwarePackage
+	// A body without "enabled" does not ask to switch the package off: a new
+	// one is enabled, and an existing one stays as it is.
+	body := store.SoftwarePackage{Enabled: true}
+	if id := r.PathValue("id"); id != "" {
+		now, err := s.store.GetSoftwarePackage(r.Context(), id)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		body.Enabled = now == nil || now.Enabled
+	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
