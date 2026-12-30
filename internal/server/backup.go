@@ -692,6 +692,11 @@ func (s *Server) applyDump(ctx context.Context, file string) error {
 		return fmt.Errorf("restoring the dump failed, and nothing was committed: %w: %s",
 			err, lastLines(string(out), 5))
 	}
+	// Until the restart settles it, the restored database still lists work
+	// that was outstanding when the backup was taken.
+	if s.stopLoops != nil {
+		s.stopLoops()
+	}
 	return nil
 }
 

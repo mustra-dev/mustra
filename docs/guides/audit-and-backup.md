@@ -44,4 +44,12 @@ To restore onto a new host: take `config.tar.age` out of the backup, run `age -d
 1. **Backup → Restore**: choose **restore** on a backup in the list, or upload a file and choose **Restore from this file**.
 2. Confirm. A restore replaces everything, including accounts and API tokens, with the backup's contents. Everyone is signed out. Closing the page does not stop it, and a second restore is refused while one is running.
 
+The backup also holds what was outstanding when it was taken, and much of that has been done since. So nothing is done twice, the restored server stops it at its first start and says so in a notification:
+
+- One-time schedules whose time has passed are turned off. Overdue daily and weekly ones wait for their next time.
+- Queued deployments and patch jobs waiting for a maintenance window are cancelled, and running rollouts are halted until somebody resumes them.
+- Apple MDM commands no Mac has answered are cancelled, and machines armed for an install are disarmed.
+
+Start again what is still needed.
+
 Package files in the backup replace the ones on the server. Evidence in it is checked against the hash recorded when it was collected and added to what the server holds; a damaged file is left out and named in the result. An uploaded archive can be up to 8 GB: copy a larger one into the server's backup folder, `backups` on the `output` volume, and restore it from the list.
