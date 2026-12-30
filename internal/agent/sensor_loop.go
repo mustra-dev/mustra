@@ -192,6 +192,15 @@ func (a *Agent) publishSensor(ctx context.Context, kind proto.SensorKind, data a
 	}
 }
 
+// cutMiddle keeps about keep bytes of s, a quarter of them from its start and
+// the rest from its end.
+func cutMiddle(s string, keep int) string {
+	if len(s) <= keep {
+		return s
+	}
+	return strings.ToValidUTF8(s[:keep/4]+"\n… (truncated) …\n"+s[len(s)-(keep-keep/4):], "")
+}
+
 // reportActionResult tells the server how a long-running command actually
 // ended. It goes through the durable publisher rather than a plain publish
 // on purpose: the interesting failures here are the ones where the device
@@ -210,7 +219,7 @@ func (a *Agent) reportActionResult(ctx context.Context, res proto.AgentActionRes
 	if len(res.Detail) > 8000 {
 		// Keep both ends: the summary leads and the error that ended the
 		// run comes last, which a head-only cut threw away.
-		res.Detail = strings.ToValidUTF8(res.Detail[:2000]+"\n… (truncated) …\n"+res.Detail[len(res.Detail)-5900:], "")
+		res.Detail = cutMiddle(res.Detail, 7900)
 	}
 	payload, err := json.Marshal(res)
 	if err != nil {
@@ -226,19 +235,12 @@ func (a *Agent) reportActionResult(ctx context.Context, res proto.AgentActionRes
 // supports only "set_sensor_interval" — see docs/ROADMAP.md for the
 // targeted-command channel's other planned uses.
 func (a *Agent) subscribeCommands(ctx context.Context, intervalChans map[proto.SensorKind]chan time.Duration) (*gonats.Subscription, error) {
-	return a.nc.Subscribe(bnats.Cmd(a.agentID), func(msg *gonats.Msg) {
+	return a.nc.Subscribe(bnats.Cmd(a.agentID), commandDispatcher(ctx, func(msg *gonats.Msg) {
 		result := a.handleCommand(ctx, msg.Data, intervalChans)
-		payload, err := json.Marshal(result)
-		if err != nil {
-			a.logger.Error("marshal command result failed", "error", err)
-			return
+		if err := answerCommand(msg, result, a.nc.MaxPayload()); err != nil {
+			a.logger.Error("reply to command failed", "error", err)
 		}
-		if msg.Reply != "" {
-			if err := a.nc.Publish(msg.Reply, payload); err != nil {
-				a.logger.Error("reply to command failed", "error", err)
-			}
-		}
-	})
+	}))
 }
 
 func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans map[proto.SensorKind]chan time.Duration) proto.AgentCommandResult {
@@ -778,16 +780,16 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 		a.showSurvey(ctx, &sv)
 		return proto.AgentCommandResult{OK: true, Output: "survey shown"}
 	case "run_software":
+		// Asked before waiting for the lock as well: a deployment holds it while
+		// it runs, and the server has given up on this command by the time it
+		// ends.
+		if err := a.deploymentInTheWay(); err != nil {
+			return proto.AgentCommandResult{Error: err.Error()}
+		}
 		a.softwareMu.Lock()
 		defer a.softwareMu.Unlock()
-		if a.store != nil {
-			pending, err := a.store.deployStates()
-			if err != nil {
-				return proto.AgentCommandResult{Error: err.Error()}
-			}
-			if len(pending) > 0 {
-				return proto.AgentCommandResult{Error: "A managed software deployment is active or waiting"}
-			}
+		if err := a.deploymentInTheWay(); err != nil {
+			return proto.AgentCommandResult{Error: err.Error()}
 		}
 
 		// A software-package operation. Unlike apply_patches — which the
@@ -893,4 +895,19 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 	default:
 		return proto.AgentCommandResult{OK: false, Error: "unknown command: " + cmd.Cmd}
 	}
+}
+
+// deploymentInTheWay says why a package command cannot run now, or nil.
+func (a *Agent) deploymentInTheWay() error {
+	if a.store == nil {
+		return nil
+	}
+	pending, err := a.store.deployStates()
+	if err != nil {
+		return err
+	}
+	if len(pending) > 0 {
+		return errors.New("A managed software deployment is active or waiting")
+	}
+	return nil
 }

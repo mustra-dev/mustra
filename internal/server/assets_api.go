@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -317,6 +318,10 @@ func (s *Server) handleSetPurgeAfter(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Days < 0 {
 		body.Days = 0
+	}
+	if body.Days > maxPurgeAfterDays {
+		http.Error(w, fmt.Sprintf("days can be at most %d; use 0 to never delete them", maxPurgeAfterDays), http.StatusBadRequest)
+		return
 	}
 	who := auth.CurrentUser(r.Context()).Username
 	if err := s.store.SetSetting(r.Context(), assetPurgeAfterSetting, strconv.Itoa(body.Days), who); err != nil {

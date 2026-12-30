@@ -73,7 +73,9 @@ func (a *Agent) handleQuery(ctx context.Context) gonats.MsgHandler {
 			}()
 			return
 		}
-		a.answerQuery(ctx, q)
+		// Off the subscription's goroutine: a search for updates holds its
+		// answer for half a minute, and the next question must not wait.
+		go a.answerQuery(ctx, q)
 	}
 }
 

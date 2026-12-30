@@ -239,7 +239,7 @@ func collectInstalledApps(ctx context.Context) ([]proto.InstalledApp, error) {
 func collectAppsLinux(ctx context.Context) ([]proto.InstalledApp, error) {
 	empty := false
 	if out, err := exec.CommandContext(ctx, "dpkg-query", "-W",
-		"-f=${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n").Output(); err == nil {
+		"-f=${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\t${db:Status-Status}\n").Output(); err == nil {
 		if apps := parseDpkgApps(out); len(apps) > 0 {
 			return apps, nil
 		}
@@ -282,14 +282,15 @@ func dpkgInstallDate(pkg, arch string) string {
 }
 
 // parseDpkgApps reads dpkg-query's "package, version, architecture, source
-// package, source version" lines.
+// package, source version, status" lines. A package that was removed but not
+// purged stays listed, as config-files, and is not installed.
 func parseDpkgApps(out []byte) []proto.InstalledApp {
 	var apps []proto.InstalledApp
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
 		f := strings.Split(sc.Text(), "\t")
-		if len(f) < 2 || f[0] == "" {
+		if len(f) < 2 || f[0] == "" || len(f) >= 6 && f[5] == "config-files" {
 			continue
 		}
 		app := proto.InstalledApp{Name: f[0], Version: f[1]}

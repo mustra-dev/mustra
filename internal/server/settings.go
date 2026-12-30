@@ -142,8 +142,13 @@ const assetPurgeAfterSetting = "assets.purge_after_days"
 
 func (s *Server) purgeAfter() time.Duration {
 	days, _ := s.purgeAfterDays(context.Background())
-	return time.Duration(days) * 24 * time.Hour
+	// Capped for a value stored before saving checked it: a very large one
+	// overflows to a short time, and deletes what it was meant to keep.
+	return time.Duration(min(days, maxPurgeAfterDays)) * 24 * time.Hour
 }
+
+// maxPurgeAfterDays is a hundred years; keeping for good is 0.
+const maxPurgeAfterDays = 36500
 
 // purgeAfterDays is the setting as a number of days, 0 for never: unset,
 // "0" and a value that is not a positive number all mean never. An error

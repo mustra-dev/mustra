@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -77,7 +79,6 @@ type recorder struct {
 	since            time.Time
 	sourcesMu        sync.Mutex
 	sources          map[string]string
-	procNames        sync.Map // pid -> name, for the network producer
 }
 
 func (a *Agent) runRecorder(ctx context.Context) {
@@ -220,21 +221,21 @@ func (r *recorder) flush(ctx context.Context) {
 	}
 }
 
-// processName resolves a PID to a name, cached, because the same few
-// processes own nearly every connection on a box.
-func (r *recorder) processName(pid int32) string {
-	if pid <= 0 {
-		return ""
+// processNames looks up the names of the processes behind one poll's new
+// sockets, each once. They are not kept for the next poll: the ID may belong
+// to another process by then.
+func (r *recorder) processNames(pids []int32) map[int32]string {
+	names := map[int32]string{}
+	for _, pid := range pids {
+		if _, ok := names[pid]; ok || pid <= 0 {
+			continue
+		}
+		names[pid] = ""
+		if p, err := process.NewProcess(pid); err == nil {
+			names[pid], _ = p.Name()
+		}
 	}
-	if v, ok := r.procNames.Load(pid); ok {
-		return v.(string)
-	}
-	name := ""
-	if p, err := process.NewProcess(pid); err == nil {
-		name, _ = p.Name()
-	}
-	r.procNames.Store(pid, name)
-	return name
+	return names
 }
 
 // networkLoop diffs the connection table. New established or connecting
@@ -284,13 +285,14 @@ func (r *recorder) networkLoop(ctx context.Context) {
 					ids[c.ID] = true
 				}
 				pids := table.pidOf(ids)
+				names := r.processNames(slices.Collect(maps.Values(pids)))
 				for _, c := range fresh {
 					pid := pids[c.ID]
 					if pid == self {
 						continue
 					}
 					op := c.Status
-					name := r.processName(pid)
+					name := names[pid]
 					ev := proto.RecorderEvent{Kind: "network", Op: op, PID: pid, Process: name, Protocol: c.Proto,
 						LocalIP: c.LocalIP, LocalPort: int(c.LocalPort), RemoteIP: c.RemoteIP, RemotePort: int(c.RemotePort)}
 					if op == "listen" {
@@ -303,12 +305,6 @@ func (r *recorder) networkLoop(ctx context.Context) {
 			}
 			known = seen
 			first = false
-			// Names go stale when PIDs are reused; a table that only grows
-			// would eventually mislabel. Cleared on the same rhythm as the
-			// connection set.
-			if len(seen) == 0 {
-				r.procNames = sync.Map{}
-			}
 		}
 		select {
 		case <-ctx.Done():

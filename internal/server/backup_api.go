@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -83,7 +84,11 @@ func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := auth.CurrentUser(r.Context())
-	rec, err := s.createBackup(r.Context(), u.Username, body.Note, backupContents{PackageFiles: body.IncludePackageFiles, Evidence: body.IncludeEvidence})
+	// Detached from the request: a large database takes longer to dump than
+	// a proxy waits (Cloudflare gives up at about 100 seconds), and a backup
+	// that stops because its page was closed is one nobody has.
+	ctx := context.WithoutCancel(r.Context())
+	rec, err := s.createBackup(ctx, u.Username, body.Note, backupContents{PackageFiles: body.IncludePackageFiles, Evidence: body.IncludeEvidence})
 	if err != nil {
 		s.logger.Error("backup failed", "error", err)
 		s.emitCompleted("backup", "A backup failed", "failed", "warning", err.Error(), firstNonEmpty(body.Note, "manual"), "/backup", map[string]any{"by": u.Username})
@@ -92,11 +97,11 @@ func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.emitCompleted("backup", "A backup finished", "succeeded", "info", fmt.Sprintf("%d MB written, by %s.", rec.Bytes>>20, u.Username),
 		firstNonEmpty(body.Note, "manual"), "/backup", map[string]any{"bytes": rec.Bytes, "id": rec.ID, "by": u.Username})
-	s.audit(r.Context(), auditEvent{
+	s.audit(ctx, auditEvent{
 		Action: "backup.create", Actor: u.Username, Target: rec.ID, Severity: "notice",
 		Detail: map[string]any{"bytes": rec.Bytes, "package_files": rec.IncludesPackageFiles, "evidence_files": rec.EvidenceFiles},
 	})
-	s.pruneBackups(s.backupSettings(r.Context()).Keep)
+	s.pruneBackups(s.backupSettings(ctx).Keep)
 	writeJSONResponse(w, rec)
 }
 
@@ -240,11 +245,20 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Detached from the request, as a backup is. One at a time, because
+	// whoever's page gave up tries again, and a second restore would cut the
+	// first one's database connection.
+	if !s.restoring.TryLock() {
+		http.Error(w, "a restore is already running; the server restarts when it is done", http.StatusConflict)
+		return
+	}
+	defer s.restoring.Unlock()
+	ctx := context.WithoutCancel(r.Context())
 	requestedAt := time.Now().UTC()
-	result, err := s.restoreBackup(r.Context(), path, u.Username, external)
+	result, err := s.restoreBackup(ctx, path, u.Username, external)
 	if err != nil {
 		s.logger.Error("restore failed", "error", err)
-		s.audit(r.Context(), auditEvent{
+		s.audit(ctx, auditEvent{
 			Action: "backup.restore", Actor: u.Username, Target: filepath.Base(path),
 			Outcome: "failed", Severity: "critical", Detail: map[string]any{"error": err.Error(), "applied": false},
 		})
@@ -257,7 +271,7 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.audit(r.Context(), auditEvent{
+	s.audit(ctx, auditEvent{
 		Action: "backup.restore", Actor: u.Username, Target: result.Manifest.ID, Severity: "critical",
 		// The request row was written to the database the restore just
 		// replaced, so this row, written to the restored one, says when.
@@ -276,7 +290,7 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		time.Sleep(time.Second)
 		s.logger.Warn("restarting after a restore")
-		restartSelf()
+		restartAfterRestore()
 	}()
 }
 
@@ -318,3 +332,6 @@ func boolText(b bool) string {
 	}
 	return "false"
 }
+
+// restartAfterRestore is a variable so tests outlive a restore.
+var restartAfterRestore = restartSelf

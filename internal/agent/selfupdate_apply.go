@@ -236,24 +236,33 @@ const verifiedSuffix = ".verified"
 
 // applyStagedUpdate hands a downloaded, verified build to the detached
 // updater.
-func (a *Agent) applyStagedUpdate(ctx context.Context, exe, staged string, m updatesig.Manifest, pub ed25519.PublicKey) (string, error) {
+func (a *Agent) applyStagedUpdate(ctx context.Context, exe, staged string, m updatesig.Manifest, pub ed25519.PublicKey) (_ string, err error) {
 	st := updateState{Exe: exe, New: staged, Previous: exe + ".previous", Version: m.Version, From: a.info.Version,
 		DataDir: a.dataDir(), Started: time.Now().UTC()}
 	statePath := filepath.Join(a.dataDir(), updateStateFile)
+	// Nothing is being applied until the updater runs, and a pending state
+	// left behind would have the next try refused for ten minutes.
+	defer func() {
+		if err != nil {
+			_ = os.Remove(staged)
+			_ = os.Remove(statePath)
+		}
+	}()
 	raw, _ := json.Marshal(st)
 	if err := writeSecretFile(statePath, raw); err != nil {
 		return "", err
 	}
 	_ = os.Remove(filepath.Join(a.dataDir(), updateCommitFile))
+	// The last update's: the updater wrote it after this build had started and
+	// looked. confirmHelperStarted would take it for this one's.
+	_ = os.Remove(filepath.Join(a.dataDir(), updateResultFile))
 	// The helper runs from its own copy: the file it replaces is the one
 	// this process was started from.
 	helper := filepath.Join(a.dataDir(), "mustra-agent-updater"+exeSuffix())
 	if err := copyExecutable(exe, helper); err != nil {
 		return "", fmt.Errorf("stage the updater: %w", err)
 	}
-	if err := spawnDetachedHelper(ctx, helper, statePath); err != nil {
-		_ = os.Remove(staged)
-		_ = os.Remove(statePath)
+	if err := spawnUpdateHelper(ctx, helper, statePath); err != nil {
 		return "", fmt.Errorf("start the updater: %w", err)
 	}
 	if err := confirmHelperStarted(a.dataDir(), statePath, staged, helper, helperStartWait); err != nil {

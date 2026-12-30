@@ -118,6 +118,9 @@ func scanSource(app proto.InstalledApp) (string, string) {
 // debsecRefreshLoop keeps the Debian security tracker index current. Daily
 // is the right cadence: Debian updates it continuously but a finding's
 // status rarely flips within a day, and the payload is ~70 MB.
+//
+// Until it has been read once, a failed download is tried again within the
+// hour: without it, what Debian has already fixed or dismissed shows as open.
 func (s *Server) debsecRefreshLoop(ctx context.Context) {
 	refresh := func() {
 		rctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
@@ -129,16 +132,51 @@ func (s *Server) debsecRefreshLoop(ctx context.Context) {
 		s.logger.Info("Debian security tracker refreshed", "packages", s.debsec.Len())
 	}
 	refresh()
-	ticker := time.NewTicker(24 * time.Hour)
-	defer ticker.Stop()
+	close(s.debsecTried)
 	for {
+		missing := s.debsec.Len() == 0
+		wait := 24 * time.Hour
+		if missing {
+			wait = debsecRetry
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-time.After(wait):
 			refresh()
 		}
+		if missing && s.debsec.Len() > 0 {
+			s.requestVulnScan()
+		}
 	}
+}
+
+// debsecRetry is a variable so tests need not wait for it.
+var debsecRetry = time.Hour
+
+// keptVerdict names one finding on one installed version.
+type keptVerdict struct{ agentID, name, version, vulnID string }
+
+// keptDebianVerdicts is why findings were set aside at the last scan, for a
+// scan that has to do without Debian's tracker: it is held in memory only, so
+// a restart while it cannot be reached would otherwise reopen, and announce,
+// everything Debian has dealt with. nil when the tracker is there.
+func (s *Server) keptDebianVerdicts(ctx context.Context) map[keptVerdict]string {
+	if s.debsec.Len() > 0 {
+		return nil
+	}
+	rows, err := s.store.ListAllAgentVulnerabilities(ctx)
+	if err != nil {
+		s.logger.Warn("reading the last scan's Debian verdicts failed", "error", err)
+		return nil
+	}
+	kept := map[keptVerdict]string{}
+	for _, r := range rows {
+		if r.Suppressed && r.Source == "" {
+			kept[keptVerdict{r.AgentID, r.PackageName, r.PackageVersion, r.VulnID}] = r.SuppressedReason
+		}
+	}
+	return kept
 }
 
 // runVulnScan cross-references every agent's cached installed_apps sensor
@@ -293,7 +331,8 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 	}
 	sbomRows, err := s.store.ListSBOMForVulnScan(ctx)
 	if err != nil {
-		s.logger.Warn("listing SBOM components for the vuln scan failed", "error", err)
+		// Going on would save every endpoint as having no such findings.
+		return fmt.Errorf("list SBOM components: %w", err)
 	}
 	sbomAgents := 0
 	// Every endpoint that has reported an SBOM is rescanned, matches or
@@ -457,6 +496,7 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 	// with zero current matches — that's what actually clears a fixed
 	// vulnerability instead of it lingering from a stale scan.
 	suppressed := 0
+	kept := s.keptDebianVerdicts(ctx)
 	for _, ap := range scannable {
 		matches := agentMatches[ap.agentID]
 		vulnRows := make([]store.AgentVulnerability, 0, len(matches))
@@ -490,6 +530,9 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 			}
 			row := store.AgentVulnerability{AgentID: ap.agentID, PackageName: m.pkgName, PackageVersion: m.pkgVersion, VulnID: m.vulnID}
 			row.Severity, row.SuppressedReason = s.gradeOSFinding(cached[m.vulnID], m.vulnID, m.ecosystem, m.srcName, m.srcVersion, ap.debRelease)
+			if row.SuppressedReason == "" && ap.debRelease != "" {
+				row.SuppressedReason = kept[keptVerdict{ap.agentID, m.pkgName, m.pkgVersion, m.vulnID}]
+			}
 			if row.Suppressed = row.SuppressedReason != ""; row.Suppressed {
 				suppressed++
 			}
@@ -806,7 +849,16 @@ func (s *Server) fetchVulnDetails(ctx context.Context, ids []string) []store.Vul
 // need anything more frequent, and OSV is a shared public service not
 // worth hammering. handleRiskScanNow (risk_api.go) covers "I just want an
 // answer right now" instead of waiting for the next tick.
+//
+// The first scan waits for Debian's tracker, whose download starts at the
+// same time: graded without it, everything Debian has already dealt with
+// would be open, and announced as new, until the next scan.
 func (s *Server) vulnScanLoop(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-s.debsecTried:
+	}
 	if err := s.runVulnScan(ctx); err != nil {
 		s.logger.Warn("initial vuln scan failed", "error", err)
 	}

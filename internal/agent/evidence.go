@@ -211,6 +211,9 @@ func (a *Agent) runEvidence(ctx context.Context, st *evidenceState) {
 		}
 	}
 	if err := a.uploadEvidence(ctx, st); err != nil {
+		if ctx.Err() != nil {
+			return // the agent is stopping; the next start carries on
+		}
 		if errors.Is(err, errEvidenceAbort) {
 			a.logger.Warn("evidence upload refused by the server", "id", st.Job.ID, "error", err)
 		} else {

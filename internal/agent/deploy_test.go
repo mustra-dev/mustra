@@ -309,3 +309,19 @@ func TestDeployLoopRemembersTheWait(t *testing.T) {
 		t.Fatalf("another reason to wait was logged as %v", got)
 	}
 }
+
+// A restart empties the temporary directory on macOS and on most Linux
+// systems, and a package that restarts between two steps failed at the second.
+func TestDeployGoesOnAfterARestartEmptiedTheTemporaryDirectory(t *testing.T) {
+	r := deployTestRunner(t)
+	r.st.Workspace = filepath.Join(t.TempDir(), "mustra-deploy-gone")
+	p := r.st.Job.Packages[0]
+	dir, err := r.stage(t.Context(), p, proto.DeployAction{}, proto.DeployStep{ID: "second"})
+	if err != nil {
+		t.Fatalf("the step after the restart: %v", err)
+	}
+	defer os.RemoveAll(r.st.Workspace)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Errorf("no folder to run in: %v", err)
+	}
+}
