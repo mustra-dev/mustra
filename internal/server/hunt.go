@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -262,14 +263,25 @@ func matchFilePath(ioc store.IOC, data []byte) []huntHit {
 	return dedupe(hits)
 }
 
+// indicatorAddress is an address in the one form two spellings of it share:
+// IPv6 shortened and in lower case, IPv4 out of its IPv6 wrapping, no zone.
+func indicatorAddress(value string) (netip.Addr, bool) {
+	a, err := netip.ParseAddr(strings.TrimSpace(value))
+	return a.Unmap().WithZone(""), err == nil
+}
+
 func matchNeighborIP(ioc store.IOC, data []byte) []huntHit {
 	var nb []proto.NeighborInfo
 	if json.Unmarshal(data, &nb) != nil {
 		return nil
 	}
+	want, ok := indicatorAddress(ioc.Value)
+	if !ok {
+		return nil
+	}
 	var hits []huntHit
 	for _, n := range nb {
-		if n.IP == ioc.Value {
+		if got, ok := indicatorAddress(n.IP); ok && got == want {
 			hits = append(hits, huntHit{
 				value:   n.IP,
 				context: "this endpoint has recently talked to " + n.IP,

@@ -4,6 +4,40 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.35.0 — 2026-12-30
+
+Server 1.35.0; agents stay on 1.26.0. No new tables or columns. The server removes the leftover results of deleted compliance policies when it starts.
+
+### Fixed
+- **A Debian advisory with several CVEs stays open while one of them is.** When Debian had fixed or dismissed the first CVE,
+  the whole advisory was set aside in Risk, although another of its CVEs still affected the endpoint. The next scan
+  corrects the findings.
+- **A change to an Enforce policy also holds for a run under way.** Switched to report, disabled, moved to another group or
+  deleted, the policy still sent its fixes to the endpoints the run had not reached yet. A run that ended after an edit
+  also brought back the results of the settings that were replaced, and they never went away.
+- **Comply counts only what is still checked.** Deleting a policy left its results and scores in every total. After an
+  upgrade of the operating system, or the import of a newer benchmark, the failures of the old benchmark stayed as well;
+  the next scan now replaces them.
+- **File integrity records every change to a file.** When its contents changed together with its permissions or owner, only
+  the contents were recorded, so a replaced program that also became setuid did not show. A file that grew past the size
+  limit for hashing, or came back under it, was not reported at all.
+- **An IP address indicator that can never match is refused.** A range, an address with a port or a partial address was
+  saved and every hunt came back clean. The same IPv6 address written in another way now matches.
+- **Reveal: large result lists say that they are cut.** The first 2000 findings were shown as if they were all, the endpoint
+  filter searched only those, and **Rules** counted confirmed files from them. The API answers `total` and `by_rule`, and
+  takes `host`.
+- **Dashboards: a dashboard that could not be loaded cannot be saved over another.** The form kept the dashboard opened
+  before, and **Save** wrote it over the one just chosen. The view also no longer changes back to the range or dashboard
+  chosen before the last one.
+- **Dashboard alerts on a share work with stacked charts.** They compared the number of endpoints with the percentage.
+- **A one-time patch schedule that was skipped because its run is held is switched off.** It stayed on with no next run.
+  Give it a new time and enable it.
+- **The commands of an Apple device say when only the newest 200 are listed.**
+- **The console says what happened to a change.** Refused, **Refresh feeds**, **Evaluate now** and acknowledging a detection
+  looked as if they had worked, and patching from a vulnerability showed an error of the page itself. "Saved" was wiped at
+  once for indicators, signals and Enforce policies. Deleting the signal that is open in the form now closes it.
+- **Risk sorts severity by weight,** not by the alphabet.
+
 ## 1.34.0 — 2026-12-30
 
 Server 1.34.0; agents stay on 1.26.0. The database does not change.

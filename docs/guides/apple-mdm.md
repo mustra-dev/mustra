@@ -59,6 +59,8 @@ Open **Apple MDM → Macs**, pick a Mac, choose a command and **Send**. mustra q
 - **Mac said not now**: the Mac deferred it (for example while it is locked); it is offered again on its next check-in.
 - **Done**, **Failed** (with the Mac's error), **Refused as malformed**, **Cancelled**, or **Expired unanswered** after 30 days.
 
+The list shows the newest 200 commands and says when there are more.
+
 The commands:
 
 - **Device information**, **Security information**, **Installed applications**, **Installed profiles**: what the Mac reports is shown on its page.

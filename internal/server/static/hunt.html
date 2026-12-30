@@ -484,7 +484,7 @@ const KIND_HINT = {
   file_hash: "Matched against the integrity sensor's SHA-256 hashes, so it can only find files inside the watched set (auth, sudoers, SSH, cron, systemd units). 64 hex characters.",
   file_path: "Matched as a substring against watched file paths — a filename is usually enough, and requiring the full path would mean knowing where it landed before going to look for it.",
   process_name: "Matched against the processes sensor. A snapshot, so something that ran and exited between two collections will not appear.",
-  ip: "Matched against the network-neighbours sensor — the endpoints that have recently talked to this address.",
+  ip: "Matched against the network-neighbours sensor — the endpoints that have recently talked to this address. One address, without a port or a range. Endpoints report IPv4 neighbours only.",
   app_name: "Matched as a substring against installed applications.",
 };
 
@@ -855,8 +855,8 @@ document.getElementById("i-save").addEventListener("click", async () => {
     body: JSON.stringify(body),
   });
   if (!resp.ok) { status.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
-  status.innerHTML = '<span class="u-c-ok">saved — press Hunt now to check the fleet</span>';
   resetIOC();
+  showToast("Indicator saved. Press Hunt now to check the fleet.", "ok");
   load();
 });
 
@@ -941,7 +941,7 @@ async function loadSignals() {
   body.querySelectorAll("[data-sig-del]").forEach(b => b.addEventListener("click", async () => {
     const sg = signalsList.find(x => x.id === b.dataset.sigDel);
     if (!confirm(`Delete the signal "${sg.name}" and its findings?`)) return;
-    await sendChange(`/api/hunt/signals/${encodeURIComponent(sg.id)}`, "DELETE");
+    if (await sendChange(`/api/hunt/signals/${encodeURIComponent(sg.id)}`, "DELETE") && editingSignal === sg.id) editSignal(null);
     loadSignals(); loadSignalFindings();
   }));
 }
@@ -971,7 +971,7 @@ document.getElementById("s-save").addEventListener("click", async () => {
   const resp = await fetch(editingSignal ? `/api/hunt/signals/${encodeURIComponent(editingSignal)}` : "/api/hunt/signals", { method: editingSignal ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const text = await resp.text();
   if (!resp.ok) { status.textContent = text.trim(); return; }
-  status.textContent = "saved"; editSignal(null); loadSignals();
+  editSignal(null); showToast("Signal saved.", "ok"); loadSignals();
 });
 document.getElementById("s-test").addEventListener("click", async () => {
   const out = document.getElementById("s-test-out");
@@ -1810,7 +1810,7 @@ async function loadRuleFindings() {
     </tr>`;
   }).join("");
   body.querySelectorAll("[data-rulef-ack]").forEach(b => b.addEventListener("click", async () => {
-    await jsonPost(`/api/hunt/rule-findings/${encodeURIComponent(b.dataset.rulefAck)}/ack`, { acknowledged: b.dataset.val === "true" });
+    await sendChange(`/api/hunt/rule-findings/${encodeURIComponent(b.dataset.rulefAck)}/ack`, "POST", { acknowledged: b.dataset.val === "true" });
     loadRuleFindings();
   }));
 }

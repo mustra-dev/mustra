@@ -342,6 +342,10 @@ function sevPill(sev) {
   return `<span class="sev-pill ${escapeHtml(s)}">${escapeHtml(s)}</span>`;
 }
 
+// Worst first when sorted; by name, "low" comes before "medium".
+const sevOrder = ["critical", "high", "medium", "low"];
+const sevSort = sev => { const i = sevOrder.indexOf(sev); return i < 0 ? sevOrder.length : i; };
+
 async function loadRisk() {
   const resp = await fetch("/api/risk");
   if (resp.status === 401) { window.location.href = "/login"; return; }
@@ -475,7 +479,7 @@ function renderVulns() {
   }
   body.innerHTML = filtered.map((g, i) => `
     <tr class="vuln-row" data-idx="${i}">
-      <td>${sevPill(g.severity)}</td>
+      <td data-sort="${escapeHtml(sevSort(g.severity))}">${sevPill(g.severity)}</td>
       <td>${exploitBadge(g)}</td>
       <td><div class="cve-list">${g.cve_ids.map(id => `<span class="cve-chip">${escapeHtml(id)}</span>`).join("")}</div></td>
       <td>${escapeHtml(g.package_name)}${sbomPill(g)}</td>
@@ -561,8 +565,8 @@ document.getElementById("cve-deploy-now-btn").addEventListener("click", async ()
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ target_vuln_id: activeCveGroup.vuln_id }),
     });
+    if (!resp.ok) throw new Error((await resp.text()).trim());
     const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error || JSON.stringify(data));
     if (parkedNote(data)) { status.textContent = parkedNote(data); return; }
     const failedCount = Object.keys(data.failed || {}).length;
     status.innerHTML = `<span class="u-c-ok">${escapeHtml((data.started || []).length)} started</span>` +
@@ -740,7 +744,7 @@ function renderExploitability() {
   if (!vs.length) { body.innerHTML = `<tr><td class="empty" colspan="9">${f.kev_entries ? "Nothing on the fleet is in the KEV catalogue or scores 1% or more on EPSS." : "The feeds have not loaded yet."}</td></tr>`; return; }
   body.innerHTML = vs.map(v => `<tr class="vuln-row" data-vuln="${escapeHtml(v.vuln_id)}">
     <td>${exploitBadge({ kev: v.intel.kev, ransomware: v.intel.ransomware, epss: v.intel.epss })}</td>
-    <td>${sevPill(v.severity)}</td>
+    <td data-sort="${escapeHtml(sevSort(v.severity))}">${sevPill(v.severity)}</td>
     <td>${escapeHtml((v.cve_ids || [v.vuln_id]).join(", "))}</td>
     <td>${v.intel.kev ? `<b>${escapeHtml(v.intel.kev_vendor)} ${escapeHtml(v.intel.kev_product)}</b><div class="u-fs-meta u-c-text-muted">${escapeHtml(v.intel.kev_name)}</div>` : escapeHtml((v.summary || "").slice(0, 90))}</td>
     <td data-sort="${escapeHtml(v.intel.epss)}">${v.intel.scored ? (v.intel.epss * 100).toFixed(1) + "%" : "—"}</td>
@@ -758,7 +762,7 @@ function renderExploitability() {
 }
 document.getElementById("ex-refresh").addEventListener("click", async () => {
   const b = document.getElementById("ex-refresh"); b.disabled = true; b.textContent = "Refreshing…";
-  try { await fetch("/api/risk/intel/refresh", { method: "POST" }); await loadExploitability(); await loadRisk(); } finally { b.disabled = false; b.textContent = "Refresh feeds"; }
+  try { await sendChange("/api/risk/intel/refresh", "POST"); await loadExploitability(); await loadRisk(); } finally { b.disabled = false; b.textContent = "Refresh feeds"; }
 });
 let lvData = null, lvFilter = "";
 function setLvFilter(l) {
@@ -786,7 +790,7 @@ function renderLevels() {
   tileNote("lv-filter", lvFilter ? `Level ${lvFilter}: ${rows.length} of ${all.length} endpoint(s)` : "", () => setLvFilter(lvFilter));
   const pill = l => ["critical", "high", "medium", "low"].includes(l) ? sevPill(l) : `<span class="sev-pill ${l === "no vulnerabilities" ? "u-bg-ok-bg u-c-ok" : "none"}">${escapeHtml(l)}</span>`;
   document.getElementById("lv-body").innerHTML = rows.map(e => `<tr>
-    <td><a href="/endpoint/${escapeHtml(e.agent_id)}">${escapeHtml(e.hostname)}</a></td><td>${escapeHtml(e.os_release || e.platform || e.os)}${e.os_unsupported ? ` <span class="sev-pill critical" title="${escapeHtml("Security support ended" + (e.os_end_of_life ? " " + e.os_end_of_life : ""))}">OS end of life</span>` : ""}</td><td>${pill(e.level)}</td>
+    <td><a href="/endpoint/${escapeHtml(e.agent_id)}">${escapeHtml(e.hostname)}</a></td><td>${escapeHtml(e.os_release || e.platform || e.os)}${e.os_unsupported ? ` <span class="sev-pill critical" title="${escapeHtml("Security support ended" + (e.os_end_of_life ? " " + e.os_end_of_life : ""))}">OS end of life</span>` : ""}</td><td data-sort="${escapeHtml(rank[e.level])}">${pill(e.level)}</td>
     <td>${escapeHtml(e.scanned_at ? e.actionable : "—")}</td><td>${escapeHtml(e.scanned_at ? e.findings : "—")}</td><td data-sort="${escapeHtml(e.scanned_at || "")}">${e.scanned_at ? fmtAgo(e.scanned_at) : "never"}</td>
     <td class="u-c-text-muted u-fs-12">${escapeHtml(e.reason || "")}</td></tr>`).join("");
   const dt = initDataTable(document.getElementById("lv-body").closest("table"), { storageKey: "risk-levels" });

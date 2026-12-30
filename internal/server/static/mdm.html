@@ -190,6 +190,7 @@
           </div>
 
           <h3 class="u-mt-14">Commands</h3>
+          <p class="muted" id="cmd-cut" hidden></p>
           <div class="table-scroll rows-10">
             <table class="table-compact" id="cmd-table">
               <thead><tr><th>Asked</th><th>Command</th><th>By</th><th>State</th><th>Finished</th><th></th></tr></thead>
@@ -518,6 +519,9 @@ async function openDevice(udid, scroll = true) {
   renderUpdates();
   renderSendForm();
   renderCommands(d.commands || []);
+  const cut = document.getElementById("cmd-cut"), listed = (d.commands || []).length;
+  cut.hidden = !(d.commands_total > listed);
+  cut.textContent = `The newest ${listed} of ${d.commands_total} commands are listed.`;
   renderUsers();
   renderList("dev-apps", parseJSON(dv.apps, []), a => [a.Name, a.ShortVersion || a.Version, a.Identifier], ["Name", "Version", "Bundle ID"], dv.apps_at);
   renderList("dev-profiles", parseJSON(dv.profiles, []), p => [p.PayloadDisplayName, p.PayloadIdentifier, p.PayloadOrganization], ["Name", "Identifier", "Organization"], dv.profiles_at);

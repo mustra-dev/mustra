@@ -2373,9 +2373,10 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.mdmDeviceResponse": {
 		Doc: "mdmDeviceResponse is what GET /api/mdm/devices/{id} answers.",
 		Fields: map[string]string{
-			"CommandTypes": "CommandTypes are the commands this server can send.",
-			"Updates":      "Updates is what the Mac said about macOS updates and what became of the ones asked for.",
-			"Users":        "Users are the Mac's users whose own channel is open.",
+			"CommandTypes":  "CommandTypes are the commands this server can send.",
+			"CommandsTotal": "CommandsTotal is how many commands there are; commands lists the newest 200.",
+			"Updates":       "Updates is what the Mac said about macOS updates and what became of the ones asked for.",
+			"Users":         "Users are the Mac's users whose own channel is open.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmDevicesResponse": {
@@ -3208,6 +3209,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.revealResultsResponse": {
 		Doc: "revealResultsResponse is what GET /api/reveal/results answers.",
+		Fields: map[string]string{
+			"Total": "Total is how many findings fit the filters; matches stops at 2000.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.revealRulesResponse": {
 		Doc: "revealRulesResponse is what GET /api/reveal/rules answers.",
@@ -5023,6 +5027,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"ByEndpoint":       "confirmed files per hostname",
 			"ByPattern":        "confirmed files per pattern",
+			"ByRule":           "confirmed files per rule ID",
 			"EndpointsScanned": "endpoints with a scan that ran to the end, for any rule",
 		},
 	},

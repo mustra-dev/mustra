@@ -305,39 +305,43 @@ type RevealMatch struct {
 // RevealMatchFilter narrows a listing; empty fields match everything.
 type RevealMatchFilter struct {
 	RuleID, AgentID, PatternID string
-	ConfirmedOnly              bool
-	Limit                      int
+	// Hostname is part of the endpoint's name, in any case.
+	Hostname      string
+	ConfirmedOnly bool
+	Limit         int
 	// Scope, unless nil, is the endpoints the reader may see. It is applied
 	// before the limit, or other endpoints' matches would use it up.
 	Scope []string
 }
 
-func (s *Store) ListRevealMatches(ctx context.Context, f RevealMatchFilter) ([]RevealMatch, error) {
+// ListRevealMatches lists findings, confirmed ones first, up to the filter's
+// limit, and says how many there are.
+func (s *Store) ListRevealMatches(ctx context.Context, f RevealMatchFilter) (matches []RevealMatch, total int, err error) {
 	if f.Limit <= 0 || f.Limit > 5000 {
 		f.Limit = 2000
 	}
 	rows, err := s.pool.Query(ctx, `SELECT m.rule_id, coalesce(r.name,''), m.agent_id, coalesce(a.hostname,''), coalesce(a.os,''), m.path, m.pattern_id,
 		m.count, m.confirmed, m.size, m.modified, m.snippet, m.first_seen, m.last_seen, m.sha256,
-		coalesce(b.label,''), coalesce(b.note,''), coalesce(b.set_by,''), b.set_at
+		coalesce(b.label,''), coalesce(b.note,''), coalesce(b.set_by,''), b.set_at, count(*) OVER ()
 		FROM reveal_matches m LEFT JOIN reveal_rules r ON r.id = m.rule_id LEFT JOIN agents a ON a.agent_id = m.agent_id
 		LEFT JOIN reveal_labels b ON b.agent_id = m.agent_id AND b.path = m.path AND b.sha256 = m.sha256
 		WHERE ($1 = '' OR m.rule_id = $1) AND ($2 = '' OR m.agent_id = $2) AND ($3 = '' OR m.pattern_id = $3) AND ($4 = false OR m.confirmed > 0)
-		AND ($6::text[] IS NULL OR m.agent_id = ANY($6))
-		ORDER BY m.confirmed DESC, m.last_seen DESC LIMIT $5`, f.RuleID, f.AgentID, f.PatternID, f.ConfirmedOnly, f.Limit, f.Scope)
+		AND ($6::text[] IS NULL OR m.agent_id = ANY($6)) AND strpos(lower(coalesce(a.hostname, m.agent_id)), lower($7)) > 0
+		ORDER BY m.confirmed DESC, m.last_seen DESC LIMIT $5`, f.RuleID, f.AgentID, f.PatternID, f.ConfirmedOnly, f.Limit, f.Scope, f.Hostname)
 	if err != nil {
-		return nil, fmt.Errorf("list reveal matches: %w", err)
+		return nil, 0, fmt.Errorf("list reveal matches: %w", err)
 	}
 	defer rows.Close()
 	out := []RevealMatch{}
 	for rows.Next() {
 		var m RevealMatch
 		if err := rows.Scan(&m.RuleID, &m.RuleName, &m.AgentID, &m.Hostname, &m.OS, &m.Path, &m.PatternID, &m.Count, &m.Confirmed, &m.Size, &m.Modified, &m.Snippet, &m.FirstSeen, &m.LastSeen, &m.SHA256,
-			&m.Label, &m.LabelNote, &m.LabelledBy, &m.LabelledAt); err != nil {
-			return nil, fmt.Errorf("scan reveal match: %w", err)
+			&m.Label, &m.LabelNote, &m.LabelledBy, &m.LabelledAt, &total); err != nil {
+			return nil, 0, fmt.Errorf("scan reveal match: %w", err)
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 // RevealSummary is the overview page's numbers.
@@ -350,12 +354,13 @@ type RevealSummary struct {
 	ConfirmedFiles           int            `json:"confirmed_files"`
 	ByPattern                map[string]int `json:"by_pattern"`  // confirmed files per pattern
 	ByEndpoint               map[string]int `json:"by_endpoint"` // confirmed files per hostname
+	ByRule                   map[string]int `json:"by_rule"`     // confirmed files per rule ID
 }
 
 // RevealSummary counts what scans found. scope, unless nil, is the endpoints
 // the reader may see; nothing of another one is counted or named.
 func (s *Store) RevealSummary(ctx context.Context, scope []string) (RevealSummary, error) {
-	out := RevealSummary{ByPattern: map[string]int{}, ByEndpoint: map[string]int{}}
+	out := RevealSummary{ByPattern: map[string]int{}, ByEndpoint: map[string]int{}, ByRule: map[string]int{}}
 	const matches = `(SELECT * FROM reveal_matches WHERE $1::text[] IS NULL OR agent_id = ANY($1))`
 	const scans = `(SELECT * FROM reveal_scans WHERE $1::text[] IS NULL OR agent_id = ANY($1))`
 	err := s.pool.QueryRow(ctx, `SELECT
@@ -381,6 +386,17 @@ func (s *Store) RevealSummary(ctx context.Context, scope []string) (RevealSummar
 			var n int
 			if rows.Scan(&k, &n) == nil {
 				out.ByPattern[k] = n
+			}
+		}
+		rows.Close()
+	}
+	rows, err = s.pool.Query(ctx, `SELECT rule_id, count(DISTINCT (agent_id, path)) FROM `+matches+` x WHERE confirmed > 0 GROUP BY rule_id`, scope)
+	if err == nil {
+		for rows.Next() {
+			var k string
+			var n int
+			if rows.Scan(&k, &n) == nil {
+				out.ByRule[k] = n
 			}
 		}
 		rows.Close()

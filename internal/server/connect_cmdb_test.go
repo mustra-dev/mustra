@@ -114,6 +114,12 @@ func TestSendCMDBReadsEveryItem(t *testing.T) {
 
 func TestCMDBExportRun(t *testing.T) {
 	f := newMCPFixture(t)
+	// The run sends every endpoint and refuses two of one name, which other
+	// tests leave in the database.
+	if _, err := f.sql(t).Exec(f.ctx, `UPDATE agents SET hostname = agent_id WHERE lower(hostname) IN
+		(SELECT lower(hostname) FROM agents GROUP BY 1 HAVING count(*) > 1)`); err != nil {
+		t.Fatal(err)
+	}
 	key, _ := vault.GenerateKey()
 	v, err := vault.New(f.st, key)
 	if err != nil {

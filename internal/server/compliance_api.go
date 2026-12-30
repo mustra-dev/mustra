@@ -219,6 +219,22 @@ func (s *Server) handleRunCompliance(w http.ResponseWriter, r *http.Request) {
 func (s *Server) runCompliance(ctx context.Context, policy store.CompliancePolicy,
 	checks []proto.ComplianceCheck, targets []store.AgentRecord) {
 
+	// An endpoint is only ever scanned with the one benchmark that matches
+	// it (pickBenchmark). After an OS upgrade or a newer import that is
+	// another one, and nothing would refresh the results of the last.
+	var superseded []string
+	if _, _, ok := policyBenchmark(policy.Name); ok {
+		policies, err := s.store.ListCompliancePolicies(ctx)
+		if err != nil {
+			s.logger.Warn("compliance run: results of other benchmarks stay", "policy", policy.Name, "error", err)
+		}
+		for _, p := range policies {
+			if _, _, ok := policyBenchmark(p.Name); ok && p.ID != policy.ID {
+				superseded = append(superseded, p.ID)
+			}
+		}
+	}
+
 	exceptions := s.loadExceptions(ctx)
 	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
@@ -238,14 +254,21 @@ func (s *Server) runCompliance(ctx context.Context, policy store.CompliancePolic
 			// command at 20 seconds.
 			rctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 			defer cancel()
-			msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(target.AgentID), payload)
+			var data []byte
+			if s.agentRequest != nil {
+				data, err = s.agentRequest(rctx, bnats.Cmd(target.AgentID), payload)
+			} else if msg, rerr := s.nc.RequestWithContext(rctx, bnats.Cmd(target.AgentID), payload); rerr != nil {
+				err = rerr
+			} else {
+				data = msg.Data
+			}
 			if err != nil {
 				s.logger.Warn("compliance run failed on endpoint",
 					"hostname", target.Hostname, "error", err)
 				return
 			}
 			var result proto.AgentCommandResult
-			if err := json.Unmarshal(msg.Data, &result); err != nil {
+			if err := json.Unmarshal(data, &result); err != nil {
 				s.logger.Warn("compliance reply was unreadable",
 					"hostname", target.Hostname, "error", err)
 				return
@@ -277,6 +300,11 @@ func (s *Server) runCompliance(ctx context.Context, policy store.CompliancePolic
 				s.logger.Warn("storing compliance results failed",
 					"hostname", target.Hostname, "error", err)
 				return
+			}
+			if len(superseded) > 0 {
+				if err := s.store.DropComplianceResults(ctx, target.AgentID, superseded); err != nil {
+					s.logger.Warn("dropping the results of another benchmark failed", "hostname", target.Hostname, "error", err)
+				}
 			}
 			s.recordScore(ctx, target.AgentID, policy.ID, exceptions)
 			s.notifyComplianceDrift(ctx, target.Hostname, policy.Name, prev, rows, exceptions)

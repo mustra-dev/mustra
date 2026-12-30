@@ -208,13 +208,17 @@ async function openView(id) {
   viewing = id;
   await refreshView();
 }
+let viewTurn = 0;
 async function refreshView() {
   if (!viewing) return;
+  const turn = ++viewTurn;
   const g = document.getElementById("view-group").value, rg = document.getElementById("view-range").value, hl = document.getElementById("view-hl").checked;
   document.getElementById("view-status").textContent = "loading…";
   const r = await fetch(`/api/dashboards/${encodeURIComponent(viewing)}/data?groups=${encodeURIComponent(g)}&range=${encodeURIComponent(rg)}&highlights=${hl ? 1 : 0}`);
-  if (!r.ok) { document.getElementById("view-status").textContent = await r.text(); return; }
-  const d = await r.json();
+  const answer = await r.text();
+  if (turn !== viewTurn) return; // another dashboard or range was chosen meanwhile
+  if (!r.ok) { document.getElementById("view-status").textContent = answer; return; }
+  const d = JSON.parse(answer);
   document.getElementById("view-title").textContent = d.name;
   document.getElementById("view-desc").textContent = d.description || "";
   document.getElementById("view-edit").hidden = !d.editable;
@@ -233,24 +237,32 @@ async function setHomePref(mutate) {
 
 // ---- editor -----------------------------------------------------------
 function blankPanel() { return { title: "", chart: "number", source: "endpoints", saved_question_id: "", group_by: "", series_by: "", columns: [], limit: 25, filter_column: "", filter_value: "", group_ids: [], text: "", width: 1, highlight: null }; }
-function openEditor(id) {
-  editing = id || null;
-  document.getElementById("e-error").textContent = "";
-  if (id) {
-    fetch(`/api/dashboards/${encodeURIComponent(id)}`).then(r => r.json()).then(d => {
-      const db = d.dashboard;
-      document.getElementById("edit-title").textContent = `Edit ${db.name}`;
-      document.getElementById("e-name").value = db.name; document.getElementById("e-desc").value = db.description || "";
-      document.getElementById("e-shared").value = String(!!db.shared);
-      editPanels = (db.panels || []).map(p => Object.assign(blankPanel(), p));
-      renderEditPanels();
-    });
-  } else {
-    document.getElementById("edit-title").textContent = "New dashboard";
-    document.getElementById("e-name").value = ""; document.getElementById("e-desc").value = ""; document.getElementById("e-shared").value = "true";
-    editPanels = [blankPanel()];
+let editTurn = 0;
+async function openEditor(id) {
+  const turn = ++editTurn, save = document.getElementById("edit-save"), error = document.getElementById("e-error");
+  const fill = (title, db) => {
+    document.getElementById("edit-title").textContent = title;
+    document.getElementById("e-name").value = db.name || ""; document.getElementById("e-desc").value = db.description || "";
+    document.getElementById("e-shared").value = String(!!db.shared);
+    editPanels = (db.panels || []).map(p => Object.assign(blankPanel(), p));
     renderEditPanels();
-  }
+  };
+  editing = id || null;
+  error.textContent = "";
+  save.disabled = !!id;
+  if (!id) { fill("New dashboard", { shared: true, panels: [blankPanel()] }); return; }
+  // Emptied and not to be saved until this one is there: saved with what the
+  // form held before, it would become a copy of another dashboard.
+  fill("Loading…", {});
+  let db, why = "";
+  try {
+    const r = await fetch(`/api/dashboards/${encodeURIComponent(id)}`);
+    if (r.ok) db = (await r.json()).dashboard; else why = await r.text();
+  } catch (e) { why = e.message; }
+  if (turn !== editTurn) return;
+  if (!db) { document.getElementById("edit-title").textContent = "Edit dashboard"; error.textContent = "This dashboard could not be loaded: " + why.trim(); return; }
+  fill(`Edit ${db.name}`, db);
+  save.disabled = false;
 }
 async function columnsFor(source, q) {
   const key = source + "|" + q;
@@ -409,7 +421,7 @@ function wire() {
   document.getElementById("a-dash").addEventListener("change", fillAlertPanels);
   document.getElementById("a-save").addEventListener("click", saveAlert);
   document.getElementById("a-cancel").addEventListener("click", () => { document.getElementById("al-editor").hidden = true; });
-  document.getElementById("al-eval").addEventListener("click", async () => { await fetch("/api/dashboard-alerts/evaluate", { method: "POST" }); loadAlerts(); });
+  document.getElementById("al-eval").addEventListener("click", async () => { await sendChange("/api/dashboard-alerts/evaluate", "POST"); loadAlerts(); });
 }
 </script>
 </body>

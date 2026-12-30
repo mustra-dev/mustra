@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -76,9 +77,9 @@ func TestBackupCarriesEvidence(t *testing.T) {
 	f := newReplacementFixture(t)
 	fakePGTools(t)
 	ctx := context.Background()
-	add := func(n int, body string) string {
+	add := func(body string) string {
 		t.Helper()
-		id := "ev-" + strings.Repeat(string(rune('a'+n)), 32)
+		id := idgen.New("ev-") // the row outlives the test
 		sum := sha256.Sum256([]byte(body))
 		if err := f.st.CreateEvidence(ctx, store.Evidence{ID: id, AgentID: f.oldID, Kind: "files", Reason: "t", RequestedBy: "t", TokenHash: id}, ""); err != nil {
 			t.Fatal(err)
@@ -94,7 +95,7 @@ func TestBackupCarriesEvidence(t *testing.T) {
 		}
 		return id
 	}
-	good, rotten, gone := add(0, "good"), add(1, "rotten"), add(2, "gone")
+	good, rotten, gone := add("good"), add("rotten"), add("gone")
 	if err := os.WriteFile(evidencePath(rotten), []byte("r0tten"), 0o600); err != nil {
 		t.Fatal(err)
 	}

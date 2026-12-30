@@ -722,8 +722,16 @@ func (s *Server) gradeOSFinding(d store.VulnDetail, vulnID, ecosystem, source, s
 	var verdict debsec.Verdict
 	if debRelease != "" {
 		for _, cve := range d.CVEIDs {
-			if v := s.debsec.Lookup(source, debsec.NormalizeCVE(cve), debRelease, sourceVersion); v.Known {
+			v := s.debsec.Lookup(source, debsec.NormalizeCVE(cve), debRelease, sourceVersion)
+			if !v.Known {
+				continue
+			}
+			// An advisory covers several CVEs, and one that is still open
+			// keeps it open whatever Debian says about the others.
+			if !verdict.Known || v.Actionable() {
 				verdict = v
+			}
+			if v.Actionable() {
 				break
 			}
 		}

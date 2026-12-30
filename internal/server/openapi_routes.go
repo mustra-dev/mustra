@@ -816,7 +816,7 @@ var routeDocs = map[string]routeDoc{
 	"PUT /api/agents/{id}/reveal/label":  {Body: revealLabelRequest{}, Resp: store.RevealLabel{}, Errors: []int{400, 404, 409, 500}},
 	"GET /api/reveal/overview":           {Resp: revealOverviewResponse{}, Errors: []int{500}},
 	"GET /api/reveal/patterns":           {Resp: revealPatternsResponse{}},
-	"GET /api/reveal/results":            {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, flag("confirmed", "only confirmed findings"), {Name: "pattern", Desc: "only this pattern"}, {Name: "rule", Desc: "only this rule"}}, Resp: revealResultsResponse{}, Errors: []int{500}},
+	"GET /api/reveal/results":            {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, flag("confirmed", "only confirmed findings"), {Name: "host", Desc: "only endpoints with this in their hostname"}, {Name: "pattern", Desc: "only this pattern"}, {Name: "rule", Desc: "only this rule"}}, Resp: revealResultsResponse{}, Errors: []int{500}},
 	"GET /api/reveal/rule-sets":          {Resp: listRevealRuleSetsResponse{}, Errors: []int{500}},
 	"POST /api/reveal/rule-sets":         {Body: store.RevealRuleSet{}, Resp: saveRevealRuleSetResponse{}, Errors: []int{400, 404, 500}},
 	"PUT /api/reveal/rule-sets/{id}":     {Body: store.RevealRuleSet{}, Resp: saveRevealRuleSetResponse{}, Errors: []int{400, 404, 500}},

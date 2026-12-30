@@ -12,6 +12,7 @@ Hold a setting in place: check it on a timer, and put it back when it drifts. Fo
 
 - **New policies only report.** They check and record and change nothing until you switch them to enforce.
 - **Dry run** shows what an enforcing policy would do, without doing it.
+- **A change holds at once.** If you switch a policy to report, disable it, choose other endpoints or delete it while a run is under way, the endpoints the run has not reached yet get no fix.
 - **It re-checks after fixing.** A fix only counts as *remediated* if the second check passes.
 - **It gives up.** After three failed fixes in a row on one endpoint, it stops trying there and shows *given up*. Editing the policy or choosing **Reset history** lets it try again.
 - **Every fix is in the audit log.**

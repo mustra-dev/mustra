@@ -2836,6 +2836,11 @@ CREATE TABLE IF NOT EXISTS compliance_scores (
     PRIMARY KEY (agent_id, policy_id, day)
 );
 
+-- Results and scores of deleted policies: until 1.35.0 a delete left them,
+-- counted in every total and never checked again.
+DELETE FROM compliance_results r WHERE NOT EXISTS (SELECT 1 FROM compliance_policies p WHERE p.id = r.policy_id);
+DELETE FROM compliance_scores c WHERE NOT EXISTS (SELECT 1 FROM compliance_policies p WHERE p.id = c.policy_id);
+
 -- Warranty expiry alerts (0.86.0): the warranty end date an endpoint was
 -- last warned about, so each end date warns once.
 CREATE TABLE IF NOT EXISTS warranty_alerts (
