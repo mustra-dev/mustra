@@ -27,8 +27,10 @@ PUBLIC_HOSTNAME=""
 START=false
 while [ $# -gt 0 ]; do
   case "$1" in
-    --ip) IP="$2"; shift 2 ;;
-    --public-hostname) PUBLIC_HOSTNAME="$2"; shift 2 ;;
+    --ip|--public-hostname)
+      if [ $# -lt 2 ]; then echo "error: $1 needs a value" >&2; exit 2; fi
+      if [ "$1" = --ip ]; then IP="$2"; else PUBLIC_HOSTNAME="$2"; fi
+      shift 2 ;;
     --start) START=true; shift ;;
     --insecure-http)
       echo "error: --insecure-http was removed: enrollment tokens and sign-ins would cross the network in the clear." >&2
@@ -157,12 +159,64 @@ env_add() {
 
 # The one piece of configuration that cannot be changed later without
 # revisiting every endpoint: the address baked into each agent's installer.
+# The server takes it from .env at its first start only; after that the
+# setting in the console counts. The CA stays whatever the address is: every
+# installed agent verifies the broker against it.
 agent_note() {
+  local url
+  url=$(env_get MUSTRA_AGENT_NATS_URL)
   cat <<NOTE
-Agents will be told to connect to tls://$IP:$NATS_PORT. If that is not the address
-your endpoints can reach, edit MUSTRA_AGENT_NATS_URL in .env, delete
-nats/certs/, and re-run ./init.sh --ip <address>.
+New agents are told to connect to ${url:-the address in Settings}, unless it was changed in the
+console. If your endpoints cannot reach that address:
+
+  rm nats/certs/server.crt nats/certs/server.key   # keep ca.crt and ca.key
+  ./init.sh --ip <address>                         # a certificate that names it
+  docker compose up -d --force-recreate nats
+
+Then set the address as MUSTRA_AGENT_NATS_URL in .env if the server has never
+been started, otherwise in the console under Administration -> Settings ->
+Agent Behavior -> Agent-facing NATS URL.
 NOTE
+}
+
+# Docker before 29 refuses the empty network config that compose sends when
+# MUSTRA_NETWORK_SUBNET and MUSTRA_TOOLS_SUBNET are unset ("invalid subnet"),
+# at the end of the image build. So there Docker is asked which subnets it
+# would choose, and they are recorded. Networks that already exist are left
+# alone, and so are subnets somebody set.
+pin_subnets() {
+  local major project missing="" key other subnet probe n=0
+  major=$(docker version --format '{{.Server.Version}}' 2>/dev/null | cut -d. -f1)
+  case "$major" in ''|*[!0-9]*) return 0 ;; esac
+  if [ "$major" -ge 29 ]; then return 0; fi
+  for key in MUSTRA_NETWORK_SUBNET MUSTRA_TOOLS_SUBNET; do
+    if [ -z "$(env_get "$key")" ]; then missing="$missing $key"; fi
+  done
+  if [ -z "$missing" ]; then return 0; fi
+  project=$(docker compose config 2>/dev/null | sed -n 's/^name: //p' | head -1)
+  if [ -n "$(docker network ls -q --filter "label=com.docker.compose.project=${project:-deploy}" 2>/dev/null)" ]; then return 0; fi
+  # All probes exist at once, so that Docker gives each a subnet of its own.
+  # One more than needed: a subnet set by hand may be the one it picks first.
+  local probes="" free=""
+  for n in 1 2 3; do
+    probe="mustra-subnet-probe-$$-$n"
+    docker network create "$probe" >/dev/null 2>&1 || break
+    probes="$probes $probe"
+    free="$free $(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$probe" 2>/dev/null)"
+  done
+  for probe in $probes; do docker network rm "$probe" >/dev/null 2>&1 || true; done
+  for key in $missing; do
+    other=" $(env_get MUSTRA_NETWORK_SUBNET) $(env_get MUSTRA_TOOLS_SUBNET) "
+    for subnet in $free; do
+      case "$other" in *" $subnet "*) continue ;; esac
+      env_add "$key" "$subnet"
+      echo "set $key=$subnet (Docker $major cannot choose it by itself here)"
+      break
+    done
+    if [ -z "$(env_get "$key")" ]; then
+      echo "warning: could not find a free subnet; set $key in .env (see .env.example) before starting" >&2
+    fi
+  done
 }
 
 EXISTING_INSTALL=false
@@ -191,6 +245,11 @@ if [ -f .env ]; then
   if [ -n "$PUBLIC_URL" ] && [ -z "$(env_get MUSTRA_PUBLIC_URL)" ]; then
     env_add MUSTRA_PUBLIC_URL "$PUBLIC_URL"
     echo "set MUSTRA_PUBLIC_URL=$PUBLIC_URL"
+  elif [ -n "$PUBLIC_URL" ] && [ "$(env_get MUSTRA_PUBLIC_URL)" != "$PUBLIC_URL" ]; then
+    echo "note: .env keeps MUSTRA_PUBLIC_URL=$(env_get MUSTRA_PUBLIC_URL); edit it there to use $PUBLIC_URL" >&2
+  fi
+  if [ -n "$PUBLIC_URL" ] && [ -z "$(env_get MUSTRA_OIDC_REDIRECT_URL)" ]; then
+    env_add MUSTRA_OIDC_REDIRECT_URL "$PUBLIC_URL/auth/callback"
   fi
   if [ -z "$(env_get MUSTRA_PUBLIC_URL)" ]; then
     echo "note: MUSTRA_PUBLIC_URL is not set. Confirm the console's public URL under Settings -> Agent identity," >&2
@@ -205,6 +264,8 @@ else
   if [ -n "$PUBLIC_HOSTNAME" ]; then
     oidc_redirect="https://$PUBLIC_HOSTNAME/auth/callback"
   fi
+  # An IPv6 address needs brackets in a URL.
+  case "$IP" in *:*) url_host="[$IP]" ;; *) url_host="$IP" ;; esac
   gen_callout
   # A fresh install has no agents holding the old shared password, so it
   # gets none: MUSTRA_NATS_AGENT_PASSWORD stays empty.
@@ -221,7 +282,7 @@ else
     -e "s|^MUSTRA_CREDENTIAL_ENCRYPTION_KEY=.*|MUSTRA_CREDENTIAL_ENCRYPTION_KEY=$(openssl rand -hex 32)|" \
     -e "s|^MUSTRA_COOKIE_SECURE=.*|MUSTRA_COOKIE_SECURE=$cookie_secure|" \
     -e "s|^MUSTRA_OIDC_REDIRECT_URL=.*|MUSTRA_OIDC_REDIRECT_URL=$oidc_redirect|" \
-    -e "s|^MUSTRA_AGENT_NATS_URL=.*|MUSTRA_AGENT_NATS_URL=tls://$IP:$NATS_PORT|" \
+    -e "s|^MUSTRA_AGENT_NATS_URL=.*|MUSTRA_AGENT_NATS_URL=tls://$url_host:$NATS_PORT|" \
     .env.example > .env
   # Recorded only when they differ from the defaults, so a later plain
   # `docker compose up` publishes on the same ports this run chose.
@@ -243,11 +304,17 @@ if [ ! -f version.env ]; then
   echo "wrote version.env (MUSTRA_IMAGE_TAG=${tag:-latest})"
 fi
 
-if [ -f nats/certs/ca.crt ]; then
+if [ -f nats/certs/ca.crt ] && [ -f nats/certs/server.crt ]; then
   echo "NATS certificates already exist; leaving them alone"
 else
-  ./nats/gen-certs.sh "$IP" ${PUBLIC_HOSTNAME:+"$PUBLIC_HOSTNAME"}
+  # The address agents already use stays in the certificate as well, or a new
+  # one issued for another address would cut them off.
+  agent_host=$(env_get MUSTRA_AGENT_NATS_URL | sed -e 's|^[a-z]*://||' -e 's|:[0-9]*$||' -e 's|^\[\(.*\)\]$|\1|')
+  if [ "$agent_host" = "$IP" ] || [ "$agent_host" = "$PUBLIC_HOSTNAME" ]; then agent_host=""; fi
+  ./nats/gen-certs.sh "$IP" ${PUBLIC_HOSTNAME:+"$PUBLIC_HOSTNAME"} ${agent_host:+"$agent_host"}
 fi
+
+pin_subnets
 
 # No credential is generated here any more. A password written to .env is a
 # password somebody has to find and copy before they can log in, and it sits
@@ -338,7 +405,11 @@ if ! { docker compose build && docker compose up -d --wait; }; then
   exit 1
 fi
 
-setup_link=$(docker compose logs server 2>/dev/null | grep "FIRST-RUN SETUP" | tail -1 || true)
+# Since this start only: an older line's link no longer works. One means that
+# nobody has created the administrator, however long .env has existed.
+server_id=$(docker compose ps -q server 2>/dev/null | head -1 || true)
+setup_link=$(docker logs --since "$(docker inspect -f '{{.State.StartedAt}}' "$server_id" 2>/dev/null)" "$server_id" 2>&1 | grep "FIRST-RUN SETUP" | tail -1 || true)
+if [ -n "$setup_link" ]; then EXISTING_INSTALL=false; fi
 
 cat <<MSG
 

@@ -42,6 +42,11 @@ fi
 # from it (for example to move an older install to an ECDSA server key).
 if [ -f ca.crt ] && [ -f ca.key ]; then
   echo "keeping the existing CA; issuing a new server certificate from it"
+elif [ -f ca.crt ]; then
+  # Moved off this host, say. A new CA in its place would cut every agent off.
+  echo "error: ca.crt is here but its key (ca.key) is not, so no server certificate can be issued from it." >&2
+  echo "       Put ca.key back in $DIR. Without it, remove ca.crt as well and reinstall every agent." >&2
+  exit 1
 else
   openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
     -keyout ca.key -out ca.crt \

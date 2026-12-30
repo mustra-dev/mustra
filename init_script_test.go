@@ -76,3 +76,166 @@ func TestInitScriptReadsPortsFromEnvFile(t *testing.T) {
 		t.Fatalf("want the .env port rejected (exit 2); got exit %d, output %q", code, out)
 	}
 }
+
+// initScript runs init.sh to its end against a stand-in docker and
+// certificate generator, in a deploy directory holding the given .env, and
+// returns its output and the .env it left.
+type initScript struct {
+	env          string // .env before the run
+	dockerMajor  string
+	hasNetworks  bool // the stack's networks already exist
+	certs        []string
+	args         []string
+	wantExitCode int
+}
+
+func (r initScript) run(t *testing.T) (out, env, certArgs string) {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	dir := t.TempDir()
+	write := func(name, body string, mode os.FileMode) {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script, err := os.ReadFile("deploy/init.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("deploy/init.sh", string(script), 0o755)
+	write("deploy/version.env", "MUSTRA_IMAGE_TAG=latest\n", 0o644)
+	write("deploy/.env", r.env, 0o600)
+	write("deploy/nats/gen-certs.sh", "#!/bin/sh\necho \"$@\" > ../cert-args\n", 0o755)
+	for _, c := range r.certs {
+		write("deploy/nats/certs/"+c, "x", 0o600)
+	}
+	networks := ""
+	if r.hasNetworks {
+		networks = "echo 0123456789ab"
+	}
+	// The first probe gets 172.18.0.0/16, the second 172.19.0.0/16, ...
+	write("bin/docker", `#!/bin/sh
+case "$*" in
+  "version "*) echo `+r.dockerMajor+`.1.5 ;;
+  "compose config") echo "name: deploy" ;;
+  "network ls "*) `+networks+` ;;
+  "network inspect "*) for a; do :; done; echo "172.$((17 + ${a##*-})).0.0/16" ;;
+esac
+exit 0
+`, 0o755)
+	cmd := exec.Command(bash, append([]string{filepath.Join(dir, "deploy/init.sh")}, r.args...)...)
+	cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin") + ":" + os.Getenv("PATH"), "HOME=" + dir}
+	raw, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatal(err)
+	}
+	if code := cmd.ProcessState.ExitCode(); code != r.wantExitCode {
+		t.Fatalf("exit %d, want %d:\n%s", code, r.wantExitCode, raw)
+	}
+	after, _ := os.ReadFile(filepath.Join(dir, "deploy/.env"))
+	args, _ := os.ReadFile(filepath.Join(dir, "cert-args"))
+	return string(raw), string(after), strings.TrimSpace(string(args))
+}
+
+const existingEnv = "MUSTRA_NATS_CALLOUT_SEED=s\nMUSTRA_NATS_CALLOUT_ISSUER=i\nMUSTRA_NATS_SYS_PASSWORD=p\n" +
+	"MUSTRA_AGENT_NATS_URL=tls://192.0.2.7:4222\n"
+
+// Docker before 29 answers "invalid subnet" to the networks compose asks for
+// when no subnet is set, so the first start failed after the image build.
+func TestInitScriptPinsSubnetsForOlderDocker(t *testing.T) {
+	bothCerts := []string{"ca.crt", "server.crt"}
+	for name, c := range map[string]struct {
+		run            initScript
+		network, tools string
+	}{
+		"docker 26":        {initScript{env: existingEnv, dockerMajor: "26"}, "172.18.0.0/16", "172.19.0.0/16"},
+		"docker 29":        {initScript{env: existingEnv, dockerMajor: "29"}, "", ""},
+		"networks exist":   {initScript{env: existingEnv, dockerMajor: "26", hasNetworks: true}, "", ""},
+		"one set by hand":  {initScript{env: existingEnv + "MUSTRA_TOOLS_SUBNET=172.18.0.0/16\n", dockerMajor: "28"}, "172.19.0.0/16", "172.18.0.0/16"},
+		"both set by hand": {initScript{env: existingEnv + "MUSTRA_NETWORK_SUBNET=10.9.1.0/24\nMUSTRA_TOOLS_SUBNET=10.9.2.0/24\n", dockerMajor: "28"}, "10.9.1.0/24", "10.9.2.0/24"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c.run.args, c.run.certs = []string{"--ip", "192.0.2.7"}, bothCerts
+			_, env, _ := c.run.run(t)
+			for key, want := range map[string]string{"MUSTRA_NETWORK_SUBNET": c.network, "MUSTRA_TOOLS_SUBNET": c.tools} {
+				got := ""
+				for _, line := range strings.Split(env, "\n") {
+					if v, ok := strings.CutPrefix(line, key+"="); ok {
+						got = v
+					}
+				}
+				if got != want {
+					t.Errorf("%s=%q, want %q", key, got, want)
+				}
+			}
+		})
+	}
+}
+
+// Run again on an install whose agents use another address than the one this
+// host's default route has, it named the wrong one, and told the operator to
+// delete the CA that every installed agent trusts.
+func TestInitScriptNamesTheAddressAgentsReallyUse(t *testing.T) {
+	out, _, _ := initScript{env: existingEnv, dockerMajor: "29", certs: []string{"ca.crt", "server.crt"},
+		args: []string{"--ip", "192.0.2.99"}}.run(t)
+	if !strings.Contains(out, "tls://192.0.2.7:4222") || strings.Contains(out, "192.0.2.99") {
+		t.Errorf("want the address in .env named, not this host's:\n%s", out)
+	}
+	if strings.Contains(out, "delete\nnats/certs/") {
+		t.Errorf("tells the operator to delete the CA:\n%s", out)
+	}
+}
+
+// What it says instead has to work: with only the server certificate gone it
+// issues another, for the new address and the one agents already use.
+func TestInitScriptReissuesAMissingServerCertificate(t *testing.T) {
+	_, _, args := initScript{env: existingEnv, dockerMajor: "29", certs: []string{"ca.crt", "ca.key"},
+		args: []string{"--ip", "192.0.2.99"}}.run(t)
+	if args != "192.0.2.99 192.0.2.7" {
+		t.Errorf("gen-certs.sh got %q, want both addresses", args)
+	}
+}
+
+func TestInitScriptFlagWithoutAValue(t *testing.T) {
+	out, _, _ := initScript{env: existingEnv, dockerMajor: "29", args: []string{"--ip"}, wantExitCode: 2}.run(t)
+	if !strings.Contains(out, "--ip needs a value") {
+		t.Errorf("got %q", out)
+	}
+}
+
+// Replacing a CA whose key was moved away would cut off every agent.
+func TestGenCertsKeepsACAWithoutItsKey(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	script, err := os.ReadFile("deploy/nats/gen-certs.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "certs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ca := filepath.Join(dir, "certs", "ca.crt")
+	for p, body := range map[string][]byte{filepath.Join(dir, "gen-certs.sh"): script, ca: []byte("the CA")} {
+		if err := os.WriteFile(p, body, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := exec.Command(bash, filepath.Join(dir, "gen-certs.sh"), "192.0.2.5").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "ca.key") {
+		t.Errorf("want a refusal that names ca.key, got %v:\n%s", err, out)
+	}
+	if got, _ := os.ReadFile(ca); string(got) != "the CA" {
+		t.Error("the CA was replaced")
+	}
+}
