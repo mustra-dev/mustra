@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -203,6 +202,9 @@ func (s *Server) checkSoftwareRollout(ctx context.Context, r *store.RingRollout,
 		}
 		if _, why := s.softwareRolloutValues(p, pl); why != "" {
 			return scope, why, nil
+		}
+		if !pkg.Enabled {
+			return scope, "the package is disabled", nil
 		}
 		scope.rules = *pl.Package
 		scope.rules.GroupIDs = pkg.GroupIDs
@@ -593,7 +595,6 @@ func (s *Server) runCommandRing(rolloutID string, i int) {
 	if len(ready) == 0 {
 		return
 	}
-	files := s.packageFileRefs(ctx, pkg.ID)
 	sem := make(chan struct{}, softwareSendsAtOnce)
 	var wg sync.WaitGroup
 	for _, a := range ready {
@@ -622,7 +623,7 @@ func (s *Server) runCommandRing(rolloutID string, i int) {
 		go func(a store.AgentRecord, action store.AgentAction) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			s.runSoftwareCommand(ctx, pkg, p.Operation, a.AgentID, a.Hostname, legacyCommand(pkg, pkg.Commands[a.OS], p.Operation), action, files)
+			s.runSoftwareCommand(ctx, pkg, p.Operation, a.AgentID, a.Hostname, legacyCommand(pkg, pkg.Commands[a.OS], p.Operation), action)
 		}(a, action)
 	}
 	wg.Wait()
@@ -630,8 +631,12 @@ func (s *Server) runCommandRing(rolloutID string, i int) {
 
 // runSoftwareCommand sends one endpoint its command, waits for the result
 // and records it on the action the caller has already started.
-func (s *Server) runSoftwareCommand(ctx context.Context, pkg store.SoftwarePackage, operation, agentID, hostname, command string, action store.AgentAction, files []proto.PackageFileRef) {
-	out, err := s.sendSoftwareCommand(ctx, agentID, command, pkg.CommandTimeoutSeconds, files)
+func (s *Server) runSoftwareCommand(ctx context.Context, pkg store.SoftwarePackage, operation, agentID, hostname, command string, action store.AgentAction) {
+	out := ""
+	files, err := s.packageFileRefs(ctx, pkg.ID)
+	if err == nil {
+		out, err = s.sendSoftwareCommand(ctx, agentID, command, pkg.CommandTimeoutSeconds, files)
+	}
 	status := softwareActionOutcome(err)
 	detail := safeTruncate(softwareOutcomeDetail(status, err, out), 8000)
 	if err := s.store.FinishAgentAction(ctx, agentID, action.ID, status, detail); err != nil {

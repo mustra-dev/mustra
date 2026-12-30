@@ -175,7 +175,7 @@ function renderGroups() {
 }
 
 function describeRules(g) {
-  if (g.kind === "static") return `${(g.member_ids || []).length} device(s), chosen by hand`;
+  if (g.kind === "static") return `${g.member_count} device(s), chosen by hand`;
   const joiner = g.match_mode === "any" ? " OR " : " AND ";
   const describe = r => {
     if (r.op === 'same_row') return '(same record: ' + JSON.parse(r.value).map(describe).join(' AND ') + ')';

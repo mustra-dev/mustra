@@ -272,6 +272,17 @@ async function columnsFor(source, q) {
   columnsCache[key] = cols;
   return cols;
 }
+const HL_OPS = [["gt", "is greater than"], ["gte", "is at least"], ["lt", "is less than"], ["lte", "is at most"], ["eq", "equals"], ["zero", "is zero"], ["nonzero", "is not zero"]];
+function highlightLabel(h) {
+  return h && h.label ? `Highlight when ${h.percent ? "the share (%) of " : ""}"${h.label}"…` : "Highlight when count…";
+}
+// The picker holds one group. A panel given several through the API keeps
+// them as one more choice, until another is picked.
+function groupOptions(ids) {
+  const name = id => (groups.find(g => g.id === id) || { name: `Deleted group (${id})` }).name, now = ids.join(",");
+  const kept = now && !groups.some(g => g.id === now) ? [{ id: now, name: ids.map(name).join(" or ") }] : [];
+  return `<option value="">any</option>` + groups.concat(kept).map(g => `<option value="${escapeHtml(g.id)}" ${g.id === now ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("");
+}
 function renderEditPanels() {
   const wrap = document.getElementById("e-panels");
   wrap.innerHTML = editPanels.map((p, i) => `<div class="pcard" data-i="${i}">
@@ -292,8 +303,8 @@ function renderEditPanels() {
       <div class="field"><label>Filter value (prefix ! to negate)</label><input data-f="filter_value" value="${escapeHtml(p.filter_value || "")}"></div>
       <div class="field"><label>Table columns (comma-separated)</label><input data-f="columns" value="${escapeHtml((p.columns || []).join(", "))}"></div>
       <div class="field"><label>Row limit (table)</label><input data-f="limit" type="number" min="1" max="500" value="${escapeHtml(p.limit || 25)}"></div>
-      <div class="field"><label>Only endpoints in group</label><select data-f="group_ids"><option value="">any</option>${groups.map(g => `<option value="${escapeHtml(g.id)}" ${(p.group_ids || [])[0] === g.id ? "selected" : ""}>${escapeHtml(g.name)}</option>`).join("")}${(p.group_ids || [])[0] && !groups.some(g => g.id === p.group_ids[0]) ? `<option value="${escapeHtml(p.group_ids[0])}" selected>Deleted group (${escapeHtml(p.group_ids[0])})</option>` : ""}</select></div>
-      <div class="field"><label>Highlight when count…</label><select data-f="hl_op"><option value="">never</option><option value="gt" ${p.highlight && p.highlight.op === "gt" ? "selected" : ""}>is greater than</option><option value="lt" ${p.highlight && p.highlight.op === "lt" ? "selected" : ""}>is less than</option><option value="zero" ${p.highlight && p.highlight.op === "zero" ? "selected" : ""}>is zero</option><option value="nonzero" ${p.highlight && p.highlight.op === "nonzero" ? "selected" : ""}>is not zero</option></select></div>
+      <div class="field"><label>Only endpoints in group</label><select data-f="group_ids">${groupOptions(p.group_ids || [])}</select></div>
+      <div class="field"><label>${escapeHtml(highlightLabel(p.highlight))}</label><select data-f="hl_op"><option value="">never</option>${HL_OPS.map(([v, l]) => `<option value="${escapeHtml(v)}" ${p.highlight && p.highlight.op === v ? "selected" : ""}>${escapeHtml(l)}</option>`).join("")}</select></div>
       <div class="field"><label>…this value</label><input data-f="hl_value" type="number" step="any" value="${escapeHtml(p.highlight ? p.highlight.value : 0)}"></div>
     </div>
     <div class="form-grid" data-text ${p.chart === "text" ? "" : "hidden"}>
@@ -328,8 +339,9 @@ function readPanel(card, i) {
   p.title = v("title"); p.chart = v("chart"); p.width = +v("width") || 1; p.source = v("source"); p.saved_question_id = v("saved_question_id");
   p.group_by = v("group_by").trim(); p.series_by = v("series_by").trim(); p.filter_column = v("filter_column").trim(); p.filter_value = v("filter_value");
   p.columns = v("columns").split(",").map(x => x.trim()).filter(Boolean); p.limit = +v("limit") || 25;
-  p.group_ids = v("group_ids") ? [v("group_ids")] : []; p.text = v("text");
-  p.highlight = v("hl_op") ? { op: v("hl_op"), value: parseFloat(v("hl_value") || "0") } : null;
+  p.group_ids = v("group_ids").split(",").filter(Boolean); p.text = v("text");
+  // label and percent, which only the API sets, stay as they are.
+  p.highlight = v("hl_op") ? { ...p.highlight, op: v("hl_op"), value: parseFloat(v("hl_value") || "0") } : null;
 }
 async function saveDashboard() {
   const body = { name: document.getElementById("e-name").value, description: document.getElementById("e-desc").value, shared: document.getElementById("e-shared").value === "true", panels: editPanels };
@@ -345,7 +357,7 @@ async function loadAlerts() {
   const r = await fetch("/api/dashboard-alerts"); if (!r.ok) return;
   alerts = (await r.json()).alerts || [];
   const body = document.getElementById("al-body");
-  const panelName = a => { const d = dashboards.find(x => x.id === a.dashboard_id); return (d ? d.name : "?") + " · " + (a._panel || a.panel_id); };
+  const panelName = a => { const d = dashboards.find(x => x.id === a.dashboard_id); return (d ? d.name : "?") + " · " + (a.panel_title || "deleted panel"); };
   body.innerHTML = (alerts.length ? alerts.map(a => `<tr${sx(a.enabled ? "" : "opacity:.55")}>
     <td><b>${escapeHtml(a.name)}</b></td><td>${escapeHtml(panelName(a))}</td><td>${escapeHtml(condLabel(a.condition))}</td><td>${escapeHtml(a.severity)}</td>
     <td><span class="state-pill state-${escapeHtml(a.last_state || "")}">${escapeHtml(a.last_state || "not yet evaluated")}</span>${a.last_detail ? `<div class="hint u-m-2-0-0">${escapeHtml(a.last_detail)}</div>` : ""}</td>

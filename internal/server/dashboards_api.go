@@ -362,16 +362,43 @@ func (s *Server) handleDashboardColumns(w http.ResponseWriter, r *http.Request) 
 // dashboardAlertsResponse is what GET /api/dashboard-alerts and
 // POST /api/dashboard-alerts/evaluate answer.
 type dashboardAlertsResponse struct {
-	Alerts []store.DashboardAlert `json:"alerts"`
+	Alerts []dashboardAlertRow `json:"alerts"`
 }
 
-func (s *Server) handleListDashboardAlerts(w http.ResponseWriter, r *http.Request) {
+// dashboardAlertRow is an entry of GET /api/dashboard-alerts.
+type dashboardAlertRow struct {
+	store.DashboardAlert
+	// PanelTitle names the panel; empty once it is no longer on the dashboard.
+	PanelTitle string `json:"panel_title"`
+}
+
+func (s *Server) writeDashboardAlerts(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.ListDashboardAlerts(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, dashboardAlertsResponse{Alerts: list})
+	dashboards, err := s.store.ListDashboards(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	titles := map[[2]string]string{} // by dashboard and panel
+	for _, d := range dashboards {
+		panels, _ := decodePanels(d.Panels)
+		for _, p := range panels {
+			titles[[2]string{d.ID, p.ID}] = p.Title
+		}
+	}
+	out := dashboardAlertsResponse{Alerts: []dashboardAlertRow{}}
+	for _, a := range list {
+		out.Alerts = append(out.Alerts, dashboardAlertRow{a, titles[[2]string{a.DashboardID, a.PanelID}]})
+	}
+	writeJSONResponse(w, out)
+}
+
+func (s *Server) handleListDashboardAlerts(w http.ResponseWriter, r *http.Request) {
+	s.writeDashboardAlerts(w, r)
 }
 
 // saveDashboardAlertRequest is the body of POST /api/dashboard-alerts and
@@ -488,12 +515,7 @@ func (s *Server) handleDeleteDashboardAlert(w http.ResponseWriter, r *http.Reque
 // alert now.
 func (s *Server) handleEvaluateAlerts(w http.ResponseWriter, r *http.Request) {
 	s.evaluateGuide(r.Context())
-	list, err := s.store.ListDashboardAlerts(r.Context())
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	writeJSONResponse(w, dashboardAlertsResponse{Alerts: list})
+	s.writeDashboardAlerts(w, r)
 }
 
 func sortStrings(v []string) {

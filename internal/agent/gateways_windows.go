@@ -6,6 +6,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/mustra-dev/mustra/internal/proto"
 )
 
 // eachAdapter walks GetAdaptersAddresses, whose friendly names are the ones
@@ -89,7 +91,47 @@ type mibIPNetRow2 struct {
 	ReachabilityTime      uint32
 }
 
-var procGetIPNetEntry2 = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetIpNetEntry2")
+var (
+	iphlpapi           = windows.NewLazySystemDLL("iphlpapi.dll")
+	procGetIPNetEntry2 = iphlpapi.NewProc("GetIpNetEntry2")
+	procGetIPNetTable2 = iphlpapi.NewProc("GetIpNetTable2")
+)
+
+// known says that the row holds the MAC address of a device that answered:
+// NlnsUnreachable and NlnsIncomplete were asked, and did not.
+func (r *mibIPNetRow2) known() bool {
+	return r.State >= 2 && r.PhysicalAddressLength == 6
+}
+
+// windowsNeighbors6 reads the IPv6 half of the neighbour table, which
+// `arp -a` does not list. Nothing is sent to ask.
+func windowsNeighbors6() []proto.NeighborInfo {
+	if procGetIPNetTable2.Find() != nil {
+		return nil
+	}
+	names := map[uint32]string{}
+	eachAdapter(adapterNamesOnly, func(a *windows.IpAdapterAddresses) {
+		names[a.Ipv6IfIndex] = windows.UTF16PtrToString(a.FriendlyName)
+	})
+	// MIB_IPNET_TABLE2: a count, then the rows, aligned to 8 bytes.
+	var table *struct {
+		NumEntries uint32
+		_          uint32
+		Rows       [1]mibIPNetRow2
+	}
+	if rc, _, _ := procGetIPNetTable2.Call(windows.AF_INET6, uintptr(unsafe.Pointer(&table))); rc != 0 || table == nil {
+		return nil
+	}
+	defer windows.FreeMibTable(unsafe.Pointer(table))
+	var out []proto.NeighborInfo
+	for _, r := range unsafe.Slice(&table.Rows[0], int(table.NumEntries)) {
+		if r.Address.Family == windows.AF_INET6 && r.known() {
+			out = append(out, proto.NeighborInfo{IP: netip.AddrFrom16(r.Address.Addr).String(),
+				MAC: net.HardwareAddr(r.PhysicalAddress[:6]).String(), Interface: names[r.InterfaceIndex]})
+		}
+	}
+	return out
+}
 
 // neighborMAC is what the neighbour table holds for an address on one
 // interface, or "". It only reads: nothing is sent to ask.
@@ -107,8 +149,7 @@ func neighborMAC(addr netip.Addr, ifIndex uint32) string {
 	if rc, _, _ := procGetIPNetEntry2.Call(uintptr(unsafe.Pointer(&row))); rc != 0 {
 		return ""
 	}
-	// NlnsUnreachable and NlnsIncomplete: asked, and not answered.
-	if row.State < 2 || row.PhysicalAddressLength != 6 {
+	if !row.known() {
 		return ""
 	}
 	return net.HardwareAddr(row.PhysicalAddress[:6]).String()

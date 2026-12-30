@@ -1209,6 +1209,12 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.customSensorResultsResponse": {
 		Doc: "customSensorResultsResponse is what GET /api/sensors/custom/{id}/results answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.dashboardAlertRow": {
+		Doc: "dashboardAlertRow is an entry of GET /api/dashboard-alerts.",
+		Fields: map[string]string{
+			"PanelTitle": "PanelTitle names the panel; empty once it is no longer on the dashboard.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.dashboardAlertsResponse": {
 		Doc: "dashboardAlertsResponse is what GET /api/dashboard-alerts and POST /api/dashboard-alerts/evaluate answer.",
 	},
@@ -2170,6 +2176,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listYaraScansResponse": {
 		Doc: "listYaraScansResponse is what GET /api/hunt/rule-scans answers.",
+		Fields: map[string]string{
+			"Total": "Total counts every scan recorded; scans lists the newest.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listYaraSchedulesResponse": {
 		Doc: "listYaraSchedulesResponse is what GET /api/hunt/rule-schedules answers.",
@@ -2394,6 +2403,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmEnrollTokensResponse": {
 		Doc: "mdmEnrollTokensResponse is what GET /api/mdm/enroll-tokens answers.",
+		Fields: map[string]string{
+			"Tokens": "Tokens are at most 200: the usable ones first, then the newest.",
+			"Total":  "Total counts every link, listed or not.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmInForce": {
 		Doc: "mdmInForce is a deadline a Mac already has.",
@@ -2434,6 +2447,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "mdmProfileHistoryResponse is what GET /api/mdm/profiles/{id}/history answers.",
 		Fields: map[string]string{
 			"Changes": "Changes are the newest 200, newest first.",
+			"Total":   "Total counts every change, listed or not.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mdmProfileMac": {
@@ -3940,6 +3954,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.testSignalResponse": {
 		Doc: "testSignalResponse is what POST /api/hunt/signals/test answers.",
+		Fields: map[string]string{
+			"Hits":  "Hits are the newest 200 events that match.",
+			"Total": "Total counts every event that matches, listed or not.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.threatAutoRemediation": {
 		Doc: "threatAutoRemediation is the rule: GET/PUT /api/threat-settings.",

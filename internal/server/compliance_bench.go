@@ -29,14 +29,12 @@ import (
 // "daily": scan every online endpoint with its benchmark once a day.
 const settingComplianceAutoScan = "compliance.auto_scan"
 
-var benchmarkName = regexp.MustCompile(`(?i)\b(Debian|Ubuntu|Windows Server|Windows|macOS|Rocky Linux|AlmaLinux|Red Hat Enterprise Linux|RHEL|Fedora)\s+(\d+(?:\.\d+)?)`)
+var benchmarkName = regexp.MustCompile(`(?i)\b(Debian|Ubuntu|Windows Server|Windows|macOS|Rocky|AlmaLinux|Red Hat Enterprise Linux|RHEL|Fedora)(?:\s+(?:GNU/)?Linux|\s+OS)?\s+(\d+(?:\.\d+)?)`)
 
 func normalizeFamily(f string) string {
 	switch f = strings.ToLower(f); f {
 	case "rhel", "red hat enterprise linux":
 		return "rhel"
-	case "rocky linux":
-		return "rocky"
 	case "almalinux":
 		return "alma"
 	}
@@ -44,7 +42,8 @@ func normalizeFamily(f string) string {
 }
 
 // policyBenchmark reads which OS and version a policy is written for from
-// its name ("CIS Debian 13", "CIS Windows Server 2025").
+// its name ("CIS Debian 13", or as CIS titles them "CIS Debian Linux 13
+// Benchmark", "CIS AlmaLinux OS 9 Benchmark").
 func policyBenchmark(name string) (family string, version float64, ok bool) {
 	m := benchmarkName.FindStringSubmatch(name)
 	if m == nil {

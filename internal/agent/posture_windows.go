@@ -16,7 +16,7 @@ import (
 // collectPosturePlatform asks the platform APIs the typed Enforce policies
 // use: NetSecurity for the firewall, the BitLocker module for volumes
 // (including recovery passwords, which the server escrows), Defender's
-// Get-MpComputerStatus/Get-MpPreference, and the local AppLocker policy.
+// Get-MpComputerStatus/Get-MpPreference, and the AppLocker policy in effect.
 func collectPosturePlatform(ctx context.Context) proto.SecurityPosture {
 	p := proto.SecurityPosture{FirewallEngine: "unknown", EncryptionEngine: "unknown", AntivirusEngine: "unknown", AppControlEngine: "unknown"}
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)

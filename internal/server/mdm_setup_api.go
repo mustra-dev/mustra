@@ -630,17 +630,20 @@ type mdmEnrollTokenRow struct {
 
 // mdmEnrollTokensResponse is what GET /api/mdm/enroll-tokens answers.
 type mdmEnrollTokensResponse struct {
+	// Tokens are at most 200: the usable ones first, then the newest.
 	Tokens []mdmEnrollTokenRow `json:"tokens"`
+	// Total counts every link, listed or not.
+	Total int `json:"total"`
 }
 
 // GET /api/mdm/enroll-tokens
 func (s *Server) handleListMDMEnrollTokens(w http.ResponseWriter, r *http.Request) {
-	toks, err := s.store.ListMDMEnrollTokens(r.Context())
+	toks, total, err := s.store.ListMDMEnrollTokens(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	out := mdmEnrollTokensResponse{Tokens: []mdmEnrollTokenRow{}}
+	out := mdmEnrollTokensResponse{Tokens: []mdmEnrollTokenRow{}, Total: total}
 	now := time.Now()
 	for _, t := range toks {
 		out.Tokens = append(out.Tokens, mdmEnrollTokenRow{MDMEnrollToken: t, Usable: t.RevokedAt == nil && now.Before(t.ExpiresAt) && t.Uses < t.MaxUses})

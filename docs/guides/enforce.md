@@ -25,6 +25,8 @@ Hold a setting in place: check it on a timer, and put it back when it drifts. Fo
    - **Rules** that decide whether the setting holds, in the same format Comply uses. For example `c:systemctl is-active ufw -> r:^active` runs a command and matches its output.
    - A **Fix** command per platform. Leave it empty to only report drift.
    - Or start from a benchmark check in Comply (**Findings → create Enforce setting**). Its rules become the setting's test and you write the fix. See [Compliance](compliance.md#fix-failures-automatically).
+
+   The **Windows Firewall** setting checks what is in effect, Group Policy included, and its fix changes the endpoint's own setting. Where Group Policy says otherwise, the setting keeps failing: change it in Group Policy. A policy saved before 1.36.0 checks the endpoint's own setting until you save it again.
 4. Leave the mode on **Report — check and record only** and choose **Save policy**.
 5. Choose **Run now** and read **Standing, per endpoint**: which endpoints are *compliant* and which have *drifted*.
 6. When the results look right, edit the policy, set the mode to **Enforce — fix what has drifted**, and save. It runs every 30 minutes by default.

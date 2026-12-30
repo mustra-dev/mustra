@@ -186,16 +186,22 @@ func (s *Server) handleListComputerGroups(w http.ResponseWriter, r *http.Request
 		return
 	}
 	// Evaluate once for the whole page rather than per group.
-	devices, _, err := s.devicesForMatching(r.Context())
+	devices, byID, err := s.devicesForMatching(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	out := make([]groupView, 0, len(all))
 	for _, g := range all {
-		count := len(g.MemberIDs)
-		if g.Kind != "static" {
-			count = 0
+		count := 0
+		if g.Kind == "static" {
+			// A list keeps the IDs of endpoints removed since.
+			for _, id := range g.MemberIDs {
+				if _, ok := byID[id]; ok {
+					count++
+				}
+			}
+		} else {
 			for _, d := range devices {
 				if groups.Matches(d, g.Rules, g.MatchMode != "any") {
 					count++

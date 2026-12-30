@@ -748,6 +748,8 @@ func (s *Server) fanOutYaraScan(ctx context.Context, targets []string, who, sche
 // listYaraScansResponse is what GET /api/hunt/rule-scans answers.
 type listYaraScansResponse struct {
 	Scans []store.YaraScan `json:"scans"`
+	// Total counts every scan recorded; scans lists the newest.
+	Total int `json:"total"`
 }
 
 func (s *Server) handleListYaraScans(w http.ResponseWriter, r *http.Request) {
@@ -757,7 +759,12 @@ func (s *Server) handleListYaraScans(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, listYaraScansResponse{Scans: list})
+	total, err := s.store.CountYaraScans(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSONResponse(w, listYaraScansResponse{Scans: list, Total: total})
 }
 
 // cancelYaraScanResponse is what POST /api/hunt/rule-scans/{id}/cancel

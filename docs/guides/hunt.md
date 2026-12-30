@@ -15,7 +15,7 @@ An indicator is one thing known to be bad: a file hash, a file name, a process n
 
 1. Open **Threat Response → Indicators**, then **New indicator**.
 2. Choose its kind, paste the value, give it a name, a severity and where it came from (for example an incident number).
-   An IP address is one address, without a port or a range. Endpoints report the IPv4 neighbours they talked to.
+   An IP address is one address, without a port or a range. Endpoints report the neighbours they talked to; IPv6 ones need agent 1.27.0.
 3. Choose **Save indicator**.
 4. Choose **Hunt now** to check every endpoint. Process names are also matched the moment a process starts.
 

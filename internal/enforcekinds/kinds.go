@@ -209,6 +209,11 @@ func compileFirewall(c FirewallConfig) ([]proto.EnforceSetting, error) {
 		if !p.Enabled {
 			enabled = "False"
 		}
+		// Checked in the active store, what Windows applies once Group Policy
+		// is merged in: without it a firewall that a policy switched off
+		// passed. The fix writes the machine's own settings, so where a policy
+		// decides, the setting stays failed rather than looking fixed.
+		//
 		// NotConfigured is Windows' own default -- Block inbound, Allow
 		// outbound -- so a profile that was never touched satisfies a policy
 		// asking for exactly that; the fix still writes it explicitly.
@@ -223,9 +228,9 @@ func compileFirewall(c FirewallConfig) ([]proto.EnforceSetting, error) {
 			ID: stableID(KindFirewall, "profile", name), Severity: "high",
 			Name: fmt.Sprintf("Firewall: %s profile %s, inbound %s, outbound %s", name, map[string]string{"True": "on", "False": "off"}[enabled], strings.ToLower(in), strings.ToLower(outAct)),
 			Rules: []string{
-				fmt.Sprintf("c:(Get-NetFirewallProfile -Name %s).Enabled -> r:^%s$", name, enabled),
-				fmt.Sprintf("c:(Get-NetFirewallProfile -Name %s).DefaultInboundAction -> r:^%s$", name, inMatch),
-				fmt.Sprintf("c:(Get-NetFirewallProfile -Name %s).DefaultOutboundAction -> r:^%s$", name, outMatch),
+				fmt.Sprintf("c:(Get-NetFirewallProfile -Name %s -PolicyStore ActiveStore).Enabled -> r:^%s$", name, enabled),
+				fmt.Sprintf("c:(Get-NetFirewallProfile -Name %s -PolicyStore ActiveStore).DefaultInboundAction -> r:^%s$", name, inMatch),
+				fmt.Sprintf("c:(Get-NetFirewallProfile -Name %s -PolicyStore ActiveStore).DefaultOutboundAction -> r:^%s$", name, outMatch),
 			},
 			RemediateWindows: fmt.Sprintf("Set-NetFirewallProfile -Name %s -Enabled %s -DefaultInboundAction %s -DefaultOutboundAction %s", name, enabled, in, outAct),
 		})
@@ -233,7 +238,7 @@ func compileFirewall(c FirewallConfig) ([]proto.EnforceSetting, error) {
 	if c.LogDropped {
 		out = append(out, proto.EnforceSetting{
 			ID: stableID(KindFirewall, "logblocked"), Severity: "medium", Name: "Firewall: dropped packets are logged on every profile",
-			Rules:            []string{"c:(Get-NetFirewallProfile -All | Where-Object LogBlocked -ne $true | Measure-Object).Count -> r:^0$"},
+			Rules:            []string{"c:(Get-NetFirewallProfile -All -PolicyStore ActiveStore | Where-Object LogBlocked -ne $true | Measure-Object).Count -> r:^0$"},
 			RemediateWindows: "Set-NetFirewallProfile -All -LogBlocked True",
 		})
 	}

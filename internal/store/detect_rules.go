@@ -414,6 +414,14 @@ func (s *Store) GetYaraScan(ctx context.Context, id string) (*YaraScan, error) {
 	return &list[0], nil
 }
 
+// CountYaraScans is how many scans ListYaraScans lists without a limit.
+func (s *Store) CountYaraScans(ctx context.Context) (n int, err error) {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM yara_scans`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count yara scans: %w", err)
+	}
+	return n, nil
+}
+
 // ListYaraScans returns the most recent scans.
 func (s *Store) ListYaraScans(ctx context.Context, limit int) ([]YaraScan, error) {
 	if limit <= 0 || limit > 500 {

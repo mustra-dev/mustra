@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -211,9 +212,12 @@ type signalTestHit struct {
 
 // testSignalResponse is what POST /api/hunt/signals/test answers.
 type testSignalResponse struct {
-	Hits    []signalTestHit `json:"hits"`
-	Objects []string        `json:"objects"`
-	Scanned int             `json:"scanned"`
+	// Hits are the newest 200 events that match.
+	Hits []signalTestHit `json:"hits"`
+	// Total counts every event that matches, listed or not.
+	Total   int      `json:"total"`
+	Objects []string `json:"objects"`
+	Scanned int      `json:"scanned"`
 }
 
 // handleTestSignal compiles an expression and runs it over the last
@@ -263,10 +267,11 @@ func (s *Server) handleTestSignal(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if len(hits) > 200 {
-		hits = hits[:200]
-	}
-	writeJSONResponse(w, testSignalResponse{Objects: rule.Objects(), Scanned: scanned, Hits: hits})
+	// Gathered per kind of event: cut as they are, one kind could hide the
+	// others.
+	slices.SortStableFunc(hits, func(a, b signalTestHit) int { return b.At.Compare(a.At) })
+	total := len(hits)
+	writeJSONResponse(w, testSignalResponse{Objects: rule.Objects(), Scanned: scanned, Hits: hits[:min(total, 200)], Total: total})
 }
 
 // listSignalFindingsResponse is what GET /api/hunt/signal-findings answers.

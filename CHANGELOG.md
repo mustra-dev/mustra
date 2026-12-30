@@ -4,6 +4,42 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+The hunt for IPv6 neighbours and AppLocker rules from Group Policy need agent 1.27.0; everything else is in the server. No
+new tables or columns. Save an Enforce policy with a **Windows Firewall** setting again to give it the new check.
+
+### Fixed
+- **Hunting for an IPv6 address also finds the neighbours of an endpoint** (agent 1.27.0). Only the IPv4 neighbour table was
+  read, so such an indicator could never match there. Group rules on the neighbour count now count both. **Discover** keeps
+  to IPv4, so it does not report known devices as new.
+- **AppLocker rules that come from Group Policy are reported** (agent 1.27.0). The sensor read the endpoint's own rules only,
+  so one protected by the domain looked unprotected.
+- **The Windows Firewall setting in Enforce checks what is in effect.** It read the endpoint's own setting and passed while
+  Group Policy had the firewall off, and disagreed with the security posture. Mustra changes the endpoint's own setting
+  only, so one that Group Policy overrides keeps failing.
+- **A disabled package is not deployed.** One made of commands, such as a package adopted from inventory and still to be
+  read, could be deployed, scheduled and used in a playbook all the same. If you use such a package on purpose, enable it.
+- **A command is not run without the files its package needs.** When they could not be offered, because no console URL is
+  set, the command ran anyway. In a long deployment the download links could expire before the last endpoints had their
+  turn; each endpoint now gets its own.
+- **A deployment of commands shows the endpoints it did not get to.** After a server restart in the middle, it read as
+  succeeded because the endpoints that had their turn did. A schedule no longer counts endpoints the package has no
+  command for.
+- **"is in" and "is not in" match a last value that ends in a parenthesis,** such as `7-Zip 24.08 (x64)`. The parenthesis was
+  dropped, so "is in" missed those endpoints and "is not in" matched them. Check the groups that use one.
+- **A question can ask for an attribute.** `get attr.owner` said that no endpoint had answered.
+- **A computer group with a list of endpoints counts only those that still exist,** as its member list does.
+- **Attribute values are stored without the spaces around them,** which kept rules from matching.
+- **Signals, YARA scans and Apple MDM say when a list is cut.** A signal test counts every hit and lists the newest 200; it
+  stopped counting there, and one kind of event could push out the others. Enrollment links that still work are
+  listed first, so they can be revoked. The API answers `total`.
+- **A late report from an earlier Reveal scan no longer ends the newer scan** of the same rule on that endpoint.
+- **Dashboard alerts name their panel** instead of its ID, and the editor keeps highlight labels and percentages, and
+  several groups on one panel, that were set through the API.
+- **Benchmarks are recognised by their official titles,** such as "CIS Debian Linux 12", "CIS Ubuntu Linux 24.04 LTS" and
+  "CIS Red Hat Enterprise Linux 9".
+
 ## 1.35.0 — 2026-12-30
 
 Server 1.35.0; agents stay on 1.26.0. No new tables or columns. The server removes the leftover results of deleted compliance policies when it starts.

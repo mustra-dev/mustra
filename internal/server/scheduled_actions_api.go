@@ -420,6 +420,9 @@ func (s *Server) scheduledActionPackage(ctx context.Context, act store.Scheduled
 		return nil, errPackageGone
 	}
 	if pkg.DeployRevision == "" {
+		if !pkg.Enabled {
+			return nil, scheduleError(disabledPackage(*pkg))
+		}
 		return pkg, nil
 	}
 	pinned := !act.FollowLatest && act.RevisionID != ""
@@ -486,6 +489,11 @@ func (s *Server) scheduledActionTargets(ctx context.Context, act store.Scheduled
 			continue
 		}
 		if !operationApplies(pkg, act.Operation, row.State) {
+			continue
+		}
+		// Counted, it would be left out when the commands are sent, and the
+		// run would say it had more endpoints than it ever has results for.
+		if pkg.DeployRevision == "" && !hasCommandFor(pkg, row.OS, act.Operation) {
 			continue
 		}
 		targets = append(targets, row)

@@ -200,22 +200,24 @@ VALUES ($1,$2,$3,$4,$5,$6)`, t.ID, t.Label, hash, t.MaxUses, t.ExpiresAt, t.Crea
 	return nil
 }
 
-func (s *Store) ListMDMEnrollTokens(ctx context.Context) ([]MDMEnrollToken, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, label, max_uses, uses, expires_at, revoked_at, created_by, created_at
-FROM mdm_enroll_tokens ORDER BY created_at DESC LIMIT 200`)
+// ListMDMEnrollTokens lists 200 links, the ones that still work first, so
+// none of those is out of reach of being revoked, and says how many there are.
+func (s *Store) ListMDMEnrollTokens(ctx context.Context) (list []MDMEnrollToken, total int, err error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, label, max_uses, uses, expires_at, revoked_at, created_by, created_at, count(*) OVER ()
+FROM mdm_enroll_tokens ORDER BY (revoked_at IS NULL AND expires_at > now() AND uses < max_uses) DESC, created_at DESC LIMIT 200`)
 	if err != nil {
-		return nil, fmt.Errorf("list mdm enroll tokens: %w", err)
+		return nil, 0, fmt.Errorf("list mdm enroll tokens: %w", err)
 	}
 	defer rows.Close()
 	out := []MDMEnrollToken{}
 	for rows.Next() {
 		var t MDMEnrollToken
-		if err := rows.Scan(&t.ID, &t.Label, &t.MaxUses, &t.Uses, &t.ExpiresAt, &t.RevokedAt, &t.CreatedBy, &t.CreatedAt); err != nil {
-			return nil, err
+		if err := rows.Scan(&t.ID, &t.Label, &t.MaxUses, &t.Uses, &t.ExpiresAt, &t.RevokedAt, &t.CreatedBy, &t.CreatedAt, &total); err != nil {
+			return nil, 0, err
 		}
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 // RevokeMDMEnrollToken reports whether a live token was revoked.
@@ -1211,24 +1213,24 @@ func (s *Store) ReplaceMDMProfile(ctx context.Context, p MDMProfile, beforeSHA, 
 	return true, tx.Commit(ctx)
 }
 
-// ListMDMProfileHistory is a profile's changes, newest first. A deleted
-// profile keeps its history.
-func (s *Store) ListMDMProfileHistory(ctx context.Context, id string) ([]MDMProfileChange, error) {
-	rows, err := s.pool.Query(ctx, `SELECT at, actor, action, sha256, changes, identifier, payload_uuid FROM mdm_profile_history
+// ListMDMProfileHistory is a profile's newest 200 changes, newest first, and
+// how many there are. A deleted profile keeps its history.
+func (s *Store) ListMDMProfileHistory(ctx context.Context, id string) (list []MDMProfileChange, total int, err error) {
+	rows, err := s.pool.Query(ctx, `SELECT at, actor, action, sha256, changes, identifier, payload_uuid, count(*) OVER () FROM mdm_profile_history
 WHERE profile_id = $1 ORDER BY at DESC, id DESC LIMIT 200`, id)
 	if err != nil {
-		return nil, fmt.Errorf("list mdm profile history: %w", err)
+		return nil, 0, fmt.Errorf("list mdm profile history: %w", err)
 	}
 	defer rows.Close()
 	out := []MDMProfileChange{}
 	for rows.Next() {
 		var c MDMProfileChange
-		if err := rows.Scan(&c.At, &c.Actor, &c.Action, &c.SHA256, &c.Changes, &c.Identifier, &c.PayloadUUID); err != nil {
-			return nil, err
+		if err := rows.Scan(&c.At, &c.Actor, &c.Action, &c.SHA256, &c.Changes, &c.Identifier, &c.PayloadUUID, &total); err != nil {
+			return nil, 0, err
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 // MDMProfileVersions maps each payload UUID recorded for an identifier up
