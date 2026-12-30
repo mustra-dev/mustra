@@ -2,7 +2,10 @@ package scim
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
@@ -83,10 +86,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	email := ""
-	if len(req.Emails) > 0 {
-		email = req.Emails[0].Value
-	}
+	email := emailValue(req.Emails)
 	displayName := req.DisplayName
 	if displayName == "" && req.Name != nil {
 		displayName = req.Name.Formatted
@@ -128,15 +128,16 @@ func (s *Server) handleReplaceUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	email := ""
-	if len(req.Emails) > 0 {
-		email = req.Emails[0].Value
+	if req.UserName == "" {
+		writeError(w, http.StatusBadRequest, "userName is required")
+		return
 	}
+	email := emailValue(req.Emails)
 	displayName := req.DisplayName
 	if displayName == "" && req.Name != nil {
 		displayName = req.Name.Formatted
 	}
-	u, err := s.store.ReplaceSCIMUser(r.Context(), r.PathValue("id"), req.UserName, email, displayName, req.Active)
+	u, err := s.store.ReplaceSCIMUser(r.Context(), r.PathValue("id"), req.ExternalID, req.UserName, email, displayName, req.Active)
 	if err != nil {
 		s.writeSaveError(w, "scim replace user failed", err)
 		return
@@ -148,9 +149,77 @@ func (s *Server) handleReplaceUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toUserResource(*u))
 }
 
-// handlePatchUser handles the SCIM PATCH shapes real IdP provisioning
-// clients actually send for users: toggling "active" (deprovisioning) and
-// replacing simple top-level attributes. See package doc for scope.
+// workEmailRE is the path of one address as Entra ID and Okta spell it. An
+// account keeps a single address here, so other types are left alone.
+var workEmailRE = regexp.MustCompile(`(?i)^emails\[(?:type eq "work"|primary eq "?true"?)\](?:\.value)?$`)
+
+// userChanges reads the operations on a user. What an identity provider sends
+// besides these attributes is skipped, since they commonly mix them in one
+// request; one of these that cannot be read refuses the request.
+func userChanges(ops []patchOperation) (store.SCIMUserChange, error) {
+	var c store.SCIMUserChange
+	var formatted *string
+	for _, op := range ops {
+		text := func() (*string, error) {
+			v, ok := op.Value.(string)
+			if op.Op == "remove" {
+				v, ok = "", true
+			}
+			if !ok {
+				return nil, fmt.Errorf("%s must be text", op.Path)
+			}
+			return &v, nil
+		}
+		var err error
+		switch {
+		case op.Path == "active":
+			active, ok := boolValue(op.Value)
+			if !ok || op.Op == "remove" {
+				return c, errors.New("active must be set to true or false")
+			}
+			c.Active = &active
+		case op.Path == "userName":
+			if c.Username, err = text(); err == nil && *c.Username == "" {
+				err = errors.New("userName cannot be empty")
+			}
+		case op.Path == "displayName":
+			c.DisplayName, err = text()
+		case op.Path == "externalId":
+			c.ExternalID, err = text()
+		case op.Path == "name.formatted":
+			formatted, err = text()
+		case op.Path == "name":
+			if n, _ := op.Value.(map[string]any); n != nil {
+				if v, ok := n["formatted"].(string); ok {
+					formatted = &v
+				}
+			}
+		case workEmailRE.MatchString(op.Path):
+			c.Email, err = text()
+		case op.Path == "emails":
+			var emails []email
+			if op.Op != "remove" {
+				raw, _ := json.Marshal(op.Value)
+				if json.Unmarshal(raw, &emails) != nil {
+					return c, errors.New("emails must be a list of addresses")
+				}
+			}
+			v := emailValue(emails)
+			c.Email = &v
+		}
+		if err != nil {
+			return c, err
+		}
+	}
+	// As when the account is created: the display name wins.
+	if c.DisplayName == nil {
+		c.DisplayName = formatted
+	}
+	return c, nil
+}
+
+// handlePatchUser changes the attributes a PATCH names: "active"
+// (deprovisioning), the user name, display name, address and external ID.
 func (s *Server) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSCIMUser(w, r) {
 		return
@@ -166,48 +235,25 @@ func (s *Server) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-
-	var lastUser *store.User
-	for _, op := range ops {
-		switch op.Path {
-		case "active":
-			active, ok := boolValue(op.Value)
-			if !ok || op.Op == "remove" {
-				writeError(w, http.StatusBadRequest, "active must be set to true or false")
-				return
-			}
-			u, err := s.store.SetUserActive(r.Context(), id, active)
-			if err != nil {
-				s.logger.Error("scim patch user active failed", "error", err)
-				writeError(w, http.StatusInternalServerError, "internal error")
-				return
-			}
-			if !active {
-				// Deprovisioned at the IdP: signed out here too.
-				_ = s.store.DeleteSessionsForUser(r.Context(), id)
-			}
-			lastUser = u
-		default:
-			// Unrecognized path (e.g. a nested emails[...] filter path) —
-			// ignored rather than rejected, since IdPs commonly send a mix
-			// of ops per sync and we don't want one unsupported op to fail
-			// the whole provisioning run. See docs/ROADMAP.md.
-			s.logger.Debug("scim patch user: unsupported path ignored", "path", op.Path)
-		}
+	change, err := userChanges(ops)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
-	if lastUser == nil {
-		u, err := s.store.GetUserByID(r.Context(), id)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal error")
-			return
-		}
-		lastUser = u
+	u, err := s.store.ChangeSCIMUser(r.Context(), id, change)
+	if err != nil {
+		s.writeSaveError(w, "scim patch user failed", err)
+		return
 	}
-	if lastUser == nil {
+	if u == nil {
 		writeError(w, http.StatusNotFound, "user not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, toUserResource(*lastUser))
+	if !u.Active {
+		// Deprovisioned at the IdP: signed out here too.
+		_ = s.store.DeleteSessionsForUser(r.Context(), id)
+	}
+	writeJSON(w, http.StatusOK, toUserResource(*u))
 }
 
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
