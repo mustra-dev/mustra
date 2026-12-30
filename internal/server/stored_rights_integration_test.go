@@ -28,7 +28,7 @@ func newRightsFixture(t *testing.T) *rightsFixture {
 	t.Helper()
 	f := &rightsFixture{mcpFixture: newMCPFixture(t)}
 	f.s.runs = newInflight()
-	f.mine, f.other = f.agent, f.online("other")
+	f.mine, f.other = f.online("mine"), f.online("other")
 	f.mineGroup, f.bothGroup = f.staticGroup(f.mine), f.staticGroup(f.mine, f.other)
 	f.op = f.scopedUser(f.mineGroup, auth.PermFleetRead, auth.PermDeployManage, auth.PermPatchesManage,
 		auth.PermSettingsManage, auth.PermAlertsTriage, auth.PermRecoveryKeys)

@@ -44,6 +44,7 @@ var dispatchingRoutes = []string{
 	"POST /api/wake", "POST /api/wake/preview",
 	"POST /api/mdm/devices/{id}/commands", "DELETE /api/mdm/devices/{id}",
 	"POST /api/mdm/commands", "POST /api/mdm/devices/{id}/renew-identity",
+	"DELETE /api/enforce/policies/{id}", "POST /api/enforce/policies/{id}/reset", "POST /api/enforce/policies/{id}/rollout", "POST /api/patches/rollouts/{id}/resume", "POST /api/patches/rollouts/{id}/abort", "POST /api/software/rollouts/{id}/resume", "POST /api/software/rollouts/{id}/abort", "POST /api/enforce/rollouts/{id}/resume", "POST /api/enforce/rollouts/{id}/abort",
 }
 
 func TestEndpointActionRoutesAreGated(t *testing.T) {

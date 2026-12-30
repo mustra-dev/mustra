@@ -56,7 +56,12 @@ type endpointAction struct {
 	// NarrowFleet lets a fleet-wide operation drop what is out of reach
 	// (the caller then acts on what remains); otherwise it is refused.
 	NarrowFleet bool
-	Content     []contentRef
+	// Stored resolves what the record being changed reaches as it stands:
+	// editing, stopping or deleting one is a decision over those endpoints
+	// too. Checked against management rights only, so that an action group
+	// never keeps alive what it has come to forbid.
+	Stored  func(ctx context.Context) ([]string, error)
+	Content []contentRef
 	// Approval, when set, parks the operation if a policy covers it. The
 	// Handler key must be in s.replayable().
 	Approval *approvalRef
@@ -93,6 +98,9 @@ func (s *Server) authorizeEndpointAction(w http.ResponseWriter, r *http.Request,
 	scope, err := s.endpointScope(ctx)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return nil, false
+	}
+	if scope != nil && a.Stored != nil && !s.authorizeStored(w, r, a, scope) {
 		return nil, false
 	}
 	var ceiling map[string]bool

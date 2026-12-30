@@ -1,0 +1,165 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+
+	"github.com/mustra-dev/mustra/internal/server/auth"
+	"github.com/mustra-dev/mustra/internal/store"
+)
+
+// What stored records reach, for the routes that change one: a request names
+// the record, and at most what it should reach from now on.
+
+// storedReach lists the endpoints a stored record reaches, online or not. A
+// record that does not exist reaches none; the handler answers for it.
+type storedReach func(s *Server, ctx context.Context, id string) ([]string, error)
+
+type actionResolver = func(*Server, *http.Request, []byte) (endpointAction, error)
+
+// over is an act on the record in the path: deleting it, stopping it,
+// acknowledging it. It needs management rights and no action group.
+func over(param string, reach storedReach) actionResolver {
+	return func(s *Server, r *http.Request, _ []byte) (endpointAction, error) {
+		id := r.PathValue(param)
+		return endpointAction{Summary: r.Method + " " + r.URL.Path,
+			Stored: func(ctx context.Context) ([]string, error) { return reach(s, ctx, id) }}, nil
+	}
+}
+
+// edit adds what the record reaches now to a resolver that reads what it is
+// to reach. The record is the path's, or the body's "id" on a route that
+// creates or updates.
+func edit(inner actionResolver, reach storedReach) actionResolver {
+	return func(s *Server, r *http.Request, body []byte) (endpointAction, error) {
+		a, err := inner(s, r, body)
+		id := r.PathValue("id")
+		if ids := bodyStrings(body, "id"); id == "" && len(ids) > 0 {
+			id = ids[0]
+		}
+		if err == nil && id != "" {
+			a.Stored = func(ctx context.Context) ([]string, error) { return reach(s, ctx, id) }
+		}
+		return a, err
+	}
+}
+
+// authorizeStored refuses a change to a record that reaches endpoints outside
+// scope. An endpoint removed from the inventory is nobody's to manage and
+// does not count.
+func (s *Server) authorizeStored(w http.ResponseWriter, r *http.Request, a endpointAction, scope map[string]bool) bool {
+	ctx := r.Context()
+	reached, err := a.Stored(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return false
+	}
+	outside := map[string]bool{}
+	for _, id := range reached {
+		if !scope[id] {
+			outside[id] = true
+		}
+	}
+	if len(outside) == 0 {
+		return true
+	}
+	known, err := s.allAgentIDs(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return false
+	}
+	var out []string
+	for _, id := range known {
+		if outside[id] {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return true
+	}
+	s.audit(ctx, auditEvent{Action: firstNonEmptyString(a.Module, "endpoint") + ".denied", Actor: auth.CurrentUser(ctx).Username,
+		Target: firstNonEmptyString(a.Summary, r.URL.Path), Outcome: "denied", Severity: "warning",
+		Detail: map[string]any{"outside_rights": len(out), "path": r.URL.Path}})
+	http.Error(w, fmt.Sprintf("this already applies to %d endpoint(s) outside your management rights (%s)", len(out), s.hostnamesFor(ctx, out)), http.StatusForbidden)
+	return false
+}
+
+// groupsReach is the members of groups, or every endpoint for a record that
+// names none.
+func (s *Server) groupsReach(ctx context.Context, groupIDs []string) ([]string, error) {
+	if len(groupIDs) == 0 {
+		return s.allAgentIDs(ctx)
+	}
+	return s.groupMembers(ctx, groupIDs)
+}
+
+func (s *Server) enforceReach(ctx context.Context, id string) ([]string, error) {
+	p, err := s.store.GetEnforcePolicy(ctx, id)
+	if err != nil || p == nil {
+		return nil, err
+	}
+	agents, err := s.enforceScope(ctx, *p)
+	return agentIDsOf(agents), err
+}
+
+func agentIDsOf(agents []store.AgentRecord) []string {
+	ids := make([]string, 0, len(agents))
+	for _, a := range agents {
+		ids = append(ids, a.AgentID)
+	}
+	return ids
+}
+
+// resolveEnforceRollout: promoting a policy puts it to work on everything it
+// targets, ring by ring, as saving it in enforce mode does at once.
+func resolveEnforceRollout(s *Server, r *http.Request, _ []byte) (endpointAction, error) {
+	id := r.PathValue("id")
+	return endpointAction{Summary: "roll out Enforce policy " + id,
+		Fleet: func(ctx context.Context) ([]string, error) { return s.enforceReach(ctx, id) }}, nil
+}
+
+func (s *Server) storedRolloutReach(ctx context.Context, id string) ([]string, error) {
+	ro, err := s.store.GetRingRollout(ctx, id)
+	if err != nil || ro == nil {
+		return nil, err
+	}
+	return s.rolloutReach(ctx, *ro)
+}
+
+// rolloutReach is a rollout's rings so far and what its later rings draw on.
+func (s *Server) rolloutReach(ctx context.Context, ro store.RingRollout) ([]string, error) {
+	var ids []string
+	for _, ring := range ro.Rings {
+		ids = append(ids, ring.AgentIDs...)
+	}
+	switch ro.Kind {
+	case "enforce":
+		reached, err := s.enforceReach(ctx, ro.SourceID)
+		return append(ids, reached...), err
+	case "software":
+		raw, err := s.store.RingRolloutPayload(ctx, ro.ID)
+		if err != nil {
+			return nil, err
+		}
+		var p softwareRolloutPayload
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, fmt.Errorf("rollout payload: %w", err)
+		}
+		return append(ids, p.AgentIDs...), nil
+	}
+	// Patching: its author's reach within the target, as patchRolloutAgents
+	// has it. With the author gone no later ring starts.
+	pctx, ok, err := s.endpointActionAuthor(ctx, ro.CreatedBy)
+	if err != nil || !ok {
+		return ids, err
+	}
+	p := patchParams(&ro)
+	agents, err := s.resolvePatchTargetsWith(ctx, p.TargetOS, p.TargetSite, p.TargetAgent, p.TargetVulnID, true)
+	if err != nil {
+		return nil, err
+	}
+	kept, _, err := s.narrowTargets(pctx, "patches", agentIDsOf(filterToAgents(agents, p.TargetAgents)))
+	return append(ids, kept...), err
+}

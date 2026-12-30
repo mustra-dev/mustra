@@ -185,8 +185,20 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// on its endpoints, so both cost what creating it cost.
 		"POST /api/patches/schedules/{id}/enabled": {Module: "patches", Resolve: definition(resolvePatchSchedule)},
 		"DELETE /api/patches/schedules/{id}":       {Module: "patches", Resolve: definition(resolvePatchSchedule)},
-		"POST /api/enforce/policies":               {Module: "enforce", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_id"}, false))},
-		"PUT /api/enforce/policies/{id}":           {Module: "enforce", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_id"}, false))},
+		// An edit is also a decision over what the record reaches already
+		// (action_stored.go); taking one back is only that.
+		"POST /api/enforce/policies":              {Module: "enforce", Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_id"}, false), (*Server).enforceReach))},
+		"PUT /api/enforce/policies/{id}":          {Module: "enforce", Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_id"}, false), (*Server).enforceReach))},
+		"DELETE /api/enforce/policies/{id}":       {Resolve: over("id", (*Server).enforceReach)},
+		"POST /api/enforce/policies/{id}/reset":   {Resolve: over("id", (*Server).enforceReach)},
+		"POST /api/enforce/policies/{id}/rollout": {Module: "enforce", Resolve: definition(resolveEnforceRollout)},
+		// Each ring applies the action group when it starts.
+		"POST /api/patches/rollouts/{id}/resume":  {Resolve: over("id", (*Server).storedRolloutReach)},
+		"POST /api/patches/rollouts/{id}/abort":   {Resolve: over("id", (*Server).storedRolloutReach)},
+		"POST /api/software/rollouts/{id}/resume": {Resolve: over("id", (*Server).storedRolloutReach)},
+		"POST /api/software/rollouts/{id}/abort":  {Resolve: over("id", (*Server).storedRolloutReach)},
+		"POST /api/enforce/rollouts/{id}/resume":  {Resolve: over("id", (*Server).storedRolloutReach)},
+		"POST /api/enforce/rollouts/{id}/abort":   {Resolve: over("id", (*Server).storedRolloutReach)},
 		// Settings made from benchmark checks are saved into a policy the
 		// server then runs unattended: the chosen one, or a new one.
 		"POST /api/enforce/from-checks": {Module: "enforce", Resolve: definition(resolveEnforceFromChecks)},
