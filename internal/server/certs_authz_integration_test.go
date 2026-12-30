@@ -118,4 +118,18 @@ func TestCertificateChangesNeedRightsOverTheEndpoint(t *testing.T) {
 	if mc, _ := st.GetManagedCert(ctx, otherCert); mc == nil {
 		t.Error("the other endpoint's certificate is no longer managed")
 	}
+
+	// The action group binds an administrator too, on both sides of an edit.
+	if _, err := st.UpsertActionGroup(ctx, store.ActionGroup{Module: "deploy", GroupIDs: []string{g.ID}, Enabled: true, UpdatedBy: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteActionGroup(context.Background(), "deploy") })
+	s.invalidateAccess()
+	admin := &store.User{ID: "usr-root", Username: "root", IsAdmin: true, Active: true}
+	for _, c := range [][2]string{{pushed(mine), other}, {pushed(other), mine}} {
+		rec := serveGated(s, editCred, "PUT", "/", `{"mode":"push","push_agent_id":"`+c[1]+`","push_path":"/etc/app/secret"}`, admin, map[string]string{"id": c[0]})
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "action group") {
+			t.Errorf("an edit outside the action group: %d %q, want 403 naming it", rec.Code, rec.Body)
+		}
+	}
 }

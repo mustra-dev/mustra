@@ -120,8 +120,6 @@ func TestGateRefusesTargetsOutsideActionGroup(t *testing.T) {
 		// command on the endpoint it names.
 		{"POST /api/certificates/apps/credentials", "/api/certificates/apps/credentials",
 			`{"app_name":"web","mode":"push","push_agent_id":"agt-dc","push_path":"/etc/app/secret","push_reload":"systemctl reload app"}`},
-		{"PUT /api/certificates/apps/credentials/{id}", "/api/certificates/apps/credentials/acr-1",
-			`{"mode":"push","push_agent_id":"agt-dc","push_path":"/etc/app/secret"}`},
 	} {
 		rec := serveGated(s, c.pattern, "POST", c.path, c.body, admin, map[string]string{"id": "agt-dc"})
 		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "action group") {
