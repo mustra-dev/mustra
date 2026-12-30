@@ -637,6 +637,7 @@ async function loadPackages() {
   const revisionsResponse = await fetch("/api/deploy/packages/all/revisions");
   if (revisionsResponse.ok) scheduleRevisions = (await revisionsResponse.json()).revisions || [];
   renderPackages();
+  if (templatesList.length) renderTemplates();
   renderOverview();
   // The schedule form's package list and parameter inputs come from the
   // catalog, so they are rebuilt whenever it changes rather than once at
@@ -868,7 +869,7 @@ function renderFiles() {
   list.querySelectorAll("[data-file-del]").forEach(b => b.addEventListener("click", () => {
     const row = b.closest(".pkgfile") || b.parentElement, id = b.dataset.fileDel;
     undoable({ text: "File removed from the package", hide: () => row.classList.add("is-undoable"), restore: () => row.classList.remove("is-undoable"),
-      commit: async () => { await fetch(`/api/software/files/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: true }); loadFiles(); } });
+      commit: async () => { await deleteNow(`/api/software/files/${encodeURIComponent(id)}`); loadFiles(); } });
   }));
 }
 
@@ -1090,7 +1091,7 @@ async function loadSchedules() {
   body.querySelectorAll("[data-sched-del]").forEach(b => b.addEventListener("click", () => {
     const row = b.closest("tr"), id = b.dataset.schedDel;
     undoable({ text: "Schedule deleted. Deployments it already made are kept.", hide: () => row.classList.add("is-undoable"), restore: () => row.classList.remove("is-undoable"),
-      commit: async () => { await fetch(`/api/schedules/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: true }); resetSchedule(); loadSchedules(); } });
+      commit: async () => { await deleteNow(`/api/schedules/${encodeURIComponent(id)}`); if (editingScheduleID === id) resetSchedule(); loadSchedules(); } });
   }));
 }
 
@@ -1118,16 +1119,15 @@ function renderScheduleParams() {
       <div class="dep-params-head">Parameters</div>
       ${params.map(p => `
         <div class="dep-param">
-          <label for="dp-${escapeHtml(p.name)}">${escapeHtml(p.label || p.name)}</label>
-          ${depParamInput(p)}
+          <label for="sc-dp-${escapeHtml(p.name)}">${escapeHtml(p.label || p.name)}</label>
+          ${depParamInput(p, "sc-dp-")}
           ${p.help ? `<div class="dep-param-help">${escapeHtml(p.help)}</div>` : ""}
         </div>`).join("")}
     </div>`;
   filled.forEach(([name, v]) => setScheduleParam(name, v));
 }
 
-// Looked up inside the form: the deploy drawer's inputs have the same IDs.
-const scheduleParamInput = name => document.querySelector(`#sc-params [id="${CSS.escape(`dp-${name}`)}"]`);
+const scheduleParamInput = name => document.getElementById(`sc-dp-${name}`);
 function scheduleParamValue(p) {
   const el = scheduleParamInput(p.name);
   return !el ? undefined : el.type === "checkbox" ? String(el.checked) : el.value;
@@ -1309,8 +1309,8 @@ document.getElementById("sc-save").addEventListener("click", async () => {
   });
   if (!resp.ok) { status.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
   const out = await resp.json();
+  resetSchedule(); // clears the status too
   status.innerHTML = `<span class="u-c-ok">saved — next run ${escapeHtml(out.next_run_at ? fmtTime(out.next_run_at) : "not scheduled")}</span>`;
-  resetSchedule();
   loadSchedules();
 });
 
@@ -1407,8 +1407,10 @@ async function openPackage(id) {
 
 // Renders one parameter's input, matching its declared type so the operator
 // is constrained the same way the server will validate them anyway.
-function depParamInput(p) {
-  const id = `dp-${escapeHtml(p.name)}`;
+// The schedule form is on the page beside the deploy drawer, so its inputs
+// have a prefix of their own: with the same IDs, a deploy read the form's.
+function depParamInput(p, prefix = "dp-") {
+  const id = escapeHtml(prefix + p.name);
   if (p.type === "select") {
     return `<select id="${id}" class="select">${(p.options || []).map(o =>
       `<option value="${escapeHtml(o)}"${o === p.default ? " selected" : ""}>${escapeHtml(o)}</option>`).join("")}</select>`;
@@ -1844,7 +1846,7 @@ function renderWindows() {
   body.querySelectorAll("[data-mw-del]").forEach(b => b.addEventListener("click", () => {
     const w = windowsList.find(x => x.id === b.dataset.mwDel), row = b.closest("tr");
     undoable({ text: `Window "${w.name}" deleted. Endpoints it covered are unrestricted.`, hide: () => row.classList.add("is-undoable"), restore: () => row.classList.remove("is-undoable"),
-      commit: async () => { await fetch(`/api/maintenance-windows/${encodeURIComponent(w.id)}`, { method: "DELETE", keepalive: true }); loadWindows(); } });
+      commit: async () => { await deleteNow(`/api/maintenance-windows/${encodeURIComponent(w.id)}`); loadWindows(); } });
   }));
 }
 // The OS glyph the catalog uses (deploy.js), as markup built from a fixed set.
@@ -2002,7 +2004,7 @@ function openWindowEditor(w) {
 }
 
 // --- Deployment templates ------------------------------------------
-let templatesList = [], editingTemplate = null, canOverrideWindows = false;
+let templatesList = [], templatePlans = [], editingTemplate = null, canOverrideWindows = false;
 async function loadTemplates() {
   const [tr, pr] = await Promise.all([fetch("/api/deploy/templates"), fetch("/api/deployment-plans")]);
   if (!tr.ok) return;
@@ -2010,13 +2012,29 @@ async function loadTemplates() {
   templatesList = data.templates || [];
   canOverrideWindows = !!data.can_override;
   document.getElementById("tpl-override-label").hidden = !canOverrideWindows;
-  const plans = pr.ok ? ((await pr.json()).plans || []) : [];
+  if (pr.ok) templatePlans = (await pr.json()).plans || [];
+  renderTemplates();
+}
+
+// Chooses id even when nothing in the list has it: a package or plan that is
+// deleted, or not loaded yet, would otherwise be saved back as none.
+function chooseOrKeep(sel, id) {
+  sel.querySelector("option[data-missing]")?.remove();
+  if (id && ![...sel.options].some(o => o.value === id)) {
+    sel.insertAdjacentHTML("beforeend", `<option data-missing value="${escapeHtml(id)}">not found: ${escapeHtml(id)}</option>`);
+  }
+  sel.value = id || "";
+}
+
+// Drawn again when the catalog arrives, which can be after the templates.
+function renderTemplates() {
+  const plans = templatePlans;
   const planSel = document.getElementById("tpl-plan"), prevPlan = planSel.value;
   planSel.innerHTML = '<option value="">none (all at once)</option>' + plans.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
-  planSel.value = prevPlan;
+  chooseOrKeep(planSel, prevPlan);
   const pkgSel = document.getElementById("tpl-package"), prevPkg = pkgSel.value;
   pkgSel.innerHTML = '<option value="">any package</option>' + packages.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
-  pkgSel.value = prevPkg;
+  chooseOrKeep(pkgSel, prevPkg);
   const body = document.getElementById("tpl-body");
   document.getElementById("tpl-status").textContent = templatesList.length ? `${templatesList.length}` : "";
   if (!templatesList.length) { body.innerHTML = '<tr><td class="empty" colspan="9">No templates yet. Fill in a deployment form and choose "Save as template", or create one here.</td></tr>'; return; }
@@ -2034,7 +2052,7 @@ async function loadTemplates() {
   body.querySelectorAll("[data-tpl-del]").forEach(b => b.addEventListener("click", () => {
     const t = templatesList.find(x => x.id === b.dataset.tplDel), row = b.closest("tr");
     undoable({ text: `Template "${t.name}" deleted`, hide: () => row.classList.add("is-undoable"), restore: () => row.classList.remove("is-undoable"),
-      commit: async () => { await fetch(`/api/deploy/templates/${encodeURIComponent(t.id)}`, { method: "DELETE", keepalive: true }); loadTemplates(); } });
+      commit: async () => { await deleteNow(`/api/deploy/templates/${encodeURIComponent(t.id)}`); if (editingTemplate === t.id) editTemplate(null); loadTemplates(); } });
   }));
 }
 function editTemplate(t) {
@@ -2042,9 +2060,9 @@ function editTemplate(t) {
   document.getElementById("tpl-editor-title").textContent = t ? `Edit ${t.name}` : "New template";
   document.getElementById("tpl-name").value = t ? t.name : "";
   document.getElementById("tpl-desc").value = t ? t.description : "";
-  document.getElementById("tpl-package").value = t ? t.package_id : "";
+  chooseOrKeep(document.getElementById("tpl-package"), t ? t.package_id : "");
   document.getElementById("tpl-operation").value = t ? t.operation : "";
-  document.getElementById("tpl-plan").value = t ? t.plan_id : "";
+  chooseOrKeep(document.getElementById("tpl-plan"), t ? t.plan_id : "");
   document.getElementById("tpl-expire").value = t ? t.expire_seconds : 86400;
   document.getElementById("tpl-params").value = t && Object.keys(t.parameters || {}).length ? JSON.stringify(t.parameters) : "";
   document.getElementById("tpl-reboot").checked = !!(t && t.allow_reboot);
@@ -2074,8 +2092,8 @@ document.getElementById("tpl-save").addEventListener("click", async () => {
   const resp = await fetch(editingTemplate ? `/api/deploy/templates/${encodeURIComponent(editingTemplate)}` : "/api/deploy/templates",
     { method: editingTemplate ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!resp.ok) { status.textContent = await resp.text(); return; }
+  editTemplate(null); // clears the status too
   status.textContent = "saved";
-  editTemplate(null);
   loadTemplates();
 });
 
@@ -2155,7 +2173,7 @@ async function openProduct(key) {
     <div class="table-scroll u-maxh-50vh u-mt-10"><table>
       <thead><tr><th>Endpoint</th><th>OS</th><th>Version</th><th>Installed</th><th>First seen</th><th>Last used</th><th>Days used</th><th>Launches</th><th>Usage</th></tr></thead>
       <tbody>${(d.devices || []).map(x => `<tr>
-        <td><a href="/endpoint?id=${encodeURIComponent(x.agent_id)}">${escapeHtml(x.hostname)}</a>${x.online ? "" : ' <span class="os-pill">offline</span>'}</td>
+        <td><a href="/endpoint/${encodeURIComponent(x.agent_id)}">${escapeHtml(x.hostname)}</a>${x.online ? "" : ' <span class="os-pill">offline</span>'}</td>
         <td><span class="os-pill">${escapeHtml(osLabel(x.os))}</span></td><td>${escapeHtml(x.version || "—")}</td>
         <td>${escapeHtml(x.install_date || "—")}</td><td>${escapeHtml(fmtDay(x.first_seen))}</td><td>${escapeHtml(x.last_used ? fmtDay(x.last_used) : "never seen")}</td>
         <td>${escapeHtml(x.days_used)}</td><td>${escapeHtml(x.launches)}</td><td>${usagePill(x.usage)}</td></tr>`).join("")}</tbody>
@@ -2195,7 +2213,7 @@ function trackProduct(p) {
     });
     wrap.querySelector("#trk-untrack")?.addEventListener("click", async () => {
       if (!confirm(`Stop tracking ${p.name}? Its cost and extra executables are forgotten.`)) return;
-      await fetch(`/api/tracked-products/${encodeURIComponent(p.tracked_id)}`, { method: "DELETE" });
+      if (!await sendChange(`/api/tracked-products/${encodeURIComponent(p.tracked_id)}`, "DELETE")) return;
       document.getElementById("mustra-modal")?.remove(); loadInventory();
     });
   });

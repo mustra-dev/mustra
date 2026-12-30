@@ -2337,7 +2337,7 @@ function renderTelemetry(d) {
   }
   document.getElementById("tel-count").textContent = line;
   document.getElementById("tel-body").innerHTML = rows.length ? rows.map(r => `<tr>
-      <td><a href="/endpoint?id=${encodeURIComponent(r.agent_id)}">${escapeHtml(r.hostname || r.agent_id)}</a></td>
+      <td><a href="/endpoint/${encodeURIComponent(r.agent_id)}">${escapeHtml(r.hostname || r.agent_id)}</a></td>
       <td>${escapeHtml(r.os || "")}</td><td>${escapeHtml(String(r.series))}</td><td title="${escapeHtml(fmtTime(r.received))}">${escapeHtml(fmtAgo(r.received))}</td></tr>`).join("")
     : `<tr><td class="empty" colspan="4">${t.metrics.enabled ? "No endpoint has sent metrics in the last five minutes." : "Metrics collection is off."}</td></tr>`;
 }

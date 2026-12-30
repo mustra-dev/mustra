@@ -196,7 +196,7 @@ function render() {
   body.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", () => {
     const row = b.closest("tr"), id = b.dataset.del;
     undoable({ text: "Export deleted", hide: () => row.classList.add("is-undoable"), restore: () => row.classList.remove("is-undoable"),
-      commit: async () => { await fetch(`/api/connect/exports/${encodeURIComponent(id)}`, { method: "DELETE", keepalive: true }); load(); } });
+      commit: async () => { await deleteNow(`/api/connect/exports/${encodeURIComponent(id)}`); load(); } });
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "connect-exports" });
   if (dt) dt.refresh();

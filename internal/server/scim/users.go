@@ -98,8 +98,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	// when the IdP may have meant the opposite.
 	u, err := s.store.CreateSCIMUser(r.Context(), userID(), req.ExternalID, req.UserName, email, displayName, req.Active)
 	if err != nil {
-		s.logger.Error("scim create user failed", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.writeSaveError(w, "scim create user failed", err)
 		return
 	}
 	s.logger.Info("scim user created", "username", u.Username, "external_id", u.ExternalID)
@@ -139,8 +138,7 @@ func (s *Server) handleReplaceUser(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := s.store.ReplaceSCIMUser(r.Context(), r.PathValue("id"), req.UserName, email, displayName, req.Active)
 	if err != nil {
-		s.logger.Error("scim replace user failed", "error", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.writeSaveError(w, "scim replace user failed", err)
 		return
 	}
 	if u == nil {

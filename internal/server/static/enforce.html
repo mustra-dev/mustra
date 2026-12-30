@@ -1078,7 +1078,7 @@ async function loadCoverage() {
   if (!rows.length) { body.innerHTML = '<tr><td class="empty" colspan="8">No endpoint has reported the security posture sensor yet (agent 0.45.1 or newer).</td></tr>'; return; }
   const yes = (b, label) => b ? `<span class="sev-pill u-bg-ok-bg u-c-ok">${escapeHtml(label)}</span>` : `<span class="sev-pill security">${escapeHtml(label)}</span>`;
   body.innerHTML = rows.map(e => `<tr>
-    <td><a href="/endpoint?id=${encodeURIComponent(e.agent_id)}#security_posture">${escapeHtml(e.hostname || e.agent_id)}</a></td>
+    <td><a href="/endpoint/${encodeURIComponent(e.agent_id)}#security_posture">${escapeHtml(e.hostname || e.agent_id)}</a></td>
     <td>${escapeHtml(osLabel(e.os))}</td>
     <td>${e.firewall_engine === "none" || e.firewall_engine === "unknown" ? `<span class="sev-pill none">${escapeHtml(e.firewall_engine)}</span>` : yes(e.firewall_enabled, e.firewall_enabled ? "on · " + e.firewall_engine : "off · " + e.firewall_engine)}</td>
     <td>${e.encryption_engine === "none" || e.encryption_engine === "unknown" ? `<span class="sev-pill none">${escapeHtml(e.encryption_engine)}</span>` : yes(e.os_volume_encrypted, (e.os_volume_encrypted ? "encrypted" : "not encrypted") + " · " + e.encryption_engine)}</td>

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // This file holds the store operations the SCIM provisioning endpoint
@@ -26,9 +27,21 @@ RETURNING ` + userColumns
 	row := s.pool.QueryRow(ctx, q, id, username, email, displayName, externalID, active)
 	u, err := scanUser(row)
 	if err != nil {
-		return nil, fmt.Errorf("create scim user: %w", err)
+		return nil, fmt.Errorf("create scim user: %w", nameTaken(err))
 	}
 	return u, nil
+}
+
+// ErrNameTaken is a user or group name, or external ID, that another
+// already has.
+var ErrNameTaken = errors.New("that name or external ID is already in use")
+
+func nameTaken(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return fmt.Errorf("%w: %w", ErrNameTaken, err)
+	}
+	return err
 }
 
 // ReplaceSCIMUser overwrites a SCIM-provisioned user's attributes (PUT).
@@ -43,7 +56,7 @@ RETURNING ` + userColumns
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("replace scim user: %w", err)
+		return nil, fmt.Errorf("replace scim user: %w", nameTaken(err))
 	}
 	return u, nil
 }
@@ -178,7 +191,7 @@ func (s *Store) CreateGroup(ctx context.Context, id, externalID, displayName str
 	row := s.pool.QueryRow(ctx, q, id, displayName, externalID)
 	g, err := scanGroup(row)
 	if err != nil {
-		return nil, fmt.Errorf("create group: %w", err)
+		return nil, fmt.Errorf("create group: %w", nameTaken(err))
 	}
 	g.MemberIDs = []string{}
 	return g, nil
@@ -262,7 +275,7 @@ func (s *Store) RenameGroup(ctx context.Context, id, displayName string) (*Group
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("rename group: %w", err)
+		return nil, fmt.Errorf("rename group: %w", nameTaken(err))
 	}
 	members, err := s.ListGroupMemberIDs(ctx, id)
 	if err != nil {

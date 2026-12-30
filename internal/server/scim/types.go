@@ -76,7 +76,9 @@ type listResponse struct {
 type scimError struct {
 	Schemas []string `json:"schemas"`
 	Status  string   `json:"status"`
-	Detail  string   `json:"detail,omitempty"`
+	// ScimType names the kind of refusal, e.g. "uniqueness" (RFC 7644 §3.12).
+	ScimType string `json:"scimType,omitempty"`
+	Detail   string `json:"detail,omitempty"`
 }
 
 // patchOp is a SCIM PATCH request body (RFC 7644 §3.5.2), and patchOperation

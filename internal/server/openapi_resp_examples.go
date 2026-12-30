@@ -5085,7 +5085,9 @@ var respExamples = map[string]string{
 				"ioc_severity": "critical"
 			}
 		],
-		"outstanding": 1
+		"outstanding": 1,
+		"total": 1,
+		"endpoints": 1
 	}`,
 	"GET /api/hunt/iocs":      `{"iocs": [` + iocDropperExample + `]}`,
 	"POST /api/hunt/iocs":     iocDropperExample,
@@ -5107,7 +5109,9 @@ var respExamples = map[string]string{
 				"last_seen": "2026-10-20T03:14:51Z",
 				"acknowledged": false
 			}
-		]
+		],
+		"outstanding": 1,
+		"total": 1
 	}`,
 
 	// integrations
@@ -5189,6 +5193,8 @@ var respExamples = map[string]string{
 			"by_endpoint": [{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "unexpected": 2}]
 		},
 		"reporting_endpoints": 2,
+		"total": 3,
+		"matching": 3,
 		"unexpected": 2,
 		"watched_files": 350
 	}`,
@@ -5361,7 +5367,8 @@ var respExamples = map[string]string{
 				"strings": [{"data": "EICAR-STANDARD-ANTIVIRUS-TEST-FILE", "id": "$s", "length": 34, "offset": 28}]},
 			"count": 1, "first_seen": "2026-12-23T10:15:02Z", "last_seen": "2026-12-23T10:15:02Z", "acknowledged": false,
 			"rule_name": "EICAR_Test_File", "rule_kind": "yara", "rule_severity": "critical"}],
-		"outstanding": 1
+		"outstanding": 1,
+		"total": 1
 	}`,
 	"POST /api/hunt/signals/test": `{
 		"hits": [{"kind": "file", "hostname": "web-01", "at": "2026-10-20T03:14:51Z", "summary": "write /etc/sudoers.d/deploy"}],

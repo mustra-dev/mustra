@@ -4766,12 +4766,17 @@ function flashDone(btn, doneLabel) {
 // screen now, commit() does it for real once the bar runs out (8 seconds),
 // and Undo, or Ctrl/Cmd+Z, calls restore() instead. A second undoable
 // commits the first. Leaving the page commits whatever is pending, so
-// commit should use fetch(..., { keepalive: true }).
+// commit should send its request with keepalive, as deleteNow does. A commit
+// that throws is reported, and restore() puts the row back.
 //
 // For deletes that are reversible in the sense that matters: the person
 // sees what happened and has a moment to change their mind. Deletes that
 // take collected data or access with them still ask first.
 const pendingUndo = { finish: null };
+async function deleteNow(url) {
+  const resp = await fetch(url, { method: "DELETE", keepalive: true });
+  if (!resp.ok) throw new Error((await resp.text()).trim());
+}
 function undoable({ text, hide, restore, commit, seconds = 8 }) {
   if (pendingUndo.finish) pendingUndo.finish();
   hide();
@@ -4790,7 +4795,8 @@ function undoable({ text, hide, restore, commit, seconds = 8 }) {
   const close = () => { toast.classList.remove("on"); document.removeEventListener("keydown", onKey); pendingUndo.finish = null; };
   const finish = () => {
     if (settled) return; settled = true; clearTimeout(timer); close();
-    Promise.resolve().then(commit).catch(e => console.error("undoable commit failed", e));
+    // Refused, or never arrived: the row comes back, for it is still there.
+    Promise.resolve().then(commit).catch(e => { restore(); showToast("Not deleted: " + e.message, "error"); });
   };
   const undo = () => { if (settled) return; settled = true; clearTimeout(timer); close(); restore(); };
   const onKey = e => {

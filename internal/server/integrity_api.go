@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -43,12 +43,18 @@ type integrityChange struct {
 
 // integrityResponse is what GET /api/integrity answers.
 type integrityResponse struct {
+	// Changes are the newest 500 the filters match.
 	Changes            []integrityChange      `json:"changes"`
 	Coverage           integrityCoverage      `json:"coverage"`
 	Metrics            store.IntegrityMetrics `json:"metrics"`
 	ReportingEndpoints int                    `json:"reporting_endpoints"`
-	Unexpected         int                    `json:"unexpected"`
-	WatchedFiles       int                    `json:"watched_files"`
+	// Total counts every recorded change, whatever the filters.
+	Total int `json:"total"`
+	// Matching counts the changes the filters match, listed or not.
+	Matching int `json:"matching"`
+	// Unexpected counts every unexpected change, whatever the filters.
+	Unexpected   int `json:"unexpected"`
+	WatchedFiles int `json:"watched_files"`
 }
 
 // integrityCoverage counts the endpoints reporting watch status, those
@@ -60,7 +66,19 @@ type integrityCoverage struct {
 }
 
 func (s *Server) handleIntegrity(w http.ResponseWriter, r *http.Request) {
-	changes, err := s.store.ListIntegrityChanges(r.Context(), 500)
+	// Filtered here rather than on the page: the newest 500 can all be
+	// expected changes, with the unexpected ones behind them.
+	q := r.URL.Query()
+	filter := store.IntegrityFilter{
+		Unexpected: q.Get("unexpected") == "true", Open: q.Get("open") == "true",
+		Search: strings.TrimSpace(q.Get("q")),
+	}
+	changes, err := s.store.FilterIntegrityChanges(r.Context(), filter, 500)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	counts, err := s.store.CountIntegrityChanges(r.Context(), filter)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -82,7 +100,6 @@ func (s *Server) handleIntegrity(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := make([]integrityChange, 0, len(changes))
-	unexpected := 0
 	for _, c := range changes {
 		out = append(out, integrityChange{
 			AgentID: c.AgentID, Hostname: c.Hostname, Path: c.Path, Kind: c.Kind,
@@ -90,11 +107,7 @@ func (s *Server) handleIntegrity(w http.ResponseWriter, r *http.Request) {
 			Expected: c.Expected, Because: c.Because,
 			ID: c.ID, Labels: c.Labels, AcknowledgedAt: c.AcknowledgedAt, AcknowledgedBy: c.AcknowledgedBy,
 		})
-		if !c.Expected {
-			unexpected++
-		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].DetectedAt.After(out[j].DetectedAt) })
 	metrics, err := s.store.IntegrityMetricsSince(r.Context(), time.Now().Add(-7*24*time.Hour))
 	if err != nil {
 		s.logger.Warn("integrity metrics", "error", err)
@@ -112,7 +125,7 @@ func (s *Server) handleIntegrity(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSONResponse(w, integrityResponse{
-		Changes: out, Unexpected: unexpected,
+		Changes: out, Total: counts.Total, Matching: counts.Matching, Unexpected: counts.Unexpected,
 		WatchedFiles: watched, ReportingEndpoints: reporting,
 		Metrics: metrics, Coverage: integrityCoverage{Total: total, Monitored: monitored, Applied: applied},
 	})

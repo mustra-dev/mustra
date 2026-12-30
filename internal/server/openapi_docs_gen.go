@@ -1794,6 +1794,12 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.integrityResponse": {
 		Doc: "integrityResponse is what GET /api/integrity answers.",
+		Fields: map[string]string{
+			"Changes":    "Changes are the newest 500 the filters match.",
+			"Matching":   "Matching counts the changes the filters match, listed or not.",
+			"Total":      "Total counts every recorded change, whatever the filters.",
+			"Unexpected": "Unexpected counts every unexpected change, whatever the filters.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.intuneActionResponse": {
 		Doc: "intuneActionResponse is what POST /api/agents/{id}/intune/{action} answers.",
@@ -1961,6 +1967,12 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listIOCFindingsResponse": {
 		Doc: "listIOCFindingsResponse is what GET /api/hunt/findings answers.",
+		Fields: map[string]string{
+			"Endpoints":   "Endpoints counts the endpoints with an outstanding finding.",
+			"Findings":    "Findings are at most 500, outstanding ones first, then newest first.",
+			"Outstanding": "Outstanding counts every finding not acknowledged, listed or not.",
+			"Total":       "Total counts every finding recorded, listed or not.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listIOCsResponse": {
 		Doc: "listIOCsResponse is what GET /api/hunt/iocs answers.",
@@ -2085,6 +2097,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listRuleFindingsResponse": {
 		Doc: "listRuleFindingsResponse is what GET /api/hunt/rule-findings answers.",
+		Fields: map[string]string{
+			"Outstanding": "Outstanding counts every finding not acknowledged, listed or not; of one rule when rule_id is given.",
+			"Total":       "Total counts every finding recorded, listed or not; of one rule when rule_id is given.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listSavedQuestionsResponse": {
 		Doc: "listSavedQuestionsResponse is what GET /api/interact/saved answers.",
@@ -2100,6 +2116,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listSignalFindingsResponse": {
 		Doc: "listSignalFindingsResponse is what GET /api/hunt/signal-findings answers.",
+		Fields: map[string]string{
+			"Outstanding": "Outstanding counts every finding not acknowledged, listed or not.",
+			"Total":       "Total counts every finding recorded, listed or not.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listSignalsResponse": {
 		Doc: "listSignalsResponse is what GET /api/hunt/signals answers.",

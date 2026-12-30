@@ -272,6 +272,10 @@ func (s *Server) handleTestSignal(w http.ResponseWriter, r *http.Request) {
 // listSignalFindingsResponse is what GET /api/hunt/signal-findings answers.
 type listSignalFindingsResponse struct {
 	Findings []store.SignalFinding `json:"findings"`
+	// Outstanding counts every finding not acknowledged, listed or not.
+	Outstanding int `json:"outstanding"`
+	// Total counts every finding recorded, listed or not.
+	Total int `json:"total"`
 }
 
 func (s *Server) handleListSignalFindings(w http.ResponseWriter, r *http.Request) {
@@ -281,7 +285,12 @@ func (s *Server) handleListSignalFindings(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	writeJSONResponse(w, listSignalFindingsResponse{Findings: list})
+	n, err := s.store.CountSignalFindings(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSONResponse(w, listSignalFindingsResponse{Findings: list, Outstanding: n.Outstanding, Total: n.Total})
 }
 
 // ackSignalFindingRequest is the body of POST /api/hunt/signal-findings/{id}/ack.

@@ -345,7 +345,7 @@ async function loadAlerts() {
   body.querySelectorAll("[data-adel]").forEach(b => b.addEventListener("click", () => {
     const a = alerts.find(x => x.id === b.dataset.adel), row = b.closest("tr");
     undoable({ text: `Alert "${a.name}" deleted`, hide: () => row.classList.add("is-undoable"), restore: () => row.classList.remove("is-undoable"),
-      commit: async () => { await fetch(`/api/dashboard-alerts/${encodeURIComponent(a.id)}`, { method: "DELETE", keepalive: true }); loadAlerts(); } });
+      commit: async () => { await deleteNow(`/api/dashboard-alerts/${encodeURIComponent(a.id)}`); loadAlerts(); } });
   }));
 }
 function condLabel(c) {

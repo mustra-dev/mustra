@@ -4,6 +4,36 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+Update the server; nothing here needs a newer agent. The database does not change.
+
+### Fixed
+- **Integrity finds unexpected changes behind newer expected ones.** The page looked only at the newest 500 changes, so
+  after a large deployment it could say that every change was expected. Its filters now search the whole history, and it
+  says when more than 500 changes match. `GET /api/integrity` takes `unexpected`, `open` and `q`.
+- **Hunt counts all findings.** Outstanding findings, endpoints affected and total sightings stopped at the 500 listed.
+  The indicator, signal and rule findings say when there are more than the list shows.
+- **An identity provider that sends a name or external ID already in use over SCIM gets a clear conflict (409),** not an
+  internal error.
+- **The Attributes tab saves only what you changed.** It sent every field, so it undid somebody else's edit made in the
+  meantime, and cleared a value that is no longer one of the field's options. A refused save now changes nothing.
+- **A refused delete is reported and the entry comes back.** Schedules, maintenance windows, deployment templates, package
+  files, messages, playbook triggers, dashboard alerts, integrity labels and exports said "deleted" either way.
+- **Deleting a schedule or a message no longer clears the form of another one you are editing,** and saving a schedule,
+  template or message shows that it was saved.
+- **A deployment template keeps its package and plan when you edit it.** Opened before the catalog had loaded, or with a
+  deleted package, it was saved for any package.
+- **Deploying a package uses the parameters you typed.** With the same package chosen on Schedules, the deployment got the
+  values of that form.
+- **Switching tabs on an endpoint's page shows the tab you chose.** A slow tab opened before could replace it.
+- **Processes offers Refresh live for an endpoint that never reported any,** and says when a live request broke off.
+- **Suppressing anomalies needs the list of computer groups.** After it failed to load once, "Every endpoint" was the only
+  choice until the page was reloaded.
+- **SaaS Experience stops showing browser policies after the extension is removed.**
+- **Endpoint links work** in Inventory & Usage on Deploy, and on pages of Client Management, Enforce and Administration.
+  They opened "not found".
+
 ## 1.29.0 — 2026-12-30
 
 Server 1.29.0 and agents 1.23.0. Update the server first, then agents when it suits you; the item that needs agent 1.23.0
