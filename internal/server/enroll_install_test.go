@@ -271,6 +271,26 @@ func TestPinnedCommandRefusesATamperedScript(t *testing.T) {
 	}
 }
 
+// Running a single-use command a second time, or an old one, says why. curl
+// alone prints only "The requested URL returned error: 401".
+func TestInstallCommandExplainsARefusedToken(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("needs curl")
+	}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "this enrollment token is not valid", http.StatusUnauthorized)
+	}))
+	defer ts.Close()
+	cmd := strings.ReplaceAll(installCommands(ts.URL, "t", "", false, "a", "b")["unix"], "sudo bash", "bash")
+	out, err := exec.Command("bash", "-c", cmd).CombinedOutput()
+	if err == nil {
+		t.Error("the command succeeded without an installer")
+	}
+	if !strings.Contains(string(out), "enrollment token has expired, was revoked or is used up") || strings.Contains(string(out), "no longer matches") {
+		t.Errorf("the reason is missing:\n%s", out)
+	}
+}
+
 // What the command pins must be byte for byte what the server then serves.
 func TestInstallScriptHashMatchesWhatIsServed(t *testing.T) {
 	builds := t.TempDir()

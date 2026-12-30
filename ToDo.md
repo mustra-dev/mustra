@@ -4,6 +4,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Security hardening
 
+- [ ] Show in the console when two machines use one agent identity (a disk cloned with the agent on it): they take turns as one endpoint, and nothing says so. The server sees two hostnames register under one ID.
 - [ ] Ship the Python runtime and the Windows tray through the signed Go update path; today only the agent binary updates that way and the others need the installer re-run.
 - [ ] Run inventory-and-patching mode on a real Home Assistant host. The add-on has been tested with a stand-in Supervisor only.
 

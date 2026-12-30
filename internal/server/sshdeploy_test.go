@@ -2,6 +2,9 @@ package server
 
 import (
 	"bytes"
+	"encoding/base64"
+	"errors"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -39,5 +42,31 @@ func TestLastLine(t *testing.T) {
 		if got := lastLine(tc.in); got != tc.want {
 			t.Errorf("lastLine(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+// The whole installer used to be the command line of a Windows push, twice
+// as long as Windows allows. What is run now must fit cmd.exe.
+func TestWindowsPushCommandFitsACommandLine(t *testing.T) {
+	if n := len(windowsPushCommand); n > 8191 {
+		t.Errorf("the push command is %d characters; cmd.exe takes 8191", n)
+	}
+}
+
+// Where a PowerShell is installed: the script arrives on stdin unchanged, and
+// its exit status is the command's.
+func TestWindowsPushCommandRunsTheScriptFromStdin(t *testing.T) {
+	pwsh, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("needs pwsh")
+	}
+	args := strings.Fields(windowsPushCommand)[1:]
+	cmd := exec.Command(pwsh, args...)
+	script := "# long enough for several reads\n" + strings.Repeat("# 'quoted' \"text\" $(no) é\n", 3000) + "Write-Host 'ran é'\nexit 7\n"
+	cmd.Stdin = strings.NewReader(base64.StdEncoding.EncodeToString([]byte(script)) + "\n")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 7 || !strings.Contains(string(out), "ran é") {
+		t.Errorf("got %v, output %q; want exit status 7 and the script's output", err, out)
 	}
 }

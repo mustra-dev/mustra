@@ -250,9 +250,10 @@ func pushAgentViaSSH(ctx context.Context, target string, cred *vault.Decrypted, 
 		if err := installPs1Template.Execute(&script, data); err != nil {
 			return "", fmt.Errorf("render install script: %w", err)
 		}
-		encoded := base64.StdEncoding.EncodeToString(utf16LE(script.String()))
-		script.Reset() // the script travels inside -EncodedCommand, not stdin
-		cmd = "powershell -NoProfile -EncodedCommand " + encoded
+		cmd = windowsPushCommand
+		encoded := base64.StdEncoding.EncodeToString(script.Bytes())
+		script.Reset()
+		script.WriteString(encoded + "\n")
 	default:
 		return "", fmt.Errorf("couldn't determine the remote operating system on %s — "+
 			"neither `uname -s` nor a Windows version probe answered. "+
@@ -287,6 +288,13 @@ func pushAgentViaSSH(ctx context.Context, target string, cred *vault.Decrypted, 
 	}
 	return outBuf.String(), nil
 }
+
+// windowsPushCommand runs the script it is given on stdin, as base64 so that
+// no code page on the way changes it. The script used to be in the command
+// itself, which made it 69,000 characters: Windows takes 32,767, and cmd.exe,
+// OpenSSH's default shell there, 8,191, so no push to Windows ever started.
+var windowsPushCommand = "powershell -NoProfile -EncodedCommand " + base64.StdEncoding.EncodeToString(utf16LE(
+	`$b = -join @($input); Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b)))`))
 
 // lockedWriter serialises writes from concurrent stream copiers.
 type lockedWriter struct {

@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -232,9 +234,30 @@ func (s *Store) SavePrompts(raw []byte) error {
 }
 
 // SaveAgentID persists the agent ID confirmed by the server.
+//
+// When it replaces another one, what is still buffered for that identity goes
+// with it: the broker lets an agent publish on its own subjects only, so those
+// messages could never be delivered, and each would hold up everything queued
+// behind it for the ten attempts a refused message gets.
 func (s *Store) SaveAgentID(id string) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket(metaBucket).Put([]byte(metaKeyAgentID), []byte(id))
+		meta := tx.Bucket(metaBucket)
+		if prev := string(meta.Get([]byte(metaKeyAgentID))); prev != "" && prev != id {
+			c := tx.Bucket(outboxBucket).Cursor()
+			var stale [][]byte
+			for k, v := c.First(); k != nil; k, v = c.Next() {
+				var msg BufferedMessage
+				if json.Unmarshal(v, &msg) == nil && slices.Contains(strings.Split(msg.Subject, "."), prev) {
+					stale = append(stale, append([]byte(nil), k...))
+				}
+			}
+			for _, k := range stale {
+				if err := tx.Bucket(outboxBucket).Delete(k); err != nil {
+					return err
+				}
+			}
+		}
+		return meta.Put([]byte(metaKeyAgentID), []byte(id))
 	})
 }
 

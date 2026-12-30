@@ -69,6 +69,7 @@ The usual causes, in the order worth checking:
 | --- | --- |
 | `server` restarting, logs say placeholder secrets | `.env` was copied from `.env.example` by hand instead of generated |
 | `nats` will not start | `nats/certs/` missing — re-run `init.sh`, or `nats/gen-certs.sh <ip>` |
+| `failed to create network …: invalid subnet` | Docker before 29 with no subnets set — run `./init.sh`, which records two |
 | `server` unhealthy, `script-tools` never healthy | tried to pull rather than build; see below |
 | Agents install but never appear | `MUSTRA_AGENT_NATS_URL` names an address the endpoint cannot reach, or the certificate's SANs do not cover it |
 | `nats` refuses to start: `MUSTRA_NATS_CALLOUT_ISSUER` | an `.env` from before per-agent identity — run `./init.sh` once |
@@ -125,6 +126,10 @@ and `MUSTRA_TOOLS_SUBNET` in `.env` (for example `172.30.10.0/24` and
 `172.30.11.0/24`) instead of writing an override file. Changing them on a
 running stack needs `docker compose down` first, because Docker does not
 change a network's subnet in place.
+
+Docker before 29 also refuses to start the stack with both unset ("invalid
+subnet : invalid CIDR block notation"). On those versions `init.sh` asks Docker
+for two free subnets and records them in `.env`.
 
 ## Public access
 
@@ -291,7 +296,9 @@ binary atomically and rolls back if the new build does not start and reach the
 console within three minutes. No install script is run to update.
 
 **Revoking** an endpoint: `POST /api/agents/<id>/revoke-credential` (deploy.manage);
-the broker refuses it from its next connection, at most an hour later.
+see [Disconnecting revoked agents at once](#disconnecting-revoked-agents-at-once).
+To bring the machine back, run the install command with a new token on it: it
+enrolls again, as a new endpoint.
 
 By hand, against this stack (with a token from the console):
 
@@ -357,7 +364,8 @@ They keep working through the upgrade to 0.104.x. Take a backup first (Administr
      one-liner from **Client Management → Manual install** on it, with its
      current `?site=`. An endpoint that has no credential of its own yet
      keeps its agent ID and history; one that already enrolled keeps its
-     credential and ignores the token (the token is not used up).
+     credential and ignores the token (the token is not used up), unless that
+     credential was revoked.
 5. When **Endpoints that need re-enrollment** is empty, switch the legacy
    credential off. Anything still using it is disconnected within ten minutes
    and must then be reinstalled with a token. Then remove
@@ -464,6 +472,7 @@ To check an archive without touching the running deployment, restore it into
 a scratch database instead:
 
 ```sh
+set -a; . ./.env; set +a                       # the database's name and user
 tar -xzf <archive>.tar.gz database.sql
 docker compose exec -T postgres psql -U "$POSTGRES_USER" -d postgres \
   -c 'CREATE DATABASE restorecheck'
@@ -519,16 +528,25 @@ a point-in-time snapshot that is already behind by the time it finishes, and
 those rows are simply lost.
 
 Take a console backup first (**Administration → Backup**), then, with the old
-image still pinned in `docker-compose.yml`:
+image still pinned in `docker-compose.yml`, note the old cluster's locale and
+dump it. The first line puts the database's name and user in this shell, which
+the commands below use; keep to the same shell throughout.
 
 ```sh
+set -a; . ./.env; set +a
+docker compose exec -T postgres \
+  psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+  -tAc 'select datcollate from pg_database where datname=current_database()'
 docker compose stop server                     # stop writes, keep Postgres up
 docker compose exec -T postgres \
   pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" > /tmp/mustra-pg16.sql
-docker compose stop postgres
+tail -n 5 /tmp/mustra-pg16.sql                 # ends "database dump complete"
+docker compose rm -sf postgres                 # stopped is not enough: the
+                                               # container holds the volume
 ```
 
-Keep the old volume as the rollback rather than deleting it:
+Keep a copy of the old volume as the rollback before deleting it. `<project>` is
+`deploy` unless you chose another; `docker volume ls` shows it:
 
 ```sh
 docker volume create mustra-postgres-data-16
@@ -539,20 +557,13 @@ docker volume rm <project>_postgres-data
 
 Now pin the new major and bring Postgres up on the empty volume. Match the old
 cluster's locale explicitly -- `initdb` otherwise picks the image default, and
-a different collation silently changes text index ordering:
-
-```sh
-docker compose exec -T postgres \
-  psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-  -tAc 'select datcollate from pg_database where datname=current_database()'
-```
-
-Set `LANG` and `POSTGRES_INITDB_ARGS=--locale=<that value>` on the postgres
+a different collation silently changes text index ordering. Set `LANG` and
+`POSTGRES_INITDB_ARGS=--locale=<the value noted above>` on the postgres
 service for the first start, then restore into the database the entrypoint
 created:
 
 ```sh
-docker compose up -d postgres
+docker compose up -d --wait postgres
 docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
   -v ON_ERROR_STOP=1 --single-transaction < /tmp/mustra-pg16.sql
 docker compose up -d server
@@ -581,9 +592,6 @@ docker compose down            # keep volumes (Postgres, NATS, package files)
 docker compose down -v         # wipe everything
 rm -rf nats/certs .env         # start from init.sh again
 ```
-
-Rotating the agent NATS password means re-running the installer on every
-endpoint, since the credential is embedded in the install script.
 
 ## Script tools
 
