@@ -184,6 +184,7 @@ function attachSession(s, how) {
   for (const id of ["cmd", "run"]) document.getElementById(id).disabled = false;
   document.getElementById("close").disabled = false;
   document.getElementById("cmd").placeholder = "";
+  document.getElementById("cmd").value = ""; // typed for another endpoint
   document.getElementById("cmd").focus();
 }
 

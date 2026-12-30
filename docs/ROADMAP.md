@@ -127,8 +127,9 @@ are kept for the reasoning; check the code before relying on any entry.
   execution, once that exists).
 - **Full SCIM filter/PATCH grammar.** Only `attr eq "value"` filters (on
   `userName`, `displayName` and `externalId`) and a handful of PATCH paths
-  (`active`, `displayName`, `members`) are implemented, the shapes
-  Authentik's SCIM provider actually sends. A different IdP might send
+  (`active`, `userName`, `displayName`, `name.formatted`, `externalId`,
+  the work email, `members`) are implemented, the shapes Authentik, Entra ID
+  and Okta send. A different IdP might send
   filter `and`/`or` or other operators, which are answered with 400, or
   PATCH paths not yet handled, which are skipped rather than applied.
 - **CSRF tokens on state-changing forms.** Planned for the public release
