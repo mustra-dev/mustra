@@ -877,7 +877,7 @@ function csInitOutput(){
    if(endpoint && (!selected.value||selected.selectedOptions[0].dataset.os!==csActiveOS))throw new Error('Select an online endpoint matching the active platform.');
    const body=endpoint?{agent_id:selected.value,sensor:{name:value.name,commands:value.commands,platforms:value.platforms,fields:value.fields,parameters:value.parameters,timeout_seconds:Number(value.timeout)}}:{raw:document.getElementById('cs-sample').value,output:p.output,fields:value.fields};
    const resp=await fetch(`/api/sensors/custom/${endpoint?'test':'parse'}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-   if(!resp.ok)throw new Error(await resp.text());const data=await resp.json();const result=data.result||data;
+   if(!resp.ok)throw new Error(await resp.text());const data=await resp.json();if(parkedNote(data)){box.textContent=parkedNote(data);return;}const result=data.result||data;
    box.innerHTML=(result.error?`<p class="cs-field-error">${escapeHtml(result.error)}</p>`:'')+csRowsTable(result.rows||[]);
    if(result.raw!==undefined){document.getElementById('cs-sample').value=result.raw;box.innerHTML+=`<details><summary>Raw output and diagnostics</summary><pre>${escapeHtml(result.raw)}\n${escapeHtml(result.stderr||'')}</pre></details>`;}
    const use=document.getElementById('cs-use-fields');use.hidden=!data.suggested_fields?.length;

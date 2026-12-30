@@ -2040,6 +2040,7 @@ var respExamples = map[string]string{
 		"image_name": "Ubuntu 24.04 server",
 		"family": "ubuntu",
 		"answer_expires_at": "2026-11-03T09:02:30Z",
+		"status_expires_at": "2026-11-04T07:02:30Z",
 		"script_ip": "10.20.0.41",
 		"answer_fetched_at": "2026-11-03T08:03:55Z",
 		"answer_ip": "10.20.0.41",

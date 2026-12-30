@@ -2094,15 +2094,17 @@ function askPatchApply(hostnames, opts) {
 }
 
 // applyPatchesTo POSTs one device's apply with the dialog's choice and
-// returns the message to show; errors come back as plain text.
+// returns the message to show and whether a job started: an approval policy
+// may hold it back. Errors come back as plain text.
 async function applyPatchesTo(agentId, choice) {
   const resp = await fetch(`/api/agents/${encodeURIComponent(agentId)}/apply-patches`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(choice || {}) });
   const text = await resp.text();
   let data = {}; try { data = JSON.parse(text); } catch (e) {}
   if (!resp.ok) throw new Error(data.error || text.trim() || resp.statusText);
+  if (parkedNote(data)) return { started: false, message: parkedNote(data) };
   const restart = !choice || !choice.restart_mode ? "" : choice.restart_mode === "always" ? ` · will restart after a ${choice.restart_warn_minutes}-minute warning` : ` · will restart if needed, after a ${choice.restart_warn_minutes}-minute warning`;
-  return (data.message || "patch job started") + restart;
+  return { started: true, message: (data.message || "patch job started") + restart };
 }
 
 // --- Wake-on-LAN ---
@@ -3269,6 +3271,12 @@ async function sendChange(url, method, body) {
   const resp = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!resp.ok) showToast((await resp.text()).trim(), "error");
   return resp.ok;
+}
+
+// What to say when an approval policy holds the request back, else "". The
+// server has done nothing yet, and its 202 counts as ok.
+function parkedNote(answer) {
+  return answer && answer.approval_required ? answer.message || "Sent for approval" : "";
 }
 
 // What a schedule list says about it.

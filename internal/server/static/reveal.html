@@ -423,7 +423,7 @@ document.getElementById("rl-save").addEventListener("click", saveRule);
 document.getElementById("rl-run").addEventListener("click", async () => { const r = await saveRule(); if (r) runRule(r.id); });
 document.getElementById("rl-delete").addEventListener("click", async () => {
   if (!editing || !editing.id || !confirm(`Delete "${editing.name}" and everything it found?`)) return;
-  await fetch(`/api/reveal/rules/${encodeURIComponent(editing.id)}`, { method: "DELETE" });
+  if (!await sendChange(`/api/reveal/rules/${encodeURIComponent(editing.id)}`, "DELETE")) return;
   document.getElementById("rule-editor").hidden = true; editing = null;
   loadRules(); loadResults(); loadScans(); loadOverview();
 });
@@ -432,6 +432,7 @@ async function runRule(id, full = false) {
   const st = document.getElementById("rules-status");
   if (!resp.ok) { st.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
   const out = await resp.json();
+  if (parkedNote(out)) { st.textContent = parkedNote(out); return; }
   st.textContent = `${full ? "full scan" : "scan"} sent to ${out.dispatched} endpoint(s)${out.skipped ? `, ${out.skipped} skipped (offline, outside the rule's groups, no roots for that OS, already scanning, or could not run it: see Scans)` : ""}`;
   setTimeout(() => { loadScans(); loadRules(); }, 3000);
 }
@@ -609,6 +610,7 @@ document.getElementById("qs-go").addEventListener("click", async () => {
   const resp = await fetch("/api/reveal/search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!resp.ok) { st.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
   const out = await resp.json();
+  if (parkedNote(out)) { st.textContent = parkedNote(out); return; }
   quickRule = out.rule_id; quickHash = body.hash;
   document.getElementById("qs-snippet-head").textContent = quickHash ? "SHA-256" : "Snippet";
   st.textContent = `sent to ${out.dispatched} endpoint(s)`;

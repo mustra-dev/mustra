@@ -563,8 +563,9 @@ document.getElementById("cve-deploy-now-btn").addEventListener("click", async ()
     });
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || JSON.stringify(data));
+    if (parkedNote(data)) { status.textContent = parkedNote(data); return; }
     const failedCount = Object.keys(data.failed || {}).length;
-    status.innerHTML = `<span class="u-c-ok">${escapeHtml(data.started.length)} started</span>` +
+    status.innerHTML = `<span class="u-c-ok">${escapeHtml((data.started || []).length)} started</span>` +
       (failedCount ? `, <span class="u-c-off">${escapeHtml(failedCount)} failed</span>` : "");
   } catch (e) {
     status.innerHTML = `<span class="u-c-off">failed: ${escapeHtml(e.message)}</span>`;
@@ -821,7 +822,8 @@ async function loadRemediation() {
     out.hidden = false; out.textContent = "deploying…";
     const resp = await fetch("/api/patches/deploy", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target_agents: ids }) });
     const text = await resp.text();
-    out.textContent = resp.ok ? `started on ${(JSON.parse(text).started || []).length} endpoint(s); watch it under Patch → Deployments` : text;
+    const data = resp.ok ? JSON.parse(text) : null;
+    out.textContent = parkedNote(data) ? parkedNote(data) : data ? `started on ${(data.started || []).length} endpoint(s); watch it under Patch → Deployments` : text;
     b.disabled = false;
   }));
 }

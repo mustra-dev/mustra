@@ -275,6 +275,9 @@ func (s *Server) validatePlaybookSteps(r *http.Request, steps []playbookStep, ta
 			if !playbookOperations[st.Operation] {
 				return nil, fmt.Errorf("%s: operation must be install, update or remove", st.label(i))
 			}
+			if st.PackageID == "" {
+				return nil, fmt.Errorf("%s: choose a package", st.label(i))
+			}
 			pkg, err := s.store.GetSoftwarePackage(r.Context(), st.PackageID)
 			if err != nil {
 				return nil, errStepLookup{fmt.Errorf("%s: %w", st.label(i), err)}
@@ -314,6 +317,9 @@ func (s *Server) validatePlaybookSteps(r *http.Request, steps []playbookStep, ta
 		case "patch":
 			// Nothing to configure — it applies whatever is pending.
 		case "notify":
+			if st.MessageID == "" {
+				return nil, fmt.Errorf("%s: choose a message", st.label(i))
+			}
 			msg, err := s.store.GetEUNMessage(r.Context(), st.MessageID)
 			if err != nil {
 				return nil, errStepLookup{fmt.Errorf("%s: %w", st.label(i), err)}

@@ -78,6 +78,7 @@ func (s *Server) askLive(ctx context.Context, sensors []string, online int) (map
 		return fresh, sum
 	}
 	var queries []*activeQuery
+	var started []string // the sensor of each query
 	for _, sensor := range sensors {
 		aq, err := s.queryMgr.Start(liveQueryKinds[sensor], nil, bnats.QAll(), online)
 		if err != nil {
@@ -85,6 +86,10 @@ func (s *Server) askLive(ctx context.Context, sensors []string, online int) (map
 			continue
 		}
 		queries = append(queries, aq)
+		started = append(started, sensor)
+	}
+	if len(started) > 0 {
+		sum.Sensors = started // the others keep their cached rows
 	}
 	deadline := time.Now().Add(liveWait)
 	for time.Now().Before(deadline) && ctx.Err() == nil {
@@ -101,7 +106,7 @@ func (s *Server) askLive(ctx context.Context, sensors []string, online int) (map
 	}
 	answeredAll := map[string]int{}
 	for i, aq := range queries {
-		sensor := sensors[i]
+		sensor := started[i]
 		for _, r := range aq.snapshot().Results {
 			if r.Error != "" || r.Pending {
 				continue

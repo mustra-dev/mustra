@@ -472,10 +472,24 @@ const offeredText = v => v.versions_checked_at ? `Checked against the versions A
   : `mustra has no recent list of what Apple offers, so the version is not checked.${v.versions_error ? " The last try failed: " + v.versions_error : ""}`;
 
 const refreshDevice = () => openDevice(current.udid, false);
+let opening = ""; // the Mac asked for last: a slower answer about another must not replace it
+// Reads a Mac again after something was sent to it, unless another was opened since.
+const reopenDevice = udid => opening === udid ? openDevice(udid) : undefined;
 async function openDevice(udid, scroll = true) {
+  opening = udid;
   let d;
-  try { d = (await api("GET", "/api/mdm/devices/" + encodeURIComponent(udid))).data; } catch (err) { showToast(err.message, "error"); return; }
-  if (!current || current.udid !== d.device.udid) { closeUpdateForm(); document.getElementById("ddl-form").hidden = true; }
+  try { d = (await api("GET", "/api/mdm/devices/" + encodeURIComponent(udid))).data; } catch (err) {
+    if (opening === udid) opening = current ? current.udid : "";
+    showToast(err.message, "error");
+    return;
+  }
+  if (opening !== udid) return;
+  if (!current || current.udid !== d.device.udid) {
+    closeUpdateForm(); document.getElementById("ddl-form").hidden = true;
+    // What was typed for, or answered by, the Mac shown before.
+    ["cmd-status", "upd-status", "cmd-result"].forEach(id => { document.getElementById(id).textContent = ""; });
+    ["cmd-ident", "cmd-msg", "cmd-phone", "cmd-confirm"].forEach(id => { document.getElementById(id).value = ""; });
+  }
   current = d.device; commandTypes = d.command_types || []; users = d.users || []; updates = d.updates;
   document.querySelectorAll(".dev-row").forEach(tr => tr.setAttribute("aria-selected", String(tr.dataset.udid === udid)));
   const dv = current, info = parseJSON(dv.device_info, {}), sec = parseJSON(dv.security_info, {});
@@ -692,22 +706,23 @@ document.getElementById("ddl-send").addEventListener("click", async () => {
   try {
     const d = (await api("PUT", osUpdatePath(udid), body)).data;
     if (d.approval_required) { st.textContent = d.message; return; }
-    document.getElementById("ddl-form").hidden = true; showToast(d.message); openDevice(udid); loadDevices();
+    document.getElementById("ddl-form").hidden = true; showToast(d.message); reopenDevice(udid); loadDevices();
   } catch (err) { st.textContent = err.message; }
 });
 async function withdrawDeadline() {
   const udid = current.udid, x = updates.declarative.declared;
   if (!confirm(`Withdraw the deadline for macOS ${x.target_version} on ${current.device_name || current.serial_number}?\n\nUntil the Mac has fetched the change it may still install the update.${x.policy_id ? " No update policy sets this version on it again." : ""}`)) return;
   document.getElementById("ddl-status").textContent = "sending…";
-  try { showToast((await api("DELETE", osUpdatePath(udid))).data.message); openDevice(udid); loadDevices(); }
+  try { showToast((await api("DELETE", osUpdatePath(udid))).data.message); reopenDevice(udid); loadDevices(); }
   catch (err) { document.getElementById("ddl-status").textContent = err.message; }
 }
 async function syncDeclarations() {
   const st = document.getElementById("ddl-status"), udid = current.udid;
   st.textContent = "sending…";
   try {
-    const d = await sendCommand({ request_type: "DeclarativeManagement" });
+    const d = await sendCommand(udid, { request_type: "DeclarativeManagement" });
     if (d.approval_required) { st.textContent = d.message; return; }
+    if (opening !== udid) return;
     await openDevice(udid);
     document.getElementById("ddl-status").textContent = "Asked. The Mac's answer appears here when it checks in.";
   } catch (err) { st.textContent = err.message; }
@@ -733,15 +748,16 @@ function showUpdateFields() {
 }
 document.getElementById("upd-action").addEventListener("change", showUpdateFields);
 document.getElementById("upd-cancel").addEventListener("click", closeUpdateForm);
-const sendCommand = body => api("POST", `/api/mdm/devices/${encodeURIComponent(current.udid)}/commands`, body).then(r => r.data);
+const sendCommand = (udid, body) => api("POST", `/api/mdm/devices/${encodeURIComponent(udid)}/commands`, body).then(r => r.data);
 async function askUpdates(kinds, done) {
   const st = document.getElementById("upd-status"), udid = current.udid;
   st.textContent = "sending…";
   try {
     for (const k of kinds) {
-      const d = await sendCommand({ request_type: k });
+      const d = await sendCommand(udid, { request_type: k });
       if (d.approval_required) { st.textContent = d.message; return; }
     }
+    if (opening !== udid) return;
     await openDevice(udid);
     st.textContent = done;
   } catch (err) { st.textContent = err.message; }
@@ -757,9 +773,10 @@ document.getElementById("upd-send").addEventListener("click", async () => {
   if (!confirm(`${x.name} on ${current.device_name || current.serial_number}?\n\n${actionNotes[a]}${a.startsWith("Install") && x.restart_required ? "\n\nThis update restarts the Mac." : ""}`)) return;
   st.textContent = "sending…";
   try {
-    const d = await sendCommand(body);
+    const d = await sendCommand(udid, body);
     if (d.approval_required) { st.textContent = d.message; return; }
-    closeUpdateForm(); showToast(d.message || "Queued"); openDevice(udid); loadDevices();
+    if (opening === udid) closeUpdateForm();
+    showToast(d.message || "Queued"); reopenDevice(udid); loadDevices();
   } catch (err) { st.textContent = err.message; }
 });
 
@@ -787,13 +804,13 @@ document.getElementById("cmd-send").addEventListener("click", async () => {
   if (t === "RestartDevice") body.notify_user = document.getElementById("cmd-notify").checked;
   if (t === "EraseDevice") body.confirm = document.getElementById("cmd-confirm").value;
   if (t === "RestartDevice" && !confirm(`Restart ${current.device_name || current.serial_number} now?`)) return;
+  const udid = current.udid;
   st.textContent = "sending…";
   try {
-    const r = await api("POST", `/api/mdm/devices/${encodeURIComponent(current.udid)}/commands`, body);
-    st.textContent = r.data.message || "queued";
-    document.getElementById("cmd-confirm").value = "";
-    openDevice(current.udid); loadDevices();
-  } catch (err) { st.textContent = err.message; }
+    const d = await sendCommand(udid, body);
+    if (opening === udid) { st.textContent = d.message || "queued"; document.getElementById("cmd-confirm").value = ""; }
+    reopenDevice(udid); loadDevices();
+  } catch (err) { if (opening === udid) st.textContent = err.message; else showToast(err.message, "error"); }
 });
 
 function renderCommands(cmds) {
@@ -1314,8 +1331,8 @@ document.getElementById("ca-retire").addEventListener("click", () => {
 async function setupCall(statusId, method, url, body) {
   const st = document.getElementById(statusId);
   st.textContent = "saving…";
-  try { await api(method, url, body); st.textContent = "saved"; loadSetup(); loadDevices(); }
-  catch (err) { st.textContent = err.message; }
+  try { await api(method, url, body); st.textContent = "saved"; loadSetup(); loadDevices(); return true; }
+  catch (err) { st.textContent = err.message; return false; }
 }
 document.getElementById("set-save-org").addEventListener("click", () => setupCall("set-status", "PUT", "/api/mdm/settings", { organization: document.getElementById("set-org").value }));
 document.getElementById("set-on").addEventListener("click", () => setupCall("set-status", "PUT", "/api/mdm/settings", { enabled: true }));
@@ -1328,12 +1345,12 @@ document.getElementById("push-upload").addEventListener("click", async () => {
   const f = document.getElementById("push-p12").files[0];
   const body = f ? { p12: await fileBase64(f), password: document.getElementById("push-pw").value }
     : { cert_pem: document.getElementById("push-cert").value, key_pem: document.getElementById("push-key").value };
-  await setupCall("push-status", "POST", "/api/mdm/push-certificate", body);
+  if (!await setupCall("push-status", "POST", "/api/mdm/push-certificate", body)) return;
   ["push-cert", "push-key", "push-pw"].forEach(id => { document.getElementById(id).value = ""; });
   document.getElementById("push-p12").value = "";
 });
 document.getElementById("sign-save").addEventListener("click", async () => {
-  await setupCall("sign-status", "PUT", "/api/mdm/signing-identity", { cert_pem: document.getElementById("sign-cert").value, key_pem: document.getElementById("sign-key").value });
+  if (!await setupCall("sign-status", "PUT", "/api/mdm/signing-identity", { cert_pem: document.getElementById("sign-cert").value, key_pem: document.getElementById("sign-key").value })) return;
   document.getElementById("sign-key").value = "";
 });
 document.getElementById("sign-clear").addEventListener("click", () => setupCall("sign-status", "DELETE", "/api/mdm/signing-identity"));

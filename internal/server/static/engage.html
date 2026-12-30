@@ -294,7 +294,7 @@ async function rowAction(act, id) {
   const s = surveys.find(x => x.id === id);
   if (act === "del") {
     if (!s || !confirm(`Delete "${s.name}"? Its answers go with it.`)) return;
-    await fetch(`/api/surveys/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await sendChange(`/api/surveys/${encodeURIComponent(id)}`, "DELETE");
     load();
     return;
   }
@@ -387,6 +387,7 @@ async function sendSurvey() {
   });
   if (!resp.ok) { result.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
   const out = await resp.json();
+  if (parkedNote(out)) { result.textContent = parkedNote(out); return; }
   result.innerHTML = `<span class="u-c-ok">${escapeHtml(out.message)} — deployment ${escapeHtml(out.run_id)}</span>`;
   setTimeout(load, 1500);
 }

@@ -705,7 +705,7 @@ async function applyPatchesHere() {
   const btn = document.getElementById("ep-deploy-btn");
   if (btn) btn.disabled = true;
   try {
-    alert(await applyPatchesTo(agentId, choice));
+    alert((await applyPatchesTo(agentId, choice)).message);
   } catch (e) {
     alert("Not started: " + e.message);
   } finally {
@@ -1407,8 +1407,10 @@ async function killProcessHere(el, pid, name, btn) {
       renderProcessTree(el, { tone: "bad", text: `Couldn't kill ${what}: ${body.trim()}` });
       return;
     }
-    let msg = "";
-    try { msg = (JSON.parse(body).message || "").trim(); } catch (_) {}
+    let answer = {};
+    try { answer = JSON.parse(body); } catch (_) {}
+    if (parkedNote(answer)) { renderProcessTree(el, { tone: "ok", text: parkedNote(answer) }); return; }
+    const msg = (answer.message || "").trim();
     // The agent republishes the process list right after a kill; give that a
     // moment to land so the redraw shows the process actually gone rather
     // than the same snapshot with a scary-looking row still in it.

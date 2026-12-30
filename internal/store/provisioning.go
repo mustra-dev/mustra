@@ -374,14 +374,16 @@ func (s *Store) TouchProvisioningBoot(ctx context.Context, id, ip string) error 
 // of it. Status comes from the boot server and the installer's own
 // callbacks; AgentID and EnrolledAt from the new agent's enrollment.
 type ProvisioningInstall struct {
-	ID              string     `json:"id"`
-	MachineID       string     `json:"machine_id"`
-	MAC             string     `json:"mac"`
-	Hostname        string     `json:"hostname"`
-	ImageID         string     `json:"image_id"`
-	ImageName       string     `json:"image_name"`
-	Family          string     `json:"family"`
-	AnswerExpiresAt time.Time  `json:"answer_expires_at"`
+	ID              string    `json:"id"`
+	MachineID       string    `json:"machine_id"`
+	MAC             string    `json:"mac"`
+	Hostname        string    `json:"hostname"`
+	ImageID         string    `json:"image_id"`
+	ImageName       string    `json:"image_name"`
+	Family          string    `json:"family"`
+	AnswerExpiresAt time.Time `json:"answer_expires_at"`
+	// StatusExpiresAt is when the installer can no longer report.
+	StatusExpiresAt time.Time  `json:"status_expires_at"`
 	ScriptIP        string     `json:"script_ip"`
 	AnswerFetchedAt *time.Time `json:"answer_fetched_at,omitempty"`
 	AnswerIP        string     `json:"answer_ip"`
@@ -403,7 +405,7 @@ type ProvisioningInstall struct {
 }
 
 const provisioningInstallColumns = `i.id, i.machine_id, i.mac, i.hostname, i.image_id, i.image_name, i.family,
-	i.answer_expires_at, i.script_ip, i.answer_fetched_at, i.answer_ip, i.enroll_token_id, i.status, i.detail,
+	i.answer_expires_at, i.status_expires_at, i.script_ip, i.answer_fetched_at, i.answer_ip, i.enroll_token_id, i.status, i.detail,
 	i.armed_by, i.reimage_of, i.created_at, i.updated_at, COALESCE(c.agent_id, ''), c.created_at, i.keep_place, i.carried`
 
 // The enrollment join: an install's token enrolls at most one agent.
@@ -414,7 +416,7 @@ func scanProvisioningInstall(row pgx.Row) (*ProvisioningInstall, error) {
 	var in ProvisioningInstall
 	var carried []byte
 	if err := row.Scan(&in.ID, &in.MachineID, &in.MAC, &in.Hostname, &in.ImageID, &in.ImageName, &in.Family,
-		&in.AnswerExpiresAt, &in.ScriptIP, &in.AnswerFetchedAt, &in.AnswerIP, &in.EnrollTokenID, &in.Status, &in.Detail,
+		&in.AnswerExpiresAt, &in.StatusExpiresAt, &in.ScriptIP, &in.AnswerFetchedAt, &in.AnswerIP, &in.EnrollTokenID, &in.Status, &in.Detail,
 		&in.ArmedBy, &in.ReimageOf, &in.CreatedAt, &in.UpdatedAt, &in.AgentID, &in.EnrolledAt, &in.KeepPlace, &carried); err != nil {
 		return nil, err
 	}

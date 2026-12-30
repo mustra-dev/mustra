@@ -2775,6 +2775,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.patchDeployPreviewResponse": {
 		Doc: "patchDeployPreviewResponse is what POST /api/patches/deploy/preview answers.",
+		Fields: map[string]string{
+			"Totals": "Totals add up the endpoints' counts. outside_rights is how many more match the target and are skipped, being outside your management rights or the patches action group.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.patchGroupEntry": {
 		Fields: map[string]string{
@@ -2889,7 +2892,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "provisioningInstallRow is one install as the console lists it.",
 		Fields: map[string]string{
 			"EnrolledHostname": "EnrolledHostname is the new agent's hostname, once it enrolled.",
-			"State":            "State is Status with time applied: a script whose answer file was never fetched in time is \"expired\", and an install whose agent has enrolled is \"enrolled\".",
+			"State":            "State is Status with time applied: a script whose answer file was never fetched in time is \"expired\", an install whose agent has enrolled is \"enrolled\", and one that had not finished when its installer's time to report ran out is \"stalled\".",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.provisioningMachineRequest": {
@@ -4945,10 +4948,11 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.ProvisioningInstall": {
 		Fields: map[string]string{
-			"AgentID":    "From the agent that enrolled with this install's token, if any.",
-			"Carried":    "KeepPlace says the enrolled endpoint takes over the groups, owner, location and approved Self Service requests of the one reimaged, which is then retired. Carried is what came of it, once it was done.",
-			"EnrolledAt": "From the agent that enrolled with this install's token, if any.",
-			"KeepPlace":  "KeepPlace says the enrolled endpoint takes over the groups, owner, location and approved Self Service requests of the one reimaged, which is then retired. Carried is what came of it, once it was done.",
+			"AgentID":         "From the agent that enrolled with this install's token, if any.",
+			"Carried":         "KeepPlace says the enrolled endpoint takes over the groups, owner, location and approved Self Service requests of the one reimaged, which is then retired. Carried is what came of it, once it was done.",
+			"EnrolledAt":      "From the agent that enrolled with this install's token, if any.",
+			"KeepPlace":       "KeepPlace says the enrolled endpoint takes over the groups, owner, location and approved Self Service requests of the one reimaged, which is then retired. Carried is what came of it, once it was done.",
+			"StatusExpiresAt": "StatusExpiresAt is when the installer can no longer report.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.ProvisioningMachine": {

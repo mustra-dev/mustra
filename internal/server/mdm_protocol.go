@@ -146,6 +146,12 @@ func clientAddr(r *http.Request) string {
 
 var errMDMRefused = errors.New("refused")
 
+// errMDMLookup is a failure to find out whether a device may speak, as
+// opposed to a finding that it may not.
+type errMDMLookup struct{ error }
+
+func (e errMDMLookup) Unwrap() error { return e.error }
+
 // mdmAuthenticate reads and authenticates a device request. It returns
 // the body and the issued identity that signed it, or writes the refusal.
 func (s *Server) mdmAuthenticate(w http.ResponseWriter, r *http.Request, cfg *store.MDMConfig) ([]byte, *store.MDMIdentity, bool) {
@@ -181,7 +187,16 @@ func (s *Server) mdmAuthenticate(w http.ResponseWriter, r *http.Request, cfg *st
 }
 
 // mdmRefuse logs why a device request was refused and answers 401.
+//
+// Not when the answer could not be looked up: a Mac takes a 401 as the end
+// of its enrollment, and asks again after a 503.
 func (s *Server) mdmRefuse(w http.ResponseWriter, r *http.Request, udid string, why error) {
+	var lookup errMDMLookup
+	if errors.As(why, &lookup) {
+		s.logger.Error("apple mdm: checking a device request failed", "path", r.URL.Path, "udid", udid, "error", why)
+		http.Error(w, "try again later", http.StatusServiceUnavailable)
+		return
+	}
 	s.logger.Warn("apple mdm: device request refused", "path", r.URL.Path, "udid", udid, "from", clientAddr(r), "reason", why)
 	http.Error(w, "unauthorized", http.StatusUnauthorized)
 }
@@ -194,7 +209,7 @@ func (s *Server) mdmDeviceFor(ctx context.Context, ident *store.MDMIdentity, udi
 	}
 	dev, err := s.store.GetMDMDevice(ctx, udid)
 	if err != nil {
-		return nil, err
+		return nil, errMDMLookup{err}
 	}
 	if dev == nil {
 		return nil, errors.New("the device is unknown")

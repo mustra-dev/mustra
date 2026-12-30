@@ -573,7 +573,7 @@ async function loadPolicies() {
   }));
   document.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
     if (!confirm("Delete this policy? Its results are removed with it.")) return;
-    await fetch(`/api/compliance/policies/${b.dataset.del}`, { method: "DELETE" });
+    await sendChange(`/api/compliance/policies/${b.dataset.del}`, "DELETE");
     loadPolicies();
   }));
 }

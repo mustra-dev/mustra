@@ -206,7 +206,9 @@ func patchBusyReason(j store.OpenPatchJob) string {
 }
 
 func (s *Server) deployPatchesToAgents(ctx context.Context, agents []store.AgentRecord, requestedBy, runID string, overrideWindows bool, restart patchRestart, only map[string][]string) (started []string, failed map[string]string) {
-	failed = map[string]string{}
+	// Never nil: an answer with "started": null stopped the console from
+	// showing why every endpoint was refused.
+	started, failed = []string{}, map[string]string{}
 	if len(agents) == 0 {
 		return started, failed
 	}

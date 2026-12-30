@@ -80,6 +80,7 @@
             <b>Answer served</b>: the installer fetched its answer file, which used up its token and cleared the
             machine's “install next boot”. <b>Installing</b> and <b>installed</b> or <b>failed</b> are the installer's own
             reports; <b>enrolled</b> is the new system's mustra agent enrolling with the answer file's token.
+            <b>Stopped reporting</b>: the installer went quiet and can no longer report, 24 hours after the script was served.
           </p>
           <div class="table-scroll rows-10">
             <table class="table-compact">
@@ -244,7 +245,7 @@ let editingMachine = null, editingImage = null;
 
 const stateInfo = {
   script_served: ["script served", "live"], answer_served: ["answer served", "live"], installing: ["installing", "live"],
-  installed: ["installed", "ok"], enrolled: ["enrolled", "ok"], failed: ["failed", "bad"], expired: ["expired", "warn"],
+  installed: ["installed", "ok"], enrolled: ["enrolled", "ok"], failed: ["failed", "bad"], expired: ["expired", "warn"], stalled: ["stopped reporting", "warn"],
   superseded: ["withdrawn", ""],
 };
 const varHelp = {
@@ -587,7 +588,7 @@ async function loadInstalls() {
     { label: "Armed machines", value: machines.filter(m => m.armed).length, cls: "" },
     { label: "In progress", value: count("script_served", "answer_served", "installing"), cls: "" },
     { label: "Installed, last 7 days", value: count("installed", "enrolled"), cls: "ok" },
-    { label: "Failed or expired, last 7 days", value: count("failed", "expired"), cls: count("failed", "expired") ? "off" : "ok" },
+    { label: "Failed, expired or stopped, last 7 days", value: count("failed", "expired", "stalled"), cls: count("failed", "expired", "stalled") ? "off" : "ok" },
   ].map(t => `<div class="stat-tile"><div class="stat-tile-label">${escapeHtml(t.label)}</div>
       <div class="stat-tile-value ${escapeHtml(t.cls)}">${escapeHtml(t.value)}</div></div>`).join("");
   document.getElementById("pv-installs-status").textContent = listedOf(installs.length, d.total, "install", "installs");

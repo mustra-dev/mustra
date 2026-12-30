@@ -4,6 +4,38 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+Server only; agents do not change. The database does not change.
+
+### Fixed
+- **The console says why a change was refused.** For a role limited to computer groups, deleting a patch schedule, a patch
+  list, a Reveal rule, a compliance policy or an application credential looked done while the server had refused it, and the
+  form that was open was closed or emptied. Pushing client profiles or an integrity watch, updating several agents and the
+  Deploy preview gave no reason either.
+- **A request that waits for approval is shown as waiting.** With an approval policy, updating agents said "undefined of
+  undefined started", Deploy now "failed: Cannot read properties of undefined", and a device whose patches were only waiting
+  was shown as patching. Notifications, surveys, Enforce and Reveal runs, software deployments, sensor tests, catalog
+  requests and ending a process now say it too.
+- **Patches → Recent Activity lists the past runs again.** Every row was empty apart from "ad-hoc".
+- **Deploy now names the reasons when no endpoint could start,** instead of an error of the page itself.
+- **The Deploy preview counts what will run.** For a role limited to computer groups it counted the whole fleet, while the
+  deployment skipped the endpoints outside the role. It now says how many are skipped.
+- **An import of patch lists that is refused saves nothing.** The lists before the faulty one were saved. The corrected file
+  can be chosen again without reloading the page.
+- **The name of a rollout plan is kept while its rings are edited.** Adding, moving or removing a ring emptied it.
+- **Interact: when one live question could not be sent, the answers to the others are kept apart.** They were taken for
+  answers of the wrong sensor, such as services shown as an endpoint without processes.
+- **A Mac is not told that it is unenrolled while the database is away.** mustra answered its check-in with 401, which macOS
+  takes as the end of the enrollment; it now asks the Mac to try again.
+- **Apple MDM page:** another Mac's lock message and command answer no longer stay in view when you open a Mac, and requests
+  sent one after another all go to the Mac they were started for. A refused push or signing certificate stays in the form.
+- **A provisioning install whose installer died is shown as "stopped reporting"** 24 hours after its boot script was served,
+  and is counted with the failed ones. It stayed "installing" for good. The API has the new state `stalled` for it.
+- **Discover: unsaved DNS servers and the "alert on new devices" choice stay** when the list is filtered or refreshed; just
+  after saving, the old values came back. A survey no longer says "never" run when other surveys ran often since.
+- **Playbooks: the example says which message and package to choose** before it can be saved. The error was "no such message".
+
 ## 1.33.0 — 2026-12-30
 
 Security release: server 1.33.0 and agents 1.26.0. **Update the server soon if you limit roles to computer groups.** Without
