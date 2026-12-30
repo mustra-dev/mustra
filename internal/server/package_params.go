@@ -135,7 +135,7 @@ func resolveParameters(params []store.SoftwareParameter, supplied map[string]str
 // rather than being silently blanked. A value is not looked at again: one
 // that itself contains $(name) reaches the endpoint as it was given.
 func substituteParameters(command string, values map[string]string) string {
-	pairs := make([]string, 0, 2*len(values))
+	var pairs []string
 	for name, val := range values {
 		pairs = append(pairs, "$("+name+")", val)
 	}
