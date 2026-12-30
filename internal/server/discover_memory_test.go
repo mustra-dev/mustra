@@ -2,8 +2,10 @@ package server
 
 import (
 	"testing"
+	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 func TestUsefulDeviceName(t *testing.T) {
@@ -50,5 +52,32 @@ func TestHostInternalNeighbors(t *testing.T) {
 		if got := hostInternalNeighbor(c.n); got != c.want {
 			t.Errorf("%+v: got %v", c.n, got)
 		}
+	}
+}
+
+// An endpoint that is off keeps its last neighbour table. The address in it
+// may be somebody else's by now.
+func TestDiscoverTrustsTheNewestTable(t *testing.T) {
+	now := time.Now()
+	row := func(host string, age time.Duration, neighbors string) store.AgentSensorRow {
+		return store.AgentSensorRow{AgentID: host, Hostname: host, CollectedAt: now.Add(-age), Data: []byte(neighbors)}
+	}
+	const camera, laptop = "00:11:22:33:44:55", "00:11:22:33:44:66"
+	got := map[string]discoveredHost{}
+	for _, h := range mergeNeighborTables([]store.AgentSensorRow{
+		row("away", 60*24*time.Hour, `[{"ip":"192.0.2.50","mac":"`+camera+`"},{"ip":"192.0.2.9","mac":"00:11:22:33:44:77"}]`),
+		row("here", time.Minute, `[{"ip":"192.0.2.60","mac":"`+camera+`"},{"ip":"192.0.2.50","mac":"`+laptop+`"}]`),
+		row("near", time.Hour, `[{"ip":"192.0.2.51","mac":"`+laptop+`"}]`),
+	}, map[string]string{"192.0.2.50": "agt-laptop"}, map[string]string{"agt-laptop": "laptop"}, func(_ store.AgentSensorRow, err error) { t.Error(err) }) {
+		got[h.MAC] = h
+	}
+	if h := got[camera]; h.Managed || h.IP != "192.0.2.60" || h.SeenCount != 2 || !h.LastSeen.Equal(now.Add(-time.Minute)) {
+		t.Errorf("the camera, which moved, reads %+v", h)
+	}
+	if h := got[laptop]; !h.Managed || h.Hostname != "laptop" || h.IP != "192.0.2.50" {
+		t.Errorf("the laptop reads %+v", h)
+	}
+	if h := got["00:11:22:33:44:77"]; h.IP != "192.0.2.9" {
+		t.Errorf("a device only an old table lists reads %+v", h)
 	}
 }

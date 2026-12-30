@@ -134,6 +134,32 @@ func TestInstallShCarriesTheMacMenuBar(t *testing.T) {
 	}
 }
 
+// TestInstallShPutsTheMenuBarHelperInTheApp pins the two being one app, and
+// the order that needs: launchd starts the helper from inside the bundle, so
+// the bundle has to be complete, and sealed, before the helper is started.
+func TestInstallShPutsTheMenuBarHelperInTheApp(t *testing.T) {
+	script := renderInstallSh(t)
+	last := -1
+	for _, step := range []string{
+		`rm -rf "$APP"`,
+		`launchctl kickstart "$MENUBAR/dev.mustra.menubar"`, // the app brings a quit icon back
+		`MENUBAR_JS="$APP/Contents/Resources/menubar.js"`,
+		`codesign --force --deep --sign - "$APP"`,
+		`<string>$MENUBAR_JS</string>`,
+		`launchctl bootstrap "gui/$CONSOLE_UID" "$MENUBAR_PLIST"`,
+		`rm -f "/Library/Application Support/mustra/menubar.js"`,
+	} {
+		at := strings.Index(script, step)
+		if at < 0 {
+			t.Fatalf("install.sh is missing %q", step)
+		}
+		if at < last {
+			t.Errorf("%q comes too early in install.sh", step)
+		}
+		last = at
+	}
+}
+
 // The checksum the installer compares against has to be the digest and
 // nothing else. Serving sha256sum's "<digest>  <name>" form instead made
 // every macOS install refuse its own binary: the script computes a bare

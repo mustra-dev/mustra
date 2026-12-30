@@ -62,6 +62,7 @@ func (a *activeSurvey) visible() *proto.SurveyPrompt {
 
 func (a *Agent) showSurvey(ctx context.Context, p *proto.SurveyPrompt) {
 	a.survey.set(p)
+	a.savePrompts()
 	go a.nativeToast(context.WithoutCancel(ctx), &proto.EndUserNotification{
 		Kind: proto.EUNKindNotice, Title: p.Title,
 		Body: "Open mustra Self Service to answer.",
@@ -115,6 +116,7 @@ func (a *Agent) answerSurvey(ctx context.Context, ans proto.SurveyAnswers) strin
 		ans.User = localUser()
 	}
 	a.survey.clear()
+	a.savePrompts()
 
 	detail := "answered"
 	if ans.Declined {

@@ -233,6 +233,9 @@ func (s *Server) handleRevokeIssued(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot revoke: "+why, http.StatusUnprocessableEntity)
 		return
 	}
+	// A CA does not take a revocation back, so what it did is recorded even
+	// when the page is closed meanwhile.
+	ctx = context.WithoutCancel(ctx)
 	var notes []string
 	mc, _ := s.store.GetManagedCert(ctx, c.ManagedCertID)
 	// Replacing first keeps the service up: the endpoint gets a new

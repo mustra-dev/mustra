@@ -4,6 +4,46 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.26.0 — 2026-12-29
+
+Server 1.26.0 and agents 1.20.0. Update the server first, then agents when it suits you; each item says what needs agent
+1.20.0. An older agent keeps working. The database does not change.
+
+### Changed
+- **The macOS menu bar icon is now part of the Mustra Self Service app.** Opening Self Service brings the icon back if
+  it was quit; before, it returned only at the next login. The agent stays a separate background service. Run the
+  install command again on a Mac to get this: an agent update does not change the app.
+
+### Fixed
+- **A message or survey on an endpoint survives a restart of its agent.** An agent update or a reboot made it vanish
+  unanswered, and the console said "Interrupted". It is now shown until it is answered or its deadline passes, and a
+  postponement still holds. A restart prompt counts as answered once the endpoint has restarted. Needs agent 1.20.0.
+- **Updates on RHEL, Rocky Linux, AlmaLinux and other systems with dnf 4 are listed correctly.** Packages that another
+  one replaces, and the progress of a repository download, were listed as updates that could never be installed. Needs
+  agent 1.20.0.
+- **A certificate renewal cannot get stuck.** When the server restarted during one, or somebody closed the page, the
+  certificate stayed "renewing" and was never renewed by itself again. Closing the page no longer stops a renewal, an
+  upload or a revocation, and one that a server restart cut off is tried again.
+- **Changing a certificate from "ask for approval" to automatic renews one that is already waiting.** It went on waiting,
+  and one that was no longer due did too.
+- **Certificates of endpoints that are off count down.** Their days left stayed as they were at the last scan, so an
+  expired certificate could read as fine.
+- **The nightly backup is caught up.** When the server was off during the chosen hour, that night's backup was left out
+  without a word. A backup taken by hand earlier that day also replaced it, even without the package files or evidence
+  the nightly one includes. A failed one is now tried again every hour, with one notification.
+- **Apple MDM: a command whose answer was lost is sent again.** The Mac was not woken for it, and a withdrawn update
+  deadline could stay in force there. A restart, shutdown or erase is not repeated.
+- **Apple MDM: a database error no longer unlinks every Mac from its endpoint**, which also withdrew the update deadlines
+  that policies had set.
+- **Discover shows a device's current address.** The table of an endpoint that is off for weeks could win over a new one,
+  and a device that once had an address a managed endpoint has now was counted as managed.
+- **What changed in a container's update includes every release of a short tag.** From 1.26 to 1.27, the notes of 1.27.1
+  and later were missing for AI clients.
+- **Discover lists devices whose address ends in .255.** On a network larger than /24 that is an ordinary address. Needs
+  agent 1.20.0.
+- **An unfinished backup no longer stays on the disk.** When the server stopped while writing one, the part it had written
+  took up space for good, without being listed.
+
 ## 1.25.0 — 2026-12-29
 
 Server 1.25.0 and agents 1.19.0. Update the server first, then agents when it suits you; each item says what needs agent

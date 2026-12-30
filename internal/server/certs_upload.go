@@ -14,6 +14,7 @@ package server
 // version" installs the replacement.
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -246,6 +247,9 @@ func (s *Server) handleUploadManagedCert(w http.ResponseWriter, r *http.Request)
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// From here on closing the page changes nothing: the endpoint installs it
+	// either way, and that has to be recorded.
+	ctx = context.WithoutCancel(ctx)
 	job.RequestID = idgen.New("upl-")
 	job.Names, job.CertPath, job.KeyPath, job.ReloadCmd, job.VerifyPort = mc.Names, mc.CertPath, mc.KeyPath, mc.ReloadCmd, mc.VerifyPort
 	job.WinBind, job.IISSite, job.FriendlyName = mc.WinBind, mc.IISSite, "Mustra: "+mc.Name

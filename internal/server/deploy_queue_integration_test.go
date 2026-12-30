@@ -171,7 +171,7 @@ func TestOutstandingDeploymentsAreNotClosedEarly(t *testing.T) {
 	open["running, heard from"] = heard
 	lost := f.queueJob(agent, "running", 30*time.Hour, nil).ID
 
-	if _, err := f.st.InterruptAgentActions(ctx, agent); err != nil {
+	if _, err := f.st.InterruptAgentActions(ctx, agent, nil); err != nil {
 		t.Fatal(err)
 	}
 	for what, id := range open {

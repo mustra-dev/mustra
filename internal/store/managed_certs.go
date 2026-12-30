@@ -103,6 +103,13 @@ func (s *Store) SetManagedCertState(ctx context.Context, id, state, detail strin
 	return err
 }
 
+// EndManagedCertApproval takes back a request for approval that is no longer
+// needed, unless the renewal was approved or changed state meanwhile.
+func (s *Store) EndManagedCertApproval(ctx context.Context, id string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE managed_certs SET state = 'idle', last_detail = '', updated_at = now() WHERE id = $1 AND state = 'awaiting_approval'`, id)
+	return err
+}
+
 // SetManagedCertExpiry keeps the cached expiry current from discovery.
 func (s *Store) SetManagedCertExpiry(ctx context.Context, id string, expires time.Time) error {
 	_, err := s.pool.Exec(ctx, `UPDATE managed_certs SET expires_at = $2 WHERE id = $1 AND (expires_at IS DISTINCT FROM $2)`, id, expires)

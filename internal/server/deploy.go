@@ -1226,6 +1226,80 @@ PLIST_EOF
     exit 1
   fi
 
+  # Self Service as a real application in /Applications, so it is findable
+  # in Spotlight and the Launchpad rather than being a URL people have to
+  # remember. The daemon above is what manages the machine; this bundle is
+  # only a launcher for the window the daemon already serves on loopback,
+  # which is why it is a script rather than a compiled binary and why it
+  # needs no privileges of its own.
+  APP="/Applications/Mustra Self Service.app"
+  rm -rf "$APP"
+  mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+  cat > "$APP/Contents/Info.plist" <<APP_EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Mustra Self Service</string>
+  <key>CFBundleDisplayName</key><string>Mustra Self Service</string>
+  <key>CFBundleIdentifier</key><string>dev.mustra.selfservice</string>
+  <key>CFBundleVersion</key><string>1.0</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>mustra-selfservice</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+APP_EOF
+  cat > "$APP/Contents/MacOS/mustra-selfservice" <<'LAUNCH_EOF'
+#!/bin/bash
+# Opens the Self Service window the local agent serves. Waits briefly for
+# the daemon, since clicking the icon right after a reboot can beat launchd
+# to the port.
+
+# Bring the menu bar icon back if somebody quit it. kickstart without -k
+# leaves a running one alone; bootstrap is for a job that is not loaded.
+MENUBAR="gui/$(/usr/bin/id -u)"
+/bin/launchctl kickstart "$MENUBAR/dev.mustra.menubar" >/dev/null 2>&1 ||
+  /bin/launchctl bootstrap "$MENUBAR" /Library/LaunchAgents/dev.mustra.menubar.plist >/dev/null 2>&1 || true
+
+URL="http://127.0.0.1:8137/"
+for _ in $(seq 1 20); do
+  if /usr/bin/curl -fsS --max-time 1 "$URL" >/dev/null 2>&1; then break; fi
+  sleep 0.5
+done
+if ! /usr/bin/curl -fsS --max-time 1 "$URL" >/dev/null 2>&1; then
+  /usr/bin/osascript -e 'display alert "Mustra Self Service" message "The mustra agent is not running on this Mac. It starts automatically at boot; if this keeps happening, contact whoever manages this machine." as critical'
+  exit 1
+fi
+# A dedicated window rather than a tab in whatever is already open: Chrome
+# and Edge support app mode, Safari does not, so fall back to the default
+# browser.
+for browser in "/Applications/Google Chrome.app" "/Applications/Microsoft Edge.app" "/Applications/Brave Browser.app"; do
+  if [ -d "$browser" ]; then
+    open -na "$browser" --args --app="$URL" --window-size=1000,780
+    exit 0
+  fi
+done
+open "$URL"
+LAUNCH_EOF
+  chmod +x "$APP/Contents/MacOS/mustra-selfservice"
+  # Before the signing below, which seals everything in Resources.
+  MENUBAR_JS="$APP/Contents/Resources/menubar.js"
+  cat > "$MENUBAR_JS" <<'MENUBAR_EOF'
+{{.MacMenuBar}}
+MENUBAR_EOF
+  chmod 644 "$MENUBAR_JS"
+  curl -fsSL "${DOWNLOAD_BASE}/static/brand/mustra.icns" -o "$APP/Contents/Resources/AppIcon.icns" 2>/dev/null || true
+  # Ad-hoc sign so Gatekeeper treats it as a stable identity rather than
+  # re-prompting on every launch, and clear the quarantine bit curl never
+  # sets but a manual download would.
+  /usr/bin/xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+  /usr/bin/codesign --force --deep --sign - "$APP" 2>/dev/null || true
+  # Make Finder and the Dock pick up the new icon immediately.
+  /usr/bin/touch "$APP"
+  echo "Mustra Self Service installed in /Applications."
+
   # Menu bar helper. A LaunchAgent, not a daemon: the agent above runs as
   # root with no GUI session, and nothing without a session can draw in the
   # menu bar. This is the same split as the Windows tray helper.
@@ -1235,14 +1309,9 @@ PLIST_EOF
   # have -- every binary here is CGO_ENABLED=0 so it can cross-compile from
   # Linux. It would also be unsigned, and Gatekeeper is friendlier to a
   # script an installer wrote as root than to an unsigned Mach-O.
-  MENUBAR_DIR="/Library/Application Support/mustra"
-  MENUBAR_JS="$MENUBAR_DIR/menubar.js"
-  mkdir -p "$MENUBAR_DIR"
-  cat > "$MENUBAR_JS" <<'MENUBAR_EOF'
-{{.MacMenuBar}}
-MENUBAR_EOF
-  chmod 644 "$MENUBAR_JS"
-
+  #
+  # It lives inside the Self Service app, so the two are one thing to
+  # install, find and remove.
   MENUBAR_PLIST=/Library/LaunchAgents/dev.mustra.menubar.plist
   cat > "$MENUBAR_PLIST" <<MENUBAR_PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1257,7 +1326,7 @@ MENUBAR_EOF
   <key>RunAtLoad</key><true/>
   <!-- No KeepAlive on purpose. The menu has a "Quit menu bar icon" item,
        and launchd would put it straight back, which is not a quit. It
-       returns at the next login. -->
+       returns at the next login, or when Self Service is opened. -->
   <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>/tmp/mustra-menubar.log</string>
   <key>StandardErrorPath</key><string>/tmp/mustra-menubar.log</string>
@@ -1290,66 +1359,9 @@ MENUBAR_PLIST_EOF
     echo "no user is logged in; the menu bar icon will appear at the next login."
   fi
 
-  # Self Service as a real application in /Applications, so it is findable
-  # in Spotlight and the Launchpad rather than being a URL people have to
-  # remember. The daemon above is what manages the machine; this bundle is
-  # only a launcher for the window the daemon already serves on loopback,
-  # which is why it is a script rather than a compiled binary and why it
-  # needs no privileges of its own.
-  APP="/Applications/Mustra Self Service.app"
-  rm -rf "$APP"
-  mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-  cat > "$APP/Contents/Info.plist" <<APP_EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Mustra Self Service</string>
-  <key>CFBundleDisplayName</key><string>Mustra Self Service</string>
-  <key>CFBundleIdentifier</key><string>dev.mustra.selfservice</string>
-  <key>CFBundleVersion</key><string>1.0</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleExecutable</key><string>mustra-selfservice</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-APP_EOF
-  cat > "$APP/Contents/MacOS/mustra-selfservice" <<'LAUNCH_EOF'
-#!/bin/bash
-# Opens the Self Service window the local agent serves. Waits briefly for
-# the daemon, since clicking the icon right after a reboot can beat launchd
-# to the port.
-URL="http://127.0.0.1:8137/"
-for _ in $(seq 1 20); do
-  if /usr/bin/curl -fsS --max-time 1 "$URL" >/dev/null 2>&1; then break; fi
-  sleep 0.5
-done
-if ! /usr/bin/curl -fsS --max-time 1 "$URL" >/dev/null 2>&1; then
-  /usr/bin/osascript -e 'display alert "Mustra Self Service" message "The mustra agent is not running on this Mac. It starts automatically at boot; if this keeps happening, contact whoever manages this machine." as critical'
-  exit 1
-fi
-# A dedicated window rather than a tab in whatever is already open: Chrome
-# and Edge support app mode, Safari does not, so fall back to the default
-# browser.
-for browser in "/Applications/Google Chrome.app" "/Applications/Microsoft Edge.app" "/Applications/Brave Browser.app"; do
-  if [ -d "$browser" ]; then
-    open -na "$browser" --args --app="$URL" --window-size=1000,780
-    exit 0
-  fi
-done
-open "$URL"
-LAUNCH_EOF
-  chmod +x "$APP/Contents/MacOS/mustra-selfservice"
-  curl -fsSL "${DOWNLOAD_BASE}/static/brand/mustra.icns" -o "$APP/Contents/Resources/AppIcon.icns" 2>/dev/null || true
-  # Ad-hoc sign so Gatekeeper treats it as a stable identity rather than
-  # re-prompting on every launch, and clear the quarantine bit curl never
-  # sets but a manual download would.
-  /usr/bin/xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
-  /usr/bin/codesign --force --deep --sign - "$APP" 2>/dev/null || true
-  # Make Finder and the Dock pick up the new icon immediately.
-  /usr/bin/touch "$APP"
-  echo "Mustra Self Service installed in /Applications."
+  # Earlier installs kept the helper outside the app.
+  rm -f "/Library/Application Support/mustra/menubar.js"
+  rmdir "/Library/Application Support/mustra" 2>/dev/null || true
 fi
 
 # A local uninstaller, so removing the agent from the machine itself is a

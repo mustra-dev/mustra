@@ -212,6 +212,25 @@ func (s *Store) SaveHelp(raw []byte) error {
 	})
 }
 
+// LoadPrompts returns what SavePrompts saved: the message and the survey
+// waiting for the person at the endpoint.
+func (s *Store) LoadPrompts() ([]byte, error) {
+	var out []byte
+	err := s.db.View(func(tx *bolt.Tx) error {
+		if v := tx.Bucket(metaBucket).Get([]byte("prompts")); v != nil {
+			out = append([]byte(nil), v...)
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) SavePrompts(raw []byte) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(metaBucket).Put([]byte("prompts"), raw)
+	})
+}
+
 // SaveAgentID persists the agent ID confirmed by the server.
 func (s *Store) SaveAgentID(id string) error {
 	return s.db.Update(func(tx *bolt.Tx) error {

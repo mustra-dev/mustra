@@ -204,6 +204,9 @@ jobs:
           PGPORT: ${{ job.services.postgres.ports['5432'] }}
         run: |
           export MUSTRA_TEST_NATS_SERVER="$RUNNER_TEMP/nats-server"
+          # The tests' brokers refuse a stream when too little space is free,
+          # and /tmp is a small memory disk that jobs on one machine share.
+          export TMPDIR="$RUNNER_TEMP"
           base="postgres://postgres:mustra-ci@127.0.0.1:${PGPORT}"
           export MUSTRA_TEST_DEPLOY_DSN="$base/deploy?sslmode=disable"
           export MUSTRA_TEST_SETUP_DSN="$base/setup?sslmode=disable"

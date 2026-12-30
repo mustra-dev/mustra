@@ -557,19 +557,23 @@ func mdmDeviceLabel(d *store.MDMDevice) string {
 // serial number. A serial number reported by more than one endpoint links
 // to none: guessing would put one Mac's commands on another's page.
 func (s *Server) mdmLinkAgent(ctx context.Context, udid, serial string) {
-	agentID := s.mdmAgentsBySerial(ctx)[strings.ToUpper(strings.TrimSpace(serial))]
-	if err := s.store.SetMDMDeviceAgent(ctx, udid, agentID); err != nil {
+	bySerial, err := s.mdmAgentsBySerial(ctx)
+	if err == nil {
+		err = s.store.SetMDMDeviceAgent(ctx, udid, bySerial[strings.ToUpper(strings.TrimSpace(serial))])
+	}
+	if err != nil {
 		s.logger.Warn("apple mdm: linking a device to its endpoint failed", "udid", udid, "error", err)
 	}
 }
 
 // mdmAgentsBySerial maps each Mac's serial number (from the hardware
-// sensor) to its agent, leaving out serials more than one agent reports.
-func (s *Server) mdmAgentsBySerial(ctx context.Context) map[string]string {
+// sensor) to its agent, leaving out serials more than one agent reports. An
+// error is not "no agents": taking it for that unlinks every Mac.
+func (s *Server) mdmAgentsBySerial(ctx context.Context) (map[string]string, error) {
 	out := map[string]string{}
 	rows, err := s.store.ListSensorDataForSensor(ctx, "hardware")
 	if err != nil {
-		return out
+		return nil, err
 	}
 	dup := map[string]bool{}
 	for _, row := range rows {
@@ -594,5 +598,24 @@ func (s *Server) mdmAgentsBySerial(ctx context.Context) map[string]string {
 	for k := range dup {
 		delete(out, k)
 	}
-	return out
+	return out, nil
+}
+
+// mdmRelinkDevices keeps each device tied to the endpoint that reports its
+// serial number now.
+func (s *Server) mdmRelinkDevices(ctx context.Context) {
+	bySerial, err := s.mdmAgentsBySerial(ctx)
+	if err != nil {
+		s.logger.Warn("apple mdm: could not read which endpoint each device is", "error", err)
+		return
+	}
+	devs, err := s.store.ListMDMDevices(ctx, "")
+	if err != nil {
+		return
+	}
+	for _, d := range devs {
+		if want := bySerial[strings.ToUpper(d.SerialNumber)]; want != d.AgentID {
+			_ = s.store.SetMDMDeviceAgent(ctx, d.UDID, want)
+		}
+	}
 }

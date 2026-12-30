@@ -158,21 +158,22 @@ func ownAddresses() map[string]bool {
 	return out
 }
 
-// normalizeMAC pads each octet to two digits, because BSD arp prints
-// "0:1e:c9:..." where Linux prints "00:1e:c9:...". Without this the same
-// device reported by a Mac and a Linux box looks like two devices.
 // notADevice drops the broadcast and multicast entries Windows keeps in its
 // ARP table (ff-ff-ff-ff-ff-ff, 01-00-5e-…, 224.0.0.0/4): addresses, not
-// machines on the network.
+// machines on the network. A broadcast address is told by its MAC, not by
+// ending in .255: on a network larger than /24 a device can have that address.
 func notADevice(ip, mac string) bool {
 	if mac == "ff:ff:ff:ff:ff:ff" || strings.HasPrefix(mac, "01:00:5e:") || strings.HasPrefix(mac, "33:33:") {
 		return true
 	}
 	first, _, _ := strings.Cut(ip, ".")
 	n, err := strconv.Atoi(first)
-	return err == nil && n >= 224 || strings.HasSuffix(ip, ".255")
+	return err == nil && n >= 224
 }
 
+// normalizeMAC pads each octet to two digits, because BSD arp prints
+// "0:1e:c9:..." where Linux prints "00:1e:c9:...". Without this the same
+// device reported by a Mac and a Linux box looks like two devices.
 func normalizeMAC(mac string) string {
 	if mac == "" {
 		return ""

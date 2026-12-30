@@ -138,6 +138,7 @@ type Agent struct {
 	// a person can act on, and the newest is the one that matters.
 	notification activeNotification
 	survey       activeSurvey
+	promptsMu    sync.Mutex // orders savePrompts
 	netSurvey    netSurveyState
 	// yara is the running YARA scan and its queue (yarascan.go).
 	yara     yaraState
@@ -271,6 +272,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.loadWatchConfig()
 	a.loadLogFollow()
 	a.loadBranding()
+	restarted := a.loadPrompts(time.Now(), systemBootTime(ctx))
 	defer store.Close()
 	// The waits below have no limit of their own (stopwatch.go).
 	finished := make(chan struct{})
@@ -377,7 +379,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.nc = nc
 	a.deployMu.Unlock()
 	defer nc.Close()
-	agentID, err := a.register(ctx, priorID)
+	agentID, err := a.register(ctx, priorID, a.openPromptActions(restarted))
 	if err != nil {
 		return fmt.Errorf("register: %w", err)
 	}
@@ -410,6 +412,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		return fmt.Errorf("init jetstream: %w", err)
 	}
 	a.pub = newDurablePublisher(nc, js, store, a.logger)
+	a.reportRestarted(ctx, restarted)
 
 	unsub, err := a.subscribeQueries(ctx)
 	if err != nil {
@@ -650,7 +653,7 @@ func (a *Agent) Run(ctx context.Context) error {
 // succeeds or ctx is cancelled — the server or NATS may not be up yet when
 // the agent starts (e.g. both booting together in the compose
 // stack).
-func (a *Agent) register(ctx context.Context, priorID string) (string, error) {
+func (a *Agent) register(ctx context.Context, priorID string, openActions []string) (string, error) {
 	subject := bnats.Register()
 	if a.cred != nil {
 		// Bound to this identity by the subject: the broker lets only this
@@ -658,7 +661,7 @@ func (a *Agent) register(ctx context.Context, priorID string) (string, error) {
 		priorID = a.cred.AgentID
 		subject = bnats.RegisterAgent(priorID)
 	}
-	req := proto.RegisterRequest{AgentID: priorID, Info: a.info}
+	req := proto.RegisterRequest{AgentID: priorID, Info: a.info, OpenActions: openActions}
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return "", fmt.Errorf("marshal register request: %w", err)

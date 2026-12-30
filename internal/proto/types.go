@@ -26,6 +26,11 @@ type RegisterRequest struct {
 	// reconfirm the same identity rather than minting a new one.
 	AgentID string    `json:"agent_id,omitempty"`
 	Info    AgentInfo `json:"info"`
+	// OpenActions are the actions this agent can still answer after its
+	// restart: a message or a survey the person there has not answered. The
+	// server closes the others that were running as interrupted. Agents
+	// before 1.20.0 leave it out, and all of theirs are closed.
+	OpenActions []string `json:"open_actions,omitempty"`
 }
 
 // RegisterResponse carries the agent_id the agent should persist and use for
