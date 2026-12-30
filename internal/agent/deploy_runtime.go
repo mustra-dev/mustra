@@ -625,10 +625,12 @@ func (r *deployRunner) collectLog(p proto.DeployPackagePlan, step, path string) 
 		return
 	}
 	defer f.Close()
-	data, e := io.ReadAll(io.LimitReader(f, 1032768))
+	// Twice the limit, because in UTF-16 most characters take two bytes.
+	data, e := io.ReadAll(io.LimitReader(f, 2*1032768))
 	if e != nil {
 		return
 	}
+	data = decodeUTF16(data)
 	// Redact before chunking so a secret crossing a chunk boundary cannot leak.
 	text := string(data)
 	for _, secret := range r.secrets {
@@ -638,11 +640,14 @@ func (r *deployRunner) collectLog(p proto.DeployPackagePlan, step, path string) 
 	}
 	data = []byte(text)
 	if len(data) > 1000000 {
-		data = data[:1000000]
+		data = dropPartialRune(data[:1000000])
 		r.event(p.PackageID, step, "installer_log", "running", "Installer log truncated after 1 MB")
 	}
 	for len(data) > 0 {
-		n := min(len(data), 8192)
+		n := len(data)
+		if n > 8192 {
+			n = len(dropPartialRune(data[:8192]))
+		}
 		r.event(p.PackageID, step, "installer_log", "running", path+"\n"+string(data[:n]))
 		data = data[n:]
 	}
