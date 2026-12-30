@@ -7256,7 +7256,8 @@ var respExamples = map[string]string{
 		"software": [
 			{"name": "jq", "vendor": "", "versions": ["1.6", "1.7.1"], "device_count": 9, "platforms": ["linux"], "in_catalog": true},
 			{"name": "Example Diagram Studio", "vendor": "Example Software", "versions": ["4.2.0"], "device_count": 6, "platforms": ["darwin", "windows"], "in_catalog": false}
-		]
+		],
+		"total": 2
 	}`,
 	"PUT /api/software/{id}": jqPackageExample,
 	"GET /api/software/{id}/applicability": `{
@@ -7343,6 +7344,7 @@ var respExamples = map[string]string{
 	// triage
 	"GET /api/triage/items": `{
 		"items": [{` + triageItemFields + `, "status": "in_progress", "updated_at": "2026-10-20T08:12:40Z"}],
+		"total": 1,
 		"counts": {"new": 3, "in_progress": 1, "waiting": 0, "resolved": 14, "unattached": 1},
 		"sources": {"alert": "Alert", "api": "API", "manual": "Manual", "self_service": "Self Service", "servicenow": "ServiceNow"},
 		"statuses": {"in_progress": "In progress", "new": "New", "resolved": "Resolved", "waiting": "Waiting"}

@@ -639,7 +639,7 @@ type telemetryStatusRow struct {
 }
 
 func (s *Server) telemetryStatus(ctx context.Context) ([]telemetryStatusRow, telemetryStats) {
-	agents, _ := s.store.ListAgents(ctx, s.staleAfter())
+	agents, err := s.store.ListAgents(ctx, s.staleAfter())
 	byID := map[string]store.AgentRecord{}
 	for _, a := range agents {
 		byID[a.AgentID] = a
@@ -649,11 +649,14 @@ func (s *Server) telemetryStatus(ctx context.Context) ([]telemetryStatusRow, tel
 	defer h.mu.Unlock()
 	rows := make([]telemetryStatusRow, 0, len(h.latest))
 	for id, e := range h.latest {
+		a, known := byID[id]
+		if time.Since(e.Received) > telemetryStale || err == nil && !known {
+			continue // stopped reporting, or deleted since
+		}
 		n := 0
 		for _, f := range e.Batch.Families {
 			n += len(f.Samples)
 		}
-		a := byID[id]
 		rows = append(rows, telemetryStatusRow{AgentID: id, Hostname: a.Hostname, OS: a.OS, Received: e.Received, Series: n})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Hostname < rows[j].Hostname })

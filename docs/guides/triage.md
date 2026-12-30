@@ -28,7 +28,7 @@ An item names its endpoint by agent ID, hostname or serial number (from the hard
 - Firmware placeholders such as "To Be Filled By O.E.M." are never used as serial numbers.
 - An identifier that matches nothing is reported on the item and ignored, so a stale hostname in the CMDB does not hide a good serial number.
 
-The **Unattached** tile on the queue counts open items waiting for somebody to choose.
+The **Unattached** tile on the queue counts open items waiting for somebody to choose. The queue lists up to 500 items, open ones first, and says so when there are more.
 
 ## Work an item
 

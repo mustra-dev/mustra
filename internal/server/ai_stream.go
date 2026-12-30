@@ -46,6 +46,8 @@ type aiPartial struct {
 	// finished is set once the provider said the turn is complete. A
 	// stream that ends without it was cut off.
 	finished bool
+	// cut is aiReply.Cut.
+	cut bool
 	// ended is set when nothing more is coming, not even usage.
 	ended  bool
 	onText func(string)
@@ -75,7 +77,7 @@ func (p *aiPartial) addArgs(c *aiPartialCall, s string) {
 }
 
 func (p *aiPartial) reply() aiReply {
-	r := aiReply{Text: p.text.String(), Usage: p.usage}
+	r := aiReply{Text: p.text.String(), Usage: p.usage, Cut: p.cut}
 	for i, c := range p.calls {
 		args := json.RawMessage(c.args)
 		if !json.Valid(args) {

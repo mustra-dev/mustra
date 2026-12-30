@@ -178,6 +178,12 @@ async function load() {
   if (dt) dt.refresh();
 }
 
+// Set while the forwarding form holds changes nobody saved, which choosing
+// a log level must not put back.
+let forwardEdited = false;
+["fwd-enabled", "fwd-target", "fwd-format"].forEach(id =>
+  document.getElementById(id).addEventListener("input", () => { forwardEdited = true; }));
+
 async function loadLogging() {
   const resp = await fetch("/api/admin/logging");
   if (!resp.ok) return;
@@ -188,6 +194,7 @@ async function loadLogging() {
   // Only the level: fields left out are unchanged, so an unsaved edit
   // in the forwarding form is not sent along with it.
   document.querySelectorAll("[data-level]").forEach(b => b.addEventListener("click", () => save({ log_level: b.dataset.level })));
+  if (forwardEdited) return;
   document.getElementById("fwd-enabled").value = String(!!s.forward_enabled);
   document.getElementById("fwd-target").value = s.forward_target || "";
   document.getElementById("fwd-format").value = s.forward_format || "rfc5424";
@@ -196,10 +203,12 @@ async function loadLogging() {
 async function save(body) {
   const status = document.getElementById("fwd-status");
   status.textContent = "saving…";
+  const forwarding = "forward_target" in body;
+  if (forwarding) forwardEdited = false;
   const resp = await fetch("/api/admin/logging", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
-  if (!resp.ok) { status.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
+  if (!resp.ok) { if (forwarding) forwardEdited = true; status.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
   status.innerHTML = '<span class="u-c-ok">saved</span>';
   loadLogging();
   load();

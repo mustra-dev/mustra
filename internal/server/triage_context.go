@@ -237,7 +237,7 @@ func (s *Server) triageContext(ctx context.Context, it store.TriageItem) (triage
 	} else {
 		warn("deployments", err)
 	}
-	if others, err := s.store.ListTriageItems(ctx, store.TriageFilter{AgentID: it.AgentID, Open: true, Limit: 20}); err == nil {
+	if others, _, err := s.store.ListTriageItems(ctx, store.TriageFilter{AgentID: it.AgentID, Open: true, Limit: 20}); err == nil {
 		for _, o := range others {
 			if o.ID != it.ID {
 				out.OtherItems = append(out.OtherItems, o)

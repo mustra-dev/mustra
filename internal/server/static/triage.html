@@ -211,7 +211,12 @@ function renderQueue() {
     (!source || it.source === source) &&
     (who === "" || (who === "me" ? it.assignee === me.username : !it.assignee)) &&
     (!q || [it.title, it.external_number, it.hostname, it.ref_hostname, it.assignee].some(v => (v || "").toLowerCase().includes(q))));
-  document.getElementById("tq-count").textContent = `${shown.length} shown`;
+  // Open items come first, so once a resolved one is listed no open one is
+  // missing and only a view of resolved items is short.
+  const all = queue.items || [], cut = queue.total > all.length &&
+    (status === "" || status === "resolved" || all[all.length - 1].status !== "resolved");
+  document.getElementById("tq-count").textContent = `${shown.length} shown` +
+    (cut ? `, from ${all.length} of ${queue.total} items: open ones first, then the latest changed` : "");
   const el = document.getElementById("tq-list");
   if (!shown.length) {
     el.innerHTML = (queue.items || []).length
@@ -264,7 +269,23 @@ function openNewItem() {
 
 let item = null, detail = null;
 
-async function loadItem() {
+// What somebody typed or chose and has not sent. Everything below is drawn
+// again after each change to the item, and that must not throw it away.
+const DRAFTS = ["tw-status", "tw-assignee", "tw-note", "tn-note"];
+function takeDrafts(sent) {
+  return DRAFTS.filter(id => !sent.includes(id)).map(id => document.getElementById(id))
+    .filter(el => el && el.value !== (el.defaultValue || "")).map(el => [el.id, el.value]);
+}
+function putDrafts(drafts) {
+  drafts.forEach(([id, value]) => {
+    const el = document.getElementById(id);
+    // A status the item can no longer move to is not offered any more.
+    if (el && (el.tagName !== "SELECT" || [...el.options].some(o => o.value === value))) el.value = value;
+  });
+}
+
+// sent names the drafts that have just been saved.
+async function loadItem(sent = []) {
   const resp = await fetch(`/api/triage/items/${encodeURIComponent(itemId)}`);
   if (resp.status === 401) { location.href = "/login"; return; }
   if (!resp.ok) { document.getElementById("tq-item").innerHTML = `<a class="tq-back" href="/triage">← Triage queue</a><div class="empty">${escapeHtml(await failText(resp))}</div>`; return; }
@@ -281,17 +302,19 @@ async function loadItem() {
   document.getElementById("ti-source").innerHTML = escapeHtml(srcLabel) + ext;
   document.getElementById("ti-desc").textContent = item.description || "No description was given.";
   document.getElementById("ti-status").innerHTML = statusChip(item.status);
+  const drafts = takeDrafts(sent);
   renderWork();
   renderNotes();
+  putDrafts(drafts);
   renderFix();
   renderSimilar();
   loadContext();
 }
 
-async function updateItem(body, msgEl) {
+async function updateItem(body, msgEl, sent) {
   const resp = await fetch(`/api/triage/items/${encodeURIComponent(item.id)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!resp.ok) { if (msgEl) { msgEl.className = "tq-msg err"; msgEl.textContent = await failText(resp); } return false; }
-  await loadItem();
+  await loadItem(sent);
   return true;
 }
 
@@ -330,12 +353,12 @@ function renderWork() {
     const note = document.getElementById("tw-note").value.trim();
     if (note) body.note = note;
     if (!Object.keys(body).length) { msg.className = "tq-msg"; msg.textContent = "Nothing changed."; return; }
-    await updateItem(body, msg);
+    await updateItem(body, msg, ["tw-status", "tw-assignee", "tw-note"]);
   }));
   document.getElementById("tw-take")?.addEventListener("click", ev => withButtonState(ev.currentTarget, async () => {
     const body = { assignee: me.username };
     if (item.status === "new") body.status = "in_progress";
-    await updateItem(body, msg);
+    await updateItem(body, msg, ["tw-status", "tw-assignee"]);
   }));
   document.getElementById("tw-resync")?.addEventListener("click", ev => withButtonState(ev.currentTarget, async () => {
     const resp = await fetch(`/api/triage/items/${encodeURIComponent(item.id)}/sync`, { method: "POST" });
@@ -357,7 +380,7 @@ function renderNotes() {
     if (!body) return;
     const resp = await fetch(`/api/triage/items/${encodeURIComponent(item.id)}/notes`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body }) });
     if (!resp.ok) { document.getElementById("tn-note-msg").textContent = await failText(resp); return; }
-    await loadItem();
+    await loadItem(["tn-note"]);
   }));
 }
 
@@ -549,7 +572,14 @@ async function renderFix() {
       : parts[0] === "patches" ? { kind: "patches", patches: only, restart_mode: document.getElementById("tf-restart").value }
       : { kind: "package", operation: parts[1], package_id: parts.slice(2).join(":") };
     const resp = await fetch(`/api/triage/items/${encodeURIComponent(item.id)}/fix`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    if (!resp.ok) { msg.className = "tq-msg err"; msg.textContent = await failText(resp); await loadItem(); return; }
+    if (!resp.ok) {
+      // Shown after the item is drawn again, which replaces the message.
+      const why = await failText(resp);
+      await loadItem();
+      const now = document.getElementById("tf-msg");
+      if (now) { now.className = "tq-msg err"; now.textContent = why; } else showToast(why, "error");
+      return;
+    }
     const data = await resp.json();
     showToast(data.message, "ok");
     await loadItem();

@@ -546,7 +546,7 @@ const STATE_LABELS = {
 };
 
 const summary = {agents:[]};
-let packages = [], applicability = {}, allGroups = [], discovered = [], editingID = null;
+let packages = [], applicability = {}, allGroups = [], discovered = [], discoveredTotal = 0, editingID = null;
 let mayWake = false; // waking first is an endpoints.wake action, done as the schedule's author
 let drawerPackage = null, drawerRows = [], selected = new Set();
 
@@ -707,7 +707,7 @@ function renderOverview() {
     { label: "Installs available", value: totals.install_eligible, cls: totals.install_eligible ? "ok" : "" },
     { label: "Updates available", value: totals.update_eligible, cls: totals.update_eligible ? "bad" : "" },
     { label: "Published to Self Service", value: packages.filter(p => p.self_service).length },
-    { label: "Distinct software in fleet", value: discovered.length },
+    { label: "Distinct software in fleet", value: discoveredTotal },
   ].map(t => `<div class="stat-tile">
       <div class="stat-tile-label">${escapeHtml(t.label)}</div>
       <div class="stat-tile-value ${escapeHtml(t.cls || "")}">${escapeHtml(t.value)}</div>
@@ -1321,13 +1321,17 @@ async function loadDiscovered() {
   const min = document.getElementById("disc-min").value || 1;
   const resp = await fetch(`/api/software/discover?min_devices=${encodeURIComponent(min)}`);
   if (!resp.ok) return;
-  discovered = (await resp.json()).software || [];
+  const found = await resp.json();
+  discovered = found.software || [];
+  discoveredTotal = Math.max(found.total || 0, discovered.length);
   const plat = document.getElementById("disc-platform"), keep = plat.value;
   const plats = [...new Set(discovered.flatMap(d => d.platforms || []))].sort();
   plat.innerHTML = `<option value="">Select…</option>` + plats.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(osLabel(p))}</option>`).join("");
   plat.value = plats.includes(keep) ? keep : "";
   document.getElementById("disc-status").textContent =
-    discovered.length ? `${discovered.length} distinct application(s) across the fleet.` : "";
+    discoveredTotal > discovered.length
+      ? `${discoveredTotal.toLocaleString()} distinct applications across the fleet; the ${discovered.length.toLocaleString()} on the most endpoints are listed and searched. Raise the minimum number of endpoints to narrow the list.`
+      : discovered.length ? `${discovered.length} distinct application(s) across the fleet.` : "";
   renderDiscovered();
   renderOverview();
 }

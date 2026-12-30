@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -565,7 +566,8 @@ type aiChatResponse struct {
 	ToolCalls  []aiToolCallView `json:"tool_calls"`
 	Connection string           `json:"connection"`
 	// Stopped says why the answer is incomplete, when it is: the step
-	// limit or the time limit.
+	// limit, the time limit, the length limit, or a provider that failed
+	// after a request for approval had been filed.
 	Stopped string `json:"stopped,omitempty"`
 	// Usage is the tokens the provider counted for this answer, over all
 	// the calls it took. Absent when the provider does not say.
@@ -775,6 +777,13 @@ func aiConverse(ctx context.Context, client *aiClient, system string, msgs []aiM
 				out.Reply = "I ran out of time before finishing. The tools I called are listed below."
 				return out, nil
 			}
+			if slices.ContainsFunc(out.ToolCalls, func(c aiToolCallView) bool { return c.Action && c.OK }) {
+				// An error alone would hide the request, and asking again
+				// would file it twice.
+				out.Stopped = "the model provider failed: " + err.Error()
+				out.Reply = "I could not finish this answer, but I had already asked for approval. What I called is listed below; check Approvals before asking again."
+				return out, nil
+			}
 			return out, err
 		}
 		if reply.Usage != (aiUsage{}) {
@@ -783,6 +792,13 @@ func aiConverse(ctx context.Context, client *aiClient, system string, msgs []aiM
 			}
 			out.Usage.Input += reply.Usage.Input
 			out.Usage.Output += reply.Usage.Output
+		}
+		if reply.Cut {
+			// The cut may have gone through a tool call's arguments, so
+			// none of them runs.
+			out.Reply = firstNonEmpty(reply.Text, "I reached the length limit before I could answer.")
+			out.Stopped = fmt.Sprintf("the answer reached the length limit: %d tokens for this connection, or the model's own limit if that is lower", client.tokens())
+			return out, nil
 		}
 		if len(reply.ToolCalls) == 0 {
 			out.Reply = reply.Text

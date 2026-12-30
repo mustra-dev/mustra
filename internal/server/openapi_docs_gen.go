@@ -671,7 +671,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"ConversationID": "ConversationID is the conversation the turn was kept in. Absent when it was not kept.",
 			"Reply":          "Reply is the model's answer, in Markdown. The page renders it with every character escaped and no HTML passed through.",
-			"Stopped":        "Stopped says why the answer is incomplete, when it is: the step limit or the time limit.",
+			"Stopped":        "Stopped says why the answer is incomplete, when it is: the step limit, the time limit, the length limit, or a provider that failed after a request for approval had been filed.",
 			"Usage":          "Usage is the tokens the provider counted for this answer, over all the calls it took. Absent when the provider does not say.",
 		},
 	},
@@ -1458,6 +1458,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.discoverSoftwareResponse": {
 		Doc: "discoverSoftwareResponse is what GET /api/software/discover answers.",
+		Fields: map[string]string{
+			"Total": "Total counts all of it; software holds the 10,000 on the most endpoints.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.discoveredAppCred": {
 		Doc: "discoveredAppCred is an entry of what GET /api/certificates/apps/connections/{id}/discover answers.",
@@ -2164,6 +2167,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listTriageResponse": {
 		Doc: "listTriageResponse is what GET /api/triage/items answers.",
+		Fields: map[string]string{
+			"Total": "Total is how many items match. Items holds the first 500 of them, open ones before resolved ones.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listTrustRootsResponse": {
 		Doc: "listTrustRootsResponse is what GET /api/certificates/trust answers.",

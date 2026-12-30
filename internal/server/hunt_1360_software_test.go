@@ -42,7 +42,9 @@ func TestDisabledCommandPackageIsNotSent(t *testing.T) {
 	pkg := f.commandPackage()
 	target, _ := json.Marshal(f.ids)
 	body := `{"package_id":"` + pkg + `","operation":"install","agent_ids":` + string(target)
-	planned := f.deploy(s, body+`,"plan_id":"`+f.plan(store.Ring{Name: "all", Percent: 100})+`"}`)
+	// The first ring may be sent before the package is disabled; the second
+	// must not be.
+	planned := f.deploy(s, body+`,"plan_id":"`+f.plan(store.Ring{Name: "one", Percent: 34}, store.Ring{Name: "all", Percent: 100})+`"}`)
 	f.exec(`UPDATE software_packages SET enabled = false WHERE id = $1`, pkg)
 
 	rec := serveGated(s, "POST /api/software/deploy", "POST", "/", body+`}`, f.author, nil)
@@ -60,7 +62,7 @@ func TestDisabledCommandPackageIsNotSent(t *testing.T) {
 	if r.Status != "halted" {
 		t.Errorf("the rollout is %s", r.Status)
 	}
-	if sent := f.broker.counts(); len(sent) != 0 {
+	if sent := f.broker.counts(); len(sent) == len(f.ids) {
 		t.Errorf("commands sent: %v", sent)
 	}
 }
@@ -87,7 +89,7 @@ func TestCommandsAreNotSentWithoutTheirFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.trust = &agentTrust{}
-	s.runSoftwareDeployment(t.Context(), *pkg, "install", targets, idgen.New("run-"), "test", true)
+	s.runSoftwareDeployment(t.Context(), *pkg, "install", targets, idgen.New("run-"), "test", true, 0)
 	statuses, details := f.agentsReply()
 	for _, id := range f.ids {
 		if statuses[id] != "failed" {
@@ -99,7 +101,7 @@ func TestCommandsAreNotSentWithoutTheirFiles(t *testing.T) {
 	}
 
 	s.trust = &agentTrust{publicURLEnv: "https://console.example.com"}
-	s.runSoftwareDeployment(t.Context(), *pkg, "install", targets, idgen.New("run-"), "test", true)
+	s.runSoftwareDeployment(t.Context(), *pkg, "install", targets, idgen.New("run-"), "test", true, 0)
 	urls := map[string]bool{}
 	f.broker.mu.Lock()
 	defer f.broker.mu.Unlock()
@@ -143,7 +145,7 @@ func TestQueuedEndpointsAreOnRecordBeforeTheirTurn(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.runSoftwareDeployment(ctx, *pkg, "install", targets, idgen.New("run-"), "test", true)
+		s.runSoftwareDeployment(ctx, *pkg, "install", targets, idgen.New("run-"), "test", true, 0)
 	}()
 	for deadline := time.Now().Add(10 * time.Second); len(f.broker.counts()) < softwareSendsAtOnce && time.Now().Before(deadline); {
 		time.Sleep(20 * time.Millisecond)

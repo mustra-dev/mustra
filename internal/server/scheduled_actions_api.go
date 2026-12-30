@@ -389,23 +389,30 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 	runID := idgen.New("run-")
 	if err := s.store.RecordPatchJobRun(ctx, store.PatchJobRun{
 		ID: runID, TargetDesc: describeScheduleTarget(act), AgentCount: len(targets),
-		ScheduleName: act.Name, TriggeredBy: who,
+		ScheduleName: act.Name, TriggeredBy: who, NotifyOnFinish: act.NotifyOnFinish,
 	}); err != nil {
 		s.logger.Warn("record scheduled action run failed", "error", err)
 	}
+	ids = ids[:0]
+	for _, t := range targets {
+		ids = append(ids, t.AgentID)
+	}
+	expiry := act.ExpireSeconds
+	if expiry == 0 {
+		expiry = pkg.ExpireSeconds
+	}
 	if plan != nil {
-		ids := make([]string, 0, len(targets))
-		for _, t := range targets {
-			ids = append(ids, t.AgentID)
-		}
 		if _, err := s.startSoftwareRollout(ctx, softwareRolloutParams{RunID: runID, PackageID: pkg.ID, PackageName: pkg.Name,
-			Operation: act.Operation, RequestedBy: who, OverrideWindows: act.OverrideWindows},
+			Operation: act.Operation, RequestedBy: who, OverrideWindows: act.OverrideWindows, ExpireSeconds: expiry},
 			*plan, scheduleRolloutRow(pctx, act), ids, &template, act.Parameters); err != nil {
+			s.dropUnstartedRun(ctx, runID, pkg.Name, who, err)
 			return "", 0, err
 		}
+		s.sendDeployNotice(ctx, act.NotifyMessageID, ids, who, act.Name)
 		return runID, len(targets), nil
 	}
-	go s.runSoftwareDeployment(ctx, *pkg, act.Operation, targets, runID, who, act.OverrideWindows)
+	s.sendDeployNotice(ctx, act.NotifyMessageID, ids, who, act.Name)
+	go s.runSoftwareDeployment(ctx, *pkg, act.Operation, targets, runID, who, act.OverrideWindows, expiry)
 	return runID, len(targets), nil
 }
 

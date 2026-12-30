@@ -112,10 +112,16 @@ func (s *Server) remoteWrite(ctx context.Context, url, username, secret string, 
 	return remoteWriteError{status: resp.StatusCode, msg: strings.TrimSpace(string(msg))}
 }
 
-// telemetrySendLoop drains the queue to remote_write: every batch that
-// arrived since the last send goes in one request, as soon as one arrives.
-// A write that fails for a retryable reason is retried with backoff; one
-// the receiver rejects is dropped and counted.
+// telemetryMaxSeries bounds one remote_write request, unless a single batch
+// holds more. Receivers refuse bodies over a size of their own, and what
+// queued up during an outage can be far over it.
+const telemetryMaxSeries = 10000
+
+// telemetrySendLoop drains the queue to remote_write: the batches that
+// arrived since the last send go together, as soon as one arrives, in as
+// few requests as telemetryMaxSeries allows. A write that fails for a
+// retryable reason is retried with backoff, with what was still to be sent;
+// the batches of one the receiver rejects are dropped and counted.
 func (s *Server) telemetrySendLoop(ctx context.Context) {
 	backoff := time.Second
 	for {
@@ -153,54 +159,66 @@ func (s *Server) telemetrySendLoop(ctx context.Context) {
 			if err == nil {
 				endpoints, err = s.telemetryEndpoints(ctx, t)
 			}
-			var series []telemetrySeries
-			if upDue {
-				series = upSeries(endpoints, h.lastReceived(), time.Now())
-			}
-			for _, e := range batch {
-				if ep, ok := endpoints[e.AgentID]; ok && ep.InScope {
-					series = append(series, expandBatch(e.Batch, ep.Labels, t.Metrics.SystemdFailedOnly)...)
-				}
-			}
-			if err == nil {
-				err = s.remoteWrite(ctx, t.RemoteWrite.URL, t.RemoteWrite.Username, secret, series)
-			} else {
+			if err != nil {
 				err = remoteWriteError{msg: "reading the endpoints: " + err.Error()} // retried like an unreachable receiver
 			}
-			now := time.Now().UTC()
-			h.mu.Lock()
-			if err == nil {
-				if upDue {
-					h.lastUp = now
-				}
-				h.stats.BatchesSent += int64(len(batch))
-				h.stats.SeriesSent += int64(len(series))
-				h.stats.LastSentAt = &now
-				backoff = time.Second
-			} else {
-				h.stats.LastError, h.stats.LastErrorAt = err.Error(), &now
-				if rw, ok := err.(remoteWriteError); ok && rw.retryable() {
-					// Back to the front of the queue, within its bound.
-					h.queue = append(batch, h.queue...)
-					if over := len(h.queue) - telemetryMaxQueue; over > 0 {
-						h.queue = h.queue[over:]
-						h.stats.BatchesDropped += int64(over)
-					}
-				} else {
-					h.stats.BatchesDropped += int64(len(batch))
-				}
+			var up []telemetrySeries
+			if upDue && err == nil {
+				up = upSeries(endpoints, h.lastReceived(), time.Now())
 			}
-			h.mu.Unlock()
-			if err != nil {
-				if rw, ok := err.(remoteWriteError); ok && rw.retryable() {
-					select {
-					case <-ctx.Done():
-						return
-					case <-time.After(backoff):
+			retry := false
+			for first := true; !retry && (first || len(batch) > 0); first = false {
+				n, series := 0, up
+				for n < len(batch) {
+					var more []telemetrySeries
+					if ep, ok := endpoints[batch[n].AgentID]; ok && ep.InScope {
+						more = expandBatch(batch[n].Batch, ep.Labels, t.Metrics.SystemdFailedOnly)
 					}
-					backoff = min(backoff*2, time.Minute)
-					continue
+					if len(series) > 0 && len(series)+len(more) > telemetryMaxSeries {
+						break
+					}
+					series = append(series, more...)
+					n++
 				}
+				up = nil
+				if err == nil {
+					err = s.remoteWrite(ctx, t.RemoteWrite.URL, t.RemoteWrite.Username, secret, series)
+				}
+				now := time.Now().UTC()
+				h.mu.Lock()
+				if err == nil {
+					if first && upDue {
+						h.lastUp = now
+					}
+					h.stats.BatchesSent += int64(n)
+					h.stats.SeriesSent += int64(len(series))
+					h.stats.LastSentAt = &now
+					backoff = time.Second
+				} else {
+					h.stats.LastError, h.stats.LastErrorAt = err.Error(), &now
+					if rw, ok := err.(remoteWriteError); ok && rw.retryable() {
+						// Back to the front of the queue, within its bound.
+						retry = true
+						h.queue = append(batch, h.queue...)
+						if over := len(h.queue) - telemetryMaxQueue; over > 0 {
+							h.queue = h.queue[over:]
+							h.stats.BatchesDropped += int64(over)
+						}
+					} else {
+						h.stats.BatchesDropped += int64(n)
+					}
+				}
+				h.mu.Unlock()
+				batch, err = batch[n:], nil
+			}
+			if retry {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(backoff):
+				}
+				backoff = min(backoff*2, time.Minute)
+				continue
 			}
 		}
 		select {

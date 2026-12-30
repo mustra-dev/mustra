@@ -50,6 +50,10 @@ type softwareRolloutParams struct {
 	RevisionID      string `json:"revision_id,omitempty"`
 	RequestedBy     string `json:"requested_by"`
 	OverrideWindows bool   `json:"override_windows,omitempty"`
+	// ExpireSeconds is how long after a ring starts a command package is
+	// still sent to its endpoints; 0 is until the ring's deadline. A published
+	// package's jobs carry their own.
+	ExpireSeconds int `json:"expire_seconds,omitempty"`
 }
 
 // softwareRolloutPayload is what the API does not show.
@@ -499,9 +503,13 @@ func (s *Server) commandRingOutcome(ctx context.Context, r *store.RingRollout, i
 		ring.Note = ""
 	}
 	if len(unsent) > 0 && ring.State == "running" {
-		if expired {
+		if late := ringExpired(ring, softwareParams(r)); expired || late {
+			why := "Its maintenance window did not open before the ring's deadline, so nothing was sent"
+			if late {
+				why = expiredBeforeTurn
+			}
 			for _, a := range unsent {
-				if err := s.expireUnsent(ctx, r, ring.RunID, a.AgentID); err != nil {
+				if err := s.expireUnsent(ctx, r, ring.RunID, a.AgentID, why); err != nil {
 					return ring.Outcome, false, err
 				}
 			}
@@ -518,14 +526,18 @@ func (s *Server) commandRingOutcome(ctx context.Context, r *store.RingRollout, i
 
 // expireUnsent records an endpoint whose window never opened in time, which
 // also keeps it from being sent to later.
-func (s *Server) expireUnsent(ctx context.Context, r *store.RingRollout, runID, agentID string) error {
+func (s *Server) expireUnsent(ctx context.Context, r *store.RingRollout, runID, agentID, why string) error {
 	p := softwareParams(r)
 	id := commandActionID(runID, agentID)
 	if _, err := s.store.StartAgentActionOnce(ctx, store.AgentAction{ID: id, RunID: runID, AgentID: agentID,
 		Kind: "software_" + p.Operation, Summary: r.SourceName, RequestedBy: p.RequestedBy}); err != nil {
 		return err
 	}
-	return s.store.FinishAgentAction(ctx, agentID, id, "expired", "Its maintenance window did not open before the ring's deadline, so nothing was sent")
+	return s.store.FinishAgentAction(ctx, agentID, id, "expired", why)
+}
+
+func ringExpired(ring *store.RolloutRing, p softwareRolloutParams) bool {
+	return ring.StartedAt != nil && commandExpired(*ring.StartedAt, p.ExpireSeconds)
 }
 
 // sendCommandRing sends a ring in the background, unless that is already
@@ -599,7 +611,8 @@ func (s *Server) runCommandRing(rolloutID string, i int) {
 	var wg sync.WaitGroup
 	for _, a := range ready {
 		sem <- struct{}{}
-		if current() == nil {
+		// The next step records the endpoints an expired ring did not get to.
+		if now := current(); now == nil || ringExpired(&now.Rings[i], p) {
 			<-sem
 			break
 		}

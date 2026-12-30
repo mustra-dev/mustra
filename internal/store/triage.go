@@ -185,28 +185,41 @@ type TriageFilter struct {
 	Limit    int
 }
 
-// ListTriageItems returns the queue, most recently changed first.
-func (s *Store) ListTriageItems(ctx context.Context, f TriageFilter) ([]TriageItem, error) {
+// ListTriageItems returns the queue and how many items match in all. Open
+// items come first, so that resolved ones, which only ever add up, never
+// push one out of the list; then the most recently changed.
+func (s *Store) ListTriageItems(ctx context.Context, f TriageFilter) ([]TriageItem, int, error) {
 	if f.Limit <= 0 || f.Limit > 1000 {
 		f.Limit = 500
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+triageItemColumns+triageItemFrom+`
+	const where = `
 WHERE ($1 = '' OR t.status = $1) AND ($2 = '' OR t.source = $2) AND ($3 = '' OR t.assignee = $3)
-  AND ($4 = '' OR t.agent_id = $4) AND (NOT $5 OR t.status <> 'resolved')
-ORDER BY t.updated_at DESC LIMIT $6`, f.Status, f.Source, f.Assignee, f.AgentID, f.Open, f.Limit)
+  AND ($4 = '' OR t.agent_id = $4) AND (NOT $5 OR t.status <> 'resolved')`
+	rows, err := s.pool.Query(ctx, `SELECT `+triageItemColumns+triageItemFrom+where+`
+ORDER BY (t.status = 'resolved'), t.updated_at DESC LIMIT $6`, f.Status, f.Source, f.Assignee, f.AgentID, f.Open, f.Limit)
 	if err != nil {
-		return nil, fmt.Errorf("list triage items: %w", err)
+		return nil, 0, fmt.Errorf("list triage items: %w", err)
 	}
 	defer rows.Close()
 	out := []TriageItem{}
 	for rows.Next() {
 		t, err := scanTriageItem(rows)
 		if err != nil {
-			return nil, fmt.Errorf("scan triage item: %w", err)
+			return nil, 0, fmt.Errorf("scan triage item: %w", err)
 		}
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("list triage items: %w", err)
+	}
+	total := len(out)
+	if total == f.Limit {
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM triage_items t`+where,
+			f.Status, f.Source, f.Assignee, f.AgentID, f.Open).Scan(&total); err != nil {
+			return nil, 0, fmt.Errorf("count triage items: %w", err)
+		}
+	}
+	return out, total, nil
 }
 
 // TriageCounts are the queue's tiles.
@@ -244,6 +257,17 @@ WHERE id = $1 AND status = $2`,
 		t.ID, fromStatus, t.Title, t.Description, t.Status, t.Assignee, t.AgentID, t.EndpointMatch, t.ResolvedAt, t.ResolvedBy)
 	if err != nil {
 		return false, fmt.Errorf("update triage item: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// StartTriageItem moves a new item to In progress and changes nothing else:
+// the caller read the item before a run that can take minutes, and others
+// may have edited it since. It reports false when it is no longer new.
+func (s *Store) StartTriageItem(ctx context.Context, id string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE triage_items SET status = 'in_progress', updated_at = now() WHERE id = $1 AND status = 'new'`, id)
+	if err != nil {
+		return false, fmt.Errorf("start triage item: %w", err)
 	}
 	return tag.RowsAffected() > 0, nil
 }

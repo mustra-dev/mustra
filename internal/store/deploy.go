@@ -439,7 +439,7 @@ WHERE p.completion_announced_at IS NULL AND p.started_at >= $1
 }
 
 // actionOpenStatuses are the agent action states a run is still waiting on.
-var actionOpenStatuses = []string{"started", "running", "downloading", "installing", "waiting", "pending_restart", "verifying"}
+var actionOpenStatuses = []string{"pending", "started", "running", "downloading", "installing", "waiting", "pending_restart", "verifying"}
 
 // ClaimRunCompletion claims announcing that a run has finished, once, when
 // every deploy job and agent action it has is final. A patch run must also have
@@ -486,20 +486,42 @@ SELECT status, count(*) FROM (
 	return &r, counts, rows.Err()
 }
 
+// finishedRun is when the run p is over ($1 deployFinalStatuses, $2
+// actionOpenStatuses). A command package has actions only, and its rollout
+// has none yet for the rings to come, so an open rollout is not over.
+const finishedRun = `(CASE WHEN EXISTS (SELECT 1 FROM deploy_jobs WHERE run_id = p.id)
+  THEN NOT EXISTS (SELECT 1 FROM deploy_jobs WHERE run_id = p.id AND NOT (status = ANY($1)))
+  ELSE NOT EXISTS (SELECT 1 FROM agent_actions WHERE run_id = p.id AND status = ANY($2))
+    AND NOT EXISTS (SELECT 1 FROM ring_rollouts r WHERE r.kind = 'software' AND r.status IN ('running','halted') AND r.params->>'run_id' = p.id)
+    AND (EXISTS (SELECT 1 FROM agent_actions WHERE run_id = p.id AND kind LIKE 'software\_%')
+      OR EXISTS (SELECT 1 FROM ring_rollouts r WHERE r.kind = 'software' AND r.params->>'run_id' = p.id))
+  END)`
+
+// UnnotifiedFinishedRuns lists the runs since then that asked to be told, are
+// over and were not reported: the server stopped while a command package was
+// being sent.
+func (s *Store) UnnotifiedFinishedRuns(ctx context.Context, since time.Time) ([]string, error) {
+	rows, e := s.pool.Query(ctx, `SELECT p.id FROM patch_job_runs p
+WHERE p.notify_on_finish AND p.notified_at IS NULL AND p.started_at >= $3 AND `+finishedRun, deployFinalStatuses, actionOpenStatuses, since)
+	if e != nil {
+		return nil, fmt.Errorf("list unnotified runs: %w", e)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // ClaimFinishedRun reports, exactly once, that a run which asked to be
-// told has finished: every one of its jobs is in a final state. It returns
-// the run and a count of its jobs by status, or nil when the run did not
-// ask, has jobs still going, or was already reported. The claim and the
+// told has finished: every one of its jobs, or of a command package's
+// actions, is in a final state. It returns the run and a count of them by
+// status, "not_sent" being the endpoints a command package's rollout never
+// got to, or nil when the run did not ask, is not over, or was already reported. The claim and the
 // check are one statement, so two job results landing together cannot both
 // claim it.
 func (s *Store) ClaimFinishedRun(ctx context.Context, runID string) (*PatchJobRun, map[string]int, error) {
 	var r PatchJobRun
 	e := s.pool.QueryRow(ctx, `
-UPDATE patch_job_runs SET notified_at = now()
-WHERE id = $1 AND notify_on_finish AND notified_at IS NULL
-  AND EXISTS (SELECT 1 FROM deploy_jobs WHERE run_id = $1)
-  AND NOT EXISTS (SELECT 1 FROM deploy_jobs WHERE run_id = $1 AND NOT (status = ANY($2)))
-RETURNING id, schedule_name, target_desc, agent_count, triggered_by, started_at`, runID, deployFinalStatuses).
+UPDATE patch_job_runs p SET notified_at = now()
+WHERE id = $3 AND notify_on_finish AND notified_at IS NULL AND `+finishedRun+`
+RETURNING id, schedule_name, target_desc, agent_count, triggered_by, started_at`, deployFinalStatuses, actionOpenStatuses, runID).
 		Scan(&r.ID, &r.ScheduleName, &r.TargetDesc, &r.AgentCount, &r.TriggeredBy, &r.StartedAt)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return nil, nil, nil
@@ -507,8 +529,12 @@ RETURNING id, schedule_name, target_desc, agent_count, triggered_by, started_at`
 	if e != nil {
 		return nil, nil, e
 	}
-	counts := map[string]int{}
-	rows, e := s.pool.Query(ctx, `SELECT status, count(*) FROM deploy_jobs WHERE run_id = $1 GROUP BY status`, runID)
+	counts, reported := map[string]int{}, 0
+	rows, e := s.pool.Query(ctx, `SELECT status, count(*) FROM (
+  SELECT status FROM deploy_jobs WHERE run_id = $1
+  UNION ALL SELECT status FROM agent_actions WHERE run_id = $1 AND kind LIKE 'software\_%'
+    AND NOT EXISTS (SELECT 1 FROM deploy_jobs WHERE run_id = $1)
+) x GROUP BY status`, runID)
 	if e != nil {
 		return &r, counts, e
 	}
@@ -520,6 +546,10 @@ RETURNING id, schedule_name, target_desc, agent_count, triggered_by, started_at`
 			return &r, counts, e
 		}
 		counts[st] = n
+		reported += n
+	}
+	if missing := r.AgentCount - reported; missing > 0 {
+		counts["not_sent"] = missing
 	}
 	return &r, counts, rows.Err()
 }

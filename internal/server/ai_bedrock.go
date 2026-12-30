@@ -378,7 +378,8 @@ func (c *aiClient) bedrock(ctx context.Context, system string, msgs []aiMessage,
 				} `json:"content"`
 			} `json:"message"`
 		} `json:"output"`
-		Usage bedrockUsage `json:"usage"`
+		StopReason string       `json:"stopReason"`
+		Usage      bedrockUsage `json:"usage"`
 	}
 	// The model may be an ARN, whose slashes belong to the one segment.
 	target := bedrockHost(c.region) + "/model/" + awsEscape(c.model)
@@ -390,7 +391,7 @@ func (c *aiClient) bedrock(ctx context.Context, system string, msgs []aiMessage,
 	if streamed != nil {
 		return *streamed, nil
 	}
-	r := aiReply{Usage: out.Usage.total()}
+	r := aiReply{Usage: out.Usage.total(), Cut: anthropicCut(out.StopReason)}
 	var text []string
 	for _, b := range out.Output.Message.Content {
 		if b.ToolUse != nil {
@@ -432,7 +433,9 @@ func foldBedrock() func(p *aiPartial, data []byte) error {
 					} `json:"toolUse"`
 				} `json:"delta"`
 			} `json:"contentBlockDelta"`
-			Stop     *struct{} `json:"messageStop"`
+			Stop *struct {
+				Reason string `json:"stopReason"`
+			} `json:"messageStop"`
 			Metadata *struct {
 				Usage bedrockUsage `json:"usage"`
 			} `json:"metadata"`
@@ -456,7 +459,7 @@ func foldBedrock() func(p *aiPartial, data []byte) error {
 			lastText = ev.Delta.Index
 			p.addText(ev.Delta.Delta.Text)
 		case ev.Stop != nil:
-			p.finished = true
+			p.finished, p.cut = true, anthropicCut(ev.Stop.Reason)
 		case ev.Metadata != nil:
 			// The last event, after the message's end.
 			p.usage = ev.Metadata.Usage.total()
