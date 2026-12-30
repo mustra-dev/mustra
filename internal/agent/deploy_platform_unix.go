@@ -116,7 +116,7 @@ func deployFileVersion(ctx context.Context, path string) (string, error) {
 	return strings.TrimSpace(string(out)), e
 }
 func deployReboot(ctx context.Context) error {
-	return exec.CommandContext(ctx, "/sbin/shutdown", "-r", "+1").Run()
+	return scheduleRestart(ctx, 1, "Restart required by a mustra deployment")
 }
 
 func cleanupDeployUser(cmd *exec.Cmd) {}
