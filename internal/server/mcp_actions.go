@@ -427,6 +427,9 @@ func (s *Server) mcpRequestPackageDeployment(ctx context.Context, raw json.RawMe
 	if pkg.DeployRevision == "" && len(pkg.Commands) == 0 {
 		return mcpToolError(pkg.Name + " has nothing published to run yet"), nil
 	}
+	if !pkg.Enabled {
+		return mcpToolError(disabledPackage(*pkg)), nil
+	}
 	if pkg.DeployRevision == "" && len(pkg.Parameters) > 0 {
 		if _, perr := resolveParameters(pkg.Parameters, args.Parameters); perr != nil {
 			return mcpToolError(perr.Error()), nil
