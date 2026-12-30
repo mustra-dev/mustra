@@ -87,3 +87,18 @@ func TestWindowsCustomExecution(t *testing.T) {
 		t.Fatalf("WQL output: %v %v", rows, err)
 	}
 }
+
+// A script that starts something in the background and exits 0 has worked. What
+// it left behind is ended with it, as before.
+func TestCustomExecutionWithABackgroundChildSucceeds(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	r := executeCustomSensor(context.Background(), proto.CustomSensorDef{Command: "sleep 30 & echo value", TimeoutSeconds: 10})
+	if r.Error != "" || r.ExitCode != 0 || r.Raw == nil || *r.Raw != "value\n" {
+		t.Fatalf("%#v", r)
+	}
+	if r = executeCustomSensor(context.Background(), proto.CustomSensorDef{Command: "sleep 30 & echo value; exit 3", TimeoutSeconds: 10}); r.ExitCode != 3 || r.Error == "" {
+		t.Fatalf("a failing script passed: %#v", r)
+	}
+}

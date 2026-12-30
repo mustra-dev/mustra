@@ -479,8 +479,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		out, err := runWithLockRetry(ctx, stage, report, &res.Attempts, func() (string, error) {
 			c := inEnglish(cmd())
 			c.Env = append(c.Environ(), "DEBIAN_FRONTEND=noninteractive")
-			o, e := c.CombinedOutput()
-			return string(o), e
+			return combinedOutput(c)
 		})
 		buf.WriteString(out)
 		return err

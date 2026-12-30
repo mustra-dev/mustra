@@ -128,8 +128,7 @@ func applyPatchesFreeBSD(ctx context.Context, names []string, report patchProgre
 	}
 	report("installing", "", 1)
 	out, err := runWithLockRetry(ctx, "installing", report, &res.Attempts, func() (string, error) {
-		o, e := exec.CommandContext(ctx, "pkg", append([]string{"upgrade", "-y"}, names...)...).CombinedOutput()
-		return string(o), e
+		return combinedOutput(exec.CommandContext(ctx, "pkg", append([]string{"upgrade", "-y"}, names...)...))
 	})
 	res.Output = out
 	if err != nil {

@@ -212,7 +212,7 @@ try {
 			_ = cmd.Wait()
 			err = fmt.Errorf("configure sensor process scope: %w", scopeErr)
 		} else {
-			err = cmd.Wait()
+			err = ignoreLeftBehind(cmd, cmd.Wait())
 		}
 	}
 	raw := stdout.String()

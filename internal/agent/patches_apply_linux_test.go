@@ -145,3 +145,21 @@ func TestDNFSaysWhenARestartIsNeeded(t *testing.T) {
 		})
 	}
 }
+
+// A maintainer script that starts a daemon without closing its output leaves
+// the daemon holding the pipe apt's output is read from.
+func TestPatchJobDoesNotWaitForADaemonLeftBehind(t *testing.T) {
+	old := softwareWaitDelay
+	softwareWaitDelay = 200 * time.Millisecond
+	t.Cleanup(func() { softwareWaitDelay = old })
+	fakeAptSystem(t, map[string]string{"apt-mark": "", "apt-cache": "",
+		"apt-get": `case "$*" in *update*) ;; *-d*) ;; *) echo "Setting up demo (2) ..."; /bin/sleep 20 & ;; esac`})
+	start := time.Now()
+	res, err := applyLinux(t)
+	if err != nil || !strings.Contains(res.Output, "Setting up demo") {
+		t.Errorf("%v, output %q", err, res.Output)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("the job waited %s for the daemon", took)
+	}
+}
