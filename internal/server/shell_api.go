@@ -90,15 +90,11 @@ func (s *Server) handleOpenShell(w http.ResponseWriter, r *http.Request) {
 	sess := store.ShellSession{
 		ID: idgen.New("sh-"), AgentID: body.AgentID, OpenedBy: who, WorkingDir: "/",
 		OpenedByID: shellPrincipal(r.Context()),
+		Reason:     strings.TrimSpace(body.Reason), GrantID: grantID, ExpiresAt: expires,
 	}
 	if err := s.store.CreateShellSession(r.Context(), sess); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
-	}
-	// Why the session exists and what allowed it, recorded with it: a
-	// transcript that cannot answer "why" is only half an audit trail.
-	if err := s.store.SetSessionAccess(r.Context(), sess.ID, strings.TrimSpace(body.Reason), grantID, expires); err != nil {
-		s.logger.Warn("recording session access failed", "session", sess.ID, "error", err)
 	}
 	s.logger.Info("shell session opened", "session", sess.ID,
 		"agent_id", body.AgentID, "hostname", target.Hostname, "by", who, "grant", grantID)

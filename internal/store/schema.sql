@@ -2219,6 +2219,11 @@ CREATE TABLE IF NOT EXISTS jump_grants (
     requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at   TIMESTAMPTZ
 );
+-- Who asked, beyond a username, as approval_requests has it. requester_id is
+-- the person, also behind an API token; requester_principal the exact account
+-- or token that may use the grant. Empty on grants from before 1.40.0.
+ALTER TABLE jump_grants ADD COLUMN IF NOT EXISTS requester_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE jump_grants ADD COLUMN IF NOT EXISTS requester_principal TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_jump_grants_state ON jump_grants (state, requested_at DESC);
 CREATE INDEX IF NOT EXISTS idx_jump_grants_who ON jump_grants (requested_by, agent_id, state);
 ALTER TABLE shell_sessions ADD COLUMN IF NOT EXISTS reason TEXT NOT NULL DEFAULT '';

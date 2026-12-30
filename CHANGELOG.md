@@ -4,6 +4,14 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Security
+- **Jump Gate: nobody approves their own request through an API token.** Somebody who may both ask for and approve access
+  could approve their own request with a token of theirs, or their token's request themselves. An approval for one token
+  could also be used by another of the same name, and a session whose reason held a character the database cannot store
+  had no time limit. Update the server; requests from before the update keep working by name.
+
 ## 1.39.0 — 2026-12-30
 
 Server 1.39.0 and agents 1.29.0. Update the server first; older agents keep working. No new tables or columns.

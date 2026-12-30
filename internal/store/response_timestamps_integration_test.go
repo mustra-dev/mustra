@@ -115,14 +115,12 @@ func TestListShellSessionsCarriesJumpGateAccess(t *testing.T) {
 	agent := testAgent(t, s)
 
 	gated, plain := idgen.New("sh-"), idgen.New("sh-")
-	for _, id := range []string{gated, plain} {
-		if err := s.CreateShellSession(ctx, ShellSession{ID: id, AgentID: agent, OpenedBy: "ts-user", WorkingDir: "/"}); err != nil {
+	expires := time.Now().Add(-time.Minute).UTC().Truncate(time.Microsecond)
+	for _, sess := range []ShellSession{{ID: gated, Reason: "INC-2041", GrantID: "jg-ts", ExpiresAt: &expires}, {ID: plain}} {
+		sess.AgentID, sess.OpenedBy, sess.WorkingDir = agent, "ts-user", "/"
+		if err := s.CreateShellSession(ctx, sess); err != nil {
 			t.Fatal(err)
 		}
-	}
-	expires := time.Now().Add(-time.Minute).UTC().Truncate(time.Microsecond)
-	if err := s.SetSessionAccess(ctx, gated, "INC-2041", "jg-ts", &expires); err != nil {
-		t.Fatal(err)
 	}
 
 	list, err := s.ListShellSessions(ctx, 1000)
