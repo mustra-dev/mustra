@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1028,7 +1029,7 @@ func (s *Server) handleCancelDeploy(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
-func (s *Server) publishedPlaybookPackage(ctx context.Context, runID string, pkg store.SoftwarePackage, operation string, params map[string]string, target store.AgentRecord, who string) (string, string) {
+func (s *Server) publishedPlaybookPackage(ctx context.Context, runID string, pkg store.SoftwarePackage, operation string, step playbookStep, target store.AgentRecord, who string) (string, string) {
 	revision, e := s.store.GetDeployRevision(ctx, pkg.DeployRevision)
 	if e != nil || revision == nil || !revision.Published || revision.Retired || revision.PackageID != pkg.ID {
 		return "failed", "published revision unavailable"
@@ -1036,7 +1037,7 @@ func (s *Server) publishedPlaybookPackage(ctx context.Context, runID string, pkg
 	if _, e := deploy.SelectVariant(revision.Definition, target.OS, target.Arch, target.Platform, target.PlatformVersion); e != nil {
 		return "skipped", e.Error()
 	}
-	job, e := s.planDeploy(ctx, pkg, *revision, target, deployRequest{Operation: operation, Parameters: params})
+	job, e := s.planDeploy(ctx, pkg, *revision, target, deployRequest{Operation: operation, Parameters: step.Params})
 	if e != nil {
 		return "failed", e.Error()
 	}
@@ -1044,6 +1045,8 @@ func (s *Server) publishedPlaybookPackage(ctx context.Context, runID string, pkg
 	if e = s.persistDeployJob(ctx, job, pkg.Name, who); e != nil {
 		return "failed", e.Error()
 	}
+	limit := step.timeout(publishedStepLimit(job))
+	deadline := time.Now().Add(limit)
 	for {
 		record, e := s.store.GetDeployJob(ctx, job.ID)
 		if e != nil {
@@ -1052,12 +1055,44 @@ func (s *Server) publishedPlaybookPackage(ctx context.Context, runID string, pkg
 		if record != nil && deploy.Terminal(record.Status) {
 			return record.Status, record.Detail
 		}
+		if time.Now().After(deadline) {
+			// Only this step's patience ran out. The endpoint may be in the
+			// middle of the installation, so its job is left alone.
+			detail := "not finished after " + limit.String() + "; the deployment goes on by itself as " + job.ID
+			if record != nil {
+				detail += " (" + strings.TrimSuffix(strings.ReplaceAll(record.Status, "_", " ")+": "+record.Detail, ": ") + ")"
+			}
+			return "timed_out", detail
+		}
 		select {
 		case <-ctx.Done():
 			return "timed_out", "Deployment continues independently; inspect " + job.ID
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// publishedStepLimit is how long a playbook waits for a published package
+// when its step sets no time limit: as for patching, or longer when the
+// package's own steps may take longer.
+func publishedStepLimit(job proto.DeployJob) time.Duration {
+	var seconds func([]proto.DeployStep) int
+	seconds = func(steps []proto.DeployStep) int {
+		total := 0
+		for _, st := range steps {
+			if st.Script != nil {
+				total += cmp.Or(st.Script.TimeoutSeconds, 900) // the agent's default
+			}
+			total += seconds(st.Then) + seconds(st.Else)
+		}
+		return total
+	}
+	total := 0
+	for _, p := range job.Packages {
+		a := p.Variant.Actions[p.Operation]
+		total += seconds(a.Steps) + cmp.Or(a.ValidationSeconds, 600)
+	}
+	return max(defaultPatchStepTimeout, time.Duration(total)*time.Second)
 }
 
 func (s *Server) maintainDeployLogs(ctx context.Context) {

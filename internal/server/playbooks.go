@@ -467,7 +467,7 @@ func (s *Server) stepPackage(ctx context.Context, runID string, step playbookSte
 		if step.RevisionID != "" {
 			pkg.DeployRevision = step.RevisionID
 		}
-		return s.publishedPlaybookPackage(ctx, runID, *pkg, operation, step.Params, target, who)
+		return s.publishedPlaybookPackage(ctx, runID, *pkg, operation, step, target, who)
 	}
 	if !pkg.Enabled {
 		return "failed", disabledPackage(*pkg)

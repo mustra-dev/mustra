@@ -1,8 +1,13 @@
 package server
 
 import (
-	"testing"
+	"context"
+	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/store"
+	"strings"
+	"testing"
+	"time"
 )
 
 // A published package's step ends as its job did, and only "failed" counted
@@ -25,3 +30,38 @@ func TestPlaybookTallyCountsEveryUnfinishedJob(t *testing.T) {
 	}
 }
 
+// A published package's step had no limit: a job waiting for a restart or for
+// an endpoint that went away held the run, and the playbook, for good.
+func TestPlaybookPublishedPackageStepTimesOut(t *testing.T) {
+	f := newLeftOut(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	pkg, _ := f.publishedPackage()
+	run := idgen.New("run-")
+	if err := f.st.CreateDeployRun(ctx, store.PatchJobRun{ID: run, TargetDesc: "test", TriggeredBy: "test"}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.exec(`DELETE FROM deploy_jobs WHERE run_id = $1`, run) })
+	target := store.AgentRecord{AgentID: f.ids[0], Hostname: "h", OS: "linux", Arch: "amd64"}
+	start := time.Now()
+	status, detail := f.s.runPlaybookStep(ctx, run, playbookStep{Kind: "package", PackageID: pkg, TimeoutSeconds: 1}, target, "test")
+	if status != "timed_out" || time.Since(start) > 6*time.Second || !strings.Contains(detail, "1s") {
+		t.Fatalf("after %s: %s %q", time.Since(start), status, detail)
+	}
+}
+
+func TestPublishedStepLimitCoversThePackage(t *testing.T) {
+	step := func(seconds int) proto.DeployStep {
+		return proto.DeployStep{Script: &proto.DeployScript{TimeoutSeconds: seconds}}
+	}
+	job := func(steps ...proto.DeployStep) proto.DeployJob {
+		return proto.DeployJob{Packages: []proto.DeployPackagePlan{{Operation: "install",
+			Variant: proto.DeployVariant{Actions: map[string]proto.DeployAction{"install": {Steps: steps}}}}}}
+	}
+	if got := publishedStepLimit(job(step(0))); got != defaultPatchStepTimeout {
+		t.Errorf("a short package: %s", got)
+	}
+	if got := publishedStepLimit(job(step(7200), step(3600))); got < 3*time.Hour {
+		t.Errorf("two steps of three hours together: %s", got)
+	}
+}
