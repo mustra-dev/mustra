@@ -4,10 +4,10 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.29.0 — 2026-12-30
 
-Update the server first, then agents when it suits you; the item that needs agent 1.23.0 says so. An older agent keeps
-working. The database does not change.
+Server 1.29.0 and agents 1.23.0. Update the server first, then agents when it suits you; the item that needs agent 1.23.0
+says so. An older agent keeps working. The database does not change.
 
 ### Fixed
 - **Adding an identity provider no longer replaces one with the same ID.** The new one is refused, and the page says so. A
