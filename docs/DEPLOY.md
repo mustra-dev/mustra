@@ -119,7 +119,9 @@ Automatic rollback and loops are outside this design.
 Reboot-required exit codes and post-reboot validation have explicit checkpoints.
 The default is to wait for a reboot. An operator can allow a required reboot in
 the deployment request. Validation that requires reboot runs after the endpoint
-reports a different boot time. Expiry bounds waiting work.
+reports a different boot time. Expiry bounds waiting, not work: a job nobody
+started in time expires, and so does one still waiting for a download, a user or
+a reboot. One whose first step has begun runs on to its validation.
 
 ## Progress and retention
 

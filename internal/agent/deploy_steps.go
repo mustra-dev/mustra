@@ -49,7 +49,10 @@ func (r *deployRunner) steps(ctx context.Context, p proto.DeployPackagePlan, a p
 			}
 			// Save before starting a process. Recovery refuses to repeat a step whose
 			// completion was never committed, even if its installer might have exited.
-			r.st.ActiveStep = key
+			if !r.st.Begun && r.expired() { // the download took too long
+				return deployStop{"expired", "Deployment expired before work could begin"}
+			}
+			r.st.ActiveStep, r.st.Begun = key, true
 			if e = r.checkpoint(); e != nil {
 				return e
 			}
