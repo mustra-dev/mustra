@@ -4,6 +4,29 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.33.0 — 2026-12-30
+
+Security release: server 1.33.0 and agents 1.26.0. **Update the server soon if you limit roles to computer groups.** Without
+such roles the first item does not concern you. The database does not change, and an older agent keeps working.
+
+### Security
+- **A role limited to computer groups can no longer act on endpoints outside them** (GHSA-c844-h677-6qwq). The limit is now
+  also checked against what a schedule, playbook, rollout, Enforce policy, certificate or other record applies to already,
+  not only against what a request sets, and before a recovery key, MDM PIN or pushed app credential is shown. A request
+  that names a field twice, or has text after its JSON, is refused with 400: before, the check could read it differently
+  from the operation, which allowed an Enforce policy for the whole fleet.
+- **Secret package parameters are redacted in Windows Installer logs too** (GHSA-7r3q-2pw5-67xr, agent 1.26.0). These logs
+  are UTF-16, in which the secret was not recognised. Logs collected before keep what they hold: change a secret that was
+  passed to a Windows Installer package whose log was collected.
+
+### Changed
+- Starting an Enforce rollout obeys the Enforce action group, as saving a policy does.
+- People with a limited role get "this already applies to … endpoint(s) outside your management rights" where a change went
+  through before. Records that apply only to deleted endpoints can still be changed.
+
+### Fixed
+- **Windows Installer logs are readable.** They had an unprintable character after every letter (agent 1.26.0).
+
 ## 1.32.0 — 2026-12-30
 
 Server 1.32.0; agents stay on 1.25.0. The database does not change.
