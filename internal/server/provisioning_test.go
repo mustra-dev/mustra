@@ -470,6 +470,21 @@ func TestWindowsFirstLogonFitsItsLimit(t *testing.T) {
 	}
 }
 
+// Windows refuses a computer name made of digits only.
+func TestWindowsRefusesANumericComputerName(t *testing.T) {
+	for name, ok := range map[string]bool{"10442": false, "pc-10442": true, "10442a": true} {
+		_, err := buildAnswer(&store.ProvisioningImage{Family: "windows", InstallSource: `\\files\win11`}, &store.ProvisioningMachine{},
+			answerInstance{hostname: name, adminPassword: "x", statusURL: "http://b/s", enrollWindows: "exit 0"})
+		if (err == nil) != ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := buildAnswer(&store.ProvisioningImage{Family: "ubuntu", InstallSource: "http://m/u.iso"}, &store.ProvisioningMachine{},
+		answerInstance{hostname: "10442", adminPassword: "x", statusURL: "http://b/s"}); err != nil {
+		t.Errorf("a Linux hostname of digits: %v", err)
+	}
+}
+
 // The installer picks its mirror questions by protocol, so an https mirror
 // answered under mirror/http is fetched over plain http.
 func TestDebianMirrorKeepsItsProtocol(t *testing.T) {

@@ -455,6 +455,18 @@ type answerInstance struct {
 	preview bool
 }
 
+// checkWindowsComputerName refuses a valid hostname that Windows does not
+// take as a computer name: Setup would stop on it.
+func checkWindowsComputerName(name string) error {
+	if len(name) > 15 {
+		return fmt.Errorf("the Windows computer name %q is longer than 15 characters", name)
+	}
+	if strings.Trim(name, "0123456789") == "" {
+		return fmt.Errorf("the Windows computer name %q has digits only and needs a letter", name)
+	}
+	return nil
+}
+
 // buildAnswer renders a machine's answer file, for an install or a preview.
 func buildAnswer(im *store.ProvisioningImage, m *store.ProvisioningMachine, in answerInstance) ([]byte, error) {
 	vars, err := validateVariables(mergedVariables(im, m))
@@ -477,8 +489,8 @@ func buildAnswer(im *store.ProvisioningImage, m *store.ProvisioningMachine, in a
 		d.Locale, d.LocaleTag = localeTag(locale), localeTag(locale)
 		d.Keyboard = firstNonEmptyString(d.Keyboard, d.LocaleTag)
 		d.Timezone = firstNonEmptyString(d.Timezone, "UTC")
-		if len(in.hostname) > 15 {
-			return nil, fmt.Errorf("the Windows computer name %q is longer than 15 characters", in.hostname)
+		if err := checkWindowsComputerName(in.hostname); err != nil {
+			return nil, err
 		}
 		if in.adminPassword == "" {
 			return nil, errors.New("a Windows install needs an administrator password (on the machine or the image)")
