@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -162,4 +163,61 @@ func (s *Server) rolloutReach(ctx context.Context, ro store.RingRollout) ([]stri
 	}
 	kept, _, err := s.narrowTargets(pctx, "patches", agentIDsOf(filterToAgents(agents, p.TargetAgents)))
 	return append(ids, kept...), err
+}
+
+func (s *Server) scheduleReach(ctx context.Context, id string) ([]string, error) {
+	act, err := s.store.GetScheduledAction(ctx, id)
+	if err != nil || act == nil {
+		return nil, err
+	}
+	agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	if err != nil {
+		return nil, err
+	}
+	if len(act.AgentIDs)+len(act.GroupIDs) > 0 {
+		// A deleted group has no members and still counts as picked.
+		picked, err := s.groupMembers(ctx, act.GroupIDs)
+		if err != nil {
+			return nil, err
+		}
+		picked = append(picked, act.AgentIDs...)
+		if len(picked) == 0 {
+			return nil, nil
+		}
+		agents = filterToAgents(agents, picked)
+	}
+	var ids []string
+	for _, a := range agents {
+		if (act.TargetOS == "" || a.OS == act.TargetOS) && (act.TargetSite == "" || a.Site == act.TargetSite) && (act.TargetAgent == "" || a.AgentID == act.TargetAgent) {
+			ids = append(ids, a.AgentID)
+		}
+	}
+	return ids, nil
+}
+
+// playbookReach is what a playbook runs on unattended. One that only people
+// run is checked when somebody runs it.
+func (s *Server) playbookReach(ctx context.Context, id string) ([]string, error) {
+	pb, err := s.store.GetPlaybook(ctx, id)
+	if err != nil || pb == nil {
+		return nil, err
+	}
+	if pb.ScheduleKind == "" || pb.ScheduleKind == "none" {
+		triggers, err := s.store.ListPlaybookTriggers(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(triggers, func(t store.PlaybookTrigger) bool { return t.PlaybookID == id }) {
+			return nil, nil
+		}
+	}
+	return s.playbookReachIDs(ctx, pb.GroupID, pb.OS, pb.GroupDeleted)
+}
+
+func (s *Server) triggerReach(ctx context.Context, id string) ([]string, error) {
+	t, err := s.store.GetPlaybookTrigger(ctx, id)
+	if err != nil || t == nil {
+		return nil, err
+	}
+	return s.playbookReach(ctx, t.PlaybookID)
 }

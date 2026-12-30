@@ -162,8 +162,9 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// Saving one is checked against what it targets now; no approval
 		// is asked for (nothing runs yet), and the unattended runs apply
 		// the module's action group when they fire.
-		"POST /api/schedules":             {Module: "deploy", Resolve: definition(resolveScheduledActionBody)},
-		"PUT /api/schedules/{id}":         {Module: "deploy", Resolve: definition(resolveScheduledActionBody)},
+		"POST /api/schedules":             {Module: "deploy", Resolve: definition(edit(resolveScheduledActionBody, (*Server).scheduleReach))},
+		"PUT /api/schedules/{id}":         {Module: "deploy", Resolve: definition(edit(resolveScheduledActionBody, (*Server).scheduleReach))},
+		"DELETE /api/schedules/{id}":      {Resolve: over("id", (*Server).scheduleReach)},
 		"POST /api/patches/schedules":     {Module: "patches", Resolve: definition(bodyAgentsOrFleet([]string{"target_agents", "target_agent"}, nil, false))},
 		"PUT /api/patches/schedules/{id}": {Module: "patches", Resolve: definition(resolvePatchScheduleEdit)},
 		// A repository list assignment points endpoints at the package
@@ -227,10 +228,12 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// A playbook with a schedule, or with triggers, runs unattended on
 		// its targets, and so does a trigger's playbook; the runs act as
 		// their authors when they fire (playbook_authz.go).
-		"POST /api/playbooks":             {Module: "playbooks", Resolve: definition(resolvePlaybookSave)},
-		"PUT /api/playbooks/{id}":         {Module: "playbooks", Resolve: definition(resolvePlaybookSave)},
-		"POST /api/playbook-triggers":     {Module: "playbooks", Resolve: definition(resolvePlaybookTriggerSave)},
-		"PUT /api/playbook-triggers/{id}": {Module: "playbooks", Resolve: definition(resolvePlaybookTriggerSave)},
+		"POST /api/playbooks":                {Module: "playbooks", Resolve: definition(edit(resolvePlaybookSave, (*Server).playbookReach))},
+		"PUT /api/playbooks/{id}":            {Module: "playbooks", Resolve: definition(edit(resolvePlaybookSave, (*Server).playbookReach))},
+		"DELETE /api/playbooks/{id}":         {Resolve: over("id", (*Server).playbookReach)},
+		"POST /api/playbook-triggers":        {Module: "playbooks", Resolve: definition(resolvePlaybookTriggerSave)},
+		"PUT /api/playbook-triggers/{id}":    {Module: "playbooks", Resolve: definition(edit(resolvePlaybookTriggerSave, (*Server).triggerReach))},
+		"DELETE /api/playbook-triggers/{id}": {Resolve: over("id", (*Server).triggerReach)},
 
 		// A survey names its endpoints explicitly (never a group, so a
 		// deleted group cannot widen it) and runs on them unattended.
