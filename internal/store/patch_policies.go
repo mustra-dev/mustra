@@ -222,7 +222,7 @@ func (s *Store) SetAgentActionProgress(ctx context.Context, agentID, id, status,
 	// is attributed to its sender, and must not touch another agent's action.
 	_, err := s.pool.Exec(ctx, `UPDATE agent_actions SET status = $2, detail = $3,
 	started_at = CASE WHEN status = 'waiting' AND $2 <> 'waiting' THEN now() ELSE started_at END
-WHERE id = $1 AND finished_at IS NULL AND ($4 = '' OR agent_id = $4)`, id, status, detail, agentID)
+WHERE id = $1 AND finished_at IS NULL AND ($4 = '' OR agent_id = $4)`, id, status, storableText(detail), agentID)
 	if err != nil {
 		return fmt.Errorf("set agent action progress: %w", err)
 	}

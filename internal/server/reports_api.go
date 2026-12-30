@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -20,9 +21,12 @@ import (
 
 // listReportsResponse is what GET /api/reports answers.
 type listReportsResponse struct {
-	Reports []store.Report      `json:"reports"`
-	Runs    []store.ReportRun   `json:"runs"`
-	Sources []map[string]string `json:"sources"`
+	Reports []store.Report `json:"reports"`
+	// The newest 200 renderings, of all reports.
+	Runs []store.ReportRun `json:"runs"`
+	// How many are kept, listed or not.
+	RunsTotal int                 `json:"runs_total"`
+	Sources   []map[string]string `json:"sources"`
 }
 
 func (s *Server) handleListReports(w http.ResponseWriter, r *http.Request) {
@@ -31,13 +35,18 @@ func (s *Server) handleListReports(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	runs, err := s.store.ListReportRuns(r.Context(), "", 30)
+	runs, err := s.store.ListReportRuns(r.Context(), "", 200)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	total, err := s.store.CountReportRuns(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	writeJSONResponse(w, listReportsResponse{
-		Reports: reports, Runs: runs, Sources: reportSourceCatalog,
+		Reports: reports, Runs: runs, RunsTotal: total, Sources: reportSourceCatalog,
 	})
 }
 
@@ -336,13 +345,30 @@ func (s *Server) handleRunReport(w http.ResponseWriter, r *http.Request) {
 		rep.Destination = ""
 	}
 	who := auth.CurrentUser(r.Context()).Username
-	run, err := s.runReport(r.Context(), *rep, who, !deliver)
+	ctx := r.Context()
+	if deliver {
+		// Once it is sent it has to be on record, also when the page that
+		// asked for it was closed meanwhile.
+		ctx = context.WithoutCancel(ctx)
+	}
+	run, err := s.runReport(ctx, *rep, who, !deliver)
+	if deliver {
+		errText := ""
+		if err != nil {
+			errText = err.Error()
+		} else {
+			errText = run.Error
+		}
+		if err := s.store.SetReportRan(ctx, rep.ID, time.Now(), errText); err != nil {
+			s.logger.Warn("reports: could not record the run", "report", rep.Name, "error", err)
+		}
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if deliver {
-		s.audit(r.Context(), auditEvent{
+		s.audit(ctx, auditEvent{
 			Action: "report.deliver", Actor: who, Target: rep.Name, Severity: "notice",
 			Detail: map[string]any{"destination": rep.Destination, "target": rep.Target,
 				"delivered": run.Delivered, "rows": run.RowCount},

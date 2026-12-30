@@ -99,7 +99,7 @@ func (s *Store) DeleteManagedCert(ctx context.Context, id string) error {
 func (s *Store) SetManagedCertState(ctx context.Context, id, state, detail string, renewed bool, expires *time.Time) error {
 	_, err := s.pool.Exec(ctx, `UPDATE managed_certs SET state = $2, last_detail = $3, last_attempt_at = now(),
   last_renewed_at = CASE WHEN $4 THEN now() ELSE last_renewed_at END,
-  expires_at = coalesce($5, expires_at), updated_at = now() WHERE id = $1`, id, state, detail, renewed, expires)
+  expires_at = coalesce($5, expires_at), updated_at = now() WHERE id = $1`, id, state, storableText(detail), renewed, expires)
 	return err
 }
 

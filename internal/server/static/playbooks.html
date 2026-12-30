@@ -351,6 +351,8 @@
 <script>
 let playbooks = [];
 let runs = [];
+let runsTotal = 0;
+let loadFailed = ""; // why the lists are empty, when it is not that there is nothing
 let groups = [];
 let packages = [];
 let messages = [];
@@ -417,7 +419,9 @@ async function load() {
     const d = await pbResp.json();
     playbooks = d.playbooks || [];
     runs = d.runs || [];
+    runsTotal = d.runs_total || 0;
   }
+  loadFailed = pbResp.ok ? "" : "could not load: " + (await pbResp.text()).trim();
   if (gResp.ok) groups = (await gResp.json()).groups || [];
   if (swResp.ok) packages = (await swResp.json()).packages || [];
   if (eunResp.ok) messages = (await eunResp.json()).messages || [];
@@ -452,7 +456,7 @@ function renderPlaybooks() {
   const body = document.getElementById("pb-body");
   document.getElementById("pb-status").textContent = playbooks.length ? `${playbooks.length} playbook(s)` : "";
   if (playbooks.length === 0) {
-    body.innerHTML = `<tr><td class="empty" colspan="7">Nothing yet — write one below, or load the example.</td></tr>`;
+    body.innerHTML = `<tr><td class="empty" colspan="7">${escapeHtml(loadFailed || "Nothing yet — write one below, or load the example.")}</td></tr>`;
     return;
   }
   body.innerHTML = playbooks.map(p => {
@@ -482,9 +486,9 @@ function renderPlaybooks() {
 
 function renderRuns() {
   const body = document.getElementById("runs-body");
-  document.getElementById("runs-status").textContent = runs.length ? `${runs.length} run(s)` : "";
+  document.getElementById("runs-status").textContent = listedOf(runs.length, runsTotal, "run", "runs");
   if (runs.length === 0) {
-    body.innerHTML = `<tr><td class="empty" colspan="8">no runs yet</td></tr>`;
+    body.innerHTML = `<tr><td class="empty" colspan="8">${escapeHtml(loadFailed || "no runs yet")}</td></tr>`;
     return;
   }
   body.innerHTML = runs.map(r => `
@@ -773,6 +777,7 @@ function renderSteps() {
   const host = document.getElementById("f-steps");
   if (draft.length === 0) {
     host.innerHTML = `<div class="empty">No steps yet — add one, or load the example.</div>`;
+    renderFlow();
     return;
   }
   host.innerHTML = draft.map((s, i) => `
@@ -893,8 +898,8 @@ async function savePlaybook() {
     });
     const text = await resp.text();
     if (!resp.ok) { status.textContent = text.trim(); return; }
-    status.textContent = "saved";
     resetEditor();
+    showToast("Playbook saved", "ok");
     await load();
   } catch (e) {
     status.textContent = "failed: " + e.message;
@@ -912,6 +917,8 @@ async function runNow(id, btn) {
     const text = await resp.text();
     if (!resp.ok) { alert(text.trim()); return; }
     const d = JSON.parse(text);
+    // Parked for a second person: there is no run to show yet.
+    if (d.approval_required) { showToast(d.message || "Sent for approval", "info"); return; }
     await load();
     showRun(d.run_id);
   } catch (e) {
@@ -1072,7 +1079,7 @@ async function loadApprovals() {
   const d = await r.json();
   const list = d.pauses || [];
   const pending = list.filter(p => p.state === "pending");
-  document.getElementById("ap-status").textContent = `${pending.length} waiting · ${list.length} in the last 200`;
+  document.getElementById("ap-status").textContent = `${pending.length} waiting · ${list.length} listed`;
   document.getElementById("ap-body").innerHTML = list.length ? list.map(p => `<tr>
     <td><b>${escapeHtml(p.run_name || p.run_id)}</b></td>
     <td>${escapeHtml(p.step_name)}<div class="hint u-ws-normal u-maxw-320">${escapeHtml(p.reason)}</div></td>

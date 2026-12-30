@@ -22,8 +22,11 @@ import (
 
 // listPlaybooksResponse is what GET /api/playbooks answers.
 type listPlaybooksResponse struct {
-	Playbooks []store.Playbook    `json:"playbooks"`
-	Runs      []store.PlaybookRun `json:"runs"`
+	Playbooks []store.Playbook `json:"playbooks"`
+	// The newest 100 runs.
+	Runs []store.PlaybookRun `json:"runs"`
+	// How many runs are recorded, listed or not.
+	RunsTotal int `json:"runs_total"`
 }
 
 func (s *Server) handleListPlaybooks(w http.ResponseWriter, r *http.Request) {
@@ -32,12 +35,17 @@ func (s *Server) handleListPlaybooks(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	runs, err := s.store.ListPlaybookRuns(r.Context(), 25)
+	runs, err := s.store.ListPlaybookRuns(r.Context(), 100)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, listPlaybooksResponse{Playbooks: playbooks, Runs: runs})
+	total, err := s.store.CountPlaybookRuns(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSONResponse(w, listPlaybooksResponse{Playbooks: playbooks, Runs: runs, RunsTotal: total})
 }
 
 // playbookResponse is what GET /api/playbooks/{id}, POST /api/playbooks

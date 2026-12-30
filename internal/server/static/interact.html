@@ -971,8 +971,8 @@ function renderSaved(q) {
 async function loadHistory() {
   const resp = await fetch("/api/interact/history");
   if (!resp.ok) return;
-  const history = (await resp.json()).history || [];
-  document.getElementById("hist-status").textContent = history.length ? `${history.length} quer${history.length === 1 ? "y" : "ies"}` : "";
+  const data = await resp.json(), history = data.history || [], total = data.total || 0;
+  document.getElementById("hist-status").textContent = listedOf(history.length, total, "query", "queries");
   const body = document.getElementById("hist-body");
   body.innerHTML = history.length === 0
     ? '<tr><td class="empty" colspan="5">no queries run yet</td></tr>'
@@ -993,7 +993,7 @@ async function loadHistory() {
     window.location.hash = "builder?q=" + encodeURIComponent(b.dataset.hbuild);
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "question-history" });
-  if (dt) dt.refresh();
+  if (dt) dt.refresh(total > history.length);
 }
 </script>
 </body>

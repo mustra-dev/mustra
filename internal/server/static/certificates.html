@@ -1045,7 +1045,8 @@ async function loadManaged() {
   body.querySelectorAll("[data-mc-edit]").forEach(b => b.addEventListener("click", () => mcOpenForm(managed.find(x => x.id === b.dataset.mcEdit))));
   body.querySelectorAll("[data-mc-del]").forEach(b => b.addEventListener("click", async () => {
     if (!confirm("Stop managing this certificate? Nothing changes on the endpoint, and its history stays in the inventory.")) return;
-    await fetch(`/api/certificates/managed/${encodeURIComponent(b.dataset.mcDel)}`, { method: "DELETE" });
+    const r = await fetch(`/api/certificates/managed/${encodeURIComponent(b.dataset.mcDel)}`, { method: "DELETE" });
+    if (!r.ok) showToast("Still managed: " + (await r.text()).trim(), "error");
     loadManaged();
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "cert-renewals" });

@@ -306,7 +306,7 @@ WHERE run_id = $1 AND step_index = $2 AND state = 'pending'`
 }
 
 func (s *Store) ListPlaybookPauses(ctx context.Context, state string) ([]PlaybookPause, error) {
-	return s.listPauses(ctx, `WHERE $1 = '' OR z.state = $1 ORDER BY z.created_at DESC LIMIT 200`, state)
+	return s.listPauses(ctx, `WHERE $1 = '' OR z.state = $1 ORDER BY z.state = 'pending' DESC, z.created_at DESC LIMIT 200`, state)
 }
 
 func (s *Store) listPauses(ctx context.Context, where string, args ...any) ([]PlaybookPause, error) {

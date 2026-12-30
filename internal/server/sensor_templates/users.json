@@ -1,9 +1,9 @@
 {
-  "notes": "Native session listing as text; Windows quser reports an error when no users are logged on on some systems.",
+  "notes": "Native session listing as text. Windows lists the sessions with quser, which reports an error when nobody is signed in on some systems; an edition without quser lists who has a desktop open.",
   "commands": {
-    "linux": "# Standalone example: Native session listing as text; Windows quser reports an error when no users are logged on on some systems.\nwho\n",
-    "darwin": "# Standalone example: Native session listing as text; Windows quser reports an error when no users are logged on on some systems.\nwho\n",
-    "windows": "# Standalone example: Native session listing as text; Windows quser reports an error when no users are logged on on some systems.\n$ErrorActionPreference = \"Stop\"\nquser\nif ($LASTEXITCODE -ne 0) { throw \"quser failed with exit code $LASTEXITCODE\" }\n"
+    "linux": "# Standalone example: Native session listing as text. Windows lists the sessions with quser, which reports an error when nobody is signed in on some systems; an edition without quser lists who has a desktop open.\nwho\n",
+    "darwin": "# Standalone example: Native session listing as text. Windows lists the sessions with quser, which reports an error when nobody is signed in on some systems; an edition without quser lists who has a desktop open.\nwho\n",
+    "windows": "# Standalone example: Native session listing as text. Windows lists the sessions with quser, which reports an error when nobody is signed in on some systems; an edition without quser lists who has a desktop open.\n$ErrorActionPreference = \"Stop\"\nif (Get-Command quser -ErrorAction SilentlyContinue) {\n  quser\n  if ($LASTEXITCODE -ne 0) { throw \"quser failed with exit code $LASTEXITCODE\" }\n} else {\n  Get-CimInstance Win32_Process -Filter \"Name = 'explorer.exe'\" | ForEach-Object {\n    $owner = Invoke-CimMethod -InputObject $_ -MethodName GetOwner\n    if ($owner.User) { \"$($owner.Domain)\\$($owner.User) session $($_.SessionId)\" }\n  } | Sort-Object -Unique\n}\n"
   },
   "interval_seconds": 900,
   "timeout_seconds": 30,

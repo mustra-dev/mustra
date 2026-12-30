@@ -497,7 +497,10 @@ func (s *Server) handleDeleteSavedQuestion(w http.ResponseWriter, r *http.Reques
 
 // questionHistoryResponse is what GET /api/interact/history answers.
 type questionHistoryResponse struct {
+	// The newest 200.
 	History []store.QuestionHistory `json:"history"`
+	// How many are recorded, listed or not.
+	Total int `json:"total"`
 }
 
 func (s *Server) handleQuestionHistory(w http.ResponseWriter, r *http.Request) {
@@ -506,10 +509,15 @@ func (s *Server) handleQuestionHistory(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	total, err := s.store.CountQuestionHistory(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if history == nil {
 		history = []store.QuestionHistory{}
 	}
-	writeJSONResponse(w, questionHistoryResponse{History: history})
+	writeJSONResponse(w, questionHistoryResponse{History: history, Total: total})
 }
 
 // Record view keeps values from one collected row together; it never joins two

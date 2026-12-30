@@ -324,7 +324,7 @@ WHERE run_id = $1 AND kind LIKE 'software\_%'`, runID)
 func (s *Store) FinishAgentAction(ctx context.Context, agentID, id, status, detail string) error {
 	const q = `UPDATE agent_actions SET status = $2, detail = $3, finished_at = now()
 WHERE id = $1 AND ($4 = '' OR agent_id = $4)`
-	if _, err := s.pool.Exec(ctx, q, id, status, detail, agentID); err != nil {
+	if _, err := s.pool.Exec(ctx, q, id, status, storableText(detail), agentID); err != nil {
 		return fmt.Errorf("finish agent action: %w", err)
 	}
 	return nil
@@ -337,7 +337,7 @@ WHERE id = $1 AND ($4 = '' OR agent_id = $4)`
 func (s *Store) VerifyPendingRestart(ctx context.Context, agentID, id, status, note string) (bool, error) {
 	const q = `UPDATE agent_actions SET status = $3, detail = $4 || E'\n\n' || detail, finished_at = now()
 WHERE id = $1 AND agent_id = $2 AND status = 'pending_restart'`
-	tag, err := s.pool.Exec(ctx, q, id, agentID, status, note)
+	tag, err := s.pool.Exec(ctx, q, id, agentID, status, storableText(note))
 	if err != nil {
 		return false, fmt.Errorf("verify pending restart: %w", err)
 	}

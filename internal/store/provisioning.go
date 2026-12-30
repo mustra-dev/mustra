@@ -133,6 +133,37 @@ RETURNING ` + provisioningImageColumns
 	return out, nil
 }
 
+// SetProvisioningImageFile puts an uploaded file in one role of an image and
+// returns the image and the ID of the file it replaces, or a nil image when
+// the image is gone or is of another family now. Only that role is written:
+// the upload took minutes, in which the image may have been edited or another
+// of its files uploaded.
+func (s *Store) SetProvisioningImageFile(ctx context.Context, id, family, role string, a ProvisioningAsset) (*ProvisioningImage, string, error) {
+	raw, err := json.Marshal(map[string]ProvisioningAsset{role: a})
+	if err != nil {
+		return nil, "", err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var old string
+	err = tx.QueryRow(ctx, `SELECT coalesce(assets->$3->>'file_id', '') FROM provisioning_images WHERE id = $1 AND family = $2 FOR UPDATE`, id, family, role).Scan(&old)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("set provisioning image file: %w", err)
+	}
+	im, err := scanProvisioningImage(tx.QueryRow(ctx, `UPDATE provisioning_images SET assets = assets || $2::jsonb, updated_at = now()
+WHERE id = $1 RETURNING `+provisioningImageColumns, id, raw))
+	if err != nil {
+		return nil, "", fmt.Errorf("set provisioning image file: %w", err)
+	}
+	return im, old, tx.Commit(ctx)
+}
+
 // DeleteProvisioningImage removes an image and returns it, or nil when
 // there was none. Machines assigned to it keep the id and boot their own
 // disk until they are given another.
@@ -414,6 +445,11 @@ func (s *Store) ListProvisioningInstalls(ctx context.Context, limit int) ([]Prov
 		out = append(out, *in)
 	}
 	return out, rows.Err()
+}
+
+// CountProvisioningInstalls counts every install on record.
+func (s *Store) CountProvisioningInstalls(ctx context.Context) (int, error) {
+	return s.countRows(ctx, "provisioning_installs")
 }
 
 // ReimagesToSettle returns the reimages whose new endpoint has enrolled and

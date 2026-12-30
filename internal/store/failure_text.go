@@ -8,9 +8,16 @@ import "strings"
 // failure that cannot be recorded is worse than one with a character missing:
 // what failed goes on looking healthy.
 func failureText(s string, n int) string {
-	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
+	s = storableText(s)
 	if len(s) > n {
 		s = strings.ToValidUTF8(s[:n], "")
 	}
 	return s
+}
+
+// storableText is output as a text column can take it. What a command printed
+// can hold a NUL (/proc/1/cmdline does), and an outcome refused for that leaves
+// what it belongs to looking as if it never ended.
+func storableText(s string) string {
+	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
 }

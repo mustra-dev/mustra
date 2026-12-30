@@ -333,12 +333,23 @@ func (s *Server) revokeCloudflareOrigin(ctx context.Context, c store.CertIssuanc
 	if err != nil {
 		return "", err
 	}
-	var list []struct {
+	type originCert struct {
 		ID          string `json:"id"`
 		Certificate string `json:"certificate"`
 	}
-	if err := cfCall(ctx, token, "GET", "/certificates?zone_id="+zone, nil, &list); err != nil {
-		return "", fmt.Errorf("listing the zone's origin certificates: %w", err)
+	// Cloudflare answers in pages. An empty one is past the end, and so is one
+	// that begins like the page before it.
+	var list []originCert
+	for page, first := 1, ""; page <= 200; page++ {
+		var part []originCert
+		if err := cfCall(ctx, token, "GET", fmt.Sprintf("/certificates?zone_id=%s&per_page=50&page=%d", zone, page), nil, &part); err != nil {
+			return "", fmt.Errorf("listing the zone's origin certificates: %w", err)
+		}
+		if len(part) == 0 || part[0].ID == first {
+			break
+		}
+		first = part[0].ID
+		list = append(list, part...)
 	}
 	for _, oc := range list {
 		block, _ := pem.Decode([]byte(oc.Certificate))

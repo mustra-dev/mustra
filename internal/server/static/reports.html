@@ -179,6 +179,8 @@
 <script>
 let reports = [];
 let runs = [];
+let runsTotal = 0;
+let loadFailed = ""; // why the lists are empty, when it is not that there is nothing
 let sources = [];
 let questions = [];
 let editing = null;
@@ -270,8 +272,10 @@ async function load() {
     const d = await rResp.json();
     reports = d.reports || [];
     runs = d.runs || [];
+    runsTotal = d.runs_total || 0;
     sources = d.sources || [];
   }
+  loadFailed = rResp.ok ? "" : "could not load: " + (await rResp.text()).trim();
   if (qResp.ok) questions = (await qResp.json()).questions || [];
   renderReports();
   renderRuns();
@@ -301,7 +305,7 @@ function renderReports() {
   const body = document.getElementById("rp-body");
   document.getElementById("rp-status").textContent = reports.length ? `${reports.length} report(s)` : "";
   if (reports.length === 0) {
-    body.innerHTML = `<tr><td class="empty" colspan="7">Nothing yet — write one below, or load the example.</td></tr>`;
+    body.innerHTML = `<tr><td class="empty" colspan="7">${escapeHtml(loadFailed || "Nothing yet — write one below, or load the example.")}</td></tr>`;
     return;
   }
   body.innerHTML = reports.map(r => `
@@ -328,9 +332,9 @@ function renderReports() {
 
 function renderRuns() {
   const body = document.getElementById("runs-body");
-  document.getElementById("runs-status").textContent = runs.length ? `${runs.length} kept` : "";
+  document.getElementById("runs-status").textContent = listedOf(runs.length, runsTotal, "rendering", "renderings");
   if (runs.length === 0) {
-    body.innerHTML = `<tr><td class="empty" colspan="7">nothing rendered yet</td></tr>`;
+    body.innerHTML = `<tr><td class="empty" colspan="7">${escapeHtml(loadFailed || "nothing rendered yet")}</td></tr>`;
     return;
   }
   body.innerHTML = runs.map(r => `
@@ -572,10 +576,10 @@ async function saveReport(sendNow) {
     });
     const text = await resp.text();
     if (!resp.ok) { status.textContent = text.trim(); return; }
-    status.textContent = "saved";
     let saved = null;
     try { saved = JSON.parse(text); saved = saved.report || saved; } catch (e) {}
     resetEditor();
+    showToast("Report saved", "ok");
     await load();
     if (sendNow && saved && saved.id) {
       const btn = document.querySelector(`[data-send="${CSS.escape(saved.id)}"]`) || document.getElementById("f-save-send");

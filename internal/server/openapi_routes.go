@@ -307,7 +307,7 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/certificates/managed":                        {Resp: listManagedCertsResponse{}, Errors: []int{500}},
 	"POST /api/certificates/managed":                       {Body: store.ManagedCert{}, Query: []queryParam{flag("issue", "also issue the certificate now")}, Resp: store.ManagedCert{}, Errors: []int{400, 404, 409, 500}},
 	"PUT /api/certificates/managed/{id}":                   {Body: store.ManagedCert{}, Query: []queryParam{flag("issue", "also issue the certificate now")}, Resp: store.ManagedCert{}, Errors: []int{400, 404, 409, 500}},
-	"DELETE /api/certificates/managed/{id}":                {Status: 204, Errors: []int{500}},
+	"DELETE /api/certificates/managed/{id}":                {Status: 204, Errors: []int{404, 500}},
 	"POST /api/certificates/managed/{id}/renew":            {NoBody: true, Resp: store.ManagedCert{}, Errors: []int{422}},
 	"POST /api/certificates/managed/{id}/upload":           {Body: uploadBody{}, Resp: store.ManagedCert{}, Errors: []int{400, 404, 409, 422}},
 	"GET /api/certificates/trust":                          {Resp: listTrustRootsResponse{}, Errors: []int{500}},
