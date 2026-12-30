@@ -65,3 +65,26 @@ func TestPublishedStepLimitCoversThePackage(t *testing.T) {
 		t.Errorf("two steps of three hours together: %s", got)
 	}
 }
+
+// A playbook sent a package's command to endpoints outside the package's
+// computer groups; a deployment never does.
+func TestPlaybookPackageKeepsToItsGroups(t *testing.T) {
+	f := newLeftOut(t)
+	ctx := context.Background()
+	id := f.commandPackage()
+	pkg, err := f.st.GetSoftwarePackage(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := store.AgentRecord{AgentID: f.ids[0], Hostname: "h", OS: "linux", Arch: "amd64"}
+	for name, groups := range map[string][]string{"another group": {f.group}, "a deleted group": {"cgrp-gone"}} {
+		pkg.GroupIDs = groups
+		if _, err := f.st.UpsertSoftwarePackage(ctx, *pkg); err != nil {
+			t.Fatal(err)
+		}
+		status, detail := f.s.runPlaybookStep(ctx, idgen.New("run-"), playbookStep{Kind: "package", PackageID: id}, target, "test")
+		if status != "skipped" || !strings.Contains(detail, "computer groups") {
+			t.Errorf("%s: %s %q", name, status, detail)
+		}
+	}
+}

@@ -479,6 +479,13 @@ func (s *Server) stepPackage(ctx context.Context, runID string, step playbookSte
 		// that would halt a mixed-platform playbook on its first step.
 		return "skipped", fmt.Sprintf("%s has no %s command for %s", pkg.Name, operation, target.OS)
 	}
+	scope, err := s.agentsInGroups(ctx, pkg.GroupIDs)
+	if err != nil {
+		return "failed", "the package's computer groups could not be read: " + err.Error()
+	}
+	if scope != nil && !scope[target.AgentID] {
+		return "skipped", "outside " + pkg.Name + "'s computer groups"
+	}
 	// The same gates a deployment has. Like there, a package can be removed
 	// from a full disk.
 	if ok, why := meetsRequirements(*pkg, target); !ok {
