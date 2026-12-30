@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -239,15 +240,30 @@ func unescapeMount(s string) string {
 	return b.String()
 }
 
+// statfs is replaced in tests.
+var statfs = unix.Statfs
+
+// statfsWaiting holds the mounts whose statfs has not returned yet.
+var statfsWaiting sync.Map
+
+// statfsTimeout reads a filesystem's size, giving up after d. The call itself
+// cannot be ended: on an NFS mount whose server is gone it stays, and holds a
+// thread, until the server is back. So a mount that still owes an answer is not
+// asked again; one more thread for every reading ended the agent after a day or
+// two, at Go's limit of 10,000.
 func statfsTimeout(ctx context.Context, path string, d time.Duration) (unix.Statfs_t, bool) {
 	type res struct {
 		st unix.Statfs_t
 		ok bool
 	}
+	if _, waiting := statfsWaiting.LoadOrStore(path, true); waiting {
+		return unix.Statfs_t{}, false
+	}
 	ch := make(chan res, 1)
 	go func() {
+		defer statfsWaiting.Delete(path)
 		var st unix.Statfs_t
-		err := unix.Statfs(path, &st)
+		err := statfs(path, &st)
 		ch <- res{st, err == nil}
 	}()
 	select {
