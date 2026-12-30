@@ -70,25 +70,9 @@ func runSoftwareCommandIn(ctx context.Context, command string, timeoutSeconds in
 		// path, or a script that changes directory itself.
 		cmd.Env = append(cmd.Env, "MUSTRA_PACKAGE_DIR="+workDir)
 	}
-	// The whole process tree goes on timeout, and the output pipes are
-	// closed shortly after the shell exits or is killed, so a backgrounded
-	// child holding stdout cannot stretch the call past its budget.
-	cmd.WaitDelay = softwareWaitDelay
-	afterStart, release, err := configureSoftwareProcess(cmd)
-	if err != nil {
-		return "", err
-	}
-	defer release()
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
-	if err = cmd.Start(); err == nil {
-		if scopeErr := afterStart(); scopeErr != nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			return consoleText(out.Bytes()), fmt.Errorf("configure package process: %w", scopeErr)
-		}
-		err = cmd.Wait()
-	}
+	err := runProcessTree(cmd)
 	// A killed process only reports a generic non-zero exit, so say plainly
 	// that the budget ran out rather than leaving an unexplained failure.
 	// The server recognizes this wording (softwareTimeoutPrefix) and records
@@ -97,12 +81,35 @@ func runSoftwareCommandIn(ctx context.Context, command string, timeoutSeconds in
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return consoleText(out.Bytes()), fmt.Errorf("command exceeded its %s timeout", budget)
 	}
+	return consoleText(out.Bytes()), err
+}
+
+// runProcessTree runs cmd to its end. The whole process tree goes when its
+// context ends, and the output pipes are closed shortly after the shell exits
+// or is killed, so a backgrounded child holding stdout cannot stretch the call
+// past its budget.
+func runProcessTree(cmd *exec.Cmd) error {
+	cmd.WaitDelay = softwareWaitDelay
+	afterStart, release, err := configureSoftwareProcess(cmd)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	if err := afterStart(); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return fmt.Errorf("configure command process: %w", err)
+	}
+	err = cmd.Wait()
 	// The command itself finished cleanly; only something it left running
 	// in the background kept the output open past WaitDelay.
 	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
 		err = nil
 	}
-	return consoleText(out.Bytes()), err
+	return err
 }
 
 // softwareWaitDelay bounds how long the agent keeps reading output after the
