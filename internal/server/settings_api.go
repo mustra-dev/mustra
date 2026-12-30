@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -228,6 +229,26 @@ type updateSettingsRequest struct {
 	LocalMFARequired *bool `json:"local_mfa_required"`
 }
 
+// checkAgentSettings checks how the agents connect and are judged online.
+// natsURL is the address in use: the form resends it with every save, and one
+// stored before today's rules must not block the other fields.
+func checkAgentSettings(req updateSettingsRequest, natsURL string) error {
+	if v := req.StaleAfterSeconds; v != nil && *v < 5 {
+		return errors.New("stale_after_seconds must be >= 5")
+	}
+	if v := req.OfflineExpirySeconds; v != nil && *v < 60 {
+		return errors.New("offline_expiry_seconds must be >= 60")
+	}
+	lowest, highest := int(bnats.MinStreamRetention.Hours()), int(bnats.MaxStreamRetention.Hours())
+	if v := req.StreamRetentionHours; v != nil && (*v < lowest || *v > highest) {
+		return fmt.Errorf("stream_retention_hours must be between %d and %d", lowest, highest)
+	}
+	if v := req.AgentNATSURL; v != nil && strings.TrimSpace(*v) != natsURL {
+		return validateAgentNATSURL(strings.TrimSpace(*v))
+	}
+	return nil
+}
+
 // handleUpdateSettings applies a partial update and takes effect
 // immediately — no restart. Each section (SSO, backdoor, SCIM, agent
 // knobs) is independent: editing one doesn't require resending the others.
@@ -235,6 +256,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req updateSettingsRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	// Before anything is stored: a refused save must not leave a part of
+	// itself behind, to take effect at the next restart.
+	_, _, natsURL, _ := s.live.snapshot()
+	if err := checkAgentSettings(req, natsURL); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	u := auth.CurrentUser(r.Context())
@@ -474,10 +502,6 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if req.StaleAfterSeconds != nil || req.OfflineExpirySeconds != nil || req.AgentNATSURL != nil {
 		staleAfter, offlineExpiry, agentNATSURL, _ := s.live.snapshot()
 		if req.StaleAfterSeconds != nil {
-			if *req.StaleAfterSeconds < 5 {
-				http.Error(w, "stale_after_seconds must be >= 5", http.StatusBadRequest)
-				return
-			}
 			staleAfter = time.Duration(*req.StaleAfterSeconds) * time.Second
 			if err := s.store.SetSetting(ctx, settingStaleAfterSeconds, strconv.Itoa(*req.StaleAfterSeconds), u.Username); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -485,10 +509,6 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if req.OfflineExpirySeconds != nil {
-			if *req.OfflineExpirySeconds < 60 {
-				http.Error(w, "offline_expiry_seconds must be >= 60", http.StatusBadRequest)
-				return
-			}
 			offlineExpiry = time.Duration(*req.OfflineExpirySeconds) * time.Second
 			if err := s.store.SetSetting(ctx, settingOfflineExpirySeconds, strconv.Itoa(*req.OfflineExpirySeconds), u.Username); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -497,10 +517,6 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.AgentNATSURL != nil {
 			agentNATSURL = strings.TrimSpace(*req.AgentNATSURL)
-			if err := validateAgentNATSURL(agentNATSURL); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
 			if !s.auditIdentity(w, r, "settings.agent_nats_url", "agent NATS URL", map[string]any{"url": agentNATSURL}) {
 				return
 			}
@@ -515,12 +531,6 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 
 	if req.StreamRetentionHours != nil {
 		hours := *req.StreamRetentionHours
-		if hours < int(bnats.MinStreamRetention.Hours()) || hours > int(bnats.MaxStreamRetention.Hours()) {
-			http.Error(w, fmt.Sprintf("stream_retention_hours must be between %d and %d",
-				int(bnats.MinStreamRetention.Hours()), int(bnats.MaxStreamRetention.Hours())),
-				http.StatusBadRequest)
-			return
-		}
 		// Applied to the running stream before it is stored, so a value that
 		// NATS rejects is not left recorded as if it had taken. Shortening
 		// discards anything already past the new window immediately.

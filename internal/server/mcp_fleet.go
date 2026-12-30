@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -380,6 +382,11 @@ type mcpVulnerabilities struct {
 	Findings       []riskVulnRow      `json:"findings"`
 	Total          int                `json:"total"`
 	Truncated      bool               `json:"truncated"`
+	// NotLookedUp are the endpoints whose packages were not, or not all,
+	// matched, up to 50 of NotLookedUpTotal: without findings they are
+	// unknown, not clean.
+	NotLookedUp      []unmatchedEndpoint `json:"not_looked_up"`
+	NotLookedUpTotal int                 `json:"not_looked_up_total"`
 }
 
 func (s *Server) mcpListVulnerabilities(ctx context.Context, raw json.RawMessage) (any, *mcpError) {
@@ -412,8 +419,28 @@ func (s *Server) mcpListVulnerabilities(ctx context.Context, raw json.RawMessage
 		return s.mcpRouteFailure("list_vulnerabilities", e)
 	}
 	out := mcpVulnerabilities{LastScanAt: risk.LastScanAt, SeverityCounts: risk.SeverityCounts, Suppressed: risk.Suppressed,
-		Endpoints: []riskAgentSummary{}, Findings: []riskVulnRow{}}
+		Endpoints: []riskAgentSummary{}, Findings: []riskVulnRow{}, NotLookedUp: []unmatchedEndpoint{}}
+	for _, u := range risk.Unmatched {
+		if only != "" && u.AgentID != only {
+			continue
+		}
+		if out.NotLookedUpTotal++; len(out.NotLookedUp) < 50 {
+			out.NotLookedUp = append(out.NotLookedUp, u)
+		}
+	}
 	if only != "" {
+		// The route counts the whole fleet's.
+		rows, err := s.store.ListAgentFindings(ctx)
+		if err != nil {
+			s.logger.Error("mcp list_vulnerabilities failed", "error", err)
+			return nil, &mcpError{Code: mcpInternalError, Message: "could not read findings"}
+		}
+		out.Suppressed = 0
+		for _, r := range rows {
+			if r.AgentID == only && r.Suppressed {
+				out.Suppressed++
+			}
+		}
 		out.SeverityCounts = map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0, "unknown": 0}
 	}
 	var findings []riskVulnRow
@@ -862,6 +889,8 @@ type mcpPackageRow struct {
 	Parameters             []string `json:"parameters,omitempty"`
 	RequireExplicitTargets bool     `json:"require_explicit_targets,omitempty"`
 	Published              bool     `json:"published"`
+	// Disabled: it cannot be deployed until somebody enables it.
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 func (s *Server) mcpListPackages(ctx context.Context, raw json.RawMessage) (any, *mcpError) {
@@ -895,17 +924,48 @@ func (s *Server) mcpListPackages(ctx context.Context, raw json.RawMessage) (any,
 			continue
 		}
 		row := mcpPackageRow{ID: p.ID, Name: p.Name, Kind: p.Kind, Vendor: p.Vendor, Version: p.Version, Category: p.Category,
-			Platforms: []string{}, RequireExplicitTargets: p.RequireExplicitTargets, Published: p.DeployRevision != "" || len(p.Commands) > 0}
+			Platforms: []string{}, RequireExplicitTargets: p.RequireExplicitTargets, Published: p.DeployRevision != "" || len(p.Commands) > 0, Disabled: !p.Enabled}
 		for os := range p.Commands {
 			row.Platforms = append(row.Platforms, os)
 		}
-		slices.Sort(row.Platforms)
 		for _, par := range p.Parameters {
 			row.Parameters = append(row.Parameters, par.Name)
 		}
+		if d := p.DeployDefinition; d != nil {
+			// A published version is what runs, whatever commands the
+			// package had before.
+			row.Platforms, row.Parameters = describeDeployDefinition(*d)
+		}
+		slices.Sort(row.Platforms)
 		out.Packages = append(out.Packages, row)
 	}
 	return mcpToolResult(out)
+}
+
+// describeDeployDefinition is the platforms a published version is for, and
+// the names of the parameters any of its variants or actions take.
+func describeDeployDefinition(d proto.DeployDefinition) (platforms, parameters []string) {
+	platforms = []string{}
+	add := func(list []string, v string) []string {
+		if slices.Contains(list, v) {
+			return list
+		}
+		return append(list, v)
+	}
+	params := func(ps []proto.DeployParameter) {
+		for _, p := range ps {
+			parameters = add(parameters, p.Name)
+		}
+	}
+	params(d.Parameters)
+	for _, v := range d.Variants {
+		platforms = add(platforms, v.OS)
+		params(v.Parameters)
+		for _, op := range slices.Sorted(maps.Keys(v.Actions)) {
+			params(v.Actions[op].Parameters)
+		}
+	}
+	return platforms, parameters
 }
 
 // clip shortens long free text (command output, check detail) for a model,
@@ -977,7 +1037,7 @@ var mcpFleetTools = []mcpTool{
 		"Computer groups (static and rule-based) with how many endpoints each holds now. Use a group's ID or name to filter endpoints or to target a request.",
 		map[string]any{"limit": mcpLimitProp("groups")}, nil, (*Server).mcpListGroups),
 	mcpReadTool("list_vulnerabilities", "Vulnerabilities",
-		"Known vulnerabilities in installed packages (OSV matches), fleet-wide or for one endpoint: counts by severity, the most affected endpoints, and findings worst first (known exploited, then severity, then EPSS). Findings the distribution's security team accounts for are left out and counted."+mcpDataNote,
+		"Known vulnerabilities in installed packages (OSV matches), fleet-wide or for one endpoint: counts by severity, the most affected endpoints, and findings worst first (known exploited, then severity, then EPSS). Findings the distribution's security team accounts for are left out and counted. not_looked_up names endpoints whose packages were not, or not all, matched, and why: no findings there means unknown, not clean."+mcpDataNote,
 		withProps(mcpEndpointProps, map[string]any{
 			"severity": map[string]any{"type": "string", "enum": []string{"critical", "high", "medium", "low", "unknown"}, "description": "only findings of this severity"},
 			"kev_only": map[string]any{"type": "boolean", "description": "only findings on CISA's known exploited list"},
@@ -1025,7 +1085,7 @@ var mcpFleetTools = []mcpTool{
 		"Playbooks with what they target (a deleted group means they target nothing), how many steps, whether they are scheduled, and recent runs. Use a playbook's ID with request_playbook_run.",
 		map[string]any{"limit": mcpLimitProp("playbooks")}, nil, (*Server).mcpListPlaybooks),
 	mcpReadTool("list_packages", "List catalog packages",
-		"Software and action packages in the catalog, with the platforms they have commands for and the parameters they take. Use a package's ID with request_package_deployment.",
+		"Software and action packages in the catalog, with the platforms they have commands for and the parameters they take. One marked disabled cannot be deployed. Use a package's ID with request_package_deployment.",
 		map[string]any{
 			"search": map[string]any{"type": "string", "description": "part of a package's name or vendor"},
 			"limit":  mcpLimitProp("packages"),

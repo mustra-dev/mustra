@@ -252,6 +252,11 @@ type Server struct {
 	// which is what separates a live finding from a CVE the distribution
 	// already backported a fix for. Refreshed daily in the background.
 	debsec *debsec.Index
+	// restoring is held while a backup is being restored (backup_api.go).
+	restoring sync.Mutex
+	// debsecTried is closed once the first download of debsec has ended, well
+	// or not: the first vulnerability scan waits for it.
+	debsecTried chan struct{}
 	// rpmAdvisories holds what Amazon Linux, Oracle Linux and Fedora publish
 	// themselves, fetched by the first scan that needs it, and feedRefreshes a
 	// channel for each being fetched, closed when done (distro_sources.go).
@@ -431,23 +436,24 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 
 	s := &Server{
-		cfg:        cfg,
-		logger:     logger,
-		store:      st,
-		nc:         nc,
-		js:         js,
-		agentHub:   newHub(),
-		registries: containerRegistries{kick: make(chan struct{}, 1)},
-		queryMgr:   newQueryManager(nc, logger),
-		auth:       auth.New(ctx, st, nil, cfg.CookieSecure, logger),
-		vault:      v,
-		scim:       scim.New(st, scimToken, logger),
-		live:       &liveConfig{},
-		runs:       newInflight(),
-		debsec:     debsec.NewIndex(),
-		syslog:     &syslogSink{},
-		startedAt:  time.Now(),
-		dlTokens:   newDownloadTokens(),
+		cfg:         cfg,
+		logger:      logger,
+		store:       st,
+		nc:          nc,
+		js:          js,
+		agentHub:    newHub(),
+		registries:  containerRegistries{kick: make(chan struct{}, 1)},
+		queryMgr:    newQueryManager(nc, logger),
+		auth:        auth.New(ctx, st, nil, cfg.CookieSecure, logger),
+		vault:       v,
+		scim:        scim.New(st, scimToken, logger),
+		live:        &liveConfig{},
+		runs:        newInflight(),
+		debsec:      debsec.NewIndex(),
+		debsecTried: make(chan struct{}),
+		syslog:      &syslogSink{},
+		startedAt:   time.Now(),
+		dlTokens:    newDownloadTokens(),
 		// Buffered by one: a pending request is all the loop needs to know.
 		agentHubKick: make(chan struct{}, 1),
 		vulnKick:     make(chan struct{}, 1),

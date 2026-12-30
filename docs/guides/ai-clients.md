@@ -68,9 +68,9 @@ What a token may see, the client may see, and no more: the tools answer through 
 
 - **Endpoints:** `list_endpoints` (by name, IP, OS, site, group or online state), `get_endpoint` (facts, attributes, recent actions), `get_sensor` (any sensor's last cached answer), `list_groups`.
 - **Questions across the fleet:** `ask_question` reads up to eight fields in one table, like Interact, from the last cached readings. With `live` it first asks the online endpoints for their processes, services, installed apps or patches, waits up to 20 seconds, and says how many answered.
-- **What is outstanding:** `get_needs_attention` (the Guide queue), `list_vulnerabilities`, `get_hardening` (benchmark scores and failing checks), `list_enforce_drift`, `list_pending_updates`, `list_notifications`.
+- **What is outstanding:** `get_needs_attention` (the Guide queue), `list_vulnerabilities`, `get_hardening` (benchmark scores and failing checks), `list_enforce_drift`, `list_pending_updates`, `list_notifications`. `list_vulnerabilities` names the endpoints whose packages were not looked up, and `list_pending_updates` counts those that have never checked: both are unknown, not clean.
 - **What was done:** `list_deployments` and `get_deployment`, with each device's own result, so failed, timed out and no response stay apart.
-- **What can be run:** `list_playbooks`, `list_packages`.
+- **What can be run:** `list_playbooks`, `list_packages` (with the platforms and parameters of the published version, and whether the package is disabled).
 - **Containers:** `list_containers` and `list_container_changes`.
 
 Lists are limited (200 rows unless the client asks for fewer or more, up to 1,000) and say when they were cut short.
