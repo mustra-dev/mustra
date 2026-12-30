@@ -312,7 +312,7 @@ func TestQuarantineRefreshFollowsTheBroker(t *testing.T) {
 		t.Errorf("removed rules were not re-applied: %s", got)
 	}
 	out := r.reports[len(r.reports)-1]
-	if !out.OK || out.Quarantine.Op != "reapply" || !out.Quarantine.Active || !strings.Contains(out.Detail, "removed outside mustra") {
+	if !out.OK || out.Quarantine.Op != "reapply" || !out.Quarantine.Active || !strings.Contains(out.Detail, "removed or overridden outside mustra") {
 		t.Errorf("tamper report %+v / %+v", out, out.Quarantine)
 	}
 	r.fw.applyErr = errors.New("nft: gone")

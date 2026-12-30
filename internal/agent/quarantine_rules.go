@@ -229,9 +229,10 @@ func nftQuarantineReleaseScript() string {
 // iptablesQuarantineRestore is an `iptables-restore --noflush` (or
 // ip6tables-restore) input for one family. Declaring a chain in noflush
 // mode creates or empties it, so a re-apply replaces the rules. The jumps
-// into the chains are inserted first in INPUT, OUTPUT and FORWARD; callers
-// remove old jumps first (iptablesQuarantineRelease) so they never pile up.
-func iptablesQuarantineRestore(p quarantinePlan, v6 bool) string {
+// into the chains are inserted first in INPUT, OUTPUT and FORWARD, and those
+// that are there already, jumps of each, are removed. All of it takes effect
+// at once or not at all, so a re-apply that fails leaves the old rules.
+func iptablesQuarantineRestore(p quarantinePlan, v6 bool, jumps []int) string {
 	match := func(a netip.Addr) bool { return a.Is6() == v6 }
 	var in, out []string
 	in = append(in, "-i lo -j RETURN")
@@ -302,8 +303,12 @@ func iptablesQuarantineRestore(p quarantinePlan, v6 bool) string {
 	for _, c := range []string{quarantineIPTChainIn, quarantineIPTChainOut, quarantineIPTChainFwd} {
 		fmt.Fprintf(&b, "-A %s -j DROP\n", c)
 	}
-	fmt.Fprintf(&b, "-I INPUT 1 -j %s\n-I OUTPUT 1 -j %s\n-I FORWARD 1 -j %s\n",
-		quarantineIPTChainIn, quarantineIPTChainOut, quarantineIPTChainFwd)
+	for i, j := range iptablesQuarantineJumps {
+		if i < len(jumps) {
+			b.WriteString(strings.Repeat(fmt.Sprintf("-D %s -j %s\n", j[0], j[1]), jumps[i]))
+		}
+		fmt.Fprintf(&b, "-I %s 1 -j %s\n", j[0], j[1])
+	}
 	b.WriteString("COMMIT\n")
 	return b.String()
 }

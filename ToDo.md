@@ -165,7 +165,7 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 
 ## Network quarantine
 
-- [ ] Run quarantine on real Windows and macOS endpoints, and on a Linux endpoint without `nft` (the iptables fallback): apply (including whether connections already open are cut, which Windows leaves to WFP re-authorising existing flows), the reachability check and its roll-back, a restart while quarantined, and release putting the firewall back as it was. Only the Linux nftables path was run, in a container; the others were tested with their generated rules.
+- [ ] Run quarantine on real Windows and macOS endpoints: apply (including whether connections already open are cut, which Windows leaves to WFP re-authorising existing flows), the reachability check and its roll-back, a restart while quarantined, and release putting the firewall back as it was. Both Linux paths were run in containers, nftables and iptables (`MUSTRA_LIVE_IPTABLES=1`, in `quarantine_live_linux_test.go`); the others were tested with their generated rules.
 - [ ] FreeBSD: a pf anchor like macOS's. The agent answers that quarantine is unsupported there today.
 - [ ] Check the Group Policy detection on a real domain-joined Windows endpoint. Reading the firewall's state was checked on Windows Server 2025 with no policy; a policy that overrides it was tested with documented values only.
 - [ ] Windows blocks by address only: the addresses it keeps (the broker, resolvers, DHCP servers) stay reachable on every port, not only the broker's port or DNS, and link-local IPv6 (ICMPv6 neighbour discovery) stays open. Block rules override allow rules in Windows Firewall, so per-port exceptions need the block rules split by port as well as address.

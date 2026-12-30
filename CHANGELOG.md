@@ -14,6 +14,9 @@ rather than a page that can drift from it.
 - **Reveal quarantines, deletes and restores files of up to 2 GB.** A search by hash finds files that large, but over 8 MB
   the endpoint said that the content had changed. A quarantine that would fill the endpoint's disk is refused, and the file
   stays where it is. Needs agent 1.30.0; the console says so for an older one.
+- **Network quarantine on Linux endpoints without `nft` holds.** When the allowed addresses changed and the new iptables
+  rules could not be applied, the endpoint was no longer isolated. Rules that another firewall put in front, and missing
+  IPv6 rules, are now noticed and corrected too. Endpoints with `nft` were not affected. Needs agent 1.30.0.
 
 ## 1.39.0 — 2026-12-30
 
