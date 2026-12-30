@@ -11,8 +11,13 @@ Server 1.41.0 and agents 1.31.0. Update the server first; older agents keep work
 What behaves differently afterwards:
 - Playbooks skip endpoints outside the computer groups of a command package.
 - Compliance checks can change to unknown where a program is missing or a folder is too large to search.
-- After a restore, rollouts, queued deployments and overdue one-time schedules wait for somebody to start them again.
+- After a restore everybody signs in again, and rollouts, queued deployments and overdue one-time schedules wait for somebody to start them again.
 - Compliance benchmarks imported before have to be imported again to correct their checks.
+
+### Security
+- **Restoring a backup signs everybody out.** Sessions that had been ended since the backup was taken worked again after
+  the restore, for whoever still had the cookie. API tokens and recovery codes are as they were in the backup: revoke
+  again what you have revoked since.
 
 ### Fixed
 - **A playbook's "wait until it checks in again" waits for the restart.** It ended at the first heartbeat, before the
