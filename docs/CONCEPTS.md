@@ -2577,7 +2577,8 @@ must all hold on that same line (`r:0 root 0 root && r:644|640`). `!r:x`
 holds on a line that does not match, so `not f:/etc/passwd -> !r:^\w+:x:`
 reads "every line matches". `d:<dir> -> r:<name> -> <matcher>` looks in the
 files under the directory whose names match (three levels, at most 2,000
-files); `d:<dir>/*` is the directory. Windows registry values are compared
+files); `d:<dir>/*` is the directory. When a limit kept part of the
+tree from being searched and nothing was found, the rule is unknown. Windows registry values are compared
 whole. Anything the engine does not understand is `unknown`, never a pass.
 A check can be held in place, not only reported: Comply makes an Enforce
 setting from it with the same rules (see [Enforce](#from-a-hardening-check)).

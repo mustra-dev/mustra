@@ -562,7 +562,9 @@ const (
 
 // evaluateDirRule handles d:<dir>[/*] [-> r:<file name> [-> <matcher>]].
 // The directory is walked a few levels down; the name pattern is matched
-// against each file's base name.
+// against each file's base name. When a limit, or a directory that cannot be
+// read, kept part of the tree from being searched, not finding anything is no
+// answer.
 func evaluateDirRule(dir, rest string, hasMatcher bool) (bool, bool) {
 	dir = strings.TrimSpace(dir)
 	dir = strings.TrimSuffix(dir, "/*")
@@ -588,23 +590,30 @@ func evaluateDirRule(dir, rest string, hasMatcher bool) (bool, bool) {
 	if !hasMatcher {
 		return true, true
 	}
-	found, seen := false, 0
+	found, partial, seen := false, false, 0
 	var walk func(d string, depth int)
 	walk = func(d string, depth int) {
 		entries, err := os.ReadDir(d)
 		if err != nil {
+			partial = true
 			return
 		}
 		for _, e := range entries {
-			if found || seen >= dirRuleMaxFiles {
+			if found {
 				return
 			}
 			path := d + "/" + e.Name()
 			if e.IsDir() {
 				if depth < dirRuleMaxDepth {
 					walk(path, depth+1)
+				} else {
+					partial = true
 				}
 				continue
+			}
+			if seen >= dirRuleMaxFiles {
+				partial = true
+				return
 			}
 			seen++
 			nameOK := true
@@ -626,6 +635,7 @@ func evaluateDirRule(dir, rest string, hasMatcher bool) (bool, bool) {
 			}
 			data, err := os.ReadFile(path)
 			if err != nil {
+				partial = true
 				continue
 			}
 			if ok, _ := applyContentMatcher(string(data), contentMatcher); ok {
@@ -635,7 +645,7 @@ func evaluateDirRule(dir, rest string, hasMatcher bool) (bool, bool) {
 		}
 	}
 	walk(dir, 1)
-	return found, true
+	return found, found || !partial
 }
 
 // runCheckCommand returns what the command wrote, and whether it ran to its
