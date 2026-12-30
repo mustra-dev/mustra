@@ -239,9 +239,23 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"DELETE /api/watchlists/{id}":         {Resolve: over("id", (*Server).watchlistReach)},
 		"POST /api/sensors/custom":            {Resolve: definition(fleetOnly)},
 		"PUT /api/sensors/custom/{id}":        {Resolve: definition(fleetOnly)},
-		"POST /api/clients/profiles":          {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
-		"PUT /api/clients/profiles/{id}":      {Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).clientProfileReach))},
-		"DELETE /api/clients/profiles/{id}":   {Resolve: over("id", (*Server).clientProfileReach)},
+		"DELETE /api/sensors/custom/{id}":     {Resolve: fleetOnly},
+		// An exception takes a failed check out of its group's results.
+		"POST /api/compliance/exceptions":        {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_id"}, false))},
+		"DELETE /api/compliance/exceptions/{id}": {Resolve: over("id", (*Server).exceptionReach)},
+		"DELETE /api/compliance/policies/{id}":   {Resolve: fleetOnly},
+		// A window holds back, or lets through, deployments and patching.
+		"POST /api/maintenance-windows":        {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"PUT /api/maintenance-windows/{id}":    {Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).windowReach))},
+		"DELETE /api/maintenance-windows/{id}": {Resolve: over("id", (*Server).windowReach)},
+		// A machine's record decides what an endpoint's next reimage installs.
+		"POST /api/provisioning/machines":          {Resolve: resolveMachineSave},
+		"PUT /api/provisioning/machines/{id}":      {Resolve: edit(resolveMachineSave, (*Server).machineReach)},
+		"DELETE /api/provisioning/machines/{id}":   {Resolve: over("id", (*Server).machineReach)},
+		"POST /api/provisioning/machines/{id}/arm": {Resolve: over("id", (*Server).machineReach)},
+		"POST /api/clients/profiles":               {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"PUT /api/clients/profiles/{id}":           {Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).clientProfileReach))},
+		"DELETE /api/clients/profiles/{id}":        {Resolve: over("id", (*Server).clientProfileReach)},
 
 		// --- device replacement -------------------------------------------
 		// Exactly one target, the new endpoint, and one approval for the

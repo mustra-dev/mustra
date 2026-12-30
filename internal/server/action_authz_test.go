@@ -51,6 +51,8 @@ var dispatchingRoutes = []string{
 	"POST /api/hunt/rules/import", "PUT /api/hunt/rules/{id}", "DELETE /api/hunt/rules/{id}", "POST /api/hunt/rule-schedules", "PUT /api/hunt/rule-schedules/{id}", "DELETE /api/hunt/rule-schedules/{id}", "POST /api/hunt/findings/{id}/ack", "POST /api/hunt/signal-findings/{id}/ack", "POST /api/hunt/rule-findings/{id}/ack", "POST /api/integrity/changes/{id}/ack",
 	"POST /api/integrity/monitors", "PUT /api/integrity/monitors/{id}", "DELETE /api/integrity/monitors/{id}", "PUT /api/watchlists/{id}", "DELETE /api/watchlists/{id}", "DELETE /api/discover/surveys/{id}", "POST /api/deploy/jobs/{job}/cancel",
 	"GET /api/certificates/apps/credentials/{id}/download", "POST /api/enforce/recovery-keys/{agent}/{key}/reveal", "POST /api/mdm/commands/{id}/reveal-pin",
+	"DELETE /api/sensors/custom/{id}", "POST /api/compliance/exceptions", "DELETE /api/compliance/exceptions/{id}", "DELETE /api/compliance/policies/{id}", "POST /api/maintenance-windows", "PUT /api/maintenance-windows/{id}", "DELETE /api/maintenance-windows/{id}",
+	"POST /api/provisioning/machines", "PUT /api/provisioning/machines/{id}", "DELETE /api/provisioning/machines/{id}", "POST /api/provisioning/machines/{id}/arm",
 }
 
 func TestEndpointActionRoutesAreGated(t *testing.T) {

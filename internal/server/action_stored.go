@@ -436,3 +436,52 @@ func resolveMDMPIN(s *Server, r *http.Request, _ []byte) (endpointAction, error)
 	}
 	return a, err
 }
+
+func (s *Server) exceptionReach(ctx context.Context, id string) ([]string, error) {
+	exceptions, err := s.store.ListComplianceExceptions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range exceptions {
+		if e.ID == id {
+			return s.groupsReach(ctx, cleanIDs([]string{e.GroupID}))
+		}
+	}
+	return nil, nil
+}
+
+func (s *Server) windowReach(ctx context.Context, id string) ([]string, error) {
+	w, err := s.store.GetMaintenanceWindow(ctx, id)
+	if err != nil || w == nil {
+		return nil, err
+	}
+	return s.groupsReach(ctx, w.GroupIDs)
+}
+
+// machineReach is the endpoint a provisioning record would reinstall: the one
+// it was last armed for, and the one that reports its MAC address.
+func (s *Server) machineReach(ctx context.Context, id string) ([]string, error) {
+	m, err := s.store.GetProvisioningMachine(ctx, id)
+	if err != nil || m == nil {
+		return nil, err
+	}
+	owner, err := s.endpointWithMAC(ctx, m.MAC)
+	return cleanIDs([]string{m.AgentID, owner}), err
+}
+
+// resolveMachineSave names the endpoint that reports the MAC address given.
+// Most records are for machines that are no endpoint yet.
+func resolveMachineSave(s *Server, r *http.Request, body []byte) (endpointAction, error) {
+	a := endpointAction{Summary: "save a provisioning record"}
+	macs := bodyStrings(body, "mac")
+	if len(macs) == 0 {
+		return a, nil
+	}
+	mac := normalizeMAC(macs[0])
+	if mac == "" {
+		return a, nil // the handler refuses it
+	}
+	owner, err := s.endpointWithMAC(r.Context(), mac)
+	a.Explicit = cleanIDs([]string{owner})
+	return a, err
+}
