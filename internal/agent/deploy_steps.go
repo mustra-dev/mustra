@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/mustra-dev/mustra/internal/proto"
-	"github.com/shirou/gopsutil/v4/host"
 )
 
 func (r *deployRunner) steps(ctx context.Context, p proto.DeployPackagePlan, a proto.DeployAction, steps []proto.DeployStep) error {
@@ -49,7 +48,10 @@ func (r *deployRunner) steps(ctx context.Context, p proto.DeployPackagePlan, a p
 			}
 			// Save before starting a process. Recovery refuses to repeat a step whose
 			// completion was never committed, even if its installer might have exited.
-			r.st.ActiveStep = key
+			if !r.st.Begun && r.expired() { // the download took too long
+				return deployStop{"expired", "Deployment expired before work could begin"}
+			}
+			r.st.ActiveStep, r.st.Begun = key, true
 			if e = r.checkpoint(); e != nil {
 				return e
 			}
@@ -66,7 +68,7 @@ func (r *deployRunner) steps(ctx context.Context, p proto.DeployPackagePlan, a p
 				r.collectLog(p, step.ID, path)
 			}
 			if slices.Contains(step.RebootCodes, code) && e == nil {
-				boot, be := host.BootTimeWithContext(ctx)
+				boot, be := hostBootTime(ctx)
 				if be != nil {
 					return be
 				}

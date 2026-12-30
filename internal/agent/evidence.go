@@ -50,6 +50,9 @@ const (
 	evidenceMaxPatterns = 64
 	// evidenceDefaultMaxFiles applies when a job does not say.
 	evidenceDefaultMaxFiles = 1000
+	// evidenceUnsizedTime bounds reading a file that does not say how big it
+	// is: some of those under /proc and /sys never end.
+	evidenceUnsizedTime = 10 * time.Second
 	// evidenceHardMaxBytes is the agent's own ceiling, whatever the server
 	// asks for: staging more than this would risk filling the disk.
 	evidenceHardMaxBytes = 16 << 30
@@ -529,6 +532,9 @@ func (z *evidenceZip) addFile(ctx context.Context, path, name string, tail int64
 	if !fi.Mode().IsRegular() {
 		return false, "not a regular file (" + fi.Mode().Type().String() + ")"
 	}
+	if path == "/proc/kmsg" {
+		return false, "reading it would take kernel messages from the system log"
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return false, err.Error()
@@ -536,6 +542,13 @@ func (z *evidenceZip) addFile(ctx context.Context, path, name string, tail int64
 	defer f.Close()
 	size := fi.Size()
 	note := ""
+	// The files under /proc and some under /sys say 0 bytes whatever they
+	// hold, so what an empty-looking file holds is found by reading it.
+	unsized := size == 0
+	if unsized {
+		size = z.maxBytes - z.total
+		_ = f.SetReadDeadline(time.Now().Add(evidenceUnsizedTime))
+	}
 	if tail > 0 && size > tail {
 		if _, err := f.Seek(size-tail, io.SeekStart); err != nil {
 			return false, err.Error()
@@ -543,7 +556,7 @@ func (z *evidenceZip) addFile(ctx context.Context, path, name string, tail int64
 		note = fmt.Sprintf("last %d of %d bytes", tail, size)
 		size = tail
 	}
-	if z.total+size > z.maxBytes {
+	if !unsized && z.total+size > z.maxBytes {
 		z.man.Truncated = true
 		return false, fmt.Sprintf("%d bytes would pass the %d-byte cap", size, z.maxBytes)
 	}
@@ -558,6 +571,10 @@ func (z *evidenceZip) addFile(ctx context.Context, path, name string, tail int64
 	n, err := io.Copy(io.MultiWriter(w, h), io.LimitReader(f, size))
 	if err != nil {
 		z.man.Skipped = append(z.man.Skipped, proto.EvidenceSkip{Path: path, Reason: "read failed part way: " + err.Error()})
+	}
+	if unsized && n > 0 && n == size {
+		z.man.Truncated = true
+		note = "cut at the size cap"
 	}
 	z.total += n
 	z.count++
@@ -718,6 +735,9 @@ func collectOneFile(path, dst string, maxBytes int64, man *proto.EvidenceManifes
 		return "", err
 	}
 	defer in.Close()
+	if fi.Size() == 0 {
+		_ = in.SetReadDeadline(time.Now().Add(evidenceUnsizedTime))
+	}
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err

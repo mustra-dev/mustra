@@ -229,14 +229,14 @@ func (a *Agent) answerNotification(ctx context.Context, ans notificationAnswer) 
 // the other order loses the record of what the person chose.
 func (a *Agent) restartNow(ctx context.Context) {
 	time.Sleep(10 * time.Second)
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "windows":
-		cmd = exec.Command("shutdown.exe", "/r", "/t", "30", "/f", "/c", "Restart requested from mustra Self Service")
-	default:
-		cmd = exec.Command("/bin/sh", "-c", "shutdown -r +1 'Restart requested from mustra Self Service'")
+	const msg = "Restart requested from mustra Self Service"
+	var err error
+	if runtime.GOOS == "windows" {
+		err = exec.Command("shutdown.exe", "/r", "/t", "30", "/f", "/c", msg).Run()
+	} else {
+		err = scheduleRestart(ctx, 1, msg)
 	}
-	if err := cmd.Run(); err != nil {
+	if err != nil {
 		a.logger.Error("user-accepted restart failed", "error", err)
 	}
 }

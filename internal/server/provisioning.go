@@ -428,7 +428,7 @@ type answerData struct {
 	AdminUser, AdminPassword, AdminPasswordHash           string
 	SSHKey, ImageIndex, ProductKey                        string
 	InstallSource, SourceUser, SourcePassword             string
-	MirrorHost, MirrorPath                                string
+	MirrorProtocol, MirrorHost, MirrorPath                string
 	// StatusURL takes POSTs of status=installing|installed|failed.
 	StatusURL string
 	// EnrollUnix and EnrollWindows are the commands that enroll the
@@ -445,7 +445,7 @@ func sampleAnswerData() answerData {
 		Hostname: "sample", Locale: "en_US.UTF-8", LocaleTag: "en-US", Keyboard: "us", Timezone: "Etc/UTC",
 		Disk: "/dev/sda", AdminUser: "localadmin", AdminPassword: "sample-password",
 		AdminPasswordHash: "$6$sample$sample", SSHKey: "", ImageIndex: "1",
-		InstallSource: "http://deb.debian.org/debian", MirrorHost: "deb.debian.org", MirrorPath: "/debian",
+		InstallSource: "http://deb.debian.org/debian", MirrorProtocol: "http", MirrorHost: "deb.debian.org", MirrorPath: "/debian",
 		StatusURL: "http://boot.example/boot/status/token", EnrollUnix: "true", EnrollWindows: "exit 0",
 		FirstbootScript: "#!/bin/sh\ntrue\n", InstallID: "pin-sample",
 	}
@@ -751,21 +751,24 @@ func windowsInstallScript(share, user, password, statusURL string) (string, erro
 	return b.String(), nil
 }
 
-// mirrorParts splits a Debian mirror URL into the host (with port) and
-// path preseed asks for separately.
-func mirrorParts(source string) (host, path string) {
+// mirrorParts splits a Debian mirror URL into the protocol, host (with
+// port) and path preseed asks for separately.
+func mirrorParts(source string) (protocol, host, path string) {
 	if source == "" {
-		return "deb.debian.org", "/debian"
+		return "http", "deb.debian.org", "/debian"
 	}
 	u, err := url.Parse(source)
 	if err != nil || u.Host == "" {
-		return "deb.debian.org", "/debian"
+		return "http", "deb.debian.org", "/debian"
 	}
 	path = u.Path
 	if path == "" {
 		path = "/"
 	}
-	return u.Host, path
+	if protocol = "http"; u.Scheme == "https" {
+		protocol = "https"
+	}
+	return protocol, u.Host, path
 }
 
 // sealProvisioningSecret seals a secret for one row and field.

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/server/auth"
@@ -92,7 +93,13 @@ func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.Error("backup failed", "error", err)
 		s.emitCompleted("backup", "A backup failed", "failed", "warning", err.Error(), firstNonEmpty(body.Note, "manual"), "/backup", map[string]any{"by": u.Username})
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		// Not 500, whose text stays in the log: whoever takes a backup has
+		// to learn that there is none, and why.
+		if diskFull(err) {
+			http.Error(w, "no backup was written: the disk is full. Earlier backups are untouched. "+err.Error(), http.StatusInsufficientStorage)
+			return
+		}
+		http.Error(w, "no backup was written: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
 	s.emitCompleted("backup", "A backup finished", "succeeded", "info", fmt.Sprintf("%d MB written, by %s.", rec.Bytes>>20, u.Username),
@@ -240,6 +247,10 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	if cleanup != nil {
 		defer cleanup()
 	}
+	if diskFull(err) {
+		http.Error(w, "the upload could not be stored and nothing was changed: the disk is full. "+err.Error(), http.StatusInsufficientStorage)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -268,7 +279,13 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 			return
 		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		// Whatever fails before the database is replaced leaves it as it was,
+		// and whoever pressed Restore has to know that.
+		if diskFull(err) {
+			http.Error(w, "the restore failed and nothing was changed: the disk is full. "+err.Error(), http.StatusInsufficientStorage)
+			return
+		}
+		http.Error(w, "the restore failed and nothing was changed: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}
 	s.audit(ctx, auditEvent{
@@ -294,6 +311,12 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
+// diskFull reports whether err is a disk without room, this server's or, as
+// pg_dump and psql put it, the database's.
+func diskFull(err error) bool {
+	return err != nil && (errors.Is(err, syscall.ENOSPC) || strings.Contains(err.Error(), "No space left on device"))
+}
+
 // backupToRestore resolves either an archive already on the server or one
 // being uploaded. An upload lands in a temp file so the same validation
 // runs over both.
@@ -303,7 +326,7 @@ func (s *Server) backupToRestore(r *http.Request) (string, func(), error) {
 		return path, nil, err
 	}
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		return "", nil, fmt.Errorf("send either ?id=<backup> or an archive as multipart form field \"file\"")
+		return "", nil, fmt.Errorf("send either ?id=<backup> or an archive as multipart form field \"file\": %w", err)
 	}
 	file, header, err := r.FormFile("file")
 	if err != nil {

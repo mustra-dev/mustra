@@ -103,14 +103,18 @@ func enforceSetting(ctx context.Context, setting proto.EnforceSetting) proto.Enf
 
 // remediationFor picks the command for the platform this agent is on. A
 // blank one is not an error — plenty of settings only make sense to fix on
-// one OS — so it reports drift rather than a failure.
-func remediationFor(s proto.EnforceSetting) string {
-	switch runtime.GOOS {
+// one OS — so it reports drift rather than a failure. So does FreeBSD, which
+// has no command of its own: one written for Linux is not for it.
+func remediationFor(s proto.EnforceSetting) string { return remediationOn(runtime.GOOS, s) }
+
+func remediationOn(goos string, s proto.EnforceSetting) string {
+	switch goos {
 	case "windows":
 		return s.RemediateWindows
 	case "darwin":
 		return s.RemediateDarwin
-	default:
+	case "linux":
 		return s.RemediateLinux
 	}
+	return ""
 }

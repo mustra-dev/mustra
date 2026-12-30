@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,9 @@ type triageCommand struct {
 	Name string
 	Args []string
 	File string
+	// Newest marks output that ends with the newest entry: over the limit,
+	// its last part is kept and not its first.
+	Newest bool
 }
 
 type triageSpec struct {
@@ -103,7 +107,7 @@ func triageFor(goos string, days int) triageSpec {
 			},
 			Commands: []triageCommand{
 				{Name: "unified log (last " + hours + "h)", Args: []string{"log", "show", "--last", hours + "h", "--style", "ndjson",
-					"--predicate", `process == "sshd" OR process == "sudo" OR process == "loginwindow" OR process == "authd" OR subsystem == "com.apple.securityd" OR process == "launchd"`}},
+					"--predicate", `process == "sshd" OR process == "sudo" OR process == "loginwindow" OR process == "authd" OR subsystem == "com.apple.securityd" OR process == "launchd"`}, Newest: true},
 				{Name: "launchctl list", Args: []string{"launchctl", "list"}},
 				{Name: "network connections", Args: []string{"lsof", "-nP", "-i"}},
 				{Name: "logins", Args: []string{"last"}},
@@ -130,7 +134,7 @@ func triageFor(goos string, days int) triageSpec {
 				"/var/log/apt/history.log", "/var/log/dnf.log", "/var/log/yum.log", "/var/log/kern.log",
 			},
 			Commands: []triageCommand{
-				{Name: "journal (last " + hours + "h)", Args: []string{"journalctl", "--no-pager", "-o", "short-iso", "--since", "-" + hours + "h"}},
+				{Name: "journal (last " + hours + "h)", Args: []string{"journalctl", "--no-pager", "-o", "short-iso", "--since", "-" + hours + "h"}, Newest: true},
 				{Name: "systemd units", Args: []string{"systemctl", "list-units", "--all", "--no-pager", "--plain"}},
 				{Name: "systemd timers", Args: []string{"systemctl", "list-timers", "--all", "--no-pager"}},
 				{Name: "network connections", Args: []string{"ss", "-tunap"}},
@@ -207,6 +211,40 @@ func collectTriage(ctx context.Context, job proto.EvidenceJob, dst, work string,
 	return "triage-" + host + "-" + time.Now().UTC().Format("20060102T150405Z") + ".zip", nil
 }
 
+// tailBuffer keeps the last max bytes written to it, from the start of a
+// line.
+type tailBuffer struct {
+	buf      []byte
+	max      int
+	overflow bool
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if len(p) > b.max {
+		p, b.overflow = p[len(p)-b.max:], true
+	}
+	if len(b.buf)+len(p) > 2*b.max {
+		b.buf = b.buf[:copy(b.buf, b.buf[len(b.buf)-b.max:])]
+		b.overflow = true
+	}
+	b.buf = append(b.buf, p...)
+	return n, nil
+}
+
+func (b *tailBuffer) Bytes() []byte {
+	out := b.buf
+	if len(out) > b.max {
+		out, b.overflow = out[len(out)-b.max:], true
+	}
+	if b.overflow {
+		if i := bytes.IndexByte(out, '\n'); i >= 0 {
+			out = out[i+1:]
+		}
+	}
+	return out
+}
+
 // runTriageCommand runs one fixed command with a time limit and adds what
 // it produced. A command that is not installed is recorded as skipped:
 // not every machine has every tool, and that is not a failed triage.
@@ -231,7 +269,11 @@ func runTriageCommand(ctx context.Context, z *evidenceZip, work string, i int, c
 	cmd := exec.CommandContext(cctx, args[0], args[1:]...)
 	var stdout, stderr cappedBuffer
 	stdout.max, stderr.max = triageCommandOutput, 64<<10
+	newest := tailBuffer{max: triageCommandOutput}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if c.Newest {
+		cmd.Stdout = &newest
+	}
 	err := cmd.Run()
 	if c.File != "" {
 		if err != nil {
@@ -250,6 +292,13 @@ func runTriageCommand(ctx context.Context, z *evidenceZip, work string, i int, c
 	data := stdout.Bytes()
 	if stdout.overflow {
 		data = append(data, []byte("\n[output cut at the triage limit]\n")...)
+		z.man.Notes = append(z.man.Notes, fmt.Sprintf("%s: only the first %d MB of its output were kept", c.Name, triageCommandOutput>>20))
+	}
+	if c.Newest {
+		if data = newest.Bytes(); newest.overflow {
+			data = append([]byte("[older output cut at the triage limit]\n"), data...)
+			z.man.Notes = append(z.man.Notes, fmt.Sprintf("%s: only the last %d MB of its output were kept", c.Name, triageCommandOutput>>20))
+		}
 	}
 	if err != nil {
 		if errors.Is(cctx.Err(), context.DeadlineExceeded) {

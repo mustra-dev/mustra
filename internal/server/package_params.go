@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -88,7 +89,8 @@ func resolveParameters(params []store.SoftwareParameter, supplied map[string]str
 		switch p.Type {
 		case paramNumeric:
 			n, err := strconv.ParseFloat(val, 64)
-			if err != nil {
+			// NaN is neither below a minimum nor above a maximum.
+			if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 				return nil, fmt.Errorf("%q must be a number, got %q", paramLabel(p), val)
 			}
 			if p.Min != nil && n < *p.Min {
@@ -130,12 +132,14 @@ func resolveParameters(params []store.SoftwareParameter, supplied map[string]str
 // substituteParameters replaces $(name) in a command with the resolved
 // value. Only declared names are substituted, so a command containing a
 // literal $(something) that isn't a parameter is left exactly as written
-// rather than being silently blanked.
+// rather than being silently blanked. A value is not looked at again: one
+// that itself contains $(name) reaches the endpoint as it was given.
 func substituteParameters(command string, values map[string]string) string {
+	var pairs []string
 	for name, val := range values {
-		command = strings.ReplaceAll(command, "$("+name+")", val)
+		pairs = append(pairs, "$("+name+")", val)
 	}
-	return command
+	return strings.NewReplacer(pairs...).Replace(command)
 }
 
 func paramLabel(p store.SoftwareParameter) string {

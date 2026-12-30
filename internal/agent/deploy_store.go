@@ -25,6 +25,9 @@ type deployState struct {
 	Cancel               bool            `json:"cancel"`
 	RebootAt             uint64          `json:"reboot_at,omitempty"`
 	Updated              time.Time       `json:"updated"`
+	// Begun is set once a step has been started: from then on the job only
+	// expires while it waits.
+	Begun bool `json:"begun,omitempty"`
 	// Waiting is the wait last reported, and WaitingAt when: a waiting job is
 	// tried again every few seconds.
 	Waiting   string    `json:"waiting,omitempty"`

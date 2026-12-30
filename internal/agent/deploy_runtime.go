@@ -57,6 +57,13 @@ func (r *deployRunner) wait(w deployWait) {
 	r.st.Waiting, r.st.WaitingAt = key, time.Now()
 }
 
+// sameBoot is how many seconds the boot time may move without a restart: on
+// Windows and in containers it is the clock less the uptime, and clocks are
+// corrected.
+const sameBoot = 10
+
+var hostBootTime = host.BootTimeWithContext // replaced by tests
+
 type deployWait struct{ status, message string }
 type deployStop struct{ status, message string }
 
@@ -240,21 +247,37 @@ func (r *deployRunner) checkpoint() error {
 	if r.err != nil {
 		return fmt.Errorf("deployment evidence could not be persisted: %w", r.err)
 	}
-	if !r.st.Job.ExpiresAt.IsZero() && time.Now().After(r.st.Job.ExpiresAt) {
-		return deployStop{"expired", "Deployment expired before further work could begin"}
+	if !r.st.Begun && r.expired() {
+		return deployStop{"expired", "Deployment expired before work could begin"}
 	}
 	return nil
 }
+
+// expired bounds how long a job waits, not how long it works: stopped between
+// two steps it would leave the software half installed, and stopped after the
+// last one installed and reported as never started.
+func (r *deployRunner) expired() bool {
+	return !r.st.Job.ExpiresAt.IsZero() && time.Now().After(r.st.Job.ExpiresAt)
+}
 func (r *deployRunner) run(ctx context.Context) error {
+	e := r.work(ctx)
+	var wait deployWait
+	if errors.As(e, &wait) && r.expired() {
+		return deployStop{"expired", "Deployment expired. " + wait.message}
+	}
+	return e
+}
+
+func (r *deployRunner) work(ctx context.Context) error {
 	if e := r.checkpoint(); e != nil {
 		return e
 	}
 	if r.st.RebootAt > 0 {
-		boot, e := host.BootTimeWithContext(ctx)
+		boot, e := hostBootTime(ctx)
 		if e != nil {
 			return e
 		}
-		if boot == r.st.RebootAt {
+		if max(boot, r.st.RebootAt)-min(boot, r.st.RebootAt) <= sameBoot {
 			return deployWait{"reboot_required", "Waiting for the required reboot"}
 		}
 		r.st.RebootAt = 0
@@ -341,7 +364,7 @@ func (r *deployRunner) run(ctx context.Context) error {
 			return e
 		}
 		if a.ValidateAfterReboot && !r.st.Done[p.PackageID+":reboot"] {
-			boot, e := host.BootTimeWithContext(ctx)
+			boot, e := hostBootTime(ctx)
 			if e != nil {
 				return e
 			}

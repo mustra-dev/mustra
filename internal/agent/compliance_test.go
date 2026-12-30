@@ -378,3 +378,26 @@ func TestUnsureCommandRule(t *testing.T) {
 		t.Errorf("unknown u: rule led to %+v", res)
 	}
 }
+
+// The shell's own "nft: not found" matched "\w+", and an endpoint without
+// nftables passed the published "Ensure a nftables table exists".
+func TestCommandThatIsNotInstalledIsNoEvidence(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the commands below are POSIX shell")
+	}
+	for rule, want := range map[string]string{
+		`c:mustra-no-such-tool list -> r:\w+`:               "unknown",
+		`not c:mustra-no-such-tool list -> r:\w+`:           "unknown",
+		`c:mustra-no-such-tool`:                             "unknown",
+		`c:echo yes; mustra-no-such-tool -> r:^yes`:         "pass",
+		`c:mustra-no-such-tool -> r:^enabled`:               "fail",
+		`not c:mustra-no-such-tool -> r:^enabled`:           "pass",
+		`c:mustra-no-such-tool -> r:not found`:              "pass", // asked for in so many words
+		`c:echo "/etc/x: No such file" -> r:No such file`:   "pass",
+		`c:sh -c "mustra-no-such-tool | cat" -> !r:nothing`: "unknown",
+	} {
+		if got := evaluateCheck(context.Background(), proto.ComplianceCheck{ID: "x", Rules: []string{rule}}); got.State != want {
+			t.Errorf("%s: %s (%s), want %s", rule, got.State, got.Detail, want)
+		}
+	}
+}

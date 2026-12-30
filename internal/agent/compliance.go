@@ -187,12 +187,27 @@ func evaluateCommand(ctx context.Context, command, matcher string, hasMatcher bo
 	if !finished {
 		return false, false, checkCutShort
 	}
-	if !hasMatcher {
-		return out != "", true, ""
+	judge := func(out string) (bool, bool) {
+		if !hasMatcher {
+			return out != "", true
+		}
+		return applyContentMatcher(out, matcher)
 	}
-	ok, known := applyContentMatcher(out, matcher)
+	ok, known := judge(out)
+	// What the shell says about a program that is not installed is not that
+	// program's output: "nft: not found" must not satisfy "nft list tables
+	// prints something". A rule that looks for those words still finds them.
+	if rest := shellNotFound.ReplaceAllString(out, ""); ok && rest != out && !strings.Contains(matcher, "not found") {
+		if still, _ := judge(rest); !still {
+			return false, false, "a program it runs is not installed"
+		}
+	}
 	return ok, known, ""
 }
+
+// shellNotFound is a shell reporting a missing program: dash, BusyBox, bash
+// and macOS each word it their own way.
+var shellNotFound = regexp.MustCompile(`(?m)^(?:/bin/)?(?:ba|da)?sh: (?:(?:line )?\d+: )?\S+: (?:command )?not found\n?`)
 
 // evaluateUnsureCommand handles u:<command> [-> <matcher>].
 func evaluateUnsureCommand(ctx context.Context, command, matcher string, hasMatcher bool) (bool, bool, string) {
@@ -547,7 +562,9 @@ const (
 
 // evaluateDirRule handles d:<dir>[/*] [-> r:<file name> [-> <matcher>]].
 // The directory is walked a few levels down; the name pattern is matched
-// against each file's base name.
+// against each file's base name. When a limit, or a directory that cannot be
+// read, kept part of the tree from being searched, not finding anything is no
+// answer.
 func evaluateDirRule(dir, rest string, hasMatcher bool) (bool, bool) {
 	dir = strings.TrimSpace(dir)
 	dir = strings.TrimSuffix(dir, "/*")
@@ -573,23 +590,30 @@ func evaluateDirRule(dir, rest string, hasMatcher bool) (bool, bool) {
 	if !hasMatcher {
 		return true, true
 	}
-	found, seen := false, 0
+	found, partial, seen := false, false, 0
 	var walk func(d string, depth int)
 	walk = func(d string, depth int) {
 		entries, err := os.ReadDir(d)
 		if err != nil {
+			partial = true
 			return
 		}
 		for _, e := range entries {
-			if found || seen >= dirRuleMaxFiles {
+			if found {
 				return
 			}
 			path := d + "/" + e.Name()
 			if e.IsDir() {
 				if depth < dirRuleMaxDepth {
 					walk(path, depth+1)
+				} else {
+					partial = true
 				}
 				continue
+			}
+			if seen >= dirRuleMaxFiles {
+				partial = true
+				return
 			}
 			seen++
 			nameOK := true
@@ -611,6 +635,7 @@ func evaluateDirRule(dir, rest string, hasMatcher bool) (bool, bool) {
 			}
 			data, err := os.ReadFile(path)
 			if err != nil {
+				partial = true
 				continue
 			}
 			if ok, _ := applyContentMatcher(string(data), contentMatcher); ok {
@@ -620,7 +645,7 @@ func evaluateDirRule(dir, rest string, hasMatcher bool) (bool, bool) {
 		}
 	}
 	walk(dir, 1)
-	return found, true
+	return found, found || !partial
 }
 
 // runCheckCommand returns what the command wrote, and whether it ran to its

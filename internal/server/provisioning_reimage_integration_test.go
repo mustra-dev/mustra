@@ -200,12 +200,12 @@ func TestPreviewAnswerFile(t *testing.T) {
 				t.Fatalf("%d %s", w.Code, w.Body)
 			}
 			// Windows runs its commands encoded; look inside them too.
-			for _, enc := range regexp.MustCompile(`-EncodedCommand ([A-Za-z0-9+/=]+)`).FindAllStringSubmatch(got.Content, -1) {
+			for _, enc := range regexp.MustCompile(`FromBase64String\(&#39;([A-Za-z0-9+/=]+)&#39;\)`).FindAllStringSubmatch(got.Content, -1) {
 				raw, err := base64.StdEncoding.DecodeString(enc[1])
 				if err != nil {
 					t.Fatal(err)
 				}
-				got.Content += strings.ReplaceAll(string(raw), "\x00", "")
+				got.Content += string(raw)
 			}
 			if got.File != answerFileName[family] || !strings.Contains(got.Content, sm.Name) || !strings.Contains(got.Content, previewHidden) ||
 				!strings.Contains(got.Content, "/boot/status/"+previewHidden) {

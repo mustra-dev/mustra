@@ -1205,10 +1205,13 @@ gate, using the same rule dialect Comply and Enforce use), **wait**,
 
 Three details that decide whether it behaves sensibly at 3am:
 
-- **"Wait until it checks in again" means a heartbeat newer than the moment
-  the step started** — which is how a reboot is actually detected. A plain
-  "is it online" check sails straight past a machine that hasn't rebooted
-  yet, and the playbook would verify the old state and call it done.
+- **"Wait until it checks in again" looks for the restart itself**: a new
+  boot time, or the endpoint going offline and coming back. A restart is
+  asked for with a delay, and until then the endpoint checks in as always, so
+  a fresh heartbeat alone would send the playbook on to verify the old state
+  and call it done. An endpoint that keeps checking in for three minutes
+  without restarting is taken to have had no restart to do, and the step
+  says that no restart was seen.
 - **A check that can't be evaluated fails the gate**, rather than passing it.
   A gate that opens because nobody could read it is worse than one that stays
   shut — the same reason `unknown` exists in Comply.
@@ -2574,7 +2577,8 @@ must all hold on that same line (`r:0 root 0 root && r:644|640`). `!r:x`
 holds on a line that does not match, so `not f:/etc/passwd -> !r:^\w+:x:`
 reads "every line matches". `d:<dir> -> r:<name> -> <matcher>` looks in the
 files under the directory whose names match (three levels, at most 2,000
-files); `d:<dir>/*` is the directory. Windows registry values are compared
+files); `d:<dir>/*` is the directory. When a limit kept part of the
+tree from being searched and nothing was found, the rule is unknown. Windows registry values are compared
 whole. Anything the engine does not understand is `unknown`, never a pass.
 A check can be held in place, not only reported: Comply makes an Enforce
 setting from it with the same rules (see [Enforce](#from-a-hardening-check)).

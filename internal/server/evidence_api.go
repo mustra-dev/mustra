@@ -656,7 +656,7 @@ func (s *Server) evidenceBegin(ctx context.Context, ev *store.Evidence, up proto
 		return evidenceAbort("this evidence is %s and accepts no upload", ev.State)
 	}
 	up.SHA256 = strings.ToLower(up.SHA256)
-	if up.Size <= 0 || !sha256Hex.MatchString(up.SHA256) {
+	if up.Size < 0 || !sha256Hex.MatchString(up.SHA256) {
 		return evidenceAbort("an upload must declare its size and SHA-256")
 	}
 	if up.Size > ev.MaxBytes {
@@ -698,6 +698,12 @@ func (s *Server) evidenceBegin(ctx context.Context, ev *store.Evidence, up proto
 	if offset > up.Size {
 		_ = os.Remove(evidencePart(ev.ID))
 		offset = 0
+	}
+	if up.Size == 0 {
+		// An empty file sends no chunk, and that it was empty is evidence.
+		if err := os.WriteFile(evidencePart(ev.ID), nil, 0o640); err != nil {
+			return proto.EvidenceUploadReply{Error: "the server cannot store evidence: " + err.Error()}
+		}
 	}
 	if err := s.store.BeginEvidenceUpload(ctx, ev.ID, name, up.Size, up.SHA256, manifest); err != nil {
 		return proto.EvidenceUploadReply{Error: "server error, try again"}
@@ -983,6 +989,11 @@ func (s *Server) handleDownloadEvidence(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		http.Error(w, "the evidence file cannot be read from the server's storage", http.StatusGone)
+		return
+	}
 	who := auth.CurrentUser(ctx).Username
 	ip := auth.ClientIP(r)
 	if err := s.auditStrict(ctx, auditEvent{Action: "evidence.download", Actor: who, Target: ev.Hostname, AgentID: ev.AgentID,
@@ -996,7 +1007,7 @@ func (s *Server) handleDownloadEvidence(w http.ResponseWriter, r *http.Request) 
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": ev.FileName}))
-	w.Header().Set("Content-Length", strconv.FormatInt(ev.SizeBytes, 10))
+	w.Header().Set("Content-Length", strconv.FormatInt(fi.Size(), 10))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Evidence-SHA256", ev.SHA256Server)
@@ -1004,11 +1015,10 @@ func (s *Server) handleDownloadEvidence(w http.ResponseWriter, r *http.Request) 
 	// verified on arrival is said loudly in the custody record, since the
 	// download itself cannot be taken back.
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(w, h), f)
-	if err != nil {
+	if _, err := io.Copy(io.MultiWriter(w, h), f); err != nil {
 		return
 	}
-	if sum := hex.EncodeToString(h.Sum(nil)); n == ev.SizeBytes && sum != ev.SHA256Server {
+	if sum := hex.EncodeToString(h.Sum(nil)); sum != ev.SHA256Server {
 		bg := context.WithoutCancel(ctx)
 		_ = s.store.AddEvidenceEvent(bg, ev.ID, "server", "integrity_failure",
 			fmt.Sprintf("the stored file's SHA-256 is now %s, not the %s verified on arrival", sum, ev.SHA256Server), "")

@@ -4,6 +4,58 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.41.0 — 2026-12-30
+
+Server 1.41.0 and agents 1.31.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- Playbooks skip endpoints outside the computer groups of a command package.
+- Compliance checks can change to unknown where a program is missing or a folder is too large to search.
+- After a restore everybody signs in again, and rollouts, queued deployments and overdue one-time schedules wait for somebody to start them again.
+- Compliance benchmarks imported before have to be imported again to correct their checks.
+
+### Security
+- **Restoring a backup signs everybody out.** Sessions that had been ended since the backup was taken worked again after
+  the restore, for whoever still had the cookie. API tokens and recovery codes are as they were in the backup: revoke
+  again what you have revoked since.
+
+### Fixed
+- **A playbook's "wait until it checks in again" waits for the restart.** It ended at the first heartbeat, before the
+  endpoint went down. An endpoint that shows no restart within three minutes goes on, and the step says so.
+- **A playbook no longer counts an endpoint as succeeded** when its package step timed out, expired, was cancelled or was
+  not supported there, or when none of the settings of an Enforce step could be evaluated.
+- **A published package's playbook step has a time limit:** the step's own, or 90 minutes, or longer when the package's
+  steps may take longer. One waiting job could block the playbook for good.
+- **Command packages keep to their own computer groups in a playbook.** Endpoints outside them are skipped, and a deleted
+  group means no endpoint.
+- **Imported benchmarks read escaped quotes and backslashes correctly.** Some checks always failed or wrongly passed.
+  Import the benchmarks that you use again.
+- **A compliance check does not pass because a program is missing.** The shell's "not found" counted as the program's
+  output. The check is now unknown. Needs agent 1.31.0.
+- **A compliance rule about files in a folder is unknown when the folder is too large to search completely.** A rule that
+  a file must not exist passed there. Needs agent 1.31.0.
+- **Enforce no longer runs the Linux fix on FreeBSD.** Drift is reported there. Needs agent 1.31.0.
+- **Software that is detected by file hash, file version or registry value can be installed** where it does not exist yet.
+  Needs agent 1.31.0.
+- **Version checks work for Debian and Ubuntu packages with an epoch,** such as OpenSSH and Docker, and an app without a
+  version does not break the checks on others. Needs agent 1.31.0 for checks on the endpoint.
+- **A deployment that has begun does not expire halfway.** Needs agent 1.31.0.
+- **Alpine endpoints restart** after deployments and patching and from Self Service. Needs agent 1.31.0.
+- **A small clock correction is not taken for the restart that a deployment waits for.** Needs agent 1.31.0.
+- **Numeric package parameters refuse `NaN` and infinity,** and a value that contains `$(name)` stays as it was typed.
+- **A restored server does not repeat work that was done since the backup.** One-time schedules ran again, and commands to
+  Macs, queued deployments, armed installs and rollouts went on from where the backup had them. That work is now stopped,
+  and a notification says what to start again.
+- **A backup or restore that fails says why,** for example that the disk is full, and that nothing was changed. The API
+  answers 503 or 507 instead of 500.
+- **Windows installs can enroll at the first sign-in.** The command was longer than Windows Setup accepts. A computer name
+  of digits only, which Windows refuses, is now refused when the install is armed.
+- **Debian installs from an https mirror use https.**
+- **An empty file can be collected as evidence,** and a stored file whose size has changed is recorded as an integrity
+  failure when it is downloaded.
+- **Triage bundles keep the newest part of a large journal** and say what was cut. Needs agent 1.31.0.
+- **Files under `/proc` are collected with their contents.** They arrived empty. Needs agent 1.31.0.
+
 ## 1.40.0 — 2026-12-30
 
 Server 1.40.0 and agents 1.30.0. Update the server first; older agents keep working. The `jump_grants` table gets two
