@@ -1844,7 +1844,8 @@ var respExamples = map[string]string{
 				"started_at": "2026-10-19T13:02:44Z",
 				"finished_at": "2026-10-19T13:03:21Z"
 			}
-		]
+		],
+		"total": 1
 	}`,
 	"POST /api/agents/{id}/apply-patches": `{"message": "patch job started — check back in a few minutes", "ok": true, "run_id": "run-6b2f8d4a0c1e47e9a5c3b7d1f9e2a4c8"}`,
 	"GET /api/agents/{id}/attributes": `{

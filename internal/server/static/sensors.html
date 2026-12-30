@@ -1075,8 +1075,8 @@ function renderCoverage() {
       <td><strong>${escapeHtml(s.name)}</strong> <code class="u-c-text-muted">${escapeHtml(s.kind)}</code></td>
       <td data-sort="${escapeHtml(c ? c.agents : 0)}">${s.on_demand ? '<span class="u-c-text-muted" title="runs only when requested, never collected as inventory">on demand</span>' : c ? `${escapeHtml(c.agents)} of ${escapeHtml(agentCount)}` : '<span class="u-c-text-muted">nothing reported yet</span>'}</td>
       ${perOS(s, c, "linux")}${perOS(s, c, "windows")}${perOS(s, c, "darwin")}
-      <td>${c && c.newest ? fmtAgo(c.newest) : "—"}</td>
-      <td>${c && c.oldest ? fmtAgo(c.oldest) : "—"}</td>
+      <td data-sort="${escapeHtml(c && c.newest || "")}">${c && c.newest ? fmtAgo(c.newest) : "—"}</td>
+      <td data-sort="${escapeHtml(c && c.oldest || "")}">${c && c.oldest ? fmtAgo(c.oldest) : "—"}</td>
       <td>${c && c.stale > 0 ? `<span class="stale-pill">${escapeHtml(c.stale)}</span>` : "0"}</td>
     </tr>`;
   }).join("");

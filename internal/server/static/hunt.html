@@ -570,7 +570,7 @@ async function loadQuarantined() {
         <td><span class="${escapeHtml(cls)}">${escapeHtml(label)}</span></td>
         <td>${escapeHtml(q.reason || "—")}</td>
         <td>${escapeHtml(q.requested_by || "—")}</td>
-        <td>${escapeHtml(q.state === "quarantined" && q.quarantined_at ? fmtAgo(q.quarantined_at) : fmtAgo(q.updated_at))}</td>
+        <td data-sort="${escapeHtml((q.state === "quarantined" && q.quarantined_at) || q.updated_at || "")}">${escapeHtml(q.state === "quarantined" && q.quarantined_at ? fmtAgo(q.quarantined_at) : fmtAgo(q.updated_at))}</td>
         <td class="u-fs-meta">${escapeHtml(q.detail || "")}</td>
         <td class="row-actions">${canQuarantine && ["quarantined", "release_failed", "failed"].includes(q.state)
           ? `<button class="tiny" data-q-release="${escapeHtml(q.agent_id)}" data-q-host="${escapeHtml(q.hostname || q.agent_id)}">Release…</button>` : ""}</td>
@@ -776,8 +776,8 @@ function renderFindings() {
           <div><span class="kind-badge">${escapeHtml(f.ioc_kind)}</span></div></td>
         <td>${escapeHtml(f.hostname || f.agent_id)}</td>
         <td>${escapeHtml(f.context || f.matched_value)}</td>
-        <td>${fmtAgo(f.first_seen)}</td>
-        <td>${fmtAgo(f.last_seen)}</td>
+        <td data-sort="${escapeHtml(f.first_seen || "")}">${fmtAgo(f.first_seen)}</td>
+        <td data-sort="${escapeHtml(f.last_seen || "")}">${fmtAgo(f.last_seen)}</td>
         <td class="row-actions">
           <button class="tiny" data-ack="${escapeHtml(f.id)}" data-ackval="${f.acknowledged ? "false" : "true"}">
             ${f.acknowledged ? "reopen" : "acknowledge"}</button>
@@ -789,7 +789,7 @@ function renderFindings() {
     load();
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "hunt-findings" });
-  if (dt) dt.refresh();
+  if (dt) dt.refresh(findingCounts.total > findings.length);
 }
 
 document.getElementById("hunt-run").addEventListener("click", async () => {
@@ -1100,7 +1100,7 @@ async function loadEvidence() {
     { label: "Failed", value: failed, cls: failed ? "bad" : "" },
   ].map(t => `<div class="stat-tile"><div class="stat-tile-label">${escapeHtml(t.label)}</div>
       <div class="stat-tile-value ${escapeHtml(t.cls || "")}">${escapeHtml(t.value)}</div></div>`).join("");
-  document.getElementById("ev-status").innerHTML = escapeHtml(`${evidence.length} item(s)${evidenceAgent ? " from " + ((evidence[0] || {}).hostname || "one endpoint") : ""} · kept ${set.retention_days ? set.retention_days + " days" : "until deleted"}`)
+  document.getElementById("ev-status").innerHTML = escapeHtml(`${evidence.length < EVIDENCE_LISTED ? "" : "newest "}${evidence.length} item(s)${evidenceAgent ? " from " + ((evidence[0] || {}).hostname || "one endpoint") : ""} · kept ${set.retention_days ? set.retention_days + " days" : "until deleted"}`)
     + (evidenceAgent ? ' · <a href="#evidence">show every endpoint</a>' : "");
   const panel = document.getElementById("ev-settings-panel");
   panel.hidden = !canManage;
@@ -1113,6 +1113,7 @@ async function loadEvidence() {
   renderEvidence();
 }
 
+const EVIDENCE_LISTED = 500; // the most the server lists
 function renderEvidence() {
   const q = document.getElementById("ev-search").value.trim().toLowerCase();
   const rows = evidence.filter(e => !q || [e.hostname, e.reason, e.requested_by, evidenceWhat(e), e.file_name].some(v => String(v || "").toLowerCase().includes(q)));
@@ -1134,7 +1135,7 @@ function renderEvidence() {
   body.querySelectorAll("[data-ev-detail]").forEach(b => b.addEventListener("click", () => showEvidence(b.dataset.evDetail)));
   body.querySelectorAll("[data-ev-dl]").forEach(b => b.addEventListener("click", () => downloadEvidence(b.dataset.evDl)));
   if (!evidenceTable) evidenceTable = initDataTable(document.getElementById("ev-table"), { storageKey: "hunt-evidence" });
-  else evidenceTable.refresh();
+  if (evidenceTable) evidenceTable.refresh(evidence.length >= EVIDENCE_LISTED);
 }
 
 function downloadEvidence(id) {

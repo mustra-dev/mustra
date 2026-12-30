@@ -202,6 +202,15 @@ function shortZone(d, timeZone) {
 function fmtTime(iso) { return formatOn(iso, { dateStyle: "medium", timeStyle: "short" }, true); }
 function fmtDate(iso) { return formatOn(iso, { dateStyle: "medium" }, false); }
 
+// fmtDay is for a value that is a day rather than a moment: "2026-03-05", or
+// that day at midnight UTC, as a date column is sent. In a time zone behind
+// UTC that midnight is still the day before, so the day is read in UTC.
+function fmtDay(v) {
+  const day = /^(\d{4}-\d\d-\d\d)(T00:00:00(\.0+)?Z)?$/.exec(v || "");
+  if (!day) return fmtDate(v);
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(day[1]));
+}
+
 function formatOn(iso, opts, withZone) {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -3423,7 +3432,8 @@ function shownBoxes(root, selector) {
 // tbody already produced by each page's own render*() function rather
 // than requiring a data-driven rewrite of every table on the site: call
 // dt.refresh() after you regenerate a table's tbody.innerHTML and sort/
-// filter/column state is reapplied automatically.
+// filter/column state is reapplied automatically. dt.refresh(true) says the
+// rows are only part of a longer list, which the filters then admit to.
 //
 // A cell can opt into a non-text sort key via `data-sort="<value>"` (used
 // for timestamps rendered as "5m ago" and the like) — otherwise the cell's
@@ -3498,6 +3508,8 @@ function initDataTable(table, opts) {
       });
       row.style.display = match ? "" : "none";
     });
+    cappedNote.hidden = !capped || !active.length;
+    if (!cappedNote.hidden) cappedNote.textContent = `Column filters search only the ${dataRows().length} rows listed here, not the whole list.`;
     table.dispatchEvent(new Event("dt:filter"));
   }
 
@@ -3694,7 +3706,12 @@ function initDataTable(table, opts) {
     saveState();
     refresh();
   });
-  toolbar.append(sortSelect, wrap);
+  let capped = false;
+  const cappedNote = document.createElement("span");
+  cappedNote.className = "dt-capped-note";
+  cappedNote.setAttribute("role", "status");
+  cappedNote.hidden = true;
+  toolbar.append(cappedNote, sortSelect, wrap);
   const host = table.closest(".table-scroll") || table;
   host.parentNode.insertBefore(toolbar, host);
 
@@ -3719,7 +3736,7 @@ function initDataTable(table, opts) {
   });
   refresh();
 
-  const dt = { refresh };
+  const dt = { refresh: partOfList => { capped = !!partOfList; refresh(); } };
   table._dt = dt;
   return dt;
 }

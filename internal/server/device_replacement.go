@@ -569,7 +569,8 @@ func parseAgentApps(data []byte) ([]proto.InstalledApp, agentApps, error) {
 	}
 	byName := make(map[string]string, len(apps))
 	for _, app := range apps {
-		byName[strings.ToLower(app.Name)] = app.Version
+		name := strings.ToLower(app.Name)
+		byName[name] = newerVersion(byName[name], app.Version)
 	}
 	var raw []map[string]any
 	if json.Unmarshal(data, &raw) != nil {

@@ -4,6 +4,30 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.31.0 — 2026-12-30
+
+Server 1.31.0 and agents 1.25.0. Update the server first, then agents when it suits you; the items that need agent 1.25.0
+say so. An older agent keeps working. The database does not change. Macs list more apps after the agent update, so new
+vulnerabilities can appear for them.
+
+### Fixed
+- **iPhone and iPad apps on Apple silicon Macs are listed with their version** (agent 1.25.0).
+- **Mac apps in any subfolder of Applications are listed,** three folders deep; only Utilities was read. Safari, which is a
+  link on macOS 13 and later, is listed too (agent 1.25.0).
+- **macOS services with a space in their name show the whole name** (agent 1.25.0).
+- **Windows without the `quser` command reports who is signed in.** It looked as if nobody was (agent 1.25.0).
+- **A software package that matches several installed apps shows the same version every time.** An app of exactly that name
+  counts first, otherwise the newest version, and "installed" or "update available" follows from it.
+- **"Remove (N installed)" also counts endpoints with an update available,** which Remove always covered, and the list below
+  no longer says "already there" of endpoints that do not have the package.
+- **Days are no longer shown a day early or late.** "Last used", the dates from CISA and the last day of a compliance
+  exception were moved by the reader's time zone.
+- **Lists that stop at a limit say so:** an endpoint's Activity (100), compliance results (500), evidence (500), patch
+  history (50) and agent version changes (100). `GET /api/agents/{id}/actions` also returns `total`.
+- **Column filters over such a list, on Integrity and Hunt among others, say that they search only the rows listed.**
+- **Sorting by time works in more tables,** such as Hunt findings and patch history. They were sorted by the text, so "2d
+  ago" came before "5h ago".
+
 ## 1.30.0 — 2026-12-30
 
 Server 1.30.0 and agents 1.24.0. Update the server first, then agents when it suits you; an older agent keeps working.

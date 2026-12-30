@@ -587,7 +587,7 @@ async function loadInstalls() {
       <td><strong>${escapeHtml(i.hostname)}</strong> <span class="mono muted">${escapeHtml(i.mac)}</span>${i.reimage_of ? ' <span class="muted">reimage</span>' : ""}</td>
       <td>${escapeHtml(i.image_name)}</td>
       <td data-sort="${escapeHtml(i.state)}"><span class="pill ${escapeHtml(cls)}">${escapeHtml(label)}</span></td>
-      <td>${i.answer_fetched_at ? `${escapeHtml(fmtAgo(i.answer_fetched_at))} <span class="muted">${escapeHtml(i.answer_ip)}</span>` : '<span class="muted">not yet</span>'}</td>
+      <td data-sort="${escapeHtml(i.answer_fetched_at || "")}">${i.answer_fetched_at ? `${escapeHtml(fmtAgo(i.answer_fetched_at))} <span class="muted">${escapeHtml(i.answer_ip)}</span>` : '<span class="muted">not yet</span>'}</td>
       <td>${i.agent_id ? `<a href="/endpoint/${escapeHtml(i.agent_id)}">${escapeHtml(i.enrolled_hostname || i.agent_id)}</a>` : '<span class="muted">—</span>'}</td>
       <td class="muted">${escapeHtml(i.detail || (i.armed_by ? "armed by " + i.armed_by : ""))}${keptPlace(i)}</td>
     </tr>`;

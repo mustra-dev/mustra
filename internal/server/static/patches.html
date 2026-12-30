@@ -427,7 +427,7 @@
 
     <div class="module-section" id="section-history" hidden>
       <div class="panel">
-        <h2>Recent activity</h2>
+        <div class="panel-header"><h2>Recent activity</h2><span class="scan-status" id="history-status"></span></div>
         <div class="table-scroll">
           <table>
             <thead><tr><th>When</th><th>Schedule</th><th>Target</th><th>Devices started</th><th>Triggered by</th></tr></thead>
@@ -1289,8 +1289,8 @@ function renderSchedules(schedules) {
       <td>${escapeHtml(s.name)}</td>
       <td>${escapeHtml(describeScheduleTarget(s))}</td>
       <td>${escapeHtml(describeSchedule(s))}${s.plan_id ? `<div class="u-fs-meta u-c-text-muted">in rings: ${escapeHtml(planName(s.plan_id))}</div>` : ""}${s.wake_minutes ? `<div class="u-fs-meta u-c-text-muted">wakes offline endpoints ${escapeHtml(s.wake_minutes)} min before patching${s.wake_started_at ? " · waking now" : ""}</div>` : ""}${RESTART_WORDS[s.restart_mode] ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(RESTART_WORDS[s.restart_mode])}, ${escapeHtml(s.restart_warn_minutes)} min warning</div>` : ""}${s.override_windows ? '<div class="u-fs-meta u-c-text-muted">overrides maintenance windows</div>' : ""}${s.held_run_id ? `<div class="sched-held"><span title="${escapeHtml(s.held_reason || "")}">Held after a failed health check</span> <a href="?run=${encodeURIComponent(s.held_run_id)}#deployments">see the run</a> <button type="button" class="tiny" data-release-sched="${escapeHtml(s.id)}">release</button></div>` : ""}</td>
-      <td>${s.next_run_at ? fmtAgo(s.next_run_at) : "—"}</td>
-      <td>${s.last_run_at ? fmtAgo(s.last_run_at) : "never"}</td>
+      <td data-sort="${escapeHtml(s.next_run_at || "")}">${s.next_run_at ? fmtAgo(s.next_run_at) : "—"}</td>
+      <td data-sort="${escapeHtml(s.last_run_at || "")}">${s.last_run_at ? fmtAgo(s.last_run_at) : "never"}</td>
       <td><input type="checkbox" class="enabled-toggle" data-id="${escapeHtml(s.id)}" aria-label="Schedule enabled" ${s.enabled ? "checked" : ""}></td>
       <td class="row-actions"><button class="tiny" data-edit-sched="${escapeHtml(s.id)}">edit</button> <button class="tiny danger" data-delete-sched="${escapeHtml(s.id)}">delete</button></td>
     </tr>
@@ -1397,9 +1397,11 @@ async function loadHistory() {
     body.innerHTML = '<tr><td class="empty" colspan="5">no deployments yet</td></tr>';
     return;
   }
+  const capped = runs.length >= 50; // the most the server lists
+  document.getElementById("history-status").textContent = capped ? `the newest ${runs.length} are listed` : "";
   body.innerHTML = runs.map(r => `
     <tr>
-      <td>${fmtAgo(r.StartedAt)}</td>
+      <td data-sort="${escapeHtml(r.StartedAt || "")}">${fmtAgo(r.StartedAt)}</td>
       <td>${escapeHtml(r.ScheduleName || "ad-hoc")}</td>
       <td>${escapeHtml(r.TargetDesc)}</td>
       <td>${escapeHtml(r.AgentCount)}</td>
@@ -1407,7 +1409,7 @@ async function loadHistory() {
     </tr>
   `).join("");
   const dt = initDataTable(body.closest("table"), { storageKey: "patches-history" });
-  if (dt) dt.refresh();
+  if (dt) dt.refresh(capped);
 }
 
 async function applyPatches(agentId, btn) {

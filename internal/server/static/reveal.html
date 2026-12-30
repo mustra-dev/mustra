@@ -466,8 +466,8 @@ async function loadResults() {
         <td class="num">${escapeHtml(m.count)}</td>
         <td class="snippet">${escapeHtml(m.snippet || "")}</td>
         <td>${m.label ? `<span class="pill muted" title="${escapeHtml([m.label_note, m.labelled_by && "by " + m.labelled_by].filter(Boolean).join(" — "))}">${escapeHtml(m.label)}</span>` : ""}</td>
-        <td>${m.modified ? escapeHtml(fmtAgo(m.modified)) : "—"}</td>
-        <td>${escapeHtml(fmtAgo(m.last_seen))}</td>
+        <td data-sort="${escapeHtml(m.modified || "")}">${m.modified ? escapeHtml(fmtAgo(m.modified)) : "—"}</td>
+        <td data-sort="${escapeHtml(m.last_seen || "")}">${escapeHtml(fmtAgo(m.last_seen))}</td>
         <td class="row-actions"><button class="tiny" data-file="${i}" aria-label="Handle ${escapeHtml(m.path)}">Handle…</button></td></tr>`).join("");
   body.querySelectorAll("[data-file]").forEach(b => { const m = rows[Number(b.dataset.file)]; b.addEventListener("click", () => openFile(m)); });
   const dt = initDataTable(body.closest("table"), { storageKey: "reveal-results" });
