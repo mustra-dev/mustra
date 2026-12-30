@@ -100,6 +100,8 @@ A patch run also checks that the endpoint still works afterwards, not only that 
 
 On Windows, a job that names an update Windows Update has since replaced with a newer one (Defender's security intelligence updates change several times a day) fails and shows both titles, rather than installing the newer one your patch lists may not yet allow. The next patch run sees the newer title and installs it if the lists permit.
 
+On Debian and Ubuntu, a configuration file somebody edited is kept when the package brings a new version of it. The new one is put beside it, ending in `.dpkg-dist`.
+
 ### Check that an app still answers
 
 A service can stay active while the app behind it is broken. **Patch → Application Probes** lets you name what to check:

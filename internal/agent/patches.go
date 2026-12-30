@@ -490,9 +490,9 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		// makes apt stop rather than remove anything to make room.
 		upgradeArgs := func(extra ...string) []string {
 			if len(names) > 0 {
-				return append(append(append([]string{"-y"}, extra...), "install", "--only-upgrade", "--no-remove"), append(names, scopeArgs...)...)
+				return append(append(append(aptYes(), extra...), "install", "--only-upgrade", "--no-remove"), append(names, scopeArgs...)...)
 			}
-			return append(append([]string{"-y"}, extra...), append([]string{"upgrade"}, scopeArgs...)...)
+			return append(append(aptYes(), extra...), append([]string{"upgrade"}, scopeArgs...)...)
 		}
 		if len(names) > 0 {
 			held := aptHeld(ctx)
@@ -548,7 +548,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 			install := func(pkgs []string) error {
 				from := buf.Len()
 				err := step("installing", func() *exec.Cmd {
-					return exec.CommandContext(ctx, "apt-get", append(append([]string{"-y", "install", "--only-upgrade", "--no-remove"}, pkgs...), scopeArgs...)...)
+					return exec.CommandContext(ctx, "apt-get", append(append(append(aptYes(), "install", "--only-upgrade", "--no-remove"), pkgs...), scopeArgs...)...)
 				})
 				if err == nil || ctx.Err() != nil || !strings.Contains(buf.String()[from:], "remove is disabled") {
 					return err
@@ -569,7 +569,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 				}
 				buf.WriteString("\nReplacing old library package(s) " + strings.Join(removed, " ") + " with their new version\n")
 				if err = step("installing", func() *exec.Cmd {
-					return exec.CommandContext(ctx, "apt-get", append(append([]string{"-y", "install", "--only-upgrade"}, pkgs...), scopeArgs...)...)
+					return exec.CommandContext(ctx, "apt-get", append(append(append(aptYes(), "install", "--only-upgrade"), pkgs...), scopeArgs...)...)
 				}); err == nil {
 					res.Notes = append(res.Notes, "Removed "+strings.Join(removed, ", ")+", replaced by a newer version of the same library")
 				}
@@ -1000,6 +1000,15 @@ func parsePatchStep(line string) (stage, detail string, ok bool) {
 		detail += ": " + strings.TrimSpace(f[3])
 	}
 	return f[0], detail, true
+}
+
+// aptYes starts the arguments of an apt-get that changes packages: no
+// questions, neither apt's own nor dpkg's about a configuration file somebody
+// edited. -y does not answer that one, and dpkg, finding nobody to ask, left
+// the package half installed. The edited file stays; the new one is put beside
+// it as .dpkg-dist, and a file nobody edited is updated.
+func aptYes() []string {
+	return []string{"-y", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}
 }
 
 // parseAptKeptBack lists the packages apt-get reported as "kept back":
