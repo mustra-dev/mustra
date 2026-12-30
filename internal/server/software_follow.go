@@ -87,6 +87,9 @@ func latestRelease(ctx context.Context, src string) (string, error) {
 // followed package names. Distribution packages add their own revision
 // ("1.8.2-1", "1.8.2+ds-3"), which is still that release.
 func sameReleaseVersion(installed, release string) bool {
+	if epoch, version, ok := strings.Cut(installed, ":"); ok && !strings.Contains(release, ":") && strings.Trim(epoch, "0123456789") == "" {
+		installed = version // "5:28.0.1-1": Debian's epoch is no part of the release
+	}
 	if installed == release {
 		return true
 	}
