@@ -586,6 +586,8 @@ function wireEditor() {
   document.getElementById("f-example").addEventListener("click", () => {
     draft = JSON.parse(JSON.stringify(EXAMPLE));
     renderSteps();
+    // Which message and which package are this server's own; nothing here can pick them.
+    document.getElementById("f-status").textContent = "Before saving, choose the message in step 1 and the package that reboots in step 4.";
   });
   document.getElementById("f-save").addEventListener("click", savePlaybook);
   document.getElementById("f-cancel").addEventListener("click", resetEditor);

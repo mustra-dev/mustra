@@ -414,6 +414,8 @@ func (s *Server) handleImportPatchPolicies(w http.ResponseWriter, r *http.Reques
 	who := auth.CurrentUser(r.Context()).Username
 	created, updated := 0, 0
 	warnings := []string{}
+	// Every list is checked before the first is saved.
+	lists := make([]store.PatchPolicy, 0, len(in.PatchLists))
 	for _, item := range in.PatchLists {
 		p := store.PatchPolicy{Name: item.Name, Kind: item.Kind, Description: item.Description, Enabled: true, Rules: item.Rules, CreatedBy: who}
 		if item.Enabled != nil {
@@ -442,6 +444,9 @@ func (s *Server) handleImportPatchPolicies(w http.ResponseWriter, r *http.Reques
 			p.ID = idgen.New("ppl-")
 			created++
 		}
+		lists = append(lists, p)
+	}
+	for _, p := range lists {
 		if err := s.store.UpsertPatchPolicy(r.Context(), p); err != nil {
 			http.Error(w, err.Error(), 500)
 			return
@@ -478,7 +483,10 @@ type patchPreviewEndpoint struct {
 type patchDeployPreviewResponse struct {
 	Endpoints []patchPreviewEndpoint `json:"endpoints"`
 	Matched   int                    `json:"matched"`
-	Totals    map[string]int         `json:"totals"`
+	// Totals add up the endpoints' counts. outside_rights is how many more
+	// match the target and are skipped, being outside your management rights
+	// or the patches action group.
+	Totals map[string]int `json:"totals"`
 }
 
 // handlePatchDeployPreview answers "what would Deploy now do?" for a
@@ -503,6 +511,21 @@ func (s *Server) handlePatchDeployPreview(w http.ResponseWriter, r *http.Request
 	for _, a := range agents {
 		ids = append(ids, a.AgentID)
 	}
+	// Named endpoints outside them are refused before this; the rest of a
+	// wider target is skipped.
+	dropped := 0
+	if len(req.TargetAgents) == 0 {
+		ids, dropped, err = s.narrowTargets(r.Context(), "patches", ids)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	if dropped > 0 {
+		if agents = filterToAgents(agents, ids); len(ids) == 0 {
+			agents = nil // to filterToAgents no IDs means no filter
+		}
+	}
 	plans, err := s.planPatches(r.Context(), ids)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -512,6 +535,9 @@ func (s *Server) handlePatchDeployPreview(w http.ResponseWriter, r *http.Request
 	now := time.Now()
 	rows := make([]patchPreviewEndpoint, 0, len(agents))
 	totals := map[string]int{}
+	if dropped > 0 {
+		totals["outside_rights"] = dropped
+	}
 	for _, a := range agents {
 		p := plans[a.AgentID]
 		x := patchPreviewEndpoint{AgentID: a.AgentID, Hostname: a.Hostname, Pending: p.Pending, Allowed: len(p.Allowed), Blocked: len(p.Blocked)}

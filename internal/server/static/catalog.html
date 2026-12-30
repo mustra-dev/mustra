@@ -429,7 +429,9 @@ async function answerRequest(id, verb, body) {
     body: body && JSON.stringify(body),
   });
   // A 409 is another operator deciding first; the reload shows their decision.
-  if (!resp.ok) alert((await resp.text()).trim());
+  const text = (await resp.text()).trim();
+  if (!resp.ok) alert(text);
+  else if (resp.status === 202 && parkedNote(JSON.parse(text))) showToast(parkedNote(JSON.parse(text)), "info");
   loadRequests();
 }
 // --- Categories ---------------------------------------------------------

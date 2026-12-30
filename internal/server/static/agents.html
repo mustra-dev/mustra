@@ -1315,6 +1315,7 @@ async function updateAgents(agentID, hostname, btn) {
       { method: "POST" });
     if (!r.ok) { status.textContent = (await r.text()) || "that did not work"; if (btn) { btn.disabled = false; btn.textContent = "Update"; } return; }
     const d = await r.json();
+    if (parkedNote(d)) { status.textContent = parkedNote(d); if (btn) { btn.disabled = false; btn.textContent = "Update"; } return; }
     const refused = (d.results || []).filter(x => !x.started);
     status.textContent = `${d.started} of ${d.asked} started` +
       (refused.length ? ` — ${refused.map(x => `${x.hostname}: ${x.detail || "refused"}`).join("; ")}` : "");
@@ -1401,8 +1402,15 @@ document.getElementById("cs-update").addEventListener("click", async () => {
   const ids = shownBoxes(document, ".cs-pick:checked").map(c => c.value);
   if (!ids.length || !confirm(`Ask ${ids.length} agent(s) to update themselves to the served version?`)) return;
   const out = document.getElementById("cs-action-status"); out.textContent = "updating…"; let started = 0;
-  for (const id of ids) { const r = await fetch(`/api/agents/${encodeURIComponent(id)}/update`, { method: "POST" }); if (r.ok) started++; }
-  out.textContent = `${started} of ${ids.length} started`; setTimeout(loadClientStatus, 3000);
+  const whyNot = new Set(); // endpoints are often refused for the same reason
+  for (const id of ids) {
+    const r = await fetch(`/api/agents/${encodeURIComponent(id)}/update`, { method: "POST" });
+    if (!r.ok) { whyNot.add((await r.text()).trim()); continue; }
+    const d = await r.json();
+    if (parkedNote(d)) { whyNot.add(parkedNote(d)); continue; }
+    for (const x of d.results || []) if (x.started) started++; else whyNot.add(`${x.hostname}: ${x.detail || "refused"}`);
+  }
+  out.textContent = `${started} of ${ids.length} started${whyNot.size ? " — " + [...whyNot].join("; ") : ""}`; setTimeout(loadClientStatus, 3000);
 });
 function pickedClients() {
   const ids = new Set(shownBoxes(document, ".cs-pick:checked").map(c => c.value));
@@ -1419,7 +1427,7 @@ document.getElementById("cs-release").addEventListener("click", () =>
 document.getElementById("cs-push").addEventListener("click", async () => {
   const out = document.getElementById("cs-action-status"); out.textContent = "pushing…";
   const r = await fetch("/api/clients/profiles/apply", { method: "POST" }); const d = r.ok ? await r.json() : {};
-  out.textContent = r.ok ? `pushed to ${d.pushed}, ${Object.keys(d.failed || {}).length} failed` : "failed"; setTimeout(loadClientStatus, 3000);
+  out.textContent = r.ok ? `pushed to ${d.pushed}, ${Object.keys(d.failed || {}).length} failed` : (await r.text()).trim(); setTimeout(loadClientStatus, 3000);
 });
 
 // --- Client Health ---------------------------------------------------------
@@ -1449,7 +1457,8 @@ async function loadClientHealth() {
     if (!confirm(ring === 0 ? "Upgrade the DEFERRAL ring? These clients were deliberately held back." : `Upgrade every client in ring ${ring} that is behind ${d.serving_version}?`)) return;
     b.disabled = true;
     const r = await fetch("/api/clients/upgrade", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ring, include_deferred: ring === 0 }) });
-    const x = r.ok ? await r.json() : {}; alert(r.ok ? `${x.started} of ${x.targets} started updating to ${x.serving_version}` : await r.text());
+    const x = r.ok ? await r.json() : {}; alert(parkedNote(x) || (r.ok ? `${x.started} of ${x.targets} started updating to ${x.serving_version}` : await r.text()));
+    b.disabled = false;
     setTimeout(loadClientHealth, 3000);
   }));
   const body = document.getElementById("ch-body");
@@ -1579,7 +1588,7 @@ document.getElementById("cp-save").addEventListener("click", async () => {
 });
 document.getElementById("cp-apply").addEventListener("click", async () => {
   const r = await fetch("/api/clients/profiles/apply", { method: "POST" }); const d = r.ok ? await r.json() : {};
-  document.getElementById("cp-status").textContent = r.ok ? `pushed to ${d.pushed}, ${Object.keys(d.failed || {}).length} refused` : "failed";
+  document.getElementById("cp-status").textContent = r.ok ? `pushed to ${d.pushed}, ${Object.keys(d.failed || {}).length} refused` : (await r.text()).trim();
   setTimeout(() => { loadClientStatus(); loadClientHealth(); }, 3000);
 });
 

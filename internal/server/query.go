@@ -82,15 +82,16 @@ type querySnapshot struct {
 // queryManager issues live queries to the fleet and collects results
 // streamed back on the shared result-wildcard subscription.
 type queryManager struct {
-	nc     *gonats.Conn
-	logger *slog.Logger
+	nc      *gonats.Conn
+	publish func(subject string, data []byte) error // nc's, but for tests
+	logger  *slog.Logger
 
 	mu     sync.Mutex
 	active map[string]*activeQuery
 }
 
 func newQueryManager(nc *gonats.Conn, logger *slog.Logger) *queryManager {
-	return &queryManager{nc: nc, logger: logger, active: make(map[string]*activeQuery)}
+	return &queryManager{nc: nc, publish: nc.Publish, logger: logger, active: make(map[string]*activeQuery)}
 }
 
 // Start mints a query ID, publishes the envelope to mustra.q.all, and
@@ -124,7 +125,7 @@ func (qm *queryManager) Start(kind proto.QueryKind, predicate *proto.Predicate, 
 	qm.active[aq.ID] = aq
 	qm.mu.Unlock()
 
-	if err := qm.nc.Publish(targetSubject, payload); err != nil {
+	if err := qm.publish(targetSubject, payload); err != nil {
 		qm.mu.Lock()
 		delete(qm.active, aq.ID)
 		qm.mu.Unlock()

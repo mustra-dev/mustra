@@ -794,6 +794,7 @@ async function runPolicy(id, dryRun, btn) {
     const text = await resp.text();
     if (!resp.ok) { alert(text.trim()); return; }
     const s = JSON.parse(text);
+    if (parkedNote(s)) { alert(parkedNote(s)); return; }
     alert(`${s.policy} — ${dryRun ? "dry run" : s.mode}\n\n` +
       `${s.endpoints} endpoints\ncompliant ${s.compliant}\ndrifted ${s.drifted}\n` +
       `remediated ${s.remediated}\nfailed ${s.failed}\nunknown ${s.unknown}\nunreachable ${s.unreached}`);

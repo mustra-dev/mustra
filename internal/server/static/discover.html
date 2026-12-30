@@ -126,6 +126,7 @@
 
 <script src="/static/app.js"></script>
 <script>
+let settingsEdited = false; // typed and not saved yet: the list redraws often and must not undo it
 let hosts = [], meta = {}, canLabel = false, canSettings = false, canSurvey = false;
 let surveys = { surveys: [], runs: [], protocols: [], secrets_available: false }, agentList = null;
 
@@ -152,10 +153,12 @@ document.addEventListener("mustra:user", (e) => {
 });
 document.getElementById("refresh").addEventListener("click", load);
 ["only-unmanaged", "only-new", "show-ignored", "type-filter"].forEach(id => document.getElementById(id).addEventListener("change", render));
+["disc-dns", "disc-alert"].forEach(id => document.getElementById(id).addEventListener("input", () => { settingsEdited = true; }));
 document.getElementById("disc-save").addEventListener("click", async () => {
   const st = document.getElementById("disc-save-status"); st.textContent = "saving…";
-  const r = await fetch("/api/discover/settings", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ dns_servers: document.getElementById("disc-dns").value, alert_new: document.getElementById("disc-alert").checked }) });
+  const settings = { dns_servers: document.getElementById("disc-dns").value, alert_new: document.getElementById("disc-alert").checked };
+  const r = await fetch("/api/discover/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings) });
+  if (r.ok) { Object.assign(meta, settings); settingsEdited = false; }
   st.textContent = r.ok ? "saved — names refresh within a few minutes" : "failed: " + await r.text();
 });
 async function updateDevice(key, body) {
@@ -210,7 +213,7 @@ function render() {
   document.getElementById("disc-status").textContent = `${shown.length} shown of ${hosts.length}`;
   const settingsRow = document.getElementById("disc-settings");
   settingsRow.hidden = !canSettings;
-  if (canSettings && document.activeElement !== document.getElementById("disc-dns")) {
+  if (canSettings && !settingsEdited) {
     document.getElementById("disc-dns").value = meta.dns_servers || "";
     document.getElementById("disc-alert").checked = meta.alert_new !== false;
   }
@@ -315,7 +318,7 @@ function renderSurveys() {
         <td class="mono">${escapeHtml(sv.subnets.join(", "))}${sv.allow_off_link ? ' <span class="pill run-warn">off-link allowed</span>' : ""}</td>
         <td>${escapeHtml(sv.protocols.map(p => PROTOCOL_LABELS[p] || p).join(", "))}</td>
         <td>${schedule}</td>
-        <td>${lr ? `${runPill(lr.status)} <span class="seen">${fmtAgo(lr.started_at)}</span>` : '<span class="seen">never</span>'}</td>
+        <td>${lr ? `${runPill(lr.status)} <span class="seen">${fmtAgo(lr.started_at)}</span>` : `<span class="seen">${sv.last_run_at ? fmtAgo(sv.last_run_at) : "never"}</span>`}</td>
         <td>${canSurvey ? `<div class="row-actions">
           ${active ? `<button class="secondary" data-sact="cancel" data-id="${escapeHtml(sv.id)}">Stop</button>`
             : `<button class="secondary" data-sact="run" data-id="${escapeHtml(sv.id)}" ${sv.enabled ? "" : "disabled title=\"Enable the survey to run it\""}>Run now</button>`}
@@ -378,13 +381,16 @@ document.getElementById("survey-body").addEventListener("click", async (e) => {
 async function agentsForPicker() {
   if (agentList) return agentList;
   const r = await fetch("/api/agents");
-  agentList = r.ok ? ((await r.json()).agents || []).filter(a => a.managed !== false) : [];
+  if (!r.ok) throw new Error((await r.text()).trim());
+  agentList = ((await r.json()).agents || []).filter(a => a.managed !== false);
   agentList.sort((a, b) => (a.hostname || "").localeCompare(b.hostname || ""));
   return agentList;
 }
 
 async function editSurvey(sv) {
-  const agents = await agentsForPicker();
+  let agents;
+  try { agents = await agentsForPicker(); }
+  catch (e) { showToast("Could not load the endpoints: " + e.message, "error"); return; }
   const snmp = (sv && sv.snmp) || {};
   const chosen = new Set(sv ? sv.agent_ids : []);
   const protos = new Set(sv ? sv.protocols : ["snmp", "ipp"]);

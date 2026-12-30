@@ -219,7 +219,7 @@ const Rollouts = (() => {
   // change them (deploy.manage), edits them. opts: { canEdit, onChange }
   function mountPlans(el, opts) {
     let editing = null;
-    let draft = [];
+    let draft = [], draftName = "";
 
     function ringEditor(ring, i, gs) {
       const isGroup = !!ring.group_id || ring._type === "group";
@@ -248,6 +248,7 @@ const Rollouts = (() => {
     }
 
     function readDraft() {
+      draftName = el.querySelector("#plan-name").value;
       el.querySelectorAll(".plan-ring").forEach(row => {
         const i = Number(row.dataset.ring), ring = draft[i];
         const v = f => row.querySelector(`[data-f="${f}"]`);
@@ -276,7 +277,7 @@ const Rollouts = (() => {
           <thead><tr><th>Plan</th><th>Rings, in order</th><th>Created by</th><th>Action</th></tr></thead>
           <tbody>${rows}</tbody></table></div>
         ${opts.canEdit ? `<h3 class="u-fs-12 u-c-text-muted u-tt-upper u-ls-006em u-m-18-0-10">${editing ? "Edit plan" : "New plan"}</h3>
-        <div class="form-grid"><div class="field"><label for="plan-name">Name</label><input id="plan-name" placeholder="Canary 5%, then 30%, then everyone" value="${escapeHtml(editing ? editing.name : "")}"></div></div>
+        <div class="form-grid"><div class="field"><label for="plan-name">Name</label><input id="plan-name" placeholder="Canary 5%, then 30%, then everyone" value="${escapeHtml(draftName)}"></div></div>
         <div class="plan-rings">${draft.map((r, i) => ringEditor(r, i, gs)).join("")}</div>
         <p class="plan-hint">Each ring takes endpoints only from the deployment's own target: a group ring is the group's members in it,
           a share is that percentage of the whole target from what earlier rings left (the same endpoints each time the plan runs).
@@ -291,6 +292,7 @@ const Rollouts = (() => {
 
     function startDraft(p) {
       editing = p || null;
+      draftName = p ? p.name : "";
       draft = p ? p.rings.map(r => ({ ...r, _type: r.group_id ? "group" : "percent" }))
         : [{ name: "Canary", _type: "percent", percent: 5, success_rate: 100, wait_minutes: 1440 },
           { name: "Everyone else", _type: "percent", percent: 100, success_rate: 95, wait_minutes: 0 }];

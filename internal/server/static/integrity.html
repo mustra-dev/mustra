@@ -445,10 +445,12 @@ document.getElementById("m-cancel").addEventListener("click", () => editMonitor(
 document.getElementById("mon-apply").addEventListener("click", async () => {
   const b = document.getElementById("mon-apply"); b.disabled = true; b.textContent = "pushing…";
   const r = await fetch("/api/integrity/watch-status/apply", { method: "POST" });
-  const d = r.ok ? await r.json() : {}; b.disabled = false; b.textContent = "Push to endpoints now";
+  b.disabled = false; b.textContent = "Push to endpoints now";
+  if (!r.ok) { document.getElementById("cov-status").textContent = (await r.text()).trim(); return; }
+  const d = await r.json();
   const failed = Object.keys(d.failed || {});
+  await loadMonitors(); // which writes its own count there
   document.getElementById("cov-status").textContent = `pushed ${d.pushed || 0}${failed.length ? `, failed ${failed.length}: ${failed.slice(0, 4).join(", ")}` : ""}`;
-  loadMonitors();
 });
 
 function critLabel(c) {

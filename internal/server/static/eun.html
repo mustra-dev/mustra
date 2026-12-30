@@ -513,6 +513,7 @@ document.getElementById("s-send").addEventListener("click", async () => {
   });
   if (!resp.ok) { result.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
   const out = await resp.json();
+  if (parkedNote(out)) { result.textContent = parkedNote(out); return; }
   result.innerHTML = `<span class="u-c-ok">${escapeHtml(out.message)} — deployment ${escapeHtml(out.run_id)}</span>`;
 });
 </script>

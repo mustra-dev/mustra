@@ -36,7 +36,7 @@ Give clients that are not iPXE yet an iPXE binary over TFTP (option 66, the TFTP
 1. Open **Provisioning → Machines**, enter its MAC address, a name and its image, and save.
 2. Choose **Preview** to read the answer file its installer would get. `HIDDEN` stands for passwords, the product key and the tokens each install gets its own of. On Windows the commands that enroll the agent are encoded. Previewing starts nothing.
 3. Choose **Install next boot**. Its disk is erased at its next network boot.
-4. Boot it from the network. **Installs** shows the boot script served, the answer file fetched, the installer's reports and, last, the agent enrolling.
+4. Boot it from the network. **Installs** shows the boot script served, the answer file fetched, the installer's reports and, last, the agent enrolling. An installer that dies halfway shows as **stopped reporting** 24 hours after its boot script was served; watch the machine's own screen before that.
 
 A machine boots its own disk after its answer file is fetched, and an arming nobody used lapses after a day.
 

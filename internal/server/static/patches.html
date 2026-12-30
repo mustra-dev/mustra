@@ -895,8 +895,9 @@ document.getElementById("devices-apply-selected").addEventListener("click", asyn
   await Promise.all(idxs.map(async i => {
     const a = agents[i];
     try {
-      out.textContent += `${a.hostname}: ${await applyPatchesTo(a.agent_id, choice)}\n`;
-      started.push(a.agent_id);
+      const job = await applyPatchesTo(a.agent_id, choice);
+      out.textContent += `${a.hostname}: ${job.message}\n`;
+      if (job.started) started.push(a.agent_id);
     } catch (e) {
       out.textContent += `${a.hostname}: request failed — ${e.message}\n`;
     }
@@ -1067,7 +1068,7 @@ async function previewDeploy() {
   if (document.getElementById("deploy-override").checked) target.override_windows = true;
   try {
     const resp = await fetch("/api/patches/deploy/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(target) });
-    if (!resp.ok) { el.textContent = ""; return; }
+    if (!resp.ok) { el.textContent = (await resp.text()).trim(); return; }
     const d = await resp.json(); const t = d.totals || {};
     const parts = [`${escapeHtml(d.matched)} online endpoint(s)`, `${escapeHtml(t.pending || 0)} pending`, `${escapeHtml(t.allowed || 0)} permitted by patch lists`];
     // A feature update is a long install with a restart, and a driver can
@@ -1075,6 +1076,7 @@ async function previewDeploy() {
     if (t.drivers) parts.push(`including ${escapeHtml(t.drivers)} driver${t.drivers === 1 ? "" : "s"}`);
     if (t.feature_updates) parts.push(`<b>including ${escapeHtml(t.feature_updates)} Windows feature update${t.feature_updates === 1 ? "" : "s"}</b>`);
     if (t.blocked) parts.push(`${escapeHtml(t.blocked)} blocked`);
+    if (t.outside_rights) parts.push(`${escapeHtml(t.outside_rights)} outside your management rights, skipped`);
     if (t.waiting) parts.push(`${escapeHtml(t.waiting)} endpoint(s) will wait for a maintenance window`);
     if (t.agent_too_old) parts.push(`<span class="bad">${escapeHtml(t.agent_too_old)} agent(s) too old to honour patch lists</span>`);
     el.innerHTML = parts.join(" · ");
@@ -1104,6 +1106,7 @@ document.getElementById("deploy-now-btn").addEventListener("click", async () => 
     let data = {};
     try { data = JSON.parse(text); } catch (_) { data = { error: text.trim() }; }
     if (!resp.ok) throw new Error(data.error || text);
+    if (parkedNote(data)) { summaryEl.textContent = parkedNote(data); return; }
     if (data.rollout_id) {
       summaryEl.innerHTML = `<span class="ok">Rollout started</span>: first ring ${escapeHtml((data.started || []).length)} endpoint(s) — target: ${escapeHtml(data.target_desc)}. <a href="#rollouts">Follow it under Rollouts</a>.`;
       if (window.patchRollouts) window.patchRollouts.reload();
@@ -1111,7 +1114,7 @@ document.getElementById("deploy-now-btn").addEventListener("click", async () => 
       return;
     }
     const failedCount = Object.keys(data.failed || {}).length;
-    summaryEl.innerHTML = `<span class="ok">${escapeHtml(data.started.length)} started</span>` +
+    summaryEl.innerHTML = `<span class="ok">${escapeHtml((data.started || []).length)} started</span>` +
       (failedCount ? `, <span class="bad">${escapeHtml(failedCount)} failed</span>: ${escapeHtml(Object.entries(data.failed).map(([id, err]) => id + " (" + err + ")").join(", "))}` : "") +
       ` — target: ${escapeHtml(data.target_desc)}`;
     loadHistory();
@@ -1312,8 +1315,8 @@ function renderSchedules(schedules) {
   body.querySelectorAll("[data-edit-sched]").forEach(btn => btn.addEventListener("click", () => editSchedule(btn.dataset.editSched)));
   body.querySelectorAll("[data-delete-sched]").forEach(btn => btn.addEventListener("click", async () => {
     if (!confirm("Delete this schedule?")) return;
-    await fetch(`/api/patches/schedules/${btn.dataset.deleteSched}`, { method: "DELETE" });
-    if (editingSchedule && editingSchedule.id === btn.dataset.deleteSched) fillScheduleForm(null);
+    const gone = await sendChange(`/api/patches/schedules/${btn.dataset.deleteSched}`, "DELETE");
+    if (gone && editingSchedule && editingSchedule.id === btn.dataset.deleteSched) fillScheduleForm(null);
     loadSchedules();
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "patches-schedules" });
@@ -1401,11 +1404,11 @@ async function loadHistory() {
   document.getElementById("history-status").textContent = capped ? `the newest ${runs.length} are listed` : "";
   body.innerHTML = runs.map(r => `
     <tr>
-      <td data-sort="${escapeHtml(r.StartedAt || "")}">${fmtAgo(r.StartedAt)}</td>
-      <td>${escapeHtml(r.ScheduleName || "ad-hoc")}</td>
-      <td>${escapeHtml(r.TargetDesc)}</td>
-      <td>${escapeHtml(r.AgentCount)}</td>
-      <td>${escapeHtml(r.TriggeredBy)}</td>
+      <td data-sort="${escapeHtml(r.started_at || "")}">${fmtAgo(r.started_at)}</td>
+      <td>${escapeHtml(r.schedule_name || "ad-hoc")}</td>
+      <td>${escapeHtml(r.target_desc)}</td>
+      <td>${escapeHtml(r.agent_count)}</td>
+      <td>${escapeHtml(r.triggered_by)}</td>
     </tr>
   `).join("");
   const dt = initDataTable(body.closest("table"), { storageKey: "patches-history" });
@@ -1422,8 +1425,10 @@ async function applyPatches(agentId, btn) {
   output.style.display = "block";
   output.textContent = "patch job started — this can take several minutes; refresh later to see updated status…";
   try {
-    output.textContent = `${host}: ${await applyPatchesTo(agentId, choice)}`;
-    markPatching([agentId]);
+    const job = await applyPatchesTo(agentId, choice);
+    output.textContent = `${host}: ${job.message}`;
+    if (job.started) markPatching([agentId]);
+    else { btn.disabled = false; btn.textContent = "Apply patches"; }
   } catch (e) {
     output.textContent = "failed: " + e.message;
     btn.disabled = false;
@@ -1760,7 +1765,8 @@ async function loadPolicies() {
   body.querySelectorAll("[data-ppl-del]").forEach(b => b.addEventListener("click", async () => {
     const p = policies.find(x => x.id === b.dataset.pplDel);
     if (!confirm(`Delete "${p.name}"?`)) return;
-    await fetch(`/api/patch-policies/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+    const gone = await sendChange(`/api/patch-policies/${encodeURIComponent(p.id)}`, "DELETE");
+    if (gone && editingPolicy === p.id) editPolicy(null);
     loadPolicies();
   }));
 }
@@ -1905,12 +1911,13 @@ document.getElementById("ppl-import-file").addEventListener("change", async (e) 
   const file = e.target.files[0]; if (!file) return;
   const status = document.getElementById("ppl-io-status");
   status.textContent = "importing…";
-  const resp = await fetch("/api/patch-policies/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: await file.text() });
+  const body = await file.text();
+  e.target.value = ""; // or choosing the corrected file again is no change
+  const resp = await fetch("/api/patch-policies/import", { method: "POST", headers: { "Content-Type": "application/json" }, body });
   const text = await resp.text();
   if (!resp.ok) { status.textContent = text; return; }
   const d = JSON.parse(text);
   status.textContent = `${d.created} created, ${d.updated} updated${(d.warnings || []).length ? "; " + d.warnings.join(" ") : ""}`;
-  e.target.value = "";
   loadPolicies();
 });
 document.getElementById("hide-superseded").addEventListener("change", renderPatchGroups);

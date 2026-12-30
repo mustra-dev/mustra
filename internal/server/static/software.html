@@ -1084,6 +1084,7 @@ async function loadSchedules() {
       return;
     }
     const out = await resp.json();
+    if (parkedNote(out)) { status.textContent = parkedNote(out); return; }
     status.innerHTML = `<span class="u-c-ok">deployment ${escapeHtml(out.run_id)} on ${escapeHtml(out.targets)} endpoint(s)</span>`;
     loadSchedules();
   }));
@@ -1599,6 +1600,7 @@ function renderDrawer(counts) {
     });
     if (!resp.ok) { msg.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
     const out = await resp.json();
+    if (parkedNote(out)) { msg.textContent = parkedNote(out); return; }
     const skipped = out.skipped
       ? ` · ${out.skipped} skipped, already in that state`
       : "";
@@ -2248,7 +2250,8 @@ async function removeUnused(p) {
       const text = await resp.text();
       if (!resp.ok) { alert(text); return; }
       document.getElementById("mustra-modal")?.remove();
-      alert(`Remove deployment started.\n${text.slice(0, 300)}`);
+      const answer = JSON.parse(text);
+      alert(parkedNote(answer) || `Remove deployment started.\n${text.slice(0, 300)}`);
       loadDeployments();
     });
   });

@@ -1293,7 +1293,7 @@ function renderAppCreds() {
   body.querySelectorAll("[data-ac-edit]").forEach(b => b.addEventListener("click", () => openAppCred(list.find(x => x.id === b.dataset.acEdit))));
   body.querySelectorAll("[data-ac-del]").forEach(b => b.addEventListener("click", async () => {
     if (!confirm("Stop tracking this credential? Nothing changes at the provider.")) return;
-    await fetch(`/api/certificates/apps/credentials/${encodeURIComponent(b.dataset.acDel)}`, { method: "DELETE" });
+    await sendChange(`/api/certificates/apps/credentials/${encodeURIComponent(b.dataset.acDel)}`, "DELETE");
     loadAppCreds();
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "app-creds" });
@@ -1320,7 +1320,7 @@ function renderConnections() {
   body.querySelectorAll("[data-acc-edit]").forEach(b => b.addEventListener("click", () => openConnection(list.find(c => c.id === b.dataset.accEdit))));
   body.querySelectorAll("[data-acc-del]").forEach(b => b.addEventListener("click", async () => {
     if (!confirm("Remove this connection? Credentials imported from it stay tracked but can no longer be renewed.")) return;
-    await fetch(`/api/certificates/apps/connections/${encodeURIComponent(b.dataset.accDel)}`, { method: "DELETE" });
+    await sendChange(`/api/certificates/apps/connections/${encodeURIComponent(b.dataset.accDel)}`, "DELETE");
     loadAppCreds();
   }));
 }

@@ -799,8 +799,9 @@ func (s *Server) endpointsByMAC(ctx context.Context) (map[string]store.AgentSens
 type provisioningInstallRow struct {
 	store.ProvisioningInstall
 	// State is Status with time applied: a script whose answer file was
-	// never fetched in time is "expired", and an install whose agent has
-	// enrolled is "enrolled".
+	// never fetched in time is "expired", an install whose agent has
+	// enrolled is "enrolled", and one that had not finished when its
+	// installer's time to report ran out is "stalled".
 	State string `json:"state"`
 	// EnrolledHostname is the new agent's hostname, once it enrolled.
 	EnrolledHostname string `json:"enrolled_hostname,omitempty"`
@@ -821,6 +822,8 @@ func installState(in store.ProvisioningInstall, now time.Time) string {
 		return "enrolled"
 	case in.Status == "script_served" && now.After(in.AnswerExpiresAt):
 		return "expired"
+	case (in.Status == "answer_served" || in.Status == "installing") && now.After(in.StatusExpiresAt):
+		return "stalled"
 	}
 	return in.Status
 }

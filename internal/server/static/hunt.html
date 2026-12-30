@@ -1364,8 +1364,8 @@ function renderRules() {
   body.querySelectorAll("[data-rule-del]").forEach(b => b.addEventListener("click", async () => {
     const r = rulesList.find(x => x.id === b.dataset.ruleDel);
     if (!confirm(`Delete the rule "${r.name}" and its findings?`)) return;
-    await sendChange(`/api/hunt/rules/${encodeURIComponent(r.id)}`, "DELETE");
-    if (editingRule && editingRule.id === r.id) editRule(null);
+    const gone = await sendChange(`/api/hunt/rules/${encodeURIComponent(r.id)}`, "DELETE");
+    if (gone && editingRule && editingRule.id === r.id) editRule(null);
     loadRules(); loadRuleFindings();
   }));
   const dt = initDataTable(document.getElementById("rules-table"), { storageKey: "hunt-rules" });
@@ -1669,9 +1669,8 @@ async function loadYaraSchedules() {
     if (b.dataset.yq === "edit") { openSchedule(y); return; }
     if (b.dataset.yq === "toggle") { await putSchedule(y.id, { ...y, enabled: !y.enabled }, msg => showToast(msg, "error")); return; }
     if (!confirm(`Delete the schedule "${y.name}"? Scans it already started carry on.`)) return;
-    const resp = await fetch(`/api/hunt/rule-schedules/${encodeURIComponent(y.id)}`, { method: "DELETE" });
-    if (!resp.ok) showToast((await resp.text()).trim(), "error");
-    if (yqEditing === y.id) closeSchedule();
+    const gone = await sendChange(`/api/hunt/rule-schedules/${encodeURIComponent(y.id)}`, "DELETE");
+    if (gone && yqEditing === y.id) closeSchedule();
     loadYaraSchedules();
   }));
 }

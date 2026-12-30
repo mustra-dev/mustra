@@ -72,11 +72,11 @@ func (s *Server) mdmDeviceUnderRenewal(ctx context.Context, ident *store.MDMIden
 	}
 	promoted, err := s.store.PromoteMDMIdentity(ctx, dev.UDID, ident.Serial, mdmRenewGrace)
 	if err != nil {
-		return nil, err
+		return nil, errMDMLookup{err}
 	}
 	now, err := s.store.GetMDMDevice(ctx, dev.UDID)
 	if err != nil {
-		return nil, err
+		return nil, errMDMLookup{err}
 	}
 	// Not promoted by this request, but current: another message of the
 	// same Mac came first.
