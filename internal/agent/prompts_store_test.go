@@ -196,7 +196,7 @@ func TestRestartedAgentStillAnswersAMessage(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if problem := b.answerNotification(t.Context(), "acknowledged", 0); problem != "" {
+	if problem := b.answerNotification(t.Context(), notificationAnswer{Action: "acknowledged"}); problem != "" {
 		t.Fatal(problem)
 	}
 	select {
@@ -206,5 +206,50 @@ func TestRestartedAgentStillAnswersAMessage(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Error("the answer did not reach the server")
+	}
+}
+
+// A new message replaces the one on screen. A click that was meant for the
+// old one must not answer the new one, which nobody has seen: "Got it" would
+// make a restart prompt go away, and "Restart now" would restart for it.
+func TestAnAnswerCountsOnlyForTheMessageItWasGivenTo(t *testing.T) {
+	a, _ := restartedAgent(t, filepath.Join(t.TempDir(), "agent.db"), time.Time{})
+	a.tray.mark() // no native toast from a test
+	a.showNotification(t.Context(), &proto.EndUserNotification{ID: "old", Kind: proto.EUNKindNotice, Title: "Moving desks"})
+	a.showNotification(t.Context(), &proto.EndUserNotification{ID: "new", Kind: proto.EUNKindRestart, Title: "Restart", AllowPostpone: true})
+	a.showSurvey(t.Context(), &proto.SurveyPrompt{ID: "old", Title: "How was it?"})
+	a.showSurvey(t.Context(), &proto.SurveyPrompt{ID: "new", Title: "And now?"})
+
+	// Never restart_now here: were the check to fail, it would restart the
+	// machine the tests run on.
+	answer := func(body string) string {
+		t.Helper()
+		var ans notificationAnswer
+		if err := json.Unmarshal([]byte(body), &ans); err != nil {
+			t.Fatal(err)
+		}
+		return a.answerNotification(t.Context(), ans)
+	}
+	for _, action := range []string{"acknowledged", "postponed"} {
+		if answer(`{"id":"old","action":"`+action+`"}`) == "" {
+			t.Errorf("%s for the old message was taken", action)
+		}
+	}
+	if a.answerSurvey(t.Context(), proto.SurveyAnswers{SurveyID: "old", Declined: true}) == "" {
+		t.Error("the answer to the old survey was taken")
+	}
+	if m, s := a.notificationForWindow(), a.surveyForWindow(); m == nil || m["id"] != "new" || s == nil || s["id"] != "new" {
+		t.Fatalf("now shown: %v, %v", m, s)
+	}
+	// The one on screen, and a tray or window from before that does not say
+	// which it showed.
+	if p := answer(`{"id":"new","action":"postponed","postpone_minutes":5}`); p != "" {
+		t.Error(p)
+	}
+	if p := answer(`{"action":"acknowledged"}`); p != "" {
+		t.Error(p)
+	}
+	if p := a.answerSurvey(t.Context(), proto.SurveyAnswers{Declined: true}); p != "" {
+		t.Error(p)
 	}
 }

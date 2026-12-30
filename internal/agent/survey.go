@@ -93,6 +93,9 @@ func (a *Agent) answerSurvey(ctx context.Context, ans proto.SurveyAnswers) strin
 	if p == nil {
 		return "there is no survey to answer"
 	}
+	if ans.SurveyID != "" && ans.SurveyID != p.ID {
+		return "A newer survey has arrived in the meantime. Please answer that one."
+	}
 	if !ans.Declined {
 		given := map[string]bool{}
 		for _, x := range ans.Answers {
