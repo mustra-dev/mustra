@@ -75,7 +75,22 @@ cd deploy
 | --- | --- |
 | `server` keeps restarting; the log mentions placeholder secrets | `.env` was copied by hand instead of generated. Run `./init.sh`. |
 | `nats` will not start | The certificates are missing. Run `./init.sh` again. |
-| Agents install but never appear | The address in the install command is not reachable from the endpoint, or the certificate does not name it. Re-run `./init.sh --ip <address>` after deleting `deploy/nats/certs/`, then reinstall the agents. |
+| Agents install but never appear | The address agents are given is not reachable from the endpoint, or the certificate does not name it. See [Change the address agents use](#change-the-address-agents-use). |
+| `failed to create network`, `invalid subnet` | Docker is older than version 29. Run `./init.sh`, which picks the subnets for it. |
 | Every agent reports `Authorization Violation` | The server is down; the broker asks it about every agent connection. |
 
 `docker compose logs server` explains most other problems.
+
+## Change the address agents use
+
+In `deploy/`, issue a certificate that names the new address. It keeps the old one in it, so installed agents stay connected:
+
+```
+rm nats/certs/server.crt nats/certs/server.key
+./init.sh --ip <address>
+docker compose up -d --force-recreate nats
+```
+
+Keep `ca.crt` and `ca.key`: every installed agent trusts that authority, and without it they all have to be reinstalled.
+
+Then enter the address under **Administration → Settings → Agent Behavior → Agent-facing NATS URL**, for example `tls://192.0.2.10:4222`. New agents get it. To move an installed agent, run a new install command on it.
