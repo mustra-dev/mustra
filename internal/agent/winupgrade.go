@@ -2,7 +2,6 @@ package agent
 
 import (
 	"bytes"
-	"encoding/binary"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf16"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -161,17 +159,7 @@ func parseSetupDiag(raw []byte) string {
 	if len(raw) > maxSetupDiag {
 		return ""
 	}
-	if len(raw) >= 2 && (raw[0] == 0xFF && raw[1] == 0xFE || raw[0] == 0xFE && raw[1] == 0xFF) {
-		var order binary.ByteOrder = binary.LittleEndian
-		if raw[0] == 0xFE {
-			order = binary.BigEndian
-		}
-		units := make([]uint16, 0, len(raw)/2)
-		for b := raw[2:]; len(b) >= 2; b = b[2:] {
-			units = append(units, order.Uint16(b))
-		}
-		raw = []byte(string(utf16.Decode(units)))
-	}
+	raw = decodeUTF16(raw)
 	d := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(raw, []byte("\xEF\xBB\xBF"))))
 	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
 	var s setupDiag

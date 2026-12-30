@@ -619,7 +619,7 @@ func runCheckCommand(ctx context.Context, command string) string {
 	// (r:^True$) would then fail on "True\r" — every typed Enforce policy
 	// read as drifted on every Windows machine before this. Normalising
 	// here keeps rules platform-neutral; nothing legitimately matches \r.
-	return strings.ReplaceAll(string(out), "\r\n", "\n")
+	return strings.ReplaceAll(consoleText(out), "\r\n", "\n")
 }
 
 // collectCompliance runs whatever policy the server has assigned. The

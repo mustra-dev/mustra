@@ -116,7 +116,7 @@ func collectLoggedInUsers(ctx context.Context) ([]proto.LoggedInUser, error) {
 		// gopsutil has no Windows implementation, so Windows endpoints
 		// reported nobody signed in, ever. quser lists the sessions.
 		out, _ := exec.CommandContext(ctx, "quser").Output() // exits 1 when nobody is signed in
-		return parseQuser(string(out), time.Local), nil
+		return parseQuser(consoleText(out), time.Local), nil
 	}
 	users, err := host.UsersWithContext(ctx)
 	if err != nil {
@@ -226,11 +226,13 @@ func parseQuser(out string, loc *time.Location) []proto.LoggedInUser {
 	users := []proto.LoggedInUser{}
 	lines := strings.Split(strings.ReplaceAll(out, "\r", ""), "\n")
 	for _, line := range lines[1:] {
-		if len(line) <= nameWidth {
+		// Characters, not bytes: "jörg" is as wide as "jorg".
+		cells := []rune(line)
+		if len(cells) <= nameWidth {
 			continue
 		}
-		name := strings.TrimSpace(strings.TrimLeft(line[:nameWidth], "> "))
-		f := strings.Fields(line[nameWidth:])
+		name := strings.TrimSpace(strings.TrimLeft(string(cells[:nameWidth]), "> "))
+		f := strings.Fields(string(cells[nameWidth:]))
 		terminal := "disconnected"
 		if len(f) > 0 && !isDigits(f[0]) {
 			terminal, f = f[0], f[1:]

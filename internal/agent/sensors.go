@@ -4,8 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shirou/gopsutil/v4/process"
+	"howett.net/plist"
 
 	"github.com/mustra-dev/mustra/internal/pkgdb"
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -387,18 +388,7 @@ func collectAppsDarwin(ctx context.Context) ([]proto.InstalledApp, error) {
 			}
 			bundle := dir + "/" + e.Name()
 			app := proto.InstalledApp{Name: strings.TrimSuffix(e.Name(), ".app")}
-			// One plutil call gives the version and the executable together;
-			// the old defaults-read-per-key approach cost a process per key.
-			if out, err := exec.CommandContext(ctx, "plutil", "-convert", "json", "-o", "-", bundle+"/Contents/Info.plist").Output(); err == nil {
-				var info struct {
-					Version    string `json:"CFBundleShortVersionString"`
-					Executable string `json:"CFBundleExecutable"`
-				}
-				if json.Unmarshal(out, &info) == nil {
-					app.Version = strings.TrimSpace(info.Version)
-					app.Executable = strings.ToLower(strings.TrimSpace(info.Executable))
-				}
-			}
+			app.Version, app.Executable = appBundleInfo(bundle)
 			if st, err := os.Stat(bundle); err == nil {
 				app.InstallDate = st.ModTime().UTC().Format("2006-01-02")
 			}
@@ -414,6 +404,30 @@ func collectAppsDarwin(ctx context.Context) ([]proto.InstalledApp, error) {
 	}
 	return apps, nil
 }
+
+// appBundleInfo reads an app's version and program name from its Info.plist.
+// Not through plutil -convert json: JSON has no dates and no binary data, so
+// plutil refuses the whole file when any key holds one.
+func appBundleInfo(bundle string) (version, executable string) {
+	f, err := os.Open(bundle + "/Contents/Info.plist")
+	if err != nil {
+		return "", ""
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxInfoPlist+1))
+	if err != nil || len(raw) > maxInfoPlist {
+		return "", ""
+	}
+	var info map[string]any
+	if _, err := plist.Unmarshal(raw, &info); err != nil {
+		return "", ""
+	}
+	version, _ = info["CFBundleShortVersionString"].(string)
+	executable, _ = info["CFBundleExecutable"].(string)
+	return strings.TrimSpace(version), strings.ToLower(strings.TrimSpace(executable))
+}
+
+const maxInfoPlist = 4 << 20
 
 // collectAppsWindows reads the Uninstall registry keys in-process
 // (sensors_native_windows.go).

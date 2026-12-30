@@ -117,7 +117,7 @@ func sensorCatalog() []sensorDoc {
 			Returns: "name, version, publisher, executable, install date, last used (where the platform records one)",
 			Mechanism: []sensorMechanism{
 				{OS: "linux", How: "dpkg-query -W on Debian/Ubuntu (install date from the package's dpkg file-list mtime), rpm -qa on RHEL-family and SUSE (INSTALLTIME; from agent 1.13.0 also the epoch, source package, vendor and module stream, which matching vulnerabilities needs), the apk database on Alpine, and pacman's local database on Arch (%INSTALLDATE%). From agent 1.17.0 a package tool that has no packages, such as dpkg on Fedora, is passed over"},
-				{OS: "darwin", How: "reads each app bundle's Info.plist with plutil (version, CFBundleExecutable), the bundle's mtime as install date, and Spotlight's kMDItemLastUsedDate via mdls as last used"},
+				{OS: "darwin", How: "reads each app bundle's Info.plist (version, CFBundleExecutable; before agent 1.24.0 with plutil, which gave neither when the file holds a date or binary data), the bundle's mtime as install date, and Spotlight's kMDItemLastUsedDate via mdls as last used"},
 				{OS: "freebsd", How: "pkg query for each package's name, version and install time."},
 				{OS: "windows", How: "reads the Uninstall registry keys (both 32- and 64-bit hives) in the agent's own process (no PowerShell) — the same source Add/Remove Programs uses — taking the executable from DisplayIcon and InstallDate, and last used from that executable's Prefetch file (when prefetch is enabled)"},
 			},
@@ -200,7 +200,7 @@ func sensorCatalog() []sensorDoc {
 			Answers: "Is anyone actually using this machine — which is the question you want answered before rebooting it.",
 			Returns: "user, terminal, host, started; on Windows also session_id and state (Active or Disc), which shadowing a session needs",
 			Mechanism: []sensorMechanism{
-				{OS: "all", How: "gopsutil's logged-in user list (utmp on Unix); quser on Windows, which also gives each session's id and state."},
+				{OS: "all", How: "gopsutil's logged-in user list (utmp on Unix); quser on Windows, which also gives each session's id and state (names with non-ASCII characters need agent 1.24.0)."},
 			},
 			Interval: "the agent's sensor interval (15 minutes by default)",
 			Timeout:  "30 seconds",
@@ -213,9 +213,9 @@ func sensorCatalog() []sensorDoc {
 			Answers: "Is this machine in the domain, where (OU, site, domain controller), and who is signed in: their groups, whether the account is enabled or locked, how old the password is, when they last logged on.",
 			Returns: "joined, kind (ad, entra, hybrid, workgroup), domain, site, dc, computer_dn, computer_ou, entra_tenant, users[] (name, upn, display_name, email, title, department, manager, groups, enabled, locked, password_last_set, last_logon)",
 			Mechanism: []sensorMechanism{
-				{OS: "windows", How: "Win32_ComputerSystem for domain membership and dsregcmd /status for Entra ID; then an LDAP search of Active Directory as the computer account (any domain member may read it, so no credentials are configured) for the computer's DN and each signed-in user's attributes and direct group memberships. Signed-in users come from quser. A local account is described from Get-LocalUser and its local groups."},
+				{OS: "windows", How: "Win32_ComputerSystem for domain membership and dsregcmd /status for Entra ID; then an LDAP search of Active Directory as the computer account (any domain member may read it, so no credentials are configured) for the computer's DN and each signed-in user's attributes and direct group memberships. The domain controller is the one nltest names. Locked is msDS-User-Account-Control-Computed, so an expired lockout does not count (agents before 1.24.0 read lockoutTime, which stays set until the next sign-in). Signed-in users come from quser. A local account is described from Get-LocalUser and its local groups."},
 				{OS: "linux", How: "realm list for the joined domain (realmd/SSSD); each signed-in user's groups from id -Gn and name from getent passwd. Account policy (lockout, password age) stays in the directory and is not read."},
-				{OS: "darwin", How: "dsconfigad -show for an Active Directory binding; each signed-in user (and the console user) from id -Gn and dscl."},
+				{OS: "darwin", How: "dsconfigad -show for an Active Directory binding; each signed-in user (and the console user) from id and dscl. Agents before 1.24.0 split group names at their spaces."},
 			},
 			Interval: "the agent's sensor interval (15 minutes by default)",
 			Timeout:  "60 seconds",
@@ -278,7 +278,7 @@ func sensorCatalog() []sensorDoc {
 			Mechanism: []sensorMechanism{
 				{OS: "windows", How: "NetLocalGroupGetMembers on BUILTIN\\Administrators (found by its SID, since the name is localised), in the agent's own process: each member's SID, whether it is a user or a group, and whether it is builtin, local or from the domain. On a domain controller the same call returns the domain's Administrators group."},
 				{OS: "linux", How: "uid 0 accounts in /etc/passwd; members of the sudo, wheel and admin groups (including by primary group); user and %group grants in /etc/sudoers and the files of /etc/sudoers.d that sudo reads, with User_Alias names replaced by their members. The command list after a grant is not interpreted."},
-				{OS: "darwin", How: "dscl's GroupMembership and NestedGroups of /Groups/admin, plus root."},
+				{OS: "darwin", How: "dscl's GroupMembership and NestedGroups of /Groups/admin, plus root. A nested group is listed by name (agent 1.24.0), or by its GUID when the directory does not answer."},
 			},
 			Interval: "the agent's sensor interval (15 minutes by default)",
 			Timeout:  "45 seconds on Windows, 20 on macOS, immediate on Linux (file reads)",
@@ -291,7 +291,7 @@ func sensorCatalog() []sensorDoc {
 			Answers: "Is this machine protected — and across the fleet, what share is. The coverage numbers on Enforce, the fields behind \"encrypted laptops\" groups, and the source of BitLocker recovery-key escrow.",
 			Returns: "firewall_engine, firewall_enabled, firewall_profiles, encryption_engine, os_volume_encrypted, volumes, antivirus_engine, antivirus_enabled, antivirus_realtime, antivirus_signature_age_hours, antivirus_tamper_protected, antivirus_cloud_level, app_control_engine, app_control_mode, app_control_collections, remote_shadow (Windows: mode, source, firewall_rule, service, ready, reason)",
 			Mechanism: []sensorMechanism{
-				{OS: "windows", How: "One PowerShell pass over the same APIs the typed Enforce policies check: Get-NetFirewallProfile, Get-BitLockerVolume (with the recovery passwords, which the server encrypts and strips before the snapshot is stored), Get-MpComputerStatus and Get-MpPreference, and Get-AppLockerPolicy -Local. Remote shadowing reads the Shadow value from the Terminal Services policy key (or the RDP-Tcp default), whether the Remote Desktop rule for RdpSa.exe is enabled, and whether TermService runs; the Jump menu uses it to say shadowing is off before anyone tries. Each probe is isolated, so a missing module blanks only its own section."},
+				{OS: "windows", How: "One PowerShell pass over the same APIs the typed Enforce policies check: Get-NetFirewallProfile -PolicyStore ActiveStore (what applies once Group Policy is merged in; agents before 1.24.0, and Enforce, read the machine's own settings), Get-BitLockerVolume (with the recovery passwords, which the server encrypts and strips before the snapshot is stored), Get-MpComputerStatus and Get-MpPreference, and Get-AppLockerPolicy -Local (AppLocker rules from Group Policy are not read; a collection that is not configured and has no rules does not count towards the mode). Remote shadowing reads the Shadow value from the Terminal Services policy key (or the RDP-Tcp default), whether the Remote Desktop rule for RdpSa.exe is enabled, and whether TermService runs; the Jump menu uses it to say shadowing is off before anyone tries. Each probe is isolated, so a missing module blanks only its own section."},
 				{OS: "linux", How: "ufw status, firewall-cmd --state, an nftables ruleset with hooks, or iptables policy — whichever front end is installed; LUKS from the lsblk device tree; the OS volume counts as encrypted when any device under the one findmnt names for / is encrypted, so LVM or btrfs subvolumes over LUKS count. No antimalware or application-control model: reported as none, not off."},
 				{OS: "darwin", How: "socketfilterfw --getglobalstate and fdesetup status. XProtect is reported as always-on antimalware; there is no AppLocker equivalent."},
 			},

@@ -85,7 +85,7 @@ func runSoftwareCommandIn(ctx context.Context, command string, timeoutSeconds in
 		if scopeErr := afterStart(); scopeErr != nil {
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
-			return out.String(), fmt.Errorf("configure package process: %w", scopeErr)
+			return consoleText(out.Bytes()), fmt.Errorf("configure package process: %w", scopeErr)
 		}
 		err = cmd.Wait()
 	}
@@ -95,14 +95,14 @@ func runSoftwareCommandIn(ctx context.Context, command string, timeoutSeconds in
 	// the endpoint as timed out rather than failed; older agents already
 	// send the same text, so keep it stable.
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return out.String(), fmt.Errorf("command exceeded its %s timeout", budget)
+		return consoleText(out.Bytes()), fmt.Errorf("command exceeded its %s timeout", budget)
 	}
 	// The command itself finished cleanly; only something it left running
 	// in the background kept the output open past WaitDelay.
 	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
 		err = nil
 	}
-	return out.String(), err
+	return consoleText(out.Bytes()), err
 }
 
 // softwareWaitDelay bounds how long the agent keeps reading output after the
@@ -176,6 +176,7 @@ func shellCommand(ctx context.Context, command string) *exec.Cmd {
 		if needsWinget(command) {
 			command = wingetPreamble + command
 		}
+		command = psWithUTF8(command)
 		return exec.CommandContext(ctx, "powershell.exe", "-NoProfile",
 			"-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command)
 	}

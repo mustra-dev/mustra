@@ -42,6 +42,14 @@ func collectLocalAdmins(ctx context.Context) ([]proto.LocalAdmin, error) {
 		for _, line := range strings.Split(string(out), "\n") {
 			if strings.HasPrefix(line, "NestedGroups:") {
 				for _, g := range strings.Fields(strings.TrimPrefix(line, "NestedGroups:")) {
+					// The admin group lists them by GUID, which says nothing
+					// to a reader; the search policy finds a group of the
+					// directory as well as a local one.
+					if out, err := exec.CommandContext(cctx, "dscl", "/Search", "-search", "/Groups", "GeneratedUID", g).Output(); err == nil {
+						if name := dsclSearchName(string(out)); name != "" {
+							g = name
+						}
+					}
 					rows = append(rows, proto.LocalAdmin{Name: g, Kind: "group", Source: "unknown", Via: "admin group (nested)"})
 				}
 			}

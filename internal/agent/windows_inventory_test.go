@@ -90,6 +90,11 @@ func TestParseQuserInOtherLanguages(t *testing.T) {
 			" UTILISATEUR           SESSION            ID  \x90TAT    TEMPS INACT TEMPS SESSION\r\n" +
 				">claire                rdp-tcp#3          12  Actif          .  17/10/2026 21:02\r\n",
 			[]proto.LoggedInUser{{User: "claire", Terminal: "rdp-tcp#3", SessionID: 12, State: "Active", Started: "2026-10-17T19:02:00Z"}}},
+		// Wider in bytes than in characters, which moved every column.
+		"a name with umlauts": {
+			" BENUTZERNAME          SITZUNGSNAME       ID  STATUS  LEERLAUF   ANMELDEZEIT\r\n" +
+				">jürgen.großkreuz-äöü                      3  Getr.      1:05   17.10.2026 09:02\r\n",
+			[]proto.LoggedInUser{{User: "jürgen.großkreuz-äöü", Terminal: "disconnected", SessionID: 3, State: "Disc", Started: "2026-10-17T07:02:00Z"}}},
 		"Japanese order, and days idle": {
 			" USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME\r\n" +
 				" kenji                 console             1  Active    3+02:10  2026/10/17 21:02\r\n",

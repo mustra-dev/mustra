@@ -4,9 +4,10 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.30.0 — 2026-12-30
 
-Update the server; nothing here needs a newer agent. The database does not change.
+Server 1.30.0 and agents 1.24.0. Update the server first, then agents when it suits you; an older agent keeps working.
+The database does not change.
 
 ### Fixed
 - **Integrity finds unexpected changes behind newer expected ones.** The page looked only at the newest 500 changes, so
@@ -33,6 +34,26 @@ Update the server; nothing here needs a newer agent. The database does not chang
 - **SaaS Experience stops showing browser policies after the extension is removed.**
 - **Endpoint links work** in Inventory & Usage on Deploy, and on pages of Client Management, Enforce and Administration.
   They opened "not found".
+
+### Fixed on endpoints (needs agent 1.24.0)
+- **Output of Windows commands is readable in every language.** Umlauts, accents and other non-ASCII characters in the
+  output of package scripts, commands, the live shell, compliance checks and certificate reload commands arrived as
+  "�" on Windows that is not English. The same goes for the names of signed-in users. PowerShell and batch scripts of
+  packages now run with UTF-8 output; what a program still prints in the system's code page is converted.
+- **Groups on a Mac keep the spaces in their names.** "domain users" was listed as the two groups "domain" and "users".
+- **Apps on a Mac no longer miss their version.** An app whose Info.plist holds a date or binary data was listed without
+  one, so its vulnerabilities were not matched.
+- **Groups inside a Mac's admin group are listed by name,** not by GUID.
+- **Directory names with a comma are complete.** A manager or group called "Doe, John" in Active Directory was shown as
+  `Doe\`.
+- **An account whose lockout has expired is no longer shown as locked.** It stayed so until the next sign-in.
+- **The domain controller is found on Windows in every language,** and the Entra tenant is no longer filled with the next
+  line of output, or with the tenant of a user's work account on a device that is only registered.
+- **The firewall state on Windows includes Group Policy.** A firewall turned on or off by policy was reported with the
+  machine's own setting, so an endpoint can change state after the agent update. Enforce policies still check the
+  machine's own setting.
+- **AppLocker says "enforce" when only some rule collections are configured,** not "mixed", and "none" when there is no
+  policy at all.
 
 ## 1.29.0 — 2026-12-30
 
