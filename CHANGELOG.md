@@ -20,6 +20,10 @@ rather than a page that can drift from it.
 - **A Mac comes back online when its old agent hangs while exiting.** The hung process kept the agent's database locked, so
   no agent could start until the Mac was restarted, and an update was rolled back. The agent now continues on a checked
   copy of the database (#218). Needs agent 1.30.0.
+- **Two fixes of the remediation gallery work where they did not.** "Recover an interrupted dpkg" always gave up on Debian
+  and Ubuntu endpoints without `fuser`, because it took a process of unattended-upgrades that only waits for the shutdown
+  for a running installation. "Fix time synchronisation" reported success in a container, where no time service runs, and
+  could not start chrony on Alpine. If you have added them, the gallery offers their version 2.
 
 ## 1.39.0 — 2026-12-30
 

@@ -16,11 +16,12 @@ holders() {
     fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock 2>/dev/null | tr -s ' '
     return
   fi
-  # Without fuser (psmisc), look for the package tools by process name;
-  # /proc needs nothing installed.
-  for p in /proc/[0-9]*; do
-    read -r comm < "$p/comm" 2>/dev/null || continue
-    case $comm in dpkg|apt|apt-get|aptitude|unattended-upgr*) printf '%s ' "${p#/proc/}" ;; esac
+  # Without fuser (psmisc), the kernel's own list: "1: POSIX ADVISORY WRITE
+  # <pid> <major>:<minor>:<inode> 0 EOF". Process names would not do:
+  # unattended-upgrades leaves one waiting for the shutdown, without a lock.
+  for lock in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock; do
+    inode=$(stat -c %i "$lock" 2>/dev/null) || continue
+    awk -v i="$inode" '$2 != "->" && $5 > 0 { n = split($6, f, ":"); if (f[n] == i) printf "%s ", $5 }' /proc/locks 2>/dev/null
   done
 }
 

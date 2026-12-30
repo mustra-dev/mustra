@@ -106,7 +106,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Remediation gallery
 
-- [ ] Run each fix on real Windows, Linux (Debian/Ubuntu, RHEL-family, with systemd-networkd and NetworkManager) and macOS endpoints and record the result. The scripts were parse-checked (PowerShell) and linted (shellcheck) while writing them; the tests check their conventions, not their behaviour on those platforms.
+- [ ] Run each fix on real Windows and macOS endpoints and record the result. Those scripts were parse-checked (PowerShell) and linted (shellcheck) only. The Linux ones were run in containers on 2026-12-30: Debian 12 and 13, Ubuntu 24.04, Fedora 43 and Rocky 9 with systemd, a DHCP server (systemd-networkd and NetworkManager), queued print jobs, a held dpkg lock and a half-installed package. Setting the clock could not be tried there, nor could OpenRC.
 
 ## Triage queue
 
