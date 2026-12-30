@@ -617,8 +617,8 @@ function stepBody(s, i) {
           <input type="checkbox" data-f="wait_for_online" data-i="${escapeHtml(i)}"${s.wait_for_online ? " checked" : ""}>
           Then wait until it checks in again</label></div>
       </div>
-      <p class="hint">"Checks in again" means a heartbeat newer than the moment this step started — which is how a
-      reboot is detected. A plain online check would sail straight past a machine that has not rebooted yet.</p>`;
+      <p class="hint">"Checks in again" means it restarted, or went offline and came back. An endpoint that keeps
+      checking in without restarting is watched for three minutes before the playbook goes on.</p>`;
     case "check":
       return `<div class="form-grid">
         <div class="field"><label>Rules must be</label><select data-f="condition" data-i="${escapeHtml(i)}">

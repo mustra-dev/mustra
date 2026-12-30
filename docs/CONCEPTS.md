@@ -1205,10 +1205,13 @@ gate, using the same rule dialect Comply and Enforce use), **wait**,
 
 Three details that decide whether it behaves sensibly at 3am:
 
-- **"Wait until it checks in again" means a heartbeat newer than the moment
-  the step started** — which is how a reboot is actually detected. A plain
-  "is it online" check sails straight past a machine that hasn't rebooted
-  yet, and the playbook would verify the old state and call it done.
+- **"Wait until it checks in again" looks for the restart itself**: a new
+  boot time, or the endpoint going offline and coming back. A restart is
+  asked for with a delay, and until then the endpoint checks in as always, so
+  a fresh heartbeat alone would send the playbook on to verify the old state
+  and call it done. An endpoint that keeps checking in for three minutes
+  without restarting is taken to have had no restart to do, and the step
+  says that no restart was seen.
 - **A check that can't be evaluated fails the gate**, rather than passing it.
   A gate that opens because nobody could read it is worse than one that stays
   shut — the same reason `unknown` exists in Comply.

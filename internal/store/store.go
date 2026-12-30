@@ -422,6 +422,19 @@ ORDER BY hostname`
 	return out, rows.Err()
 }
 
+// AgentLastSeen returns an endpoint's last heartbeat and when it last booted,
+// nil for what is not known (and for an endpoint there is no row of).
+func (s *Store) AgentLastSeen(ctx context.Context, agentID string) (heartbeat, boot *time.Time, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT last_heartbeat, boot_time FROM agents WHERE agent_id = $1`, agentID).Scan(&heartbeat, &boot)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("get when an agent was last seen: %w", err)
+	}
+	return heartbeat, boot, nil
+}
+
 // GetAgentPlatformSite returns just the two fields ResolvePatchListForAgent
 // needs to match targeting rules — cheaper than ListAgents' full scan when
 // all a caller wants is one agent's platform/site.

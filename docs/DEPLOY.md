@@ -58,6 +58,8 @@ bounded nested if/then/else steps. Script checks return 0 for true, 1 for false;
 execution errors and other exit codes are errors. An unavailable, timed-out,
 truncated or unparseable sensor never satisfies a check or chooses an else branch.
 Platform-specific checks report an error when their mechanism is unavailable.
+A file hash, file version or registry check is not satisfied, with any operator,
+when the file, key or value does not exist.
 
 Sensor row filters evaluate all fields against the same row. Quantifiers are
 any, none, all, and matching-row count. Empty successful output can satisfy none;
@@ -117,7 +119,9 @@ Automatic rollback and loops are outside this design.
 Reboot-required exit codes and post-reboot validation have explicit checkpoints.
 The default is to wait for a reboot. An operator can allow a required reboot in
 the deployment request. Validation that requires reboot runs after the endpoint
-reports a different boot time. Expiry bounds waiting work.
+reports a different boot time. Expiry bounds waiting, not work: a job nobody
+started in time expires, and so does one still waiting for a download, a user or
+a reboot. One whose first step has begun runs on to its validation.
 
 ## Progress and retention
 

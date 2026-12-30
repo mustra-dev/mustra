@@ -123,3 +123,27 @@ func TestDeploymentLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestNumericParameterMustBeANumberInRange(t *testing.T) {
+	low, high := 1.0, 10.0
+	p := []store.SoftwareParameter{{Name: "n", Type: paramNumeric, Min: &low, Max: &high}}
+	for _, bad := range []string{"NaN", "nan", "Inf", "-Infinity"} {
+		if got, err := resolveParameters(p, map[string]string{"n": bad}); err == nil {
+			t.Errorf("%s accepted: %v", bad, got)
+		}
+		if _, err := resolveParameters([]store.SoftwareParameter{{Name: "n", Type: paramNumeric}}, map[string]string{"n": bad}); err == nil {
+			t.Errorf("%s accepted without limits", bad)
+		}
+	}
+}
+
+// A value that looks like another parameter was replaced too, or not,
+// depending on the order a map was read in.
+func TestParameterValuesAreNotExpanded(t *testing.T) {
+	for range 100 {
+		got := substituteParameters("run '$(a)' '$(b)' $(other)", map[string]string{"a": "x$(b)y", "b": "$(a)"})
+		if want := "run 'x$(b)y' '$(a)' $(other)"; got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+}

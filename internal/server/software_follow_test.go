@@ -28,6 +28,8 @@ func TestSameReleaseVersion(t *testing.T) {
 		{"2026.10.4", "2026.10.4", true},
 		{"1.8.2-1", "1.8.2", true},
 		{"1.8.2+ds-3", "1.8.2", true},
+		{"5:28.0.1-1~debian.12~bookworm", "28.0.1", true},
+		{"5:28.0.10-1", "28.0.1", false},
 		{"1.8.20", "1.8.2", false}, // a later release, not a revision of this one
 		{"1.8.1", "1.8.2", false},
 		{"", "1.8.2", false},

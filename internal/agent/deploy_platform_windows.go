@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+	"os"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -88,6 +89,9 @@ func deployRegistryValue(path, name string) (string, error) {
 	return readRegistryValue(k, name)
 }
 func deployFileVersion(ctx context.Context, path string) (string, error) {
+	if _, e := os.Stat(path); e != nil {
+		return "", e
+	}
 	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `(Get-Item -LiteralPath $env:MUSTRA_FILE).VersionInfo.FileVersion`)
 	cmd.Env = append(cmd.Environ(), "MUSTRA_FILE="+path)
 	out, e := cmd.Output()

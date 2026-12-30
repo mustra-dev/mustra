@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"runtime"
 	"strings"
@@ -51,6 +53,9 @@ func (r *deployRunner) check(ctx context.Context, p proto.DeployPackagePlan, c *
 			return false, fmt.Errorf("missing parameter %s", c.Parameter)
 		}
 	}
+	// What is not there has no hash, version or value to compare: the check is
+	// not satisfied, whichever operator it uses. As an error it would end the
+	// deployment that was to install it.
 	var value any
 	switch c.Kind {
 	case "file_exists", "directory_exists":
@@ -64,6 +69,9 @@ func (r *deployRunner) check(ctx context.Context, p proto.DeployPackagePlan, c *
 		return (c.Kind == "directory_exists") == st.IsDir(), nil
 	case "file_hash":
 		f, e := os.Open(c.Path)
+		if errors.Is(e, fs.ErrNotExist) {
+			return false, nil
+		}
 		if e != nil {
 			return false, e
 		}
@@ -75,12 +83,18 @@ func (r *deployRunner) check(ctx context.Context, p proto.DeployPackagePlan, c *
 		value = fmt.Sprintf("%x", h.Sum(nil))
 	case "file_version":
 		v, e := deployFileVersion(ctx, c.Path)
+		if errors.Is(e, fs.ErrNotExist) {
+			return false, nil
+		}
 		if e != nil {
 			return false, e
 		}
 		value = v
 	case "registry":
 		v, e := deployRegistryValue(c.Path, c.Name)
+		if errors.Is(e, fs.ErrNotExist) {
+			return false, nil
+		}
 		if e != nil {
 			return false, e
 		}

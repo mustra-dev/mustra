@@ -109,11 +109,14 @@ func deployFileVersion(ctx context.Context, path string) (string, error) {
 	if runtime.GOOS != "darwin" {
 		return "", fmt.Errorf("file version metadata unavailable; use a sensor or package version check")
 	}
+	if _, e := os.Stat(path); e != nil {
+		return "", e
+	}
 	out, e := exec.CommandContext(ctx, "/usr/bin/defaults", "read", path, "CFBundleShortVersionString").Output()
 	return strings.TrimSpace(string(out)), e
 }
 func deployReboot(ctx context.Context) error {
-	return exec.CommandContext(ctx, "/sbin/shutdown", "-r", "+1").Run()
+	return scheduleRestart(ctx, 1, "Restart required by a mustra deployment")
 }
 
 func cleanupDeployUser(cmd *exec.Cmd) {}

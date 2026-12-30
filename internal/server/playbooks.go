@@ -50,6 +50,15 @@ const (
 	maxWaitForOnline = 30 * time.Minute
 )
 
+// Variables only so a test need not wait for them.
+var (
+	waitPoll = 15 * time.Second
+	// waitSettle is how long an endpoint that keeps checking in is watched
+	// for a restart. A restart is a delayed command (a minute, usually), and
+	// the endpoint checks in as before until it goes down.
+	waitSettle = 3 * time.Minute
+)
+
 // playbookStep is one thing to do. The kind decides which of the
 // kind-specific fields matter; the control-flow fields apply to all of
 // them.
@@ -339,6 +348,10 @@ func (s *Server) walkPlaybook(ctx context.Context, runID string, steps []playboo
 	// success.
 	prev := "succeeded"
 
+	// When the endpoint had booted before the last step that did something to
+	// it, for a wait step to tell a restart by.
+	var bootBefore *time.Time
+
 	for i, step := range steps {
 		if i < from {
 			continue
@@ -373,7 +386,17 @@ func (s *Server) walkPlaybook(ctx context.Context, runID string, steps []playboo
 			s.logger.Warn("playbook: could not record a step start", "run_id", runID, "error", err)
 		}
 
-		status, detail := s.runPlaybookStep(ctx, runID, step, target, who)
+		if step.Kind != "wait" || bootBefore == nil {
+			if _, boot, err := s.store.AgentLastSeen(ctx, target.AgentID); err == nil {
+				bootBefore = boot
+			}
+		}
+		var status, detail string
+		if step.Kind == "wait" {
+			status, detail = s.stepWait(ctx, step, target, bootBefore)
+		} else {
+			status, detail = s.runPlaybookStep(ctx, runID, step, target, who)
+		}
 		if err := s.store.FinishPlaybookStep(ctx, runID, target.AgentID, i, status, detail); err != nil {
 			s.logger.Warn("playbook: could not record a step result", "run_id", runID, "error", err)
 		}
@@ -438,15 +461,12 @@ func (s *Server) runPlaybookStep(ctx context.Context, runID string, step playboo
 		return s.stepCheck(ctx, step, target)
 	case "enforce":
 		return s.stepEnforce(ctx, step, target, who)
-	case "wait":
-		return s.stepWait(ctx, step, target)
 	case "quarantine":
 		return s.stepQuarantine(ctx, runID, step, target, who)
-	case "approval":
+	case "approval", "wait":
 		// Handled in walkPlaybook: an approval stops the whole run rather
-		// than this one endpoint, so it cannot be a step that returns an
-		// outcome like the others.
-		return "failed", "internal: an approval step reached the step runner"
+		// than this one endpoint, and a wait needs to know what came before.
+		return "failed", "internal: this step reached the step runner"
 	default:
 		return "failed", "unknown step kind: " + step.Kind
 	}
@@ -467,7 +487,7 @@ func (s *Server) stepPackage(ctx context.Context, runID string, step playbookSte
 		if step.RevisionID != "" {
 			pkg.DeployRevision = step.RevisionID
 		}
-		return s.publishedPlaybookPackage(ctx, runID, *pkg, operation, step.Params, target, who)
+		return s.publishedPlaybookPackage(ctx, runID, *pkg, operation, step, target, who)
 	}
 	if !pkg.Enabled {
 		return "failed", disabledPackage(*pkg)
@@ -478,6 +498,13 @@ func (s *Server) stepPackage(ctx context.Context, runID string, step playbookSte
 		// a package that does not apply here, and failing the endpoint for
 		// that would halt a mixed-platform playbook on its first step.
 		return "skipped", fmt.Sprintf("%s has no %s command for %s", pkg.Name, operation, target.OS)
+	}
+	scope, err := s.agentsInGroups(ctx, pkg.GroupIDs)
+	if err != nil {
+		return "failed", "the package's computer groups could not be read: " + err.Error()
+	}
+	if scope != nil && !scope[target.AgentID] {
+		return "skipped", "outside " + pkg.Name + "'s computer groups"
 	}
 	// The same gates a deployment has. Like there, a package can be removed
 	// from a full disk.
@@ -701,20 +728,31 @@ func (s *Server) stepEnforce(ctx context.Context, step playbookStep,
 	}
 	detail := fmt.Sprintf("compliant %d, remediated %d, drifted %d, failed %d, unknown %d",
 		summary.Compliant, summary.Remediated, summary.Drifted, summary.Failed, summary.Unknown)
-	if summary.Failed > 0 || summary.Unreached > 0 {
-		return "failed", detail
+	return enforceStepStatus(summary), detail
+}
+
+// enforceStepStatus is how one endpoint's enforce step went. A setting nobody
+// could judge is no failure by itself (it may be for another platform), but
+// when that is all there is, nothing was enforced or even looked at.
+func enforceStepStatus(sum enforceRunSummary) string {
+	judged := sum.Compliant + sum.Remediated + sum.Drifted
+	if sum.Failed > 0 || sum.Unreached > 0 || sum.Unknown > 0 && judged == 0 {
+		return "failed"
 	}
-	return "succeeded", detail
+	return "succeeded"
 }
 
 // stepWait is how a playbook survives a reboot.
 //
-// Waiting for a fixed number of seconds is a guess. Waiting until the
-// endpoint has checked in *since this step started* is the real question,
-// and it is why the heartbeat comparison is against the step's own start
-// time rather than "is it online" — a machine that has not rebooted yet is
-// still online, and a naive online check would sail straight past it.
-func (s *Server) stepWait(ctx context.Context, step playbookStep, target store.AgentRecord) (string, string) {
+// Waiting for a fixed number of seconds is a guess. The real question is
+// whether the endpoint has been down and is back. A heartbeat newer than this
+// step does not answer it: a restart is asked for with a delay, and until it
+// goes down the endpoint checks in as always. So the wait ends when the
+// endpoint has booted since bootBefore, or was seen offline and is back
+// (a container keeps its host's boot time). One that only keeps checking in
+// is watched for waitSettle, and then taken to have had no restart to do.
+func (s *Server) stepWait(ctx context.Context, step playbookStep, target store.AgentRecord, bootBefore *time.Time) (string, string) {
+	started := time.Now()
 	if step.WaitSeconds > 0 {
 		select {
 		case <-ctx.Done():
@@ -730,29 +768,41 @@ func (s *Server) stepWait(ctx context.Context, step playbookStep, target store.A
 		return "succeeded", fmt.Sprintf("waited %ds", step.WaitSeconds)
 	}
 
-	deadline := time.Now().Add(step.timeout(maxWaitForOnline))
+	limit := step.timeout(maxWaitForOnline)
+	deadline := since.Add(limit)
+	settled := started.Add(min(waitSettle, limit))
+	wentAway := false
 	for {
-		agents, err := s.store.ListAgents(ctx, s.staleAfter())
-		if err == nil {
-			for _, a := range agents {
-				if a.AgentID != target.AgentID {
-					continue
-				}
-				if a.Online && a.LastHeartbeat.After(since) {
-					return "succeeded", "checked in again at " + a.LastHeartbeat.Format(time.RFC3339)
-				}
+		beat, boot, err := s.store.AgentLastSeen(ctx, target.AgentID)
+		if err == nil && beat != nil {
+			switch {
+			case time.Since(*beat) >= s.staleAfter():
+				wentAway = true
+			case !beat.After(since):
+			case rebootedSince(bootBefore, boot):
+				return "succeeded", "restarted at " + boot.UTC().Format(time.RFC3339) + " and checked in again at " + beat.Format(time.RFC3339)
+			case wentAway:
+				return "succeeded", "was offline and checked in again at " + beat.Format(time.RFC3339)
+			case !time.Now().Before(settled):
+				return "succeeded", "checked in at " + beat.Format(time.RFC3339) + "; no restart was seen"
 			}
 		}
 		if time.Now().After(deadline) {
-			return "failed", "the endpoint had not checked in again after " +
-				step.timeout(maxWaitForOnline).String()
+			return "failed", "the endpoint had not checked in again after " + limit.String()
 		}
 		select {
 		case <-ctx.Done():
 			return "failed", "the server stopped waiting"
-		case <-time.After(15 * time.Second):
+		case <-time.After(waitPoll):
 		}
 	}
+}
+
+// rebootedSince reports whether boot is a later boot than before. Both are the
+// endpoint's own clock less its uptime, so the same boot moves by a second or
+// so between reports.
+func rebootedSince(before, boot *time.Time) bool {
+	return before != nil && boot != nil && boot.Sub(*before) > time.Minute
 }
 
 // --- the schedule ----------------------------------------------------

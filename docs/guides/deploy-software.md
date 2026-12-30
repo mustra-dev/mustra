@@ -71,7 +71,7 @@ Start-Process msiexec.exe -Wait -ArgumentList '/i', "$env:MUSTRA_PACKAGE_DIR\app
 | **failed** | A step failed or detection did not confirm it; open the endpoint's log for the output |
 | **timed out** | A step ran longer than its timeout and was stopped |
 | **no response** | The agent was not connected, so nothing ran |
-| **expired** | The endpoint did not pick up the job before it expired, usually because it was offline |
+| **expired** | The job was still waiting when it expired: usually the endpoint was offline, or a download, a signed-in user or a restart did not come in time. A job that has started its first step runs on |
 | **waiting for window** | The endpoint's maintenance window has not opened yet |
 
 **Package Confidence** shows how often each package succeeds across your fleet, and how endpoints' health changed in the day after. A package with little history says **not enough history** rather than a score.

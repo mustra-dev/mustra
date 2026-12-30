@@ -21,6 +21,8 @@ var pathID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,96}$`)
 var hash = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
 var versionParts = regexp.MustCompile(`[0-9]+|[A-Za-z]+`)
 
+var versionEpoch = regexp.MustCompile(`^[0-9]+:`)
+
 // The server checks a pattern against every installed app on every
 // endpoint to fill the catalog, which compiled it a million times on one
 // page load. Patterns come from package definitions, so there are few; the
@@ -45,6 +47,12 @@ func compiledPattern(want string) (*regexp.Regexp, error) {
 }
 
 func CompareVersion(a, b string) int {
+	// Debian and rpm put an epoch before many versions ("1:9.2p1"), and
+	// upstreams and people never write it. It decides between two that have one.
+	ea, eb := versionEpoch.FindString(a), versionEpoch.FindString(b)
+	if ea == "" || eb == "" {
+		a, b = a[len(ea):], b[len(eb):]
+	}
 	aa, bb := versionParts.FindAllString(strings.TrimPrefix(a, "v"), -1), versionParts.FindAllString(strings.TrimPrefix(b, "v"), -1)
 	for i := 0; i < max(len(aa), len(bb)); i++ {
 		x, y := "0", "0"
@@ -163,6 +171,11 @@ func Rows(rows []map[string]any, c proto.DeployCheck, params map[string]string) 
 	for _, row := range rows {
 		ok := true
 		for _, p := range c.Rows {
+			// Settled already: a field this row lacks, or has no version in,
+			// says nothing about the rows the check is about.
+			if !ok {
+				break
+			}
 			v, exists := row[p.Field]
 			if !exists {
 				return false, fmt.Errorf("sensor field %q missing", p.Field)
