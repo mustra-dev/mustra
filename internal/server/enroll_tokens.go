@@ -179,8 +179,11 @@ func installCommands(base, token, site string, noRemoteCode bool, shSum, ps1Sum 
 	}
 	auth := "Authorization: Bearer " + token
 	const stale = "mustra: this install command no longer matches the server: it may be out of date. Create a new enrollment token. Nothing was changed."
+	// curl -f keeps the server's own explanation to itself and prints only
+	// "error: 401", which is what running a single-use command twice gives.
+	const refused = "mustra: the server did not hand out the installer. Error 401 means the enrollment token has expired, was revoked or is used up: create a new one. Nothing was changed."
 	shPinned := func(run string) string {
-		return `f=$(mktemp) && curl -fsSL -H ` + shQuote(auth) + ` ` + shQuote(base+"/install.sh"+q) + ` -o "$f" && ` +
+		return `f=$(mktemp) && { curl -fsSL -H ` + shQuote(auth) + ` ` + shQuote(base+"/install.sh"+q) + ` -o "$f" || { echo ` + shQuote(refused) + ` >&2; false; }; } && ` +
 			`{ [ "$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f" 2>/dev/null || sha256 -r "$f") | cut -d ' ' -f1)" = ` + shQuote(shSum) + ` ] || { echo ` + shQuote(stale) + ` >&2; false; }; } && ` +
 			run + ` "$f"; s=$?; rm -f "$f"; (exit $s)`
 	}
