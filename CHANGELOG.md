@@ -20,6 +20,24 @@ rather than a page that can drift from it.
 - **A Mac comes back online when its old agent hangs while exiting.** The hung process kept the agent's database locked, so
   no agent could start until the Mac was restarted, and an update was rolled back. The agent now continues on a checked
   copy of the database (#218). Needs agent 1.30.0.
+- **Patch jobs work on Fedora 41 and later.** dnf 5 refused an option, so every job failed at the download. Needs agent
+  1.30.0.
+- **Patch jobs on Debian and Ubuntu keep a configuration file that you edited.** The job failed there and left the package
+  half installed. The package's new version of the file is saved beside yours as `.dpkg-dist`. Needs agent 1.30.0.
+- **Updates that Ubuntu is still phasing in are left alone** until they reach the endpoint, as held packages are. They made
+  jobs fail on 24.04 and were installed early on 22.04. Needs agent 1.30.0.
+- **Fedora and RHEL say that a restart is needed after a kernel update,** also without `yum-utils`. Jobs set to restart if
+  required did not restart there, and now do. Needs agent 1.30.0.
+- **Patch jobs on Linux no longer end the session of whoever is signed in.** Display managers, consoles and VNC servers are
+  reported as running old code instead of being restarted. Needs agent 1.30.0.
+- **A program left running does not hold up a Linux or FreeBSD patch job,** nor make a custom sensor that succeeded fail.
+  Needs agent 1.30.0.
+- **File integrity and certificate checks that run out of time are not sent as complete.** Files were recorded as removed
+  and then as added again. Both checks also get more time. Needs agent 1.30.0.
+- **An answer counts only for the notification or survey it was given to.** A click could answer a newer one that had
+  arrived meanwhile, such as a restart prompt that nobody had seen. Needs agent 1.30.0.
+- **A network mount that hangs no longer stops the Linux agent after about two days.** Needs agent 1.30.0.
+- **The agent's buffer keeps to its limits while the endpoint is offline.** Needs agent 1.30.0.
 - **Two fixes of the remediation gallery work where they did not.** "Recover an interrupted dpkg" always gave up on Debian
   and Ubuntu endpoints without `fuser`, because it took a process of unattended-upgrades that only waits for the shutdown
   for a running installation. "Fix time synchronisation" reported success in a container, where no time service runs, and
