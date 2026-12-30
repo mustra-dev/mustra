@@ -360,12 +360,12 @@ function renderItems() {
       <tr>
         <td><a href="${escapeHtml(safeUrl(packageHref(p)))}"><strong>${escapeHtml(p.name)}</strong></a>${p.description ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(p.description)}</div>` : ""}</td>
         <td class="u-ws-normal">${categoryChips(p)}</td>
-        <td>${platforms.length ? platforms.map(o => `<span class="pkg-chip">${escapeHtml(osLabel(o))}</span>`).join("") : "none"}</td>
+        <td class="u-ws-normal">${platforms.length ? platforms.map(o => `<span class="pkg-chip">${escapeHtml(osLabel(o))}</span>`).join("") : p.deploy_definition ? "none" : `none<div class="u-fs-meta u-c-text-muted">needs an install command without parameters or files, or a published version</div>`}</td>
         <td class="u-ws-normal u-maxw-240 u-fs-meta u-c-text-muted">
           ${(p.group_ids || []).length === 0 ? "everyone" : (p.group_ids || []).map(g => escapeHtml(groupName(g))).join(", ")}</td>
         <td>${p.allow_requests ? "allowed" : "no"}</td>
         <td data-sort="${escapeHtml(pending[p.id] || 0)}">${pending[p.id] ? `<a href="#requests">${escapeHtml(pending[p.id])}</a>` : "—"}</td>
-        <td><span class="kind-pill">${p.enabled ? "offered" : "disabled"}</span></td>
+        <td><span class="kind-pill">${!p.enabled ? "disabled" : platforms.length ? "offered" : "not offered"}</span></td>
         <td class="row-actions"><a href="${escapeHtml(safeUrl(packageHref(p)))}">edit package</a></td>
       </tr>`;
     }).join("");
