@@ -202,8 +202,10 @@ func (s *Server) handleSaveRevealRule(w http.ResponseWriter, r *http.Request) {
 	who := auth.CurrentUser(r.Context()).Username
 	if rule.ID == "" || strings.HasPrefix(rule.ID, "template-") {
 		rule.ID = idgen.New("rvl-")
-		rule.CreatedBy = who
 	}
+	// The author of a new rule, whose rights it runs with; a stored rule
+	// keeps its own.
+	rule.CreatedBy = who
 	if err := s.store.UpsertRevealRule(r.Context(), rule); err != nil {
 		http.Error(w, err.Error(), 500)
 		return

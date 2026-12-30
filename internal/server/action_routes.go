@@ -203,11 +203,13 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// Settings made from benchmark checks are saved into a policy the
 		// server then runs unattended: the chosen one, or a new one.
 		"POST /api/enforce/from-checks": {Module: "enforce", Resolve: definition(resolveEnforceFromChecks)},
-		"POST /api/reveal/rules":        {Module: "reveal", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"POST /api/reveal/rules":        {Module: "reveal", Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).revealRuleReach))},
+		"DELETE /api/reveal/rules/{id}": {Resolve: over("id", (*Server).revealRuleReach)},
 		// A rule set writes its groups onto its rules, so saving one
 		// targets exactly as saving a rule does; no groups means the fleet.
-		"POST /api/reveal/rule-sets":     {Module: "reveal", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
-		"PUT /api/reveal/rule-sets/{id}": {Module: "reveal", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
+		"POST /api/reveal/rule-sets":        {Module: "reveal", Resolve: definition(resolveRevealSetSave)},
+		"PUT /api/reveal/rule-sets/{id}":    {Module: "reveal", Resolve: definition(resolveRevealSetSave)},
+		"DELETE /api/reveal/rule-sets/{id}": {Resolve: over("id", (*Server).revealSetReach)},
 		// A YARA rule saved to scan on file change runs unattended on
 		// every endpoint that reports one (resolveRuleSave).
 		"POST /api/hunt/rules/import":       {Resolve: definition(resolveRuleSave)},

@@ -221,3 +221,67 @@ func (s *Server) triggerReach(ctx context.Context, id string) ([]string, error) 
 	}
 	return s.playbookReach(ctx, t.PlaybookID)
 }
+
+// revealRuleReach is the endpoints a rule searches: its groups', or for a
+// quick search, which names none when endpoints were picked, those it scanned.
+func (s *Server) revealRuleReach(ctx context.Context, id string) ([]string, error) {
+	rule, err := s.store.GetRevealRule(ctx, id)
+	if err != nil || rule == nil {
+		return nil, err
+	}
+	if rule.Kind != "quick" {
+		return s.groupsReach(ctx, rule.GroupIDs)
+	}
+	scans, err := s.store.ListRevealScans(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, sc := range scans {
+		ids = append(ids, sc.AgentID)
+	}
+	return ids, nil
+}
+
+func (s *Server) revealRulesReach(ctx context.Context, ruleIDs []string) ([]string, error) {
+	var ids []string
+	for _, id := range ruleIDs {
+		reached, err := s.revealRuleReach(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, reached...)
+	}
+	return ids, nil
+}
+
+// revealSetReach: a set writes its groups and its switch onto its rules, so
+// changing one changes what each of them searches now.
+func (s *Server) revealSetReach(ctx context.Context, id string) ([]string, error) {
+	set, err := s.store.GetRevealRuleSet(ctx, id)
+	if err != nil || set == nil {
+		return nil, err
+	}
+	ids, err := s.groupsReach(ctx, set.GroupIDs)
+	if err != nil {
+		return nil, err
+	}
+	reached, err := s.revealRulesReach(ctx, set.RuleIDs)
+	return append(ids, reached...), err
+}
+
+// resolveRevealSetSave names the groups a set is to have, and what the rules
+// it takes in and the set itself reach now.
+func resolveRevealSetSave(s *Server, r *http.Request, body []byte) (endpointAction, error) {
+	a, err := bodyAgentsOrFleet(nil, []string{"group_ids"}, false)(s, r, body)
+	id, ruleIDs := r.PathValue("id"), bodyStrings(body, "rule_ids")
+	a.Stored = func(ctx context.Context) ([]string, error) {
+		ids, err := s.revealRulesReach(ctx, ruleIDs)
+		if err != nil || id == "" {
+			return ids, err
+		}
+		reached, err := s.revealSetReach(ctx, id)
+		return append(ids, reached...), err
+	}
+	return a, err
+}
