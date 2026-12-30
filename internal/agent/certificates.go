@@ -129,6 +129,11 @@ func collectCertificates(ctx context.Context) ([]proto.CertificateInfo, error) {
 			out = append(out, info)
 		}
 	}
+	// The server takes a certificate that is missing from the list as gone, so
+	// a list cut short is no list.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 

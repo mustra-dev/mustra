@@ -113,6 +113,11 @@ func collectIntegrity(ctx context.Context) ([]proto.IntegrityFile, error) {
 			return nil
 		})
 	}
+	// The server takes a file that is missing from the list as removed, so a
+	// list cut short is no list.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// Registry keys ride along as pseudo-files: one entry per key whose
 	// hash covers its values and subkey names, so the server's diff
 	// reports a changed key the way it reports a changed file.

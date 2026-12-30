@@ -60,6 +60,12 @@ func sensorTimeout(kind proto.SensorKind) time.Duration {
 	if kind == proto.SensorContainers {
 		return imageregistry.CheckBudget + 45*time.Second // the registries, then the engine
 	}
+	if kind == proto.SensorIntegrity {
+		return 5 * time.Minute // hashing thousands of files on a slow or busy disk
+	}
+	if kind == proto.SensorCertificates {
+		return 3 * time.Minute // every listening port may take seconds to answer
+	}
 	return 30 * time.Second
 }
 
