@@ -98,7 +98,8 @@ type saveBackupSourceRequest struct {
 	Fingerprint string `json:"fingerprint"`
 	// Datastore limits PBS to one datastore; empty reads them all.
 	Datastore string `json:"datastore"`
-	// Enabled left out enables the source.
+	// Enabled left out turns a new source on and leaves an existing one as
+	// it is.
 	Enabled *bool `json:"enabled"`
 }
 
@@ -158,7 +159,10 @@ func (s *Server) handleSaveBackupSource(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "a backup source needs a name and a token or client ID", http.StatusBadRequest)
 		return
 	}
-	src := store.BackupSource{Kind: req.Kind, Name: req.Name, URL: req.URL, TokenID: req.TokenID, Fingerprint: fp, Datastore: req.Datastore, Enabled: req.Enabled == nil || *req.Enabled}
+	src := store.BackupSource{Kind: req.Kind, Name: req.Name, URL: req.URL, TokenID: req.TokenID, Fingerprint: fp, Datastore: req.Datastore, Enabled: old == nil || old.Enabled}
+	if req.Enabled != nil {
+		src.Enabled = *req.Enabled
+	}
 	switch {
 	case req.Secret != "":
 	case old == nil:

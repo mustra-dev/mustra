@@ -3480,7 +3480,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "saveBackupSourceRequest is the body of POST /api/backup-sources and PUT /api/backup-sources/{id}.",
 		Fields: map[string]string{
 			"Datastore":   "Datastore limits PBS to one datastore; empty reads them all.",
-			"Enabled":     "Enabled left out enables the source.",
+			"Enabled":     "Enabled left out turns a new source on and leaves an existing one as it is.",
 			"Fingerprint": "Fingerprint pins the server's certificate (SHA-256, hex, colons optional): how a PBS server's self-signed certificate is trusted.",
 			"Kind":        "Kind is pbs or rubrik; it cannot change on an update.",
 			"Secret":      "Secret is the token secret or client secret. Empty on an update keeps the stored one, unless the URL, token or fingerprint changes.",
@@ -3498,6 +3498,12 @@ var typeDocs = map[string]typeDoc{
 		Doc: "saveComplianceCorrectionRequest is the body of PUT /api/compliance/policies/{id}/checks/{check}/correction.",
 		Fields: map[string]string{
 			"Condition": "Condition is all (the default), any or none.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.saveCustomSensorRequest": {
+		Doc: "saveCustomSensorRequest is the body of POST /api/sensors/custom and PUT /api/sensors/custom/{id}.",
+		Fields: map[string]string{
+			"Enabled": "Enabled left out turns a new sensor on and leaves an existing one as it is.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveDashboardAlertRequest": {
@@ -3522,7 +3528,10 @@ var typeDocs = map[string]typeDoc{
 		Doc: "saveExpiryAlertsResponse is what POST /api/certificates/alerts answers.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveIntegrationRequest": {
-		Doc: "saveIntegrationRequest is the body of POST /api/admin/integrations and PUT /api/admin/integrations/{id}.",
+		Doc: "saveIntegrationRequest is the body of POST /api/admin/integrations and PUT /api/admin/integrations/{id}. Enabled, events and min_severity left out of an update stay as they are; a new integration is on, and is sent alerts of warning and up.",
+		Fields: map[string]string{
+			"Secret": "Secret left out keeps the stored one.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveMDMSettingsRequest": {
 		Doc: "saveMDMSettingsRequest is the body of PUT /api/mdm/settings. An omitted field is left as it is.",
@@ -3544,7 +3553,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "savePatchProbeRequest is the body of POST /api/patches/probes and PUT /api/patches/probes/{id}. At least one group or endpoint is required.",
 		Fields: map[string]string{
 			"AllowRemote":  "AllowRemote lets the probe reach another machine. Without it the agent connects only to its own endpoint's addresses.",
-			"Enabled":      "Enabled is true when omitted.",
+			"Enabled":      "Enabled left out turns a new probe on and leaves an existing one as it is.",
 			"ExpectStatus": "ExpectStatus is the HTTP status that passes; 0 or omitted is any 2xx.",
 			"ExpectText":   "ExpectText has to appear in the first 1 MiB of the HTTP response.",
 			"Kind":         "Kind is http or tcp.",

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
@@ -68,6 +69,11 @@ func TestSavedWithoutEnabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.st.DeletePlaybook(ctx, playbook) })
+	tools := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSONResponse(w, map[string]any{"diagnostics": map[string]any{"linux": []any{}}})
+	}))
+	t.Cleanup(tools.Close)
+	f.s.cfg.ScriptToolsURL = tools.URL
 	pkg, group := f.commandPackage(), `"group_ids":["`+f.group+`"]`
 
 	const revealRule = `"pattern_ids":["credit_card"],"roots":{"linux":["/srv"]}`
@@ -92,6 +98,10 @@ func TestSavedWithoutEnabled(t *testing.T) {
 		{"/api/schedules", "scheduled_actions", `"package_id":"` + pkg + `","kind":"daily"`, true},
 		{"/api/reveal/rules", "reveal_rules", revealRule + `,` + group, false},
 		{"/api/reveal/rules", "reveal_rules", revealRule, true},
+		{"/api/sensors/custom", "custom_sensors", `"commands":{"linux":"echo hi"}`, false},
+		{"/api/patches/probes", "patch_probes", `"kind":"tcp","target":"localhost:22",` + group, false},
+		{"/api/backup-sources", "backup_sources", `"kind":"pbs","url":"https://pbs.example.invalid:8007","token_id":"a@pbs!b","secret":"c"`, false},
+		{"/api/admin/integrations", "integrations", `"kind":"slack","config":{"url":"https://hooks.example.invalid/x"}`, false},
 		{"/api/playbook-triggers", "playbook_triggers", `"playbook_id":"` + playbook + `","kind":"event","severity":"critical"`, true},
 	} {
 		t.Run(c.route, func(t *testing.T) {
@@ -123,6 +133,43 @@ func TestSavedWithoutEnabled(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The same goes for what an integration is sent; a save that only renamed one
+// put it back to alerts of warning and up.
+func TestIntegrationSavedWithoutEvents(t *testing.T) {
+	f := newLeftOut(t)
+	const route = "/api/admin/integrations"
+	name := idgen.New("left out ")
+	body := `{"name":"` + name + `","kind":"slack","config":{"url":"https://hooks.example.invalid/x"}`
+	find := func() store.Integration {
+		t.Helper()
+		list, err := f.st.ListIntegrations(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, in := range list {
+			if in.Name == name {
+				return in
+			}
+		}
+		t.Fatal("not saved")
+		return store.Integration{}
+	}
+	f.save("POST "+route, "", body+`,"events":["audit","expiry"],"min_severity":"critical"}`)
+	in := find()
+	t.Cleanup(func() { _ = f.st.DeleteIntegration(context.Background(), in.ID) })
+	f.save("PUT "+route+"/{id}", in.ID, body+`}`)
+	if now := find(); !slices.Equal(now.Events, in.Events) || now.MinSeverity != "critical" {
+		t.Errorf("it is sent %v from %s now, not %v from critical", now.Events, now.MinSeverity, in.Events)
+	}
+	f.save("PUT "+route+"/{id}", in.ID, body+`,"events":["alert"],"min_severity":"info"}`)
+	if now := find(); !slices.Equal(now.Events, []string{"alert"}) || now.MinSeverity != "info" {
+		t.Errorf("the change was not saved: %+v", now)
+	}
+	if rec := serveGated(f.s, "PUT "+route+"/{id}", "PUT", "/", body+`}`, f.admin, map[string]string{"id": "int-none"}); rec.Code != http.StatusNotFound {
+		t.Errorf("updating one that does not exist: %d", rec.Code)
 	}
 }
 
