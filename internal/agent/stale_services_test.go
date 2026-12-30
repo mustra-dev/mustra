@@ -31,6 +31,17 @@ func TestStaleRestartExclude(t *testing.T) {
 		"systemd-journald.service":        true,
 		"user@0.service":                  true,
 		"mustra-agent.service":            true,
+		// Each of these is or holds somebody's session.
+		"gdm.service":                true,
+		"gdm3.service":               true,
+		"sddm.service":               true,
+		"lightdm.service":            true,
+		"display-manager.service":    true,
+		"getty@tty1.service":         true,
+		"serial-getty@ttyS0.service": true,
+		"vncserver@:1.service":       true,
+		"tigervncserver@:1.service":  true,
+		"lightdm-exporter.service":   false,
 	} {
 		if got := staleRestartExclude.MatchString(unit); got != excluded {
 			t.Errorf("%s: excluded=%v, want %v", unit, got, excluded)
