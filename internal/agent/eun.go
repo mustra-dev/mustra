@@ -163,14 +163,28 @@ func appleScriptString(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
+// notificationAnswer is what the window or the tray sends. ID is the message
+// that was on screen; one from before 1.30.0 leaves it out.
+type notificationAnswer struct {
+	ID              string `json:"id"`
+	Action          string `json:"action"`
+	PostponeMinutes int    `json:"postpone_minutes"`
+}
+
 // answerNotification records what the person chose and tells the server.
 // The answer is the point of the whole feature: a restart prompt nobody can
 // prove was postponed twice is indistinguishable from one never shown.
-func (a *Agent) answerNotification(ctx context.Context, action string, postponeMinutes int) string {
+func (a *Agent) answerNotification(ctx context.Context, ans notificationAnswer) string {
 	msg, _ := a.notification.get()
 	if msg == nil {
 		return "there is no notification to answer"
 	}
+	// A newer message took the place of the one that was answered. Nobody has
+	// seen it yet, and it may be a restart prompt.
+	if ans.ID != "" && ans.ID != msg.ID {
+		return "A newer message has arrived in the meantime. Please read and answer that one."
+	}
+	action, postponeMinutes := ans.Action, ans.PostponeMinutes
 
 	detail := ""
 	switch action {

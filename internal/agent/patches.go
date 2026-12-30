@@ -140,13 +140,14 @@ func writeSourcesTempFile(repos []string) (string, error) {
 // bounded to just the assigned repos, never the host's real ones.
 func collectPatchesAPT(ctx context.Context, repos []string) ([]proto.PatchInfo, error) {
 	args := []string{"list", "--upgradable"}
+	var scopeArgs []string
 	if len(repos) > 0 {
 		sourceFile, err := writeSourcesTempFile(repos)
 		if err != nil {
 			return nil, err
 		}
 		defer os.Remove(sourceFile)
-		scopeArgs := []string{"-o", "Dir::Etc::sourcelist=" + sourceFile, "-o", "Dir::Etc::sourceparts=/dev/null"}
+		scopeArgs = []string{"-o", "Dir::Etc::sourcelist=" + sourceFile, "-o", "Dir::Etc::sourceparts=/dev/null"}
 		update := inEnglish(exec.CommandContext(ctx, "apt-get", append([]string{"update"}, scopeArgs...)...))
 		if out, err := update.CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("scoped apt-get update: %w: %s", err, out)
@@ -190,6 +191,15 @@ func collectPatchesAPT(ctx context.Context, repos []string) ([]proto.PatchInfo, 
 			severity = "security"
 		}
 		patches = append(patches, proto.PatchInfo{Name: name, CurrentVersion: currentVersion, NewVersion: newVersion, Severity: severity})
+	}
+	names := make([]string, 0, len(patches))
+	for _, p := range patches {
+		names = append(names, p.Name)
+	}
+	// As with a hold: listed, it failed every job, since apt does not
+	// install it here yet.
+	if phased := aptPhased(ctx, names, scopeArgs); len(phased) > 0 {
+		patches = slices.DeleteFunc(patches, func(p proto.PatchInfo) bool { return phased[p.Name] })
 	}
 	return patches, sc.Err()
 }
@@ -469,8 +479,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		out, err := runWithLockRetry(ctx, stage, report, &res.Attempts, func() (string, error) {
 			c := inEnglish(cmd())
 			c.Env = append(c.Environ(), "DEBIAN_FRONTEND=noninteractive")
-			o, e := c.CombinedOutput()
-			return string(o), e
+			return combinedOutput(c)
 		})
 		buf.WriteString(out)
 		return err
@@ -490,9 +499,9 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		// makes apt stop rather than remove anything to make room.
 		upgradeArgs := func(extra ...string) []string {
 			if len(names) > 0 {
-				return append(append(append([]string{"-y"}, extra...), "install", "--only-upgrade", "--no-remove"), append(names, scopeArgs...)...)
+				return append(append(append(aptYes(), extra...), "install", "--only-upgrade", "--no-remove"), append(names, scopeArgs...)...)
 			}
-			return append(append([]string{"-y"}, extra...), append([]string{"upgrade"}, scopeArgs...)...)
+			return append(append(aptYes(), extra...), append([]string{"upgrade"}, scopeArgs...)...)
 		}
 		if len(names) > 0 {
 			held := aptHeld(ctx)
@@ -529,6 +538,29 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 			}
 			res.Notes = append(res.Notes, "Some repositories could not be refreshed; installed what the others offer:\n  "+strings.Join(broken, "\n  "))
 		}
+		// leaveOutPhased is asked wherever packages are installed by name, which
+		// apt takes as an order to ignore the phasing.
+		leaveOutPhased := func(pkgs []string) []string {
+			phased := aptPhased(ctx, pkgs, scopeArgs)
+			var keep, skipped []string
+			for _, n := range pkgs {
+				if phased[n] {
+					skipped = append(skipped, n)
+				} else {
+					keep = append(keep, n)
+				}
+			}
+			if len(skipped) > 0 {
+				res.Notes = append(res.Notes, "Left alone, Ubuntu is still phasing in the update and has not reached this endpoint: "+strings.Join(skipped, ", "))
+			}
+			return keep
+		}
+		if len(names) > 0 {
+			if names = leaveOutPhased(names); len(names) == 0 {
+				res.Output = buf.String()
+				return res, nil // not "everything", as above
+			}
+		}
 		if err := step("downloading", func() *exec.Cmd { return exec.CommandContext(ctx, "apt-get", upgradeArgs("-d")...) }); err != nil {
 			res.Output = buf.String()
 			return res, fmt.Errorf("apt-get download: %w", err)
@@ -544,11 +576,14 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		if held := aptHeld(ctx); len(held) > 0 {
 			kept = slices.DeleteFunc(kept, func(n string) bool { return held[n] })
 		}
+		if err == nil && len(names) == 0 {
+			kept = leaveOutPhased(kept)
+		}
 		if err == nil && len(names) == 0 && len(kept) > 0 {
 			install := func(pkgs []string) error {
 				from := buf.Len()
 				err := step("installing", func() *exec.Cmd {
-					return exec.CommandContext(ctx, "apt-get", append(append([]string{"-y", "install", "--only-upgrade", "--no-remove"}, pkgs...), scopeArgs...)...)
+					return exec.CommandContext(ctx, "apt-get", append(append(append(aptYes(), "install", "--only-upgrade", "--no-remove"), pkgs...), scopeArgs...)...)
 				})
 				if err == nil || ctx.Err() != nil || !strings.Contains(buf.String()[from:], "remove is disabled") {
 					return err
@@ -569,7 +604,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 				}
 				buf.WriteString("\nReplacing old library package(s) " + strings.Join(removed, " ") + " with their new version\n")
 				if err = step("installing", func() *exec.Cmd {
-					return exec.CommandContext(ctx, "apt-get", append(append([]string{"-y", "install", "--only-upgrade"}, pkgs...), scopeArgs...)...)
+					return exec.CommandContext(ctx, "apt-get", append(append(append(aptYes(), "install", "--only-upgrade"), pkgs...), scopeArgs...)...)
 				}); err == nil {
 					res.Notes = append(res.Notes, "Removed "+strings.Join(removed, ", ")+", replaced by a newer version of the same library")
 				}
@@ -659,8 +694,8 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		return res, fmt.Errorf("no supported package manager found (tried apt-get, dnf, yum, apk, pacman)")
 	}
 	args := func(extra ...string) []string {
-		a := append([]string{"-y"}, extra...)
-		a = append(a, verb)
+		// Options of the command go after it: dnf 5 refuses them before.
+		a := append([]string{"-y", verb}, extra...)
 		if override.OSFamily == "dnf" && len(override.Repos) > 0 {
 			a = append(a, "--disablerepo=*")
 			for _, r := range override.Repos {
@@ -677,16 +712,26 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 	report("installing", "restarting services that still run a replaced binary", res.Attempts)
 	buf.WriteString(restartStaleServices(ctx).summary())
 	res.Output = buf.String()
-	// needs-restarting -r exits 1 when a reboot is required (dnf-utils);
-	// absent tool means unknown, reported as no reboot rather than guessed.
-	if nr, lookErr := exec.LookPath("needs-restarting"); lookErr == nil {
-		if rerr := exec.CommandContext(ctx, nr, "-r").Run(); rerr != nil {
-			if exitErr, ok := rerr.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
-				res.RebootRequired = true
-			}
-		}
-	}
+	res.RebootRequired = dnfRebootRequired(ctx, mgr)
 	return res, err
+}
+
+// dnfRebootRequired asks whether something was updated that only a restart
+// puts to use, such as the kernel. The needs-restarting program (yum-utils)
+// exits 1 for yes. Fedora and RHEL do not install it by default; there the dnf
+// command of the same name answers, from a plugin that mostly is installed.
+// dnf exits 1 for its own failures as well, so its answer is read instead. When
+// neither can say, no restart is reported rather than guessed.
+func dnfRebootRequired(ctx context.Context, mgr string) bool {
+	if nr, err := exec.LookPath("needs-restarting"); err == nil {
+		var exit *exec.ExitError
+		return errors.As(exec.CommandContext(ctx, nr, "-r").Run(), &exit) && exit.ExitCode() == 1
+	}
+	// It may refresh the repository data first.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	out, _ := inEnglish(exec.CommandContext(ctx, mgr, "needs-restarting", "-r")).Output()
+	return bytes.Contains(out, []byte("Reboot is required"))
 }
 
 // applyPatchesDarwin downloads then installs. softwareupdate reports
@@ -1002,6 +1047,15 @@ func parsePatchStep(line string) (stage, detail string, ok bool) {
 	return f[0], detail, true
 }
 
+// aptYes starts the arguments of an apt-get that changes packages: no
+// questions, neither apt's own nor dpkg's about a configuration file somebody
+// edited. -y does not answer that one, and dpkg, finding nobody to ask, left
+// the package half installed. The edited file stays; the new one is put beside
+// it as .dpkg-dist, and a file nobody edited is updated.
+func aptYes() []string {
+	return []string{"-y", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}
+}
+
 // parseAptKeptBack lists the packages apt-get reported as "kept back":
 //
 //	The following packages have been kept back:
@@ -1084,6 +1138,47 @@ func aptHeld(ctx context.Context) map[string]bool {
 		held[strings.SplitN(f, ":", 2)[0]] = true
 	}
 	return held
+}
+
+// aptPhased says which of these packages have an update that Ubuntu is still
+// phasing in and that has not reached this machine. Ubuntu gives an update to
+// a growing share of machines and stops when it breaks some of them; apt
+// decides from the machine ID whether this one is included, and tells only by
+// what an upgrade would do. So the upgrade is simulated with and without the
+// phasing, and what differs is waiting. A failure reads as nothing phased.
+func aptPhased(ctx context.Context, names, scopeArgs []string) map[string]bool {
+	if len(names) == 0 {
+		return nil
+	}
+	// Two simulations are slow on a small machine. Most have nothing that is
+	// being phased in, and the policy says so.
+	policy, err := exec.CommandContext(ctx, "apt-cache", append(append([]string{"policy"}, scopeArgs...), names...)...).Output()
+	if err != nil || !bytes.Contains(policy, []byte("(phased ")) {
+		return nil
+	}
+	simulate := func(option ...string) (map[string]bool, error) {
+		args := append(append([]string{"-s"}, option...), scopeArgs...)
+		out, err := exec.CommandContext(ctx, "apt-get", append(args, "dist-upgrade")...).Output()
+		installs := map[string]bool{}
+		for _, line := range strings.Split(string(out), "\n") {
+			if f := strings.Fields(line); len(f) > 1 && f[0] == "Inst" {
+				installs[strings.SplitN(f[1], ":", 2)[0]] = true
+			}
+		}
+		return installs, err
+	}
+	phased, err := simulate("-o", "APT::Get::Always-Include-Phased-Updates=true")
+	if err != nil {
+		return nil
+	}
+	now, err := simulate()
+	if err != nil {
+		return nil
+	}
+	for n := range now {
+		delete(phased, n)
+	}
+	return phased
 }
 
 // parseAptUpdateErrors returns apt-get update's error lines, without the

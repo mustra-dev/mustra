@@ -1268,20 +1268,20 @@ function renderNotification(n) {
   // so there is no arrangement here that leaves a window nobody can close.
   if (Array.isArray(n.buttons) && n.buttons.length) {
     n.buttons.forEach(b => {
-      add(b.label, !!b.primary, () => respond(b.action, b.minutes || 0));
+      add(b.label, !!b.primary, () => respond(n.id, b.action, b.minutes || 0));
     });
     return;
   }
 
   if (n.kind === 'restart') {
-    add('Restart now', true, () => respond('restart_now', 0));
+    add('Restart now', true, () => respond(n.id, 'restart_now', 0));
   } else {
-    add('Got it', true, () => respond('acknowledged', 0));
+    add('Got it', true, () => respond(n.id, 'acknowledged', 0));
   }
   if (n.allow_postpone) {
     (n.postpone_minutes || []).forEach(m => {
       const label = m >= 60 ? `Remind me in ${Math.round(m / 60)}h` : `Remind me in ${m}m`;
-      add(label, false, () => respond('postponed', m));
+      add(label, false, () => respond(n.id, 'postponed', m));
     });
   }
 }
@@ -1384,10 +1384,10 @@ async function sendSurvey(declined) {
     const r = await fetch('/api/survey-response', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ declined, answers: declined ? [] : Object.values(svAnswers) }),
+      body: JSON.stringify({ survey_id: svRenderedFor || '', declined, answers: declined ? [] : Object.values(svAnswers) }),
     });
     const d = await r.json();
-    if (!d.ok) { $('#sv-status').textContent = d.error || 'could not send that'; return; }
+    if (!d.ok) { $('#sv-status').textContent = d.error || 'could not send that'; load(); return; }
     $('#sv-status').textContent = declined ? 'No problem.' : 'Thanks — that helps.';
     svRenderedFor = null;
     setTimeout(load, 900);
@@ -1396,17 +1396,19 @@ async function sendSurvey(declined) {
   }
 }
 
-async function respond(action, minutes) {
+// id is the message that was on screen, so that the agent does not take the
+// answer for one that arrived since.
+async function respond(id, action, minutes) {
   if (PREVIEW) { banner('Preview — nothing is sent from here.', 'ok'); return; }
   $('#eun-status').textContent = 'sending…';
   try {
     const r = await fetch('/api/notification-response', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, postpone_minutes: minutes }),
+      body: JSON.stringify({ id, action, postpone_minutes: minutes }),
     });
     const d = await r.json();
-    if (!d.ok) { $('#eun-status').textContent = d.error || 'could not send that'; return; }
+    if (!d.ok) { $('#eun-status').textContent = d.error || 'could not send that'; load(); return; }
     $('#eun-status').textContent = action === 'restart_now'
       ? 'Restarting shortly — save your work now.'
       : 'Thanks.';

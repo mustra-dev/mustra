@@ -98,7 +98,7 @@ func buildToastXML(n *notification, logoPath string) (string, error) {
 				break
 			}
 			a := toastAction{
-				Content: b.Label, ActivationType: "protocol", Arguments: b.activationURI(),
+				Content: b.Label, ActivationType: "protocol", Arguments: b.activationURI(n.ID),
 			}
 			if b.Action == "restart_now" {
 				// Marks the destructive choice, so "Restart now" does not

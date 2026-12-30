@@ -133,9 +133,10 @@ func fetchState() (*agentState, error) {
 
 // answer sends the person's choice back to the agent, which is what records
 // it against the deployment. The toast is only ever the surface it was
-// clicked on.
-func answer(action string, minutes int) error {
-	body, err := json.Marshal(map[string]any{"action": action, "postpone_minutes": minutes})
+// clicked on. id is the message the toast showed: a newer one may have taken
+// its place, and the agent then refuses the answer.
+func answer(id, action string, minutes int) error {
+	body, err := json.Marshal(map[string]any{"id": id, "action": action, "postpone_minutes": minutes})
 	if err != nil {
 		return err
 	}
@@ -189,9 +190,12 @@ func postponeLabel(m int) string {
 // activationURI is what a toast button carries. Windows activates the
 // registered handler for the scheme with this string, which is this same
 // executable -- see registerProtocol.
-func (b button) activationURI() string {
+func (b button) activationURI(id string) string {
 	q := url.Values{}
 	q.Set("action", b.Action)
+	if id != "" {
+		q.Set("id", id)
+	}
 	if b.Action == "postponed" && b.Minutes > 0 {
 		q.Set("minutes", fmt.Sprint(b.Minutes))
 	}
@@ -202,21 +206,21 @@ func (b button) activationURI() string {
 // recognise is ignored rather than guessed at: this arrives from the shell
 // as a command-line argument, and acting on a half-understood one would
 // mean answering a prompt on the person's behalf.
-func parseActivation(arg string) (action string, minutes int, ok bool) {
+func parseActivation(arg string) (id, action string, minutes int, ok bool) {
 	u, err := url.Parse(arg)
 	if err != nil || u.Scheme != protocolScheme || u.Host != "answer" {
-		return "", 0, false
+		return "", "", 0, false
 	}
-	action = u.Query().Get("action")
+	id, action = u.Query().Get("id"), u.Query().Get("action")
 	switch action {
 	case "acknowledged", "restart_now":
-		return action, 0, true
+		return id, action, 0, true
 	case "postponed":
 		fmt.Sscanf(u.Query().Get("minutes"), "%d", &minutes)
 		if minutes <= 0 {
 			minutes = 60
 		}
-		return action, minutes, true
+		return id, action, minutes, true
 	}
-	return "", 0, false
+	return "", "", 0, false
 }
