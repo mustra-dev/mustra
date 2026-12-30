@@ -76,6 +76,17 @@ rather than a page that can drift from it.
   and Ubuntu endpoints without `fuser`, because it took a process of unattended-upgrades that only waits for the shutdown
   for a running installation. "Fix time synchronisation" reported success in a container, where no time service runs, and
   could not start chrony on Alpine. If you have added them, the gallery offers their version 2.
+- **Reinstalling with an enrollment token brings back an endpoint whose credential was revoked or damaged.** The agent
+  ignored the new token and stayed away. It returns as a new endpoint. Needs agent 1.30.0.
+- **The install command says why the server refused it,** such as an expired or used-up token, instead of only error 401.
+- **The installer warns when the agent runs but has not connected,** and shows its last log lines.
+- **The Linux installer works with `wget` when `curl` is missing.** With neither, it stops before it changes anything.
+- **A failed download of the server's CA no longer leaves an endpoint with its agent stopped.**
+- **Installing the agent on Windows over SSH works.** The command was longer than Windows accepts, so it never started.
+- **A new server starts on Docker versions before 29.** They refused the network settings; `init.sh` now records two free
+  subnets for them.
+- **`init.sh` shows the address that agents really use,** keeps the CA when that address changes, and issues a missing
+  server certificate again. The guides' steps for changing the address and for upgrading Postgres are corrected.
 
 ## 1.39.0 — 2026-12-30
 
