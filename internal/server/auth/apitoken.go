@@ -48,35 +48,35 @@ func GenerateToken() (token, prefix string, err error) {
 func HashToken(token string) (string, error) { return HashPassword(token) }
 
 // authenticateToken resolves a bearer token to a user + permissions, or
-// (nil, nil) when the token isn't valid. An unknown token is not an error:
-// the caller falls through to the normal 401.
-func (a *Auth) authenticateToken(ctx context.Context, token string) (*store.User, tokenGrant) {
+// ErrTokenNotLive when the token isn't valid. Any other error says nothing
+// about the token: it could not be checked, and a client told otherwise
+// throws a good one away.
+func (a *Auth) authenticateToken(ctx context.Context, token string) (*store.User, tokenGrant, error) {
 	if strings.HasPrefix(token, MCPTokenPrefix) {
 		return a.authenticateMCPToken(ctx, token)
 	}
 	if !strings.HasPrefix(token, TokenPrefix) || len(token) <= prefixLen {
-		return nil, tokenGrant{}
+		return nil, tokenGrant{}, ErrTokenNotLive
 	}
 	candidates, err := a.store.CandidatesForPrefix(ctx, token[:prefixLen])
 	if err != nil {
-		a.logger.Error("api token lookup failed", "error", err)
-		return nil, tokenGrant{}
+		return nil, tokenGrant{}, err
 	}
 	for _, c := range candidates {
 		if !VerifyPassword(c.Hash, token) {
 			continue
 		}
-		user, grant, ok := a.grantToken(ctx, c)
-		if !ok {
-			return nil, tokenGrant{}
+		user, grant, err := a.grantToken(ctx, c)
+		if err != nil {
+			return nil, tokenGrant{}, err
 		}
 		// Best-effort: a failed "last used" write must not fail the request.
 		if err := a.store.TouchAPIToken(ctx, c.ID); err != nil {
 			a.logger.Warn("recording api token use failed", "token", c.Name, "error", err)
 		}
-		return user, grant
+		return user, grant, nil
 	}
-	return nil, tokenGrant{}
+	return nil, tokenGrant{}, ErrTokenNotLive
 }
 
 // grantToken decides what a live token may do right now: within its
@@ -85,32 +85,35 @@ func (a *Auth) authenticateToken(ctx context.Context, token string) (*store.User
 // and within every token up the chain that made it. A token whose creator
 // cannot be resolved (one minted before tokens recorded their creator, by
 // an account since deleted) is refused rather than left unbounded.
-func (a *Auth) grantToken(ctx context.Context, c store.APITokenCandidate) (*store.User, tokenGrant, bool) {
+func (a *Auth) grantToken(ctx context.Context, c store.APITokenCandidate) (*store.User, tokenGrant, error) {
 	if c.CreatedByID == "" {
 		a.logger.Warn("api token refused: it records no creator; recreate it", "token", c.Name)
-		return nil, tokenGrant{}, false
+		return nil, tokenGrant{}, ErrTokenNotLive
 	}
 	creator, err := a.store.GetUserByID(ctx, c.CreatedByID)
-	if err != nil || creator == nil || !creator.Active {
+	if err != nil {
+		return nil, tokenGrant{}, err
+	}
+	if creator == nil || !creator.Active {
 		a.logger.Warn("api token refused: its creator no longer exists or is inactive", "token", c.Name)
-		return nil, tokenGrant{}, false
+		return nil, tokenGrant{}, ErrTokenNotLive
 	}
 	perms := c.Permissions
 	// A token made by a token lives and is bounded by its parent:
 	// revoking, deleting or letting a leaked token expire takes the
 	// tokens it made with it, and narrowing it narrows them.
 	if c.ParentTokenID != "" {
-		var ok bool
-		if perms, ok = a.boundByParents(ctx, c.ParentTokenID, perms); !ok {
+		if perms, err = a.boundByParents(ctx, c.ParentTokenID, perms); errors.Is(err, ErrTokenNotLive) {
 			a.logger.Warn("api token refused: a token that created it is revoked, expired or gone", "token", c.Name)
-			return nil, tokenGrant{}, false
+		}
+		if err != nil {
+			return nil, tokenGrant{}, err
 		}
 	}
 	if !creator.IsAdmin {
 		held, err := a.store.EffectivePermissions(ctx, creator.ID)
 		if err != nil {
-			a.logger.Error("api token creator permissions lookup failed", "token", c.Name, "error", err)
-			return nil, tokenGrant{}, false
+			return nil, tokenGrant{}, err
 		}
 		// Intersected with what the parents left, not with the token's
 		// own list: a parent's narrowing must survive this step.
@@ -132,7 +135,7 @@ func (a *Auth) grantToken(ctx context.Context, c store.APITokenCandidate) (*stor
 		Active:      true,
 		// Never IsAdmin: a token's reach is exactly the permission set
 		// it was created with, even if its creator was an admin.
-	}, withTokenInfo(perms, info), true
+	}, withTokenInfo(perms, info), nil
 }
 
 // ErrTokenNotLive is TokenContext's answer for a token that is revoked,
@@ -155,10 +158,10 @@ func (a *Auth) TokenContext(ctx context.Context, tokenID string) (context.Contex
 	if t == nil || t.Revoked || (t.ExpiresAt != nil && !t.ExpiresAt.After(time.Now())) {
 		return nil, ErrTokenNotLive
 	}
-	user, grant, ok := a.grantToken(ctx, store.APITokenCandidate{ID: t.ID, Name: t.Name, Permissions: t.Permissions,
+	user, grant, err := a.grantToken(ctx, store.APITokenCandidate{ID: t.ID, Name: t.Name, Permissions: t.Permissions,
 		CreatedByID: t.CreatedByID, ApprovalExempt: t.ApprovalExempt, ParentTokenID: t.ParentTokenID, MCPOnly: t.MCPOnly})
-	if !ok {
-		return nil, ErrTokenNotLive
+	if err != nil {
+		return nil, err
 	}
 	return WithToken(withUser(ctx, user), grant.perms, grant.info), nil
 }
@@ -236,21 +239,24 @@ func TokenPermissions(ctx context.Context) ([]string, bool) {
 const MaxTokenChain = 5
 
 // boundByParents walks a token's parents, intersecting perms with each,
-// and reports false if any of them is revoked, expired or missing, or the
-// chain is longer than MaxTokenChain.
-func (a *Auth) boundByParents(ctx context.Context, parentID string, perms []string) ([]string, bool) {
+// and answers ErrTokenNotLive if any of them is revoked, expired or missing,
+// or the chain is longer than MaxTokenChain.
+func (a *Auth) boundByParents(ctx context.Context, parentID string, perms []string) ([]string, error) {
 	for depth := 0; parentID != ""; depth++ {
 		if depth >= MaxTokenChain {
-			return nil, false
+			return nil, ErrTokenNotLive
 		}
 		p, err := a.store.GetAPIToken(ctx, parentID)
-		if err != nil || p == nil || p.Revoked || (p.ExpiresAt != nil && !p.ExpiresAt.After(time.Now())) {
-			return nil, false
+		if err != nil {
+			return nil, err
+		}
+		if p == nil || p.Revoked || (p.ExpiresAt != nil && !p.ExpiresAt.After(time.Now())) {
+			return nil, ErrTokenNotLive
 		}
 		perms = intersectPermissions(perms, p.Permissions)
 		parentID = p.ParentTokenID
 	}
-	return perms, true
+	return perms, nil
 }
 
 func intersectPermissions(a, b []string) []string {

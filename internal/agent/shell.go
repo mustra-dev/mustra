@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -33,9 +33,12 @@ const (
 	maxShellOutput  = 256 << 10 // 256 KB is a generous screenful; beyond that, redirect to a file
 	defaultShellTTL = 60 * time.Second
 	maxShellTTL     = 10 * time.Minute
+	// maxShellCommands is how many commands run at once, over all sessions.
+	maxShellCommands = 8
 )
 
 func (a *Agent) subscribeShell(ctx context.Context) (*gonats.Subscription, error) {
+	slots := make(chan struct{}, maxShellCommands)
 	return a.nc.Subscribe(bnats.Shell(a.agentID), func(msg *gonats.Msg) {
 		var req proto.ShellRequest
 		if err := json.Unmarshal(msg.Data, &req); err != nil {
@@ -51,10 +54,22 @@ func (a *Agent) subscribeShell(ctx context.Context) (*gonats.Subscription, error
 			respondShell(msg, proto.ShellReply{Error: "empty command"})
 			return
 		}
-		reply := a.runShellCommand(ctx, req)
-		a.logger.Info("shell command executed", "session", req.SessionID,
-			"command", req.Command, "exit_code", reply.ExitCode)
-		respondShell(msg, reply)
+		// Off the subscription's goroutine: a command waiting behind somebody
+		// else's slow one would outlast the server's wait, be reported as
+		// failed, and run anyway afterwards.
+		select {
+		case slots <- struct{}{}:
+		default:
+			respondShell(msg, proto.ShellReply{Error: "too many commands are already running on this endpoint; try again when one has finished"})
+			return
+		}
+		go func() {
+			defer func() { <-slots }()
+			reply := a.runShellCommand(ctx, req)
+			a.logger.Info("shell command executed", "session", req.SessionID,
+				"command", req.Command, "exit_code", reply.ExitCode)
+			respondShell(msg, reply)
+		}()
 	})
 }
 
@@ -104,10 +119,13 @@ func (a *Agent) runShellCommand(ctx context.Context, req proto.ShellRequest) pro
 	cmd.Dir = cwd
 	cmd.Env = append(childEnv(), "DEBIAN_FRONTEND=noninteractive", "TERM=dumb")
 
-	out, err := cmd.CombinedOutput()
+	captured := cappedBuffer{max: maxShellOutput}
+	cmd.Stdout, cmd.Stderr = &captured, &captured
+	err := runProcessTree(cmd)
 	reply := proto.ShellReply{WorkingDir: cwd}
-	if len(out) > maxShellOutput {
-		out = dropPartialRune(out[:maxShellOutput])
+	out := captured.Bytes()
+	if captured.overflow {
+		out = dropPartialRune(out)
 		reply.Truncated = true
 	}
 	reply.Output = consoleText(out)
@@ -130,11 +148,7 @@ func (a *Agent) runShellCommand(ctx context.Context, req proto.ShellRequest) pro
 func parseCd(command string) (string, bool) {
 	trimmed := strings.TrimSpace(command)
 	if trimmed == "cd" {
-		home := os.Getenv("HOME")
-		if home == "" {
-			home = "/root"
-		}
-		return home, true
+		return shellHome(), true
 	}
 	rest, ok := strings.CutPrefix(trimmed, "cd ")
 	if !ok {
@@ -142,10 +156,24 @@ func parseCd(command string) (string, bool) {
 	}
 	// Only a plain `cd <path>` — anything chained or piped goes to the
 	// shell, where its semantics are whatever the shell says they are.
-	if strings.ContainsAny(rest, "|&;<>") {
+	if strings.ContainsAny(rest, "|&;<>\n") {
 		return "", false
 	}
-	return strings.Trim(strings.TrimSpace(rest), `"'`), true
+	rest = strings.TrimSpace(rest)
+	if after, ok := strings.CutPrefix(rest, "~"); ok && (after == "" || after[0] == '/' || after[0] == '\\') {
+		return shellHome() + after, true
+	}
+	return strings.Trim(rest, `"'`), true
 }
 
-var _ = runtime.GOOS
+// shellHome is the home directory of the account the agent runs as. A service
+// is started without HOME, and root's home is not /root on macOS.
+func shellHome() string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return home
+	}
+	if u, err := user.Current(); err == nil && u.HomeDir != "" {
+		return u.HomeDir
+	}
+	return string(filepath.Separator)
+}

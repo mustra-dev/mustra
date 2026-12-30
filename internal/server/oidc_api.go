@@ -61,22 +61,28 @@ func (s *Server) loadOIDCProviders(ctx context.Context) error {
 // provider slug on the end — and the legacy /login/sso and /auth/callback
 // routes still resolve to it while it's the only provider, so an existing
 // IdP application keeps working with no reconfiguration.
+//
+// It happens once. The old rows stay in settings, so without the mark a
+// deleted last provider came back, enabled, at the next start.
 func (s *Server) migrateLegacyOIDCConfig(ctx context.Context, settings map[string]string) error {
+	issuer := settings[settingOIDCIssuerURL]
+	if issuer == "" || settings[settingOIDCLegacyMigrated] == "true" {
+		return nil
+	}
 	n, err := s.store.CountOIDCProviders(ctx)
 	if err != nil {
 		return err
 	}
 	if n > 0 {
-		return nil
+		return s.store.SetSetting(ctx, settingOIDCLegacyMigrated, "true", "system")
 	}
-	issuer := settings[settingOIDCIssuerURL]
 	clientID := settings[settingOIDCClientID]
 	clientSecret, err := openWith(s.vault, vault.SettingAAD(settingOIDCClientSecret), settings[settingOIDCClientSecret])
 	if err != nil {
 		return err
 	}
 	redirectURL := settings[settingOIDCRedirectURL]
-	if issuer == "" || clientID == "" || clientSecret == "" || redirectURL == "" {
+	if clientID == "" || clientSecret == "" || redirectURL == "" {
 		return nil
 	}
 	if clientSecret, err = sealWith(s.vault, oidcSecretAAD("sso"), clientSecret); err != nil {
@@ -91,7 +97,7 @@ func (s *Server) migrateLegacyOIDCConfig(ctx context.Context, settings map[strin
 		return err
 	}
 	s.logger.Info("migrated the single-IdP SSO config into the providers table", "issuer", issuer, "kind", kind)
-	return nil
+	return s.store.SetSetting(ctx, settingOIDCLegacyMigrated, "true", "system")
 }
 
 // inferProviderKind guesses which IdP an issuer URL belongs to, so a

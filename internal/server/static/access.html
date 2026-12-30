@@ -894,7 +894,7 @@ async function openTranscript(id) {
   openModal(`${t.hostname || t.agent_id} — ${t.opened_by}`, `
     <p class="hint">
       Opened ${escapeHtml(fmtTime(t.opened_at))}${t.closed_at ? `, ended ${escapeHtml(fmtTime(t.closed_at))}` : ", still open"}
-      · ${escapeHtml(cmds.length)} command(s)${t.approved_by ? ` · approved by ${escapeHtml(t.approved_by)}` : ""}${t.expires_at ? ` · window ended ${escapeHtml(fmtTime(t.expires_at))}` : ""}
+      · ${escapeHtml(t.command_count)} command(s)${t.command_count > cmds.length ? `, the newest ${escapeHtml(cmds.length)} shown` : ""}${t.approved_by ? ` · approved by ${escapeHtml(t.approved_by)}` : ""}${t.expires_at ? ` · window ended ${escapeHtml(fmtTime(t.expires_at))}` : ""}
     </p>
     ${t.reason ? `<p class="hint"><b>Reason given:</b> ${escapeHtml(t.reason)}</p>` : ""}
     <div class="u-maxh-56vh u-ov-auto">

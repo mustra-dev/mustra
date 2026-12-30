@@ -59,7 +59,12 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	existing, _, _ := s.store.ListGroups(r.Context(), req.DisplayName, 0, 1)
+	existing, _, err := s.store.ListGroups(r.Context(), req.DisplayName, 0, 1)
+	if err != nil {
+		s.logger.Error("scim find group failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
 	if len(existing) == 1 {
 		g := existing[0]
 		if !g.SCIMManaged {
@@ -67,6 +72,18 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, groupToResource(g))
+		return
+	}
+
+	// Before the group exists: a retry after a failure finds the group and
+	// would not add anybody.
+	var initial []string
+	for _, m := range req.Members {
+		initial = append(initial, m.Value)
+	}
+	if initial, err = s.scimMembers(r.Context(), initial); err != nil {
+		s.logger.Error("scim look up group members failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 
@@ -78,11 +95,7 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		s.writeSaveError(w, "scim create group failed", err)
 		return
 	}
-	var initial []string
-	for _, m := range req.Members {
-		initial = append(initial, m.Value)
-	}
-	for _, uid := range s.scimMembers(r.Context(), initial) {
+	for _, uid := range initial {
 		if err := s.store.AddGroupMember(r.Context(), g.ID, uid); err != nil {
 			s.logger.Warn("scim add initial group member failed", "error", err, "group_id", g.ID, "user_id", uid)
 		}
@@ -115,7 +128,21 @@ func (s *Server) handleReplaceGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+	if req.DisplayName == "" {
+		writeError(w, http.StatusBadRequest, "displayName is required")
+		return
+	}
 	id := r.PathValue("id")
+	var memberIDs []string
+	for _, m := range req.Members {
+		memberIDs = append(memberIDs, m.Value)
+	}
+	memberIDs, err := s.scimMembers(r.Context(), memberIDs)
+	if err != nil {
+		s.logger.Error("scim look up group members failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
 	g, err := s.store.RenameGroup(r.Context(), id, req.DisplayName)
 	if err != nil {
 		s.writeSaveError(w, "scim replace group failed", err)
@@ -125,11 +152,6 @@ func (s *Server) handleReplaceGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "group not found")
 		return
 	}
-	var memberIDs []string
-	for _, m := range req.Members {
-		memberIDs = append(memberIDs, m.Value)
-	}
-	memberIDs = s.scimMembers(r.Context(), memberIDs)
 	if err := s.store.ReplaceGroupMembers(r.Context(), id, memberIDs); err != nil {
 		s.logger.Error("scim replace group members failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -187,11 +209,14 @@ func (s *Server) handlePatchGroup(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case op.Path == "displayName" && op.Op != "remove":
-			if name, ok := op.Value.(string); ok {
-				if _, err := s.store.RenameGroup(r.Context(), id, name); err != nil {
-					s.writeSaveError(w, "scim rename group failed", err)
-					return
-				}
+			name, _ := op.Value.(string)
+			if name == "" {
+				writeError(w, http.StatusBadRequest, "displayName must be text and cannot be empty")
+				return
+			}
+			if _, err := s.store.RenameGroup(r.Context(), id, name); err != nil {
+				s.writeSaveError(w, "scim rename group failed", err)
+				return
 			}
 		default:
 			s.logger.Debug("scim patch group: unsupported op ignored", "op", op.Op, "path", op.Path)
@@ -223,11 +248,17 @@ func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) changeMembers(ctx context.Context, groupID, op string, ids []string) error {
+	if op != "remove" {
+		var err error
+		if ids, err = s.scimMembers(ctx, ids); err != nil {
+			return err
+		}
+	}
 	switch op {
 	case "replace":
-		return s.store.ReplaceGroupMembers(ctx, groupID, s.scimMembers(ctx, ids))
+		return s.store.ReplaceGroupMembers(ctx, groupID, ids)
 	case "add":
-		for _, uid := range s.scimMembers(ctx, ids) {
+		for _, uid := range ids {
 			if err := s.store.AddGroupMember(ctx, groupID, uid); err != nil {
 				return err
 			}

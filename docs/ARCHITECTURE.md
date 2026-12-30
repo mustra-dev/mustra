@@ -262,8 +262,10 @@ per deployment.
 Deliberately **not** RFC-complete: the SCIM filter grammar (only
 `attr eq "value"` is parsed — the one shape provisioning clients actually
 send to check "does this already exist" before creating) and the PATCH
-path-expression grammar (only `active`, `displayName`, and `members` /
-`members[value eq "id"]` are handled — again, the shapes real clients send).
+path-expression grammar (for users `active`, `userName`, `displayName`,
+`name.formatted`, `externalId` and `emails` / `emails[type eq "work"].value`;
+for groups `displayName` and `members` / `members[value eq "id"]` — again, the
+shapes real clients send).
 An unrecognized PATCH op is logged and skipped rather than failing the
 whole request, so one op provisioning software doesn't understand about
 this server can't fail an entire sync that also carries ops it does

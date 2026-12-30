@@ -239,6 +239,11 @@ func (s *Store) ListSessionTranscripts(ctx context.Context, limit int) ([]Sessio
 	if limit <= 0 {
 		limit = 100
 	}
+	return s.sessionTranscripts(ctx, "", limit)
+}
+
+// sessionTranscripts reads the newest sessions, or with an id that one alone.
+func (s *Store) sessionTranscripts(ctx context.Context, id string, limit int) ([]SessionTranscript, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT ss.id, ss.agent_id, coalesce(a.hostname,''), ss.opened_by, ss.opened_at, ss.closed_at, ss.expires_at,
        ss.reason, ss.grant_id, coalesce(g.decided_by,''), count(sc.id)::int
@@ -246,8 +251,9 @@ FROM shell_sessions ss
 LEFT JOIN agents a ON a.agent_id = ss.agent_id
 LEFT JOIN jump_grants g ON g.id = ss.grant_id
 LEFT JOIN shell_commands sc ON sc.session_id = ss.id
+WHERE $1 = '' OR ss.id = $1
 GROUP BY ss.id, a.hostname, g.decided_by
-ORDER BY ss.opened_at DESC LIMIT $1`, limit)
+ORDER BY ss.opened_at DESC LIMIT $2`, id, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list session transcripts: %w", err)
 	}
@@ -264,27 +270,20 @@ ORDER BY ss.opened_at DESC LIMIT $1`, limit)
 	return out, rows.Err()
 }
 
-// GetSessionTranscript returns one session with every command it ran.
+// GetSessionTranscript returns one session with the commands it ran, newest
+// first. Past the newest 1000 only CommandN tells there are more.
 func (s *Store) GetSessionTranscript(ctx context.Context, id string) (*SessionTranscript, error) {
-	list, err := s.ListSessionTranscripts(ctx, 500)
-	if err != nil {
-		return nil, err
-	}
-	var found *SessionTranscript
-	for i := range list {
-		if list[i].ID == id {
-			found = &list[i]
-			break
-		}
-	}
-	if found == nil {
+	if id == "" {
 		return nil, nil
 	}
-	cmds, err := s.ListShellCommands(ctx, id, 1000)
-	if err != nil {
+	list, err := s.sessionTranscripts(ctx, id, 1)
+	if err != nil || len(list) == 0 {
 		return nil, err
 	}
-	found.Commands = cmds
+	found := &list[0]
+	if found.Commands, err = s.ListShellCommands(ctx, id, 1000); err != nil {
+		return nil, err
+	}
 	return found, nil
 }
 

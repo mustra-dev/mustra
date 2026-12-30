@@ -39,7 +39,7 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	s := &Server{logger: slog.Default(), store: st, live: &liveConfig{staleAfter: time.Hour}, syslog: &syslogSink{}, osLifecycle: newOSLifecycleCache()}
+	s := &Server{logger: slog.Default(), store: st, live: &liveConfig{staleAfter: time.Hour}, syslog: &syslogSink{}, runs: newInflight(), osLifecycle: newOSLifecycleCache()}
 	s.auth = auth.New(ctx, st, nil, false, slog.Default())
 	s.routes()
 	f := &mcpFixture{t: t, ctx: ctx, st: st, s: s}

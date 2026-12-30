@@ -70,17 +70,23 @@ func (s *Server) requireSCIMGroup(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// scimMembers keeps only the ids SCIM may place in a group.
-func (s *Server) scimMembers(ctx context.Context, ids []string) []string {
+// scimMembers keeps only the ids SCIM may place in a group. An account that
+// could not be looked up is an error, not one to leave out: a replace would
+// take it out of the group and answer with success.
+func (s *Server) scimMembers(ctx context.Context, ids []string) ([]string, error) {
 	var out []string
 	for _, id := range ids {
-		if u, err := s.scimUser(ctx, id); err == nil && u != nil {
+		u, err := s.scimUser(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if u != nil {
 			out = append(out, id)
 		} else {
 			s.logger.Warn("scim tried to add a non-SCIM account to a group; ignored", "user_id", id)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // maxSCIMPage bounds count, which was unbounded.

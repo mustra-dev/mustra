@@ -289,7 +289,7 @@ func (a *Auth) secondStep(w http.ResponseWriter, r *http.Request, user *store.Us
 	t, err := a.store.GetUserTOTP(ctx, user.ID)
 	if err != nil {
 		a.logger.Error("two-step sign-in lookup failed", "error", err)
-		redirectLoginError(w, r, "sign-in is temporarily unavailable")
+		redirectLoginError(w, r, "sign-in is temporarily unavailable", next)
 		return true
 	}
 	purpose := ""
@@ -306,7 +306,7 @@ func (a *Auth) secondStep(w http.ResponseWriter, r *http.Request, user *store.Us
 		}
 		if _, err := a.BeginTOTPSetup(ctx, user.ID); err != nil {
 			a.logger.Error("two-step sign-in is required but could not be set up", "username", user.Username, "error", err)
-			redirectLoginError(w, r, "two-step sign-in is required but this server cannot set it up; ask an administrator")
+			redirectLoginError(w, r, "two-step sign-in is required but this server cannot set it up; ask an administrator", next)
 			return true
 		}
 		purpose = "enroll"
@@ -316,11 +316,11 @@ func (a *Auth) secondStep(w http.ResponseWriter, r *http.Request, user *store.Us
 	token := newToken()
 	if err := a.store.CreateLoginChallenge(ctx, HashSessionToken(token), user.ID, purpose, next, challengeTTL); err != nil {
 		a.logger.Error("create login challenge failed", "error", err)
-		redirectLoginError(w, r, "sign-in is temporarily unavailable")
+		redirectLoginError(w, r, "sign-in is temporarily unavailable", next)
 		return true
 	}
 	a.setMFACookie(w, token, int(challengeTTL.Seconds()))
-	http.Redirect(w, r, "/login?step=code", http.StatusFound)
+	http.Redirect(w, r, "/login?step=code"+nextParam(next), http.StatusFound)
 	return true
 }
 
@@ -377,7 +377,7 @@ func hostOnly(h string) string {
 // HandleMFALogin takes the code for a pending challenge (POST /login/code).
 func (a *Auth) HandleMFALogin(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
-		redirectLoginError(w, r, "could not parse the form: "+err.Error())
+		redirectLoginError(w, r, "could not parse the form: "+err.Error(), "")
 		return
 	}
 	ctx := r.Context()
@@ -385,18 +385,18 @@ func (a *Auth) HandleMFALogin(w http.ResponseWriter, r *http.Request) {
 	hash, ch, err := a.challenge(r)
 	if err != nil {
 		a.logger.Error("login challenge lookup failed", "error", err)
-		redirectLoginError(w, r, "sign-in is temporarily unavailable")
+		redirectLoginError(w, r, "sign-in is temporarily unavailable", r.FormValue("next"))
 		return
 	}
 	if ch == nil {
 		a.setMFACookie(w, "", -1)
-		redirectLoginError(w, r, "that sign-in has expired; enter your password again")
+		redirectLoginError(w, r, "that sign-in has expired; enter your password again", r.FormValue("next"))
 		return
 	}
 	user, err := a.store.GetUserByID(ctx, ch.UserID)
 	if err != nil || user == nil || !user.Active || user.Source != "local" {
 		a.setMFACookie(w, "", -1)
-		redirectLoginError(w, r, "invalid username or password")
+		redirectLoginError(w, r, "invalid username or password", ch.Next)
 		return
 	}
 	ip := ClientIP(r)
@@ -404,7 +404,7 @@ func (a *Auth) HandleMFALogin(w http.ResponseWriter, r *http.Request) {
 		if d := loginFloor - time.Since(started); d > 0 {
 			time.Sleep(d)
 		}
-		http.Redirect(w, r, "/login?step=code&error="+url.QueryEscape(reason), http.StatusFound)
+		http.Redirect(w, r, "/login?step=code&error="+url.QueryEscape(reason)+nextParam(ch.Next), http.StatusFound)
 	}
 	if wait := a.limiter.blocked(ip, user.Username); wait > 0 {
 		w.Header().Set("Retry-After", itoa(int(wait.Seconds())+1))
@@ -432,7 +432,7 @@ func (a *Auth) HandleMFALogin(w http.ResponseWriter, r *http.Request) {
 		if n, _ := a.store.FailLoginChallenge(ctx, hash); n >= maxChallengeAttempts {
 			_ = a.store.DeleteLoginChallenge(ctx, hash)
 			a.setMFACookie(w, "", -1)
-			redirectLoginError(w, r, "too many wrong codes; enter your password again")
+			redirectLoginError(w, r, "too many wrong codes; enter your password again", ch.Next)
 			return
 		}
 		codeFail("that code is not valid; check the time on your device and try the newest code")
@@ -443,7 +443,7 @@ func (a *Auth) HandleMFALogin(w http.ResponseWriter, r *http.Request) {
 	a.setMFACookie(w, "", -1)
 	if err := a.setSessionCookie(ctx, w, user.ID); err != nil {
 		a.logger.Error("create session failed", "error", err)
-		redirectLoginError(w, r, "creating the session failed: "+err.Error())
+		redirectLoginError(w, r, "creating the session failed: "+err.Error(), ch.Next)
 		return
 	}
 	switch {

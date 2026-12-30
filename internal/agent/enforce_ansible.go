@@ -290,23 +290,28 @@ func runAnsibleProcess(ctx context.Context, bin string, args, env []string, dir 
 }
 
 // cappedBuffer keeps the first max bytes and discards the rest, so a
-// runaway task cannot exhaust the agent's memory.
+// runaway task cannot exhaust the agent's memory. The buffer is not embedded:
+// its ReadFrom would come with it, and a command's output is copied through
+// that when there is one, past the limit.
 type cappedBuffer struct {
-	bytes.Buffer
+	buf      bytes.Buffer
 	max      int
 	overflow bool
 }
 
 func (b *cappedBuffer) Write(p []byte) (int, error) {
-	if room := b.max - b.Len(); room < len(p) {
+	if room := b.max - b.buf.Len(); room < len(p) {
 		b.overflow = true
 		if room > 0 {
-			b.Buffer.Write(p[:room])
+			b.buf.Write(p[:room])
 		}
 		return len(p), nil
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
+
+func (b *cappedBuffer) Bytes() []byte  { return b.buf.Bytes() }
+func (b *cappedBuffer) String() string { return b.buf.String() }
 
 // ansibleReport is the document the callback prints. Its shape is the
 // ansible.posix json callback's, so either can be read.

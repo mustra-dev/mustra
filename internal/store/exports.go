@@ -165,22 +165,24 @@ UPDATE export_configs SET last_run_at = now(), last_row_count = $2, last_error =
 	return err
 }
 
-func (s *Store) SetExportCursor(ctx context.Context, id, cursor string, seen []string, openRuns map[string]string) error {
+// SetExportCursor saves how far source was sent. An export changed to another
+// source during the run keeps the empty cursor that change gave it.
+func (s *Store) SetExportCursor(ctx context.Context, id, source, cursor string, seen []string, openRuns map[string]string) error {
 	if openRuns == nil {
 		openRuns = map[string]string{}
 	}
-	_, err := s.pool.Exec(ctx, `UPDATE export_configs SET cursor = $2, cursor_seen = $3, open_runs = $4 WHERE id = $1`, id, cursor, seen, openRuns)
+	_, err := s.pool.Exec(ctx, `UPDATE export_configs SET cursor = $2, cursor_seen = $3, open_runs = $4 WHERE id = $1 AND source = $5`, id, cursor, seen, openRuns, source)
 	return err
 }
 
 // DueExports are enabled configs with an interval whose next run has
 // arrived. Evaluated in SQL so the scheduler doesn't load every config
-// each tick.
-func (s *Store) DueExports(ctx context.Context) ([]ExportConfig, error) {
+// each tick. With an id, that export alone, if it is due.
+func (s *Store) DueExports(ctx context.Context, id string) ([]ExportConfig, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT `+exportColumns+` FROM export_configs
-WHERE enabled AND interval_minutes > 0
-  AND (last_run_at IS NULL OR last_run_at < now() - make_interval(mins => interval_minutes))`)
+WHERE ($1 = '' OR id = $1) AND enabled AND interval_minutes > 0
+  AND (last_run_at IS NULL OR last_run_at < now() - make_interval(mins => interval_minutes))`, id)
 	if err != nil {
 		return nil, fmt.Errorf("due exports: %w", err)
 	}

@@ -65,6 +65,7 @@
       </ol>
       {{end}}
       <form method="POST" action="/login/code" class="mfa-form">
+        <input type="hidden" name="next" value="{{$.Next}}">
         <div class="field">
           <label for="code">{{if .Enroll}}Code from the app{{else}}Code{{end}}</label>
           <input id="code" name="code" class="mfa-code" type="text" {{if .Enroll}}inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7"{{else}}inputmode="text" maxlength="24"{{end}} autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required autofocus aria-describedby="code-hint">
@@ -72,7 +73,7 @@
         </div>
         <button class="secondary" type="submit">{{if .Enroll}}Turn on and sign in{{else}}Verify{{end}}</button>
       </form>
-      <a class="mfa-back" href="/login">Use a different account</a>
+      <a class="mfa-back" href="/login?next={{$.Next}}">Use a different account</a>
       {{end}}
 {{end}}{{else}}
       <p class="tagline">sign in to the fleet console</p>

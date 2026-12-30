@@ -672,6 +672,10 @@ func (s *Server) handleMCPToken(w http.ResponseWriter, r *http.Request, _ string
 	// The person may have lost their account or OAuth its switch since.
 	// The token stays unspent: both can be put back.
 	if _, err := s.auth.TokenContext(ctx, g.ID); err != nil {
+		if !errors.Is(err, auth.ErrTokenNotLive) {
+			s.mcpOAuthFailed(w, err)
+			return
+		}
 		refused(notValid)
 		return
 	}
