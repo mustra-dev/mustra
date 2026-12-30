@@ -308,10 +308,22 @@ FROM patch_job_runs r WHERE id = $1`, id).Scan(&r.ID, &r.ScheduleID, &r.Schedule
 
 func (s *Store) RecordPatchJobRun(ctx context.Context, run PatchJobRun) error {
 	const q = `
-INSERT INTO patch_job_runs (id, schedule_id, schedule_name, target_desc, agent_count, triggered_by)
-VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6)`
-	if _, err := s.pool.Exec(ctx, q, run.ID, run.ScheduleID, run.ScheduleName, run.TargetDesc, run.AgentCount, run.TriggeredBy); err != nil {
+INSERT INTO patch_job_runs (id, schedule_id, schedule_name, target_desc, agent_count, triggered_by, notify_on_finish)
+VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7)`
+	if _, err := s.pool.Exec(ctx, q, run.ID, run.ScheduleID, run.ScheduleName, run.TargetDesc, run.AgentCount, run.TriggeredBy, run.NotifyOnFinish); err != nil {
 		return fmt.Errorf("record patch job run: %w", err)
+	}
+	return nil
+}
+
+// DeleteEmptyRun removes a run that was recorded and then could not be
+// started. One that has anything on record for an endpoint stays.
+func (s *Store) DeleteEmptyRun(ctx context.Context, id string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM patch_job_runs WHERE id = $1
+  AND NOT EXISTS (SELECT 1 FROM agent_actions WHERE run_id = $1)
+  AND NOT EXISTS (SELECT 1 FROM deploy_jobs WHERE run_id = $1)
+  AND NOT EXISTS (SELECT 1 FROM ring_rollouts WHERE kind = 'software' AND params->>'run_id' = $1)`, id); err != nil {
+		return fmt.Errorf("delete empty run: %w", err)
 	}
 	return nil
 }

@@ -43,7 +43,7 @@ Keep at least one local administrator with a strong password and two-step sign-i
 
 Under **Administration → Telemetry**, tick **Collect metrics on endpoints** and set how often (**Every (seconds)**). Agents collect host metrics under node_exporter's names, so existing Prometheus dashboards and alert rules keep working. Choose which computer groups collect under **Endpoints** and what is collected under **Collectors**; none means all. Then:
 
-- **Send by remote_write** pushes each batch to a Prometheus remote-write **URL** (Prometheus, Mimir, VictoriaMetrics, Grafana Cloud). A receiver on an internal address must be on the internal destinations allowlist under **Network Allowlists**.
+- **Send by remote_write** pushes each batch to a Prometheus remote-write **URL** (Prometheus, Mimir, VictoriaMetrics, Grafana Cloud). A receiver on an internal address must be on the internal destinations allowlist under **Network Allowlists**. While the receiver is away, batches wait (up to 2,000) and are sent afterwards in requests of about 10,000 series.
 - **Serve for scraping** serves each endpoint's latest batch at `/metrics/endpoints` on the console, behind the Prometheus integration's token from **Integrations**.
 - Under **Labels**, set the job label, extra labels, and labels by computer group.
 

@@ -284,6 +284,49 @@ VALUES ($1, $2, $3, $4, 'started', $5, $6)`
 	return nil
 }
 
+// QueueAgentActions records actions whose turn has yet to come, all or none;
+// only an endpoint deleted meanwhile is left out.
+// They read "pending", which an agent's restart does not interrupt: nothing
+// has been sent to it.
+func (s *Store) QueueAgentActions(ctx context.Context, actions []AgentAction) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("queue agent actions: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	for _, a := range actions {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO agent_actions (id, agent_id, kind, summary, status, requested_by, run_id)
+SELECT $1, agent_id, $3, $4, 'pending', $5, $6 FROM agents WHERE agent_id = $2`, a.ID, a.AgentID, a.Kind, a.Summary, a.RequestedBy, a.RunID); err != nil {
+			return fmt.Errorf("queue agent actions: %w", err)
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// BeginQueuedAction marks a queued action as started now that it is its turn,
+// and reports whether it was still waiting for it.
+func (s *Store) BeginQueuedAction(ctx context.Context, id string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE agent_actions SET status = 'started', started_at = now()
+WHERE id = $1 AND status = 'pending' AND finished_at IS NULL`, id)
+	if err != nil {
+		return false, fmt.Errorf("begin queued action: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// CloseLostSoftwareQueue closes the commands that were still queued when the
+// server stopped. The queue was in its memory, so their turn never comes.
+func (s *Store) CloseLostSoftwareQueue(ctx context.Context, detail string) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE agent_actions SET status = 'cancelled', detail = $1, finished_at = now()
+WHERE status = 'pending' AND finished_at IS NULL AND kind LIKE 'software\_%'
+  AND NOT EXISTS (SELECT 1 FROM deploy_jobs j WHERE j.id = agent_actions.id)`, detail)
+	if err != nil {
+		return 0, fmt.Errorf("close lost software queue: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // StartAgentActionOnce records an action unless its ID is already there, and
 // reports whether it did. A caller that derives the ID from what it is about
 // to do gets a guard that outlives the process: the row says it was done.

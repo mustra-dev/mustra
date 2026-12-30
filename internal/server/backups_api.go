@@ -157,6 +157,11 @@ func (s *Server) backupStatuses(ctx context.Context) ([]backupStatus, error) {
 			out = append(out, b)
 		}
 	}
+	online := map[string]bool{}
+	for _, a := range agents {
+		online[a.AgentID] = a.Online
+	}
+	out = withoutMovedGuests(out, online)
 	sort.Slice(out, func(i, j int) bool {
 		rank := map[string]int{"overdue": 0, "never": 1, "not_covered": 2, "ok": 3}
 		if rank[out[i].State] != rank[out[j].State] {
@@ -165,6 +170,23 @@ func (s *Server) backupStatuses(ctx context.Context) ([]backupStatus, error) {
 		return out[i].VMID < out[j].VMID
 	})
 	return out, nil
+}
+
+// withoutMovedGuests leaves out what an offline node last said about a guest
+// that another node has reported since: it was moved there, and the old
+// entry would be rated as overdue until its node returns. The network
+// address tells it from another cluster's guest with the same number.
+func withoutMovedGuests(list []backupStatus, online map[string]bool) []backupStatus {
+	byID := map[int][]backupStatus{}
+	for _, b := range list {
+		byID[b.VMID] = append(byID[b.VMID], b)
+	}
+	return slices.DeleteFunc(list, func(old backupStatus) bool {
+		return !online[old.HostAgentID] && slices.ContainsFunc(byID[old.VMID], func(b backupStatus) bool {
+			return b.HostAgentID != old.HostAgentID && b.Type == old.Type && b.CollectedAt > old.CollectedAt &&
+				slices.ContainsFunc(b.MACs, func(m string) bool { return slices.Contains(old.MACs, m) })
+		})
+	})
 }
 
 // rateBackup: a guest no job covers is "not_covered" whatever it holds

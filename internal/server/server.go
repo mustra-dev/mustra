@@ -588,6 +588,13 @@ func Run(ctx context.Context, cfg Config) error {
 	defer telemetrySub.Unsubscribe()
 	go s.telemetrySendLoop(ctx)
 
+	// Before anything can queue a command of its own.
+	if n, err := s.store.CloseLostSoftwareQueue(ctx, "The server restarted before this endpoint's turn came, so nothing was sent. Deploy it again."); err != nil {
+		s.logger.Warn("closing the commands queued before the restart failed", "error", err)
+	} else if n > 0 {
+		s.logger.Info("closed the commands queued before the restart", "count", n)
+	}
+
 	go s.agentHubLoop(ctx)
 	go s.stalenessSweepLoop(ctx)
 	go s.offlineExpiryLoop(ctx)

@@ -610,6 +610,11 @@ func (s *Server) replacementPreview(ctx context.Context, oldA, newA store.AgentR
 	if err != nil {
 		return nil, err
 	}
+	if rec, err := s.store.GetSensorData(ctx, newA.AgentID, string(proto.SensorDisks)); err != nil {
+		return nil, err
+	} else if rec != nil {
+		newInv.index.freeDiskGB = systemDiskFree(newA.OS, rec.Data)
+	}
 	pkgs, err := s.store.ListSoftwarePackages(ctx)
 	if err != nil {
 		return nil, err
@@ -1009,6 +1014,32 @@ func (s *Server) noteReplacement(ctx context.Context, job store.DeviceReplacemen
 	}
 }
 
+const (
+	// replacementNoteStuck is far longer than posting a note can take.
+	replacementNoteStuck = 10 * time.Minute
+	// replacementNoteStale is when a report is too old to turn up in a ticket
+	// that was probably closed since.
+	replacementNoteStale = 7 * 24 * time.Hour
+)
+
+// noteUnreported posts the reports a stopped server left unposted.
+func (s *Server) noteUnreported(ctx context.Context, now time.Time) {
+	jobs, err := s.store.DeviceReplacementsAwaitingNote(ctx, now.Add(-replacementNoteStuck))
+	if err != nil {
+		s.logger.Warn("listing device replacements without a ticket note failed", "error", err)
+		return
+	}
+	for _, job := range jobs {
+		if job.FinishedAt != nil && now.Sub(*job.FinishedAt) > replacementNoteStale {
+			if err := s.store.SetDeviceReplacementNote(ctx, job.ID, "failed", "The server stopped before the report was posted"); err != nil {
+				s.logger.Warn("recording the device replacement's ticket note failed", "id", job.ID, "error", err)
+			}
+			continue
+		}
+		s.noteReplacement(ctx, job)
+	}
+}
+
 // deviceReplacementLoop finishes jobs whose installs have all reported, and
 // retires the old endpoints that had to go offline first.
 func (s *Server) deviceReplacementLoop(ctx context.Context) {
@@ -1028,6 +1059,7 @@ func (s *Server) deviceReplacementLoop(ctx context.Context) {
 		for _, job := range jobs {
 			s.finishReplacementIfDone(ctx, job, false)
 		}
+		s.noteUnreported(ctx, time.Now())
 		s.retireWaiting(ctx, time.Now())
 		s.settleReimages(ctx)
 	}

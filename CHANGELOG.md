@@ -4,6 +4,41 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.37.0 — 2026-12-30
+
+Server 1.37.0; agents stay on 1.27.0. No new tables or columns.
+
+### Fixed
+- **A scheduled package made of commands tells the people it should.** The notice to the person at the computer and "Notify
+  me when it finishes" were ignored for such a schedule; only published versions honoured them. A run whose end was missed
+  because the server was stopped is now reported when it starts again.
+- **A package's expiry holds for commands too.** An endpoint whose turn comes after the package's expiry time, in a long or
+  ring-by-ring deployment, is marked expired instead of running the command late.
+- **The minimum free disk space of a command package is checked.** The API took `min_disk_gb` and nothing used it. An
+  endpoint with less on its system disk is now skipped with the reason, so check the packages you gave a value.
+- **An agent that restarts no longer ends a command it was not sent yet.** In a long deployment of commands, an endpoint still
+  waiting for its turn was marked interrupted, and the command ran on it afterwards all the same.
+- **A deployment that could not start leaves no empty run behind.**
+- **Discovered software says when the list is cut.** It stopped at 10,000 applications and gave that as the total.
+- **A device replacement's ticket note is posted after a restart.** It stayed "pending" for ever when the server stopped at
+  the wrong moment.
+- **Running a fix from a triage item keeps what others changed meanwhile.** A fix can take minutes; when it ended, the
+  item's assignee, title, description and endpoint went back to what they were at the start.
+- **The triage queue lists every open item.** It took the 500 latest changed, so resolved items could push open ones out. It
+  now lists open items first and says when there are more. The API answers `total`.
+- **Text you have not saved stays.** Adding a note to a triage item, or taking it, cleared the resolution you were
+  writing; backing up now cleared changes to the nightly schedule; choosing a log level cleared the forwarding form.
+- **A triage fix that is refused says why.** The reason vanished as soon as it appeared.
+- **The assistant says when its answer was cut** at the connection's token limit. It looked complete, and a tool call cut in
+  the middle ran without its arguments.
+- **The assistant still shows the approval it asked for when the model provider then fails.** Only the error was shown, so
+  asking again filed the request twice.
+- **Metrics queued while a remote_write receiver was away arrive.** They were sent as one request, which receivers refuse
+  as too large, and all of them were lost.
+- **The Telemetry page lists the endpoints that report now,** without deleted ones and those silent for five minutes.
+- **A Proxmox guest moved off a node that is down is listed once.** The old node's last report stayed next to the new one and
+  raised an overdue backup alert.
+
 ## 1.36.0 — 2026-12-30
 
 Server 1.36.0 and agents 1.27.0. Hunting for IPv6 neighbours and AppLocker rules from Group Policy need the new agent;

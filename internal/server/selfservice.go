@@ -182,6 +182,15 @@ func (s *Server) selfServiceState(ctx context.Context, agentID string) proto.Sel
 		if ok, _ := meetsRequirements(it, *me); !ok {
 			continue
 		}
+		if it.Requirements.MinDiskGB > 0 && installed.freeDiskGB == nil {
+			if rec, err := s.store.GetSensorData(ctx, agentID, string(proto.SensorDisks)); err == nil && rec != nil {
+				installed.freeDiskGB = systemDiskFree(me.OS, rec.Data)
+			}
+		}
+		// Shown where it is installed: the window offers its removal there.
+		if ok, _ := enoughDisk(it, installed); !ok && !selfServiceInstalled(it, *me, installed) {
+			continue
+		}
 		entitled := len(it.GroupIDs) == 0
 		for _, gid := range it.GroupIDs {
 			if memberOf[gid] {

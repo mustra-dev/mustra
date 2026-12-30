@@ -27,7 +27,10 @@ import (
 
 // listTriageResponse is what GET /api/triage/items answers.
 type listTriageResponse struct {
-	Items    []store.TriageItem `json:"items"`
+	Items []store.TriageItem `json:"items"`
+	// Total is how many items match. Items holds the first 500 of them,
+	// open ones before resolved ones.
+	Total    int                `json:"total"`
 	Counts   store.TriageCounts `json:"counts"`
 	Sources  map[string]string  `json:"sources"`
 	Statuses map[string]string  `json:"statuses"`
@@ -41,7 +44,7 @@ func (s *Server) handleListTriage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown status", http.StatusBadRequest)
 		return
 	}
-	items, err := s.store.ListTriageItems(r.Context(), f)
+	items, total, err := s.store.ListTriageItems(r.Context(), f)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -55,7 +58,7 @@ func (s *Server) handleListTriage(w http.ResponseWriter, r *http.Request) {
 	for k, v := range triageSources {
 		sources[k] = v.Label
 	}
-	writeJSONResponse(w, listTriageResponse{Items: items, Counts: counts, Sources: sources, Statuses: triageStatuses})
+	writeJSONResponse(w, listTriageResponse{Items: items, Total: total, Counts: counts, Sources: sources, Statuses: triageStatuses})
 }
 
 // createTriageRequest is the body of POST /api/triage/items: a new item,
@@ -532,9 +535,7 @@ func (s *Server) handleTriageFix(w http.ResponseWriter, r *http.Request) {
 		Detail: map[string]any{"item": it.ID, "kind": body.Kind, "ref_id": rt.refID, "run_id": fix.RunID, "state": fix.State}})
 	if it.Status == "new" {
 		// Running something on it is working on it.
-		next := *it
-		next.Status = "in_progress"
-		if ok, err := s.store.UpdateTriageItem(ctx, next, "new"); err == nil && ok {
+		if ok, err := s.store.StartTriageItem(ctx, it.ID); err == nil && ok {
 			s.triageNote(ctx, it.ID, "status", who, "New → In progress", nil)
 		}
 	}

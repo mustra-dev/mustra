@@ -89,7 +89,7 @@ func TestCommandsAreNotSentWithoutTheirFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.trust = &agentTrust{}
-	s.runSoftwareDeployment(t.Context(), *pkg, "install", targets, idgen.New("run-"), "test", true)
+	s.runSoftwareDeployment(t.Context(), *pkg, "install", targets, idgen.New("run-"), "test", true, 0)
 	statuses, details := f.agentsReply()
 	for _, id := range f.ids {
 		if statuses[id] != "failed" {
@@ -101,7 +101,7 @@ func TestCommandsAreNotSentWithoutTheirFiles(t *testing.T) {
 	}
 
 	s.trust = &agentTrust{publicURLEnv: "https://console.example.com"}
-	s.runSoftwareDeployment(t.Context(), *pkg, "install", targets, idgen.New("run-"), "test", true)
+	s.runSoftwareDeployment(t.Context(), *pkg, "install", targets, idgen.New("run-"), "test", true, 0)
 	urls := map[string]bool{}
 	f.broker.mu.Lock()
 	defer f.broker.mu.Unlock()
@@ -145,7 +145,7 @@ func TestQueuedEndpointsAreOnRecordBeforeTheirTurn(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.runSoftwareDeployment(ctx, *pkg, "install", targets, idgen.New("run-"), "test", true)
+		s.runSoftwareDeployment(ctx, *pkg, "install", targets, idgen.New("run-"), "test", true, 0)
 	}()
 	for deadline := time.Now().Add(10 * time.Second); len(f.broker.counts()) < softwareSendsAtOnce && time.Now().Before(deadline); {
 		time.Sleep(20 * time.Millisecond)

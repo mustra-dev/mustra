@@ -104,6 +104,13 @@ func (s *Server) sweepRunCompletions(ctx context.Context) {
 	for _, id := range ids {
 		s.announceRunCompleted(ctx, id)
 	}
+	if ids, err = s.store.UnnotifiedFinishedRuns(ctx, time.Now().Add(-completionSweepWindow)); err != nil {
+		s.logger.Warn("could not check for finished runs to notify about", "error", err)
+		return
+	}
+	for _, id := range ids {
+		s.notifyRunFinished(ctx, id)
+	}
 }
 
 // complianceCompletion describes a finished compliance run. Failing checks do

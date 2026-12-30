@@ -34,6 +34,8 @@ type triageHarness struct {
 	// outcome is the status the stubbed playbook run finishes with.
 	outcome string
 	tag     string
+	// during runs while a stubbed route is being called.
+	during func()
 }
 
 type stubCall struct {
@@ -85,6 +87,9 @@ func newTriageHarness(t *testing.T) *triageHarness {
 }
 
 func (h *triageHarness) record(pattern string, ids []string) {
+	if h.during != nil {
+		h.during()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.calls = append(h.calls, stubCall{pattern: pattern, agentIDs: append([]string(nil), ids...)})

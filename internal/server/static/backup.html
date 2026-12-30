@@ -126,6 +126,9 @@
 <script src="/static/charts.js"></script>
 <script>
 let backups = [], settings = null;
+// Set while the schedule holds changes nobody saved, which reloading the
+// list of backups must not put back.
+let scheduleEdited = false;
 
 document.addEventListener("mustra:user", () => {
   renderPageHead("backup-page-head", "/backup", {
@@ -134,6 +137,7 @@ document.addEventListener("mustra:user", () => {
   });
   document.getElementById("b-now").addEventListener("click", createBackup);
   document.getElementById("s-save").addEventListener("click", saveSchedule);
+  document.getElementById("s-save").closest(".form-row").addEventListener("input", () => { scheduleEdited = true; });
   document.getElementById("r-upload").addEventListener("click", restoreFromFile);
   // The server enforces this (external=1 needs an administrator); hiding it
   // from everyone else only keeps the option off screens where it would 403.
@@ -176,13 +180,15 @@ async function load() {
       (conf.error ? `<p class="status err">The configuration snapshot failed: ${escapeHtml(conf.error)}</p>` : "");
   }
 
-  document.getElementById("s-enabled").checked = !!settings.enabled;
-  document.getElementById("s-hour").value = settings.hour_utc ?? 3;
-  document.getElementById("s-keep").value = settings.keep ?? 7;
-  document.getElementById("s-packages").checked = !!settings.include_package_files;
+  if (!scheduleEdited) {
+    document.getElementById("s-enabled").checked = !!settings.enabled;
+    document.getElementById("s-hour").value = settings.hour_utc ?? 3;
+    document.getElementById("s-keep").value = settings.keep ?? 7;
+    document.getElementById("s-packages").checked = !!settings.include_package_files;
+    document.getElementById("s-evidence").checked = !!settings.include_evidence;
+  }
   const evidence = data.evidence || {};
   document.getElementById("b-evidence-size").textContent = evidence.bytes ? fmtBytes(evidence.bytes) : "none";
-  document.getElementById("s-evidence").checked = !!settings.include_evidence;
   // Without threats.collect it can be turned off, not on.
   document.getElementById("b-evidence").disabled = !evidence.allowed;
   document.getElementById("s-evidence").disabled = !evidence.allowed && !settings.include_evidence;
@@ -254,6 +260,7 @@ async function saveSchedule() {
   const status = document.getElementById("sched-status");
   status.className = "status";
   status.textContent = "saving…";
+  scheduleEdited = false;
   try {
     const resp = await fetch("/api/backups/settings", {
       method: "PUT", headers: { "Content-Type": "application/json" },
@@ -269,6 +276,7 @@ async function saveSchedule() {
     status.className = "status ok";
     status.textContent = "saved";
   } catch (e) {
+    scheduleEdited = true;
     status.className = "status err";
     status.textContent = String(e.message || e);
   }

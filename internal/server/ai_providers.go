@@ -89,6 +89,9 @@ type aiReply struct {
 	Text      string
 	ToolCalls []aiToolCall
 	Usage     aiUsage
+	// Cut is set when the turn ended at the token limit. Its last tool call
+	// may then lack arguments.
+	Cut bool
 }
 
 // aiUsage is the tokens a provider says it counted. Zero when it says
@@ -357,7 +360,8 @@ func (c *aiClient) anthropic(ctx context.Context, system string, msgs []aiMessag
 			Name  string          `json:"name"`
 			Input json.RawMessage `json:"input"`
 		} `json:"content"`
-		Usage struct {
+		StopReason string `json:"stop_reason"`
+		Usage      struct {
 			Input      int `json:"input_tokens"`
 			CacheWrite int `json:"cache_creation_input_tokens"`
 			CacheRead  int `json:"cache_read_input_tokens"`
@@ -372,7 +376,7 @@ func (c *aiClient) anthropic(ctx context.Context, system string, msgs []aiMessag
 	if streamed != nil {
 		return *streamed, nil
 	}
-	var r aiReply
+	r := aiReply{Cut: anthropicCut(out.StopReason)}
 	var text []string
 	for _, b := range out.Content {
 		switch b.Type {
@@ -386,6 +390,10 @@ func (c *aiClient) anthropic(ctx context.Context, system string, msgs []aiMessag
 	// Input counted apart from the cache; all of it was sent.
 	r.Usage = aiUsage{out.Usage.Input + out.Usage.CacheWrite + out.Usage.CacheRead, out.Usage.Output}
 	return r, nil
+}
+
+func anthropicCut(stopReason string) bool {
+	return stopReason == "max_tokens" || stopReason == "model_context_window_exceeded"
 }
 
 // foldAnthropic reads one event of a streamed message: blocks that start,
@@ -413,6 +421,7 @@ func foldAnthropic(p *aiPartial, data []byte) error {
 			Type        string `json:"type"`
 			Text        string `json:"text"`
 			PartialJSON string `json:"partial_json"`
+			StopReason  string `json:"stop_reason"`
 		} `json:"delta"`
 		Usage usage `json:"usage"`
 	}
@@ -453,6 +462,7 @@ func foldAnthropic(p *aiPartial, data []byte) error {
 		}
 	case "message_delta":
 		count(ev.Usage)
+		p.cut = p.cut || anthropicCut(ev.Delta.StopReason)
 	case "message_stop":
 		p.finished, p.ended = true, true
 	}
@@ -550,6 +560,7 @@ func (c *aiClient) openai(ctx context.Context, system string, msgs []aiMessage, 
 					} `json:"function"`
 				} `json:"tool_calls"`
 			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Usage struct {
 			Input  int `json:"prompt_tokens"`
@@ -569,7 +580,7 @@ func (c *aiClient) openai(ctx context.Context, system string, msgs []aiMessage, 
 		return aiReply{}, errors.New("the provider answered with no choices")
 	}
 	m := out.Choices[0].Message
-	r := aiReply{Usage: aiUsage{out.Usage.Input, out.Usage.Output}}
+	r := aiReply{Usage: aiUsage{out.Usage.Input, out.Usage.Output}, Cut: out.Choices[0].FinishReason == "length"}
 	if m.Content != nil {
 		r.Text = *m.Content
 	}
@@ -638,6 +649,7 @@ func foldOpenAI(p *aiPartial, data []byte) error {
 		p.addArgs(call, tc.Function.Arguments)
 	}
 	if ch.FinishReason != "" {
+		p.cut = ch.FinishReason == "length"
 		p.finished = true
 	}
 	return nil
@@ -697,6 +709,9 @@ type geminiAnswer struct {
 	} `json:"usageMetadata"`
 }
 
+// geminiCut is the finish reason of a turn that reached the token limit.
+const geminiCut = "MAX_TOKENS"
+
 var errGeminiNoCandidates = errors.New("the provider answered with no candidates (the prompt may have been blocked)")
 
 func foldGemini(p *aiPartial, data []byte) error {
@@ -722,7 +737,8 @@ func foldGemini(p *aiPartial, data []byte) error {
 			p.addText(part.Text)
 		}
 	}
-	if ev.Candidates[0].FinishReason != "" {
+	if reason := ev.Candidates[0].FinishReason; reason != "" {
+		p.cut = reason == geminiCut
 		p.finished = true
 	}
 	return nil
@@ -798,7 +814,7 @@ func (c *aiClient) gemini(ctx context.Context, system string, msgs []aiMessage, 
 	if len(out.Candidates) == 0 {
 		return aiReply{}, errGeminiNoCandidates
 	}
-	r := aiReply{Usage: aiUsage{out.Usage.Input, out.Usage.Output + out.Usage.Thoughts}}
+	r := aiReply{Usage: aiUsage{out.Usage.Input, out.Usage.Output + out.Usage.Thoughts}, Cut: out.Candidates[0].FinishReason == geminiCut}
 	var text []string
 	for i, p := range out.Candidates[0].Content.Parts {
 		if p.FunctionCall != nil {

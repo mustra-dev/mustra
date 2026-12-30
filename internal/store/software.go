@@ -289,8 +289,9 @@ type DiscoveredSoftware struct {
 
 // DiscoverInstalledSoftware aggregates the installed_apps sensor across the
 // fleet. It reads the snapshots mustra already holds — no new collection,
-// no endpoint work — and answers "what is actually out there".
-func (s *Store) DiscoverInstalledSoftware(ctx context.Context, minDevices int) ([]DiscoveredSoftware, error) {
+// no endpoint work — and answers "what is actually out there". It returns
+// the 10,000 on the most endpoints, and how many there are in all.
+func (s *Store) DiscoverInstalledSoftware(ctx context.Context, minDevices int) (found []DiscoveredSoftware, total int, err error) {
 	const q = `
 WITH apps AS (
   SELECT sd.agent_id,
@@ -311,7 +312,8 @@ SELECT name,
        (array_agg(vendor ORDER BY vendor DESC))[1]              AS vendor,
        array_agg(DISTINCT version) FILTER (WHERE version <> '') AS versions,
        count(DISTINCT agent_id)                                 AS device_count,
-       array_agg(DISTINCT os)                                   AS platforms
+       array_agg(DISTINCT os)                                   AS platforms,
+       count(*) OVER ()                                         AS total
 FROM apps
 GROUP BY name
 HAVING count(DISTINCT agent_id) >= $1
@@ -319,22 +321,21 @@ ORDER BY count(DISTINCT agent_id) DESC, lower(name)
 LIMIT 10000`
 	rows, err := s.pool.Query(ctx, q, minDevices)
 	if err != nil {
-		return nil, fmt.Errorf("discover installed software: %w", err)
+		return nil, 0, fmt.Errorf("discover installed software: %w", err)
 	}
 	defer rows.Close()
 
-	var out []DiscoveredSoftware
 	for rows.Next() {
 		var d DiscoveredSoftware
-		if err := rows.Scan(&d.Name, &d.Vendor, &d.Versions, &d.DeviceCount, &d.Platforms); err != nil {
-			return nil, fmt.Errorf("scan discovered software: %w", err)
+		if err := rows.Scan(&d.Name, &d.Vendor, &d.Versions, &d.DeviceCount, &d.Platforms, &total); err != nil {
+			return nil, 0, fmt.Errorf("scan discovered software: %w", err)
 		}
 		if d.Versions == nil {
 			d.Versions = []string{}
 		}
-		out = append(out, d)
+		found = append(found, d)
 	}
-	return out, rows.Err()
+	return found, total, rows.Err()
 }
 
 // SetFollowedVersion records the version a package's upstream released,

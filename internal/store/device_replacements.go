@@ -264,6 +264,12 @@ func (s *Store) DeviceReplacementsAwaitingRetire(ctx context.Context) ([]DeviceR
 	return s.queryDeviceReplacements(ctx, `WHERE finished_at IS NOT NULL AND option_results @> '[{"kind": "retire", "status": "waiting"}]' ORDER BY created_at`)
 }
 
+// DeviceReplacementsAwaitingNote lists the jobs that finished before then and
+// whose report never reached an outcome: the server stopped while posting it.
+func (s *Store) DeviceReplacementsAwaitingNote(ctx context.Context, before time.Time) ([]DeviceReplacement, error) {
+	return s.queryDeviceReplacements(ctx, `WHERE finished_at < $1 AND ticket <> '' AND note_status = 'pending' ORDER BY finished_at LIMIT 50`, before)
+}
+
 func (s *Store) queryDeviceReplacements(ctx context.Context, where string, args ...any) ([]DeviceReplacement, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+deviceReplacementColumns+` FROM device_replacements `+where, args...)
 	if err != nil {

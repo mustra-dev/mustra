@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -301,6 +303,8 @@ func (s *Server) handleDeleteSoftware(w http.ResponseWriter, r *http.Request) {
 // discoverSoftwareResponse is what GET /api/software/discover answers.
 type discoverSoftwareResponse struct {
 	Software []store.DiscoveredSoftware `json:"software"`
+	// Total counts all of it; software holds the 10,000 on the most endpoints.
+	Total int `json:"total"`
 }
 
 func (s *Server) handleDiscoverSoftware(w http.ResponseWriter, r *http.Request) {
@@ -310,7 +314,7 @@ func (s *Server) handleDiscoverSoftware(w http.ResponseWriter, r *http.Request) 
 			minDevices = n
 		}
 	}
-	found, err := s.store.DiscoverInstalledSoftware(r.Context(), minDevices)
+	found, total, err := s.store.DiscoverInstalledSoftware(r.Context(), minDevices)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -331,7 +335,7 @@ func (s *Server) handleDiscoverSoftware(w http.ResponseWriter, r *http.Request) 
 	if found == nil {
 		found = []store.DiscoveredSoftware{}
 	}
-	writeJSONResponse(w, discoverSoftwareResponse{Software: found})
+	writeJSONResponse(w, discoverSoftwareResponse{Software: found, Total: total})
 }
 
 // adoptSoftwareRequest is the body of POST /api/software/adopt.
@@ -484,6 +488,9 @@ func (s *Server) applicability(ctx context.Context, pkg store.SoftwarePackage) (
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := s.addFreeDisk(ctx, installed, pkg); err != nil {
+		return nil, nil, err
+	}
 	scoped, err := s.agentsInGroups(ctx, pkg.GroupIDs)
 	if err != nil {
 		return nil, nil, err
@@ -514,6 +521,9 @@ func (s *Server) applicabilityAll(ctx context.Context, pkgs []store.SoftwarePack
 	}
 	installed, err := s.installedAppsByAgent(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.addFreeDisk(ctx, installed, pkgs...); err != nil {
 		return nil, err
 	}
 
@@ -574,6 +584,34 @@ func meetsRequirements(pkg store.SoftwarePackage, a store.AgentRecord) (bool, st
 }
 
 func evaluateApplicability(pkg store.SoftwarePackage, a store.AgentRecord,
+	apps agentApps, scoped map[string]bool) (state, found, reason string) {
+
+	state, found, reason = evaluateState(pkg, a, apps, scoped)
+	// Only what would add something needs the room. The package can still be
+	// removed from a full disk, which is how some of them get emptied.
+	if ok, why := enoughDisk(pkg, apps); !ok {
+		switch state {
+		case stateInstallEligible:
+			return stateNotApplicable, found, why
+		case stateUpdateEligible:
+			return stateInstalled, found, "an update " + why
+		}
+	}
+	return state, found, reason
+}
+
+// enoughDisk checks a command package's free-space requirement against the
+// endpoint's last disk snapshot; one that has none is not held back. A
+// published version checks its own requirements on the endpoint.
+func enoughDisk(pkg store.SoftwarePackage, apps agentApps) (bool, string) {
+	need := pkg.Requirements.MinDiskGB
+	if need <= 0 || pkg.DeployDefinition != nil || apps.freeDiskGB == nil || *apps.freeDiskGB >= need {
+		return true, ""
+	}
+	return false, fmt.Sprintf("needs %g GB free on the system disk, this has %.1f GB", need, *apps.freeDiskGB)
+}
+
+func evaluateState(pkg store.SoftwarePackage, a store.AgentRecord,
 	apps agentApps, scoped map[string]bool) (state, found, reason string) {
 
 	if scoped != nil && !scoped[a.AgentID] {
@@ -790,6 +828,42 @@ func matchInstalled(detect store.SoftwareDetect, fallbackName string, apps map[s
 type agentApps struct {
 	byName map[string]string
 	rows   []map[string]any
+	// freeDiskGB is the free space on the system disk, nil when it is not
+	// known or was not asked for.
+	freeDiskGB *float64
+}
+
+// systemDiskFree reads the free space of the disk the operating system is on
+// from a disks snapshot, nil when it does not list that disk.
+func systemDiskFree(os string, data []byte) *float64 {
+	var disks []proto.DiskInfo
+	if json.Unmarshal(data, &disks) != nil {
+		return nil
+	}
+	for _, d := range disks {
+		if d.Mountpoint == "/" || os == "windows" && strings.EqualFold(strings.TrimRight(d.Mountpoint, `\/`), "C:") {
+			return &d.FreeGB
+		}
+	}
+	return nil
+}
+
+// addFreeDisk adds each endpoint's free disk space to installed, if one of
+// pkgs asks for some.
+func (s *Server) addFreeDisk(ctx context.Context, installed map[string]agentApps, pkgs ...store.SoftwarePackage) error {
+	if !slices.ContainsFunc(pkgs, func(p store.SoftwarePackage) bool { return p.Requirements.MinDiskGB > 0 }) {
+		return nil
+	}
+	rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorDisks))
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		apps := installed[row.AgentID]
+		apps.freeDiskGB = systemDiskFree(row.OS, row.Data)
+		installed[row.AgentID] = apps
+	}
+	return nil
 }
 
 // installedAppsByAgent loads every endpoint's installed-apps snapshot as
@@ -1118,15 +1192,16 @@ func (s *Server) handleDeploySoftware(w http.ResponseWriter, r *http.Request) {
 	if plan != nil {
 		staged = plan.Name
 		ro, err := s.startSoftwareRollout(bg, softwareRolloutParams{RunID: runID, PackageID: pkg.ID, PackageName: pkg.Name,
-			Operation: req.Operation, RequestedBy: who, OverrideWindows: req.OverrideWindows},
+			Operation: req.Operation, RequestedBy: who, OverrideWindows: req.OverrideWindows, ExpireSeconds: pkg.ExpireSeconds},
 			*plan, store.RingRollout{SourceName: deploymentLabel(*pkg, req.Operation), CreatedBy: who}, targetIDs, &template, req.Parameters)
 		if err != nil {
+			s.dropUnstartedRun(bg, runID, pkg.Name, who, err)
 			http.Error(w, "the rollout could not be started, so nothing was sent: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 		rolloutID = ro.ID
 	} else {
-		go s.runSoftwareDeployment(bg, *pkg, req.Operation, targets, runID, who, req.OverrideWindows)
+		go s.runSoftwareDeployment(bg, *pkg, req.Operation, targets, runID, who, req.OverrideWindows, pkg.ExpireSeconds)
 	}
 
 	// Say what was left out. Applicability filters the target list even when
@@ -1214,9 +1289,10 @@ const softwareSendsAtOnce = 10
 
 // runSoftwareDeployment runs a command package on every target at once and
 // waits for them. A published package goes through deploy jobs instead, and
-// a staged deployment through software_rollout.go.
+// a staged deployment through software_rollout.go. An endpoint whose turn has
+// not come expireSeconds after the start (0: no limit) is not sent to.
 func (s *Server) runSoftwareDeployment(ctx context.Context, pkg store.SoftwarePackage,
-	operation string, targets []applicabilityRow, runID, who string, overrideWindows bool) {
+	operation string, targets []applicabilityRow, runID, who string, overrideWindows bool, expireSeconds int) {
 
 	type send struct {
 		target  applicabilityRow
@@ -1227,6 +1303,7 @@ func (s *Server) runSoftwareDeployment(ctx context.Context, pkg store.SoftwarePa
 	// queue lives in this process, and a run that stopped with it read as
 	// succeeded, on the strength of the endpoints that had their turn.
 	var sends []send
+	var queued []store.AgentAction
 	for _, target := range targets {
 		command := legacyCommand(pkg, pkg.Commands[target.OS], operation)
 		if command == "" {
@@ -1236,11 +1313,16 @@ func (s *Server) runSoftwareDeployment(ctx context.Context, pkg store.SoftwarePa
 			ID: idgen.New("act-"), RunID: runID, AgentID: target.AgentID, Kind: "software_" + operation,
 			Summary: deploymentLabel(pkg, operation), RequestedBy: who,
 		}
-		if err := s.store.StartAgentAction(ctx, action); err != nil {
-			s.logger.Warn("record software action failed", "error", err)
-		}
 		sends = append(sends, send{target, command, action})
+		queued = append(queued, action)
 	}
+	if err := s.store.QueueAgentActions(ctx, queued); err != nil {
+		// No record, no command, as for a rollout's ring.
+		s.logger.Error("software deployment not sent: its endpoints could not be recorded", "package", pkg.Name, "run_id", runID, "error", err)
+		s.notify(ctx, "warning", "deploy", "Deployment not sent: "+deploymentLabel(pkg, operation), "Its endpoints could not be recorded, so no command was sent. Deploy it again.", "/software?run="+url.QueryEscape(runID)+"#deployments")
+		return
+	}
+	started := time.Now()
 
 	sem := make(chan struct{}, softwareSendsAtOnce)
 	var wg sync.WaitGroup
@@ -1251,6 +1333,12 @@ func (s *Server) runSoftwareDeployment(ctx context.Context, pkg store.SoftwarePa
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
+			if commandExpired(started, expireSeconds) {
+				if err := s.store.FinishAgentAction(ctx, target.AgentID, action.ID, "expired", expiredBeforeTurn); err != nil {
+					s.logger.Warn("finish software action failed", "error", err)
+				}
+				return
+			}
 			// Legacy packages run synchronously, so a closed maintenance
 			// window skips the endpoint with the reason on its action
 			// rather than holding a goroutine open until the window opens.
@@ -1262,11 +1350,34 @@ func (s *Server) runSoftwareDeployment(ctx context.Context, pkg store.SoftwarePa
 					return
 				}
 			}
+			if turn, err := s.store.BeginQueuedAction(ctx, action.ID); err != nil || !turn {
+				s.logger.Warn("software command not sent: its record is gone, closed or could not be updated", "run_id", runID, "agent_id", target.AgentID, "error", err)
+				return
+			}
 			s.runSoftwareCommand(ctx, pkg, operation, target.AgentID, target.Hostname, command, action)
 		}(x.target, x.command, x.action)
 	}
 	wg.Wait()
 	s.logger.Info("software deployment finished", "package", pkg.Name, "run_id", runID)
+	s.notifyRunFinished(ctx, runID)
+}
+
+const expiredBeforeTurn = "The deployment expired before this endpoint's turn came, so nothing was sent"
+
+// commandExpired says whether a deployment of commands is no longer worth
+// sending, seconds after since; 0 seconds is never.
+func commandExpired(since time.Time, seconds int) bool {
+	return seconds > 0 && time.Since(since) > time.Duration(seconds)*time.Second
+}
+
+// dropUnstartedRun takes back a run that was recorded and never started: with
+// no endpoint on it, it would read as running and then as "no response".
+func (s *Server) dropUnstartedRun(ctx context.Context, runID, target, who string, cause error) {
+	if err := s.store.DeleteEmptyRun(ctx, runID); err != nil {
+		s.logger.Warn("remove the run of a deployment that did not start failed", "run_id", runID, "error", err)
+	}
+	s.audit(ctx, auditEvent{Action: "software.not_started", Actor: who, Target: target, Outcome: "failed", Severity: "warning",
+		Detail: map[string]any{"run_id": runID, "error": cause.Error()}})
 }
 
 // packageFileRefs turns a package's stored files into fetchable references,
