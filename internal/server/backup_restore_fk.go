@@ -3,6 +3,8 @@ package server
 import (
 	"fmt"
 	"os"
+
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // A backup's dump only knows the tables that existed when it was taken.
@@ -88,6 +90,19 @@ END
 $mustra$;
 `
 
+// restoreMark has the next start stop the work that was outstanding when the
+// backup was taken (store.SettleRestore). An external dump may be of a
+// database without the table.
+const restoreMark = `DO $mustra$
+BEGIN
+  IF pg_catalog.to_regclass('public.settings') IS NOT NULL THEN
+    INSERT INTO public.settings (key, value) VALUES ('` + store.SettingRestored + `', pg_catalog.now()::text)
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+  END IF;
+END
+$mustra$;
+`
+
 // restoreWrapperFiles writes the preamble and postamble next to the dump
 // and returns them with a cleanup. They are ours, not the archive's, so
 // they are not put through the dump screen.
@@ -107,7 +122,7 @@ func restoreWrapperFiles() (pre, post string, cleanup func(), err error) {
 	if pre, err = write("mustra-restore-pre-*.sql", restoreFKPreamble); err != nil {
 		return "", "", nil, fmt.Errorf("preparing the restore: %w", err)
 	}
-	if post, err = write("mustra-restore-post-*.sql", restoreFKPostamble); err != nil {
+	if post, err = write("mustra-restore-post-*.sql", restoreFKPostamble+restoreMark); err != nil {
 		os.Remove(pre)
 		return "", "", nil, fmt.Errorf("preparing the restore: %w", err)
 	}

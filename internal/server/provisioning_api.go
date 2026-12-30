@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -758,8 +759,8 @@ func (s *Server) checkMachineInstallable(ctx context.Context, m *store.Provision
 		if !hasPassword {
 			return errors.New("a Windows install needs an administrator password, on the machine or the image")
 		}
-		if h := hostnameFor(vars, m); len(h) > 15 {
-			return errors.New("a Windows computer name is at most 15 characters; set the hostname variable")
+		if err := checkWindowsComputerName(hostnameFor(vars, m)); err != nil {
+			return fmt.Errorf("%w; set the hostname variable", err)
 		}
 	default:
 		if !hasPassword && vars["ssh_key"] == "" {

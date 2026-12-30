@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -223,5 +225,94 @@ func TestAStopDuringAResumedUploadKeepsTheEvidence(t *testing.T) {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("gone after the stop: %v", err)
 		}
+	}
+}
+
+// Over the limit, a log keeps its newest entries: the incident is there.
+func TestTriageLogKeepsItsNewestLines(t *testing.T) {
+	var b tailBuffer
+	b.max = 100
+	for i := range 1000 {
+		n, err := b.Write([]byte("line " + strconv.Itoa(i) + "\n"))
+		if err != nil || n == 0 {
+			t.Fatal(n, err)
+		}
+	}
+	got := string(b.Bytes())
+	if !b.overflow || !strings.HasSuffix(got, "line 998\nline 999\n") || !strings.HasPrefix(got, "line ") || len(got) > 100 {
+		t.Errorf("kept %q", got)
+	}
+	b = tailBuffer{max: 10}
+	b.Write([]byte("a\nb\n"))
+	if got := string(b.Bytes()); got != "a\nb\n" || b.overflow {
+		t.Errorf("short output: %q %v", got, b.overflow)
+	}
+	b.Write([]byte(strings.Repeat("x", 50) + "\nlast\n"))
+	if got := string(b.Bytes()); got != "last\n" || !b.overflow {
+		t.Errorf("one write over the limit: %q %v", got, b.overflow)
+	}
+}
+
+func TestTriageCommandSaysWhatItCut(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("runs sh")
+	}
+	for _, newest := range []bool{true, false} {
+		dir := t.TempDir()
+		man := &proto.EvidenceManifest{}
+		z, err := newEvidenceZip(filepath.Join(dir, "out.zip"), man, 1<<30, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runTriageCommand(context.Background(), z, dir, 0, triageCommand{Name: "journal", Newest: newest,
+			Args: []string{"sh", "-c", "echo oldest; head -c 34000000 /dev/zero | tr '\\0' 'x' | fold -w 99; echo; echo newest"}})
+		if err := z.close(); err != nil {
+			t.Fatal(err)
+		}
+		out := string(readZip(t, filepath.Join(dir, "out.zip"))["commands/journal.txt"])
+		if strings.Contains(out, "\nnewest\n") != newest || strings.Contains(out, "oldest\n") == newest || !strings.Contains(out, "cut at the triage limit") {
+			t.Errorf("newest %v: %d bytes, starts %.60q", newest, len(out), out)
+		}
+		if len(man.Notes) != 1 || !strings.Contains(man.Notes[0], "journal") {
+			t.Errorf("newest %v: the manifest does not say it was cut: %v", newest, man.Notes)
+		}
+	}
+}
+
+// The files under /proc say 0 bytes whatever they hold.
+func TestCollectFilesReadsFilesWithoutASize(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs /proc")
+	}
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.log")
+	os.WriteFile(empty, nil, 0o600)
+	want, err := os.ReadFile("/proc/self/cmdline")
+	if err != nil || len(want) == 0 {
+		t.Fatal(err)
+	}
+	man := &proto.EvidenceManifest{}
+	out := filepath.Join(dir, "out.zip")
+	if _, err := collectFiles(context.Background(), proto.EvidenceJob{Paths: []string{"/proc/self/cmdline", empty, "/proc/kmsg"}, MaxBytes: 1 << 20}, out, man); err != nil {
+		t.Fatal(err)
+	}
+	files := readZip(t, out)
+	if string(files["proc/self/cmdline"]) != string(want) || man.Truncated {
+		t.Errorf("collected %q, want %q", files["proc/self/cmdline"], want)
+	}
+	if got, ok := files[archiveName(empty)]; !ok || len(got) != 0 {
+		t.Errorf("the empty file: %q %v", got, ok)
+	}
+	if _, ok := files["proc/kmsg"]; ok {
+		t.Error("/proc/kmsg was read")
+	}
+	// The cap holds for them too.
+	man = &proto.EvidenceManifest{}
+	os.Remove(out)
+	if _, err := collectFiles(context.Background(), proto.EvidenceJob{Paths: []string{"/proc/self/cmdline", "/proc/self/environ"}, MaxBytes: 5}, out, man); err != nil {
+		t.Fatal(err)
+	}
+	if got := readZip(t, out)["proc/self/cmdline"]; string(got) != string(want[:5]) || !man.Truncated {
+		t.Errorf("with a 5-byte cap: %q truncated %v", got, man.Truncated)
 	}
 }

@@ -187,13 +187,13 @@ var routeDocs = map[string]routeDoc{
 
 	// backups
 	"GET /api/backups":  {Resp: listBackupsResponse{}, Errors: []int{500}},
-	"POST /api/backups": {Body: createBackupRequest{}, BodyOptional: true, Resp: BackupRecord{}, Errors: []int{403, 500}},
+	"POST /api/backups": {Body: createBackupRequest{}, BodyOptional: true, Resp: BackupRecord{}, Errors: []int{403, 503, 507}},
 	"POST /api/backups/restore": {Upload: []formField{{Name: "file", File: true, Desc: "a backup archive (.tar.gz), when not restoring one on the server by id"}}, BodyOptional: true,
 		Query: []queryParam{
 			{Name: "confirm", Required: true, Enum: []string{"replace-everything"}, Desc: "a restore replaces the whole database"},
 			{Name: "id", Desc: "restore this backup, already on the server, instead of an upload"},
 			flag("external", "the archive was not made by this server (administrators only)"),
-		}, Resp: RestoreResult{}, Errors: []int{400, 403, 409, 422, 428, 500, 503}},
+		}, Resp: RestoreResult{}, Errors: []int{400, 403, 409, 422, 428, 503, 507}},
 	"PUT /api/backups/settings":      {Body: BackupSettings{}, Resp: BackupSettings{}, Errors: []int{400, 403, 500}},
 	"DELETE /api/backups/{id}":       {Resp: deleteBackupResponse{}, Errors: []int{404, 500}},
 	"GET /api/backups/{id}/download": {Content: "application/gzip", Errors: []int{403, 404, 503}},
