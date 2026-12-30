@@ -260,7 +260,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	a.info = info
 
-	store, err := OpenStore(a.cfg.DataDir)
+	store, err := openStoreOrCopy(a.cfg.DataDir, a.logger)
 	if err != nil {
 		return fmt.Errorf("open local store: %w", err)
 	}

@@ -17,6 +17,9 @@ rather than a page that can drift from it.
 - **Network quarantine on Linux endpoints without `nft` holds.** When the allowed addresses changed and the new iptables
   rules could not be applied, the endpoint was no longer isolated. Rules that another firewall put in front, and missing
   IPv6 rules, are now noticed and corrected too. Endpoints with `nft` were not affected. Needs agent 1.30.0.
+- **A Mac comes back online when its old agent hangs while exiting.** The hung process kept the agent's database locked, so
+  no agent could start until the Mac was restarted, and an update was rolled back. The agent now continues on a checked
+  copy of the database (#218). Needs agent 1.30.0.
 
 ## 1.39.0 — 2026-12-30
 
