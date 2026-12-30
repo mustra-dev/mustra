@@ -52,4 +52,6 @@ The backup also holds what was outstanding when it was taken, and much of that h
 
 Start again what is still needed.
 
+If a backup or restore fails, the page says why. A restore that fails has changed nothing.
+
 Package files in the backup replace the ones on the server. Evidence in it is checked against the hash recorded when it was collected and added to what the server holds; a damaged file is left out and named in the result. An uploaded archive can be up to 8 GB: copy a larger one into the server's backup folder, `backups` on the `output` volume, and restore it from the list.
