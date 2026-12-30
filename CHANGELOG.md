@@ -4,9 +4,9 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.34.0 — 2026-12-30
 
-Server only; agents do not change. The database does not change.
+Server 1.34.0; agents stay on 1.26.0. The database does not change.
 
 ### Fixed
 - **The console says why a change was refused.** For a role limited to computer groups, deleting a patch schedule, a patch
