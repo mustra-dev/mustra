@@ -278,3 +278,41 @@ func TestTriageCommandSaysWhatItCut(t *testing.T) {
 		}
 	}
 }
+
+// The files under /proc say 0 bytes whatever they hold.
+func TestCollectFilesReadsFilesWithoutASize(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs /proc")
+	}
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.log")
+	os.WriteFile(empty, nil, 0o600)
+	want, err := os.ReadFile("/proc/self/cmdline")
+	if err != nil || len(want) == 0 {
+		t.Fatal(err)
+	}
+	man := &proto.EvidenceManifest{}
+	out := filepath.Join(dir, "out.zip")
+	if _, err := collectFiles(context.Background(), proto.EvidenceJob{Paths: []string{"/proc/self/cmdline", empty, "/proc/kmsg"}, MaxBytes: 1 << 20}, out, man); err != nil {
+		t.Fatal(err)
+	}
+	files := readZip(t, out)
+	if string(files["proc/self/cmdline"]) != string(want) || man.Truncated {
+		t.Errorf("collected %q, want %q", files["proc/self/cmdline"], want)
+	}
+	if got, ok := files[archiveName(empty)]; !ok || len(got) != 0 {
+		t.Errorf("the empty file: %q %v", got, ok)
+	}
+	if _, ok := files["proc/kmsg"]; ok {
+		t.Error("/proc/kmsg was read")
+	}
+	// The cap holds for them too.
+	man = &proto.EvidenceManifest{}
+	os.Remove(out)
+	if _, err := collectFiles(context.Background(), proto.EvidenceJob{Paths: []string{"/proc/self/cmdline", "/proc/self/environ"}, MaxBytes: 5}, out, man); err != nil {
+		t.Fatal(err)
+	}
+	if got := readZip(t, out)["proc/self/cmdline"]; string(got) != string(want[:5]) || !man.Truncated {
+		t.Errorf("with a 5-byte cap: %q truncated %v", got, man.Truncated)
+	}
+}
