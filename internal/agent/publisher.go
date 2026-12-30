@@ -72,6 +72,9 @@ func agentJetStream(nc *nats.Conn) (jetstream.JetStream, error) {
 const (
 	telemetryMaxAge = 40 * time.Hour
 	outboxMaxCount  = 100000
+	// offlinePruneEvery is how often these limits are applied while there is
+	// no connection. Each time reads the whole outbox.
+	offlinePruneEvery = 10 * time.Minute
 )
 
 // isReportSubject says whether a subject carries the report of one scan or
@@ -119,6 +122,8 @@ type durablePublisher struct {
 	// flush goroutine, so it needs no lock.
 	stuckKey      []byte
 	stuckAttempts int
+	// pruned is when the limits were last applied without a connection.
+	pruned time.Time
 
 	// sent is when the last snapshot that went out directly was made, by
 	// subject. A buffered one from before that is out of date, and the server
@@ -202,6 +207,11 @@ func (p *durablePublisher) runFlushLoop(ctx context.Context, interval time.Durat
 
 func (p *durablePublisher) flushOnce(ctx context.Context) {
 	if !p.nc.IsConnected() {
+		// The outbox grows now, so this is when its limits matter.
+		if time.Since(p.pruned) >= offlinePruneEvery {
+			p.pruned = time.Now()
+			p.pruneOutbox()
+		}
 		return
 	}
 	pending, err := p.store.Pending()
@@ -212,11 +222,7 @@ func (p *durablePublisher) flushOnce(ctx context.Context) {
 	if pending == 0 {
 		return
 	}
-	if dropped, err := p.store.PruneOutbox(time.Now(), telemetryMaxAge, outboxMaxCount, isExpirableSubject); err != nil {
-		p.logger.Warn("outbox prune failed", "error", err)
-	} else if dropped > 0 {
-		p.logger.Info("dropped stale buffered telemetry", "count", dropped, "pending_before", pending)
-	}
+	p.pruneOutbox()
 
 	// Latest-wins subjects first, one at a time: there are at most a
 	// handful (one per subject) and they are what marks the endpoint
@@ -241,6 +247,15 @@ func (p *durablePublisher) flushOnce(ctx context.Context) {
 	}
 
 	p.flushBacklog(ctx)
+}
+
+// pruneOutbox drops buffered telemetry that is too old or too much to keep.
+func (p *durablePublisher) pruneOutbox() {
+	if dropped, err := p.store.PruneOutbox(time.Now(), telemetryMaxAge, outboxMaxCount, isExpirableSubject); err != nil {
+		p.logger.Warn("outbox prune failed", "error", err)
+	} else if dropped > 0 {
+		p.logger.Info("dropped stale buffered telemetry", "count", dropped)
+	}
 }
 
 // flushBacklog sends the ordered backlog, pipelined, up to the first failure.
