@@ -217,3 +217,36 @@ func TestAttributeValuesAreStoredAsChecked(t *testing.T) {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 }
+
+// Scripts leave "enabled" out, and got a package that could not be deployed.
+func TestPackageSavedWithoutEnabled(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	s := f.server()
+	save := func(route, method, id, extra string) store.SoftwarePackage {
+		t.Helper()
+		rec := serveGated(s, route, method, "/", `{"name":"script made `+f.ids[0]+`","commands":{"linux":{"install":"true"}}`+extra+`}`, f.author, map[string]string{"id": id})
+		var pkg store.SoftwarePackage
+		if err := json.Unmarshal(rec.Body.Bytes(), &pkg); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", route, rec.Code, rec.Body)
+		}
+		return pkg
+	}
+	pkg := save("POST /api/software", "POST", "", "")
+	t.Cleanup(func() { f.exec(`DELETE FROM software_packages WHERE id = $1`, pkg.ID) })
+	if !pkg.Enabled {
+		t.Error("a new package is disabled")
+	}
+	const update = "PUT /api/software/{id}"
+	if save(update, "PUT", pkg.ID, `,"enabled":false`).Enabled {
+		t.Error("the package was not disabled")
+	}
+	if save(update, "PUT", pkg.ID, "").Enabled {
+		t.Error("an update that does not mention it enabled the package")
+	}
+	if !save(update, "PUT", pkg.ID, `,"enabled":true`).Enabled {
+		t.Error("the package was not enabled")
+	}
+	if !save(update, "PUT", pkg.ID, "").Enabled {
+		t.Error("an update that does not mention it disabled the package")
+	}
+}

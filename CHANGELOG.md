@@ -56,6 +56,8 @@ everything else is in the server. No new tables or columns. Two things to do aft
   only, so one that Group Policy overrides keeps failing.
 - **A disabled package is not deployed.** One made of commands, such as a package adopted from inventory and still to be
   read, could be deployed, scheduled and used in a playbook all the same. If you use such a package on purpose, enable it.
+  One created through the API without `enabled` was stored as disabled; it is now enabled, and an update without it leaves
+  the package as it is.
 - **A command is not run without the files its package needs.** When they could not be offered, because no console URL is
   set, the command ran anyway. In a long deployment the download links could expire before the last endpoints had their
   turn; each endpoint now gets its own.
