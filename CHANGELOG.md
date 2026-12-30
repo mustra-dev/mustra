@@ -4,10 +4,11 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.36.0 — 2026-12-30
 
-The hunt for IPv6 neighbours and AppLocker rules from Group Policy need agent 1.27.0; everything else is in the server. No
-new tables or columns. Save an Enforce policy with a **Windows Firewall** setting again to give it the new check.
+Server 1.36.0 and agents 1.27.0. Hunting for IPv6 neighbours and AppLocker rules from Group Policy need the new agent;
+everything else is in the server. No new tables or columns. Two things to do after the update: save an Enforce policy with a
+**Windows Firewall** setting again to give it the new check, and enable any disabled command package you use on purpose.
 
 ### Fixed
 - **Hunting for an IPv6 address also finds the neighbours of an endpoint** (agent 1.27.0). Only the IPv4 neighbour table was
