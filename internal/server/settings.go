@@ -21,10 +21,13 @@ import (
 // without a migration (the encryption key would orphan every stored
 // credential).
 const (
-	settingOIDCIssuerURL        = "oidc.issuer_url"
-	settingOIDCClientID         = "oidc.client_id"
-	settingOIDCClientSecret     = "oidc.client_secret"
-	settingOIDCRedirectURL      = "oidc.redirect_url"
+	settingOIDCIssuerURL    = "oidc.issuer_url"
+	settingOIDCClientID     = "oidc.client_id"
+	settingOIDCClientSecret = "oidc.client_secret"
+	settingOIDCRedirectURL  = "oidc.redirect_url"
+	// settingOIDCLegacyMigrated marks that the single provider above has
+	// become a row of its own, which an administrator may since have deleted.
+	settingOIDCLegacyMigrated   = "oidc.legacy_migrated"
 	settingBackdoorUsername     = "backdoor.username"
 	settingBackdoorPasswordHash = "backdoor.password_hash"
 	settingSCIMToken            = "scim.token"
