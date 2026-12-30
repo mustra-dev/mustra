@@ -50,6 +50,7 @@ var dispatchingRoutes = []string{
 	"DELETE /api/patches/list-assignments/{id}", "DELETE /api/patches/lists/{id}", "POST /api/clients/profiles", "PUT /api/clients/profiles/{id}", "DELETE /api/clients/profiles/{id}",
 	"POST /api/hunt/rules/import", "PUT /api/hunt/rules/{id}", "DELETE /api/hunt/rules/{id}", "POST /api/hunt/rule-schedules", "PUT /api/hunt/rule-schedules/{id}", "DELETE /api/hunt/rule-schedules/{id}", "POST /api/hunt/findings/{id}/ack", "POST /api/hunt/signal-findings/{id}/ack", "POST /api/hunt/rule-findings/{id}/ack", "POST /api/integrity/changes/{id}/ack",
 	"POST /api/integrity/monitors", "PUT /api/integrity/monitors/{id}", "DELETE /api/integrity/monitors/{id}", "PUT /api/watchlists/{id}", "DELETE /api/watchlists/{id}", "DELETE /api/discover/surveys/{id}", "POST /api/deploy/jobs/{job}/cancel",
+	"GET /api/certificates/apps/credentials/{id}/download", "POST /api/enforce/recovery-keys/{agent}/{key}/reveal", "POST /api/mdm/commands/{id}/reveal-pin",
 }
 
 func TestEndpointActionRoutesAreGated(t *testing.T) {

@@ -54,7 +54,12 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"PUT /api/certificates/apps/credentials/{id}":        {Module: "deploy", Resolve: resolveAppCredEdit},
 		"POST /api/certificates/apps/credentials/{id}/renew": {Module: "deploy", Resolve: resolveAppCredRenew},
 		"DELETE /api/certificates/apps/credentials/{id}":     {Module: "deploy", Resolve: resolveAppCredRenew},
-		"POST /api/jump/requests":                            {Module: "shell", Resolve: explicitThen("agent_id")},
+		// Reading a secret that opens an endpoint, or that it holds, is
+		// recorded as access to that endpoint and needs rights over it.
+		"GET /api/certificates/apps/credentials/{id}/download": {Resolve: resolveAppCredRenew},
+		"POST /api/enforce/recovery-keys/{agent}/{key}/reveal": {Resolve: pathAgent("agent")},
+		"POST /api/mdm/commands/{id}/reveal-pin":               {Resolve: resolveMDMPIN},
+		"POST /api/jump/requests":                              {Module: "shell", Resolve: explicitThen("agent_id")},
 		// Ownership and the Jump Gate window are the handler's; the gate
 		// re-applies rights and the shell action group per command.
 		"POST /api/shell/sessions/{id}/exec": {Module: "shell", Resolve: resolveShellSession},
@@ -509,6 +514,9 @@ func resolveAppCredRenew(s *Server, r *http.Request, _ []byte) (endpointAction, 
 	verb := "renew app credential "
 	if r.Method == http.MethodDelete {
 		verb = "delete app credential "
+	}
+	if r.Method == http.MethodGet {
+		verb = "download app credential "
 	}
 	a := endpointAction{Summary: verb + c.AppName, ApprovalByCaller: true}
 	if c.Mode == "push" && c.PushAgentID != "" {

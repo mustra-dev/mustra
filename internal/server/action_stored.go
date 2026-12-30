@@ -412,3 +412,27 @@ func (s *Server) deployJobReach(ctx context.Context, id string) ([]string, error
 	}
 	return []string{job.Job.AgentID}, nil
 }
+
+// resolveMDMPIN names the Mac a command's PIN unlocks. One linked to no
+// endpoint is in nobody's computer group, as for a command to it.
+func resolveMDMPIN(s *Server, r *http.Request, _ []byte) (endpointAction, error) {
+	ctx := r.Context()
+	a := endpointAction{Summary: "read an MDM command's PIN"}
+	cmd, err := s.store.GetMDMCommand(ctx, r.PathValue("id"))
+	if err != nil || cmd == nil {
+		return a, err
+	}
+	dev, err := s.store.GetMDMDevice(ctx, cmd.UDID)
+	if err != nil {
+		return a, err
+	}
+	if dev != nil && dev.AgentID != "" {
+		a.Explicit = []string{dev.AgentID}
+		return a, nil
+	}
+	scope, err := s.endpointScope(ctx)
+	if err == nil && scope != nil {
+		err = httpError{http.StatusForbidden, mdmUnlinkedOutOfScope}
+	}
+	return a, err
+}
