@@ -295,6 +295,7 @@ function render() {
   document.getElementById("fim-body").innerHTML = shown.length === 0
     ? `<tr><td class="empty" colspan="8">${changes.length === 0
         ? "no changes detected yet — the first snapshot from each endpoint is its baseline, so changes appear from the second interval onward (agent 0.9.0 or newer)"
+        : q || onlyOpen ? "no change matches the filter"
         : "every recorded change was caused by a deployment mustra ran"}</td></tr>`
     : shown.map(c => `
       <tr>
@@ -348,8 +349,7 @@ async function loadWatchlists() {
     const r = await fetch(`/api/watchlists/${encodeURIComponent(w.id)}`, { method: "DELETE" }); if (!r.ok) alert(await r.text());
     loadWatchlists(); loadMonitors();
   }));
-  const sel = document.getElementById("m-watchlist");
-  sel.innerHTML = watchlists.map(w => `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)}</option>`).join("");
+  refillSelect(document.getElementById("m-watchlist"), watchlists.map(w => `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)}</option>`).join(""));
 }
 function editWatchlist(w, tpl) {
   editingWL = w ? w.id : null;
@@ -383,7 +383,7 @@ async function loadMonitors() {
   document.querySelectorAll("[data-medit]").forEach(b => b.addEventListener("click", () => editMonitor(monitors.find(m => m.id === b.dataset.medit))));
   document.querySelectorAll("[data-mdel]").forEach(b => b.addEventListener("click", async () => {
     const m = monitors.find(x => x.id === b.dataset.mdel); if (!confirm(`Delete the monitor "${m.name}"?`)) return;
-    await fetch(`/api/integrity/monitors/${encodeURIComponent(m.id)}`, { method: "DELETE" }); loadMonitors();
+    await sendChange(`/api/integrity/monitors/${encodeURIComponent(m.id)}`, "DELETE"); loadMonitors();
   }));
   if (sr.ok) {
     const d = await sr.json();
@@ -404,8 +404,9 @@ function editMonitor(m) {
   editingMon = m ? m.id : null;
   document.getElementById("mon-editor-title").textContent = m ? `Edit ${m.name}` : "New monitor";
   document.getElementById("m-name").value = m ? m.name : "";
-  if (m) document.getElementById("m-watchlist").value = m.watchlist_id;
-  Array.from(document.getElementById("m-groups").options).forEach(o => { o.selected = !!(m && (m.group_ids || []).includes(o.value)); });
+  const wl = document.getElementById("m-watchlist");
+  if (m) wl.value = m.watchlist_id; else wl.selectedIndex = 0;
+  chooseGroups(document.getElementById("m-groups"), m && m.group_ids);
   document.getElementById("m-enabled").value = m ? String(!!m.enabled) : "true";
   document.getElementById("m-error").textContent = "";
 }

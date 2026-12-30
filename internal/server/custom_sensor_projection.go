@@ -106,7 +106,9 @@ func customStatus(def store.CustomSensor, os string, row *store.AgentSensorRow, 
 	if strings.TrimSpace(def.Commands[os]) == "" {
 		return proto.CustomSensorResult{}, "not_applicable"
 	}
-	if (capability < 1 && !def.LegacyCompatible(os)) || (capability < 2 && def.Platform(os).Language == "go") {
+	// The same agents customSensorsFor leaves the sensor out for.
+	if (capability < 1 && !def.LegacyCompatible(os)) || (capability < 2 && def.Platform(os).Language == "go") ||
+		(capability < 3 && len(def.Parameters) > 0) {
 		return proto.CustomSensorResult{Error: "agent upgrade required"}, "unsupported"
 	}
 	if row == nil {

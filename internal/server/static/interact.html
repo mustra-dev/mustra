@@ -954,7 +954,7 @@ async function loadSaved() {
     if (q) openInBuilder(q.get, Array.isArray(q.where) ? q.where : [], q.match_all, q.record_sensor);
   }));
   body.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
-    await fetch(`/api/interact/saved/${b.dataset.del}`, { method: "DELETE" });
+    await sendChange(`/api/interact/saved/${b.dataset.del}`, "DELETE");
     loadSaved();
   }));
 }

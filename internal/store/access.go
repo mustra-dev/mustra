@@ -311,6 +311,15 @@ func (s *Store) ListApprovalRequests(ctx context.Context, state string, limit in
 	return out, rows.Err()
 }
 
+// CountPendingApprovals is how many requests wait for a decision.
+func (s *Store) CountPendingApprovals(ctx context.Context) (int, error) {
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM approval_requests WHERE state = 'pending'`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count pending approvals: %w", err)
+	}
+	return n, nil
+}
+
 func (s *Store) GetApprovalRequest(ctx context.Context, id string) (*ApprovalRequest, error) {
 	a, err := scanApprovalRequest(s.pool.QueryRow(ctx, `SELECT `+approvalRequestColumns+` FROM approval_requests WHERE id = $1`, id))
 	if err != nil {

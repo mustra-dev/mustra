@@ -224,7 +224,7 @@
       <form class="panel" id="cs-form" hidden novalidate>
         <div class="panel-header"><h2 id="custom-editor-title">New custom sensor</h2><span id="cs-dirty" class="scan-status" role="status"></span></div>
         <fieldset id="cs-fields">
- <details><summary>Reusable sensor inputs</summary><label for="cs-inputs">Typed parameter definitions (JSON)</label><textarea id="cs-inputs" rows="5" class="u-w-100p">[]</textarea><p class="hint">Deploy checks bind these inputs to constants or package parameters. Scripts read MUSTRA_PARAM_name environment variables. Periodic collection uses defaults.</p></details>
+ <details><summary>Reusable sensor inputs</summary><label for="cs-inputs">Typed parameter definitions (JSON)</label><textarea id="cs-inputs" rows="5" class="u-w-100p" aria-describedby="cs-inputs-error">[]</textarea><p id="cs-inputs-error" class="cs-field-error" hidden></p><p class="hint">Deploy checks bind these inputs to constants or package parameters. Scripts read MUSTRA_PARAM_name environment variables. Periodic collection uses defaults.</p></details>
         <div class="form-grid">
           <div class="field"><label for="cs-name">Name</label><input id="cs-name" required aria-describedby="cs-name-error" placeholder="Vendor agent version"><p id="cs-name-error" class="cs-field-error" hidden></p></div>
           <div class="field"><label for="cs-desc">Description</label><input id="cs-desc" placeholder="What this answers, and why anyone would ask"></div>
@@ -431,6 +431,17 @@ const csEditorSession = Array.from(crypto.getRandomValues(new Uint32Array(4)), n
 
 function csCanManage() { return hasPermission(currentUser, "deploy.manage"); }
 
+// The inputs as typed: a list, or why they are not one yet.
+function csInputs() {
+  const text = document.getElementById("cs-inputs").value.trim() || "[]";
+  try {
+    const list = JSON.parse(text);
+    return Array.isArray(list) ? { list } : { text, error: "The inputs must be a JSON list, such as []." };
+  } catch (e) {
+    return { text, error: `The inputs are not valid JSON: ${e.message}` };
+  }
+}
+
 function csFormValue() {
   return {
     name: document.getElementById("cs-name").value,
@@ -581,6 +592,7 @@ function csValidate(focus = true) {
     timeout: !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 600
       ? "Enter a whole number from 1 to 600 seconds."
       : timeout > interval ? "Timeout cannot exceed the collection interval." : "",
+    inputs: csInputs().error || "",
     script: Object.values(value.commands).some(script => script.trim()) ? "" : "Add a script for at least one platform.",
   };
   Object.entries(errors).forEach(([field, message]) => {
@@ -591,6 +603,7 @@ function csValidate(focus = true) {
   });
   const first = Object.keys(errors).find(field => errors[field]);
   if (first && focus) {
+    document.getElementById(`cs-${first}`)?.closest("details")?.setAttribute("open", "");
     if (first === "script") csEditors[csActiveOS].focus();
     else document.getElementById(`cs-${first}`).focus();
   }
@@ -646,10 +659,11 @@ async function loadCustom() {
         if (!resp.ok) throw new Error(await resp.text());
         if (csEditingID === id) csReset();
         document.getElementById("cs-results-panel").hidden = true;
-        csSetStatus("Sensor deleted.");
+        showToast("Sensor deleted.", "ok");
         await loadCustom();
       } catch (error) {
-        csSetStatus(`Could not delete sensor: ${error.message}`, true);
+        // The editor and its status line are hidden while the list shows.
+        showToast(`Could not delete sensor: ${error.message.trim()}`, "error");
       } finally { csSetBusy(false); }
     }));
 }
@@ -810,7 +824,7 @@ function csOutputValue(){
  }]));
  // Empty platforms are intentionally absent, including parser configuration.
  for(const [os] of CS_OSES) if(!csEditors[os]?.getValue().trim()) delete platforms[os];
- return {fields,platforms,parameters:JSON.parse(document.getElementById('cs-inputs').value||'[]'),max_age_seconds:Number(document.getElementById('cs-max-age').value)};
+ return {fields,platforms,parameters:csInputs().list??csInputs().text,max_age_seconds:Number(document.getElementById('cs-max-age').value)};
 }
 function csLoadOutput(c){
  document.getElementById('cs-schema').replaceChildren();
@@ -857,10 +871,11 @@ function csInitOutput(){
   const box=document.getElementById('cs-preview');box.textContent='Testing…';
   const value=csFormValue();
   try{
+   if(endpoint && csInputs().error)throw new Error(csInputs().error);
    const p=value.platforms[csActiveOS];if(!p)throw new Error('Add a script to the active platform first.');
    const selected=document.getElementById('cs-test-agent');
    if(endpoint && (!selected.value||selected.selectedOptions[0].dataset.os!==csActiveOS))throw new Error('Select an online endpoint matching the active platform.');
-   const body=endpoint?{agent_id:selected.value,sensor:{name:value.name,commands:value.commands,platforms:value.platforms,fields:value.fields,timeout_seconds:Number(value.timeout)}}:{raw:document.getElementById('cs-sample').value,output:p.output,fields:value.fields};
+   const body=endpoint?{agent_id:selected.value,sensor:{name:value.name,commands:value.commands,platforms:value.platforms,fields:value.fields,parameters:value.parameters,timeout_seconds:Number(value.timeout)}}:{raw:document.getElementById('cs-sample').value,output:p.output,fields:value.fields};
    const resp=await fetch(`/api/sensors/custom/${endpoint?'test':'parse'}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
    if(!resp.ok)throw new Error(await resp.text());const data=await resp.json();const result=data.result||data;
    box.innerHTML=(result.error?`<p class="cs-field-error">${escapeHtml(result.error)}</p>`:'')+csRowsTable(result.rows||[]);

@@ -690,8 +690,8 @@ var routeDocs = map[string]routeDoc{
 
 	// oidc-providers
 	"GET /api/admin/oidc-providers":               {Resp: listOIDCProvidersResponse{}, Errors: []int{500}},
-	"POST /api/admin/oidc-providers":              {Required: []string{"id"}, Body: upsertOIDCProviderRequest{}, Resp: oidcProviderView{}, Errors: []int{400, 403, 500, 503}},
-	"PUT /api/admin/oidc-providers/{id}":          {Body: upsertOIDCProviderRequest{}, Resp: oidcProviderView{}, Errors: []int{400, 403, 500, 503}},
+	"POST /api/admin/oidc-providers":              {Required: []string{"id"}, Body: upsertOIDCProviderRequest{}, Resp: oidcProviderView{}, Errors: []int{400, 403, 409, 500, 503}},
+	"PUT /api/admin/oidc-providers/{id}":          {Body: upsertOIDCProviderRequest{}, Resp: oidcProviderView{}, Errors: []int{400, 403, 409, 500, 503}},
 	"DELETE /api/admin/oidc-providers/{id}":       {Status: 204, Errors: []int{403, 500, 503}},
 	"POST /api/admin/oidc-providers/{id}/enabled": {Body: setOIDCProviderEnabledRequest{}, Status: 204, Errors: []int{400, 403, 500, 503}},
 
@@ -931,9 +931,9 @@ var routeDocs = map[string]routeDoc{
 	// tokens
 	"GET /api/admin/tokens":              {Resp: listAPITokensResponse{}, Errors: []int{500}},
 	"POST /api/admin/tokens":             {Body: createAPITokenRequest{}, Resp: createAPITokenResponse{}, Errors: []int{400, 403, 500, 503}},
-	"DELETE /api/admin/tokens/{id}":      {Status: 204, Errors: []int{500, 503}},
+	"DELETE /api/admin/tokens/{id}":      {Status: 204, Errors: []int{404, 500, 503}},
 	"PUT /api/admin/tokens/{id}":         {Body: updateAPITokenRequest{}, Resp: store.APIToken{}, Errors: []int{400, 403, 404, 409, 500, 503}},
-	"POST /api/admin/tokens/{id}/revoke": {NoBody: true, Status: 204, Errors: []int{500, 503}},
+	"POST /api/admin/tokens/{id}/revoke": {NoBody: true, Status: 204, Errors: []int{404, 500, 503}},
 
 	// triage
 	"GET /api/triage/items": {Query: []queryParam{

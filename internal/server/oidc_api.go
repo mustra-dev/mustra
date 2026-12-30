@@ -231,6 +231,12 @@ func (s *Server) handleUpsertOIDCProvider(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if cur != nil && r.PathValue("id") == "" {
+		// Adding one with an ID in use would repoint the sign-in that is
+		// there, and keep its client secret, without a word.
+		http.Error(w, "an identity provider with the ID "+req.ID+" already exists ("+cur.Label+"): edit that one, or choose another ID", http.StatusConflict)
+		return
+	}
 	if cur != nil {
 		enabled, order = cur.Enabled, cur.SortOrder
 	}

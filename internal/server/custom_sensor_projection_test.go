@@ -32,6 +32,18 @@ func TestCustomResultStates(t *testing.T) {
 		t.Fatal("old revision used", state)
 	}
 }
+
+// customSensorsFor sends a sensor with inputs to agents of version 3 and
+// newer only, so an older one never reports and must not look silent.
+func TestCustomSensorWithInputsNeedsANewerAgent(t *testing.T) {
+	def := store.CustomSensor{ID: "csn-test", Enabled: true, Commands: map[string]string{"linux": "echo hi"},
+		Parameters: []proto.DeployParameter{{Name: "path", Type: "text", Default: "/"}}}
+	for version, want := range map[int]string{0: "unsupported", 1: "unsupported", 2: "unsupported", 3: "never_reported"} {
+		if _, state := customStatus(def, "linux", nil, version, time.Now()); state != want {
+			t.Errorf("version %d: %s, want %s", version, state, want)
+		}
+	}
+}
 func TestRecordViewPreservesRelationships(t *testing.T) {
 	d := groups.Device{AgentID: "a", Sensors: map[string][]map[string]any{"custom_csn-test": {{"name": "a", "running": false}, {"name": "b", "running": true}}}}
 	req := questionRequest{Get: []string{"custom_csn-test.name", "custom_csn-test.running"}, RecordSensor: "custom_csn-test"}

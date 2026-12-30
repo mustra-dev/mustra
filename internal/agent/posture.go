@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -54,4 +56,29 @@ func shadowState(value int, source string, firewallRule, service, firewallActive
 // state number.
 func macFirewallOn(out string) bool {
 	return strings.Contains(out, "enabled") || strings.Contains(out, "all non-essential incoming")
+}
+
+var fileVaultPercent = regexp.MustCompile(`Percent completed = (\d{1,3})`)
+
+// fileVaultVolume reads fdesetup status. FileVault "is On" from the moment
+// it is switched on, while the disk is still being encrypted; a second line
+// then says how far it got. Percent is the share of the disk that is
+// encrypted, as BitLocker reports it, so it falls while decrypting.
+func fileVaultVolume(out string) proto.VolumeEncryption {
+	v := proto.VolumeEncryption{Mount: "/", Type: "os", Method: "FileVault", Status: "FullyDecrypted",
+		ProtectionOn: strings.Contains(out, "FileVault is On")}
+	done := 0
+	if m := fileVaultPercent.FindStringSubmatch(out); m != nil {
+		done, _ = strconv.Atoi(m[1])
+		done = min(done, 100)
+	}
+	switch {
+	case strings.Contains(out, "Encryption in progress"):
+		v.Status, v.Percent = "EncryptionInProgress", done
+	case strings.Contains(out, "Decryption in progress"):
+		v.Status, v.Percent = "DecryptionInProgress", 100-done
+	case v.ProtectionOn:
+		v.Status, v.Percent = "FullyEncrypted", 100
+	}
+	return v
 }

@@ -803,6 +803,12 @@ var typeDocs = map[string]typeDoc{
 			"SuppressionID": "Suppressed is set when a suppression covers this anomaly; SuppressionID names it.",
 		},
 	},
+	"github.com/mustra-dev/mustra/internal/server.apiTokenRow": {
+		Doc: "apiTokenRow is an API token as the list shows it.",
+		Fields: map[string]string{
+			"RefusedBecause": "RefusedBecause says why the token is refused although it is neither revoked nor expired itself: a token that made it is no longer live, or the account behind it is gone or deactivated. Absent otherwise.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.applyClientProfilesResponse": {
 		Doc: "applyClientProfilesResponse is what POST /api/clients/profiles/apply answers.",
 	},
@@ -1868,6 +1874,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listApprovalRequestsResponse": {
 		Doc: "listApprovalRequestsResponse is what GET /api/approvals answers.",
+		Fields: map[string]string{
+			"Pending": "Pending counts every request waiting, whatever state was asked for.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listAssetAttributesResponse": {
 		Doc: "listAssetAttributesResponse is what GET /api/asset-attributes answers.",
@@ -1970,6 +1979,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listJumpGrantsResponse": {
 		Doc: "listJumpGrantsResponse is what GET /api/jump/grants answers.",
+		Fields: map[string]string{
+			"Open":    "Pending counts the requests waiting, and Open the approved ones whose time has not run out, whatever state was asked for.",
+			"Pending": "Pending counts the requests waiting, and Open the approved ones whose time has not run out, whatever state was asked for.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listJumpPoliciesResponse": {
 		Doc: "listJumpPoliciesResponse is what GET /api/jump/policies answers.",
@@ -2852,8 +2865,10 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.provisioningMachineRow": {
 		Doc: "provisioningMachineRow is a machine as the console lists it.",
 		Fields: map[string]string{
-			"Armed":    "Armed is install_next_boot that has not expired.",
-			"Hostname": "Hostname is the endpoint the machine was reimaged from, if any.",
+			"Armed":              "Armed is install_next_boot that has not expired.",
+			"Hostname":           "Hostname is the endpoint the machine was reimaged from, if any.",
+			"ReportedBy":         "ReportedBy is the managed endpoint that reports this MAC address now, and ReportedByHostname its name. While there is one, the machine cannot be armed here: it has to be reimaged.",
+			"ReportedByHostname": "ReportedBy is the managed endpoint that reports this MAC address now, and ReportedByHostname its name. While there is one, the machine cannot be armed here: it has to be reimaged.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.provisioningSettingsResponse": {

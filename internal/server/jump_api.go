@@ -258,7 +258,10 @@ type listJumpGrantsResponse struct {
 	CanApprove bool              `json:"can_approve"`
 	Grants     []store.JumpGrant `json:"grants"`
 	Me         string            `json:"me"`
-	Pending    int               `json:"pending"`
+	// Pending counts the requests waiting, and Open the approved ones whose
+	// time has not run out, whatever state was asked for.
+	Pending int `json:"pending"`
+	Open    int `json:"open"`
 }
 
 func (s *Server) handleListJumpGrants(w http.ResponseWriter, r *http.Request) {
@@ -269,13 +272,12 @@ func (s *Server) handleListJumpGrants(w http.ResponseWriter, r *http.Request) {
 	}
 	u := auth.CurrentUser(r.Context())
 	can, _ := s.auth.HasPermission(r.Context(), u, auth.PermJumpApprove)
-	pending := 0
-	for _, g := range list {
-		if g.State == "pending" {
-			pending++
-		}
+	pending, open, err := s.store.CountJumpGrants(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-	writeJSONResponse(w, listJumpGrantsResponse{Grants: list, Pending: pending, CanApprove: can, Me: u.Username})
+	writeJSONResponse(w, listJumpGrantsResponse{Grants: list, Pending: pending, Open: open, CanApprove: can, Me: u.Username})
 }
 
 // decideJumpGrantRequest is the body of POST /api/jump/grants/{id}/decide.

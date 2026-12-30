@@ -385,10 +385,11 @@ func (s *Server) handleDeleteApprovalPolicy(w http.ResponseWriter, r *http.Reque
 
 // listApprovalRequestsResponse is what GET /api/approvals answers.
 type listApprovalRequestsResponse struct {
-	CanDecide bool                    `json:"can_decide"`
-	Me        string                  `json:"me"`
-	Pending   int                     `json:"pending"`
-	Requests  []store.ApprovalRequest `json:"requests"`
+	CanDecide bool   `json:"can_decide"`
+	Me        string `json:"me"`
+	// Pending counts every request waiting, whatever state was asked for.
+	Pending  int                     `json:"pending"`
+	Requests []store.ApprovalRequest `json:"requests"`
 }
 
 func (s *Server) handleListApprovalRequests(w http.ResponseWriter, r *http.Request) {
@@ -398,11 +399,10 @@ func (s *Server) handleListApprovalRequests(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	can, _ := s.auth.HasPermission(r.Context(), auth.CurrentUser(r.Context()), auth.PermApprovalsDecide)
-	pending := 0
-	for _, a := range list {
-		if a.State == "pending" {
-			pending++
-		}
+	pending, err := s.store.CountPendingApprovals(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	writeJSONResponse(w, listApprovalRequestsResponse{Requests: list, Pending: pending, CanDecide: can,
 		Me: auth.CurrentUser(r.Context()).Username})

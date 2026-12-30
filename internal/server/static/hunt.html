@@ -745,8 +745,8 @@ function renderIOCs() {
     b.addEventListener("click", () => editIOC(b.dataset.iocEdit)));
   body.querySelectorAll("[data-ioc-del]").forEach(b => b.addEventListener("click", async () => {
     if (!confirm("Delete this indicator? Its findings go with it.")) return;
-    await fetch(`/api/hunt/iocs/${encodeURIComponent(b.dataset.iocDel)}`, { method: "DELETE" });
-    resetIOC();
+    const ok = await sendChange(`/api/hunt/iocs/${encodeURIComponent(b.dataset.iocDel)}`, "DELETE");
+    if (ok && editingIOC === b.dataset.iocDel) resetIOC(); // another one's edit stays
     load();
   }));
 }
@@ -778,10 +778,7 @@ function renderFindings() {
         </td>
       </tr>`).join("");
   body.querySelectorAll("[data-ack]").forEach(b => b.addEventListener("click", async () => {
-    await fetch(`/api/hunt/findings/${encodeURIComponent(b.dataset.ack)}/ack`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ acknowledged: b.dataset.ackval === "true" }),
-    });
+    await sendChange(`/api/hunt/findings/${encodeURIComponent(b.dataset.ack)}/ack`, "POST", { acknowledged: b.dataset.ackval === "true" });
     load();
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "hunt-findings" });
@@ -931,13 +928,13 @@ async function loadSignals() {
   body.querySelectorAll("[data-sig-edit]").forEach(b => b.addEventListener("click", () => editSignal(signalsList.find(x => x.id === b.dataset.sigEdit))));
   body.querySelectorAll("[data-sig-toggle]").forEach(b => b.addEventListener("click", async () => {
     const sg = signalsList.find(x => x.id === b.dataset.sigToggle);
-    await fetch(`/api/hunt/signals/${encodeURIComponent(sg.id)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...sg, enabled: !sg.enabled }) });
+    await sendChange(`/api/hunt/signals/${encodeURIComponent(sg.id)}`, "PUT", { ...sg, enabled: !sg.enabled });
     loadSignals();
   }));
   body.querySelectorAll("[data-sig-del]").forEach(b => b.addEventListener("click", async () => {
     const sg = signalsList.find(x => x.id === b.dataset.sigDel);
     if (!confirm(`Delete the signal "${sg.name}" and its findings?`)) return;
-    await fetch(`/api/hunt/signals/${encodeURIComponent(sg.id)}`, { method: "DELETE" });
+    await sendChange(`/api/hunt/signals/${encodeURIComponent(sg.id)}`, "DELETE");
     loadSignals(); loadSignalFindings();
   }));
 }
@@ -1005,7 +1002,7 @@ function renderSignalFindings() {
       ${isolateCell(f.agent_id, f.hostname, `Signal "${f.signal_name || f.signal_id}" fired: ${f.summary}`.slice(0, 900))}</td>
   </tr>`).join("");
   body.querySelectorAll("[data-sigf-ack]").forEach(b => b.addEventListener("click", async () => {
-    await fetch(`/api/hunt/signal-findings/${encodeURIComponent(b.dataset.sigfAck)}/ack`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acknowledged: b.dataset.val === "true" }) });
+    await sendChange(`/api/hunt/signal-findings/${encodeURIComponent(b.dataset.sigfAck)}/ack`, "POST", { acknowledged: b.dataset.val === "true" });
     loadSignalFindings();
   }));
 }
@@ -1356,7 +1353,7 @@ function renderRules() {
   body.querySelectorAll("[data-rule-del]").forEach(b => b.addEventListener("click", async () => {
     const r = rulesList.find(x => x.id === b.dataset.ruleDel);
     if (!confirm(`Delete the rule "${r.name}" and its findings?`)) return;
-    await fetch(`/api/hunt/rules/${encodeURIComponent(r.id)}`, { method: "DELETE" });
+    await sendChange(`/api/hunt/rules/${encodeURIComponent(r.id)}`, "DELETE");
     if (editingRule && editingRule.id === r.id) editRule(null);
     loadRules(); loadRuleFindings();
   }));

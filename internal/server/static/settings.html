@@ -1255,15 +1255,13 @@ function renderIdps(providers) {
   `).join("");
 
   body.querySelectorAll(".idp-enabled").forEach(el => el.addEventListener("change", async () => {
-    await fetch(`/api/admin/oidc-providers/${el.dataset.id}/enabled`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: el.checked }),
-    });
+    await sendChange(`/api/admin/oidc-providers/${el.dataset.id}/enabled`, "POST", { enabled: el.checked });
     loadIdps();
     loadSettings();
   }));
   body.querySelectorAll("[data-delete-idp]").forEach(btn => btn.addEventListener("click", async () => {
     if (!confirm("Delete this identity provider? Anyone who signs in through it will lose that option — their accounts stay.")) return;
-    await fetch(`/api/admin/oidc-providers/${btn.dataset.deleteIdp}`, { method: "DELETE" });
+    await sendChange(`/api/admin/oidc-providers/${btn.dataset.deleteIdp}`, "DELETE");
     loadIdps();
     loadSettings();
   }));
@@ -1324,8 +1322,10 @@ document.getElementById("idp-save").addEventListener("click", async () => {
     redirect_url: document.getElementById("idp-redirect").value.trim(),
   };
   status.textContent = "saving…";
-  const resp = await fetch("/api/admin/oidc-providers", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  // The ID is fixed while editing. Adding one never replaces another.
+  const editing = document.getElementById("idp-id").readOnly;
+  const resp = await fetch("/api/admin/oidc-providers" + (editing ? "/" + encodeURIComponent(body.id) : ""), {
+    method: editing ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   if (!resp.ok) { status.innerHTML = `<span class="u-c-off">failed: ${escapeHtml(await resp.text())}</span>`; return; }
   resetIdpForm(); // clears the status too
@@ -1361,7 +1361,7 @@ function renderTokens(tokens) {
   }
   body.innerHTML = tokens.map(t => {
     const expired = t.expires_at && new Date(t.expires_at) < new Date();
-    const state = t.revoked ? "revoked" : (expired ? "expired" : "active");
+    const state = t.revoked ? "revoked" : expired ? "expired" : t.refused_because ? "not working" : "active";
     const cls = state === "active" ? "on" : "off";
     return `
       <tr>
@@ -1371,7 +1371,7 @@ function renderTokens(tokens) {
         <td data-sort="${escapeHtml(t.created_at)}">${fmtAgo(t.created_at)}<div class="u-fs-meta u-c-text-muted">${escapeHtml(t.created_by || "")}</div></td>
         <td data-sort="${escapeHtml(t.last_used_at || "")}">${t.last_used_at ? fmtAgo(t.last_used_at) : "never"}</td>
         <td>${escapeHtml(t.expires_at ? fmtDate(t.expires_at) : "never")}</td>
-        <td><span class="badge-flag ${cls}">${state}</span></td>
+        <td><span class="badge-flag ${cls}">${state}</span>${t.refused_because ? `<div class="u-fs-meta u-c-text-muted u-ws-normal">${escapeHtml(t.refused_because)}</div>` : ""}</td>
         <td class="inline-actions">
           ${t.revoked ? "" : `<button class="tiny" data-edit-token="${escapeHtml(t.id)}">edit</button><button class="tiny" data-revoke-token="${escapeHtml(t.id)}">revoke</button>`}
           <button class="tiny danger" data-delete-token="${escapeHtml(t.id)}">delete</button>
@@ -1385,12 +1385,12 @@ function renderTokens(tokens) {
   }));
   body.querySelectorAll("[data-revoke-token]").forEach(btn => btn.addEventListener("click", async () => {
     if (!confirm("Revoke this token? Anything using it stops working immediately.")) return;
-    await fetch(`/api/admin/tokens/${btn.dataset.revokeToken}/revoke`, { method: "POST" });
+    await sendChange(`/api/admin/tokens/${btn.dataset.revokeToken}/revoke`, "POST");
     loadTokens();
   }));
   body.querySelectorAll("[data-delete-token]").forEach(btn => btn.addEventListener("click", async () => {
     if (!confirm("Delete this token's record entirely? Revoking instead keeps the audit trail of what it did.")) return;
-    await fetch(`/api/admin/tokens/${btn.dataset.deleteToken}`, { method: "DELETE" });
+    await sendChange(`/api/admin/tokens/${btn.dataset.deleteToken}`, "DELETE");
     loadTokens();
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "api-tokens" });
@@ -2807,22 +2807,22 @@ ${u.mfa_enabled ? `<button class="tiny" data-reset-mfa="${escapeHtml(u.id)}" tit
 
   body.querySelectorAll('[data-role="admin-toggle"]').forEach(el => el.addEventListener("click", async () => {
     const u = users.find(x => x.id === el.dataset.id);
-    await fetch(`/api/admin/users/${el.dataset.id}/admin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is_admin: !u.is_admin }) });
+    await sendChange(`/api/admin/users/${el.dataset.id}/admin`, "POST", { is_admin: !u.is_admin });
     loadAll();
   }));
   body.querySelectorAll('[data-role="active-toggle"]').forEach(el => el.addEventListener("click", async () => {
     const u = users.find(x => x.id === el.dataset.id);
-    await fetch(`/api/admin/users/${el.dataset.id}/active`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active: !u.active }) });
+    await sendChange(`/api/admin/users/${el.dataset.id}/active`, "POST", { active: !u.active });
     loadAll();
   }));
   body.querySelectorAll(".remove-user-role").forEach(btn => btn.addEventListener("click", async () => {
-    await fetch(`/api/admin/users/${btn.dataset.user}/roles/${btn.dataset.role}`, { method: "DELETE" });
+    await sendChange(`/api/admin/users/${btn.dataset.user}/roles/${btn.dataset.role}`, "DELETE");
     loadAll();
   }));
   body.querySelectorAll("[data-assign-user]").forEach(btn => btn.addEventListener("click", async () => {
     const select = btn.closest("tr").querySelector(".assign-role-select");
     if (!select || !select.value) return;
-    await fetch(`/api/admin/users/${btn.dataset.assignUser}/roles`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role_id: select.value }) });
+    await sendChange(`/api/admin/users/${btn.dataset.assignUser}/roles`, "POST", { role_id: select.value });
     loadAll();
   }));
   body.querySelectorAll("[data-reset-mfa]").forEach(btn => btn.addEventListener("click", async () => {
@@ -2834,7 +2834,7 @@ ${u.mfa_enabled ? `<button class="tiny" data-reset-mfa="${escapeHtml(u.id)}" tit
   }));
   body.querySelectorAll("[data-delete-user]").forEach(btn => btn.addEventListener("click", async () => {
     if (!confirm("Delete this user?")) return;
-    await fetch(`/api/admin/users/${btn.dataset.deleteUser}`, { method: "DELETE" });
+    await sendChange(`/api/admin/users/${btn.dataset.deleteUser}`, "DELETE");
     loadAll();
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "admin-users" });
@@ -2867,28 +2867,28 @@ function renderGroups() {
   `).join("");
 
   body.querySelectorAll(".remove-group-member").forEach(btn => btn.addEventListener("click", async () => {
-    await fetch(`/api/admin/groups/${btn.dataset.group}/members/${btn.dataset.user}`, { method: "DELETE" });
+    await sendChange(`/api/admin/groups/${btn.dataset.group}/members/${btn.dataset.user}`, "DELETE");
     loadAll();
   }));
   body.querySelectorAll(".remove-group-role").forEach(btn => btn.addEventListener("click", async () => {
-    await fetch(`/api/admin/groups/${btn.dataset.group}/roles/${btn.dataset.role}`, { method: "DELETE" });
+    await sendChange(`/api/admin/groups/${btn.dataset.group}/roles/${btn.dataset.role}`, "DELETE");
     loadAll();
   }));
   body.querySelectorAll("[data-add-member]").forEach(btn => btn.addEventListener("click", async () => {
     const select = btn.closest("tr").querySelector(".add-member-select");
     if (!select || !select.value) return;
-    await fetch(`/api/admin/groups/${btn.dataset.addMember}/members`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user_id: select.value }) });
+    await sendChange(`/api/admin/groups/${btn.dataset.addMember}/members`, "POST", { user_id: select.value });
     loadAll();
   }));
   body.querySelectorAll("[data-assign-grouprole]").forEach(btn => btn.addEventListener("click", async () => {
     const select = btn.closest("tr").querySelector(".assign-grouprole-select");
     if (!select || !select.value) return;
-    await fetch(`/api/admin/groups/${btn.dataset.assignGrouprole}/roles`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role_id: select.value }) });
+    await sendChange(`/api/admin/groups/${btn.dataset.assignGrouprole}/roles`, "POST", { role_id: select.value });
     loadAll();
   }));
   body.querySelectorAll("[data-delete-group]").forEach(btn => btn.addEventListener("click", async () => {
     if (!confirm("Delete this group?")) return;
-    await fetch(`/api/admin/groups/${btn.dataset.deleteGroup}`, { method: "DELETE" });
+    await sendChange(`/api/admin/groups/${btn.dataset.deleteGroup}`, "DELETE");
     loadAll();
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "admin-groups" });
@@ -2951,11 +2951,11 @@ function renderRoles() {
     btn.addEventListener("click", () => duplicateRole(btn.dataset.duplicateRole)));
 
   body.querySelectorAll(".remove-role-group").forEach(btn => btn.addEventListener("click", async () => {
-    await fetch(`/api/admin/groups/${btn.dataset.group}/roles/${btn.dataset.role}`, { method: "DELETE" });
+    await sendChange(`/api/admin/groups/${btn.dataset.group}/roles/${btn.dataset.role}`, "DELETE");
     loadAll();
   }));
   body.querySelectorAll(".remove-role-user").forEach(btn => btn.addEventListener("click", async () => {
-    await fetch(`/api/admin/users/${btn.dataset.user}/roles/${btn.dataset.role}`, { method: "DELETE" });
+    await sendChange(`/api/admin/users/${btn.dataset.user}/roles/${btn.dataset.role}`, "DELETE");
     loadAll();
   }));
 
@@ -2964,16 +2964,13 @@ function renderRoles() {
   body.querySelectorAll("[data-assign-role-group]").forEach(btn => btn.addEventListener("click", async () => {
     const sel = btn.closest(".inline-actions").querySelector(".assign-role-group-select");
     if (!sel.value) return;
-    await fetch(`/api/admin/groups/${sel.value}/roles`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role_id: btn.dataset.assignRoleGroup }),
-    });
+    await sendChange(`/api/admin/groups/${sel.value}/roles`, "POST", { role_id: btn.dataset.assignRoleGroup });
     loadAll();
   }));
 
   body.querySelectorAll("[data-delete-role]").forEach(btn => btn.addEventListener("click", async () => {
     if (!confirm("Delete this role? Any user/group holding it loses those permissions.")) return;
-    await fetch(`/api/admin/roles/${btn.dataset.deleteRole}`, { method: "DELETE" });
+    await sendChange(`/api/admin/roles/${btn.dataset.deleteRole}`, "DELETE");
     loadAll();
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "admin-roles" });
@@ -3175,7 +3172,7 @@ async function loadIntegrations() {
   body.querySelectorAll("[data-int-edit]").forEach(b => b.addEventListener("click", () => intOpen(integrations.find(i => i.id === b.dataset.intEdit))));
   body.querySelectorAll("[data-int-del]").forEach(b => b.addEventListener("click", async () => {
     if (!confirm("Delete this integration?")) return;
-    await fetch(`/api/admin/integrations/${encodeURIComponent(b.dataset.intDel)}`, { method: "DELETE" }); loadIntegrations();
+    await sendChange(`/api/admin/integrations/${encodeURIComponent(b.dataset.intDel)}`, "DELETE"); loadIntegrations();
   }));
 }
 function safeShort(s) { s = String(s || ""); return s.length > 60 ? s.slice(0, 60) + "…" : s; }
