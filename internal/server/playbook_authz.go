@@ -126,6 +126,7 @@ func (s *Server) playbookReachIDs(ctx context.Context, groupID, os string, group
 // only ever run by hand is checked when somebody runs it.
 func resolvePlaybookSave(s *Server, r *http.Request, body []byte) (endpointAction, error) {
 	var req struct {
+		ID           string `json:"id"`
 		GroupID      string `json:"group_id"`
 		OS           string `json:"os"`
 		ScheduleKind string `json:"schedule_kind"`
@@ -134,7 +135,7 @@ func resolvePlaybookSave(s *Server, r *http.Request, body []byte) (endpointActio
 		return endpointAction{}, httpError{http.StatusBadRequest, "invalid request body: " + err.Error()}
 	}
 	unattended := req.ScheduleKind != "" && req.ScheduleKind != "none"
-	if id := r.PathValue("id"); id != "" && !unattended {
+	if id := firstNonEmptyString(r.PathValue("id"), req.ID); id != "" && !unattended {
 		triggers, err := s.store.ListPlaybookTriggers(r.Context())
 		if err != nil {
 			return endpointAction{}, err

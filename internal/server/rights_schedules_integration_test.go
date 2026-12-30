@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
@@ -78,6 +79,9 @@ func TestPlaybookChangesNeedRightsOverWhatItRunsOn(t *testing.T) {
 	}
 
 	mineTrigger := trigger(own)
+	byTrigger := playbook(f.mineGroup, "")
+	trigger(byTrigger)
+	f.refused("widen my triggered playbook", "POST /api/playbooks", `{"id":"`+byTrigger+`",`+strings.Replace(body, f.mineGroup, f.bothGroup, 1)[1:])
 	f.allowed("edit my trigger", putTrigger, toOwn, "id", mineTrigger)
 	f.allowed("delete my trigger", delTrigger, "", "id", mineTrigger)
 	f.allowed("edit my playbook", put, body, "id", own)
