@@ -118,11 +118,13 @@ type ShellCommand struct {
 // RecordShellCommand writes the command before it runs. The output is
 // filled in afterwards by FinishShellCommand — so a command that never
 // returns still leaves a record of having been issued, which is precisely
-// the case worth being able to look up.
+// the case worth being able to look up. Until then it says so: an empty
+// output with exit 0 would read as a command that worked.
 func (s *Store) RecordShellCommand(ctx context.Context, sessionID, agentID, ranBy, command string) (int64, error) {
 	var id int64
 	err := s.pool.QueryRow(ctx, `
-INSERT INTO shell_commands (session_id, agent_id, ran_by, command) VALUES ($1,$2,$3,$4) RETURNING id`,
+INSERT INTO shell_commands (session_id, agent_id, ran_by, command, output, exit_code)
+VALUES ($1,$2,$3,$4,'no answer from the endpoint has been recorded',-1) RETURNING id`,
 		sessionID, agentID, ranBy, command).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("record shell command: %w", err)
@@ -132,7 +134,7 @@ INSERT INTO shell_commands (session_id, agent_id, ran_by, command) VALUES ($1,$2
 
 func (s *Store) FinishShellCommand(ctx context.Context, id int64, output string, exitCode int) error {
 	_, err := s.pool.Exec(ctx,
-		`UPDATE shell_commands SET output = $2, exit_code = $3 WHERE id = $1`, id, output, exitCode)
+		`UPDATE shell_commands SET output = $2, exit_code = $3 WHERE id = $1`, id, storableText(output), exitCode)
 	return err
 }
 
@@ -142,7 +144,7 @@ SELECT c.id, c.session_id, c.agent_id, coalesce(a.hostname,''), c.ran_by, c.comm
        c.output, c.exit_code, c.ran_at
 FROM shell_commands c LEFT JOIN agents a ON a.agent_id = c.agent_id
 WHERE ($1 = '' OR c.session_id = $1)
-ORDER BY c.ran_at DESC LIMIT $2`, sessionID, limit)
+ORDER BY c.ran_at DESC, c.id DESC LIMIT $2`, sessionID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list shell commands: %w", err)
 	}

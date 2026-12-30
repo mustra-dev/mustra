@@ -86,7 +86,7 @@
 
 <script src="/static/app.js"></script>
 <script>
-let session = null, history = [], histPos = -1;
+let session = null, history = [], histPos = -1, running = null;
 
 document.addEventListener("mustra:user", () => {
   renderPageHead("shell-page-head", "/shell", { title: "Live Shell" });
@@ -174,6 +174,7 @@ document.getElementById("open").addEventListener("click", async () => {
 // server checks ownership on each and audits the takeover each time.
 function attachSession(s, how) {
   session = s;
+  running = null;
   document.getElementById("term").innerHTML = "";
   const verb = how === "takeover" ? `taken over from ${escapeHtml(s.opened_by || "another user")}` : how === "resume" ? "resumed" : "";
   write(`session ${escapeHtml(session.session_id)} on ${escapeHtml(session.hostname)}${verb ? " " + verb : ""} — every command is logged`
@@ -225,17 +226,22 @@ async function loadOpenSessions() {
 
 document.getElementById("close").addEventListener("click", async () => {
   if (!session) return;
-  const resp = await fetch(`/api/shell/sessions/${encodeURIComponent(session.session_id)}${session.takeover ? "?takeover=1" : ""}`, { method: "DELETE" });
+  const mine = session;
+  const resp = await fetch(`/api/shell/sessions/${encodeURIComponent(mine.session_id)}${mine.takeover ? "?takeover=1" : ""}`, { method: "DELETE" });
+  if (session !== mine) { loadOpenSessions(); return; }
   if (!resp.ok) { write(escapeHtml(await resp.text()), "err"); return; }
-  write("session closed", "meta");
-  session = null;
+  write(running ? "session closed; what the running command prints is under Access → Sessions" : "session closed", "meta");
+  session = running = null;
   document.getElementById("sess-status").textContent = "";
   for (const id of ["cmd", "run", "close"]) document.getElementById(id).disabled = true;
   loadOpenSessions();
 });
 
+// One command at a time: the next one runs in the directory this one leaves.
+// An answer belongs to the session it was asked in, which may have been
+// closed or replaced by one on another endpoint since.
 async function run() {
-  if (!session) return;
+  if (!session || running) return;
   const input = document.getElementById("cmd");
   const command = input.value.trim();
   if (!command) return;
@@ -243,28 +249,34 @@ async function run() {
   histPos = -1;
   input.value = "";
 
-  write(`${escapeHtml(session.working_dir)} $ ${escapeHtml(command)}`, "cmd");
+  const mine = session, job = running = {};
+  const current = () => running === job;
+  write(`${escapeHtml(mine.working_dir)} $ ${escapeHtml(command)}`, "cmd");
   document.getElementById("run").disabled = true;
   try {
-    const resp = await fetch(`/api/shell/sessions/${encodeURIComponent(session.session_id)}/exec`, {
+    const resp = await fetch(`/api/shell/sessions/${encodeURIComponent(mine.session_id)}/exec`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(session.takeover ? { command, takeover: true } : { command }),
+      body: JSON.stringify(mine.takeover ? { command, takeover: true } : { command }),
     });
-    if (!resp.ok) { write(escapeHtml(await resp.text()), "err"); return; }
-    const r = await resp.json();
+    const failed = resp.ok ? "" : await resp.text(), r = resp.ok ? await resp.json() : null;
+    if (!current()) return;
+    if (!r) { write(escapeHtml(failed), "err"); return; }
     if (r.output) write(escapeHtml(r.output));
     if (r.truncated) write("… output truncated at 256 KB — redirect to a file for more", "meta");
     if (r.error) write(escapeHtml(r.error), "err");
     if (r.exit_code) write(`exit ${escapeHtml(r.exit_code)}`, "meta");
     if (r.working_dir) {
-      session.working_dir = r.working_dir;
+      mine.working_dir = r.working_dir;
       document.getElementById("cwd").textContent = r.working_dir + " $";
     }
   } catch (e) {
-    write(escapeHtml(String(e)), "err");
+    if (current()) write(escapeHtml(String(e)), "err");
   } finally {
-    document.getElementById("run").disabled = false;
-    document.getElementById("cmd").focus();
+    if (current()) {
+      running = null;
+      document.getElementById("run").disabled = false;
+      input.focus();
+    }
   }
 }
 
