@@ -52,7 +52,7 @@ func TestExportCursorBelongsToItsSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.DeleteExportConfig(context.Background(), c.ID) })
-	if err := s.SetExportCursor(ctx, c.ID, "2026-12-01T00:00:00Z", []string{"run-1"}, map[string]string{"run-1": "running"}); err != nil {
+	if err := s.SetExportCursor(ctx, c.ID, c.Source, "2026-12-01T00:00:00Z", []string{"run-1"}, map[string]string{"run-1": "running"}); err != nil {
 		t.Fatal(err)
 	}
 	c.Name = "b"

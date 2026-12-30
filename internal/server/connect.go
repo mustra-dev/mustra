@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -957,12 +958,19 @@ type runExportResponse struct {
 // the scheduler, so a scheduled export and a manual one take exactly the
 // same path — there is no second code path to drift.
 func (s *Server) handleRunExport(w http.ResponseWriter, r *http.Request) {
-	cfg, err := s.store.GetExportConfig(r.Context(), r.PathValue("id"))
-	if err != nil || cfg == nil {
-		http.Error(w, "no such export", http.StatusNotFound)
+	// It finishes and is recorded whether or not the browser waits: rows
+	// delivered but not recorded would all be sent again.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), cmdbRunLimit)
+	defer cancel()
+	rows, newCursor, err := s.runExportNow(ctx, r.PathValue("id"), false)
+	if errors.Is(err, errNoExport) {
+		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	rows, newCursor, err := s.executeExport(r.Context(), *cfg)
+	if errors.Is(err, errExportRunning) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -970,12 +978,46 @@ func (s *Server) handleRunExport(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, runExportResponse{Rows: rows, Cursor: newCursor})
 }
 
+var (
+	errNoExport      = errors.New("no such export")
+	errExportRunning = errors.New("that export is already running")
+	errExportNotDue  = errors.New("the export is no longer due")
+)
+
+// runExportNow runs an export as it is saved now: one listed a moment ago may
+// have been edited, paused, deleted or run since. One run at a time, because
+// two that start from the same cursor send the same rows.
+func (s *Server) runExportNow(ctx context.Context, id string, scheduled bool) (int, string, error) {
+	if !s.runs.claim("export:" + id) {
+		return 0, "", errExportRunning
+	}
+	defer s.runs.release("export:" + id)
+	if scheduled {
+		due, err := s.store.DueExports(ctx, id)
+		if err != nil {
+			return 0, "", err
+		}
+		if len(due) == 0 {
+			return 0, "", errExportNotDue
+		}
+		return s.executeExport(ctx, due[0])
+	}
+	cfg, err := s.store.GetExportConfig(ctx, id)
+	if err != nil {
+		return 0, "", err
+	}
+	if cfg == nil {
+		return 0, "", errNoExport
+	}
+	return s.executeExport(ctx, *cfg)
+}
+
 func (s *Server) saveExportCursor(ctx context.Context, cfg store.ExportConfig, c *exportCursor) {
 	cursor := c.String()
 	if cursor == "" {
 		return
 	}
-	if err := s.store.SetExportCursor(ctx, cfg.ID, cursor, c.seen(), c.open); err != nil {
+	if err := s.store.SetExportCursor(ctx, cfg.ID, cfg.Source, cursor, c.seen(), c.open); err != nil {
 		s.logger.Warn("save export cursor failed; the next run sends these rows again", "export", cfg.Name, "error", err)
 	}
 }
@@ -997,31 +1039,33 @@ func (s *Server) executeExport(ctx context.Context, cfg store.ExportConfig) (int
 		}
 		return taken, "", err
 	}
+	// What was sent is recorded even when ctx ended with the delivery.
+	record := context.WithoutCancel(ctx)
 	rows, cursor, err := s.runExport(ctx, cfg)
 	if err != nil {
-		_ = s.store.RecordExportRun(ctx, cfg.ID, 0, err.Error())
+		_ = s.store.RecordExportRun(record, cfg.ID, 0, err.Error())
 		return 0, "", err
 	}
 	if len(rows) == 0 {
 		// Nothing new is a successful run, not a failure — and sending an
 		// empty payload to a chat webhook every interval is how people
 		// come to hate a tool.
-		_ = s.store.RecordExportRun(ctx, cfg.ID, 0, "")
-		s.saveExportCursor(ctx, cfg, cursor)
+		_ = s.store.RecordExportRun(record, cfg.ID, 0, "")
+		s.saveExportCursor(record, cfg, cursor)
 		return 0, cursor.String(), nil
 	}
 
 	body, contentType, err := formatRows(cfg.Format, rows, cfg)
 	if err != nil {
-		_ = s.store.RecordExportRun(ctx, cfg.ID, 0, err.Error())
+		_ = s.store.RecordExportRun(record, cfg.ID, 0, err.Error())
 		return 0, "", err
 	}
 	if err := s.deliver(ctx, cfg, body, contentType); err != nil {
-		_ = s.store.RecordExportRun(ctx, cfg.ID, 0, err.Error())
+		_ = s.store.RecordExportRun(record, cfg.ID, 0, err.Error())
 		return 0, "", err
 	}
-	_ = s.store.RecordExportRun(ctx, cfg.ID, len(rows), "")
-	s.saveExportCursor(ctx, cfg, cursor)
+	_ = s.store.RecordExportRun(record, cfg.ID, len(rows), "")
+	s.saveExportCursor(record, cfg, cursor)
 	s.logger.Info("export delivered", "export", cfg.Name, "source", cfg.Source,
 		"destination", cfg.Destination, "rows", len(rows))
 	return len(rows), cursor.String(), nil
@@ -1039,7 +1083,7 @@ func (s *Server) exportSchedulerLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			due, err := s.store.DueExports(ctx)
+			due, err := s.store.DueExports(ctx, "")
 			if err != nil {
 				s.logger.Warn("listing due exports failed", "error", err)
 				continue
@@ -1049,7 +1093,8 @@ func (s *Server) exportSchedulerLoop(ctx context.Context) {
 				// endpoint, and a fleet-wide burst of webhook posts is a
 				// good way to get rate-limited by the thing you're
 				// reporting to.
-				if _, _, err := s.executeExport(ctx, cfg); err != nil {
+				_, _, err := s.runExportNow(ctx, cfg.ID, true)
+				if err != nil && !errors.Is(err, errExportNotDue) && !errors.Is(err, errExportRunning) {
 					s.logger.Warn("scheduled export failed", "export", cfg.Name, "error", err)
 				}
 			}

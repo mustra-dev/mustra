@@ -363,7 +363,7 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/connect/exports":          {Body: exportBody{}, Resp: exportView{}, Errors: []int{400, 404, 500}},
 	"PUT /api/connect/exports/{id}":      {Body: exportBody{}, Resp: exportView{}, Errors: []int{400, 404, 500}},
 	"DELETE /api/connect/exports/{id}":   {Status: 204, Errors: []int{500}},
-	"POST /api/connect/exports/{id}/run": {NoBody: true, Resp: runExportResponse{}, Errors: []int{404, 500}},
+	"POST /api/connect/exports/{id}/run": {NoBody: true, Resp: runExportResponse{}, Errors: []int{404, 409, 500}},
 
 	// content-sets
 	"GET /api/content-sets":         {Resp: listContentSetsResponse{}, Errors: []int{500}},
