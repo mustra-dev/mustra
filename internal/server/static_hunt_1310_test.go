@@ -44,7 +44,7 @@ done([year(fmtDay("2026-03-05")), year(fmtDay("2026-03-05T00:00:00Z")), fmtDay("
 func TestColumnFiltersOfACappedListSaySo(t *testing.T) {
 	runPageScript(t, `
 const row = text => ({ cells: [{ textContent: text }], style: {} }), rows = [row("web"), row("db")];
-const state = { filters: {} }, dataRows = () => rows, table = { dispatchEvent() {} }, cappedNote = { hidden: true };
+const state = { filters: {}, hidden: [] }, cellsOf = r => r.cells, dataRows = () => rows, table = { dispatchEvent() {} }, cappedNote = { hidden: true };
 let capped = false;
 `+staticPart(t, "app.js", "  function applyFilter()", "  // --- sort ---")+`
 const out = [], go = (c, f) => { capped = c; state.filters = f; applyFilter(); out.push(cappedNote.hidden); };

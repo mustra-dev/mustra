@@ -36,6 +36,7 @@ func TestTableSort(t *testing.T) {
 		script := `const cells = ` + string(in) + `;
 const order = [], state = { sortCol: 0, sortDir: 1 };
 const table = { tBodies: [{ appendChild: r => order.push(r.cells[0].textContent) }] };
+const cellsOf = row => row.cells;
 const dataRows = () => cells.map(textContent => ({ cells: [{ textContent, dataset: {} }] }));
 ` + src[from:to] + `
 applySort(); const up = order.splice(0); state.sortDir = -1; applySort();

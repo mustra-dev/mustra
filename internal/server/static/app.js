@@ -3536,6 +3536,16 @@ function initDataTable(table, opts) {
     return [...table.tBodies[0].rows].filter(r => r.cells.length >= colCount && !r.classList.contains("empty-row"));
   }
 
+  // A row's cells in the page's own column order, whatever order they are
+  // shown in: filters, sorting and hidden columns are kept by that number.
+  // Remembered on the first look, before the row is rearranged; a row whose
+  // cells the page has written anew is in the page's order again.
+  function cellsOf(row) {
+    const known = row._dtCells;
+    if (!known || known.length !== row.cells.length || known.some(td => td.parentNode !== row)) row._dtCells = [...row.cells];
+    return row._dtCells;
+  }
+
   // --- filter row ---
   const filterRow = document.createElement("tr");
   filterRow.className = "dt-filter-row";
@@ -3566,10 +3576,13 @@ function initDataTable(table, opts) {
   }
 
   function applyFilter() {
-    const active = Object.entries(state.filters);
+    // Not those of a hidden column: nothing on the page would say why rows
+    // are missing, nor let anybody clear it.
+    const active = Object.entries(state.filters).filter(([idx]) => !state.hidden.includes(+idx));
     dataRows().forEach(row => {
+      const cells = cellsOf(row);
       const match = active.every(([idx, needle]) => {
-        const td = row.cells[+idx];
+        const td = cells[+idx];
         const hay = (td ? td.textContent : "").toLowerCase();
         return hay.includes(needle.toLowerCase());
       });
@@ -3594,7 +3607,7 @@ function initDataTable(table, opts) {
   const parts = new Intl.Collator(undefined, { numeric: true });
 
   function sortText(row, colIdx) {
-    const td = row.cells[colIdx];
+    const td = cellsOf(row)[colIdx];
     if (!td) return "";
     return (td.dataset.sort !== undefined ? td.dataset.sort : td.textContent).trim();
   }
@@ -3654,8 +3667,8 @@ function initDataTable(table, opts) {
       th._dtFilterCell.style.display = hidden ? "none" : "";
     });
     dataRows().forEach(row => {
-      const cells = [...row.cells];
-      state.order.forEach(origIdx => row.appendChild(cells[origIdx]));
+      const cells = cellsOf(row);
+      state.order.forEach((origIdx, pos) => { if (row.cells[pos] !== cells[origIdx]) row.insertBefore(cells[origIdx], row.cells[pos] || null); });
       cells.forEach((td, idx) => { td.style.display = state.hidden.includes(idx) ? "none" : ""; });
     });
   }
