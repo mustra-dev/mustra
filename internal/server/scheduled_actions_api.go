@@ -712,10 +712,15 @@ func (s *Server) runDueScheduledActions(ctx context.Context) {
 
 		runID, targets, ferr := s.fireScheduledAction(ctx, act, "schedule: "+act.Name)
 		if ferr != nil {
-			// A schedule that matched nothing is normal and quiet; anything
-			// else is worth telling somebody, since nobody is watching.
+			// A repeating schedule that matched nothing is normal and quiet;
+			// anything else is worth telling somebody, since nobody is watching.
 			if ferr == errNoTargets {
 				s.logger.Info("scheduled action matched no endpoints", "schedule", act.Name)
+				if act.Kind == "once" {
+					// It has no next time to reach them, and is off now.
+					s.notify(ctx, "warning", "Schedule", "Scheduled action reached no endpoint: "+act.Name,
+						"None of its endpoints was online, within its author's reach and in need of it. It runs once; give it a new time to try again.", "/software#schedules")
+				}
 				continue
 			}
 			s.logger.Error("scheduled action failed to fire", "schedule", act.Name, "error", ferr)

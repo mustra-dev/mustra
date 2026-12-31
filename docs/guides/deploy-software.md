@@ -92,6 +92,8 @@ Choose **Once**, **Daily** or **Weekly** under **When** in the deploy dialog, or
 
 Choose a **Rollout plan** to send each run out ring by ring, as above. A run that comes due while the last rollout is still running or halted, or after the plan was deleted, is skipped and you are notified; it never goes to everything at once instead. Resume or abort the halted rollout, or choose another plan, and the next run goes ahead.
 
+A **Once** schedule that reaches no endpoint raises a notification, since it does not try again by itself: give it a new time.
+
 A schedule runs with the rights of whoever saved it last.
 
 ## Maintenance windows and templates
