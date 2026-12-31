@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -38,6 +39,12 @@ func TestSafeArtifactName(t *testing.T) {
 	for in, want := range map[string]string{"..": "evidence.bin", "": "evidence.bin", `a/b\c:d`: "a_b_c_d", "ok.core": "ok.core"} {
 		if got := safeArtifactName(in); got != want {
 			t.Errorf("safeArtifactName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for pad := range 4 {
+		in := strings.Repeat("x", pad) + strings.Repeat("報告", 40)
+		if got := safeArtifactName(in); !utf8.ValidString(got) || !strings.HasPrefix(in, got) || len(got) > 120 || len(got) < 118 {
+			t.Errorf("cut to %q (%d bytes)", got, len(got))
 		}
 	}
 }

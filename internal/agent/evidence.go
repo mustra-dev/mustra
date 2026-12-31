@@ -799,7 +799,7 @@ func safeArtifactName(n string) string {
 		return "evidence.bin"
 	}
 	if len(n) > 120 {
-		n = n[:120]
+		n = string(dropPartialRune([]byte(n[:120])))
 	}
 	return n
 }

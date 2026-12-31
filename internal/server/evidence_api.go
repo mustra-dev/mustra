@@ -826,10 +826,7 @@ func sanitizeEvidenceName(n string) string {
 	if n == "" || n == "." || n == ".." || n == "/" {
 		return "evidence.bin"
 	}
-	if len(n) > 150 {
-		n = n[:150]
-	}
-	return n
+	return strings.ToValidUTF8(n[:min(len(n), 150)], "")
 }
 
 // evidenceActionResult closes an item from the agent's durable outcome:
