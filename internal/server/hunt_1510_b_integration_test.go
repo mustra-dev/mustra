@@ -327,3 +327,17 @@ func TestMissingGoBuildsAreMadeAgain(t *testing.T) {
 		t.Errorf("built again though it was there: %v", asked)
 	}
 }
+
+// Settings that could not be read were answered as the defaults, and a
+// backup taken then kept seven for an operator who keeps thirty.
+func TestBackupSettingsThatCannotBeReadAreNotTheDefaults(t *testing.T) {
+	t.Setenv("MUSTRA_BACKUP_DIR", t.TempDir())
+	f := newLeftOutFixture(t)
+	f.away("settings")
+	if rec := f.call(f.root, "GET", "/api/backups", ""); rec.Code != http.StatusInternalServerError {
+		t.Errorf("the page shows a schedule nobody chose: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.call(f.root, "PUT", "/api/backups/settings", `{"hour_utc":4}`); rec.Code != http.StatusInternalServerError {
+		t.Errorf("saved over settings it could not read: %d %s", rec.Code, rec.Body)
+	}
+}

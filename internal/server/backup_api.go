@@ -49,7 +49,11 @@ func (s *Server) handleListBackups(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	cfg := s.backupSettings(r.Context())
+	cfg, err := s.backupSettings(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	// What a backup does not carry matters as much as what it does, and the
 	// console is the only place an operator will read it.
 	conf := currentConfigStatus()
@@ -112,7 +116,11 @@ func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 		Action: "backup.create", Actor: u.Username, Target: rec.ID, Severity: "notice",
 		Detail: map[string]any{"bytes": rec.Bytes, "package_files": rec.IncludesPackageFiles, "evidence_files": rec.EvidenceFiles},
 	})
-	s.pruneBackups(s.backupSettings(ctx).Keep)
+	if cfg, err := s.backupSettings(ctx); err != nil {
+		s.logger.Warn("old backups were not pruned", "error", err)
+	} else {
+		s.pruneBackups(cfg.Keep)
+	}
 	writeJSONResponse(w, rec)
 }
 
@@ -194,7 +202,12 @@ func (s *Server) handleUpdateBackupSettings(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "keep between 1 and 365 backups", http.StatusBadRequest)
 		return
 	}
-	if body.IncludeEvidence && !s.backupSettings(r.Context()).IncludeEvidence &&
+	stored, err := s.backupSettings(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if body.IncludeEvidence && !stored.IncludeEvidence &&
 		!s.requireAdminOr(w, r, auth.PermThreatsCollect, "put collected evidence in backups") {
 		return
 	}

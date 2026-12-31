@@ -146,12 +146,10 @@ func leftOutRoutes() map[string]leftOutFields {
 		"PUT /api/ai/connections/{id}": {stored: storedBy((*store.Store).GetAIConnection),
 			tied: map[string][]string{"provider": {"base_url", "region", "project", "server_identity"}, "api_key": {"server_identity"}}},
 
-		"PUT /api/evidence/settings": {stored: storedSetting((*Server).readEvidenceSettings)},
-		"PUT /api/telemetry":         {stored: storedSetting((*Server).readTelemetrySettings), sections: true},
-		"PUT /api/deploy/settings":   {stored: storedSetting((*Server).deploySettings), sections: true},
-		"PUT /api/backups/settings": {stored: storedSetting(func(s *Server, ctx context.Context) (BackupSettings, error) {
-			return s.backupSettings(ctx), nil
-		})},
+		"PUT /api/evidence/settings":     {stored: storedSetting((*Server).readEvidenceSettings)},
+		"PUT /api/telemetry":             {stored: storedSetting((*Server).readTelemetrySettings), sections: true},
+		"PUT /api/deploy/settings":       {stored: storedSetting((*Server).deploySettings), sections: true},
+		"PUT /api/backups/settings":      {stored: storedSetting((*Server).backupSettings)},
 		"PUT /api/provisioning/settings": {stored: storedSetting((*Server).provisioningConfig)},
 		"PUT /api/selfservice/branding": {stored: storedSetting(func(s *Server, ctx context.Context) (proto.SelfServiceBranding, error) {
 			b, _ := s.loadSelfServiceBranding(ctx)
