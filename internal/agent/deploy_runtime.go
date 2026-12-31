@@ -540,8 +540,9 @@ func (r *deployRunner) command(ctx context.Context, p proto.DeployPackagePlan, a
 	}
 	cctx, cancel := context.WithTimeout(ctx, time.Duration(budget)*time.Second)
 	defer cancel()
+	ended := false
 	defer func() {
-		if cctx.Err() != nil {
+		if !ended && cctx.Err() != nil {
 			err = fmt.Errorf("execution phase: %w", cctx.Err())
 		}
 	}()
@@ -588,7 +589,9 @@ func (r *deployRunner) command(ctx context.Context, p proto.DeployPackagePlan, a
 	for name, value := range p.Parameters {
 		cmd.Env = append(cmd.Env, "MUSTRA_PARAM_"+name+"="+value)
 	}
-	after, cleanup, e := configureSensorProcess(cmd)
+	// Not configureSensorProcess, which ends everything the script started when
+	// the script ends: an installer leaves its program running.
+	after, cleanup, e := configureSoftwareProcess(cmd)
 	if e != nil {
 		return -1, e
 	}
@@ -618,14 +621,18 @@ func (r *deployRunner) command(ctx context.Context, p proto.DeployPackagePlan, a
 		cmd.Wait()
 		return -1, e
 	}
-	e = cmd.Wait()
+	e = ignoreLeftBehind(cmd, cmd.Wait())
+	// Read now: writing the output below may take past the deadline, and that
+	// is not the script's time.
+	ended = true
+	stopped := cctx.Err()
 	stdout.flush()
 	stderr.flush()
 	q.close()
 	code = cmd.ProcessState.ExitCode()
 	r.writeEvent(p.PackageID, step.ID, "execution_result", "running", fmt.Sprintf("Command exited with code %d", code), &code)
-	if cctx.Err() != nil {
-		return code, fmt.Errorf("execution phase: %w", cctx.Err())
+	if e != nil && stopped != nil {
+		return code, fmt.Errorf("execution phase: %w", stopped)
 	}
 	if e != nil {
 		var exit *exec.ExitError
