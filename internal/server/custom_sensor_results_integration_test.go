@@ -51,6 +51,22 @@ func rawOf(t *testing.T, r *store.SensorRecord) string {
 	return *res.Raw
 }
 
+// What a sensor prints can hold a NUL, as /proc/1/cmdline does, which
+// Postgres refuses in JSON too.
+func TestCustomSensorOutputWithANULIsRecorded(t *testing.T) {
+	f := newMCPFixture(t)
+	now := time.Now()
+	if got := rawOf(t, sensorOn(t, f, proto.SensorOutput{})("/sbin/init\x00splash\x00", now, now)); got != "/sbin/initsplash" {
+		t.Errorf("on record: %q", got)
+	}
+	// In JSON output it is an escape, which only becomes a NUL once parsed.
+	row := sensorOn(t, f, proto.SensorOutput{Format: "json"}, proto.SensorField{Name: "name", Type: "string"})(`[{"name":"a\u0000b\\u0000"}]`, now, now)
+	var res proto.CustomSensorResult
+	if err := json.Unmarshal(row.Data, &res); err != nil || len(res.Rows) != 1 || res.Rows[0]["name"] != `ab\u0000` {
+		t.Errorf("on record: %s (%v)", row.Data, err)
+	}
+}
+
 // Results are kept in the order they arrive. By the endpoint's own clock, one
 // that ran ahead for a while kept its old result until that time came.
 func TestCustomSensorResultsAfterAClockThatRanAhead(t *testing.T) {

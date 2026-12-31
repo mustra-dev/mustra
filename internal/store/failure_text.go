@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -24,6 +25,31 @@ func failureText(s string, n int) string {
 // what it belongs to looking as if it never ended.
 func storableText(s string) string {
 	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
+}
+
+// storableJSON is valid JSON as a jsonb column can take it: without the NULs in
+// its strings, which are escapes there.
+func storableJSON(data []byte) []byte {
+	const nul = `\u0000`
+	if !bytes.Contains(data, []byte(nul)) {
+		return data
+	}
+	out := make([]byte, 0, len(data))
+	for i := 0; i < len(data); i++ {
+		if data[i] != '\\' || i+1 == len(data) {
+			out = append(out, data[i])
+			continue
+		}
+		if bytes.HasPrefix(data[i:], []byte(nul)) {
+			i += len(nul) - 1
+			continue
+		}
+		// An escape is taken whole, or the second half of an escaped
+		// backslash would start one of its own.
+		out = append(out, data[i], data[i+1])
+		i++
+	}
+	return out
 }
 
 // makeStorable is storableText for the texts of an event or finding. They hold

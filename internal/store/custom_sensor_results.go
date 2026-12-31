@@ -73,6 +73,7 @@ func (s *Store) RecordCustomSensor(ctx context.Context, snap proto.SensorSnapsho
 	}
 	result = NormalizeCustomResult(*def, os, result)
 	data, _ := json.Marshal(result)
+	data = storableJSON(data)
 	stored, err := recordSensorSnapshot(ctx, tx, snap.AgentID, string(snap.Sensor), snap.Timestamp, streamAt, data)
 	if err != nil {
 		return err
