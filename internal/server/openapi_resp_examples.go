@@ -475,6 +475,7 @@ const (
 		"overview": {
 			"cloudflare": false,
 			"connect": 1,
+			"directory": true,
 			"entra": true,
 			"fleet_mdm": false,
 			"mdm_enroll_url": false,

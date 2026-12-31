@@ -2528,19 +2528,20 @@ async function directoryCall(path, body, label) {
     const text = await resp.text();
     if (!resp.ok) throw new Error(text);
     let out = null; try { out = JSON.parse(text); } catch (e) {}
-    if (out && out.ok === false) { st.textContent = "failed: " + out.error; return; }
+    if (out && out.ok === false) { st.textContent = "failed: " + out.error; return false; }
     st.textContent = out && out.info ? out.info : (out && out.last_summary ? out.last_summary : "done");
     document.getElementById("dir-password").value = "";
     loadDirectory();
+    return true;
   } catch (e) {
     st.textContent = "failed: " + e.message;
+    return false;
   }
 }
 document.getElementById("dir-save").addEventListener("click", () => directoryCall("/api/directory", directoryBody(), "saving"));
 document.getElementById("dir-test").addEventListener("click", () => directoryCall("/api/directory/test", directoryBody(), "testing"));
 document.getElementById("dir-sync").addEventListener("click", async () => {
-  await directoryCall("/api/directory", directoryBody(), "saving");
-  directoryCall("/api/directory/sync", {}, "syncing");
+  if (await directoryCall("/api/directory", directoryBody(), "saving")) directoryCall("/api/directory/sync", {}, "syncing");
 });
 
 // --- Message buffer ---

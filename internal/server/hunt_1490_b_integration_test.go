@@ -193,3 +193,33 @@ func TestAnApprovalPolicyCanCoverAppleMDM(t *testing.T) {
 		}
 	}
 }
+
+// The Integrations page lists the directory among the connected systems, and
+// its dot stayed off however it was set up.
+func TestIntegrationsOverviewKnowsTheDirectory(t *testing.T) {
+	f := newLeftOutFixture(t)
+	before, err := f.st.GetAllSettings(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(url, enabled string) {
+		for k, v := range map[string]string{settingDirectoryURL: url, settingDirectoryEnabled: enabled} {
+			if err := f.st.SetSetting(context.Background(), k, v, "test"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Cleanup(func() { set(before[settingDirectoryURL], before[settingDirectoryEnabled]) })
+	for _, c := range []struct {
+		url, enabled string
+		want         bool
+	}{{"", "true", false}, {"ldaps://dc.example.com", "false", false}, {"ldaps://dc.example.com", "true", true}} {
+		set(c.url, c.enabled)
+		if got := f.s.integrationOverview(f.ctx)["directory"]; got != c.want {
+			t.Errorf("%q, enabled %s: %v, want %v", c.url, c.enabled, got, c.want)
+		}
+	}
+	if !strings.Contains(staticPart(t, "settings.html", `card("Identity"`, `card("MDM"`), "o.directory") {
+		t.Error("the page does not read it")
+	}
+}

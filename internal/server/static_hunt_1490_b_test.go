@@ -95,3 +95,17 @@ global.fetch = async () => answer(status, { scim_token_set: true });
   done([saved, field("scim-token").value, /^failed/.test(field("scim-save-status").textContent)]);
 })();`, `[["abc",true],"bad",true]`)
 }
+
+// Sync now saves first. A refused save was followed by a sync with the old
+// settings, whose "done" covered up the refusal.
+func TestDirectorySyncStopsWhenTheSaveIsRefused(t *testing.T) {
+	runPageScript(t, settingsForms+staticPart(t, "settings.html", "function directoryBody()", "// --- Message buffer ---")+`
+const calls = [], loadDirectory = () => {}; let status = 400;
+global.fetch = async url => { calls.push(url); return answer(status, status === 400 ? "enter the password again" : {}); };
+(async () => {
+  await field("dir-sync").click(); for (let i = 0; i < 20; i++) await null;
+  const refused = [calls.splice(0), field("dir-save-status").textContent];
+  status = 200; await field("dir-sync").click(); for (let i = 0; i < 20; i++) await null;
+  done([refused, calls]);
+})();`, `[[["/api/directory"],"failed: enter the password again"],["/api/directory","/api/directory/sync"]]`)
+}

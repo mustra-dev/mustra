@@ -649,6 +649,7 @@ func (s *Server) integrationOverview(ctx context.Context) map[string]any {
 		"cloudflare":     settings[settingCFToken] != "",
 		"connect":        len(exports),
 		"syslog":         s.syslogEnabled(),
+		"directory":      settings[settingDirectoryURL] != "" && settings[settingDirectoryEnabled] == "true",
 		"update_repo":    settings[settingUpdateRepo],
 		"mdm_enroll_url": settings[settingMacMDMEnrollURL] != "",
 	}
