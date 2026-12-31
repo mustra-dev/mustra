@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -116,10 +117,10 @@ console.log(JSON.stringify(out));`
 // counts, whatever the panel is filtered by.
 func TestDashboardLinksListWhatThePanelCounts(t *testing.T) {
 	devices := []groups.Device{
-		{Hostname: "a", OS: "linux", Site: "HQ (East)", IPs: []string{"10.0.0.1", "192.168.1.1"}, Online: true, Managed: true, Attributes: map[string]string{"owner": "ann"}},
+		{Hostname: "a", OS: "linux", Site: "HQ (East)", IPs: []string{"10.0.0.1", "192.168.1.1"}, Online: true, Groups: []string{"Servers (all)", "it's IT"}, Managed: true, Attributes: map[string]string{"owner": "ann"}},
 		{Hostname: "b", OS: "linux", Site: "HQ (East)", IPs: []string{"10.0.0.2"}, Managed: true},
-		{Hostname: "c", OS: "windows", Site: "and", IPs: []string{"192.168.1.3"}, Online: true, Managed: true, Attributes: map[string]string{"owner": "bob"}},
-		{Hostname: "d", OS: "windows", Online: true},
+		{Hostname: "c", OS: "windows", Site: "and", IPs: []string{"192.168.1.3"}, Online: true, Groups: []string{"it's IT"}, Managed: true, Attributes: map[string]string{"owner": "bob"}},
+		{Hostname: "d", OS: "windows", Online: true, Groups: []string{"Servers (all)"}},
 		{Hostname: "e", OS: "darwin", Site: `the "lab"`, Managed: true, Attributes: map[string]string{"owner": "ann"}},
 	}
 	rows := make([]map[string]any, len(devices))
@@ -137,9 +138,27 @@ func TestDashboardLinksListWhatThePanelCounts(t *testing.T) {
 	}
 	var marks []mark
 	filters := [][2]string{{"", ""}, {"os", "win"}, {"os", "!windows"}, {"site", "hq (e"}, {"site", "!hq"}, {"ips", "192."}, {"ips", "!192."}, {"online", "true"}, {"managed", "!true"}, {"attr_owner", "an"}, {"attr_owner", "!ann"}}
+	// What a panel and its viewer narrow to, one of each list.
+	type narrowed struct {
+		filter [2]string
+		groups [][]string
+	}
+	var panels []narrowed
 	for _, f := range filters {
-		in := filterRows(rows, f[0], f[1])
-		panel := map[string]any{"source": "endpoints", "filter_column": f[0], "filter_value": f[1]}
+		panels = append(panels, narrowed{filter: f})
+	}
+	for _, in := range [][][]string{{{"Servers (all)"}}, {{"Servers (all)", "it's IT"}}, {{"Servers (all)"}, {"it's IT"}}, {{"cgrp-deleted"}}} {
+		panels = append(panels, narrowed{groups: in}, narrowed{[2]string{"os", "win"}, in})
+	}
+	for _, n := range panels {
+		f := n.filter
+		in := slices.DeleteFunc(filterRows(slices.Clone(rows), f[0], f[1]), func(row map[string]any) bool {
+			d := devices[slices.IndexFunc(devices, func(d groups.Device) bool { return d.Hostname == row["hostname"] })]
+			return slices.ContainsFunc(n.groups, func(names []string) bool {
+				return !slices.ContainsFunc(names, func(name string) bool { return slices.Contains(d.Groups, name) })
+			})
+		})
+		panel := map[string]any{"source": "endpoints", "filter_column": f[0], "filter_value": f[1], "in_groups": n.groups}
 		marks = append(marks, mark{Panel: panel, count: len(in)})
 		for _, by := range []string{"os", "site", "attr_owner", "online"} {
 			grouped := map[string]any{"group_by": by}
@@ -187,6 +206,7 @@ const out = ` + string(in) + `.map(m => {
 console.log(JSON.stringify({ out, inert: [
   drillable({ source: "endpoints", group_by: "ips" }), drillable({ source: "endpoints", group_by: "last_seen" }),
   drillableWhole({ source: "endpoints", filter_column: "last_seen", filter_value: "x" }), drillableWhole({ source: "patches" }),
+  drillableWhole({ source: "endpoints", in_groups: [["both ' and \""]] }),
   htmlMark({ source: "endpoints", group_by: "os" }, "", "", "", keyOf({ label: "Other", rest: true })).includes("href"),
 ] }));`
 	var got struct {
@@ -211,7 +231,7 @@ console.log(JSON.stringify({ out, inert: [
 			}
 		}
 		for _, r := range g.Rules {
-			if err := r.Validate(); err != nil && r.Op != groups.OpGroup {
+			if err := r.ValidateQuestion(); err != nil && r.Op != groups.OpGroup {
 				t.Errorf("%s: %v", g.Q, err)
 			}
 		}

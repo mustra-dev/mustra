@@ -4,6 +4,58 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.43.0 — 2026-12-31
+
+Server 1.43.0 and agents 1.33.0. Update the server first; older agents keep working. The table `agent_watch_baseline`
+gets one column, which the server adds when it starts.
+
+What behaves differently afterwards:
+- A finding that you acknowledged alerts again when it fires again.
+- A webhook whose address answers with a 301 or 302 redirect shows as failed. Enter the address it leads to.
+- Software seats can go down, as retired endpoints no longer take one.
+- The first integrity list of an endpoint that had a full one is a new baseline: changes made between the two lists are
+  not reported.
+
+### Security
+- **A request with a very long endpoint ID cannot cut the server off from its endpoints.** Any signed-in account could
+  send one to `POST /api/query`; the message broker then closed the server's connection until the server was restarted.
+  Update the server.
+
+### Changed
+- **An acknowledged signal, Sigma or YARA finding that fires again alerts again.** It opened again, but nobody was told.
+- **Integrity Monitor names the endpoints that watch more than the 3,000 files they hash,** and says where the list ends.
+  Files past the end are no longer reported as removed or added. Needs agent 1.33.0; for older agents it only shows that
+  the list is full.
+- **Large fleets are much faster and need far less memory.** With 5,000 endpoints, computer groups answer in 3 seconds
+  instead of 16 to 19, the Risk page in 3 instead of 18, and security scores in 2 instead of 12. Interact, software,
+  exploitability and remediation gain as much. Storing vulnerability scan results is about four times faster.
+- **Software seats no longer count retired endpoints:** at once when retired by hand, after 30 days when an endpoint was
+  retired because it went quiet.
+- **MCP: `limit` of `list_pending_updates` is for the whole answer,** not for each endpoint, and at most 50 endpoints are
+  listed unless it is higher. `endpoints_total` and `truncated` say what is left out.
+
+### Added
+- **Questions can ask about `computer_group`.**
+- **`GET /api/risk` takes `agent_id`, `vuln_id` and `view=grouped`,** which gives one entry per vulnerability.
+- **SCIM: `/Schemas/{id}` and `/ResourceTypes/{id}` answer,** both lists have the standard format, and the membership
+  filter of Entra ID is accepted.
+
+### Fixed
+- **Alert emails are tried again when the mail server asks to come back later,** as with greylisting. Deliveries that can
+  be tried again now are for about eight minutes.
+- **A webhook that answers with a 301 or 302 redirect shows as failed.** The event was dropped and counted as delivered.
+- **An event that matches several indicators gives a finding and an alert for each.** Only the first one counted.
+- **YARA scans on change keep the waiting files over a server restart,** and take up to 2,000 per endpoint instead of the
+  first 200. The scan says how many were left out.
+- **Cancelling a YARA scan that the endpoint no longer has ends it at once.** It showed as running for up to six hours.
+- **Linux endpoints without journald read `auth.log` or `secure` when it appears after the agent started,** for sign-in
+  events and Sigma rules. Needs agent 1.33.0.
+- **Discover knows a managed laptop by its network cards** after it left the network, and no longer lists it as unmanaged.
+- **Remote sessions connect to the network card that has the router,** not to a virtual adapter.
+- **Links in a dashboard panel keep the computer group** that the panel was filtered by.
+- **The API answers 400 for numbers and dates out of range,** and 404 when retiring, restoring or describing an endpoint
+  that does not exist. Both were 500 or a false success.
+
 ## 1.42.0 — 2026-12-31
 
 Server 1.42.0 and agents 1.32.0. Update the server first; older agents keep working. No new tables or columns.

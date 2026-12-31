@@ -515,6 +515,9 @@ func (s *Server) applicability(ctx context.Context, pkg store.SoftwarePackage) (
 // once per package, which is the difference between a catalog page that
 // loads instantly and one that does N round trips.
 func (s *Server) applicabilityAll(ctx context.Context, pkgs []store.SoftwarePackage) (map[string]map[string]int, error) {
+	if len(pkgs) == 0 {
+		return map[string]map[string]int{}, nil
+	}
 	agents, err := s.store.ListAgents(ctx, s.staleAfter())
 	if err != nil {
 		return nil, err
@@ -527,6 +530,15 @@ func (s *Server) applicabilityAll(ctx context.Context, pkgs []store.SoftwarePack
 		return nil, err
 	}
 
+	var groupIDs []string
+	for _, pkg := range pkgs {
+		groupIDs = append(groupIDs, pkg.GroupIDs...)
+	}
+	members, err := s.membersByGroup(ctx, groupIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	out := make(map[string]map[string]int, len(pkgs))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -534,9 +546,9 @@ func (s *Server) applicabilityAll(ctx context.Context, pkgs []store.SoftwarePack
 		wg.Add(1)
 		go func(pkg store.SoftwarePackage) {
 			defer wg.Done()
-			scoped, err := s.agentsInGroups(ctx, pkg.GroupIDs)
-			if err != nil {
-				return
+			var scoped map[string]bool // nil: every endpoint
+			if len(pkg.GroupIDs) > 0 {
+				scoped = agentSet(members, pkg.GroupIDs)
 			}
 			counts := map[string]int{}
 			for _, a := range agents {
@@ -873,13 +885,18 @@ func (s *Server) installedAppsByAgent(ctx context.Context) (map[string]agentApps
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]agentApps, len(rows))
-	for _, row := range rows {
+	parsed := eachSnapshot(rows, func(row store.AgentSensorRow) *agentApps {
 		_, apps, err := parseAgentApps(row.Data)
 		if err != nil {
-			continue
+			return nil
 		}
-		out[row.AgentID] = apps
+		return &apps
+	})
+	out := make(map[string]agentApps, len(rows))
+	for i, apps := range parsed {
+		if apps != nil {
+			out[rows[i].AgentID] = *apps
+		}
 	}
 	return out, nil
 }
@@ -891,36 +908,53 @@ func (s *Server) agentsInGroups(ctx context.Context, groupIDs []string) (map[str
 	if len(groupIDs) == 0 {
 		return nil, nil
 	}
+	members, err := s.membersByGroup(ctx, groupIDs)
+	if err != nil {
+		return nil, err
+	}
+	return agentSet(members, groupIDs), nil
+}
+
+// membersByGroup resolves several groups at once, reading the fleet one time.
+// A group that no longer exists is not in the result.
+func (s *Server) membersByGroup(ctx context.Context, groupIDs []string) (map[string]map[string]bool, error) {
+	if len(groupIDs) == 0 {
+		return nil, nil
+	}
 	all, err := s.store.ListComputerGroups(ctx)
 	if err != nil {
 		return nil, err
 	}
-	wanted := map[string]bool{}
-	for _, id := range groupIDs {
-		wanted[id] = true
-	}
-	devices, _, err := s.devicesForMatching(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]bool{}
-	for _, g := range all {
-		if !wanted[g.ID] {
-			continue
+	all = slices.DeleteFunc(all, func(g store.ComputerGroup) bool { return !slices.Contains(groupIDs, g.ID) })
+	var devices []groups.Device
+	if anyDynamicGroup(all) {
+		if devices, _, err = s.devicesForMatching(ctx, fieldsReadByGroups(all)); err != nil {
+			return nil, err
 		}
+	}
+	return matchGroups(all, devices), nil
+}
+
+// matchGroups is each group's members: a static group is its member list, a
+// dynamic one is whatever matches right now.
+func matchGroups(list []store.ComputerGroup, devices []groups.Device) map[string]map[string]bool {
+	out := make(map[string]map[string]bool, len(list))
+	for _, g := range list {
+		m := map[string]bool{}
 		if g.Kind == "static" {
 			for _, id := range g.MemberIDs {
-				out[id] = true
+				m[id] = true
 			}
-			continue
-		}
-		for _, d := range devices {
-			if groups.Matches(d, g.Rules, g.MatchMode != "any") {
-				out[d.AgentID] = true
+		} else {
+			for _, d := range devices {
+				if groups.Matches(d, g.Rules, g.MatchMode != "any") {
+					m[d.AgentID] = true
+				}
 			}
 		}
+		out[g.ID] = m
 	}
-	return out, nil
+	return out
 }
 
 // ---- deployment ----

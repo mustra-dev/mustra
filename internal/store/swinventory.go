@@ -155,14 +155,20 @@ ON CONFLICT (agent_id, product_key) DO UPDATE SET
 	return tx.Commit(ctx)
 }
 
-// ListPresence returns every product currently present on every endpoint.
+// presenceKeptOffline is how long an endpoint that went quiet still counts.
+// It is retired within hours, but a laptop in a bag has its software, and
+// its licences, all the same.
+const presenceKeptOffline = 30 * 24 * time.Hour
+
+// ListPresence returns every product currently present on every endpoint,
+// apart from those retired by hand or quiet for longer than that.
 func (s *Store) ListPresence(ctx context.Context, staleAfter time.Duration) ([]PresenceRow, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT p.agent_id, a.hostname, a.os, coalesce(a.last_heartbeat > now() - $1::interval, false),
        p.product_key, p.name, p.vendor, p.version, p.executable, p.install_date, p.last_used_reported, p.first_seen
 FROM software_presence p JOIN agents a ON a.agent_id = p.agent_id
-WHERE p.removed_at IS NULL
-ORDER BY p.product_key, a.hostname`, staleAfter)
+WHERE p.removed_at IS NULL AND (a.managed OR (a.retired_reason = 'offline' AND a.retired_at > now() - $2::interval))
+ORDER BY p.product_key, a.hostname`, staleAfter, presenceKeptOffline)
 	if err != nil {
 		return nil, fmt.Errorf("list software presence: %w", err)
 	}

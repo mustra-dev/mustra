@@ -23,6 +23,13 @@ or above its minimum severity. Delivery runs off a queue and never slows the
 action that raised the event; a full queue drops events and counts them
 (`mustra_integration_events_dropped`).
 
+A destination that cannot be reached, answers 429, 502 or 503, or is a mail
+server asking to come back later (a 4xx reply, as with greylisting) is tried
+again over the next eight minutes. Any other failure is shown on the
+integration and not sent twice. A webhook address that answers with a 301 or
+302 redirect counts as failed, because following it drops the event: enter the
+address it leads to.
+
 | Type | Sends | Secret |
 | --- | --- | --- |
 | Webhook | The event as JSON | Optional; signs the body: `X-Mustra-Signature: sha256=<HMAC-SHA256 hex>` |

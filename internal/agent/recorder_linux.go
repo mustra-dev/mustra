@@ -38,7 +38,7 @@ func (r *recorder) textLogons(ctx context.Context) {
 
 func (r *recorder) followLogons(ctx context.Context, files []string) {
 	path := ""
-	where := func() string { path = firstFile(files); return path }
+	where := func(now string) string { path = firstFile(files, now); return path }
 	followFile(ctx, r.agent.logger, where, func(_, line string) {
 		e, ok := parseSyslogLine(line, time.Now())
 		if !ok {

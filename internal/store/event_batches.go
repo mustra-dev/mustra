@@ -32,7 +32,8 @@ type EventBatch struct {
 type EventBatchResult struct {
 	// Duplicate means that this message was recorded before, so nothing was.
 	Duplicate bool
-	// The signals, rules and indicators with a finding that is new here; the
+	// The signals, rules and indicators with a finding that is new here, or
+	// for the first two was acknowledged and is open again; the
 	// values are the matched values of the indicator's new findings.
 	NewSignals, NewRules map[string]bool
 	NewIOCs              map[string][]string

@@ -44,8 +44,10 @@ type integrityChange struct {
 // integrityResponse is what GET /api/integrity answers.
 type integrityResponse struct {
 	// Changes are the newest 500 the filters match.
-	Changes            []integrityChange      `json:"changes"`
-	Coverage           integrityCoverage      `json:"coverage"`
+	Changes  []integrityChange `json:"changes"`
+	Coverage integrityCoverage `json:"coverage"`
+	// Incomplete are the endpoints that watch more files than they hash.
+	Incomplete         []integrityIncomplete  `json:"incomplete"`
 	Metrics            store.IntegrityMetrics `json:"metrics"`
 	ReportingEndpoints int                    `json:"reporting_endpoints"`
 	// Total counts every recorded change, whatever the filters.
@@ -55,6 +57,24 @@ type integrityResponse struct {
 	// Unexpected counts every unexpected change, whatever the filters.
 	Unexpected   int `json:"unexpected"`
 	WatchedFiles int `json:"watched_files"`
+}
+
+// integrityIncomplete is an endpoint whose list of hashed files ends before
+// the watched files do.
+type integrityIncomplete struct {
+	AgentID  string `json:"agent_id"`
+	Hostname string `json:"hostname"`
+	// Files is how many are in the list.
+	Files int `json:"files"`
+	// Known is false for an agent before 1.33.0, which does not say whether
+	// its full list is all there is. The fields below are then empty.
+	Known bool `json:"known"`
+	// Left counts the files that are not hashed, up to 20,000.
+	Left int `json:"left"`
+	// Root is the watched folder in which the list ends, After the last file
+	// looked at there.
+	Root  string `json:"root,omitempty"`
+	After string `json:"after,omitempty"`
 }
 
 // integrityCoverage counts the endpoints reporting watch status, those
@@ -89,7 +109,21 @@ func (s *Server) handleIntegrity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cuts, err := s.store.IntegrityCuts(r.Context(), "")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	status, statusErr := s.watchStatus(r.Context())
+	// These say so when their list is not whole.
+	says := map[string]bool{}
+	for _, row := range status {
+		says[row.AgentID] = versionIsNewer(row.AgentVersion, "1.32.99")
+	}
+
 	watched, reporting := 0, 0
+	incomplete := []integrityIncomplete{}
 	for _, row := range rows {
 		var files []proto.IntegrityFile
 		if err := json.Unmarshal(row.Data, &files); err != nil {
@@ -97,6 +131,12 @@ func (s *Server) handleIntegrity(w http.ResponseWriter, r *http.Request) {
 		}
 		reporting++
 		watched += len(files)
+		if cut := cuts[row.AgentID]; cut != nil {
+			incomplete = append(incomplete, integrityIncomplete{AgentID: row.AgentID, Hostname: row.Hostname, Files: len(files),
+				Known: true, Left: cut.Left, Root: cut.Root, After: cut.After})
+		} else if len(files) >= proto.IntegrityLimit && !says[row.AgentID] {
+			incomplete = append(incomplete, integrityIncomplete{AgentID: row.AgentID, Hostname: row.Hostname, Files: len(files)})
+		}
 	}
 
 	out := make([]integrityChange, 0, len(changes))
@@ -113,7 +153,7 @@ func (s *Server) handleIntegrity(w http.ResponseWriter, r *http.Request) {
 		s.logger.Warn("integrity metrics", "error", err)
 	}
 	monitored, applied, total := 0, 0, 0
-	if status, err := s.watchStatus(r.Context()); err == nil {
+	if statusErr == nil {
 		total = len(status)
 		for _, row := range status {
 			if row.WantRevision != "" {
@@ -126,7 +166,7 @@ func (s *Server) handleIntegrity(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSONResponse(w, integrityResponse{
 		Changes: out, Total: counts.Total, Matching: counts.Matching, Unexpected: counts.Unexpected,
-		WatchedFiles: watched, ReportingEndpoints: reporting,
+		WatchedFiles: watched, ReportingEndpoints: reporting, Incomplete: incomplete,
 		Metrics: metrics, Coverage: integrityCoverage{Total: total, Monitored: monitored, Applied: applied},
 	})
 }
@@ -140,8 +180,8 @@ func (s *Server) handleIntegrity(w http.ResponseWriter, r *http.Request) {
 // the snapshot, so a failure leaves nothing behind and the retry sees the
 // same two snapshots. For the same reason a lookup that fails is an error
 // here, not an empty diff, which would lose the changes for good.
-func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, incoming []byte) (store.IntegrityUpdate, error) {
-	var up store.IntegrityUpdate
+func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, incoming []byte, cut *proto.IntegrityCut) (store.IntegrityUpdate, error) {
+	up := store.IntegrityUpdate{Cut: cut}
 	prev, err := s.store.GetSensorData(ctx, agentID, string(proto.SensorIntegrity))
 	if err != nil {
 		return up, err
@@ -153,6 +193,17 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 	if json.Unmarshal(prev.Data, &before) != nil || json.Unmarshal(incoming, &after) != nil {
 		return up, nil
 	}
+
+	// A list that was cut short says nothing about what is beyond its end: a
+	// file is new only if the last one would have held it, and gone only if
+	// this one would.
+	cuts, err := s.store.IntegrityCuts(ctx, agentID)
+	if err != nil {
+		return up, err
+	}
+	lastCut := cuts[agentID]
+	// The last list of an agent that did not say, and may have ended early.
+	unsaid := lastCut == nil && cut != nil && len(before) >= proto.IntegrityLimit
 
 	byPath := make(map[string]proto.IntegrityFile, len(before))
 	for _, f := range before {
@@ -192,7 +243,7 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 		seen[f.Path] = true
 		old, existed := byPath[f.Path]
 		if !existed {
-			if len(fresh) > 0 && underAnyRoot(f.Path, fresh) {
+			if len(fresh) > 0 && underAnyRoot(f.Path, fresh) || unsaid || !lastCut.Covers(f.Path) {
 				continue
 			}
 			add(f.Path, "added", "file", "", f.Hash)
@@ -225,10 +276,30 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 			if len(dropped) > 0 && underAnyRoot(f.Path, dropped) {
 				continue // the watch ended; the file did not go anywhere
 			}
+			if !cut.Covers(f.Path) {
+				continue
+			}
 			add(f.Path, "removed", "file", f.Hash, "")
 		}
 	}
 	return up, nil
+}
+
+// storableCut bounds what an endpoint says about where its list ends. A path
+// left out here is one the list does not cover, which reports less.
+func storableCut(c *proto.IntegrityCut) *proto.IntegrityCut {
+	if c == nil {
+		return nil
+	}
+	clean := func(p string) string { return strings.ReplaceAll(p, "\x00", "") }
+	out := &proto.IntegrityCut{Done: []string{}, Root: clean(safeTruncate(c.Root, 4096)), After: clean(safeTruncate(c.After, 4096)),
+		Left: min(max(c.Left, 0), 1_000_000)}
+	for _, d := range c.Done[:min(len(c.Done), 2000)] {
+		if d != "" && len(d) <= 4096 {
+			out.Done = append(out.Done, clean(d))
+		}
+	}
+	return out
 }
 
 // recentChangeWindow reports whether mustra itself touched this endpoint

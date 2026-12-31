@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -118,5 +119,53 @@ func TestJournalMatches(t *testing.T) {
 		if got := journalMatches(service); !slices.Equal(got, want) {
 			t.Errorf("%s: %v", service, got)
 		}
+	}
+}
+
+// rsyslog makes auth.log with the first sign-in, which can be long after the
+// agent started on a system whose syslog has been there from the start.
+func TestFollowFileMovesToTheLogOfTheService(t *testing.T) {
+	dir := t.TempDir()
+	general, own := filepath.Join(dir, "syslog"), filepath.Join(dir, "auth.log")
+	files := []string{own, general}
+	add := func(path, text string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString(text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(general, "before\n")
+	var got []string
+	step := 0
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	followFile(ctx, slog.Default(), func(now string) string { return firstFile(files, now) }, func(path, line string) {
+		got = append(got, filepath.Base(path)+" "+line)
+	}, func(error) {
+		step++
+		switch step {
+		case 1:
+			add(general, "general\n")
+			add(own, "first\n")
+		case 2:
+			add(own, "second\n")
+		case 3: // while it is rotated, the general one is no replacement
+			if err := os.Rename(own, own+".1"); err != nil {
+				t.Error(err)
+			}
+			add(general, "not this\n")
+		case 5:
+			add(own, "third\n")
+		case 7:
+			cancel()
+		}
+	})
+	if want := []string{"syslog general", "auth.log first", "auth.log second", "auth.log third"}; !slices.Equal(got, want) {
+		t.Errorf("read %q, want %q", got, want)
 	}
 }

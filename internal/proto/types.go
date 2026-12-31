@@ -5,6 +5,8 @@ package proto
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -573,6 +575,58 @@ type IntegrityFile struct {
 	SymlinkTarget string `json:"symlink_target,omitempty"`
 }
 
+// IntegrityLimit is how many files below watched folders an agent hashes. A
+// list from an agent before 1.33.0 that holds as many may be cut short.
+const IntegrityLimit = 3000
+
+// IntegrityCut says which part of the watched set an integrity list covers.
+// A file that is outside it and not in the list is not one that is gone.
+type IntegrityCut struct {
+	// Done are the watched paths and registry keys the list covers whole.
+	Done []string `json:"done"`
+	// Root is the folder in which the limit was reached, After the last file
+	// looked at there; folders are read in the order of their names.
+	Root  string `json:"root"`
+	After string `json:"after,omitempty"`
+	// Left counts the files left out, and stops counting at some point.
+	Left int `json:"left"`
+}
+
+// Covers reports whether the list would hold path if it existed.
+func (c *IntegrityCut) Covers(path string) bool {
+	if c == nil {
+		return true
+	}
+	for _, d := range c.Done {
+		if _, ok := belowWatched(path, d); ok {
+			return true
+		}
+	}
+	at, ok := belowWatched(path, c.Root)
+	last, some := belowWatched(c.After, c.Root)
+	return ok && some && slices.Compare(at, last) <= 0
+}
+
+// belowWatched gives the names that lead from root to path.
+func belowWatched(path, root string) ([]string, bool) {
+	sep := `\`
+	if strings.HasPrefix(root, "/") {
+		sep = "/"
+	}
+	root = strings.TrimRight(root, sep)
+	if len(path) < len(root) || !strings.EqualFold(path[:len(root)], root) {
+		return nil, false
+	}
+	rest := path[len(root):]
+	if rest == "" {
+		return nil, true
+	}
+	if !strings.HasPrefix(rest, sep) {
+		return nil, false
+	}
+	return strings.Split(rest[1:], sep), true
+}
+
 // CertificateInfo is one X.509 certificate found on an endpoint.
 //
 // DaysLeft is computed on the endpoint at collection time rather than by
@@ -947,6 +1001,9 @@ type SensorSnapshot struct {
 	Sensor    SensorKind      `json:"sensor"`
 	Timestamp time.Time       `json:"timestamp"`
 	Data      json.RawMessage `json:"data"`
+	// IntegrityCut comes with an integrity list that does not hold every
+	// watched file (agent 1.33.0 and newer).
+	IntegrityCut *IntegrityCut `json:"integrity_cut,omitempty"`
 }
 
 // AgentCommand is sent by the server to a single agent on its command

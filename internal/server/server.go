@@ -182,6 +182,7 @@ type Server struct {
 	hotpatchSnapshots    fleetSensor[[]proto.HotpatchStatus]
 	patchesView          sharedView[patchesSummaryResponse]
 	sourceRowsView       sharedView[[]map[string]any]
+	findingsView         sharedView[[]store.AgentVulnRow]
 	// Compiled integrity labels; see integrity_monitor.go.
 	labelsMu sync.Mutex
 	labels   []compiledLabel

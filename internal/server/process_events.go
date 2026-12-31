@@ -103,14 +103,16 @@ func (s *Server) handleProcessEvents(ctx context.Context, message string, batch 
 			// rule would make an indicator for "ps" match every process on
 			// the box. The command line is searchable separately, by hand.
 			if strings.EqualFold(ev.Name, ioc.Value) {
-				row.MatchedIOC = ioc.ID
+				// The row has room for one; every one has its finding.
+				if row.MatchedIOC == "" {
+					row.MatchedIOC = ioc.ID
+				}
 				hits[ioc.ID] = append(hits[ioc.ID], ev)
 				found.iocs = append(found.iocs, store.IOCFinding{
 					ID: idgen.New("ioc-f-"), IOCID: ioc.ID, AgentID: batch.AgentID, MatchedValue: ev.Name,
 					Context: fmt.Sprintf("started at %s as %s: %s",
 						ev.At.UTC().Format(time.RFC3339), userOrUnknown(ev.Username), firstNonEmptyString(ev.Cmdline, ev.Name)),
 				})
-				break
 			}
 		}
 		// Signals see the same event; a rule hit is recorded on its own

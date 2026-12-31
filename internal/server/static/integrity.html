@@ -22,6 +22,8 @@
   .delta .now { color: var(--text); }
   .lbl { font-size: var(--fs-meta); padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; margin-right: 3px; }
   .hint { font-size: var(--fs-meta); color: var(--text-muted); margin: -4px 0 12px; line-height: 1.5; }
+  .cut-note { border-left: 3px solid var(--warn); background: var(--surface-2); border-radius: 0 var(--radius-md) var(--radius-md) 0; padding: 10px 13px; font-size: 12.5px; line-height: 1.55; margin-bottom: 14px; }
+  .cut-note ul { margin: 6px 0 0; padding-left: 18px; max-height: 180px; overflow: auto; overflow-wrap: anywhere; } .cut-note summary { cursor: pointer; }
   .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-bottom: 12px; }
   .form-grid label { display: block; font-size: var(--fs-meta); color: var(--text-muted); margin-bottom: 4px; }
   .form-grid input, .form-grid select, .form-grid textarea { width: 100%; padding: 8px 10px; border-radius: var(--radius-md); border: 1px solid var(--border-input); background: var(--input-bg); color: var(--text); font: inherit; font-size: 13px; }
@@ -45,6 +47,7 @@
     <div class="module-section" id="section-changes" hidden>
       <div id="integrity-page-head"></div>
       <div class="stat-tiles" id="fim-tiles"></div>
+      <div class="cut-note" id="fim-cut" hidden></div>
 
       <div class="panel">
         <div class="panel-header"><h2>Changes</h2><span class="scan-status" id="fim-status"></span></div>
@@ -301,7 +304,26 @@ function isHash(c, v) {
 function deltaText(c, v) { return isHash(c, v) ? v.slice(0, 12) + "…" : v; }
 function deltaTitle(c, v) { return isHash(c, v) ? ` title="${escapeHtml(v)}"` : ""; }
 
+// renderCut names the endpoints that watch more files than they hash, as a
+// change to the others is not in the table.
+function renderCut(list) {
+  const el = document.getElementById("fim-cut");
+  el.hidden = !list.length;
+  if (!list.length) return;
+  const open = el.querySelector("details")?.open ?? list.length <= 3;
+  const sure = list.filter(e => e.known).length, unsure = list.length - sure;
+  const n = (k, one, many) => `${k} endpoint${k === 1 ? " " + one : "s " + many}`;
+  const said = [sure ? n(sure, "watches", "watch") + " more files than the 3,000 that are hashed" : "",
+    unsure ? n(unsure, "has", "have") + " a full list and an agent too old to say whether it is all" : ""].filter(Boolean).join("; ");
+  el.innerHTML = `<b>Not every watched file is compared.</b> ${escapeHtml(said)}.
+    Changes to the files left out are not listed below. Watch fewer or smaller folders to cover them.
+    <details${open ? " open" : ""}><summary>Which endpoints</summary><ul>${list.map(e => `<li><a href="/endpoint/${escapeHtml(e.agent_id)}">${escapeHtml(e.hostname || e.agent_id)}</a>: ${
+      e.known ? `at least ${escapeHtml(e.left)} file${e.left === 1 ? "" : "s"} left out, in ${escapeHtml(e.root)}${e.after ? ` after ${escapeHtml(e.after)}` : ""} and folders watched after it`
+        : `${escapeHtml(e.files)} files listed; update the agent to 1.33.0 to see what is left out`}</li>`).join("")}</ul></details>`;
+}
+
 function render(filter) {
+  renderCut(meta.incomplete || []);
   const mt = meta.metrics || {}, cov = meta.coverage || {};
   const mtti = mt.mean_time_to_investigate_hours == null ? "—" : (mt.mean_time_to_investigate_hours < 1 ? Math.round(mt.mean_time_to_investigate_hours * 60) + "m" : mt.mean_time_to_investigate_hours.toFixed(1) + "h");
   document.getElementById("fim-tiles").innerHTML = [

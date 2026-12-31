@@ -240,7 +240,8 @@ display name loses its trailing version, architecture and per-user markers
 ("Python 3.12.1 (64-bit)" is *Python*), a publisher loses its corporate
 suffix, and a dpkg package loses its `:amd64` qualifier. Two rows only merge
 when the cleaned names agree exactly; over-merging would count usage and
-cost against the wrong thing.
+cost against the wrong thing. An endpoint retired by hand, or because nobody
+heard from it for more than 30 days, takes no seat.
 
 **Usage** is graded per endpoint from two sources, neither of which runs
 anything new on the endpoint: the process starts the fleet already reports
@@ -858,6 +859,12 @@ pseudo-files — one entry per key whose hash covers its values and subkey
 names — so a changed key is reported the way a changed file is. The
 Coverage table shows which endpoints run the set their monitors say and
 which need the 0.49.0 agent.
+
+An endpoint hashes at most 3,000 files in watched folders; a file watched by
+its own name is always hashed. A list that ends early says where (agent
+1.33.0), and the server then compares only what both lists cover: a file
+beyond the end is neither removed nor added. The Changes tab names the
+endpoints that leave files out.
 
 **Labels** are rules evaluated as a change or event is recorded: path
 prefix, suffix or substring; kind; computer group; weekday and time window

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // AssetAttribute is a field an operator maintains about an endpoint that
@@ -190,14 +191,18 @@ func (s *Store) UnretireAgent(ctx context.Context, agentID string) (bool, error)
 
 // SetAgentManaged retires or restores one endpoint by hand.
 func (s *Store) SetAgentManaged(ctx context.Context, agentID string, managed bool, reason string) error {
+	var tag pgconn.CommandTag
 	var err error
 	if managed {
-		_, err = s.pool.Exec(ctx, `UPDATE agents SET managed = true, retired_at = NULL, retired_reason = '' WHERE agent_id = $1`, agentID)
+		tag, err = s.pool.Exec(ctx, `UPDATE agents SET managed = true, retired_at = NULL, retired_reason = '' WHERE agent_id = $1`, agentID)
 	} else {
-		_, err = s.pool.Exec(ctx, `UPDATE agents SET managed = false, retired_at = now(), retired_reason = $2 WHERE agent_id = $1`, agentID, reason)
+		tag, err = s.pool.Exec(ctx, `UPDATE agents SET managed = false, retired_at = now(), retired_reason = $2 WHERE agent_id = $1`, agentID, reason)
 	}
 	if err != nil {
 		return fmt.Errorf("set agent managed: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("set %q managed: %w", agentID, ErrUnknownAgent)
 	}
 	return nil
 }

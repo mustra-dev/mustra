@@ -512,11 +512,11 @@ func (s *Server) handleSBOMComponentPlaces(w http.ResponseWriter, r *http.Reques
 			Path: p.Path, Owner: p.Owner, Kind: p.Kind, Managed: p.Managed})
 	}
 	resp.Component.Endpoints, resp.Component.Places = len(endpoints), len(resp.Places)
-	vulns, err := s.store.ListAllAgentVulnerabilities(ctx)
+	vulns, err := s.store.ListSBOMFindings(ctx)
 	if err == nil {
 		seen := map[string]bool{}
 		for _, v := range vulns {
-			if v.Source == vulnSourceSBOM && !v.Suppressed && v.Ecosystem == first.Ecosystem && v.PackageName == first.Name &&
+			if v.Ecosystem == first.Ecosystem && v.PackageName == first.Name &&
 				v.PackageVersion == first.Version && !seen[v.VulnID] {
 				seen[v.VulnID] = true
 				resp.Vulnerabilities = append(resp.Vulnerabilities, v.VulnID)

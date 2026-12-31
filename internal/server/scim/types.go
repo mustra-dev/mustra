@@ -19,6 +19,8 @@ const (
 	schemaListResponse  = "urn:ietf:params:scim:api:messages:2.0:ListResponse"
 	schemaError         = "urn:ietf:params:scim:api:messages:2.0:Error"
 	schemaPatchOp       = "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+	schemaResourceType  = "urn:ietf:params:scim:schemas:core:2.0:ResourceType"
+	schemaSchema        = "urn:ietf:params:scim:schemas:core:2.0:Schema"
 	schemaServiceConfig = "urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"
 )
 
@@ -81,6 +83,11 @@ type listResponse struct {
 	StartIndex   int      `json:"startIndex"`
 	ItemsPerPage int      `json:"itemsPerPage"`
 	Resources    []any    `json:"Resources"`
+}
+
+// listOf is a list that is complete in one page.
+func listOf(resources []any) listResponse {
+	return listResponse{Schemas: []string{schemaListResponse}, TotalResults: len(resources), StartIndex: 1, ItemsPerPage: len(resources), Resources: resources}
 }
 
 type scimError struct {
