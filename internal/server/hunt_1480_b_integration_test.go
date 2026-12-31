@@ -204,3 +204,52 @@ func TestDeletingAnIndicatorIsAudited(t *testing.T) {
 		t.Error("deleting an indicator is not in the audit log")
 	}
 }
+
+// An endpoint deleted from the inventory stays in a static group's list. It
+// is nobody's to manage, so it does not stop a limited user from changing
+// the group; an ID that was not in it still does.
+func TestLimitedUserChangesAGroupWithADeletedEndpoint(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	s, ctx := f.server(), context.Background()
+	group := func(ids ...string) *store.ComputerGroup {
+		g, err := f.st.UpsertComputerGroup(ctx, store.ComputerGroup{ID: idgen.New("cgrp-"), Name: idgen.New("g-"), Kind: "static", MatchMode: "all", MemberIDs: ids})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _, _ = f.st.DeleteComputerGroupAndOrphans(context.Background(), g.ID) })
+		return g
+	}
+	rights := group(f.ids[0])
+	role, err := f.st.CreateRole(ctx, idgen.New("role-"), idgen.New("r-"), "", []string{auth.PermFleetRead, auth.PermGroupsManage}, []string{rights.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.st.DeleteRole(context.Background(), role.ID) })
+	u, err := f.st.CreateLocalUser(ctx, idgen.New("usr-"), idgen.New("limited-"), "", "limited")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.st.DeleteUser(context.Background(), u.ID) })
+	if err := f.st.AssignUserRole(ctx, u.ID, role.ID); err != nil {
+		t.Fatal(err)
+	}
+	g := group(f.ids[0], "agt-deleted")
+	save := func(ids ...string) (int, string) {
+		raw, _ := json.Marshal(map[string]any{"name": g.Name, "kind": "static", "match_mode": "all", "member_ids": ids})
+		rec := ask(s.handleUpsertComputerGroup, u, "PUT", "/api/groups/"+g.ID, string(raw), "id", g.ID)
+		return rec.Code, rec.Body.String()
+	}
+	for _, refused := range [][]string{{f.ids[0], f.ids[1]}, {f.ids[0], "agt-deleted", "agt-other"}} {
+		if code, body := save(refused...); code != 403 {
+			t.Errorf("members %v: %d %s, want 403", refused, code, body)
+		}
+	}
+	for _, allowed := range [][]string{{f.ids[0], "agt-deleted"}, {f.ids[0]}} {
+		if code, body := save(allowed...); code != 200 {
+			t.Errorf("members %v: %d %s, want 200", allowed, code, body)
+		}
+	}
+	if code, _ := save(f.ids[0], "agt-deleted"); code != 403 {
+		t.Errorf("a deleted endpoint put back: %d, want 403", code)
+	}
+}
