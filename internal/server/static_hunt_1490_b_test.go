@@ -78,3 +78,20 @@ global.fetch = async () => answer(200, reply);
   done([kept, field("et-macros").value, field("et-subject").value]);
 })();`, `["Hello {{template \"sig\" .}}","typed again","old"]`)
 }
+
+// The server never shows the token again, and saving emptied the field: one
+// generated here could not be copied to the identity provider afterwards.
+func TestASavedSCIMTokenStaysToBeCopied(t *testing.T) {
+	runPageScript(t, settingsForms+
+		staticPart(t, "settings.html", "function keepOtherForms(", "// --- Console logo ---")+
+		staticPart(t, "settings.html", "async function saveSettings(", "// --- Identity providers")+
+		staticPart(t, "settings.html", `document.getElementById("scim-save")`, `document.getElementById("uninstall-save")`)+`
+let status = 200;
+global.fetch = async () => answer(status, { scim_token_set: true });
+(async () => {
+  field("scim-token").value = "abc"; await field("scim-save").click(); for (let i = 0; i < 20; i++) await null;
+  const saved = [field("scim-token").value, /copy/i.test(field("scim-save-status").textContent)];
+  status = 400; field("scim-token").value = "bad"; await field("scim-save").click(); for (let i = 0; i < 20; i++) await null;
+  done([saved, field("scim-token").value, /^failed/.test(field("scim-save-status").textContent)]);
+})();`, `[["abc",true],"bad",true]`)
+}

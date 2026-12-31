@@ -2141,10 +2141,14 @@ document.getElementById("scim-generate").addEventListener("click", () => {
   document.getElementById("scim-token").value = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
 });
 
-document.getElementById("scim-save").addEventListener("click", () => {
+document.getElementById("scim-save").addEventListener("click", async () => {
   const token = document.getElementById("scim-token").value.trim();
-  if (!token) { document.getElementById("scim-save-status").textContent = "Enter or generate a token first."; return; }
-  saveSettings({ scim_token: token }, "scim-save-status");
+  const status = document.getElementById("scim-save-status");
+  if (!token) { status.textContent = "Enter or generate a token first."; return; }
+  if (!await saveSettings({ scim_token: token }, "scim-save-status")) return;
+  // Your IdP needs it next, and the server never returns it.
+  document.getElementById("scim-token").value = token;
+  status.textContent = "saved — copy the token now, it is not shown again";
 });
 
 document.getElementById("uninstall-save").addEventListener("click", () => {
@@ -3171,7 +3175,7 @@ async function loadIntegrations() {
     `<div class="int-row"><span class="int-dot ${on ? "on" : ""}"></span>${href ? `<a href="${escapeHtml(safeUrl(href))}">${escapeHtml(label)}</a>` : escapeHtml(label)}</div>`).join("")}</div>`;
   const kinds = new Set(integrations.filter(i => i.enabled).map(i => i.kind));
   document.getElementById("int-cards").innerHTML = [
-    card("Identity", [[o.oidc, "Single sign-on (OIDC: Entra ID, Okta, Authentik…)", "/settings#sso"], [o.scim, "SCIM provisioning", "/settings#scim"], [false, "Active Directory (LDAP) for Impact", "/settings#directory"]]),
+    card("Identity", [[o.oidc, "Single sign-on (OIDC: Entra ID, Okta, Authentik…)", "/settings#sso"], [o.scim, "SCIM provisioning", "/settings#scim"], [o.directory, "Active Directory (LDAP) for Impact", "/settings#directory"]]),
     card("MDM", [[o.fleet_mdm, "Fleet — macOS updates and device commands", "/settings#macos-mdm"], [o.mdm_enroll_url, "MDM enrollment offered to Macs", "/settings#macos-mdm"],
       [o.entra, "Microsoft Entra ID and Intune — devices, compliance, actions", "/settings#integrations"]]),
     card("Remote access", [[o.remote && o.remote.enabled, "Remote desktop" + (o.remote && o.remote.provider ? " (" + o.remote.provider + ")" : ""), "/access#jump"]]),
