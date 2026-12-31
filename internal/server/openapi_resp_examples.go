@@ -6608,7 +6608,8 @@ var respExamples = map[string]string{
 	// web-01 has a finding in CISA's Known Exploited catalogue (sudo)
 	// and one only EPSS scores (openssl); both lists show one or two
 	// entries of the fleet's. Ubuntu's OSV records name their CVE in
-	// the ID, so cve_ids is empty. grouped comes only with view=grouped,
+	// the ID, so cve_ids is empty. grouped comes only with view=grouped
+	// (top_packages, not shown, with view=overview),
 	// and vulnerabilities is then empty; both are shown for their shape.
 	"GET /api/risk": `{
 		"last_scan_at": "2026-10-20T06:00:12.384Z",

@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -142,6 +144,8 @@ func (s *Server) handleListReportRuns(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, listReportRunsResponse{Runs: runs})
 }
 
+// reportRequest is a whole report. Of one that exists, everything but the name
+// and the sections may be left out and then stays as it is.
 type reportRequest struct {
 	ID           string          `json:"id"`
 	Name         string          `json:"name" api:"required"`
@@ -158,6 +162,38 @@ type reportRequest struct {
 	EmailTemplate store.EmailTemplate `json:"email_template"`
 }
 
+// keep fills in what the body, in given, leaves out from the saved report.
+func (req *reportRequest) keep(given map[string]json.RawMessage, old store.Report) {
+	left := func(field string) bool { _, ok := given[field]; return !ok }
+	if left("description") {
+		req.Description = old.Description
+	}
+	if left("schedule_kind") {
+		req.ScheduleKind = old.ScheduleKind
+	}
+	if left("time_of_day") {
+		req.TimeOfDay = old.TimeOfDay
+	}
+	if left("weekday") {
+		req.Weekday = old.Weekday
+	}
+	if left("email_template") {
+		req.EmailTemplate = old.EmailTemplate
+	}
+	if left("destination") {
+		req.Destination = old.Destination
+	}
+	// A target belongs to its kind of destination: an address is no webhook.
+	if req.Destination == old.Destination {
+		if left("target") {
+			req.Target = old.Target
+		}
+		if left("webhook_style") {
+			req.WebhookStyle = old.WebhookStyle
+		}
+	}
+}
+
 var reportDestinations = map[string]bool{"": true, "webhook": true, "file": true, "syslog": true, "email": true}
 
 // saveReportResponse is what POST /api/reports and PUT /api/reports/{id}
@@ -168,7 +204,13 @@ type saveReportResponse struct {
 
 func (s *Server) handleSaveReport(w http.ResponseWriter, r *http.Request) {
 	var req reportRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var body bytes.Buffer
+	err := json.NewDecoder(io.TeeReader(r.Body, &body)).Decode(&req)
+	var given map[string]json.RawMessage // which fields the body has
+	if err == nil {
+		err = json.NewDecoder(&body).Decode(&given)
+	}
+	if err != nil {
 		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -191,6 +233,16 @@ func (s *Server) handleSaveReport(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	var existing *store.Report
+	if req.ID != "" {
+		if existing, err = s.store.GetReport(r.Context(), req.ID); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	if existing != nil {
+		req.keep(given, *existing)
 	}
 	if !reportDestinations[req.Destination] {
 		http.Error(w, "destination must be blank, webhook, file, syslog or email", http.StatusBadRequest)
@@ -236,11 +288,6 @@ func (s *Server) handleSaveReport(w http.ResponseWriter, r *http.Request) {
 		req.ID = idgen.New("rep-")
 	}
 	who := auth.CurrentUser(r.Context()).Username
-	existing, err := s.store.GetReport(r.Context(), req.ID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
 	// Left out, one that was switched off stays off.
 	enabled := existing == nil || existing.Enabled
 	if req.Enabled != nil {

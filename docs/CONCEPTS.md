@@ -853,8 +853,11 @@ Windows, registry keys, in addition to the built-in set every endpoint
 watches. Templates aligned to PCI-DSS, CIS Controls, HIPAA, SOX, NERC-CIP
 and Microsoft Exchange are starting points, not certifications. One list
 can carry Linux, macOS and Windows paths together; an agent skips a path
-its OS does not have. Follow-symlinks, per list, hashes what a link points
-at while still recording the target it names.
+its OS does not have. A watched directory that is itself a link is
+read through it (from agent 1.36.0; before that only the link was watched),
+except into `/proc`, `/sys` or `/dev`. Links inside a directory are not
+followed: follow-symlinks, per list, hashes the file one points at while still
+recording the target it names.
 
 A **monitor** applies a watchlist to computer groups. The union of an
 endpoint's monitors is its watch set: pushed to the agent as a `watch`
@@ -2968,7 +2971,8 @@ Labels can also be set per computer group, over the extra labels:
 laptops out with `{device_class!="laptop"}` while their metrics still
 reach dashboards. Each endpoint in scope also gets an `up` series, 1 while
 it heartbeats and 0 once it has gone quiet: pushed metrics have no scrape
-of their own, so this is what keeps an `up == 0` alert meaningful. And
+of their own, so this is what keeps an `up == 0` alert meaningful. A retired
+endpoint has none. And
 `mustra_metrics_last_received_timestamp_seconds` says when its latest batch
 arrived, so an endpoint that heartbeats but has stopped sending metrics is
 visible: `time() - mustra_metrics_last_received_timestamp_seconds > 120`.

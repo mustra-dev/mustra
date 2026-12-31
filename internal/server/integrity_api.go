@@ -239,11 +239,12 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 		return up, err
 	}
 	up.Baseline = baseline
+	opened, closed := followedSince(before, after), followedSince(after, before)
 	for _, f := range after {
 		seen[f.Path] = true
 		old, existed := byPath[f.Path]
 		if !existed {
-			if len(fresh) > 0 && underAnyRoot(f.Path, fresh) || unsaid || !lastCut.Covers(f.Path) {
+			if underAnyRoot(f.Path, fresh) || underAnyRoot(f.Path, opened) || unsaid || !lastCut.Covers(f.Path) {
 				continue
 			}
 			add(f.Path, "added", "file", "", f.Hash)
@@ -276,13 +277,35 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 			if len(dropped) > 0 && underAnyRoot(f.Path, dropped) {
 				continue // the watch ended; the file did not go anywhere
 			}
-			if !cut.Covers(f.Path) {
+			if underAnyRoot(f.Path, closed) || !cut.Covers(f.Path) {
 				continue
 			}
 			add(f.Path, "removed", "file", f.Hash, "")
 		}
 	}
 	return up, nil
+}
+
+// followedSince returns the watched folders that are the same link in both
+// lists, and whose files only the second one holds: agents before 1.36.0 list
+// the link alone, so those files are not new.
+func followedSince(a, b []proto.IntegrityFile) []string {
+	unread := map[string]proto.IntegrityFile{}
+	var out []string
+	for _, f := range b {
+		if f.Followed {
+			unread[f.Path] = f
+		}
+	}
+	if len(unread) == 0 {
+		return nil
+	}
+	for _, f := range a {
+		if l, ok := unread[f.Path]; ok && !f.Followed && f.Mode == l.Mode && f.SymlinkTarget == l.SymlinkTarget {
+			out = append(out, f.Path)
+		}
+	}
+	return out
 }
 
 // storableCut bounds what an endpoint says about where its list ends. A path

@@ -49,6 +49,29 @@ func TestRiskViewsAgree(t *testing.T) {
 	if !reflect.DeepEqual(full.Agents, grouped.Agents) || !reflect.DeepEqual(full.SeverityCounts, grouped.SeverityCounts) || full.Suppressed != grouped.Suppressed {
 		t.Error("the views count differently")
 	}
+	// Home draws three short charts, which took the whole grouped list.
+	overview := get("view=overview")
+	if len(overview.Vulnerabilities) != 0 || len(overview.Grouped) != 0 {
+		t.Error("the overview lists vulnerabilities")
+	}
+	if !reflect.DeepEqual(full.Agents, overview.Agents) || !reflect.DeepEqual(full.SeverityCounts, overview.SeverityCounts) || full.Suppressed != overview.Suppressed {
+		t.Error("the overview counts differently")
+	}
+	found := map[string]int{}
+	for _, r := range full.Vulnerabilities {
+		found[r.PackageName]++
+	}
+	if n := len(overview.TopPackages); n == 0 || n > riskTopPackages {
+		t.Errorf("%d packages in the overview", n)
+	}
+	for i, p := range overview.TopPackages {
+		if p.Count != found[p.Name] || i > 0 && p.Count > overview.TopPackages[i-1].Count {
+			t.Errorf("package %d is %+v, found %d times", i, p, found[p.Name])
+		}
+	}
+	if len(full.TopPackages)+len(grouped.TopPackages) != 0 {
+		t.Error("another view carries the overview's packages")
+	}
 	at := slices.IndexFunc(grouped.Grouped, func(g riskVulnGroup) bool { return g.VulnID == vuln })
 	if at < 0 {
 		t.Fatalf("%s is not in the grouped view", vuln)

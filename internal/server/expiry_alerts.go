@@ -20,12 +20,14 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -99,13 +101,13 @@ func expirySeverity(left int) string {
 // expiringItems gathers everything with an expiry from the chosen sources.
 func (s *Server) expiringItems(ctx context.Context, sources map[string]bool) []expiringItem {
 	var items []expiringItem
-	managedPaths := map[string]bool{}
+	managed := map[string][]store.ManagedCert{} // announced as such, by endpoint
 	if mcs, err := s.store.ListManagedCerts(ctx); err == nil {
 		for _, m := range mcs {
-			managedPaths[m.AgentID+"|"+m.CertPath] = true
 			if !sources["managed"] || m.ExpiresAt == nil {
 				continue
 			}
+			managed[m.AgentID] = append(managed[m.AgentID], m)
 			items = append(items, expiringItem{Key: "mc:" + m.ID, Type: "managed_certificate", Name: m.Name,
 				Where: firstNonEmpty(m.Hostname, m.AgentID) + " " + m.CertPath, ExpiresAt: *m.ExpiresAt, Link: "/certificates#renewal",
 				Extra: map[string]any{"authority": certCAs[m.CA], "renews_automatically": m.Enabled, "agent_id": m.AgentID}})
@@ -122,13 +124,14 @@ func (s *Server) expiringItems(ctx context.Context, sources map[string]bool) []e
 					continue
 				}
 				var hosts []string
-				managed := false
+				announced := false
 				for _, l := range c.Locations {
 					hosts = append(hosts, l.Hostname)
-					managed = managed || managedPaths[l.AgentID+"|"+l.Path]
+					at := proto.CertificateInfo{Path: l.Path, Subject: c.Subject, DNSNames: c.DNSNames}
+					announced = announced || slices.ContainsFunc(managed[l.AgentID], func(m store.ManagedCert) bool { return managedCertAt(m, at) })
 				}
 				// A managed certificate is announced as such, once.
-				if managed && sources["managed"] {
+				if announced {
 					continue
 				}
 				items = append(items, expiringItem{Key: "fp:" + c.Fingerprint, Type: "certificate", Name: firstNonEmpty(c.Subject, "(no common name)"),

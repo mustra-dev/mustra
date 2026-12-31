@@ -51,6 +51,8 @@ func (v Verdict) Actionable() bool {
 // Suppressed explains, in one phrase, why a finding was set aside.
 func (v Verdict) Suppressed() string {
 	switch {
+	case v.Fixed && v.FixedVersion == "0": // the tracker's way to say it never had the bug
+		return "Debian: this release is not affected"
 	case v.Fixed:
 		return "fixed in " + v.FixedVersion + " (Debian backport)"
 	case v.NoAdvisory && v.Reason != "":

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -67,7 +68,17 @@ type riskSummaryResponse struct {
 	// and package in vulnerabilities, which is then empty. Only with
 	// view=grouped.
 	Grouped []riskVulnGroup `json:"grouped,omitempty"`
+	// TopPackages are the packages with the most findings, most first. Only
+	// with view=overview, which lists no vulnerabilities.
+	TopPackages []riskPackageCount `json:"top_packages,omitempty"`
 }
+
+// The values of GET /api/risk's view, apart from none.
+const (
+	riskViewGrouped  = "grouped"
+	riskViewOverview = "overview"
+	riskTopPackages  = 10
+)
 
 // riskVulnGroup is one vulnerability on the fleet.
 type riskVulnGroup struct {
@@ -104,9 +115,9 @@ func (s *Server) findings(ctx context.Context) ([]store.AgentVulnRow, error) {
 func (s *Server) handleRiskSummary(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	filter := store.FindingFilter{AgentID: q.Get("agent_id"), VulnID: q.Get("vuln_id")}
-	grouped := q.Get("view") == "grouped"
-	if v := q.Get("view"); v != "" && !grouped {
-		http.Error(w, `view is "grouped" or left out`, http.StatusBadRequest)
+	view := q.Get("view")
+	if view != "" && view != riskViewGrouped && view != riskViewOverview {
+		http.Error(w, `view is "grouped", "overview" or left out`, http.StatusBadRequest)
 		return
 	}
 	rows, suppressed, err := s.riskFindings(r.Context(), filter)
@@ -114,7 +125,11 @@ func (s *Server) handleRiskSummary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	out, err := s.riskSummary(r.Context(), rows, s.intelForRows(r.Context(), rows), grouped)
+	var intel map[string]store.ExploitIntel
+	if view != riskViewOverview {
+		intel = s.intelForRows(r.Context(), rows)
+	}
+	out, err := s.riskSummary(r.Context(), rows, intel, view)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -141,13 +156,14 @@ func (s *Server) riskFindings(ctx context.Context, filter store.FindingFilter) (
 }
 
 // riskSummary is GET /api/risk's answer about rows, but for what was ruled out.
-func (s *Server) riskSummary(ctx context.Context, rows []store.AgentVulnRow, intel map[string]store.ExploitIntel, grouped bool) (out riskSummaryResponse, err error) {
+func (s *Server) riskSummary(ctx context.Context, rows []store.AgentVulnRow, intel map[string]store.ExploitIntel, view string) (out riskSummaryResponse, err error) {
 	severityCounts := map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0, "unknown": 0}
 	agents := []riskAgentSummary{}
 	agentAt := map[string]int{}
 	vulnRows := []riskVulnRow{}
 	var groups []riskVulnGroup
 	groupAt := map[string]int{}
+	packages := map[string]int{}
 
 	for _, row := range rows {
 		sev := row.Severity
@@ -170,7 +186,11 @@ func (s *Server) riskSummary(ctx context.Context, rows []store.AgentVulnRow, int
 			as.HighCount++
 		}
 
-		if grouped {
+		switch view {
+		case riskViewOverview:
+			packages[row.PackageName]++
+			continue
+		case riskViewGrouped:
 			i, ok := groupAt[row.VulnID]
 			if !ok {
 				i = len(groups)
@@ -201,8 +221,19 @@ func (s *Server) riskSummary(ctx context.Context, rows []store.AgentVulnRow, int
 	return riskSummaryResponse{
 		Unmatched:  unmatched,
 		LastScanAt: lastScan, SeverityCounts: severityCounts, Vulnerabilities: vulnRows,
-		Agents: agents, Grouped: groups,
+		Agents: agents, Grouped: groups, TopPackages: mostFound(packages),
 	}, nil
+}
+
+func mostFound(packages map[string]int) []riskPackageCount {
+	out := make([]riskPackageCount, 0, len(packages))
+	for name, n := range packages {
+		out = append(out, riskPackageCount{Name: name, Count: n})
+	}
+	slices.SortFunc(out, func(a, b riskPackageCount) int {
+		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Name, b.Name))
+	})
+	return out[:min(len(out), riskTopPackages)]
 }
 
 func newRiskVulnRow(row store.AgentVulnRow, intel map[string]store.ExploitIntel) riskVulnRow {
