@@ -381,8 +381,8 @@ var routeDocs = map[string]routeDoc{
 	// dashboards
 	"GET /api/dashboards":             {Resp: listDashboardsResponse{}, Errors: []int{500}},
 	"POST /api/dashboards":            {Body: dashboardBody{}, Resp: store.Dashboard{}, Errors: []int{400, 403, 404, 500}},
-	"GET /api/dashboards/columns":     {Query: []queryParam{{Name: "question", Desc: "a saved question's ID, for source=question"}, {Name: "source", Desc: "the data source to list columns for"}}, Resp: dashboardColumnsResponse{}, Errors: []int{400}},
-	"POST /api/dashboards/preview":    {Body: dashboardPanel{}, Resp: panelData{}, Errors: []int{400}},
+	"GET /api/dashboards/columns":     {Query: []queryParam{{Name: "question", Desc: "a saved question's ID, for source=question"}, {Name: "source", Desc: "the data source to list columns for"}}, Resp: dashboardColumnsResponse{}, Errors: []int{400, 500}},
+	"POST /api/dashboards/preview":    {Body: dashboardPanel{}, Resp: panelData{}, Errors: []int{400, 500}},
 	"GET /api/dashboards/{id}":        {Resp: getDashboardResponse{}, Errors: []int{403, 404, 500}},
 	"PUT /api/dashboards/{id}":        {Body: dashboardBody{}, Resp: store.Dashboard{}, Errors: []int{400, 403, 404, 500}},
 	"DELETE /api/dashboards/{id}":     {Status: 204, Errors: []int{403, 404, 500}},

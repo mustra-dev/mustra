@@ -928,7 +928,8 @@ sensors included), and a question or group rule touching another is
 refused with the sensor's name. The endpoint's identity fields (hostname,
 OS, IP, site and the like) belong to no sensor and stay readable.
 Dashboards draw on mustra's own tables, not on sensors, and are not
-affected.
+affected, except a panel that asks a saved query: a role can preview or add
+only one it could ask in Interact.
 
 **Approvals** park an operation until somebody else decides it. A policy
 matches on module, on the computer groups the operation touches, and on
