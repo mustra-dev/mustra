@@ -277,6 +277,8 @@ type Server struct {
 	// live tap; an alert that arrives an hour later in a CSV is not an
 	// alert.
 	syslog *syslogSink
+	// signInFailures bounds what failed sign-ins write; see signin_audit.go.
+	signInFailures signInFailures
 	// dlTokens gates package-file downloads. The agent authenticates to
 	// NATS, not HTTP, so it cannot present a session to fetch a payload —
 	// the token is minted per dispatch and sent over the command channel.

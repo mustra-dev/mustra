@@ -9,7 +9,9 @@ See who did what, forward it to your SIEM, and keep a backup of the server you c
 
 ## The audit log
 
-**Administration → Audit Log** lists every change and every action on an endpoint: who, what, which endpoint, and whether it succeeded. A deleted item is listed under the name it had. Sign-ins and tests are not listed; sign-ins are in the server's own log. Filter by person, action, target or time.
+**Administration → Audit Log** lists every change and every action on an endpoint: who, what, which endpoint, and whether it succeeded. A deleted item is listed under the name it had. Tests are not listed. Filter by person, action, target or time.
+
+Sign-ins are there as `auth.sign_in` and `auth.sign_in_failed`, with the address, the method and, for a refused one, the reason. A failed one names the account only if it exists, because people type passwords into the name field. The first 20 failures in ten minutes each have an entry; more of them share one, **more attempts**, with how many there were and the accounts and addresses. The server's own log has every one. API tokens are not sign-ins and are not listed.
 
 To keep it outside mustra, under **Forward to syslog, Splunk, or a SIEM**, enter the destination and choose **Save**. Every new event is sent as it happens.
 

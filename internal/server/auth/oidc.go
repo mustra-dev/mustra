@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"fmt"
@@ -231,6 +232,7 @@ func (a *Auth) HandleSSOCallback(w http.ResponseWriter, r *http.Request) {
 	if ok, why := policy.Allows(raw); !ok {
 		a.logger.Warn("sso login refused by allowlist", "provider", providerID, "issuer", idToken.Issuer,
 			"subject", idToken.Subject, "email", email, "reason", why)
+		a.recordSignIn(r, SignIn{Identity: cmp.Or(email, idToken.Subject), Provider: providerID, Method: "sso", Reason: "not on the SSO allowlist: " + why})
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusForbidden)
 		fmt.Fprintf(w, "sign-in refused: %s.\nAsk an administrator to allow your account under Settings -> SSO allowlist.\n", why)
@@ -245,6 +247,7 @@ func (a *Auth) HandleSSOCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	if !user.Active {
 		a.logger.Warn("sso login for an inactive account", "username", user.Username)
+		a.recordSignIn(r, SignIn{Username: user.Username, Provider: providerID, Method: "sso", Reason: "the account is deactivated"})
 		writeAuthError(w, http.StatusForbidden, "account state", fmt.Errorf("this account is deactivated"))
 		return
 	}
@@ -255,6 +258,7 @@ func (a *Auth) HandleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.logger.Info("sso login succeeded", "provider", providerID, "username", username, "subject", idToken.Subject)
+	a.recordSignIn(r, SignIn{Username: username, Provider: providerID, Method: "sso", OK: true})
 	// Not a 302: this request was started by the IdP's site, and the new
 	// SameSite=Strict session cookie would not ride along a redirect
 	// chain that began there. A same-origin hop does carry it.
