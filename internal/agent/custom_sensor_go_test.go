@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGoSensorVerifiedCache(t *testing.T) {
@@ -53,6 +54,9 @@ func TestGoSensorExecution(t *testing.T) {
 	if os.Getenv("MUSTRA_GO_BUILD_TEST") != "1" {
 		t.Skip("set MUSTRA_GO_BUILD_TEST=1 with pinned compiler")
 	}
+	limit := sensorbuild.Limit
+	sensorbuild.Limit = 5 * time.Minute // a shared CI machine compiles slowly
+	t.Cleanup(func() { sensorbuild.Limit = limit })
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("LocalAppData", t.TempDir())

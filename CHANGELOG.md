@@ -33,6 +33,7 @@ What behaves differently afterwards:
 ### Fixed
 - **A deployment that is at work past its expiry can download the files of its later steps.**
 - **The server waits up to 30 seconds for a slow message broker when it starts,** instead of ending after five.
+- **A Go sensor whose compilation takes too long says so,** instead of "exit status 1".
 - **The server waits while an endpoint downloads the files of a command package.**
 - **A maintenance window that starts in the hour skipped by daylight saving no longer opens an hour early.**
 - **First-run setup can be tried again after a database error,** and says so when a password is longer than 72 bytes.

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"go/build"
 	"go/parser"
@@ -79,6 +80,11 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	}
 	return n, nil
 }
+
+// Limit is how long the compiler may take. A variable for the tests, which run
+// on machines that are busy with other jobs.
+var Limit = 45 * time.Second
+
 func Build(ctx context.Context, r Request) Result {
 	if err := Validate(r); err != nil {
 		return Result{Error: err.Error()}
@@ -96,7 +102,7 @@ func Build(ctx context.Context, r Request) Result {
 	if err = os.WriteFile(filepath.Join(dir, "sensor.go"), []byte(r.Source), 0600); err != nil {
 		return Result{Error: err.Error()}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, Limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, compilerPath, "build", "-p=1", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", "sensor.bin", "sensor.go")
 	cmd.Dir = dir
@@ -108,6 +114,10 @@ func Build(ctx context.Context, r Request) Result {
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	if err = cmd.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// The killed compiler says "exit status 1" on Windows, and nothing else.
+			return Result{Error: fmt.Sprintf("%s/%s: the compiler was stopped after %s; try again when the server is less busy", r.OS, r.Arch, Limit)}
+		}
 		return Result{Error: fmt.Sprintf("%s/%s: %v\n%s", r.OS, r.Arch, err, out.String())}
 	}
 	st, err := os.Stat(filepath.Join(dir, "sensor.bin"))
