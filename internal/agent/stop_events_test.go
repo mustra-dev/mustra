@@ -68,6 +68,7 @@ func TestStoppedWatchersSendWhatTheyGathered(t *testing.T) {
 		if err := w.Add(dir); err != nil {
 			t.Fatal(err)
 		}
+		watchAlso(t, "/etc/gathered", dir)
 		fw := &fileWatcher{agent: a, watcher: w, pending: map[string]proto.FileEvent{}, since: time.Now()}
 		fw.record(fsnotify.Event{Name: "/etc/gathered", Op: fsnotify.Write})
 		if err := os.WriteFile(filepath.Join(dir, "queued"), []byte("x"), 0o600); err != nil {
