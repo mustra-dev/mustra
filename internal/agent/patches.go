@@ -527,6 +527,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 				}
 			}
 			if len(skipped) > 0 {
+				res.Skipped = append(res.Skipped, skipped...)
 				res.Notes = append(res.Notes, "Skipped held package(s): "+strings.Join(skipped, ", "))
 			}
 			if len(keep) == 0 {
@@ -564,6 +565,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 				}
 			}
 			if len(skipped) > 0 {
+				res.Skipped = append(res.Skipped, skipped...)
 				res.Notes = append(res.Notes, "Left alone, Ubuntu is still phasing in the update and has not reached this endpoint: "+strings.Join(skipped, ", "))
 			}
 			return keep
@@ -1289,6 +1291,13 @@ func patchesStillPending(targeted []string, after []proto.PatchInfo) (needRestar
 // patch_status sensor.
 func (a *Agent) collectPatchesReported(ctx context.Context) ([]proto.PatchInfo, error) {
 	patches, err := collectPatches(ctx, a.nc, a.agentID)
+	a.publishPatchStatus(ctx, err)
+	return patches, err
+}
+
+// publishPatchStatus reports how a check for pending updates went. ctx is the
+// one the check ran with.
+func (a *Agent) publishPatchStatus(ctx context.Context, err error) {
 	st := proto.PatchStatus{OK: err == nil, CheckedAt: time.Now().UTC(), Holds: collectFeatureHolds()}
 	if err != nil {
 		st.Error = err.Error()
@@ -1298,7 +1307,6 @@ func (a *Agent) collectPatchesReported(ctx context.Context) ([]proto.PatchInfo, 
 		st.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	}
 	a.publishSensor(context.WithoutCancel(ctx), proto.SensorPatchStatus, st)
-	return patches, err
 }
 
 // applyPatchesLinuxWithApps applies OS updates, then a community-script app
