@@ -295,7 +295,7 @@ type OpenImageVulnerability struct {
 // ListOpenImageVulnerabilities returns those of every image in use.
 func (s *Store) ListOpenImageVulnerabilities(ctx context.Context) ([]OpenImageVulnerability, error) {
 	rows, err := s.pool.Query(ctx, `SELECT v.content_id, v.ecosystem, v.package_name, v.package_version, v.vuln_id, v.severity,
-  CASE WHEN v.ecosystem = '' THEN v.fixed_version ELSE coalesce(d.fixed_versions ->> v.package_name, '') END, coalesce(d.cve_ids, '{}')
+  coalesce(nullif(v.fixed_version, ''), CASE WHEN v.ecosystem <> '' THEN (`+oldFixes+`) ->> v.package_name END, ''), coalesce(d.cve_ids, '{}')
 FROM container_image_vulnerabilities v LEFT JOIN vuln_details_cache d ON d.vuln_id = v.vuln_id
 WHERE NOT v.suppressed AND EXISTS (SELECT 1 FROM container_images i WHERE i.content_id = v.content_id)
 ORDER BY v.content_id, v.ecosystem, v.package_name, v.package_version, v.vuln_id`)

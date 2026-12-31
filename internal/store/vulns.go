@@ -176,7 +176,7 @@ SELECT agent_id, count(*), count(*) FILTER (WHERE severe) FROM (
 func mergeVersions(rows []AgentVulnRow) []AgentVulnRow {
 	type key struct{ agent, pkg, vuln string }
 	at := make(map[key]int, len(rows))
-	versions := map[int][]string{}
+	versions, fixes := map[int][]string{}, map[int][]string{}
 	out := make([]AgentVulnRow, 0, len(rows))
 	for _, r := range rows {
 		k := key{r.AgentID, r.PackageName, r.VulnID}
@@ -191,6 +191,7 @@ func mergeVersions(rows []AgentVulnRow) []AgentVulnRow {
 			if have.Suppressed {
 				*have = r
 				delete(versions, i)
+				delete(fixes, i)
 			}
 			continue
 		}
@@ -200,8 +201,16 @@ func mergeVersions(rows []AgentVulnRow) []AgentVulnRow {
 		if !slices.Contains(versions[i], r.PackageVersion) {
 			versions[i] = append(versions[i], r.PackageVersion)
 		}
+		// Two major versions of a library have a fix each.
 		if have.FixedVersion == "" {
 			have.FixedVersion = r.FixedVersion
+		} else if r.FixedVersion != "" {
+			if fixes[i] == nil {
+				fixes[i] = []string{have.FixedVersion}
+			}
+			if !slices.Contains(fixes[i], r.FixedVersion) {
+				fixes[i] = append(fixes[i], r.FixedVersion)
+			}
 		}
 		// Installed by the operating system decides over found by the SBOM.
 		if r.Source == "" {
@@ -210,6 +219,9 @@ func mergeVersions(rows []AgentVulnRow) []AgentVulnRow {
 	}
 	for i, v := range versions {
 		out[i].PackageVersion = strings.Join(v, ", ")
+	}
+	for i, v := range fixes {
+		out[i].FixedVersion = strings.Join(v, ", ")
 	}
 	return out
 }
@@ -296,7 +308,8 @@ ORDER BY a.hostname, v.agent_id, v.severity, v.package_name, v.vuln_id, v.packag
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list all agent vulnerabilities: %w", err)
 	}
-	details, err := s.GetCachedVulnDetails(ctx, ids)
+	// Without the releases each is about, which are most of its size.
+	details, err := s.cachedVulnDetails(ctx, ids, oldFixes+`, d.ubuntu_priority, '[]'::jsonb`)
 	if err != nil {
 		return nil, err
 	}
@@ -338,21 +351,29 @@ func (s *Store) ListAgentIDsAffectedByVuln(ctx context.Context, vulnID string) (
 // VulnDetail is OSV's full record for one vulnerability ID, cached locally
 // so re-scanning doesn't refetch details for a vuln already looked up.
 type VulnDetail struct {
-	VulnID        string
-	Severity      string
-	CVSSScore     *float64
-	Summary       string
-	CVEIDs        []string
-	FixedVersions map[string]string // package name -> fixed version
+	VulnID    string
+	Severity  string
+	CVSSScore *float64
+	Summary   string
+	CVEIDs    []string
+	// FixedVersions is what earlier servers cached in place of Affected: one
+	// version for each package name, of whichever release came first.
+	FixedVersions map[string]string
 	// UbuntuPriority is Ubuntu's priority for the advisory ("" when it has
 	// none); nil for a detail cached before it was recorded.
 	UbuntuPriority *string
-	// Affected says which packages of which release an advisory is about, for
-	// a distribution that numbers its own.
+	// Affected says which packages of which release an advisory is about.
 	Affected []VulnAffected
 	// FetchedAt is when a cached detail was read from its source.
 	FetchedAt time.Time
 }
+
+// OldFixes reports a detail that an earlier server cached. It does not say
+// which release its fixed versions are for, so it has to be fetched again.
+func (d VulnDetail) OldFixes() bool { return len(d.FixedVersions) > 0 && len(d.Affected) == 0 }
+
+// oldFixes is the fixed_versions of such a detail d, else empty.
+const oldFixes = `CASE WHEN d.fixed_versions = '{}' THEN d.fixed_versions WHEN d.affected = '[]' THEN d.fixed_versions ELSE '{}' END`
 
 // VulnAffected is one package an advisory is about, as osv.Affected.
 type VulnAffected struct {
@@ -366,11 +387,15 @@ type VulnAffected struct {
 // cached — callers fetch the rest from OSV and store them with
 // UpsertVulnDetails.
 func (s *Store) GetCachedVulnDetails(ctx context.Context, ids []string) (map[string]VulnDetail, error) {
+	return s.cachedVulnDetails(ctx, ids, `d.fixed_versions, d.ubuntu_priority, d.affected`)
+}
+
+func (s *Store) cachedVulnDetails(ctx context.Context, ids []string, fixes string) (map[string]VulnDetail, error) {
 	out := map[string]VulnDetail{}
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT vuln_id, severity, cvss_score, summary, cve_ids, fixed_versions, ubuntu_priority, affected, fetched_at FROM vuln_details_cache WHERE vuln_id = ANY($1)`, ids)
+	rows, err := s.pool.Query(ctx, `SELECT d.vuln_id, d.severity, d.cvss_score, d.summary, d.cve_ids, `+fixes+`, d.fetched_at FROM vuln_details_cache d WHERE d.vuln_id = ANY($1)`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("get cached vuln details: %w", err)
 	}

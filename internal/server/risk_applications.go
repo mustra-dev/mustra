@@ -75,8 +75,10 @@ func (s *Server) handleRemediationApplications(w http.ResponseWriter, r *http.Re
 	}
 	var ids []string
 	for _, p := range places {
-		if !slices.Contains(resp.FixedVersions, p.FixedVersion) && p.FixedVersion != "" {
-			resp.FixedVersions = append(resp.FixedVersions, p.FixedVersion)
+		if len(p.FixedVersions) > 0 {
+			if fix := slices.MaxFunc(p.FixedVersions, compareComponentVersions); !slices.Contains(resp.FixedVersions, fix) {
+				resp.FixedVersions = append(resp.FixedVersions, fix)
+			}
 		}
 		if len(ids) == 0 || ids[len(ids)-1] != p.AgentID { // ordered by endpoint
 			ids = append(ids, p.AgentID)
@@ -147,7 +149,7 @@ func (s *Server) handleRemediationApplications(w http.ResponseWriter, r *http.Re
 		sortEndpointPairs(a.Endpoints, a.AgentIDs)
 		resp.Applications = append(resp.Applications, *a)
 	}
-	sort.Strings(resp.FixedVersions)
+	slices.SortFunc(resp.FixedVersions, compareComponentVersions)
 	sort.Slice(resp.Applications, func(i, j int) bool {
 		a, b := resp.Applications[i], resp.Applications[j]
 		if a.Installed != b.Installed {
