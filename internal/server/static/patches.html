@@ -1036,10 +1036,8 @@ document.querySelectorAll("[data-hosts-none]").forEach(btn => btn.addEventListen
 // operator picked over there. The IDs are kept even if the fleet list has
 // not loaded yet — the picker draws from them when it does.
 function applyAgentHandoff() {
-  const raw = new URLSearchParams(window.location.search).get("agents");
-  if (!raw) return;
-  const ids = raw.split(",").filter(Boolean);
-  if (ids.length === 0) return;
+  const ids = handedAgents();
+  if (!ids) return;
   hostPicks.deploy = new Set(ids);
   document.getElementById("deploy-target").value = "specific";
   syncTargetMode("deploy");

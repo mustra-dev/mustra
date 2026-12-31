@@ -85,3 +85,27 @@ console.log(JSON.stringify(out));`
 		}
 	}
 }
+
+// Many endpoints handed to another page do not go into the address, which
+// the server refuses past 64 KB; a list that is gone chooses nobody.
+func TestManyEndpointsAreHandedOverOutsideTheAddress(t *testing.T) {
+	script := `
+const kept = {}; let toast = "";
+globalThis.sessionStorage = new Proxy({ setItem: (k, v) => { kept[k] = v; }, getItem: k => kept[k] ?? null, removeItem: k => { delete kept[k]; } }, { ownKeys: () => Object.keys(kept), getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }) });
+globalThis.window = { location: { search: "" } };
+const showToast = m => { toast = m; };
+` + appFunction(t, "agentsParam") + appFunction(t, "handedAgents") + `
+const ids = n => Array.from({ length: n }, (_, i) => "agt-" + i);
+const go = p => { window.location.search = "?" + new URLSearchParams({ agents: p }); const l = handedAgents(); return l.length; };
+const none = handedAgents(), few = agentsParam(ids(3)), many = agentsParam(ids(5000));
+const out = [none === null, few, go(few), many.length < 40, go(many), toast === ""];
+sessionStorage.removeItem("mustra-agents:" + many);
+out.push(go(many), toast !== "");
+console.log(JSON.stringify(out));`
+	var got []any
+	runNode(t, script, &got)
+	raw, _ := json.Marshal(got)
+	if want := `[true,"agt-0,agt-1,agt-2",3,true,5000,true,0,true]`; string(raw) != want {
+		t.Errorf("got %s\nwant %s", raw, want)
+	}
+}

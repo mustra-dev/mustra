@@ -3490,6 +3490,32 @@ function shownBoxes(root, selector) {
   return [...root.querySelectorAll(selector)].filter(cb => cb.closest("tr").style.display !== "none");
 }
 
+// Endpoints picked on one page and handed to another travel as ?agents= in
+// the address. A long list would be refused there, by the server or by a
+// proxy in front of it, so it waits in the tab's session storage and the
+// address names it.
+function agentsParam(ids) {
+  if (ids.length <= 50) return ids.join(",");
+  const name = "stored-" + Date.now().toString(36);
+  try {
+    Object.keys(sessionStorage).filter(k => k.startsWith("mustra-agents:")).forEach(k => sessionStorage.removeItem(k));
+    sessionStorage.setItem("mustra-agents:" + name, ids.join(","));
+    return name;
+  } catch (e) { return ids.join(","); }
+}
+
+// handedAgents is null when no endpoints were handed over. A list that is
+// gone (the address opened in another tab) is empty, never "all of them".
+function handedAgents() {
+  const raw = new URLSearchParams(window.location.search).get("agents");
+  if (!raw) return null;
+  if (!raw.startsWith("stored-")) return raw.split(",").filter(Boolean);
+  let list = "";
+  try { list = sessionStorage.getItem("mustra-agents:" + raw) || ""; } catch (e) {}
+  if (!list) showToast("The endpoints chosen for this page are no longer known here. Choose them again.", "error");
+  return list.split(",").filter(Boolean);
+}
+
 // --- DataTable: sortable/filterable/configurable-column tables ---
 //
 // Retrofits a plain server-rendered <table> (thead + tbody, one <tr> per
