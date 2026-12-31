@@ -87,3 +87,26 @@ func TestIndicatorThatLooksForSomethingElseStartsAfresh(t *testing.T) {
 		t.Error("the finding of the old value still stands for the new one")
 	}
 }
+
+func TestAcknowledgingAnUnknownSignalFinding(t *testing.T) {
+	f := newLeftOutFixture(t)
+	id := "sig-f-gone-" + f.tag
+	if rec := f.call(f.root, "POST", "/api/hunt/signal-findings/"+id+"/ack", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("acknowledging a finding that is not there: %d %s", rec.Code, rec.Body)
+	}
+	if hasAudit(t, f.s, "hunt.signal.acknowledge", id) {
+		t.Error("it is in the audit log as acknowledged")
+	}
+	name := "signal " + f.tag
+	sig := f.create("/api/hunt/signals", `{"name":"`+name+`","expression":"process.name equals 'x'","severity":"info"}`)
+	finding := idgen.New("sig-f-")
+	if _, err := f.st.RecordSignalFinding(f.ctx, store.SignalFinding{ID: finding, SignalID: sig, AgentID: f.agent, Kind: "process", Summary: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.call(f.root, "POST", "/api/hunt/signal-findings/"+finding+"/ack", ""); rec.Code != http.StatusNoContent {
+		t.Errorf("acknowledging: %d %s", rec.Code, rec.Body)
+	}
+	if !hasAudit(t, f.s, "hunt.signal.acknowledge", name) {
+		t.Error("the audit log does not name the signal")
+	}
+}
