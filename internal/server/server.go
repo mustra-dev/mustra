@@ -256,6 +256,7 @@ type Server struct {
 	debsec *debsec.Index
 	// restoring is held while a backup is being restored (backup_api.go).
 	restoring    sync.Mutex
+	shared       sharedIdentities
 	huntingSince atomic.Int64 // when huntLoop started, in Unix seconds
 	// stopLoops ends the background loops; nil in a server that runs none.
 	stopLoops context.CancelFunc
