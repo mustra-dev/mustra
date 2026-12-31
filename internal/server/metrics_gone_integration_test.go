@@ -1,6 +1,8 @@
 package server
 
 import (
+	"fmt"
+	"math/rand/v2"
 	"net/http/httptest"
 	"regexp"
 	"strings"
@@ -78,6 +80,19 @@ func TestMetricsLeaveOutEndpointsThatAreGone(t *testing.T) {
 			t.Errorf("%s: certificate listed = %v", when, !withCert)
 		}
 	}
+	// A laptop that is not in any neighbour table now is known by its card.
+	unmanaged := atoiTest(t, read()["mustra_network_devices_unmanaged"])
+	card := fmt.Sprintf("a4:86:%02x:%02x:%02x:%02x", rand.IntN(256), rand.IntN(256), rand.IntN(256), rand.IntN(256))
+	if err := f.st.UpsertSensorData(t.Context(), f.ids[1], "network", time.Now(), []byte(`[{"name":"wlan0","mac":"`+card+`"}]`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.ObserveNetworkDevices(t.Context(), []store.NetworkDevice{{MAC: card, IP: "10.86.0.4", SeenBy: []string{}, LastSeen: time.Now().Add(-2 * time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := atoiTest(t, read()["mustra_network_devices_unmanaged"]); got != unmanaged {
+		t.Errorf("an endpoint that left an hour ago counts as an unmanaged device: %d, was %d", got, unmanaged)
+	}
+
 	before := read()
 	check("all there", before, "3", "2", true)
 
