@@ -493,3 +493,22 @@ func TestPlaybookSavedWithoutItsTargetsKeepsThem(t *testing.T) {
 		t.Errorf("every endpoint, said so: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// The console saves an edit with POST and the ID in the body. That is still
+// an edit: triggers that could not start the playbook any more stop it.
+func TestQuarantineStepIsRefusedWhileATriggerNeedsThePlaybook(t *testing.T) {
+	f := newLeftOut(t)
+	ctx, id := context.Background(), idgen.New("pb-")
+	if err := f.st.UpsertPlaybook(ctx, store.Playbook{ID: id, Name: "triggered", Steps: json.RawMessage(`[{"kind":"wait","wait_seconds":1}]`), Enabled: true, UpdatedBy: f.admin.Username}, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.st.DeletePlaybook(context.Background(), id) })
+	f.save("POST /api/playbook-triggers", "", `{"name":"`+idgen.New("t ")+`","playbook_id":"`+id+`","kind":"event","severity":"critical"`+`}`)
+	for _, how := range []struct{ route, path string }{{"POST /api/playbooks", ""}, {"PUT /api/playbooks/{id}", id}} {
+		method, _, _ := strings.Cut(how.route, " ")
+		rec := serveGated(f.s, how.route, method, "/", `{"id":"`+id+`","name":"triggered","steps":[{"kind":"quarantine","operation":"quarantine"}]}`, f.admin, map[string]string{"id": how.path})
+		if rec.Code != 400 || !strings.Contains(rec.Body.String(), "triggers first") {
+			t.Errorf("%s: %d %s", how.route, rec.Code, rec.Body)
+		}
+	}
+}

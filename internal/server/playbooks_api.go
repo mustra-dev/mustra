@@ -187,14 +187,14 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "a playbook that quarantines endpoints only runs when a person or a finding trigger starts it: remove the schedule", http.StatusBadRequest)
 			return
 		}
-		if id := r.PathValue("id"); id != "" {
+		if existing != nil {
 			triggers, terr := s.store.ListPlaybookTriggers(r.Context())
 			if terr != nil {
 				http.Error(w, terr.Error(), http.StatusInternalServerError)
 				return
 			}
 			for _, t := range triggers {
-				if t.PlaybookID == id && t.Kind != store.TriggerFinding {
+				if t.PlaybookID == existing.ID && t.Kind != store.TriggerFinding {
 					http.Error(w, "a playbook that quarantines endpoints only runs when a person or a finding trigger starts it: delete its event and webhook triggers first", http.StatusBadRequest)
 					return
 				}
