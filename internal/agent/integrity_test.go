@@ -94,3 +94,27 @@ func TestIntegrityListSaysWhereItWasCut(t *testing.T) {
 		t.Errorf("%v: %s", err, raw)
 	}
 }
+
+// A file watched by its own name can also lie in a folder of which the limit
+// leaves a part out.
+func TestNamedFileInACutFolderIsHashed(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 4 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprint(i)), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	named := filepath.Join(dir, "3")
+	for _, roots := range [][]string{{dir, named}, {named, dir}} {
+		l, err := hashWatched(t.Context(), roots, false, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(l.files, func(f proto.IntegrityFile) bool { return f.Path == named }) {
+			t.Errorf("roots %v: %s is not in the list %+v, cut %+v", roots, named, l.files, l.cut)
+		}
+		if l.cut == nil || !l.cut.Covers(named) {
+			t.Errorf("roots %v: cut %+v", roots, l.cut)
+		}
+	}
+}

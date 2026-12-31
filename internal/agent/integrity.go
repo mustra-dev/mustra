@@ -117,6 +117,10 @@ func hashWatched(ctx context.Context, roots []string, followSymlinks bool, limit
 	count := 0
 	done := make([]string, 0, len(roots))
 	var countUntil time.Time
+	named := make(map[string]bool, len(roots))
+	for _, root := range roots {
+		named[root] = true
+	}
 	for _, root := range roots {
 		if ctx.Err() != nil {
 			break
@@ -150,7 +154,9 @@ func hashWatched(ctx context.Context, roots []string, followSymlinks bool, limit
 				}
 				return nil
 			}
-			if seen[path] {
+			// A file named itself has its own turn, and must not be counted
+			// here as one that is left out.
+			if seen[path] || named[path] {
 				last = path
 				return nil
 			}

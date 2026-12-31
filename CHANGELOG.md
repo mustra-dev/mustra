@@ -4,6 +4,25 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Changed
+- **An acknowledged signal, Sigma or YARA finding that fires again alerts again.** It opened again, but nobody was told.
+- **Integrity Monitor names the endpoints that watch more than the 3,000 files they hash,** and says where the list ends.
+  Files past the end are no longer reported as removed or added. Needs agent 1.33.0; for older agents it only shows that
+  the list is full.
+
+### Fixed
+- **Alert emails are tried again when the mail server asks to come back later,** as with greylisting. Deliveries that can
+  be tried again now are for about eight minutes.
+- **A webhook that answers with a 301 or 302 redirect shows as failed.** The event was dropped and counted as delivered.
+- **An event that matches several indicators gives a finding and an alert for each.** Only the first one counted.
+- **YARA scans on change keep the waiting files over a server restart,** and take up to 2,000 per endpoint instead of the
+  first 200. The scan says how many were left out.
+- **Cancelling a YARA scan that the endpoint no longer has ends it at once.** It showed as running for up to six hours.
+- **Linux endpoints without journald read `auth.log` or `secure` when it appears after the agent started,** for sign-in
+  events and Sigma rules. Needs agent 1.33.0.
+
 ## 1.42.0 — 2026-12-31
 
 Server 1.42.0 and agents 1.32.0. Update the server first; older agents keep working. No new tables or columns.
