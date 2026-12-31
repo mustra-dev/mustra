@@ -248,6 +248,9 @@ type Server struct {
 	// rolloutPasses remembers which Enforce rollout rings have had their
 	// first pass since being promoted (ring_rollouts_drivers.go).
 	rolloutPasses sync.Map
+	// rolloutsNotStarted is, by patch schedule, the due time whose rollout
+	// could not be started and was reported.
+	rolloutsNotStarted sync.Map
 	// rolloutValues holds the parameter values of software rollouts on a
 	// server with no key to store them with (software_rollout.go).
 	rolloutValues sync.Map

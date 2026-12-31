@@ -487,6 +487,11 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 				}
 			}
 			s.logger.Info("patch schedule fired with nothing in its author's reach", "schedule", sched.Name, "target", targetDesc)
+			if sched.Kind == "once" {
+				// It has no next time to reach them, and is off now.
+				s.notify(ctx, "warning", "Patch", "Scheduled patching reached no endpoint: "+sched.Name,
+					"None of its endpoints was online and within its author's reach. It runs once; give it a new time to try again.", "/patches#deploy")
+			}
 			continue
 		}
 		// Asked of a schedule without a plan too: taking the plan off one
@@ -550,6 +555,8 @@ func (s *Server) narrowPatchScheduleTargets(ctx context.Context, sched store.Pat
 		s.audit(ctx, auditEvent{Action: "patch_schedule.paused", Actor: "system", Target: sched.Name, Severity: "warning",
 			Detail: map[string]any{"id": sched.ID, "created_by": sched.CreatedBy,
 				"reason": "the schedule's author no longer exists or is inactive; save it again under an active account"}})
+		s.notify(ctx, "warning", "Patch", "Scheduled patching paused: "+sched.Name,
+			fmt.Sprintf("It runs as %q, who no longer exists or is inactive. Save it again under an active account and turn it on.", sched.CreatedBy), "/patches#deploy")
 		return nil, true
 	}
 	ids := make([]string, 0, len(agents))
@@ -620,13 +627,24 @@ func (s *Server) firePatchScheduleRollout(ctx context.Context, sched store.Patch
 			Detail: map[string]any{"id": sched.ID, "plan_id": sched.PlanID, "reason": reason}})
 		s.notify(ctx, "warning", "Patch", "Scheduled patching skipped: "+sched.Name, reason, "/patches#rollouts")
 	}
+	// Tried again every minute, and reported once for each time it was due.
+	notStarted := func(err error) {
+		s.logger.Warn("patch schedule could not start its rollout; trying again in a minute", "schedule", sched.Name, "error", err)
+		if told, ok := s.rolloutsNotStarted.Swap(sched.ID, *sched.NextRunAt); ok && told.(time.Time).Equal(*sched.NextRunAt) {
+			return
+		}
+		s.audit(ctx, auditEvent{Action: "patch_schedule.start_failed", Actor: "system", Target: sched.Name, Outcome: "failed", Severity: "warning",
+			Detail: map[string]any{"id": sched.ID, "plan_id": sched.PlanID, "reason": err.Error()}})
+		s.notify(ctx, "warning", "Patch", "Scheduled patching could not start: "+sched.Name,
+			safeTruncate("It is tried again every minute until it starts. "+err.Error(), 300), "/patches#deploy")
+	}
 	if open != nil {
 		skip(fmt.Sprintf("its rollout from %s is still %s; resume or abort it first", open.CreatedAt.UTC().Format("2006-01-02 15:04 UTC"), open.Status))
 		return
 	}
 	plan, err := s.store.GetDeploymentPlan(ctx, sched.PlanID)
 	if err != nil {
-		s.logger.Warn("read rollout plan failed; not firing", "schedule", sched.Name, "error", err)
+		notStarted(err)
 		return
 	}
 	if plan == nil || len(plan.Rings) == 0 {
@@ -640,9 +658,10 @@ func (s *Server) firePatchScheduleRollout(ctx context.Context, sched store.Patch
 		OverrideWindows: sched.OverrideWindows, RestartMode: sched.RestartMode, RestartWarn: sched.RestartWarnMinutes,
 	}, sched.CreatedBy)
 	if err != nil {
-		s.logger.Warn("start patch rollout failed", "schedule", sched.Name, "error", err)
+		notStarted(err)
 		return
 	}
+	s.rolloutsNotStarted.Delete(sched.ID)
 	mark()
 	s.logger.Info("patch schedule fired as a rollout", "schedule", sched.Name, "target", targetDesc, "rollout", r.ID, "plan", plan.Name)
 }
