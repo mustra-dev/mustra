@@ -2250,6 +2250,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.maintenanceWindowView": {
 		Doc: "maintenanceWindowView is an entry of what GET /api/maintenance-windows answers.",
+		Fields: map[string]string{
+			"DeletedGroups": "DeletedGroups is how many of the window's groups no longer exist. With none left it covers no endpoint, so it holds nothing back.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.mcpConsent": {
 		Doc: "mcpConsent is what the consent page shows.",
