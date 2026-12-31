@@ -450,7 +450,15 @@ func (s *Server) handleDecidePlaybookPause(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	who := auth.CurrentUser(r.Context()).Username
-	if pause.RequestedBy == who {
+	// By account and not only by name: a run started with somebody's API token
+	// is theirs, and so is a decision made with one.
+	principal, _, known := accessPrincipal(r.Context())
+	run, err := s.store.GetPlaybookRun(r.Context(), runID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if pause.RequestedBy == who || known && run != nil && run.RequesterID != "" && run.RequesterID == principal {
 		http.Error(w, "the person who started a run cannot approve it", http.StatusForbidden)
 		return
 	}

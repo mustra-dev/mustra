@@ -305,9 +305,10 @@ func (s *Server) launchPlaybookClaiming(ctx context.Context, pb store.Playbook, 
 	}
 
 	s.walks.begin(runID)
+	requester, _, _ := accessPrincipal(ctx) // nobody, for a schedule or a trigger
 	if err := s.store.StartPlaybookRun(ctx, store.PlaybookRun{
 		ID: runID, PlaybookID: pb.ID, Name: pb.Name, Steps: pb.Steps,
-		TargetDesc: targetDesc, AgentCount: len(targets), TriggeredBy: who,
+		TargetDesc: targetDesc, AgentCount: len(targets), TriggeredBy: who, RequesterID: requester,
 	}); err != nil {
 		s.walks.end(runID, func() func() { return func() {} })
 		s.runs.release(claim)
