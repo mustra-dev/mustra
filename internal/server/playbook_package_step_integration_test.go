@@ -88,3 +88,36 @@ func TestPlaybookPackageKeepsToItsGroups(t *testing.T) {
 		}
 	}
 }
+
+// A published package outside its scope failed the endpoint's playbook, where
+// a command package was skipped and the playbook went on.
+func TestPlaybookPublishedPackageOutsideItsGroupsIsSkipped(t *testing.T) {
+	f := newLeftOut(t)
+	ctx := context.Background()
+	id, _ := f.publishedPackage()
+	pkg, err := f.st.GetSoftwarePackage(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := store.AgentRecord{AgentID: f.ids[0], Hostname: "h", OS: "linux", Arch: "amd64"}
+	run := func() (string, string) {
+		return f.s.runPlaybookStep(ctx, idgen.New("run-"), playbookStep{Kind: "package", PackageID: id, TimeoutSeconds: 1}, target, "test")
+	}
+	for name, groups := range map[string][]string{"another group": {f.group}, "a deleted group": {"cgrp-gone"}} {
+		pkg.GroupIDs = groups
+		if _, err := f.st.UpsertSoftwarePackage(ctx, *pkg); err != nil {
+			t.Fatal(err)
+		}
+		if status, detail := run(); status != "skipped" || !strings.Contains(detail, "computer groups") {
+			t.Errorf("%s: %s %q", name, status, detail)
+		}
+	}
+	// Switched off is a mistake to look at, not a package that does not apply.
+	pkg.Enabled = false
+	if _, err := f.st.UpsertSoftwarePackage(ctx, *pkg); err != nil {
+		t.Fatal(err)
+	}
+	if status, detail := run(); status != "failed" || !strings.Contains(detail, "disabled") {
+		t.Errorf("a disabled package: %s %q", status, detail)
+	}
+}
