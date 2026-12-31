@@ -178,10 +178,12 @@ async function loadRisk() {
   }).join("") || '<tr><td class="empty" colspan="8">no endpoints</td></tr>';
 
   document.querySelectorAll("select.crit").forEach(sel => sel.addEventListener("change", async () => {
-    await fetch("/api/risk/criticality", {
+    const resp = await fetch("/api/risk/criticality", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ agent_id: sel.dataset.agent, level: sel.value }),
-    });
+    }).catch(() => null);
+    // The reload below puts the old value back, so say why.
+    if (!resp || !resp.ok) showToast("The criticality was not saved" + (resp ? ": " + (await resp.text()).trim() : ". The server could not be reached."), "error");
     loadRisk();
   }));
   const dt = initDataTable(document.getElementById("risk-body").closest("table"), { storageKey: "risk-scores" });

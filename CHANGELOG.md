@@ -19,6 +19,21 @@ rather than a page that can drift from it.
 - **Debian and Ubuntu kernels are matched against advisories.** They had no findings at all. Only the kernel that runs
   counts. The first scan lists what it finds without announcing it.
 - **A Direct Connect transcript says when a command's output was cut** at 256 KB.
+- **Sorting and filters of a table use the right column** after columns were moved or hidden.
+- **Thousands of selected endpoints can be handed to another page** from Interact and Anomalies. The address became too
+  long for the server. If the selection is lost on the way, nothing is selected.
+- **The list of backups opens faster.** Every archive was unpacked each time.
+- **An uploaded backup over the size limit is reported as too large,** not as damaged.
+- **Macs enrolled after a backup was made keep their enrollment when it is restored.** They removed it, with every profile.
+  Enroll them again with a new link to manage them.
+- **Single sign-on asks the provider for names, addresses and groups that the ID token leaves out,** and a missing address
+  does not erase the stored one. A provider that does not answer fails after 15 seconds instead of hanging. The set-up
+  steps for Entra ID say that sign-in has to be allowed by group.
+- **SCIM:** creating a user who exists but is inactive reactivates the account, the external ID of a group can be changed,
+  `count=0` returns only the total, and a display name is built from the given and family name.
+- **A very long section of a report is cut at a whole row and says so.** The sections after it were lost.
+- **The links of a dashboard panel list the endpoints that the panel counted.**
+- **A criticality that could not be saved says so** on the Health page.
 
 ## 1.41.0 — 2026-12-30
 
