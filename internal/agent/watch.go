@@ -130,6 +130,7 @@ func (a *Agent) runFileWatch(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			fw.stop(ctx)
 			return
 		case ev, ok := <-w.Events:
 			if !ok {
@@ -158,6 +159,30 @@ func (a *Agent) runFileWatch(ctx context.Context) {
 			// A new watch set from the server: add its directories now.
 			a.logger.Info("integrity watch set changed; re-scanning", "directories", fw.rewatch())
 		}
+	}
+}
+
+// watchStopWait is how long a stopping watcher waits for another event. The
+// library hands them over one at a time.
+const watchStopWait = 100 * time.Millisecond
+
+// stop sends what was gathered since the last flush, as procWatcher.stop. The
+// hash sweep a flush starts is left to the next start, which runs one anyway.
+func (fw *fileWatcher) stop(ctx context.Context) {
+	fw.lastIntegrityRepublish = time.Now()
+	last := time.After(time.Second) // however busy the files are
+	for {
+		select {
+		case ev, ok := <-fw.watcher.Events:
+			if ok {
+				fw.record(ev)
+				continue
+			}
+		case <-time.After(watchStopWait):
+		case <-last:
+		}
+		fw.flush(context.WithoutCancel(ctx), false)
+		return
 	}
 }
 

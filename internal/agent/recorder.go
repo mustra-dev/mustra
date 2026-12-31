@@ -98,6 +98,7 @@ func (a *Agent) runRecorder(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			r.stop(ctx)
 			return
 		case ev := <-r.events:
 			r.record(ev)
@@ -107,6 +108,23 @@ func (a *Agent) runRecorder(ctx context.Context) {
 		case <-flush.C:
 			r.flush(ctx)
 			r.logEvents, r.logBytes = 0, 0
+		}
+	}
+}
+
+// stop sends what was gathered since the last flush, as procWatcher.stop.
+func (r *recorder) stop(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
+	for {
+		select {
+		case ev := <-r.events:
+			r.record(ev)
+			if r.logPending >= logMessageSize {
+				r.flush(ctx)
+			}
+		default:
+			r.flush(ctx)
+			return
 		}
 	}
 }

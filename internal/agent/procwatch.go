@@ -139,6 +139,7 @@ func (a *Agent) runProcessWatch(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			pw.stop(ctx)
 			return
 		case ev := <-pw.events:
 			pw.record(ev)
@@ -147,6 +148,20 @@ func (a *Agent) runProcessWatch(ctx context.Context) {
 		case done := <-a.historyFlush["process_events"]:
 			pw.flush(ctx, true)
 			close(done)
+		}
+	}
+}
+
+// stop sends what was gathered since the last flush. The agent waits for it
+// before it closes its connection and its outbox.
+func (pw *procWatcher) stop(ctx context.Context) {
+	for {
+		select {
+		case ev := <-pw.events:
+			pw.record(ev)
+		default:
+			pw.flush(context.WithoutCancel(ctx), false)
+			return
 		}
 	}
 }
