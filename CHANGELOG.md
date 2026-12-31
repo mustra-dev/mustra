@@ -19,6 +19,11 @@ What behaves differently afterwards:
 - An approval policy or action group with a computer group that does not exist, and a Connect export without a saved
   query that exists, are refused.
 
+### Security
+- **Reports and Connect exports keep to content sets.** Somebody who may manage settings, but whose role is limited to
+  certain saved questions and sensors, could have the answer of any saved question sent out. Adding a question, or sending
+  a report or export somewhere else, now needs the right to it. Those already in one stay, so review them once.
+
 ### Changed
 - **A Reveal rule whose author's account is gone can be taken over:** save it, and it scans within your management rights
   from then on.
