@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -73,6 +74,9 @@ type evidenceState struct {
 	SHA256   string                  `json:"sha256,omitempty"`
 	Manifest *proto.EvidenceManifest `json:"manifest,omitempty"`
 }
+
+// evidenceEnvelope is room for what a message holds besides the manifest.
+const evidenceEnvelope = 16 << 10
 
 var evidenceIDPattern = regexp.MustCompile(`^ev-[A-Za-z0-9-]{8,80}$`)
 
@@ -141,7 +145,7 @@ func (a *Agent) startEvidence(ctx context.Context, cmd proto.AgentCommand) proto
 	if !claimEvidence(job.ID) {
 		return proto.AgentCommandResult{Error: "this collection is already running"}
 	}
-	go a.runEvidence(context.WithoutCancel(ctx), st)
+	go a.runEvidence(ctx, st)
 	return proto.AgentCommandResult{OK: true, Output: "collecting " + job.Kind + " evidence"}
 }
 
@@ -205,6 +209,9 @@ func (a *Agent) runEvidence(ctx context.Context, st *evidenceState) {
 	}
 	if !st.Staged {
 		if err := a.collectEvidence(ctx, st); err != nil {
+			if ctx.Err() != nil {
+				return // the agent is stopping; the next start reports it
+			}
 			a.logger.Warn("evidence collection failed", "id", st.Job.ID, "kind", st.Job.Kind, "error", err)
 			// Told to the server directly as well, so the record says why
 			// even before the durable result is consumed.
@@ -241,30 +248,56 @@ func (a *Agent) resumeEvidence(ctx context.Context) {
 		if !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(a.evidenceDir(), e.Name()))
-		if err != nil {
-			continue
-		}
-		var st evidenceState
-		if json.Unmarshal(b, &st) != nil || !evidenceIDPattern.MatchString(st.Job.ID) {
+		id := strings.TrimSuffix(e.Name(), ".json")
+		if !evidenceIDPattern.MatchString(id) {
 			_ = os.Remove(filepath.Join(a.evidenceDir(), e.Name()))
 			continue
 		}
-		if !claimEvidence(st.Job.ID) {
+		if claimEvidence(id) {
+			a.resumeOne(ctx, id)
 			continue
 		}
-		if !st.Staged {
-			releaseEvidence(st.Job.ID)
-			a.evidenceRequest(ctx, proto.EvidenceUpload{Op: "fail", ID: st.Job.ID, Token: st.Job.Token,
-				Name: "the agent restarted while collecting; request the evidence again"})
-			a.reportActionResult(ctx, proto.AgentActionResult{RunID: st.RunID, ActionID: st.ActionID, Kind: "evidence",
-				Detail: "the agent restarted while collecting; request the evidence again"})
-			a.dropEvidence(st.Job.ID)
-			continue
-		}
-		a.logger.Info("resuming evidence upload", "id", st.Job.ID)
-		go a.runEvidence(ctx, &st)
+		// Either it was asked for a moment ago, or a run of the agent before
+		// this one, in this process, has yet to let go of it.
+		go func() {
+			for !claimEvidence(id) {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(evidenceClaimPoll):
+				}
+			}
+			a.resumeOne(ctx, id)
+		}()
 	}
+}
+
+const evidenceClaimPoll = 500 * time.Millisecond
+
+// resumeOne carries on with one collection, which the caller has claimed.
+func (a *Agent) resumeOne(ctx context.Context, id string) {
+	statePath, _ := a.evidencePaths(id)
+	b, err := os.ReadFile(statePath)
+	if err != nil {
+		releaseEvidence(id) // finished meanwhile
+		return
+	}
+	var st evidenceState
+	if json.Unmarshal(b, &st) != nil || st.Job.ID != id {
+		_ = os.Remove(statePath)
+		releaseEvidence(id)
+		return
+	}
+	if !st.Staged {
+		const why = "the agent restarted while collecting; request the evidence again"
+		a.evidenceRequest(ctx, proto.EvidenceUpload{Op: "fail", ID: id, Token: st.Job.Token, Name: why})
+		a.reportActionResult(ctx, proto.AgentActionResult{RunID: st.RunID, ActionID: st.ActionID, Kind: "evidence", Detail: why})
+		a.dropEvidence(id)
+		releaseEvidence(id)
+		return
+	}
+	a.logger.Info("resuming evidence upload", "id", id)
+	go a.runEvidence(ctx, &st)
 }
 
 // collectEvidence produces the artifact, hashes it, and marks it staged.
@@ -379,9 +412,42 @@ func (a *Agent) uploadEvidence(ctx context.Context, st *evidenceState) error {
 	return last
 }
 
+// fitManifest returns man, or a copy with shorter lists when its JSON is over
+// limit: the broker refuses a message over its maximum, and the evidence would
+// never arrive.
+func fitManifest(man *proto.EvidenceManifest, limit int64) *proto.EvidenceManifest {
+	size := func(m *proto.EvidenceManifest) int64 {
+		b, _ := json.Marshal(m)
+		return int64(len(b))
+	}
+	if man == nil || size(man) <= limit {
+		return man
+	}
+	cut := *man
+	where := ""
+	if man.Format == "zip" {
+		where = " MUSTRA-MANIFEST.json in the archive has all of them."
+	}
+	for {
+		cut.Files = man.Files[:len(cut.Files)/2]
+		cut.Skipped = man.Skipped[:len(cut.Skipped)/2]
+		cut.Regions = man.Regions[:len(cut.Regions)/2]
+		cut.Notes = append(slices.Clip(man.Notes), fmt.Sprintf(
+			"The lists here are shortened, not the evidence: %d of %d files, %d of %d left out and %d of %d memory regions are listed.%s",
+			len(cut.Files), len(man.Files), len(cut.Skipped), len(man.Skipped), len(cut.Regions), len(man.Regions), where))
+		if size(&cut) <= limit || len(cut.Files)+len(cut.Skipped)+len(cut.Regions) == 0 {
+			return &cut
+		}
+	}
+}
+
 func (a *Agent) uploadOnce(ctx context.Context, st *evidenceState) error {
+	man := st.Manifest
+	if nc := a.evidenceConn(); nc != nil && nc.MaxPayload() > 0 {
+		man = fitManifest(man, nc.MaxPayload()-evidenceEnvelope)
+	}
 	reply, err := a.evidenceRequest(ctx, proto.EvidenceUpload{Op: "begin", ID: st.Job.ID, Token: st.Job.Token,
-		Name: st.Name, Size: st.Size, SHA256: st.SHA256, Manifest: st.Manifest})
+		Name: st.Name, Size: st.Size, SHA256: st.SHA256, Manifest: man})
 	if err != nil {
 		return err
 	}
@@ -770,7 +836,7 @@ func safeArtifactName(n string) string {
 		return "evidence.bin"
 	}
 	if len(n) > 120 {
-		n = n[:120]
+		n = string(dropPartialRune([]byte(n[:120])))
 	}
 	return n
 }

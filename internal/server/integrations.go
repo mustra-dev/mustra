@@ -84,6 +84,11 @@ type integrationBus struct {
 	cached  time.Time
 	// retryAfter replaces integrationRetryAfter in tests.
 	retryAfter []time.Duration
+	// left are the events not delivered when the loop ended, by integration;
+	// stopped is closed when all of them are there. nil: not started by Run.
+	leftMu  sync.Mutex
+	left    map[string][]integrationEvent
+	stopped chan struct{}
 }
 
 func (s *Server) integrations() *integrationBus {
@@ -114,6 +119,7 @@ type eventAction struct {
 // holds up nothing but itself.
 type integrationLane struct {
 	id    string
+	first []integrationEvent // what the previous server left, before the queue
 	queue chan integrationEvent
 }
 
@@ -122,30 +128,54 @@ type integrationLane struct {
 // that greylists turns a new sender away.
 var integrationRetryAfter = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 5 * time.Minute}
 
-// runIntegrationLane delivers one integration's events in order.
-func (s *Server) runIntegrationLane(ctx context.Context, lane integrationLane) {
+// runIntegrationLane delivers one integration's events in order, and returns
+// those it had not delivered when ctx ended.
+func (s *Server) runIntegrationLane(ctx context.Context, lane integrationLane) []integrationEvent {
 	waits := integrationRetryAfter
 	if s.integ.retryAfter != nil {
 		waits = s.integ.retryAfter
 	}
+	// A delivery cut short by the server stopping may have got through, so it
+	// could be neither repeated nor forgotten: it is let finish.
+	sendCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	defer context.AfterFunc(ctx, func() { time.AfterFunc(integrationGrace, cancel) })()
+	left := func(evs ...integrationEvent) []integrationEvent {
+		evs = append(evs, lane.first...)
+		for {
+			select {
+			case ev := <-lane.queue:
+				evs = append(evs, ev)
+			default:
+				return evs
+			}
+		}
+	}
 	down := false // the last event was given up on: the next ones get one try each, or the queue would only grow
 	for {
+		if ctx.Err() != nil {
+			return left()
+		}
 		var ev integrationEvent
-		select {
-		case <-ctx.Done():
-			return
-		case ev = <-lane.queue:
+		if len(lane.first) > 0 {
+			ev, lane.first = lane.first[0], lane.first[1:]
+		} else {
+			select {
+			case <-ctx.Done():
+				return left()
+			case ev = <-lane.queue:
+			}
 		}
 		for try := 0; ; try++ {
 			// Read again each time: somebody may have corrected or removed it.
-			list := s.cachedIntegrations(ctx)
+			list := s.cachedIntegrations(sendCtx)
 			i := slices.IndexFunc(list, func(in store.Integration) bool { return in.ID == lane.id && in.Enabled })
 			if i < 0 {
 				break
 			}
 			in := list[i]
-			err := s.deliverEvent(ctx, in, ev)
-			_ = s.store.RecordIntegrationResult(ctx, in.ID, err)
+			err := s.deliverEvent(sendCtx, in, ev)
+			_ = s.store.RecordIntegrationResult(sendCtx, in.ID, err)
 			if err == nil {
 				down = false
 				break
@@ -158,7 +188,7 @@ func (s *Server) runIntegrationLane(ctx context.Context, lane integrationLane) {
 			}
 			select {
 			case <-ctx.Done():
-				return
+				return left(ev)
 			case <-time.After(waits[try]):
 			}
 		}
@@ -190,38 +220,39 @@ func notDelivered(err error) bool {
 	return errors.As(err, &dns) || errors.As(err, &op) && op.Op == "dial"
 }
 
-func (s *Server) integrationLoop(ctx context.Context) {
+// integrationLoop hands each event to the integrations that want it, after
+// those that waited for them since the last server. It returns when every lane
+// has ended and left what it did not deliver.
+func (s *Server) integrationLoop(ctx context.Context, waiting map[string][]integrationEvent) {
 	b := s.integrations()
 	lanes := map[string]integrationLane{}
+	var running sync.WaitGroup
+	defer running.Wait()
+	open := func(id string, first []integrationEvent) integrationLane {
+		lane := integrationLane{id: id, first: first, queue: make(chan integrationEvent, 1000)}
+		lanes[id] = lane
+		running.Go(func() {
+			if evs := s.runIntegrationLane(ctx, lane); len(evs) > 0 {
+				b.keep(id, evs)
+			}
+		})
+		return lane
+	}
+	for id, evs := range waiting {
+		open(id, evs)
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case ev := <-b.queue:
 			for _, in := range s.cachedIntegrations(ctx) {
-				// A request waiting on somebody's decision reaches every
-				// channel taking alerts, whatever its severity threshold.
-				if !in.Enabled || in.Kind == "prometheus" || !containsString(in.Events, ev.Type) {
-					continue
-				}
-				// Expiry events are already chosen by their thresholds, so
-				// they ignore the severity floor; an integration can narrow
-				// them further to some thresholds (expiryWanted).
-				if ev.Type == "completed" && !completedWanted(in.Config[configCompletedActions], ev) {
-					continue
-				}
-				if ev.Type == "expiry" {
-					if !expiryWanted(in.Config["expiry_days"], ev) {
-						continue
-					}
-				} else if len(ev.Actions) == 0 && severityRank[ev.Severity] < severityRank[in.MinSeverity] {
+				if !integrationWants(in, ev) {
 					continue
 				}
 				lane, ok := lanes[in.ID]
 				if !ok {
-					lane = integrationLane{id: in.ID, queue: make(chan integrationEvent, 1000)}
-					lanes[in.ID] = lane
-					go s.runIntegrationLane(ctx, lane)
+					lane = open(in.ID, nil)
 				}
 				select {
 				case lane.queue <- ev:

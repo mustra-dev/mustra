@@ -112,6 +112,7 @@ func (s *Server) handleProcessEvents(ctx context.Context, message string, batch 
 					ID: idgen.New("ioc-f-"), IOCID: ioc.ID, AgentID: batch.AgentID, MatchedValue: ev.Name,
 					Context: fmt.Sprintf("started at %s as %s: %s",
 						ev.At.UTC().Format(time.RFC3339), userOrUnknown(ev.Username), firstNonEmptyString(ev.Cmdline, ev.Name)),
+					Happened: true,
 				})
 			}
 		}

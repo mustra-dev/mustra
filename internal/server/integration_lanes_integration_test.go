@@ -58,13 +58,12 @@ func TestIntegrationLanes(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = st.DeleteIntegration(context.Background(), in.ID) })
 	}
-	done := make(chan struct{})
-	go func() { defer close(done); s.integrationLoop(ctx) }()
+	s.startIntegrations(ctx)
 	t.Cleanup(func() {
 		cancel()
 		close(hang)
 		srv.Close()
-		<-done
+		<-s.integ.stopped
 	})
 	s.emitEvent(integrationEvent{Type: "alert", Severity: "warning", Title: "first"})
 	s.emitEvent(integrationEvent{Type: "alert", Severity: "warning", Title: "second"})

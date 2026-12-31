@@ -52,7 +52,18 @@ type IOCFinding struct {
 	IOCName     string `json:"ioc_name,omitempty"`
 	IOCKind     string `json:"ioc_kind,omitempty"`
 	IOCSeverity string `json:"ioc_severity,omitempty"`
+	// Happened marks something that took place, such as a process start,
+	// rather than a state a hunt found again: see recordIOCFinding.
+	Happened bool `json:"-"`
+	// Watched says that hunts have looked for longer than IOCGone, so that
+	// an old LastSeen means it was gone and not that nobody looked.
+	Watched bool `json:"-"`
 }
+
+// IOCGone is how long a hunt must not have found something for finding it
+// again to be news. A day, because an endpoint that is off for a night, or a
+// connection that comes and goes, is not.
+const IOCGone = 24 * time.Hour
 
 const iocColumns = `id, name, kind, value, severity, description, source, enabled, created_at, created_by`
 
@@ -106,11 +117,12 @@ func (s *Store) DeleteIOC(ctx context.Context, id string) error {
 	return nil
 }
 
-// RecordIOCFinding upserts a sighting. Returns true when this is the first
-// time this indicator has been seen on this endpoint — which is the only
-// moment worth raising a notification, since a hunt runs on a timer and
-// re-reporting the same finding every fifteen minutes trains people to
-// ignore it.
+// RecordIOCFinding upserts a sighting. Returns true when it is worth raising
+// a notification: the first time this indicator has been seen on this
+// endpoint, or again after somebody acknowledged it, which opens it again. A
+// hunt runs on a timer and finds what merely stayed every fifteen minutes, so
+// that alone does neither; what a hunt had not found for IOCGone, or an event
+// that Happened, does.
 func (s *Store) RecordIOCFinding(ctx context.Context, f IOCFinding) (bool, error) {
 	return recordIOCFinding(ctx, s.pool, f)
 }
@@ -120,11 +132,13 @@ func recordIOCFinding(ctx context.Context, db queryer, f IOCFinding) (bool, erro
 INSERT INTO ioc_findings (id, ioc_id, agent_id, matched_value, context)
 SELECT $1, id, $3, $4, $5 FROM iocs WHERE id = $2
 ON CONFLICT (ioc_id, agent_id, matched_value) DO UPDATE SET
-  last_seen = now(), context = EXCLUDED.context
-RETURNING (xmax = 0) AS inserted`
+  last_seen = now(), context = EXCLUDED.context,
+  acknowledged = ioc_findings.acknowledged AND NOT ($6 OR $7 AND ioc_findings.last_seen < now() - make_interval(secs => $8))
+RETURNING (xmax = 0) OR (NOT acknowledged AND coalesce((SELECT was.acknowledged FROM ioc_findings was
+  WHERE was.ioc_id = $2 AND was.agent_id = $3 AND was.matched_value = $4), false))`
 	makeStorable(&f.MatchedValue, &f.Context)
 	f.MatchedValue = indexedText(f.MatchedValue)
-	inserted, _, err := newRow(db.QueryRow(ctx, q, f.ID, f.IOCID, f.AgentID, f.MatchedValue, f.Context))
+	inserted, _, err := newRow(db.QueryRow(ctx, q, f.ID, f.IOCID, f.AgentID, f.MatchedValue, f.Context, f.Happened, f.Watched, IOCGone.Seconds()))
 	if err != nil {
 		return false, fmt.Errorf("record indicator finding: %w", err)
 	}

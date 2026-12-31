@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -107,6 +108,11 @@ func (a *Agent) runShellCommand(ctx context.Context, req proto.ShellRequest) pro
 		}
 		info, err := os.Stat(next)
 		if err != nil {
+			// Not a name as it stands, but it may be one to the shell, such as
+			// $HOME, /opt/app* or My\ Files.
+			if dir := shellDirectory(ctx, req.Command, cwd); dir != "" {
+				return proto.ShellReply{Output: dir, WorkingDir: dir}
+			}
 			return proto.ShellReply{Output: "cd: " + err.Error(), ExitCode: 1, WorkingDir: cwd}
 		}
 		if !info.IsDir() {
@@ -164,6 +170,27 @@ func parseCd(command string) (string, bool) {
 		return shellHome() + after, true
 	}
 	return strings.Trim(rest, `"'`), true
+}
+
+// shellDirectory is where the endpoint's shell ends up after a cd, or "" when
+// it does not go anywhere.
+func shellDirectory(ctx context.Context, cd, cwd string) string {
+	then := " && pwd"
+	if runtime.GOOS == "windows" {
+		then = "; if ($?) { (Get-Location).ProviderPath }"
+	}
+	cmd := shellCommand(ctx, cd+then)
+	cmd.Dir, cmd.Env = cwd, childEnv()
+	out := cappedBuffer{max: 32 << 10}
+	cmd.Stdout = &out
+	if runProcessTree(cmd) != nil {
+		return ""
+	}
+	dir := strings.TrimRight(consoleText(out.Bytes()), "\r\n")
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() || !filepath.IsAbs(dir) {
+		return ""
+	}
+	return filepath.Clean(dir)
 }
 
 // shellHome is the home directory of the account the agent runs as. A service

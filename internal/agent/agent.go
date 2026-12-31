@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -352,9 +353,15 @@ func (a *Agent) Run(ctx context.Context) error {
 	// spin for as long as the broker is unreachable (recovery.go).
 	goRun(func() { a.beatWhileRunning(ctx) })
 	var nc *gonats.Conn
+	var closed chan error
 	var lastDiagnosis, lastReenroll time.Time
 	for {
-		nc, err = bnats.ConnectWithCreds(a.cfg.NATSURL, "agent:"+info.Hostname, natsCreds, a.logger, bnats.FleetReconnectBackoff())
+		// One for each attempt, so that a failed one says nothing about the
+		// connection that is used in the end.
+		ended := make(chan error, 1)
+		closed = ended
+		onClosed := bnats.OnClosed(a.logger, func(err error) { ended <- err })
+		nc, err = bnats.ConnectWithCreds(a.cfg.NATSURL, "agent:"+info.Hostname, natsCreds, a.logger, bnats.FleetReconnectBackoff(), onClosed)
 		if err == nil {
 			break
 		}
@@ -394,6 +401,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.dropEnrollToken()
 	}
 	agentID, err := a.register(ctx, priorID, a.openPromptActions(restarted))
+	if errors.Is(err, gonats.ErrConnectionClosed) {
+		return a.restartWithoutBroker(ctx, err)
+	}
 	if err != nil {
 		return fmt.Errorf("register: %w", err)
 	}
@@ -661,10 +671,30 @@ func (a *Agent) Run(ctx context.Context) error {
 		return nil
 	case <-restartCh:
 		return ErrRestart
+	case err := <-closed:
+		return a.restartWithoutBroker(ctx, err)
 	case <-a.restartForTest:
 		return ErrRestart
 	}
 }
+
+// restartWithoutBroker has the agent start again after its connection was
+// closed for good. It would otherwise run on without hearing a command or
+// sending a heartbeat until somebody restarted it. The wait keeps a broker
+// that closes every connection from being asked by the whole fleet at once.
+func (a *Agent) restartWithoutBroker(ctx context.Context, err error) error {
+	wait := brokerClosedWait + rand.N(brokerClosedWait)
+	a.logger.Error("the connection to the message broker was closed for good; starting again", "error", err, "in", wait)
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-time.After(wait):
+		return ErrRestart
+	}
+}
+
+// brokerClosedWait is a variable so a test need not wait.
+var brokerClosedWait = 5 * time.Second
 
 // register sends a RegisterRequest and retries with backoff until it
 // succeeds or ctx is cancelled — the server or NATS may not be up yet when
@@ -699,6 +729,9 @@ func (a *Agent) register(ctx context.Context, priorID string, openActions []stri
 				return "", fmt.Errorf("server returned empty agent id")
 			}
 			return resp.AgentID, nil
+		}
+		if errors.Is(err, gonats.ErrConnectionClosed) {
+			return "", err // for good: trying again cannot help
 		}
 		a.logger.Warn("registration attempt failed, retrying", "error", err, "retry_in", backoff)
 		select {
