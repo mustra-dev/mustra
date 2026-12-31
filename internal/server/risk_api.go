@@ -109,26 +109,39 @@ func (s *Server) handleRiskSummary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `view is "grouped" or left out`, http.StatusBadRequest)
 		return
 	}
-	// Ruled-out findings stay in the database for audit but never reach the
-	// page's counts: showing several hundred CVEs a distribution has already
-	// fixed is how a vulnerability list stops being read at all.
-	var suppressedCount int
-	var countErr error
-	var wg sync.WaitGroup
-	wg.Go(func() { suppressedCount, countErr = s.store.CountSuppressedFindings(r.Context(), filter) })
-	var rows []store.AgentVulnRow
-	var err error
-	if filter == (store.FindingFilter{}) {
-		rows, err = s.findings(r.Context())
-	} else {
-		rows, err = s.store.ListAgentFindings(r.Context(), filter)
-	}
-	wg.Wait()
-	if err = cmp.Or(err, countErr); err != nil {
+	rows, suppressed, err := s.riskFindings(r.Context(), filter)
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	intel := s.intelForRows(r.Context(), rows)
+	out, err := s.riskSummary(r.Context(), rows, s.intelForRows(r.Context(), rows), grouped)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	out.Suppressed = suppressed
+	writeJSONResponse(w, out)
+}
+
+// riskFindings is the open findings and how many the distributions ruled out.
+// Those stay in the database for audit but never reach the page's counts:
+// showing several hundred CVEs a distribution has already fixed is how a
+// vulnerability list stops being read at all.
+func (s *Server) riskFindings(ctx context.Context, filter store.FindingFilter) (rows []store.AgentVulnRow, suppressed int, err error) {
+	var countErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { suppressed, countErr = s.store.CountSuppressedFindings(ctx, filter) })
+	if filter == (store.FindingFilter{}) {
+		rows, err = s.findings(ctx)
+	} else {
+		rows, err = s.store.ListAgentFindings(ctx, filter)
+	}
+	wg.Wait()
+	return rows, suppressed, cmp.Or(err, countErr)
+}
+
+// riskSummary is GET /api/risk's answer about rows, but for what was ruled out.
+func (s *Server) riskSummary(ctx context.Context, rows []store.AgentVulnRow, intel map[string]store.ExploitIntel, grouped bool) (out riskSummaryResponse, err error) {
 	severityCounts := map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0, "unknown": 0}
 	agents := []riskAgentSummary{}
 	agentAt := map[string]int{}
@@ -172,37 +185,39 @@ func (s *Server) handleRiskSummary(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		vulnRows = append(vulnRows, riskVulnRow{
-			AgentID: row.AgentID, Hostname: row.Hostname, OS: row.OS, Site: row.Site,
-			PackageName: row.PackageName, PackageVersion: row.PackageVersion,
-			VulnID: row.VulnID, Severity: sev, Summary: row.Summary, CVEIDs: nonNil(row.CVEIDs),
-			FixedVersion: row.FixedVersion,
-			CheckedAt:    row.CheckedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
-			Source:       row.Source, Ecosystem: row.Ecosystem,
-		})
-		if x, ok := vulnIntel(row, intel); ok {
-			last := &vulnRows[len(vulnRows)-1]
-			last.KEV, last.Ransomware, last.EPSS = x.KEV, x.Ransomware, x.EPSS
-		}
+		vulnRows = append(vulnRows, newRiskVulnRow(row, intel))
 	}
 
 	var lastScan *string
-	if t, err := s.store.GetLastVulnScan(r.Context()); err == nil && t != nil {
+	if t, err := s.store.GetLastVulnScan(ctx); err == nil && t != nil {
 		f := t.UTC().Format("2006-01-02T15:04:05.000Z")
 		lastScan = &f
 	}
 
-	unmatched, err := s.unmatchedEndpoints(r.Context())
+	unmatched, err := s.unmatchedEndpoints(ctx)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return out, err
 	}
-
-	writeJSONResponse(w, riskSummaryResponse{
+	return riskSummaryResponse{
 		Unmatched:  unmatched,
 		LastScanAt: lastScan, SeverityCounts: severityCounts, Vulnerabilities: vulnRows,
-		Agents: agents, Suppressed: suppressedCount, Grouped: groups,
-	})
+		Agents: agents, Grouped: groups,
+	}, nil
+}
+
+func newRiskVulnRow(row store.AgentVulnRow, intel map[string]store.ExploitIntel) riskVulnRow {
+	out := riskVulnRow{
+		AgentID: row.AgentID, Hostname: row.Hostname, OS: row.OS, Site: row.Site,
+		PackageName: row.PackageName, PackageVersion: row.PackageVersion,
+		VulnID: row.VulnID, Severity: cmp.Or(row.Severity, "unknown"), Summary: row.Summary, CVEIDs: nonNil(row.CVEIDs),
+		FixedVersion: row.FixedVersion,
+		CheckedAt:    row.CheckedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
+		Source:       row.Source, Ecosystem: row.Ecosystem,
+	}
+	if x, ok := vulnIntel(row, intel); ok {
+		out.KEV, out.Ransomware, out.EPSS = x.KEV, x.Ransomware, x.EPSS
+	}
+	return out
 }
 
 // add counts one finding, on the endpoint at position at. The rows come one
