@@ -512,3 +512,21 @@ func TestQuarantineStepIsRefusedWhileATriggerNeedsThePlaybook(t *testing.T) {
 		}
 	}
 }
+
+// A command may be allowed longer than a playbook waits by default. The step
+// must not give up on one the endpoint is still running.
+func TestPackageStepWaitsAsLongAsItsCommandMay(t *testing.T) {
+	for _, c := range []struct {
+		step, command int
+		want          time.Duration
+	}{
+		{0, 0, defaultPackageStepTimeout},
+		{0, 600, defaultPackageStepTimeout},
+		{0, 7200, 122 * time.Minute},
+		{60, 7200, time.Minute}, // the step's own timeout is what was asked for
+	} {
+		if got := commandStepTimeout(playbookStep{TimeoutSeconds: c.step}, c.command); got != c.want {
+			t.Errorf("step %d s, command %d s: waits %s, want %s", c.step, c.command, got, c.want)
+		}
+	}
+}

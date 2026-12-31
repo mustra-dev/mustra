@@ -119,6 +119,13 @@ func (st playbookStep) timeout(fallback time.Duration) time.Duration {
 	return fallback
 }
 
+// commandStepTimeout is how long a step waits for a package's command. Without
+// a timeout of its own it outlasts the wait in sendSoftwareCommand, so that a
+// step does not fail while the endpoint is still allowed to run the command.
+func commandStepTimeout(step playbookStep, commandSeconds int) time.Duration {
+	return step.timeout(max(defaultPackageStepTimeout, time.Duration(commandSeconds)*time.Second+2*time.Minute))
+}
+
 // --- targeting and launching -----------------------------------------
 
 func (s *Server) playbookTargets(ctx context.Context, pb store.Playbook) ([]store.AgentRecord, error) {
@@ -535,7 +542,7 @@ func (s *Server) stepPackage(ctx context.Context, runID string, step playbookSte
 	}); err != nil {
 		s.logger.Warn("playbook: could not record a package action", "error", err)
 	}
-	sctx, cancel := context.WithTimeout(ctx, step.timeout(defaultPackageStepTimeout))
+	sctx, cancel := context.WithTimeout(ctx, commandStepTimeout(step, pkg.CommandTimeoutSeconds))
 	defer cancel()
 	out := ""
 	files, err := s.packageFileRefs(ctx, pkg.ID)

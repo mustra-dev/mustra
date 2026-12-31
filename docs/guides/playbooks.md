@@ -82,6 +82,6 @@ One decision covers every endpoint at that step, also those that reach it later.
 ## If something goes wrong
 
 - **A run is stuck:** it may be waiting for a maintenance window or an approval. Open the run to see which step each endpoint is on.
-- **A step says timed out:** the endpoint had not finished the package within the step's timeout. Without one, the playbook waits 90 minutes, or longer when the package's own steps may take longer. The deployment goes on by itself; follow it under **Deploy → Deployments**.
+- **A step says timed out:** the endpoint had not finished the package within the step's timeout. Without one, the playbook waits 90 minutes, or longer when the package's own steps may take longer. For a package that is a plain command it waits 20 minutes, or as long as the package's command timeout allows. The deployment goes on by itself; follow it under **Deploy → Deployments**.
 - **A step says interrupted:** the server restarted while the playbook ran. The endpoint may have finished that step, but the steps after it were not started. Check the endpoint, then run the playbook again. Runs waiting for an approval are not affected.
 - **The target group was deleted:** the playbook stops rather than running everywhere. Choose another group and save.
