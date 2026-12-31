@@ -592,7 +592,7 @@ var routeDocs = map[string]routeDoc{
 	"DELETE /api/hunt/iocs/{id}":              {Status: 204, Errors: []int{500}},
 	"POST /api/hunt/run":                      {NoBody: true, Resp: runHuntResponse{}},
 	"GET /api/hunt/signal-findings":           {Query: []queryParam{{Name: "limit", Type: "integer", Desc: "at most this many"}}, Resp: listSignalFindingsResponse{}, Errors: []int{500}},
-	"POST /api/hunt/signal-findings/{id}/ack": {Body: ackSignalFindingRequest{}, BodyOptional: true, Status: 204, Errors: []int{400, 500}},
+	"POST /api/hunt/signal-findings/{id}/ack": {Body: ackSignalFindingRequest{}, BodyOptional: true, Status: 204, Errors: []int{400, 404, 500}},
 	"GET /api/hunt/signals":                   {Resp: listSignalsResponse{}, Errors: []int{500}},
 	"POST /api/hunt/signals":                  {Body: store.Signal{}, Resp: saveSignalResponse{}, Errors: []int{400, 500}},
 	"POST /api/hunt/signals/test":             {Body: testSignalRequest{}, Resp: testSignalResponse{}, Errors: []int{400}},
