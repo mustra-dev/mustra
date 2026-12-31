@@ -32,6 +32,7 @@ func TestPlaybookStepKeepsToItsModulesActionGroup(t *testing.T) {
 	f.cap("deploy", f.ids[1])
 	f.cap("patches", f.ids[1])
 	f.cap("enforce", f.ids[1])
+	f.cap("shell", f.ids[1])
 	pkg := f.commandPackage()
 	pub, _ := f.publishedPackage()
 	policy := f.enforcePolicy()
@@ -41,6 +42,7 @@ func TestPlaybookStepKeepsToItsModulesActionGroup(t *testing.T) {
 		"published package": {Kind: "package", PackageID: pub, TimeoutSeconds: 1},
 		"patch":             {Kind: "patch", TimeoutSeconds: 1},
 		"enforce":           {Kind: "enforce", PolicyID: policy.ID},
+		"quarantine":        {Kind: "quarantine"},
 	} {
 		if status, detail := s.runPlaybookStep(ctx, idgen.New("run-"), step, target, "test"); status != "skipped" || !strings.Contains(detail, "action group") {
 			t.Errorf("%s: %s %q", name, status, detail)

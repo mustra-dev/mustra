@@ -23,7 +23,7 @@ import (
 // "Patch only the affected packages" button would: only endpoints whose
 // version the vulnerability scan confirmed (never "product present"), only
 // the pending updates for the vulnerable packages, within maintenance
-// windows and the patch lists, and never more than autoPatchMaxAttempts
+// windows, the patch lists and the Patches action group, and never more than autoPatchMaxAttempts
 // times for the same exposure. A setting turns it on, so an administrator
 // decides once rather than per run, as with a patch schedule.
 
@@ -198,9 +198,18 @@ func (s *Server) autoPatchThreats(ctx context.Context, cfg threatAutoRemediation
 	if err != nil {
 		return
 	}
+	// The Patches action group binds this as it does a run somebody starts.
+	// An endpoint outside it uses up no attempt.
+	ceiling, err := s.actionCeiling(ctx, "patches")
+	if err != nil {
+		s.logger.Warn("automatic remediation not started: the patches action group could not be read", "error", err)
+		return
+	}
 	byID := map[string]store.AgentRecord{}
 	for _, a := range agents {
-		byID[a.AgentID] = a
+		if ceiling == nil || ceiling[a.AgentID] {
+			byID[a.AgentID] = a
+		}
 	}
 	only := map[string][]string{}
 	var keys, ids []string

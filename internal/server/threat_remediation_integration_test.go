@@ -193,6 +193,26 @@ func TestRemediateThreats(t *testing.T) {
 	if err := st.SetSetting(ctx, settingThreatAutoRemediation, string(cfg), "test"); err != nil {
 		t.Fatal(err)
 	}
+	// Outside the Patches action group: not patched, and no attempt used up.
+	other := idgen.New("agt-")
+	if _, err := st.UpsertActionGroup(ctx, store.ActionGroup{Module: "patches", Enabled: true, UpdatedBy: "test",
+		GroupIDs: []string{staticGroup(t, st, "cap-patches", other)}}); err != nil {
+		t.Fatal(err)
+	}
+	uncap := func() {
+		_, _ = st.UpsertActionGroup(context.Background(), store.ActionGroup{Module: "patches", UpdatedBy: "test"})
+	}
+	t.Cleanup(uncap)
+	s.invalidateAccess()
+	s.remediateThreats(ctx, set)
+	if n := runs(); n != 0 {
+		t.Fatalf("automatic runs outside the action group = %d, want 0", n)
+	}
+	if ex, _ := st.SyncThreatExposures(ctx, map[string][]string{brief: {agent}}); ex[brief][agent].Attempts != 0 {
+		t.Fatalf("an attempt was counted outside the action group: %+v", ex[brief][agent])
+	}
+	uncap()
+	s.invalidateAccess()
 	s.remediateThreats(ctx, set)
 	s.remediateThreats(ctx, set)
 	if n := runs(); n != 1 {
