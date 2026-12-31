@@ -1235,6 +1235,9 @@ Three details that decide whether it behaves sensibly at 3am:
   the step is skipped. Outside the endpoint's maintenance window the job waits
   for it; when the step's timeout ends first the step fails and the job goes
   on by itself. An endpoint that already has a patch job open fails the step.
+- **A package step waits for the maintenance window too.** When the step's
+  timeout ends first the step fails. A package that is a plain command is then
+  not run; the deployment of a published one goes on by itself.
 - **A step set to "carry on anyway" doesn't fail the endpoint.** It's a red
   cell in the grid, because the step really did fail — but the author has
   declared it survivable, and a run status that ignores that declaration

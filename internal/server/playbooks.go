@@ -534,6 +534,9 @@ func (s *Server) stepPackage(ctx context.Context, runID string, step playbookSte
 		return "failed", "parameters: " + err.Error()
 	}
 	command = substituteParameters(command, values)
+	if why := s.awaitDeployWindow(ctx, target.AgentID, step); why != "" {
+		return "failed", why
+	}
 
 	actionID := idgen.New("act-")
 	if err := s.store.StartAgentAction(ctx, store.AgentAction{
@@ -561,8 +564,32 @@ func (s *Server) stepPackage(ctx context.Context, runID string, step playbookSte
 	return "succeeded", out
 }
 
-// patchStepPoll is how often a patch step looks whether its job has ended.
+// patchStepPoll is how often a patch step looks whether its job has ended,
+// and a package step whether the maintenance window has opened.
 var patchStepPoll = 20 * time.Second
+
+// awaitDeployWindow waits for the endpoint's maintenance window, as the job of
+// a published package does, and returns why the step ends when the window does
+// not open within the step's timeout. The step fails then, for the steps after
+// it may count on the command.
+func (s *Server) awaitDeployWindow(ctx context.Context, agentID string, step playbookStep) string {
+	limit := step.timeout(defaultPackageStepTimeout)
+	deadline := time.Now().Add(limit)
+	for {
+		window := s.windowCheck(ctx, agentID, "deploy", time.Now())
+		if window.Allowed {
+			return ""
+		}
+		if !time.Now().Before(deadline) {
+			return "not run: the maintenance window did not open within " + limit.String() + ": " + window.Reason
+		}
+		select {
+		case <-ctx.Done():
+			return "the server stopped waiting"
+		case <-time.After(min(patchStepPoll, time.Until(deadline))):
+		}
+	}
+}
 
 // stepPatch applies pending patches and then waits for the real outcome.
 //

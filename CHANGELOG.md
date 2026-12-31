@@ -10,6 +10,15 @@ rather than a page that can drift from it.
 - **A warning when two machines use one agent identity,** for example after a disk was copied with the agent on it.
 
 ### Changed
+- **Playbook steps follow maintenance windows, patch lists and block lists.** A patch step and a step with a plain command
+  package ignored them. A step now waits for the window, and fails when its timeout ends first. A patch step is skipped
+  when the lists block everything, and fails while another patch job is open on the endpoint.
+- **Updating a playbook through the API without `group_id` or `os` keeps its targets.** It widened the playbook to every
+  endpoint. Send `"group_id": ""` to mean every endpoint.
+- **Names of new computer groups have at most 100 characters.** Longer existing names keep working and no longer stretch
+  Home and Dashboards.
+- **Discover, computer groups, the software inventory and starting large deployments and patch runs are much faster on
+  large fleets.** Within one run, who is in a group can be up to 30 seconds old.
 - **An acknowledged indicator finding opens and alerts again** when the process starts again, the file is created or
   written again, or something comes back after it was gone for a day.
 - **The server stops with an error when its connection to the message broker is closed for good,** so that Docker starts
@@ -27,6 +36,15 @@ rather than a page that can drift from it.
 - **`cd $HOME`, `cd /opt/app*` and `cd My\ Files` work in Direct Connect.** Needs agent 1.34.0.
 - **Long evidence file names that are not in English no longer end in a broken character.** Needs agent 1.34.0 for the
   part on the endpoint.
+- **A software schedule whose target lists hold only blank IDs is refused.** It was saved for every endpoint.
+- **A playbook that a schedule, event or webhook starts cannot be given a quarantine step in the console,** as the API
+  already refused.
+- **A playbook's package step waits as long as the package's command may run,** instead of failing after 20 minutes.
+- **No warranty warnings for retired endpoints.**
+- **The AI assistant says so when its provider gives no answer or withholds one,** and a kept conversation with a blank
+  answer can be continued.
+- **The API answers 400 for an unreadable time in the audit log's `since`,** and AI clients (MCP) get a refusal for a NUL
+  character in an argument. Both were a server error.
 
 ## 1.43.0 — 2026-12-31
 

@@ -559,3 +559,36 @@ func TestPackageStepWaitsAsLongAsItsCommandMay(t *testing.T) {
 		}
 	}
 }
+
+// A step with a package that is a plain command follows maintenance windows
+// like a deployment of that package.
+func TestPlaybookCommandStepWaitsForItsWindow(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	s, ctx, id := f.server(), context.Background(), f.ids[0]
+	patchStepPoll = 10 * time.Millisecond
+	t.Cleanup(func() { patchStepPoll = 20 * time.Second })
+	if why := s.awaitDeployWindow(ctx, id, playbookStep{TimeoutSeconds: 1}); why != "" {
+		t.Fatalf("without a window: %s", why)
+	}
+	f.closedWindow(id)
+	s.invalidateWindowGate()
+	pkg := store.SoftwarePackage{ID: idgen.New("sw-"), Kind: store.KindSoftware, Name: idgen.New("command "), Enabled: true,
+		Commands: map[string]store.SoftwareOps{"linux": {Install: "true"}}, Source: "manual", CreatedBy: "test"}
+	if _, err := f.st.UpsertSoftwarePackage(ctx, pkg); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.st.DeleteSoftwarePackage(context.Background(), pkg.ID) })
+	runID := idgen.New("run-")
+	status, detail := s.stepPackage(ctx, runID, playbookStep{Kind: "package", PackageID: pkg.ID, TimeoutSeconds: 1}, store.AgentRecord{AgentID: id, OS: "linux"}, "test")
+	if status != "failed" || !strings.Contains(detail, "maintenance window did not open") {
+		t.Fatalf("window closed: %s (%s)", status, detail)
+	}
+	opened := make(chan string, 1)
+	go func() { opened <- s.awaitDeployWindow(ctx, id, playbookStep{TimeoutSeconds: 30}) }()
+	time.Sleep(100 * time.Millisecond)
+	f.exec(`DELETE FROM maintenance_windows`)
+	s.invalidateWindowGate()
+	if why := <-opened; why != "" {
+		t.Errorf("after the window opened: %s", why)
+	}
+}
