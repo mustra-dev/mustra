@@ -239,6 +239,11 @@ func (r *deployRunner) finish(status, detail string) {
 	if r.st.Workspace != "" {
 		_ = os.RemoveAll(r.st.Workspace)
 	}
+	dropPartDownloads(r.cacheDir(), "")
+}
+
+func (r *deployRunner) cacheDir() string {
+	return filepath.Join(filepath.Dir(r.a.cfg.DataDir), "deploy", "cache")
 }
 func (r *deployRunner) checkpoint() error {
 	if e := r.a.store.saveDeploy(r.st); e != nil {
@@ -449,7 +454,7 @@ func (r *deployRunner) stage(ctx context.Context, p proto.DeployPackagePlan, a p
 	if len(step.Files) > 0 && !a.RequireFiles {
 		return "", fmt.Errorf("step requires files but downloads are disabled")
 	}
-	cache := filepath.Join(filepath.Dir(r.a.cfg.DataDir), "deploy", "cache")
+	cache := r.cacheDir()
 	if e := os.MkdirAll(cache, 0700); e != nil {
 		return "", e
 	}
@@ -465,19 +470,14 @@ func (r *deployRunner) stage(ctx context.Context, p proto.DeployPackagePlan, a p
 		path := filepath.Join(cache, f.SHA256)
 		if !verifyCachedFile(path, f.SHA256) {
 			r.event(p.PackageID, step.ID, "download", "waiting_download", "Downloading "+f.Name)
-			dropPartDownloads(cache)
-			tmp, e := os.CreateTemp(cache, ".download-")
-			if e != nil {
-				return "", e
-			}
-			name := tmp.Name()
-			tmp.Close()
-			os.Remove(name)
-			e = downloadAndVerify(ctx, f, name)
+			name := partDownload(cache, f.SHA256)
+			dropPartDownloads(cache, name)
+			e := downloadAndVerify(ctx, f, name)
 			if e == nil {
-				e = os.Rename(name, path)
+				if e = os.Rename(name, path); e != nil {
+					os.Remove(name)
+				}
 			}
-			os.Remove(name)
 			if e != nil {
 				if ctx.Err() != nil {
 					return "", fmt.Errorf("download phase: %w", ctx.Err())
