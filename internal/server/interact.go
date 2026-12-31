@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"sort"
@@ -434,6 +435,25 @@ func (s *Server) handleListSavedQuestions(w http.ResponseWriter, r *http.Request
 	writeJSONResponse(w, listSavedQuestionsResponse{Questions: saved, Fields: fields})
 }
 
+// checkQuestionSensors is checkSensorFields for a saved question.
+func (s *Server) checkQuestionSensors(ctx context.Context, q store.SavedQuestion) error {
+	var where []groups.Rule
+	if len(q.Where) > 0 {
+		if err := json.Unmarshal(q.Where, &where); err != nil {
+			return errors.New("the saved question's conditions are unreadable")
+		}
+	}
+	leaves, err := groups.ExpandGroups(where)
+	if err != nil {
+		return err
+	}
+	bare, vf, err := parseGetFilters(q.Get)
+	if err != nil {
+		return err
+	}
+	return s.checkSensorFields(ctx, bare, append(leaves, vf.all...))
+}
+
 func (s *Server) handleSaveQuestion(w http.ResponseWriter, r *http.Request) {
 	var body store.SavedQuestion
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -458,6 +478,10 @@ func (s *Server) handleSaveQuestion(w http.ResponseWriter, r *http.Request) {
 	leaves = append(leaves, vf.all...)
 	if err := s.validateCustomFields(r.Context(), bare, leaves, body.RecordSensor); err != nil {
 		http.Error(w, err.Error(), 400)
+		return
+	}
+	if err := s.checkSensorFields(r.Context(), bare, leaves); err != nil {
+		writeSensorFieldsError(w, err)
 		return
 	}
 	body.Name = strings.TrimSpace(body.Name)
