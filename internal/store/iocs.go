@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -91,6 +92,18 @@ func (s *Store) ListIOCs(ctx context.Context) ([]IOC, error) {
 		out = append(out, *i)
 	}
 	return out, rows.Err()
+}
+
+// GetIOC is one indicator, or nil.
+func (s *Store) GetIOC(ctx context.Context, id string) (*IOC, error) {
+	i, err := scanIOC(s.pool.QueryRow(ctx, `SELECT `+iocColumns+` FROM iocs WHERE id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get indicator: %w", err)
+	}
+	return i, nil
 }
 
 func (s *Store) UpsertIOC(ctx context.Context, i IOC) (*IOC, error) {
@@ -206,13 +219,19 @@ LIMIT $1`
 	return out, rows.Err()
 }
 
-// AcknowledgeIOCFinding marks a sighting handled. It is not deleted: losing
-// the record that something was once there is exactly the wrong outcome for
-// the one table where history is the point.
-func (s *Store) AcknowledgeIOCFinding(ctx context.Context, id string, ack bool) error {
-	if _, err := s.pool.Exec(ctx,
-		`UPDATE ioc_findings SET acknowledged = $2 WHERE id = $1`, id, ack); err != nil {
-		return fmt.Errorf("acknowledge indicator finding: %w", err)
+// AcknowledgeIOCFinding marks a sighting handled, and answers which one it
+// was: nil for one that does not exist. It is not deleted: losing the record
+// that something was once there is exactly the wrong outcome for the one table
+// where history is the point.
+func (s *Store) AcknowledgeIOCFinding(ctx context.Context, id string, ack bool) (*IOCFinding, error) {
+	f := IOCFinding{ID: id, Acknowledged: ack}
+	err := s.pool.QueryRow(ctx, `UPDATE ioc_findings f SET acknowledged = $2 FROM iocs i WHERE f.id = $1 AND i.id = f.ioc_id
+		RETURNING f.ioc_id, f.agent_id, f.matched_value, i.name`, id, ack).Scan(&f.IOCID, &f.AgentID, &f.MatchedValue, &f.IOCName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
 	}
-	return nil
+	if err != nil {
+		return nil, fmt.Errorf("acknowledge indicator finding: %w", err)
+	}
+	return &f, nil
 }

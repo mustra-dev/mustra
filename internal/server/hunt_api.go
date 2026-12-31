@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
@@ -120,7 +119,7 @@ func (s *Server) handleUpsertIOC(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteIOC(w http.ResponseWriter, r *http.Request) {
-	iocs, err := s.store.ListIOCs(r.Context())
+	gone, err := s.store.GetIOC(r.Context(), r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -129,9 +128,9 @@ func (s *Server) handleDeleteIOC(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if i := slices.IndexFunc(iocs, func(i store.IOC) bool { return i.ID == r.PathValue("id") }); i >= 0 {
-		s.audit(r.Context(), auditEvent{Action: "hunt.ioc.delete", Actor: auth.CurrentUser(r.Context()).Username, Target: iocs[i].Name, Severity: "notice",
-			Detail: map[string]any{"kind": iocs[i].Kind, "value": iocs[i].Value}})
+	if gone != nil {
+		s.audit(r.Context(), auditEvent{Action: "hunt.ioc.delete", Actor: auth.CurrentUser(r.Context()).Username, Target: gone.Name, Severity: "notice",
+			Detail: map[string]any{"kind": gone.Kind, "value": gone.Value}})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -187,10 +186,17 @@ func (s *Server) handleAckIOCFinding(w http.ResponseWriter, r *http.Request) {
 	if body.Acknowledged != nil {
 		ack = *body.Acknowledged
 	}
-	if err := s.store.AcknowledgeIOCFinding(r.Context(), r.PathValue("id"), ack); err != nil {
+	found, err := s.store.AcknowledgeIOCFinding(r.Context(), r.PathValue("id"), ack)
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if found == nil {
+		http.Error(w, "no such finding", http.StatusNotFound)
+		return
+	}
+	s.audit(r.Context(), auditEvent{Action: "hunt.ioc.acknowledge", Actor: auth.CurrentUser(r.Context()).Username, Target: found.IOCName, AgentID: found.AgentID,
+		Detail: map[string]any{"acknowledged": ack, "matched": found.MatchedValue, "id": found.ID}})
 	w.WriteHeader(http.StatusNoContent)
 }
 

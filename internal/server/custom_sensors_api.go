@@ -269,15 +269,12 @@ func (s *Server) handleUpsertCustomSensor(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleDeleteCustomSensor(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if err := s.store.DeleteCustomSensor(r.Context(), id); err != nil {
+	name := nameBefore(r, s.store.GetCustomSensor, func(x *store.CustomSensor) string { return x.Name })
+	if err := s.store.DeleteCustomSensor(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	s.audit(r.Context(), auditEvent{
-		Action: "sensors.custom.delete", Actor: auth.CurrentUser(r.Context()).Username,
-		Target: id, Severity: "notice",
-	})
+	s.auditDeleted(r, "sensors.custom.delete", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

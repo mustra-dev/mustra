@@ -184,7 +184,7 @@ func TestAnAcknowledgedIndicatorOpensAgain(t *testing.T) {
 	}
 	acknowledge := func(kind string) {
 		t.Helper()
-		if err := f.st.AcknowledgeIOCFinding(f.ctx, finding(kind).ID, true); err != nil {
+		if _, err := f.st.AcknowledgeIOCFinding(f.ctx, finding(kind).ID, true); err != nil {
 			t.Fatal(err)
 		}
 	}

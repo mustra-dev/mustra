@@ -585,7 +585,7 @@ var routeDocs = map[string]routeDoc{
 
 	// hunt
 	"GET /api/hunt/findings":                  {Resp: listIOCFindingsResponse{}, Errors: []int{500}},
-	"POST /api/hunt/findings/{id}/ack":        {Body: ackIOCFindingRequest{}, BodyOptional: true, Status: 204, Errors: []int{400, 500}},
+	"POST /api/hunt/findings/{id}/ack":        {Body: ackIOCFindingRequest{}, BodyOptional: true, Status: 204, Errors: []int{400, 404, 500}},
 	"GET /api/hunt/iocs":                      {Resp: listIOCsResponse{}, Errors: []int{500}},
 	"POST /api/hunt/iocs":                     {Body: upsertIOCRequest{}, Resp: store.IOC{}, Errors: []int{400, 500}},
 	"PUT /api/hunt/iocs/{id}":                 {Body: upsertIOCRequest{}, Resp: store.IOC{}, Errors: []int{400, 500}},
