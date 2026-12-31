@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -242,6 +243,27 @@ func (s *Server) launchPlaybookOn(ctx context.Context, pb store.Playbook, who st
 	return s.launchPlaybookClaiming(ctx, pb, who, only, playbookClaim(pb.ID))
 }
 
+// errPlaybookNoTargets and playbookRunningError are why a playbook did not
+// start without anything being wrong.
+var errPlaybookNoTargets = errors.New("no online endpoint matches this playbook's targeting")
+
+type playbookRunningError string
+
+func (e playbookRunningError) Error() string { return fmt.Sprintf("%q is already running", string(e)) }
+
+// playbookNotStarted tells people that a playbook nobody was watching could
+// not start: what, as "Scheduled", and why. One with nothing online to run
+// on, or still going from last time, is as it should be and only logged.
+func (s *Server) playbookNotStarted(ctx context.Context, what string, pb store.Playbook, err error) {
+	var running playbookRunningError
+	if errors.Is(err, errPlaybookNoTargets) || errors.As(err, &running) {
+		s.logger.Info("playbook not started", "how", what, "playbook", pb.Name, "reason", err)
+		return
+	}
+	s.logger.Warn("playbook did not start", "how", what, "playbook", pb.Name, "error", err)
+	s.notify(ctx, "warning", playbooksSource, what+" playbook could not start: "+pb.Name, err.Error(), "/playbooks")
+}
+
 // launchPlaybookClaiming is launchPlaybookOn under a chosen claim: no
 // second run starts under the same one until this run ends.
 func (s *Server) launchPlaybookClaiming(ctx context.Context, pb store.Playbook, who string, only map[string]bool, claim string) (string, int, error) {
@@ -269,7 +291,7 @@ func (s *Server) launchPlaybookClaiming(ctx context.Context, pb store.Playbook, 
 		targetDesc += fmt.Sprintf(" · %d selected endpoint(s)", len(targets))
 	}
 	if len(targets) == 0 {
-		return "", 0, fmt.Errorf("no online endpoint matches this playbook's targeting")
+		return "", 0, errPlaybookNoTargets
 	}
 
 	// Same reasoning as Enforce, with sharper consequences: a playbook step
@@ -279,7 +301,7 @@ func (s *Server) launchPlaybookClaiming(ctx context.Context, pb store.Playbook, 
 	// rather than here — this function returns as soon as the run exists.
 	runID := idgen.New("pbr-")
 	if !s.runs.claimFor(claim, runID) {
-		return "", 0, fmt.Errorf("%q is already running", pb.Name)
+		return "", 0, playbookRunningError(pb.Name)
 	}
 
 	s.walks.begin(runID)
@@ -900,7 +922,7 @@ func (s *Server) runDuePlaybooks(ctx context.Context) {
 			continue // edited since it was read; the edit decides when it runs
 		}
 		if allowed != nil {
-			s.logger.Warn("scheduled playbook not started", "playbook", pb.Name, "error", allowed)
+			s.playbookNotStarted(ctx, "Scheduled", pb, allowed)
 			continue
 		}
 		// As whoever last saved it, the schedule included (playbook_authz.go).
@@ -908,11 +930,7 @@ func (s *Server) runDuePlaybooks(ctx context.Context) {
 			// Still running from the previous firing: skipping is the point
 			// of the guard. A playbook that waits for a reboot can easily
 			// outlast a daily interval on a slow endpoint.
-			if strings.Contains(err.Error(), "already running") {
-				s.logger.Info("playbook: skipping a run that is still going", "playbook", pb.Name)
-				continue
-			}
-			s.logger.Warn("playbook: scheduled run did not start", "playbook", pb.Name, "error", err)
+			s.playbookNotStarted(ctx, "Scheduled", pb, err)
 		}
 	}
 }
