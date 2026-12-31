@@ -1300,10 +1300,7 @@ func (a *Agent) collectPatchesReported(ctx context.Context) ([]proto.PatchInfo, 
 func (a *Agent) publishPatchStatus(ctx context.Context, err error) {
 	st := proto.PatchStatus{OK: err == nil, CheckedAt: time.Now().UTC(), Holds: collectFeatureHolds()}
 	if err != nil {
-		st.Error = err.Error()
-		if len(st.Error) > 2000 {
-			st.Error = st.Error[:2000]
-		}
+		st.Error = truncate(err.Error(), 2000)
 		st.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	}
 	a.publishSensor(context.WithoutCancel(ctx), proto.SensorPatchStatus, st)

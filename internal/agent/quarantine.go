@@ -752,18 +752,11 @@ func runQuarantineCmd(ctx context.Context, stdin string, name string, args ...st
 	text := strings.TrimSpace(string(out))
 	if err != nil {
 		if text != "" {
-			return text, fmt.Errorf("%s: %w: %s", name, err, truncateString(text, 600))
+			return text, fmt.Errorf("%s: %w: %s", name, err, truncate(text, 600))
 		}
 		return text, fmt.Errorf("%s: %w", name, err)
 	}
 	return text, nil
-}
-
-func truncateString(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return strings.ToValidUTF8(s[:n], "") + "…"
 }
 
 // parseScutilDNS reads the nameservers in `scutil --dns` output (macOS),

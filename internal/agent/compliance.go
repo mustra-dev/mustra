@@ -147,10 +147,7 @@ func evaluateCheck(ctx context.Context, check proto.ComplianceCheck) proto.Compl
 		result.State = "pass"
 	}
 	if !result.Pass && len(failedRules) > 0 {
-		result.Detail = "failed: " + strings.Join(failedRules, "; ")
-		if len(result.Detail) > 500 {
-			result.Detail = result.Detail[:500] + "…"
-		}
+		result.Detail = truncate("failed: "+strings.Join(failedRules, "; "), 500)
 	}
 	return result
 }
@@ -270,10 +267,7 @@ func evaluateUnsureCommand(ctx context.Context, command, matcher string, hasMatc
 func firstLine(out string) string {
 	for _, line := range strings.Split(out, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
-			if len(line) > 300 {
-				line = line[:300] + "…"
-			}
-			return line
+			return truncate(line, 300)
 		}
 	}
 	return ""

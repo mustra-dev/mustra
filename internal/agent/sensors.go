@@ -29,11 +29,12 @@ import (
 // was doing, short enough that a pathological one cannot bloat the sensor.
 const maxCmdlineChars = 512
 
+// truncate cuts s after n bytes, and never inside a character.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "…"
+	return strings.ToValidUTF8(s[:n], "") + "…"
 }
 
 func collectProcesses(ctx context.Context) ([]proto.ProcessInfo, error) {

@@ -155,7 +155,7 @@ func (s winFirewallState) check() (note string, err error) {
 }
 
 func winPolicyUnread(why string) string {
-	return "Whether Group Policy lets the rules take effect could not be fully checked (" + truncateString(why, 400) + ")"
+	return "Whether Group Policy lets the rules take effect could not be fully checked (" + truncate(why, 400) + ")"
 }
 
 // present: the block rules are there, the profiles in use are on and block
