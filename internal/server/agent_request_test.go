@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/mustra-dev/mustra/internal/idgen"
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -133,6 +135,25 @@ func TestACommandThatGotNoAnswerIsNotSentAgain(t *testing.T) {
 	}
 }
 
+// revealOnce runs a rule on the endpoint and returns why it did not start.
+func revealOnce(t *testing.T, f *mcpFixture) string {
+	t.Helper()
+	rule := store.RevealRule{ID: idgen.New("rvl-"), Name: "n", Kind: "rule", Enabled: true, IntervalHours: 24,
+		PatternIDs: []string{"email"}, Roots: map[string][]string{"linux": {"/srv"}}, CreatedBy: f.requester.Username}
+	if err := f.st.UpsertRevealRule(f.ctx, rule); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.st.DeleteRevealRule(context.Background(), rule.ID) })
+	if _, _, err := f.s.dispatchRevealRule(auth.WithUser(f.ctx, f.requester), rule, map[string]bool{f.agent: true}, true, false); err != nil {
+		t.Fatal(err)
+	}
+	scans, err := f.st.ListRevealScans(f.ctx, rule.ID)
+	if err != nil || len(scans) != 1 {
+		t.Fatal(scans, err)
+	}
+	return scans[0].Error
+}
+
 // Every command an operator or a timer sends once has to survive the moment
 // an agent is away, and reach it only once.
 func TestSingleCommandsReachAnAgentThatIsReconnecting(t *testing.T) {
@@ -166,6 +187,35 @@ func TestSingleCommandsReachAnAgentThatIsReconnecting(t *testing.T) {
 		},
 		"watch set": func() error { return f.s.pushWatch(f.ctx, target, proto.WatchConfig{}) },
 		"profile":   func() error { return f.s.pushProfile(f.ctx, target, &store.ClientProfile{Name: "p"}) },
+		"network boot": func() error {
+			return refused(f.s.sendNetBoot(f.ctx, f.agent, proto.NetBootJob{}, "run-1", "act-1"))
+		},
+		"network survey": func() error {
+			online := target
+			online.Online = true
+			if status, detail := f.s.sendNetSurvey(f.ctx, online, store.NetworkSurvey{}, store.NetworkSurveyRun{ID: "nsr-1"}, nil); status != "running" {
+				return errors.New(status + ": " + detail)
+			}
+			return nil
+		},
+		"network survey cancel": func() error {
+			if v := f.s.cancelNetSurveyRun(f.ctx, store.NetworkSurveyRun{ID: "nsr-1", AgentID: f.agent}, "t"); v.Status != "stopping" {
+				return errors.New(v.Status + ": " + v.Detail)
+			}
+			return nil
+		},
+		"reveal scan": func() error {
+			if got := revealOnce(t, f); got != "" {
+				return errors.New(got)
+			}
+			return nil
+		},
+		"SBOM scan": func() error {
+			if why := f.s.startSBOMScan(f.ctx, target); why != "" {
+				return errors.New(why)
+			}
+			return nil
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got atomic.Int64
@@ -199,6 +249,26 @@ func TestAnUndeliveredNoticeSaysWhatHappened(t *testing.T) {
 		acts, err := f.st.ActionsForRun(f.ctx, run)
 		if err != nil || len(acts) != 1 || acts[0].Status != "failed" || !strings.Contains(acts[0].Detail, want) {
 			t.Errorf("%v: %+v %v, want %q", fault, acts, err, want)
+		}
+	}
+}
+
+// A command that may have arrived is not reported as one that did not, and
+// the broker's own words are not shown to an operator.
+func TestAScanThatGotNoAnswerSaysWhatHappened(t *testing.T) {
+	f := newMCPFixture(t)
+	wait := agentReconnectWait
+	agentReconnectWait = 0
+	t.Cleanup(func() { agentReconnectWait = wait })
+	online := store.AgentRecord{AgentID: f.agent, Hostname: f.host, Online: true}
+	for want, fault := range map[string]error{"may still have received": context.DeadlineExceeded, "nothing was started": nats.ErrNoResponders} {
+		f.s.agentRequest = func(context.Context, string, []byte) ([]byte, error) { return nil, fault }
+		_, survey := f.s.sendNetSurvey(f.ctx, online, store.NetworkSurvey{}, store.NetworkSurveyRun{ID: "nsr-1"}, nil)
+		_, boot := f.s.sendNetBoot(f.ctx, f.agent, proto.NetBootJob{}, "run-1", "act-1")
+		for what, got := range map[string]string{"survey": survey, "network boot": fmt.Sprint(boot), "reveal": revealOnce(t, f), "SBOM": f.s.startSBOMScan(f.ctx, online)} {
+			if !strings.Contains(got, want) || strings.Contains(got, "nats:") {
+				t.Errorf("%s after %v: %q, want %q", what, fault, got, want)
+			}
 		}
 	}
 }

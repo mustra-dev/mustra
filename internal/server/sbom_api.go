@@ -13,7 +13,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -651,7 +650,6 @@ func (s *Server) handleSBOMScan(w http.ResponseWriter, r *http.Request) {
 	// Recorded before anything is sent, like every endpoint action.
 	s.audit(ctx, auditEv)
 
-	payload, _ := json.Marshal(proto.AgentCommand{Cmd: "sbom_scan"})
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 32)
@@ -661,23 +659,7 @@ func (s *Server) handleSBOMScan(w http.ResponseWriter, r *http.Request) {
 		go func(a store.AgentRecord) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			reason := ""
-			rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(a.AgentID), payload)
-			cancel()
-			if err != nil {
-				reason = "did not answer"
-			} else {
-				var res proto.AgentCommandResult
-				switch {
-				case json.Unmarshal(msg.Data, &res) != nil:
-					reason = "malformed answer"
-				case !res.OK && strings.HasPrefix(res.Error, "unknown command"):
-					reason = "agent " + a.AgentVersion + " cannot scan for an SBOM; upgrade it"
-				case !res.OK:
-					reason = res.Error
-				}
-			}
+			reason := s.startSBOMScan(ctx, a)
 			mu.Lock()
 			defer mu.Unlock()
 			if reason == "" {
@@ -690,4 +672,18 @@ func (s *Server) handleSBOMScan(w http.ResponseWriter, r *http.Request) {
 	wg.Wait()
 	sort.Slice(resp.NotStarted, func(i, j int) bool { return resp.NotStarted[i].Hostname < resp.NotStarted[j].Hostname })
 	writeJSONResponse(w, resp)
+}
+
+// startSBOMScan asks one endpoint to scan, and says why it did not start.
+func (s *Server) startSBOMScan(ctx context.Context, a store.AgentRecord) string {
+	res, err := s.askAgent(ctx, a.AgentID, proto.AgentCommand{Cmd: "sbom_scan"}, 10*time.Second)
+	switch {
+	case err != nil:
+		return err.Error()
+	case !res.OK && strings.HasPrefix(res.Error, "unknown command"):
+		return "agent " + a.AgentVersion + " cannot scan for an SBOM; upgrade it"
+	case !res.OK:
+		return res.Error
+	}
+	return ""
 }

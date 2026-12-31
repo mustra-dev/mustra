@@ -14,10 +14,7 @@ import (
 	"time"
 	"unicode"
 
-	gonats "github.com/nats-io/nats.go"
-
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/reveal"
 	"github.com/mustra-dev/mustra/internal/server/auth"
@@ -741,8 +738,6 @@ func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, 
 				_ = s.store.RecordRevealReport(ctx, proto.RevealReport{ScanID: job.ScanID, RuleID: rule.ID, AgentID: a.AgentID,
 					Started: now, Finished: now, Error: why}, time.Time{})
 			}
-			cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-			defer cancel()
 			if err := s.store.MarkRevealDispatched(ctx, rule.ID, a.AgentID, job.ScanID, note); err != nil {
 				s.logger.Warn("reveal: could not record dispatch", "rule", rule.Name, "hostname", a.Hostname, "error", err)
 			}
@@ -753,18 +748,18 @@ func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, 
 				skipped++
 				return
 			}
-			res, err := s.askRevealAgent(cctx, a.AgentID, proto.AgentCommand{Cmd: "reveal_scan", Reveal: &job})
+			res, err := s.askAgent(ctx, a.AgentID, proto.AgentCommand{Cmd: "reveal_scan", Reveal: &job}, revealAskWait)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil || !res.OK {
 				skipped++
-				detail := res.Error
-				if err != nil {
-					detail = err.Error()
-				}
 				// An agent that predates reveal_scan answers "unknown
 				// command"; say so where the scans page can see it.
-				notStarted("not started: " + detail)
+				why := "not started: " + res.Error
+				if err != nil {
+					why = err.Error() // may have started, after a timeout
+				}
+				notStarted(why)
 				return
 			}
 			sent++
@@ -774,22 +769,8 @@ func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, 
 	return sent, skipped, nil
 }
 
-func (s *Server) askRevealAgent(ctx context.Context, agentID string, cmd proto.AgentCommand) (res proto.AgentCommandResult, err error) {
-	payload, _ := json.Marshal(cmd)
-	var data []byte
-	if s.agentRequest != nil {
-		data, err = s.agentRequest(ctx, bnats.Cmd(agentID), payload)
-	} else {
-		var msg *gonats.Msg
-		if msg, err = s.nc.RequestWithContext(ctx, bnats.Cmd(agentID), payload); err == nil {
-			data = msg.Data
-		}
-	}
-	if err == nil {
-		_ = json.Unmarshal(data, &res)
-	}
-	return res, err
-}
+// revealAskWait is how long an endpoint has to say that it took a Reveal command.
+const revealAskWait = 8 * time.Second
 
 // The first agents that report AgentSettings.RevealLevel 1, 2 and 3.
 const (
@@ -933,9 +914,7 @@ func (s *Server) forgetRevealIndexes(ctx context.Context) error {
 		}
 	}
 	for id := range osOf {
-		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		res, err := s.askRevealAgent(cctx, id, proto.AgentCommand{Cmd: proto.CmdRevealForget})
-		cancel()
+		res, err := s.askAgent(ctx, id, proto.AgentCommand{Cmd: proto.CmdRevealForget}, revealAskWait)
 		if err != nil || !res.OK {
 			s.logger.Warn("reveal: an endpoint did not delete its index", "agent_id", id, "error", err, "detail", res.Error)
 			continue
