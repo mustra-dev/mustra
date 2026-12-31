@@ -100,7 +100,9 @@ func (s *Store) RecordEventBatch(ctx context.Context, b EventBatch) (EventBatchR
 		}
 	}
 	for _, f := range mergeFindings(b.IOCs, func(f IOCFinding) string { return f.IOCID + "\x00" + f.MatchedValue },
-		func(sum *IOCFinding, f IOCFinding) { sum.Context = f.Context }) {
+		func(sum *IOCFinding, f IOCFinding) {
+			sum.Context, sum.Happened = f.Context, sum.Happened || f.Happened
+		}) {
 		isNew, err := recordIOCFinding(ctx, tx, f)
 		if err != nil {
 			return res, err

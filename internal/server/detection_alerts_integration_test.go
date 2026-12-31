@@ -120,3 +120,97 @@ func TestAReopenedFindingIsToldAbout(t *testing.T) {
 	fire("after it was acknowledged", 2)
 	fire("again after that", 2)
 }
+
+// An indicator's finding opens again when the thing happens again or comes
+// back, and not because it is still there or somebody removed it.
+func TestAnAcknowledgedIndicatorOpensAgain(t *testing.T) {
+	f := newMCPFixture(t)
+	word := strings.ReplaceAll(idgen.New("w"), "-", "")
+	ids := map[string]string{}
+	for kind, value := range map[string]string{store.IOCFilePath: "/etc/cron.d/" + word, store.IOCProcessName: word} {
+		i := store.IOC{ID: idgen.New("ioc-"), Name: kind + " " + word, Kind: kind, Value: value, Severity: "warning", Enabled: true}
+		if _, err := f.st.UpsertIOC(f.ctx, i); err != nil {
+			t.Fatal(err)
+		}
+		ids[kind] = i.ID
+		t.Cleanup(func() { _ = f.st.DeleteIOC(context.Background(), i.ID) })
+	}
+	finding := func(kind string) store.IOCFinding {
+		t.Helper()
+		all, err := f.st.ListIOCFindings(f.ctx, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(all, func(x store.IOCFinding) bool { return x.IOCID == ids[kind] })
+		if i < 0 {
+			t.Fatalf("no finding of the %s", kind)
+		}
+		return all[i]
+	}
+	file := func(ops ...string) {
+		t.Helper()
+		now := time.Now().UTC()
+		var evs []proto.FileEvent
+		for _, op := range ops {
+			evs = append(evs, proto.FileEvent{Path: "/etc/cron.d/" + word, Op: op, At: now})
+		}
+		if err := f.s.handleFileEvents(f.ctx, idgen.New("m-"), proto.FileEventBatch{AgentID: f.agent, Until: now, Events: evs}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	process := func() {
+		t.Helper()
+		now := time.Now().UTC()
+		if err := f.s.handleProcessEvents(f.ctx, idgen.New("m-"), proto.ProcessEventBatch{AgentID: f.agent, Until: now,
+			Events: []proto.ProcessEvent{{Name: word, At: now}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hunted := func(watched bool) {
+		t.Helper()
+		if _, err := f.st.RecordIOCFinding(f.ctx, store.IOCFinding{ID: idgen.New("ioc-f-"), IOCID: ids[store.IOCProcessName], AgentID: f.agent,
+			MatchedValue: word, Context: "running", Watched: watched}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(when, kind string, acknowledged bool, alerts int) {
+		t.Helper()
+		if got := finding(kind).Acknowledged; got != acknowledged {
+			t.Errorf("%s: acknowledged is %v", when, got)
+		}
+		if n := alertsAbout(t, f.st, kind+" "+word); n != alerts {
+			t.Errorf("%s: %d alerts, want %d", when, n, alerts)
+		}
+	}
+	acknowledge := func(kind string) {
+		t.Helper()
+		if err := f.st.AcknowledgeIOCFinding(f.ctx, finding(kind).ID, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	file("create")
+	file("write")
+	check("while open", store.IOCFilePath, false, 1)
+	acknowledge(store.IOCFilePath)
+	file("remove")
+	file("chmod", "rename")
+	check("removed", store.IOCFilePath, true, 1)
+	file("create", "chmod")
+	check("created again", store.IOCFilePath, false, 2)
+
+	process()
+	check("started", store.IOCProcessName, false, 1)
+	acknowledge(store.IOCProcessName)
+	hunted(true)
+	check("still running", store.IOCProcessName, true, 1)
+	mdmTestExec(t, `UPDATE ioc_findings SET last_seen = now() - interval '3 days' WHERE ioc_id = $1`, ids[store.IOCProcessName])
+	hunted(false)
+	check("after the server was off", store.IOCProcessName, true, 1)
+	mdmTestExec(t, `UPDATE ioc_findings SET last_seen = now() - interval '3 days' WHERE ioc_id = $1`, ids[store.IOCProcessName])
+	hunted(true)
+	check("back after days", store.IOCProcessName, false, 1) // the hunt announces its own
+	acknowledge(store.IOCProcessName)
+	process()
+	check("started again", store.IOCProcessName, false, 2)
+}

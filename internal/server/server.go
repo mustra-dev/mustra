@@ -254,7 +254,8 @@ type Server struct {
 	// already backported a fix for. Refreshed daily in the background.
 	debsec *debsec.Index
 	// restoring is held while a backup is being restored (backup_api.go).
-	restoring sync.Mutex
+	restoring    sync.Mutex
+	huntingSince atomic.Int64 // when huntLoop started, in Unix seconds
 	// stopLoops ends the background loops; nil in a server that runs none.
 	stopLoops context.CancelFunc
 	// debsecTried is closed once the first download of debsec has ended, well

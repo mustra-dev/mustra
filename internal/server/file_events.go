@@ -121,6 +121,8 @@ func (s *Server) handleFileEvents(ctx context.Context, message string, batch pro
 				found.iocs = append(found.iocs, store.IOCFinding{
 					ID: idgen.New("ioc-f-"), IOCID: ioc.ID, AgentID: batch.AgentID, MatchedValue: ev.Path,
 					Context: fmt.Sprintf("seen in real time: %s %s (matches %s)", ev.Path, fileOpText(ev.Op), ioc.Value),
+					// Not its removal: that is often the answer to the finding.
+					Happened: ev.Op == "create" || ev.Op == "write",
 				})
 				hitAt[ioc.ID] = ev.At
 			}
