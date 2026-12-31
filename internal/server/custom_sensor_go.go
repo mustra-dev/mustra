@@ -224,19 +224,23 @@ func (s *Server) goArtifactsInUse(ctx context.Context) ([]sensorbuild.Request, e
 }
 
 // goRebuildRetry spaces the attempts to rebuild while the script tools, which
-// start beside the server, do not answer yet.
-const goRebuildRetry = time.Minute
+// start beside the server, do not answer yet. The wait doubles up to
+// goRebuildRetryMax: a server can also run without them.
+const (
+	goRebuildRetry    = time.Minute
+	goRebuildRetryMax = time.Hour
+)
 
 // rebuildGoArtifactsLoop builds what is in use and not on disk. A backup
 // carries the builds only with the package files, and without them a restored
 // sensor would report nothing, and a deployment that uses one would fail,
 // until somebody saved it again.
 func (s *Server) rebuildGoArtifactsLoop(ctx context.Context) {
-	for !s.rebuildGoArtifacts(ctx) {
+	for wait := goRebuildRetry; !s.rebuildGoArtifacts(ctx); wait = min(2*wait, goRebuildRetryMax) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(goRebuildRetry):
+		case <-time.After(wait):
 		}
 	}
 }
