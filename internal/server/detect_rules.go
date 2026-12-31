@@ -177,7 +177,18 @@ type detectCache struct {
 	kick     chan struct{}
 
 	changeMu sync.Mutex
-	changes  map[string]map[string]bool // agent -> paths written since the last flush
+	changes  map[string]*changedFiles // by agent
+	// seen is the last file event there was at the last flush that left no
+	// file waiting; marked is the one stored (settingYaraOnChangeMark).
+	seen, marked int64
+}
+
+// changedFiles are the paths of one endpoint that wait for their scan on
+// change, oldest first.
+type changedFiles struct {
+	paths   []string
+	has     map[string]bool
+	dropped int // more than yaraOnChangeQueue
 }
 
 type agentOSEntry struct {
@@ -420,6 +431,12 @@ const (
 	yaraOnChangeBudget = 60
 	yaraOnChangeFlush  = 30 * time.Second
 	yaraOnChangeMax    = 200 // paths per endpoint per flush
+	// yaraOnChangeQueue is how many of an endpoint's files wait, which is
+	// five minutes of flushes.
+	yaraOnChangeQueue = 2000
+	// settingYaraOnChangeMark is the last file event whose file was given to
+	// a scan on change; a server that starts goes on from there.
+	settingYaraOnChangeMark = "yara.on_change_mark"
 )
 
 // yaraSpecs returns the enabled YARA rules, or the named ones, as the
@@ -458,8 +475,9 @@ func (s *Server) yaraSpecs(ctx context.Context, ids []string, onChangeOnly bool)
 }
 
 // dispatchYaraScan records a scan and sends it. It returns the scan as
-// recorded, with the agent's immediate answer in its status.
-func (s *Server) dispatchYaraScan(ctx context.Context, agentID, requestedBy, scheduleID string, job proto.YaraScanJob) store.YaraScan {
+// recorded, with the agent's immediate answer in its status. note is what the
+// caller has left out.
+func (s *Server) dispatchYaraScan(ctx context.Context, agentID, requestedBy, scheduleID, note string, job proto.YaraScanJob) store.YaraScan {
 	asked := job
 	leftOut, fitErr := s.fitYaraJob(ctx, agentID, &job)
 	refused := ""
@@ -469,6 +487,7 @@ func (s *Server) dispatchYaraScan(ctx context.Context, agentID, requestedBy, sch
 	case leftOut != "" && job.Memory == nil && (len(job.Rules) == 0 || len(job.Paths) == 0):
 		refused, leftOut, job = leftOut, "", asked
 	}
+	leftOut = strings.TrimSpace(note + " " + leftOut)
 	ids := make([]string, 0, len(job.Rules))
 	for _, r := range job.Rules {
 		ids = append(ids, r.ID)
@@ -603,24 +622,60 @@ func (s *Server) queueYaraOnChange(ctx context.Context, agentID string, events [
 	if !on {
 		return
 	}
-	c := &s.detect
+	var paths []string
+	for _, ev := range events {
+		if ev.Op == "create" || ev.Op == "write" {
+			paths = append(paths, ev.Path)
+		}
+	}
+	s.detect.queueChanged(agentID, paths, 0)
+}
+
+func (c *detectCache) queueChanged(agentID string, paths []string, dropped int) {
+	if len(paths) == 0 && dropped == 0 {
+		return
+	}
 	c.changeMu.Lock()
 	defer c.changeMu.Unlock()
 	if c.changes == nil {
-		c.changes = map[string]map[string]bool{}
+		c.changes = map[string]*changedFiles{}
 	}
-	for _, ev := range events {
-		if ev.Op != "create" && ev.Op != "write" {
-			continue
+	q := c.changes[agentID]
+	if q == nil {
+		q = &changedFiles{has: map[string]bool{}}
+		c.changes[agentID] = q
+	}
+	q.dropped += dropped
+	for _, p := range paths {
+		switch {
+		case q.has[p]:
+		case len(q.paths) >= yaraOnChangeQueue:
+			q.dropped++
+		default:
+			q.has[p] = true
+			q.paths = append(q.paths, p)
 		}
-		set := c.changes[agentID]
-		if set == nil {
-			set = map[string]bool{}
-			c.changes[agentID] = set
-		}
-		if len(set) < yaraOnChangeMax {
-			set[ev.Path] = true
-		}
+	}
+}
+
+// resumeYaraOnChange queues the files that were waiting when the server
+// stopped. Their events are in the database.
+func (s *Server) resumeYaraOnChange(ctx context.Context) {
+	raw, err := s.store.GetSetting(ctx, settingYaraOnChangeMark)
+	mark, perr := strconv.ParseInt(raw, 10, 64)
+	if err == nil && (raw == "" || perr != nil) {
+		return // no scan on change so far
+	}
+	var files []store.ChangedFile
+	if err == nil {
+		files, err = s.store.FilesChangedAfter(ctx, mark)
+	}
+	if err != nil {
+		s.logger.Warn("files waiting for a YARA scan on change could not be read", "error", err)
+		return
+	}
+	for _, f := range files {
+		s.queueYaraOnChange(ctx, f.AgentID, []proto.FileEvent{{Path: f.Path, Op: "write"}})
 	}
 }
 
@@ -632,6 +687,7 @@ func (s *Server) yaraOnChangeLoop(ctx context.Context) {
 	defer t.Stop()
 	prune := time.NewTicker(6 * time.Hour)
 	defer prune.Stop()
+	s.resumeYaraOnChange(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -645,33 +701,68 @@ func (s *Server) yaraOnChangeLoop(ctx context.Context) {
 }
 
 func (s *Server) flushYaraOnChange(ctx context.Context) {
+	s.loadDetectionRules(ctx, false)
 	c := &s.detect
+	c.mu.RLock()
+	on := c.onSave
+	c.mu.RUnlock()
 	c.changeMu.Lock()
-	pending := c.changes
-	c.changes = nil
+	some := len(c.changes) > 0
 	c.changeMu.Unlock()
-	if len(pending) == 0 {
+	if !on && !some {
 		return
 	}
-	specs, err := s.yaraSpecs(ctx, nil, true)
-	if err != nil || len(specs) == 0 {
+	// Read before the files are taken: an event up to here has its file in
+	// this flush, or in the next one if it is being recorded just now.
+	last, err := s.store.LastFileEventID(ctx)
+	var specs []proto.YaraRuleSpec
+	if err == nil && some {
+		specs, err = s.yaraSpecs(ctx, nil, true)
+	}
+	if err != nil {
+		s.logger.Warn("scan of changed files put off", "error", err)
 		return
+	}
+	var pending map[string]*changedFiles
+	if some {
+		c.changeMu.Lock()
+		pending, c.changes = c.changes, nil
+		c.changeMu.Unlock()
+		if len(specs) == 0 {
+			return
+		}
 	}
 	names := make([]string, 0, len(specs))
 	for _, r := range specs {
 		names = append(names, r.Name)
 	}
-	for agentID, set := range pending {
-		paths := make([]string, 0, len(set))
-		for p := range set {
-			paths = append(paths, p)
+	waiting := false
+	for agentID, q := range pending {
+		paths := q.paths[:min(len(q.paths), yaraOnChangeMax)]
+		if rest := q.paths[len(paths):]; len(rest) > 0 {
+			waiting = true
+			c.queueChanged(agentID, rest, 0)
 		}
 		sort.Strings(paths)
 		job := proto.YaraScanJob{ScanID: idgen.New("yscan-"), Rules: specs, Paths: paths, Origin: proto.YaraOriginFileChange,
-			MaxFiles: yaraOnChangeMax, TimeBudgetSeconds: yaraOnChangeBudget}
-		sc := s.dispatchYaraScan(ctx, agentID, "integrity monitoring ("+strings.Join(names, ", ")+")", "", job)
+			// One more, as an agent calls a scan that reaches its limit partial.
+			MaxFiles: yaraOnChangeMax + 1, TimeBudgetSeconds: yaraOnChangeBudget}
+		note := ""
+		if q.dropped > 0 {
+			note = fmt.Sprintf("%d changed files were not scanned: more changed than %d can wait for.", q.dropped, yaraOnChangeQueue)
+		}
+		sc := s.dispatchYaraScan(ctx, agentID, "integrity monitoring ("+strings.Join(names, ", ")+")", "", note, job)
 		if sc.Status == "failed" {
 			s.logger.Warn("on-change yara scan not started", "agent_id", agentID, "error", sc.Error)
 		}
 	}
+	if waiting {
+		return
+	}
+	if c.seen > c.marked {
+		if err := s.store.SetSetting(ctx, settingYaraOnChangeMark, strconv.FormatInt(c.seen, 10), "system"); err == nil {
+			c.marked = c.seen
+		}
+	}
+	c.seen = last
 }

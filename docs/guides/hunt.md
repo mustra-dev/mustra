@@ -64,6 +64,8 @@ A rule gets a fixed amount of work on each file. If that is not enough (a loop o
 
 A file that matches is reported with the rule, the file's SHA-256 and size, and the matched strings with their offsets (the first few, each cut short). One finding is kept per rule per file version, so a rescan of the same file counts again rather than adding rows.
 
+A rule with **Scan files when integrity monitoring sees them change** gets new and rewritten files within about half a minute, up to 200 at a time from one endpoint; the others follow in the next scans. If more than 2,000 are waiting, the rest are not scanned and the scan's row says how many. Files that the endpoint only counted in a burst (**suppressed** in the live events) are not scanned either. Files that were waiting when the server stopped are scanned when it is back.
+
 ### Scan process memory
 
 Malware that never touches the disk, or is packed on it, can still be found in memory. On Linux and Windows, with agent 1.11.0:

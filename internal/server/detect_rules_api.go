@@ -727,7 +727,7 @@ func (s *Server) fanOutYaraScan(ctx context.Context, targets []string, who, sche
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			sc := s.dispatchYaraScan(ctx, id, who, scheduleID, job)
+			sc := s.dispatchYaraScan(ctx, id, who, scheduleID, "", job)
 			sc.Hostname = s.hostnameFor(ctx, id)
 			mu.Lock()
 			defer mu.Unlock()

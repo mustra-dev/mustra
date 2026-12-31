@@ -371,7 +371,7 @@ func TestCancelOfAScanTheEndpointForgot(t *testing.T) {
 	scan := func() string {
 		t.Helper()
 		reply.Output = "scan started"
-		sc := f.s.dispatchYaraScan(f.ctx, f.agent, "test", "", proto.YaraScanJob{ScanID: idgen.New("yscan-"),
+		sc := f.s.dispatchYaraScan(f.ctx, f.agent, "test", "", "", proto.YaraScanJob{ScanID: idgen.New("yscan-"),
 			Rules: []proto.YaraRuleSpec{{ID: rule.ID, Name: rule.Name, Source: rule.Source}}, Paths: []string{"/etc"}, Origin: "manual"})
 		if sc.Status != "dispatched" {
 			t.Fatalf("%+v", sc)
