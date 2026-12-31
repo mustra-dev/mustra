@@ -421,7 +421,7 @@ func sensorCatalog() []sensorDoc {
 			Interval: "the agent's sensor interval (15 minutes by default)",
 			Timeout:  "5 minutes; a check that needs longer sends nothing, rather than a list with files missing",
 			Cost:     "Hashing cost scales with the watched set, which is why it is bounded.",
-			Caveat:   "Periodic, so it reports that something changed between two collections, not the moment it changed or how many times.",
+			Caveat:   "Periodic, so it reports that something changed between two collections, not the moment it changed or how many times. An endpoint hashes at most 3,000 files in watched folders; from agent 1.33.0 it says where its list ends, and Integrity Monitor shows which endpoints leave files out.",
 		},
 		{
 			Kind:    string(proto.SensorSaaS),

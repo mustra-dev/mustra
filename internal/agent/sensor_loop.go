@@ -188,6 +188,9 @@ func (a *Agent) publishSensor(ctx context.Context, kind proto.SensorKind, data a
 		return
 	}
 	snap := proto.SensorSnapshot{AgentID: a.agentID, Sensor: kind, Timestamp: time.Now().UTC(), Data: raw}
+	if l, ok := data.(integrityList); ok {
+		snap.IntegrityCut = l.cut
+	}
 	payload, err := json.Marshal(snap)
 	if err != nil {
 		a.logger.Error("marshal sensor snapshot failed", "sensor", kind, "error", err)

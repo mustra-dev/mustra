@@ -1806,10 +1806,21 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.integrityCoverage": {
 		Doc: "integrityCoverage counts the endpoints reporting watch status, those with a watch list, and those that have applied it.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.integrityIncomplete": {
+		Doc: "integrityIncomplete is an endpoint whose list of hashed files ends before the watched files do.",
+		Fields: map[string]string{
+			"After": "Root is the watched folder in which the list ends, After the last file looked at there.",
+			"Files": "Files is how many are in the list.",
+			"Known": "Known is false for an agent before 1.33.0, which does not say whether its full list is all there is. The fields below are then empty.",
+			"Left":  "Left counts the files that are not hashed, up to 20,000.",
+			"Root":  "Root is the watched folder in which the list ends, After the last file looked at there.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.integrityResponse": {
 		Doc: "integrityResponse is what GET /api/integrity answers.",
 		Fields: map[string]string{
 			"Changes":    "Changes are the newest 500 the filters match.",
+			"Incomplete": "Incomplete are the endpoints that watch more files than they hash.",
 			"Matching":   "Matching counts the changes the filters match, listed or not.",
 			"Total":      "Total counts every recorded change, whatever the filters.",
 			"Unexpected": "Unexpected counts every unexpected change, whatever the filters.",
