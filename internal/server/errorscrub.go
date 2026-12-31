@@ -26,6 +26,11 @@ import (
 
 const maxLoggedErrorBody = 4 << 10
 
+// loggedErrorTail is how much of a longer error's end is kept: Postgres
+// repeats a refused value in full, and what is wrong with it (the SQLSTATE)
+// comes last.
+const loggedErrorTail = 256
+
 func newRequestID() string {
 	b := make([]byte, 8)
 	if _, err := rand.Read(b); err != nil {
@@ -44,6 +49,9 @@ func (s *Server) scrubInternalErrors(next http.Handler) http.Handler {
 			return
 		}
 		detail := strings.TrimSpace(sw.body.String())
+		if len(sw.tail) > 0 {
+			detail += " … " + strings.TrimSpace(string(sw.tail))
+		}
 		status, msg := http.StatusInternalServerError,
 			"internal server error; the server log has the details (request id "+rid+")"
 		// Many create handlers pass a unique-constraint violation straight
@@ -116,6 +124,7 @@ type scrubWriter struct {
 	suppressed  bool
 	json        bool
 	body        bytes.Buffer
+	tail        []byte // the end of what body had no room for
 }
 
 func (w *scrubWriter) WriteHeader(code int) {
@@ -136,12 +145,11 @@ func (w *scrubWriter) Write(b []byte) (int, error) {
 		w.WriteHeader(http.StatusOK)
 	}
 	if w.suppressed {
-		if room := maxLoggedErrorBody - w.body.Len(); room > 0 {
-			if len(b) > room {
-				w.body.Write(b[:room])
-			} else {
-				w.body.Write(b)
-			}
+		room := min(maxLoggedErrorBody-w.body.Len(), len(b))
+		w.body.Write(b[:room])
+		w.tail = append(w.tail, b[room:]...)
+		if extra := len(w.tail) - loggedErrorTail; extra > 0 {
+			w.tail = append([]byte(nil), w.tail[extra:]...)
 		}
 		return len(b), nil
 	}
