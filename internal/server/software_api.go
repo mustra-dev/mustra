@@ -216,6 +216,8 @@ func (s *Server) handleUpsertSoftware(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logger.Info("software package saved", "id", pkg.ID, "name", pkg.Name,
 		"platforms", len(pkg.Commands), "by", auth.CurrentUser(r.Context()).Username)
+	s.audit(r.Context(), auditEvent{Action: "software.save", Actor: auth.CurrentUser(r.Context()).Username, Target: pkg.Name, Severity: "notice",
+		Detail: map[string]any{"id": pkg.ID, "kind": pkg.Kind, "version": pkg.Version, "enabled": pkg.Enabled, "self_service": pkg.SelfService}})
 	if pkg.VersionSource != "" {
 		// Read the release now rather than up to six hours from now, so
 		// the version shown is the one the package will ask for.
@@ -284,10 +286,12 @@ func (s *Server) handleDeleteSoftware(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	name := nameBefore(r, s.store.GetSoftwarePackage, func(x *store.SoftwarePackage) string { return x.Name })
 	if err := s.store.DeleteSoftwarePackage(r.Context(), id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.auditDeleted(r, "software.delete", name)
 	for _, f := range files {
 		path, perr := packageFilePath(f.ID)
 		if perr != nil {
@@ -485,6 +489,8 @@ func (s *Server) handleAdoptSoftware(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logger.Info("software package adopted from fleet", "name", out.Name,
 		"by", auth.CurrentUser(r.Context()).Username)
+	s.audit(r.Context(), auditEvent{Action: "software.adopt", Actor: auth.CurrentUser(r.Context()).Username, Target: out.Name, Severity: "notice",
+		Detail: map[string]any{"id": out.ID}})
 	writeJSONResponse(w, out)
 }
 

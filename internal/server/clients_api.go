@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -610,10 +611,12 @@ func (s *Server) handleSaveClientProfile(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleDeleteClientProfile(w http.ResponseWriter, r *http.Request) {
+	name := nameBefore(r, s.store.GetClientProfile, func(x *store.ClientProfile) string { return x.Name })
 	if err := s.store.DeleteClientProfile(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
+	s.auditDeleted(r, "client_profile.delete", name)
 	w.WriteHeader(204)
 }
 
@@ -625,7 +628,10 @@ type applyClientProfilesResponse struct {
 }
 
 func (s *Server) handleApplyClientProfiles(w http.ResponseWriter, r *http.Request) {
-	pushed, failed := s.applyProfiles(context.WithoutCancel(r.Context()), r.URL.Query().Get("profile"))
+	profile := r.URL.Query().Get("profile")
+	pushed, failed := s.applyProfiles(context.WithoutCancel(r.Context()), profile)
+	s.audit(context.WithoutCancel(r.Context()), auditEvent{Action: "client_profile.apply", Actor: auth.CurrentUser(r.Context()).Username,
+		Target: cmp.Or(profile, "every profile"), Severity: "notice", Detail: map[string]any{"pushed": pushed, "failed": len(failed)}})
 	writeJSONResponse(w, applyClientProfilesResponse{Pushed: pushed, Failed: failed})
 }
 

@@ -320,6 +320,8 @@ func (s *Server) handleApplyPatches(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		s.logger.Warn("record patch job run failed", "agent_id", id, "error", err)
 	}
+	s.audit(context.WithoutCancel(r.Context()), auditEvent{Action: "patches.deploy", Actor: u.Username, Target: target.Hostname, AgentID: id, Severity: "notice",
+		Detail: map[string]any{"run_id": runID, "endpoints": 1, "override_windows": req.OverrideWindows, "restart_mode": restart.Mode}})
 	started, failed := s.deployPatchesToAgents(context.WithoutCancel(r.Context()), []store.AgentRecord{*target}, u.Username, runID, req.OverrideWindows, restart, nil)
 	if reason, bad := failed[id]; bad {
 		// Another request took the endpoint between the check above and

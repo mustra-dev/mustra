@@ -1012,6 +1012,7 @@ func (s *Server) handleRunExport(w http.ResponseWriter, r *http.Request) {
 	// delivered but not recorded would all be sent again.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), cmdbRunLimit)
 	defer cancel()
+	name := nameBefore(r, s.store.GetExportConfig, func(x *store.ExportConfig) string { return x.Name })
 	rows, newCursor, err := s.runExportNow(ctx, r.PathValue("id"), false)
 	if errors.Is(err, errNoExport) {
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -1025,6 +1026,8 @@ func (s *Server) handleRunExport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.audit(ctx, auditEvent{Action: "connect.export_run", Actor: auth.CurrentUser(r.Context()).Username, Target: name, Severity: "notice",
+		Detail: map[string]any{"id": r.PathValue("id"), "rows": rows}})
 	writeJSONResponse(w, runExportResponse{Rows: rows, Cursor: newCursor})
 }
 

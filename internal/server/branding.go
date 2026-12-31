@@ -134,6 +134,8 @@ func (s *Server) handleUpdateBranding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.live.setLogo(req.LogoDataURL)
+	s.audit(r.Context(), auditEvent{Action: "settings.branding", Actor: u.Username, Target: "console logo", Severity: "notice",
+		Detail: map[string]any{"custom": req.LogoDataURL != ""}})
 
 	if req.LogoDataURL == "" {
 		s.logger.Info("console logo reset to default", "updated_by", u.Username)

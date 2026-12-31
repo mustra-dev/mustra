@@ -435,10 +435,12 @@ func (s *Server) handleDeletePolicy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the built-in policy can't be deleted", http.StatusBadRequest)
 		return
 	}
+	name := nameBefore(r, s.store.GetCompliancePolicy, func(x *store.CompliancePolicy) string { return x.Name })
 	if err := s.store.DeleteCompliancePolicy(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.auditDeleted(r, "compliance.policy_delete", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

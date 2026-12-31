@@ -167,6 +167,10 @@ func (s *Server) handleDeployRevisions(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "package kind cannot change between revisions", 400)
 		return
 	}
+	saved := func(rev *proto.DeployRevision) {
+		s.audit(r.Context(), auditEvent{Action: "deploy.draft_save", Actor: who, Target: pkg.Name, Severity: "info",
+			Detail: map[string]any{"package": packageID, "revision": rev.ID, "label": rev.Label}})
+	}
 	// Editing a draft updates it. A published revision is immutable, so
 	// editing one necessarily starts a new draft -- which is why a miss here
 	// falls through to creating one rather than failing.
@@ -178,6 +182,7 @@ func (s *Server) handleDeployRevisions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if rev != nil {
+			saved(rev)
 			writeJSONResponse(w, rev)
 			return
 		}
@@ -188,6 +193,7 @@ func (s *Server) handleDeployRevisions(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, e.Error(), 500)
 		return
 	}
+	saved(rev)
 	writeJSONResponse(w, rev)
 }
 

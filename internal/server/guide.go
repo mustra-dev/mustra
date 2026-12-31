@@ -502,6 +502,7 @@ func (s *Server) handleGuideDismiss(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	s.audit(r.Context(), auditEvent{Action: "guide.dismiss", Actor: who, Target: r.PathValue("id"), Detail: map[string]any{"dismissed": !undo}})
 	w.WriteHeader(204)
 }
 

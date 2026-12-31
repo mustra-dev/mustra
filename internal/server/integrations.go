@@ -784,11 +784,13 @@ func (s *Server) handleDeleteIntegration(w http.ResponseWriter, r *http.Request)
 	if !s.requireAdminOr(w, r, auth.PermIntegrationsManage, "change integrations") {
 		return
 	}
+	name := nameBefore(r, s.store.GetIntegration, func(x *store.Integration) string { return x.Name })
 	if err := s.store.DeleteIntegration(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	s.forgetIntegrationCache()
+	s.auditDeleted(r, "settings.integration_delete", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

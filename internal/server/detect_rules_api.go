@@ -896,6 +896,8 @@ func (s *Server) handleAckRuleFinding(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such finding", http.StatusNotFound)
 		return
 	}
+	s.audit(r.Context(), auditEvent{Action: "hunt.rules.acknowledge", Actor: auth.CurrentUser(r.Context()).Username, Target: r.PathValue("id"),
+		Detail: map[string]any{"acknowledged": ack}})
 	w.WriteHeader(http.StatusNoContent)
 }
 

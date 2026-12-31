@@ -222,6 +222,8 @@ func (s *Server) handleCloneDashboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.audit(r.Context(), auditEvent{Action: "dashboard.save", Actor: u.Username, Target: d.Name, Severity: "info",
+		Detail: map[string]any{"id": d.ID, "panels": len(panels), "copied_from": src.ID}})
 	out, _ := s.store.GetDashboard(r.Context(), d.ID)
 	writeJSONResponse(w, out)
 }

@@ -239,10 +239,12 @@ func keepScheduleTargets(body, now *store.ScheduledAction) {
 }
 
 func (s *Server) handleDeleteScheduledAction(w http.ResponseWriter, r *http.Request) {
+	name := nameBefore(r, s.store.GetScheduledAction, func(x *store.ScheduledAction) string { return x.Name })
 	if err := s.store.DeleteScheduledAction(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.auditDeleted(r, "schedule.delete", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -272,6 +274,8 @@ func (s *Server) handleRunScheduledActionNow(w http.ResponseWriter, r *http.Requ
 		http.Error(w, ferr.Error(), http.StatusBadRequest)
 		return
 	}
+	s.audit(context.WithoutCancel(r.Context()), auditEvent{Action: "schedule.run", Actor: who, Target: act.Name, Severity: "notice",
+		Detail: map[string]any{"id": act.ID, "run_id": runID, "endpoints": targets}})
 	writeJSONResponse(w, runScheduledActionNowResponse{RunID: runID, Targets: targets})
 }
 
