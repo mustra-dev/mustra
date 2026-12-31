@@ -317,7 +317,7 @@
 
 <script src="/static/app.js"></script>
 <script>
-let risk = { severity_counts: {}, vulnerabilities: [], agents: [] };
+let risk = { severity_counts: {}, grouped: [], agents: [] };
 let canScan = false;
 
 document.addEventListener("mustra:user", (e) => {
@@ -347,7 +347,7 @@ const sevOrder = ["critical", "high", "medium", "low"];
 const sevSort = sev => { const i = sevOrder.indexOf(sev); return i < 0 ? sevOrder.length : i; };
 
 async function loadRisk() {
-  const resp = await fetch("/api/risk");
+  const resp = await fetch("/api/risk?view=grouped");
   if (resp.status === 401) { window.location.href = "/login"; return; }
   if (!resp.ok) return;
   risk = await resp.json();
@@ -423,28 +423,15 @@ function renderSeverityTiles() {
   syncTiles("severity-tiles", severityFilter());
 }
 
-// Groups the flat (agent, package, vuln) rows the API returns into one
-// entry per distinct vuln_id — the Vulnerabilities table shows one row per
-// CVE, not one per affected host, with the per-host breakdown living in
-// the drawer instead.
+// One entry per vulnerability, worst first. The rows behind one, an endpoint
+// and package each, are fetched when its drawer opens: a fleet has hundreds
+// of thousands of them.
 function groupedVulns() {
-  const groups = new Map();
-  for (const v of risk.vulnerabilities || []) {
-    let g = groups.get(v.vuln_id);
-    if (!g) {
-      g = {
-        vuln_id: v.vuln_id, severity: v.severity, summary: v.summary,
-        cve_ids: v.cve_ids && v.cve_ids.length ? v.cve_ids : [v.vuln_id],
-        package_name: v.package_name, rows: [], devices: new Set(), kev: !!v.kev, ransomware: !!v.ransomware, epss: v.epss || 0,
-        sbom: false, ecosystem: "",
-      };
-      groups.set(v.vuln_id, g);
-    }
-    g.rows.push(v);
-    g.devices.add(v.agent_id);
-    if (v.source === "sbom") { g.sbom = true; g.ecosystem = v.ecosystem || g.ecosystem; }
-  }
-  return [...groups.values()].sort((a, b) => (b.kev - a.kev) || severityRank(b.severity) - severityRank(a.severity) || (b.epss - a.epss) || b.devices.size - a.devices.size);
+  return (risk.grouped || []).map(g => ({
+    ...g, cve_ids: g.cve_ids && g.cve_ids.length ? g.cve_ids : [g.vuln_id],
+    package_name: g.packages[0].name, devices: g.endpoints.map(i => risk.agents[i]),
+    kev: !!g.kev, ransomware: !!g.ransomware, epss: g.epss || 0, sbom: g.source === "sbom",
+  })).sort((a, b) => (b.kev - a.kev) || severityRank(b.severity) - severityRank(a.severity) || (b.epss - a.epss) || b.devices.length - a.devices.length);
 }
 
 // sbomPill labels a finding the SBOM scan found inside installed software,
@@ -466,7 +453,7 @@ function renderVulns() {
   const filtered = !q ? groups : groups.filter(g => {
     // "severity:high" is what Home's severity bars hand over, so it has to
     // be something the box can match.
-    const hay = [g.package_name, g.vuln_id, "severity:" + (g.severity || "unknown"), ...g.cve_ids, ...g.rows.map(r => r.hostname)].join(" ").toLowerCase();
+    const hay = [g.package_name, g.vuln_id, "severity:" + (g.severity || "unknown"), ...g.cve_ids, ...g.devices.map(d => d.hostname)].join(" ").toLowerCase();
     return hay.includes(q);
   });
   if (groups.length === 0) {
@@ -483,7 +470,7 @@ function renderVulns() {
       <td>${exploitBadge(g)}</td>
       <td><div class="cve-list">${g.cve_ids.map(id => `<span class="cve-chip">${escapeHtml(id)}</span>`).join("")}</div></td>
       <td>${escapeHtml(g.package_name)}${sbomPill(g)}</td>
-      <td data-sort="${escapeHtml(g.devices.size)}">${escapeHtml(g.devices.size)} device(s)</td>
+      <td data-sort="${escapeHtml(g.devices.length)}">${escapeHtml(g.devices.length)} device(s)</td>
       <td class="summary-cell">${escapeHtml(g.summary || "—")}</td>
     </tr>
   `).join("");
@@ -499,17 +486,46 @@ document.getElementById("vuln-search").addEventListener("input", renderVulns);
 
 let activeCveGroup = null;
 
-function openCveDrawer(group) {
+async function openCveDrawer(group) {
   activeCveGroup = group;
   document.getElementById("cve-drawer-pills").innerHTML =
-    sevPill(group.severity) + ` <span class="active-pill">actively detected</span>`;
+    sevPill(group.severity) + ` <span class="active-pill">actively detected</span>` + sbomPill(group);
   document.getElementById("cve-drawer-title").textContent = group.cve_ids.join(", ");
   document.getElementById("cve-drawer-summary").textContent = group.summary || "No description published for this advisory.";
 
-  const fixedVersions = [...new Set(group.rows.map(r => r.fixed_version).filter(Boolean))];
   const remediation = document.getElementById("cve-drawer-remediation");
-  const sbomOnly = group.rows.every(r => r.source === "sbom");
-  document.getElementById("cve-drawer-pills").innerHTML += sbomPill(group);
+  const affected = document.getElementById("cve-drawer-affected-body");
+  remediation.textContent = "loading…";
+  affected.innerHTML = `<tr><td colspan="5" class="empty">loading…</td></tr>`;
+  document.getElementById("cve-drawer-affected-count").textContent = String(group.devices.length);
+  document.getElementById("cve-drawer-footer").textContent = "";
+  document.getElementById("cve-deploy-now-btn").style.display = "none";
+  document.getElementById("cve-schedule-btn").style.display = "none";
+  document.getElementById("cve-schedule-panel").hidden = true;
+  document.getElementById("cve-action-status").textContent = "";
+  document.getElementById("cve-overlay").classList.add("open");
+  document.getElementById("cve-drawer").classList.add("open");
+
+  let rows;
+  try {
+    const resp = await fetch("/api/risk?vuln_id=" + encodeURIComponent(group.vuln_id));
+    if (!resp.ok) throw new Error((await resp.text()).trim());
+    rows = (await resp.json()).vulnerabilities || [];
+  } catch (e) {
+    if (activeCveGroup !== group) return;
+    remediation.textContent = "";
+    affected.innerHTML = `<tr><td colspan="5" class="empty">couldn't load the affected endpoints: ${escapeHtml(e.message)}</td></tr>`;
+    return;
+  }
+  if (activeCveGroup !== group) return; // closed, or another one opened meanwhile
+  document.getElementById("cve-drawer-affected-count").textContent = String(new Set(rows.map(r => r.agent_id)).size);
+  if (rows.length === 0) {
+    remediation.textContent = "";
+    affected.innerHTML = `<tr><td colspan="5" class="empty">no endpoint has it any more</td></tr>`;
+    return;
+  }
+  const fixedVersions = [...new Set(rows.map(r => r.fixed_version).filter(Boolean))];
+  const sbomOnly = rows.every(r => r.source === "sbom");
   if (sbomOnly) {
     // A library inside an application: the package manager cannot patch
     // it, so the patch buttons below are not offered.
@@ -524,9 +540,8 @@ function openCveDrawer(group) {
       `Deploying pending patches below will still pick it up automatically once a fix is released upstream — track this CVE until then.`;
   }
 
-  const mostRecent = group.rows.reduce((max, r) => r.checked_at > max ? r.checked_at : max, group.rows[0].checked_at);
-  document.getElementById("cve-drawer-affected-count").textContent = String(group.devices.size);
-  document.getElementById("cve-drawer-affected-body").innerHTML = group.rows.map(r => `
+  const mostRecent = rows.reduce((max, r) => r.checked_at > max ? r.checked_at : max, rows[0].checked_at);
+  affected.innerHTML = rows.map(r => `
     <tr>
       <td>${escapeHtml(r.hostname)}</td>
       <td>${escapeHtml(r.site)}</td>
@@ -540,11 +555,6 @@ function openCveDrawer(group) {
 
   document.getElementById("cve-deploy-now-btn").style.display = canScan && !sbomOnly ? "" : "none";
   document.getElementById("cve-schedule-btn").style.display = canScan && !sbomOnly ? "" : "none";
-  document.getElementById("cve-schedule-panel").hidden = true;
-  document.getElementById("cve-action-status").textContent = "";
-
-  document.getElementById("cve-overlay").classList.add("open");
-  document.getElementById("cve-drawer").classList.add("open");
 }
 
 function closeCveDrawer() {
@@ -557,7 +567,7 @@ document.getElementById("cve-overlay").addEventListener("click", closeCveDrawer)
 
 document.getElementById("cve-deploy-now-btn").addEventListener("click", async () => {
   if (!activeCveGroup) return;
-  if (!confirm(`Deploy patches now to every online device of the ${activeCveGroup.devices.size} affected by ${activeCveGroup.cve_ids.join(", ")}? This can take several minutes per device.`)) return;
+  if (!confirm(`Deploy patches now to every online device of the ${activeCveGroup.devices.length} affected by ${activeCveGroup.cve_ids.join(", ")}? This can take several minutes per device.`)) return;
   const status = document.getElementById("cve-action-status");
   status.textContent = "deploying…";
   try {

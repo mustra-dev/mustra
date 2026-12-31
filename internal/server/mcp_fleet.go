@@ -430,16 +430,10 @@ func (s *Server) mcpListVulnerabilities(ctx context.Context, raw json.RawMessage
 	}
 	if only != "" {
 		// The route counts the whole fleet's.
-		rows, err := s.store.ListAgentFindings(ctx)
-		if err != nil {
+		var err error
+		if out.Suppressed, err = s.store.CountSuppressedFindings(ctx, store.FindingFilter{AgentID: only}); err != nil {
 			s.logger.Error("mcp list_vulnerabilities failed", "error", err)
 			return nil, &mcpError{Code: mcpInternalError, Message: "could not read findings"}
-		}
-		out.Suppressed = 0
-		for _, r := range rows {
-			if r.AgentID == only && r.Suppressed {
-				out.Suppressed++
-			}
 		}
 		out.SeverityCounts = map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0, "unknown": 0}
 	}

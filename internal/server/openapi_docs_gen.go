@@ -3292,9 +3292,17 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.riskSummaryResponse": {
 		Fields: map[string]string{
+			"Grouped":        "Grouped has one entry per vulnerability instead of the one per endpoint and package in vulnerabilities, which is then empty. Only with view=grouped.",
 			"SeverityCounts": "critical/high/medium/low/unknown",
 			"Suppressed":     "Suppressed says how many findings the distribution's own security team accounts for — surfaced rather than silently dropped, so the number is visible and the filtering is auditable rather than the list just mysteriously shrinking.",
 			"Unmatched":      "Unmatched are the endpoints whose own packages were not, or not all, looked up. Without findings they are not shown to be free of vulnerabilities.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.riskVulnGroup": {
+		Doc: "riskVulnGroup is one vulnerability on the fleet.",
+		Fields: map[string]string{
+			"Endpoints": "Endpoints are the affected ones, as positions in agents.",
+			"Packages":  "Packages is on how many endpoints each affected package was found.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.riskVulnRow": {

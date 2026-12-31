@@ -830,7 +830,11 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/reveal/templates":          {Resp: revealTemplatesResponse{}},
 
 	// risk
-	"GET /api/risk":                          {Resp: riskSummaryResponse{}, Errors: []int{500}},
+	"GET /api/risk": {Query: []queryParam{
+		{Name: "agent_id", Desc: "only this endpoint's findings"},
+		{Name: "vuln_id", Desc: "only this vulnerability's findings"},
+		{Name: "view", Enum: []string{"grouped"}, Desc: "grouped: one entry per vulnerability in grouped, and none in vulnerabilities, which on a large fleet is hundreds of megabytes"},
+	}, Resp: riskSummaryResponse{}, Errors: []int{400, 500}},
 	"POST /api/risk/criticality":             {Body: setCriticalityRequest{}, Resp: setCriticalityResponse{}, Errors: []int{400, 404, 500}},
 	"GET /api/risk/exploitability":           {Resp: exploitabilityResponse{}, Errors: []int{500}},
 	"POST /api/risk/intel/refresh":           {NoBody: true, Resp: exploitIntelFeeds{}},

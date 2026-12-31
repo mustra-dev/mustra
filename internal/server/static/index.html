@@ -383,10 +383,9 @@ renderPatchStatusGroup();
 // which packages/hosts they're on.
 async function renderRiskGroup() {
   try {
-    const resp = await fetch("/api/risk");
+    const resp = await fetch("/api/risk?view=grouped");
     if (!resp.ok) return;
     const data = await resp.json();
-    const vulns = data.vulnerabilities || [];
     const agents = data.agents || [];
     if (agents.length === 0) return; // no scan has found anything scannable yet
 
@@ -397,7 +396,7 @@ async function renderRiskGroup() {
       .filter(s => counts[s] > 0).map(s => [s, counts[s], "/risk?severity=" + s]);
 
     const byPackage = {};
-    vulns.forEach(v => { byPackage[v.package_name] = (byPackage[v.package_name] || 0) + 1; });
+    for (const g of data.grouped || []) for (const p of g.packages) byPackage[p.name] = (byPackage[p.name] || 0) + p.count;
     const topPackages = Object.entries(byPackage).sort((a, b) => b[1] - a[1]).slice(0, 5)
       .map(([name, n]) => [name, n, "/risk?q=" + encodeURIComponent(name)]);
 

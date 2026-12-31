@@ -197,7 +197,11 @@ func (s *Server) handleRiskScores(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	vulns, err := s.store.ListAgentFindings(r.Context())
+	// A finding the distribution says is already fixed here, or has
+	// explicitly declined to advise on, is not risk this endpoint carries.
+	// Counting it would put every Debian host at the same inflated number
+	// regardless of how well it is actually kept.
+	vulns, err := s.store.CountVulnsByAgent(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -208,21 +212,6 @@ func (s *Server) handleRiskScores(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	vulnCount := map[string]int{}
-	critCount := map[string]int{}
-	for _, v := range vulns {
-		// A finding the distribution says is already fixed here, or has
-		// explicitly declined to advise on, is not risk this endpoint
-		// carries. Counting it would put every Debian host at the same
-		// inflated number regardless of how well it is actually kept.
-		if v.Suppressed {
-			continue
-		}
-		vulnCount[v.AgentID]++
-		if v.Severity == "critical" || v.Severity == "high" {
-			critCount[v.AgentID]++
-		}
-	}
 	patchCount := s.missingPatchCounts(r.Context())
 	manageable := s.manageableAgents(r.Context())
 
@@ -236,7 +225,7 @@ func (s *Server) handleRiskScores(w http.ResponseWriter, r *http.Request) {
 		rs := riskScore{
 			AgentID: a.AgentID, Hostname: a.Hostname, OS: a.OS, Site: a.Site,
 			Criticality: level, Factors: map[string]int{},
-			Vulns: vulnCount[a.AgentID], CriticalVulns: critCount[a.AgentID],
+			Vulns: vulns[a.AgentID].All, CriticalVulns: vulns[a.AgentID].Severe,
 			MissingPatches: patchCount[a.AgentID], Manageable: manageable[a.AgentID],
 		}
 
