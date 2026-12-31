@@ -3,13 +3,18 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	gonats "github.com/nats-io/nats.go"
+
+	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -84,5 +89,43 @@ func TestDiscoverDoesNotKnowDevicesByAnAddressTheEndpointLeft(t *testing.T) {
 	s.markOwnCards(ctx, devices)
 	if devices[0].Managed {
 		t.Errorf("a surveyed stranger is listed as %+v", devices[0])
+	}
+}
+
+// A scheduled survey waits for its endpoint: having found it offline once is
+// not having run, and put the survey off for its whole interval.
+func TestScheduledSurveyWaitsForAnOfflineEndpoint(t *testing.T) {
+	s, st, ids := rolloutFixture(t)
+	s.nc = &gonats.Conn{} // nothing is sent
+	ctx := context.Background()
+	who, err := st.CreateLocalUser(ctx, idgen.New("usr-"), idgen.New("surveyor-"), "", "survey test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteUser(context.Background(), who.ID) })
+	offline := ids[0]
+	if err := st.DeleteAgent(ctx, offline); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertOnRegister(ctx, offline, proto.AgentInfo{Hostname: "ring-" + offline, OS: "linux", Arch: "amd64", Version: "1.40.0"}); err != nil {
+		t.Fatal(err)
+	}
+	n := store.NetworkSurvey{ID: idgen.New("nsv-"), Name: "s", Enabled: true, AgentIDs: []string{offline}, Subnets: []string{"10.0.0.0/24"},
+		Protocols: []string{proto.NetSurveyModbus}, IntervalHours: 720, PacketsPerSecond: 20, Concurrency: 8, TimeoutMillis: 1000, BudgetSeconds: 60, CreatedBy: who.Username}
+	if err := st.SaveNetworkSurvey(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = st.DeleteNetworkSurvey(context.Background(), n.ID) })
+
+	if _, err := s.dispatchNetSurvey(ctx, n, "schedule"); !errors.Is(err, errSurveyNoTargets) {
+		t.Errorf("with its endpoint offline: %v", err)
+	}
+	if got, err := st.GetNetworkSurvey(ctx, n.ID); err != nil || got.LastRunAt != nil {
+		t.Errorf("it counts as having run: %+v, %v", got, err)
+	}
+	// Somebody who asks for a run is told why there was none.
+	runs, err := s.dispatchNetSurvey(auth.WithUser(ctx, who), n, who.Username)
+	if err != nil || len(runs) != 1 || runs[0].Status != "no_response" {
+		t.Errorf("asked for by a person: %+v, %v", runs, err)
 	}
 }
