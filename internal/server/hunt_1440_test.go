@@ -570,7 +570,7 @@ func TestPlaybookCommandStepWaitsForItsWindow(t *testing.T) {
 	if why := s.awaitDeployWindow(ctx, id, playbookStep{TimeoutSeconds: 1}); why != "" {
 		t.Fatalf("without a window: %s", why)
 	}
-	f.closedWindow(id)
+	f.closedWindowFor("deploy", id)
 	s.invalidateWindowGate()
 	pkg := store.SoftwarePackage{ID: idgen.New("sw-"), Kind: store.KindSoftware, Name: idgen.New("command "), Enabled: true,
 		Commands: map[string]store.SoftwareOps{"linux": {Install: "true"}}, Source: "manual", CreatedBy: "test"}

@@ -44,6 +44,11 @@ func TestLinuxHostMetricsMatchNodeExporter(t *testing.T) {
 	oldProc, oldSys := procRoot, sysRoot
 	procRoot, sysRoot = proc, sys
 	defer func() { procRoot, sysRoot = oldProc, oldSys }()
+	// Marked as running, so that none starts: they would go on reading the
+	// roots after this test.
+	oldHealth, oldSystemd := healthCollector, systemdCollector
+	healthCollector, systemdCollector = &backgroundCollector{running: true}, &backgroundCollector{running: true}
+	defer func() { healthCollector, systemdCollector = oldHealth, oldSystemd }()
 
 	set := collectHostMetrics(context.Background(), enabledCollectors(nil))
 	got := map[string]float64{}

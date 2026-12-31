@@ -4,15 +4,27 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.44.0 — 2026-12-31
+
+Server 1.44.0 and agents 1.34.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- Playbooks no longer patch or run a command package outside an endpoint's maintenance window. A step waits for the
+  window and fails when its timeout ends first: give such a step a longer timeout, or run the playbook in the window.
+- A script that updates a playbook and leaves out `group_id` or `os` keeps the playbook's targets.
+- The server ends with an error when the message broker closes its connection for good. The compose file starts it again;
+  a server that you run by hand needs something that does.
+
+### Security
+- **Playbook steps follow maintenance windows, patch lists and block lists.** A patch step ignored all three and a step
+  with a plain command package the windows, so somebody who may run playbooks could do what otherwise takes the right to
+  override windows. A patch step is skipped when the lists block everything, and fails while another patch job is open on
+  the endpoint. Update the server.
 
 ### Added
 - **A warning when two machines use one agent identity,** for example after a disk was copied with the agent on it.
 
 ### Changed
-- **Playbook steps follow maintenance windows, patch lists and block lists.** A patch step and a step with a plain command
-  package ignored them. A step now waits for the window, and fails when its timeout ends first. A patch step is skipped
-  when the lists block everything, and fails while another patch job is open on the endpoint.
 - **Updating a playbook through the API without `group_id` or `os` keeps its targets.** It widened the playbook to every
   endpoint. Send `"group_id": ""` to mean every endpoint.
 - **Names of new computer groups have at most 100 characters.** Longer existing names keep working and no longer stretch
