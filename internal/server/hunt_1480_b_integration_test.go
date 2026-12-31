@@ -187,3 +187,20 @@ func TestExportNeedsItsSavedQuery(t *testing.T) {
 		t.Errorf("delete: %d, in the audit log %v", rec.Code, hasAudit(t, s, "connect.export_delete", name))
 	}
 }
+
+func TestDeletingAnIndicatorIsAudited(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	s := f.server()
+	ioc, err := f.st.UpsertIOC(context.Background(), store.IOC{ID: idgen.New("ioc-"), Name: idgen.New("miner-"), Kind: "process_name", Value: idgen.New("p"), Severity: "warning"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second finds nothing, and is no error
+		if rec := ask(s.handleDeleteIOC, f.author, "DELETE", "/api/hunt/iocs/"+ioc.ID, "", "id", ioc.ID); rec.Code != 204 {
+			t.Fatalf("delete: %d %s", rec.Code, rec.Body)
+		}
+	}
+	if !hasAudit(t, s, "hunt.ioc.delete", ioc.Name) {
+		t.Error("deleting an indicator is not in the audit log")
+	}
+}

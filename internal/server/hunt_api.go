@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
@@ -119,9 +120,18 @@ func (s *Server) handleUpsertIOC(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteIOC(w http.ResponseWriter, r *http.Request) {
+	iocs, err := s.store.ListIOCs(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if err := s.store.DeleteIOC(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if i := slices.IndexFunc(iocs, func(i store.IOC) bool { return i.ID == r.PathValue("id") }); i >= 0 {
+		s.audit(r.Context(), auditEvent{Action: "hunt.ioc.delete", Actor: auth.CurrentUser(r.Context()).Username, Target: iocs[i].Name, Severity: "notice",
+			Detail: map[string]any{"kind": iocs[i].Kind, "value": iocs[i].Value}})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
