@@ -1,6 +1,7 @@
 package server
 
 import (
+	"archive/tar"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -480,5 +482,120 @@ func TestAgentTimeoutsAndUpdateRepoAreInTheAuditLog(t *testing.T) {
 		if timeouts, repos := count(); timeouts != before+1 || repos != 1 {
 			t.Errorf("audited: %d timeouts and %d repositories, want one each", timeouts-before, repos)
 		}
+	}
+}
+
+// Removing something that is not there answered success and was recorded as
+// done, and what was deleted was listed under an ID nobody can look up.
+func TestRemovalsNameWhatTheyRemoved(t *testing.T) {
+	f := newLeftOutFixture(t)
+	gone := "gone-" + f.tag
+	user := f.create("/api/admin/users", `{"username":"u-`+f.tag+`","password":"a-long-enough-password"}`)
+	group := f.create("/api/admin/groups", `{"display_name":"team-`+f.tag+`"}`)
+	role := f.create("/api/admin/roles", `{"name":"role-`+f.tag+`","permissions":[]}`)
+	for _, c := range []struct{ method, path, body string }{
+		{"DELETE", "/api/admin/groups/" + gone, ""},
+		{"POST", "/api/admin/groups/" + gone + "/members", `{"user_id":"` + user + `"}`},
+		{"DELETE", "/api/admin/groups/" + gone + "/members/" + user, ""},
+		{"DELETE", "/api/admin/groups/" + group + "/members/" + gone, ""},
+		{"POST", "/api/admin/groups/" + gone + "/roles", `{"role_id":"` + role + `"}`},
+		{"DELETE", "/api/admin/groups/" + gone + "/roles/" + role, ""},
+		{"DELETE", "/api/admin/roles/" + gone, ""},
+		{"DELETE", "/api/admin/users/" + gone + "/roles/" + role, ""},
+		{"DELETE", "/api/admin/oidc-providers/" + gone, ""},
+		{"POST", "/api/admin/oidc-providers/" + gone + "/enabled", `{"enabled":true}`},
+		{"DELETE", "/api/ai/connections/" + gone, ""},
+	} {
+		if rec := f.call(f.root, c.method, c.path, c.body); rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s: %d %s", c.method, c.path, rec.Code, rec.Body)
+		}
+	}
+	for _, action := range []string{"groups.delete", "groups.remove_member", "roles.delete", "users.remove_role", "sso.provider_delete", "sso.provider_enabled", "settings.ai_connection_delete"} {
+		if evs := f.audited(action, gone); len(evs) != 0 {
+			t.Errorf("%s is recorded for something that is not there: %+v", action, evs)
+		}
+	}
+	token := f.create("/api/admin/tokens", `{"name":"token-`+f.tag+`","permissions":["audit.read"]}`)
+	for _, c := range []struct{ method, path, body, action, name string }{
+		{"POST", "/api/admin/groups/" + group + "/members", `{"user_id":"` + user + `"}`, "groups.add_member", "team-"},
+		{"DELETE", "/api/admin/groups/" + group + "/members/" + user, "", "groups.remove_member", "team-"},
+		{"POST", "/api/admin/groups/" + group + "/roles", `{"role_id":"` + role + `"}`, "groups.assign_role", "team-"},
+		{"DELETE", "/api/admin/groups/" + group + "/roles/" + role, "", "groups.remove_role", "team-"},
+		{"DELETE", "/api/admin/groups/" + group, "", "groups.delete", "team-"},
+		{"DELETE", "/api/admin/roles/" + role, "", "roles.delete", "role-"},
+		{"POST", "/api/admin/tokens/" + token + "/revoke", "", "tokens.revoke", "token-"},
+		{"DELETE", "/api/admin/tokens/" + token, "", "tokens.delete", "token-"},
+	} {
+		if rec := f.call(f.root, c.method, c.path, c.body); rec.Code != http.StatusNoContent {
+			t.Errorf("%s %s: %d %s", c.method, c.path, rec.Code, rec.Body)
+		}
+		if !hasAudit(t, f.s, c.action, c.name+f.tag) {
+			t.Errorf("%s is not listed under the name %s%s", c.action, c.name, f.tag)
+		}
+	}
+}
+
+// A body without the field was read as false, which switches everybody's
+// sign-in through the provider off.
+func TestProviderIsNotSwitchedOffByAnEmptyBody(t *testing.T) {
+	f := newLeftOutFixture(t)
+	id := "idp-" + f.tag
+	if _, err := f.st.UpsertOIDCProvider(f.ctx, store.OIDCProviderRow{ID: id, Label: "Test", Kind: "generic", IssuerURL: "https://idp.invalid", ClientID: "c", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.st.DeleteOIDCProvider(context.Background(), id) })
+	if rec := f.call(f.root, "POST", "/api/admin/oidc-providers/"+id+"/enabled", `{}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+	if p, err := f.st.GetOIDCProvider(f.ctx, id); err != nil || p == nil || !p.Enabled {
+		t.Errorf("the provider: %+v %v", p, err)
+	}
+}
+
+// onWrite calls itself before each write of an archive.
+type onWrite func()
+
+func (f onWrite) Write(p []byte) (int, error) { f(); return len(p), nil }
+
+// A package deleted, or still being uploaded, while the backup was written
+// failed the whole backup.
+func TestBackupWhilePackagesChange(t *testing.T) {
+	root := t.TempDir()
+	at := func(name string) string { return filepath.Join(root, name) }
+	for _, name := range []string{"a", "b", "c"} {
+		if err := os.WriteFile(at(name), []byte("package "+name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	digest := newTreeDigest()
+	tw := tar.NewWriter(onWrite(func() {
+		_ = os.Remove(at("b"))
+		if c, err := os.OpenFile(at("c"), os.O_APPEND|os.O_WRONLY, 0); err == nil {
+			_, _ = c.WriteString("more")
+			c.Close()
+		}
+	}))
+	if err := addTreeToTar(tw, root, backupPackageDir, digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
+// A request that could not be read took a backup without the evidence or the
+// package files it asked for.
+func TestBackupRequestThatCannotBeRead(t *testing.T) {
+	t.Setenv("MUSTRA_BACKUP_DIR", t.TempDir())
+	f := newLeftOutFixture(t)
+	for _, body := range []string{`{"include_package_files":"yes"}`, `{"include_package_files":true`} {
+		if rec := f.call(f.root, "POST", "/api/backups", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	// No body stays a plain backup; without a database address it gets as
+	// far as pg_dump.
+	if rec := f.call(f.root, "POST", "/api/backups", ""); rec.Code == http.StatusBadRequest {
+		t.Errorf("no body: %d %s", rec.Code, rec.Body)
 	}
 }
