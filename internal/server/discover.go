@@ -98,6 +98,9 @@ func (s *Server) discoverHosts(ctx context.Context) ([]discoveredHost, int, int,
 // An endpoint retired by hand is given up, so its cards say nothing. One that
 // was retired because it went quiet still counts, unless a managed endpoint
 // has the same card: that is the same computer, installed again.
+//
+// The address alone does not make a device one of an endpoint that is offline
+// and has other cards: the network may have lent it to somebody else since.
 func (s *Server) markOwnCards(ctx context.Context, hosts []discoveredHost) {
 	rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorNetwork))
 	if err != nil {
@@ -109,12 +112,14 @@ func (s *Server) markOwnCards(ctx context.Context, hosts []discoveredHost) {
 		s.logger.Warn("could not read the endpoints for their network cards", "error", err)
 		return
 	}
-	managed, quiet := map[string]bool{}, map[string]bool{}
+	managed, quiet, online := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, a := range agents {
+		online[a.AgentID] = a.Online
 		managed[a.AgentID] = a.Managed
 		quiet[a.AgentID] = !a.Managed && a.RetiredReason == "offline"
 	}
 	owner := map[string]store.AgentSensorRow{}
+	has := map[string]map[string]bool{} // the cards of endpoints that are offline
 	for _, row := range rows {
 		if !managed[row.AgentID] && !quiet[row.AgentID] {
 			continue
@@ -125,6 +130,12 @@ func (s *Server) markOwnCards(ctx context.Context, hosts []discoveredHost) {
 		}
 		for _, c := range cards {
 			mac := strings.ToLower(c.MAC)
+			if mac != "" && !online[row.AgentID] {
+				if has[row.AgentID] == nil {
+					has[row.AgentID] = map[string]bool{}
+				}
+				has[row.AgentID][mac] = true
+			}
 			// The adapters of some VPN and virtual machine programs have the
 			// same address everywhere, which tells nothing about whose it is.
 			if other, taken := owner[mac]; taken && other.AgentID != row.AgentID {
@@ -142,6 +153,9 @@ func (s *Server) markOwnCards(ctx context.Context, hosts []discoveredHost) {
 	}
 	for i := range hosts {
 		h := &hosts[i]
+		if cards := has[h.AgentID]; h.Managed && h.MAC != "" && cards != nil && !cards[strings.ToLower(h.MAC)] {
+			h.Managed, h.AgentID, h.Hostname = false, "", ""
+		}
 		if row := owner[strings.ToLower(h.MAC)]; h.MAC != "" && row.AgentID != "" {
 			h.Managed, h.AgentID, h.Hostname = true, row.AgentID, row.Hostname
 		}
@@ -298,14 +312,23 @@ func hostInternalNeighbor(n proto.NeighborInfo) bool {
 
 // managedAddresses indexes every address mustra already manages, so a
 // neighbour that is one of our own endpoints is labelled rather than
-// reported as a discovery.
+// reported as a discovery. An endpoint retired by hand is given up and has
+// none. Of two endpoints that reported one address, it is the online one's:
+// the other had it before.
 func managedAddresses(agents []store.AgentRecord) (byIP map[string]string, hostnames map[string]string) {
 	byIP = map[string]string{}
 	hostnames = map[string]string{}
+	online := map[string]bool{}
 	for _, a := range agents {
 		hostnames[a.AgentID] = a.Hostname
+		if !a.Managed && a.RetiredReason != "offline" {
+			continue
+		}
 		for _, ip := range a.IPs {
-			byIP[ip] = a.AgentID
+			if _, taken := byIP[ip]; taken && online[ip] && !a.Online {
+				continue
+			}
+			byIP[ip], online[ip] = a.AgentID, a.Online
 		}
 	}
 	return byIP, hostnames

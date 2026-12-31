@@ -123,7 +123,8 @@ func handleHostMessage(body []byte, client agentClient) hostReply {
 		if !cfg.Enabled {
 			return hostReply{Type: "error", Error: "SaaS monitoring is off"}
 		}
-		if err := saasmon.ValidateReport(*req.Report, saasmon.NewLibrary(cfg.Apps), time.Now(), saasMaxAge); err != nil {
+		// The agent leaves out what its library no longer has.
+		if err := saasmon.ValidateReport(*req.Report, nil, time.Now(), saasMaxAge); err != nil {
 			return hostReply{Type: "error", Error: "invalid report: " + err.Error()}
 		}
 		n, err := client.report(*req.Report)

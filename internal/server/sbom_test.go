@@ -27,10 +27,31 @@ func TestCompareComponentVersions(t *testing.T) {
 		{"v0.3.8+incompatible", "v0.3.8", 0},
 		{"2.0.0.Final", "2.0.0.Final", 0},
 		{"007", "7", 0},
+		{"1.0", "1.0.0", 0},
+		{"2", "2.0.0", 0},
+		{"0", "0.0.0", 0},
+		{"1.0-rc1", "1.0.0", -1},
+		{"1.0-rc2", "1.0.0-rc1", 1},
+		{"5.3.0.RELEASE", "5.3.0", 0},
+		{"5.3.1.RELEASE", "5.3.0", 1},
+		{"4.1.100.Final", "4.1.101", -1},
+		{"32.0.0-jre", "32.0.0-android", 0},
+		{"31.1-jre", "32.0.0-android", -1},
+		{"1.1.1w", "1.1.1", 1},
+		{"1.1.1w", "1.1.1k", 1},
+		{"1.1.1w", "1.1.2", -1},
+		{"3.0b2", "3.0", -1},
+		{"1.0.post1", "1.0", 1},
+		{"1.0.post1", "1.0.1", -1},
+		{"1.0.0-SNAPSHOT", "1.0.0", -1},
+		{"9.2p1", "9.2", 1},
 	}
 	for _, c := range cases {
 		if got := compareComponentVersions(c.a, c.b); got != c.want {
 			t.Errorf("compare(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
+		}
+		if got := compareComponentVersions(c.b, c.a); got != -c.want {
+			t.Errorf("compare(%q, %q) = %d, want %d", c.b, c.a, got, -c.want)
 		}
 	}
 }
@@ -43,6 +64,13 @@ func TestVersionConstraint(t *testing.T) {
 	for v, want := range map[string]bool{"2.14.1": true, "2.0": true, "2.17.1": false, "1.2.17": false, "2.17.0": true} {
 		if c.matches(v) != want {
 			t.Errorf("%s: matches %v, want %v", v, !want, want)
+		}
+	}
+	// What a distribution puts before a version is not part of what is asked
+	// for, unless it is given.
+	for constraint, want := range map[string]bool{">=9.18": true, "<9.18": false, "=1:9.18.24": true, "=2:9.18.24": false} {
+		if c, _ := parseVersionConstraint(constraint); c.matches("1:9.18.24") != want {
+			t.Errorf("%s matches bind9 1:9.18.24: %v, want %v", constraint, !want, want)
 		}
 	}
 	exact, _ := parseVersionConstraint("2.14.1")

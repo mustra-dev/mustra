@@ -393,7 +393,7 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/deploy/autoscan":                        {NoBody: true, Resp: deployAutoScanResponse{}, Errors: []int{400, 500}},
 	"GET /api/deploy/credentials":                      {Resp: listCredentialsResponse{}, Errors: []int{500, 503}},
 	"POST /api/deploy/credentials":                     {Body: createCredentialRequest{}, Resp: store.DeployCredential{}, Errors: []int{400, 500, 503}},
-	"DELETE /api/deploy/credentials/{id}":              {Status: 204, Errors: []int{500, 503}},
+	"DELETE /api/deploy/credentials/{id}":              {Status: 204, Errors: []int{409, 500, 503}},
 	"GET /api/deploy/credentials/{id}/public-key":      {Resp: credentialPublicKeyResponse{}, Errors: []int{400, 503}},
 	"GET /api/deploy/deployments":                      {Resp: listAgentDeploymentsResponse{}, Errors: []int{500}},
 	"GET /api/deploy/jobs":                             {Query: []queryParam{{Name: "run_id", Desc: "only jobs of this deployment run, all of them; otherwise at most the newest 1,000 are listed"}, {Name: "agent_id", Desc: "only jobs of this endpoint"}, {Name: "id", Desc: "only the job with this ID"}}, Resp: deployJobsResponse{}, Errors: []int{500}},

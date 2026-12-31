@@ -952,6 +952,16 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	if devices, err := s.store.ListNetworkDevices(ctx); err == nil {
 		managed := map[string]bool{}
+		// Those no endpoint lists now as well: a laptop that went home an
+		// hour ago is still ours.
+		hosts := make([]discoveredHost, 0, len(devices))
+		for _, d := range devices {
+			hosts = append(hosts, discoveredHost{MAC: d.MAC})
+		}
+		s.markOwnCards(ctx, hosts)
+		for _, h := range hosts {
+			managed[h.MAC] = h.Managed
+		}
 		if hosts, _, _, err := s.discoverHosts(ctx); err == nil {
 			for _, h := range hosts {
 				managed[h.MAC] = h.Managed

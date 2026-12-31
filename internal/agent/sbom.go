@@ -540,7 +540,7 @@ var sbomScanRunning atomic.Bool
 // database, so a restart does not mean a rescan.
 func (a *Agent) runSBOMLoop(ctx context.Context, intervalCh <-chan time.Duration) {
 	interval := a.sbomInterval()
-	lastFile := filepath.Join(filepath.Dir(a.cfg.DataDir), sbomLastScanFile)
+	lastFile := a.sbomLastScanPath()
 	next := func() time.Duration {
 		if interval < 0 {
 			return 365 * 24 * time.Hour // scheduled scans off; requests still run
@@ -557,7 +557,6 @@ func (a *Agent) runSBOMLoop(ctx context.Context, intervalCh <-chan time.Duration
 	defer timer.Stop()
 	run := func(trigger string) {
 		a.runSBOMScan(ctx, trigger)
-		_ = os.WriteFile(lastFile, []byte(time.Now().UTC().Format(time.RFC3339)), 0o600)
 		timer.Reset(next())
 	}
 	for {
@@ -601,6 +600,10 @@ func (a *Agent) runSBOMLoop(ctx context.Context, intervalCh <-chan time.Duration
 	}
 }
 
+func (a *Agent) sbomLastScanPath() string {
+	return filepath.Join(filepath.Dir(a.cfg.DataDir), sbomLastScanFile)
+}
+
 // runSBOMScan scans and publishes the report on the durable path: a scan
 // costs minutes of disk, so its result must survive a dropped connection.
 func (a *Agent) runSBOMScan(ctx context.Context, trigger string) {
@@ -613,8 +616,11 @@ func (a *Agent) runSBOMScan(ctx context.Context, trigger string) {
 	cfg.RetryImages = trigger == "request"
 	rep := scanSBOM(ctx, cfg, defaultSBOMLimits)
 	if ctx.Err() != nil {
+		// The agent is stopping, for an upgrade or with the machine. Nothing
+		// was reported, so the next start must not wait out the interval.
 		return
 	}
+	_ = os.WriteFile(a.sbomLastScanPath(), []byte(time.Now().UTC().Format(time.RFC3339)), 0o600)
 	rep.Trigger = trigger
 	raw, rep, err := fitSBOMReport(rep, defaultSBOMLimits.MaxReportBytes)
 	if err != nil {

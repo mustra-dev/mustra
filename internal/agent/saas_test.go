@@ -54,11 +54,21 @@ func TestSaaSMonitorAcceptAndDrain(t *testing.T) {
 	if again, _ := m.drain(); len(again.Aggregates) != 0 {
 		t.Fatal("drain must empty the pending set")
 	}
-	// An app the library does not have is refused whole.
+	// What the library no longer has is left out, and only that.
+	gone, moved := saasAggregate(time.Now()), saasAggregate(time.Now())
+	gone.App, gone.Domain = "zoom", "zoom.us"
+	moved.Domain = "slack.example"
+	if n, err := m.accept(proto.SaaSReport{Aggregates: []proto.SaaSAggregate{gone, moved, saasAggregate(time.Now())}}, time.Now()); err != nil || n != 1 {
+		t.Fatalf("with an app and a domain that were removed: %d, %v", n, err)
+	}
+	if out, _ := m.drain(); len(out.Aggregates) != 1 || out.Aggregates[0].App != "slack" || out.Aggregates[0].Navigations != 3 {
+		t.Fatalf("drained %+v", out)
+	}
+	// A malformed aggregate still refuses the report.
 	bad := saasAggregate(time.Now())
-	bad.App = "zoom"
+	bad.Navigations = -1
 	if _, err := m.accept(proto.SaaSReport{Aggregates: []proto.SaaSAggregate{bad}}, time.Now()); err == nil {
-		t.Fatal("unknown app accepted")
+		t.Fatal("malformed aggregate accepted")
 	}
 	// Switching off forgets what was pending.
 	_, _ = m.accept(rep, time.Now())
@@ -208,8 +218,11 @@ func readReplies(t *testing.T, out *bytes.Buffer) []hostReply {
 
 func TestNativeHostHelloAndReport(t *testing.T) {
 	agent := &fakeAgent{cfg: saasTestConfig}
+	// An app that was taken out of the library is for the agent to leave out.
+	gone := saasAggregate(time.Now())
+	gone.App, gone.Domain = "zoom", "zoom.us"
 	rep, _ := json.Marshal(map[string]any{"type": "report", "report": proto.SaaSReport{ExtensionVersion: "1.0.0",
-		Aggregates: []proto.SaaSAggregate{saasAggregate(time.Now())}}})
+		Aggregates: []proto.SaaSAggregate{saasAggregate(time.Now()), gone}}})
 	var out bytes.Buffer
 	code := serveNativeHost(frames(`{"type":"hello","extension_version":"1.0.0","browser":"edge"}`, string(rep)), &out, agent)
 	if code != 0 {
@@ -219,7 +232,7 @@ func TestNativeHostHelloAndReport(t *testing.T) {
 	if len(replies) != 2 || replies[0].Type != "config" || replies[0].Config == nil || len(replies[0].Config.Apps) != 1 {
 		t.Fatalf("hello reply %+v", replies)
 	}
-	if replies[1].Type != "ack" || replies[1].Accepted != 1 || len(agent.reported) != 1 {
+	if replies[1].Type != "ack" || replies[1].Accepted != 2 || len(agent.reported) != 1 {
 		t.Fatalf("report reply %+v", replies[1])
 	}
 }
@@ -227,15 +240,15 @@ func TestNativeHostHelloAndReport(t *testing.T) {
 func TestNativeHostRefusesWhatIsNotTheProtocol(t *testing.T) {
 	agent := &fakeAgent{cfg: saasTestConfig}
 	withURL := `{"type":"report","report":{"aggregates":[{"app":"slack","url":"https://slack.com/archives/C1?q=salary"}]}}`
-	unknownApp, _ := json.Marshal(map[string]any{"type": "report", "report": proto.SaaSReport{
-		Aggregates: []proto.SaaSAggregate{func() proto.SaaSAggregate { a := saasAggregate(time.Now()); a.App = "zoom"; return a }()}}})
+	badApp, _ := json.Marshal(map[string]any{"type": "report", "report": proto.SaaSReport{
+		Aggregates: []proto.SaaSAggregate{func() proto.SaaSAggregate { a := saasAggregate(time.Now()); a.App = "Zoom Inc"; return a }()}}})
 	for name, msg := range map[string]string{
 		"not json":      `{"type":`,
 		"unknown type":  `{"type":"exfiltrate"}`,
 		"url smuggled":  withURL,
 		"extra field":   `{"type":"hello","title":"Payroll - Workday"}`,
 		"no report":     `{"type":"report"}`,
-		"unknown app":   string(unknownApp),
+		"bad app id":    string(badApp),
 		"trailing data": `{"type":"hello"} {"type":"hello"}`,
 	} {
 		t.Run(name, func(t *testing.T) {

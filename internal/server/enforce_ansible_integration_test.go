@@ -182,7 +182,16 @@ func TestAnsiblePolicyWithFilesAndVaultPassword(t *testing.T) {
 		t.Errorf("the older agent: %+v", r)
 	}
 
-	// Once the password is deleted the playbook is not run without it.
+	// The password a policy uses is not deleted from under it.
+	if w := callSave(s.handleDeleteCredential, "DELETE", "/api/deploy/credentials/"+good, good, ""); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), saved.Policy.Name) {
+		t.Errorf("deleting a credential in use: %d %s", w.Code, w.Body)
+	}
+	unused := credential(credentialAnsibleVault)
+	if w := callSave(s.handleDeleteCredential, "DELETE", "/api/deploy/credentials/"+unused, unused, ""); w.Code != http.StatusNoContent {
+		t.Errorf("deleting one nothing uses: %d %s", w.Code, w.Body)
+	}
+
+	// Once the password is gone the playbook is not run without it.
 	if err := v.Delete(ctx, good); err != nil {
 		t.Fatal(err)
 	}

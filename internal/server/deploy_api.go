@@ -217,6 +217,17 @@ func (s *Server) handleDeleteCredential(w http.ResponseWriter, r *http.Request) 
 	if !s.requireVault(w) {
 		return
 	}
+	// A policy that has lost its password reports unknown on every endpoint
+	// from its next run on.
+	users, err := s.store.EnforcePoliciesUsingCredential(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if len(users) > 0 {
+		http.Error(w, "Enforce policies use this credential: "+strings.Join(users, ", ")+"; choose another Ansible Vault password for them first", http.StatusConflict)
+		return
+	}
 	name := nameBefore(r, func(ctx context.Context, id string) (*store.DeployCredential, error) {
 		all, err := s.vault.List(ctx)
 		if i := slices.IndexFunc(all, func(c store.DeployCredential) bool { return c.ID == id }); i >= 0 {
