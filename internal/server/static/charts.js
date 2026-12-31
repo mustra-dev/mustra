@@ -107,8 +107,17 @@ function filterCond(p) {
 
 function hasFilter(p) { return !!((p.filter_column || "").trim() && (p.filter_value || "").trim()); }
 
+// groupConds asks for the computer groups the panel was narrowed to: one of
+// each list.
+function groupConds(p) {
+  return (p.in_groups || []).map(names => {
+    const conds = names.map(n => `computer_group equals ${quoteValue(n)}`);
+    return conds.length > 1 ? `(${conds.join(" or ")})` : conds[0];
+  });
+}
+
 // drillHref asks for the endpoints behind one mark: its group, its series in
-// a stacked panel, and the panel's own filter.
+// a stacked panel, the panel's own filter and its computer groups.
 function drillHref(p, groupValue, seriesValue) {
   const conds = [valueCond(p.group_by, groupValue)];
   const get = ["hostname", queryField(p.group_by)];
@@ -117,7 +126,7 @@ function drillHref(p, groupValue, seriesValue) {
     get.push(queryField(p.series_by));
   }
   if (hasFilter(p)) conds.push(filterCond(p));
-  return askLink(get, conds);
+  return askLink(get, conds.concat(groupConds(p)));
 }
 
 function askLink(get, conds) {
@@ -155,11 +164,13 @@ function keyOf(point) { return point && point.rest ? null : (point && point.key)
 // set of endpoints, and "which forty" is the same question there. The query
 // is the panel's own filter, or every endpoint when it has none.
 function drillableWhole(p) {
-  return !compactMode && !!p && p.source === "endpoints" && (!hasFilter(p) || !!queryField(p.filter_column.trim()));
+  return !compactMode && !!p && p.source === "endpoints" && (!hasFilter(p) || !!queryField(p.filter_column.trim())) &&
+    // A condition cannot hold a name with both kinds of quotes or a run of spaces.
+    (p.in_groups || []).flat().every(n => !(n.includes('"') && n.includes("'")) && !/\s\s|[^\S ]/.test(n));
 }
 
 function wholeHref(p) {
-  return askLink(hasFilter(p) ? ["hostname", "os", queryField(p.filter_column.trim())] : ["hostname", "os"], hasFilter(p) ? [filterCond(p)] : []);
+  return askLink(hasFilter(p) ? ["hostname", "os", queryField(p.filter_column.trim())] : ["hostname", "os"], (hasFilter(p) ? [filterCond(p)] : []).concat(groupConds(p)));
 }
 
 // drillNote is appended to a mark's hover title, so the link is discoverable

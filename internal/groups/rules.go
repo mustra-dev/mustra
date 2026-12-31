@@ -40,6 +40,9 @@ type Device struct {
 	Sensors           map[string][]map[string]any
 	SensorStatus      map[string]map[string]string
 	HistoricalSensors map[string][]map[string]any
+	// Groups are the names of the computer groups the device is in, set for
+	// a question that asks about them.
+	Groups []string
 }
 
 // Rule is one condition. Field is either an inventory field ("hostname")
@@ -252,6 +255,10 @@ func Fields() []FieldSpec {
 // policy that goes through the fleet.
 const SBOMSensor = "sbom"
 
+// GroupsField is membership of a computer group, by name. Only a question may
+// use it too: a group defined by groups could be defined by itself.
+const GroupsField = "computer_group"
+
 // AttributeField is an operator-maintained attribute as the rule editor
 // offers it. kind is the attribute's own; the text operators are there for
 // a number too, which may be an asset tag.
@@ -269,9 +276,10 @@ func AttributeField(name, label, kind string) FieldSpec {
 	return f
 }
 
-// SBOMFields are the fields a question has besides Fields.
-func SBOMFields() []FieldSpec {
+// QuestionFields are the fields a question has besides Fields.
+func QuestionFields() []FieldSpec {
 	return []FieldSpec{
+		{Field: GroupsField, Label: "Computer group", Kind: "string", Ops: stringOps, Hint: "the name of a group the endpoint is in"},
 		{Field: "sbom.name", Label: "Software component name", Kind: "string", Ops: stringOps, Hint: "libraries and applications found by the software inventory scan, e.g. log4j-core"},
 		{Field: "sbom.version", Label: "Software component version", Kind: "string", Ops: stringOps},
 		{Field: "sbom.ecosystem", Label: "Software component ecosystem", Kind: "string", Ops: stringOps, Hint: "npm, PyPI, Maven, Go, Packagist, crates.io, …"},
@@ -283,13 +291,16 @@ func SBOMFields() []FieldSpec {
 // Validate reports why a rule can't be evaluated, or nil if it's fine.
 func (r Rule) Validate() error { return r.validate(false) }
 
-// ValidateQuestion is Validate for a question's rule, which may also use the
-// software component fields.
+// ValidateQuestion is Validate for a question's rule, which may also use
+// QuestionFields.
 func (r Rule) ValidateQuestion() error { return r.validate(true) }
 
 func (r Rule) validate(question bool) error {
 	if r.Field == "" {
 		return fmt.Errorf("rule needs a field")
+	}
+	if r.Field == GroupsField && !question {
+		return fmt.Errorf("%q can only be used in a question, not in a group or policy rule", r.Field)
 	}
 	if sensor, key, ok := strings.Cut(r.Field, "."); ok {
 		// "attr.<name>" is an operator-maintained attribute, not a sensor.
@@ -684,6 +695,8 @@ func inventoryValue(d Device, field string) (values []string, numeric *float64, 
 		return str(d.AgentVersion)
 	case "ip":
 		return d.IPs, nil, len(d.IPs) > 0
+	case GroupsField:
+		return d.Groups, nil, len(d.Groups) > 0
 	case "online":
 		return str(strconv.FormatBool(d.Online))
 	case "cpu_count":

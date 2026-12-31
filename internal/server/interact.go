@@ -146,7 +146,7 @@ func (s *Server) questionFields(ctx context.Context) ([]groups.FieldSpec, error)
 	if err != nil {
 		return nil, err
 	}
-	return append(fields, groups.SBOMFields()...), nil
+	return append(fields, groups.QuestionFields()...), nil
 }
 
 // devicesForQuestion is devicesForMatching for a question, with the software
@@ -161,13 +161,34 @@ func (s *Server) devicesForQuestion(ctx context.Context, get []string, where []g
 	if err != nil {
 		return nil, err
 	}
-	read := groups.FieldsRead(append(leaves, vf.all...), bare...)
+	leaves = append(leaves, vf.all...)
+	var computerGroups []store.ComputerGroup
+	needed := slices.Clone(leaves)
+	if slices.Contains(bare, groups.GroupsField) || slices.ContainsFunc(leaves, func(r groups.Rule) bool { return r.Field == groups.GroupsField }) {
+		if computerGroups, err = s.store.ListComputerGroups(ctx); err != nil {
+			return nil, err
+		}
+		for _, g := range computerGroups {
+			if g.Kind != "static" {
+				needed = append(needed, g.Rules...)
+			}
+		}
+	}
+	read := groups.FieldsRead(needed, bare...)
 	if record != "" && read[record] == nil {
 		read[record] = map[string]bool{}
 	}
 	devices, _, err := s.devicesForMatching(ctx, read)
 	if err != nil {
 		return nil, err
+	}
+	members := matchGroups(computerGroups, devices)
+	for _, g := range computerGroups {
+		for i := range devices {
+			if members[g.ID][devices[i].AgentID] {
+				devices[i].Groups = append(devices[i].Groups, g.Name)
+			}
+		}
 	}
 	asks := func(field string) bool { return strings.Contains(field, groups.SBOMSensor+".") }
 	if record != groups.SBOMSensor && !slices.ContainsFunc(get, asks) &&
