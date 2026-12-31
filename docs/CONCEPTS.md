@@ -2832,7 +2832,8 @@ merges them by Entra device ID and matches them to endpoints (the Entra
 device ID the endpoint reports, then its hostname). Each endpoint shows its
 join type, compliance, Intune check-in and primary user, with Intune Sync and
 Restart, which are endpoint actions under the usual gate and audit. Without
-Intune the Entra half still works.
+Intune the Entra half still works. When a read of Intune fails, endpoints keep
+what the last good one said, and Settings → Integrations shows the error.
 
 
 ## Apple MDM — mustra as the Macs' own MDM

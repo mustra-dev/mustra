@@ -35,6 +35,8 @@ const (
 	settingEntraSecret   = "entra.client_secret"
 	settingEntraLastSync = "entra.last_sync"
 	settingEntraLastErr  = "entra.last_error"
+	// settingEntraSyncedTenant is the tenant the stored devices are from.
+	settingEntraSyncedTenant = "entra.synced_tenant"
 
 	entraSyncEvery = time.Hour
 )
@@ -204,12 +206,20 @@ func (s *Server) syncEntra(ctx context.Context) (entraSyncCounts, error) {
 	if g == nil {
 		return entraSyncCounts{}, errEntraNotSet
 	}
+	who := "system (Entra sync)"
 	devices, intuneErr, err := fetchEntraDevices(ctx, g)
+	if err == nil && intuneErr != nil {
+		devices, err = s.keepIntuneData(ctx, g.tenant, devices)
+	}
 	if err == nil {
-		s.matchEntraDevices(ctx, devices)
+		err = s.matchEntraDevices(ctx, devices)
+	}
+	if err == nil {
 		err = s.store.ReplaceEntraDevices(ctx, devices)
 	}
-	who := "system (Entra sync)"
+	if err == nil {
+		_ = s.store.SetSetting(ctx, settingEntraSyncedTenant, g.tenant, who)
+	}
 	errText := ""
 	if err != nil {
 		errText = err.Error()
@@ -231,6 +241,45 @@ func (s *Server) syncEntra(ctx context.Context) (entraSyncCounts, error) {
 		}
 	}
 	return counts, nil
+}
+
+// keepIntuneData fills in, after a read of Intune that failed, what the last
+// one that worked said about the devices this one did not get to. Without it
+// one bad answer would take compliance and Intune's actions off every
+// endpoint until the next sync.
+func (s *Server) keepIntuneData(ctx context.Context, tenant string, devices []store.EntraDevice) ([]store.EntraDevice, error) {
+	// Not set by servers before 1.46.0, whose devices are from this tenant
+	// unless it was changed since.
+	from, err := s.store.GetSetting(ctx, settingEntraSyncedTenant)
+	if err != nil || (from != "" && from != tenant) {
+		return devices, err
+	}
+	stored, err := s.store.ListEntraDevices(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	byKey, read := map[string]int{}, map[string]bool{}
+	for i, d := range devices {
+		byKey[d.Key] = i
+		if d.IntuneID != "" {
+			read[d.IntuneID] = true
+		}
+	}
+	for _, old := range stored {
+		if old.IntuneID == "" || read[old.IntuneID] {
+			continue
+		}
+		if i, ok := byKey[old.Key]; !ok {
+			// Gone from Entra, unless Entra never had it.
+			if old.EntraDeviceID == "" {
+				old.AgentID = "" // matched again below
+				devices = append(devices, old)
+			}
+		} else if d := &devices[i]; d.IntuneID == "" {
+			d.IntuneID, d.ComplianceState, d.LastSync, d.UserUPN, d.Serial = old.IntuneID, old.ComplianceState, old.LastSync, old.UserUPN, old.Serial
+		}
+	}
+	return devices, nil
 }
 
 // fetchEntraDevices: Entra's device directory, then Intune's managed
@@ -298,25 +347,31 @@ func fetchEntraDevices(ctx context.Context, g *graphClient) ([]store.EntraDevice
 }
 
 // matchEntraDevices joins devices to endpoints: the Entra device ID the
-// endpoint itself reports (dsregcmd), else a unique hostname match.
-func (s *Server) matchEntraDevices(ctx context.Context, devices []store.EntraDevice) {
+// endpoint itself reports (dsregcmd), else a unique hostname match. A failed
+// read is an error, not "no endpoints", which would unmatch every device.
+func (s *Server) matchEntraDevices(ctx context.Context, devices []store.EntraDevice) error {
+	rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorDirectory))
+	if err != nil {
+		return err
+	}
 	byEntraID := map[string]string{}
-	if rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorDirectory)); err == nil {
-		for _, row := range rows {
-			var infos []proto.DirectoryInfo
-			if json.Unmarshal(row.Data, &infos) == nil && len(infos) > 0 && infos[0].EntraDeviceID != "" {
-				byEntraID[strings.ToLower(infos[0].EntraDeviceID)] = row.AgentID
-			}
+	for _, row := range rows {
+		var infos []proto.DirectoryInfo
+		if json.Unmarshal(row.Data, &infos) == nil && len(infos) > 0 && infos[0].EntraDeviceID != "" {
+			byEntraID[strings.ToLower(infos[0].EntraDeviceID)] = row.AgentID
 		}
+	}
+	agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	if err != nil {
+		return err
 	}
 	byName := map[string][]string{}
-	if agents, err := s.store.ListAgents(ctx, s.staleAfter()); err == nil {
-		for _, a := range agents {
-			short, _, _ := strings.Cut(strings.ToLower(a.Hostname), ".")
-			byName[short] = append(byName[short], a.AgentID)
-		}
+	for _, a := range agents {
+		short, _, _ := strings.Cut(strings.ToLower(a.Hostname), ".")
+		byName[short] = append(byName[short], a.AgentID)
 	}
 	matchDevices(devices, byEntraID, byName)
+	return nil
 }
 
 func matchDevices(devices []store.EntraDevice, byEntraID map[string]string, byName map[string][]string) {
