@@ -37,6 +37,8 @@ A content set names packages, dashboards, saved questions and sensors. A role ho
 1. **Access → Content Sets → New content set**, pick its contents, **Save content set**.
 2. Attach it to roles under **Administration → Roles**.
 
+A playbook that installs a package needs the package too: to save it, to run it, and for whoever its schedule or trigger runs as.
+
 ## Require a second person (approval policies)
 
 1. **Access → Approval Policies → New approval policy**.

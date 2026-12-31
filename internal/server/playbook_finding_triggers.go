@@ -256,6 +256,9 @@ func (s *Server) findingAuthority(ctx context.Context, authors []string, steps [
 				return fmt.Errorf("it acts as %q, who does not have the %s permission", who, p)
 			}
 		}
+		if err := s.playbookContent(pctx, steps); err != nil {
+			return fmt.Errorf("it acts as %q: %w", who, err)
+		}
 		for _, m := range modules {
 			kept, _, err := s.narrowTargets(pctx, m, []string{agentID})
 			if err != nil {
