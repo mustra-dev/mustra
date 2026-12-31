@@ -562,7 +562,7 @@ function renderCommandTypes() {
   const types = commandTypes.filter(c => user ? c.user : !c.update);
   sel.innerHTML = types.map(c => `<option value="${escapeHtml(c.request_type)}">${escapeHtml(c.label)}${c.destructive ? " (needs approval)" : ""}</option>`).join("");
   if (types.some(c => c.request_type === keep)) sel.value = keep;
-  document.getElementById("cmd-profile").innerHTML = '<option value="">—</option>' + profiles.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
+  refillSelect(document.getElementById("cmd-profile"), '<option value="">—</option>' + profiles.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join(""));
   showCmdFields();
 }
 
@@ -1186,7 +1186,7 @@ async function loadProfiles() {
       <a href="/api/mdm/profiles/${encodeURIComponent(p.id)}/download">Download</a>
       <button class="secondary tiny danger" data-del="${escapeHtml(p.id)}">Delete</button></td></tr>`).join("")
     : '<tr><td class="empty" colspan="6">No profiles yet.</td></tr>';
-  document.getElementById("bulk-profile").innerHTML = '<option value="">—</option>' + profiles.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
+  refillSelect(document.getElementById("bulk-profile"), '<option value="">—</option>' + profiles.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join(""));
   body.querySelectorAll("[data-open]").forEach(b => b.addEventListener("click", () => openProfile(b.dataset.open, true)));
   body.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
     if (!confirm("Delete this profile from the library? Macs that have it keep it.")) return;

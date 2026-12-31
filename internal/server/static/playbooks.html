@@ -130,7 +130,7 @@
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel" id="pb-editor">
         <h2 id="pb-editor-title">New playbook</h2>
         <div class="form-grid">
           <div class="field"><label for="f-name">Name</label><input id="f-name" placeholder="Patch and reboot the DCs"></div>
@@ -595,6 +595,9 @@ function wireEditor() {
   if (!canManage) {
     document.querySelectorAll("#section-playbooks input, #section-playbooks select, #section-playbooks textarea")
       .forEach(el => { el.disabled = true; });
+    // A link to one playbook still shows its steps.
+    document.getElementById("pb-editor").hidden = !new URLSearchParams(location.search).get("edit");
+    ["f-add-step", "f-example", "f-save", "f-cancel"].forEach(id => { document.getElementById(id).hidden = true; });
   }
 }
 

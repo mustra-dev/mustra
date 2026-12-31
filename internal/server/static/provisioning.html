@@ -350,8 +350,8 @@ async function loadImages() {
     catch (err) { showToast(err.message, "error"); }
   }));
   const opts = images.map(im => `<option value="${escapeHtml(im.id)}">${escapeHtml(im.name)}${im.missing ? " (not ready)" : ""}</option>`).join("");
-  document.getElementById("m-image").innerHTML = '<option value="">none</option>' + opts;
-  document.getElementById("r-image").innerHTML = opts || '<option value="">no images yet</option>';
+  refillSelect(document.getElementById("m-image"), '<option value="">none</option>' + opts);
+  refillSelect(document.getElementById("r-image"), opts || '<option value="">no images yet</option>');
   renderVarInputs("m-vars", "mv-");
   renderVarInputs("i-vars", "iv-");
 }

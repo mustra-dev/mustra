@@ -87,7 +87,7 @@
         <div id="sv-detail-questions"></div>
       </div>
 
-      <div class="panel">
+      <div class="panel" id="sv-form" hidden>
         <div class="panel-header"><h2 id="sv-form-title">New survey</h2><span class="scan-status" id="sv-save-status"></span></div>
         <div class="form-grid">
           <div><label for="f-name">Name (yours)</label><input id="f-name" type="text" placeholder="Post-migration check-in"></div>
@@ -140,12 +140,15 @@ let surveys = [];
 let agents = [];
 let groups = [];
 let editingID = null;
+let canManage = false;
 let qRows = [];
 
-document.addEventListener("mustra:user", () => {
+document.addEventListener("mustra:user", (e) => {
+  canManage = hasPermission(e.detail, "deploy.manage");
+  document.getElementById("sv-form").hidden = !canManage;
   initModuleSections([
     { hash: "surveys", label: "Surveys" },
-    { hash: "send", label: "Send" },
+    ...(canManage ? [{ hash: "send", label: "Send" }] : []),
   ]);
   renderPageHead("engage-page-head", "/engage", { title: "Engage",
     sub: "Ask the people who use the fleet how it is going — and score it honestly." });
@@ -252,8 +255,8 @@ async function saveSurvey() {
     body: JSON.stringify(body),
   });
   if (!resp.ok) { status.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
+  resetForm(); // clears the status too
   status.innerHTML = '<span class="u-c-ok">saved</span>';
-  resetForm();
   load();
 }
 
@@ -280,21 +283,22 @@ async function load() {
     <td>${s.response_rate == null ? "—" : `${Math.round(s.response_rate * 100)}% <span class="hint">of ${escapeHtml(s.counts.sent)} ${s.rate_basis === "replies" ? "· replies" : ""}</span>`}</td>
     <td>${escapeHtml((s.questions || []).length)}</td>
     <td class="u-ws-nowrap">
-      <button class="ghost" data-act="view" data-id="${escapeHtml(s.id)}">Results</button>
+      <button class="ghost" data-act="view" data-id="${escapeHtml(s.id)}">Results</button>${canManage ? `
       <button class="ghost" data-act="edit" data-id="${escapeHtml(s.id)}">Edit</button>
-      <button class="ghost" data-act="del" data-id="${escapeHtml(s.id)}">Delete</button>
+      <button class="ghost" data-act="del" data-id="${escapeHtml(s.id)}">Delete</button>` : ""}
     </td></tr>`).join("") : '<tr><td class="empty" colspan="6">no surveys yet</td></tr>';
   document.querySelectorAll('#sv-body button[data-act]').forEach(b =>
     b.addEventListener("click", () => rowAction(b.dataset.act, b.dataset.id)));
-  const sel = document.getElementById("s-survey");
-  sel.innerHTML = surveys.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join("");
+  // Drawn again after a send: "Ask" pressed once more must ask the same one.
+  refillSelect(document.getElementById("s-survey"), surveys.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join(""));
 }
 
 async function rowAction(act, id) {
   const s = surveys.find(x => x.id === id);
   if (act === "del") {
     if (!s || !confirm(`Delete "${s.name}"? Its answers go with it.`)) return;
-    await sendChange(`/api/surveys/${encodeURIComponent(id)}`, "DELETE");
+    const gone = await sendChange(`/api/surveys/${encodeURIComponent(id)}`, "DELETE");
+    if (gone && editingID === id) resetForm();
     load();
     return;
   }

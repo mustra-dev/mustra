@@ -3101,11 +3101,17 @@ const INT_HELP = {
   prometheus: ["Scrape token", "Prometheus scrapes /metrics on this server with Authorization: Bearer <token>. Pick a long random token, e.g. openssl rand -hex 24."],
 };
 let integrations = [], intEditing = null, intKinds = {};
-async function loadEntra() {
+let entraFilled = false;
+// The page redraws after a change to any integration, which must not take
+// away what is being typed here: the fields are filled once, and on a save.
+async function loadEntra(fill = !entraFilled) {
   const r = await fetch("/api/admin/entra"); if (!r.ok) return;
   const d = await r.json();
-  document.getElementById("entra-tenant").value = d.tenant_id || "";
-  document.getElementById("entra-client").value = d.client_id || "";
+  if (fill) {
+    document.getElementById("entra-tenant").value = d.tenant_id || "";
+    document.getElementById("entra-client").value = d.client_id || "";
+    entraFilled = true;
+  }
   document.getElementById("entra-secret").placeholder = d.secret_set ? "a secret is set — enter one to replace it" : "";
   const st = document.getElementById("entra-status");
   st.textContent = !d.secret_set ? "not connected" : d.last_error ? "error" : d.last_sync ? "synced " + fmtAgo(d.last_sync) : "connected";
@@ -3115,8 +3121,9 @@ async function saveEntra(body) {
   const st = document.getElementById("entra-save-status"); st.textContent = "saving…";
   const r = await fetch("/api/admin/entra", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   st.textContent = r.ok ? "saved" : "failed: " + await r.text();
+  if (!r.ok) return; // what was typed stays, to be corrected
   document.getElementById("entra-secret").value = "";
-  loadEntra();
+  loadEntra(true);
 }
 document.getElementById("entra-save").addEventListener("click", () => {
   const body = { tenant_id: document.getElementById("entra-tenant").value, client_id: document.getElementById("entra-client").value };
@@ -3140,7 +3147,7 @@ async function loadIntegrations() {
   const r = await fetch("/api/admin/integrations"); if (!r.ok) return;
   const d = await r.json();
   integrations = d.integrations || []; intKinds = d.kinds || {};
-  document.getElementById("int-kind").innerHTML = Object.entries(intKinds).map(([k, v]) => `<option value="${escapeHtml(k)}">${escapeHtml(v)}</option>`).join("");
+  refillSelect(document.getElementById("int-kind"), Object.entries(intKinds).map(([k, v]) => `<option value="${escapeHtml(k)}">${escapeHtml(v)}</option>`).join(""));
   const o = d.overview || {};
   const card = (title, items) => `<div class="int-card"><h3>${escapeHtml(title)}</h3>${items.map(([on, label, href]) =>
     `<div class="int-row"><span class="int-dot ${on ? "on" : ""}"></span>${href ? `<a href="${escapeHtml(safeUrl(href))}">${escapeHtml(label)}</a>` : escapeHtml(label)}</div>`).join("")}</div>`;

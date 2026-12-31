@@ -88,44 +88,57 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if len(existing) == 1 {
-		g := existing[0]
-		if !g.SCIMManaged {
-			writeError(w, http.StatusConflict, "displayName is already taken by a group SCIM does not manage")
-			return
-		}
-		writeJSON(w, http.StatusOK, groupToResource(g))
+	if len(existing) == 1 && !existing[0].SCIMManaged {
+		writeError(w, http.StatusConflict, "displayName is already taken by a group SCIM does not manage")
 		return
 	}
 
-	// Before the group exists: a retry after a failure finds the group and
-	// would not add anybody.
-	var initial []string
+	// Before the group exists, so that a failure here leaves nothing behind.
+	var members []string
 	for _, m := range req.Members {
-		initial = append(initial, m.Value)
+		members = append(members, m.Value)
 	}
-	if initial, err = s.scimMembers(r.Context(), initial); err != nil {
+	if members, err = s.scimMembers(r.Context(), members); err != nil {
 		s.logger.Error("scim look up group members failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 
-	g, err := s.store.CreateGroup(r.Context(), idgen.New("grp-"), req.ExternalID, req.DisplayName)
-	if err == nil {
-		err = s.store.MarkGroupSCIMManaged(r.Context(), g.ID)
-	}
-	if err != nil {
-		s.writeSaveError(w, "scim create group failed", err)
-		return
-	}
-	for _, uid := range initial {
-		if err := s.store.AddGroupMember(r.Context(), g.ID, uid); err != nil {
-			s.logger.Warn("scim add initial group member failed", "error", err, "group_id", g.ID, "user_id", uid)
+	var g *store.Group
+	status := http.StatusCreated
+	if len(existing) == 1 {
+		// Created again by a provider that lost track of it, or that retries.
+		// It takes the answer for "stored as sent", so what it sends is
+		// stored; what it leaves out is kept.
+		g, status = &existing[0], http.StatusOK
+		if req.ExternalID != "" && req.ExternalID != g.ExternalID {
+			if err := s.store.SetGroupExternalID(r.Context(), g.ID, req.ExternalID); err != nil {
+				s.writeSaveError(w, "scim change group external id failed", err)
+				return
+			}
+			g.ExternalID = req.ExternalID
 		}
+	} else {
+		g, err = s.store.CreateGroup(r.Context(), idgen.New("grp-"), req.ExternalID, req.DisplayName)
+		if err == nil {
+			err = s.store.MarkGroupSCIMManaged(r.Context(), g.ID)
+		}
+		if err != nil {
+			s.writeSaveError(w, "scim create group failed", err)
+			return
+		}
+		s.logger.Info("scim group created", "display_name", g.DisplayName, "external_id", g.ExternalID)
 	}
-	g.MemberIDs, _ = s.store.ListGroupMemberIDs(r.Context(), g.ID)
-	s.logger.Info("scim group created", "display_name", g.DisplayName, "external_id", g.ExternalID)
-	writeJSON(w, http.StatusCreated, groupToResource(*g))
+	if len(members) > 0 {
+		// Answered as a failure, so that the provider sends it again.
+		if err := s.store.ReplaceGroupMembers(r.Context(), g.ID, members); err != nil {
+			s.logger.Error("scim store group members failed", "error", err, "group_id", g.ID)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		g.MemberIDs = members
+	}
+	writeJSON(w, status, groupToResource(*g))
 }
 
 func (s *Server) handleGetGroup(w http.ResponseWriter, r *http.Request) {

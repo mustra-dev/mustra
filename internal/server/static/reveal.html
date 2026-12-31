@@ -282,7 +282,7 @@ async function loadRules() {
   const confirmedByRule = sumResp.ok ? ((await sumResp.json()).summary || {}).by_rule || {} : {};
   rules.forEach(r => (r.custom_patterns || []).forEach(c => { patternNames[c.id] = c.name; }));
   document.getElementById("rules-status").textContent = rules.length ? `${rules.length}` : "";
-  document.getElementById("rf-rule").innerHTML = '<option value="">all</option>' + rules.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}</option>`).join("");
+  refillSelect(document.getElementById("rf-rule"), '<option value="">all</option>' + rules.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}</option>`).join(""));
   const body = document.getElementById("rules-body");
   body.innerHTML = rules.length === 0
     ? '<tr><td class="empty" colspan="7">no rules yet — start from a template above</td></tr>'
@@ -665,7 +665,7 @@ async function loadRuleSets() {
   const d = await r.json();
   ruleSets = d.rule_sets || []; setRules = d.rules || [];
   document.getElementById("rs-regimes").innerHTML = (d.regimes || []).map(x => `<option value="${escapeHtml(x)}">`).join("");
-  document.getElementById("rs-rules").innerHTML = setRules.map(x => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.name)}</option>`).join("");
+  refillSelect(document.getElementById("rs-rules"), setRules.map(x => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.name)}</option>`).join(""));
   const sel = document.getElementById("rs-groups"), keep = chosenGroups(sel);
   sel.innerHTML = groups.map(x => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.name)}</option>`).join("");
   chooseGroups(sel, keep);
