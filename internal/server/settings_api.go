@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -125,8 +126,10 @@ func (s *Server) currentSettingsView(r *http.Request) settingsView {
 	// Best effort: an unreachable stream should render the settings page
 	// with zeroes, not fail it. The page has plenty else on it.
 	var streamMsgs, streamBytes uint64
-	if st, err := s.js.Stream(r.Context(), bnats.AgentStreamName); err == nil {
-		if info, err := st.Info(r.Context()); err == nil {
+	brokerCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	if st, err := s.js.Stream(brokerCtx, bnats.AgentStreamName); err == nil {
+		if info, err := st.Info(brokerCtx); err == nil {
 			streamMsgs, streamBytes = info.State.Msgs, info.State.Bytes
 		}
 	}

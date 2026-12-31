@@ -360,7 +360,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	defer resultsNC.Close()
 
-	js, err := bnats.JetStream(nc)
+	js, err := bnats.JetStream(nc, jetstream.WithDefaultTimeout(bnats.APITimeout))
 	if err != nil {
 		return fmt.Errorf("init jetstream: %w", err)
 	}
