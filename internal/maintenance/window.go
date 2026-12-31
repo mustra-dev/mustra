@@ -221,9 +221,17 @@ func containsInt(list []int, v int) bool {
 	return false
 }
 
-// startOn is the occurrence starting on day's date, in loc.
+// startOn is the occurrence starting on day's date, in loc. A start in the hour
+// that summer time skips is that much later: for such a time Go may answer with
+// the hour before, which nobody has agreed to.
 func (w Window) startOn(day time.Time, h, m int, loc *time.Location) time.Time {
-	return time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, loc)
+	t := time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, loc)
+	want := time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, time.UTC)
+	got := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.UTC)
+	if got.Before(want) {
+		t = t.Add(want.Sub(got))
+	}
+	return t
 }
 
 // Open reports whether the window is open at at, in its own time zone.
