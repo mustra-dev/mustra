@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/patchpolicy"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
@@ -760,18 +759,9 @@ func (s *Server) dispatchPatchApply(ctx context.Context, a store.AgentRecord, ru
 	if err != nil {
 		return fail("failed", err.Error())
 	}
-	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	var data []byte
-	if s.agentRequest != nil {
-		data, err = s.agentRequest(rctx, bnats.Cmd(a.AgentID), payload)
-	} else if msg, rerr := s.nc.RequestWithContext(rctx, bnats.Cmd(a.AgentID), payload); rerr != nil {
-		err = rerr
-	} else {
-		data = msg.Data
-	}
+	data, err := s.commandAgent(ctx, a.AgentID, payload, 5*time.Second)
 	if err != nil {
-		return fail("failed", "did not respond: "+err.Error())
+		return fail("failed", "did not respond: "+noReplyReason(err))
 	}
 	var result proto.AgentCommandResult
 	if err := json.Unmarshal(data, &result); err != nil {

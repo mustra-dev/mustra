@@ -122,17 +122,64 @@ func cleanupDeployUser(cmd *exec.Cmd) {}
 // handDirToUser gives the deployment's private workspace to the selected
 // user. This runs again before every step and retry, by which time the user
 // may have written into the directory, so nothing in it is followed: a link
-// would hand the user ownership of whatever it points at. Lchown changes the
-// entry itself, and anything that is not a plain file or directory is
-// refused rather than passed over.
+// would hand the user ownership of whatever it points at. Anything that is not
+// a plain file or directory is refused rather than passed over.
 func handDirToUser(dir, name string, uid, gid int) error {
-	return filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return handEntryToUser(root, ".", name, uid, gid)
+}
+
+// handEntryToUser works on the opened entry, never on its path: the user may
+// have a program running that swaps one for a link in between.
+func handEntryToUser(root *os.Root, path, name string, uid, gid int) error {
+	refuse := func(why string) error {
+		return fmt.Errorf("refusing to hand %s to %s: %s", filepath.Join(root.Name(), path), name, why)
+	}
+	fi, err := root.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() && !fi.Mode().IsRegular() {
+		return refuse("not a regular file or directory")
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && !fi.IsDir() && int64(st.Uid) == int64(uid) {
+		return nil // already the user's, and perhaps not readable
+	}
+	f, err := root.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if fi, err = f.Stat(); err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || !fi.IsDir() && !fi.Mode().IsRegular() {
+		return refuse("not a regular file or directory")
+	}
+	// Another name of a file elsewhere: macOS and FreeBSD let anybody link to
+	// a file of root's, which would become the user's here.
+	if !fi.IsDir() && st.Nlink > 1 && int64(st.Uid) != int64(uid) {
+		return refuse("it has another name elsewhere")
+	}
+	if err := f.Chown(uid, gid); err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return nil
+	}
+	entries, err := f.ReadDir(-1)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := handEntryToUser(root, filepath.Join(path, e.Name()), name, uid, gid); err != nil {
 			return err
 		}
-		if !d.IsDir() && !d.Type().IsRegular() {
-			return fmt.Errorf("refusing to hand %s to %s: not a regular file or directory", path, name)
-		}
-		return os.Lchown(path, uid, gid)
-	})
+	}
+	return nil
 }

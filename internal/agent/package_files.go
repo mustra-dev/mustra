@@ -55,7 +55,7 @@ func stagePackageFiles(ctx context.Context, files []proto.PackageFileRef) (strin
 	if len(files) == 0 {
 		return "", func() {}, nil
 	}
-	dir, err := os.MkdirTemp("", "mustra-pkg-*")
+	dir, err := execTempDir("mustra-pkg-")
 	if err != nil {
 		return "", func() {}, fmt.Errorf("could not create a staging directory: %w", err)
 	}

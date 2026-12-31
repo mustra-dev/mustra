@@ -24,7 +24,6 @@ import (
 	"github.com/mustra-dev/mustra/internal/deploy"
 	"github.com/mustra-dev/mustra/internal/groups"
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -216,6 +215,8 @@ func (s *Server) handleUpsertSoftware(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logger.Info("software package saved", "id", pkg.ID, "name", pkg.Name,
 		"platforms", len(pkg.Commands), "by", auth.CurrentUser(r.Context()).Username)
+	s.audit(r.Context(), auditEvent{Action: "software.save", Actor: auth.CurrentUser(r.Context()).Username, Target: pkg.Name, Severity: "notice",
+		Detail: map[string]any{"id": pkg.ID, "kind": pkg.Kind, "version": pkg.Version, "enabled": pkg.Enabled, "self_service": pkg.SelfService}})
 	if pkg.VersionSource != "" {
 		// Read the release now rather than up to six hours from now, so
 		// the version shown is the one the package will ask for.
@@ -284,10 +285,12 @@ func (s *Server) handleDeleteSoftware(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	name := nameBefore(r, s.store.GetSoftwarePackage, func(x *store.SoftwarePackage) string { return x.Name })
 	if err := s.store.DeleteSoftwarePackage(r.Context(), id); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.auditDeleted(r, "software.delete", name)
 	for _, f := range files {
 		path, perr := packageFilePath(f.ID)
 		if perr != nil {
@@ -485,6 +488,8 @@ func (s *Server) handleAdoptSoftware(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logger.Info("software package adopted from fleet", "name", out.Name,
 		"by", auth.CurrentUser(r.Context()).Username)
+	s.audit(r.Context(), auditEvent{Action: "software.adopt", Actor: auth.CurrentUser(r.Context()).Username, Target: out.Name, Severity: "notice",
+		Detail: map[string]any{"id": out.ID}})
 	writeJSONResponse(w, out)
 }
 
@@ -1550,13 +1555,6 @@ const packageFileWait = 30 * time.Minute
 func (s *Server) sendSoftwareCommand(ctx context.Context, agentID, command string,
 	timeoutSeconds int, files []proto.PackageFileRef) (string, error) {
 
-	payload, err := json.Marshal(proto.AgentCommand{
-		Cmd: "run_software", Command: command, TimeoutSeconds: timeoutSeconds,
-		Files: files,
-	})
-	if err != nil {
-		return "", err
-	}
 	// The request/reply wait has to outlast whatever the package is allowed
 	// to take on the endpoint, or the server gives up on a command that is
 	// still legitimately running.
@@ -1566,14 +1564,19 @@ func (s *Server) sendSoftwareCommand(ctx context.Context, agentID, command strin
 	}
 	// The endpoint downloads the files first, outside the command's own time.
 	wait += time.Duration(len(files)) * packageFileWait
-	rctx, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(agentID), payload)
+	payload, err := json.Marshal(proto.AgentCommand{
+		Cmd: "run_software", Command: command, TimeoutSeconds: timeoutSeconds,
+		Files: files, WaitSeconds: int(wait / time.Second),
+	})
+	if err != nil {
+		return "", err
+	}
+	data, err := s.commandAgent(ctx, agentID, payload, wait)
 	if err != nil {
 		return "", err
 	}
 	var result proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &result); err != nil {
+	if err := json.Unmarshal(data, &result); err != nil {
 		return "", err
 	}
 	if !result.OK {

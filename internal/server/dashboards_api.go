@@ -222,6 +222,8 @@ func (s *Server) handleCloneDashboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.audit(r.Context(), auditEvent{Action: "dashboard.save", Actor: u.Username, Target: d.Name, Severity: "info",
+		Detail: map[string]any{"id": d.ID, "panels": len(panels), "copied_from": src.ID}})
 	out, _ := s.store.GetDashboard(r.Context(), d.ID)
 	writeJSONResponse(w, out)
 }
@@ -467,13 +469,11 @@ func (s *Server) handleListDashboardAlerts(w http.ResponseWriter, r *http.Reques
 }
 
 // saveDashboardAlertRequest is the body of POST /api/dashboard-alerts and
-// PUT /api/dashboard-alerts/{id}. A PUT replaces the whole alert: a field
-// it leaves out takes its empty value, and enabled left out switches the
-// alert off. Send every field, as read from GET /api/dashboard-alerts.
+// PUT /api/dashboard-alerts/{id}. What a PUT leaves out stays as it
+// is, and an empty value clears it.
 type saveDashboardAlertRequest struct {
 	store.DashboardAlert
-	// Enabled is true when a create leaves it out. On a PUT, left out is
-	// false.
+	// Enabled is true when a create leaves it out.
 	Enabled *bool `json:"enabled"`
 }
 

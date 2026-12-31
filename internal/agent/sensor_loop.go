@@ -249,6 +249,9 @@ func (a *Agent) subscribeCommands(ctx context.Context, intervalChans map[proto.S
 		if err := answerCommand(msg, result, a.nc.MaxPayload()); err != nil {
 			a.logger.Error("reply to command failed", "error", err)
 		}
+	}, func(cmd string, waited time.Duration) {
+		a.logger.Warn("command not started: others were still running when the server stopped waiting for it",
+			"command", cmd, "waited", waited.Round(time.Second))
 	}))
 }
 
@@ -463,7 +466,9 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 		probes := cmd.Probes
 		rebootMode, rebootWarn := cmd.RebootMode, cmd.RebootWarnMinutes
 		opts := patchApplyOptions{ViaMDM: cmd.MacOSViaMDM, IncludeDrivers: cmd.IncludeDrivers, FeatureTarget: cmd.FeatureTarget}
+		a.patchJobs.Add(1)
 		go func() {
+			defer a.patchJobs.Add(-1)
 			if selective && len(names) == 0 {
 				// The server's patch lists permitted nothing here. Say so
 				// and stop; running the unfiltered command instead would be
@@ -895,6 +900,10 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 			return proto.AgentCommandResult{OK: false, Error: "no checks supplied"}
 		}
 		results := collectCompliance(ctx, cmd.Checks)
+		if ctx.Err() != nil {
+			// The server replaces every result of the policy with these.
+			return proto.AgentCommandResult{OK: false, Error: "the agent stopped before the checks were done"}
+		}
 		a.logger.Info("compliance policy evaluated", "checks", len(results))
 		return proto.AgentCommandResult{OK: true, Results: results}
 	case "sbom_scan":

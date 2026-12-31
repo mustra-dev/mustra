@@ -193,3 +193,39 @@ func TestQueriesDoNotWaitForAPatchSearch(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A command that waits its turn for longer than the server waits for it was
+// reported as unanswered. Run afterwards, it changed the endpoint without a
+// record, or ran beside the one that was sent instead of it.
+func TestACommandWhoseTurnComesTooLateIsNotRun(t *testing.T) {
+	a, nc := laneAgent(t)
+	sub, err := a.subscribeCommands(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Unsubscribe()
+	_ = a.nc.Flush()
+	dir := t.TempDir()
+	touch := func(name string) string { return "touch '" + filepath.Join(dir, name) + "'" }
+	exists := func(name string) bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
+
+	send := func(cmd proto.AgentCommand) {
+		raw, _ := json.Marshal(cmd)
+		if err := nc.PublishRequest(bnats.Cmd("agt-lane"), nc.NewInbox(), raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(proto.AgentCommand{Cmd: "run_software", Command: "sleep 2", WaitSeconds: 60})
+	send(proto.AgentCommand{Cmd: "run_software", Command: touch("late"), WaitSeconds: 1})
+	send(proto.AgentCommand{Cmd: "run_software", Command: touch("patient"), WaitSeconds: 60})
+	// An older server does not say how long it waits.
+	if res, err := sendCommand(t, nc, proto.AgentCommand{Cmd: "run_software", Command: touch("unlimited")}, 20*time.Second); err != nil || !res.OK {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if exists("late") {
+		t.Error("a command ran after the server had given up on it")
+	}
+	if !exists("patient") || !exists("unlimited") {
+		t.Error("a command that was still waited for did not run")
+	}
+}

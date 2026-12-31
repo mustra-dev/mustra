@@ -943,8 +943,8 @@ trail are the same code paths and all name the requester rather than the
 approver. You cannot approve your own request; two approvers cannot both
 run one; a request nobody decides in eight hours expires, because an
 approval of yesterday's fleet is not an approval of today's. Only Deploy,
-Patches and Playbooks can be gated — those are the operations mustra can
-park and resume exactly as asked, and gating one it could not replay would
+Patches, Playbooks, Evidence, Discover and Apple MDM (`mdm`) can be gated —
+those are the operations mustra can park and resume exactly as asked, and gating one it could not replay would
 be a way to lose work quietly. A playbook run is one operation: the
 Playbooks policies decide about it, and those for Deploy and Patches do not
 look at its package and patch steps.
@@ -1420,7 +1420,8 @@ States are `compliant`, `drifted`, `remediated`, `failed`, `given up` and
 `unknown` — because "it was wrong and I fixed it" and "it was wrong and I
 couldn't" are the two answers anybody actually wants, and both are invisible
 in a boolean. `unknown` is never remediated: acting on an answer you don't
-have is how enforcement breaks machines.
+have is how enforcement breaks machines. A file, folder or registry key the agent
+may not read is `unknown` too, not absent.
 
 Deleting a computer group does **not** widen a policy to the whole fleet.
 Anything targeted at it is disabled in the same transaction and marked as
@@ -1872,6 +1873,10 @@ Agents are **not auto-updated**, deliberately. A fleet that silently replaces
 its own agent binary is a fleet that can silently break, all at once, with no
 one having decided anything. So an update is offered rather than applied.
 
+An update restarts the agent, which ends whatever it is running. So an endpoint
+refuses one while it installs patches or software, and says so: send it again
+when that is done.
+
 **Self Service** on the endpoint says when the agent is behind and offers a
 one-click update. The command comes from the server, never from the local
 window — the same rule that keeps a package name server-resolved.
@@ -2236,7 +2241,7 @@ following links, requires a regular file with one name and exactly the content
 that was found, and removes it in a way that cannot hit another file swapped
 into its place in between. Anything unexpected leaves the file alone and is
 reported as a failure. They pass the same gate as every endpoint action
-(management rights, the Reveal action group, approvals), are audited before
+(management rights, the Reveal action group), are audited before
 they are sent, and are done only when the endpoint reports it.
 
 ## Impact — who can reach what
@@ -3185,9 +3190,8 @@ read in transit.
 **Reimaging** an endpoint (Provisioning → Reimage, or
 `POST /api/agents/{id}/reimage`) names one endpoint and one of the network
 interfaces it reports. The request must repeat the endpoint's hostname, and it
-always waits for a second person's approval: under an approval policy for the
-`provisioning` module when one covers it, otherwise under a built-in one. An
-API token cannot request it, approval-exempt or not. Once approved, mustra
+always waits for a second person's approval, under a built-in policy that
+cannot be turned off. An API token cannot request it, approval-exempt or not. Once approved, mustra
 arms that interface's MAC, audits the reimage, and asks the agent to boot from
 the network once and restart in a minute: `efibootmgr --bootnext` on Linux,
 the firmware boot sequence through `bcdedit` on Windows, both on UEFI only.

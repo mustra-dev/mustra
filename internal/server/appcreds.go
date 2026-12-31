@@ -20,6 +20,7 @@ package server
 // credential it just made, so nothing is left half-rotated.
 
 import (
+	"cmp"
 	"context"
 	"crypto/x509"
 	"encoding/json"
@@ -369,6 +370,10 @@ func (s *Server) handleSaveAppCredConnection(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		c.ID, c.Kind = old.ID, old.Kind
+		if strings.TrimSpace(b.SecretValue) == "" && !sameServer(old.Config["url"], c.Config["url"]) {
+			http.Error(w, "enter the secret again to use it with a different server", http.StatusBadRequest)
+			return
+		}
 	}
 	if appCredKinds[c.Kind] == "" || c.Kind == "manual" {
 		http.Error(w, "choose a provider", http.StatusBadRequest)
@@ -420,10 +425,12 @@ func (s *Server) handleSaveAppCredConnection(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleDeleteAppCredConnection(w http.ResponseWriter, r *http.Request) {
+	name := nameBefore(r, s.store.GetAppCredConnection, func(x *store.AppCredConnection) string { return x.Name })
 	if err := s.store.DeleteAppCredConnection(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.auditDeleted(r, "appcreds.connection_delete", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -583,10 +590,12 @@ func (s *Server) handleSaveAppCred(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteAppCred(w http.ResponseWriter, r *http.Request) {
+	name := nameBefore(r, s.store.GetAppCredential, func(x *store.AppCredential) string { return cmp.Or(x.DisplayName, x.AppName) })
 	if err := s.store.DeleteAppCredential(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.auditDeleted(r, "appcreds.unmanage", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -176,7 +176,34 @@ func evaluateRuleNote(ctx context.Context, rule string) (bool, bool, string) {
 		return evaluateCommand(ctx, strings.TrimPrefix(strings.TrimSpace(target), "c:"), strings.TrimSpace(matcher), hasMatcher)
 	}
 	ok, known := evaluateKnownRule(ctx, rule)
+	if !known {
+		return ok, known, unreadablePath(rule)
+	}
 	return ok, known, ""
+}
+
+// unreadablePath is why an f: or d: rule has no answer, when that is a file
+// or folder the agent may not read.
+func unreadablePath(rule string) string {
+	target, _, _ := strings.Cut(rule, " -> ")
+	target = strings.TrimSpace(target)
+	paths := rulePaths(target)
+	if len(paths) == 0 {
+		paths = []string{target}
+	}
+	for _, t := range paths {
+		_, path, ok := strings.Cut(t, ":")
+		if !ok || !strings.HasPrefix(t, "f:") && !strings.HasPrefix(t, "d:") {
+			return ""
+		}
+		f, err := os.Open(strings.TrimSuffix(strings.TrimSpace(path), "/*"))
+		if err == nil {
+			_ = f.Close()
+		} else if errors.Is(err, os.ErrPermission) {
+			return "the agent may not read it: " + err.Error()
+		}
+	}
+	return ""
 }
 
 // evaluateCommand handles c:<command> [-> <matcher>].
@@ -286,6 +313,11 @@ func evaluateKnownRule(ctx context.Context, rule string) (bool, bool) {
 	case strings.HasPrefix(target, "f:"):
 		path := strings.TrimPrefix(target, "f:")
 		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrPermission) {
+			// Not absent: nobody could look. Read as absent, "not f:…"
+			// passed and Enforce repaired what may have been in order.
+			return false, false
+		}
 		if err != nil || info.IsDir() {
 			return false, true // absent is a definite answer, not an unknown
 		}
@@ -294,7 +326,7 @@ func evaluateKnownRule(ctx context.Context, rule string) (bool, bool) {
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return false, true
+			return false, errors.Is(err, os.ErrNotExist)
 		}
 		return applyContentMatcher(string(data), matcher)
 
@@ -632,6 +664,9 @@ func evaluateDirRule(dir, rest string, hasMatcher bool) (bool, bool) {
 		}
 	}
 	info, err := os.Stat(dir)
+	if errors.Is(err, os.ErrPermission) {
+		return false, false
+	}
 	if err != nil || !info.IsDir() {
 		return false, true
 	}

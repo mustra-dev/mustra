@@ -115,7 +115,8 @@ failure and from never reporting. Use **Parse sample** before fleet collection.
 New agents separate stdout (sensor data) and stderr (diagnostics). Collection
 captures at most 64 KiB stdout, 16 KiB stderr, and 500 normalized rows. Exceeding
 a bound invalidates the result. Each execution has its own temporary directory,
-removed afterward, and a timeout. Interval minimum is 60 seconds; timeout is
+removed afterward, and a timeout. On Linux that is under `/var/cache` where
+`/tmp` is mounted `noexec`, so Go sensors run there too. Interval minimum is 60 seconds; timeout is
 1–600 seconds, no longer than the interval. Endpoint previews cap timeout at 60
 seconds and do not replace scheduled cached results.
 

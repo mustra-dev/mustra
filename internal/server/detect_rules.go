@@ -510,7 +510,7 @@ func (s *Server) dispatchYaraScan(ctx context.Context, agentID, requestedBy, sch
 	res, err := s.sendAgentCommand(ctx, agentID, proto.AgentCommand{Cmd: "yara_scan", Yara: &job})
 	switch {
 	case err != nil:
-		sc.Status, sc.Error = "failed", "the endpoint did not answer: "+err.Error()
+		sc.Status, sc.Error = "failed", "the endpoint did not answer: "+noReplyReason(err)
 	case !res.OK:
 		sc.Status, sc.Error = "failed", res.Error
 		if strings.Contains(res.Error, "unknown command") {

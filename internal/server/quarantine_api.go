@@ -3,13 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/nats-io/nats.go"
+
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -282,11 +284,14 @@ func (s *Server) startQuarantineChange(ctx context.Context, who, agentID string,
 	}
 	switch {
 	case err != nil:
-		why := "the endpoint did not respond (" + err.Error() + ")"
-		if op.apply {
-			why += "; it was not quarantined"
-		} else {
+		why := "the endpoint did not respond (" + noReplyReason(err) + ")"
+		switch {
+		case !op.apply:
 			why += "; it may still be quarantined"
+		case errors.Is(err, nats.ErrNoResponders):
+			why += "; it was not quarantined"
+		default:
+			why += "; treat it as not quarantined until it reports"
 		}
 		return fail(http.StatusGatewayTimeout, failState, why)
 	case !res.OK && (res.Error == "unknown command: "+cmdName):
@@ -327,20 +332,7 @@ func (s *Server) sendAgentCommand(ctx context.Context, agentID string, cmd proto
 	if err != nil {
 		return proto.AgentCommandResult{}, err
 	}
-	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	var data []byte
-	if s.agentRequest != nil {
-		data, err = s.agentRequest(rctx, bnats.Cmd(agentID), payload)
-	} else if s.nc == nil {
-		err = fmt.Errorf("the server is not connected to the broker")
-	} else {
-		msg, rerr := s.nc.RequestWithContext(rctx, bnats.Cmd(agentID), payload)
-		if rerr == nil {
-			data = msg.Data
-		}
-		err = rerr
-	}
+	data, err := s.commandAgent(ctx, agentID, payload, 15*time.Second)
 	if err != nil {
 		return proto.AgentCommandResult{}, err
 	}

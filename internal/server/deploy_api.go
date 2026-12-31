@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -187,6 +188,8 @@ func (s *Server) handleCreateCredential(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.logger.Info("deploy credential created", "name", cred.Name, "created_by", u.Username)
+	s.audit(r.Context(), auditEvent{Action: "deploy.credential_create", Actor: u.Username, Target: cred.Name, Severity: "notice",
+		Detail: map[string]any{"id": cred.ID, "auth_type": cred.AuthType, "username": cred.Username}})
 	writeJSONResponse(w, cred)
 }
 
@@ -214,10 +217,18 @@ func (s *Server) handleDeleteCredential(w http.ResponseWriter, r *http.Request) 
 	if !s.requireVault(w) {
 		return
 	}
+	name := nameBefore(r, func(ctx context.Context, id string) (*store.DeployCredential, error) {
+		all, err := s.vault.List(ctx)
+		if i := slices.IndexFunc(all, func(c store.DeployCredential) bool { return c.ID == id }); i >= 0 {
+			return &all[i], nil
+		}
+		return nil, err
+	}, func(c *store.DeployCredential) string { return c.Name })
 	if err := s.vault.Delete(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.auditDeleted(r, "deploy.credential_delete", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

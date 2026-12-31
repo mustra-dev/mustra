@@ -77,7 +77,7 @@ func executeCustomSensorAs(ctx context.Context, def proto.CustomSensorDef, ident
 	}
 	cctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
-	dir, err := os.MkdirTemp("", "mustra-sensor-")
+	dir, err := execTempDir("mustra-sensor-")
 	if err != nil {
 		res.Error = err.Error()
 		return res

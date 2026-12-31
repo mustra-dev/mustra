@@ -78,9 +78,11 @@ type netSurveyRequest struct {
 	Concurrency      int `json:"concurrency"`
 	// TimeoutMillis (200-10000, default 1500) is one probe's wait for an
 	// answer; BudgetSeconds (10-3600, default 900) ends the whole run.
-	TimeoutMillis int                   `json:"timeout_ms"`
-	BudgetSeconds int                   `json:"budget_seconds"`
-	SNMP          *netSurveySNMPRequest `json:"snmp,omitempty"`
+	TimeoutMillis int `json:"timeout_ms"`
+	BudgetSeconds int `json:"budget_seconds"`
+	// SNMP left out of an update stays as it is, and null removes it with
+	// its secrets.
+	SNMP *netSurveySNMPRequest `json:"snmp,omitempty"`
 }
 
 // netSurveySecrets is what the vault seals for a survey.

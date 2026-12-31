@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -216,6 +215,9 @@ func (s *Server) handleRunCompliance(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// complianceWait is how long a run waits for one endpoint.
+const complianceWait = 10 * time.Minute
+
 func (s *Server) runCompliance(ctx context.Context, policy store.CompliancePolicy,
 	checks []proto.ComplianceCheck, targets []store.AgentRecord) {
 
@@ -246,22 +248,13 @@ func (s *Server) runCompliance(ctx context.Context, policy store.CompliancePolic
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			payload, err := json.Marshal(proto.AgentCommand{Cmd: "run_compliance", Checks: checks})
+			payload, err := json.Marshal(proto.AgentCommand{Cmd: "run_compliance", Checks: checks, WaitSeconds: int(complianceWait / time.Second)})
 			if err != nil {
 				return
 			}
 			// Generous: every rule may shell out, and the agent bounds each
 			// command at 20 seconds.
-			rctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-			defer cancel()
-			var data []byte
-			if s.agentRequest != nil {
-				data, err = s.agentRequest(rctx, bnats.Cmd(target.AgentID), payload)
-			} else if msg, rerr := s.nc.RequestWithContext(rctx, bnats.Cmd(target.AgentID), payload); rerr != nil {
-				err = rerr
-			} else {
-				data = msg.Data
-			}
+			data, err := s.commandAgent(ctx, target.AgentID, payload, complianceWait)
 			if err != nil {
 				s.logger.Warn("compliance run failed on endpoint",
 					"hostname", target.Hostname, "error", err)
@@ -280,6 +273,14 @@ func (s *Server) runCompliance(ctx context.Context, policy store.CompliancePolic
 				// agent answered "unknown command".
 				s.logger.Warn("endpoint refused the compliance run",
 					"hostname", target.Hostname, "reason", result.Error)
+				return
+			}
+
+			// An agent before 1.39.0 that stops during the run answers with
+			// the checks it got to; stored, they would remove the others.
+			if len(result.Results) < len(checks) {
+				s.logger.Warn("endpoint did not finish the compliance run",
+					"hostname", target.Hostname, "results", len(result.Results), "checks", len(checks))
 				return
 			}
 
@@ -435,10 +436,12 @@ func (s *Server) handleDeletePolicy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the built-in policy can't be deleted", http.StatusBadRequest)
 		return
 	}
+	name := nameBefore(r, s.store.GetCompliancePolicy, func(x *store.CompliancePolicy) string { return x.Name })
 	if err := s.store.DeleteCompliancePolicy(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.auditDeleted(r, "compliance.policy_delete", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

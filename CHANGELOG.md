@@ -4,6 +4,67 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.49.0 — 2026-12-31
+
+Server 1.49.0 and agents 1.39.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- **Updating through the API keeps what the request leaves out,** on almost every route. Before, many updates cleared or
+  switched off what was missing. Send an empty value or `null` to clear a field. Among others, an Enforce policy updated
+  without `mode` keeps enforcing, and an update of a schedule that keeps its maintenance window override or wake needs
+  the permission for it.
+- **An endpoint refuses an agent update while it installs patches or software.** Send it again when that is done. Needs
+  agent 1.39.0.
+- **A file, folder or registry key the agent may not read is unknown to compliance checks and Enforce,** not absent, so
+  a score can change. Needs agent 1.39.0.
+- The first start removes references to Reveal rules, YARA rules, notifications and packages that no longer exist.
+
+### Security
+- **A user can no longer become root through a deployment that runs as the logged-in user.** The agent gives that user
+  the deployment's folder, and a file placed there could make it hand over a file of root's as well. Mainly macOS and
+  FreeBSD; Linux refuses the simplest way by default. Needs agent 1.39.0, so update the agents.
+- **The database password is no longer on the command line of `pg_dump` and `psql`.** While a backup or restore ran, every
+  account on the server's host could read it. If other people have accounts there, or command lines are recorded, change
+  the password after the update.
+- **On macOS, the agent uses its download cache only when the folder is its own.** Any account could prepare it, and so
+  choose where the agent deleted and wrote files. Needs agent 1.39.0.
+- **A stored secret stays with the server it was saved for.** Changing the address of remote_write, Fleet, a Splunk, Loki
+  or ServiceNow integration, a Connect export with headers or a credential provider to another host asks for the secret
+  again, also through the API. So does an identity provider when its issuer changes.
+- **The audit log records only the host of a webhook or remote_write address.** The rest is often a credential, and
+  earlier entries still have it: if people may read the log who should not know it, replace those addresses.
+- **A sudo command with control characters is in the sign-in record, and a link into `/proc` no longer stops integrity
+  monitoring.** Linux; needs agent 1.39.0.
+
+### Changed
+- **Many more changes are in the audit log:** deleted packages, credentials, schedules, policies, plans, templates and
+  integrations, saved packages and plans, schedules and exports run by hand, patches applied to one endpoint, and
+  acknowledged findings.
+- **Approval policies can cover Apple MDM.** The guides and the console no longer say that quarantine, Enforce or Reveal
+  can wait for approval; they never could.
+- **The import of a package from a URL goes on when the page is closed,** has no 30-minute limit any more, and stops
+  when the source sends nothing for two minutes. It says why it failed.
+
+### Fixed
+- **A command sent while an agent reconnects reaches it.** When there is no answer, the console says whether nothing was
+  started or the endpoint may have received the command.
+- **The Self Service version of a package can be unpinned again.**
+- **A Reveal rule set that names a deleted rule can be saved.** Deleting a rule, notification or package now also removes
+  what refers to it.
+- **An Ansible Vault password can be added on the Endpoints page.**
+- **Saving one form of the settings no longer discards what is typed in the others,** and a new SCIM token stays on the
+  page to be copied.
+- **Sync now of the directory stops when the settings are refused,** and Integrations shows whether the directory is on.
+- **A CSV row with a line break in it is one message over UDP syslog.**
+- **A compliance scan cut short by a restart of the agent no longer removes the other results.**
+- **The assistant keeps the numbers of a numbered list.**
+
+These need agent 1.39.0:
+- **An agent update over a slow link no longer shows "did not respond".**
+- **An Enforce fix or custom sensor cut off by a restart of the agent no longer counts as failed.**
+- **A command that had to wait longer than the server waits for its answer is not run late.**
+- **Go sensors, Go scripts and installers run on Linux where `/tmp` is mounted `noexec`.**
+
 ## 1.48.0 — 2026-12-31
 
 Server 1.48.0 and agents 1.38.0. Update the server first; older agents keep working. No new tables or columns.

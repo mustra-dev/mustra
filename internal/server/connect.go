@@ -724,6 +724,9 @@ func deliverSyslog(ctx context.Context, cfg store.ExportConfig, body []byte, all
 		// Over UDP a packet is a message: all rows in one were read as one,
 		// and past 64 KB there is no such packet.
 		packets = bytes.Split(bytes.TrimRight(body, "\n"), []byte("\n"))
+		if cfg.Format == "csv" {
+			packets = joinQuotedLines(packets)
+		}
 	}
 	for i, p := range packets {
 		if network == "udp" && len(p) > maxSyslogPacket {
@@ -740,7 +743,28 @@ func deliverSyslog(ctx context.Context, cfg store.ExportConfig, body []byte, all
 	return nil
 }
 
-// syslogLineFormats have one row on each line.
+// joinQuotedLines puts CSV rows back together that hold a line break inside
+// a quoted cell: with an odd number of quotes so far, the row goes on. Sent
+// apart, the collector got two broken rows for one.
+func joinQuotedLines(lines [][]byte) [][]byte {
+	var rows [][]byte
+	open := false
+	for _, line := range lines {
+		if open {
+			last := len(rows) - 1
+			rows[last] = append(append(rows[last], '\n'), line...)
+		} else {
+			rows = append(rows, bytes.Clone(line))
+		}
+		if bytes.Count(line, []byte{'"'})%2 == 1 {
+			open = !open
+		}
+	}
+	return rows
+}
+
+// syslogLineFormats have one row on each line, but for a line break inside
+// a CSV cell.
 var syslogLineFormats = map[string]bool{"ndjson": true, "csv": true, "cef": true, "syslog": true}
 
 // maxSyslogPacket leaves room for the note safeTruncate adds: a UDP packet
@@ -926,6 +950,11 @@ func (s *Server) handleUpsertExport(w http.ResponseWriter, r *http.Request) {
 		}
 		redirected = body.Destination != existing.Destination || body.Target != existing.Target
 		if in.Headers == nil {
+			if (existing.HeadersSealed != "" || len(existing.Headers) > 0) && body.Destination == "webhook" &&
+				(existing.Destination != "webhook" || !sameServer(existing.Target, body.Target)) {
+				http.Error(w, "enter the headers again to send them to a different server, or send {} to remove them", http.StatusBadRequest)
+				return
+			}
 			// Headers omitted: keep what is stored. A row written before
 			// headers were sealed is sealed on its way back.
 			body.HeadersSealed = existing.HeadersSealed
@@ -1012,6 +1041,7 @@ func (s *Server) handleRunExport(w http.ResponseWriter, r *http.Request) {
 	// delivered but not recorded would all be sent again.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), cmdbRunLimit)
 	defer cancel()
+	name := nameBefore(r, s.store.GetExportConfig, func(x *store.ExportConfig) string { return x.Name })
 	rows, newCursor, err := s.runExportNow(ctx, r.PathValue("id"), false)
 	if errors.Is(err, errNoExport) {
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -1025,6 +1055,8 @@ func (s *Server) handleRunExport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.audit(ctx, auditEvent{Action: "connect.export_run", Actor: auth.CurrentUser(r.Context()).Username, Target: name, Severity: "notice",
+		Detail: map[string]any{"id": r.PathValue("id"), "rows": rows}})
 	writeJSONResponse(w, runExportResponse{Rows: rows, Cursor: newCursor})
 }
 

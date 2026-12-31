@@ -587,7 +587,7 @@ function syncQuarantine() {
     ? "Only a policy in enforce mode can quarantine endpoints."
     : !canQuarantine
       ? "This needs the Quarantine endpoints permission (threats.quarantine). A policy with it on can be changed only by somebody who has it."
-      : "Cuts an endpoint off the network, except for mustra, when a setting's fix keeps failing there. Results that are unknown never count. It acts as whoever saved the policy last, waits for approval where a policy asks for it, turns itself off when one endpoint more than the hourly number fails, and needs agent 1.10.0. Releasing an endpoint is always up to a person.";
+      : "Cuts an endpoint off the network, except for mustra, when a setting's fix keeps failing there. Results that are unknown never count. It acts as whoever saved the policy last, turns itself off when one endpoint more than the hourly number fails, and needs agent 1.10.0. Releasing an endpoint is always up to a person.";
 }
 
 function renderSettings() {

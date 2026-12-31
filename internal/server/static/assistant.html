@@ -395,7 +395,7 @@ function renderMarkdown(src) {
   const out = [];
   let para = [], list = null, inCode = false, code = [], table = [];
   const flushPara = () => { if (para.length) { out.push("<p>" + para.map(inline).join("<br>") + "</p>"); para = []; } };
-  const flushList = () => { if (list) { out.push(`<${/* safe-html: "ul" or "ol" */ list.tag}>` + list.items.map(i => "<li>" + inline(i) + "</li>").join("") + `</${/* safe-html: "ul" or "ol" */ list.tag}>`); list = null; } };
+  const flushList = () => { if (list) { out.push(`<${/* safe-html: "ul" or "ol" */ list.tag}${list.start > 1 ? ` start="${Number(list.start)}"` : ""}>` + list.items.map(i => "<li>" + inline(i) + "</li>").join("") + `</${/* safe-html: "ul" or "ol" */ list.tag}>`); list = null; } };
   const flushTable = () => {
     if (!table.length) return;
     const rows = table.filter(r => !/^\s*\|?\s*:?-{2,}/.test(r)).map(r => r.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|"));
@@ -415,10 +415,10 @@ function renderMarkdown(src) {
     flushTable();
     if (!line.trim()) { flushPara(); flushList(); continue; }
     if ((m = line.match(/^(#{1,6})\s+(.*)$/))) { flushAll(); out.push(`<h${m[1].length <= 2 ? 3 : 4}>` + inline(m[2]) + `</h${m[1].length <= 2 ? 3 : 4}>`); continue; }
-    if ((m = line.match(/^\s*[-*+]\s+(.*)$/)) || (m = line.match(/^\s*\d+[.)]\s+(.*)$/))) {
+    if ((m = line.match(/^\s*[-*+]\s+(.*)$/)) || (m = line.match(/^\s*\d{1,9}[.)]\s+(.*)$/))) {
       const tag = /^\s*\d/.test(line) ? "ol" : "ul";
       flushPara();
-      if (!list || list.tag !== tag) { flushList(); list = { tag, items: [] }; }
+      if (!list || list.tag !== tag) { flushList(); list = { tag, start: tag === "ol" ? parseInt(line, 10) : 1, items: [] }; }
       list.items.push(m[1]);
       continue;
     }

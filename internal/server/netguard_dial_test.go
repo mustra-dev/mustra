@@ -88,6 +88,13 @@ func TestConnectSyslogOverUDP(t *testing.T) {
 			t.Fatalf("packet %d is %d bytes", i, len(got))
 		}
 	}
+	// A line break inside a cell does not end the row.
+	send("csv", "host,note\na,\"two\nlines, \"\"quoted\"\"\"\nb,plain\n")
+	for _, want := range []string{"host,note", "a,\"two\nlines, \"\"quoted\"\"\"", "b,plain"} {
+		if got := read(); got != want {
+			t.Errorf("csv row: %q, want %q", got, want)
+		}
+	}
 	// A report's digest and a JSON document are one message.
 	send("", "two\nlines")
 	if got := read(); got != "two\nlines" {

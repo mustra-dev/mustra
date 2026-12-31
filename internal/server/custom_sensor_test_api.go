@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/deploy"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/sensoroutput"
 	"github.com/mustra-dev/mustra/internal/server/auth"
@@ -131,22 +129,20 @@ func (s *Server) handleTestCustomSensor(w http.ResponseWriter, r *http.Request) 
 		}
 		def.Command = ""
 	}
-	payload, _ := json.Marshal(proto.AgentCommand{Cmd: "test_custom_sensor", CustomSensor: &def})
+	payload, _ := json.Marshal(proto.AgentCommand{Cmd: "test_custom_sensor", CustomSensor: &def, WaitSeconds: timeout + 5})
 	// Preview executes operator code, so attribute it before dispatch just like other direct actions.
 	detail, _ := json.Marshal(map[string]any{"name": c.Name, "language": p.Language, "revision": c.Revision(target.OS), "namespace": p.Namespace})
 	if err := s.store.RecordAuditEvent(r.Context(), store.AuditEvent{Action: "sensors.custom.test", Actor: auth.CurrentUser(r.Context()).Username, Target: body.AgentID, AgentID: body.AgentID, Severity: "notice", Outcome: "started", Detail: string(detail)}); err != nil {
 		http.Error(w, "cannot record endpoint test audit", 500)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(timeout+5)*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(ctx, bnats.Cmd(body.AgentID), payload)
+	data, err := s.commandAgent(r.Context(), body.AgentID, payload, time.Duration(timeout+5)*time.Second)
 	if err != nil {
-		http.Error(w, err.Error(), 502)
+		http.Error(w, "The endpoint did not respond: "+noReplyReason(err), 502)
 		return
 	}
 	var reply proto.AgentCommandResult
-	if json.Unmarshal(msg.Data, &reply) != nil || reply.CustomSensor == nil {
+	if json.Unmarshal(data, &reply) != nil || reply.CustomSensor == nil {
 		http.Error(w, "endpoint did not return a sensor result", 502)
 		return
 	}

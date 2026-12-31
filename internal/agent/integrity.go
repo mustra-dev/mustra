@@ -220,12 +220,14 @@ func describeIntegrityFileOpt(path string, followSymlinks bool) (proto.Integrity
 	}
 	if followSymlinks && info.Mode()&os.ModeSymlink != 0 {
 		target, _ := os.Readlink(path)
-		if tinfo, err := os.Stat(path); err == nil && tinfo.Mode().IsRegular() {
+		// As for a folder (watchedFolder): not to where reading never ends.
+		resolved, rerr := filepath.EvalSymlinks(path)
+		if tinfo, err := os.Stat(path); err == nil && rerr == nil && tinfo.Mode().IsRegular() && !onSystemFS(resolved) {
 			f := proto.IntegrityFile{Path: path, Size: tinfo.Size(), Mode: tinfo.Mode().String(),
 				Modified: tinfo.ModTime().UTC().Format(time.RFC3339), SymlinkTarget: target}
 			f.Owner, f.Group = fileOwner(tinfo)
 			if tinfo.Size() <= maxIntegrityBytes {
-				if sum, err := hashFile(path); err == nil {
+				if sum, err := hashFile(resolved); err == nil {
 					f.Hash = sum
 				}
 			}

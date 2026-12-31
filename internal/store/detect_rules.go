@@ -131,8 +131,11 @@ WHERE id = $1 RETURNING `+detectionRuleColumns,
 	return out, nil
 }
 
+// DeleteDetectionRule also takes the rule out of the YARA schedules, but for
+// one that names no other: without any it would run every rule.
 func (s *Store) DeleteDetectionRule(ctx context.Context, id string) error {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM detection_rules WHERE id = $1`, id); err != nil {
+	if err := s.deleteReferenced(ctx, id, `DELETE FROM detection_rules WHERE id = $1`,
+		`UPDATE yara_schedules SET rule_ids = array_remove(rule_ids, $1) WHERE $1 = ANY(rule_ids) AND cardinality(array_remove(rule_ids, $1)) > 0`); err != nil {
 		return fmt.Errorf("delete detection rule: %w", err)
 	}
 	return nil

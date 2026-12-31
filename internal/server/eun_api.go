@@ -220,10 +220,12 @@ func (s *Server) handleUpsertEUN(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteEUN(w http.ResponseWriter, r *http.Request) {
+	name := nameBefore(r, s.store.GetEUNMessage, func(x *store.EUNMessage) string { return x.Name })
 	if err := s.store.DeleteEUNMessage(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.auditDeleted(r, "eun.delete", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

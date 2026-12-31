@@ -199,8 +199,9 @@ func (s *Server) handleShellExec(w http.ResponseWriter, r *http.Request) {
 		SessionID: sess.ID, Command: command, WorkingDir: sess.WorkingDir, TimeoutSec: 60,
 	})
 	if err != nil {
-		finish("error: "+err.Error(), -1)
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		why := noReplyReason(err)
+		finish("error: "+why, -1)
+		http.Error(w, why, http.StatusBadGateway)
 		return
 	}
 	reply.ExitCode = shellExitCode(reply)
@@ -246,14 +247,12 @@ func (s *Server) sendShellCommand(ctx context.Context, agentID string, req proto
 	// A little longer than the agent's own timeout, so an agent that times
 	// a command out gets to say so rather than the server giving up first
 	// and reporting a less useful error.
-	rctx, cancel := context.WithTimeout(ctx, 75*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Shell(agentID), payload)
+	data, err := s.requestAgent(ctx, agentID, bnats.Shell(agentID), payload, 75*time.Second)
 	if err != nil {
 		return proto.ShellReply{}, err
 	}
 	var reply proto.ShellReply
-	if err := json.Unmarshal(msg.Data, &reply); err != nil {
+	if err := json.Unmarshal(data, &reply); err != nil {
 		return proto.ShellReply{}, err
 	}
 	return reply, nil

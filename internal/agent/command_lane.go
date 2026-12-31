@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	gonats "github.com/nats-io/nats.go"
 
@@ -37,7 +38,9 @@ var commandLanes = map[string]string{
 }
 
 // commandDispatcher runs each command in its lane, or at once when it has none.
-func commandDispatcher(ctx context.Context, run func(*gonats.Msg)) gonats.MsgHandler {
+// One whose turn comes after the server stopped waiting goes to late instead:
+// it was reported as unanswered, and may have been sent again since.
+func commandDispatcher(ctx context.Context, run func(*gonats.Msg), late func(cmd string, waited time.Duration)) gonats.MsgHandler {
 	lanes := map[string]*emitQueue{}
 	for _, lane := range commandLanes {
 		if lanes[lane] == nil {
@@ -52,7 +55,8 @@ func commandDispatcher(ctx context.Context, run func(*gonats.Msg)) gonats.MsgHan
 	}()
 	return func(msg *gonats.Msg) {
 		var cmd struct {
-			Cmd string `json:"cmd"`
+			Cmd         string `json:"cmd"`
+			WaitSeconds int    `json:"wait_seconds"`
 		}
 		_ = json.Unmarshal(msg.Data, &cmd) // run says what is wrong with it
 		q := lanes[commandLanes[cmd.Cmd]]
@@ -60,10 +64,16 @@ func commandDispatcher(ctx context.Context, run func(*gonats.Msg)) gonats.MsgHan
 			run(msg)
 			return
 		}
+		queued := time.Now()
 		q.add(func() {
-			if ctx.Err() == nil {
-				run(msg)
+			if ctx.Err() != nil {
+				return
 			}
+			if waited := time.Since(queued); cmd.WaitSeconds > 0 && waited.Seconds() > float64(cmd.WaitSeconds) {
+				late(cmd.Cmd, waited)
+				return
+			}
+			run(msg)
 		})
 	}
 }

@@ -655,7 +655,7 @@ func TestCloudAIConnectionsThroughTheAPI(t *testing.T) {
 	if c, err = f.s.aiClientFor(f.ctx, *stored); err != nil || stored.APIKey != "" || *c.aws != testAWS || len(c.secrets) != 3 {
 		t.Errorf("stored %+v, client %+v, %v", stored, c, err)
 	}
-	if _, status, _ := save("PUT", a.ID, map[string]any{"name": "Bedrock", "provider": "bedrock", "region": "eu-west-1", "model": "amazon.nova-pro-v1:0"}); status != 400 {
+	if _, status, _ := save("PUT", a.ID, map[string]any{"name": "Bedrock", "provider": "bedrock", "region": "eu-west-1", "model": "amazon.nova-pro-v1:0", "server_identity": false}); status != 400 {
 		t.Errorf("back to a key without one: %d", status)
 	}
 }

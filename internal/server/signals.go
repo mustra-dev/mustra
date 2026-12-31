@@ -328,6 +328,8 @@ func (s *Server) handleAckSignalFinding(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), 500)
 		return
 	}
+	s.audit(r.Context(), auditEvent{Action: "hunt.signal.acknowledge", Actor: auth.CurrentUser(r.Context()).Username, Target: r.PathValue("id"),
+		Detail: map[string]any{"acknowledged": ack}})
 	w.WriteHeader(204)
 }
 

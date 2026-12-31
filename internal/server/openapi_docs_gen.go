@@ -561,7 +561,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "BackupRecord is a manifest plus what is true of the file on disk.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.BackupSettings": {
-		Doc: "BackupSettings is the schedule as the console edits it. PUT /api/backups/settings replaces all of it: enabled, include_package_files or include_evidence left out is false, and hour_utc left out is midnight.",
+		Doc: "BackupSettings is the schedule as the console edits it. PUT /api/backups/settings keeps what the body leaves out.",
 		Fields: map[string]string{
 			"IncludeEvidence": "IncludeEvidence adds collected forensic evidence. Turning it on needs threats.collect too.",
 		},
@@ -1322,7 +1322,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "deployJobsResponse is what GET /api/deploy/jobs answers.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.deployPackageMetadataRequest": {
-		Doc: "deployPackageMetadataRequest is the body of PUT /api/deploy/packages/{id}: a package's details, as opposed to what it installs or runs, which its revisions hold. Every field replaces the stored one as sent, so a field left out is cleared (enabled becomes false, group_ids empty); the console sends the whole package it loaded. Other package fields in the body (kind, version, commands, detect, …) are ignored.",
+		Doc: "deployPackageMetadataRequest is the body of PUT /api/deploy/packages/{id}: a package's details, as opposed to what it installs or runs, which its revisions hold. A field left out stays as it is, and an empty value clears it. Other package fields in the body (kind, version, commands, detect, …) are ignored.",
 		Fields: map[string]string{
 			"AllowRequests":           "AllowRequests lets an endpoint's user ask for the package when it is not offered to them. Never set for an action package.",
 			"Category":                "Category is the package's older free-text category. Self Service files packages by CategoryIDs instead.",
@@ -2590,7 +2590,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Days":          "Days is how long the person has, 1 to 60: the deadline is the first TimeOfDay at least this many days after Apple released the version, or after it was first on offer to that Mac here, whichever is later.",
 			"DetailsURL":    "DetailsURL is an https page the person can open to read why.",
-			"Enabled":       "Enabled puts the policy to work. Without it the policy is saved paused, and deadlines it set are withdrawn. A preview is always of a policy at work.",
+			"Enabled":       "Enabled puts the policy to work. A new policy without it is saved paused, an update without it changes nothing. Paused, the deadlines it set are withdrawn. A preview is always of a policy at work.",
 			"GroupIDs":      "GroupIDs are the computer groups, 1 to 50. There is no way to say \"every Mac\".",
 			"ID":            "ID, in a preview, is the policy this would change; absent for a new one. Saving takes it from the address.",
 			"MajorUpgrades": "MajorUpgrades also takes Macs to newer major versions of macOS. Without it a Mac stays on the major version it runs.",
@@ -2711,6 +2711,7 @@ var typeDocs = map[string]typeDoc{
 			"IntervalHours":    "IntervalHours repeats the survey; 0 runs it only when asked.",
 			"PacketsPerSecond": "PacketsPerSecond (1-200, default 20) caps every probe the endpoint sends; Concurrency (1-32, default 8) caps hosts probed at once.",
 			"Protocols":        "Protocols: snmp, ipp, modbus, bacnet, enip, profinet.",
+			"SNMP":             "SNMP left out of an update stays as it is, and null removes it with its secrets.",
 			"Subnets":          "Subnets are IPv4 CIDRs, each no larger than /22, and each a network every surveying endpoint is directly attached to unless AllowOffLink is set.",
 			"TimeoutMillis":    "TimeoutMillis (200-10000, default 1500) is one probe's wait for an answer; BudgetSeconds (10-3600, default 900) ends the whole run.",
 		},
@@ -2921,7 +2922,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "provisioningImageRequest is the body of POST and PUT /api/provisioning/images. Secrets are write-only: empty keeps the one stored, and the clear_ flags remove it.",
 		Fields: map[string]string{
 			"AnswerTemplate": "AnswerTemplate replaces the family's built-in answer file; empty uses the built-in one.",
-			"Assets":         "Assets are the boot files by role, each {\"url\": ...}; an uploaded file is kept by naming its {\"file_id\": ...}, and a role left out is removed.",
+			"Assets":         "Assets are the boot files by role, each {\"url\": ...}; an uploaded file is kept by naming its {\"file_id\": ...}. Assets left out stay as they are; given, they replace the stored ones, and a role they do not name is removed.",
 			"Family":         "ubuntu | debian | windows",
 		},
 	},
@@ -3502,9 +3503,9 @@ var typeDocs = map[string]typeDoc{
 		Doc: "saveAppCredConnectionResponse is what POST /api/certificates/apps/connections and PUT /api/certificates/apps/connections/{id} answer.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveApprovalPolicyRequest": {
-		Doc: "saveApprovalPolicyRequest is the body of POST /api/approval-policies and PUT /api/approval-policies/{id}. A PUT replaces the whole policy: a field it leaves out takes its empty value, and enabled left out switches the policy off. Send every field, as read from GET /api/approval-policies.",
+		Doc: "saveApprovalPolicyRequest is the body of POST /api/approval-policies and PUT /api/approval-policies/{id}. What a PUT leaves out stays as it is, and an empty value clears it.",
 		Fields: map[string]string{
-			"Enabled": "Enabled is true when a create leaves it out. On a PUT, left out is false.",
+			"Enabled": "Enabled is true when a create leaves it out.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveBackupSourceRequest": {
@@ -3538,9 +3539,9 @@ var typeDocs = map[string]typeDoc{
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveDashboardAlertRequest": {
-		Doc: "saveDashboardAlertRequest is the body of POST /api/dashboard-alerts and PUT /api/dashboard-alerts/{id}. A PUT replaces the whole alert: a field it leaves out takes its empty value, and enabled left out switches the alert off. Send every field, as read from GET /api/dashboard-alerts.",
+		Doc: "saveDashboardAlertRequest is the body of POST /api/dashboard-alerts and PUT /api/dashboard-alerts/{id}. What a PUT leaves out stays as it is, and an empty value clears it.",
 		Fields: map[string]string{
-			"Enabled": "Enabled is true when a create leaves it out. On a PUT, left out is false.",
+			"Enabled": "Enabled is true when a create leaves it out.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.saveDeploymentTemplateResponse": {
@@ -4243,7 +4244,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "updateRuleErrorResponse is what PUT /api/hunt/rules/{id} answers with status 400 when the source does not compile.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.updateRuleRequest": {
-		Doc: "updateRuleRequest is the body of PUT /api/hunt/rules/{id}. Every field is replaced; send them all, as read from GET /api/hunt/rules.",
+		Doc: "updateRuleRequest is the body of PUT /api/hunt/rules/{id}. A field left out stays as it is, and an empty value clears it.",
 		Fields: map[string]string{
 			"Source": "Source holds the rule, together with the rules it depends on and nothing else. Of several, the rule is the one with its present name, or else the last. Renaming the rule in its source renames the rule.",
 		},

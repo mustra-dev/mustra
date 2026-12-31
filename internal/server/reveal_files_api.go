@@ -343,7 +343,7 @@ func (s *Server) startRevealFile(ctx context.Context, who, agentID string, req r
 	}
 	switch {
 	case err != nil:
-		return fail(http.StatusGatewayTimeout, store.RevealFileNoAnswer, "the endpoint did not respond ("+err.Error()+"). If it did get the command, its report will follow")
+		return fail(http.StatusGatewayTimeout, store.RevealFileNoAnswer, "the endpoint did not respond ("+noReplyReason(err)+"). If it did get the command, its report will follow")
 	case !res.OK:
 		return fail(http.StatusBadGateway, store.RevealFileFailed, "the endpoint refused: "+res.Error)
 	}
