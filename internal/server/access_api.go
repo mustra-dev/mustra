@@ -273,14 +273,18 @@ func (s *Server) handleSaveActionGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Enabled = true
+	var kept []string
 	if i := slices.IndexFunc(stored, func(a store.ActionGroup) bool { return a.Module == in.Module }); i >= 0 {
-		in.Enabled = stored[i].Enabled
+		in.Enabled, kept = stored[i].Enabled, stored[i].GroupIDs
 		if in.GroupIDs == nil {
 			in.GroupIDs = stored[i].GroupIDs
 		}
 	}
 	if req.Enabled != nil {
 		in.Enabled = *req.Enabled
+	}
+	if !s.requireKnownGroups(w, r, in.GroupIDs, kept) {
+		return
 	}
 	in.UpdatedBy = auth.CurrentUser(r.Context()).Username
 	in, err = s.store.UpsertActionGroup(r.Context(), in)
@@ -360,6 +364,7 @@ func (s *Server) handleSaveApprovalPolicy(w http.ResponseWriter, r *http.Request
 		in.MinDevices = 0
 	}
 	u := auth.CurrentUser(r.Context())
+	var stored []string
 	if id := r.PathValue("id"); id != "" {
 		existing, err := s.store.GetApprovalPolicy(r.Context(), id)
 		if err != nil {
@@ -370,12 +375,16 @@ func (s *Server) handleSaveApprovalPolicy(w http.ResponseWriter, r *http.Request
 			http.Error(w, "no such policy", http.StatusNotFound)
 			return
 		}
-		in.ID, in.CreatedBy = existing.ID, existing.CreatedBy
+		in.ID, in.CreatedBy, stored = existing.ID, existing.CreatedBy, existing.GroupIDs
 	} else {
 		in.ID, in.CreatedBy = idgen.New("ap-"), u.Username
 		if req.Enabled == nil {
 			in.Enabled = true
 		}
+	}
+	// A policy on a group that does not exist covers nothing.
+	if !s.requireKnownGroups(w, r, in.GroupIDs, stored) {
+		return
 	}
 	if err := s.store.UpsertApprovalPolicy(r.Context(), in); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

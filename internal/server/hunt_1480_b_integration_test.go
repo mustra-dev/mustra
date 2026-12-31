@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
@@ -73,5 +74,40 @@ func TestRevealRuleSavedAgainAfterItsAuthorLeft(t *testing.T) {
 	}
 	if _, _, err := s.dispatchRevealRule(ctx, got, nil, false, false); err != nil {
 		t.Errorf("saved again under an active account: %v", err)
+	}
+}
+
+// A policy or a ceiling on a group that does not exist never applied, or
+// held a module to nothing, and nobody was told.
+func TestAccessRulesNeedGroupsThatExist(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	s, ctx := f.server(), context.Background()
+	name := idgen.New("policy-")
+	body := func(group string) string {
+		return `{"name":"` + name + `","module":"evidence","group_ids":["` + group + `"],"enabled":false}`
+	}
+	if rec := ask(s.handleSaveApprovalPolicy, f.author, "POST", "/api/approval-policies", body("cgrp-typo")); rec.Code != 400 || !strings.Contains(rec.Body.String(), "unknown group cgrp-typo") {
+		t.Errorf("a policy on an unknown group: %d %s", rec.Code, rec.Body)
+	}
+	if err := f.st.DeleteActionGroup(ctx, "evidence"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := ask(s.handleSaveActionGroup, f.author, "POST", "/api/action-groups", `{"module":"evidence","group_ids":["cgrp-typo"],"enabled":false}`); rec.Code != 400 || !strings.Contains(rec.Body.String(), "unknown group cgrp-typo") {
+		t.Errorf("a ceiling on an unknown group: %d %s", rec.Code, rec.Body)
+	}
+	g, err := f.st.UpsertComputerGroup(ctx, store.ComputerGroup{ID: idgen.New("cgrp-"), Name: idgen.New("g-"), Kind: "static", MatchMode: "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := ask(s.handleSaveApprovalPolicy, f.author, "POST", "/api/approval-policies", body(g.ID))
+	var pol store.ApprovalPolicy
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &pol) != nil {
+		t.Fatalf("a policy on a group that exists: %d %s", rec.Code, rec.Body)
+	}
+	t.Cleanup(func() { _ = f.st.DeleteApprovalPolicy(context.Background(), pol.ID) })
+	// Its group deleted since, a policy can still be renamed or turned off.
+	f.exec(`DELETE FROM computer_groups WHERE id = $1`, g.ID)
+	if rec := ask(s.handleSaveApprovalPolicy, f.author, "PUT", "/api/approval-policies/"+pol.ID, body(g.ID), "id", pol.ID); rec.Code != 200 {
+		t.Errorf("a policy that keeps its deleted group: %d %s", rec.Code, rec.Body)
 	}
 }
