@@ -246,7 +246,7 @@ ON CONFLICT (id) DO UPDATE SET
   require_explicit_targets = EXCLUDED.require_explicit_targets, enabled = EXCLUDED.enabled,
   command_timeout_seconds = EXCLUDED.command_timeout_seconds,
   expire_seconds = EXCLUDED.expire_seconds, parameters = EXCLUDED.parameters,
- self_service_revision=CASE WHEN EXCLUDED.self_service_revision='' THEN software_packages.self_service_revision ELSE EXCLUDED.self_service_revision END, self_service_follow_latest=EXCLUDED.self_service_follow_latest,
+ self_service_revision=EXCLUDED.self_service_revision, self_service_follow_latest=EXCLUDED.self_service_follow_latest,
   updated_by = CASE WHEN EXCLUDED.updated_by='' THEN software_packages.updated_by ELSE EXCLUDED.updated_by END,
   version_source = EXCLUDED.version_source,
   category_ids = CASE WHEN $26::text[] IS NULL THEN software_packages.category_ids ELSE EXCLUDED.category_ids END,
