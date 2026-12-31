@@ -57,9 +57,10 @@ func (a *Agent) loadPrompts(now, boot time.Time) (restarted *proto.EndUserNotifi
 		a.logger.Warn("could not read the stored messages for the user", "error", err)
 		return nil
 	}
-	expired := func(deadline *time.Time) bool { return deadline != nil && now.After(*deadline) }
-	if m := s.Notification; m != nil && !expired(m.Deadline) {
-		rebooted := boot.After(s.ShownAt)
+	// One whose deadline has passed is not shown, and comes back all the same:
+	// followPrompts reports it as not answered.
+	if m := s.Notification; m != nil {
+		rebooted := boot.After(s.ShownAt) && (m.Deadline == nil || !now.After(*m.Deadline))
 		switch {
 		case rebooted && m.Kind == proto.EUNKindRestart:
 			restarted = m
@@ -72,12 +73,61 @@ func (a *Agent) loadPrompts(now, boot time.Time) (restarted *proto.EndUserNotifi
 			a.notification.mu.Unlock()
 		}
 	}
-	if p := s.Survey; p != nil && !expired(p.Deadline) {
+	if p := s.Survey; p != nil {
 		a.survey.mu.Lock()
 		a.survey.prompt, a.survey.shownAt = p, s.SurveyShownAt
 		a.survey.mu.Unlock()
 	}
 	return restarted
+}
+
+// promptCheckEvery is how soon the end of a postponement or a deadline is seen.
+const promptCheckEvery = 30 * time.Second
+
+// followPrompts does what falls due while a message or a survey waits for the
+// person here.
+func (a *Agent) followPrompts(ctx context.Context) {
+	tick := time.NewTicker(promptCheckEvery)
+	defer tick.Stop()
+	for {
+		a.checkPrompts(ctx, time.Now())
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// checkPrompts reports what was not answered in time, and shows a message again
+// when its postponement has ended: the window alone would wait for somebody to
+// open it.
+func (a *Agent) checkPrompts(ctx context.Context, now time.Time) {
+	const why = "not answered before its deadline"
+	if m := a.notification.takeExpired(now); m != nil {
+		a.reportUnanswered(ctx, "end_user_notification", m.RunID, m.ActionID, why)
+		a.savePrompts()
+	}
+	if p := a.survey.takeExpired(now); p != nil {
+		a.reportUnanswered(ctx, "survey", p.RunID, p.ActionID, why)
+		a.savePrompts()
+	}
+	if m := a.notification.takeDue(now); m != nil {
+		a.savePrompts()
+		a.nativeToast(ctx, m)
+	}
+}
+
+// reportUnanswered closes a message or a survey that can no longer be answered.
+// OK, because nothing went wrong: a server from before 1.48.0, which does not
+// know the status, would otherwise announce a failed patch run.
+func (a *Agent) reportUnanswered(ctx context.Context, kind, runID, actionID, detail string) {
+	if actionID == "" {
+		return
+	}
+	a.reportActionResult(ctx, proto.AgentActionResult{
+		RunID: runID, ActionID: actionID, Kind: kind, OK: true, Status: proto.PromptExpired, Detail: detail,
+	})
 }
 
 func opensSoftwareUpdate(m *proto.EndUserNotification) bool {

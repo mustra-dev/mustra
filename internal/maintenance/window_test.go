@@ -110,3 +110,30 @@ func TestWindowInEffect(t *testing.T) {
 		}
 	}
 }
+
+// A start inside the hour that summer time skips. Go gives an hour that is
+// earlier than asked for in one half of the world, and later in the other.
+func TestWindowInTheSkippedHourDoesNotOpenEarly(t *testing.T) {
+	for _, tc := range []struct{ zone, start, day, opens string }{
+		{"America/New_York", "02:30", "2027-03-14", "2027-03-14T03:30:00-04:00"},
+		{"America/Santiago", "00:30", "2027-09-05", "2027-09-05T01:30:00-03:00"},
+		{"Europe/Berlin", "02:30", "2027-03-28", "2027-03-28T03:30:00+02:00"},
+		{"America/New_York", "03:00", "2027-03-14", "2027-03-14T03:00:00-04:00"},
+		{"America/New_York", "01:30", "2027-11-07", "2027-11-07T01:30:00-04:00"},
+	} {
+		w := Window{Timezone: tc.zone, Start: tc.start, DurationMinutes: 60}
+		opens, err := time.Parse(time.RFC3339, tc.opens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w.Open(opens.Add(-time.Minute)) {
+			t.Errorf("%s %s on %s is open before %s", tc.zone, tc.start, tc.day, tc.opens)
+		}
+		if !w.Open(opens) || !w.Open(opens.Add(59*time.Minute)) || w.Open(opens.Add(time.Hour)) {
+			t.Errorf("%s %s on %s is not open for the hour from %s", tc.zone, tc.start, tc.day, tc.opens)
+		}
+		if next, ok := w.NextOpen(opens.Add(-3 * time.Hour)); !ok || !next.Equal(opens) {
+			t.Errorf("%s %s on %s: next opening %s, want %s", tc.zone, tc.start, tc.day, next, tc.opens)
+		}
+	}
+}

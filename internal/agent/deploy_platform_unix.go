@@ -14,12 +14,10 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-
-	"github.com/shirou/gopsutil/v4/host"
 )
 
 func deployUser(wanted string) (string, error) {
-	sessions, e := host.Users()
+	sessions, e := loginSessions(context.Background())
 	if e != nil {
 		return "", e
 	}

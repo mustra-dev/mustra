@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/textproto"
@@ -827,8 +828,6 @@ func (s *Server) handleTestIntegration(w http.ResponseWriter, r *http.Request) {
 
 // --- Prometheus -------------------------------------------------------------
 
-// handleMetrics serves fleet metrics in the Prometheus text format to a
-// scraper holding a Prometheus integration's token (Authorization: Bearer).
 // prometheusTokenOK reports whether the request carries the token of an
 // enabled Prometheus integration: what /metrics and /metrics/endpoints ask.
 func (s *Server) prometheusTokenOK(r *http.Request) bool {
@@ -844,6 +843,8 @@ func (s *Server) prometheusTokenOK(r *http.Request) bool {
 	return false
 }
 
+// handleMetrics serves fleet metrics in the Prometheus text format to a
+// scraper holding a Prometheus integration's token (Authorization: Bearer).
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if !s.prometheusTokenOK(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -857,10 +858,20 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	gauge("mustra_build_info", "The running server build.")
 	fmt.Fprintf(&b, "mustra_build_info{version=\"%s\"} 1\n", label(version.Version))
 
+	// Endpoints that left the fleet keep what they last reported. Counted here,
+	// their pending patches and expired certificates would alert for ever.
+	gone, err := s.store.GoneAgents(ctx)
+	if err != nil {
+		http.Error(w, "the metrics could not be read", http.StatusInternalServerError)
+		return
+	}
 	agents, _ := s.store.ListAgents(ctx, s.staleAfter())
 	byOS := map[[2]string]int{}
 	versions := map[string]int{}
 	for _, a := range agents {
+		if gone[a.AgentID] {
+			continue
+		}
 		os := a.OS
 		if a.Platform == "haos" {
 			os = "haos"
@@ -880,6 +891,9 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if rows, err := s.store.ListSensorDataForSensor(ctx, "patches"); err == nil {
 		total, withPending := 0, 0
 		for _, row := range rows {
+			if gone[row.AgentID] {
+				continue
+			}
 			var list []json.RawMessage
 			_ = json.Unmarshal(row.Data, &list)
 			total += len(list)
@@ -896,7 +910,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		gauge("mustra_patch_jobs_open", "Endpoints with a patch job still running.")
 		fmt.Fprintf(&b, "mustra_patch_jobs_open %d\n", len(open))
 	}
-	if cov, err := s.store.SensorCoverage(ctx); err == nil {
+	if cov, err := s.store.SensorCoverage(ctx, slices.Collect(maps.Keys(gone))...); err == nil {
 		gauge("mustra_sensor_reporting", "Endpoints reporting each sensor.")
 		for _, c := range cov {
 			fmt.Fprintf(&b, "mustra_sensor_reporting{sensor=\"%s\"} %d\n", label(c.Sensor), c.Agents)
@@ -909,7 +923,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if mcs, err := s.store.ListManagedCerts(ctx); err == nil {
 		gauge("mustra_managed_certificate_expiry_timestamp_seconds", "When each managed certificate expires.")
 		for _, m := range mcs {
-			if m.ExpiresAt != nil {
+			if m.ExpiresAt != nil && !gone[m.AgentID] {
 				// The id keeps two certificates with the same name on one host
 				// apart; without it they are one series twice, and Prometheus
 				// rejects the scrape's second sample.
@@ -922,6 +936,9 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		gauge("mustra_backup_age_hours", "Hours since each Proxmox guest's newest backup (absent when it has none).")
 		states := map[string]int{"ok": 0, "overdue": 0, "never": 0, "not_covered": 0}
 		for _, g := range guests {
+			if gone[g.HostAgentID] {
+				continue
+			}
 			states[g.State]++
 			if g.AgeHours != nil {
 				fmt.Fprintf(&b, "mustra_backup_age_hours{guest=\"%s\",vmid=\"%d\",node=\"%s\",endpoint=\"%s\"} %.2f\n",
@@ -968,6 +985,9 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			}
 			count := map[string]int{}
 			for _, st := range states {
+				if gone[st.AgentID] {
+					continue
+				}
 				count[firstNonEmpty(st.State, "pending")]++
 			}
 			for _, k := range sortedKeys(count) {

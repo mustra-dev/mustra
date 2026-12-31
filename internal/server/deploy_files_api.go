@@ -136,13 +136,29 @@ func (s *Server) handleImportDeployFile(w http.ResponseWriter, r *http.Request) 
 	s.audit(r.Context(), auditEvent{Action: "deploy.file.import", Actor: auth.CurrentUser(r.Context()).Username, Target: pkg.ID, Severity: "notice", Detail: map[string]any{"file": id, "sha256": digest, "size": size}})
 	writeJSONResponse(w, record)
 }
+
+// deployGrantOpen says whether an endpoint may still download for a job. The
+// expiry bounds how long a job waits to start: one that is at work goes on past
+// it, and needs the files of its later steps. The endpoint stops by itself when
+// it expires before its first step.
+func deployGrantOpen(record *store.DeployJobRecord, now time.Time) bool {
+	if deploy.Terminal(record.Status) {
+		return false
+	}
+	switch record.Status {
+	case "queued", "held", "accepted":
+		return record.Job.ExpiresAt.IsZero() || !now.After(record.Job.ExpiresAt)
+	}
+	return true
+}
+
 func (s *Server) handleDeployFile(w http.ResponseWriter, r *http.Request) {
 	record, e := s.store.GetDeployJob(r.Context(), r.PathValue("job"))
 	if e != nil || record == nil {
 		http.NotFound(w, r)
 		return
 	}
-	if deploy.Terminal(record.Status) || !record.Job.ExpiresAt.IsZero() && time.Now().After(record.Job.ExpiresAt) {
+	if !deployGrantOpen(record, time.Now()) {
 		http.Error(w, "deployment download grant has ended", 403)
 		return
 	}
@@ -237,7 +253,7 @@ func (s *Server) handleDeployArtifact(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if deploy.Terminal(record.Status) || !record.Job.ExpiresAt.IsZero() && time.Now().After(record.Job.ExpiresAt) {
+	if !deployGrantOpen(record, time.Now()) {
 		http.Error(w, "deployment download grant has ended", 403)
 		return
 	}

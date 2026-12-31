@@ -1083,7 +1083,7 @@ const (
 	}`
 
 	// The notice of the body examples, as stored: a notice takes the
-	// default countdown and reminder interval and cannot be postponed.
+	// default countdown_minutes, which nothing acts on, and cannot be postponed.
 	eunNoticeFields = `"id": "eun-2d8f4b0a6c1e47e3a9b5d7f1c3e9a0b6",
 		"kind": "notice",
 		"name": "Patch window notice",
@@ -1092,7 +1092,7 @@ const (
 		"deadline_at": "2026-11-03T23:00:00Z",
 		"allow_postpone": false,
 		"countdown_minutes": 15,
-		"gentle_minutes": 60,
+		"gentle_minutes": 0,
 		"postpone_minutes": [],
 		"buttons": [{"label": "Got it", "action": "acknowledged", "primary": true}],
 		"created_at": "2026-10-20T09:05:18Z"`
@@ -4893,7 +4893,7 @@ var respExamples = map[string]string{
 				"body": "Updates were installed on your computer and need a restart to take effect.",
 				"allow_postpone": true,
 				"countdown_minutes": 15,
-				"gentle_minutes": 60,
+				"gentle_minutes": 0,
 				"postpone_minutes": [60, 240],
 				"buttons": [
 					{"label": "Restart now", "action": "restart_now", "primary": true},

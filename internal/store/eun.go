@@ -13,8 +13,7 @@ import (
 // distinct from what the operator watching the console is told.
 //
 // The two kinds are not cosmetic. A notice informs; a restart negotiates.
-// A restart has to offer a countdown, a deadline and a bounded set of
-// postponements, because the alternative — rebooting someone's machine
+// A restart has to offer a deadline and a bounded set of postponements, because the alternative — rebooting someone's machine
 // under them — is how a fleet-management tool teaches a company to
 // uninstall it.
 
@@ -33,10 +32,13 @@ type EUNMessage struct {
 	// notice about Tuesday's maintenance is noise on Wednesday.
 	DeadlineAt *time.Time `json:"deadline_at,omitempty"`
 
-	AllowPostpone    bool  `json:"allow_postpone"`
-	CountdownMinutes int   `json:"countdown_minutes"`
-	GentleMinutes    int   `json:"gentle_minutes"`
-	PostponeMinutes  []int `json:"postpone_minutes"`
+	AllowPostpone bool `json:"allow_postpone"`
+	// CountdownMinutes has no effect: an endpoint restarts when the person
+	// there chooses it, and not before.
+	CountdownMinutes int `json:"countdown_minutes"`
+	// GentleMinutes has no effect either.
+	GentleMinutes   int   `json:"gentle_minutes"`
+	PostponeMinutes []int `json:"postpone_minutes"`
 
 	// Buttons replaces the choices the Self Service window would otherwise
 	// render. Empty means the defaults for this kind, which is what every

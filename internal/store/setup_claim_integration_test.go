@@ -45,7 +45,7 @@ func TestSetupClaimHasExactlyOneWinner(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start // line them up so the writes genuinely overlap
-			won[i], errs[i] = st.ClaimSetting(ctx, "setup.completed", "true", "claimer")
+			_, won[i], errs[i] = st.ClaimDeployment(ctx, "setup.completed", nil, "claimer", "hash")
 		}(i)
 	}
 	close(start)
@@ -65,7 +65,7 @@ func TestSetupClaimHasExactlyOneWinner(t *testing.T) {
 	}
 
 	// And it stays claimed: a later attempt must not be able to take it.
-	if again, err := st.ClaimSetting(ctx, "setup.completed", "true", "later"); err != nil {
+	if _, again, err := st.ClaimDeployment(ctx, "setup.completed", nil, "later", "hash"); err != nil {
 		t.Fatal(err)
 	} else if again {
 		t.Fatal("a second claim succeeded after the deployment was already set up")
@@ -78,5 +78,14 @@ func TestSetupClaimHasExactlyOneWinner(t *testing.T) {
 	}
 	if got != "true" {
 		t.Fatalf("setup.completed = %q, want \"true\"", got)
+	}
+	if u, err := st.GetUserByUsername(ctx, "later"); err != nil || u != nil {
+		t.Fatalf("the second claim made an account: %v %v", u, err)
+	}
+	if _, err := st.pool.Exec(ctx, `DELETE FROM users WHERE username = 'claimer'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.pool.Exec(ctx, `DELETE FROM settings WHERE key = 'setup.completed'`); err != nil {
+		t.Fatal(err)
 	}
 }

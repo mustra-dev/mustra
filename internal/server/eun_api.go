@@ -111,6 +111,14 @@ func eunToProto(msg store.EUNMessage) proto.EndUserNotification {
 	}
 }
 
+// givenOr is the list a request names, which may be empty, or else the stored one.
+func givenOr[T any](given, stored []T) []T {
+	if given == nil {
+		return stored
+	}
+	return given
+}
+
 // listEUNResponse is what GET /api/eun answers.
 type listEUNResponse struct {
 	Messages []store.EUNMessage `json:"messages"`
@@ -130,10 +138,6 @@ func (s *Server) handleListEUN(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpsertEUN(w http.ResponseWriter, r *http.Request) {
 	var body store.EUNMessage
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, "invalid JSON body", http.StatusBadRequest)
-		return
-	}
 	// The path decides which record is written: a POST creates one under an
 	// ID minted here, whatever the body says, and a PUT updates the one it
 	// names and keeps its creator. A body ID once let a create rewrite an
@@ -148,8 +152,23 @@ func (s *Server) handleUpsertEUN(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no such notification", http.StatusNotFound)
 			return
 		}
+		// What an update leaves out stays: renaming a restart message turned
+		// it into a notice that nobody could postpone. The lists are not
+		// decoded into, which would keep parts of their old elements.
+		body = *old
+		body.PostponeMinutes, body.Buttons = nil, nil
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
+			return
+		}
+		body.PostponeMinutes = givenOr(body.PostponeMinutes, old.PostponeMinutes)
+		body.Buttons = givenOr(body.Buttons, old.Buttons)
 		body.ID, body.CreatedBy = id, old.CreatedBy
 	} else {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
+			return
+		}
 		body.ID = idgen.New("eun-")
 		body.CreatedBy = auth.CurrentUser(r.Context()).Username
 	}
@@ -172,9 +191,7 @@ func (s *Server) handleUpsertEUN(w http.ResponseWriter, r *http.Request) {
 	if body.CountdownMinutes <= 0 {
 		body.CountdownMinutes = 15
 	}
-	if body.GentleMinutes <= 0 {
-		body.GentleMinutes = 60
-	}
+	body.GentleMinutes = max(body.GentleMinutes, 0)
 	cleaned := make([]int, 0, len(body.PostponeMinutes))
 	for _, m := range body.PostponeMinutes {
 		if m > 0 {
@@ -232,6 +249,12 @@ func (s *Server) handleSendEUN(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg == nil {
 		http.Error(w, "no such message", http.StatusNotFound)
+		return
+	}
+	// Endpoints do not show a message past its deadline, so people would be
+	// told of one that is not there.
+	if msg.DeadlineAt != nil && !msg.DeadlineAt.After(time.Now()) {
+		http.Error(w, "this message's deadline has passed; set a later one to send it again", http.StatusConflict)
 		return
 	}
 	var req eunSendRequest

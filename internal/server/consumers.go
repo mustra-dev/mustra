@@ -371,6 +371,9 @@ func (s *Server) consumeActionResults(ctx context.Context) (jetstream.ConsumeCon
 		}
 		status := "failed"
 		switch {
+		case res.OK && res.Status == proto.PromptExpired && (res.Kind == "end_user_notification" || res.Kind == "survey"):
+			// Nobody answered in time, which is neither an answer nor a failure.
+			status = proto.PromptExpired
 		case res.OK && res.RebootRequired:
 			// Installed but not in effect: the endpoint has to restart
 			// before the patch counts, and the deployment says so.
@@ -423,7 +426,7 @@ func (s *Server) consumeActionResults(ctx context.Context) (jetstream.ConsumeCon
 		// opening, and then the one that mattered is missed too.
 		if status == "degraded" {
 			s.reportPatchHealthFailure(ctx, res.AgentID, "", res.RunID, status, res.Detail)
-		} else if status != "succeeded" && status != "pending_restart" {
+		} else if status != "succeeded" && status != "pending_restart" && status != proto.PromptExpired {
 			severity := "warning"
 			title := "Patch run failed on an endpoint"
 			if status == "timed_out" {

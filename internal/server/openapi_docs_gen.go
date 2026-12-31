@@ -4722,8 +4722,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/store.EUNMessage": {
 		Fields: map[string]string{
-			"Buttons":    "Buttons replaces the choices the Self Service window would otherwise render. Empty means the defaults for this kind, which is what every message saved before this column existed holds.",
-			"DeadlineAt": "DeadlineAt is when the message stops being worth showing at all. A notice about Tuesday's maintenance is noise on Wednesday.",
+			"Buttons":          "Buttons replaces the choices the Self Service window would otherwise render. Empty means the defaults for this kind, which is what every message saved before this column existed holds.",
+			"CountdownMinutes": "CountdownMinutes has no effect: an endpoint restarts when the person there chooses it, and not before.",
+			"DeadlineAt":       "DeadlineAt is when the message stops being worth showing at all. A notice about Tuesday's maintenance is noise on Wednesday.",
+			"GentleMinutes":    "GentleMinutes has no effect either.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.EmailTemplate": {

@@ -24,13 +24,21 @@ func verifyCachedFile(path, want string) bool {
 	return e == nil && strings.EqualFold(fmt.Sprintf("%x", h.Sum(nil)), want)
 }
 
-// dropPartDownloads removes what a restart of the agent in the middle of a
-// download left: up to 2 GB each, that nothing would ever use. Deployments run
-// one at a time, so none of them is being written.
-func dropPartDownloads(dir string) {
+// partDownload is where a file is downloaded to before it is checked, under a
+// name that finds it again after a restart of the agent.
+func partDownload(cache, sha string) string {
+	return filepath.Join(cache, ".download-"+strings.ToLower(sha))
+}
+
+// dropPartDownloads removes what is left of downloads that were cut off, except
+// keep: up to 2 GB each, that nothing would ever use. Deployments run one at a
+// time, so none of the others is being written.
+func dropPartDownloads(dir, keep string) {
 	left, _ := filepath.Glob(filepath.Join(dir, ".download-*"))
 	for _, f := range left {
-		_ = os.Remove(f)
+		if f != keep {
+			_ = os.Remove(f)
+		}
 	}
 }
 

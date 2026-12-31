@@ -52,7 +52,7 @@ $ErrorActionPreference = 'Stop'
 $xml = [Windows.Data.Xml.Dom.XmlDocument]::new()
 $xml.LoadXml([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:MUSTRA_TOAST_XML)))
 $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
-$toast.Tag = 'mustra'
+$toast.Tag = $env:MUSTRA_TOAST_TAG
 $toast.Group = 'mustra'
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:MUSTRA_TOAST_APPID).Show($toast)
 `
@@ -71,6 +71,7 @@ $toast.Group = 'mustra'
 	cmd.Env = append(os.Environ(),
 		"MUSTRA_TOAST_XML="+base64Std(doc),
 		"MUSTRA_TOAST_APPID="+appUserModelID,
+		"MUSTRA_TOAST_TAG="+n.tag,
 	)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr

@@ -308,10 +308,6 @@ func (s *Server) handleSurveyDetail(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpsertSurvey(w http.ResponseWriter, r *http.Request) {
 	var sv store.Survey
-	if err := json.NewDecoder(r.Body).Decode(&sv); err != nil {
-		http.Error(w, "invalid JSON body", http.StatusBadRequest)
-		return
-	}
 	// The path decides which record is written: a POST creates one under an
 	// ID minted here, whatever the body says, and a PUT updates the one it
 	// names. A body ID once let a create rewrite an existing survey,
@@ -327,6 +323,15 @@ func (s *Server) handleUpsertSurvey(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no such survey", http.StatusNotFound)
 			return
 		}
+		// What an update leaves out stays: a change of the title alone took
+		// away the anonymity that was chosen.
+		sv = *old
+		sv.Questions = nil // decoded into, it would keep parts of the old ones
+		if err := json.NewDecoder(r.Body).Decode(&sv); err != nil {
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
+			return
+		}
+		sv.Questions = givenOr(sv.Questions, old.Questions)
 		// Endpoints were asked under the promise the survey made when it
 		// was sent. Dropping anonymity afterwards would store later
 		// answers to an anonymous prompt with their endpoint and
@@ -345,6 +350,10 @@ func (s *Server) handleUpsertSurvey(w http.ResponseWriter, r *http.Request) {
 		}
 		sv.ID, was = id, old.Questions
 	} else {
+		if err := json.NewDecoder(r.Body).Decode(&sv); err != nil {
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
+			return
+		}
 		sv.ID = idgen.New("svy-")
 	}
 	sv.Name = strings.TrimSpace(sv.Name)

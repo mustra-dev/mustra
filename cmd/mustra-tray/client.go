@@ -48,10 +48,47 @@ type notification struct {
 	PostponeMinutes []int    `json:"postpone_minutes"`
 	Buttons         []button `json:"buttons"`
 	MinutesLeft     *int     `json:"minutes_left"`
+
+	// tag tells one toast from another: a new one takes the place of the one
+	// with the same tag, and a survey must not take away a restart prompt.
+	tag string
+}
+
+// toasts remembers what was shown last. Without it the poll would show the same
+// message every few seconds, which is how a notification becomes something
+// people turn off.
+type toasts struct{ message, survey string }
+
+// next is what to show now. What the agent no longer has is forgotten, so the
+// same message is shown again when a postponement ends.
+func (t *toasts) next(s *agentState) []*notification {
+	var out []*notification
+	if n := s.Notification; n == nil {
+		t.message = ""
+	} else if n.ID != t.message {
+		t.message = n.ID
+		n.tag = "mustra"
+		out = append(out, n)
+	}
+	if v := s.Survey; v == nil {
+		t.survey = ""
+	} else if v.ID != t.survey {
+		t.survey = v.ID
+		out = append(out, &notification{Kind: "notice", Title: v.Title, Body: "Open mustra Self Service to answer.",
+			Buttons: []button{{Label: "Answer", Action: actionOpen}}, tag: "mustra-survey"})
+	}
+	return out
+}
+
+// survey is what the toast says about one: it is answered in the window.
+type survey struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
 }
 
 type agentState struct {
 	Notification *notification `json:"notification"`
+	Survey       *survey       `json:"survey"`
 	AgentVersion string        `json:"agent_version"`
 	Hostname     string        `json:"hostname"`
 	Connected    bool          `json:"connected"`
@@ -181,16 +218,25 @@ func (n *notification) choices() []button {
 }
 
 func postponeLabel(m int) string {
-	if m >= 60 {
-		return fmt.Sprintf("Remind me in %dh", (m+30)/60)
+	switch {
+	case m < 60:
+		return fmt.Sprintf("Remind me in %dm", m)
+	case m%60 == 0:
+		return fmt.Sprintf("Remind me in %dh", m/60)
 	}
-	return fmt.Sprintf("Remind me in %dm", m)
+	return fmt.Sprintf("Remind me in %dh %dm", m/60, m%60)
 }
+
+// actionOpen is a button that answers nothing and shows the window.
+const actionOpen = "open"
 
 // activationURI is what a toast button carries. Windows activates the
 // registered handler for the scheme with this string, which is this same
 // executable -- see registerProtocol.
 func (b button) activationURI(id string) string {
+	if b.Action == actionOpen {
+		return protocolScheme + "://open"
+	}
 	q := url.Values{}
 	q.Set("action", b.Action)
 	if id != "" {

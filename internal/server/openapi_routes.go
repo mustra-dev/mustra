@@ -541,7 +541,7 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/eun":           {Body: store.EUNMessage{}, Resp: store.EUNMessage{}, Errors: []int{400, 500}},
 	"PUT /api/eun/{id}":       {Body: store.EUNMessage{}, Resp: store.EUNMessage{}, Errors: []int{400, 404, 500}},
 	"DELETE /api/eun/{id}":    {Status: 204, Errors: []int{500}},
-	"POST /api/eun/{id}/send": {Body: eunSendRequest{}, BodyOptional: true, Resp: sendEUNResponse{}, Errors: []int{400, 404, 500}},
+	"POST /api/eun/{id}/send": {Body: eunSendRequest{}, BodyOptional: true, Resp: sendEUNResponse{}, Errors: []int{400, 404, 409, 500}},
 
 	// file-events
 	"GET /api/file-events": {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, {Name: "limit", Type: "integer", Desc: "at most this many"}, {Name: "matched", Desc: "any value: only events that matched a rule"}}, Resp: listFileEventsResponse{}, Errors: []int{500}},

@@ -51,14 +51,7 @@ func scanUser(row pgx.Row) (*User, error) {
 	return &u, nil
 }
 
-// UpsertLocalAdmin creates or updates the break-glass local admin account.
-// Called on every server startup with whatever username/password-hash is
-// currently configured, so the backdoor account always matches the
-// operator's configuration — this is what makes it usable even when the
-// OIDC provider is unreachable, since it never depends on anything but
-// Postgres.
-func (s *Store) UpsertLocalAdmin(ctx context.Context, username, passwordHash string) (*User, error) {
-	const q = `
+const upsertLocalAdminSQL = `
 INSERT INTO users (id, username, display_name, password_hash, source, is_admin, active, updated_at)
 VALUES ($1, $2, $2, $3, 'local', true, true, now())
 ON CONFLICT (username) DO UPDATE SET
@@ -68,12 +61,59 @@ ON CONFLICT (username) DO UPDATE SET
     active = true,
     updated_at = now()
 RETURNING ` + userColumns
-	row := s.pool.QueryRow(ctx, q, "usr-"+username, username, passwordHash)
-	u, err := scanUser(row)
+
+// UpsertLocalAdmin creates or updates the break-glass local admin account.
+// Called on every server startup with whatever username/password-hash is
+// currently configured, so the backdoor account always matches the
+// operator's configuration — this is what makes it usable even when the
+// OIDC provider is unreachable, since it never depends on anything but
+// Postgres.
+func (s *Store) UpsertLocalAdmin(ctx context.Context, username, passwordHash string) (*User, error) {
+	return upsertLocalAdmin(ctx, s.pool, username, passwordHash)
+}
+
+func upsertLocalAdmin(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, username, passwordHash string) (*User, error) {
+	u, err := scanUser(db.QueryRow(ctx, upsertLocalAdminSQL, "usr-"+username, username, passwordHash))
 	if err != nil {
 		return nil, fmt.Errorf("upsert local admin: %w", err)
 	}
 	return u, nil
+}
+
+// ClaimDeployment makes username the first administrator, unless claimKey says
+// that the deployment has one: then it changes nothing and says false. The
+// claim and the account are one write. A claim without the account behind it
+// left a console that nobody could sign in to, or set up again.
+func (s *Store) ClaimDeployment(ctx context.Context, claimKey string, settings map[string]string, username, passwordHash string) (*User, bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("claim deployment: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	// A second claim at the same time waits here for the first one.
+	tag, err := tx.Exec(ctx, `INSERT INTO settings (key, value, updated_at, updated_by) VALUES ($1, 'true', now(), $2)
+ON CONFLICT (key) DO NOTHING`, claimKey, username)
+	if err != nil {
+		return nil, false, fmt.Errorf("claim deployment: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, false, nil
+	}
+	for key, value := range settings {
+		if _, err := tx.Exec(ctx, setSettingSQL, key, value, username); err != nil {
+			return nil, false, fmt.Errorf("claim deployment: %w", err)
+		}
+	}
+	u, err := upsertLocalAdmin(ctx, tx, username, passwordHash)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, false, fmt.Errorf("claim deployment: %w", err)
+	}
+	return u, true, nil
 }
 
 // GetUserByUsername looks up a user for local-form login. Returns

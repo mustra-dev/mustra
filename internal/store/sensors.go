@@ -236,8 +236,9 @@ type SensorCoverageRow struct {
 // SensorCoverage reports, per sensor, how much of the fleet is actually
 // reporting it and how fresh that is. A sensor can be perfectly documented
 // and still be silently broken on one platform — this is what makes that
-// visible instead of requiring someone to notice a number looks old.
-func (s *Store) SensorCoverage(ctx context.Context) ([]SensorCoverageRow, error) {
+// visible instead of requiring someone to notice a number looks old. The
+// endpoints in leaveOut are not counted.
+func (s *Store) SensorCoverage(ctx context.Context, leaveOut ...string) ([]SensorCoverageRow, error) {
 	const staleAfter = time.Hour
 	const q = `
 SELECT sensor,
@@ -246,6 +247,7 @@ SELECT sensor,
        min(collected_at)                               AS oldest,
        count(*) FILTER (WHERE collected_at < now() - $1::interval) AS stale
 FROM agent_sensor_data
+WHERE NOT agent_id = ANY($2)
 GROUP BY sensor
 UNION ALL
 -- The SBOM scan files its reports in its own tables and runs daily, so
@@ -253,9 +255,13 @@ UNION ALL
 SELECT 'sbom', count(*), max(scanned_at), min(scanned_at),
        count(*) FILTER (WHERE scanned_at < now() - interval '48 hours')
 FROM sbom_scans
+WHERE NOT agent_id = ANY($2)
 HAVING count(*) > 0
 ORDER BY sensor`
-	rows, err := s.pool.Query(ctx, q, staleAfter)
+	if leaveOut == nil {
+		leaveOut = []string{} // NULL would leave out every endpoint
+	}
+	rows, err := s.pool.Query(ctx, q, staleAfter, leaveOut)
 	if err != nil {
 		return nil, fmt.Errorf("sensor coverage: %w", err)
 	}
@@ -274,7 +280,7 @@ ORDER BY sensor`
 	}
 	rows.Close()
 	osRows, err := s.pool.Query(ctx, `SELECT d.sensor, CASE WHEN a.platform = 'haos' THEN 'haos' ELSE a.os END, count(*)
-FROM agent_sensor_data d JOIN agents a ON a.agent_id = d.agent_id GROUP BY 1, 2`)
+FROM agent_sensor_data d JOIN agents a ON a.agent_id = d.agent_id WHERE NOT a.agent_id = ANY($1) GROUP BY 1, 2`, leaveOut)
 	if err != nil {
 		return nil, fmt.Errorf("sensor coverage by os: %w", err)
 	}

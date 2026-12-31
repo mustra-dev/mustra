@@ -51,6 +51,29 @@ func (a *activeNotification) get() (*proto.EndUserNotification, time.Time) {
 	return a.msg, a.postponeUnti
 }
 
+// takeExpired removes and returns the message once its deadline has passed.
+func (a *activeNotification) takeExpired(now time.Time) *proto.EndUserNotification {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	m := a.msg
+	if m == nil || m.Deadline == nil || !now.After(*m.Deadline) {
+		return nil
+	}
+	a.msg = nil
+	return m
+}
+
+// takeDue returns the message once, when a postponement of it has ended.
+func (a *activeNotification) takeDue(now time.Time) *proto.EndUserNotification {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.msg == nil || a.postponeUnti.IsZero() || now.Before(a.postponeUnti) {
+		return nil
+	}
+	a.postponeUnti = time.Time{}
+	return a.msg
+}
+
 func (a *activeNotification) clear() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -60,7 +83,8 @@ func (a *activeNotification) clear() {
 func (a *activeNotification) postpone(d time.Duration) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.postponeUnti = time.Now().Add(d)
+	// By the clock on the wall: the other one stands still while a laptop sleeps.
+	a.postponeUnti = time.Now().Round(0).Add(d)
 }
 
 // visible reports whether the message should be shown right now: it exists,
@@ -87,8 +111,12 @@ func (a *activeNotification) visible() *proto.EndUserNotification {
 // conflating them would hold the command channel open for however long
 // somebody takes to look at their screen.
 func (a *Agent) showNotification(ctx context.Context, m *proto.EndUserNotification) {
+	old, _ := a.notification.get()
 	a.notification.set(m)
 	a.savePrompts()
+	if old != nil && old.ActionID != m.ActionID {
+		a.reportUnanswered(ctx, "end_user_notification", old.RunID, old.ActionID, "not answered: a newer message took its place")
+	}
 	go a.nativeToast(context.WithoutCancel(ctx), m)
 	a.logger.Info("end-user notification shown", "kind", m.Kind, "title", m.Title, "run_id", m.RunID)
 }
@@ -121,7 +149,11 @@ func (a *Agent) nativeToast(ctx context.Context, m *proto.EndUserNotification) {
 		return
 	}
 
-	argv := toastCommand(runtime.GOOS, m.Title, m.Body, text)
+	user := ""
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" { // those find the desktop themselves
+		user = interactiveUser()
+	}
+	argv := toastCommand(runtime.GOOS, user, m.Title, m.Body, text)
 	cmd := exec.CommandContext(tctx, argv[0], argv[1:]...)
 	if err := cmd.Run(); err != nil {
 		a.logger.Debug("native toast unavailable, the Self Service window still has the message",
@@ -132,8 +164,9 @@ func (a *Agent) nativeToast(ctx context.Context, m *proto.EndUserNotification) {
 // toastCommand is the command that draws a notification. The shell gets the
 // text as arguments, never inside its script: this runs as root, the text can
 // carry the name of a file any local user chose, and quoting for Go leaves
-// $(...) and backticks live in a shell.
-func toastCommand(goos, title, body, text string) []string {
+// $(...) and backticks live in a shell. user is who sits at a Linux desktop,
+// empty when that is not known.
+func toastCommand(goos, user, title, body, text string) []string {
 	switch goos {
 	case "windows":
 		// msg.exe is the one route that works from a service across session
@@ -151,9 +184,9 @@ func toastCommand(goos, title, body, text string) []string {
 		// notify-send needs the logged-in user's bus. Best effort by
 		// definition: a headless Linux host has nobody to notify anyway.
 		return []string{"/bin/sh", "-c",
-			`u=$(who 2>/dev/null | awk 'NR==1{print $1}'); [ -n "$u" ] && ` +
+			`u=$3; [ -n "$u" ] || u=$(who 2>/dev/null | awk 'NR==1{print $1}'); [ -n "$u" ] && ` +
 				`uid=$(id -u "$u") && DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus ` +
-				`sudo -u "$u" notify-send -- "$1" "$2"`, "mustra-toast", title, body}
+				`sudo -u "$u" notify-send -- "$1" "$2"`, "mustra-toast", title, body, user}
 	}
 }
 
