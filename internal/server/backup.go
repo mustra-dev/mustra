@@ -44,6 +44,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
@@ -405,7 +406,7 @@ func (s *Server) listBackups() ([]BackupRecord, error) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".tar.gz") {
 			continue
 		}
-		rec, err := readBackupRecord(filepath.Join(backupDir(), e.Name()))
+		rec, err := listedBackup(filepath.Join(backupDir(), e.Name()))
 		if err != nil {
 			s.logger.Warn("skipping an unreadable backup", "file", e.Name(), "error", err)
 			continue
@@ -414,6 +415,40 @@ func (s *Server) listBackups() ([]BackupRecord, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	return out, nil
+}
+
+// listedBackups remembers what listBackups read of each archive. The manifest
+// is behind the database dump, so reading it unpacks the archive that far,
+// and the list is asked for by the page, the schedule and the pruning.
+var listedBackups sync.Map // path -> listedArchive
+
+type listedArchive struct {
+	size    int64
+	written time.Time
+	rec     *BackupRecord
+	err     error
+}
+
+// listedBackup is readBackupRecord, reading an archive again only when its
+// size or time has changed. A restore never uses it: it checks the file.
+func listedBackup(path string) (*BackupRecord, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		listedBackups.Delete(path)
+		return nil, err
+	}
+	if v, ok := listedBackups.Load(path); ok {
+		if a := v.(listedArchive); a.size == fi.Size() && a.written.Equal(fi.ModTime()) {
+			return a.rec, a.err
+		}
+	}
+	rec, err := readBackupRecord(path)
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return nil, err // the disk, not the archive: it may read next time
+	}
+	listedBackups.Store(path, listedArchive{size: fi.Size(), written: fi.ModTime(), rec: rec, err: err})
+	return rec, err
 }
 
 func readBackupRecord(path string) (*BackupRecord, error) {
