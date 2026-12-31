@@ -642,9 +642,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		report("installing", "restarting services that still run a replaced binary", res.Attempts)
 		buf.WriteString(restartStaleServices(ctx).summary())
 		res.Output = buf.String()
-		if _, statErr := os.Stat("/var/run/reboot-required"); statErr == nil {
-			res.RebootRequired = true
-		}
+		res.RebootRequired = aptRebootRequired(res.Output)
 		return res, err
 	}
 	if apkPresent() {
@@ -725,6 +723,24 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 	res.Output = buf.String()
 	res.RebootRequired = dnfRebootRequired(ctx, mgr)
 	return res, err
+}
+
+// rebootRequiredFile is where Debian's packages ask for a restart.
+var rebootRequiredFile = "/var/run/reboot-required"
+
+// aptKernelSetUp is dpkg finishing the installation of a kernel, by the names
+// of Debian and Ubuntu, Proxmox and Raspberry Pi OS. linux-image-amd64 and the
+// like only point to one.
+var aptKernelSetUp = regexp.MustCompile(`(?m)^Setting up (?:linux-image-(?:unsigned-|rpi-)?[0-9]|(?:proxmox|pve)-kernel-[0-9]|raspberrypi-kernel[ :])`)
+
+// aptRebootRequired goes by the file, and by the kernels this run set up: the
+// file is written by update-notifier or unattended-upgrades, and Proxmox and a
+// minimal Debian have neither.
+func aptRebootRequired(output string) bool {
+	if _, err := os.Stat(rebootRequiredFile); err == nil {
+		return true
+	}
+	return aptKernelSetUp.MatchString(output)
 }
 
 // dnfRebootRequired asks whether something was updated that only a restart
