@@ -182,7 +182,7 @@ func (s *Server) authorizeEndpointAction(w http.ResponseWriter, r *http.Request,
 		if a.Approval != nil {
 			handler, body = a.Approval.Handler, a.Approval.Body
 		}
-		if s.requireApproval(w, r, a.Module, handler, firstNonEmptyString(a.Summary, r.Method+" "+r.URL.Path), targets, body) {
+		if s.requireApproval(w, r, a.Module, handler, firstNonEmptyString(a.Summary, r.Method+" "+r.URL.RequestURI()), targets, body) {
 			return nil, false
 		}
 	}
@@ -279,7 +279,7 @@ func (g *actionGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.Module = g.spec.Module
 	}
 	if a.Summary == "" {
-		a.Summary = g.key
+		a.Summary = routeSummary(g.key, r)
 	}
 	if a.Approval == nil && !a.ApprovalByCaller {
 		raw := json.RawMessage(body)
@@ -448,7 +448,7 @@ func pathAgent(param string) func(*Server, *http.Request, []byte) (endpointActio
 		if id == "" {
 			return endpointAction{}, httpError{http.StatusBadRequest, "an endpoint id is required"}
 		}
-		return endpointAction{Explicit: []string{id}, Summary: r.Method + " " + r.URL.Path}, nil
+		return endpointAction{Explicit: []string{id}, Summary: r.Method + " " + r.URL.RequestURI()}, nil
 	}
 }
 
