@@ -29,7 +29,11 @@ import (
 // "daily": scan every online endpoint with its benchmark once a day.
 const settingComplianceAutoScan = "compliance.auto_scan"
 
-var benchmarkName = regexp.MustCompile(`(?i)\b(Debian|Ubuntu|Windows Server|Windows|macOS|Rocky|AlmaLinux|Red Hat Enterprise Linux|RHEL|Fedora)(?:\s+(?:GNU/)?Linux|\s+OS)?\s+(\d+(?:\.\d+)?)`)
+var benchmarkName = regexp.MustCompile(`(?i)\b(Debian|Ubuntu|Windows Server|Windows|macOS|Rocky|AlmaLinux|Red Hat Enterprise Linux|RHEL|CentOS|Oracle|Amazon|SUSE Linux Enterprise|Fedora)(?:\s+(?:GNU/)?Linux|\s+OS)?\s+(\d+(?:\.\d+)?)`)
+
+// benchmarkFile is the name of a published policy's file, which the import
+// takes for the policy's name when none is given: "cis_ubuntu22-04".
+var benchmarkFile = regexp.MustCompile(`(?i)^cis_(debian|ubuntu|win|rhel|centos|sles|rocky|alma|oracle|amazon|apple_macos)(?:_linux)?_?(\d+)(?:[-.](\d+))?`)
 
 func normalizeFamily(f string) string {
 	switch f = strings.ToLower(f); f {
@@ -37,6 +41,12 @@ func normalizeFamily(f string) string {
 		return "rhel"
 	case "almalinux":
 		return "alma"
+	case "suse linux enterprise", "sles":
+		return "suse"
+	case "win":
+		return "windows"
+	case "apple_macos":
+		return "macos"
 	}
 	return f
 }
@@ -45,12 +55,23 @@ func normalizeFamily(f string) string {
 // its name ("CIS Debian 13", or as CIS titles them "CIS Debian Linux 13
 // Benchmark", "CIS AlmaLinux OS 9 Benchmark").
 func policyBenchmark(name string) (family string, version float64, ok bool) {
+	number := ""
 	m := benchmarkName.FindStringSubmatch(name)
-	if m == nil {
+	if m != nil {
+		number = m[2]
+	} else if m = benchmarkFile.FindStringSubmatch(name); m != nil {
+		if number = m[2]; m[3] != "" {
+			number += "." + m[3]
+		}
+	} else {
 		return "", 0, false
 	}
-	v, err := strconv.ParseFloat(m[2], 64)
-	return normalizeFamily(m[1]), v, err == nil
+	v, err := strconv.ParseFloat(number, 64)
+	family = normalizeFamily(m[1])
+	if family == "windows" && v >= 2000 {
+		family = "windows server" // cis_win2022
+	}
+	return family, v, err == nil
 }
 
 // agentBenchmark says which benchmark family and version fit an endpoint.
@@ -71,8 +92,12 @@ func agentBenchmark(a store.AgentRecord) (family string, version float64) {
 			return "debian", num(a.PlatformVersion, true)
 		case "ubuntu":
 			return "ubuntu", num(a.PlatformVersion, false)
-		case "rhel", "centos", "rocky", "almalinux", "fedora":
-			family := map[string]string{"rhel": "rhel", "centos": "rhel", "rocky": "rocky", "almalinux": "alma", "fedora": "fedora"}[p]
+		}
+		// The agent says "redhat"; "rhel" is what the system calls itself.
+		family := map[string]string{"redhat": "rhel", "rhel": "rhel", "centos": "centos", "rocky": "rocky", "almalinux": "alma",
+			"fedora": "fedora", "oracle": "oracle", "ol": "oracle", "amazon": "amazon", "amzn": "amazon",
+			"suse": "suse", "sles": "suse", "sles_sap": "suse", "sled": "suse"}[p]
+		if family != "" {
 			return family, num(a.PlatformVersion, true)
 		}
 	case "windows":
@@ -105,6 +130,12 @@ func pickBenchmark(a store.AgentRecord, policies []store.CompliancePolicy) (stor
 		if f, v, ok := policyBenchmark(p.Name); ok && f == family {
 			cands = append(cands, cand{p, v})
 		}
+	}
+	if len(cands) == 0 && family == "centos" {
+		// Built from the same sources, and the one there is a current
+		// benchmark for.
+		a.Platform = "redhat"
+		return pickBenchmark(a, policies)
 	}
 	if len(cands) == 0 {
 		return store.CompliancePolicy{}, false, false
