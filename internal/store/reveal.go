@@ -144,9 +144,26 @@ func (s *Store) UpsertRevealRule(ctx context.Context, r RevealRule) error {
 	return nil
 }
 
+// DeleteRevealRule also takes the rule out of the rule sets.
 func (s *Store) DeleteRevealRule(ctx context.Context, id string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM reveal_rules WHERE id = $1`, id)
-	return err
+	return s.deleteReferenced(ctx, id, `DELETE FROM reveal_rules WHERE id = $1`,
+		`UPDATE reveal_rule_sets SET rule_ids = array_remove(rule_ids, $1) WHERE $1 = ANY(rule_ids)`)
+}
+
+// deleteReferenced deletes a record and what names it elsewhere, in one
+// transaction. schema.sql does the same for what older servers left behind.
+func (s *Store) deleteReferenced(ctx context.Context, id string, queries ...string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	for _, q := range queries {
+		if _, err := tx.Exec(ctx, q, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 // RevealScan is one endpoint's latest run of one rule.

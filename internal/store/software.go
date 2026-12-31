@@ -267,8 +267,11 @@ RETURNING ` + softwareColumns
 	return out, nil
 }
 
+// DeleteSoftwarePackage also unlinks the package from tracked products. A
+// schedule or template for it stays, and says that the package is gone.
 func (s *Store) DeleteSoftwarePackage(ctx context.Context, id string) error {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM software_packages WHERE id = $1`, id); err != nil {
+	if err := s.deleteReferenced(ctx, id, `DELETE FROM software_packages WHERE id = $1`,
+		`UPDATE tracked_products SET package_id = '' WHERE package_id = $1`); err != nil {
 		return fmt.Errorf("delete software package: %w", err)
 	}
 	return nil

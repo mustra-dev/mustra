@@ -260,12 +260,12 @@ func (s *Server) revealRuleAuthor(ctx context.Context, author string) (string, e
 }
 
 func (s *Server) handleDeleteRevealRule(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if err := s.store.DeleteRevealRule(r.Context(), id); err != nil {
+	name := nameBefore(r, s.store.GetRevealRule, func(x *store.RevealRule) string { return x.Name })
+	if err := s.store.DeleteRevealRule(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	s.audit(r.Context(), auditEvent{Action: "reveal.rule_delete", Actor: auth.CurrentUser(r.Context()).Username, Target: id, Severity: "notice"})
+	s.auditDeleted(r, "reveal.rule_delete", name)
 	w.WriteHeader(204)
 }
 
