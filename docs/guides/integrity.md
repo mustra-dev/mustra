@@ -20,7 +20,7 @@ Know when important files, folders and Windows registry keys change, on which en
 
 - **Changes** lists every change with the endpoint, the path, what happened (created, modified, deleted, permissions changed) and when. It shows the newest 500 that match the boxes and the search above it, and says how many more there are; the search looks through the whole history. The filters under the column headings search only the changes listed.
 - **Unexpected change by endpoint, last 7 days** shows where unexplained changes cluster.
-- **Live events** streams changes as they arrive.
+- **Live events** streams changes as they arrive. For a watched file it shows that file only; an agent older than 1.41.0 shows every file in the same folder.
 
 An endpoint hashes at most 3,000 files in the folders it watches, the built-in ones first. If there are more, a note above the changes names the endpoint, how many files are left out and in which folder the list ends; changes to those files are not found. Watch fewer or smaller folders on it, or name the files that matter one by one, as those are always hashed. This needs agent 1.33.0. An older agent does not say that its list is cut short, so the note only says that it is full, and a file that a new one pushes off the end is still reported as removed.
 
