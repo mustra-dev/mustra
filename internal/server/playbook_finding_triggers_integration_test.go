@@ -451,6 +451,12 @@ func TestFindingTriggerApprovals(t *testing.T) {
 	if err := f.s.checkFindingPause(f.ctx, *pause, f.approver.Username, true); !errors.As(err, &he) || he.code != http.StatusConflict {
 		t.Errorf("approved for an inactive author: %v", err)
 	}
+	// Nor by an author through an API token, whose name is not theirs.
+	viaToken := auth.WithToken(auth.WithUser(f.ctx, &store.User{ID: auth.APITokenUserID, Username: "token:ci", Active: true}),
+		[]string{auth.PermApprovalsDecide}, &auth.TokenInfo{ID: "tok-1", Name: "ci", CreatorID: f.author.ID})
+	if err := f.s.checkFindingPause(viaToken, *pause, "token:ci", false); !errors.As(err, &he) || he.code != http.StatusForbidden {
+		t.Errorf("an author decided it with a token: %v", err)
+	}
 	if err := f.s.checkFindingPause(f.ctx, *pause, f.approver.Username, false); err != nil {
 		t.Errorf("a rejection was refused: %v", err)
 	}

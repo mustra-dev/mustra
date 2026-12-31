@@ -256,6 +256,9 @@ func (s *Server) findingAuthority(ctx context.Context, authors []string, steps [
 				return fmt.Errorf("it acts as %q, who does not have the %s permission", who, p)
 			}
 		}
+		if err := s.playbookContent(pctx, steps); err != nil {
+			return fmt.Errorf("it acts as %q: %w", who, err)
+		}
 		for _, m := range modules {
 			kept, _, err := s.narrowTargets(pctx, m, []string{agentID})
 			if err != nil {
@@ -295,7 +298,18 @@ func (s *Server) checkFindingPause(ctx context.Context, pause store.PlaybookPaus
 	if !found {
 		return httpError{http.StatusConflict, "it is not recorded whose trigger started this run, so it cannot be decided"}
 	}
-	if slices.Contains(authors, who) {
+	own := slices.Contains(authors, who)
+	if principal, _, ok := accessPrincipal(ctx); ok && !own {
+		// The person behind an API token, whose name is not the token's.
+		for _, name := range authors {
+			u, err := s.store.GetUserByUsername(ctx, name)
+			if err != nil {
+				return err
+			}
+			own = own || u != nil && u.ID == principal
+		}
+	}
+	if own {
 		return httpError{http.StatusForbidden, "this run acts as you (you saved its trigger or its playbook), so somebody else has to decide it"}
 	}
 	if !approve {

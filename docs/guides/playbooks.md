@@ -52,7 +52,7 @@ Choose **Run now** on the playbook. **Runs** shows each run; **Open** one to see
 - **Something posts to a URL**: another system calls the trigger's webhook URL. The URL contains its own secret; treat it like a password, or
 - **A detection finding on an endpoint**: a signal, indicator, YARA rule or Sigma rule matched. The playbook runs on that endpoint only (below).
 
-A schedule or a trigger runs as the people who set it up: whoever last saved the playbook and, for a trigger, whoever saved the trigger. Each run reaches only the endpoints within all of their management rights and the playbooks action group, as they stand when it starts. If one of them has been deleted or deactivated, the run does not start, the audit log records why, and you get a notification. Saving a schedule or a trigger is refused when the playbook targets endpoints outside your management rights.
+A schedule or a trigger runs as the people who set it up: whoever last saved the playbook and, for a trigger, whoever saved the trigger. Each run reaches only the endpoints within all of their management rights and the playbooks action group, as they stand when it starts. If one of them has been deleted or deactivated, the run does not start, the audit log records why, and you get a notification. The same goes when a package it installs is outside the content sets of one of them. Saving a schedule or a trigger is refused when the playbook targets endpoints outside your management rights.
 
 ### Run a playbook on the endpoint a finding is about
 

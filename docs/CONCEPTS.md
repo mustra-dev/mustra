@@ -909,7 +909,9 @@ Debian box" — is narrowed instead, and says how many it dropped.
 which endpoints Deploy, Patches, Playbooks, Direct Connect, Enforce or
 Reveal may act on at all. An administrator is subject to it too. That is
 the point: it is how a domain controller stays out of a module's reach
-regardless of who is signed in.
+regardless of who is signed in, and of whether anybody is: scheduled
+Enforce passes, automatic patching from threat briefings, Self Service
+installs and the steps of a playbook keep to it too.
 
 **Content sets** are named collections of packages, dashboards and saved
 queries, attached to roles. A role holding no content set may use

@@ -438,6 +438,12 @@ func (s *Server) selfServiceInstall(ctx context.Context, agentID string, req pro
 	if !item.Entitled {
 		return proto.SelfServiceReply{Error: "this device isn't entitled to install " + item.Name}
 	}
+	// An offer does not lift the ceiling on Deploy, which binds everybody.
+	if why, err := s.outsideActionGroup(ctx, "deploy", agentID); err != nil {
+		return proto.SelfServiceReply{Error: err.Error()}
+	} else if why != "" {
+		return proto.SelfServiceReply{Error: "installing software is not allowed on this device; ask your administrator"}
+	}
 	// A 1.2.0 agent in this mode asks, and stores the job it is given.
 	if s.agentRefusesCode(ctx, agentID) {
 		return proto.SelfServiceReply{Error: proto.NoRemoteCodeRefusal}

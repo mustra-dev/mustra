@@ -1162,6 +1162,9 @@ CREATE TABLE IF NOT EXISTS playbook_runs (
     started_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     finished_at  TIMESTAMPTZ
 );
+-- The account behind triggered_by, which names the token when an API token
+-- started the run: nobody approves their own run through one.
+ALTER TABLE playbook_runs ADD COLUMN IF NOT EXISTS requester_id TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_playbook_runs_started ON playbook_runs (started_at DESC);
 
 -- One step's outcome on one endpoint.
