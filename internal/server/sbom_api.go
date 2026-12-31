@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -383,18 +384,21 @@ func (s *Server) sbomSummary(ctx context.Context, targets []string) (sbomFleetSu
 	if err != nil {
 		return sum, err
 	}
-	in := func(id string) bool { return targets == nil || slices.Contains(targets, id) }
+	// A retired endpoint keeps its last scan, and is not part of the fleet
+	// whose coverage this is.
+	managed := map[string]bool{}
 	for _, a := range agents {
-		if in(a.AgentID) {
-			sum.Endpoints++
+		if a.Managed && (targets == nil || slices.Contains(targets, a.AgentID)) {
+			managed[a.AgentID] = true
 		}
 	}
+	sum.Endpoints = len(managed)
 	scans, err := s.store.ListSBOMScans(ctx)
 	if err != nil {
 		return sum, err
 	}
 	for _, sc := range scans {
-		if !in(sc.AgentID) {
+		if !managed[sc.AgentID] {
 			continue
 		}
 		sum.EndpointsScanned++
@@ -406,7 +410,7 @@ func (s *Server) sbomSummary(ctx context.Context, targets []string) (sbomFleetSu
 			sum.LastScanAt = &t
 		}
 	}
-	counts, err := s.store.SBOMEcosystemCounts(ctx, targets)
+	counts, err := s.store.SBOMEcosystemCounts(ctx, slices.AppendSeq([]string{}, maps.Keys(managed)))
 	if err != nil {
 		return sum, err
 	}
@@ -415,27 +419,18 @@ func (s *Server) sbomSummary(ctx context.Context, targets []string) (sbomFleetSu
 		sum.Identities += c.Identities
 		sum.Places += c.Places
 	}
-	vulnerable, err := s.store.SBOMVulnerableComponents(ctx)
+	perAgent, err := s.store.SBOMVulnCounts(ctx, "")
 	if err != nil {
 		return sum, err
 	}
-	if targets == nil {
-		sum.Vulnerable = len(vulnerable)
-	} else {
-		// In a group, only what its own endpoints carry.
-		perAgent, err := s.store.SBOMVulnCounts(ctx, "")
-		if err != nil {
-			return sum, err
+	vulnerable := map[string]bool{}
+	for key := range perAgent {
+		agent, rest, _ := strings.Cut(key, "\x00")
+		if managed[agent] {
+			vulnerable[rest] = true
 		}
-		seen := map[string]bool{}
-		for key := range perAgent {
-			agent, rest, _ := strings.Cut(key, "\x00")
-			if slices.Contains(targets, agent) {
-				seen[rest] = true
-			}
-		}
-		sum.Vulnerable = len(seen)
 	}
+	sum.Vulnerable = len(vulnerable)
 	return sum, nil
 }
 

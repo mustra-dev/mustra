@@ -1,9 +1,13 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
@@ -24,6 +28,40 @@ import (
 
 // minLocalPasswordLen is the shortest password a local account may have.
 const minLocalPasswordLen = 12
+
+// maxPasswordLen is what bcrypt takes, in bytes.
+const maxPasswordLen = 72
+
+func passwordTooLong(what string) string {
+	return fmt.Sprintf("%s can be at most %d bytes, which is %d plain letters and digits", what, maxPasswordLen, maxPasswordLen)
+}
+
+// refuseTaken answers 409 when a name is in use. It is asked before the
+// audit row is written, which would otherwise record something never made.
+func refuseTaken(w http.ResponseWriter, taken bool, err error, what, name string) bool {
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return true
+	}
+	if taken {
+		http.Error(w, fmt.Sprintf("there is already a %s called %q", what, name), http.StatusConflict)
+	}
+	return taken
+}
+
+// saveNamedError is for the same name taken in between.
+func saveNamedError(w http.ResponseWriter, err error, what, name string) {
+	if errors.Is(err, store.ErrNameTaken) {
+		refuseTaken(w, true, nil, what, name)
+		return
+	}
+	http.Error(w, err.Error(), http.StatusInternalServerError)
+}
+
+func (s *Server) roleNameTaken(ctx context.Context, name, except string) (bool, error) {
+	roles, err := s.store.ListRoles(ctx)
+	return slices.ContainsFunc(roles, func(r store.Role) bool { return r.Name == name && r.ID != except }), err
+}
 
 type adminUserView struct {
 	ID          string    `json:"id"`
@@ -104,12 +142,22 @@ func (s *Server) handleCreateLocalUser(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	// Spaces around a name are invisible, and nobody types them at sign-in.
+	req.Username = strings.TrimSpace(req.Username)
 	if req.Username == "" || req.Password == "" {
 		http.Error(w, "username and password are required", http.StatusBadRequest)
 		return
 	}
 	if len(req.Password) < minLocalPasswordLen {
 		http.Error(w, fmt.Sprintf("a local password must be at least %d characters", minLocalPasswordLen), http.StatusBadRequest)
+		return
+	}
+	if len(req.Password) > maxPasswordLen {
+		http.Error(w, passwordTooLong("a local password"), http.StatusBadRequest)
+		return
+	}
+	existing, err := s.store.GetUserByUsername(r.Context(), req.Username)
+	if refuseTaken(w, existing != nil, err, "user", req.Username) {
 		return
 	}
 	if !s.auditIdentity(w, r, "users.create", req.Username, map[string]any{"source": "local"}) {
@@ -126,7 +174,7 @@ func (s *Server) handleCreateLocalUser(w http.ResponseWriter, r *http.Request) {
 	}
 	user, err := s.store.CreateLocalUser(r.Context(), idgen.New("usr-"), req.Username, hash, displayName)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		saveNamedError(w, err, "user", req.Username)
 		return
 	}
 	v, err := s.buildAdminUserView(r, *user)
@@ -326,11 +374,11 @@ func (s *Server) handleRemoveUserRole(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, perr.Error(), http.StatusForbidden)
 		return
 	}
-	name := r.PathValue("id")
-	if target != nil {
-		name = target.Username
+	if target == nil {
+		http.Error(w, "no such user", http.StatusNotFound)
+		return
 	}
-	if !s.auditIdentity(w, r, "users.remove_role", name, map[string]any{"user_id": r.PathValue("id"), "role_id": r.PathValue("role_id")}) {
+	if !s.auditIdentity(w, r, "users.remove_role", target.Username, map[string]any{"user_id": r.PathValue("id"), "role_id": r.PathValue("role_id")}) {
 		return
 	}
 	if err := s.store.RemoveUserRole(r.Context(), r.PathValue("id"), r.PathValue("role_id")); err != nil {
@@ -396,12 +444,16 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "display_name is required", http.StatusBadRequest)
 		return
 	}
+	_, same, err := s.store.ListGroups(r.Context(), req.DisplayName, 0, 1)
+	if refuseTaken(w, same > 0, err, "group", req.DisplayName) {
+		return
+	}
 	if !s.auditIdentity(w, r, "groups.create", req.DisplayName, nil) {
 		return
 	}
 	group, err := s.store.CreateGroup(r.Context(), idgen.New("grp-"), "", req.DisplayName)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		saveNamedError(w, err, "group", req.DisplayName)
 		return
 	}
 	v, err := s.buildAdminGroupView(r, *group)
@@ -412,8 +464,26 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, v)
 }
 
+// groupInPath answers 404 for an ID no group has. The audit log names the
+// group: its ID says nothing to a reader, least of all once it is deleted.
+func (s *Server) groupInPath(w http.ResponseWriter, r *http.Request) *store.Group {
+	g, err := s.store.GetGroup(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return nil
+	}
+	if g == nil {
+		http.Error(w, "no such group", http.StatusNotFound)
+	}
+	return g
+}
+
 func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
-	if !s.auditIdentity(w, r, "groups.delete", r.PathValue("id"), nil) {
+	group := s.groupInPath(w, r)
+	if group == nil {
+		return
+	}
+	if !s.auditIdentity(w, r, "groups.delete", group.DisplayName, map[string]any{"group_id": group.ID}) {
 		return
 	}
 	if err := s.store.DeleteGroup(r.Context(), r.PathValue("id")); err != nil {
@@ -446,7 +516,11 @@ func (s *Server) handleAddGroupMember(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, perr.Error(), http.StatusForbidden)
 		return
 	}
-	if !s.auditIdentity(w, r, "groups.add_member", r.PathValue("id"), map[string]any{"user_id": req.UserID, "username": target.Username}) {
+	group := s.groupInPath(w, r)
+	if group == nil {
+		return
+	}
+	if !s.auditIdentity(w, r, "groups.add_member", group.DisplayName, map[string]any{"group_id": group.ID, "user_id": req.UserID, "username": target.Username}) {
 		return
 	}
 	if err := s.store.AddGroupMember(r.Context(), r.PathValue("id"), req.UserID); err != nil {
@@ -457,11 +531,20 @@ func (s *Server) handleAddGroupMember(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRemoveGroupMember(w http.ResponseWriter, r *http.Request) {
-	if _, perr := s.protectedAccount(r.Context(), r.PathValue("user_id")); perr != nil {
+	target, perr := s.protectedAccount(r.Context(), r.PathValue("user_id"))
+	if perr != nil {
 		http.Error(w, perr.Error(), http.StatusForbidden)
 		return
 	}
-	if !s.auditIdentity(w, r, "groups.remove_member", r.PathValue("id"), map[string]any{"user_id": r.PathValue("user_id")}) {
+	if target == nil {
+		http.Error(w, "no such user", http.StatusNotFound)
+		return
+	}
+	group := s.groupInPath(w, r)
+	if group == nil {
+		return
+	}
+	if !s.auditIdentity(w, r, "groups.remove_member", group.DisplayName, map[string]any{"group_id": group.ID, "user_id": target.ID, "username": target.Username}) {
 		return
 	}
 	if err := s.store.RemoveGroupMember(r.Context(), r.PathValue("id"), r.PathValue("user_id")); err != nil {
@@ -481,7 +564,11 @@ func (s *Server) handleAssignGroupRole(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
-	if !s.auditIdentity(w, r, "groups.assign_role", r.PathValue("id"), map[string]any{"role_id": req.RoleID}) {
+	group := s.groupInPath(w, r)
+	if group == nil {
+		return
+	}
+	if !s.auditIdentity(w, r, "groups.assign_role", group.DisplayName, map[string]any{"group_id": group.ID, "role_id": req.RoleID}) {
 		return
 	}
 	if err := s.store.AssignGroupRole(r.Context(), r.PathValue("id"), req.RoleID); err != nil {
@@ -492,7 +579,11 @@ func (s *Server) handleAssignGroupRole(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRemoveGroupRole(w http.ResponseWriter, r *http.Request) {
-	if !s.auditIdentity(w, r, "groups.remove_role", r.PathValue("id"), map[string]any{"role_id": r.PathValue("role_id")}) {
+	group := s.groupInPath(w, r)
+	if group == nil {
+		return
+	}
+	if !s.auditIdentity(w, r, "groups.remove_role", group.DisplayName, map[string]any{"group_id": group.ID, "role_id": r.PathValue("role_id")}) {
 		return
 	}
 	if err := s.store.RemoveGroupRole(r.Context(), r.PathValue("id"), r.PathValue("role_id")); err != nil {
@@ -584,13 +675,17 @@ func (s *Server) handleCreateRole(w http.ResponseWriter, r *http.Request) {
 	if !s.requireKnownContentSets(w, r, req.ContentSetIDs) {
 		return
 	}
+	taken, err := s.roleNameTaken(r.Context(), req.Name, "")
+	if refuseTaken(w, taken, err, "role", req.Name) {
+		return
+	}
 	if !s.auditIdentity(w, r, "roles.create", req.Name, map[string]any{"permissions": req.Permissions,
 		"computer_group_ids": req.ComputerGroupIDs, "content_set_ids": req.ContentSetIDs}) {
 		return
 	}
 	role, err := s.store.CreateRole(r.Context(), idgen.New("role-"), req.Name, req.Description, req.Permissions, req.ComputerGroupIDs)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		saveNamedError(w, err, "role", req.Name)
 		return
 	}
 	if err := s.store.SetRoleContentSets(r.Context(), role.ID, req.ContentSetIDs); err != nil {
@@ -653,13 +748,17 @@ func (s *Server) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
 	if !s.requireKnownContentSets(w, r, req.ContentSetIDs) {
 		return
 	}
+	taken, err := s.roleNameTaken(r.Context(), req.Name, id)
+	if refuseTaken(w, taken, err, "role", req.Name) {
+		return
+	}
 	if !s.auditIdentity(w, r, "roles.update", req.Name, map[string]any{"role_id": id, "permissions": req.Permissions,
 		"computer_group_ids": req.ComputerGroupIDs, "content_set_ids": req.ContentSetIDs}) {
 		return
 	}
 	role, err := s.store.UpdateRole(r.Context(), id, req.Name, req.Description, req.Permissions, req.ComputerGroupIDs)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		saveNamedError(w, err, "role", req.Name)
 		return
 	}
 	if role == nil {
@@ -682,17 +781,19 @@ func (s *Server) handleDeleteRole(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if existing != nil && existing.IsBuiltin {
+	if existing == nil {
+		http.Error(w, "no such role", http.StatusNotFound)
+		return
+	}
+	if existing.IsBuiltin {
 		http.Error(w, "builtin roles (admin, user) can't be deleted", http.StatusForbidden)
 		return
 	}
-	if existing != nil {
-		if err := s.checkRoleGrantable(r.Context(), id); err != nil {
-			http.Error(w, err.Error(), http.StatusForbidden)
-			return
-		}
+	if err := s.checkRoleGrantable(r.Context(), id); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
 	}
-	if !s.auditIdentity(w, r, "roles.delete", id, nil) {
+	if !s.auditIdentity(w, r, "roles.delete", existing.Name, map[string]any{"role_id": id}) {
 		return
 	}
 	if err := s.store.DeleteRole(r.Context(), id); err != nil {

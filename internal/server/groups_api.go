@@ -380,6 +380,10 @@ func (s *Server) handleUpsertComputerGroup(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	if existing == nil && r.PathValue("id") != "" {
+		writeHTTPError(w, errNothingToUpdate)
+		return
+	}
 	if existing != nil {
 		req.keep(*existing)
 	}

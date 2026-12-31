@@ -3811,6 +3811,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.setOIDCProviderEnabledRequest": {
 		Doc: "setOIDCProviderEnabledRequest is the body of POST /api/admin/oidc-providers/{id}/enabled.",
+		Fields: map[string]string{
+			"Enabled": "Enabled is required. A body without it is refused rather than read as false, which would switch the provider's sign-in off.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.setPurgeAfterRequest": {
 		Doc: "setPurgeAfterRequest is the body of POST /api/assets/purge-after.",

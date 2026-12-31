@@ -9,7 +9,9 @@ See who did what, forward it to your SIEM, and keep a backup of the server you c
 
 ## The audit log
 
-**Administration → Audit Log** lists every change and every action on an endpoint: who, what, which endpoint, and whether it succeeded. A deleted item is listed under the name it had. Sign-ins and tests are not listed; sign-ins are in the server's own log. Filter by person, action, target or time.
+**Administration → Audit Log** lists every change and every action on an endpoint: who, what, which endpoint, and whether it succeeded. A deleted item is listed under the name it had. Tests are not listed. Filter by person, action, target or time.
+
+Sign-ins are there as `auth.sign_in` and `auth.sign_in_failed`, with the address, the method and, for a refused one, the reason. A failed one names the account only if it exists, because people type passwords into the name field. The first 20 failures in ten minutes each have an entry; more of them share one, **more attempts**, with how many there were and the accounts and addresses. The server's own log has every one. API tokens are not sign-ins and are not listed.
 
 To keep it outside mustra, under **Forward to syslog, Splunk, or a SIEM**, enter the destination and choose **Save**. Every new event is sent as it happens.
 
@@ -19,7 +21,7 @@ To keep it outside mustra, under **Forward to syslog, Splunk, or a SIEM**, enter
 
 A backup is a full copy of the server's database: endpoints, packages, policies, accounts, settings and history. Two larger things are left out unless you tick them:
 
-- **include package files**: the installers sent to endpoints.
+- **include package files**: the installers sent to endpoints. Custom sensors and deployment scripts written in Go are built again by themselves after a restore without them.
 - **include evidence**: the files collected under **Threat Response → Evidence**. This also needs **Collect forensic evidence** (`threats.collect`), and so does downloading such a backup, which is written into each item's chain of custody. The page shows how much it adds to every backup kept. Evidence you delete, or that expires, stays in backups already taken.
 
 1. Open **Backup** and choose **Back up now**. Add a note to say why. It finishes even if you close the page or a proxy in front of the console gives up waiting: reload **Backup** to see it in the list.

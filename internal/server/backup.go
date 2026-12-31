@@ -355,6 +355,12 @@ func addTreeToTar(tw *tar.Writer, root, prefix string, digest *treeDigest) error
 		return nil
 	}
 	return filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		// Packages are deleted and uploaded while a backup runs. A file that
+		// is gone is left out, and one still arriving is taken as long as it
+		// was: neither is a reason to have no backup.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -369,6 +375,9 @@ func addTreeToTar(tw *tar.Writer, root, prefix string, digest *treeDigest) error
 			return err
 		}
 		f, err := os.Open(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -380,7 +389,7 @@ func addTreeToTar(tw *tar.Writer, root, prefix string, digest *treeDigest) error
 			return err
 		}
 		h := sha256.New()
-		if _, err = io.Copy(io.MultiWriter(tw, h), f); err != nil {
+		if _, err = io.CopyN(io.MultiWriter(tw, h), f, info.Size()); err != nil {
 			return err
 		}
 		if digest != nil {
@@ -857,11 +866,12 @@ type BackupSettings struct {
 	IncludeEvidence bool `json:"include_evidence"`
 }
 
-func (s *Server) backupSettings(ctx context.Context) BackupSettings {
+func (s *Server) backupSettings(ctx context.Context) (BackupSettings, error) {
 	all, err := s.store.GetAllSettings(ctx)
 	if err != nil {
-		s.logger.Warn("could not read the backup settings", "error", err)
-		all = map[string]string{}
+		// Never the defaults: pruning by them deletes backups of an operator
+		// who keeps more.
+		return BackupSettings{}, fmt.Errorf("read the backup settings: %w", err)
 	}
 	cfg := BackupSettings{
 		Enabled:             all[settingBackupScheduleEnabled] == "true",
@@ -876,7 +886,7 @@ func (s *Server) backupSettings(ctx context.Context) BackupSettings {
 	if cfg.Keep < 1 {
 		cfg.Keep = backupKeepDefault
 	}
-	return cfg
+	return cfg, nil
 }
 
 // pruneBackups keeps the newest `keep` nightly archives, and as many taken by
@@ -941,7 +951,11 @@ func (s *Server) backupSchedulerLoop(ctx context.Context) {
 		case <-ticker.C:
 		}
 		s.removePartialBackups(time.Now())
-		cfg := s.backupSettings(ctx)
+		cfg, err := s.backupSettings(ctx)
+		if err != nil {
+			s.logger.Error("the backup schedule could not be read; trying again in 15 minutes", "error", err)
+			continue
+		}
 		if !cfg.Enabled {
 			continue
 		}

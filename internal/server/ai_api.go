@@ -322,8 +322,17 @@ func (s *Server) handleSaveAIConnection(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleDeleteAIConnection(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	c, err := s.store.GetAIConnection(r.Context(), id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if c == nil {
+		http.Error(w, "no such connection", http.StatusNotFound)
+		return
+	}
 	if err := s.auditStrict(r.Context(), auditEvent{Action: "settings.ai_connection_delete", Actor: auth.CurrentUser(r.Context()).Username,
-		Target: id, Severity: "notice"}); err != nil {
+		Target: c.Name, Severity: "notice", Detail: map[string]any{"id": id}}); err != nil {
 		http.Error(w, "the change could not be recorded in the audit log, so it was not made", http.StatusServiceUnavailable)
 		return
 	}

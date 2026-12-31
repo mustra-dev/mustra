@@ -106,7 +106,20 @@ func (s *Store) GetIOC(ctx context.Context, id string) (*IOC, error) {
 	return i, nil
 }
 
+// UpsertIOC saves an indicator. One that now looks for something else loses its
+// findings, as if it had been deleted and another made: they name what was
+// found for the old value, and one that is still open would keep a hunt from
+// announcing the same file or process for the new one.
 func (s *Store) UpsertIOC(ctx context.Context, i IOC) (*IOC, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("upsert indicator: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `DELETE FROM ioc_findings f USING iocs i WHERE f.ioc_id = i.id AND i.id = $1
+		AND (i.kind <> $2 OR lower(btrim(i.value)) <> lower(btrim($3)))`, i.ID, i.Kind, i.Value); err != nil {
+		return nil, fmt.Errorf("drop the findings of the old value: %w", err)
+	}
 	const q = `
 INSERT INTO iocs (id, name, kind, value, severity, description, source, enabled, created_by)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
@@ -115,9 +128,12 @@ ON CONFLICT (id) DO UPDATE SET
   severity = EXCLUDED.severity, description = EXCLUDED.description,
   source = EXCLUDED.source, enabled = EXCLUDED.enabled
 RETURNING ` + iocColumns
-	out, err := scanIOC(s.pool.QueryRow(ctx, q, i.ID, i.Name, i.Kind, i.Value,
+	out, err := scanIOC(tx.QueryRow(ctx, q, i.ID, i.Name, i.Kind, i.Value,
 		i.Severity, i.Description, i.Source, i.Enabled, i.CreatedBy))
 	if err != nil {
+		return nil, fmt.Errorf("upsert indicator: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("upsert indicator: %w", err)
 	}
 	return out, nil

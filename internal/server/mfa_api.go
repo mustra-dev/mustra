@@ -41,6 +41,7 @@ func (s *Server) wireMFA() {
 		cfg.Box = s.vault
 	}
 	s.auth.SetMFA(cfg)
+	s.auth.SetSignInAudit(s.auditSignIn)
 }
 
 // qrSVG draws text as a QR code in SVG, one path, so the setup screens need

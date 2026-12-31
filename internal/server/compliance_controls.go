@@ -183,7 +183,9 @@ func (s *Server) complianceControls(ctx context.Context, framework, policyFilter
 	if err != nil {
 		return out, err
 	}
-	s.loadExceptions(ctx).apply(results)
+	if err := s.exceptResults(ctx, results); err != nil {
+		return out, err
+	}
 
 	type key struct{ policy, check string }
 	byCheck := map[key][]store.ComplianceResult{}

@@ -241,6 +241,10 @@ func (s *Server) handleSaveReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if existing == nil && r.PathValue("id") != "" {
+		writeHTTPError(w, errNothingToUpdate)
+		return
+	}
 	if existing != nil {
 		req.keep(given, *existing)
 	}

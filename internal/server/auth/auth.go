@@ -129,6 +129,9 @@ type Auth struct {
 
 	// mfa is two-step sign-in for local accounts; see totp.go.
 	mfa MFAConfig
+
+	// signIns is told about every sign-in; see SetSignInAudit.
+	signIns func(context.Context, SignIn)
 }
 
 // SetSessionLimits overrides the absolute and idle session lifetimes.

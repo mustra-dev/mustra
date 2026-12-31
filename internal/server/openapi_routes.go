@@ -187,7 +187,7 @@ var routeDocs = map[string]routeDoc{
 
 	// backups
 	"GET /api/backups":  {Resp: listBackupsResponse{}, Errors: []int{500}},
-	"POST /api/backups": {Body: createBackupRequest{}, BodyOptional: true, Resp: BackupRecord{}, Errors: []int{403, 503, 507}},
+	"POST /api/backups": {Body: createBackupRequest{}, BodyOptional: true, Resp: BackupRecord{}, Errors: []int{400, 403, 503, 507}},
 	"POST /api/backups/restore": {Upload: []formField{{Name: "file", File: true, Desc: "a backup archive (.tar.gz), when not restoring one on the server by id"}}, BodyOptional: true,
 		Query: []queryParam{
 			{Name: "confirm", Required: true, Enum: []string{"replace-everything"}, Desc: "a restore replaces the whole database"},
@@ -548,12 +548,12 @@ var routeDocs = map[string]routeDoc{
 
 	// groups
 	"GET /api/admin/groups":                           {Resp: listGroupsResponse{}, Errors: []int{500}},
-	"POST /api/admin/groups":                          {Body: createGroupRequest{}, Resp: adminGroupView{}, Errors: []int{400, 500, 503}},
-	"DELETE /api/admin/groups/{id}":                   {Status: 204, Errors: []int{500, 503}},
+	"POST /api/admin/groups":                          {Body: createGroupRequest{}, Resp: adminGroupView{}, Errors: []int{400, 409, 500, 503}},
+	"DELETE /api/admin/groups/{id}":                   {Status: 204, Errors: []int{404, 500, 503}},
 	"POST /api/admin/groups/{id}/members":             {Body: userIDRequest{}, Status: 204, Errors: []int{400, 403, 404, 500, 503}},
-	"DELETE /api/admin/groups/{id}/members/{user_id}": {Status: 204, Errors: []int{403, 500, 503}},
-	"POST /api/admin/groups/{id}/roles":               {Body: roleIDRequest{}, Status: 204, Errors: []int{400, 403, 500, 503}},
-	"DELETE /api/admin/groups/{id}/roles/{role_id}":   {Status: 204, Errors: []int{500, 503}},
+	"DELETE /api/admin/groups/{id}/members/{user_id}": {Status: 204, Errors: []int{403, 404, 500, 503}},
+	"POST /api/admin/groups/{id}/roles":               {Body: roleIDRequest{}, Status: 204, Errors: []int{400, 403, 404, 500, 503}},
+	"DELETE /api/admin/groups/{id}/roles/{role_id}":   {Status: 204, Errors: []int{404, 500, 503}},
 	"GET /api/groups":                                 {Resp: listComputerGroupsResponse{}, Errors: []int{500}},
 	"POST /api/groups":                                {Body: upsertGroupRequest{}, Resp: store.ComputerGroup{}, Errors: []int{400, 403, 500}},
 	"POST /api/groups/preview":                        {Body: previewGroupRequest{}, Resp: previewComputerGroupResponse{}, Errors: []int{400, 403, 500}},
@@ -592,7 +592,7 @@ var routeDocs = map[string]routeDoc{
 	"DELETE /api/hunt/iocs/{id}":              {Status: 204, Errors: []int{500}},
 	"POST /api/hunt/run":                      {NoBody: true, Resp: runHuntResponse{}},
 	"GET /api/hunt/signal-findings":           {Query: []queryParam{{Name: "limit", Type: "integer", Desc: "at most this many"}}, Resp: listSignalFindingsResponse{}, Errors: []int{500}},
-	"POST /api/hunt/signal-findings/{id}/ack": {Body: ackSignalFindingRequest{}, BodyOptional: true, Status: 204, Errors: []int{400, 500}},
+	"POST /api/hunt/signal-findings/{id}/ack": {Body: ackSignalFindingRequest{}, BodyOptional: true, Status: 204, Errors: []int{400, 404, 500}},
 	"GET /api/hunt/signals":                   {Resp: listSignalsResponse{}, Errors: []int{500}},
 	"POST /api/hunt/signals":                  {Body: store.Signal{}, Resp: saveSignalResponse{}, Errors: []int{400, 500}},
 	"POST /api/hunt/signals/test":             {Body: testSignalRequest{}, Resp: testSignalResponse{}, Errors: []int{400}},
@@ -692,8 +692,8 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/admin/oidc-providers":               {Resp: listOIDCProvidersResponse{}, Errors: []int{500}},
 	"POST /api/admin/oidc-providers":              {Required: []string{"id"}, Body: upsertOIDCProviderRequest{}, Resp: oidcProviderView{}, Errors: []int{400, 403, 409, 500, 503}},
 	"PUT /api/admin/oidc-providers/{id}":          {Body: upsertOIDCProviderRequest{}, Resp: oidcProviderView{}, Errors: []int{400, 403, 409, 500, 503}},
-	"DELETE /api/admin/oidc-providers/{id}":       {Status: 204, Errors: []int{403, 500, 503}},
-	"POST /api/admin/oidc-providers/{id}/enabled": {Body: setOIDCProviderEnabledRequest{}, Status: 204, Errors: []int{400, 403, 500, 503}},
+	"DELETE /api/admin/oidc-providers/{id}":       {Status: 204, Errors: []int{403, 404, 500, 503}},
+	"POST /api/admin/oidc-providers/{id}/enabled": {Body: setOIDCProviderEnabledRequest{}, Status: 204, Errors: []int{400, 403, 404, 500, 503}},
 
 	// openapi
 	"GET /api/openapi.json": {Resp: map[string]any{}, Errors: []int{500}},
@@ -846,9 +846,9 @@ var routeDocs = map[string]routeDoc{
 
 	// roles
 	"GET /api/admin/roles":         {Resp: listRolesResponse{}, Errors: []int{500}},
-	"POST /api/admin/roles":        {Body: roleRequest{}, Resp: store.Role{}, Errors: []int{400, 403, 500, 503}},
-	"PUT /api/admin/roles/{id}":    {Body: roleRequest{}, Resp: store.Role{}, Errors: []int{400, 403, 404, 500, 503}},
-	"DELETE /api/admin/roles/{id}": {Status: 204, Errors: []int{403, 500, 503}},
+	"POST /api/admin/roles":        {Body: roleRequest{}, Resp: store.Role{}, Errors: []int{400, 403, 409, 500, 503}},
+	"PUT /api/admin/roles/{id}":    {Body: roleRequest{}, Resp: store.Role{}, Errors: []int{400, 403, 404, 409, 500, 503}},
+	"DELETE /api/admin/roles/{id}": {Status: 204, Errors: []int{403, 404, 500, 503}},
 
 	// schedules
 	"GET /api/schedules":           {Resp: listScheduledActionsResponse{}, Errors: []int{500}},
@@ -969,13 +969,13 @@ var routeDocs = map[string]routeDoc{
 
 	// users
 	"GET /api/admin/users":                         {Resp: listUsersResponse{}, Errors: []int{500}},
-	"POST /api/admin/users":                        {Body: createLocalUserRequest{}, Resp: adminUserView{}, Errors: []int{400, 500, 503}},
+	"POST /api/admin/users":                        {Body: createLocalUserRequest{}, Resp: adminUserView{}, Errors: []int{400, 409, 500, 503}},
 	"DELETE /api/admin/users/{id}":                 {Status: 204, Errors: []int{400, 403, 404, 500, 503}},
 	"POST /api/admin/users/{id}/active":            {Body: setActiveRequest{}, Resp: adminUserView{}, Errors: []int{400, 403, 404, 500, 503}},
 	"POST /api/admin/users/{id}/admin":             {Body: setAdminRequest{}, Resp: adminUserView{}, Errors: []int{400, 403, 404, 500, 503}},
 	"POST /api/admin/users/{id}/mfa/reset":         {NoBody: true, Status: 204, Errors: []int{403, 404, 500, 503}},
 	"POST /api/admin/users/{id}/roles":             {Body: roleIDRequest{}, Status: 204, Errors: []int{400, 403, 404, 500, 503}},
-	"DELETE /api/admin/users/{id}/roles/{role_id}": {Status: 204, Errors: []int{403, 500, 503}},
+	"DELETE /api/admin/users/{id}/roles/{role_id}": {Status: 204, Errors: []int{403, 404, 500, 503}},
 
 	// version
 	"GET /api/version": {Resp: versionResponse{}},
