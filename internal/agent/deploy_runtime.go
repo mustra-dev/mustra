@@ -131,6 +131,9 @@ func (a *Agent) runDeployLoop(ctx context.Context) {
 					a.logger.Warn("retain deployment logs", "error", e)
 				}
 			}
+			if e := a.store.pruneDeploys(time.Now()); e != nil {
+				a.logger.Warn("forget old deployments", "error", e)
+			}
 			lastMaintenance = time.Now()
 		}
 		states, e := a.store.deployStates()

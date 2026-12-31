@@ -9,6 +9,7 @@ import (
 	"github.com/mustra-dev/mustra/internal/deploylog"
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
+	bolt "go.etcd.io/bbolt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -232,6 +233,34 @@ func TestDeployRestartsOnce(t *testing.T) {
 		if e != nil || restarts != c.want {
 			t.Errorf("%s: %d restarts, %v; want %d", c.name, restarts, e, c.want)
 		}
+	}
+}
+
+func TestOldFinishedDeploymentsAreForgotten(t *testing.T) {
+	r := deployTestRunner(t)
+	st := r.a.store
+	for id, status := range map[string]string{"done": "succeeded", "waiting": "reboot_required"} {
+		job := proto.DeployJob{ID: id, Packages: []proto.DeployPackagePlan{{PackageID: "app"}}}
+		if e := st.saveDeploy(&deployState{Job: job, Status: status}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	stored := func() (ids []string) {
+		_ = st.db.View(func(tx *bolt.Tx) error {
+			return tx.Bucket(deployBucket).ForEach(func(k, _ []byte) error {
+				if !strings.HasPrefix(string(k), "act-test-") {
+					ids = append(ids, string(k))
+				}
+				return nil
+			})
+		})
+		return ids
+	}
+	if e := st.pruneDeploys(time.Now().Add(deployJobsKept - time.Hour)); e != nil || strings.Join(stored(), " ") != "done waiting" {
+		t.Errorf("forgotten too early: %v, %v", stored(), e)
+	}
+	if e := st.pruneDeploys(time.Now().Add(deployJobsKept + time.Hour)); e != nil || strings.Join(stored(), " ") != "waiting" {
+		t.Errorf("a finished one is kept, or a waiting one lost: %v, %v", stored(), e)
 	}
 }
 func TestDeployRecoveryMarksUncertainCommandInterrupted(t *testing.T) {

@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/deploy"
@@ -105,6 +106,41 @@ func (s *Store) dropDeploys() (int, error) {
 		return tx.DeleteBucket(deployBucket)
 	})
 	return n, e
+}
+
+// deployJobsKept is how long a finished job is remembered, so that one the
+// server sends again is not run again. It gives a job up long before that.
+const deployJobsKept = 90 * 24 * time.Hour
+
+// pruneDeploys forgets the jobs that finished longer ago than deployJobsKept.
+// All of them are read every few seconds, and a script that runs every hour
+// adds thousands in a year.
+func (s *Store) pruneDeploys(now time.Time) error {
+	var old [][]byte
+	e := s.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket(deployBucket)
+		if b == nil {
+			return nil
+		}
+		return b.ForEach(func(k, v []byte) error {
+			var st deployState
+			if json.Unmarshal(v, &st) == nil && deploy.Terminal(st.Status) && now.Sub(st.Updated) > deployJobsKept {
+				old = append(old, slices.Clone(k))
+			}
+			return nil
+		})
+	})
+	if e != nil || len(old) == 0 {
+		return e
+	}
+	return s.db.Update(func(tx *bolt.Tx) error {
+		for _, k := range old {
+			if e := tx.Bucket(deployBucket).Delete(k); e != nil {
+				return e
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Store) deployStates() ([]deployState, error) {
