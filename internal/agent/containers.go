@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -73,7 +74,26 @@ type containerCollector struct {
 	// checksOff is a client profile turning them off (settings.go).
 	checksOff atomic.Bool
 	logger    *slog.Logger
+
+	mu    sync.Mutex
+	known map[string]*engineMemory // by engine, while the engine exists
 }
+
+// engineMemory is what one engine last listed and how often in a row it has
+// failed since.
+type engineMemory struct {
+	seen   []seenContainer
+	failed int
+}
+
+// engineGrace is how many collections in a row an engine may refuse
+// connections before it counts as switched off, or fail without ever having
+// been read before the rest is reported without it.
+const engineGrace = 3
+
+// hostEngineTimeout bounds one of several host engines, so that one that
+// hangs leaves time for the others.
+var hostEngineTimeout = 40 * time.Second
 
 func (c *containerCollector) setChecksOff(off bool) {
 	if c != nil {
@@ -93,20 +113,52 @@ func newContainerCollector(checkUpdates bool, logger *slog.Logger) *containerCol
 // exists but does not answer is an error, not an empty list, so the server
 // keeps the last snapshot rather than showing the containers as gone. A
 // user's engine never is one: a user must not be able to stop the host's
-// containers from being reported.
+// containers from being reported. When only some engines fail, theirs are
+// reported as last listed: left out, they would read as removed.
 func (c *containerCollector) collect(ctx context.Context) ([]proto.ContainerInfo, error) {
 	host, users := c.engines()
+	c.forgetAllBut(host, users)
+	type answer struct {
+		seen []seenContainer
+		err  error
+	}
+	answers := make([]answer, len(host))
+	var wg sync.WaitGroup
+	for i, e := range host {
+		wg.Go(func() {
+			ectx := ctx
+			if len(host) > 1 {
+				var cancel context.CancelFunc
+				ectx, cancel = context.WithTimeout(ctx, hostEngineTimeout)
+				defer cancel()
+			}
+			answers[i].seen, answers[i].err = readEngine(ectx, e)
+		})
+	}
+	wg.Wait()
 	var seen []seenContainer
-	var lastErr error
+	var lastErr, unknown error
 	answered := false
-	for _, e := range host {
-		got, err := readEngine(ctx, e)
-		if err != nil {
-			lastErr = fmt.Errorf("%s: %w", e.at, err)
+	for i, e := range host {
+		got, err := answers[i].seen, answers[i].err
+		last, failed := c.remember(e, got, err)
+		if err == nil {
+			answered = true
+			seen = append(seen, got...)
 			continue
 		}
-		answered = true
-		seen = append(seen, got...)
+		lastErr = fmt.Errorf("%s: %w", e.at, err)
+		refused := errors.Is(err, syscall.ECONNREFUSED)
+		switch {
+		case last == nil && !refused && failed <= engineGrace:
+			unknown = lastErr
+		case last != nil && (!refused || failed <= engineGrace):
+			seen = append(seen, last...)
+		}
+		c.logger.Warn("a container engine could not be read", "engine", e.at, "last_known", len(last), "error", err)
+	}
+	if answered && unknown != nil {
+		return nil, unknown
 	}
 	// Rootless setups turn the host's engine off and often leave its socket
 	// file behind; nothing listening there is not a failure to answer.
@@ -119,6 +171,42 @@ func (c *containerCollector) collect(ctx context.Context) ([]proto.ContainerInfo
 	// After the host's own, so they are also last in line for the registries.
 	seen = append(seen, c.readUserEngines(ctx, users, maxContainersReported-len(seen))...)
 	return c.rate(ctx, seen), nil
+}
+
+func engineKey(e containerEngine) string { return e.name + "\x00" + e.user + "\x00" + e.at }
+
+// remember records one reading of an engine and returns what it listed last
+// time it answered (nil when it never has) and how often in a row it failed.
+func (c *containerCollector) remember(e containerEngine, got []seenContainer, err error) ([]seenContainer, int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.known == nil {
+		c.known = map[string]*engineMemory{}
+	}
+	m := c.known[engineKey(e)]
+	if m == nil {
+		m = &engineMemory{}
+		c.known[engineKey(e)] = m
+	}
+	if err == nil {
+		m.seen, m.failed = append([]seenContainer{}, got...), 0
+		return m.seen, 0
+	}
+	m.failed++
+	return m.seen, m.failed
+}
+
+// forgetAllBut drops the engines that no longer exist.
+func (c *containerCollector) forgetAllBut(lists ...[]containerEngine) {
+	exists := map[string]bool{}
+	for _, l := range lists {
+		for _, e := range l {
+			exists[engineKey(e)] = true
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	maps.DeleteFunc(c.known, func(k string, _ *engineMemory) bool { return !exists[k] })
 }
 
 func (c *containerCollector) engines() (host, users []containerEngine) {
@@ -177,9 +265,12 @@ func (c *containerCollector) readUserEngines(ctx context.Context, users []contai
 			got, err := readEngine(ectx, e)
 			if err != nil {
 				c.logger.Warn("a user's container engine could not be read", "engine", e.name, "user", e.user, "error", err)
-				return
 			}
-			results[i] = got
+			// Reported as last listed for a while; not for good, as nobody
+			// but the user could repair it.
+			if last, failed := c.remember(e, got, err); failed <= engineGrace {
+				results[i] = last
+			}
 		})
 	}
 	wg.Wait()
