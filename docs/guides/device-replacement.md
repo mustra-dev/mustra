@@ -49,7 +49,7 @@ Your permissions and management rights are checked again when it is retired.
 
 The **Replacements** table lists every job. Open one to see each package as **Installed**, **Failed**, **Timed out** or **No response** (the endpoint never took the job), with the detail from the endpoint. Each install is also an ordinary deployment under **Deploy → Deployments**. An install outside the endpoint's maintenance window waits for it. If an approval policy covers deployments to the new endpoint, the whole replacement waits for one approval under **Access → Approvals**.
 
-A job finishes when every package has a result; one still installing after three hours counts as timed out, and one the endpoint never picked up as no response.
+A job finishes when every package has a result; one still installing after three hours counts as timed out, and one the endpoint never picked up as no response. The three hours start when the endpoint's maintenance window opens, if it has one.
 
 ## Report to ServiceNow
 
