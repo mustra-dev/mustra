@@ -82,3 +82,16 @@ func TestCustomSensorResultsAfterAClockThatRanAhead(t *testing.T) {
 		t.Errorf("after an old one was delivered again: %q", got)
 	}
 }
+
+// An agent that is told "no sensors" stops them, and runs them all at once
+// when they are back. That the server could not look is not that answer.
+func TestCustomSensorsAreNotDroppedWhenTheyCannotBeRead(t *testing.T) {
+	f := newMCPFixture(t)
+	if reply := f.s.customSensorsFor(f.ctx, f.agent, 3); reply.Error != "" {
+		t.Errorf("read: %+v", reply)
+	}
+	f.st.Close()
+	if reply := f.s.customSensorsFor(f.ctx, f.agent, 3); reply.Error == "" {
+		t.Error("the database is away, and the agent is told that there are no sensors")
+	}
+}
