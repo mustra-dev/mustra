@@ -60,6 +60,7 @@ func (s *Store) InsertProcessEvents(ctx context.Context, events []ProcessEvent) 
 
 func queueProcessEvents(batch *pgx.Batch, events []ProcessEvent) {
 	for _, e := range events {
+		makeStorable(&e.Name, &e.Cmdline, &e.Username, &e.Source, &e.Exe, &e.Cwd, &e.ParentName, &e.ParentExe, &e.ParentCmdline)
 		count := e.Count
 		if count <= 0 {
 			count = 1

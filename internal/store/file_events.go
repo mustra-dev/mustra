@@ -45,6 +45,7 @@ func (s *Store) InsertFileEvents(ctx context.Context, events []FileEvent) error 
 
 func queueFileEvents(batch *pgx.Batch, events []FileEvent) {
 	for _, e := range events {
+		makeStorable(&e.Path, &e.Op)
 		count := e.Count
 		if count <= 0 {
 			count = 1
