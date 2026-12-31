@@ -15,6 +15,8 @@ package server
 //
 // Every refusal of a device answers 401 with the same text, so nobody
 // probing the endpoints learns which check failed; the server log says.
+// The exception is an identity this server issued and has no record of,
+// which only its holder can show (mdmAuthenticate).
 // With the MDM off all three answer 404, as if the feature were absent.
 
 import (
@@ -179,8 +181,18 @@ func (s *Server) mdmAuthenticate(w http.ResponseWriter, r *http.Request, cfg *st
 		http.Error(w, "try again later", http.StatusServiceUnavailable)
 		return nil, nil, false
 	}
-	if ident == nil || ident.RevokedAt != nil || ident.Fingerprint != mdm.Fingerprint(leaf) {
-		s.mdmRefuse(w, r, "", errors.New("the identity is unknown to this server or revoked"))
+	if ident == nil {
+		// This server's CA signed it, and identities are revoked but never
+		// removed, so a restore took its record: the Mac enrolled, or renewed
+		// its identity, after the backup was made. A 401 has it delete its
+		// enrollment and every profile that came with it.
+		s.logger.Warn("apple mdm: a Mac enrolled after the restored backup was made is not known to this server; enroll it again with a new link",
+			"identity", leaf.Subject.CommonName, "serial", mdm.SerialHex(leaf), "from", clientAddr(r))
+		http.Error(w, "try again later", http.StatusServiceUnavailable)
+		return nil, nil, false
+	}
+	if ident.RevokedAt != nil || ident.Fingerprint != mdm.Fingerprint(leaf) {
+		s.mdmRefuse(w, r, "", errors.New("the identity is revoked"))
 		return nil, nil, false
 	}
 	return body, ident, true
