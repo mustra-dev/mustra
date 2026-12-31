@@ -358,3 +358,50 @@ func TestLostYaraScansAreClosed(t *testing.T) {
 	}
 	want(lost, "finished")
 }
+
+// An agent that restarted has forgotten its scans. Cancelling one ends it
+// here, or its schedule keeps waiting for a report that never comes; a report
+// that was on its way still counts.
+func TestCancelOfAScanTheEndpointForgot(t *testing.T) {
+	f := newMCPFixture(t)
+	reply := proto.AgentCommandResult{OK: true, Output: "scan started"}
+	f.s.agentRequest = (&quarantineAgent{reply: func(proto.AgentCommand) (proto.AgentCommandResult, error) { return reply, nil }}).request
+	rule := f.yaraRule()
+	user := f.user(auth.PermFleetRead, auth.PermSettingsManage)
+	scan := func() string {
+		t.Helper()
+		reply.Output = "scan started"
+		sc := f.s.dispatchYaraScan(f.ctx, f.agent, "test", "", "", proto.YaraScanJob{ScanID: idgen.New("yscan-"),
+			Rules: []proto.YaraRuleSpec{{ID: rule.ID, Name: rule.Name, Source: rule.Source}}, Paths: []string{"/etc"}, Origin: "manual"})
+		if sc.Status != "dispatched" {
+			t.Fatalf("%+v", sc)
+		}
+		return sc.ID
+	}
+	cancel := func(id, output string) *store.YaraScan {
+		t.Helper()
+		reply.Output = output
+		if w := f.route(user, "POST /api/hunt/rule-scans/{id}/cancel", id, ""); w.Code != http.StatusOK {
+			t.Fatalf("cancel: %d %s", w.Code, w.Body)
+		}
+		sc, err := f.st.GetYaraScan(f.ctx, id)
+		if err != nil || sc == nil {
+			t.Fatal(err)
+		}
+		return sc
+	}
+	if sc := cancel(scan(), "scan cancelled"); sc.FinishedAt != nil {
+		t.Errorf("a scan that will report was ended without it: %+v", sc)
+	}
+	id := scan()
+	if sc := cancel(id, proto.YaraNoSuchScan); sc.Status != "cancelled" || sc.FinishedAt == nil || sc.Error == "" {
+		t.Errorf("a scan the endpoint does not have: %+v", sc)
+	}
+	raw, _ := json.Marshal(proto.YaraScanReport{ScanID: id, AgentID: f.agent, FilesScanned: 7})
+	if err := f.s.recordYaraReport(f.ctx, proto.SensorSnapshot{AgentID: f.agent, Sensor: "yara", Data: raw}); err != nil {
+		t.Fatal(err)
+	}
+	if sc, err := f.st.GetYaraScan(f.ctx, id); err != nil || sc.Status != "finished" || sc.FilesScanned != 7 || sc.Error != "" {
+		t.Errorf("the late report: %+v %v", sc, err)
+	}
+}

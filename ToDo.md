@@ -113,10 +113,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Try "Get help" in the Self Service window on real Windows and macOS desktops, with a signed-in user and at the login screen. It was run on Linux only.
 
-## File integrity
-
-- [ ] Say when a watch set holds more than the 3,000 files an endpoint hashes. The list ends there without a word, and a new file near its start pushes one off the end, which the server then reports as removed. The snapshot is a bare list, so where it was cut has to travel beside it, and the server has to keep that for the next comparison.
-
 ## Detection rules (YARA and Sigma)
 
 - [ ] YARA `elf.telfhash`; refused by name at import today. Signatures in BER with indefinite lengths,

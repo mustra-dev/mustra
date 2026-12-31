@@ -191,9 +191,9 @@ type RuleFinding struct {
 }
 
 // RecordRuleFinding upserts a finding and adds count to the rule's hits.
-// It returns true when the finding is new, which is the moment worth a
-// notification. A repeat re-opens an acknowledged finding, as a signal's
-// does: acknowledging hides it until it fires there again.
+// It returns true when the finding is new or was acknowledged, which are the
+// moments worth a notification. A repeat re-opens an acknowledged finding, as
+// a signal's does: acknowledging hides it until it fires there again.
 //
 // A finding of a scan that already counted here is left as it is: the
 // report of a scan can be delivered more than once.
@@ -235,7 +235,8 @@ SELECT $1, id, $3, $4, $5, $6, $7 FROM detection_rules WHERE id = $2
 ON CONFLICT (rule_id, agent_id, matched_value) DO UPDATE SET
   last_seen = now(), context = EXCLUDED.context, detail = EXCLUDED.detail,
   count = rule_findings.count + EXCLUDED.count, acknowledged = false
-RETURNING (xmax = 0)`, f.ID, f.RuleID, f.AgentID, f.MatchedValue, f.Context, detail, count))
+RETURNING (xmax = 0) OR coalesce((SELECT was.acknowledged FROM rule_findings was
+  WHERE was.rule_id = $2 AND was.agent_id = $3 AND was.matched_value = $4), false)`, f.ID, f.RuleID, f.AgentID, f.MatchedValue, f.Context, detail, count))
 	if err != nil {
 		return false, fmt.Errorf("record rule finding: %w", err)
 	}
@@ -366,7 +367,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $7 = 'failed' THEN now() END, $9, $10
 // refusal) for a scan that has not finished.
 func (s *Store) SetYaraScanStatus(ctx context.Context, id, status, errText string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE yara_scans SET status = $2, error = $3,
-  finished_at = CASE WHEN $2 = 'failed' THEN now() ELSE finished_at END
+  finished_at = CASE WHEN $2 IN ('failed', 'cancelled') THEN now() ELSE finished_at END
 WHERE id = $1 AND finished_at IS NULL`, id, status, errText)
 	if err != nil {
 		return fmt.Errorf("update yara scan: %w", err)

@@ -26,6 +26,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"sort"
@@ -117,8 +118,9 @@ type integrationLane struct {
 }
 
 // integrationRetryAfter are the waits before a delivery that failed for now is
-// tried again.
-var integrationRetryAfter = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute}
+// tried again. Together they outlast the five minutes for which a mail server
+// that greylists turns a new sender away.
+var integrationRetryAfter = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 5 * time.Minute}
 
 // runIntegrationLane delivers one integration's events in order.
 func (s *Server) runIntegrationLane(ctx context.Context, lane integrationLane) {
@@ -172,12 +174,16 @@ type integrationStatusError struct {
 func (e integrationStatusError) Error() string { return fmt.Sprintf("%d %s", e.code, e.body) }
 
 // notDelivered reports a failure that is worth another try and cannot have
-// got through: nothing answered, or what did is too busy or only stands in
-// front. A timeout is not one, because a second incident or message is worse.
+// got through: nothing answered, or what did is too busy, only stands in
+// front, or is a mail server asking to come back later. A timeout is not one, because a second incident or message is worse.
 func notDelivered(err error) bool {
 	var status integrationStatusError
 	if errors.As(err, &status) {
 		return status.code == http.StatusTooManyRequests || status.code == http.StatusBadGateway || status.code == http.StatusServiceUnavailable
+	}
+	var smtpReply *textproto.Error
+	if errors.As(err, &smtpReply) {
+		return smtpReply.Code/100 == 4
 	}
 	var dns *net.DNSError
 	var op *net.OpError
@@ -536,7 +542,23 @@ func integrationPostJSON(ctx context.Context, target string, payload any, header
 	return integrationPost(ctx, target, raw, headers)
 }
 
-var integrationClient = &http.Client{Timeout: 15 * time.Second}
+var integrationClient = &http.Client{Timeout: 15 * time.Second, CheckRedirect: checkIntegrationRedirect}
+
+// checkIntegrationRedirect refuses a redirect that turns what was sent into
+// a GET without its body: the page behind it answers 200, and the alert would
+// count as delivered. 303 is different, as it says that the request was taken;
+// a Google Apps Script means the same by its 302.
+func checkIntegrationRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	last := via[len(via)-1]
+	if req.Method == last.Method || req.Response == nil || req.Response.StatusCode == http.StatusSeeOther || last.URL.Host == "script.google.com" {
+		return nil
+	}
+	return fmt.Errorf("answered with a redirect (%d) to %s://%s, which drops what was sent; use the address it leads to",
+		req.Response.StatusCode, req.URL.Scheme, req.URL.Host)
+}
 
 func integrationPost(ctx context.Context, target string, raw []byte, headers map[string]string) error {
 	return integrationSend(ctx, http.MethodPost, target, raw, headers)

@@ -2096,6 +2096,9 @@ CREATE TABLE IF NOT EXISTS agent_watch_baseline (
     roots      TEXT[] NOT NULL DEFAULT '{}',
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Which part of the watched files the last snapshot covers, as the agent said
+-- (proto.IntegrityCut); empty when all. Text, as jsonb refuses some strings.
+ALTER TABLE agent_watch_baseline ADD COLUMN IF NOT EXISTS cut TEXT NOT NULL DEFAULT '';
 
 -- Access control beyond permissions (0.60.0).
 --

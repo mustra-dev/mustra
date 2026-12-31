@@ -35,7 +35,7 @@ process.name contains 'powershell' AND process.command_line contains '-enc'
 
 ## Import YARA and Sigma rules
 
-**Rules** holds detection rules written by others or by you: **YARA** rules, which look inside files and process memory on endpoints, and **Sigma** rules, which match the process, file, network, DNS and registry events mustra already collects. A hit is a finding under **Findings → Rule findings**, a notification, and an `alert` event to your integrations, with the rule, the endpoint and what matched.
+**Rules** holds detection rules written by others or by you: **YARA** rules, which look inside files and process memory on endpoints, and **Sigma** rules, which match the process, file, network, DNS and registry events mustra already collects. A hit is a finding under **Findings → Rule findings**, a notification, and an `alert` event to your integrations, with the rule, the endpoint and what matched. While a finding is open, further hits are only counted. If you acknowledge one and the rule matches there again, it opens again and you are told again; signals work the same way.
 
 1. Open **Threat Response → Rules**.
 2. Paste a YARA file or Sigma rules into **Import rules**, or choose **Load from files** (several files at once). A Sigma file can hold several rules, one per YAML document separated by `---`. A rule that depends on others (a YARA condition that names another rule, a Sigma correlation) must come in one text with them; they are stored with it.
@@ -63,6 +63,8 @@ The endpoint scans at background priority (lowest CPU and disk priority on Linux
 A rule gets a fixed amount of work on each file. If that is not enough (a loop over a very large range, headers made to be slow), the rule is **not evaluated** there, and the scan's row lists the rule, the reason, how many files, and one of them. That is not the same as no match: look at those files another way, or make the rule narrower.
 
 A file that matches is reported with the rule, the file's SHA-256 and size, and the matched strings with their offsets (the first few, each cut short). One finding is kept per rule per file version, so a rescan of the same file counts again rather than adding rows.
+
+A rule with **Scan files when integrity monitoring sees them change** gets new and rewritten files within about half a minute, up to 200 at a time from one endpoint; the others follow in the next scans. If more than 2,000 are waiting, the rest are not scanned and the scan's row says how many. Files that the endpoint only counted in a burst (**suppressed** in the live events) are not scanned either. Files that were waiting when the server stopped are scanned when it is back.
 
 ### Scan process memory
 
@@ -174,7 +176,7 @@ level: high
 
 - **Windows services**: `security`, `system`, `application`, `sysmon`, `powershell`, `powershell-classic`, `windefend`, `taskscheduler`, `applocker`, `bits-client`, `wmi`, `firewall-as` and others; **What Sigma rules can read** lists them all with the logs they stand for.
 - **Categories**: `ps_script`, `ps_module`, `ps_classic_start`, and those that come from Sysmon, such as `image_load`, `driver_load`, `process_access`, `create_remote_thread`, `pipe_created` and `wmi_event`. These need Sysmon on the endpoint, set up to log the event.
-- **Linux system log**: `sshd`, `sudo`, `cron`, `clamav`, `vsftpd`, `auth` (everything about signing in and rights) and `syslog` (all of it). It is read from the systemd journal. Where journald does not run, the text files under `/var/log` are read instead, which do not name the facility, so there `auth` goes by file or by program.
+- **Linux system log**: `sshd`, `sudo`, `cron`, `clamav`, `vsftpd`, `auth` (everything about signing in and rights) and `syslog` (all of it). It is read from the systemd journal. Where journald does not run, the text files under `/var/log` are read instead, which do not name the facility, so there `auth` goes by file or by program. `auth.log` or `secure` is read from the moment it appears, also when the agent started before it.
 - **Linux audit log**: `auditd`. It writes an event as several records and a rule is about one of them, so name it with `type`, such as `EXECVE` for the arguments of a command. What the `SYSCALL`, `CWD` and `PROCTITLE` records of the same event say is there too, with the record's name in front: `SYSCALL.auid` is the account that signed in, `SYSCALL.exe` the program. Values auditd writes in hex are decoded. Whether there is anything to find depends on the audit rules of the endpoint.
 
 Fields keep the names they have in the log, so a misspelt field is not refused; it just never matches. Every Windows event also has `EventID`, `Provider_Name`, `Channel`, `Computer` and `Level`, and `Data` for values without a name. Try a rule on an event of yours under **Test** first.

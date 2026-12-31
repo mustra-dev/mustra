@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -40,6 +41,31 @@ type IntegrityUpdate struct {
 	Changes []IntegrityChange
 	// Baseline is set when the watched roots differ from the last snapshot's.
 	Baseline *WatchBaseline
+	// Cut comes with a snapshot that does not hold every watched file.
+	Cut *proto.IntegrityCut
+}
+
+// IntegrityCuts returns the cut of each endpoint whose last snapshot has one,
+// or of one endpoint.
+func (s *Store) IntegrityCuts(ctx context.Context, agentID string) (map[string]*proto.IntegrityCut, error) {
+	rows, err := s.pool.Query(ctx, `SELECT agent_id, cut FROM agent_watch_baseline WHERE cut <> '' AND ($1 = '' OR agent_id = $1)`, agentID)
+	if err != nil {
+		return nil, fmt.Errorf("list integrity cuts: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]*proto.IntegrityCut{}
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, fmt.Errorf("scan integrity cut: %w", err)
+		}
+		var c proto.IntegrityCut
+		if err := json.Unmarshal([]byte(raw), &c); err != nil {
+			return nil, fmt.Errorf("read integrity cut: %w", err)
+		}
+		out[id] = &c
+	}
+	return out, rows.Err()
 }
 
 // RecordIntegritySnapshot stores an integrity snapshot, the changes it was
@@ -61,6 +87,23 @@ func (s *Store) RecordIntegritySnapshot(ctx context.Context, agentID string, col
 			ON CONFLICT (agent_id) DO UPDATE SET revision = EXCLUDED.revision, roots = EXCLUDED.roots, updated_at = now()`,
 			agentID, b.Revision, nonNilStrings(b.Roots)); err != nil {
 			return false, fmt.Errorf("set watch baseline: %w", err)
+		}
+	}
+	cut := ""
+	if up.Cut != nil {
+		raw, err := json.Marshal(up.Cut)
+		if err != nil {
+			return false, fmt.Errorf("encode integrity cut: %w", err)
+		}
+		cut = string(raw)
+	}
+	// Without a cut there may be no row, and none is needed.
+	if _, err := tx.Exec(ctx, `UPDATE agent_watch_baseline SET cut = $2 WHERE agent_id = $1 AND cut <> $2`, agentID, cut); err != nil {
+		return false, fmt.Errorf("set integrity cut: %w", err)
+	}
+	if cut != "" {
+		if _, err := tx.Exec(ctx, `INSERT INTO agent_watch_baseline (agent_id, cut) VALUES ($1,$2) ON CONFLICT (agent_id) DO NOTHING`, agentID, cut); err != nil {
+			return false, fmt.Errorf("set integrity cut: %w", err)
 		}
 	}
 	for _, c := range up.Changes {

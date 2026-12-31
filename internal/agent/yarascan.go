@@ -139,7 +139,7 @@ func (a *Agent) cancelYaraScan(ctx context.Context, scanID string) proto.AgentCo
 		}
 	}
 	a.yara.mu.Unlock()
-	return proto.AgentCommandResult{OK: true, Output: "no such scan is running or queued"}
+	return proto.AgentCommandResult{OK: true, Output: proto.YaraNoSuchScan}
 }
 
 type compiledYaraRule struct {

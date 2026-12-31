@@ -24,6 +24,10 @@ type YaraRuleSpec struct {
 // Its paths are names, not patterns.
 const YaraOriginFileChange = "file_change"
 
+// YaraNoSuchScan is what "yara_cancel" answers about a scan the agent does
+// not have. Servers compare it, so its text stays.
+const YaraNoSuchScan = "no such scan is running or queued"
+
 // YaraScanJob carries a scan for "yara_scan". The agent answers
 // "started" (or "queued") immediately and publishes a YaraScanReport when
 // the walk finishes. Zero limits take the agent's defaults; the agent

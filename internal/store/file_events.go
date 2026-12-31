@@ -93,6 +93,29 @@ ORDER BY e.at DESC, e.id DESC LIMIT $3`, agentID, matchedOnly, limit)
 	return out, rows.Err()
 }
 
+// ChangedFile is a file an endpoint reported as created or written.
+type ChangedFile struct{ AgentID, Path string }
+
+// LastFileEventID is the ID of the newest file event, 0 without any.
+func (s *Store) LastFileEventID(ctx context.Context) (id int64, err error) {
+	if err := s.pool.QueryRow(ctx, `SELECT coalesce(max(id), 0) FROM file_events`).Scan(&id); err != nil {
+		return 0, fmt.Errorf("last file event: %w", err)
+	}
+	return id, nil
+}
+
+// FilesChangedAfter lists the files of the events after one, oldest first:
+// each once, from the last day and at most 20,000.
+func (s *Store) FilesChangedAfter(ctx context.Context, id int64) ([]ChangedFile, error) {
+	rows, err := s.pool.Query(ctx, `SELECT agent_id, path FROM file_events
+WHERE id > $1 AND op IN ('create', 'write') AND at > now() - interval '1 day'
+GROUP BY agent_id, path ORDER BY min(id) LIMIT 20000`, id)
+	if err != nil {
+		return nil, fmt.Errorf("list changed files: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ChangedFile])
+}
+
 // FileEventSummary is the headline the console shows: how much has moved
 // lately, and how many endpoints are actually reporting in real time.
 type FileEventSummary struct {

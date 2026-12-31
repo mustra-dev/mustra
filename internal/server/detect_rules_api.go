@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/sigma"
@@ -728,7 +727,7 @@ func (s *Server) fanOutYaraScan(ctx context.Context, targets []string, who, sche
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			sc := s.dispatchYaraScan(ctx, id, who, scheduleID, job)
+			sc := s.dispatchYaraScan(ctx, id, who, scheduleID, "", job)
 			sc.Hostname = s.hostnameFor(ctx, id)
 			mu.Lock()
 			defer mu.Unlock()
@@ -789,18 +788,21 @@ func (s *Server) handleCancelYaraScan(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r.Context(), auditEvent{Action: "hunt.yara.cancel", Actor: auth.CurrentUser(r.Context()).Username,
 		Target: s.hostnameFor(r.Context(), sc.AgentID), AgentID: sc.AgentID, Severity: "notice", Detail: map[string]any{"scan_id": sc.ID}})
-	payload, _ := json.Marshal(proto.AgentCommand{Cmd: "yara_cancel", ActionID: sc.ID})
-	cctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(cctx, bnats.Cmd(sc.AgentID), payload)
+	res, err := s.sendAgentCommand(r.Context(), sc.AgentID, proto.AgentCommand{Cmd: "yara_cancel", ActionID: sc.ID})
 	if err != nil {
 		http.Error(w, "the endpoint did not answer: "+err.Error(), http.StatusGatewayTimeout)
 		return
 	}
-	var res proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &res); err != nil || !res.OK {
+	if !res.OK {
 		http.Error(w, "the endpoint refused: "+res.Error, http.StatusBadGateway)
 		return
+	}
+	if res.Output == proto.YaraNoSuchScan {
+		// The agent restarted, or its report is on the way and replaces this.
+		if err := s.store.SetYaraScanStatus(r.Context(), sc.ID, "cancelled", "The endpoint did not have this scan any more: its agent may have restarted."); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	writeJSONResponse(w, cancelYaraScanResponse{Output: res.Output})
 }

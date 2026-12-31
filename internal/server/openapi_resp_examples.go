@@ -5190,6 +5190,17 @@ var respExamples = map[string]string{
 			}
 		],
 		"coverage": {"applied": 1, "monitored": 1, "total": 2},
+		"incomplete": [
+			{
+				"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4",
+				"hostname": "web-01",
+				"files": 3000,
+				"known": true,
+				"left": 412,
+				"root": "/srv/www",
+				"after": "/srv/www/shop/img/0412.png"
+			}
+		],
 		"metrics": {
 			"unexpected_7d": 2,
 			"expected_7d": 1,
@@ -5201,7 +5212,7 @@ var respExamples = map[string]string{
 		"total": 3,
 		"matching": 3,
 		"unexpected": 2,
-		"watched_files": 350
+		"watched_files": 3350
 	}`,
 	// false when the change was acknowledged already, or no change has
 	// the ID.

@@ -40,6 +40,8 @@ type fakeSMTP struct {
 	data     string
 	authed   []string
 	wasTLS   bool
+
+	rcptReply string // to RCPT, instead of taking the address
 }
 
 func (f *fakeSMTP) saw(prefix string) bool {
@@ -160,6 +162,8 @@ func (f *fakeSMTP) serve(c net.Conn, tlsConf *tls.Config) {
 			if f.hangsUp {
 				return
 			}
+		case strings.HasPrefix(cmd, "RCPT") && f.rcptReply != "":
+			reply(f.rcptReply)
 		case cmd == "QUIT":
 			reply("221 bye")
 			return
@@ -444,5 +448,18 @@ func TestMailHeaderLinesStayWithinTheLimit(t *testing.T) {
 	got, err := msg.Header.AddressList("To")
 	if err != nil || len(got) != len(to) || got[len(got)-1].Address != to[len(to)-1] {
 		t.Errorf("recipients %v, %v", got, err)
+	}
+}
+
+// Greylisting refuses the first attempt of a sender it does not know and
+// takes the next one: "4xx" is how a mail server says to come back.
+func TestMailAskedToComeBackIsTriedAgain(t *testing.T) {
+	for reply, again := range map[string]bool{"451 4.7.1 greylisted, try again later": true, "550 no such user": false} {
+		f := startFakeSMTP(t, true, false, "")
+		f.rcptReply = reply
+		err := deliverMail(context.Background(), f.config(mailSecurityTLS), loopbackAllowed, "mustra.test", testMail(), time.Now())
+		if err == nil || notDelivered(err) != again {
+			t.Errorf("%s: %v, try again %v", reply, err, notDelivered(err))
+		}
 	}
 }

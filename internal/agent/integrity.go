@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"os"
@@ -32,9 +33,12 @@ import (
 // an attacker who can write the file can write the baseline beside it.
 
 const (
-	maxIntegrityFiles = 3000
 	maxIntegrityBytes = 32 << 20 // hashing a 4 GB log every interval helps nobody
 	maxIntegrityDepth = 8
+	// Beyond the limit files are counted, not hashed: to this many and for
+	// this long.
+	maxIntegrityLeft  = 20000
+	maxIntegrityCount = 10 * time.Second
 )
 
 // integrityPaths are the files whose contents changing is worth knowing
@@ -66,34 +70,78 @@ func integrityPaths() []string {
 	}
 }
 
-func collectIntegrity(ctx context.Context) ([]proto.IntegrityFile, error) {
-	out := []proto.IntegrityFile{}
+// integrityList is what one pass found: marshalled a bare list, as servers
+// of any version read it, with the cut sent beside it (publishSensor).
+type integrityList struct {
+	files []proto.IntegrityFile
+	cut   *proto.IntegrityCut // nil when the list is whole
+}
+
+func (l integrityList) MarshalJSON() ([]byte, error) { return json.Marshal(l.files) }
+
+func collectIntegrity(ctx context.Context) (integrityList, error) {
+	cfg := currentWatch()
+	list, err := hashWatched(ctx, append(integrityPaths(), extraWatchPaths()...), cfg.FollowSymlinks, proto.IntegrityLimit)
+	if err != nil {
+		return integrityList{}, err
+	}
+	seen := make(map[string]bool, len(list.files))
+	for _, f := range list.files {
+		seen[f.Path] = true
+	}
+	// Registry keys ride along as pseudo-files: one entry per key whose
+	// hash covers its values and subkey names, so the server's diff
+	// reports a changed key the way it reports a changed file.
+	for _, f := range collectRegistryIntegrity(cfg.RegistryKeys) {
+		if !seen[f.Path] {
+			seen[f.Path] = true
+			list.files = append(list.files, f)
+		}
+	}
+	if list.cut != nil {
+		list.cut.Done = append(list.cut.Done, cfg.RegistryKeys...)
+	}
+
+	// Stable order so the server's diff compares like with like rather
+	// than reporting filesystem iteration order as change.
+	sort.Slice(list.files, func(i, j int) bool { return list.files[i].Path < list.files[j].Path })
+	return list, nil
+}
+
+// hashWatched describes the files at and below roots. Of those in folders it
+// takes limit, and then only counts; a file that is watched by its own name is
+// always looked at.
+func hashWatched(ctx context.Context, roots []string, followSymlinks bool, limit int) (integrityList, error) {
+	list := integrityList{files: []proto.IntegrityFile{}}
 	seen := map[string]bool{}
 	count := 0
-	cfg := currentWatch()
-
-	for _, root := range append(integrityPaths(), extraWatchPaths()...) {
+	done := make([]string, 0, len(roots))
+	var countUntil time.Time
+	for _, root := range roots {
 		if ctx.Err() != nil {
 			break
 		}
 		info, err := os.Lstat(root)
 		if err != nil {
+			done = append(done, root)
 			continue // a path this OS doesn't have is not an error
 		}
 		if !info.IsDir() {
-			if f, ok := describeIntegrityFileOpt(root, cfg.FollowSymlinks); ok && !seen[root] {
+			if f, ok := describeIntegrityFileOpt(root, followSymlinks); ok && !seen[root] {
 				seen[root] = true
-				out = append(out, f)
+				list.files = append(list.files, f)
 				count++
 			}
+			done = append(done, root)
 			continue
 		}
 		rootDepth := strings.Count(filepath.Clean(root), string(os.PathSeparator))
+		last := ""
 		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}
-			if ctx.Err() != nil || count >= maxIntegrityFiles {
+			if ctx.Err() != nil {
 				return filepath.SkipAll
 			}
 			if d.IsDir() {
@@ -103,35 +151,42 @@ func collectIntegrity(ctx context.Context) ([]proto.IntegrityFile, error) {
 				return nil
 			}
 			if seen[path] {
+				last = path
 				return nil
 			}
-			if f, ok := describeIntegrityFileOpt(path, cfg.FollowSymlinks); ok {
+			if list.cut == nil && count >= limit {
+				list.cut = &proto.IntegrityCut{Root: root, After: last}
+				countUntil = time.Now().Add(maxIntegrityCount)
+			}
+			if list.cut != nil {
+				if list.cut.Left >= maxIntegrityLeft || time.Now().After(countUntil) {
+					return filepath.SkipAll
+				}
 				seen[path] = true
-				out = append(out, f)
+				list.cut.Left++
+				return nil
+			}
+			last = path
+			if f, ok := describeIntegrityFileOpt(path, followSymlinks); ok {
+				seen[path] = true
+				list.files = append(list.files, f)
 				count++
 			}
 			return nil
 		})
-	}
-	// The server takes a file that is missing from the list as removed, so a
-	// list cut short is no list.
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	// Registry keys ride along as pseudo-files: one entry per key whose
-	// hash covers its values and subkey names, so the server's diff
-	// reports a changed key the way it reports a changed file.
-	for _, f := range collectRegistryIntegrity(cfg.RegistryKeys) {
-		if !seen[f.Path] {
-			seen[f.Path] = true
-			out = append(out, f)
+		if list.cut == nil {
+			done = append(done, root)
 		}
 	}
-
-	// Stable order so the server's diff compares like with like rather
-	// than reporting filesystem iteration order as change.
-	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	return out, nil
+	// The server takes a file that is missing from the list as removed, so a
+	// list cut short by the time limit is no list.
+	if err := ctx.Err(); err != nil {
+		return integrityList{}, err
+	}
+	if list.cut != nil {
+		list.cut.Done = done
+	}
+	return list, nil
 }
 
 func describeIntegrityFile(path string) (proto.IntegrityFile, bool) {

@@ -250,8 +250,8 @@ type SignalFinding struct {
 }
 
 // RecordSignalFinding counts one more hit of a signal on an endpoint and
-// reports whether it is the first. A finding that was acknowledged and
-// fires again is un-acknowledged: the operator said "seen" about the last
+// reports whether it is the first, or the first since the finding was
+// acknowledged. One that was acknowledged and fires again is opened again: the operator said "seen" about the last
 // occurrence, not about the next.
 func (s *Store) RecordSignalFinding(ctx context.Context, f SignalFinding) (bool, error) {
 	return recordSignalFinding(ctx, s.pool, f)
@@ -263,7 +263,8 @@ func recordSignalFinding(ctx context.Context, q queryer, f SignalFinding) (bool,
 		SELECT $1, id, $3, $4, $5, $6 FROM signals WHERE id = $2
 		ON CONFLICT (signal_id, agent_id) DO UPDATE SET last_seen = now(), summary = EXCLUDED.summary, kind = EXCLUDED.kind,
 		  count = signal_findings.count + EXCLUDED.count, acknowledged = false
-		RETURNING (xmax = 0)`, f.ID, f.SignalID, f.AgentID, f.Kind, f.Summary, max(f.Count, 1)))
+		RETURNING (xmax = 0) OR coalesce((SELECT was.acknowledged FROM signal_findings was
+		  WHERE was.signal_id = $2 AND was.agent_id = $3), false)`, f.ID, f.SignalID, f.AgentID, f.Kind, f.Summary, max(f.Count, 1)))
 	if err != nil {
 		return false, fmt.Errorf("record signal finding: %w", err)
 	}

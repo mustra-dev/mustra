@@ -859,6 +859,12 @@ names — so a changed key is reported the way a changed file is. The
 Coverage table shows which endpoints run the set their monitors say and
 which need the 0.49.0 agent.
 
+An endpoint hashes at most 3,000 files in watched folders; a file watched by
+its own name is always hashed. A list that ends early says where (agent
+1.33.0), and the server then compares only what both lists cover: a file
+beyond the end is neither removed nor added. The Changes tab names the
+endpoints that leave files out.
+
 **Labels** are rules evaluated as a change or event is recorded: path
 prefix, suffix or substring; kind; computer group; weekday and time window
 in a timezone (a window that crosses midnight belongs to the day it
