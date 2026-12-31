@@ -179,3 +179,15 @@ func TestSignInAsksUserinfoForMissingClaims(t *testing.T) {
 		}
 	}
 }
+
+// A provider that takes the connection and never answers is asked again.
+func TestDiscoveryGivesUpOnAProviderThatHangs(t *testing.T) {
+	was := oidcHTTP.Timeout
+	oidcHTTP.Timeout = 200 * time.Millisecond
+	p := newFakeIDP(t)
+	p.hang.Store(1)
+	ctx, cancel := context.WithCancel(t.Context())
+	a := New(ctx, nil, []OIDCConfig{p.config()}, false, slog.New(slog.DiscardHandler))
+	t.Cleanup(func() { cancel(); oidcHTTP.Timeout = was })
+	waitReady(t, a)
+}

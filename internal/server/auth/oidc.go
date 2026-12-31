@@ -184,7 +184,7 @@ func (a *Auth) HandleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
+	ctx := oidc.ClientContext(r.Context(), oidcHTTP)
 	token, err := oauth2Cfg.Exchange(ctx, code, oauth2.VerifierOption(pkceCookie.Value))
 	if err != nil {
 		a.logger.Error("oidc code exchange failed", "error", err)

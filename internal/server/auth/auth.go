@@ -252,9 +252,15 @@ func (a *Auth) lookup(id string) *liveProvider {
 	return nil
 }
 
+// oidcHTTP talks to the identity providers. Without a time limit, one that
+// takes the connection and never answers held discovery for ever, and the
+// provider stayed off the login page until the server was restarted.
+var oidcHTTP = &http.Client{Timeout: 15 * time.Second}
+
 func (a *Auth) discoverProviderWithRetry(ctx context.Context, gen uint64, cfg OIDCConfig) {
 	backoff := 2 * time.Second
 	const maxBackoff = 30 * time.Second
+	ctx = oidc.ClientContext(ctx, oidcHTTP)
 	for {
 		provider, err := oidc.NewProvider(ctx, cfg.IssuerURL)
 		if a.discoveryGen.Load() != gen {
