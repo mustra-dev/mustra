@@ -30,6 +30,7 @@ func (s *Store) CreateNotification(ctx context.Context, n Notification) error {
 INSERT INTO notifications (id, severity, title, body, source, link)
 VALUES ($1,$2,$3,$4,$5,$6)
 ON CONFLICT (id) DO NOTHING`
+	makeStorable(&n.Title, &n.Body)
 	if _, err := s.pool.Exec(ctx, q, n.ID, n.Severity, n.Title, n.Body, n.Source, n.Link); err != nil {
 		return fmt.Errorf("create notification: %w", err)
 	}
