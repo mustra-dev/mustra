@@ -622,6 +622,11 @@ func (s *Server) handleAIChat(w http.ResponseWriter, r *http.Request) {
 		if m.Role == "assistant" {
 			// A long answer of the model's own must not end the conversation.
 			m.Content = clip(m.Content, aiMaxMessageBytes)
+			// Conversations kept by older versions hold blank answers, and
+			// a provider refuses a conversation with a blank turn in it.
+			if strings.TrimSpace(m.Content) == "" {
+				m.Content = "(no answer)"
+			}
 		} else if len(m.Content) > aiMaxMessageBytes {
 			http.Error(w, fmt.Sprintf("a message is longer than %d bytes", aiMaxMessageBytes), http.StatusBadRequest)
 			return

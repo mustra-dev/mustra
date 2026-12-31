@@ -97,3 +97,18 @@ func TestBedrockSaysWhyThereIsNoAnswer(t *testing.T) {
 		}
 	}
 }
+
+// Conversations kept before an unanswered question got a text hold blank
+// answers. Providers refuse a blank turn, and with it every later question.
+func TestAIBlankAnswerInAConversationIsNotSentBlank(t *testing.T) {
+	var sent string
+	f := newAIChatFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		sent = string(b)
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"Three."},"finish_reason":"stop"}]}`)
+	})
+	rec := f.do(f.owner, "POST", "/api/ai/chat", `{"messages":[{"role":"user","content":"one"},{"role":"assistant","content":" "},{"role":"user","content":"two"}]}`)
+	if rec.Code != 200 || !strings.Contains(sent, `"(no answer)"`) || strings.Contains(sent, `"content":" "`) {
+		t.Errorf("%d %s, sent %s", rec.Code, rec.Body, clip(sent, 1500))
+	}
+}
