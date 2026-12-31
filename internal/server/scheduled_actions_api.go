@@ -377,12 +377,13 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 		// An endpoint that cannot be planned for is left out, as when a
 		// person deploys: one of them must not cost the others their run.
 		skipped, why := []string{}, error(nil)
+		planCtx := withRunMemo(ctx)
 		for _, target := range targets {
 			for _, agent := range agents {
 				if target.AgentID != agent.AgentID {
 					continue
 				}
-				job, e := s.planDeploy(ctx, *pkg, *rev, agent, deployRequest{Operation: act.Operation, Parameters: act.Parameters,
+				job, e := s.planDeploy(planCtx, *pkg, *rev, agent, deployRequest{Operation: act.Operation, Parameters: act.Parameters,
 					AllowReboot: act.AllowReboot, ForceRemove: act.ForceRemove, ExpireSeconds: act.ExpireSeconds, OverrideWindows: act.OverrideWindows})
 				if e != nil {
 					skipped = append(skipped, agent.Hostname+": "+e.Error())

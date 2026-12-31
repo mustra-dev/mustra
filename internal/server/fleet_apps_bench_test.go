@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 var benchAppsSeeded = benchSeeded
@@ -69,6 +71,35 @@ func BenchmarkFleetApps(b *testing.B) {
 		for range b.N {
 			if inv, err := s.buildSwinventory(context.Background(), 30); err != nil || len(inv.products) != 3000 {
 				b.Fatal(err)
+			}
+		}
+	})
+}
+
+// What planning one endpoint of a run costs, asked alone and as one of many:
+// a run over the fleet pays it 5,000 times.
+func BenchmarkPlanEndpoint(b *testing.B) {
+	s, _ := benchApps(b)
+	for name, ctx := range map[string]context.Context{"alone": context.Background(), "in-a-run": withRunMemo(context.Background())} {
+		b.Run("patches/"+name, func(b *testing.B) {
+			for range b.N {
+				if p, err := s.planPatches(ctx, []string{"agt-bench-7"}); err != nil || p["agt-bench-7"].Pending != 24 {
+					b.Fatal(p, err)
+				}
+			}
+		})
+		b.Run("package-scope/"+name, func(b *testing.B) {
+			for range b.N {
+				if in, err := s.agentsInGroups(ctx, []string{"cgrp-b1"}); err != nil || len(in) != 5000 {
+					b.Fatal(len(in), err)
+				}
+			}
+		})
+	}
+	b.Run("applicability", func(b *testing.B) {
+		for range b.N {
+			if rows, _, err := s.applicability(context.Background(), store.SoftwarePackage{Name: "x"}); err != nil || len(rows) != 5000 {
+				b.Fatal(len(rows), err)
 			}
 		}
 	})

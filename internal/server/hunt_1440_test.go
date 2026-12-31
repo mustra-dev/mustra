@@ -326,3 +326,32 @@ func TestPresenceIsWhatTheQueryFound(t *testing.T) {
 	f.exec(`UPDATE agents SET retired_reason = 'manual' WHERE agent_id = $1`, f.ids[1])
 	check(6)
 }
+
+// published is a package with one published version for Linux.
+func (f *softwareRolloutFixture) published(operations ...string) (store.SoftwarePackage, proto.DeployRevision) {
+	f.t.Helper()
+	ctx, id := context.Background(), idgen.New("sw-")
+	if _, err := f.st.UpsertSoftwarePackage(ctx, store.SoftwarePackage{ID: id, Kind: store.KindSoftware, Name: "published " + id,
+		Enabled: true, Commands: map[string]store.SoftwareOps{}, Source: "manual", CreatedBy: "test"}); err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { _ = f.st.DeleteSoftwarePackage(context.Background(), id) })
+	actions := map[string]proto.DeployAction{}
+	for _, op := range operations {
+		actions[op] = proto.DeployAction{Steps: []proto.DeployStep{{ID: "s1", Name: op, Script: &proto.DeployScript{Language: "shell", Source: "true", TimeoutSeconds: 60}}}}
+	}
+	rev, err := f.st.SaveDeployDraft(ctx, proto.DeployRevision{ID: idgen.New("rev-"), PackageID: id, Label: "1", CreatedBy: "test",
+		Definition: proto.DeployDefinition{Version: 1, Variants: []proto.DeployVariant{{ID: "linux", OS: "linux", Version: "1",
+			Detection: &proto.DeployCheck{Kind: "app", Name: id}, Actions: actions}}}})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.st.PublishDeployRevision(ctx, *rev); err != nil {
+		f.t.Fatal(err)
+	}
+	pkg, err := f.st.GetSoftwarePackage(ctx, id)
+	if err != nil || pkg == nil {
+		f.t.Fatal(err)
+	}
+	return *pkg, *rev
+}

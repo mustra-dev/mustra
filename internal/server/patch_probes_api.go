@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -92,7 +93,7 @@ func (s *Server) patchProbeEndpoints(ctx context.Context, p store.PatchProbe) (m
 	if err != nil {
 		return nil, err
 	}
-	if set == nil {
+	if set = maps.Clone(set); set == nil {
 		set = map[string]bool{}
 	}
 	for _, id := range p.AgentIDs {

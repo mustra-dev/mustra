@@ -993,11 +993,13 @@ func (s *Server) agentsInGroups(ctx context.Context, groupIDs []string) (map[str
 	if len(groupIDs) == 0 {
 		return nil, nil
 	}
-	members, err := s.membersByGroup(ctx, groupIDs)
-	if err != nil {
-		return nil, err
-	}
-	return agentSet(members, groupIDs), nil
+	return memoized(ctx, "groups\n"+strings.Join(groupIDs, "\n"), func() (map[string]bool, error) {
+		members, err := s.membersByGroup(ctx, groupIDs)
+		if err != nil {
+			return nil, err
+		}
+		return agentSet(members, groupIDs), nil
+	})
 }
 
 // membersByGroup resolves several groups at once, reading the fleet one time.
