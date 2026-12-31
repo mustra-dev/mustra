@@ -9,6 +9,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -331,7 +332,10 @@ func Run(ctx context.Context, cfg Config) error {
 	if trustEnv("MUSTRA_NATS_CALLOUT_SEED") != "" {
 		cfg.NATSCreds.InboxPrefix = bnats.ServerInboxPrefix
 	}
-	nc, err := bnats.ConnectWithCreds(cfg.NATSURL, "server", cfg.NATSCreds, logger)
+	// Buffered for both connections: closing them at the end reports too.
+	brokerLost := make(chan error, 2)
+	onClosed := bnats.OnClosed(logger, func(err error) { brokerLost <- err })
+	nc, err := bnats.ConnectWithCreds(cfg.NATSURL, "server", cfg.NATSCreds, logger, onClosed)
 	if err != nil {
 		return fmt.Errorf("connect to nats: %w", err)
 	}
@@ -345,7 +349,7 @@ func Run(ctx context.Context, cfg Config) error {
 	// answers and, for three seconds, every auth callout, registration and
 	// command reply with them. On their own connection a burst can cost at
 	// most the query it belongs to.
-	resultsNC, err := bnats.ConnectWithCreds(cfg.NATSURL, "server-results", cfg.NATSCreds, logger)
+	resultsNC, err := bnats.ConnectWithCreds(cfg.NATSURL, "server-results", cfg.NATSCreds, logger, onClosed)
 	if err != nil {
 		return fmt.Errorf("connect to nats (query results): %w", err)
 	}
@@ -719,21 +723,35 @@ func Run(ctx context.Context, cfg Config) error {
 		}()
 	}
 
+	return s.serveUntil(ctx, brokerLost, serveErr)
+}
+
+// serveUntil waits for the end of the server and closes its listeners. It
+// returns why the server has to be started again, or nil when ctx ended.
+func (s *Server) serveUntil(ctx context.Context, brokerLost, serveErr <-chan error) error {
+	logger := s.logger
+	var ended error
 	select {
 	case <-ctx.Done():
 		logger.Info("shutting down")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := s.httpSrv.Shutdown(shutdownCtx); err != nil {
-			logger.Warn("http shutdown error", "error", err)
-		}
-		if s.bootSrv != nil {
-			_ = s.bootSrv.Shutdown(shutdownCtx)
-		}
-		return nil
+	case err := <-brokerLost:
+		// The console would go on showing a fleet that no longer reports.
+		// Every consumer and subscription hangs on the connection, so the
+		// way back is a new start, which the service manager sees to.
+		ended = fmt.Errorf("the connection to the message broker was closed for good: %w", cmp.Or(err, gonats.ErrConnectionClosed))
+		logger.Error("stopping, to be started again", "error", ended)
 	case err := <-serveErr:
 		return err
 	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.httpSrv.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("http shutdown error", "error", err)
+	}
+	if s.bootSrv != nil {
+		_ = s.bootSrv.Shutdown(shutdownCtx)
+	}
+	return ended
 }
 
 // agentHubInterval is the most often the live agent list is rebuilt for
