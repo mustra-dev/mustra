@@ -14,7 +14,7 @@ Know when important files, folders and Windows registry keys change, on which en
 2. List the paths to watch, one per line: files or folders, on any operating system (`/etc/nginx`, `C:\inetpub\wwwroot\web.config`). On Windows, add registry keys too. An endpoint skips paths its system does not have.
 3. Choose **Save watchlist**.
 4. **Monitors → New monitor**: pick the watchlist and the computer groups it applies to, then **Save monitor**.
-5. Choose **Push to endpoints now**, or wait up to five minutes. **Coverage** shows which endpoints are watching it.
+5. Choose **Push to endpoints now**, or wait up to five minutes. **Coverage** shows which endpoints are watching it. What an endpoint first finds there is its starting point and is not reported as added, also when it was offline at the time (agent 1.40.0).
 
 ## Read changes
 
@@ -26,6 +26,8 @@ An endpoint hashes at most 3,000 files in the folders it watches, the built-in o
 
 ## Mark ordinary changes as expected
 
+Changes found within two hours of a deployment, patch job or other work mustra did on that endpoint are marked as expected by themselves. Notices, surveys, collected evidence, a process that was ended and isolating the endpoint do not count, and neither does a job that has not started.
+
 Package updates and log rotation change files all the time. A **label** says which changes are normal, so they stop looking alarming.
 
 1. **Labels → New label**: describe the change (paths, endpoints, the process or time window).
@@ -34,4 +36,4 @@ Package updates and log rotation change files all the time. A **label** says whi
 
 ## Acknowledge a change
 
-After investigating an unexpected change, choose **acknowledge** on it. It stays in the history, marked with who acknowledged it.
+After investigating an unexpected change, choose **acknowledge** on it. It stays in the history, marked with who acknowledged it, and is recorded in the audit log.

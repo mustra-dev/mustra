@@ -24,7 +24,7 @@ Each runs on a timer (every 15 minutes by default) and the server keeps the late
 4. Choose the **Output format** the script prints: text lines, JSON, JSON Lines or delimited rows.
 5. Under **Result fields**, choose **Add field** for each value, with its name and type. Paste example output into **Sample output for active platform** and choose **Parse sample** to see how it is read.
 6. Pick a **Test endpoint** and choose **Run on selected endpoint**. The result shows exactly what that endpoint returns, before anything is saved.
-7. Set **Run every (seconds)** (at least 60) and **Timeout (seconds)**.
+7. Set **Run every (seconds)** (at least 60) and **Timeout (seconds)**. The timeout is for the script itself: from agent 1.40.0, downloading a compiled Go program does not count.
 8. Tick **Enabled on all endpoints with a configured platform** when you are ready, and choose **Save sensor**.
 
 ### An example: is a reboot pending?

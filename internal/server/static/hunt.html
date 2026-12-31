@@ -1161,12 +1161,17 @@ async function deleteEvidence(id) {
 }
 
 async function saveEvidenceSettings() {
-  const body = { retention_days: Number(document.getElementById("ev-ret").value),
-    quota_gb: Number(document.getElementById("ev-quota").value), max_item_mb: Number(document.getElementById("ev-maxitem").value) };
+  // An empty field stays as it is: as a number it would be 0, and 0 days
+  // keeps evidence for good.
+  const num = id => document.getElementById(id).value.trim() === "" ? undefined : Number(document.getElementById(id).value);
+  const body = { retention_days: num("ev-ret"), quota_gb: num("ev-quota"), max_item_mb: num("ev-maxitem") };
   const st = document.getElementById("ev-set-status");
   const resp = await fetch("/api/evidence/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   st.textContent = resp.ok ? "saved" : "not saved: " + (await resp.text()).trim();
-  if (resp.ok) loadEvidence();
+  if (resp.ok) {
+    delete document.getElementById("ev-settings-panel").dataset.loaded; // show what is stored now
+    loadEvidence();
+  }
 }
 
 const CUSTODY_LABEL = { note: "Note", requested: "Requested", collecting: "Endpoint started collecting", upload_started: "Upload started",

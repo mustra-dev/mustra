@@ -4277,9 +4277,9 @@ var typeDocs = map[string]typeDoc{
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.upsertIOCRequest": {
-		Doc: "upsertIOCRequest is the body of POST /api/hunt/iocs and PUT /api/hunt/iocs/{id}. A PUT replaces the whole indicator: a field it leaves out takes its empty value, and enabled left out switches the indicator off. Send every field, as read from GET /api/hunt/iocs.",
+		Doc: "upsertIOCRequest is the body of POST /api/hunt/iocs and PUT /api/hunt/iocs/{id}. A PUT, or a POST that names an existing indicator's id, changes what the body names: a field it leaves out stays as it is.",
 		Fields: map[string]string{
-			"Enabled": "Enabled is true when a create leaves it out: an indicator is added to be hunted for. On a PUT, left out is false.",
+			"Enabled": "Enabled is true when a create leaves it out: an indicator is added to be hunted for.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.upsertOIDCProviderRequest": {

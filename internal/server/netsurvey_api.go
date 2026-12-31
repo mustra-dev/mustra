@@ -814,6 +814,11 @@ func (s *Server) dispatchNetSurvey(ctx context.Context, n store.NetworkSurvey, r
 			s.logger.Info("network survey: endpoints narrowed by access control", "survey", n.Name, "dropped", dropped)
 		}
 		targets = kept
+		// Counting this as a run would put the survey off for its whole
+		// interval, up to a month, because a laptop was shut at that minute.
+		if !slices.ContainsFunc(targets, func(id string) bool { return byID[id].Online }) {
+			return nil, errSurveyNoTargets
+		}
 	}
 	if len(targets) == 0 {
 		return nil, errSurveyNoTargets

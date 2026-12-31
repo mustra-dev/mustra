@@ -37,7 +37,6 @@ import (
 	"golang.org/x/crypto/acme"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -441,21 +440,7 @@ func splitLeafChain(bundle string) (string, string, error) {
 // --- renewing ---------------------------------------------------------------
 
 func (s *Server) agentCertCommand(ctx context.Context, agentID, cmd string, job proto.CertJob, timeout time.Duration) (proto.AgentCommandResult, error) {
-	payload, err := json.Marshal(proto.AgentCommand{Cmd: cmd, Cert: &job})
-	if err != nil {
-		return proto.AgentCommandResult{}, err
-	}
-	rctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(agentID), payload)
-	if err != nil {
-		return proto.AgentCommandResult{}, fmt.Errorf("the endpoint did not answer: %w", err)
-	}
-	var res proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &res); err != nil {
-		return res, err
-	}
-	return res, nil
+	return s.askAgent(ctx, agentID, proto.AgentCommand{Cmd: cmd, Cert: &job}, timeout)
 }
 
 // renewManagedCert runs one renewal end to end and records the outcome.

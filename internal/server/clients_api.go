@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -156,19 +155,9 @@ func orDash(s string) string {
 func (s *Server) pushProfile(ctx context.Context, a store.AgentRecord, p *store.ClientProfile) error {
 	settings := p.Settings
 	settings.Profile = p.Name
-	payload, err := json.Marshal(proto.AgentCommand{Cmd: "configure", Settings: &settings})
+	result, err := s.askAgent(ctx, a.AgentID, proto.AgentCommand{Cmd: "configure", Settings: &settings}, 10*time.Second)
 	if err != nil {
 		return err
-	}
-	rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(a.AgentID), payload)
-	if err != nil {
-		return fmt.Errorf("did not respond: %w", err)
-	}
-	var result proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &result); err != nil {
-		return fmt.Errorf("unreadable reply: %w", err)
 	}
 	if !result.OK {
 		return fmt.Errorf("%s", result.Error)

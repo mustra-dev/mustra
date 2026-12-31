@@ -66,7 +66,7 @@ func TestCustomSensorsPostgres(t *testing.T) {
 			raw := `[{"name":"test"}]`
 			data, _ := json.Marshal(proto.CustomSensorResult{Raw: &raw, Revision: c.Revision("linux")})
 			snap := proto.SensorSnapshot{AgentID: "agent-test", Sensor: proto.SensorKind(c.SensorKind()), Timestamp: now, Data: data}
-			if err = s.RecordCustomSensor(ctx, snap); err != nil {
+			if err = s.RecordCustomSensor(ctx, snap, snap.Timestamp); err != nil {
 				t.Fatal(err)
 			}
 			last, err := s.LastCustomSuccess(ctx, "agent-test", c.SensorKind())
@@ -75,7 +75,7 @@ func TestCustomSensorsPostgres(t *testing.T) {
 			}
 			snap.Timestamp = now.Add(time.Second)
 			snap.Data = []byte(`{"error":"failed","exit_code":1}`)
-			if err = s.RecordCustomSensor(ctx, snap); err != nil {
+			if err = s.RecordCustomSensor(ctx, snap, snap.Timestamp); err != nil {
 				t.Fatal(err)
 			}
 			current, _ := s.GetSensorData(ctx, "agent-test", c.SensorKind())

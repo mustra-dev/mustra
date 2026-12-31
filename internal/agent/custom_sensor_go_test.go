@@ -91,3 +91,33 @@ func TestGoSensorExecution(t *testing.T) {
 		})
 	}
 }
+
+// The time limit is for the sensor. On a slow link the first run used to
+// spend it on the download, and reported that the collection timed out.
+func TestGoSensorDownloadIsNotPartOfItsTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("stands a shell script in for the program")
+	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	data := []byte("#!/bin/sh\necho hello\n")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(1500 * time.Millisecond)
+		w.Write(data)
+	}))
+	defer srv.Close()
+	def := proto.CustomSensorDef{Platform: proto.SensorPlatform{Language: "go"}, TimeoutSeconds: 1, Artifact: &proto.SensorArtifact{OS: runtime.GOOS, Arch: runtime.GOARCH,
+		File: proto.PackageFileRef{URL: srv.URL, SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), Size: int64(len(data))}}}
+	if res := executeCustomSensor(context.Background(), def); res.Error != "" || res.TimedOut || res.Raw == nil || *res.Raw != "hello\n" {
+		t.Fatalf("after a slow download: %+v", res)
+	}
+	// Whoever gave up on the run is not kept waiting for the download.
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if res := executeCustomSensor(ctx, def); !strings.HasPrefix(res.Error, "download the sensor: ") || time.Since(start) > time.Second {
+		t.Errorf("a run that was given up on: %+v after %s", res, time.Since(start))
+	}
+}

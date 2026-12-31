@@ -440,10 +440,14 @@ func (s *Server) handleAckIntegrityChange(w http.ResponseWriter, r *http.Request
 		http.Error(w, "bad id", http.StatusBadRequest)
 		return
 	}
-	ok, err := s.store.AcknowledgeIntegrityChange(r.Context(), id, auth.CurrentUser(r.Context()).Username)
+	who := auth.CurrentUser(r.Context()).Username
+	agentID, path, ok, err := s.store.AcknowledgeIntegrityChange(r.Context(), id, who)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if ok {
+		s.audit(r.Context(), auditEvent{Action: "integrity.acknowledge", Actor: who, Target: path, AgentID: agentID, Detail: map[string]any{"id": id}})
 	}
 	writeJSONResponse(w, ackIntegrityChangeResponse{Acknowledged: ok})
 }

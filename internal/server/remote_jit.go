@@ -31,7 +31,6 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -48,7 +47,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -189,19 +187,9 @@ func (s *Server) createJITAccount(ctx context.Context, target store.AgentRecord,
 		creds.Password = newJITPassword()
 		job.Password = creds.Password
 	}
-	payload, err := json.Marshal(proto.AgentCommand{Cmd: "jit_create", JIT: &job})
+	res, err := s.askAgent(ctx, target.AgentID, proto.AgentCommand{Cmd: "jit_create", JIT: &job}, 45*time.Second)
 	if err != nil {
 		return creds, err
-	}
-	rctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(target.AgentID), payload)
-	if err != nil {
-		return creds, fmt.Errorf("the endpoint did not answer: %w", err)
-	}
-	var res proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &res); err != nil {
-		return creds, errors.New("malformed answer from the endpoint")
 	}
 	if !res.OK {
 		if strings.HasPrefix(res.Error, "unknown command") {
@@ -254,19 +242,9 @@ func (s *Server) removeJITAccounts(ctx context.Context) {
 }
 
 func (s *Server) requestJITRemove(ctx context.Context, agentID, username string) (string, error) {
-	payload, err := json.Marshal(proto.AgentCommand{Cmd: "jit_remove", JIT: &proto.JITAccountJob{Username: username}})
+	res, err := s.askAgent(ctx, agentID, proto.AgentCommand{Cmd: "jit_remove", JIT: &proto.JITAccountJob{Username: username}}, 30*time.Second)
 	if err != nil {
 		return "", err
-	}
-	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(agentID), payload)
-	if err != nil {
-		return "", fmt.Errorf("the endpoint did not answer: %w", err)
-	}
-	var res proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &res); err != nil {
-		return "", errors.New("malformed answer from the endpoint")
 	}
 	if !res.OK {
 		return res.Output, errors.New(res.Error)

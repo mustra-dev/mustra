@@ -300,16 +300,6 @@ func TestOmittedFieldsAgainstTheStore(t *testing.T) {
 		if off.Enabled {
 			t.Error("created with enabled false: enabled")
 		}
-		// An update replaces the whole indicator, as it always has.
-		rec = call(s.handleUpsertIOC, "PUT", "/api/hunt/iocs/"+out.ID, body, map[string]string{"id": out.ID})
-		if rec.Code != http.StatusOK {
-			t.Fatalf("update: %d %s", rec.Code, rec.Body)
-		}
-		var upd store.IOC
-		_ = json.Unmarshal(rec.Body.Bytes(), &upd)
-		if upd.Enabled {
-			t.Error("updated without enabled: still enabled, want the full replace to switch it off")
-		}
 	})
 
 	t.Run("an approval policy keeps the enabled it was created with", func(t *testing.T) {

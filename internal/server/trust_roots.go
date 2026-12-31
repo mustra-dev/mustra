@@ -195,7 +195,7 @@ func (s *Server) pushTrustRoot(ctx context.Context, root trustRootInfo, a store.
 	state, via, detail := done, "agent", res.Output
 	switch {
 	case err != nil:
-		state, detail = "failed", "the endpoint did not answer: "+err.Error()
+		state, detail = "failed", err.Error()
 	case res.OK:
 	case strings.HasPrefix(res.Error, "mdm-required: ") && a.OS == "darwin":
 		state, via, detail = s.trustViaMDM(ctx, root, a, remove)

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/mustra-dev/mustra/internal/proto"
 )
 
 // CatalogRequest is somebody asking for an item their machine isn't
@@ -411,6 +413,26 @@ FROM agent_actions WHERE agent_id = $1 ORDER BY started_at DESC LIMIT $2`
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// ActionExplainingChanges answers what mustra last did on an endpoint, at or
+// after since, that can have changed files there. Asking a person something,
+// collecting evidence, ending a process or isolating the endpoint does not,
+// and those are what an operator does when a change is not expected. A job
+// that has not begun does not either; one that failed may have.
+func (s *Store) ActionExplainingChanges(ctx context.Context, agentID string, since time.Time) (summary string, found bool, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT summary FROM agent_actions
+WHERE agent_id = $1 AND coalesce(finished_at, started_at) >= $2
+  AND kind <> ALL($3) AND status NOT IN ('pending', 'waiting')
+ORDER BY started_at DESC LIMIT 1`, agentID, since,
+		[]string{"end_user_notification", "survey", "evidence", "live_response", proto.KindQuarantine}).Scan(&summary)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("find an action that explains changes: %w", err)
+	}
+	return summary, true, nil
 }
 
 // CountAgentActions counts every action recorded for one device.

@@ -61,18 +61,21 @@ func (s *Server) subscribeCustomSensorQueries(ctx context.Context) (*gonats.Subs
 	})
 }
 
-// customSensorsFor resolves the definitions this agent should run. An
-// unresolvable agent gets an empty list rather than an error: the agent's
-// only sane response to a failure here is to run nothing, and saying so
-// plainly beats leaving it to time out.
+// customSensorsFor resolves the definitions this agent should run. A failure
+// here says so: an agent that is told "none" stops its sensors, and runs them
+// all at once when they are back, while one that is told of an error keeps the
+// definitions it has.
 func (s *Server) customSensorsFor(ctx context.Context, agentID string, versions ...int) proto.CustomSensorReply {
+	unavailable := func(err error) proto.CustomSensorReply {
+		s.logger.Warn("custom sensor query failed", "agent_id", agentID, "error", err)
+		return proto.CustomSensorReply{Error: "the definitions could not be read"}
+	}
 	// One row, not the fleet: every agent asks every five minutes, and a
 	// whole-table read per ask was a quarter of the server's CPU while 500
 	// agents started together.
 	agentOS, agentArch, err := s.store.GetAgentOSArch(ctx, agentID)
 	if err != nil {
-		s.logger.Warn("custom sensor query: agent lookup failed", "agent_id", agentID, "error", err)
-		return proto.CustomSensorReply{}
+		return unavailable(err)
 	}
 	if agentOS == "" {
 		return proto.CustomSensorReply{}
@@ -80,8 +83,7 @@ func (s *Server) customSensorsFor(ctx context.Context, agentID string, versions 
 
 	defs, err := s.store.ListCustomSensors(ctx)
 	if err != nil {
-		s.logger.Warn("custom sensor query: list failed", "agent_id", agentID, "error", err)
-		return proto.CustomSensorReply{}
+		return unavailable(err)
 	}
 
 	version := 0
@@ -89,7 +91,7 @@ func (s *Server) customSensorsFor(ctx context.Context, agentID string, versions 
 		version = versions[0]
 	}
 	if err := s.store.RecordCustomCapability(ctx, agentID, version); err != nil {
-		return proto.CustomSensorReply{}
+		return unavailable(err)
 	}
 	out := proto.CustomSensorReply{}
 	for _, c := range defs {
@@ -269,15 +271,12 @@ func (s *Server) handleUpsertCustomSensor(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleDeleteCustomSensor(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if err := s.store.DeleteCustomSensor(r.Context(), id); err != nil {
+	name := nameBefore(r, s.store.GetCustomSensor, func(x *store.CustomSensor) string { return x.Name })
+	if err := s.store.DeleteCustomSensor(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	s.audit(r.Context(), auditEvent{
-		Action: "sensors.custom.delete", Actor: auth.CurrentUser(r.Context()).Username,
-		Target: id, Severity: "notice",
-	})
+	s.auditDeleted(r, "sensors.custom.delete", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

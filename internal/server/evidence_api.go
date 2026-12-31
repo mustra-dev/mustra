@@ -99,9 +99,18 @@ type evidenceSettings struct {
 }
 
 func (s *Server) loadEvidenceSettings(ctx context.Context) evidenceSettings {
+	out, _ := s.readEvidenceSettings(ctx)
+	return out
+}
+
+// readEvidenceSettings also says when a setting could not be read, and its
+// default stands in for it.
+func (s *Server) readEvidenceSettings(ctx context.Context) (evidenceSettings, error) {
+	var failed error
 	get := func(key string, def int) int {
 		v, err := s.store.GetSetting(ctx, key)
-		if err != nil || strings.TrimSpace(v) == "" {
+		if err != nil {
+			failed = err
 			return def
 		}
 		n, err := strconv.Atoi(strings.TrimSpace(v))
@@ -122,7 +131,7 @@ func (s *Server) loadEvidenceSettings(ctx context.Context) evidenceSettings {
 		out.MaxItemMB = evidenceDefaultMaxItemMB
 	}
 	out.UsedBytes, _ = s.store.EvidenceStoredBytes(ctx, "")
-	return out
+	return out, failed
 }
 
 func (s *Server) handleGetEvidenceSettings(w http.ResponseWriter, r *http.Request) {
@@ -1084,8 +1093,11 @@ func (s *Server) evidenceRetentionLoop(ctx context.Context) {
 // evidenceRetentionPass expires uploaded evidence past the retention
 // period and fails collections whose endpoint stopped reporting.
 func (s *Server) evidenceRetentionPass(ctx context.Context) {
-	set := s.loadEvidenceSettings(ctx)
-	if set.RetentionDays > 0 {
+	set, err := s.readEvidenceSettings(ctx)
+	if err != nil {
+		// The default could delete what is to be kept longer.
+		s.logger.Warn("evidence retention skipped: its setting could not be read", "error", err)
+	} else if set.RetentionDays > 0 {
 		ids, err := s.store.ExpiredEvidence(ctx, time.Now().Add(-time.Duration(set.RetentionDays)*24*time.Hour))
 		if err != nil {
 			s.logger.Warn("evidence retention failed", "error", err)

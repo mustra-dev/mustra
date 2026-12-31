@@ -32,7 +32,6 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -227,19 +226,7 @@ func (s *Server) rotateAppCred(ctx context.Context, id, by string) error {
 }
 
 func (s *Server) agentSecretWrite(ctx context.Context, agentID string, job proto.SecretWriteJob) (proto.AgentCommandResult, error) {
-	payload, err := json.Marshal(proto.AgentCommand{Cmd: "secret_write", Secret: &job})
-	if err != nil {
-		return proto.AgentCommandResult{}, err
-	}
-	rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(agentID), payload)
-	if err != nil {
-		return proto.AgentCommandResult{}, fmt.Errorf("the endpoint did not answer: %w", err)
-	}
-	var res proto.AgentCommandResult
-	err = json.Unmarshal(msg.Data, &res)
-	return res, err
+	return s.askAgent(ctx, agentID, proto.AgentCommand{Cmd: "secret_write", Secret: &job}, 2*time.Minute)
 }
 
 // appCredLoop checks every credential hourly: reminds, renews what is due,
