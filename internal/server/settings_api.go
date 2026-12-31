@@ -425,6 +425,19 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.BackdoorUsername != nil {
+		*req.BackdoorUsername = strings.TrimSpace(*req.BackdoorUsername)
+		if name := *req.BackdoorUsername; name != "" && name != s.backdoorUsername() {
+			// Saving takes over the row with this name: password, source and
+			// administrator rights. Only a former break-glass account, which
+			// a rename leaves behind deactivated, may be taken back.
+			other, err := s.store.GetUserByUsername(ctx, name)
+			former := other != nil && other.Source == "local" && other.IsAdmin && !other.Active
+			if refuseTaken(w, other != nil && !former, err, "user", name) {
+				return
+			}
+		}
+	}
 	if req.BackdoorUsername != nil || req.BackdoorPassword != nil {
 		if !s.auditIdentity(w, r, "settings.breakglass", "break-glass account", map[string]any{
 			"username_changed": req.BackdoorUsername != nil && *req.BackdoorUsername != "" && *req.BackdoorUsername != s.backdoorUsername(),
@@ -535,6 +548,12 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		// The form sends both with every save; only a change is worth a line.
+		wasStale, wasExpiry, _, _ := s.live.snapshot()
+		if staleAfter != wasStale || offlineExpiry != wasExpiry {
+			s.audit(ctx, auditEvent{Action: "settings.agent_timeouts", Actor: u.Username, Target: "agent timeouts", Severity: "notice",
+				Detail: map[string]any{"stale_after_seconds": int(staleAfter.Seconds()), "offline_expiry_seconds": int(offlineExpiry.Seconds())}})
+		}
 		s.live.setAgent(staleAfter, offlineExpiry, agentNATSURL)
 		s.logger.Info("agent settings updated", "updated_by", u.Username, "stale_after", staleAfter, "offline_expiry", offlineExpiry)
 	}
@@ -563,9 +582,19 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.UpdateRepo != nil {
-		if err := s.store.SetSetting(ctx, settingUpdateRepo, strings.TrimSpace(*req.UpdateRepo), u.Username); err != nil {
+		repo := strings.TrimSpace(*req.UpdateRepo)
+		was, err := s.store.GetSetting(ctx, settingUpdateRepo)
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if err := s.store.SetSetting(ctx, settingUpdateRepo, repo, u.Username); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if repo != was {
+			s.audit(ctx, auditEvent{Action: "settings.update_repo", Actor: u.Username, Target: "update check", Severity: "notice",
+				Detail: map[string]any{"repo": repo}})
 		}
 	}
 	if req.UpdateToken != nil {

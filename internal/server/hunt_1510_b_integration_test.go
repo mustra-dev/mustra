@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -16,12 +18,21 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	gonats "github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/sensorbuild"
+	"github.com/mustra-dev/mustra/internal/server/scim"
 	"github.com/mustra-dev/mustra/internal/store"
 )
+
+// noStream is a broker that cannot be reached, which the settings page takes.
+type noStream struct{ jetstream.JetStream }
+
+func (noStream) Stream(context.Context, string) (jetstream.Stream, error) {
+	return nil, errors.New("no broker")
+}
 
 // sql runs a statement on the test database.
 func (f *leftOutFixture) sql(q string, args ...any) {
@@ -400,5 +411,74 @@ func TestPasswordsTooLongToStoreAreRefused(t *testing.T) {
 	}
 	if len(f.audited("users.create", "long-"+f.tag)) != 0 {
 		t.Error("the audit log records an account that was refused")
+	}
+}
+
+// settingsFixture can also answer a settings save, and puts back what the
+// given settings were.
+func settingsFixture(t *testing.T, keys ...string) *leftOutFixture {
+	f := newLeftOutFixture(t)
+	f.s.js, f.s.scim = noStream{}, scim.New(f.st, "", slog.Default())
+	was, err := f.st.GetAllSettings(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, k := range keys {
+			_ = f.st.SetSetting(context.Background(), k, was[k], "test")
+		}
+	})
+	return f
+}
+
+// Giving the break-glass account the name of a colleague took over the
+// colleague's account: its password, and administrator rights for it.
+func TestBreakGlassDoesNotTakeOverAnAccount(t *testing.T) {
+	f := settingsFixture(t, settingBackdoorUsername, settingBackdoorPasswordHash)
+	first, second, colleague := "bg1-"+f.tag, "bg2-"+f.tag, "colleague-"+f.tag
+	save := func(body string) *httptest.ResponseRecorder {
+		return f.call(f.root, "POST", "/api/admin/settings", body)
+	}
+	if rec := save(`{"backdoor_username":"` + first + `","backdoor_password":"the-first-password"}`); rec.Code != http.StatusOK {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	made, err := f.st.CreateLocalUser(f.ctx, idgen.New("usr-"), colleague, "their-hash", colleague)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := save(`{"backdoor_username":"` + colleague + `"}`); rec.Code != http.StatusConflict {
+		t.Errorf("the name of somebody's account: %d %s", rec.Code, rec.Body)
+	}
+	if now, err := f.st.GetUserByID(f.ctx, made.ID); err != nil || now.IsAdmin || now.PasswordHash != "their-hash" {
+		t.Errorf("the colleague's account was taken over: %+v %v", now, err)
+	}
+	// Renaming, and changing one's mind, still work.
+	for _, name := range []string{second, first} {
+		if rec := save(`{"backdoor_username":"` + name + `"}`); rec.Code != http.StatusOK {
+			t.Errorf("renamed to %s: %d %s", name, rec.Code, rec.Body)
+		}
+		if u, err := f.st.GetUserByUsername(f.ctx, name); err != nil || u == nil || !u.Active || !u.IsAdmin {
+			t.Errorf("%s cannot sign in: %+v %v", name, u, err)
+		}
+	}
+}
+
+// When endpoints count as offline, and where updates are looked for, changed
+// without a word in the audit log.
+func TestAgentTimeoutsAndUpdateRepoAreInTheAuditLog(t *testing.T) {
+	f := settingsFixture(t, settingStaleAfterSeconds, settingOfflineExpirySeconds, settingUpdateRepo)
+	repo := "example/" + f.tag
+	count := func() (int, int) {
+		return len(f.audited("settings.agent_timeouts", "agent timeouts")), len(f.audited("settings.update_repo", repo))
+	}
+	body := `{"stale_after_seconds":61,"offline_expiry_seconds":7261,"update_repo":"` + repo + `"}`
+	before, _ := count()
+	for range 2 { // the second changes nothing, and is no change to list
+		if rec := f.call(f.root, "POST", "/api/admin/settings", body); rec.Code != http.StatusOK {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		if timeouts, repos := count(); timeouts != before+1 || repos != 1 {
+			t.Errorf("audited: %d timeouts and %d repositories, want one each", timeouts-before, repos)
+		}
 	}
 }
