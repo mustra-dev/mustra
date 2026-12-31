@@ -129,7 +129,7 @@ func (s *Server) handleTestCustomSensor(w http.ResponseWriter, r *http.Request) 
 		}
 		def.Command = ""
 	}
-	payload, _ := json.Marshal(proto.AgentCommand{Cmd: "test_custom_sensor", CustomSensor: &def})
+	payload, _ := json.Marshal(proto.AgentCommand{Cmd: "test_custom_sensor", CustomSensor: &def, WaitSeconds: timeout + 5})
 	// Preview executes operator code, so attribute it before dispatch just like other direct actions.
 	detail, _ := json.Marshal(map[string]any{"name": c.Name, "language": p.Language, "revision": c.Revision(target.OS), "namespace": p.Namespace})
 	if err := s.store.RecordAuditEvent(r.Context(), store.AuditEvent{Action: "sensors.custom.test", Actor: auth.CurrentUser(r.Context()).Username, Target: body.AgentID, AgentID: body.AgentID, Severity: "notice", Outcome: "started", Detail: string(detail)}); err != nil {

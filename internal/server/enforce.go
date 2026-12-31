@@ -442,7 +442,7 @@ func (s *Server) enforcePolicyChanged(ctx context.Context, p store.EnforcePolicy
 func (s *Server) dispatchEnforce(ctx context.Context, target store.AgentRecord,
 	spec proto.EnforcePolicySpec) ([]proto.EnforceResult, error) {
 
-	payload, err := json.Marshal(proto.AgentCommand{Cmd: "run_enforce", Enforce: &spec})
+	payload, err := json.Marshal(proto.AgentCommand{Cmd: "run_enforce", Enforce: &spec, WaitSeconds: int(enforceDispatchTimeout / time.Second)})
 	if err != nil {
 		return nil, err
 	}

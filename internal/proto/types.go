@@ -1032,6 +1032,11 @@ type AgentCommand struct {
 	Sensor          SensorKind       `json:"sensor,omitempty"`
 	IntervalSeconds int              `json:"interval_seconds,omitempty"`
 
+	// WaitSeconds is how long the server waits for the answer. A command
+	// that had to queue for longer is not started any more: nobody would
+	// record what it did. Zero, from a server before 1.49.0, is no limit.
+	WaitSeconds int `json:"wait_seconds,omitempty"`
+
 	// Patches narrows "apply_patches" to these pending updates by name
 	// (apt/dnf package names, macOS softwareupdate labels, Windows update
 	// titles), the outcome of the server's patch lists and block lists. An

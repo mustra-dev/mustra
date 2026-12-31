@@ -754,6 +754,7 @@ func (s *Server) stepCheck(ctx context.Context, step playbookStep, target store.
 	}
 	payload, err := json.Marshal(proto.AgentCommand{
 		Cmd: "run_compliance", Checks: []proto.ComplianceCheck{check},
+		WaitSeconds: int(step.timeout(defaultCheckStepTimeout) / time.Second),
 	})
 	if err != nil {
 		return "failed", err.Error()

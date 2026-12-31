@@ -1549,13 +1549,6 @@ const packageFileWait = 30 * time.Minute
 func (s *Server) sendSoftwareCommand(ctx context.Context, agentID, command string,
 	timeoutSeconds int, files []proto.PackageFileRef) (string, error) {
 
-	payload, err := json.Marshal(proto.AgentCommand{
-		Cmd: "run_software", Command: command, TimeoutSeconds: timeoutSeconds,
-		Files: files,
-	})
-	if err != nil {
-		return "", err
-	}
 	// The request/reply wait has to outlast whatever the package is allowed
 	// to take on the endpoint, or the server gives up on a command that is
 	// still legitimately running.
@@ -1565,6 +1558,13 @@ func (s *Server) sendSoftwareCommand(ctx context.Context, agentID, command strin
 	}
 	// The endpoint downloads the files first, outside the command's own time.
 	wait += time.Duration(len(files)) * packageFileWait
+	payload, err := json.Marshal(proto.AgentCommand{
+		Cmd: "run_software", Command: command, TimeoutSeconds: timeoutSeconds,
+		Files: files, WaitSeconds: int(wait / time.Second),
+	})
+	if err != nil {
+		return "", err
+	}
 	data, err := s.commandAgent(ctx, agentID, payload, wait)
 	if err != nil {
 		return "", err

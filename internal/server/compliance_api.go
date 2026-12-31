@@ -215,6 +215,9 @@ func (s *Server) handleRunCompliance(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// complianceWait is how long a run waits for one endpoint.
+const complianceWait = 10 * time.Minute
+
 func (s *Server) runCompliance(ctx context.Context, policy store.CompliancePolicy,
 	checks []proto.ComplianceCheck, targets []store.AgentRecord) {
 
@@ -245,13 +248,13 @@ func (s *Server) runCompliance(ctx context.Context, policy store.CompliancePolic
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			payload, err := json.Marshal(proto.AgentCommand{Cmd: "run_compliance", Checks: checks})
+			payload, err := json.Marshal(proto.AgentCommand{Cmd: "run_compliance", Checks: checks, WaitSeconds: int(complianceWait / time.Second)})
 			if err != nil {
 				return
 			}
 			// Generous: every rule may shell out, and the agent bounds each
 			// command at 20 seconds.
-			data, err := s.commandAgent(ctx, target.AgentID, payload, 10*time.Minute)
+			data, err := s.commandAgent(ctx, target.AgentID, payload, complianceWait)
 			if err != nil {
 				s.logger.Warn("compliance run failed on endpoint",
 					"hostname", target.Hostname, "error", err)

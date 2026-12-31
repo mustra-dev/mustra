@@ -249,6 +249,9 @@ func (a *Agent) subscribeCommands(ctx context.Context, intervalChans map[proto.S
 		if err := answerCommand(msg, result, a.nc.MaxPayload()); err != nil {
 			a.logger.Error("reply to command failed", "error", err)
 		}
+	}, func(cmd string, waited time.Duration) {
+		a.logger.Warn("command not started: others were still running when the server stopped waiting for it",
+			"command", cmd, "waited", waited.Round(time.Second))
 	}))
 }
 
