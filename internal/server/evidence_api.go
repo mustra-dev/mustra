@@ -1093,8 +1093,11 @@ func (s *Server) evidenceRetentionLoop(ctx context.Context) {
 // evidenceRetentionPass expires uploaded evidence past the retention
 // period and fails collections whose endpoint stopped reporting.
 func (s *Server) evidenceRetentionPass(ctx context.Context) {
-	set := s.loadEvidenceSettings(ctx)
-	if set.RetentionDays > 0 {
+	set, err := s.readEvidenceSettings(ctx)
+	if err != nil {
+		// The default could delete what is to be kept longer.
+		s.logger.Warn("evidence retention skipped: its setting could not be read", "error", err)
+	} else if set.RetentionDays > 0 {
 		ids, err := s.store.ExpiredEvidence(ctx, time.Now().Add(-time.Duration(set.RetentionDays)*24*time.Hour))
 		if err != nil {
 			s.logger.Warn("evidence retention failed", "error", err)

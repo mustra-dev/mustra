@@ -1,12 +1,16 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -124,5 +128,47 @@ func TestAPostThatNamesARecordKeepsWhatItLeavesOut(t *testing.T) {
 	f.save(f.root, "/api/hunt/iocs/"+ioc, `{"enabled":false}`, http.StatusOK)
 	if now, err := f.st.GetIOC(f.ctx, ioc); err != nil || now.Enabled || now.Severity != "critical" {
 		t.Errorf("switched off: %+v %v", now, err)
+	}
+}
+
+// Evidence kept until someone deletes it must not go because the setting
+// could not be read for a moment.
+func TestEvidenceIsNotExpiredWhenItsRetentionCannotBeRead(t *testing.T) {
+	f := newLeftOutFixture(t)
+	t.Setenv("MUSTRA_EVIDENCE_DIR", t.TempDir())
+	t.Cleanup(f.resetSettings)
+	f.save(f.root, "/api/evidence/settings", `{"retention_days":0}`, http.StatusOK)
+	db, err := pgx.Connect(f.ctx, os.Getenv("MUSTRA_TEST_DEPLOY_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	run := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(context.Background(), q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := idgen.New("ev-")
+	run(`INSERT INTO evidence (id, agent_id, kind, requested_by, state, uploaded_at) VALUES ($1, $2, 'files', 'test', 'uploaded', now() - interval '5 years')`, id, f.agent)
+	t.Cleanup(func() { run(`DELETE FROM evidence WHERE id = $1`, id) })
+	state := func() (out string) {
+		t.Helper()
+		if err := db.QueryRow(f.ctx, `SELECT state FROM evidence WHERE id = $1`, id).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	run(`ALTER TABLE settings RENAME TO settings_away`)
+	f.s.evidenceRetentionPass(f.ctx)
+	run(`ALTER TABLE settings_away RENAME TO settings`)
+	if got := state(); got != "uploaded" {
+		t.Fatalf("evidence kept until deleted is now %q", got)
+	}
+	f.save(f.root, "/api/evidence/settings", `{"retention_days":30}`, http.StatusOK)
+	f.s.evidenceRetentionPass(f.ctx)
+	if got := state(); got != "expired" {
+		t.Errorf("past a retention of 30 days it is %q", got)
 	}
 }
