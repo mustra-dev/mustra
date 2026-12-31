@@ -153,11 +153,19 @@ func (s *Server) questionFields(ctx context.Context) ([]groups.FieldSpec, error)
 // components when it asks about them. The rows are shared between endpoints
 // and must not be changed.
 func (s *Server) devicesForQuestion(ctx context.Context, get []string, where []groups.Rule, record string) ([]groups.Device, error) {
-	devices, _, err := s.devicesForMatching(ctx)
+	leaves, err := groups.ExpandGroups(where)
 	if err != nil {
 		return nil, err
 	}
-	leaves, err := groups.ExpandGroups(where)
+	bare, vf, err := parseGetFilters(get)
+	if err != nil {
+		return nil, err
+	}
+	read := groups.FieldsRead(append(leaves, vf.all...), bare...)
+	if record != "" && read[record] == nil {
+		read[record] = map[string]bool{}
+	}
+	devices, _, err := s.devicesForMatching(ctx, read)
 	if err != nil {
 		return nil, err
 	}

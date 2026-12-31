@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Device is everything a rule can match against: inventory facts plus the
@@ -388,6 +389,47 @@ func ExpandGroups(rules []Rule) ([]Rule, error) {
 	return out, err
 }
 
+// FieldsRead returns the sensor fields a device has to be given to evaluate
+// rules and to answer get: for each sensor, the keys that are looked at. A
+// sensor that is not in the result decides nothing, so a caller need not load
+// it. get holds bare fields, without value filters.
+func FieldsRead(rules []Rule, get ...string) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	add := func(field string) {
+		sensor, key, ok := strings.Cut(field, ".")
+		if !ok || sensor == "attr" {
+			return
+		}
+		if out[sensor] == nil {
+			out[sensor] = map[string]bool{}
+		}
+		out[sensor][key] = true
+	}
+	var walk func([]Rule)
+	walk = func(rs []Rule) {
+		for _, r := range rs {
+			switch r.Op {
+			case OpGroup:
+				var g RuleGroup
+				_ = json.Unmarshal([]byte(r.Value), &g)
+				walk(g.Rules)
+			case "same_row":
+				var children []Rule
+				_ = json.Unmarshal([]byte(r.Value), &children)
+				add(r.Field)
+				walk(children)
+			default:
+				add(r.Field)
+			}
+		}
+	}
+	walk(rules)
+	for _, field := range get {
+		add(field)
+	}
+	return out
+}
+
 // Matches reports whether a device satisfies every rule (matchAll) or at
 // least one (any). A group with no rules matches nothing: an empty rule set
 // is far more likely to be half-built than to mean "the entire fleet".
@@ -535,20 +577,17 @@ func (r Rule) matchesSensor(d Device, sensor, key string) bool {
 // anyOrNone applies a positive operator as "any value matches" and a
 // negative one as "no value matches".
 func anyOrNone(values []string, r Rule) bool {
-	if negativeOps[r.Op] {
-		for _, v := range values {
-			if compareString(v, positiveForm(r.Op), r.Value) {
-				return false
-			}
-		}
-		return true
+	if len(values) == 0 {
+		return negativeOps[r.Op]
 	}
+	negative := negativeOps[r.Op]
+	matches := comparer(positiveForm(r.Op), r.Value)
 	for _, v := range values {
-		if compareString(v, r.Op, r.Value) {
-			return true
+		if matches(v) {
+			return !negative
 		}
 	}
-	return false
+	return negative
 }
 
 func positiveForm(op string) string {
@@ -733,41 +772,68 @@ func FormatValue(v any) string {
 	}
 }
 
-func compareString(actual, op, want string) bool {
-	a, w := strings.ToLower(actual), strings.ToLower(want)
+// comparer returns the test of one value against a rule's. What the rule asks
+// for is read once: a list may name every endpoint of the fleet, and an
+// endpoint has hundreds of applications to hold against an expression.
+func comparer(op, want string) func(actual string) bool {
+	w := strings.ToLower(want)
 	switch op {
 	case OpEquals:
-		return a == w
+		return func(actual string) bool { return strings.ToLower(actual) == w }
 	case OpContains:
-		return strings.Contains(a, w)
+		return func(actual string) bool { return strings.Contains(strings.ToLower(actual), w) }
 	case OpStartsWith:
-		return strings.HasPrefix(a, w)
+		return func(actual string) bool { return strings.HasPrefix(strings.ToLower(actual), w) }
 	case OpEndsWith:
-		return strings.HasSuffix(a, w)
-	case OpIn:
-		for _, candidate := range splitList(w) {
-			if a == candidate {
-				return true
-			}
-		}
-		return false
-	case OpRegex:
-		re, err := regexp.Compile(want)
-		if err != nil {
-			return false
-		}
-		return re.MatchString(actual)
+		return func(actual string) bool { return strings.HasSuffix(strings.ToLower(actual), w) }
+	case OpIn, OpRegex:
+		return prepared(op, want)
 	case OpGT, OpGTE, OpLT, OpLTE:
 		// A numeric operator against a string field: compare numerically
 		// when both sides parse, otherwise it simply doesn't match.
-		af, err1 := strconv.ParseFloat(actual, 64)
-		if err1 != nil {
-			return false
+		return func(actual string) bool {
+			f, err := strconv.ParseFloat(actual, 64)
+			return err == nil && compareNumeric(f, op, want)
 		}
-		return compareNumeric(af, op, want)
 	default:
-		return false
+		return func(string) bool { return false }
 	}
+}
+
+// preparedRules keeps lists and expressions between the endpoints of an
+// evaluation, which asks for the same few thousands of times. It is emptied
+// when full rather than tracked: preparing one again costs little.
+var (
+	preparedMu    sync.Mutex
+	preparedRules = map[Rule]func(string) bool{}
+)
+
+const maxPrepared = 64
+
+func prepared(op, want string) func(string) bool {
+	key := Rule{Op: op, Value: want}
+	preparedMu.Lock()
+	defer preparedMu.Unlock()
+	if f := preparedRules[key]; f != nil {
+		return f
+	}
+	f := func(string) bool { return false }
+	if op == OpRegex {
+		if re, err := regexp.Compile(want); err == nil {
+			f = re.MatchString
+		}
+	} else {
+		set := map[string]bool{}
+		for _, v := range splitList(strings.ToLower(want)) {
+			set[v] = true
+		}
+		f = func(actual string) bool { return set[strings.ToLower(actual)] }
+	}
+	if len(preparedRules) >= maxPrepared {
+		clear(preparedRules)
+	}
+	preparedRules[key] = f
+	return f
 }
 
 func compareNumeric(actual float64, op, want string) bool {

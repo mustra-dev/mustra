@@ -89,28 +89,11 @@ func (s *Server) accessSnapshot(ctx context.Context) (map[string]map[string]bool
 	// a 2,000-endpoint deployment's dispatch time) for nothing.
 	var devices []bgroups.Device
 	if anyDynamicGroup(groups) {
-		if devices, _, err = s.devicesForMatching(ctx); err != nil {
+		if devices, _, err = s.devicesForMatching(ctx, fieldsReadByGroups(groups)); err != nil {
 			return nil, nil, err
 		}
 	}
-	members := map[string]map[string]bool{}
-	for _, g := range groups {
-		m := map[string]bool{}
-		// Same rule as agentsInGroups: a static group is its member list,
-		// a dynamic one is whatever matches right now.
-		if g.Kind == "static" {
-			for _, id := range g.MemberIDs {
-				m[id] = true
-			}
-		} else {
-			for _, d := range devices {
-				if bgroups.Matches(d, g.Rules, g.MatchMode != "any") {
-					m[d.AgentID] = true
-				}
-			}
-		}
-		members[g.ID] = m
-	}
+	members := matchGroups(groups, devices)
 	ags, err := s.store.ListActionGroups(ctx)
 	if err != nil {
 		return nil, nil, err

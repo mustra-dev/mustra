@@ -115,7 +115,7 @@ func (s *Server) selfServiceState(ctx context.Context, agentID string) proto.Sel
 	// Group membership, evaluated once for this device.
 	memberOf := map[string]bool{}
 	if allGroups, err := s.store.ListComputerGroups(ctx); err == nil && len(allGroups) > 0 {
-		devices, _, derr := s.devicesForMatching(ctx)
+		devices, _, derr := s.devicesForMatching(ctx, fieldsReadByGroups(allGroups))
 		if derr == nil {
 			var dev *groups.Device
 			for i := range devices {
