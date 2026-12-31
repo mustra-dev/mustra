@@ -913,7 +913,7 @@ async function installUpload(body, editing) {
   st.textContent = "";
   document.getElementById("nc-panel").hidden = true;
   document.getElementById("nc-progress").hidden = false;
-  document.getElementById("nc-progress-status").textContent = ur.ok ? "done" : "failed — the previous certificate was kept";
+  document.getElementById("nc-progress-status").textContent = ur.ok ? "done" : "failed";
   const detail = ur.ok ? ((await ur.json()).last_detail || "") : await ur.text();
   document.getElementById("nc-steps").innerHTML = ["Checked the certificate and key", "Installed on the endpoint and reloaded", "Recorded in the inventory"]
     .map((l, i) => `<li class="${ur.ok ? "done" : i === 0 ? "done" : i === 1 ? "bad" : ""}">${escapeHtml(l)}</li>`).join("");

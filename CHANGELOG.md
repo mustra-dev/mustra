@@ -13,8 +13,17 @@ What behaves differently afterwards:
   the space.
 - An assistant that names several endpoints or groups at once gets their IDs back and has to choose.
 - Updating a computer group through the API keeps what the request leaves out. Send an empty value to clear it.
+- **Patch jobs that restart if needed now restart Proxmox and minimal Debian endpoints after a kernel update.** They
+  reported before that no restart was needed.
+- A program that a deployment script leaves running stays, also for one-off scripts. A timeout or a cancel still ends it.
+- Certificates of endpoints retired by hand, or quiet for more than 30 days, are no longer listed, announced as expiring
+  or renewed. They come back with the endpoint.
 
 ### Changed
+- **The check for updates after a restart is repeated for up to ten minutes** when the network or Windows Update is not
+  ready yet. Needs agent 1.37.0.
+- **Of what an Enforce fix prints, the beginning and the end are sent.** A fix that printed a lot lost the results of the
+  whole policy run. Needs agent 1.37.0.
 - **Controls in Notify, Engage, Playbooks and Hunt show only to people who may use them.**
 - **Deleting a group says what was turned off with it,** and shows why a deletion was refused.
 - **A one-time software schedule that reaches no endpoint sends a notification.**
@@ -31,6 +40,19 @@ What behaves differently afterwards:
 - **Copy buttons work when the console is opened without HTTPS.**
 - **Forms that should be hidden stay hidden, and lists keep the choice when they are redrawn.**
 - **A refused question to the assistant no longer blocks the conversation.**
+
+These need agent 1.37.0:
+- **A first certificate or credential that fails to install is removed again,** and the message no longer says that a
+  previous one was restored.
+- **A certificate or credential path that is a link stays a link,** and the file behind it is changed. A credential put
+  back after a failed reload keeps its owner and mode.
+- **Writing a credential to an empty `KEY=` line no longer overwrites the next line.**
+- **A deployment whose download does not fit on the disk fails at once and says why,** instead of downloading again until
+  it expires. Partial downloads left by a restart of the agent are removed.
+- **A package script that leaves its program running no longer fails with "WaitDelay expired".**
+- **An installer that asks for a restart no longer causes two** when "validate after a restart" is set.
+- **Updates with long names or versions are no longer missing** on Amazon Linux 2 and CentOS 7.
+- **The agent forgets deployments that finished more than 90 days ago.**
 
 ## 1.46.0 — 2026-12-31
 
