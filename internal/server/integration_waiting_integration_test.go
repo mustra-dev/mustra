@@ -112,3 +112,105 @@ func TestIntegrationEventsSurviveRestart(t *testing.T) {
 		t.Errorf("delivered alerts were stored again: %s", raw)
 	}
 }
+
+// A server that is killed gets no chance to write anything down. What had
+// waited for a while is there all the same, and what is delivered at once never
+// touches the database.
+func TestIntegrationEventsSurviveACrash(t *testing.T) {
+	every, long := waitingEvery, waitingLong
+	waitingEvery, waitingLong = 20*time.Millisecond, 150*time.Millisecond
+	s, st := provisioningTestServer(t)
+	ctx := context.Background()
+	if err := st.DeleteSetting(ctx, settingIntegrationsWaiting); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	up, got := true, []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var ev integrationEvent
+		_ = json.NewDecoder(r.Body).Decode(&ev)
+		mu.Lock()
+		defer mu.Unlock()
+		if !up {
+			http.Error(w, "later", http.StatusServiceUnavailable)
+			return
+		}
+		got = append(got, ev.Title)
+	}))
+	defer srv.Close()
+	in := store.Integration{ID: idgen.New("int-"), Name: "crash", Kind: "webhook", Enabled: true, Events: []string{"alert"}, MinSeverity: "info",
+		Config: map[string]string{"url": srv.URL}}
+	if err := st.SaveIntegration(ctx, in, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteIntegration(ctx, in.ID) })
+	setUp := func(v bool) { mu.Lock(); up = v; mu.Unlock() }
+	stored := func() []string {
+		t.Helper()
+		raw, err := st.GetSetting(ctx, settingIntegrationsWaiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var events map[string][]integrationEvent
+		if raw != "" {
+			if err := json.Unmarshal([]byte(raw), &events); err != nil {
+				t.Fatal(err)
+			}
+		}
+		titles := []string{}
+		for _, ev := range events[in.ID] {
+			titles = append(titles, ev.Title)
+		}
+		return titles
+	}
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: stored %v", what, stored())
+			}
+		}
+	}
+	delivered := func(titles ...string) func() bool {
+		return func() bool { mu.Lock(); defer mu.Unlock(); return slices.Equal(got, titles) }
+	}
+	emit := func(title string) {
+		s.emitEvent(integrationEvent{Type: "alert", Severity: "warning", Title: title})
+	}
+
+	s.integ.retryAfter = []time.Duration{400 * time.Millisecond, time.Hour}
+	loops, kill := context.WithCancel(ctx)
+	s.startIntegrations(loops)
+	t.Cleanup(func() {
+		kill()
+		<-s.integ.stopped
+		waitingEvery, waitingLong = every, long
+		_ = st.DeleteSetting(ctx, settingIntegrationsWaiting)
+	})
+	emit("at once")
+	until("delivery", delivered("at once"))
+	time.Sleep(2 * waitingLong)
+	if got := stored(); len(got) != 0 {
+		t.Errorf("a delivered event was written down: %v", got)
+	}
+	setUp(false)
+	emit("late")
+	emit("behind it")
+	until("writing down", func() bool { return slices.Equal(stored(), []string{"late", "behind it"}) })
+	setUp(true)
+	until("delivery", delivered("at once", "late", "behind it"))
+	until("removal", func() bool { return len(stored()) == 0 })
+
+	setUp(false)
+	s.integ.waiting.add("int-gone", integrationEvent{Title: "x"}) // another's does not get in the way
+	emit("kept")
+	until("writing down", func() bool { return slices.Equal(stored(), []string{"kept"}) })
+	// The first server is dead here: it is not asked to save anything.
+	setUp(true)
+	next, _ := provisioningTestServer(t)
+	again, stop := context.WithCancel(ctx)
+	next.startIntegrations(again)
+	until("delivery by the next server", delivered("at once", "late", "behind it", "kept"))
+	stop()
+	<-next.integ.stopped
+}

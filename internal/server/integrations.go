@@ -84,10 +84,9 @@ type integrationBus struct {
 	cached  time.Time
 	// retryAfter replaces integrationRetryAfter in tests.
 	retryAfter []time.Duration
-	// left are the events not delivered when the loop ended, by integration;
-	// stopped is closed when all of them are there. nil: not started by Run.
-	leftMu  sync.Mutex
-	left    map[string][]integrationEvent
+	waiting    waitingEvents
+	// stopped is closed when the loop has ended and waiting holds what it did
+	// not deliver. nil: not started by Run.
 	stopped chan struct{}
 }
 
@@ -128,9 +127,9 @@ type integrationLane struct {
 // that greylists turns a new sender away.
 var integrationRetryAfter = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 5 * time.Minute}
 
-// runIntegrationLane delivers one integration's events in order, and returns
-// those it had not delivered when ctx ended.
-func (s *Server) runIntegrationLane(ctx context.Context, lane integrationLane) []integrationEvent {
+// runIntegrationLane delivers one integration's events in order until ctx ends.
+// Each stays in b.waiting until it is delivered or given up on.
+func (s *Server) runIntegrationLane(ctx context.Context, lane integrationLane) {
 	waits := integrationRetryAfter
 	if s.integ.retryAfter != nil {
 		waits = s.integ.retryAfter
@@ -140,21 +139,10 @@ func (s *Server) runIntegrationLane(ctx context.Context, lane integrationLane) [
 	sendCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	defer context.AfterFunc(ctx, func() { time.AfterFunc(integrationGrace, cancel) })()
-	left := func(evs ...integrationEvent) []integrationEvent {
-		evs = append(evs, lane.first...)
-		for {
-			select {
-			case ev := <-lane.queue:
-				evs = append(evs, ev)
-			default:
-				return evs
-			}
-		}
-	}
 	down := false // the last event was given up on: the next ones get one try each, or the queue would only grow
 	for {
 		if ctx.Err() != nil {
-			return left()
+			return
 		}
 		var ev integrationEvent
 		if len(lane.first) > 0 {
@@ -162,7 +150,7 @@ func (s *Server) runIntegrationLane(ctx context.Context, lane integrationLane) [
 		} else {
 			select {
 			case <-ctx.Done():
-				return left()
+				return
 			case ev = <-lane.queue:
 			}
 		}
@@ -188,10 +176,11 @@ func (s *Server) runIntegrationLane(ctx context.Context, lane integrationLane) [
 			}
 			select {
 			case <-ctx.Done():
-				return left(ev)
+				return
 			case <-time.After(waits[try]):
 			}
 		}
+		s.integ.waiting.done(lane.id)
 	}
 }
 
@@ -232,15 +221,15 @@ func (s *Server) integrationLoop(ctx context.Context, waiting map[string][]integ
 		lane := integrationLane{id: id, first: first, queue: make(chan integrationEvent, 1000)}
 		lanes[id] = lane
 		running.Go(func() {
-			if evs := s.runIntegrationLane(ctx, lane); len(evs) > 0 {
-				b.keep(id, evs)
-			}
+			s.runIntegrationLane(ctx, lane)
 		})
 		return lane
 	}
 	for id, evs := range waiting {
+		b.waiting.add(id, evs...)
 		open(id, evs)
 	}
+	running.Go(func() { s.keepWaitingEvents(ctx) })
 	for {
 		select {
 		case <-ctx.Done():
@@ -254,9 +243,11 @@ func (s *Server) integrationLoop(ctx context.Context, waiting map[string][]integ
 				if !ok {
 					lane = open(in.ID, nil)
 				}
+				b.waiting.add(in.ID, ev) // first, or it could be done before it is there
 				select {
 				case lane.queue <- ev:
 				default:
+					b.waiting.undo(in.ID)
 					b.dropped.Add(1)
 				}
 			}
