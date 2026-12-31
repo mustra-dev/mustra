@@ -110,3 +110,27 @@ func TestAWatchlistReachesAnEndpointThatWasAway(t *testing.T) {
 	f.want("an older agent", f.send(nil, hosts, plainFile("/srv/third/1", "a")))
 	f.want("and its next", f.send(nil, hosts, plainFile("/srv/third/1", "a"), plainFile("/srv/third/2", "a")), "added /srv/third/2")
 }
+
+// Following links describes a link by what it leads to. Switching that on or
+// off changes how files are read, not the files.
+func TestFollowingLinksIsNoChangeToThem(t *testing.T) {
+	f := newIntegrityFeed(t)
+	var list store.Watchlist
+	link := proto.IntegrityFile{Path: "/srv/w/link", Mode: "Lrwxrwxrwx", Size: 9, Owner: "root", Group: "root", SymlinkTarget: "/opt/file"}
+	through := proto.IntegrityFile{Path: "/srv/w/link", Mode: "-rw-r-----", Size: 400, Owner: "app", Group: "app", Hash: "h", SymlinkTarget: "/opt/file"}
+	other := plainFile("/srv/w/file", "a")
+	off := f.watch(&list, false, "/srv/w")
+	f.send(off, link, other)
+	f.send(off, link, other)
+	on := f.watch(&list, true, "/srv/w")
+	f.want("links are followed", f.send(on, through, plainFile("/srv/w/file", "b")), "modified /srv/w/file")
+	changed := through
+	changed.Hash = "i"
+	f.want("what one leads to changed", f.send(on, changed, plainFile("/srv/w/file", "b")), "modified /srv/w/link")
+	moved := link
+	moved.SymlinkTarget = "/tmp/evil"
+	off = f.watch(&list, false, "/srv/w")
+	f.want("not followed any more, and repointed", f.send(off, moved, plainFile("/srv/w/file", "b")), "modified /srv/w/link")
+	f.want("a link becomes a link to something readable", f.send(off, through, plainFile("/srv/w/file", "b")),
+		"modified /srv/w/link", "modified /srv/w/link", "modified /srv/w/link", "modified /srv/w/link")
+}

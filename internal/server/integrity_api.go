@@ -251,6 +251,11 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 			add(f.Path, "added", "file", "", f.Hash)
 			continue
 		}
+		if watch.changed && old.SymlinkTarget != "" && f.SymlinkTarget != "" && isLinkMode(old.Mode) != isLinkMode(f.Mode) {
+			// Links are followed now, or no longer: the link itself and what
+			// it leads to have nothing to compare but where it points.
+			old.Hash, old.Size, old.Mode, old.Owner, old.Group = f.Hash, f.Size, f.Mode, f.Owner, f.Group
+		}
 		// Each on its own: a replaced file that also became setuid is two
 		// changes, and the second is the one to see.
 		switch {
@@ -286,6 +291,9 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 	}
 	return up, nil
 }
+
+// isLinkMode says whether a mode, as fs.FileMode prints it, is a link's.
+func isLinkMode(mode string) bool { return strings.HasPrefix(mode, "L") }
 
 // followedSince returns the watched folders that are the same link in both
 // lists, and whose files only the second one holds: agents before 1.36.0 list
