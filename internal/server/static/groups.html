@@ -150,11 +150,11 @@ function renderGroups() {
   }
   body.innerHTML = allGroups.map(g => `
     <tr>
-      <td><strong>${escapeHtml(g.name)}</strong>${g.description ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(g.description)}</div>` : ""}</td>
+      <td class="u-ws-normal u-ow-anywhere u-minw-160"><strong>${escapeHtml(g.name)}</strong>${g.description ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(g.description)}</div>` : ""}</td>
       <td><span class="kind-pill">${escapeHtml(g.kind)}</span></td>
-      <td class="u-fs-meta u-c-text-muted u-ws-normal u-maxw-320">${escapeHtml(describeRules(g))}</td>
+      <td class="u-fs-meta u-c-text-muted u-ws-normal u-ow-anywhere u-minw-160 u-maxw-320">${escapeHtml(describeRules(g))}</td>
       <td data-sort="${escapeHtml(g.member_count)}">${escapeHtml(g.member_count)}</td>
-      <td>${escapeHtml(g.created_by || "—")}</td>
+      <td class="u-ws-normal u-ow-anywhere">${escapeHtml(g.created_by || "—")}</td>
       <td class="row-actions">
         ${canManage ? `<button class="tiny" data-edit="${escapeHtml(g.id)}">edit</button>
         <button class="tiny danger" data-delete="${escapeHtml(g.id)}">delete</button>` : ""}
