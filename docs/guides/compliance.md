@@ -28,6 +28,8 @@ mustra reads policies in the Wazuh SCA format, which covers CIS Benchmarks for m
 3. Choose **Scan now** on the Comply page. Endpoints whose OS matches the benchmark run it.
 4. To scan every day by itself, tick **scan every endpoint daily** (this needs **Manage settings**).
 
+A policy that names its files in a `variables:` block (`$sshd_file: /etc/ssh/sshd_config`) is read with the values filled in. Change a value in the file before you import it if your endpoints keep the file elsewhere. A rule that lists several paths, separated by commas, holds when one of them does; this needs agent 1.35.0. A policy imported before server 1.45.0 has its variables unread: import it again under the same name.
+
 ## Read the results
 
 - **Hardening score per endpoint**: the share of checks passing.

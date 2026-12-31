@@ -214,3 +214,35 @@ func TestYaraLooksIntoANamedFolderThatIsALink(t *testing.T) {
 		t.Errorf("a changed path led through a link: %v", got)
 	}
 }
+
+// A rule may list the places distributions keep a file in; it holds when one
+// of them has the line.
+func TestRuleOverSeveralPaths(t *testing.T) {
+	dir := t.TempDir()
+	one, two, gone := filepath.Join(dir, "one"), filepath.Join(dir, "two"), filepath.Join(dir, "gone")
+	comma := filepath.Join(dir, "a,b")
+	put1450(t, one, "minlen=8\n")
+	put1450(t, two, "minlen=14\n")
+	put1450(t, comma, "whole\n")
+	confs := filepath.Join(dir, "conf.d")
+	put1450(t, filepath.Join(confs, "x.conf"), "AllowOverrideList None\n")
+	for _, c := range []struct {
+		rule      string
+		ok, known bool
+	}{
+		{"f:" + gone + "," + one + "," + two + ` -> n:minlen=(\d+) compare >= 14`, true, true},
+		{"f:" + gone + "," + one + ` -> n:minlen=(\d+) compare >= 14`, false, true},
+		{"not f:" + gone + "," + two + " -> r:minlen", false, true},
+		{"f:" + gone + "," + two, true, true},
+		{"f:" + gone + "," + gone + "2", false, true},
+		{"f:" + gone + "," + two + " -> weird:x", false, false},
+		{"d:" + gone + "," + confs, true, true},
+		{"not d:" + gone + "," + confs + ` -> r:\.conf$ -> r:AllowOverrideList`, false, true},
+		{"f:" + comma + " -> r:whole", true, true},
+		{"f:" + filepath.Join(dir, "x,y"), false, true},
+	} {
+		if ok, known := evaluateRule(context.Background(), c.rule); ok != c.ok || known != c.known {
+			t.Errorf("%s: %v %v, want %v %v", c.rule, ok, known, c.ok, c.known)
+		}
+	}
+}
