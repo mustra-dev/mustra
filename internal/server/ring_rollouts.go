@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
@@ -163,6 +164,10 @@ func assignedBefore(r *store.RingRollout, i int) map[string]bool {
 // back, whereas a policy switched off can be switched on again.
 const groupDeletedNote = "its computer group was deleted"
 
+// ringNotStartedNote begins the note of a ring whose dispatch failed: its
+// endpoints were sent nothing, so a resume starts it again.
+const ringNotStartedNote = "could not start: "
+
 func haltRollout(r *store.RingRollout, reason string) rolloutEvent {
 	r.Status = "halted"
 	r.HaltReason = reason
@@ -245,7 +250,7 @@ func advanceRollout(ctx context.Context, d ringDriver, r *store.RingRollout, now
 			ring.RunID = runID
 			if err != nil {
 				ring.State = "failed"
-				ring.Note = "could not start: " + err.Error()
+				ring.Note = ringNotStartedNote + err.Error()
 				return append(events, haltRollout(r, fmt.Sprintf("ring %d (%s) could not start: %v", i+1, ring.Name, err))), nil
 			}
 			return append(events, rolloutEvent{Kind: "ring_started", Ring: i,
@@ -303,7 +308,9 @@ func advanceRollout(ctx context.Context, d ringDriver, r *store.RingRollout, now
 // that failed (missed its threshold, or a patch failed its health check)
 // is accepted as it stands and the next ring starts on the following step;
 // it is not re-run, its endpoints already have the change. A ring halted
-// before it started because its group was deleted is skipped. Anything
+// before it started because its group was deleted is skipped, and one that
+// could not be started is started again: accepting it would count endpoints
+// that never got the change as done. Anything
 // else (a ring still running when an earlier ring's restart check failed,
 // a policy that was switched off) carries on where it was, and halts again
 // if the reason still holds.
@@ -314,6 +321,8 @@ func resumeRollout(r *store.RingRollout, who string) error {
 	if r.CurrentRing < len(r.Rings) {
 		ring := &r.Rings[r.CurrentRing]
 		switch {
+		case ring.State == "failed" && strings.HasPrefix(ring.Note, ringNotStartedNote):
+			*ring = store.RolloutRing{Ring: ring.Ring, State: "pending", AgentIDs: []string{}}
 		case ring.State == "failed":
 			ring.State = "passed"
 			ring.Note = "accepted when " + who + " resumed the rollout: " + r.HaltReason

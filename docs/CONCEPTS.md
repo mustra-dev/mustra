@@ -620,7 +620,8 @@ server restart or upgrade picks it up where it was:
 
 A ring that misses its threshold, or a patch run that trips the health-check hold (see
 above), **halts** the rollout until somebody acts. **Resume** accepts the halted ring as it
-stands and starts the next; it does not re-run the ring. **Abort** ends the rollout; for
+stands and starts the next; it does not re-run the ring, unless the ring could not be
+started, so that no endpoint was sent anything: that one is started again. **Abort** ends the rollout; for
 patching it also cancels the current ring's jobs still waiting for a maintenance window.
 Each ring of a patch rollout is its own deployment, with the usual derived status.
 
