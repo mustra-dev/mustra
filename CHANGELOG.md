@@ -4,7 +4,16 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.42.0 — 2026-12-31
+
+Server 1.42.0 and agents 1.32.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- Endpoints with a Debian or Ubuntu kernel show many more vulnerabilities, often around a thousand, and their risk scores
+  rise. The first scan takes a few minutes longer.
+- The file and process feeds have more rows: a file that was written and removed gives two events, and the same command
+  from different parents one row for each.
+- Single sign-on makes one more request to the provider when the ID token leaves something out.
 
 ### Fixed
 - **A file that is written and then made executable, renamed or removed right away is reported as written.** Only the last
@@ -33,7 +42,7 @@ rather than a page that can drift from it.
   `count=0` returns only the total, and a display name is built from the given and family name.
 - **A very long section of a report is cut at a whole row and says so.** The sections after it were lost.
 - **The links of a dashboard panel list the endpoints that the panel counted.**
-- **A criticality that could not be saved says so** on the Health page.
+- **A criticality that could not be saved says so** on the Risk Score page.
 
 ## 1.41.0 — 2026-12-30
 
