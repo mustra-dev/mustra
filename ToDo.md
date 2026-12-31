@@ -7,6 +7,10 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Ship the Python runtime and the Windows tray through the signed Go update path; today only the agent binary updates that way and the others need the installer re-run.
 - [ ] Run inventory-and-patching mode on a real Home Assistant host. The add-on has been tested with a stand-in Supervisor only.
 
+## Integrations
+
+- [ ] Keep the alerts that wait for an integration when the server is killed or crashes. They are written down when it is stopped, not one by one.
+
 ## Evidence collection
 
 - [ ] Run memory and triage collection on real Windows and macOS endpoints; so far only Linux has been exercised live, and the Windows minidump path is cross-compiled only.
