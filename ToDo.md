@@ -64,6 +64,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] A macOS equivalent. The gap there is smaller — the agent already reaches the console user's session through `osascript`, so notifications are native — but there is no menu-bar item. A real `NSStatusItem` needs Cocoa, so cgo, so a darwin-only build path separate from the `CGO_ENABLED=0` matrix the other five targets are cross-compiled from.
 - [ ] Let the toast carry a deadline countdown that updates in place. Windows supports it, and a restart prompt that silently goes stale is the kind of thing people learn to ignore.
+- [ ] An earlier, softer warning before a restart prompt, and a final countdown. The Notify page offered both and no endpoint acted on them, so they are gone from it; the API still takes `gentle_minutes` and `countdown_minutes`. A countdown that ends in a restart needs a decision first: today nothing restarts until the person chooses it.
 
 ## Fleet integrations
 
