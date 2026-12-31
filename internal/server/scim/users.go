@@ -80,6 +80,9 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		// it the ability to PATCH or DELETE it.
 		if existing.Source == "scim" && !existing.IsAdmin {
 			if !existing.Active && req.Active {
+				if !s.signOut(w, r, existing.ID) { // left by a server before 1.42.0
+					return
+				}
 				// Assigned again at the identity provider, which created the
 				// account instead of looking for the one it had deactivated.
 				u, err := s.store.ChangeSCIMUser(r.Context(), existing.ID, reactivation(req))
@@ -175,7 +178,22 @@ func (s *Server) handleReplaceUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "user not found")
 		return
 	}
+	if !u.Active && !s.signOut(w, r, u.ID) {
+		return
+	}
 	writeJSON(w, http.StatusOK, toUserResource(*u))
+}
+
+// signOut ends the sessions of an account the identity provider deactivated:
+// kept, they would work again once it is reactivated. It answers a failure,
+// so that the provider sends the change again.
+func (s *Server) signOut(w http.ResponseWriter, r *http.Request, id string) bool {
+	if err := s.store.DeleteSessionsForUser(r.Context(), id); err != nil {
+		s.logger.Error("scim sign out failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return false
+	}
+	return true
 }
 
 // workEmailRE is the path of one address as Entra ID and Okta spell it. An
@@ -282,9 +300,8 @@ func (s *Server) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "user not found")
 		return
 	}
-	if !u.Active {
-		// Deprovisioned at the IdP: signed out here too.
-		_ = s.store.DeleteSessionsForUser(r.Context(), id)
+	if !u.Active && !s.signOut(w, r, id) {
+		return
 	}
 	writeJSON(w, http.StatusOK, toUserResource(*u))
 }
