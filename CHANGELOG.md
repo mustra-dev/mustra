@@ -15,6 +15,13 @@ What behaves differently afterwards:
   from different parents one row for each.
 - Single sign-on makes one more request to the provider when the ID token leaves something out.
 
+### Security
+- **One event cannot make the server drop the others of its batch.** An event with a NUL character, or a matched value too
+  long for the database's index, made it refuse the whole batch, with every detection in it. Probably any local user of an
+  endpoint could cause that through the system journal, and so hide other events. Update the server.
+- **Deactivating a user through SCIM ends their sessions for good.** After a `PUT` they worked again once the user was
+  reactivated.
+
 ### Fixed
 - **A file that is written and then made executable, renamed or removed right away is reported as written.** Only the last
   step was sent, so Sigma file rules and YARA scans on change missed it. Needs agent 1.32.0.
