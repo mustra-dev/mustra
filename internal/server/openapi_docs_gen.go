@@ -671,7 +671,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"ConversationID": "ConversationID is the conversation the turn was kept in. Absent when it was not kept.",
 			"Reply":          "Reply is the model's answer, in Markdown. The page renders it with every character escaped and no HTML passed through.",
-			"Stopped":        "Stopped says why the answer is incomplete, when it is: the step limit, the time limit, the length limit, or a provider that failed after a request for approval had been filed.",
+			"Stopped":        "Stopped says why the answer is incomplete, when it is: the step limit, the time limit, the length limit, an empty answer, an answer the provider withheld, or a provider that failed after a request for approval had been filed.",
 			"Usage":          "Usage is the tokens the provider counted for this answer, over all the calls it took. Absent when the provider does not say.",
 		},
 	},
