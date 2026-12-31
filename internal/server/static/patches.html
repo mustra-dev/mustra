@@ -1328,14 +1328,17 @@ document.getElementById("sched-add").addEventListener("click", async () => {
   const target = parseTargetValue(schedRaw, "sched");
   if (schedRaw === "specific" && target.target_agents.length === 0) { alert("pick at least one endpoint"); return; }
   const kind = document.getElementById("sched-kind").value;
-  const body = { name, kind, ...target };
-  const planID = document.getElementById("sched-plan").value;
-  if (planID) body.plan_id = planID;
-  const wakeMinutes = Number(document.getElementById("sched-wake").value) || 0;
-  if (wakeMinutes) body.wake_minutes = wakeMinutes;
+  // Every setting is named, also when it is off: an update keeps what it
+  // leaves out, and target_os with nothing beside it is every endpoint.
   const restart = document.getElementById("sched-restart").value;
-  if (restart) { body.restart_mode = restart; body.restart_warn_minutes = Number(document.getElementById("sched-warn").value); }
-  if (document.getElementById("sched-override").checked) body.override_windows = true;
+  const body = {
+    name, kind, target_os: "", ...target,
+    plan_id: document.getElementById("sched-plan").value,
+    wake_minutes: Number(document.getElementById("sched-wake").value) || 0,
+    restart_mode: restart,
+    override_windows: document.getElementById("sched-override").checked,
+  };
+  if (restart) body.restart_warn_minutes = Number(document.getElementById("sched-warn").value);
 
   if (kind === "once") {
     const raw = document.getElementById("sched-runat").value;

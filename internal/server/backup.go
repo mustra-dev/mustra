@@ -846,8 +846,7 @@ const (
 )
 
 // BackupSettings is the schedule as the console edits it. PUT
-// /api/backups/settings replaces all of it: enabled, include_package_files
-// or include_evidence left out is false, and hour_utc left out is midnight.
+// /api/backups/settings keeps what the body leaves out.
 type BackupSettings struct {
 	Enabled             bool `json:"enabled"`
 	HourUTC             int  `json:"hour_utc"`

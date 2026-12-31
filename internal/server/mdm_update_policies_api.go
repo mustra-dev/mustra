@@ -49,8 +49,9 @@ type mdmUpdatePolicyRequest struct {
 	Weekdays []int `json:"weekdays,omitempty"`
 	// DetailsURL is an https page the person can open to read why.
 	DetailsURL string `json:"details_url,omitempty"`
-	// Enabled puts the policy to work. Without it the policy is saved paused,
-	// and deadlines it set are withdrawn. A preview is always of a policy at
+	// Enabled puts the policy to work. A new policy without it is saved paused,
+	// an update without it changes nothing. Paused, the deadlines it set are
+	// withdrawn. A preview is always of a policy at
 	// work.
 	Enabled bool `json:"enabled,omitempty"`
 }

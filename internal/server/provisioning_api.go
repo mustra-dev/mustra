@@ -142,8 +142,9 @@ type provisioningImageRequest struct {
 	Name   string `json:"name" api:"required"`
 	Family string `json:"family" api:"required"` // ubuntu | debian | windows
 	// Assets are the boot files by role, each {"url": ...}; an uploaded
-	// file is kept by naming its {"file_id": ...}, and a role left out is
-	// removed.
+	// file is kept by naming its {"file_id": ...}. Assets left out stay as
+	// they are; given, they replace the stored ones, and a role they do not
+	// name is removed.
 	Assets              map[string]store.ProvisioningAsset `json:"assets"`
 	InstallSource       string                             `json:"install_source"`
 	SourceUser          string                             `json:"source_user"`

@@ -330,14 +330,11 @@ func (s *Server) handleListApprovalPolicies(w http.ResponseWriter, r *http.Reque
 }
 
 // saveApprovalPolicyRequest is the body of POST /api/approval-policies and
-// PUT /api/approval-policies/{id}. A PUT replaces the whole policy: a
-// field it leaves out takes its empty value, and enabled left out
-// switches the policy off. Send every field, as read from GET
-// /api/approval-policies.
+// PUT /api/approval-policies/{id}. What a PUT leaves out stays as it is,
+// and an empty value clears it.
 type saveApprovalPolicyRequest struct {
 	store.ApprovalPolicy
-	// Enabled is true when a create leaves it out. On a PUT, left out is
-	// false.
+	// Enabled is true when a create leaves it out.
 	Enabled *bool `json:"enabled"`
 }
 

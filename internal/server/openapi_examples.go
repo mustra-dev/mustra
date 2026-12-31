@@ -1,9 +1,8 @@
 package server
 
-// Bodies two routes share: mostly a create and its update. Each of
-// those updates replaces the whole record, so the shared body carries
-// every field a person sets; pasted into the update, it blanks nothing
-// and switches nothing off by surprise.
+// Bodies two routes share: mostly a create and its update. The shared body
+// carries every field a person sets; an update may leave out what it does
+// not change.
 const (
 	// The name is kept on an update: it is the attribute's key.
 	assetAttributeExample = `{
@@ -567,7 +566,6 @@ var bodyExamples = map[string]string{
 	// deploy
 	"POST /api/deploy/credentials":       `{"name": "Linux deploy key", "username": "mustra-deploy", "auth_type": "private_key", "secret": "<PEM private key>"}`,
 	"POST /api/deploy/jobs/{job}/cancel": `{"force": false}`,
-	// Every detail is sent: one left out is cleared, not kept.
 	"PUT /api/deploy/packages/{id}": `{
 		"name": "Log shipper",
 		"vendor": "Example Corp",

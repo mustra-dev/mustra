@@ -451,7 +451,8 @@ async function editSurvey(sv) {
         timeout_ms: num("timeout_ms"), budget_seconds: num("budget_seconds"),
       };
       const v = F.snmp_version.value;
-      if (v) {
+      if (!v) req.snmp = null; // left out, an update keeps it
+      else {
         // A secret left empty keeps what is stored; only typed ones are sent.
         const secret = n => F[n].value ? F[n].value : undefined;
         req.snmp = v === "2c" ? { version: v, community: secret("community") }

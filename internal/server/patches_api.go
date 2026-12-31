@@ -694,8 +694,9 @@ func (s *Server) handleCreatePatchSchedule(w http.ResponseWriter, r *http.Reques
 	writeJSONResponse(w, sched)
 }
 
-// handleUpdatePatchSchedule replaces a schedule with the body, which is the
-// one that creates a schedule. The caller becomes its author. A paused
+// handleUpdatePatchSchedule saves the body, which is the one that creates a
+// schedule, over a schedule. What it leaves out stays; naming one of the
+// target fields replaces the whole target. The caller becomes its author. A paused
 // schedule stays paused and a held one stays held; the next run is worked
 // out again only when the cadence changed. A rollout an earlier firing
 // started goes on with the rings, targets and restart choice it began with,

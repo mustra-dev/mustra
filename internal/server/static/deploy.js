@@ -138,6 +138,8 @@
     const meta=state.metadata;meta.name=state.name;
     // A pin on a version retired since this page loaded would be refused.
     const pin=state.revisions.find(r=>r.id===meta.self_service_revision);if(pin&&pin.retired)meta.self_service_revision='';
+    // An emptied number field is undefined, which would be left out and kept.
+    meta.expire_seconds=meta.expire_seconds??0;
     await api(`/api/deploy/packages/${state.packageID}`,'PUT',meta);state.savedMeta=metaKey();await refresh();return true;
   }
   // Save: details only when only details changed (no new version), else the

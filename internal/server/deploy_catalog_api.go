@@ -396,11 +396,9 @@ func (s *Server) validateDeployDependencies(ctx context.Context, pkg string, d p
 
 // deployPackageMetadataRequest is the body of PUT
 // /api/deploy/packages/{id}: a package's details, as opposed to what it
-// installs or runs, which its revisions hold. Every field replaces the
-// stored one as sent, so a field left out is cleared (enabled becomes
-// false, group_ids empty); the console sends the whole package it loaded.
-// Other package fields in the body (kind, version, commands, detect, …)
-// are ignored.
+// installs or runs, which its revisions hold. A field left out stays as it
+// is, and an empty value clears it. Other package fields in the body (kind,
+// version, commands, detect, …) are ignored.
 type deployPackageMetadataRequest struct {
 	// Name is the package's name in the catalog.
 	Name string `json:"name" api:"required"`
@@ -457,27 +455,17 @@ func (s *Server) handleDeployPackageMetadata(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "name is required", 400)
 		return
 	}
-	if body.SelfServiceRevision != "" {
+	// The stored revision and groups pass as they are: the revision may have
+	// been retired since, or a group deleted, and that must not stop a rename.
+	if body.SelfServiceRevision != "" && body.SelfServiceRevision != pkg.SelfServiceRevision {
 		rev, e := s.store.GetDeployRevision(r.Context(), body.SelfServiceRevision)
 		if e != nil || rev == nil || !rev.Published || rev.Retired || rev.PackageID != pkg.ID {
 			http.Error(w, "select a published revision of this package", 400)
 			return
 		}
 	}
-	groups, e := s.store.ListComputerGroups(r.Context())
-	if e != nil {
-		http.Error(w, e.Error(), 500)
+	if !s.requireKnownGroups(w, r, body.GroupIDs, pkg.GroupIDs) {
 		return
-	}
-	for _, id := range body.GroupIDs {
-		found := false
-		for _, g := range groups {
-			found = found || g.ID == id
-		}
-		if !found {
-			http.Error(w, "target group no longer exists", 400)
-			return
-		}
 	}
 	if body.CategoryIDs, e = s.cleanCategoryIDs(r.Context(), body.CategoryIDs); e != nil {
 		if errors.Is(e, errCategoryGone) {
