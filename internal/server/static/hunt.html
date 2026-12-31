@@ -85,7 +85,7 @@
           not a filesystem sweep, and it is not real-time detection.
         </div>
         <div class="panel-actions u-mb-12">
-          <button class="primary" id="hunt-run">Hunt now</button>
+          <button class="primary" id="hunt-run" hidden>Hunt now</button>
           <span class="scan-status" id="hunt-run-status"></span>
         </div>
         <div class="table-scroll">
@@ -498,6 +498,7 @@ document.addEventListener("mustra:user", (e) => {
   canManage = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("settings.manage")));
   canQuarantine = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("threats.quarantine")));
   canCollect = !!(e.detail && (e.detail.is_admin || (e.detail.permissions || []).includes("threats.collect")));
+  document.getElementById("hunt-run").hidden = !canManage;
   initModuleSections([
     { hash: "findings", label: "Findings" },
     { hash: "activity", label: "Live Activity" },

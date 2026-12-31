@@ -84,7 +84,7 @@
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel" id="eun-editor" hidden>
         <h2 id="eun-editor-title">New message</h2>
 
         <div class="kind-picker">
@@ -187,11 +187,14 @@
 let messages = [];
 let agents = [];
 let editingID = null;
+let canManage = false;
 
-document.addEventListener("mustra:user", () => {
+document.addEventListener("mustra:user", (e) => {
+  canManage = hasPermission(e.detail, "deploy.manage");
+  document.getElementById("eun-editor").hidden = !canManage;
   initModuleSections([
     { hash: "messages", label: "Messages" },
-    { hash: "send", label: "Send" },
+    ...(canManage ? [{ hash: "send", label: "Send" }] : []),
   ]);
   renderPageHead("eun-page-head", "/eun", { title: "End-User Notifications",
     sub: "What the person at the endpoint is told, and what they said back." });
@@ -389,7 +392,7 @@ async function load() {
   document.getElementById("eun-status").textContent = messages.length ? `${messages.length} message(s)` : "";
   const body = document.getElementById("eun-body");
   body.innerHTML = messages.length === 0
-    ? '<tr><td class="empty" colspan="5">none yet — write one below</td></tr>'
+    ? `<tr><td class="empty" colspan="5">none yet${canManage ? " — write one below" : ""}</td></tr>`
     : messages.map(m => `
       <tr>
         <td><strong>${escapeHtml(m.name)}</strong>
@@ -397,9 +400,9 @@ async function load() {
         <td>${escapeHtml(m.title)}</td>
         <td>${escapeHtml(m.allow_postpone ? (m.postpone_minutes || []).join(", ") + " min" : "—")}</td>
         <td>${m.deadline_at ? fmtAgo(m.deadline_at) : "—"}</td>
-        <td class="row-actions">
+        <td class="row-actions">${canManage ? `
           <button class="tiny" data-edit="${escapeHtml(m.id)}">edit</button>
-          <button class="tiny danger" data-del="${escapeHtml(m.id)}">delete</button>
+          <button class="tiny danger" data-del="${escapeHtml(m.id)}">delete</button>` : ""}
         </td>
       </tr>`).join("");
   body.querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => edit(b.dataset.edit)));
@@ -408,8 +411,9 @@ async function load() {
     undoable({ text: "Message deleted", hide: () => row.classList.add("is-undoable"), restore: () => row.classList.remove("is-undoable"),
       commit: async () => { await deleteNow(`/api/eun/${encodeURIComponent(id)}`); if (editingID === id) reset(); load(); } });
   }));
-  document.getElementById("s-message").innerHTML = messages.map(m =>
-    `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} — ${escapeHtml(m.title)}</option>`).join("");
+  // Drawn again after every save and delete: the message chosen stays chosen.
+  refillSelect(document.getElementById("s-message"), messages.map(m =>
+    `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} — ${escapeHtml(m.title)}</option>`).join(""));
 }
 
 async function loadAgents() {
