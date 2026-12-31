@@ -1,9 +1,15 @@
 package server
 
 import (
+	"bytes"
+	"errors"
 	"log/slog"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -63,5 +69,24 @@ func TestListBackupsReadsAnArchiveOnce(t *testing.T) {
 	}
 	if n := note(); n != "" {
 		t.Errorf("a deleted backup is listed: %q", n)
+	}
+}
+
+// An upload past the limit is refused as too large, not read as damaged.
+func TestRestoreUploadTooLargeSaysSo(t *testing.T) {
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "bk.tar.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write(make([]byte, 4096))
+	_ = mw.Close()
+	r := httptest.NewRequest(http.MethodPost, "/api/backups/restore", &body)
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	r.Body = http.MaxBytesReader(httptest.NewRecorder(), r.Body, 1024)
+	_, _, err = (&Server{logger: slog.Default()}).backupToRestore(r)
+	if !errors.Is(err, errUploadTooLarge) || !strings.Contains(err.Error(), "8 GiB") {
+		t.Fatalf("got %v", err)
 	}
 }
