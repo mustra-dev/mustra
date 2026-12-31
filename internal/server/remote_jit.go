@@ -287,6 +287,20 @@ type remoteTunnels struct {
 type openTunnel struct {
 	n    int
 	stop chan struct{}
+	// cuts end the requests the tunnels run over, by a number of their own.
+	cuts map[int]context.CancelFunc
+	last int
+}
+
+// cut closes a session's open tunnels.
+func (t *remoteTunnels) cut(session string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if o := t.open[session]; o != nil {
+		for _, cancel := range o.cuts {
+			cancel()
+		}
+	}
 }
 
 // httpTunnel is one of Guacamole's HTTP tunnels: which session it belongs
@@ -308,18 +322,18 @@ const (
 // trackGuacamoleTunnel keeps a session's last_seen_at fresh for as long as
 // its desktop is open. It returns the function to call when the request is
 // done and, for a request whose answer has to be seen, one to give the
-// answer to (nil otherwise).
+// answer to (nil otherwise). cut ends the request.
 //
 // A WebSocket tunnel is one request that lasts the whole connection and has
 // the token in its URL. Where WebSockets are blocked Guacamole falls back to
 // HTTP: a "connect" with the token in its body, answered with a tunnel ID,
 // then a "read" for the screen again and again, naming only that ID.
-func (s *Server) trackGuacamoleTunnel(r *http.Request) (done func(), answered func(*http.Response)) {
+func (s *Server) trackGuacamoleTunnel(r *http.Request, cut context.CancelFunc) (done func(), answered func(*http.Response)) {
 	nothing := func() {}
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/websocket-tunnel"):
 		if id := s.sessionForGuacamoleToken(r.Context(), r.URL.Query().Get("token")); id != "" {
-			return s.trackRemoteSession(r.Context(), id), nil
+			return s.trackRemoteSession(r.Context(), id, cut), nil
 		}
 	case !strings.HasSuffix(r.URL.Path, "/tunnel"):
 	case r.URL.RawQuery == "connect" && r.Method == http.MethodPost && r.Body != nil:
@@ -341,7 +355,7 @@ func (s *Server) trackGuacamoleTunnel(r *http.Request) (done func(), answered fu
 		}
 		uuid, _, _ = strings.Cut(uuid, ":")
 		if id := s.tunnels.session(uuid); id != "" {
-			untrack := s.trackRemoteSession(r.Context(), id)
+			untrack := s.trackRemoteSession(r.Context(), id, cut)
 			return func() { untrack(); s.tunnels.session(uuid) }, nil
 		}
 	}
@@ -404,8 +418,8 @@ func (t *remoteTunnels) session(uuid string) string {
 
 // trackRemoteSession refreshes a session's last_seen_at until the function
 // it returns is called, and stamps it once more then, so the idle grace
-// counts from the moment the desktop went away.
-func (s *Server) trackRemoteSession(ctx context.Context, id string) func() {
+// counts from the moment the desktop went away. cut ends the desktop's request.
+func (s *Server) trackRemoteSession(ctx context.Context, id string, cut context.CancelFunc) func() {
 	ctx = context.WithoutCancel(ctx)
 	_ = s.store.TouchRemoteSession(ctx, id)
 	s.tunnels.mu.Lock()
@@ -414,7 +428,7 @@ func (s *Server) trackRemoteSession(ctx context.Context, id string) func() {
 	}
 	t := s.tunnels.open[id]
 	if t == nil {
-		t = &openTunnel{stop: make(chan struct{})}
+		t = &openTunnel{stop: make(chan struct{}), cuts: map[int]context.CancelFunc{}}
 		s.tunnels.open[id] = t
 		go func(stop <-chan struct{}) {
 			tick := time.NewTicker(remoteTouchInterval)
@@ -432,10 +446,14 @@ func (s *Server) trackRemoteSession(ctx context.Context, id string) func() {
 		}(t.stop)
 	}
 	t.n++
+	t.last++
+	number := t.last
+	t.cuts[number] = cut
 	s.tunnels.mu.Unlock()
 	return func() {
 		s.tunnels.mu.Lock()
 		t.n--
+		delete(t.cuts, number)
 		if t.n == 0 {
 			close(t.stop)
 			delete(s.tunnels.open, id)
