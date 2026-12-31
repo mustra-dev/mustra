@@ -543,6 +543,7 @@ func Run(ctx context.Context, cfg Config) error {
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		s.saveSigmaCounts(saveCtx)
+		s.saveWaitingEvents(saveCtx)
 	}()
 
 	hbConsume, err := s.consumeHeartbeats(ctx)
@@ -658,7 +659,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go s.entraLoop(loops)
 	go s.complianceScanLoop(loops)
 	go s.warrantyLoop(loops)
-	go s.integrationLoop(loops)
+	s.startIntegrations(loops)
 	go s.completionSweepLoop(loops)
 	go s.recorderEventPruneLoop(loops)
 	go s.saasPruneLoop(loops)
