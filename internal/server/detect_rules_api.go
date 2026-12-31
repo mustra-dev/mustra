@@ -230,8 +230,8 @@ func (s *Server) handleImportRules(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, resp)
 }
 
-// updateRuleRequest is the body of PUT /api/hunt/rules/{id}. Every field
-// is replaced; send them all, as read from GET /api/hunt/rules.
+// updateRuleRequest is the body of PUT /api/hunt/rules/{id}. A field
+// left out stays as it is, and an empty value clears it.
 type updateRuleRequest struct {
 	// Source holds the rule, together with the rules it depends on and
 	// nothing else. Of several, the rule is the one with its present name,
@@ -896,6 +896,8 @@ func (s *Server) handleAckRuleFinding(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such finding", http.StatusNotFound)
 		return
 	}
+	s.audit(r.Context(), auditEvent{Action: "hunt.rules.acknowledge", Actor: auth.CurrentUser(r.Context()).Username, Target: r.PathValue("id"),
+		Detail: map[string]any{"acknowledged": ack}})
 	w.WriteHeader(http.StatusNoContent)
 }
 

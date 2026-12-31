@@ -1,17 +1,20 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -77,6 +80,29 @@ func (s *Server) audit(ctx context.Context, ev auditEvent) {
 	s.forwardSyslog(ev, detail)
 	s.emitEvent(integrationEvent{Type: "audit", Action: ev.Action, Actor: ev.Actor, Target: ev.Target, AgentID: ev.AgentID,
 		Severity: ev.Severity, Outcome: ev.Outcome, Detail: ev.Detail})
+}
+
+// nameBefore is what a record to be deleted is called in the audit log: its
+// name, its ID when it cannot be read, or "" when there is none.
+func nameBefore[T any](r *http.Request, get func(context.Context, string) (*T, error), name func(*T) string) string {
+	id := r.PathValue("id")
+	now, err := get(r.Context(), id)
+	if err != nil {
+		return id
+	}
+	if now == nil {
+		return ""
+	}
+	return cmp.Or(name(now), id)
+}
+
+// auditDeleted records a deletion, unless there was nothing to delete.
+func (s *Server) auditDeleted(r *http.Request, action, name string) {
+	if name == "" {
+		return
+	}
+	s.audit(r.Context(), auditEvent{Action: action, Actor: auth.CurrentUser(r.Context()).Username, Target: name, Severity: "notice",
+		Detail: map[string]any{"id": r.PathValue("id")}})
 }
 
 // auditStrict records an event and reports whether it reached the

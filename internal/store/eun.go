@@ -125,8 +125,10 @@ RETURNING ` + eunColumns
 	return out, nil
 }
 
+// DeleteEUNMessage also takes the message off the schedules that show it.
 func (s *Store) DeleteEUNMessage(ctx context.Context, id string) error {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM eun_messages WHERE id = $1`, id); err != nil {
+	if err := s.deleteReferenced(ctx, id, `DELETE FROM eun_messages WHERE id = $1`,
+		`UPDATE scheduled_actions SET notify_message_id = '' WHERE notify_message_id = $1`); err != nil {
 		return fmt.Errorf("delete end-user notification: %w", err)
 	}
 	return nil

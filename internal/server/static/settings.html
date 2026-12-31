@@ -956,11 +956,20 @@
 <script>
 // --- Settings (SSO/backdoor/SCIM/agent behavior/environment) ---
 
-async function loadSettings() {
+// The forms are filled in again after a save, all of them. Only the one that
+// was saved may change: what is being typed in the others is put back.
+function keepOtherForms(statusEl) {
+  const saved = statusEl.closest(".panel");
+  const kept = [...document.querySelectorAll(".module-section input, .module-section select, .module-section textarea")]
+    .filter(el => !saved.contains(el) && !el.readOnly && el.type !== "file").map(el => [el, el.value, el.checked]);
+  return () => kept.forEach(([el, value, checked]) => { if (el.isConnected) { el.value = value; el.checked = checked; } });
+}
+async function loadSettings(savedStatus) {
   const resp = await fetch("/api/admin/settings");
   if (resp.status === 401) { window.location.href = "/login"; return; }
   if (!resp.ok) return;
   const s = await resp.json();
+  const putBack = savedStatus ? keepOtherForms(savedStatus) : () => {};
 
   statusPill(document.getElementById("sso-status"), s.sso_status, { active: "active", discovering: "discovering…", disabled: "disabled" });
   const al = s.sso_allowlist || {};
@@ -1023,6 +1032,7 @@ async function loadSettings() {
   document.getElementById("update-repo").value = s.update_repo || "";
   document.getElementById("update-token").value = "";
   if (s.update_token_set) document.getElementById("update-token").placeholder = "a token is set — enter one to replace it";
+  putBack();
 }
 
 // --- Console logo ---
@@ -1075,10 +1085,12 @@ async function saveSettings(body, statusElId) {
     });
     if (!resp.ok) throw new Error(await resp.text());
     statusEl.textContent = "saved";
-    setTimeout(() => { statusEl.textContent = ""; }, 2000);
-    loadSettings();
+    setTimeout(() => { if (statusEl.textContent === "saved") statusEl.textContent = ""; }, 2000);
+    await loadSettings(statusEl);
+    return true;
   } catch (e) {
     statusEl.textContent = "failed: " + e.message;
+    return false;
   }
 }
 
@@ -1258,13 +1270,13 @@ function renderIdps(providers) {
   body.querySelectorAll(".idp-enabled").forEach(el => el.addEventListener("change", async () => {
     await sendChange(`/api/admin/oidc-providers/${el.dataset.id}/enabled`, "POST", { enabled: el.checked });
     loadIdps();
-    loadSettings();
+    loadSettings(document.getElementById("idp-save-status"));
   }));
   body.querySelectorAll("[data-delete-idp]").forEach(btn => btn.addEventListener("click", async () => {
     if (!confirm("Delete this identity provider? Anyone who signs in through it will lose that option — their accounts stay.")) return;
     await sendChange(`/api/admin/oidc-providers/${btn.dataset.deleteIdp}`, "DELETE");
     loadIdps();
-    loadSettings();
+    loadSettings(document.getElementById("idp-save-status"));
   }));
   body.querySelectorAll("[data-edit-idp]").forEach(btn => btn.addEventListener("click", () => {
     const p = providers.find(x => x.id === btn.dataset.editIdp);
@@ -1332,7 +1344,7 @@ document.getElementById("idp-save").addEventListener("click", async () => {
   resetIdpForm(); // clears the status too
   status.innerHTML = `<span class="u-c-ok">saved</span> — discovery runs in the background; the row shows "ready" once it succeeds`;
   loadIdps();
-  loadSettings();
+  loadSettings(status);
 });
 
 // --- API tokens ---
@@ -1941,14 +1953,20 @@ async function loadEmailTemplates() {
   const r = await fetch("/api/admin/email-templates");
   if (r.ok) emailLoaded(await r.json());
 }
+// saved is the status line of the form that was saved.
+function emailReloaded(d, saved) {
+  const putBack = keepOtherForms(saved);
+  emailLoaded(d);
+  putBack();
+}
 async function emailSaveTemplate(body, message) {
   const st = document.getElementById("et-status");
   st.textContent = "saving…";
   const r = await fetch(`/api/admin/email-templates/${encodeURIComponent(document.getElementById("et-kind").value)}`,
     { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) { st.textContent = "Not saved: " + await r.text(); return; }
-  emailLoaded(await r.json());
-  document.getElementById("et-status").textContent = message;
+  emailReloaded(await r.json(), st);
+  st.textContent = message;
 }
 document.getElementById("et-kind").addEventListener("change", emailShowKind);
 document.getElementById("et-save").addEventListener("click", () => emailSaveTemplate(emailFormTemplate(), "saved"));
@@ -2000,8 +2018,8 @@ document.getElementById("et-shared-save").addEventListener("click", async () => 
   const r = await fetch("/api/admin/email-shared", { method: "PUT", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ vars, macros: document.getElementById("et-macros").value }) });
   if (!r.ok) { st.textContent = "Not saved: " + await r.text(); return; }
-  emailLoaded(await r.json());
-  document.getElementById("et-shared-status").textContent = "saved";
+  emailReloaded(await r.json(), st);
+  st.textContent = "saved";
 });
 
 document.getElementById("update-save").addEventListener("click", () => {
@@ -2123,10 +2141,14 @@ document.getElementById("scim-generate").addEventListener("click", () => {
   document.getElementById("scim-token").value = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
 });
 
-document.getElementById("scim-save").addEventListener("click", () => {
+document.getElementById("scim-save").addEventListener("click", async () => {
   const token = document.getElementById("scim-token").value.trim();
-  if (!token) { document.getElementById("scim-save-status").textContent = "Enter or generate a token first."; return; }
-  saveSettings({ scim_token: token }, "scim-save-status");
+  const status = document.getElementById("scim-save-status");
+  if (!token) { status.textContent = "Enter or generate a token first."; return; }
+  if (!await saveSettings({ scim_token: token }, "scim-save-status")) return;
+  // Your IdP needs it next, and the server never returns it.
+  document.getElementById("scim-token").value = token;
+  status.textContent = "saved — copy the token now, it is not shown again";
 });
 
 document.getElementById("uninstall-save").addEventListener("click", () => {
@@ -2506,19 +2528,20 @@ async function directoryCall(path, body, label) {
     const text = await resp.text();
     if (!resp.ok) throw new Error(text);
     let out = null; try { out = JSON.parse(text); } catch (e) {}
-    if (out && out.ok === false) { st.textContent = "failed: " + out.error; return; }
+    if (out && out.ok === false) { st.textContent = "failed: " + out.error; return false; }
     st.textContent = out && out.info ? out.info : (out && out.last_summary ? out.last_summary : "done");
     document.getElementById("dir-password").value = "";
     loadDirectory();
+    return true;
   } catch (e) {
     st.textContent = "failed: " + e.message;
+    return false;
   }
 }
 document.getElementById("dir-save").addEventListener("click", () => directoryCall("/api/directory", directoryBody(), "saving"));
 document.getElementById("dir-test").addEventListener("click", () => directoryCall("/api/directory/test", directoryBody(), "testing"));
 document.getElementById("dir-sync").addEventListener("click", async () => {
-  await directoryCall("/api/directory", directoryBody(), "saving");
-  directoryCall("/api/directory/sync", {}, "syncing");
+  if (await directoryCall("/api/directory", directoryBody(), "saving")) directoryCall("/api/directory/sync", {}, "syncing");
 });
 
 // --- Message buffer ---
@@ -3153,7 +3176,7 @@ async function loadIntegrations() {
     `<div class="int-row"><span class="int-dot ${on ? "on" : ""}"></span>${href ? `<a href="${escapeHtml(safeUrl(href))}">${escapeHtml(label)}</a>` : escapeHtml(label)}</div>`).join("")}</div>`;
   const kinds = new Set(integrations.filter(i => i.enabled).map(i => i.kind));
   document.getElementById("int-cards").innerHTML = [
-    card("Identity", [[o.oidc, "Single sign-on (OIDC: Entra ID, Okta, Authentik…)", "/settings#sso"], [o.scim, "SCIM provisioning", "/settings#scim"], [false, "Active Directory (LDAP) for Impact", "/settings#directory"]]),
+    card("Identity", [[o.oidc, "Single sign-on (OIDC: Entra ID, Okta, Authentik…)", "/settings#sso"], [o.scim, "SCIM provisioning", "/settings#scim"], [o.directory, "Active Directory (LDAP) for Impact", "/settings#directory"]]),
     card("MDM", [[o.fleet_mdm, "Fleet — macOS updates and device commands", "/settings#macos-mdm"], [o.mdm_enroll_url, "MDM enrollment offered to Macs", "/settings#macos-mdm"],
       [o.entra, "Microsoft Entra ID and Intune — devices, compliance, actions", "/settings#integrations"]]),
     card("Remote access", [[o.remote && o.remote.enabled, "Remote desktop" + (o.remote && o.remote.provider ? " (" + o.remote.provider + ")" : ""), "/access#jump"]]),

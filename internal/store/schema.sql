@@ -4591,3 +4591,17 @@ CREATE TABLE IF NOT EXISTS enforce_ansible_files (
 ALTER TABLE enforce_results ADD COLUMN IF NOT EXISTS tasks JSONB NOT NULL DEFAULT '[]';
 -- Set for an endpoint the policy no longer targets: kept for its failure count only.
 ALTER TABLE enforce_results ADD COLUMN IF NOT EXISTS out_of_scope BOOLEAN NOT NULL DEFAULT false;
+
+-- References to deleted records that servers before 1.49.0 left behind. A YARA
+-- schedule whose rules are all gone keeps them: naming none means every rule.
+UPDATE reveal_rule_sets s
+   SET rule_ids = ARRAY(SELECT u.id FROM unnest(s.rule_ids) WITH ORDINALITY u(id, n) JOIN reveal_rules r ON r.id = u.id ORDER BY u.n)
+ WHERE EXISTS (SELECT 1 FROM unnest(s.rule_ids) u(id) WHERE NOT EXISTS (SELECT 1 FROM reveal_rules r WHERE r.id = u.id));
+UPDATE yara_schedules s
+   SET rule_ids = ARRAY(SELECT u.id FROM unnest(s.rule_ids) WITH ORDINALITY u(id, n) JOIN detection_rules r ON r.id = u.id ORDER BY u.n)
+ WHERE EXISTS (SELECT 1 FROM unnest(s.rule_ids) u(id) WHERE NOT EXISTS (SELECT 1 FROM detection_rules r WHERE r.id = u.id))
+   AND EXISTS (SELECT 1 FROM unnest(s.rule_ids) u(id) JOIN detection_rules r ON r.id = u.id);
+UPDATE scheduled_actions a SET notify_message_id = ''
+ WHERE notify_message_id <> '' AND NOT EXISTS (SELECT 1 FROM eun_messages m WHERE m.id = a.notify_message_id);
+UPDATE tracked_products t SET package_id = ''
+ WHERE package_id <> '' AND NOT EXISTS (SELECT 1 FROM software_packages p WHERE p.id = t.package_id);

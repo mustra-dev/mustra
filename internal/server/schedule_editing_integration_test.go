@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -176,7 +177,9 @@ func TestEditPatchSchedule(t *testing.T) {
 	if err := f.st.SetPatchScheduleEnabled(ctx, sched.ID, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if rec := f.editPatchSchedule(s, alice, sched.ID, base); rec.Code != http.StatusOK {
+	plain := maps.Clone(base)
+	plain["plan_id"], plain["restart_mode"], plain["override_windows"] = "", "", false
+	if rec := f.editPatchSchedule(s, alice, sched.ID, plain); rec.Code != http.StatusOK {
 		t.Fatalf("edit while paused: %d %s", rec.Code, rec.Body)
 	}
 	if got = f.patchSchedule(sched.ID); got.Enabled || got.NextRunAt != nil || got.OverrideWindows || got.RestartMode != "" || got.PlanID != "" {
@@ -188,7 +191,7 @@ func TestEditPatchSchedule(t *testing.T) {
 		`{"name":"x","kind":"daily","time_of_day":"03:00","plan_id":"plan-gone"}`:                              http.StatusBadRequest,
 		`{"name":"x","kind":"daily","time_of_day":"03:00","restart_mode":"sometimes"}`:                         http.StatusBadRequest,
 		`{"name":"x","kind":"daily","time_of_day":"03:00","wake_minutes":15}`:                                  http.StatusForbidden,
-		`{"kind":"daily","time_of_day":"03:00"}`:                                                               http.StatusBadRequest,
+		`{"name":"","kind":"daily","time_of_day":"03:00"}`:                                                     http.StatusBadRequest,
 		`{"name":"x","kind":"once"}`:                                                                           http.StatusBadRequest,
 		`{"name":"x","kind":"daily","time_of_day":"03:00","restart_mode":"always","restart_warn_minutes":999}`: http.StatusBadRequest,
 	} {

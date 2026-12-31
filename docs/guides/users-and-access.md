@@ -20,7 +20,7 @@ Give colleagues an account, decide what each of them may see and do, connect sin
 | --- | --- |
 | See the fleet (`fleet.read`) | Endpoints, inventory, findings, deployments and reports; read-only questions to endpoints. Almost every page needs it. |
 | Use the assistant (`ai.use`) | Ask the console's assistant about the fleet. What its tools read is sent to the model provider an administrator connected. See [Ask the assistant](assistant.md). |
-| Read the audit log (`audit.read`) | Who did what, to which endpoint, from where. |
+| Read the audit log (`audit.read`) | Who did what, to which endpoint. |
 | Deploy software and run actions (`deploy.manage`) | Packages, scripts, custom sensors, Direct Connect: anything that runs code on endpoints. |
 | Manage patches (`patches.manage`) | Approve, schedule and deploy patches; run compliance and vulnerability scans. |
 | Manage computer groups (`groups.manage`) | Create and edit the groups deployments target. |

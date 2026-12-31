@@ -694,11 +694,13 @@ syncPassphraseField();
 
 document.getElementById("cred-add").addEventListener("click", async () => {
   const name = document.getElementById("cred-name").value.trim();
-  const username = document.getElementById("cred-username").value.trim();
   const auth_type = document.getElementById("cred-type").value;
+  // An Ansible Vault password has no username, and its field is hidden.
+  const vault = auth_type === "ansible_vault";
+  const username = vault ? "" : document.getElementById("cred-username").value.trim();
   const secret = document.getElementById("cred-secret").value;
   const passphrase = document.getElementById("cred-passphrase").value;
-  if (!name || !username || !secret) { alert("name, username, and secret are all required"); return; }
+  if (!name || !secret || (!vault && !username)) { alert(vault ? "name and secret are required" : "name, username, and secret are all required"); return; }
   const resp = await fetch("/api/deploy/credentials", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name, username, auth_type, secret, passphrase }),

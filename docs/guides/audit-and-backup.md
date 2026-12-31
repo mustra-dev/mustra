@@ -9,7 +9,7 @@ See who did what, forward it to your SIEM, and keep a backup of the server you c
 
 ## The audit log
 
-**Administration → Audit Log** lists every change and every action on an endpoint: who, what, which endpoint, from which address, and whether it succeeded. Filter by person, action, target or time.
+**Administration → Audit Log** lists every change and every action on an endpoint: who, what, which endpoint, and whether it succeeded. A deleted item is listed under the name it had. Sign-ins and tests are not listed; sign-ins are in the server's own log. Filter by person, action, target or time.
 
 To keep it outside mustra, under **Forward to syslog, Splunk, or a SIEM**, enter the destination and choose **Save**. Every new event is sent as it happens.
 

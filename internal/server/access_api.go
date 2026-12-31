@@ -311,8 +311,10 @@ func (s *Server) handleDeleteActionGroup(w http.ResponseWriter, r *http.Request)
 
 // --- approval policies -----------------------------------------------------
 
-// gateableModules are the modules an approval policy may name.
-var gateableModules = []string{"deploy", "patches", "playbooks", "evidence", "discover"}
+// gateableModules are the modules an approval policy may name. Direct Connect
+// (shell) is not one: a command typed into an open session cannot wait, and
+// the module covers those along with quarantine.
+var gateableModules = []string{"deploy", "patches", "playbooks", "evidence", "discover", "mdm"}
 
 // listApprovalPoliciesResponse is what GET /api/approval-policies answers.
 type listApprovalPoliciesResponse struct {
@@ -330,14 +332,11 @@ func (s *Server) handleListApprovalPolicies(w http.ResponseWriter, r *http.Reque
 }
 
 // saveApprovalPolicyRequest is the body of POST /api/approval-policies and
-// PUT /api/approval-policies/{id}. A PUT replaces the whole policy: a
-// field it leaves out takes its empty value, and enabled left out
-// switches the policy off. Send every field, as read from GET
-// /api/approval-policies.
+// PUT /api/approval-policies/{id}. What a PUT leaves out stays as it is,
+// and an empty value clears it.
 type saveApprovalPolicyRequest struct {
 	store.ApprovalPolicy
-	// Enabled is true when a create leaves it out. On a PUT, left out is
-	// false.
+	// Enabled is true when a create leaves it out.
 	Enabled *bool `json:"enabled"`
 }
 
@@ -357,7 +356,7 @@ func (s *Server) handleSaveApprovalPolicy(w http.ResponseWriter, r *http.Request
 	// Only operations that can be replayed may be gated: parking one that
 	// cannot be resumed would be a way to lose work quietly.
 	if !slices.Contains(gateableModules, in.Module) {
-		http.Error(w, "approvals cover deploy, patches, playbooks, evidence and discover; the others cannot be paused and resumed", http.StatusBadRequest)
+		http.Error(w, "approvals cover deploy, patches, playbooks, evidence, discover and mdm; the others cannot be paused and resumed", http.StatusBadRequest)
 		return
 	}
 	if in.MinDevices < 0 {

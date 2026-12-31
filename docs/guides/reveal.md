@@ -72,4 +72,4 @@ Before it moves or deletes anything, the endpoint checks that the path is still 
 
 An action counts as done only when the endpoint has said so. **No answer** means the endpoint did not reply; if it did get the command, its report changes the state later.
 
-The Reveal ceiling under **Access → Action Groups** and approval policies for Reveal apply to all of these except labels.
+The Reveal ceiling under **Access → Action Groups** applies to all of these except labels. Approval policies do not cover Reveal.

@@ -41,7 +41,7 @@ A policy in enforce mode can cut an endpoint off the network when its fix keeps 
 4. Choose **Save policy**.
 
 - **What counts:** only a fix that ran and whose re-check failed. *Unknown*, a dry run and report mode never quarantine, nor does a re-check that could not be read.
-- **It acts as you**, the last person who saved it. If you lose the permission, or the endpoint leaves your management rights, it stops. If an approval policy covers live response, each quarantine waits for approval.
+- **It acts as you**, the last person who saved it. If you lose the permission, or the endpoint leaves your management rights, it stops. Approval policies do not cover quarantine, so it waits for nobody.
 - **It stops itself** at the hourly limit and raises a Guide item: a policy that fails everywhere is more likely wrong than right. Tick **Quarantine the endpoint** and save again to turn it back on.
 - **Release is up to you**, from the endpoint's page. It is not quarantined again for the same policy until its settings have held once and then failed anew.
 - **Endpoints need agent 1.10.0**, which refuses to isolate the machine that runs the NATS broker. The policy leaves older ones alone.

@@ -475,6 +475,7 @@ const (
 		"overview": {
 			"cloudflare": false,
 			"connect": 1,
+			"directory": true,
 			"entra": true,
 			"fleet_mdm": false,
 			"mdm_enroll_url": false,
@@ -2177,7 +2178,7 @@ var respExamples = map[string]string{
 	// for 25 endpoints; the older one gates any deploy operation that
 	// touches a web server, and holds the pending request below.
 	"GET /api/approval-policies": `{
-		"modules": ["deploy", "patches", "playbooks", "evidence", "discover"],
+		"modules": ["deploy", "patches", "playbooks", "evidence", "discover", "mdm"],
 		"policies": [
 			{` + approvalPolicyLargeDeployFields + `, "updated_at": "2026-10-20T09:24:16Z"},
 			{

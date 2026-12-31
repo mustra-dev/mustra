@@ -574,10 +574,12 @@ func (s *Server) handleSaveDeploymentTemplate(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleDeleteDeploymentTemplate(w http.ResponseWriter, r *http.Request) {
+	name := nameBefore(r, s.store.GetDeploymentTemplate, func(x *store.DeploymentTemplate) string { return x.Name })
 	if err := s.store.DeleteDeploymentTemplate(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
+	s.auditDeleted(r, "deployment_template.delete", name)
 	w.WriteHeader(204)
 }
 

@@ -112,6 +112,8 @@ func (s *Server) handleUpsertPlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.audit(r.Context(), auditEvent{Action: "deployment_plan.save", Actor: auth.CurrentUser(r.Context()).Username, Target: plan.Name, Severity: "notice",
+		Detail: map[string]any{"id": plan.ID, "kind": plan.Kind, "rings": len(body.Rings)}})
 	writeJSONResponse(w, plan)
 }
 
@@ -127,10 +129,12 @@ func (s *Server) handleDeletePlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "schedules roll out through this plan: "+strings.Join(users, ", ")+"; choose another plan for them first", http.StatusConflict)
 		return
 	}
+	name := nameBefore(r, s.store.GetDeploymentPlan, func(x *store.DeploymentPlan) string { return x.Name })
 	if err := s.store.DeleteDeploymentPlan(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.auditDeleted(r, "deployment_plan.delete", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

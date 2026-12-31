@@ -69,7 +69,7 @@ What it does and does not do:
 - Each finding counts once. Another finding on the same endpoint within the cooldown starts nothing. Findings from before the trigger was last saved start nothing, even if they arrive later.
 - When a finding arrives on one endpoint more than the hourly limit, the trigger **turns itself off** and a Guide item says so. Check whether the rule is right, then choose **Turn on**.
 - It runs as whoever saved the trigger last and whoever saved the playbook last. Both must still be active, with **Deploy software and run actions**, management rights over the endpoint and, for a quarantine step, **Quarantine endpoints**. Otherwise it does not run, and the audit log says why.
-- An approval policy for playbooks, or for quarantine when the playbook has that step, holds the run under **Access → Approvals**. Neither the person who saved the trigger there, nor either of the two for an approval step inside the playbook, can approve it.
+- An approval policy for **Playbooks** holds the run under **Access → Approvals**. Neither the person who saved the trigger there, nor either of the two for an approval step inside the playbook, can approve it.
 
 Each start, refusal, cooldown and stop is in the audit log.
 

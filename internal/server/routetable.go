@@ -17,6 +17,7 @@ type routeTable struct {
 	entries []routeEntry
 	s       *Server
 	actions map[string]actionSpec
+	leftOut map[string]leftOutFields
 }
 
 type routeEntry struct {
@@ -25,7 +26,7 @@ type routeEntry struct {
 }
 
 func (s *Server) newRouteTable() *routeTable {
-	t := &routeTable{ServeMux: http.NewServeMux(), s: s, actions: s.endpointActionRoutes()}
+	t := &routeTable{ServeMux: http.NewServeMux(), s: s, actions: s.endpointActionRoutes(), leftOut: leftOutRoutes()}
 	s.routeLog = t
 	return t
 }
@@ -59,6 +60,12 @@ func (t *routeTable) Handle(pattern string, h http.Handler) {
 		}
 		inner := t.s.gate(pattern, spec, pg.next, pg.wrap)
 		h = &permGuard{perms: pg.perms, all: pg.all, check: pg.wrap(inner), next: inner, wrap: pg.wrap}
+	}
+	// Outside the gate, so that both it and the handler read the body with
+	// what the update left out; inside the permission check.
+	if spec, ok := t.leftOut[pattern]; ok {
+		pg := h.(*permGuard)
+		h = &permGuard{perms: pg.perms, all: pg.all, check: pg.wrap(t.s.keepLeftOut(spec, pg.next)), next: pg.next, wrap: pg.wrap}
 	}
 	t.entries = append(t.entries, routeEntry{Pattern: pattern, Handler: h})
 	t.ServeMux.Handle(pattern, h)

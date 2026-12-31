@@ -649,6 +649,7 @@ func (s *Server) integrationOverview(ctx context.Context) map[string]any {
 		"cloudflare":     settings[settingCFToken] != "",
 		"connect":        len(exports),
 		"syslog":         s.syslogEnabled(),
+		"directory":      settings[settingDirectoryURL] != "" && settings[settingDirectoryEnabled] == "true",
 		"update_repo":    settings[settingUpdateRepo],
 		"mdm_enroll_url": settings[settingMacMDMEnrollURL] != "",
 	}
@@ -784,11 +785,13 @@ func (s *Server) handleDeleteIntegration(w http.ResponseWriter, r *http.Request)
 	if !s.requireAdminOr(w, r, auth.PermIntegrationsManage, "change integrations") {
 		return
 	}
+	name := nameBefore(r, s.store.GetIntegration, func(x *store.Integration) string { return x.Name })
 	if err := s.store.DeleteIntegration(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	s.forgetIntegrationCache()
+	s.auditDeleted(r, "settings.integration_delete", name)
 	w.WriteHeader(http.StatusNoContent)
 }
 

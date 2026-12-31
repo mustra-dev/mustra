@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -46,11 +47,7 @@ func (f *policyFixture) offer(t *testing.T, versions ...string) {
 
 func (f *policyFixture) body(enabled bool, days string, groups ...string) string {
 	g, _ := json.Marshal(groups)
-	b := `{"name":"Office","group_ids":` + string(g) + `,"days":` + days + `,"time_of_day":"18:00"`
-	if enabled {
-		b += `,"enabled":true`
-	}
-	return b + `}`
+	return `{"name":"Office","group_ids":` + string(g) + `,"days":` + days + `,"time_of_day":"18:00","enabled":` + strconv.FormatBool(enabled) + `}`
 }
 
 func (f *policyFixture) save(t *testing.T, u *store.User, id, body string) store.MDMUpdatePolicy {

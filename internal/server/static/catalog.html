@@ -977,8 +977,11 @@ window.addEventListener("message", (ev) => {
 async function ssSave(b) {
   const status = document.getElementById("ss-status");
   status.textContent = "saving…";
+  // An update keeps what it leaves out, so what goes back to the default is
+  // named: null clears it.
+  const body = { ...Object.fromEntries(Object.keys(ssSaved).map(k => [k, null])), ...b };
   const resp = await fetch("/api/selfservice/branding", {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b),
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   if (!resp.ok) { status.innerHTML = `<span class="u-c-off">${escapeHtml((await resp.text()).trim())}</span>`; return; }
   const data = await resp.json();
