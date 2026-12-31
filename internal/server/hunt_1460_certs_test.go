@@ -63,3 +63,58 @@ func TestStoreCertificateIsAnnouncedOnce(t *testing.T) {
 		t.Errorf("announced %d time(s) as managed and %d as found, the other certificate %d; want 1, 0, 1", managed, asFleet, others)
 	}
 }
+
+// An older certificate of the same name in the Windows store, from before
+// Mustra, was taken for a renewal and the one in use marked as replaced.
+func TestAnOlderStoreCertificateReplacesNothing(t *testing.T) {
+	const day = 24 * time.Hour
+	ctx := context.Background()
+	f := newSoftwareRolloutFixture(t)
+	s := f.server()
+	mc := f.storeCert()
+	record := func(fingerprint string, notBefore, notAfter time.Duration) {
+		t.Helper()
+		nb, na := time.Now().Add(notBefore), time.Now().Add(notAfter)
+		if err := f.st.RecordCertIssuance(ctx, store.CertIssuance{ID: idgen.New("ci-"), ManagedCertID: mc.ID, AgentID: mc.AgentID, Name: mc.Name,
+			Names: mc.Names, CertPath: mc.CertPath, CA: "private", Serial: fingerprint, Fingerprint: fingerprint, NotBefore: &nb, NotAfter: &na, Source: "issued"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current := func() (fps []string) {
+		t.Helper()
+		list, err := f.st.ListCertIssuances(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range list {
+			if c.ManagedCertID == mc.ID && c.SupersededAt == nil {
+				fps = append(fps, c.Fingerprint)
+			}
+		}
+		return fps
+	}
+	known := func() map[string]map[string]bool {
+		list, _ := f.st.ListCertIssuances(ctx)
+		out := map[string]map[string]bool{mc.ID: {}}
+		for _, c := range list {
+			if c.ManagedCertID == mc.ID {
+				out[mc.ID][c.Fingerprint] = true
+			}
+		}
+		return out
+	}
+	issued, old, newer := idgen.New("aa"), idgen.New("bb"), idgen.New("cc")
+	record(issued, -day, 80*day)
+	f.reportCerts(testCertInfo(testStoreCerts+`\BB`, old, -300*day, 60*day), testCertInfo(testStoreCerts+`\AA`, issued, -day, 80*day))
+	s.adoptInstalledCerts(ctx, []store.ManagedCert{mc}, known())
+	if got := current(); len(got) != 1 || got[0] != issued {
+		t.Errorf("current is %v, want the issued %s", got, issued)
+	}
+	// One that somebody installed since is the current one.
+	f.reportCerts(testCertInfo(testStoreCerts+`\BB`, old, -300*day, 60*day), testCertInfo(testStoreCerts+`\AA`, issued, -day, 80*day),
+		testCertInfo(testStoreCerts+`\CC`, newer, -time.Hour, 90*day))
+	s.adoptInstalledCerts(ctx, []store.ManagedCert{mc}, known())
+	if got := current(); len(got) != 1 || got[0] != newer {
+		t.Errorf("current is %v, want the newer %s", got, newer)
+	}
+}
