@@ -236,20 +236,29 @@ func collectPatchesDNF(ctx context.Context, mgr string, repos []string) ([]proto
 // parseDNFCheckUpdate reads the updates: "name.arch  version  repository".
 // dnf 4 also prints the progress of downloading repository data there, and
 // ends with an "Obsoleting Packages" section that names each replacement
-// again and, under it, the installed package it replaces.
+// again and, under it, the installed package it replaces. yum 3, on Amazon
+// Linux 2 and CentOS 7, goes on in the next line where a column is too narrow.
 func parseDNFCheckUpdate(out []byte) ([]proto.PatchInfo, error) {
 	var patches []proto.PatchInfo
+	var fields []string // of the update being read
+	done := func() {
+		if len(fields) == 3 && strings.Contains(fields[0], ".") {
+			patches = append(patches, proto.PatchInfo{Name: fields[0], NewVersion: fields[1]})
+		}
+		fields = nil
+	}
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		if strings.HasPrefix(sc.Text(), "Obsoleting") {
 			break
 		}
-		fields := strings.Fields(sc.Text())
-		if len(fields) != 3 || !strings.Contains(fields[0], ".") {
-			continue
+		line := strings.Fields(sc.Text())
+		if len(line) >= 3 || !strings.HasPrefix(sc.Text(), " ") {
+			done()
 		}
-		patches = append(patches, proto.PatchInfo{Name: fields[0], NewVersion: fields[1]})
+		fields = append(fields, line...)
 	}
+	done()
 	return patches, sc.Err()
 }
 
