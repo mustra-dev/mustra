@@ -137,3 +137,29 @@ func TestComplianceSaysWhenExceptionsCannotBeRead(t *testing.T) {
 		t.Error("the scores that could not be recorded are not tried again")
 	}
 }
+
+func TestSBOMSummaryLeavesOutRetiredEndpoints(t *testing.T) {
+	f := newLeftOutFixture(t)
+	summary := func(query string) sbomFleetSummary {
+		t.Helper()
+		rec := f.call(f.root, "GET", "/api/sbom/components"+query, "")
+		var out sbomSearchResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return out.Summary
+	}
+	id := f.newAgent()
+	if err := f.st.ReplaceAgentSBOM(f.ctx, store.SBOMScan{AgentID: id, ScannedAt: time.Now()}, []store.SBOMComponentRow{
+		{Ecosystem: "npm", Name: "retired-" + f.tag, Version: "1.0.0", PURL: "pkg:npm/retired-" + f.tag + "@1.0.0", Path: "/srv/app"}}); err != nil {
+		t.Fatal(err)
+	}
+	before := summary("")
+	if err := f.st.SetAgentManaged(f.ctx, id, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	after := summary("")
+	if after.Endpoints != before.Endpoints-1 || after.EndpointsScanned != before.EndpointsScanned-1 || after.Places != before.Places-1 || after.Identities != before.Identities-1 {
+		t.Errorf("retiring an endpoint with one component: %+v, before %+v", after, before)
+	}
+}
