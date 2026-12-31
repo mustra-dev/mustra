@@ -906,7 +906,7 @@ func (s *Server) handleUpsertExport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "format must be json, ndjson, csv, cef or syslog", http.StatusBadRequest)
 		return
 	}
-	keptQuestion := ""
+	keptQuestion, redirected := "", false
 	// The id is the server's to mint: a PUT edits an export that exists,
 	// and a POST cannot choose one (it used to accept any string, slashes
 	// and control characters included, and keep it as the row id).
@@ -920,7 +920,11 @@ func (s *Server) handleUpsertExport(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no such export", http.StatusNotFound)
 			return
 		}
-		body.ID, keptQuestion = id, existing.SavedQuestionID
+		body.ID = id
+		if exportSource(existing.Source) == sourceQuestion { // with another source, nobody checked the question
+			keptQuestion = existing.SavedQuestionID
+		}
+		redirected = body.Destination != existing.Destination || body.Target != existing.Target
 		if in.Headers == nil {
 			// Headers omitted: keep what is stored. A row written before
 			// headers were sealed is sealed on its way back.
@@ -950,7 +954,7 @@ func (s *Server) handleUpsertExport(w http.ResponseWriter, r *http.Request) {
 	}
 	// Without its saved query every run fails. One deleted since is no reason
 	// to refuse turning the export off.
-	if exportSource(body.Source) == sourceQuestion && (body.SavedQuestionID == "" || body.SavedQuestionID != keptQuestion) {
+	if exportSource(body.Source) == sourceQuestion && (body.SavedQuestionID == "" || body.SavedQuestionID != keptQuestion || redirected) {
 		saved, err := s.store.GetSavedQuestion(r.Context(), body.SavedQuestionID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -958,6 +962,11 @@ func (s *Server) handleUpsertExport(w http.ResponseWriter, r *http.Request) {
 		}
 		if saved == nil {
 			http.Error(w, "choose a saved query that exists", http.StatusBadRequest)
+			return
+		}
+		// An export sends the answer out of mustra, so its question, and
+		// where it goes, are for those who may ask it in Interact.
+		if !s.requireQuestion(w, r, *saved) {
 			return
 		}
 	}

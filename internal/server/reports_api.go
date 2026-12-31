@@ -267,6 +267,13 @@ func (s *Server) handleSaveReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	kept := existing
+	if existing != nil && req.Destination != "" && (req.Destination != existing.Destination || strings.TrimSpace(req.Target) != existing.Target) {
+		kept = nil // sent somewhere else, it is like a new one
+	}
+	if !s.requireSectionQuestions(w, r, sections, kept) {
+		return
+	}
 
 	var next *time.Time
 	if req.ScheduleKind != "" && req.ScheduleKind != "none" {
@@ -316,6 +323,39 @@ func (s *Server) handleSaveReport(w http.ResponseWriter, r *http.Request) {
 	})
 	saved, _ := s.store.GetReport(r.Context(), req.ID)
 	writeJSONResponse(w, saveReportResponse{Report: saved})
+}
+
+// requireSectionQuestions answers false, having refused the request, when a
+// section asks a saved question the caller may not ask in Interact. Those
+// already in the existing report are left alone, as on a dashboard.
+func (s *Server) requireSectionQuestions(w http.ResponseWriter, r *http.Request, sections []reportSection, existing *store.Report) bool {
+	checked := map[string]bool{}
+	if existing != nil {
+		var old []reportSection
+		if err := json.Unmarshal(existing.Sections, &old); err != nil {
+			s.logger.Warn("reports: saved sections are unreadable", "report", existing.Name, "error", err)
+		}
+		for _, sec := range old {
+			if sec.Source == "question" {
+				checked[sec.SavedQuestionID] = true
+			}
+		}
+	}
+	for _, sec := range sections {
+		if sec.Source != "question" || checked[sec.SavedQuestionID] {
+			continue
+		}
+		checked[sec.SavedQuestionID] = true
+		q, err := s.store.GetSavedQuestion(r.Context(), sec.SavedQuestionID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return false
+		}
+		if q != nil && !s.requireQuestion(w, r, *q) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) validateReportSections(r *http.Request, sections []reportSection) ([]reportSection, error) {

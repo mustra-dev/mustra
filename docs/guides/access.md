@@ -39,6 +39,8 @@ A content set names packages, dashboards, saved questions and sensors. A role ho
 
 A playbook that installs a package needs the package too: to save it, to run it, and for whoever its schedule or trigger runs as.
 
+A report or a Connect export needs its saved question, and the sensors that question reads, when somebody adds the question or sends the report or export somewhere else. A question already in one keeps working.
+
 ## Require a second person (approval policies)
 
 1. **Access → Approval Policies → New approval policy**.
