@@ -430,7 +430,7 @@ func (r *deployRunner) stage(ctx context.Context, p proto.DeployPackagePlan, a p
 	// account from planting a symlink before a privileged job stages its files.
 	// A restart may have emptied the temporary directory between two steps.
 	if _, e := os.Lstat(r.st.Workspace); r.st.Workspace == "" || os.IsNotExist(e) {
-		workspace, e := os.MkdirTemp("", "mustra-deploy-")
+		workspace, e := execTempDir("mustra-deploy-")
 		if e != nil {
 			return "", e
 		}
