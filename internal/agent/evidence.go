@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -73,6 +74,9 @@ type evidenceState struct {
 	SHA256   string                  `json:"sha256,omitempty"`
 	Manifest *proto.EvidenceManifest `json:"manifest,omitempty"`
 }
+
+// evidenceEnvelope is room for what a message holds besides the manifest.
+const evidenceEnvelope = 16 << 10
 
 var evidenceIDPattern = regexp.MustCompile(`^ev-[A-Za-z0-9-]{8,80}$`)
 
@@ -408,9 +412,42 @@ func (a *Agent) uploadEvidence(ctx context.Context, st *evidenceState) error {
 	return last
 }
 
+// fitManifest returns man, or a copy with shorter lists when its JSON is over
+// limit: the broker refuses a message over its maximum, and the evidence would
+// never arrive.
+func fitManifest(man *proto.EvidenceManifest, limit int64) *proto.EvidenceManifest {
+	size := func(m *proto.EvidenceManifest) int64 {
+		b, _ := json.Marshal(m)
+		return int64(len(b))
+	}
+	if man == nil || size(man) <= limit {
+		return man
+	}
+	cut := *man
+	where := ""
+	if man.Format == "zip" {
+		where = " MUSTRA-MANIFEST.json in the archive has all of them."
+	}
+	for {
+		cut.Files = man.Files[:len(cut.Files)/2]
+		cut.Skipped = man.Skipped[:len(cut.Skipped)/2]
+		cut.Regions = man.Regions[:len(cut.Regions)/2]
+		cut.Notes = append(slices.Clip(man.Notes), fmt.Sprintf(
+			"The lists here are shortened, not the evidence: %d of %d files, %d of %d left out and %d of %d memory regions are listed.%s",
+			len(cut.Files), len(man.Files), len(cut.Skipped), len(man.Skipped), len(cut.Regions), len(man.Regions), where))
+		if size(&cut) <= limit || len(cut.Files)+len(cut.Skipped)+len(cut.Regions) == 0 {
+			return &cut
+		}
+	}
+}
+
 func (a *Agent) uploadOnce(ctx context.Context, st *evidenceState) error {
+	man := st.Manifest
+	if nc := a.evidenceConn(); nc != nil && nc.MaxPayload() > 0 {
+		man = fitManifest(man, nc.MaxPayload()-evidenceEnvelope)
+	}
 	reply, err := a.evidenceRequest(ctx, proto.EvidenceUpload{Op: "begin", ID: st.Job.ID, Token: st.Job.Token,
-		Name: st.Name, Size: st.Size, SHA256: st.SHA256, Manifest: st.Manifest})
+		Name: st.Name, Size: st.Size, SHA256: st.SHA256, Manifest: man})
 	if err != nil {
 		return err
 	}
