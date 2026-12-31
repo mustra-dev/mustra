@@ -3,6 +3,8 @@
 package agent
 
 import (
+	"errors"
+	"os"
 	"strconv"
 	"strings"
 
@@ -45,7 +47,8 @@ func evaluateRegistryRule(rule string) (bool, bool) {
 	// than the one the benchmark is describing.
 	k, err := registry.OpenKey(root, sub, registry.QUERY_VALUE|registry.READ|registry.WOW64_64KEY)
 	if err != nil {
-		return false, true // an absent key is a definite answer
+		// An absent key is a definite answer; one the agent may not open is not.
+		return false, !errors.Is(err, os.ErrPermission)
 	}
 	defer k.Close()
 
