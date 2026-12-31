@@ -3147,7 +3147,7 @@ async function loadIntegrations() {
   const r = await fetch("/api/admin/integrations"); if (!r.ok) return;
   const d = await r.json();
   integrations = d.integrations || []; intKinds = d.kinds || {};
-  document.getElementById("int-kind").innerHTML = Object.entries(intKinds).map(([k, v]) => `<option value="${escapeHtml(k)}">${escapeHtml(v)}</option>`).join("");
+  refillSelect(document.getElementById("int-kind"), Object.entries(intKinds).map(([k, v]) => `<option value="${escapeHtml(k)}">${escapeHtml(v)}</option>`).join(""));
   const o = d.overview || {};
   const card = (title, items) => `<div class="int-card"><h3>${escapeHtml(title)}</h3>${items.map(([on, label, href]) =>
     `<div class="int-row"><span class="int-dot ${on ? "on" : ""}"></span>${href ? `<a href="${escapeHtml(safeUrl(href))}">${escapeHtml(label)}</a>` : escapeHtml(label)}</div>`).join("")}</div>`;

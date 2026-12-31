@@ -1298,7 +1298,7 @@ async function loadRules() {
     <td>${escapeHtml((x.event_ids || []).join(", ") || "any")}</td></tr>`).join("");
   renderLogRules(d.log_rules || {});
   const yr = rulesList.filter(r => r.kind === "yara");
-  document.getElementById("ys-rules").innerHTML = yr.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}${r.enabled ? "" : " (disabled)"}</option>`).join("");
+  refillSelect(document.getElementById("ys-rules"), yr.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}${r.enabled ? "" : " (disabled)"}</option>`).join(""));
   syncScanWhat();
 }
 
