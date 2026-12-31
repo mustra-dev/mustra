@@ -462,6 +462,7 @@ func (r *deployRunner) stage(ctx context.Context, p proto.DeployPackagePlan, a p
 		path := filepath.Join(cache, f.SHA256)
 		if !verifyCachedFile(path, f.SHA256) {
 			r.event(p.PackageID, step.ID, "download", "waiting_download", "Downloading "+f.Name)
+			dropPartDownloads(cache)
 			tmp, e := os.CreateTemp(cache, ".download-")
 			if e != nil {
 				return "", e
@@ -480,6 +481,11 @@ func (r *deployRunner) stage(ctx context.Context, p proto.DeployPackagePlan, a p
 				}
 				if strings.Contains(e.Error(), "content does not match") || strings.Contains(e.Error(), "payload size does not match") {
 					return "", e
+				}
+				// Tried again every few seconds, it would fetch the whole file
+				// each time and keep the disk full.
+				if diskFull(e) {
+					return "", fmt.Errorf("not enough free disk space on the endpoint: %w", e)
 				}
 				return "", deployWait{"waiting_download", fmt.Sprintf("Download %s unavailable: %v", f.Name, e)}
 			}
