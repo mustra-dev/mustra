@@ -181,6 +181,15 @@ func (s *Server) runEnforcePolicyOn(ctx context.Context, p store.EnforcePolicy, 
 		s.emitCompleted("enforce", "Enforce run failed: "+p.Name, "failed", "warning", err.Error(), p.Name, "/enforce", nil)
 		return enforceRunSummary{Policy: p.Name, Mode: p.Mode}, err
 	}
+	// The action group binds the scheduled pass as it does a run somebody
+	// starts; nobody's rights are asked here, only the ceiling.
+	ceiling, err := s.actionCeiling(ctx, "enforce")
+	if err != nil {
+		return enforceRunSummary{Policy: p.Name, Mode: p.Mode}, err
+	}
+	if ceiling != nil {
+		targets = slices.DeleteFunc(targets, func(a store.AgentRecord) bool { return !ceiling[a.AgentID] })
+	}
 	if only == nil {
 		ids := make([]string, len(targets))
 		for i, a := range targets {
