@@ -115,7 +115,7 @@ var routeDocs = map[string]routeDoc{
 	"PUT /api/wake/settings":                  {Body: wakeSettings{}, Resp: wakeSettings{}, Errors: []int{400, 500}},
 	"POST /api/agents/{id}/managed":           {Body: setAgentManagedRequest{}, Resp: setAgentManagedResponse{}, Errors: []int{400, 404, 500}},
 	"POST /api/agents/{id}/revoke-credential": {NoBody: true, Resp: revokeAgentCredentialResponse{}, Errors: []int{400, 404, 500}},
-	"POST /api/agents/{id}/sensor-interval":   {Body: setSensorIntervalRequest{}, Resp: proto.AgentCommandResult{}, Errors: []int{400, 500, 502, 503, 504}},
+	"POST /api/agents/{id}/sensor-interval":   {Body: setSensorIntervalRequest{}, Resp: proto.AgentCommandResult{}, Errors: []int{400, 503, 504}},
 	"GET /api/agents/{id}/sensor/{kind}":      {Resp: sensorDataResponse{}, Errors: []int{403, 404, 500}},
 	"POST /api/agents/{id}/update":            {NoBody: true, Query: []queryParam{flag("allow_downgrade", "install the served build even when the endpoint runs a newer one")}, Resp: updateAgentsResponse{}, Errors: []int{404, 500}},
 	"GET /api/agents/{id}/versions":           {Resp: agentVersionHistoryResponse{}, Errors: []int{500}},

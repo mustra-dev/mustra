@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -126,19 +125,9 @@ func watchRevision(c proto.WatchConfig) string {
 }
 
 func (s *Server) pushWatch(ctx context.Context, a store.AgentRecord, c proto.WatchConfig) error {
-	payload, err := json.Marshal(proto.AgentCommand{Cmd: "watch", Watch: &c})
+	result, err := s.askAgent(ctx, a.AgentID, proto.AgentCommand{Cmd: "watch", Watch: &c}, 15*time.Second)
 	if err != nil {
 		return err
-	}
-	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(a.AgentID), payload)
-	if err != nil {
-		return fmt.Errorf("did not respond: %w", err)
-	}
-	var result proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &result); err != nil {
-		return fmt.Errorf("unreadable reply: %w", err)
 	}
 	if !result.OK {
 		return fmt.Errorf("%s", result.Error)

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -580,14 +579,12 @@ func (s *Server) sendWakeCommand(ctx context.Context, relayID string, targets []
 	if s.nc == nil {
 		return fail("the server is not connected to the message bus")
 	}
-	rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(relayID), payload)
+	raw, err := s.commandAgent(ctx, relayID, payload, 10*time.Second)
 	if err != nil {
-		return fail("the relay did not answer: " + err.Error())
+		return fail("the relay did not answer: " + noReplyReason(err))
 	}
 	var res proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &res); err != nil {
+	if err := json.Unmarshal(raw, &res); err != nil {
 		return fail("malformed answer from the relay")
 	}
 	if !res.OK || res.Wake == nil {
