@@ -899,6 +899,7 @@ func (s *Server) handleUpsertExport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "format must be json, ndjson, csv, cef or syslog", http.StatusBadRequest)
 		return
 	}
+	keptQuestion := ""
 	// The id is the server's to mint: a PUT edits an export that exists,
 	// and a POST cannot choose one (it used to accept any string, slashes
 	// and control characters included, and keep it as the row id).
@@ -912,7 +913,7 @@ func (s *Server) handleUpsertExport(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no such export", http.StatusNotFound)
 			return
 		}
-		body.ID = id
+		body.ID, keptQuestion = id, existing.SavedQuestionID
 		if in.Headers == nil {
 			// Headers omitted: keep what is stored. A row written before
 			// headers were sealed is sealed on its way back.
@@ -940,18 +941,43 @@ func (s *Server) handleUpsertExport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Without its saved query every run fails. One deleted since is no reason
+	// to refuse turning the export off.
+	if exportSource(body.Source) == sourceQuestion && (body.SavedQuestionID == "" || body.SavedQuestionID != keptQuestion) {
+		saved, err := s.store.GetSavedQuestion(r.Context(), body.SavedQuestionID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if saved == nil {
+			http.Error(w, "choose a saved query that exists", http.StatusBadRequest)
+			return
+		}
+	}
 	cfg, err := s.store.UpsertExportConfig(r.Context(), body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// Not the target: a webhook's address holds its credential.
+	s.audit(r.Context(), auditEvent{Action: "connect.export_save", Actor: auth.CurrentUser(r.Context()).Username, Target: cfg.Name, Severity: "notice",
+		Detail: map[string]any{"id": cfg.ID, "source": cfg.Source, "destination": cfg.Destination, "enabled": cfg.Enabled}})
 	writeJSONResponse(w, s.exportViewOf(*cfg))
 }
 
 func (s *Server) handleDeleteExport(w http.ResponseWriter, r *http.Request) {
+	existing, err := s.store.GetExportConfig(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if err := s.store.DeleteExportConfig(r.Context(), r.PathValue("id")); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if existing != nil {
+		s.audit(r.Context(), auditEvent{Action: "connect.export_delete", Actor: auth.CurrentUser(r.Context()).Username, Target: existing.Name, Severity: "notice",
+			Detail: map[string]any{"id": existing.ID, "source": existing.Source, "destination": existing.Destination}})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -150,3 +150,40 @@ func TestAdminGroupSaysSCIMProvisionedIt(t *testing.T) {
 		t.Errorf("not listed: %v", want)
 	}
 }
+
+// An export of a saved query that is not there failed every run and was
+// saved all the same.
+func TestExportNeedsItsSavedQuery(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	s, ctx := f.server(), context.Background()
+	q, err := f.st.UpsertSavedQuestion(ctx, store.SavedQuestion{ID: idgen.New("sq-"), Name: idgen.New("q-"), Get: []string{"hostname"}, Where: json.RawMessage(`[]`), MatchAll: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := idgen.New("export-")
+	body := func(question string) string {
+		return `{"name":"` + name + `","source":"question","saved_question_id":"` + question + `","destination":"file","target":"x/","enabled":false}`
+	}
+	for _, id := range []string{"", "sq-none"} {
+		if rec := ask(s.handleUpsertExport, f.author, "POST", "/api/connect/exports", body(id)); rec.Code != 400 || !strings.Contains(rec.Body.String(), "saved query") {
+			t.Errorf("saved query %q: %d %s", id, rec.Code, rec.Body)
+		}
+	}
+	rec := ask(s.handleUpsertExport, f.author, "POST", "/api/connect/exports", body(q.ID))
+	var x store.ExportConfig
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &x) != nil {
+		t.Fatalf("export: %d %s", rec.Code, rec.Body)
+	}
+	t.Cleanup(func() { _ = f.st.DeleteExportConfig(context.Background(), x.ID) })
+	if !hasAudit(t, s, "connect.export_save", name) {
+		t.Error("saving an export is not in the audit log")
+	}
+	// Its query deleted since, an export can still be turned off.
+	f.exec(`DELETE FROM saved_questions WHERE id = $1`, q.ID)
+	if rec := ask(s.handleUpsertExport, f.author, "PUT", "/api/connect/exports/"+x.ID, body(q.ID), "id", x.ID); rec.Code != 200 {
+		t.Errorf("an export that keeps its deleted query: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ask(s.handleDeleteExport, f.author, "DELETE", "/api/connect/exports/"+x.ID, "", "id", x.ID); rec.Code != 204 || !hasAudit(t, s, "connect.export_delete", name) {
+		t.Errorf("delete: %d, in the audit log %v", rec.Code, hasAudit(t, s, "connect.export_delete", name))
+	}
+}
