@@ -367,7 +367,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $7 = 'failed' THEN now() END, $9, $10
 // refusal) for a scan that has not finished.
 func (s *Store) SetYaraScanStatus(ctx context.Context, id, status, errText string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE yara_scans SET status = $2, error = $3,
-  finished_at = CASE WHEN $2 = 'failed' THEN now() ELSE finished_at END
+  finished_at = CASE WHEN $2 IN ('failed', 'cancelled') THEN now() ELSE finished_at END
 WHERE id = $1 AND finished_at IS NULL`, id, status, errText)
 	if err != nil {
 		return fmt.Errorf("update yara scan: %w", err)
