@@ -461,7 +461,7 @@ Each row under **Findings** and **Signal findings** has **Quarantine…** when y
 2. Choose **Quarantine…** (or **Release quarantine…**).
 3. Write one reason for all of them, and any exceptions, then confirm.
 
-The dialog then lists each endpoint with **started** or **not started** and why, for example an agent that is too old or not running as root. Each one reports its outcome on its own, as when you quarantine one endpoint. At most 200 endpoints at a time. Every endpoint must be inside your management rights, and approval policies for live response apply as they do for one.
+The dialog then lists each endpoint with **started** or **not started** and why, for example an agent that is too old or not running as root. Each one reports its outcome on its own, as when you quarantine one endpoint. At most 200 endpoints at a time. Every endpoint must be inside your management rights and the Direct Connect action group (**shell**), as for one. Approval policies do not cover quarantine.
 
 The API route is `POST /api/quarantine/bulk`.
 

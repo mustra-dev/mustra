@@ -271,8 +271,8 @@
           Which operations wait for a second person. A policy matches on module, optionally on the computer groups the
           operation touches, and optionally on how many endpoints it targets — so "any deploy that reaches a domain
           controller" and "any patch run over fifty machines" are both expressible. Only Deploy, Patches,
-          Playbooks, Evidence and Discover can be gated: those are the operations mustra can park and resume exactly as
-          asked. A playbook is held as a whole by a policy for Playbooks, when somebody starts it or a finding does. Its
+          Playbooks, Evidence, Discover and Apple MDM (<code>mdm</code>) can be gated: those are the operations mustra
+          can park and resume exactly as asked. A playbook is held as a whole by a policy for Playbooks, when somebody starts it or a finding does. Its
           package and patch steps do not wait for the Deploy and Patches policies, and a run started by a schedule, a
           webhook or a Guide item waits for no policy. Deciding takes <code>approvals.decide</code>.
         </p>

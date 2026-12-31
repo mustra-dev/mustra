@@ -1,12 +1,17 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -139,5 +144,52 @@ func TestPatchingOneEndpointIsInTheAuditLog(t *testing.T) {
 	evs := f.audited("patches.deploy", f.agent)
 	if len(evs) != 1 || evs[0].AgentID != f.agent || evs[0].Actor != "root" {
 		t.Fatalf("%+v", evs)
+	}
+}
+
+// The guide to Apple MDM promises approval policies for it, and every MDM
+// route parks and replays, but no policy could name the module.
+func TestAnApprovalPolicyCanCoverAppleMDM(t *testing.T) {
+	ts := newMDMTestServer(t)
+	ctx := context.Background()
+	ts.enrolled(t, mdmUDIDA)
+	admin := ts.user(t, nil, auth.PermSettingsManage)
+	op := ts.user(t, nil, auth.PermDeployManage, auth.PermFleetRead)
+	save := func(module string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/api/approval-policies", strings.NewReader(`{"name":"`+idgen.New("mdm-")+`","module":"`+module+`"}`))
+		w := httptest.NewRecorder()
+		ts.s.handleSaveApprovalPolicy(w, r.WithContext(auth.WithUser(ctx, admin)))
+		return w
+	}
+	rec := save("mdm")
+	var pol store.ApprovalPolicy
+	if err := json.Unmarshal(rec.Body.Bytes(), &pol); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("a policy for mdm: %d %s", rec.Code, rec.Body)
+	}
+	t.Cleanup(func() { _ = ts.st.DeleteApprovalPolicy(context.Background(), pol.ID) })
+	rec = ts.call(t, op, "POST /api/mdm/devices/{id}/commands", mdmUDIDA, `{"request_type":"ProfileList"}`)
+	var parked struct {
+		RequestID string `json:"request_id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &parked)
+	req, err := ts.st.GetApprovalRequest(ctx, parked.RequestID)
+	if rec.Code != http.StatusAccepted || err != nil || req == nil {
+		t.Fatalf("not held: %d %s", rec.Code, rec.Body)
+	}
+	ts.s.runApproved(ctx, *req)
+	if got, _ := ts.st.GetApprovalRequest(ctx, req.ID); got == nil || got.State != "approved" {
+		t.Errorf("the approved command did not run: %+v", got)
+	}
+	// What cannot be held is refused, and the refusal names what can be.
+	for _, m := range []string{"shell", "enforce", "reveal", "provisioning"} {
+		rec := save(m)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("a policy for %s: %d %s", m, rec.Code, rec.Body)
+		}
+		for _, can := range gateableModules {
+			if !strings.Contains(rec.Body.String(), can) {
+				t.Errorf("the refusal for %s does not name %s: %s", m, can, rec.Body)
+			}
+		}
 	}
 }
