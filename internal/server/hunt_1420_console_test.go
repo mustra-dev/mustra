@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/mustra-dev/mustra/internal/groups"
 )
 
 // appFunction cuts one top-level function out of app.js.
@@ -107,5 +109,119 @@ console.log(JSON.stringify(out));`
 	raw, _ := json.Marshal(got)
 	if want := `[true,"agt-0,agt-1,agt-2",3,true,5000,true,0,true]`; string(raw) != want {
 		t.Errorf("got %s\nwant %s", raw, want)
+	}
+}
+
+// The query behind a dashboard mark finds as many endpoints as the mark
+// counts, whatever the panel is filtered by.
+func TestDashboardLinksListWhatThePanelCounts(t *testing.T) {
+	devices := []groups.Device{
+		{Hostname: "a", OS: "linux", Site: "HQ (East)", IPs: []string{"10.0.0.1", "192.168.1.1"}, Online: true, Managed: true, Attributes: map[string]string{"owner": "ann"}},
+		{Hostname: "b", OS: "linux", Site: "HQ (East)", IPs: []string{"10.0.0.2"}, Managed: true},
+		{Hostname: "c", OS: "windows", Site: "and", IPs: []string{"192.168.1.3"}, Online: true, Managed: true, Attributes: map[string]string{"owner": "bob"}},
+		{Hostname: "d", OS: "windows", Online: true},
+		{Hostname: "e", OS: "darwin", Site: `the "lab"`, Managed: true, Attributes: map[string]string{"owner": "ann"}},
+	}
+	rows := make([]map[string]any, len(devices))
+	for i, d := range devices {
+		rows[i] = map[string]any{"hostname": d.Hostname, "os": d.OS, "site": d.Site, "ips": strings.Join(d.IPs, " "), "online": d.Online, "managed": d.Managed}
+		if v, ok := d.Attributes["owner"]; ok {
+			rows[i]["attr_owner"] = v
+		}
+	}
+	type mark struct {
+		Panel  map[string]any `json:"panel"`
+		Group  any            `json:"group"`
+		Series any            `json:"series"`
+		count  int
+	}
+	var marks []mark
+	filters := [][2]string{{"", ""}, {"os", "win"}, {"os", "!windows"}, {"site", "hq (e"}, {"site", "!hq"}, {"ips", "192."}, {"ips", "!192."}, {"online", "true"}, {"managed", "!true"}, {"attr_owner", "an"}, {"attr_owner", "!ann"}}
+	for _, f := range filters {
+		in := filterRows(rows, f[0], f[1])
+		panel := map[string]any{"source": "endpoints", "filter_column": f[0], "filter_value": f[1]}
+		marks = append(marks, mark{Panel: panel, count: len(in)})
+		for _, by := range []string{"os", "site", "attr_owner", "online"} {
+			grouped := map[string]any{"group_by": by}
+			for k, v := range panel {
+				grouped[k] = v
+			}
+			for _, a := range aggregate(in, by) {
+				marks = append(marks, mark{Panel: grouped, Group: a.Label, count: a.Count})
+			}
+			stacked := map[string]any{"series_by": "site"}
+			for k, v := range grouped {
+				stacked[k] = v
+			}
+			for _, bar := range stack(in, by, "site") {
+				for _, part := range bar.Parts {
+					marks = append(marks, mark{Panel: stacked, Group: seriesKey(seriesPoint{Label: bar.Label, Key: bar.Key}), Series: seriesKey(part), count: part.Value})
+				}
+			}
+		}
+	}
+	page := func(name string) string {
+		b, err := staticFS.ReadFile("static/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	ask := page("interact.html")
+	from, to := strings.Index(ask, "const OP_ALIASES"), strings.Index(ask, "// splitGetList splits")
+	if from < 0 || to < from {
+		t.Fatal("the condition parser moved in interact.html")
+	}
+	in, _ := json.Marshal(marks)
+	script := `globalThis.sx = s => ""; globalThis.safeUrl = u => u;
+globalThis.document = { getElementById: () => ({}), createElement: () => ({}), head: { append() {}, appendChild() {} }, documentElement: { getAttribute: () => "" } };
+` + page("charts.js") + "\n" + ask[from:to] + `
+const OPS = [];
+const out = ` + string(in) + `.map(m => {
+  const href = m.group == null ? wholeHref(m.panel) : drillHref(m.panel, m.group, m.series);
+  const q = decodeURIComponent(href.split("?q=")[1]);
+  const conds = q.split(" with ")[1];
+  const parsed = conds ? parseConditions(conds) : { rules: [], all: true };
+  return { q, rules: parsed.rules, all: parsed.all, error: parsed.error || "" };
+});
+console.log(JSON.stringify({ out, inert: [
+  drillable({ source: "endpoints", group_by: "ips" }), drillable({ source: "endpoints", group_by: "last_seen" }),
+  drillableWhole({ source: "endpoints", filter_column: "last_seen", filter_value: "x" }), drillableWhole({ source: "patches" }),
+  htmlMark({ source: "endpoints", group_by: "os" }, "", "", "", keyOf({ label: "Other", rest: true })).includes("href"),
+] }));`
+	var got struct {
+		Out []struct {
+			Q, Error string
+			Rules    []groups.Rule
+			All      bool
+		}
+		Inert []bool
+	}
+	runNode(t, script, &got)
+	for i, m := range marks {
+		g := got.Out[i]
+		if g.Error != "" {
+			t.Errorf("%s: %s", g.Q, g.Error)
+			continue
+		}
+		n := 0
+		for _, d := range devices {
+			if len(g.Rules) == 0 || groups.Matches(d, g.Rules, g.All) {
+				n++
+			}
+		}
+		for _, r := range g.Rules {
+			if err := r.Validate(); err != nil && r.Op != groups.OpGroup {
+				t.Errorf("%s: %v", g.Q, err)
+			}
+		}
+		if n != m.count {
+			t.Errorf("%s finds %d endpoints, the panel counts %d", g.Q, n, m.count)
+		}
+	}
+	for i, live := range got.Inert {
+		if live {
+			t.Errorf("mark %d has a link that no query answers", i)
+		}
 	}
 }
