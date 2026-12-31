@@ -51,16 +51,16 @@ func (l *logReader) follow(ctx context.Context) {
 	path := auditLogPath()
 	missing := errors.New("there is no " + path + ": auditd is not installed, or has not run")
 	join := &auditJoiner{types: l.rules.ids, handle: func(rec auditRecord) { l.see(ctx, rec.At, rec.Fields) }}
-	followFile(ctx, l.r.agent.logger, func() string { return path }, func(_, line string) { join.add(line, time.Now()) }, func(err error) {
+	followFile(ctx, l.r.agent.logger, func(string) string { return path }, func(_, line string) { join.add(line, time.Now()) }, func(err error) {
 		l.state(ctx, orMissing(err, missing))
 		join.flush(time.Now())
 	})
 }
 
-// followFile reads the lines added to a text log. where names it, or is
-// empty while there is none; once found it stays the same. looked is called
-// after each look at the log, with what was wrong.
-func followFile(ctx context.Context, logger *slog.Logger, where func() string, handle func(path, line string), looked func(error)) {
+// followFile reads the lines added to a text log. where is asked before each
+// look which one to read, given the one read now, and answers "" while there
+// is none. looked is called after each look, with what was wrong.
+func followFile(ctx context.Context, logger *slog.Logger, where func(now string) string, handle func(path, line string), looked func(error)) {
 	t := &tail{}
 	t.skipped = func() {
 		logger.Warn("the log grows faster than it is read; skipped to its end", "path", t.path)
@@ -69,8 +69,15 @@ func followFile(ctx context.Context, logger *slog.Logger, where func() string, h
 	tick := time.NewTicker(auditPoll)
 	defer tick.Stop()
 	for {
-		if t.path == "" {
-			t.path = where()
+		if path := where(t.path); path != t.path {
+			if t.path != "" {
+				// What the old one got since the last look, and all of the
+				// new one, which was not there then.
+				_ = t.read(auditPerPoll, func(line string) { handle(t.path, line) })
+				t.started = true
+			}
+			t.close()
+			t.path = path
 		}
 		err := os.ErrNotExist
 		if t.path != "" {
@@ -121,7 +128,7 @@ func (l *logReader) followSyslog(ctx context.Context) {
 	}
 	files := syslogFiles(l.channel)
 	missing := errors.New("journald does not run here, and there is none of " + strings.Join(files, ", "))
-	followFile(ctx, l.r.agent.logger, func() string { return firstFile(files) }, func(path, line string) {
+	followFile(ctx, l.r.agent.logger, func(now string) string { return firstFile(files, now) }, func(path, line string) {
 		if e, ok := parseSyslogLine(line, time.Now()); ok {
 			see(e, strings.HasSuffix(path, "/auth.log") || strings.HasSuffix(path, "/secure"))
 		}
@@ -141,13 +148,18 @@ func syslogFiles(service string) []string {
 	return general
 }
 
-func firstFile(paths []string) string {
+// firstFile is the first of paths that is there, or now if none before it is:
+// while a log is being rotated a less specific one does not replace it.
+func firstFile(paths []string, now string) string {
 	for _, p := range paths {
+		if p == now {
+			break
+		}
 		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
 			return p
 		}
 	}
-	return ""
+	return now
 }
 
 // journalMatches has journalctl choose the entries, so that a rule about a
