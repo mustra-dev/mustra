@@ -52,6 +52,32 @@ func agentCacheDir() (string, error) {
 	return "/var/cache", nil
 }
 
+// privateCacheDir makes the folders below cache, each of them ours. Every
+// account can write into macOS's /Library/Caches, and a link or folder planted
+// there would have the agent replace and delete files wherever it leads.
+func privateCacheDir(cache string, names ...string) (string, error) {
+	if err := os.MkdirAll(cache, 0700); err != nil {
+		return "", err
+	}
+	dir := cache
+	for _, name := range names {
+		dir = filepath.Join(dir, name)
+		if fi, err := os.Lstat(dir); err == nil {
+			if fi.IsDir() && onlyOurs(fi) {
+				continue
+			}
+			if err := os.RemoveAll(dir); err != nil { // the link itself, not what it leads to
+				return "", err
+			}
+		}
+		// Not MkdirAll, which takes what is there.
+		if err := os.Mkdir(dir, 0700); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
+}
+
 // cachedDownload is a file the server named by checksum: from this kind's
 // cache, or downloaded into it. The cache keeps recent files, up to budget.
 func cachedDownload(ctx context.Context, kind string, file proto.PackageFileRef, maxBytes, budget int64) ([]byte, error) {
@@ -65,8 +91,7 @@ func cachedDownload(ctx context.Context, kind string, file proto.PackageFileRef,
 	if err != nil {
 		return nil, err
 	}
-	root = filepath.Join(root, "mustra", kind)
-	if err = os.MkdirAll(root, 0700); err != nil {
+	if root, err = privateCacheDir(root, "mustra", kind); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(root, strings.ToLower(file.SHA256))
