@@ -141,7 +141,9 @@ func (s *Server) alertNewSurveyDevices(ctx context.Context) {
 	managed, hostnames := managedAddresses(agents)
 	type found struct{ what, body string }
 	var news []found
-	for _, h := range mergeSurveyDevices(nil, devs, hostnames, managed) {
+	devices := mergeSurveyDevices(nil, devs, hostnames, managed)
+	s.markOwnCards(ctx, devices)
+	for _, h := range devices {
 		if h.Managed || h.Ignored || randomizedMAC(h.MAC) {
 			continue
 		}

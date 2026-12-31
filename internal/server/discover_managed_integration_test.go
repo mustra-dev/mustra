@@ -1,0 +1,64 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/mustra-dev/mustra/internal/store"
+)
+
+// An endpoint that left the network keeps being ours: Discover knows it by
+// the cards it reported, not only by an address somebody else may have now.
+func TestDiscoverKnowsEndpointsByTheirCards(t *testing.T) {
+	s, st, ids := rolloutFixture(t)
+	ctx := context.Background()
+	laptop, other, reporter := ids[0], ids[1], ids[2]
+	n := rand.IntN(1 << 24)
+	mac := func(kind byte) string {
+		return fmt.Sprintf("a4:83:%02x:%02x:%02x:%02x", kind, n>>16&255, n>>8&255, n&255)
+	}
+	left, moved, shared, foreign := mac(1), mac(2), mac(3), mac(4)
+	report := func(agent, sensor, data string) {
+		t.Helper()
+		if err := st.UpsertSensorData(ctx, agent, sensor, time.Now(), []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The laptop's card that is off now, one that is up, and an adapter that
+	// a program gives the same address on every machine.
+	report(laptop, "network", fmt.Sprintf(`[{"name":"wlan0","mac":%q},{"name":"eth0","mac":%q,"addresses":["10.9.0.5/24"]},{"name":"vpn0","mac":%q}]`, left, moved, shared))
+	report(other, "network", fmt.Sprintf(`[{"name":"vpn0","mac":%q},{"name":"lo"}]`, shared))
+	report(reporter, "neighbors", fmt.Sprintf(`[{"ip":"10.9.0.5","mac":%q,"interface":"eth0"},{"ip":"10.9.0.6","mac":%q,"interface":"eth0"},{"ip":"10.9.0.7","mac":%q,"interface":"eth0"}]`, moved, shared, foreign))
+	if _, err := st.ObserveNetworkDevices(ctx, []store.NetworkDevice{{MAC: left, IP: "10.9.0.9", SeenBy: []string{}, LastSeen: time.Now().Add(-48 * time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	s.handleDiscover(rec, httptest.NewRequest("GET", "/api/discover", nil))
+	var answer discoverResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+		t.Fatalf("%v: %s", err, rec.Body)
+	}
+	found := map[string]discoveredHost{}
+	for _, h := range answer.Hosts {
+		found[h.MAC] = h
+	}
+	for _, m := range []string{left, moved} {
+		if h := found[m]; !h.Managed || h.AgentID != laptop || h.Hostname != "ring-"+laptop {
+			t.Errorf("the laptop's card is listed as %+v", h)
+		}
+	}
+	if !found[left].Absent {
+		t.Error("the card that is off the network is not shown as gone")
+	}
+	for _, m := range []string{shared, foreign} {
+		if h, ok := found[m]; !ok || h.Managed {
+			t.Errorf("%s is listed as %+v", m, h)
+		}
+	}
+}
