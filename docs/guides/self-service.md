@@ -39,6 +39,8 @@ Approved one by mistake? Choose **revoke** on it. That computer can no longer in
 
 They choose a package and **Install**. The window shows progress and the result, and the installation appears in **Deploy → Deployments** like any other.
 
+A [maintenance window](deploy-software.md#maintenance-windows-and-templates) for software deployments applies here too. Outside it, a package with a published version is queued and installs when the window opens. A package that only has commands is refused, and the window says when to try again.
+
 ## Get help
 
 The window has a **Get help** form. What people write there becomes an item in your [triage queue](triage.md), attached to the computer it came from.

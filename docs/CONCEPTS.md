@@ -570,7 +570,8 @@ job's expiry still applies, so a window that never opens in time produces
 an expired job, not a silently dropped one. Patching is fire-and-forget, so
 a patch run skips a covered endpoint with the reason on its action and the
 next firing inside the window picks it up. Legacy command packages behave
-like patching. A window that crosses midnight belongs to the day it started
+like patching, and one chosen in Self Service outside the window is refused
+with the reason, because there is no job to hold. A window that crosses midnight belongs to the day it started
 on: "Friday 22:00 for four hours" is open at 01:00 Saturday whether or not
 Saturday is ticked.
 
