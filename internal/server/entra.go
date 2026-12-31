@@ -320,13 +320,21 @@ func (s *Server) matchEntraDevices(ctx context.Context, devices []store.EntraDev
 }
 
 func matchDevices(devices []store.EntraDevice, byEntraID map[string]string, byName map[string][]string) {
+	known := map[string]bool{} // endpoints whose own device ID is in the list
 	for i := range devices {
 		if id, ok := byEntraID[devices[i].EntraDeviceID]; ok && devices[i].EntraDeviceID != "" {
 			devices[i].AgentID = id
+			known[id] = true
+		}
+	}
+	for i := range devices {
+		if devices[i].AgentID != "" {
 			continue
 		}
 		short, _, _ := strings.Cut(strings.ToLower(devices[i].Name), ".")
-		if ids := byName[short]; len(ids) == 1 {
+		// Another device of the same name is not the endpoint whose device is
+		// known: it is an old record, or somebody else's computer.
+		if ids := byName[short]; len(ids) == 1 && !known[ids[0]] {
 			devices[i].AgentID = ids[0]
 		}
 	}
@@ -446,10 +454,16 @@ func (s *Server) handleIntuneAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var intuneID, name string
+	found := 0
 	for _, d := range devices {
 		if d.IntuneID != "" {
 			intuneID, name = d.IntuneID, d.Name
+			found++
 		}
+	}
+	if found > 1 {
+		http.Error(w, fmt.Sprintf("Intune has %d devices that could be this endpoint; delete the old ones in Intune, or act there", found), http.StatusConflict)
+		return
 	}
 	if intuneID == "" {
 		http.Error(w, "Intune does not manage this endpoint", http.StatusNotFound)

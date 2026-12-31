@@ -264,6 +264,9 @@ type maintenanceWindowView struct {
 	OpenNow  bool       `json:"open_now"`
 	NextOpen *time.Time `json:"next_open,omitempty"`
 	Members  int        `json:"members"`
+	// DeletedGroups is how many of the window's groups no longer exist. With
+	// none left it covers no endpoint, so it holds nothing back.
+	DeletedGroups int `json:"deleted_groups"`
 }
 
 // listMaintenanceWindowsResponse is what GET /api/maintenance-windows
@@ -289,11 +292,16 @@ func (s *Server) handleListMaintenanceWindows(w http.ResponseWriter, r *http.Req
 		if t, ok := mw.NextOpen(now); ok {
 			v.NextOpen = &t
 		}
-		if set, err := s.agentsInGroups(r.Context(), mwin.GroupIDs); err == nil {
-			if set == nil {
+		if groups, err := s.membersByGroup(r.Context(), mwin.GroupIDs); err == nil {
+			if len(mwin.GroupIDs) == 0 {
 				v.Members = -1 // every endpoint
 			} else {
-				v.Members = len(set)
+				v.Members = len(agentSet(groups, mwin.GroupIDs))
+			}
+			for _, id := range mwin.GroupIDs {
+				if _, ok := groups[id]; !ok {
+					v.DeletedGroups++
+				}
 			}
 		}
 		out = append(out, v)

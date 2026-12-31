@@ -96,7 +96,7 @@ A schedule runs with the rights of whoever saved it last.
 
 ## Maintenance windows and templates
 
-- **Maintenance Windows** (**Create Window**) say when endpoints in a group may be changed, for example weeknights 22:00–05:00 for servers. Deployments wait for the window.
+- **Maintenance Windows** (**Create Window**) say when endpoints in a group may be changed, for example weeknights 22:00–05:00 for servers. Deployments wait for the window. If every group of a window is deleted it restricts nothing, and the list says **Restricts nothing**: edit it and choose other groups, or delete it.
 - **Templates** save deployment options you use often (timing, restart behaviour, retries) so each deployment starts from them.
 
 ## Action packages

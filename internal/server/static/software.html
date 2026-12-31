@@ -1837,13 +1837,15 @@ function renderWindows() {
   if (!shown.length) { body.innerHTML = '<tr><td class="empty" colspan="11">No window matches.</td></tr>'; return; }
   body.innerHTML = shown.map(w => {
     const plat = w.platform ? `<span class="mw-plat">${/* safe-html: fixed SVG glyph from deploy.js OS_GLYPHS; unknown platforms give "" */ osGlyph(w.platform)} ${escapeHtml(MW_PLATFORMS[w.platform])}</span>` : `<span class="mw-plat">${escapeHtml(MW_PLATFORMS[""])}</span>`;
-    const targets = (w.group_ids || []).length;
+    const targets = (w.group_ids || []).length, gone = w.deleted_groups || 0;
+    // Left without a group it covers no endpoint, which nothing else here says.
+    const lost = !gone ? "" : `<div class="${gone === targets ? "u-c-off u-fwt-600" : "hint"}">${gone === targets ? "Restricts nothing: " : ""}${escapeHtml(gone === targets ? (gone === 1 ? "its group was deleted" : "its groups were deleted") : `${gone} deleted`)}</div>`;
     return `<tr class="${w.enabled ? "" : "muted"}">
       <td class="mw-num">${escapeHtml(w.number || "")}</td>
       <td>${plat}</td>
       <td><a href="#windows" class="mw-name" data-mw-edit="${escapeHtml(w.id)}">${escapeHtml(w.name)}</a>${w.enabled ? "" : ' <span class="state-pill state-not_applicable">disabled</span>'}${w.open_now && w.enabled ? ' <span class="state-pill state-installed">open now</span>' : ""}<div class="mw-sched">${escapeHtml(describeSchedule(w))}</div></td>
       <td data-sort="${escapeHtml(w.next_open || "")}">${escapeHtml(w.next_open ? fmtTime(w.next_open) : "—")}</td>
-      <td title="${escapeHtml((w.group_ids || []).map(groupName).join(", ") || "every endpoint")}">${targets ? escapeHtml(targets) : "All"}</td>
+      <td title="${escapeHtml((w.group_ids || []).map(groupName).join(", ") || "every endpoint")}">${targets ? escapeHtml(targets) : "All"}${/* safe-html: built above, its text escaped */ lost}</td>
       <td>${escapeHtml((w.applies_to || []).map(k => k === "deploy" ? "Deploy" : "Patch").join(", "))}</td>
       <td>${escapeHtml(w.start_date ? mwDay(w.start_date) : fmtDate(w.created_at))}</td>
       <td>${escapeHtml(windowTime(w))}</td>

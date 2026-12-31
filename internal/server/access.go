@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -682,12 +683,13 @@ func (s *Server) requireApproval(w http.ResponseWriter, r *http.Request, module,
 		return true
 	}
 	pv := map[string]string{}
-	for _, k := range []string{"id", "key", "agent"} {
+	for _, k := range append(routeParams(handler), "id", "key", "agent") {
 		if v := r.PathValue(k); v != "" {
 			pv[k] = v
 		}
 	}
-	req, err := s.parkOperation(r.Context(), policy, module, handler, summary, r.Method, r.URL.Path, pv, agentIDs, raw)
+	// With its query: a handler may read what it is to do from there.
+	req, err := s.parkOperation(r.Context(), policy, module, handler, summary, r.Method, r.URL.RequestURI(), pv, agentIDs, raw)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return true
@@ -699,6 +701,31 @@ func (s *Server) requireApproval(w http.ResponseWriter, r *http.Request, module,
 		"message": "Parked for approval: " + policy.Name + ". It runs once somebody with approvals.decide approves it.",
 	})
 	return true
+}
+
+// routeParam is a parameter in a route's pattern, "{id}".
+var routeParam = regexp.MustCompile(`\{(\w+)\}`)
+
+// routeParams names the parameters in a route's pattern.
+func routeParams(pattern string) []string {
+	var out []string
+	for _, m := range routeParam.FindAllStringSubmatch(pattern, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+// routeSummary says what a request to a route asks for, for one whose
+// resolver has no better words: the route with this request's values and
+// query, since whoever approves it has nothing else to go by.
+func routeSummary(pattern string, r *http.Request) string {
+	out := routeParam.ReplaceAllStringFunc(pattern, func(p string) string {
+		return firstNonEmptyString(r.PathValue(strings.Trim(p, "{}")), p)
+	})
+	if r.URL.RawQuery != "" {
+		out += "?" + r.URL.RawQuery
+	}
+	return safeTruncate(out, 300)
 }
 
 // parkOperation holds an operation for a decision, as asked for by the

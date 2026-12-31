@@ -797,6 +797,17 @@ func replacementItemStatus(act *store.AgentAction, job *store.DeployJobRecord, d
 	return replRunning, act.Status
 }
 
+// replacementWindowHeld reports whether a maintenance window kept a job from
+// its endpoint within the time it has to answer, which therefore has not run
+// out: it counts from when the window opens.
+func (s *Server) replacementWindowHeld(ctx context.Context, job *store.DeployJobRecord, now time.Time) bool {
+	if job.Job.OverrideWindows {
+		return false
+	}
+	closed := func(at time.Time) bool { return !s.windowCheck(ctx, job.Job.AgentID, "deploy", at).Allowed }
+	return closed(now.Add(-deploymentStallAfter)) || job.Status == "queued" && closed(now)
+}
+
 func jobDetail(job *store.DeployJobRecord) string {
 	if job == nil {
 		return ""
@@ -884,12 +895,16 @@ func (s *Server) refreshReplacement(ctx context.Context, job *store.DeviceReplac
 			}
 		}
 		it.Status, it.Detail = replacementItemStatus(act, nil, job.CreatedAt, now)
-		// Still open: a catalog release's queued job may be waiting for a
-		// window or an expiry, which only its deploy job says.
-		if act != nil && !replacementItemFinal(it.Status) {
+		// Still open, however long ago it was sent: a catalog release's
+		// queued job may be waiting for a window or an expiry, which only its
+		// deploy job says.
+		if act != nil && act.FinishedAt == nil {
 			dj, err := s.store.GetDeployJob(ctx, act.ID)
 			if err != nil {
 				return false, err
+			}
+			if dj != nil && s.replacementWindowHeld(ctx, dj, now) {
+				act.StartedAt = now
 			}
 			it.Status, it.Detail = replacementItemStatus(act, dj, job.CreatedAt, now)
 		}

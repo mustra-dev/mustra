@@ -72,12 +72,7 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// An update that says nothing about targets keeps them: none means the
-	// whole fleet.
-	if now != nil && body.AgentIDs == nil && body.GroupIDs == nil && body.TargetOS == "" && body.TargetSite == "" && body.TargetAgent == "" {
-		body.AgentIDs, body.GroupIDs = now.AgentIDs, now.GroupIDs
-		body.TargetOS, body.TargetSite, body.TargetAgent = now.TargetOS, now.TargetSite, now.TargetAgent
-	}
+	keepScheduleTargets(&body, now)
 	switch {
 	case req.Enabled != nil:
 		body.Enabled = *req.Enabled
@@ -232,6 +227,15 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 		Detail: map[string]any{"package": pkg.Name, "kind": out.Kind, "next": out.NextRunAt, "plan_id": out.PlanID, "wake_minutes": out.WakeMinutes},
 	})
 	writeJSONResponse(w, out)
+}
+
+// keepScheduleTargets gives an update that says nothing about targets the
+// stored schedule's: none means the whole fleet.
+func keepScheduleTargets(body, now *store.ScheduledAction) {
+	if now != nil && body.AgentIDs == nil && body.GroupIDs == nil && body.TargetOS == "" && body.TargetSite == "" && body.TargetAgent == "" {
+		body.AgentIDs, body.GroupIDs = now.AgentIDs, now.GroupIDs
+		body.TargetOS, body.TargetSite, body.TargetAgent = now.TargetOS, now.TargetSite, now.TargetAgent
+	}
 }
 
 func (s *Server) handleDeleteScheduledAction(w http.ResponseWriter, r *http.Request) {

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -45,6 +46,9 @@ func (s *Server) unattendedPlaybookReach(ctx context.Context, pb store.Playbook,
 		ids = append(ids, a.AgentID)
 	}
 	total := len(ids)
+	if total == 0 {
+		return nil, 0, errPlaybookNoTargets
+	}
 	seen := map[string]bool{}
 	for _, who := range authors {
 		if seen[who] {
@@ -77,6 +81,9 @@ func (s *Server) unattendedPlaybookReach(ctx context.Context, pb store.Playbook,
 // narrowed, since nobody is there to read an error.
 func (s *Server) launchUnattendedPlaybook(ctx context.Context, pb store.Playbook, who string, authors ...string) (string, int, error) {
 	only, dropped, err := s.unattendedPlaybookReach(ctx, pb, authors...)
+	if errors.Is(err, errPlaybookNoTargets) {
+		return "", 0, err // nobody was refused
+	}
 	if err != nil {
 		s.audit(ctx, auditEvent{Action: "playbooks.denied", Actor: who, Target: pb.Name, Outcome: "denied", Severity: "warning",
 			Detail: map[string]any{"playbook_id": pb.ID, "authors": authors, "reason": err.Error()}})
