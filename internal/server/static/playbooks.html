@@ -365,7 +365,7 @@ let pollTimer = null;
 
 const KIND_LABEL = {
   patch: "Apply patches", wait: "Wait", check: "Check", package: "Package",
-  enforce: "Enforce policy", notify: "Notify", quarantine: "Quarantine",
+  enforce: "Enforce policy", notify: "Notify", quarantine: "Quarantine", approval: "Approval",
 };
 
 // The example is the flow the whole module exists for. Loading it is how
@@ -824,6 +824,7 @@ function renderSteps() {
       else if (el.type === "number") s[f] = Number(el.value) || 0;
       else s[f] = el.value;
       if(f==="package_id"){s.revision_id="";s.operation=packages.find(p=>p.id===s.package_id)?.deploy_definition?.kind==="action"?"run":"install";renderSteps();}
+      else renderFlow();
     };
     el.addEventListener("input", handler);
     el.addEventListener("change", handler);
@@ -863,6 +864,7 @@ async function editPlaybook(id) {
   draft = Array.isArray(p.steps) ? p.steps : JSON.parse(p.steps || "[]");
   renderSteps();
   window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+  document.getElementById("f-name").focus({ preventScroll: true });
 }
 
 function resetEditor() {

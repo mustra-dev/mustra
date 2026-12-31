@@ -613,7 +613,8 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.adminGroupView": {
 		Fields: map[string]string{
-			"ExternalID": "set if SCIM-provisioned; empty means created locally in the console",
+			"ExternalID":  "the identity provider's ID for it, which not every provider sends",
+			"SCIMManaged": "provisioned by SCIM, which may change and delete it; otherwise made in the console",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.adminUserView": {

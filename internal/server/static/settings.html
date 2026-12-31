@@ -2852,14 +2852,14 @@ function renderGroups() {
   body.innerHTML = groups.map(g => `
     <tr>
       <td>${escapeHtml(g.display_name)}</td>
-      <td>${g.external_id ? "SCIM" : "local"}</td>
-      <td><div class="chip-row">${g.member_ids.map(uid => `<span class="chip">${escapeHtml(usernameFor(uid))}<button data-group="${escapeHtml(g.id)}" data-user="${escapeHtml(uid)}" class="remove-group-member">×</button></span>`).join("") || "—"}</div></td>
-      <td><div class="chip-row">${g.role_ids.map(rid => `<span class="chip">${escapeHtml(roleNameFor(rid))}<button data-group="${escapeHtml(g.id)}" data-role="${escapeHtml(rid)}" class="remove-group-role">×</button></span>`).join("")}</div></td>
+      <td>${g.scim_managed ? "SCIM" : "local"}</td>
+      <td><div class="chip-row">${g.member_ids.map(uid => `<span class="chip">${escapeHtml(usernameFor(uid))}<button data-group="${escapeHtml(g.id)}" data-user="${escapeHtml(uid)}" class="remove-group-member" aria-label="Remove ${escapeHtml(usernameFor(uid))} from ${escapeHtml(g.display_name)}">×</button></span>`).join("") || "—"}</div></td>
+      <td><div class="chip-row">${g.role_ids.map(rid => `<span class="chip">${escapeHtml(roleNameFor(rid))}<button data-group="${escapeHtml(g.id)}" data-role="${escapeHtml(rid)}" class="remove-group-role" aria-label="Take the role ${escapeHtml(roleNameFor(rid))} from ${escapeHtml(g.display_name)}">×</button></span>`).join("")}</div></td>
       <td>
         <div class="inline-actions">
-          <select class="add-member-select">${userOptionsHtml()}</select>
+          <select class="add-member-select" aria-label="User to add to ${escapeHtml(g.display_name)}">${userOptionsHtml()}</select>
           <button class="tiny" data-add-member="${escapeHtml(g.id)}">+ member</button>
-          <select class="assign-grouprole-select">${roleOptionsHtml()}</select>
+          <select class="assign-grouprole-select" aria-label="Role to give ${escapeHtml(g.display_name)}">${roleOptionsHtml()}</select>
           <button class="tiny" data-assign-grouprole="${escapeHtml(g.id)}">+ role</button>
           <button class="tiny danger" data-delete-group="${escapeHtml(g.id)}">delete</button>
         </div>
@@ -2937,7 +2937,7 @@ function renderRoles() {
           ${r.is_builtin
             ? `<button class="tiny" data-duplicate-role="${escapeHtml(r.id)}" title="Builtin roles are rewritten on every server start, so edits to them would not survive a restart. This makes an editable copy.">duplicate to edit</button>`
             : `<button class="tiny" data-edit-role="${escapeHtml(r.id)}">edit</button>`}
-          <select class="assign-role-group-select">${groupOptionsHtml()}</select>
+          <select class="assign-role-group-select" aria-label="Group to give the role ${escapeHtml(r.name)}">${groupOptionsHtml()}</select>
           <button class="tiny" data-assign-role-group="${escapeHtml(r.id)}">+ group</button>
           ${r.is_builtin ? "" : `<button class="tiny danger" data-delete-role="${escapeHtml(r.id)}">delete</button>`}
         </div>

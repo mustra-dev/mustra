@@ -45,7 +45,7 @@ A playbook that installs a package needs the package too: to save it, to run it,
 2. Choose which operations need approval (for example deployments to servers), and save.
 3. A matching operation waits under **Access → Approvals** until someone with **Decide approvals** chooses **Approve** or **Deny**. Nobody can approve their own.
 
-A policy for Deploy or Patches does not cover the package and patch steps of a playbook. A playbook run is held by a policy for **Playbooks** only, so if those operations need a second person, add a Playbooks policy for the same computer groups.
+A policy for Deploy or Patches does not cover the package and patch steps of a playbook. A playbook run is held by a policy for **Playbooks** only, so if those operations need a second person, add a Playbooks policy for the same computer groups. That policy holds the runs somebody starts and those a detection finding starts. Runs started by a schedule, a webhook or a Guide item wait for no policy: give such a playbook an approval step of its own.
 
 ## Time-boxed access to an endpoint (Jump Gate)
 

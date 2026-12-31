@@ -135,7 +135,7 @@ func (s *Store) UpsertRevealRule(ctx context.Context, r RevealRule) error {
 		group_ids=EXCLUDED.group_ids, roots=EXCLUDED.roots, exclude=EXCLUDED.exclude, extensions=EXCLUDED.extensions,
 		max_size_bytes=EXCLUDED.max_size_bytes, modified_within_days=EXCLUDED.modified_within_days, pattern_ids=EXCLUDED.pattern_ids,
 		custom_patterns=EXCLUDED.custom_patterns, min_matches=EXCLUDED.min_matches, require_pairs=EXCLUDED.require_pairs, pattern_groups=EXCLUDED.pattern_groups,
-		interval_hours=EXCLUDED.interval_hours, snippets=EXCLUDED.snippets, updated_at=now()`,
+		interval_hours=EXCLUDED.interval_hours, snippets=EXCLUDED.snippets, created_by=EXCLUDED.created_by, updated_at=now()`,
 		r.ID, r.Name, r.Description, r.Kind, r.Enabled, r.GroupIDs, roots, r.Exclude, r.Extensions, r.MaxSizeBytes,
 		r.ModifiedWithinDays, r.PatternIDs, custom, r.MinMatches, pairs, r.IntervalHours, r.Snippets, r.CreatedBy, near)
 	if err != nil {

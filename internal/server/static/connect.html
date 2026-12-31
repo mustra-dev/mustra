@@ -61,6 +61,10 @@
               <option value="question_history">Query history — incremental</option>
               <option value="findings">Vulnerability findings</option>
               <option value="components">Software components (SBOM)</option>
+              <option value="patches">Missing patches</option>
+              <option value="compliance">Compliance results</option>
+              <option value="enforce">Enforce results</option>
+              <option value="playbooks">Playbook runs</option>
               <option value="question">A saved query's answer</option>
             </select>
           </div>
@@ -150,6 +154,15 @@ async function loadSaved() {
   document.getElementById("e-saved").innerHTML = savedQueries.length
     ? savedQueries.map(q => `<option value="${escapeHtml(q.id)}">${escapeHtml(q.name)}</option>`).join("")
     : '<option value="">(save a query in Interact first)</option>';
+  if (editingID) chooseSaved(exports_.find(x => x.id === editingID));
+}
+
+// A query deleted since stays chosen, as such: the form would otherwise save
+// the export with another one, or with none.
+function chooseSaved(x) {
+  const sel = document.getElementById("e-saved"), id = (x && x.saved_question_id) || "";
+  if (id && ![...sel.options].some(o => o.value === id)) sel.add(new Option("Deleted query: choose another", id));
+  sel.value = id;
 }
 
 async function load() {
@@ -219,7 +232,7 @@ function edit(id) {
   document.getElementById("editor-title").textContent = `Editing ${x.name}`;
   document.getElementById("e-name").value = x.name;
   document.getElementById("e-source").value = x.source;
-  document.getElementById("e-saved").value = x.saved_question_id || "";
+  chooseSaved(x);
   document.getElementById("e-format").value = x.format;
   document.getElementById("e-dest").value = x.destination;
   document.getElementById("e-style").value = x.webhook_style || "";
@@ -228,6 +241,7 @@ function edit(id) {
   document.getElementById("e-enabled").checked = x.enabled;
   syncFields();
   window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+  document.getElementById("e-name").focus({ preventScroll: true });
 }
 
 function reset() {
@@ -261,8 +275,9 @@ document.getElementById("e-save").addEventListener("click", async () => {
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   if (!resp.ok) { status.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
-  status.innerHTML = '<span class="u-c-ok">saved</span>';
-  reset(); load();
+  reset();
+  showToast("Export saved", "ok");
+  load();
 });
 </script>
 </body>
