@@ -625,6 +625,7 @@ func Run(ctx context.Context, cfg Config) error {
 	defer stopLoops()
 	s.stopLoops = stopLoops
 	go s.agentHubLoop(loops)
+	go s.rebuildGoArtifactsLoop(loops)
 	go s.stalenessSweepLoop(loops)
 	go s.offlineExpiryLoop(loops)
 	go s.patchSchedulerLoop(loops)

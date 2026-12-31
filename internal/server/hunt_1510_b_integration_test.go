@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/sensorbuild"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -266,5 +268,62 @@ func TestEvidenceIsTakenFromAnEndpointThatWasGivenUp(t *testing.T) {
 	list, err := f.st.ListEvidence(f.ctx, f.agent, nil, 1)
 	if err != nil || len(list) != 1 || rec.Code != http.StatusGatewayTimeout || list[0].State != store.EvidenceFailed {
 		t.Errorf("an endpoint that is not connected: %d %s %+v %v", rec.Code, rec.Body, list, err)
+	}
+}
+
+// A backup without the package files does not carry the builds of Go sensors,
+// so a restored server makes them again.
+func TestMissingGoBuildsAreMadeAgain(t *testing.T) {
+	f := newLeftOutFixture(t)
+	t.Setenv("MUSTRA_PACKAGE_FILE_DIR", t.TempDir())
+	// The script tools start beside the server, and may answer later than it.
+	up, asked := false, map[string]int{}
+	tools := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req sensorbuild.Request
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if !up {
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+			return
+		}
+		asked[req.Source]++
+		res := sensorbuild.Result{Data: []byte("built for " + req.OS + "/" + req.Arch)}
+		if strings.Contains(req.Source, "broken") {
+			res = sensorbuild.Result{Error: "undefined: broken"}
+		}
+		_ = json.NewEncoder(w).Encode(res)
+	}))
+	t.Cleanup(tools.Close)
+	f.s.cfg.ScriptToolsURL = tools.URL
+	sensor := func(name, source string) store.CustomSensor {
+		t.Helper()
+		c, err := f.st.UpsertCustomSensor(f.ctx, store.CustomSensor{ID: idgen.New("csn-"), Name: name + f.tag, Enabled: true,
+			Commands: map[string]string{"linux": source}, Platforms: map[string]proto.SensorPlatform{"linux": {Language: "go"}},
+			IntervalSeconds: 3600, TimeoutSeconds: 30})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.st.DeleteCustomSensor(context.Background(), c.ID) })
+		return *c
+	}
+	broken := sensor("a broken ", "package main; func main(){ broken() } // "+f.tag)
+	good := sensor("b good ", "package main; func main(){} // "+f.tag)
+
+	if f.s.rebuildGoArtifacts(f.ctx) {
+		t.Error("done while the script tools do not answer")
+	}
+	up = true
+	if !f.s.rebuildGoArtifacts(f.ctx) {
+		t.Error("not done after a pass that tried everything")
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		if b, err := readGoArtifact(sensorbuild.Key(goRequest(good, "linux", arch))); err != nil || string(b) != "built for linux/"+arch {
+			t.Errorf("%s: %q %v", arch, b, err)
+		}
+		if _, err := readGoArtifact(sensorbuild.Key(goRequest(broken, "linux", arch))); err == nil {
+			t.Errorf("%s: a build of what does not compile", arch)
+		}
+	}
+	if !f.s.rebuildGoArtifacts(f.ctx) || asked[good.Commands["linux"]] != 2 {
+		t.Errorf("built again though it was there: %v", asked)
 	}
 }

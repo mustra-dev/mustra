@@ -21,7 +21,7 @@ To keep it outside mustra, under **Forward to syslog, Splunk, or a SIEM**, enter
 
 A backup is a full copy of the server's database: endpoints, packages, policies, accounts, settings and history. Two larger things are left out unless you tick them:
 
-- **include package files**: the installers sent to endpoints.
+- **include package files**: the installers sent to endpoints. Custom sensors and deployment scripts written in Go are built again by themselves after a restore without them.
 - **include evidence**: the files collected under **Threat Response → Evidence**. This also needs **Collect forensic evidence** (`threats.collect`), and so does downloading such a backup, which is written into each item's chain of custody. The page shows how much it adds to every backup kept. Evidence you delete, or that expires, stays in backups already taken.
 
 1. Open **Backup** and choose **Back up now**. Add a note to say why. It finishes even if you close the page or a proxy in front of the console gives up waiting: reload **Backup** to see it in the list.
