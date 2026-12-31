@@ -75,6 +75,18 @@ func TestSBOMOfAFolderThatIsALink(t *testing.T) {
 	}
 }
 
+func TestRevealExcludesWholeFolderNames(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"data/a.txt", "data/deep/b.txt", "database/c.txt"} {
+		put1450(t, filepath.Join(dir, f), testCard)
+	}
+	for _, exclude := range []string{filepath.Join(dir, "data"), filepath.Join(dir, "data") + string(filepath.Separator)} {
+		if got, want := revealPaths(t, proto.RevealJob{Roots: []string{dir}, Exclude: []string{exclude}}), []string{filepath.Join(dir, "database", "c.txt")}; !slices.Equal(got, want) {
+			t.Errorf("without %s: found %v, want %v", exclude, got, want)
+		}
+	}
+}
+
 func TestYaraLooksIntoANamedFolderThatIsALink(t *testing.T) {
 	link := linkedFolder(t, "bad.txt", "EVILMARK")
 	job := proto.YaraScanJob{ScanID: "y", Rules: []proto.YaraRuleSpec{{ID: "r", Name: "r", Source: "rule r { strings: $a = \"EVILMARK\" condition: $a }"}}}

@@ -24,7 +24,7 @@ To find a file wherever it is, set **Look for** to **Files by SHA-256** and past
 
 1. **Reveal → Rules**, then **New rule**.
 2. Pick the patterns (card numbers, US Social Security numbers, IBANs, private keys, cloud keys, and others), or **Add custom pattern** with your own expression.
-3. Set the folders to search per operating system, the endpoints or groups, and how often.
+3. Set the folders to search per operating system, the endpoints or groups, and how often. To leave something out, give a folder name (`archive`, wherever it is) or a full path (`/srv/data`, that folder and all below it).
 4. Choose **Save and scan now**, or **Save rule** to wait for the schedule.
 
 **Rule sets** group rules for a purpose; templates for PCI, HIPAA/PII, GDPR and secrets are a starting point.

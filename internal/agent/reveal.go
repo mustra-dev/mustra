@@ -151,6 +151,7 @@ func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Comp
 			exts[e] = true
 		}
 	}
+	const sep = string(filepath.Separator)
 	excludeNames := map[string]bool{}
 	var excludePrefixes []string
 	for _, x := range append(append([]string{}, revealDefaultExclude...), job.Exclude...) {
@@ -228,7 +229,8 @@ func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Comp
 					}
 					lp := strings.ToLower(path)
 					for _, p := range excludePrefixes {
-						if strings.HasPrefix(lp, p) {
+						// Whole folder names: /srv/data is not /srv/database.
+						if lp == p || strings.HasPrefix(lp, strings.TrimSuffix(p, sep)+sep) {
 							return filepath.SkipDir
 						}
 					}
