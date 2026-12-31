@@ -51,6 +51,10 @@ func dumpProcessMemory(ctx context.Context, job proto.EvidenceJob, dst string, m
 	if mi, err := p.MemoryInfoWithContext(ctx); err == nil && int64(mi.VMS) > maxBytes {
 		return "", fmt.Errorf("pid %d has %d bytes of private memory, more than the %d-byte cap; raise the cap to collect it",
 			pid, mi.VMS, maxBytes)
+	} else if err == nil {
+		if err := evidenceRoom(dst, int64(mi.VMS)); err != nil {
+			return "", err
+		}
 	}
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, false, uint32(pid))
 	if err != nil {

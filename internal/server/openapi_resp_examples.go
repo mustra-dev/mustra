@@ -5670,6 +5670,7 @@ var respExamples = map[string]string{
 				"updated_at": "2026-06-11T16:20:05Z",
 				"open_now": false,
 				"next_open": "2026-10-20T22:00:00Z",
+				"deleted_groups": 0,
 				"members": -1
 			},
 			{
@@ -5699,6 +5700,7 @@ var respExamples = map[string]string{
 				"updated_at": "2026-10-20T09:40:27Z",
 				"open_now": false,
 				"next_open": "2026-11-03T22:00:00-05:00",
+				"deleted_groups": 0,
 				"members": 12
 			}
 		]

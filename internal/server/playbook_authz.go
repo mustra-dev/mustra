@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -31,6 +32,25 @@ func playbookAuthor(pb store.Playbook) string {
 	return pb.CreatedBy
 }
 
+// playbookContent refuses the steps of a playbook that deploy a package
+// outside the content sets of the person in ctx: a playbook is another way to
+// deploy it.
+func (s *Server) playbookContent(ctx context.Context, steps []playbookStep) error {
+	for i, st := range steps {
+		if st.Kind != "package" || st.PackageID == "" {
+			continue
+		}
+		ok, err := s.contentAllowed(ctx, "packages", st.PackageID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return httpError{http.StatusForbidden, st.label(i) + ": its package is not in a content set your roles grant"}
+		}
+	}
+	return nil
+}
+
 // unattendedPlaybookReach returns the endpoints an unattended run of pb
 // may act on: its targets, narrowed in turn by each author's management
 // rights and the playbooks action group. dropped counts what was taken
@@ -45,6 +65,11 @@ func (s *Server) unattendedPlaybookReach(ctx context.Context, pb store.Playbook,
 		ids = append(ids, a.AgentID)
 	}
 	total := len(ids)
+	if total == 0 {
+		return nil, 0, errPlaybookNoTargets
+	}
+	var steps []playbookStep
+	_ = json.Unmarshal(pb.Steps, &steps) // the launch says what is wrong with them
 	seen := map[string]bool{}
 	for _, who := range authors {
 		if seen[who] {
@@ -57,6 +82,9 @@ func (s *Server) unattendedPlaybookReach(ctx context.Context, pb store.Playbook,
 		}
 		if !ok {
 			return nil, 0, fmt.Errorf("it acts as %q, who no longer exists or is inactive; save it again under an active account", who)
+		}
+		if err := s.playbookContent(pctx, steps); err != nil {
+			return nil, 0, fmt.Errorf("it acts as %q: %w", who, err)
 		}
 		if ids, _, err = s.narrowTargets(pctx, "playbooks", ids); err != nil {
 			return nil, 0, err
@@ -77,6 +105,9 @@ func (s *Server) unattendedPlaybookReach(ctx context.Context, pb store.Playbook,
 // narrowed, since nobody is there to read an error.
 func (s *Server) launchUnattendedPlaybook(ctx context.Context, pb store.Playbook, who string, authors ...string) (string, int, error) {
 	only, dropped, err := s.unattendedPlaybookReach(ctx, pb, authors...)
+	if errors.Is(err, errPlaybookNoTargets) {
+		return "", 0, err // nobody was refused
+	}
 	if err != nil {
 		s.audit(ctx, auditEvent{Action: "playbooks.denied", Actor: who, Target: pb.Name, Outcome: "denied", Severity: "warning",
 			Detail: map[string]any{"playbook_id": pb.ID, "authors": authors, "reason": err.Error()}})

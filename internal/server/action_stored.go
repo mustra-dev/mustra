@@ -48,6 +48,24 @@ func edit(inner actionResolver, reach storedReach) actionResolver {
 	}
 }
 
+// editKeepingGroups is edit for a record whose handler keeps the groups it
+// has when the body leaves group_ids out. An empty list still asks for every
+// endpoint.
+func editKeepingGroups(reach storedReach) actionResolver {
+	return edit(func(s *Server, r *http.Request, body []byte) (endpointAction, error) {
+		var req struct {
+			GroupIDs []string `json:"group_ids"`
+		}
+		// A body that does not decode is the handler's to refuse; until then
+		// it counts as the whole fleet.
+		if json.Unmarshal(body, &req) == nil && req.GroupIDs == nil {
+			id := r.PathValue("id")
+			return endpointAction{Fleet: func(ctx context.Context) ([]string, error) { return reach(s, ctx, id) }}, nil
+		}
+		return bodyAgentsOrFleet(nil, []string{"group_ids"}, false)(s, r, body)
+	}, reach)
+}
+
 // authorizeStored refuses a change to a record that reaches endpoints outside
 // scope. An endpoint removed from the inventory is nobody's to manage and
 // does not count.
@@ -171,6 +189,12 @@ func (s *Server) scheduleReach(ctx context.Context, id string) ([]string, error)
 	if err != nil || act == nil {
 		return nil, err
 	}
+	return s.scheduleTargetIDs(ctx, *act)
+}
+
+// scheduleTargetIDs is every endpoint a schedule names, online or not, before
+// its package narrows them.
+func (s *Server) scheduleTargetIDs(ctx context.Context, act store.ScheduledAction) ([]string, error) {
 	agents, err := s.store.ListAgents(ctx, s.staleAfter())
 	if err != nil {
 		return nil, err

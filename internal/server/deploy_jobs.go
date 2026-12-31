@@ -1033,6 +1033,18 @@ func (s *Server) publishedPlaybookPackage(ctx context.Context, runID string, pkg
 	if _, e := deploy.SelectVariant(revision.Definition, target.OS, target.Arch, target.Platform, target.PlatformVersion); e != nil {
 		return "skipped", e.Error()
 	}
+	// As for a command package, one that does not cover this endpoint does
+	// not apply here: that is no reason to stop its playbook. A dependency
+	// out of scope is, and planDeploy says so.
+	if pkg.Enabled {
+		scoped, e := s.agentsInGroups(ctx, pkg.GroupIDs)
+		if e != nil {
+			return "failed", "the package's computer groups could not be read: " + e.Error()
+		}
+		if scoped != nil && !scoped[target.AgentID] {
+			return "skipped", "outside " + pkg.Name + "'s computer groups"
+		}
+	}
 	job, e := s.planDeploy(ctx, pkg, *revision, target, deployRequest{Operation: operation, Parameters: step.Params})
 	if e != nil {
 		return "failed", e.Error()

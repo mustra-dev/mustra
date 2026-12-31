@@ -62,7 +62,7 @@ const (
 // are then worked out again. TestRevealIndexVersions notices a change to the
 // code behind them.
 const (
-	revealTextVersion   = 1
+	revealTextVersion   = 2
 	revealOfficeVersion = 1
 	revealPDFVersion    = 1
 	revealSearchVersion = 1

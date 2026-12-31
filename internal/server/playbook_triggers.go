@@ -108,14 +108,14 @@ func (s *Server) startTriggeredPlaybook(ctx context.Context, t store.PlaybookTri
 	}
 	who := "trigger:" + t.Kind
 	if err := unattendedPlaybookAllowed(*pb); err != nil {
-		s.logger.Warn("triggered playbook not started", "playbook", pb.Name, "error", err)
+		s.playbookNotStarted(ctx, "Triggered", *pb, err)
 		return
 	}
 	// As both the trigger's author and the playbook's: neither may reach
 	// further through the other (playbook_authz.go).
 	runID, targets, err := s.launchUnattendedPlaybook(ctx, *pb, who, t.CreatedBy, playbookAuthor(*pb))
 	if err != nil {
-		s.logger.Warn("triggered playbook did not start", "playbook", pb.Name, "error", err)
+		s.playbookNotStarted(ctx, "Triggered", *pb, err)
 		return
 	}
 	s.logger.Info("playbook started by a trigger", "playbook", pb.Name, "run_id", runID,
@@ -450,7 +450,15 @@ func (s *Server) handleDecidePlaybookPause(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	who := auth.CurrentUser(r.Context()).Username
-	if pause.RequestedBy == who {
+	// By account and not only by name: a run started with somebody's API token
+	// is theirs, and so is a decision made with one.
+	principal, _, known := accessPrincipal(r.Context())
+	run, err := s.store.GetPlaybookRun(r.Context(), runID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if pause.RequestedBy == who || known && run != nil && run.RequesterID != "" && run.RequesterID == principal {
 		http.Error(w, "the person who started a run cannot approve it", http.StatusForbidden)
 		return
 	}

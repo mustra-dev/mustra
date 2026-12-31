@@ -6,7 +6,7 @@ Find which endpoints hold card numbers, national ID numbers, private keys or clo
 ## Before you start
 
 - Everything here needs **Deploy software and run actions** (`deploy.manage`).
-- PDF files, patterns near each other, labels, quarantine and delete need agent 1.11.0. Searching by file hash, and rescans that read only what changed, need agent 1.15.0. An older agent says so under **Scans**, or reads every file as before. Quarantine, delete and restore of a file over 8 MB (up to 2 GB) need agent 1.30.0.
+- PDF files, patterns near each other, labels, quarantine and delete need agent 1.11.0. Searching by file hash, and rescans that read only what changed, need agent 1.15.0. An older agent says so under **Scans**, or reads every file as before. Quarantine, delete and restore of a file over 8 MB (up to 2 GB) need agent 1.30.0. Text saved as UTF-16, as Windows PowerShell and Notepad do, and a folder to search that is itself a link (`/etc` on a Mac, `/home` on FreeBSD) are searched from agent 1.35.0; before that such a folder came back with nothing in it.
 
 ## How it protects the data
 
@@ -24,7 +24,7 @@ To find a file wherever it is, set **Look for** to **Files by SHA-256** and past
 
 1. **Reveal → Rules**, then **New rule**.
 2. Pick the patterns (card numbers, US Social Security numbers, IBANs, private keys, cloud keys, and others), or **Add custom pattern** with your own expression.
-3. Set the folders to search per operating system, the endpoints or groups, and how often.
+3. Set the folders to search per operating system, the endpoints or groups, and how often. To leave something out, give a folder name (`archive`, wherever it is) or a full path (`/srv/data`, that folder and all below it).
 4. Choose **Save and scan now**, or **Save rule** to wait for the schedule.
 
 **Rule sets** group rules for a purpose; templates for PCI, HIPAA/PII, GDPR and secrets are a starting point.

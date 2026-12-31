@@ -559,7 +559,10 @@ rule the dispatchers apply is small enough to state in full:
   window in effect covers is unrestricted;
 - an endpoint covered by several windows may be touched while *any* of
   them is open;
-- a window applies to software deployments, patching, or both.
+- a window applies to software deployments, patching, or both;
+- a deleted group has no endpoints. A window left with none but deleted
+  groups restricts nobody (it must not come to hold back the whole fleet),
+  and the list of windows says so.
 
 A queued software deployment outside its window stays queued, and the job's
 detail says which window it is waiting for and when that next opens; the
@@ -906,7 +909,9 @@ Debian box" — is narrowed instead, and says how many it dropped.
 which endpoints Deploy, Patches, Playbooks, Direct Connect, Enforce or
 Reveal may act on at all. An administrator is subject to it too. That is
 the point: it is how a domain controller stays out of a module's reach
-regardless of who is signed in.
+regardless of who is signed in, and of whether anybody is: scheduled
+Enforce passes, automatic patching from threat briefings, Self Service
+installs and the steps of a playbook keep to it too.
 
 **Content sets** are named collections of packages, dashboards and saved
 queries, attached to roles. A role holding no content set may use
@@ -1229,7 +1234,8 @@ Three details that decide whether it behaves sensibly at 3am:
   shut — the same reason `unknown` exists in Comply.
 - **A package with no command for an endpoint's platform makes that step
   skipped, not failed**, so a mixed-platform playbook doesn't halt on its
-  first step.
+  first step. So does an endpoint outside the package's computer groups,
+  whether the package is a plain command or a published version.
 - **A patch step is a patch job like any other.** The patch and block lists
   covering the endpoint choose what it installs, and when they permit nothing
   the step is skipped. Outside the endpoint's maintenance window the job waits

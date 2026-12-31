@@ -1,7 +1,11 @@
 package server
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,6 +23,8 @@ import (
 //
 // What it handles:
 //
+//	variables:
+//	  $sshd_file: /etc/ssh/sshd_config
 //	checks:
 //	  - id: 28500
 //	    title: "Ensure cramfs is not available"
@@ -34,6 +40,7 @@ import (
 // doesn't pass for a complete one.
 func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	vars := scaVariables(lines)
 
 	inChecks := false
 	var checks []proto.ComplianceCheck
@@ -71,12 +78,23 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 		rulesIndent = -1
 	}
 
+	// A value written as indented text under its key ("remediation: >").
+	var text *blockText
+
 	for _, raw := range lines {
 		line := strings.TrimRight(raw, " \t")
+		if text != nil {
+			if text.add(line) {
+				continue
+			}
+			text.done()
+			text = nil
+		}
 		if line == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}
 		indent := len(line) - len(strings.TrimLeft(line, " "))
+		keyIndent := indent
 		trimmed := strings.TrimSpace(line)
 
 		if !inChecks {
@@ -126,7 +144,9 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 			}
 			flush()
 			cur = &proto.ComplianceCheck{}
-			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
+			field := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
+			keyIndent += len(trimmed) - len(field)
+			trimmed = field
 			if trimmed == "" {
 				continue
 			}
@@ -145,7 +165,24 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 			continue
 		}
 		key = strings.TrimSpace(key)
-		value = unquote(strings.TrimSpace(value))
+		value = strings.TrimSpace(value)
+		if blockMark.MatchString(value) {
+			text = &blockText{keyIndent: keyIndent, folded: value[0] == '>', into: new(string)}
+			switch key {
+			case "name", "title":
+				if cur.Title == "" {
+					text.into = &cur.Title
+				}
+			case "rationale", "description":
+				if cur.Rationale == "" {
+					text.into = &cur.Rationale
+				}
+			case "remediation":
+				text.into = &cur.Remediation
+			}
+			continue
+		}
+		value = unquote(value)
 
 		switch key {
 		case "id":
@@ -176,12 +213,156 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 			}
 		}
 	}
+	if text != nil {
+		text.done()
+	}
 	flush()
 
 	if len(checks) == 0 {
 		return nil, fmt.Errorf("no checks found — is this a Wazuh SCA policy file?")
 	}
+	uniqueIDs(checks)
+	if err := vars.fill(checks); err != nil {
+		return nil, err
+	}
 	return checks, nil
+}
+
+// uniqueIDs gives a check its own ID when an earlier one has the same:
+// results are stored by it.
+func uniqueIDs(checks []proto.ComplianceCheck) {
+	taken := map[string]bool{}
+	for _, c := range checks {
+		taken[c.ID] = true
+	}
+	seen, last := map[string]bool{}, map[string]int{}
+	for i := range checks {
+		id := checks[i].ID
+		if !seen[id] {
+			seen[id] = true
+			continue
+		}
+		n := max(last[id], 1) + 1
+		for taken[id+"-"+strconv.Itoa(n)] {
+			n++
+		}
+		last[id] = n
+		checks[i].ID = id + "-" + strconv.Itoa(n)
+		taken[checks[i].ID] = true
+	}
+}
+
+// blockMark is what stands after a key whose value is the indented text below.
+var blockMark = regexp.MustCompile(`^[|>][-+0-9]{0,2}$`)
+
+// blockText collects such a value. Text under a key nobody reads is collected
+// too, or a line of it that looks like a field would be taken for one.
+type blockText struct {
+	keyIndent, indent int
+	folded, gap       bool
+	text              strings.Builder
+	into              *string
+}
+
+func (b *blockText) done() { *b.into = b.text.String() }
+
+// add takes one line, or says that the text ended before it.
+func (b *blockText) add(line string) bool {
+	trimmed := strings.TrimLeft(line, " ")
+	if trimmed == "" {
+		b.gap = b.text.Len() > 0
+		return true
+	}
+	indent := len(line) - len(trimmed)
+	if indent <= b.keyIndent {
+		return false
+	}
+	if b.text.Len() == 0 {
+		b.indent = indent
+		b.text.WriteString(trimmed)
+		return true
+	}
+	// Folded text is one paragraph until an empty or a further indented line.
+	join := "\n"
+	switch {
+	case b.gap && !b.folded:
+		join = "\n\n"
+	case b.folded && !b.gap && indent <= b.indent:
+		join = " "
+	}
+	b.gap = false
+	b.text.WriteString(join)
+	b.text.WriteString(line[min(b.indent, indent):])
+	return true
+}
+
+// scaVars is a policy's `variables:` block: names that begin with a $, and
+// the path, list of paths or command each stands for.
+type scaVars map[string]string
+
+// scaVariablesMax bounds what variables may add to a policy, so that a small
+// file cannot ask for a huge one.
+const scaVariablesMax = 4 << 20
+
+func scaVariables(lines []string) scaVars {
+	vars := scaVars{}
+	inside := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if !strings.HasPrefix(line, " ") {
+			inside = trimmed == "variables:"
+			continue
+		}
+		if !inside {
+			continue
+		}
+		name, value, ok := strings.Cut(trimmed, ":")
+		name = unquote(name)
+		if value = unquote(value); ok && len(name) > 1 && name[0] == '$' && value != "" {
+			vars[name] = value
+		}
+	}
+	return vars
+}
+
+// fill puts the values in the rules. Only what a rule looks at is filled in,
+// as Wazuh does: in its pattern a $ is the end of the line.
+func (vars scaVars) fill(checks []proto.ComplianceCheck) error {
+	if len(vars) == 0 {
+		return nil
+	}
+	// The longest name first, or $conf would be read inside $conf-dirs.
+	names := slices.SortedFunc(maps.Keys(vars), func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b))
+	})
+	pairs, longest := []string{}, 0
+	for _, name := range names {
+		pairs = append(pairs, name, vars[name])
+		longest = max(longest, len(vars[name]))
+	}
+	replacer, room := strings.NewReplacer(pairs...), scaVariablesMax
+	for _, c := range checks {
+		for i, rule := range c.Rules {
+			target, rest, hasRest := strings.Cut(rule, " -> ")
+			uses := strings.Count(target, "$")
+			if uses == 0 {
+				continue
+			}
+			if longest > room/uses {
+				return fmt.Errorf("the policy's variables make its rules too long")
+			}
+			filled := replacer.Replace(target)
+			room -= max(0, len(filled)-len(target))
+			if hasRest {
+				filled += " -> " + rest
+			}
+			c.Rules[i] = filled
+		}
+	}
+	return nil
 }
 
 // unquote reads a YAML scalar: quotes off, and that quote style's escapes

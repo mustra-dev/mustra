@@ -85,7 +85,7 @@ func (s *Store) ListCVEFindings(ctx context.Context, cves []string) ([]CVEFindin
 	}
 	rows, err := s.pool.Query(ctx, `
 SELECT c.cve, v.agent_id, v.package_name, v.package_version,
-       coalesce(d.fixed_versions ->> v.package_name, ''), v.severity, d.cvss_score
+       coalesce(nullif(v.fixed_version, ''), (`+oldFixes+`) ->> v.package_name, ''), v.severity, d.cvss_score
 FROM agent_vulnerabilities v
 JOIN vuln_details_cache d ON d.vuln_id = v.vuln_id
 CROSS JOIN LATERAL unnest(d.cve_ids) AS c(cve)

@@ -80,6 +80,7 @@ func collectCertificates(ctx context.Context) ([]proto.CertificateInfo, error) {
 		if err != nil || !info.IsDir() {
 			continue
 		}
+		root = throughLink(root)
 		rootDepth := strings.Count(filepath.Clean(root), string(os.PathSeparator))
 
 		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {

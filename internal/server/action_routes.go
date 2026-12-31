@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -187,7 +188,7 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		// A patch list (allow or block) decides what its groups' endpoints
 		// receive; one with no groups decides for every endpoint.
 		"POST /api/patch-policies":        {Module: "patches", Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
-		"PUT /api/patch-policies/{id}":    {Module: "patches", Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).patchPolicyReach))},
+		"PUT /api/patch-policies/{id}":    {Module: "patches", Resolve: definition(editKeepingGroups((*Server).patchPolicyReach))},
 		"DELETE /api/patch-policies/{id}": {Module: "patches", Resolve: definition(resolvePatchPolicy)},
 		"POST /api/patch-policies/import": {Module: "patches", Resolve: definition(resolvePatchPolicyImport)},
 		// Re-enabling or deleting a schedule changes what runs unattended
@@ -246,7 +247,7 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"DELETE /api/compliance/policies/{id}":   {Resolve: fleetOnly},
 		// A window holds back, or lets through, deployments and patching.
 		"POST /api/maintenance-windows":        {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
-		"PUT /api/maintenance-windows/{id}":    {Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).windowReach))},
+		"PUT /api/maintenance-windows/{id}":    {Resolve: definition(editKeepingGroups((*Server).windowReach))},
 		"DELETE /api/maintenance-windows/{id}": {Resolve: over("id", (*Server).windowReach)},
 		// A machine's record decides what an endpoint's next reimage installs.
 		"POST /api/provisioning/machines":          {Resolve: resolveMachineSave},
@@ -254,7 +255,7 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"DELETE /api/provisioning/machines/{id}":   {Resolve: over("id", (*Server).machineReach)},
 		"POST /api/provisioning/machines/{id}/arm": {Resolve: over("id", (*Server).machineReach)},
 		"POST /api/clients/profiles":               {Resolve: definition(bodyAgentsOrFleet(nil, []string{"group_ids"}, false))},
-		"PUT /api/clients/profiles/{id}":           {Resolve: definition(edit(bodyAgentsOrFleet(nil, []string{"group_ids"}, false), (*Server).clientProfileReach))},
+		"PUT /api/clients/profiles/{id}":           {Resolve: definition(editKeepingGroups((*Server).clientProfileReach))},
 		"DELETE /api/clients/profiles/{id}":        {Resolve: over("id", (*Server).clientProfileReach)},
 
 		// --- device replacement -------------------------------------------
@@ -342,45 +343,43 @@ func resolveScheduledActionRun(s *Server, r *http.Request, _ []byte) (endpointAc
 	if act == nil {
 		return endpointAction{}, httpError{http.StatusNotFound, "no such schedule"}
 	}
-	a := scheduledActionTargets(s, act.TargetAgent, act.TargetOS, act.TargetSite)
-	a.Summary = "run schedule " + act.Name
-	a.Content = []contentRef{{Kind: "packages", ID: act.PackageID, Name: "That package"}}
-	return a, nil
+	return endpointAction{Summary: "run schedule " + act.Name,
+		Content: []contentRef{{Kind: "packages", ID: act.PackageID, Name: "That package"}},
+		Fleet:   func(ctx context.Context) ([]string, error) { return s.scheduleTargetIDs(ctx, *act) }}, nil
 }
 
+// resolveScheduledActionBody reads the body as handleUpsertScheduledAction
+// does, so that what is checked is what is saved.
 func resolveScheduledActionBody(s *Server, r *http.Request, body []byte) (endpointAction, error) {
-	get := func(f string) string {
-		if v := bodyStrings(body, f); len(v) > 0 {
-			return v[0]
-		}
-		return ""
+	var req saveScheduledActionRequest
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&req); err != nil {
+		return endpointAction{}, httpError{http.StatusBadRequest, "invalid JSON body"}
 	}
-	a := scheduledActionTargets(s, get("target_agent"), get("target_os"), get("target_site"))
-	if pkg := get("package_id"); pkg != "" {
-		a.Content = []contentRef{{Kind: "packages", ID: pkg, Name: "That package"}}
+	act := req.ScheduledAction
+	stored, err := s.store.GetScheduledAction(r.Context(), firstNonEmptyString(r.PathValue("id"), act.ID))
+	if err != nil {
+		return endpointAction{}, err
 	}
-	return a, nil
-}
-
-// scheduledActionTargets mirrors fireScheduledAction's own filter: one
-// named endpoint, or every endpoint matching the OS and site.
-func scheduledActionTargets(s *Server, agent, os, site string) endpointAction {
-	if agent != "" {
-		return endpointAction{Explicit: []string{agent}}
-	}
-	return endpointAction{Fleet: func(ctx context.Context) ([]string, error) {
-		agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	keepScheduleTargets(&act, stored)
+	act.AgentIDs, act.GroupIDs = cleanIDs(act.AgentIDs), cleanIDs(act.GroupIDs)
+	a := endpointAction{Fleet: func(ctx context.Context) ([]string, error) {
+		ids, err := s.scheduleTargetIDs(ctx, act)
 		if err != nil {
 			return nil, err
 		}
-		var ids []string
-		for _, a := range agents {
-			if (os == "" || a.OS == os) && (site == "" || a.Site == site) {
-				ids = append(ids, a.AgentID)
+		// One nobody has enrolled is still named, and not theirs to name.
+		known, err := s.allAgentIDs(ctx)
+		for _, id := range append(slices.Clone(act.AgentIDs), act.TargetAgent) {
+			if id != "" && !slices.Contains(known, id) {
+				ids = append(ids, id)
 			}
 		}
-		return ids, nil
+		return ids, err
 	}}
+	if act.PackageID != "" {
+		a.Content = []contentRef{{Kind: "packages", ID: act.PackageID, Name: "That package"}}
+	}
+	return a, nil
 }
 
 func resolveShellSession(s *Server, r *http.Request, _ []byte) (endpointAction, error) {

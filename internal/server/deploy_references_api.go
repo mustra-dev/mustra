@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -85,12 +86,48 @@ func (s *Server) handleDeployReferences(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "references changed since preview", 409)
 		return
 	}
+	if !s.mayChangeReferences(w, r, source, selected) {
+		return
+	}
 	if e = s.store.UpdateDeployReferences(r.Context(), source, replacement, auth.CurrentUser(r.Context()).Username, selected); e != nil {
 		http.Error(w, e.Error(), 409)
 		return
 	}
 	s.audit(r.Context(), auditEvent{Action: "deploy.references.update", Actor: auth.CurrentUser(r.Context()).Username, Target: source, Severity: "notice", Detail: map[string]any{"replacement": replacement, "references": body.References}})
 	writeJSONResponse(w, deployReferencesResponse{Updated: len(selected)})
+}
+
+// mayChangeReferences holds a change of version to what saving each schedule
+// and playbook itself asks for: the package in the caller's content sets, and
+// the endpoints it runs on within their management rights.
+func (s *Server) mayChangeReferences(w http.ResponseWriter, r *http.Request, revision string, refs []store.DeployReference) bool {
+	rev, err := s.store.GetDeployRevision(r.Context(), revision)
+	if err != nil || rev == nil {
+		http.Error(w, "cannot read the version", http.StatusInternalServerError)
+		return false
+	}
+	if !s.requireContent(w, r, "packages", rev.PackageID, "that package") {
+		return false
+	}
+	scope, err := s.endpointScope(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return false
+	}
+	if scope == nil {
+		return true
+	}
+	for _, ref := range refs {
+		reach := s.scheduleReach
+		if ref.Kind == "playbook" {
+			reach = s.playbookReach
+		}
+		if !s.authorizeStored(w, r, endpointAction{Module: "deploy", Summary: "change the version in " + ref.Name,
+			Stored: func(ctx context.Context) ([]string, error) { return reach(ctx, ref.ID) }}, scope) {
+			return false
+		}
+	}
+	return true
 }
 
 // deleteDeployDraftResponse is what DELETE /api/deploy/revisions/{revision}

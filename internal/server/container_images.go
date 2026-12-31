@@ -208,6 +208,9 @@ func (s *Server) recordImageFindings(ctx context.Context, lookups []imageLookup,
 					v.FixedVersion, v.SuppressedReason = fixed, streams.reason(p.key, details[id])
 				case p.ecosystem == "":
 					v.Severity, v.SuppressedReason = s.gradeOSFinding(details[id], id, p.key.ecosystem, p.key.name, p.key.version, l.source.debian)
+					v.FixedVersion = osFix(details[id], l.source.release, p.key.name, p.key.version)
+				default:
+					v.FixedVersion = componentFix(details[id], p.ecosystem, p.name, p.version)
 				}
 				v.Suppressed = v.SuppressedReason != ""
 				found = append(found, v)
@@ -566,9 +569,7 @@ func (s *Server) handleContainerImage(w http.ResponseWriter, r *http.Request) {
 		d := details[v.VulnID]
 		f := containerImageFinding{VulnID: v.VulnID, Ecosystem: v.Ecosystem, Package: v.PackageName, Version: v.PackageVersion,
 			Severity: knownSeverity(v.Severity), Summary: d.Summary, CVEIDs: nonNil(d.CVEIDs), Suppressed: v.Suppressed, SuppressedReason: v.SuppressedReason}
-		if f.FixedVersion = v.FixedVersion; v.Ecosystem != "" {
-			// A distribution's advisory lists one version per release, and
-			// the cache does not say which release each is for.
+		if f.FixedVersion = v.FixedVersion; f.FixedVersion == "" && v.Ecosystem != "" && d.OldFixes() {
 			f.FixedVersion = d.FixedVersions[v.PackageName]
 		}
 		resp.Vulnerabilities = append(resp.Vulnerabilities, f)

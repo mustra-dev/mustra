@@ -187,14 +187,16 @@ func vulnDigestItems(ids []string, byVuln map[string][]vulnFinding) []map[string
 	for _, id := range ids {
 		fs := byVuln[id]
 		var hosts []string
+		fixes := ""
 		for _, f := range fs {
+			fixes = addFixes(fixes, f.FixedVersion)
 			if !containsString(hosts, f.Hostname) {
 				hosts = append(hosts, f.Hostname)
 			}
 		}
 		sort.Strings(hosts)
 		items = append(items, map[string]any{"id": vulnDisplayName(id, fs[0]), "package": fs[0].PackageName, "hosts": hosts,
-			"kev": fs[0].KEV, "ransomware": fs[0].Ransomware, "epss": fs[0].EPSS, "fixed": fs[0].FixedVersion})
+			"kev": fs[0].KEV, "ransomware": fs[0].Ransomware, "epss": fs[0].EPSS, "fixed": fixes})
 	}
 	return items
 }
@@ -212,7 +214,9 @@ func vulnDigestLine(id string, fs []vulnFinding, preposition string) string {
 	first := fs[0]
 	name := vulnDisplayName(id, first)
 	hosts := make([]string, 0, len(fs))
+	fixes := ""
 	for _, f := range fs {
+		fixes = addFixes(fixes, f.FixedVersion)
 		if !containsString(hosts, f.Hostname) {
 			hosts = append(hosts, f.Hostname)
 		}
@@ -234,8 +238,8 @@ func vulnDigestLine(id string, fs []vulnFinding, preposition string) string {
 	if first.EPSS >= 0.01 {
 		notes = append(notes, fmt.Sprintf("EPSS %.0f%%", first.EPSS*100))
 	}
-	if first.FixedVersion != "" {
-		notes = append(notes, "fixed in "+first.FixedVersion)
+	if fixes != "" {
+		notes = append(notes, "fixed in "+fixes)
 	}
 	if len(notes) > 0 {
 		line += ": " + strings.Join(notes, ", ")

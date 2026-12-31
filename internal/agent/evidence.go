@@ -309,7 +309,10 @@ func (a *Agent) collectEvidence(ctx context.Context, st *evidenceState) error {
 	man := &proto.EvidenceManifest{AgentVersion: a.cfg.AgentVersion, OS: runtime.GOOS, Hostname: host,
 		CollectedAt: time.Now().UTC().Format(time.RFC3339)}
 	var name string
-	var err error
+	err := evidenceRoom(part, 0)
+	if err != nil {
+		return err
+	}
 	job := st.Job
 	switch job.Kind {
 	case proto.EvidenceFiles:
@@ -556,7 +559,7 @@ func newEvidenceZip(dst string, man *proto.EvidenceManifest, maxBytes int64, max
 		maxFiles = evidenceDefaultMaxFiles
 	}
 	man.Format = "zip"
-	return &evidenceZip{f: f, zw: zip.NewWriter(f), man: man, maxBytes: maxBytes, maxFiles: maxFiles, names: map[string]bool{}}, nil
+	return &evidenceZip{f: f, zw: zip.NewWriter(&evidenceWriter{to: f, dst: dst}), man: man, maxBytes: maxBytes, maxFiles: maxFiles, names: map[string]bool{}}, nil
 }
 
 // full reports whether the count cap is reached.
@@ -796,6 +799,9 @@ func collectOneFile(path, dst string, maxBytes int64, man *proto.EvidenceManifes
 	if fi.Size() > maxBytes {
 		return "", fmt.Errorf("%s is %d bytes, more than the %d-byte cap", path, fi.Size(), maxBytes)
 	}
+	if err := evidenceRoom(dst, fi.Size()); err != nil {
+		return "", err
+	}
 	in, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -809,7 +815,7 @@ func collectOneFile(path, dst string, maxBytes int64, man *proto.EvidenceManifes
 		return "", err
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, maxBytes+1))
+	n, err := io.Copy(io.MultiWriter(&evidenceWriter{to: out, dst: dst}, h), io.LimitReader(in, maxBytes+1))
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
@@ -843,7 +849,7 @@ func safeArtifactName(n string) string {
 
 // collectDirectoryEvidence zips one directory tree without following links.
 func collectDirectoryEvidence(ctx context.Context, job proto.EvidenceJob, dst string, man *proto.EvidenceManifest) (string, error) {
-	root := filepath.Clean(job.Paths[0])
+	root := throughLink(filepath.Clean(job.Paths[0]))
 	z, err := newEvidenceZip(dst, man, job.MaxBytes, job.MaxFiles)
 	if err != nil {
 		return "", err

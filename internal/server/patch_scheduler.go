@@ -500,6 +500,22 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 			s.firePatchScheduleRollout(ctx, sched, targetDesc, open)
 			continue
 		}
+		// Booked before sending, which can take minutes: a server that stops
+		// midway would otherwise start with the schedule still due, and send
+		// the whole run again.
+		next, err := computeNextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, time.Now().UTC())
+		if err != nil {
+			s.logger.Warn("compute next patch schedule run failed", "schedule", sched.Name, "error", err)
+			next = nil
+		}
+		booked, err := s.store.BookPatchScheduleRun(ctx, sched.ID, sched.NextRunAt, time.Now().UTC(), next)
+		if err != nil {
+			s.logger.Warn("could not advance patch schedule; not firing", "schedule", sched.Name, "error", err)
+			continue
+		}
+		if !booked {
+			continue // edited since it was read; the edit decides when it runs
+		}
 		runID := idgen.New("run-")
 		if err := s.store.RecordPatchJobRun(ctx, store.PatchJobRun{
 			ID: runID, ScheduleID: sched.ID, ScheduleName: sched.Name,
@@ -510,14 +526,6 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 		started, failed := s.deployPatchesToAgents(ctx, agents, "scheduler", runID,
 			sched.OverrideWindows && s.mayStillOverrideWindows(ctx, sched.CreatedBy, sched.Name),
 			patchRestart{Mode: sched.RestartMode, WarnMinutes: sched.RestartWarnMinutes}, nil)
-		next, err := computeNextRun(sched.Kind, sched.TimeOfDay, sched.Weekday, time.Now().UTC())
-		if err != nil {
-			s.logger.Warn("compute next patch schedule run failed", "schedule", sched.Name, "error", err)
-			next = nil
-		}
-		if err := s.store.MarkPatchScheduleRun(ctx, sched.ID, sched.NextRunAt, time.Now().UTC(), next); err != nil {
-			s.logger.Warn("mark patch schedule run failed", "schedule", sched.Name, "error", err)
-		}
 		s.logger.Info("patch schedule fired", "schedule", sched.Name, "target", targetDesc, "started", len(started), "failed", len(failed))
 	}
 }

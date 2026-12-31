@@ -804,9 +804,10 @@ CREATE TABLE IF NOT EXISTS vuln_details_cache (
     fetched_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Added after vuln_details_cache already shipped: per-package fixed
--- version(s) from OSV's advisory data, for the Risk page's remediation
--- text. An ALTER so an existing database gains the column, placed after
+-- Added after vuln_details_cache already shipped: one fixed version for
+-- each package name, whichever release it was for. Written by servers up to
+-- 1.44.0; "affected" below has replaced it, and the scan fetches a record
+-- that has only this again. An ALTER so an existing database gains the column, placed after
 -- the CREATE so a new database does too.
 ALTER TABLE vuln_details_cache ADD COLUMN IF NOT EXISTS fixed_versions JSONB NOT NULL DEFAULT '{}'::jsonb;
 
@@ -815,9 +816,8 @@ ALTER TABLE vuln_details_cache ADD COLUMN IF NOT EXISTS fixed_versions JSONB NOT
 -- for details cached before this column: the scan fetches those again
 -- when an Ubuntu host needs them.
 ALTER TABLE vuln_details_cache ADD COLUMN IF NOT EXISTS ubuntu_priority TEXT;
--- Which packages of which release an advisory of Red Hat, Rocky, AlmaLinux,
--- SUSE or Wolfi is about, with the version that has the fix
--- (store.VulnAffected).
+-- Which packages of which release or ecosystem an advisory is about, with the
+-- version that has the fix (store.VulnAffected).
 ALTER TABLE vuln_details_cache ADD COLUMN IF NOT EXISTS affected JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 -- Scan Management (Patches tab): named, reusable repo definitions an agent
@@ -1162,6 +1162,9 @@ CREATE TABLE IF NOT EXISTS playbook_runs (
     started_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     finished_at  TIMESTAMPTZ
 );
+-- The account behind triggered_by, which names the token when an API token
+-- started the run: nobody approves their own run through one.
+ALTER TABLE playbook_runs ADD COLUMN IF NOT EXISTS requester_id TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_playbook_runs_started ON playbook_runs (started_at DESC);
 
 -- One step's outcome on one endpoint.

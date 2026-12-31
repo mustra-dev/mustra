@@ -567,6 +567,7 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 				vulnRows = append(vulnRows, store.AgentVulnerability{
 					AgentID: ap.agentID, PackageName: m.pkgName, PackageVersion: m.pkgVersion,
 					VulnID: m.vulnID, Severity: cached[m.vulnID].Severity, Source: vulnSourceSBOM, Ecosystem: m.ecosystem,
+					FixedVersion: componentFix(cached[m.vulnID], m.ecosystem, m.pkgName, m.pkgVersion),
 				})
 				continue
 			}
@@ -587,7 +588,8 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 				vulnRows = append(vulnRows, row)
 				continue
 			}
-			row := store.AgentVulnerability{AgentID: ap.agentID, PackageName: m.pkgName, PackageVersion: m.pkgVersion, VulnID: m.vulnID}
+			row := store.AgentVulnerability{AgentID: ap.agentID, PackageName: m.pkgName, PackageVersion: m.pkgVersion, VulnID: m.vulnID,
+				FixedVersion: osFix(cached[m.vulnID], ap.source.release, m.srcName, m.srcVersion)}
 			row.Severity, row.SuppressedReason = s.gradeOSFinding(cached[m.vulnID], m.vulnID, m.ecosystem, m.srcName, m.srcVersion, ap.debRelease)
 			if row.SuppressedReason == "" && ap.debRelease != "" {
 				row.SuppressedReason = kept[keptVerdict{ap.agentID, m.pkgName, m.pkgVersion, m.vulnID}]
@@ -701,7 +703,7 @@ func (s *Server) vulnDetails(ctx context.Context, ids []string, ubuntu map[strin
 		// details) is fetched again to fill it in.
 		if d, ok := cached[id]; !ok || (ubuntu[id] && d.UbuntuPriority == nil) || d.Summary == "" {
 			missing = append(missing, id)
-		} else if modified[id].After(d.FetchedAt) {
+		} else if modified[id].After(d.FetchedAt) || d.OldFixes() {
 			changed = append(changed, id)
 		}
 	}
@@ -895,7 +897,7 @@ func (s *Server) fetchVulnDetails(ctx context.Context, ids []string) []store.Vul
 				affected = append(affected, store.VulnAffected(a))
 			}
 			out = append(out, store.VulnDetail{VulnID: d.ID, Severity: d.Severity, CVSSScore: d.CVSSScore, Summary: d.Summary,
-				CVEIDs: d.CVEIDs, FixedVersions: d.FixedVersions, UbuntuPriority: &priority, Affected: affected})
+				CVEIDs: d.CVEIDs, UbuntuPriority: &priority, Affected: affected})
 			mu.Unlock()
 		}(id)
 	}

@@ -290,6 +290,7 @@ func (s *sbomScanner) walk(root string) error {
 			s.exclude = append(s.exclude, pat)
 		}
 	}
+	root = throughLink(root)
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if s.ctx.Err() != nil {
 			s.truncate("cancelled")

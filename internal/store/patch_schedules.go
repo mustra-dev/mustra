@@ -251,6 +251,21 @@ WHERE id = $1`
 	return nil
 }
 
+// BookPatchScheduleRun is MarkPatchScheduleRun for before the run is sent,
+// so that a server stopped midway does not find it due again. It reports
+// false, changing nothing, when that firing is no longer due: the schedule
+// was edited, paused or deleted since it was read, and what it was then must
+// not be sent.
+func (s *Store) BookPatchScheduleRun(ctx context.Context, id string, firedFor *time.Time, ranAt time.Time, nextRunAt *time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE patch_schedules SET last_run_at = $2, wake_started_at = NULL,
+  next_run_at = $3::timestamptz, enabled = $3::timestamptz IS NOT NULL
+WHERE id = $1 AND enabled AND next_run_at = $4::timestamptz`, id, ranAt, nextRunAt, firedFor)
+	if err != nil {
+		return false, fmt.Errorf("book patch schedule run: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // SkipHeldPatchSchedule moves a held schedule on to its next firing
 // without recording a run. A one-time schedule has none (nil) and is
 // switched off: left on, it would look armed and never fire. As in

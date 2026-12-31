@@ -54,7 +54,7 @@ With a rule in the editor, use **Test** on the right. Nothing is saved or record
 
 ### Scan endpoints with YARA
 
-1. Under **Scan endpoints with YARA**, list the paths to scan, one per line. Globs work in the last parts of a path (`/home/*/Downloads`, `C:\Users\*\AppData\Local\Temp`). `**` stands for any number of folders, as in evidence paths: `/var/www/**/*.php` is every PHP file below `/var/www`, and `/home/**/Downloads/**` is every file in or below any Downloads folder. Such a search does not follow links out of the folder it starts in. It needs agent 1.10.0.
+1. Under **Scan endpoints with YARA**, list the paths to scan, one per line. Globs work in the last parts of a path (`/home/*/Downloads`, `C:\Users\*\AppData\Local\Temp`). `**` stands for any number of folders, as in evidence paths: `/var/www/**/*.php` is every PHP file below `/var/www`, and `/home/**/Downloads/**` is every file in or below any Downloads folder. Such a search does not follow links out of the folder it starts in. It needs agent 1.10.0. A folder you name without a wildcard may itself be a link, such as `/etc` on a Mac (agent 1.35.0).
 2. Choose the endpoints (none means every online endpoint you manage) and the rules (none means every enabled YARA rule). Add exclusions if needed: a bare name (`node_modules`) skips it anywhere, a path skips that tree.
 3. Choose **Start scan**. The request is audited before it is sent.
 
@@ -499,7 +499,7 @@ Pull files, a directory, a process's memory or a triage bundle off an endpoint, 
 1. Open the endpoint and choose **Respond → Collect evidence…**. To take a running process's memory, use **Memory** on its row in the **Processes** tab, or **Memory…** on a row of **Live Activity**.
 2. Choose what to collect:
    - **Files**: one path per line. `*` and `?` match within one folder (`/tmp/.x/*`, `C:\Users\*\Downloads\*.exe`). `**` stands for any number of folders (`/var/www/**/*.php`, `C:\Users\**\*.lnk`); it needs a full path and an agent newer than 1.8.0, follows no links, and leaves out network and virtual filesystems unless the path starts in one. The search stops at the file cap, a million files and folders, or ten minutes, and the details say so. One named file comes back as it is; anything else comes back as a zip.
-   - **A directory**: everything under one folder, as a zip. Symbolic links are listed, not followed.
+   - **A directory**: everything under one folder, as a zip. Symbolic links are listed, not followed. If the folder you name is itself a link, it is followed (agent 1.35.0).
    - **Process memory**: the PID and the process name. The endpoint refuses if that PID now belongs to a process with another name (the PID was reused), and fails the collection if the process exits while it is read. Linux returns an ELF core file, Windows a full-memory minidump. macOS is not supported.
    - **Triage bundle**: a fixed set per operating system, below.
 3. Set the **size cap** and, for files and directories, how many files at most.
@@ -541,5 +541,6 @@ A tool an endpoint does not have is listed as left out; it does not fail the bun
 - Tick **With thread registers** to get a backtrace of every thread from a Linux dump in a debugger (`gdb /path/to/program file.core`). The process is stopped while the registers and the stacks in use are read, usually for a few milliseconds and at most about two seconds, and the dump says for how long. A program that does not expect to be interrupted can misbehave, so leave it off for one that must not be disturbed. Needs agent 1.13.0; the dump of an older agent says that it has none.
 - Reading another process's memory needs the agent to run as root and a ptrace policy that allows it.
 - On Windows, protected processes (for example LSASS with RunAsPPL) cannot be opened, and Microsoft Defender's rule that blocks credential stealing from LSASS stops a dump of LSASS.
+- The endpoint keeps 256 MB free on the disk of the agent's data (agent 1.35.0). A collection that would leave less fails and says so, and nothing of it is kept there.
 - A collection that makes no progress for 6 hours is marked failed as **no response**.
 - One collection runs at a time on each endpoint; others wait their turn.

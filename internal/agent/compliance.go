@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ import (
 //
 //	f:<path>                    the file exists
 //	f:<path> -> <matcher>       a line of the file satisfies the matcher
+//	f:<path>,<path> -> ...      one of the files does (d: takes a list too)
 //	d:<path>                    the directory exists (a trailing /* is ignored)
 //	d:<path> -> r:<name>        it holds a file whose name matches
 //	d:<path> -> r:<name> -> <matcher>
@@ -264,6 +266,10 @@ func evaluateKnownRule(ctx context.Context, rule string) (bool, bool) {
 	target = strings.TrimSpace(target)
 	matcher = strings.TrimSpace(matcher)
 
+	if paths := rulePaths(target); len(paths) > 1 {
+		return evaluateAnyPath(ctx, paths, matcher, hasMatcher)
+	}
+
 	if strings.HasPrefix(target, "d:") {
 		return evaluateDirRule(strings.TrimPrefix(target, "d:"), matcher, hasMatcher)
 	}
@@ -306,6 +312,48 @@ func evaluateKnownRule(ctx context.Context, rule string) (bool, bool) {
 		return false, true
 	}
 	return false, false // unrecognized: understood as "we don't know"
+}
+
+// rulePaths splits the target of an f: or d: rule that lists several paths,
+// "f:/etc/pam.d/common-password,/etc/pam.d/system-auth", into one target for
+// each. Published policies do that where distributions keep a file in
+// different places. A path with a comma in its name stays whole: every part
+// of a list is a full path, and the name as written does not exist.
+func rulePaths(target string) []string {
+	if len(target) < 2 || target[:2] != "f:" && target[:2] != "d:" || !strings.Contains(target, ",") {
+		return nil
+	}
+	if _, err := os.Lstat(target[2:]); err == nil {
+		return nil
+	}
+	var out []string
+	for _, path := range strings.Split(target[2:], ",") {
+		if path = strings.TrimSpace(path); path == "" {
+			continue
+		}
+		if !strings.HasPrefix(path, "/") && !filepath.IsAbs(path) {
+			return nil
+		}
+		out = append(out, target[:2]+path)
+	}
+	return out
+}
+
+// evaluateAnyPath holds when the rule holds for one of the paths. One that
+// could not be read may have been the one, so without it there is no answer.
+func evaluateAnyPath(ctx context.Context, targets []string, matcher string, hasMatcher bool) (bool, bool) {
+	known := true
+	for _, target := range targets {
+		if hasMatcher {
+			target += " -> " + matcher
+		}
+		ok, understood := evaluateKnownRule(ctx, target)
+		if ok && understood {
+			return true, true
+		}
+		known = known && understood
+	}
+	return false, known
 }
 
 // sameProcessName compares process names the way people write them in a
