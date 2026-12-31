@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -225,7 +226,7 @@ func describeIntegrityFileOpt(path string, followSymlinks bool) (proto.Integrity
 		target, _ := os.Readlink(path)
 		// As for a folder (watchedFolder): not to where reading never ends.
 		resolved, rerr := filepath.EvalSymlinks(path)
-		if tinfo, err := os.Stat(path); err == nil && rerr == nil && tinfo.Mode().IsRegular() && !onSystemFS(resolved) {
+		if tinfo, err := os.Stat(path); err == nil && rerr == nil && tinfo.Mode().IsRegular() && !inSystemFS(resolved) {
 			f := proto.IntegrityFile{Path: path, Size: tinfo.Size(), Mode: tinfo.Mode().String(),
 				Modified: tinfo.ModTime().UTC().Format(time.RFC3339), SymlinkTarget: target}
 			f.Owner, f.Group = fileOwner(tinfo)
@@ -265,14 +266,19 @@ func describeIntegrityFileOpt(path string, followSymlinks bool) (proto.Integrity
 }
 
 func hashFile(path string) (string, error) {
-	fh, err := os.Open(path)
+	fh, err := openContent(path)
 	if err != nil {
 		return "", err
 	}
 	defer fh.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, fh); err != nil {
+	// Bounded, as the file can be growing, or not be the one that was looked at.
+	n, err := io.Copy(h, io.LimitReader(fh, maxIntegrityBytes+1))
+	if err != nil {
 		return "", err
+	}
+	if n > maxIntegrityBytes {
+		return "", errors.New("the file is too large to hash")
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
