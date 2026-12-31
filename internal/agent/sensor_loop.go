@@ -463,7 +463,9 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 		probes := cmd.Probes
 		rebootMode, rebootWarn := cmd.RebootMode, cmd.RebootWarnMinutes
 		opts := patchApplyOptions{ViaMDM: cmd.MacOSViaMDM, IncludeDrivers: cmd.IncludeDrivers, FeatureTarget: cmd.FeatureTarget}
+		a.patchJobs.Add(1)
 		go func() {
+			defer a.patchJobs.Add(-1)
 			if selective && len(names) == 0 {
 				// The server's patch lists permitted nothing here. Say so
 				// and stop; running the unfiltered command instead would be

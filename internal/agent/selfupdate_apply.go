@@ -161,6 +161,9 @@ func (a *Agent) startVerifiedUpdate(ctx context.Context, offer *proto.UpdateOffe
 		}
 		return "", errors.New("an update is already being applied on this endpoint")
 	}
+	if err := a.installingNow(); err != nil {
+		return "", err
+	}
 	m := offer.Manifest
 	if err := m.Check(pub, updatesig.Expectation{OS: runtime.GOOS, Arch: runtime.GOARCH, AgentID: a.agentID,
 		CurrentVersion: a.info.Version, Now: time.Now()}); err != nil {
@@ -174,30 +177,66 @@ func (a *Agent) startVerifiedUpdate(ctx context.Context, offer *proto.UpdateOffe
 		exe = resolved
 	}
 	staged := exe + ".new"
-	if err := downloadVerified(ctx, offer.BinaryURL, staged, m); err != nil {
-		_ = os.Remove(staged)
+	// The console waits 30 seconds for this reply, and a slow link needs
+	// longer than that for the download: it was then told that the endpoint
+	// did not respond, while the update went on.
+	first := make(chan error, 1)
+	go func() { first <- downloadVerified(ctx, offer.BinaryURL, staged, m) }()
+	finish := func(err error) {
+		defer stagingUpdate.Unlock()
+		if err != nil {
+			_ = os.Remove(staged)
+			if isTransientDownload(err) {
+				err = downloadWithRetry(ctx, offer.BinaryURL, staged, m, updateRetryDelays, sleepCtx)
+			}
+		}
+		if err != nil {
+			_ = os.Remove(staged)
+			a.logger.Error("agent update download failed", "version", m.Version, "error", err)
+			return
+		}
+		if _, err := a.installStaged(ctx, exe, staged, m, pub); err != nil {
+			a.logger.Error("agent update failed after its download", "version", m.Version, "error", err)
+		}
+	}
+	select {
+	case err := <-first:
+		if err == nil {
+			return a.installStaged(ctx, exe, staged, m, pub)
+		}
 		if !isTransientDownload(err) {
+			_ = os.Remove(staged)
 			return "", err
 		}
-		// The console is waiting on this reply for 30 seconds, so the
-		// retries cannot happen inside it. A fleet-wide push through the
-		// tunnel timed endpoints out on the TLS handshake; a second push
-		// fixed them, so this does the second push itself.
+		// A fleet-wide push through the tunnel timed endpoints out on the
+		// TLS handshake; a second push fixed them, so this does the second
+		// push itself.
 		unlock = false
-		go func() {
-			defer stagingUpdate.Unlock()
-			if err := downloadWithRetry(ctx, offer.BinaryURL, staged, m, updateRetryDelays, sleepCtx); err != nil {
-				_ = os.Remove(staged)
-				a.logger.Error("agent update download failed after retries", "version", m.Version, "error", err)
-				return
-			}
-			if _, err := a.installStaged(ctx, exe, staged, m, pub); err != nil {
-				a.logger.Error("agent update failed after its download was retried", "version", m.Version, "error", err)
-			}
-		}()
+		go finish(err)
 		return fmt.Sprintf("the download failed (%v); retrying in the background for up to %s", err, totalDelay(updateRetryDelays).Round(time.Minute)), nil
+	case <-time.After(updateReplyWait):
+		unlock = false
+		go func() { finish(<-first) }()
+		return "still downloading " + m.Version + "; it is installed when the download is complete", nil
 	}
-	return a.installStaged(ctx, exe, staged, m, pub)
+}
+
+// updateReplyWait is how long the reply waits for the download. It leaves
+// room for helperStartWait within the console's 30 seconds.
+var updateReplyWait = 15 * time.Second
+
+// installingNow refuses an update while something is being installed. The
+// update restarts the agent, and the service manager then ends its children:
+// a package manager stopped halfway can leave the system's packages broken.
+func (a *Agent) installingNow() error {
+	busy := a.patchJobs.Load() > 0
+	if !busy {
+		if a.softwareMu.TryLock() {
+			a.softwareMu.Unlock()
+			return nil
+		}
+	}
+	return errors.New("patches or software are being installed on this endpoint, and an agent update would interrupt that; update it when they are done")
 }
 
 // updateExecutable is the installed binary an update replaces; a variable
@@ -207,6 +246,11 @@ var updateExecutable = os.Executable
 // installStaged hands a downloaded, verified build to whatever installs it:
 // the detached updater, or under the Home Assistant add-on, its supervisor.
 func (a *Agent) installStaged(ctx context.Context, exe, staged string, m updatesig.Manifest, pub ed25519.PublicKey) (string, error) {
+	// Again: one may have started during the download.
+	if err := a.installingNow(); err != nil {
+		_ = os.Remove(staged)
+		return "", err
+	}
 	if updateByRestart() {
 		return a.stageForRestart(exe, staged, m, pub)
 	}
