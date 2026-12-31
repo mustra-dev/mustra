@@ -207,18 +207,13 @@ func (s *Server) planDeploy(ctx context.Context, pkg store.SoftwarePackage, rev 
 		if !current.Enabled {
 			return fmt.Errorf("package %s is disabled", current.Name)
 		}
-		rows, _, e := s.applicability(ctx, current)
+		// What the endpoint has installed only tells an install from an
+		// update, so the package's groups and its platforms decide.
+		scoped, e := s.agentsInGroups(ctx, current.GroupIDs)
 		if e != nil {
 			return e
 		}
-		allowed := false
-		for _, row := range rows {
-			if row.AgentID == target.AgentID && row.State != stateNotApplicable {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
+		if state, _, _ := evaluateApplicability(current, target, agentApps{}, scoped); state == stateNotApplicable {
 			return fmt.Errorf("%s is outside package scope or applicability", current.Name)
 		}
 		variant, e := deploy.SelectVariant(revision.Definition, target.OS, target.Arch, target.Platform, target.PlatformVersion)
@@ -556,11 +551,12 @@ func (s *Server) handleDeployRun(w http.ResponseWriter, r *http.Request) {
 	}
 	var jobs []proto.DeployJob
 	skipped := []map[string]string{}
+	planCtx := withRunMemo(r.Context())
 	for _, target := range targets {
 		if len(req.AgentIDs) > 0 && !slices.Contains(req.AgentIDs, target.AgentID) {
 			continue
 		}
-		job, e := s.planDeploy(r.Context(), *pkg, *rev, target, req)
+		job, e := s.planDeploy(planCtx, *pkg, *rev, target, req)
 		if e != nil {
 			skipped = append(skipped, map[string]string{"agent_id": target.AgentID, "reason": e.Error()})
 			continue

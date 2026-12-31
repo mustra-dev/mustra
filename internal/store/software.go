@@ -287,55 +287,24 @@ type DiscoveredSoftware struct {
 	InCatalog   bool     `json:"in_catalog"`
 }
 
-// DiscoverInstalledSoftware aggregates the installed_apps sensor across the
-// fleet. It reads the snapshots mustra already holds — no new collection,
-// no endpoint work — and answers "what is actually out there". It returns
-// the 10,000 on the most endpoints, and how many there are in all.
-func (s *Store) DiscoverInstalledSoftware(ctx context.Context, minDevices int) (found []DiscoveredSoftware, total int, err error) {
-	const q = `
-WITH apps AS (
-  SELECT sd.agent_id,
-         a.os                                    AS os,
-         app->>'name'                            AS name,
-         -- Agents report the publisher as "publisher" (Windows, macOS); "vendor"
-         -- was never sent, so every row came back without one.
-         coalesce(nullif(app->>'publisher', ''), app->>'vendor', '') AS vendor,
-         coalesce(app->>'version', '')           AS version
-  FROM agent_sensor_data sd
-  JOIN agents a ON a.agent_id = sd.agent_id
-  CROSS JOIN LATERAL jsonb_array_elements(sd.data) AS app
-  WHERE sd.sensor = 'installed_apps'
-    AND jsonb_typeof(sd.data) = 'array'
-    AND coalesce(app->>'name', '') <> ''
-)
-SELECT name,
-       (array_agg(vendor ORDER BY vendor DESC))[1]              AS vendor,
-       array_agg(DISTINCT version) FILTER (WHERE version <> '') AS versions,
-       count(DISTINCT agent_id)                                 AS device_count,
-       array_agg(DISTINCT os)                                   AS platforms,
-       count(*) OVER ()                                         AS total
-FROM apps
-GROUP BY name
-HAVING count(DISTINCT agent_id) >= $1
-ORDER BY count(DISTINCT agent_id) DESC, lower(name)
-LIMIT 10000`
-	rows, err := s.pool.Query(ctx, q, minDevices)
+// TextOrder returns where each of values comes in the database's own order,
+// which is not the order of its bytes: a list put together here is sorted
+// like one a query answers. fold compares them in lower case.
+func (s *Store) TextOrder(ctx context.Context, values []string, fold bool) (map[string]int, error) {
+	rows, err := s.pool.Query(ctx, `SELECT v FROM unnest($1::text[]) AS v ORDER BY CASE WHEN $2 THEN lower(v) ELSE v END, v`, values, fold)
 	if err != nil {
-		return nil, 0, fmt.Errorf("discover installed software: %w", err)
+		return nil, fmt.Errorf("order text: %w", err)
 	}
 	defer rows.Close()
-
+	out := make(map[string]int, len(values))
 	for rows.Next() {
-		var d DiscoveredSoftware
-		if err := rows.Scan(&d.Name, &d.Vendor, &d.Versions, &d.DeviceCount, &d.Platforms, &total); err != nil {
-			return nil, 0, fmt.Errorf("scan discovered software: %w", err)
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, fmt.Errorf("scan ordered text: %w", err)
 		}
-		if d.Versions == nil {
-			d.Versions = []string{}
-		}
-		found = append(found, d)
+		out[v] = len(out)
 	}
-	return found, total, rows.Err()
+	return out, rows.Err()
 }
 
 // SetFollowedVersion records the version a package's upstream released,

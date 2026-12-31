@@ -3,11 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -39,6 +42,13 @@ func (s *Server) handleAuditEvents(w http.ResponseWriter, r *http.Request) {
 		r.URL.Query().Get("action"), r.URL.Query().Get("actor"),
 		r.URL.Query().Get("since"), limit)
 	if err != nil {
+		// Class 22 is a value Postgres could not read, which here is only
+		// ever one of the three from the address.
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && strings.HasPrefix(pg.Code, "22") {
+			http.Error(w, "a filter is not valid: since is a time, such as 2026-01-31T00:00:00Z", http.StatusBadRequest)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/server/auth"
@@ -51,9 +52,13 @@ func (s *Server) raiseNotification(ctx context.Context, severity, source, title,
 		ID: idgen.New("ntf-"), Severity: severity, Title: title,
 		Body: body, Source: source, Link: link,
 	}
-	if err := s.store.CreateNotification(ctx, n); err != nil {
-		s.logger.Warn("could not raise notification", "title", title, "error", err)
-		return
+	// What it is about is recorded already and will not be announced again. So
+	// it is announced when the server is just being stopped or the page that
+	// asked was closed, and to the integrations when the list cannot take it.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := s.store.CreateNotification(saveCtx, n); err != nil {
+		s.logger.Warn("could not list a notification in the console", "title", title, "error", err)
 	}
 	// Anything that can start a playbook hangs off this one call, because
 	// this is the one place a Guide item is raised. Detached and

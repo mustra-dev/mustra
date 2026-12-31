@@ -92,6 +92,9 @@ type aiReply struct {
 	// Cut is set when the turn ended at the token limit. Its last tool call
 	// may then lack arguments.
 	Cut bool
+	// Withheld is set when the provider's filter, or the model's own
+	// refusal, ended the turn. What came before it may be half an answer.
+	Withheld bool
 }
 
 // aiUsage is the tokens a provider says it counted. Zero when it says
@@ -376,7 +379,7 @@ func (c *aiClient) anthropic(ctx context.Context, system string, msgs []aiMessag
 	if streamed != nil {
 		return *streamed, nil
 	}
-	r := aiReply{Cut: anthropicCut(out.StopReason)}
+	r := aiReply{Cut: anthropicCut(out.StopReason), Withheld: anthropicWithheld(out.StopReason)}
 	var text []string
 	for _, b := range out.Content {
 		switch b.Type {
@@ -394,6 +397,11 @@ func (c *aiClient) anthropic(ctx context.Context, system string, msgs []aiMessag
 
 func anthropicCut(stopReason string) bool {
 	return stopReason == "max_tokens" || stopReason == "model_context_window_exceeded"
+}
+
+// anthropicWithheld covers Bedrock's own stop reasons too.
+func anthropicWithheld(stopReason string) bool {
+	return stopReason == "refusal" || stopReason == "guardrail_intervened" || stopReason == "content_filtered"
 }
 
 // foldAnthropic reads one event of a streamed message: blocks that start,
@@ -463,6 +471,7 @@ func foldAnthropic(p *aiPartial, data []byte) error {
 	case "message_delta":
 		count(ev.Usage)
 		p.cut = p.cut || anthropicCut(ev.Delta.StopReason)
+		p.withheld = p.withheld || anthropicWithheld(ev.Delta.StopReason)
 	case "message_stop":
 		p.finished, p.ended = true, true
 	}
@@ -551,7 +560,9 @@ func (c *aiClient) openai(ctx context.Context, system string, msgs []aiMessage, 
 	var out struct {
 		Choices []struct {
 			Message struct {
-				Content   *string `json:"content"`
+				Content *string `json:"content"`
+				// Refusal is the model declining, in place of content.
+				Refusal   string `json:"refusal"`
 				ToolCalls []struct {
 					ID       string `json:"id"`
 					Function struct {
@@ -580,10 +591,12 @@ func (c *aiClient) openai(ctx context.Context, system string, msgs []aiMessage, 
 		return aiReply{}, errors.New("the provider answered with no choices")
 	}
 	m := out.Choices[0].Message
-	r := aiReply{Usage: aiUsage{out.Usage.Input, out.Usage.Output}, Cut: out.Choices[0].FinishReason == "length"}
+	r := aiReply{Usage: aiUsage{out.Usage.Input, out.Usage.Output}, Cut: out.Choices[0].FinishReason == "length",
+		Withheld: out.Choices[0].FinishReason == openaiWithheld}
 	if m.Content != nil {
 		r.Text = *m.Content
 	}
+	r.Text += m.Refusal
 	for i, tc := range m.ToolCalls {
 		args := json.RawMessage(tc.Function.Arguments)
 		if !json.Valid(args) {
@@ -598,6 +611,9 @@ func (c *aiClient) openai(ctx context.Context, system string, msgs []aiMessage, 
 	return r, nil
 }
 
+// openaiWithheld is the finish reason of a turn a content filter ended.
+const openaiWithheld = "content_filter"
+
 // foldOpenAI reads one chunk of a streamed completion. The token counts
 // come after the finish reason, in a chunk of their own.
 func foldOpenAI(p *aiPartial, data []byte) error {
@@ -605,6 +621,7 @@ func foldOpenAI(p *aiPartial, data []byte) error {
 		Choices []struct {
 			Delta struct {
 				Content   string `json:"content"`
+				Refusal   string `json:"refusal"`
 				ToolCalls []struct {
 					Index    int    `json:"index"`
 					ID       string `json:"id"`
@@ -632,6 +649,7 @@ func foldOpenAI(p *aiPartial, data []byte) error {
 	}
 	ch := ev.Choices[0]
 	p.addText(ch.Delta.Content)
+	p.addText(ch.Delta.Refusal)
 	for _, tc := range ch.Delta.ToolCalls {
 		var call *aiPartialCall
 		for _, have := range p.calls {
@@ -650,6 +668,7 @@ func foldOpenAI(p *aiPartial, data []byte) error {
 	}
 	if ch.FinishReason != "" {
 		p.cut = ch.FinishReason == "length"
+		p.withheld = ch.FinishReason == openaiWithheld
 		p.finished = true
 	}
 	return nil
@@ -712,6 +731,15 @@ type geminiAnswer struct {
 // geminiCut is the finish reason of a turn that reached the token limit.
 const geminiCut = "MAX_TOKENS"
 
+// geminiWithheld reports a finish reason that is one of Gemini's filters.
+func geminiWithheld(reason string) bool {
+	switch reason {
+	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII":
+		return true
+	}
+	return false
+}
+
 var errGeminiNoCandidates = errors.New("the provider answered with no candidates (the prompt may have been blocked)")
 
 func foldGemini(p *aiPartial, data []byte) error {
@@ -738,7 +766,7 @@ func foldGemini(p *aiPartial, data []byte) error {
 		}
 	}
 	if reason := ev.Candidates[0].FinishReason; reason != "" {
-		p.cut = reason == geminiCut
+		p.cut, p.withheld = reason == geminiCut, geminiWithheld(reason)
 		p.finished = true
 	}
 	return nil
@@ -814,7 +842,8 @@ func (c *aiClient) gemini(ctx context.Context, system string, msgs []aiMessage, 
 	if len(out.Candidates) == 0 {
 		return aiReply{}, errGeminiNoCandidates
 	}
-	r := aiReply{Usage: aiUsage{out.Usage.Input, out.Usage.Output + out.Usage.Thoughts}, Cut: out.Candidates[0].FinishReason == geminiCut}
+	r := aiReply{Usage: aiUsage{out.Usage.Input, out.Usage.Output + out.Usage.Thoughts},
+		Cut: out.Candidates[0].FinishReason == geminiCut, Withheld: geminiWithheld(out.Candidates[0].FinishReason)}
 	var text []string
 	for i, p := range out.Candidates[0].Content.Parts {
 		if p.FunctionCall != nil {

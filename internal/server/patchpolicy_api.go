@@ -132,7 +132,7 @@ func (s *Server) policiesByAgent(ctx context.Context) (func(agentID string) []pa
 
 // planPatches decides, for a set of endpoints, what each may apply.
 func (s *Server) planPatches(ctx context.Context, agentIDs []string) (map[string]patchPlan, error) {
-	pending, err := s.pendingPatchesByAgent(ctx)
+	pending, err := memoized(ctx, "pending", func() (map[string][]patchpolicy.Patch, error) { return s.pendingPatchesByAgent(ctx) })
 	if err != nil {
 		return nil, err
 	}
@@ -638,6 +638,7 @@ func (s *Server) releaseWaitingPatches(ctx context.Context) {
 		byID[a.AgentID] = a
 	}
 	now := time.Now()
+	ctx = withRunMemo(ctx)
 	for _, act := range waiting {
 		if now.Sub(act.StartedAt) > patchWaitLimit {
 			_ = s.store.FinishAgentAction(ctx, act.AgentID, act.ID, "expired", "Maintenance window did not open within 24 hours")

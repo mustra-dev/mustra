@@ -32,7 +32,7 @@ func checkFieldRows(t *testing.T, data []byte) {
 	t.Helper()
 	keys := map[string]bool{"name": true, "n": true}
 	want, wantErr := keptFields(data, keys)
-	rows, err := sensorFieldRows(data, keys)
+	rows, err := sensorFieldRows(data, keys, new(sharedRows))
 	if (err != nil) != (wantErr != nil) {
 		t.Fatalf("%q: error %v, want %v", data, err, wantErr)
 	}
@@ -66,7 +66,7 @@ func TestSensorFieldRows(t *testing.T) {
 	for _, data := range fieldRowSeeds {
 		checkFieldRows(t, []byte(data))
 	}
-	rows, err := sensorFieldRows([]byte(fieldRowSeeds[0]), map[string]bool{"name": true})
+	rows, err := sensorFieldRows([]byte(fieldRowSeeds[0]), map[string]bool{"name": true}, new(sharedRows))
 	if err != nil || len(rows) != 2 || len(rows[0]) != 1 || len(rows[1]) != 0 {
 		t.Errorf("fields nobody asked for were kept: %v, %v", rows, err)
 	}

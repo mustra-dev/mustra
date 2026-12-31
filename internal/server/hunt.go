@@ -31,6 +31,7 @@ import (
 const huntInterval = 15 * time.Minute
 
 func (s *Server) huntLoop(ctx context.Context) {
+	s.huntingSince.Store(time.Now().Unix())
 	// A first pass shortly after start, so a server that has just been
 	// restarted is not blind for a quarter of an hour.
 	select {
@@ -165,13 +166,16 @@ func (s *Server) huntSensor(ctx context.Context, sensor string, iocs []store.IOC
 		return
 	}
 
+	// After an outage of the server everything was last seen long ago.
+	since := s.huntingSince.Load()
+	watched := since != 0 && time.Since(time.Unix(since, 0)) > store.IOCGone
 	for _, ioc := range iocs {
 		for _, row := range rows {
 			seenHere := false
 			for _, hit := range match(ioc, row.Data) {
 				isNew, err := s.store.RecordIOCFinding(ctx, store.IOCFinding{
 					ID: idgen.New("ioc-f-"), IOCID: ioc.ID, AgentID: row.AgentID,
-					MatchedValue: hit.value, Context: hit.context,
+					MatchedValue: hit.value, Context: hit.context, Watched: watched,
 				})
 				if err != nil {
 					s.logger.Warn("hunt: could not record finding", "ioc", ioc.Name, "error", err)
@@ -180,7 +184,7 @@ func (s *Server) huntSensor(ctx context.Context, sensor string, iocs []store.IOC
 				if !isNew {
 					continue
 				}
-				// Only the first sighting counts. A hunt runs on a timer, and
+				// Only the first sighting counts, and one after it was gone. A hunt runs on a timer, and
 				// re-announcing the same finding every fifteen minutes is how
 				// a tray of real alerts becomes one nobody opens.
 				s.logger.Warn("indicator matched", "ioc", ioc.Name, "kind", ioc.Kind,

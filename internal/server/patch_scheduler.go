@@ -212,6 +212,7 @@ func (s *Server) deployPatchesToAgents(ctx context.Context, agents []store.Agent
 	if len(agents) == 0 {
 		return started, failed
 	}
+	ctx = withRunMemo(ctx)
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 16)

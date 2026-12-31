@@ -101,11 +101,14 @@ func (s *Server) handleGetPlaybookRun(w http.ResponseWriter, r *http.Request) {
 }
 
 type playbookRequest struct {
-	ID           string         `json:"id"`
-	Name         string         `json:"name" api:"required"`
-	Description  string         `json:"description"`
-	OS           string         `json:"os"`
-	GroupID      string         `json:"group_id"`
+	ID          string `json:"id"`
+	Name        string `json:"name" api:"required"`
+	Description string `json:"description"`
+	// OS and GroupID say which endpoints the playbook runs on; empty is
+	// every system and every endpoint. An update that leaves one out keeps
+	// what the playbook has.
+	OS           *string        `json:"os"`
+	GroupID      *string        `json:"group_id"`
 	Enabled      *bool          `json:"enabled"`
 	Steps        []playbookStep `json:"steps" api:"required"`
 	ScheduleKind string         `json:"schedule_kind"`
@@ -140,11 +143,24 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a playbook needs a name", http.StatusBadRequest)
 		return
 	}
-	if !enforcePlatforms[req.OS] {
+	var existing *store.Playbook
+	if req.ID != "" {
+		var err error
+		if existing, err = s.store.GetPlaybook(r.Context(), req.ID); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	if req.GroupID == nil && existing != nil && existing.GroupDeleted {
+		http.Error(w, "this playbook's computer group was deleted: name another in group_id, or send it empty for every endpoint", http.StatusBadRequest)
+		return
+	}
+	targetOS, groupID := playbookTargeting(existing, req.OS, req.GroupID)
+	if !enforcePlatforms[targetOS] {
 		http.Error(w, "platform must be blank, linux, windows or darwin", http.StatusBadRequest)
 		return
 	}
-	steps, err := s.validatePlaybookSteps(r, req.Steps, req.OS)
+	steps, err := s.validatePlaybookSteps(r, req.Steps, targetOS)
 	if err != nil {
 		var lookup errStepLookup
 		if errors.As(err, &lookup) {
@@ -154,8 +170,8 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if req.GroupID != "" {
-		g, gerr := s.store.GetComputerGroup(r.Context(), req.GroupID)
+	if groupID != "" {
+		g, gerr := s.store.GetComputerGroup(r.Context(), groupID)
 		if gerr != nil {
 			http.Error(w, gerr.Error(), http.StatusInternalServerError)
 			return
@@ -171,14 +187,14 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "a playbook that quarantines endpoints only runs when a person or a finding trigger starts it: remove the schedule", http.StatusBadRequest)
 			return
 		}
-		if id := r.PathValue("id"); id != "" {
+		if existing != nil {
 			triggers, terr := s.store.ListPlaybookTriggers(r.Context())
 			if terr != nil {
 				http.Error(w, terr.Error(), http.StatusInternalServerError)
 				return
 			}
 			for _, t := range triggers {
-				if t.PlaybookID == id && t.Kind != store.TriggerFinding {
+				if t.PlaybookID == existing.ID && t.Kind != store.TriggerFinding {
 					http.Error(w, "a playbook that quarantines endpoints only runs when a person or a finding trigger starts it: delete its event and webhook triggers first", http.StatusBadRequest)
 					return
 				}
@@ -209,11 +225,6 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 		req.ID = idgen.New("pb-")
 	}
 	who := auth.CurrentUser(r.Context()).Username
-	existing, err := s.store.GetPlaybook(r.Context(), req.ID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
 	// Left out, one that was switched off stays off.
 	enabled := existing == nil || existing.Enabled
 	if req.Enabled != nil {
@@ -222,7 +233,7 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.store.UpsertPlaybook(r.Context(), store.Playbook{
 		ID: req.ID, Name: req.Name, Description: strings.TrimSpace(req.Description),
-		OS: req.OS, GroupID: req.GroupID, Steps: encoded, Enabled: enabled,
+		OS: targetOS, GroupID: groupID, Steps: encoded, Enabled: enabled,
 		ScheduleKind: req.ScheduleKind, TimeOfDay: req.TimeOfDay, Weekday: req.Weekday,
 		WakeMinutes: req.WakeMinutes, UpdatedBy: who,
 	}, next); err != nil {
@@ -236,10 +247,26 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 	s.audit(r.Context(), auditEvent{
 		Action: action, Actor: who, Target: req.Name,
 		Detail: map[string]any{"steps": len(steps), "schedule": req.ScheduleKind,
-			"platform": req.OS, "group": req.GroupID, "enabled": enabled, "wake_minutes": req.WakeMinutes},
+			"platform": targetOS, "group": groupID, "enabled": enabled, "wake_minutes": req.WakeMinutes},
 	})
 	saved, _ := s.store.GetPlaybook(r.Context(), req.ID)
 	writeJSONResponse(w, playbookResponse{Playbook: saved})
+}
+
+// playbookTargeting is what a save sets a playbook's platform and group to:
+// what it names, or for one it leaves out what the stored playbook has.
+func playbookTargeting(stored *store.Playbook, os, groupID *string) (string, string) {
+	var o, g string
+	if stored != nil {
+		o, g = stored.OS, stored.GroupID
+	}
+	if os != nil {
+		o = *os
+	}
+	if groupID != nil {
+		g = *groupID
+	}
+	return o, g
 }
 
 var playbookRunIf = map[string]bool{"": true, "always": true, "previous_succeeded": true, "previous_failed": true}

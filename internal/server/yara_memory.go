@@ -170,15 +170,20 @@ func notEvaluatedRules(in []proto.YaraNotEvaluated) []store.YaraNotEvaluated {
 // recordProcessMatches turns the matches of a memory scan into findings, one
 // per rule and run of a process: a restart is a new process, and finding it
 // again is news.
-func (s *Server) recordProcessMatches(ctx context.Context, rep proto.YaraScanReport, asked map[string]bool) {
+func (s *Server) recordProcessMatches(ctx context.Context, rep proto.YaraScanReport, asked map[string]bool) error {
 	host := ""
+	var failed []error
 	for _, m := range rep.ProcessMatches {
 		if !asked[m.RuleID] {
 			continue
 		}
 		rule, err := s.store.GetDetectionRule(ctx, m.RuleID)
-		if err != nil || rule == nil {
+		if err != nil {
+			failed = append(failed, err)
 			continue
+		}
+		if rule == nil {
+			continue // deleted since
 		}
 		hits := make([]map[string]any, 0, len(m.Strings))
 		for _, h := range m.Strings[:min(len(m.Strings), 50)] {
@@ -193,7 +198,7 @@ func (s *Server) recordProcessMatches(ctx context.Context, rep proto.YaraScanRep
 		isNew, err := s.store.RecordRuleFinding(ctx, store.RuleFinding{ID: idgen.New("rule-f-"), RuleID: rule.ID, AgentID: rep.AgentID,
 			MatchedValue: value, Context: where + " matched", Detail: detail})
 		if err != nil {
-			s.logger.Warn("record yara memory finding", "rule", rule.Name, "error", err)
+			failed = append(failed, fmt.Errorf("record yara memory finding of %q: %w", rule.Name, err))
 			continue
 		}
 		if !isNew {
@@ -208,4 +213,5 @@ func (s *Server) recordProcessMatches(ctx context.Context, rep proto.YaraScanRep
 		s.findingRaised(ctx, detectionFinding{Kind: "yara", RuleID: rule.ID, Name: rule.Name, Severity: rule.Severity,
 			AgentID: rep.AgentID, Value: value})
 	}
+	return errors.Join(failed...)
 }

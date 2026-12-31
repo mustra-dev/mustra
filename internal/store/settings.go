@@ -126,3 +126,11 @@ func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	}
 	return n, nil
 }
+
+// DeleteSetting removes one setting; an absent one is no error.
+func (s *Store) DeleteSetting(ctx context.Context, key string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM settings WHERE key = $1`, key); err != nil {
+		return fmt.Errorf("delete setting %q: %w", key, err)
+	}
+	return nil
+}

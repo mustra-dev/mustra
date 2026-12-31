@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -38,6 +39,12 @@ func TestSafeArtifactName(t *testing.T) {
 	for in, want := range map[string]string{"..": "evidence.bin", "": "evidence.bin", `a/b\c:d`: "a_b_c_d", "ok.core": "ok.core"} {
 		if got := safeArtifactName(in); got != want {
 			t.Errorf("safeArtifactName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for pad := range 4 {
+		in := strings.Repeat("x", pad) + strings.Repeat("報告", 40)
+		if got := safeArtifactName(in); !utf8.ValidString(got) || !strings.HasPrefix(in, got) || len(got) > 120 || len(got) < 118 {
+			t.Errorf("cut to %q (%d bytes)", got, len(got))
 		}
 	}
 }
@@ -225,6 +232,51 @@ func TestAStopDuringAResumedUploadKeepsTheEvidence(t *testing.T) {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("gone after the stop: %v", err)
 		}
+	}
+}
+
+// Run again in the same process, the agent takes over an upload that its
+// previous run has not let go of yet, and leaves one alone that has finished.
+func TestAnUploadIsTakenOverFromTheRunBefore(t *testing.T) {
+	a := &Agent{cfg: Config{DataDir: filepath.Join(t.TempDir(), "agent.db")}, logger: slog.New(slog.DiscardHandler), agentID: "agt-1"}
+	if err := os.MkdirAll(a.evidenceDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"ev-takeover-continues", "ev-takeover-finished"}
+	for _, id := range ids {
+		st := evidenceState{Job: proto.EvidenceJob{ID: id, Kind: proto.EvidenceMemory, Token: strings.Repeat("t", 32)}, Staged: true, Name: "x.core", Size: 4}
+		if err := a.saveEvidenceState(&st); err != nil {
+			t.Fatal(err)
+		}
+		if !claimEvidence(id) {
+			t.Fatal("claimed already")
+		}
+	}
+	running := func(id string) bool {
+		evidenceMu.Lock()
+		defer evidenceMu.Unlock()
+		return evidenceRunning[id]
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a.resumeEvidence(ctx)
+	a.dropEvidence(ids[1])
+	for _, id := range ids {
+		releaseEvidence(id)
+	}
+	time.Sleep(3 * evidenceClaimPoll)
+	if !running(ids[0]) {
+		t.Error("nobody carries on with the upload")
+	}
+	if running(ids[1]) {
+		t.Error("a finished collection was started again")
+	}
+	cancel()
+	for i := 0; running(ids[0]); i++ {
+		if i == 100 {
+			t.Fatal("the upload did not stop")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

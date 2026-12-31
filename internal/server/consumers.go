@@ -71,6 +71,9 @@ func (s *Server) consumeFacts(ctx context.Context) (jetstream.ConsumeContext, er
 			return
 		}
 		msg.Ack()
+		if meta, err := msg.Metadata(); err == nil {
+			s.noteSharedIdentity(ctx, facts, meta.Timestamp)
+		}
 		s.refreshAgentHub(ctx)
 	})
 }

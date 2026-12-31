@@ -4,6 +4,60 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.44.0 — 2026-12-31
+
+Server 1.44.0 and agents 1.34.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- Playbooks no longer patch or run a command package outside an endpoint's maintenance window. A step waits for the
+  window and fails when its timeout ends first: give such a step a longer timeout, or run the playbook in the window.
+- A script that updates a playbook and leaves out `group_id` or `os` keeps the playbook's targets.
+- The server ends with an error when the message broker closes its connection for good. The compose file starts it again;
+  a server that you run by hand needs something that does.
+
+### Security
+- **Playbook steps follow maintenance windows, patch lists and block lists.** A patch step ignored all three and a step
+  with a plain command package the windows, so somebody who may run playbooks could do what otherwise takes the right to
+  override windows. A patch step is skipped when the lists block everything, and fails while another patch job is open on
+  the endpoint. Update the server.
+
+### Added
+- **A warning when two machines use one agent identity,** for example after a disk was copied with the agent on it.
+
+### Changed
+- **Updating a playbook through the API without `group_id` or `os` keeps its targets.** It widened the playbook to every
+  endpoint. Send `"group_id": ""` to mean every endpoint.
+- **Names of new computer groups have at most 100 characters.** Longer existing names keep working and no longer stretch
+  Home and Dashboards.
+- **Discover, computer groups, the software inventory and starting large deployments and patch runs are much faster on
+  large fleets.** Within one run, who is in a group can be up to 30 seconds old.
+- **An acknowledged indicator finding opens and alerts again** when the process starts again, the file is created or
+  written again, or something comes back after it was gone for a day.
+- **The server stops with an error when its connection to the message broker is closed for good,** so that Docker starts
+  it again. It ran on without hearing from any endpoint. A server that you run by hand needs something to restart it.
+
+### Fixed
+- **Alerts that wait for an integration are kept when the server is stopped,** and delivered after the next start.
+- **An alert that cannot be listed in the console still reaches integrations and playbooks.**
+- **YARA findings are not lost when the database fails while they are saved.**
+- **An agent whose broker connection is closed for good starts again by itself** and carries on with evidence uploads.
+  Needs agent 1.34.0.
+- **Evidence with a very long list of files or memory regions arrives.** The upload failed after an hour of tries. Needs
+  agent 1.34.0.
+- **Evidence that the server already stored is not sent again.**
+- **`cd $HOME`, `cd /opt/app*` and `cd My\ Files` work in Direct Connect.** Needs agent 1.34.0.
+- **Long evidence file names that are not in English no longer end in a broken character.** Needs agent 1.34.0 for the
+  part on the endpoint.
+- **A software schedule whose target lists hold only blank IDs is refused.** It was saved for every endpoint.
+- **A playbook that a schedule, event or webhook starts cannot be given a quarantine step in the console,** as the API
+  already refused.
+- **A playbook's package step waits as long as the package's command may run,** instead of failing after 20 minutes.
+- **No warranty warnings for retired endpoints.**
+- **The AI assistant says so when its provider gives no answer or withholds one,** and a kept conversation with a blank
+  answer can be continued.
+- **The API answers 400 for an unreadable time in the audit log's `since`,** and AI clients (MCP) get a refusal for a NUL
+  character in an argument. Both were a server error.
+
 ## 1.43.0 — 2026-12-31
 
 Server 1.43.0 and agents 1.33.0. Update the server first; older agents keep working. The table `agent_watch_baseline`

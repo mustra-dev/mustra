@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mustra-dev/mustra/internal/server/auth"
@@ -132,14 +133,36 @@ func (s *Server) mcpRunTool(ctx context.Context, name string, args json.RawMessa
 }
 
 // mcpDecode reads a tool's arguments into v, refusing fields the schema
-// does not have. No arguments at all leaves v's defaults.
+// does not have. No arguments at all leaves v's defaults. A NUL is refused
+// here: nothing is named with one, and Postgres would fail on it.
 func mcpDecode(raw json.RawMessage, v any) bool {
 	if len(raw) == 0 || string(raw) == "null" {
 		return true
 	}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
-	return dec.Decode(v) == nil
+	if dec.Decode(v) != nil {
+		return false
+	}
+	var all any
+	return json.Unmarshal(raw, &all) == nil && !jsonHasNUL(all)
+}
+
+// jsonHasNUL reports whether a decoded JSON value holds a NUL character.
+func jsonHasNUL(v any) bool {
+	switch t := v.(type) {
+	case string:
+		return strings.ContainsRune(t, 0)
+	case []any:
+		return slices.ContainsFunc(t, jsonHasNUL)
+	case map[string]any:
+		for k, e := range t {
+			if strings.ContainsRune(k, 0) || jsonHasNUL(e) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // mcpSchemaError is the answer to arguments that do not match a schema.

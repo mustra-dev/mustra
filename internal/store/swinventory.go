@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -160,32 +161,95 @@ ON CONFLICT (agent_id, product_key) DO UPDATE SET
 // its licences, all the same.
 const presenceKeptOffline = 30 * 24 * time.Hour
 
-// ListPresence returns every product currently present on every endpoint,
-// apart from those retired by hand or quiet for longer than that.
-func (s *Store) ListPresence(ctx context.Context, staleAfter time.Duration) ([]PresenceRow, error) {
+// EachPresence calls use for every product currently present on every
+// endpoint, by product and then by hostname, apart from those retired by
+// hand or quiet for longer than that.
+//
+// A large fleet has over a million of them, so what belongs to the endpoint
+// is read once for each and the rows are put in the order of its hostname
+// here: joined and sorted by the database, and all held at once, they took
+// three times as long.
+func (s *Store) EachPresence(ctx context.Context, staleAfter time.Duration, use func(PresenceRow)) error {
 	rows, err := s.pool.Query(ctx, `
-SELECT p.agent_id, a.hostname, a.os, coalesce(a.last_heartbeat > now() - $1::interval, false),
-       p.product_key, p.name, p.vendor, p.version, p.executable, p.install_date, p.last_used_reported, p.first_seen
-FROM software_presence p JOIN agents a ON a.agent_id = p.agent_id
-WHERE p.removed_at IS NULL AND (a.managed OR (a.retired_reason = 'offline' AND a.retired_at > now() - $2::interval))
-ORDER BY p.product_key, a.hostname`, staleAfter, presenceKeptOffline)
+SELECT a.agent_id, a.hostname, a.os, coalesce(a.last_heartbeat > now() - $1::interval, false)
+FROM agents a
+WHERE a.managed OR (a.retired_reason = 'offline' AND a.retired_at > now() - $2::interval)
+ORDER BY a.hostname, a.agent_id`, staleAfter, presenceKeptOffline)
 	if err != nil {
-		return nil, fmt.Errorf("list software presence: %w", err)
+		return fmt.Errorf("list software presence: %w", err)
 	}
 	defer rows.Close()
-	var out []PresenceRow
+	type endpoint struct {
+		PresenceRow
+		place int // by hostname
+	}
+	endpoints := map[string]endpoint{}
 	for rows.Next() {
-		var r PresenceRow
-		var used *time.Time
-		if err := rows.Scan(&r.AgentID, &r.Hostname, &r.OS, &r.Online, &r.ProductKey, &r.Name, &r.Vendor, &r.Version, &r.Executable, &r.InstallDate, &used, &r.FirstSeen); err != nil {
-			return nil, fmt.Errorf("scan software presence: %w", err)
+		e := endpoint{place: len(endpoints)}
+		if err := rows.Scan(&e.AgentID, &e.Hostname, &e.OS, &e.Online); err != nil {
+			return fmt.Errorf("scan software presence: %w", err)
 		}
+		endpoints[e.AgentID] = e
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("list software presence: %w", err)
+	}
+
+	rows, err = s.pool.Query(ctx, `
+SELECT agent_id, product_key, name, vendor, version, executable, install_date, last_used_reported, first_seen
+FROM software_presence WHERE removed_at IS NULL ORDER BY product_key`)
+	if err != nil {
+		return fmt.Errorf("list software presence: %w", err)
+	}
+	defer rows.Close()
+	var product []PresenceRow
+	var places []int
+	// flush hands on one product's rows, by hostname.
+	flush := func() {
+		order := make([]int, len(product))
+		for i := range order {
+			order[i] = i
+		}
+		slices.SortFunc(order, func(a, b int) int { return cmp.Compare(places[a], places[b]) })
+		for _, i := range order {
+			use(product[i])
+		}
+		product, places = product[:0], places[:0]
+	}
+	var agent, key, name, vendor, version, exe, date repeatedText
+	for rows.Next() {
+		var used *time.Time
+		var first time.Time
+		if err := rows.Scan(&agent, &key, &name, &vendor, &version, &exe, &date, &used, &first); err != nil {
+			return fmt.Errorf("scan software presence: %w", err)
+		}
+		e, ok := endpoints[string(agent)]
+		if !ok {
+			continue // retired, or enrolled since the endpoints were read
+		}
+		r := e.PresenceRow
+		r.ProductKey, r.Name, r.Vendor, r.Version, r.Executable, r.InstallDate, r.FirstSeen = string(key), string(name), string(vendor), string(version), string(exe), string(date), first
 		if used != nil {
 			r.LastUsedReported = *used
 		}
-		out = append(out, r)
+		if len(product) > 0 && product[0].ProductKey != r.ProductKey {
+			flush()
+		}
+		product, places = append(product, r), append(places, e.place)
 	}
-	return out, rows.Err()
+	flush()
+	return rows.Err()
+}
+
+// repeatedText scans text into a new string only when it differs from the
+// row before, which in an ordered list of a million it mostly does not.
+type repeatedText string
+
+func (t *repeatedText) ScanBytes(b []byte) error {
+	if string(b) != string(*t) {
+		*t = repeatedText(b)
+	}
+	return nil
 }
 
 // RollupUsageDays recomputes the per-day launch counts for every day from

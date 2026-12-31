@@ -88,6 +88,18 @@ func ConnectWithCreds(url, name string, creds Creds, logger *slog.Logger, extra 
 	return nats.Connect(url, opts...)
 }
 
+// OnClosed calls f when the connection is closed for good, by Close or because
+// the client gave up on it: it reconnects after a lost connection, but not
+// after an error from the broker that it does not know or holds to be final.
+// Nothing arrives on the connection after that.
+func OnClosed(logger *slog.Logger, f func(error)) nats.Option {
+	return nats.ClosedHandler(func(nc *nats.Conn) {
+		err := nc.LastError()
+		logger.Warn("nats connection closed", "error", err)
+		f(err)
+	})
+}
+
 // FleetReconnectBackoff replaces the fixed reconnect wait for a connection
 // that a whole fleet holds at once — an agent's.
 //

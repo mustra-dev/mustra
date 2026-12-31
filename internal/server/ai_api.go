@@ -575,8 +575,9 @@ type aiChatResponse struct {
 	ToolCalls  []aiToolCallView `json:"tool_calls"`
 	Connection string           `json:"connection"`
 	// Stopped says why the answer is incomplete, when it is: the step
-	// limit, the time limit, the length limit, or a provider that failed
-	// after a request for approval had been filed.
+	// limit, the time limit, the length limit, an empty answer, an answer
+	// the provider withheld, or a provider that failed after a request for
+	// approval had been filed.
 	Stopped string `json:"stopped,omitempty"`
 	// Usage is the tokens the provider counted for this answer, over all
 	// the calls it took. Absent when the provider does not say.
@@ -621,6 +622,11 @@ func (s *Server) handleAIChat(w http.ResponseWriter, r *http.Request) {
 		if m.Role == "assistant" {
 			// A long answer of the model's own must not end the conversation.
 			m.Content = clip(m.Content, aiMaxMessageBytes)
+			// Conversations kept by older versions hold blank answers, and
+			// a provider refuses a conversation with a blank turn in it.
+			if strings.TrimSpace(m.Content) == "" {
+				m.Content = "(no answer)"
+			}
 		} else if len(m.Content) > aiMaxMessageBytes {
 			http.Error(w, fmt.Sprintf("a message is longer than %d bytes", aiMaxMessageBytes), http.StatusBadRequest)
 			return
@@ -809,12 +815,28 @@ func aiConverse(ctx context.Context, client *aiClient, system string, msgs []aiM
 			out.Stopped = fmt.Sprintf("the answer reached the length limit: %d tokens for this connection, or the model's own limit if that is lower", client.tokens())
 			return out, nil
 		}
+		blank := strings.TrimSpace(reply.Text) == ""
+		if reply.Withheld {
+			// Nor does a tool call run that the provider took back.
+			out.Reply = reply.Text
+			if blank {
+				out.Reply = "The model or its provider withheld the answer to this question. Asking it differently may help."
+			}
+			out.Stopped = "the model or its provider's content filter withheld the answer"
+			return out, nil
+		}
 		if len(reply.ToolCalls) == 0 {
 			out.Reply = reply.Text
+			if blank {
+				// The history a page sends back must not hold an empty turn
+				// either: Anthropic refuses the next question for it.
+				out.Reply = "The model gave an empty answer. Asking again, or with another connection, may help."
+				out.Stopped = "the model gave an empty answer"
+			}
 			return out, nil
 		}
 		if step >= aiMaxSteps-1 {
-			out.Reply = reply.Text
+			out.Reply = firstNonEmpty(reply.Text, "I reached my step limit before I could answer. The tools I called are listed below.")
 			out.Stopped = fmt.Sprintf("the assistant reached its limit of %d steps", aiMaxSteps)
 			return out, nil
 		}

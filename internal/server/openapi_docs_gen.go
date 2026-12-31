@@ -671,7 +671,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"ConversationID": "ConversationID is the conversation the turn was kept in. Absent when it was not kept.",
 			"Reply":          "Reply is the model's answer, in Markdown. The page renders it with every character escaped and no HTML passed through.",
-			"Stopped":        "Stopped says why the answer is incomplete, when it is: the step limit, the time limit, the length limit, or a provider that failed after a request for approval had been filed.",
+			"Stopped":        "Stopped says why the answer is incomplete, when it is: the step limit, the time limit, the length limit, an empty answer, an answer the provider withheld, or a provider that failed after a request for approval had been filed.",
 			"Usage":          "Usage is the tokens the provider counted for this answer, over all the calls it took. Absent when the provider does not say.",
 		},
 	},
@@ -2854,6 +2854,8 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.playbookRequest": {
 		Fields: map[string]string{
+			"GroupID":     "OS and GroupID say which endpoints the playbook runs on; empty is every system and every endpoint. An update that leaves one out keeps what the playbook has.",
+			"OS":          "OS and GroupID say which endpoints the playbook runs on; empty is every system and every endpoint. An update that leaves one out keeps what the playbook has.",
 			"WakeMinutes": "WakeMinutes, 0 (off) to 60, makes each scheduled run wake the playbook's offline targets with Wake-on-LAN first and start that many minutes later. The wake is done with the management rights of whoever saved the playbook and needs endpoints.wake. Run now and triggers do not wake anything.",
 		},
 	},
@@ -4257,6 +4259,11 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.upgradeRingResponse": {
 		Doc: "upgradeRingResponse is what POST /api/clients/upgrade answers.",
+	},
+	"github.com/mustra-dev/mustra/internal/server.upsertGroupRequest": {
+		Fields: map[string]string{
+			"Name": "Name is at most 100 characters. A group that already has a longer one keeps it until it is renamed.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.upsertIOCRequest": {
 		Doc: "upsertIOCRequest is the body of POST /api/hunt/iocs and PUT /api/hunt/iocs/{id}. A PUT replaces the whole indicator: a field it leaves out takes its empty value, and enabled left out switches the indicator off. Send every field, as read from GET /api/hunt/iocs.",

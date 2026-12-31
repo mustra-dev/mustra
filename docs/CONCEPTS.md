@@ -1230,6 +1230,14 @@ Three details that decide whether it behaves sensibly at 3am:
 - **A package with no command for an endpoint's platform makes that step
   skipped, not failed**, so a mixed-platform playbook doesn't halt on its
   first step.
+- **A patch step is a patch job like any other.** The patch and block lists
+  covering the endpoint choose what it installs, and when they permit nothing
+  the step is skipped. Outside the endpoint's maintenance window the job waits
+  for it; when the step's timeout ends first the step fails and the job goes
+  on by itself. An endpoint that already has a patch job open fails the step.
+- **A package step waits for the maintenance window too.** When the step's
+  timeout ends first the step fails. A package that is a plain command is then
+  not run; the deployment of a published one goes on by itself.
 - **A step set to "carry on anyway" doesn't fail the endpoint.** It's a red
   cell in the grid, because the step really did fail — but the author has
   declared it survivable, and a run status that ignores that declaration
