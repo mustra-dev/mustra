@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,6 +48,7 @@ type uploadedCert struct {
 // certificate and key, or a base64 PFX with its password.
 func parseUpload(certText, keyText, pfxB64, pfxPassword string) (*uploadedCert, error) {
 	var u uploadedCert
+	var certs []*x509.Certificate
 	if strings.TrimSpace(pfxB64) != "" {
 		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pfxB64))
 		if err != nil {
@@ -56,31 +58,23 @@ func parseUpload(certText, keyText, pfxB64, pfxPassword string) (*uploadedCert, 
 		if err != nil {
 			return nil, fmt.Errorf("the PFX file could not be opened (is the password right?): %v", err)
 		}
-		u.Leaf, u.Chain, u.Key = leaf, chain, key
+		certs, u.Key = append([]*x509.Certificate{leaf}, chain...), key
 	} else {
-		certs, err := readCertificates(certText)
-		if err != nil {
+		var err error
+		if certs, err = readCertificates(certText); err != nil {
 			return nil, err
 		}
-		// The leaf is the one that is not a CA, else the first.
-		for i, c := range certs {
-			if !c.IsCA {
-				u.Leaf = c
-				certs = append(certs[:i:i], certs[i+1:]...)
-				break
-			}
-		}
-		if u.Leaf == nil {
-			u.Leaf, certs = certs[0], certs[1:]
-		}
-		u.Chain = certs
 		if u.Key, err = readPrivateKey(keyText); err != nil {
 			return nil, err
 		}
 	}
-	if err := keyMatches(u.Leaf, u.Key); err != nil {
-		return nil, err
+	// Which one is the server's own, the key says: exports differ in the
+	// order, and some start with the CA.
+	at := slices.IndexFunc(certs, func(c *x509.Certificate) bool { return keyMatches(c, u.Key) == nil })
+	if at < 0 {
+		return nil, keyMatches(certs[0], u.Key)
 	}
+	u.Leaf, u.Chain = certs[at], slices.Delete(slices.Clone(certs), at, at+1)
 	if time.Now().After(u.Leaf.NotAfter) {
 		return nil, fmt.Errorf("that certificate expired on %s", u.Leaf.NotAfter.UTC().Format("2006-01-02"))
 	}
@@ -138,7 +132,7 @@ func readPrivateKey(text string) (crypto.PrivateKey, error) {
 			if b == nil {
 				break
 			}
-			if strings.Contains(b.Type, "ENCRYPTED") {
+			if strings.Contains(b.Type, "ENCRYPTED") || strings.Contains(b.Headers["Proc-Type"], "ENCRYPTED") {
 				return nil, errors.New("the key file is password protected; remove the password (openssl pkey -in key.pem -out plain.pem) or upload a PFX")
 			}
 			if strings.Contains(b.Type, "PRIVATE KEY") {
