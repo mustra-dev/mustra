@@ -570,7 +570,8 @@ job's expiry still applies, so a window that never opens in time produces
 an expired job, not a silently dropped one. Patching is fire-and-forget, so
 a patch run skips a covered endpoint with the reason on its action and the
 next firing inside the window picks it up. Legacy command packages behave
-like patching. A window that crosses midnight belongs to the day it started
+like patching, and one chosen in Self Service outside the window is refused
+with the reason, because there is no job to hold. A window that crosses midnight belongs to the day it started
 on: "Friday 22:00 for four hours" is open at 01:00 Saturday whether or not
 Saturday is ticked.
 
@@ -620,7 +621,8 @@ server restart or upgrade picks it up where it was:
 
 A ring that misses its threshold, or a patch run that trips the health-check hold (see
 above), **halts** the rollout until somebody acts. **Resume** accepts the halted ring as it
-stands and starts the next; it does not re-run the ring. **Abort** ends the rollout; for
+stands and starts the next; it does not re-run the ring, unless the ring could not be
+started, so that no endpoint was sent anything: that one is started again. **Abort** ends the rollout; for
 patching it also cancels the current ring's jobs still waiting for a maintenance window.
 Each ring of a patch rollout is its own deployment, with the usual derived status.
 
@@ -939,7 +941,9 @@ run one; a request nobody decides in eight hours expires, because an
 approval of yesterday's fleet is not an approval of today's. Only Deploy,
 Patches and Playbooks can be gated — those are the operations mustra can
 park and resume exactly as asked, and gating one it could not replay would
-be a way to lose work quietly.
+be a way to lose work quietly. A playbook run is one operation: the
+Playbooks policies decide about it, and those for Deploy and Patches do not
+look at its package and patch steps.
 
 **Server-wide permissions.** Some settings reach past any one endpoint:
 which internal hosts the server may contact (`network.allowlists`), where
@@ -2832,7 +2836,8 @@ merges them by Entra device ID and matches them to endpoints (the Entra
 device ID the endpoint reports, then its hostname). Each endpoint shows its
 join type, compliance, Intune check-in and primary user, with Intune Sync and
 Restart, which are endpoint actions under the usual gate and audit. Without
-Intune the Entra half still works.
+Intune the Entra half still works. When a read of Intune fails, endpoints keep
+what the last good one said, and Settings → Integrations shows the error.
 
 
 ## Apple MDM — mustra as the Macs' own MDM

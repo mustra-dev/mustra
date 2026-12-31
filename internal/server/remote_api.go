@@ -92,9 +92,7 @@ func (s *Server) remoteConfig(ctx context.Context) (remoteConfig, error) {
 		Record:    settings[settingRemoteRecording] != "off",
 	}
 	if c.Provider == "guacamole" {
-		if c.GuacURL == "" {
-			c.GuacURL = remoteDefaultGuacamole
-		}
+		c.GuacURL = firstNonEmpty(c.GuacURL, remoteDefaultGuacamole)
 		if stored := settings[settingRemoteGuacKey]; stored != "" {
 			c.GuacKeySet = true
 			hexKey, err := s.openSetting(settingRemoteGuacKey, stored)
@@ -598,7 +596,9 @@ func (s *Server) guacamoleLogout(ctx context.Context, c remoteConfig, token stri
 // ended sessions. A session whose logout fails stays open and is retried
 // on the next sweep — unless it signed in with a temporary account:
 // removing the account signs it out on the endpoint, which ends the
-// desktop whatever Guacamole is doing, so that must not wait on it.
+// desktop whatever Guacamole is doing, so that must not wait on it — or
+// Guacamole is no longer the provider: this server then refuses new
+// tunnels to it, so cutting the open ones ends the desktop for good.
 func (s *Server) endRemoteSessions(ctx context.Context) {
 	defer s.removeJITAccounts(ctx)
 	due, err := s.store.RemoteSessionsToEnd(ctx, remoteIdleGrace)
@@ -614,22 +614,27 @@ func (s *Server) endRemoteSessions(ctx context.Context) {
 		s.logger.Warn("remote sessions: reading the configuration failed", "error", err)
 		return
 	}
+	gone := c.Provider != "guacamole"
+	if gone {
+		// Its address is kept, and it most likely still runs.
+		c.GuacURL = firstNonEmpty(c.GuacURL, remoteDefaultGuacamole)
+		if c.guacBaseURL, err = url.Parse(strings.TrimRight(c.GuacURL, "/")); err != nil {
+			s.logger.Warn("remote sessions: the Guacamole address cannot be read", "error", err)
+		}
+	}
 	for _, rs := range due {
 		if rs.GuacToken != "" {
-			if c.guacBaseURL == nil {
-				err = errors.New("Guacamole is no longer configured")
-			} else {
-				var token string
-				if token, err = s.openSetting(remoteSessionTokenAAD, rs.GuacToken); err == nil {
-					err = s.guacamoleLogout(ctx, c, token)
-				}
+			token, err := s.openSetting(remoteSessionTokenAAD, rs.GuacToken)
+			if err == nil && c.guacBaseURL != nil {
+				err = s.guacamoleLogout(ctx, c, token)
 			}
 			if err != nil {
 				s.logger.Warn("ending remote session failed", "session", rs.ID, "error", err)
-				if rs.JITUsername == "" {
+				if rs.JITUsername == "" && !gone {
 					continue
 				}
 			}
+			s.tunnels.cut(rs.ID)
 		}
 		if err := s.store.EndRemoteSession(ctx, rs.ID, rs.EndReason); err != nil {
 			s.logger.Warn("recording remote session end failed", "session", rs.ID, "error", err)
@@ -668,7 +673,10 @@ func (s *Server) handleGuacamoleProxy(w http.ResponseWriter, r *http.Request) {
 	// Guacamole frames its own pages (blank.html for file transfer and the
 	// clipboard); this server's DENY would block them. Same-origin only.
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-	done, answered := s.trackGuacamoleTunnel(r)
+	ctx, cut := context.WithCancel(r.Context())
+	defer cut()
+	r = r.WithContext(ctx)
+	done, answered := s.trackGuacamoleTunnel(r, cut)
 	defer done()
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
