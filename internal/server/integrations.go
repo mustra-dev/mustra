@@ -749,6 +749,11 @@ func (s *Server) handleSaveIntegration(w http.ResponseWriter, r *http.Request) {
 		}
 		in.Config["expiry_days"] = days
 	}
+	if old != nil && old.SecretSet && body.Secret == nil && integrationSendsSecret[in.Kind] &&
+		(in.Kind != old.Kind || !sameServer(old.Config["url"], in.Config["url"])) {
+		http.Error(w, "enter the secret again to use it with a different server", http.StatusBadRequest)
+		return
+	}
 	if len(in.Events) == 0 {
 		in.Events = []string{"alert"}
 	}

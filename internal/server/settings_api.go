@@ -573,6 +573,17 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if !s.updateMailSettings(w, r, req, u.Username) {
 		return
 	}
+	if req.FleetURL != nil && strings.TrimSpace(*req.FleetURL) != "" && req.FleetToken == nil {
+		stored, err := s.store.GetAllSettings(ctx)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if stored[settingFleetToken] != "" && !sameServer(stored[settingFleetURL], *req.FleetURL) {
+			http.Error(w, "enter the Fleet API token again to use it with a different server", http.StatusBadRequest)
+			return
+		}
+	}
 
 	if req.FleetURL != nil {
 		fleetURL := strings.TrimRight(strings.TrimSpace(*req.FleetURL), "/")
