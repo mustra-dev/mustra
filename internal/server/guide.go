@@ -343,7 +343,7 @@ func (s *Server) guideDirectory(ctx context.Context) ([]guideItem, error) {
 }
 
 func (s *Server) guideVulnerabilities(ctx context.Context) ([]guideItem, error) {
-	rows, err := s.store.ListAgentFindings(ctx)
+	rows, err := s.findings(ctx)
 	if err != nil {
 		return nil, err
 	}

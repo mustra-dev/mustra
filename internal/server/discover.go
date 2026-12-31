@@ -87,7 +87,42 @@ func (s *Server) discoverHosts(ctx context.Context) ([]discoveredHost, int, int,
 	out := mergeNeighborTables(rows, managedByIP, managedByAgent, func(row store.AgentSensorRow, err error) {
 		s.logger.Warn("neighbours snapshot not usable", "agent_id", row.AgentID, "error", err)
 	})
+	s.markOwnCards(ctx, out)
 	return out, len(rows), len(agents), nil
+}
+
+// markOwnCards marks the devices whose MAC address is that of a card an
+// endpoint reported. It goes before the address the device has: an endpoint
+// that left the network has none any more, or one that is now another's.
+func (s *Server) markOwnCards(ctx context.Context, hosts []discoveredHost) {
+	rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorNetwork))
+	if err != nil {
+		s.logger.Warn("could not read the endpoints' network cards", "error", err)
+		return
+	}
+	owner := map[string]store.AgentSensorRow{}
+	for _, row := range rows {
+		var cards []proto.NetworkInterfaceInfo
+		if json.Unmarshal(row.Data, &cards) != nil {
+			continue
+		}
+		for _, c := range cards {
+			mac := strings.ToLower(c.MAC)
+			// The adapters of some VPN and virtual machine programs have the
+			// same address everywhere, which tells nothing about whose it is.
+			if other, taken := owner[mac]; taken && other.AgentID != row.AgentID {
+				owner[mac] = store.AgentSensorRow{}
+				continue
+			}
+			owner[mac] = row
+		}
+	}
+	for i := range hosts {
+		h := &hosts[i]
+		if row := owner[strings.ToLower(h.MAC)]; h.MAC != "" && row.AgentID != "" {
+			h.Managed, h.AgentID, h.Hostname = true, row.AgentID, row.Hostname
+		}
+	}
 }
 
 // neighborTableStale is how much older than a device's latest sighting a
@@ -193,6 +228,7 @@ func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
 		out = append(out, h)
 	}
 	out = s.withSurveyDevices(r.Context(), out)
+	s.markOwnCards(r.Context(), out)
 	// Unmanaged first — that's the actionable half — then by how many
 	// endpoints have seen it, which is a decent proxy for how real it is.
 	sort.Slice(out, func(i, j int) bool {

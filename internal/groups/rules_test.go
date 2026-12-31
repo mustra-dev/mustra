@@ -319,7 +319,7 @@ func TestExpandGroups(t *testing.T) {
 func TestSBOMFieldsAreForQuestions(t *testing.T) {
 	plain := Rule{Field: "sbom.name", Op: OpContains, Value: "log4j"}
 	row := Rule{Field: "sbom._row", Op: "same_row", Value: `[{"field":"sbom.name","op":"equals","value":"log4j-core"},{"field":"sbom.version","op":"starts_with","value":"2.14"}]`}
-	for _, r := range []Rule{plain, row} {
+	for _, r := range []Rule{plain, row, {Field: GroupsField, Op: OpEquals, Value: "Servers"}} {
 		if err := r.ValidateQuestion(); err != nil {
 			t.Errorf("a question's %s: %v", r.Field, err)
 		}

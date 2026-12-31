@@ -138,7 +138,7 @@ func (s *Server) openShadow(w http.ResponseWriter, r *http.Request, body openRem
 		http.Error(w, fmt.Sprintf("nobody is signed in on %s as of its last report, and a shadow needs a signed-in session", target.Hostname), http.StatusConflict)
 		return
 	}
-	addr := remoteAddress(*target)
+	addr := s.remoteAddressOf(r.Context(), *target)
 	who := auth.CurrentUser(r.Context()).Username
 	cmd := shadowCommand(addr, pick.SessionID, body.Control)
 	s.audit(r.Context(), auditEvent{

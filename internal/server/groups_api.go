@@ -41,15 +41,16 @@ func sensorRows(data []byte) ([]map[string]any, error) {
 }
 
 // devicesForMatching builds the evaluation input for every agent: its
-// inventory row plus whatever sensor snapshots it has published.
-func (s *Server) devicesForMatching(ctx context.Context) ([]groups.Device, map[string]store.AgentRecord, error) {
+// inventory row plus the sensor snapshots that read names (groups.FieldsRead
+// of the rules to be matched). Most rules are about the inventory row, and
+// decoding every sensor of 5,000 endpoints takes the better part of a minute.
+func (s *Server) devicesForMatching(ctx context.Context, read map[string]map[string]bool) ([]groups.Device, map[string]store.AgentRecord, error) {
 	agents, err := s.store.ListAgents(ctx, s.staleAfter())
 	if err != nil {
 		return nil, nil, err
 	}
 
-	// One query per sensor kind rather than one per agent: four queries for
-	// the whole fleet instead of four hundred.
+	// One query per sensor kind rather than one per agent.
 	sensorsByAgent := map[string]map[string][]map[string]any{}
 	for _, kind := range []proto.SensorKind{
 		proto.SensorInstalledApps, proto.SensorServices, proto.SensorProcesses, proto.SensorPatches,
@@ -58,31 +59,44 @@ func (s *Server) devicesForMatching(ctx context.Context) ([]groups.Device, map[s
 		proto.SensorPerformance, proto.SensorLocalAdmins, proto.SensorSecurityPosture, proto.SensorContainers,
 		proto.SensorHotpatch, proto.SensorStability,
 	} {
+		keys := read[string(kind)]
+		if keys == nil {
+			continue
+		}
 		rows, err := s.store.ListSensorDataForSensor(ctx, string(kind))
 		if err != nil {
 			s.logger.Warn("loading sensor data for group matching failed", "sensor", kind, "error", err)
 			continue
 		}
-		for _, row := range rows {
-			items, err := sensorRows(row.Data)
-			if err != nil {
+		type decoded struct {
+			items []map[string]any
+			err   error
+		}
+		for i, d := range eachSnapshot(rows, func(row store.AgentSensorRow) (d decoded) {
+			d.items, d.err = sensorFieldRows(row.Data, keys)
+			return d
+		}) {
+			agentID := rows[i].AgentID
+			if d.err != nil {
 				// Log rather than skip in silence: a sensor that stops
 				// contributing without a word looks exactly like an endpoint
 				// that has nothing to report, and the two are very different.
 				s.logger.Warn("sensor snapshot not usable for matching",
-					"sensor", kind, "agent_id", row.AgentID, "error", err)
+					"sensor", kind, "agent_id", agentID, "error", d.err)
 				continue
 			}
-			if sensorsByAgent[row.AgentID] == nil {
-				sensorsByAgent[row.AgentID] = map[string][]map[string]any{}
+			if sensorsByAgent[agentID] == nil {
+				sensorsByAgent[agentID] = map[string][]map[string]any{}
 			}
-			sensorsByAgent[row.AgentID][string(kind)] = items
+			sensorsByAgent[agentID][string(kind)] = d.items
 		}
 	}
 
 	// The directory sensor is nested (users, each with groups); targeting
 	// sees one flat row per endpoint with list-valued fields instead.
-	if rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorDirectory)); err != nil {
+	if read[string(proto.SensorDirectory)] == nil {
+		// Nothing asks for it.
+	} else if rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorDirectory)); err != nil {
 		s.logger.Warn("loading directory data for group matching failed", "error", err)
 	} else {
 		for _, row := range rows {
@@ -117,10 +131,21 @@ func (s *Server) devicesForMatching(ctx context.Context) ([]groups.Device, map[s
 			Attributes: attrs[a.AgentID], Sensors: sensorsByAgent[a.AgentID],
 		})
 	}
-	if err := s.addCustomMatching(ctx, devices); err != nil {
+	if err := s.addCustomMatching(ctx, devices, read); err != nil {
 		return nil, nil, err
 	}
 	return devices, byID, nil
+}
+
+// fieldsReadByGroups is what the dynamic ones of a list of groups look at.
+func fieldsReadByGroups(list []store.ComputerGroup) map[string]map[string]bool {
+	var rules []groups.Rule
+	for _, g := range list {
+		if g.Kind != "static" {
+			rules = append(rules, g.Rules...)
+		}
+	}
+	return groups.FieldsRead(rules)
 }
 
 // resolveGroupMembers returns the agent IDs currently in a group.
@@ -128,7 +153,7 @@ func (s *Server) resolveGroupMembers(ctx context.Context, g store.ComputerGroup)
 	if g.Kind == "static" {
 		return g.MemberIDs, nil
 	}
-	devices, _, err := s.devicesForMatching(ctx)
+	devices, _, err := s.devicesForMatching(ctx, groups.FieldsRead(g.Rules))
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +211,7 @@ func (s *Server) handleListComputerGroups(w http.ResponseWriter, r *http.Request
 		return
 	}
 	// Evaluate once for the whole page rather than per group.
-	devices, byID, err := s.devicesForMatching(r.Context())
+	devices, byID, err := s.devicesForMatching(r.Context(), fieldsReadByGroups(all))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -248,7 +273,7 @@ func (s *Server) handleGetComputerGroupMembers(w http.ResponseWriter, r *http.Re
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	_, byID, err := s.devicesForMatching(r.Context())
+	_, byID, err := s.devicesForMatching(r.Context(), nil)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -441,7 +466,7 @@ func (s *Server) handlePreviewComputerGroup(w http.ResponseWriter, r *http.Reque
 		writeSensorFieldsError(w, err)
 		return
 	}
-	devices, byID, err := s.devicesForMatching(r.Context())
+	devices, byID, err := s.devicesForMatching(r.Context(), groups.FieldsRead(req.Rules))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

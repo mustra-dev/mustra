@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -147,5 +149,65 @@ func TestMCPPackagesDescribePublishedVersions(t *testing.T) {
 	}
 	if e := f.ask("request_package_deployment", `{"package":"`+pkg.ID+`","operation":"install","agent_ids":["`+f.agent+`"],"reason":"t"}`, &struct{}{}); !strings.Contains(e, "is disabled") {
 		t.Errorf("request for a disabled package: %q", e)
+	}
+}
+
+// The limit holds for the answer, not for each endpoint: a fleet with a few
+// dozen updates each does not fit a model.
+func TestMCPPendingUpdatesAreLimitedTogether(t *testing.T) {
+	f := newMCPFixture(t)
+	for range 55 {
+		if err := f.st.UpsertSensorData(f.ctx, f.linuxHost("debian", "12"), "patches", time.Now(), []byte(`[{"name":"a"},{"name":"b"},{"name":"c"}]`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, limit := range []int{4, 100} {
+		var out mcpPendingUpdates
+		if e := f.ask("list_pending_updates", fmt.Sprintf(`{"os":"linux","limit":%d}`, limit), &out); e != "" {
+			t.Fatal(e)
+		}
+		listed := 0
+		for _, e := range out.Endpoints {
+			listed += len(e.Updates)
+			if len(e.Updates) < e.Pending != e.Truncated {
+				t.Errorf("limit %d: %d of %d updates, truncated %v", limit, len(e.Updates), e.Pending, e.Truncated)
+			}
+		}
+		if listed != limit || len(out.Endpoints) > max(50, limit) || out.EndpointsTotal < 55 || out.TotalPending < 165 || !out.Truncated {
+			t.Errorf("limit %d: %d updates of %d endpoints listed, %d endpoints and %d updates in all, truncated %v",
+				limit, listed, len(out.Endpoints), out.EndpointsTotal, out.TotalPending, out.Truncated)
+		}
+	}
+}
+
+func TestMCPVulnerabilitiesWorstFirst(t *testing.T) {
+	f := newMCPFixture(t)
+	host := f.linuxHost("debian", "12")
+	id := func(n int) string { return fmt.Sprintf("CVE-2098-%d", 5000+n) }
+	var rows []store.AgentVulnerability
+	for i, severity := range []string{"low", "critical", "", "medium", "high"} {
+		rows = append(rows, store.AgentVulnerability{AgentID: host, PackageName: "p", PackageVersion: "1", VulnID: id(i), Severity: severity})
+	}
+	if err := f.st.ReplaceAgentVulnerabilities(f.ctx, host, rows); err != nil {
+		t.Fatal(err)
+	}
+	for args, want := range map[string]string{
+		``:                              "critical high medium low unknown",
+		`,"limit":2`:                    "critical high",
+		`,"severity":"unknown"`:         "unknown",
+		`,"severity":"high","limit":10`: "high",
+		`,"kev_only":true`:              "",
+	} {
+		var out mcpVulnerabilities
+		if e := f.ask("list_vulnerabilities", `{"agent_id":"`+host+`"`+args+`}`, &out); e != "" {
+			t.Fatal(e)
+		}
+		var got []string
+		for _, v := range out.Findings {
+			got = append(got, v.Severity)
+		}
+		if strings.Join(got, " ") != want || out.Truncated != (args == `,"limit":2`) || out.SeverityCounts["critical"] != 1 || len(out.Endpoints) != 1 {
+			t.Errorf("%s: %v, want %s; %+v", args, got, want, out)
+		}
 	}
 }

@@ -68,6 +68,16 @@ func (s *Server) scrubInternalErrors(next http.Handler) http.Handler {
 		if strings.Contains(detail, "(SQLSTATE 22021)") || strings.Contains(detail, "(SQLSTATE 22P05)") {
 			status, msg = http.StatusBadRequest, "the request contains characters that cannot be stored (a NUL byte or invalid UTF-8) (request id "+rid+")"
 		}
+		// So is a value the column has no room for: a number past 32 bits, a
+		// date that is none, or a name too long for its index.
+		switch {
+		case strings.Contains(detail, "(SQLSTATE 22003)"), strings.Contains(detail, "(SQLSTATE 22007)"), strings.Contains(detail, "(SQLSTATE 22008)"),
+			strings.Contains(detail, "unable to encode") && strings.Contains(detail, "is greater than maximum value"),
+			strings.Contains(detail, "unable to encode") && strings.Contains(detail, "is less than minimum value"):
+			status, msg = http.StatusBadRequest, "a number or date in the request is not valid or out of range (request id "+rid+")"
+		case strings.Contains(detail, "(SQLSTATE 54000)") && strings.Contains(detail, "index row"):
+			status, msg = http.StatusBadRequest, "a name or identifier in the request is too long (request id "+rid+")"
+		}
 		if s.logger != nil {
 			level := slog.LevelError
 			// A browser that navigated away cancels its requests; the

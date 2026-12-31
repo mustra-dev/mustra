@@ -247,7 +247,7 @@ func vulnDigestLine(id string, fs []vulnFinding, preposition string) string {
 // failure here costs an alert, never the scan: it is logged, and what was not
 // recorded is still new next time.
 func (s *Server) announceNewVulnerabilities(ctx context.Context) error {
-	rows, err := s.store.ListAgentFindings(ctx)
+	rows, err := s.findings(ctx)
 	if err != nil {
 		return err
 	}

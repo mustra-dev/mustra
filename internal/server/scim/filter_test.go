@@ -42,3 +42,24 @@ func FuzzParseEqFilter(f *testing.F) {
 		}
 	})
 }
+
+func TestParseMemberFilter(t *testing.T) {
+	for _, c := range []struct {
+		filter, group, member string
+		ok                    bool
+	}{
+		{`id eq "g1" and members eq "u1"`, "g1", "u1", true},
+		{` ID EQ "g\"1" AND members.value eq "u1" `, `g"1`, "u1", true},
+		{`id eq "" and members eq ""`, "", "", true},
+		{`id eq "g1" or members eq "u1"`, "", "", false},
+		{`id eq "g1" and members eq "u1" and members eq "u2"`, "", "", false},
+		{`id eq "g1"`, "", "", false},
+		{`id eq "g1" and members eq u1`, "", "", false},
+		{`id eq "g\" and members eq "u1"`, "", "", false},
+	} {
+		group, member, ok := parseMemberFilter(c.filter)
+		if ok != c.ok || ok && (group != c.group || member != c.member) {
+			t.Errorf("%s: got %q %q %v", c.filter, group, member, ok)
+		}
+	}
+}

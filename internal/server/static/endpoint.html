@@ -1627,14 +1627,14 @@ async function renderAnomalies(el) {
 async function renderRisk(el) {
   let data;
   try {
-    const resp = await fetch("/api/risk");
+    const resp = await fetch("/api/risk?agent_id=" + encodeURIComponent(agentId));
     if (!resp.ok) throw new Error(await resp.text());
     data = await resp.json();
   } catch (e) {
     el.innerHTML = `<div class="empty">couldn't load risk data: ${escapeHtml(e.message)}</div>`;
     return;
   }
-  const rows = (data.vulnerabilities || []).filter(v => v.agent_id === agentId);
+  const rows = data.vulnerabilities || [];
   const unmatched = (data.unmatched || []).find(u => u.agent_id === agentId);
   const caveat = unmatched ? `<p class="stale-note"><b>Not fully checked.</b> ${escapeHtml(unmatched.reason)}</p>` : "";
   if (rows.length === 0 && unmatched) {

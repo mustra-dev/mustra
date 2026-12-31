@@ -238,14 +238,12 @@ func (s *Server) sbomExportData(ctx context.Context, agents []store.AgentRecord,
 	}
 	vulnsByAgent := map[string][]store.AgentVulnRow{}
 	// Without the findings the document would say there are none.
-	vulns, err := s.store.ListAllAgentVulnerabilities(ctx)
+	vulns, err := s.store.ListSBOMFindings(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, v := range vulns {
-		if v.Source == vulnSourceSBOM && !v.Suppressed {
-			vulnsByAgent[v.AgentID] = append(vulnsByAgent[v.AgentID], v)
-		}
+		vulnsByAgent[v.AgentID] = append(vulnsByAgent[v.AgentID], v)
 	}
 	out := make([]sbomExportEndpoint, 0, len(agents))
 	for _, a := range agents {

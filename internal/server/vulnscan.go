@@ -218,16 +218,14 @@ func (s *Server) keptDebianVerdicts(ctx context.Context) map[keptVerdict]string 
 	if s.debsec.Len() > 0 {
 		return nil
 	}
-	rows, err := s.store.ListAllAgentVulnerabilities(ctx)
+	rows, err := s.store.ListSetAsideByDistribution(ctx)
 	if err != nil {
 		s.logger.Warn("reading the last scan's Debian verdicts failed", "error", err)
 		return nil
 	}
-	kept := map[keptVerdict]string{}
+	kept := make(map[keptVerdict]string, len(rows))
 	for _, r := range rows {
-		if r.Suppressed && r.Source == "" {
-			kept[keptVerdict{r.AgentID, r.PackageName, r.PackageVersion, r.VulnID}] = r.SuppressedReason
-		}
+		kept[keptVerdict{r.AgentID, r.PackageName, r.PackageVersion, r.VulnID}] = r.SuppressedReason
 	}
 	return kept
 }

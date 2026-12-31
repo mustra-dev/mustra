@@ -414,11 +414,22 @@ func (s *Server) mcpListVulnerabilities(ctx context.Context, raw json.RawMessage
 		}
 		only = a.AgentID
 	}
-	var risk riskSummaryResponse
-	if e := s.mcpGet(ctx, "/api/risk", nil, &risk); e != nil {
-		return s.mcpRouteFailure("list_vulnerabilities", e)
+	// Not through the route: on a large fleet its answer has hundreds of
+	// thousands of findings, of which this one keeps the worst few.
+	failed := func(err error) (any, *mcpError) {
+		s.logger.Error("mcp list_vulnerabilities failed", "error", err)
+		return nil, &mcpError{Code: mcpInternalError, Message: "could not read findings"}
 	}
-	out := mcpVulnerabilities{LastScanAt: risk.LastScanAt, SeverityCounts: risk.SeverityCounts, Suppressed: risk.Suppressed,
+	rows, suppressed, err := s.riskFindings(ctx, store.FindingFilter{AgentID: only})
+	if err != nil {
+		return failed(err)
+	}
+	intel := s.intelForRows(ctx, rows)
+	risk, err := s.riskSummary(ctx, rows, intel, true)
+	if err != nil {
+		return failed(err)
+	}
+	out := mcpVulnerabilities{LastScanAt: risk.LastScanAt, SeverityCounts: risk.SeverityCounts, Suppressed: suppressed,
 		Endpoints: []riskAgentSummary{}, Findings: []riskVulnRow{}, NotLookedUp: []unmatchedEndpoint{}}
 	for _, u := range risk.Unmatched {
 		if only != "" && u.AgentID != only {
@@ -428,43 +439,27 @@ func (s *Server) mcpListVulnerabilities(ctx context.Context, raw json.RawMessage
 			out.NotLookedUp = append(out.NotLookedUp, u)
 		}
 	}
-	if only != "" {
-		// The route counts the whole fleet's.
-		rows, err := s.store.ListAgentFindings(ctx)
-		if err != nil {
-			s.logger.Error("mcp list_vulnerabilities failed", "error", err)
-			return nil, &mcpError{Code: mcpInternalError, Message: "could not read findings"}
-		}
-		out.Suppressed = 0
-		for _, r := range rows {
-			if r.AgentID == only && r.Suppressed {
-				out.Suppressed++
-			}
-		}
-		out.SeverityCounts = map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0, "unknown": 0}
+	about := make(map[string]*riskVulnGroup, len(risk.Grouped))
+	for i := range risk.Grouped {
+		about[risk.Grouped[i].VulnID] = &risk.Grouped[i]
 	}
-	var findings []riskVulnRow
-	for _, v := range risk.Vulnerabilities {
-		if only != "" && v.AgentID != only {
+	var findings []int // positions in rows
+	for i, v := range rows {
+		if args.Severity != "" && cmp.Or(v.Severity, "unknown") != args.Severity || args.KEVOnly && !about[v.VulnID].KEV {
 			continue
 		}
-		if only != "" {
-			out.SeverityCounts[v.Severity]++
-		}
-		if args.Severity != "" && v.Severity != args.Severity || args.KEVOnly && !v.KEV {
-			continue
-		}
-		findings = append(findings, v)
+		findings = append(findings, i)
 	}
 	// Worst first: known exploited, then severity, then likelihood.
-	slices.SortStableFunc(findings, func(a, b riskVulnRow) int {
+	slices.SortStableFunc(findings, func(i, j int) int {
+		a, b := about[rows[i].VulnID], about[rows[j].VulnID]
 		if a.KEV != b.KEV {
 			if a.KEV {
 				return -1
 			}
 			return 1
 		}
-		if c := cmp.Compare(mcpSeverityRank[a.Severity], mcpSeverityRank[b.Severity]); c != 0 {
+		if c := cmp.Compare(mcpSeverityRank[cmp.Or(rows[i].Severity, "unknown")], mcpSeverityRank[cmp.Or(rows[j].Severity, "unknown")]); c != 0 {
 			return c
 		}
 		return cmp.Compare(b.EPSS, a.EPSS)
@@ -473,15 +468,14 @@ func (s *Server) mcpListVulnerabilities(ctx context.Context, raw json.RawMessage
 	if len(findings) > args.Limit {
 		findings, out.Truncated = findings[:args.Limit], true
 	}
-	out.Findings = append(out.Findings, findings...)
+	for _, i := range findings {
+		out.Findings = append(out.Findings, newRiskVulnRow(rows[i], intel))
+	}
 	agents := risk.Agents
 	slices.SortStableFunc(agents, func(a, b riskAgentSummary) int {
 		return cmp.Or(cmp.Compare(b.CriticalCount, a.CriticalCount), cmp.Compare(b.HighCount, a.HighCount), cmp.Compare(b.VulnCount, a.VulnCount))
 	})
 	for _, a := range agents {
-		if only != "" && a.AgentID != only {
-			continue
-		}
 		if len(out.Endpoints) == 50 {
 			out.Truncated = true
 			break

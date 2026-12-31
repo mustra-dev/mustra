@@ -94,7 +94,7 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/agents/{id}/actions":             {Resp: agentActionsResponse{}, Errors: []int{500}},
 	"POST /api/agents/{id}/apply-patches":      {Body: applyPatchesRequest{}, BodyOptional: true, Resp: applyPatchesResponse{}, Errors: []int{400, 403, 404, 409, 500, 502}},
 	"GET /api/agents/{id}/attributes":          {Resp: agentAttributesView{}, Errors: []int{500}},
-	"PUT /api/agents/{id}/attributes":          {Body: map[string]string{}, Resp: agentAttributesResponse{}, Errors: []int{400, 500}},
+	"PUT /api/agents/{id}/attributes":          {Body: map[string]string{}, Resp: agentAttributesResponse{}, Errors: []int{400, 404, 500}},
 	"POST /api/agents/{id}/intune/{action}":    {NoBody: true, Resp: intuneActionResponse{}, Errors: []int{400, 404, 409, 422, 500}},
 	"POST /api/agents/{id}/reimage":            {Body: reimageRequest{}, Resp: reimageResponse{}, Also: []int{202}, Errors: []int{400, 403, 404, 409, 500}},
 	"POST /api/agents/{id}/kill-process":       {Body: killProcessRequest{}, Resp: killProcessResponse{}, Errors: []int{400, 404, 500, 502, 504}},
@@ -113,7 +113,7 @@ var routeDocs = map[string]routeDoc{
 	"DELETE /api/agents/{id}/wake-password":   {Status: 204, Errors: []int{500}},
 	"GET /api/wake/settings":                  {Resp: wakeSettings{}, Errors: []int{500}},
 	"PUT /api/wake/settings":                  {Body: wakeSettings{}, Resp: wakeSettings{}, Errors: []int{400, 500}},
-	"POST /api/agents/{id}/managed":           {Body: setAgentManagedRequest{}, Resp: setAgentManagedResponse{}, Errors: []int{400, 500}},
+	"POST /api/agents/{id}/managed":           {Body: setAgentManagedRequest{}, Resp: setAgentManagedResponse{}, Errors: []int{400, 404, 500}},
 	"POST /api/agents/{id}/revoke-credential": {NoBody: true, Resp: revokeAgentCredentialResponse{}, Errors: []int{400, 404, 500}},
 	"POST /api/agents/{id}/sensor-interval":   {Body: setSensorIntervalRequest{}, Resp: proto.AgentCommandResult{}, Errors: []int{400, 500, 502, 503, 504}},
 	"GET /api/agents/{id}/sensor/{kind}":      {Resp: sensorDataResponse{}, Errors: []int{403, 404, 500}},
@@ -830,7 +830,11 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/reveal/templates":          {Resp: revealTemplatesResponse{}},
 
 	// risk
-	"GET /api/risk":                          {Resp: riskSummaryResponse{}, Errors: []int{500}},
+	"GET /api/risk": {Query: []queryParam{
+		{Name: "agent_id", Desc: "only this endpoint's findings"},
+		{Name: "vuln_id", Desc: "only this vulnerability's findings"},
+		{Name: "view", Enum: []string{"grouped"}, Desc: "grouped: one entry per vulnerability in grouped, and none in vulnerabilities, which on a large fleet is hundreds of megabytes"},
+	}, Resp: riskSummaryResponse{}, Errors: []int{400, 500}},
 	"POST /api/risk/criticality":             {Body: setCriticalityRequest{}, Resp: setCriticalityResponse{}, Errors: []int{400, 404, 500}},
 	"GET /api/risk/exploitability":           {Resp: exploitabilityResponse{}, Errors: []int{500}},
 	"POST /api/risk/intel/refresh":           {NoBody: true, Resp: exploitIntelFeeds{}},

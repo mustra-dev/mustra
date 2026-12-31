@@ -6606,7 +6606,8 @@ var respExamples = map[string]string{
 	// web-01 has a finding in CISA's Known Exploited catalogue (sudo)
 	// and one only EPSS scores (openssl); both lists show one or two
 	// entries of the fleet's. Ubuntu's OSV records name their CVE in
-	// the ID, so cve_ids is empty.
+	// the ID, so cve_ids is empty. grouped comes only with view=grouped,
+	// and vulnerabilities is then empty; both are shown for their shape.
 	"GET /api/risk": `{
 		"last_scan_at": "2026-10-20T06:00:12.384Z",
 		"severity_counts": {"critical": 3, "high": 11, "low": 19, "medium": 37, "unknown": 4},
@@ -6644,11 +6645,15 @@ var respExamples = map[string]string{
 			}
 		],
 		"agents": [
-			{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "os": "linux", "site": "dc-east", "vuln_count": 7, "critical_count": 1, "high_count": 2}
+			{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01", "os": "linux", "site": "dc-east", "vuln_count": 7, "critical_count": 1, "high_count": 2},
+			{"agent_id": "agt-c3e7a1f5b9d24e86a0c4d8b2f6e1a3c5", "hostname": "web-02", "os": "linux", "site": "dc-east", "vuln_count": 5, "critical_count": 1, "high_count": 1}
 		],
 		"suppressed": 212,
 		"unmatched": [
 			{"agent_id": "agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9", "hostname": "FIN-LT-0142", "reason": "Its installed programs are not matched: only the packages of Linux distributions are, and the libraries inside applications."}
+		],
+		"grouped": [
+			{"vuln_id": "UBUNTU-CVE-2025-32463", "severity": "critical", "summary": "sudo: local privilege escalation through the --chroot option", "cve_ids": [], "kev": true, "epss": 0.2731, "packages": [{"name": "sudo", "count": 2}], "endpoints": [0, 1]}
 		]
 	}`,
 	"POST /api/risk/criticality": `{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "level": "critical"}`,

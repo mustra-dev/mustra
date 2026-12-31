@@ -130,7 +130,7 @@ func customStatus(def store.CustomSensor, os string, row *store.AgentSensorRow, 
 	}
 	return res, "success"
 }
-func (s *Server) addCustomMatching(ctx context.Context, devices []groups.Device) error {
+func (s *Server) addCustomMatching(ctx context.Context, devices []groups.Device, read map[string]map[string]bool) error {
 	defs, err := s.store.ListCustomSensors(ctx)
 	if err != nil {
 		return err
@@ -140,6 +140,9 @@ func (s *Server) addCustomMatching(ctx context.Context, devices []groups.Device)
 		return err
 	}
 	for _, def := range defs {
+		if read[def.SensorKind()] == nil {
+			continue
+		}
 		history, err := s.store.ListCustomSuccess(ctx, def.SensorKind())
 		if err != nil {
 			return err

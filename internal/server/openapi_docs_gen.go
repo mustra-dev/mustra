@@ -2775,6 +2775,7 @@ var typeDocs = map[string]typeDoc{
 			"DrillFilterColumn": "The panel's own filter, so an ungrouped number links to the endpoints it counted rather than to all of them: \"Online now\" is 40 of 41.",
 			"DrillFilterValue":  "The panel's own filter, so an ungrouped number links to the endpoints it counted rather than to all of them: \"Online now\" is 40 of 41.",
 			"DrillGroupBy":      "The three below travel with the evaluated panel so the console can link a mark to the rows behind it — a slice labelled \"linux\" becomes a query for the endpoints that make it up. Without them the panel is a picture with nothing to click, which is what shipped first: the console had the drill-down and the data never carried what it needed.",
+			"DrillGroups":       "The names of the computer groups it was narrowed to, for the same: an endpoint counted is in one of each list.",
 			"DrillSeriesBy":     "The three below travel with the evaluated panel so the console can link a mark to the rows behind it — a slice labelled \"linux\" becomes a query for the endpoints that make it up. Without them the panel is a picture with nothing to click, which is what shipped first: the console had the drill-down and the data never carried what it needed.",
 			"DrillSource":       "The three below travel with the evaluated panel so the console can link a mark to the rows behind it — a slice labelled \"linux\" becomes a query for the endpoints that make it up. Without them the panel is a picture with nothing to click, which is what shipped first: the console had the drill-down and the data never carried what it needed.",
 		},
@@ -3303,9 +3304,17 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.riskSummaryResponse": {
 		Fields: map[string]string{
+			"Grouped":        "Grouped has one entry per vulnerability instead of the one per endpoint and package in vulnerabilities, which is then empty. Only with view=grouped.",
 			"SeverityCounts": "critical/high/medium/low/unknown",
 			"Suppressed":     "Suppressed says how many findings the distribution's own security team accounts for — surfaced rather than silently dropped, so the number is visible and the filtering is auditable rather than the list just mysteriously shrinking.",
 			"Unmatched":      "Unmatched are the endpoints whose own packages were not, or not all, looked up. Without findings they are not shown to be free of vulnerabilities.",
+		},
+	},
+	"github.com/mustra-dev/mustra/internal/server.riskVulnGroup": {
+		Doc: "riskVulnGroup is one vulnerability on the fleet.",
+		Fields: map[string]string{
+			"Endpoints": "Endpoints are the affected ones, as positions in agents.",
+			"Packages":  "Packages is on how many endpoints each affected package was found.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.riskVulnRow": {

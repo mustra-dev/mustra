@@ -1,11 +1,14 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/server/auth"
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // This file backs the Risk & Compliance page and the home dashboard's
@@ -60,43 +63,106 @@ type riskSummaryResponse struct {
 	// looked up. Without findings they are not shown to be free of
 	// vulnerabilities.
 	Unmatched []unmatchedEndpoint `json:"unmatched"`
+	// Grouped has one entry per vulnerability instead of the one per endpoint
+	// and package in vulnerabilities, which is then empty. Only with
+	// view=grouped.
+	Grouped []riskVulnGroup `json:"grouped,omitempty"`
+}
+
+// riskVulnGroup is one vulnerability on the fleet.
+type riskVulnGroup struct {
+	VulnID     string   `json:"vuln_id"`
+	Severity   string   `json:"severity"`
+	Summary    string   `json:"summary"`
+	CVEIDs     []string `json:"cve_ids"`
+	KEV        bool     `json:"kev,omitempty"`
+	Ransomware bool     `json:"ransomware,omitempty"`
+	EPSS       float64  `json:"epss,omitempty"`
+	Source     string   `json:"source,omitempty"`
+	Ecosystem  string   `json:"ecosystem,omitempty"`
+	// Packages is on how many endpoints each affected package was found.
+	Packages []riskPackageCount `json:"packages"`
+	// Endpoints are the affected ones, as positions in agents.
+	Endpoints []int `json:"endpoints"`
+}
+
+type riskPackageCount struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// findings is every open finding of the fleet. The pages that show them ask
+// several routes at once; those share one reading, begun after the request
+// so that nothing written before it is missing. The rows are shared and must
+// not be changed.
+func (s *Server) findings(ctx context.Context) ([]store.AgentVulnRow, error) {
+	return s.findingsView.get(ctx, "", 0, func(ctx context.Context) ([]store.AgentVulnRow, error) {
+		return s.store.ListAgentFindings(ctx, store.FindingFilter{})
+	})
 }
 
 func (s *Server) handleRiskSummary(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.store.ListAgentFindings(r.Context())
+	q := r.URL.Query()
+	filter := store.FindingFilter{AgentID: q.Get("agent_id"), VulnID: q.Get("vuln_id")}
+	grouped := q.Get("view") == "grouped"
+	if v := q.Get("view"); v != "" && !grouped {
+		http.Error(w, `view is "grouped" or left out`, http.StatusBadRequest)
+		return
+	}
+	rows, suppressed, err := s.riskFindings(r.Context(), filter)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	out, err := s.riskSummary(r.Context(), rows, s.intelForRows(r.Context(), rows), grouped)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	out.Suppressed = suppressed
+	writeJSONResponse(w, out)
+}
 
-	intel := s.intelForRows(r.Context(), rows)
+// riskFindings is the open findings and how many the distributions ruled out.
+// Those stay in the database for audit but never reach the page's counts:
+// showing several hundred CVEs a distribution has already fixed is how a
+// vulnerability list stops being read at all.
+func (s *Server) riskFindings(ctx context.Context, filter store.FindingFilter) (rows []store.AgentVulnRow, suppressed int, err error) {
+	var countErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { suppressed, countErr = s.store.CountSuppressedFindings(ctx, filter) })
+	if filter == (store.FindingFilter{}) {
+		rows, err = s.findings(ctx)
+	} else {
+		rows, err = s.store.ListAgentFindings(ctx, filter)
+	}
+	wg.Wait()
+	return rows, suppressed, cmp.Or(err, countErr)
+}
+
+// riskSummary is GET /api/risk's answer about rows, but for what was ruled out.
+func (s *Server) riskSummary(ctx context.Context, rows []store.AgentVulnRow, intel map[string]store.ExploitIntel, grouped bool) (out riskSummaryResponse, err error) {
 	severityCounts := map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0, "unknown": 0}
-	agentSummaries := map[string]*riskAgentSummary{}
-	var agentOrder []string
-	vulnRows := make([]riskVulnRow, 0, len(rows))
+	agents := []riskAgentSummary{}
+	agentAt := map[string]int{}
+	vulnRows := []riskVulnRow{}
+	var groups []riskVulnGroup
+	groupAt := map[string]int{}
 
-	suppressedCount := 0
 	for _, row := range rows {
-		// Suppressed findings stay in the database for audit but never
-		// reach the page's counts: showing several hundred CVEs a
-		// distribution has already fixed is how a vulnerability list stops
-		// being read at all.
-		if row.Suppressed {
-			suppressedCount++
-			continue
-		}
 		sev := row.Severity
 		if sev == "" {
 			sev = "unknown"
 		}
 		severityCounts[sev]++
 
-		as, ok := agentSummaries[row.AgentID]
+		at, ok := agentAt[row.AgentID]
 		if !ok {
-			as = &riskAgentSummary{AgentID: row.AgentID, Hostname: row.Hostname, OS: row.OS, Site: row.Site}
-			agentSummaries[row.AgentID] = as
-			agentOrder = append(agentOrder, row.AgentID)
+			at = len(agents)
+			agentAt[row.AgentID] = at
+			agents = append(agents, riskAgentSummary{AgentID: row.AgentID, Hostname: row.Hostname, OS: row.OS, Site: row.Site})
 		}
+		as := &agents[at]
 		as.VulnCount++
 		if sev == "critical" {
 			as.CriticalCount++
@@ -104,42 +170,72 @@ func (s *Server) handleRiskSummary(w http.ResponseWriter, r *http.Request) {
 			as.HighCount++
 		}
 
-		vulnRows = append(vulnRows, riskVulnRow{
-			AgentID: row.AgentID, Hostname: row.Hostname, OS: row.OS, Site: row.Site,
-			PackageName: row.PackageName, PackageVersion: row.PackageVersion,
-			VulnID: row.VulnID, Severity: sev, Summary: row.Summary, CVEIDs: nonNil(row.CVEIDs),
-			FixedVersion: row.FixedVersion,
-			CheckedAt:    row.CheckedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
-			Source:       row.Source, Ecosystem: row.Ecosystem,
-		})
-		if x, ok := vulnIntel(row, intel); ok {
-			last := &vulnRows[len(vulnRows)-1]
-			last.KEV, last.Ransomware, last.EPSS = x.KEV, x.Ransomware, x.EPSS
+		if grouped {
+			i, ok := groupAt[row.VulnID]
+			if !ok {
+				i = len(groups)
+				groupAt[row.VulnID] = i
+				g := riskVulnGroup{VulnID: row.VulnID, Severity: sev, Summary: row.Summary, CVEIDs: nonNil(row.CVEIDs)}
+				if x, ok := vulnIntel(row, intel); ok {
+					g.KEV, g.Ransomware, g.EPSS = x.KEV, x.Ransomware, x.EPSS
+				}
+				groups = append(groups, g)
+			}
+			groups[i].add(row, at)
+			continue
 		}
-	}
 
-	agents := make([]riskAgentSummary, 0, len(agentOrder))
-	for _, id := range agentOrder {
-		agents = append(agents, *agentSummaries[id])
+		vulnRows = append(vulnRows, newRiskVulnRow(row, intel))
 	}
 
 	var lastScan *string
-	if t, err := s.store.GetLastVulnScan(r.Context()); err == nil && t != nil {
+	if t, err := s.store.GetLastVulnScan(ctx); err == nil && t != nil {
 		f := t.UTC().Format("2006-01-02T15:04:05.000Z")
 		lastScan = &f
 	}
 
-	unmatched, err := s.unmatchedEndpoints(r.Context())
+	unmatched, err := s.unmatchedEndpoints(ctx)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return out, err
 	}
-
-	writeJSONResponse(w, riskSummaryResponse{
+	return riskSummaryResponse{
 		Unmatched:  unmatched,
 		LastScanAt: lastScan, SeverityCounts: severityCounts, Vulnerabilities: vulnRows,
-		Agents: agents, Suppressed: suppressedCount,
-	})
+		Agents: agents, Grouped: groups,
+	}, nil
+}
+
+func newRiskVulnRow(row store.AgentVulnRow, intel map[string]store.ExploitIntel) riskVulnRow {
+	out := riskVulnRow{
+		AgentID: row.AgentID, Hostname: row.Hostname, OS: row.OS, Site: row.Site,
+		PackageName: row.PackageName, PackageVersion: row.PackageVersion,
+		VulnID: row.VulnID, Severity: cmp.Or(row.Severity, "unknown"), Summary: row.Summary, CVEIDs: nonNil(row.CVEIDs),
+		FixedVersion: row.FixedVersion,
+		CheckedAt:    row.CheckedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
+		Source:       row.Source, Ecosystem: row.Ecosystem,
+	}
+	if x, ok := vulnIntel(row, intel); ok {
+		out.KEV, out.Ransomware, out.EPSS = x.KEV, x.Ransomware, x.EPSS
+	}
+	return out
+}
+
+// add counts one finding, on the endpoint at position at. The rows come one
+// endpoint after the other, so one that was counted already is the last.
+func (g *riskVulnGroup) add(row store.AgentVulnRow, at int) {
+	if row.Source != "" {
+		g.Source, g.Ecosystem = row.Source, row.Ecosystem
+	}
+	if n := len(g.Endpoints); n == 0 || g.Endpoints[n-1] != at {
+		g.Endpoints = append(g.Endpoints, at)
+	}
+	for i := range g.Packages {
+		if g.Packages[i].Name == row.PackageName {
+			g.Packages[i].Count++
+			return
+		}
+	}
+	g.Packages = append(g.Packages, riskPackageCount{Name: row.PackageName, Count: 1})
 }
 
 // riskScanNowResponse is what POST /api/risk/scan answers.

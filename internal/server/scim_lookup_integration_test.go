@@ -102,9 +102,40 @@ func TestSCIMFindsAndCreatesWhatWasAsked(t *testing.T) {
 			t.Errorf("%s: %d, %d results %v, want %q", c.filter, code, a.TotalResults, a.Resources, c.want)
 		}
 	}
-	for kind, filter := range map[string]string{"Users": `emails.value eq "x"`, "Groups": `id eq "x" and members eq "y"`} {
+	for kind, filter := range map[string]string{"Users": `emails.value eq "x"`, "Groups": `id eq "x" or members eq "y"`} {
 		if code, a := find(kind, filter); code != http.StatusBadRequest {
 			t.Errorf("%s: %d with %d results, want a refusal", filter, code, a.TotalResults)
+		}
+	}
+
+	// Entra ID asks whether one person is in one group.
+	if code, _ := call(http.MethodPatch, "/Groups/"+ids["alices"], `{"Operations":[{"op":"add","path":"members","value":[{"value":"`+ids["alice"]+`"}]}]}`); code != http.StatusOK {
+		t.Fatalf("add alice: %d", code)
+	}
+	if err := st.AddGroupMember(ctx, local.ID, ids["alice"]); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		group, user string
+		want        int
+	}{{ids["alices"], ids["alice"], 1}, {ids["alices"], ids["bob"], 0}, {ids["bobs"], ids["alice"], 0}, {"nothing", ids["alice"], 0}, {local.ID, ids["alice"], 0}} {
+		code, a := find("Groups", `id eq "`+c.group+`" and members eq "`+c.user+`"`)
+		if code != http.StatusOK || a.TotalResults != c.want || len(a.Resources) != c.want || c.want == 1 && a.Resources[0]["id"] != c.group {
+			t.Errorf("%s in %s: %d, %+v, want %d", c.user, c.group, code, a, c.want)
+		}
+	}
+
+	// What a client reads first to learn what there is.
+	for path, want := range map[string]string{"/Schemas": "urn:ietf:params:scim:schemas:core:2.0:User", "/ResourceTypes": "User"} {
+		code, a := call(http.MethodGet, path, "")
+		if code != http.StatusOK || a.TotalResults != 2 || len(a.Resources) != 2 || a.Resources[0]["id"] != want {
+			t.Errorf("%s: %d %+v", path, code, a)
+		}
+		if code, a := call(http.MethodGet, path+"/"+want, ""); code != http.StatusOK || a.ID != want {
+			t.Errorf("%s/%s: %d %+v", path, want, code, a)
+		}
+		if code, _ := call(http.MethodGet, path+"/other", ""); code != http.StatusNotFound {
+			t.Errorf("%s/other: %d", path, code)
 		}
 	}
 

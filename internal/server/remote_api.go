@@ -42,6 +42,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -126,26 +127,59 @@ func remoteProtocols(a store.AgentRecord) []string {
 	return nil
 }
 
-// remoteAddress picks the address to connect to: the first private IPv4
-// the endpoint reports, then any IPv4, then its hostname.
-func remoteAddress(a store.AgentRecord) string {
-	var fallback string
+// virtualAdapter matches the Windows and macOS adapters that lead to virtual
+// machines on the same computer; containerBridge has Linux's.
+var virtualAdapter = regexp.MustCompile(`(?i)^(vethernet|virtualbox|vmware|vmnet|vboxnet|bridge\d{3})`)
+
+// remoteAddress picks the address to connect to. A private IPv4 on the card
+// the endpoint reaches its router through is best. The bridge of a container
+// engine or a virtual machine program has a private address too, often listed
+// first, and nothing outside the endpoint can reach that one. Without any
+// IPv4 it is the hostname. cards may be empty.
+func remoteAddress(a store.AgentRecord, cards []proto.NetworkInterfaceInfo) string {
+	cardOf := map[string]proto.NetworkInterfaceInfo{}
+	for _, c := range cards {
+		for _, addr := range c.Addresses {
+			addr, _, _ = strings.Cut(addr, "/")
+			cardOf[addr] = c
+		}
+	}
+	best, bestRank := a.Hostname, -1
 	for _, raw := range a.IPs {
 		ip := net.ParseIP(raw)
 		if ip == nil || ip.To4() == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 			continue
 		}
-		if ip.IsPrivate() {
-			return raw
+		c, known := cardOf[raw]
+		routed := known && c.MAC != "" && len(c.Gateways) > 0
+		// A tunnel has no MAC address. A Hyper-V host has its own address on a
+		// virtual adapter, which then has the gateway.
+		inside := known && !routed && (c.MAC == "" || containerBridge.MatchString(c.Name) || virtualAdapter.MatchString(c.Name))
+		rank := 0
+		switch {
+		case ip.IsPrivate() && routed:
+			rank = 4
+		case ip.IsPrivate() && !inside:
+			rank = 3
+		case routed:
+			rank = 2
+		case ip.IsPrivate():
+			rank = 1
 		}
-		if fallback == "" {
-			fallback = raw
+		if rank > bestRank {
+			best, bestRank = raw, rank
 		}
 	}
-	if fallback != "" {
-		return fallback
+	return best
+}
+
+// remoteAddressOf is remoteAddress with the cards the endpoint reported.
+func (s *Server) remoteAddressOf(ctx context.Context, a store.AgentRecord) string {
+	var cards []proto.NetworkInterfaceInfo
+	if rec, err := s.store.GetSensorData(ctx, a.AgentID, string(proto.SensorNetwork)); err == nil && rec != nil {
+		_ = json.Unmarshal(rec.Data, &cards)
 	}
-	return a.Hostname
+	return remoteAddress(a, cards)
 }
 
 // remoteConfigResponse is what GET /api/remote/config answers: jit and
@@ -383,7 +417,7 @@ func (s *Server) handleOpenRemote(w http.ResponseWriter, r *http.Request) {
 	if !allowed {
 		return
 	}
-	addr, port := remoteAddress(*target), remotePorts[body.Protocol]
+	addr, port := s.remoteAddressOf(r.Context(), *target), remotePorts[body.Protocol]
 	who := auth.CurrentUser(r.Context()).Username
 	var openURL string
 	var sessionID, jitName string

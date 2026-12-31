@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -101,6 +102,9 @@ type panelData struct {
 	// it counted rather than to all of them: "Online now" is 40 of 41.
 	DrillFilterColumn string `json:"filter_column,omitempty"`
 	DrillFilterValue  string `json:"filter_value,omitempty"`
+	// The names of the computer groups it was narrowed to, for the same: an
+	// endpoint counted is in one of each list.
+	DrillGroups [][]string `json:"in_groups,omitempty"`
 }
 
 type seriesPoint struct {
@@ -238,6 +242,14 @@ func (s *Server) evaluatePanel(ctx context.Context, dashboardID string, p dashbo
 		if rows, err = s.rowsInGroups(ctx, rows, ids); err != nil {
 			d.Error = err.Error()
 			return d
+		}
+		if exportSource(p.Source) == sourceEndpoints {
+			names, err := s.groupNames(ctx, ids)
+			if err != nil {
+				d.Error = err.Error()
+				return d
+			}
+			d.DrillGroups = append(d.DrillGroups, names)
 		}
 	}
 	d.Count = len(rows)
@@ -385,6 +397,22 @@ func firstColumns(rows []map[string]any, n int) []string {
 		keys = keys[:n]
 	}
 	return keys
+}
+
+// groupNames names computer groups. A deleted one keeps its ID, which is no
+// group's name: it has no members to list either.
+func (s *Server) groupNames(ctx context.Context, ids []string) ([]string, error) {
+	all, err := s.store.ListComputerGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := slices.Clone(ids)
+	for i, id := range ids {
+		if at := slices.IndexFunc(all, func(g store.ComputerGroup) bool { return g.ID == id }); at >= 0 {
+			names[i] = all[at].Name
+		}
+	}
+	return names, nil
 }
 
 // rowsInGroups keeps rows whose agent_id is in any of the groups. Rows

@@ -48,13 +48,28 @@ func (s *Store) ReplaceAgentVulnerabilities(ctx context.Context, agentID string,
 	if _, err := tx.Exec(ctx, `DELETE FROM agent_vulnerabilities WHERE agent_id = $1`, agentID); err != nil {
 		return fmt.Errorf("clear agent vulnerabilities: %w", err)
 	}
-	for _, r := range rows {
+	// Whole columns at a time: a kernel alone has about a thousand findings,
+	// and a statement for each made a scan of a large fleet take most of its
+	// time in round trips.
+	for batch := range slices.Chunk(rows, 5000) {
+		n := len(batch)
+		names, versions, ids, severities := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+		suppressed, reasons := make([]bool, n), make([]string, n)
+		sources, ecosystems, fixed := make([]string, n), make([]string, n), make([]string, n)
+		for i, r := range batch {
+			names[i], versions[i], ids[i], severities[i] = r.PackageName, r.PackageVersion, r.VulnID, r.Severity
+			suppressed[i], reasons[i] = r.Suppressed, r.SuppressedReason
+			sources[i], ecosystems[i], fixed[i] = r.Source, r.Ecosystem, r.FixedVersion
+		}
 		const q = `
 INSERT INTO agent_vulnerabilities (agent_id, package_name, package_version, vuln_id, severity, suppressed, suppressed_reason, checked_at, source, ecosystem, fixed_version)
-VALUES ($1, $2, left($3, 256), $4, $5, $6, $7, now(), $8, $9, $10)
+SELECT $1, name, left(version, 256), vuln_id, severity, suppressed, reason, now(), source, ecosystem, fixed
+FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::bool[], $7::text[], $8::text[], $9::text[], $10::text[])
+	WITH ORDINALITY AS f(name, version, vuln_id, severity, suppressed, reason, source, ecosystem, fixed, n)
+ORDER BY n
 ON CONFLICT (agent_id, package_name, vuln_id, package_version, ecosystem) DO NOTHING`
-		if _, err := tx.Exec(ctx, q, agentID, r.PackageName, r.PackageVersion, r.VulnID, r.Severity, r.Suppressed, r.SuppressedReason, r.Source, r.Ecosystem, r.FixedVersion); err != nil {
-			return fmt.Errorf("insert agent vulnerability: %w", err)
+		if _, err := tx.Exec(ctx, q, agentID, names, versions, ids, severities, suppressed, reasons, sources, ecosystems, fixed); err != nil {
+			return fmt.Errorf("insert agent vulnerabilities: %w", err)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -88,15 +103,71 @@ type AgentVulnRow struct {
 	Ecosystem string
 }
 
-// ListAgentFindings is ListAllAgentVulnerabilities with one row for each
-// package an endpoint has a vulnerability in, however many vulnerable
-// versions of it are installed: what is counted, announced and reported.
-func (s *Store) ListAgentFindings(ctx context.Context) ([]AgentVulnRow, error) {
-	rows, err := s.ListAllAgentVulnerabilities(ctx)
+// FindingFilter narrows ListAgentFindings; the zero value asks for all.
+type FindingFilter struct {
+	AgentID string
+	VulnID  string
+}
+
+// ListAgentFindings is what counts, announcements and reports are made of:
+// one row for each package an endpoint has a vulnerability in, however many
+// vulnerable versions of it are installed. A finding the distribution ruled
+// out for every one of them is left out; those are the larger part (a Debian
+// or Ubuntu kernel has about a thousand) and CountSuppressedFindings counts
+// them where the database is.
+func (s *Store) ListAgentFindings(ctx context.Context, filter FindingFilter) ([]AgentVulnRow, error) {
+	rows, err := s.listAgentVulnerabilities(ctx, `NOT v.suppressed AND ($1 = '' OR v.agent_id = $1) AND ($2 = '' OR v.vuln_id = $2)`,
+		filter.AgentID, filter.VulnID)
 	if err != nil {
 		return nil, err
 	}
 	return mergeVersions(rows), nil
+}
+
+// CountSuppressedFindings is how many findings ListAgentFindings leaves out,
+// under the same filter.
+func (s *Store) CountSuppressedFindings(ctx context.Context, filter FindingFilter) (int, error) {
+	var n int
+	// Endpoint by endpoint: grouping the whole table sorts millions of rows.
+	err := s.pool.QueryRow(ctx, `
+SELECT coalesce(sum(n), 0) FROM agents a, LATERAL (
+  SELECT count(*) AS n FROM (
+    SELECT 1 FROM agent_vulnerabilities v WHERE v.agent_id = a.agent_id AND ($2 = '' OR v.vuln_id = $2)
+    GROUP BY v.package_name, v.vuln_id HAVING bool_and(v.suppressed)
+  ) ruled_out
+) per_endpoint WHERE $1 = '' OR a.agent_id = $1`, filter.AgentID, filter.VulnID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count suppressed findings: %w", err)
+	}
+	return n, nil
+}
+
+// VulnCounts is how many findings an endpoint has, and how many of them
+// are critical or high.
+type VulnCounts struct{ All, Severe int }
+
+// CountVulnsByAgent counts ListAgentFindings for each endpoint.
+func (s *Store) CountVulnsByAgent(ctx context.Context) (map[string]VulnCounts, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT agent_id, count(*), count(*) FILTER (WHERE severe) FROM (
+  SELECT agent_id, bool_or(severity IN ('critical', 'high')) AS severe
+  FROM agent_vulnerabilities WHERE NOT suppressed
+  GROUP BY agent_id, package_name, vuln_id
+) findings GROUP BY agent_id`)
+	if err != nil {
+		return nil, fmt.Errorf("count findings: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]VulnCounts{}
+	for rows.Next() {
+		var id string
+		var c VulnCounts
+		if err := rows.Scan(&id, &c.All, &c.Severe); err != nil {
+			return nil, fmt.Errorf("scan finding counts: %w", err)
+		}
+		out[id] = c
+	}
+	return out, rows.Err()
 }
 
 // mergeVersions joins the versions of one endpoint, package and
@@ -143,34 +214,104 @@ func mergeVersions(rows []AgentVulnRow) []AgentVulnRow {
 	return out
 }
 
-// ListAllAgentVulnerabilities returns every current vulnerability match
-// across the fleet, joined with agent and vuln-detail context: one row for
-// each vulnerable version. Counts read ListAgentFindings instead.
-func (s *Store) ListAllAgentVulnerabilities(ctx context.Context) ([]AgentVulnRow, error) {
-	const q = `
-SELECT v.agent_id, a.hostname, a.os, a.site, v.package_name, v.package_version, v.vuln_id, v.severity,
-       coalesce(d.summary, ''), coalesce(d.cve_ids, '{}'), coalesce(nullif(v.fixed_version, ''), d.fixed_versions ->> v.package_name, ''),
-       v.suppressed, v.suppressed_reason, v.checked_at, v.source, v.ecosystem
-FROM agent_vulnerabilities v
-JOIN agents a ON a.agent_id = v.agent_id
-LEFT JOIN vuln_details_cache d ON d.vuln_id = v.vuln_id
-ORDER BY a.hostname, v.severity, v.package_name, v.vuln_id, v.package_version`
-	rows, err := s.pool.Query(ctx, q)
+// ListSetAsideByDistribution is the findings on the endpoints' own packages
+// that need nothing doing, with why; the other fields are left empty.
+func (s *Store) ListSetAsideByDistribution(ctx context.Context) ([]AgentVulnerability, error) {
+	rows, err := s.pool.Query(ctx, `SELECT agent_id, package_name, package_version, vuln_id, suppressed_reason
+FROM agent_vulnerabilities WHERE suppressed AND source = ''`)
 	if err != nil {
-		return nil, fmt.Errorf("list all agent vulnerabilities: %w", err)
+		return nil, fmt.Errorf("list findings set aside: %w", err)
 	}
 	defer rows.Close()
-	var out []AgentVulnRow
+	var out []AgentVulnerability
 	for rows.Next() {
-		var r AgentVulnRow
-		if err := rows.Scan(&r.AgentID, &r.Hostname, &r.OS, &r.Site, &r.PackageName, &r.PackageVersion,
-			&r.VulnID, &r.Severity, &r.Summary, &r.CVEIDs, &r.FixedVersion,
-			&r.Suppressed, &r.SuppressedReason, &r.CheckedAt, &r.Source, &r.Ecosystem); err != nil {
-			return nil, fmt.Errorf("scan agent vuln row: %w", err)
+		r := AgentVulnerability{Suppressed: true}
+		if err := rows.Scan(&r.AgentID, &r.PackageName, &r.PackageVersion, &r.VulnID, &r.SuppressedReason); err != nil {
+			return nil, fmt.Errorf("scan finding set aside: %w", err)
 		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// ListAllAgentVulnerabilities returns every current vulnerability match
+// across the fleet, joined with agent and vuln-detail context: one row for
+// each vulnerable version. Counts read ListAgentFindings instead.
+func (s *Store) ListAllAgentVulnerabilities(ctx context.Context) ([]AgentVulnRow, error) {
+	return s.listAgentVulnerabilities(ctx, `true`)
+}
+
+// ListSBOMFindings returns the open findings on what the SBOM scan found
+// inside installed software, one row for each vulnerable version.
+func (s *Store) ListSBOMFindings(ctx context.Context) ([]AgentVulnRow, error) {
+	return s.listAgentVulnerabilities(ctx, `v.source = 'sbom' AND NOT v.suppressed`)
+}
+
+// listAgentVulnerabilities reads the matches that where, over the columns of
+// agent_vulnerabilities v, lets through.
+//
+// What is known about a vulnerability is read once and shared by its rows: the
+// same few thousand are found on every endpoint, and a copy of the text for
+// each took most of the time and memory.
+func (s *Store) listAgentVulnerabilities(ctx context.Context, where string, args ...any) ([]AgentVulnRow, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT v.agent_id, a.hostname, a.os, a.site, v.package_name, v.package_version, v.vuln_id, v.severity,
+       v.fixed_version, v.suppressed, v.suppressed_reason, v.checked_at, v.source, v.ecosystem
+FROM agent_vulnerabilities v
+JOIN agents a ON a.agent_id = v.agent_id
+WHERE `+where+`
+ORDER BY a.hostname, v.agent_id, v.severity, v.package_name, v.vuln_id, v.package_version`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list all agent vulnerabilities: %w", err)
+	}
+	defer rows.Close()
+	same := map[string]string{}
+	share := func(fields ...*string) {
+		for _, f := range fields {
+			if have, ok := same[*f]; ok {
+				*f = have
+			} else {
+				same[*f] = *f
+			}
+		}
+	}
+	var out []AgentVulnRow
+	seen := map[string]bool{}
+	var ids []string
+	for rows.Next() {
+		var r AgentVulnRow
+		if err := rows.Scan(&r.AgentID, &r.Hostname, &r.OS, &r.Site, &r.PackageName, &r.PackageVersion,
+			&r.VulnID, &r.Severity, &r.FixedVersion,
+			&r.Suppressed, &r.SuppressedReason, &r.CheckedAt, &r.Source, &r.Ecosystem); err != nil {
+			return nil, fmt.Errorf("scan agent vuln row: %w", err)
+		}
+		share(&r.AgentID, &r.Hostname, &r.OS, &r.Site, &r.PackageName, &r.PackageVersion,
+			&r.VulnID, &r.Severity, &r.FixedVersion, &r.SuppressedReason, &r.Source, &r.Ecosystem)
+		if !seen[r.VulnID] {
+			seen[r.VulnID] = true
+			ids = append(ids, r.VulnID)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list all agent vulnerabilities: %w", err)
+	}
+	details, err := s.GetCachedVulnDetails(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		r := &out[i]
+		d := details[r.VulnID]
+		r.Summary, r.CVEIDs = d.Summary, d.CVEIDs
+		if r.CVEIDs == nil {
+			r.CVEIDs = []string{}
+		}
+		if r.FixedVersion == "" {
+			r.FixedVersion = d.FixedVersions[r.PackageName]
+		}
+	}
+	return out, nil
 }
 
 // ListAgentIDsAffectedByVuln returns every agent currently carrying a given
