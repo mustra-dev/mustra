@@ -6,7 +6,7 @@ Find which endpoints hold card numbers, national ID numbers, private keys or clo
 ## Before you start
 
 - Everything here needs **Deploy software and run actions** (`deploy.manage`).
-- PDF files, patterns near each other, labels, quarantine and delete need agent 1.11.0. Searching by file hash, and rescans that read only what changed, need agent 1.15.0. An older agent says so under **Scans**, or reads every file as before. Quarantine, delete and restore of a file over 8 MB (up to 2 GB) need agent 1.30.0. A folder to search that is itself a link (`/etc` on a Mac, `/home` on FreeBSD) is searched from agent 1.35.0; before that it came back with nothing in it.
+- PDF files, patterns near each other, labels, quarantine and delete need agent 1.11.0. Searching by file hash, and rescans that read only what changed, need agent 1.15.0. An older agent says so under **Scans**, or reads every file as before. Quarantine, delete and restore of a file over 8 MB (up to 2 GB) need agent 1.30.0. Text saved as UTF-16, as Windows PowerShell and Notepad do, and a folder to search that is itself a link (`/etc` on a Mac, `/home` on FreeBSD) are searched from agent 1.35.0; before that such a folder came back with nothing in it.
 
 ## How it protects the data
 

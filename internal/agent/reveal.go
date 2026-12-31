@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/pdftext"
@@ -492,6 +494,7 @@ func revealRead(ctx context.Context, path, ext string, max int64, buf *[]byte) r
 		doc.text, partial, doc.final, err = revealPDFText(ctx, data, max)
 		doc.ok, doc.unreadable = err == nil, err != nil || partial
 	default:
+		data = revealUTF8(data)
 		if bytes.IndexByte(data[:min(len(data), 4096)], 0) >= 0 {
 			doc.ok, doc.binary = false, true
 			return doc
@@ -499,6 +502,26 @@ func revealRead(ctx context.Context, path, ext string, max int64, buf *[]byte) r
 		doc.text = string(data)
 	}
 	return doc
+}
+
+// revealUTF8 turns text that starts with the mark of UTF-16 into UTF-8. Windows
+// writes it: PowerShell 5 for every > and Out-File, and Notepad as "Unicode".
+// Every second byte of it is zero, so it would pass for a binary file.
+func revealUTF8(data []byte) []byte {
+	var order binary.ByteOrder
+	switch {
+	case bytes.HasPrefix(data, []byte{0xff, 0xfe}):
+		order = binary.LittleEndian
+	case bytes.HasPrefix(data, []byte{0xfe, 0xff}):
+		order = binary.BigEndian
+	default:
+		return data
+	}
+	units := make([]uint16, len(data)/2-1)
+	for i := range units {
+		units[i] = order.Uint16(data[2*i+2:])
+	}
+	return []byte(string(utf16.Decode(units)))
 }
 
 // revealHash is revealRead for a search that only compares hashes: nothing but
