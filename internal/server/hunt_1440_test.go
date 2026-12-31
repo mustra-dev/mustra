@@ -1,16 +1,27 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mustra-dev/mustra/internal/groups"
+	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -108,4 +119,210 @@ func TestGroupNameLength(t *testing.T) {
 			t.Errorf("%q named %.20q (%d characters): %d, want %d", c.id, c.name, utf8.RuneCountInString(c.name), got, c.want)
 		}
 	}
+}
+
+// discoverSQL is the query the list was made with before it was put
+// together in Go: slow on a large fleet, and the answer to compare with.
+const discoverSQL = `
+WITH apps AS (
+  SELECT sd.agent_id,
+         a.os                                    AS os,
+         app->>'name'                            AS name,
+         -- Agents report the publisher as "publisher" (Windows, macOS); "vendor"
+         -- was never sent, so every row came back without one.
+         coalesce(nullif(app->>'publisher', ''), app->>'vendor', '') AS vendor,
+         coalesce(app->>'version', '')           AS version
+  FROM agent_sensor_data sd
+  JOIN agents a ON a.agent_id = sd.agent_id
+  CROSS JOIN LATERAL jsonb_array_elements(sd.data) AS app
+  WHERE sd.sensor = 'installed_apps'
+    AND jsonb_typeof(sd.data) = 'array'
+    AND coalesce(app->>'name', '') <> ''
+)
+SELECT name,
+       (array_agg(vendor ORDER BY vendor DESC))[1]              AS vendor,
+       array_agg(DISTINCT version) FILTER (WHERE version <> '') AS versions,
+       count(DISTINCT agent_id)                                 AS device_count,
+       array_agg(DISTINCT os)                                   AS platforms,
+       count(*) OVER ()                                         AS total
+FROM apps
+GROUP BY name
+HAVING count(DISTINCT agent_id) >= $1
+ORDER BY count(DISTINCT agent_id) DESC, lower(name)
+`
+
+// The list of discovered software says what the query said, in its order.
+func TestDiscoveredSoftwareIsWhatTheQueryFound(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	ctx, rnd := context.Background(), rand.New(rand.NewPCG(1440, 1))
+	names := []string{"zip", "Zip", "éclair", "Eclair", "eclair", "_x", "x-1", "x 1", "7-Zip (x64)", "Ärger", "日本語", "a\"b", " lead", "İstanbul"}
+	texts := []string{"", "1.10", "1.9", "a", "B", "ä", "_", "1.0-1ubuntu2", "Zeta Ltd.", "zeta"}
+	for i, id := range f.ids {
+		var apps []map[string]any
+		for range 40 {
+			app := map[string]any{"name": names[rnd.IntN(len(names))], "version": texts[rnd.IntN(len(texts))]}
+			for _, key := range []string{"publisher", "vendor"} {
+				if rnd.IntN(3) > 0 {
+					app[key] = texts[rnd.IntN(len(texts))]
+				}
+			}
+			apps = append(apps, app)
+		}
+		apps = append(apps, map[string]any{"name": "", "version": "9"}, map[string]any{"version": "8"}, map[string]any{"name": nil}, nil)
+		raw, _ := json.Marshal(apps)
+		if i == 2 {
+			raw = []byte(`"not a list"`)
+		}
+		if err := f.st.UpsertSensorData(ctx, id, string(proto.SensorInstalledApps), time.Now(), raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn, err := pgx.Connect(ctx, os.Getenv("MUSTRA_TEST_DEPLOY_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	s := f.server()
+	for least := 1; least <= 3; least++ {
+		rows, err := conn.Query(ctx, discoverSQL, least)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, total := []store.DiscoveredSoftware{}, 0
+		for rows.Next() {
+			var d store.DiscoveredSoftware
+			if err := rows.Scan(&d.Name, &d.Vendor, &d.Versions, &d.DeviceCount, &d.Platforms, &total); err != nil {
+				t.Fatal(err)
+			}
+			if d.Versions == nil {
+				d.Versions = []string{}
+			}
+			want = append(want, d)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		got, n, err := s.discoverInstalledSoftware(ctx, least)
+		if err != nil || n != total || len(got) != len(want) {
+			t.Fatalf("on %d endpoints: %d of %d, want %d of %d (%v)", least, len(got), n, len(want), total, err)
+		}
+		// Names equal but for their case have no order among themselves.
+		order := func(a, b store.DiscoveredSoftware) int {
+			return cmp.Or(cmp.Compare(b.DeviceCount, a.DeviceCount), cmp.Compare(a.Name, b.Name))
+		}
+		for i := range want {
+			if !strings.EqualFold(got[i].Name, want[i].Name) || got[i].DeviceCount != want[i].DeviceCount {
+				t.Errorf("place %d: %q, want %q", i, got[i].Name, want[i].Name)
+			}
+		}
+		slices.SortFunc(got, order)
+		slices.SortFunc(want, order)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("on %d endpoints:\n got %+v\nwant %+v", least, got, want)
+		}
+	}
+}
+
+// The applications kept in memory are never behind the database: a rule
+// answers from the snapshot stored last, even one carrying the same time.
+func TestGroupsFollowTheLatestApplications(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	s, ctx, at := f.server(), context.Background(), time.Now().UTC().Truncate(time.Second)
+	app := idgen.New("app-")
+	group := func(rules ...groups.Rule) store.ComputerGroup {
+		return store.ComputerGroup{ID: "cgrp-x", Kind: "dynamic", MatchMode: "all", Rules: rules}
+	}
+	named := group(groups.Rule{Field: "installed_apps.name", Op: groups.OpEquals, Value: app})
+	members := func(step string, g store.ComputerGroup, want ...string) {
+		t.Helper()
+		got, err := s.resolveGroupMembers(ctx, g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = slices.DeleteFunc(got, func(id string) bool { return !slices.Contains(f.ids, id) })
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", step, got, want)
+		}
+	}
+	members("nobody reported", named)
+	putSnapshot(t, f.st, f.ids[0], proto.SensorInstalledApps, at, []proto.InstalledApp{{Name: app, Version: "1", Source: "dpkg"}})
+	putSnapshot(t, f.st, f.ids[1], proto.SensorInstalledApps, at, []proto.InstalledApp{{Name: app, Version: "1", Source: "rpm"}})
+	members("two report it", named, f.ids[0], f.ids[1])
+	// Fields that are not kept are read, for the same rows.
+	members("by source", group(groups.Rule{Field: "installed_apps.name", Op: groups.OpEquals, Value: app},
+		groups.Rule{Field: "installed_apps.source", Op: groups.OpEquals, Value: "rpm"}), f.ids[1])
+	members("without it", group(groups.Rule{Field: "installed_apps.name", Op: groups.OpNotEquals, Value: app}))
+	putSnapshot(t, f.st, f.ids[0], proto.SensorInstalledApps, at, []proto.InstalledApp{{Name: "other", Version: "1"}})
+	members("one removed it", named, f.ids[1])
+	members("without it now", group(groups.Rule{Field: "installed_apps.name", Op: groups.OpNotEquals, Value: app}), f.ids[0])
+	if err := f.st.DeleteAgent(ctx, f.ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	members("the other is gone", named)
+}
+
+// presenceSQL is the query the software inventory was read with before.
+const presenceSQL = `
+SELECT p.agent_id, a.hostname, a.os, coalesce(a.last_heartbeat > now() - $1::interval, false),
+       p.product_key, p.name, p.vendor, p.version, p.executable, p.install_date, coalesce(p.last_used_reported, '0001-01-01Z'), p.first_seen
+FROM software_presence p JOIN agents a ON a.agent_id = p.agent_id
+WHERE p.removed_at IS NULL AND (a.managed OR (a.retired_reason = 'offline' AND a.retired_at > now() - interval '30 days'))
+ORDER BY p.product_key, a.hostname, a.agent_id`
+
+func TestPresenceIsWhatTheQueryFound(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	ctx, now := context.Background(), time.Now().UTC().Truncate(time.Second)
+	for i, id := range f.ids {
+		rows := []store.PresenceRow{
+			{ProductKey: "firefox", Name: []string{"firefox", "Mozilla Firefox", "firefox"}[i], Vendor: "Mozilla", Version: fmt.Sprint(120 + i%2), Executable: "firefox"},
+			{ProductKey: "Zip", Name: "Zip"}, {ProductKey: "zip", Name: "zip", InstallDate: "2026-01-02", LastUsedReported: now},
+			{ProductKey: "éditeur", Name: "Éditeur"},
+		}
+		if err := f.st.UpsertPresence(ctx, id, now, rows[:len(rows)-i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.exec(`UPDATE agents SET managed = false, retired_at = now(), retired_reason = 'offline' WHERE agent_id = $1`, f.ids[1])
+	conn, err := pgx.Connect(ctx, os.Getenv("MUSTRA_TEST_DEPLOY_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	check := func(least int) {
+		t.Helper()
+		rows, err := conn.Query(ctx, presenceSQL, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want, got []store.PresenceRow
+		for rows.Next() {
+			var r store.PresenceRow
+			if err := rows.Scan(&r.AgentID, &r.Hostname, &r.OS, &r.Online, &r.ProductKey, &r.Name, &r.Vendor, &r.Version, &r.Executable, &r.InstallDate, &r.LastUsedReported, &r.FirstSeen); err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, r)
+		}
+		if err := f.st.EachPresence(ctx, time.Hour, func(r store.PresenceRow) { got = append(got, r) }); err != nil {
+			t.Fatal(err)
+		}
+		if len(want) < least || len(got) != len(want) {
+			t.Fatalf("%d rows, want %d", len(got), len(want))
+		}
+		for i := range want {
+			g, w := got[i], want[i]
+			if !g.FirstSeen.Equal(w.FirstSeen) || !g.LastUsedReported.Equal(w.LastUsedReported) {
+				t.Errorf("row %d times: %v %v, want %v %v", i, g.FirstSeen, g.LastUsedReported, w.FirstSeen, w.LastUsedReported)
+			}
+			g.FirstSeen, g.LastUsedReported, w.FirstSeen, w.LastUsedReported = time.Time{}, time.Time{}, time.Time{}, time.Time{}
+			if g != w {
+				t.Errorf("row %d: %+v, want %+v", i, g, w)
+			}
+		}
+	}
+	check(9)
+	// Retired by hand, its software no longer counts.
+	f.exec(`UPDATE agents SET retired_reason = 'manual' WHERE agent_id = $1`, f.ids[1])
+	check(6)
 }

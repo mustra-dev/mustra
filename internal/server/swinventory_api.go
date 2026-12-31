@@ -253,10 +253,6 @@ func (s *Server) swinventory(ctx context.Context, windowDays int) (*swInventory,
 }
 
 func (s *Server) buildSwinventory(ctx context.Context, windowDays int) (*swInventory, error) {
-	presence, err := s.store.ListPresence(ctx, s.staleAfter())
-	if err != nil {
-		return nil, err
-	}
 	usage, err := s.store.ListUsage(ctx, windowDays)
 	if err != nil {
 		return nil, err
@@ -311,7 +307,9 @@ func (s *Server) buildSwinventory(ctx context.Context, windowDays int) (*swInven
 	now := time.Now()
 	inv := &swInventory{byKey: map[string]*swProduct{}, builtAt: now}
 	endpoints := map[string]bool{}
-	for _, r := range presence {
+	var exes []string // of the row before, whose product is mostly the same
+	var last store.PresenceRow
+	err = s.store.EachPresence(ctx, s.staleAfter(), func(r store.PresenceRow) {
 		endpoints[r.AgentID] = true
 		prod := inv.byKey[r.ProductKey]
 		if prod == nil {
@@ -350,7 +348,9 @@ func (s *Server) buildSwinventory(ctx context.Context, windowDays int) (*swInven
 			extra = t.Executables
 		}
 		p := swinventory.Product{Name: r.Name, Vendor: r.Vendor, Key: r.ProductKey}
-		exes := swinventory.Executables(p, r.Executable, extra)
+		if exes == nil || r.ProductKey != last.ProductKey || r.Name != last.Name || r.Vendor != last.Vendor || r.Executable != last.Executable {
+			exes, last = swinventory.Executables(p, r.Executable, extra), r
+		}
 		for _, e := range exes {
 			if len(prod.Executables) < 8 {
 				addUnique(&prod.Executables, e)
@@ -408,6 +408,9 @@ func (s *Server) buildSwinventory(ctx context.Context, windowDays int) (*swInven
 		if d.LastUsed > prod.LastUsed {
 			prod.LastUsed = d.LastUsed
 		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	costs := map[string]*swCost{}
 	for _, p := range inv.products {

@@ -1,11 +1,14 @@
 package server
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -18,7 +21,6 @@ import (
 	"sync"
 	"time"
 
-	"bytes"
 	"github.com/mustra-dev/mustra/internal/deploy"
 	"github.com/mustra-dev/mustra/internal/groups"
 	"github.com/mustra-dev/mustra/internal/idgen"
@@ -314,7 +316,7 @@ func (s *Server) handleDiscoverSoftware(w http.ResponseWriter, r *http.Request) 
 			minDevices = n
 		}
 	}
-	found, total, err := s.store.DiscoverInstalledSoftware(r.Context(), minDevices)
+	found, total, err := s.discoverInstalledSoftware(r.Context(), minDevices)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -332,10 +334,93 @@ func (s *Server) handleDiscoverSoftware(w http.ResponseWriter, r *http.Request) 
 	for i := range found {
 		found[i].InCatalog = known[strings.ToLower(found[i].Name)]
 	}
-	if found == nil {
-		found = []store.DiscoveredSoftware{}
-	}
 	writeJSONResponse(w, discoverSoftwareResponse{Software: found, Total: total})
+}
+
+// maxDiscovered bounds what the discover list answers.
+const maxDiscovered = 10_000
+
+// discoverInstalledSoftware aggregates the installed_apps sensor across the
+// fleet. It reads the snapshots mustra already holds — no new collection,
+// no endpoint work — and answers "what is actually out there": the software
+// on the most endpoints first, and how much of it there is in all.
+func (s *Server) discoverInstalledSoftware(ctx context.Context, minDevices int) ([]store.DiscoveredSoftware, int, error) {
+	rows, err := s.installedApps(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	type product struct {
+		name                         string
+		last                         int // the endpoint counted last, from 1
+		devices                      int
+		vendors, versions, platforms map[string]bool
+	}
+	byName := map[string]*product{}
+	texts := map[string]bool{}
+	note := func(set map[string]bool, v string) {
+		if v != "" && !set[v] {
+			set[v], texts[v] = true, true
+		}
+	}
+	for i, row := range rows {
+		for _, app := range row.Value {
+			name, _ := app["name"].(string)
+			if name == "" {
+				continue
+			}
+			p := byName[name]
+			if p == nil {
+				p = &product{name: name, vendors: map[string]bool{}, versions: map[string]bool{}, platforms: map[string]bool{}}
+				byName[name] = p
+			}
+			if p.last != i+1 {
+				p.last = i + 1
+				p.devices++
+				p.platforms[row.OS] = true
+			}
+			version, _ := app["version"].(string)
+			// Agents report it as "publisher" (Windows, macOS).
+			vendor, _ := app["publisher"].(string)
+			if vendor == "" {
+				vendor, _ = app["vendor"].(string)
+			}
+			note(p.versions, version)
+			note(p.vendors, vendor)
+		}
+	}
+	var names []string
+	found := make([]*product, 0, len(byName))
+	for name, p := range byName {
+		if p.devices >= minDevices {
+			names, found = append(names, name), append(found, p)
+		}
+	}
+	nameOrder, err := s.store.TextOrder(ctx, names, true)
+	if err != nil {
+		return nil, 0, err
+	}
+	textOrder, err := s.store.TextOrder(ctx, slices.Collect(maps.Keys(texts)), false)
+	if err != nil {
+		return nil, 0, err
+	}
+	slices.SortFunc(found, func(a, b *product) int {
+		return cmp.Or(cmp.Compare(b.devices, a.devices), cmp.Compare(nameOrder[a.name], nameOrder[b.name]))
+	})
+	inOrder := func(set map[string]bool) []string {
+		out := slices.AppendSeq([]string{}, maps.Keys(set))
+		slices.SortFunc(out, func(a, b string) int { return cmp.Compare(textOrder[a], textOrder[b]) })
+		return out
+	}
+	total := len(found)
+	out := make([]store.DiscoveredSoftware, 0, min(total, maxDiscovered))
+	for _, p := range found[:min(total, maxDiscovered)] {
+		d := store.DiscoveredSoftware{Name: p.name, Versions: inOrder(p.versions), DeviceCount: p.devices, Platforms: slices.Sorted(maps.Keys(p.platforms))}
+		if vendors := inOrder(p.vendors); len(vendors) > 0 {
+			d.Vendor = vendors[len(vendors)-1]
+		}
+		out = append(out, d)
+	}
+	return out, total, nil
 }
 
 // adoptSoftwareRequest is the body of POST /api/software/adopt.

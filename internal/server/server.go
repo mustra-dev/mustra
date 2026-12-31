@@ -180,6 +180,7 @@ type Server struct {
 	patchSnapshots       fleetSensor[[]proto.PatchInfo]
 	patchStatusSnapshots fleetSensor[proto.PatchStatus]
 	hotpatchSnapshots    fleetSensor[[]proto.HotpatchStatus]
+	appSnapshots         fleetSensor[[]map[string]any]
 	patchesView          sharedView[patchesSummaryResponse]
 	sourceRowsView       sharedView[[]map[string]any]
 	findingsView         sharedView[[]store.AgentVulnRow]

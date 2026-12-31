@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -64,6 +65,19 @@ func (s *Server) devicesForMatching(ctx context.Context, read map[string]map[str
 		if keys == nil {
 			continue
 		}
+		if kind == proto.SensorInstalledApps && !slices.ContainsFunc(slices.Collect(maps.Keys(keys)), func(k string) bool { return !appFields[k] }) {
+			apps, err := s.installedApps(ctx)
+			if err != nil {
+				s.logger.Warn("loading sensor data for group matching failed", "sensor", kind, "error", err)
+			}
+			for _, row := range apps {
+				if sensorsByAgent[row.AgentID] == nil {
+					sensorsByAgent[row.AgentID] = map[string][]map[string]any{}
+				}
+				sensorsByAgent[row.AgentID][string(kind)] = row.Value
+			}
+			continue
+		}
 		rows, err := s.store.ListSensorDataForSensor(ctx, string(kind))
 		if err != nil {
 			s.logger.Warn("loading sensor data for group matching failed", "sensor", kind, "error", err)
@@ -73,8 +87,9 @@ func (s *Server) devicesForMatching(ctx context.Context, read map[string]map[str
 			items []map[string]any
 			err   error
 		}
+		var shared sharedRows
 		for i, d := range eachSnapshot(rows, func(row store.AgentSensorRow) (d decoded) {
-			d.items, d.err = sensorFieldRows(row.Data, keys)
+			d.items, d.err = sensorFieldRows(row.Data, keys, &shared)
 			return d
 		}) {
 			agentID := rows[i].AgentID
