@@ -1058,7 +1058,9 @@ the only record. An endpoint that registers or heartbeats again is restored
 automatically, with its history. A computer group can target the retired
 with `managed equals false`. A separate purge, off by default, is the only
 thing that removes inventory, and it counts from when something was
-retired rather than from when it went quiet.
+retired rather than from when it went quiet. The certificates of an endpoint
+retired by hand, or quiet for more than 30 days, are no longer listed,
+announced as expiring or renewed; they come back with the endpoint.
 
 **Attributes** are what an operator knows that no sensor reports: owner,
 cost centre, location, whether a machine may be rebooted during the day.

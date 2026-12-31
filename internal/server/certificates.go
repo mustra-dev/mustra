@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // Certificate Manager, server half.
@@ -79,6 +81,21 @@ func certDaysLeft(exp, now time.Time) int {
 	return int(math.Floor(exp.Sub(now).Hours() / 24))
 }
 
+// certificateSnapshots is what each endpoint last reported, without those
+// that are gone for good: nobody renews a certificate on a machine that was
+// thrown away.
+func (s *Server) certificateSnapshots(ctx context.Context) ([]store.AgentSensorRow, error) {
+	rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorCertificates))
+	if err != nil {
+		return nil, err
+	}
+	gone, err := s.store.GoneAgents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(rows, func(r store.AgentSensorRow) bool { return gone[r.AgentID] }), nil
+}
+
 // certificateRows builds the fleet's certificate inventory from cached
 // sensor snapshots: grouped by fingerprint, sorted soonest-to-break-first,
 // with each certificate's locations attached. Both the list and the
@@ -86,7 +103,7 @@ func certDaysLeft(exp, now time.Time) int {
 // certificate row means.
 func (s *Server) certificateRows(ctx context.Context) ([]certificateRow, error) {
 	now := time.Now()
-	rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorCertificates))
+	rows, err := s.certificateSnapshots(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +210,7 @@ func (s *Server) handleCertificates(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	reporting, err := s.store.ListSensorDataForSensor(r.Context(), string(proto.SensorCertificates))
+	reporting, err := s.certificateSnapshots(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -294,7 +311,12 @@ func (s *Server) handleCertificateCoverage(w http.ResponseWriter, r *http.Reques
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	rows, err := s.store.ListSensorDataForSensor(r.Context(), string(proto.SensorCertificates))
+	rows, err := s.certificateSnapshots(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	gone, err := s.store.GoneAgents(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -310,6 +332,9 @@ func (s *Server) handleCertificateCoverage(w http.ResponseWriter, r *http.Reques
 
 	out := make([]certCoverageRow, 0, len(agents))
 	for _, a := range agents {
+		if gone[a.AgentID] {
+			continue
+		}
 		count, ok := reported[a.AgentID]
 		out = append(out, certCoverageRow{
 			AgentID: a.AgentID, Hostname: a.Hostname, OS: a.OS,
