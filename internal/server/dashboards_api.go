@@ -123,9 +123,11 @@ func (s *Server) handleGetDashboard(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, getDashboardResponse{Dashboard: d, Editable: s.canEditDashboard(r, d)})
 }
 
+// dashboardBody is a dashboard. Of one that exists, what is left out stays as
+// it is.
 type dashboardBody struct {
 	Name        string           `json:"name" api:"required"`
-	Description string           `json:"description"`
+	Description *string          `json:"description"`
 	Shared      *bool            `json:"shared"`
 	Panels      []dashboardPanel `json:"panels"`
 }
@@ -152,7 +154,7 @@ func (s *Server) handleSaveDashboard(w http.ResponseWriter, r *http.Request) {
 		raw = []byte("[]")
 	}
 	u := auth.CurrentUser(r.Context())
-	d := store.Dashboard{Name: body.Name, Description: strings.TrimSpace(body.Description), Panels: raw, Shared: true, CreatedBy: u.Username}
+	d := store.Dashboard{Name: body.Name, Panels: raw, Shared: true, CreatedBy: u.Username}
 	if id := r.PathValue("id"); id != "" {
 		existing, err := s.store.GetDashboard(r.Context(), id)
 		if err != nil {
@@ -168,9 +170,16 @@ func (s *Server) handleSaveDashboard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Left out, a private dashboard stays private.
-		d.ID, d.CreatedBy, d.Shared = existing.ID, existing.CreatedBy, existing.Shared
+		d.ID, d.CreatedBy, d.Shared, d.Description = existing.ID, existing.CreatedBy, existing.Shared, existing.Description
+		if body.Panels == nil {
+			d.Panels = existing.Panels
+			panels, _ = decodePanels(existing.Panels)
+		}
 	} else {
 		d.ID = idgen.New("db-")
+	}
+	if body.Description != nil {
+		d.Description = strings.TrimSpace(*body.Description)
 	}
 	if body.Shared != nil {
 		d.Shared = *body.Shared

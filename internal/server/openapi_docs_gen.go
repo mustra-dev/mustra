@@ -1218,6 +1218,9 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.dashboardAlertsResponse": {
 		Doc: "dashboardAlertsResponse is what GET /api/dashboard-alerts and POST /api/dashboard-alerts/evaluate answer.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.dashboardBody": {
+		Doc: "dashboardBody is a dashboard. Of one that exists, what is left out stays as it is.",
+	},
 	"github.com/mustra-dev/mustra/internal/server.dashboardColumnsResponse": {
 		Doc: "dashboardColumnsResponse is what GET /api/dashboards/columns answers.",
 	},
@@ -3174,6 +3177,7 @@ var typeDocs = map[string]typeDoc{
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.reportRequest": {
+		Doc: "reportRequest is a whole report. Of one that exists, everything but the name and the sections may be left out and then stays as it is.",
 		Fields: map[string]string{
 			"EmailTemplate": "EmailTemplate overrides the email this report goes out as.",
 		},
