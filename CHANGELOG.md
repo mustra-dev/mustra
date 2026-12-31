@@ -4,6 +4,70 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.45.0 — 2026-12-31
+
+Server 1.45.0 and agents 1.35.0. Update the server first; older agents keep working. One new column, added by itself:
+`playbook_runs.requester_id`.
+
+What behaves differently afterwards:
+- Action groups also bind playbook steps, scheduled Enforce passes, Self Service and automatic threat patching. If you
+  use them, endpoints outside a module's group are now skipped or refused there.
+- A scheduled playbook does not start when the person it runs as may not use one of its packages. You get a notification.
+- Red Hat, CentOS, Oracle Linux, Amazon Linux and SUSE endpoints are matched to their benchmark, also by **Scan now** and
+  the daily scan. Compliance scores change.
+- Import SCA policies again, under the same name, when they use `variables:`, repeat a check ID, or write texts below
+  their key.
+- A Reveal exclusion covers whole folder names: `/srv/backup` no longer covers `/srv/backup-1`.
+- After the agent update, Reveal reads every text file once more.
+
+### Security
+- **Nobody approves their own playbook run with an API token.** Starting a run as yourself and approving it with your
+  token, or the other way round, passed for two people. Runs started before the update are still compared by name.
+- **A playbook needs the packages it installs.** Somebody whose role is limited to certain packages could install others
+  through a playbook. Moving schedules and playbooks to another package version now asks for the package and for
+  management rights over the endpoints too.
+- **Action groups bind work that nobody starts by hand:** the install, patch, enforce and quarantine steps of a playbook,
+  scheduled Enforce passes, Self Service installs, and automatic patching from threat briefings.
+
+### Added
+- **A notification when a scheduled or triggered playbook cannot start.**
+- **Maintenance Windows shows when a window's computer groups were deleted,** and says when the window therefore
+  restricts nothing.
+- **A compliance rule can list several paths,** separated by commas, and holds when one of them does. Enforce reads them
+  too. Needs agent 1.35.0.
+- **Benchmarks for CentOS, Oracle Linux, Amazon Linux and SUSE are recognised,** and so are published file names such as
+  `cis_ubuntu22-04`. CentOS uses the Red Hat benchmark when it has none of its own.
+
+### Changed
+- **A playbook skips a published package on endpoints outside the package's computer groups,** as it did for command
+  packages. It failed there.
+- **Evidence collection keeps 256 MB of the disk free** and stops before it fills it. Needs agent 1.35.0.
+- **An alert may be sent twice** when the server crashes just after delivering it.
+
+### Fixed
+- **A patch schedule does not run twice when the server restarts while sending it.** Endpoints it had not reached yet
+  miss that run.
+- **An Intune sync or restart no longer goes to another computer with the same name.** It is refused when several Intune
+  devices could be the endpoint.
+- **An approved request runs exactly as it was asked.** Approved Intune actions failed, and an approved agent downgrade
+  ran as an ordinary update. Whoever approves now sees the action and its options.
+- **People limited to some endpoints can save and run schedules for those.** An edit that leaves the groups out is no
+  longer refused as one for the whole fleet.
+- **A device replacement waits for the maintenance window** instead of reporting no response after three hours.
+- **The fixed version of a vulnerability is the one for the endpoint's own release.** It could be another release's.
+  Advisories stored earlier are read again, up to 2000 with each scan.
+- **Alerts that wait for an integration survive a crash of the server.**
+- **SCA policies with `variables:` work.** Their checks always failed, and the ones that begin with "not" always passed.
+- **Red Hat endpoints find their benchmark.**
+- **Texts below their key in an SCA policy are read,** instead of only `>`.
+- **An SCA policy that repeats a check ID keeps its results.**
+- **The notice that a compliance scan finished leaves out excepted checks.**
+- **Reveal, YARA, SBOM, certificate scans and evidence collection look into a folder you name that is itself a link.**
+  Needs agent 1.35.0.
+- **A Reveal exclusion no longer covers folders whose names only begin the same.** Needs agent 1.35.0.
+- **Reveal finds text in UTF-16 files,** which are common on Windows. Needs agent 1.35.0.
+- **Long names in the Groups table wrap.**
+
 ## 1.44.0 — 2026-12-31
 
 Server 1.44.0 and agents 1.34.0. Update the server first; older agents keep working. No new tables or columns.
