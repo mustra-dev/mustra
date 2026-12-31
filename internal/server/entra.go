@@ -448,6 +448,9 @@ func (s *Server) handleSaveEntraConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, who := r.Context(), auth.CurrentUser(r.Context()).Username
+	// All of it is checked before any of it is stored: a new tenant kept with
+	// the old client ID would break a connection that worked.
+	var changes [][2]string
 	for _, f := range []struct {
 		v   *string
 		key string
@@ -460,7 +463,7 @@ func (s *Server) handleSaveEntraConfig(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "the tenant and client IDs are GUIDs (a tenant may also be its domain, e.g. contoso.onmicrosoft.com)", http.StatusBadRequest)
 			return
 		}
-		_ = s.store.SetSetting(ctx, f.key, v, who)
+		changes = append(changes, [2]string{f.key, v})
 	}
 	if body.Secret != nil {
 		sealed, err := s.sealSetting(settingEntraSecret, strings.TrimSpace(*body.Secret))
@@ -468,7 +471,13 @@ func (s *Server) handleSaveEntraConfig(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		_ = s.store.SetSetting(ctx, settingEntraSecret, sealed, who)
+		changes = append(changes, [2]string{settingEntraSecret, sealed})
+	}
+	for _, c := range changes {
+		if err := s.store.SetSetting(ctx, c[0], c[1], who); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	s.audit(ctx, auditEvent{Action: "settings.entra", Actor: who, Target: "Entra ID / Intune", Severity: "notice",
 		Detail: map[string]any{"secret_changed": body.Secret != nil}})
