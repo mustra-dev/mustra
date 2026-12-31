@@ -332,15 +332,21 @@ func scanYara(ctx context.Context, job proto.YaraScanJob, rules []compiledYaraRu
 			requested = strings.TrimSpace(requested)
 		}
 		skips = yaraSkipsFor(filepath.Clean(requested)) // the search below goes by it
-		roots := []string{requested}
+		roots, named := []string{requested}, false
 		if pattern {
 			roots = expandYaraPath(requested, walk)
+			// A folder named itself is meant even when it is a link. What a
+			// wildcard matches or a user changed could lead anywhere.
+			named = len(roots) == 1 && roots[0] == requested
 		}
 		for _, root := range roots {
 			if stop() {
 				return
 			}
 			root = filepath.Clean(root)
+			if named {
+				root = throughLink(root)
+			}
 			info, err := os.Lstat(root)
 			if err != nil {
 				report.FilesSkipped++

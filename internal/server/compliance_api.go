@@ -310,7 +310,7 @@ func (s *Server) runCompliance(ctx context.Context, policy store.CompliancePolic
 			s.notifyComplianceDrift(ctx, target.Hostname, policy.Name, prev, rows, exceptions)
 			reported.Add(1)
 			for _, row := range rows {
-				if row.State == "fail" {
+				if row.State == "fail" && !exceptions.excepted(row.AgentID, row.PolicyID, row.Title) {
 					failing.Add(1)
 				}
 			}

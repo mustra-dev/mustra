@@ -159,28 +159,21 @@ func postQueryBatch(ctx context.Context, req querybatchRequest) (querybatchRespo
 // mustra actually shows — a severity bucket derived from CVSS (or the
 // ecosystem's own severity string when no CVSS vector is published), a
 // summary, any CVE aliases (an OSV ID is often a GHSA-... with the CVE, if
-// any, listed as an alias), and the fixed version(s) the advisory names —
-// the Risk page's remediation text is built directly from this rather than
-// a fabricated "update your packages" generic.
+// any, listed as an alias), and the fixed versions the advisory names.
 type Detail struct {
 	ID        string
 	Severity  string // "critical" | "high" | "medium" | "low" | ""
 	CVSSScore *float64
 	Summary   string
 	CVEIDs    []string
-	// FixedVersions maps package name -> the first "fixed" version OSV's
-	// affected-ranges data names for it. A single advisory can affect
-	// several packages/ecosystems with different fixed versions each
-	// (e.g. the same CVE across Debian and Ubuntu), so this is keyed by
-	// package name rather than being one flat string.
-	FixedVersions map[string]string
 	// UbuntuPriority is Ubuntu's own priority for the advisory
 	// ("negligible", "low", "medium", "high" or "critical"), from an
 	// UBUNTU-CVE record's severity of type "Ubuntu"; "" otherwise.
 	UbuntuPriority string
-	// Affected is set for an advisory of a distribution that numbers its own
-	// (Red Hat's, Rocky's, AlmaLinux's, SUSE's, Wolfi's): which package of
-	// which release it is about, and the first version with the fix.
+	// Affected says which package of which release or ecosystem has the fix in
+	// which version. For an advisory of a distribution that numbers its own
+	// (Red Hat's, Rocky's, AlmaLinux's, SUSE's, Wolfi's) it also lists the
+	// ones without a fix.
 	Affected []Affected
 }
 
@@ -221,6 +214,7 @@ type osvVulnResponse struct {
 		} `json:"database_specific"`
 		EcosystemSpecific ecosystemSpecific `json:"ecosystem_specific"`
 		Ranges            []struct {
+			Type   string `json:"type"`
 			Events []struct {
 				Fixed string `json:"fixed,omitempty"`
 			} `json:"events"`
@@ -307,13 +301,15 @@ func GetDetails(ctx context.Context, id string) (*Detail, error) {
 		// One of these fixes several CVEs, which are not its aliases, and
 		// some state their severity only at the start of the summary.
 		aliases = append(slices.Clone(aliases), v.Upstream...)
-		d.Affected = affectedOf(v)
+		d.Affected = affectedOf(v, true)
 		if word, rest, ok := strings.Cut(d.Summary, ": "); ok && d.Severity == "" {
 			if d.Severity = normalizeSeverityString(word); d.Severity != "" {
 				d.Summary = rest
 			}
 		}
 		d.Summary = strings.TrimPrefix(d.Summary, "Red Hat Security Advisory: ")
+	} else {
+		d.Affected = affectedOf(v, false)
 	}
 
 	seen := map[string]bool{}
@@ -325,30 +321,6 @@ func GetDetails(ctx context.Context, id string) (*Detail, error) {
 		if cveIDPattern.MatchString(alias) && !seen[alias] {
 			d.CVEIDs = append(d.CVEIDs, alias)
 			seen[alias] = true
-		}
-	}
-
-	for _, aff := range v.Affected {
-		if aff.Package.Name == "" {
-			continue
-		}
-		if _, already := d.FixedVersions[aff.Package.Name]; already {
-			continue
-		}
-		for _, rng := range aff.Ranges {
-			for _, ev := range rng.Events {
-				if ev.Fixed == "" {
-					continue
-				}
-				if d.FixedVersions == nil {
-					d.FixedVersions = map[string]string{}
-				}
-				d.FixedVersions[aff.Package.Name] = ev.Fixed
-				break
-			}
-			if d.FixedVersions[aff.Package.Name] != "" {
-				break
-			}
 		}
 	}
 	return d, nil
@@ -366,13 +338,20 @@ var rpmModuleRe = regexp.MustCompile(`[A-Za-z0-9_.+-]+:[A-Za-z0-9_.+-]+`)
 
 const maxAffected = 20_000
 
-func affectedOf(v osvVulnResponse) []Affected {
+// affectedOf reads the packages out of a record: all of them, or the fixes
+// only.
+func affectedOf(v osvVulnResponse, all bool) []Affected {
 	named := rpmModuleRe.FindAllString(v.Summary, 10)
 	var out []Affected
 	seen := map[string]bool{}
 	for _, a := range v.Affected {
 		name := a.Package.Name
 		if name == "" || strings.HasSuffix(name, "-debuginfo") || strings.HasSuffix(name, "-debugsource") || len(out) == maxAffected {
+			continue
+		}
+		// A flaw of the kernel lists a hundred of Ubuntu's kernels, twice over
+		// with those that are for subscribers.
+		if strings.HasPrefix(a.Package.Ecosystem, "Ubuntu:Pro:") && strings.HasPrefix(name, "linux") {
 			continue
 		}
 		// SUSE names the source package, and for a few old advisories gives the
@@ -383,6 +362,9 @@ func affectedOf(v osvVulnResponse) []Affected {
 		}
 		fixes := 0
 		for _, r := range a.Ranges {
+			if r.Type == "GIT" {
+				continue // its events are commits
+			}
 			for _, e := range r.Events {
 				if e.Fixed == "" {
 					continue
@@ -405,7 +387,7 @@ func affectedOf(v osvVulnResponse) []Affected {
 				}
 			}
 		}
-		if fixes == 0 {
+		if fixes == 0 && all {
 			out = append(out, Affected{Ecosystem: a.Package.Ecosystem, Name: name})
 		}
 	}

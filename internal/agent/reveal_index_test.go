@@ -533,7 +533,7 @@ func TestRevealIndexVersions(t *testing.T) {
 		version int
 		want    string
 	}{
-		"revealTextVersion":   {section("reveal.go", "func revealRead(", "\n}\n"), revealTextVersion, "1 b66f1409b4b0d7d5"},
+		"revealTextVersion":   {append(section("reveal.go", "func revealRead(", "\n}\n"), section("reveal.go", "func revealUTF8(", "\n}\n")...), revealTextVersion, "2 6467945a5593324f"},
 		"revealOfficeVersion": {section("reveal.go", "func revealOfficeText(", "\n}\n"), revealOfficeVersion, "1 00e3a67c176d2e3a"},
 		"revealPDFVersion":    {whole("../pdftext/*.go"), revealPDFVersion, "1 9b217907d3e59069"},
 		"revealSearchVersion": {append(whole("../reveal/*.go"), section("reveal.go", "func searchReveal(", "\n}\n")...), revealSearchVersion, "1 d405e460862362ba"},

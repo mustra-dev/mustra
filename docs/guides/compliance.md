@@ -25,8 +25,10 @@ mustra reads policies in the Wazuh SCA format, which covers CIS Benchmarks for m
 
 1. Download the policy for your OS from the Wazuh project's `ruleset/sca` folder (for example `cis_ubuntu22-04.yml` or `cis_win11_enterprise.yml`).
 2. **Comply → Policies**, under **Import a Wazuh SCA policy**, choose the file and **Import**.
-3. Choose **Scan now** on the Comply page. Endpoints whose OS matches the benchmark run it.
+3. Choose **Scan now** on the Comply page. Endpoints whose OS matches the benchmark run it. The match is read from the policy's name, so keep the published file name or the CIS title ("CIS Debian Linux 12 Benchmark"); a policy with any other name counts as a general one, which you run with **run on fleet**.
 4. To scan every day by itself, tick **scan every endpoint daily** (this needs **Manage settings**).
+
+A policy that names its files in a `variables:` block (`$sshd_file: /etc/ssh/sshd_config`) is read with the values filled in. Change a value in the file before you import it if your endpoints keep the file elsewhere. A rule that lists several paths, separated by commas, holds when one of them does; this needs agent 1.35.0. A policy imported before server 1.45.0 has its variables unread: import it again under the same name.
 
 ## Read the results
 
