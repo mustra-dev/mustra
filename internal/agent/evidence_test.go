@@ -228,6 +228,51 @@ func TestAStopDuringAResumedUploadKeepsTheEvidence(t *testing.T) {
 	}
 }
 
+// Run again in the same process, the agent takes over an upload that its
+// previous run has not let go of yet, and leaves one alone that has finished.
+func TestAnUploadIsTakenOverFromTheRunBefore(t *testing.T) {
+	a := &Agent{cfg: Config{DataDir: filepath.Join(t.TempDir(), "agent.db")}, logger: slog.New(slog.DiscardHandler), agentID: "agt-1"}
+	if err := os.MkdirAll(a.evidenceDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"ev-takeover-continues", "ev-takeover-finished"}
+	for _, id := range ids {
+		st := evidenceState{Job: proto.EvidenceJob{ID: id, Kind: proto.EvidenceMemory, Token: strings.Repeat("t", 32)}, Staged: true, Name: "x.core", Size: 4}
+		if err := a.saveEvidenceState(&st); err != nil {
+			t.Fatal(err)
+		}
+		if !claimEvidence(id) {
+			t.Fatal("claimed already")
+		}
+	}
+	running := func(id string) bool {
+		evidenceMu.Lock()
+		defer evidenceMu.Unlock()
+		return evidenceRunning[id]
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a.resumeEvidence(ctx)
+	a.dropEvidence(ids[1])
+	for _, id := range ids {
+		releaseEvidence(id)
+	}
+	time.Sleep(3 * evidenceClaimPoll)
+	if !running(ids[0]) {
+		t.Error("nobody carries on with the upload")
+	}
+	if running(ids[1]) {
+		t.Error("a finished collection was started again")
+	}
+	cancel()
+	for i := 0; running(ids[0]); i++ {
+		if i == 100 {
+			t.Fatal("the upload did not stop")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // Over the limit, a log keeps its newest entries: the incident is there.
 func TestTriageLogKeepsItsNewestLines(t *testing.T) {
 	var b tailBuffer

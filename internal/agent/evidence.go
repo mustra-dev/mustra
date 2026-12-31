@@ -141,7 +141,7 @@ func (a *Agent) startEvidence(ctx context.Context, cmd proto.AgentCommand) proto
 	if !claimEvidence(job.ID) {
 		return proto.AgentCommandResult{Error: "this collection is already running"}
 	}
-	go a.runEvidence(context.WithoutCancel(ctx), st)
+	go a.runEvidence(ctx, st)
 	return proto.AgentCommandResult{OK: true, Output: "collecting " + job.Kind + " evidence"}
 }
 
@@ -205,6 +205,9 @@ func (a *Agent) runEvidence(ctx context.Context, st *evidenceState) {
 	}
 	if !st.Staged {
 		if err := a.collectEvidence(ctx, st); err != nil {
+			if ctx.Err() != nil {
+				return // the agent is stopping; the next start reports it
+			}
 			a.logger.Warn("evidence collection failed", "id", st.Job.ID, "kind", st.Job.Kind, "error", err)
 			// Told to the server directly as well, so the record says why
 			// even before the durable result is consumed.
@@ -241,30 +244,56 @@ func (a *Agent) resumeEvidence(ctx context.Context) {
 		if !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(a.evidenceDir(), e.Name()))
-		if err != nil {
-			continue
-		}
-		var st evidenceState
-		if json.Unmarshal(b, &st) != nil || !evidenceIDPattern.MatchString(st.Job.ID) {
+		id := strings.TrimSuffix(e.Name(), ".json")
+		if !evidenceIDPattern.MatchString(id) {
 			_ = os.Remove(filepath.Join(a.evidenceDir(), e.Name()))
 			continue
 		}
-		if !claimEvidence(st.Job.ID) {
+		if claimEvidence(id) {
+			a.resumeOne(ctx, id)
 			continue
 		}
-		if !st.Staged {
-			releaseEvidence(st.Job.ID)
-			a.evidenceRequest(ctx, proto.EvidenceUpload{Op: "fail", ID: st.Job.ID, Token: st.Job.Token,
-				Name: "the agent restarted while collecting; request the evidence again"})
-			a.reportActionResult(ctx, proto.AgentActionResult{RunID: st.RunID, ActionID: st.ActionID, Kind: "evidence",
-				Detail: "the agent restarted while collecting; request the evidence again"})
-			a.dropEvidence(st.Job.ID)
-			continue
-		}
-		a.logger.Info("resuming evidence upload", "id", st.Job.ID)
-		go a.runEvidence(ctx, &st)
+		// Either it was asked for a moment ago, or a run of the agent before
+		// this one, in this process, has yet to let go of it.
+		go func() {
+			for !claimEvidence(id) {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(evidenceClaimPoll):
+				}
+			}
+			a.resumeOne(ctx, id)
+		}()
 	}
+}
+
+const evidenceClaimPoll = 500 * time.Millisecond
+
+// resumeOne carries on with one collection, which the caller has claimed.
+func (a *Agent) resumeOne(ctx context.Context, id string) {
+	statePath, _ := a.evidencePaths(id)
+	b, err := os.ReadFile(statePath)
+	if err != nil {
+		releaseEvidence(id) // finished meanwhile
+		return
+	}
+	var st evidenceState
+	if json.Unmarshal(b, &st) != nil || st.Job.ID != id {
+		_ = os.Remove(statePath)
+		releaseEvidence(id)
+		return
+	}
+	if !st.Staged {
+		const why = "the agent restarted while collecting; request the evidence again"
+		a.evidenceRequest(ctx, proto.EvidenceUpload{Op: "fail", ID: id, Token: st.Job.Token, Name: why})
+		a.reportActionResult(ctx, proto.AgentActionResult{RunID: st.RunID, ActionID: st.ActionID, Kind: "evidence", Detail: why})
+		a.dropEvidence(id)
+		releaseEvidence(id)
+		return
+	}
+	a.logger.Info("resuming evidence upload", "id", id)
+	go a.runEvidence(ctx, &st)
 }
 
 // collectEvidence produces the artifact, hashes it, and marks it staged.
