@@ -244,6 +244,12 @@ func (s *Server) handleUpsertOIDCProvider(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if cur != nil {
+		// Every tenant of a hosted provider has the same server, so the whole
+		// issuer has to stay, not only its host.
+		if cur.ClientSecret != "" && req.ClientSecret == "" && strings.TrimRight(cur.IssuerURL, "/") != strings.TrimRight(req.IssuerURL, "/") {
+			http.Error(w, "the issuer URL changed: enter the client secret again", http.StatusBadRequest)
+			return
+		}
 		enabled, order = cur.Enabled, cur.SortOrder
 	}
 	if req.Enabled != nil {
