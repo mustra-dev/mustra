@@ -200,7 +200,7 @@ func sensorCatalog() []sensorDoc {
 			Answers: "Is anyone actually using this machine — which is the question you want answered before rebooting it.",
 			Returns: "user, terminal, host, started; on Windows also session_id and state (Active or Disc), which shadowing a session needs",
 			Mechanism: []sensorMechanism{
-				{OS: "all", How: "gopsutil's logged-in user list (utmp on Unix); quser on Windows, which also gives each session's id and state (names with non-ASCII characters need agent 1.24.0). Where Windows has no quser, agent 1.25.0 asks the Remote Desktop Services API for the same."},
+				{OS: "all", How: "gopsutil's logged-in user list (utmp on Unix); quser on Windows, which also gives each session's id and state (names with non-ASCII characters need agent 1.24.0). Where Windows has no quser, agent 1.25.0 asks the Remote Desktop Services API for the same. Where Linux keeps no utmp, agent 1.38.0 asks systemd-logind (loginctl)."},
 			},
 			Interval: "the agent's sensor interval (15 minutes by default)",
 			Timeout:  "30 seconds",

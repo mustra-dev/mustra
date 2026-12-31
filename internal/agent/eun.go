@@ -121,7 +121,11 @@ func (a *Agent) nativeToast(ctx context.Context, m *proto.EndUserNotification) {
 		return
 	}
 
-	argv := toastCommand(runtime.GOOS, m.Title, m.Body, text)
+	user := ""
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" { // those find the desktop themselves
+		user = interactiveUser()
+	}
+	argv := toastCommand(runtime.GOOS, user, m.Title, m.Body, text)
 	cmd := exec.CommandContext(tctx, argv[0], argv[1:]...)
 	if err := cmd.Run(); err != nil {
 		a.logger.Debug("native toast unavailable, the Self Service window still has the message",
@@ -132,8 +136,9 @@ func (a *Agent) nativeToast(ctx context.Context, m *proto.EndUserNotification) {
 // toastCommand is the command that draws a notification. The shell gets the
 // text as arguments, never inside its script: this runs as root, the text can
 // carry the name of a file any local user chose, and quoting for Go leaves
-// $(...) and backticks live in a shell.
-func toastCommand(goos, title, body, text string) []string {
+// $(...) and backticks live in a shell. user is who sits at a Linux desktop,
+// empty when that is not known.
+func toastCommand(goos, user, title, body, text string) []string {
 	switch goos {
 	case "windows":
 		// msg.exe is the one route that works from a service across session
@@ -151,9 +156,9 @@ func toastCommand(goos, title, body, text string) []string {
 		// notify-send needs the logged-in user's bus. Best effort by
 		// definition: a headless Linux host has nobody to notify anyway.
 		return []string{"/bin/sh", "-c",
-			`u=$(who 2>/dev/null | awk 'NR==1{print $1}'); [ -n "$u" ] && ` +
+			`u=$3; [ -n "$u" ] || u=$(who 2>/dev/null | awk 'NR==1{print $1}'); [ -n "$u" ] && ` +
 				`uid=$(id -u "$u") && DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus ` +
-				`sudo -u "$u" notify-send -- "$1" "$2"`, "mustra-toast", title, body}
+				`sudo -u "$u" notify-send -- "$1" "$2"`, "mustra-toast", title, body, user}
 	}
 }
 
