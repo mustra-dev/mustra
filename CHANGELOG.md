@@ -16,8 +16,14 @@ What behaves differently afterwards:
   patches and their export, and the backup status of Proxmox guests.
 - Updating a message or a survey through the API keeps what the request leaves out, the deadline too. Send `null` to
   clear the deadline.
+- An approval policy or action group with a computer group that does not exist, and a Connect export without a saved
+  query that exists, are refused.
 
 ### Changed
+- **A Reveal rule whose author's account is gone can be taken over:** save it, and it scans within your management rights
+  from then on.
+- **Saving and deleting a Connect export, and deleting a Hunt indicator, are in the audit log.**
+- **Connect offers every source for an export,** also missing patches, compliance, Enforce results and playbook runs.
 - **Deployment downloads go on where they broke,** also after a restart of the agent, and no longer stop after 30
   minutes. A package's own download limit still applies. Needs agent 1.38.0.
 - **Surveys are announced on Windows** while the tray helper runs. Needs agent 1.38.0.
@@ -30,6 +36,11 @@ What behaves differently afterwards:
 - **The server waits while an endpoint downloads the files of a command package.**
 - **A maintenance window that starts in the hour skipped by daylight saving no longer opens an hour early.**
 - **First-run setup can be tried again after a database error,** and says so when a password is longer than 72 bytes.
+- **Dialogs, Reveal rules and edit forms work by keyboard,** and fields without a name have one for screen readers.
+- **A SCIM group without an external ID is no longer shown as "local".**
+- **A deleted endpoint in a static group no longer keeps people with limited management rights from changing the group.**
+- **The Access page shows deleted computer groups as deleted,** and says which playbook runs a policy holds.
+- **A playbook's flow diagram follows changes to its steps,** and Client Health fits a phone screen.
 
 These need agent 1.38.0:
 - **Deployments as the signed-in user, the list of users and notifications work on Linux distributions without utmp.**
