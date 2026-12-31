@@ -880,7 +880,9 @@ func (s *Server) backupSettings(ctx context.Context) BackupSettings {
 	return cfg
 }
 
-// pruneBackups keeps the newest `keep` archives. It runs after a successful
+// pruneBackups keeps the newest `keep` nightly archives, and as many taken by
+// hand: counted together, a few taken by hand in one day would push out the
+// nightly ones, and the nightly ones a backup taken before an upgrade. It runs after a successful
 // backup only: pruning on a failed run would delete a good archive to make
 // room for one that was never written.
 func (s *Server) pruneBackups(keep int) {
@@ -892,10 +894,12 @@ func (s *Server) pruneBackups(keep int) {
 		s.logger.Warn("could not list backups to prune", "error", err)
 		return
 	}
-	if len(all) <= keep {
-		return
-	}
-	for _, old := range all[keep:] {
+	kept := map[bool]int{}
+	for _, old := range all {
+		nightly := old.CreatedBy == "scheduled"
+		if kept[nightly]++; kept[nightly] <= keep {
+			continue
+		}
 		path := filepath.Join(backupDir(), old.Filename)
 		if err := os.Remove(path); err != nil {
 			s.logger.Warn("could not remove an old backup", "file", old.Filename, "error", err)
