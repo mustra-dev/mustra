@@ -27,10 +27,11 @@ func TestIntegrityCutCovers(t *testing.T) {
 	}
 }
 
-// The order has to be the one files are walked in.
+// The order has to be the one files are walked in. No two names differ only in
+// case, which macOS takes for the same file.
 func TestIntegrityCutFollowsTheWalk(t *testing.T) {
 	root := t.TempDir()
-	for _, p := range []string{"a/x", "a.d/x", "a-b", "a/b/c", "A", "é", "z/z/z", "a b/c", "b"} {
+	for _, p := range []string{"a/x", "a.d/x", "a-b", "a/b/c", "C", "é", "z/z/z", "a b/c", "b"} {
 		p = filepath.Join(root, p)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
