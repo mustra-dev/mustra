@@ -3,11 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/server/auth"
@@ -194,6 +197,13 @@ func (s *Server) handleAgentAttributes(w http.ResponseWriter, r *http.Request) {
 	for _, a := range attrs {
 		byID[a.ID] = a
 	}
+	if _, _, err := s.store.GetAgentPlatformSite(r.Context(), agentID); errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "no such endpoint", http.StatusNotFound)
+		return
+	} else if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	who := auth.CurrentUser(r.Context()).Username
 	for id, value := range body {
 		a, ok := byID[id]
@@ -285,6 +295,10 @@ func (s *Server) handleSetAgentManaged(w http.ResponseWriter, r *http.Request) {
 		reason = "retired by hand"
 	}
 	if err := s.store.SetAgentManaged(r.Context(), agentID, body.Managed, reason); err != nil {
+		if errors.Is(err, store.ErrUnknownAgent) {
+			http.Error(w, "no such endpoint", http.StatusNotFound)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
