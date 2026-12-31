@@ -273,6 +273,14 @@ func (s *Server) runCompliance(ctx context.Context, policy store.CompliancePolic
 				return
 			}
 
+			// An agent before 1.39.0 that stops during the run answers with
+			// the checks it got to; stored, they would remove the others.
+			if len(result.Results) < len(checks) {
+				s.logger.Warn("endpoint did not finish the compliance run",
+					"hostname", target.Hostname, "results", len(result.Results), "checks", len(checks))
+				return
+			}
+
 			rows := make([]store.ComplianceResult, 0, len(result.Results))
 			byID := map[string]proto.ComplianceCheck{}
 			for _, c := range checks {

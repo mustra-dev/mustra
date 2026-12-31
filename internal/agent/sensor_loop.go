@@ -897,6 +897,10 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 			return proto.AgentCommandResult{OK: false, Error: "no checks supplied"}
 		}
 		results := collectCompliance(ctx, cmd.Checks)
+		if ctx.Err() != nil {
+			// The server replaces every result of the policy with these.
+			return proto.AgentCommandResult{OK: false, Error: "the agent stopped before the checks were done"}
+		}
 		a.logger.Info("compliance policy evaluated", "checks", len(results))
 		return proto.AgentCommandResult{OK: true, Results: results}
 	case "sbom_scan":

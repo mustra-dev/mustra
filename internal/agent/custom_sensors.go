@@ -141,6 +141,11 @@ func (a *Agent) fetchCustomSensors(ctx context.Context) []proto.CustomSensorDef 
 // invisible if a failed collection simply publishes nothing.
 func (a *Agent) collectCustomSensor(ctx context.Context, def proto.CustomSensorDef) {
 	res := executeCustomSensor(ctx, def)
+	if ctx.Err() != nil {
+		// The agent is stopping and ended the command itself. That is not
+		// what the sensor found, and would replace what it did.
+		return
+	}
 
 	raw, merr := json.Marshal(res)
 	if merr != nil {

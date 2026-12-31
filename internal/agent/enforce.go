@@ -37,7 +37,18 @@ func runEnforce(ctx context.Context, spec *proto.EnforcePolicySpec) []proto.Enfo
 	}
 	out := make([]proto.EnforceResult, 0, len(spec.Settings))
 	for _, setting := range spec.Settings {
-		out = append(out, enforceSetting(ctx, setting))
+		// The agent is stopping. What was not looked at is left out, so the
+		// last answer about it stands until the next pass.
+		if ctx.Err() != nil {
+			break
+		}
+		res := enforceSetting(ctx, setting)
+		if ctx.Err() != nil && res.State == "failed" {
+			// Cut off, not failed: counted as failures, three restarts of
+			// the agent made mustra give up on a fix that works.
+			res.State, res.Detail = "drifted", "the agent stopped while the fix was running; the next pass tries again"
+		}
+		out = append(out, res)
 	}
 	return out
 }
