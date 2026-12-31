@@ -70,6 +70,8 @@ Metrics: `mustra_build_info`, `mustra_agents{os,online}`,
 `mustra_trusted_root_endpoints{root,state}`,
 `mustra_integration_events_dropped`.
 
+Endpoints retired by hand, or offline for more than 30 days, are not counted.
+
 ### Ready-made dashboard
 
 [`deploy/grafana/mustra-overview.json`](../deploy/grafana/mustra-overview.json)
