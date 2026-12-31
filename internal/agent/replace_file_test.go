@@ -112,7 +112,7 @@ func TestLinksThatAreNotFollowed(t *testing.T) {
 		}
 	}
 	// What a dangling link was comes back with the rest.
-	f, err := replaceFile(dangling, []byte("x"), 0o600, "s")
+	f, err := replaceFile(dangling, func([]byte) ([]byte, error) { return []byte("x"), nil }, 0o600, "s")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,5 +161,25 @@ func TestSecretWriteUndo(t *testing.T) {
 	}
 	if got := readForTest(t, path); got != "KEY=old\n" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// Whoever owns the folder can guess the backup's name and make it a link to a
+// file only root may write.
+func TestBackupIsNotWrittenThroughALink(t *testing.T) {
+	dir := t.TempDir()
+	path, victim := filepath.Join(dir, "tls.pem"), filepath.Join(dir, "victim")
+	os.WriteFile(path, []byte("chosen by the attacker"), 0o600)
+	os.WriteFile(victim, []byte("root's"), 0o600)
+	os.Symlink("victim", path+".mustra-bak-s")
+	f, err := replaceFile(path, func([]byte) ([]byte, error) { return []byte("new"), nil }, 0o600, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readForTest(t, victim); got != "root's" {
+		t.Errorf("the file behind the link now holds %q", got)
+	}
+	if got := readForTest(t, f.backup); got != "chosen by the attacker" || f.backup != path+".mustra-bak-s-2" {
+		t.Errorf("backup %s holds %q", f.backup, got)
 	}
 }

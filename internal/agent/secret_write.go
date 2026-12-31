@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -22,21 +21,16 @@ func secretWrite(ctx context.Context, job proto.SecretWriteJob) (string, error) 
 	if job.Content == "" {
 		return "", errors.New("nothing to write")
 	}
-	old, readErr := os.ReadFile(job.Path)
-	var data []byte
-	if job.Key != "" {
-		if readErr != nil {
-			return "", fmt.Errorf("read %s to replace %s in it: %w", job.Path, job.Key, readErr)
+	f, err := replaceFile(job.Path, func(old []byte) ([]byte, error) {
+		if job.Key == "" {
+			return []byte(job.Content), nil
+		}
+		if old == nil {
+			return nil, fmt.Errorf("there is no %s to replace %s in", job.Path, job.Key)
 		}
 		out, err := replaceKeyValue(string(old), job.Key, job.Content)
-		if err != nil {
-			return "", err
-		}
-		data = []byte(out)
-	} else {
-		data = []byte(job.Content)
-	}
-	f, err := replaceFile(job.Path, data, 0o600, backupStamp())
+		return []byte(out), err
+	}, 0o600, backupStamp())
 	if err != nil {
 		return "", err
 	}
