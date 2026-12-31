@@ -122,6 +122,8 @@ SELECT $1, id, $3, $4, $5 FROM iocs WHERE id = $2
 ON CONFLICT (ioc_id, agent_id, matched_value) DO UPDATE SET
   last_seen = now(), context = EXCLUDED.context
 RETURNING (xmax = 0) AS inserted`
+	makeStorable(&f.MatchedValue, &f.Context)
+	f.MatchedValue = indexedText(f.MatchedValue)
 	inserted, _, err := newRow(db.QueryRow(ctx, q, f.ID, f.IOCID, f.AgentID, f.MatchedValue, f.Context))
 	if err != nil {
 		return false, fmt.Errorf("record indicator finding: %w", err)

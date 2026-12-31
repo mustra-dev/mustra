@@ -748,7 +748,9 @@ decides whether a quiet feed means a quiet machine.
 `systemctl status canary.service` several hundred times a minute. The agent
 merges identical ones inside its five-second flush — as far as it can go
 without delaying detection — and the server merges again into minute buckets
-when the batch lands. Measured on one of yours: 2,743 execs a minute became
+when the batch lands. Identical to the agent includes the program's path, its
+folder and its parent, because rules are written against those: `sh -c id`
+started by cron does not hide the one started by a web server. Measured on one of yours: 2,743 execs a minute became
 1,293 rows after the first pass and a fraction of that after the second, and
 the surviving rows say more, because "×587" is a fact where 587 identical
 rows are noise.
@@ -815,9 +817,12 @@ Three bounds keep an event feed from being worse than none:
   produces a firehose of build artefacts and log rotation in which the one
   interesting write is invisible. Watch descriptors are capped at 512,
   because the kernel's per-user limit is shared with everything else on the
-  box.
+  box. A folder that appears in the watch set is watched at once, and what is
+  in it by then is reported.
 - **Events are coalesced per path per flush** (5s). Writing a file produces
   several events; reporting the change four times teaches the reader to skim.
+  A write is never lost in this: one followed by a chmod is reported as the
+  write, and one followed by the file's removal as both.
 - **Past 200 paths in a window the rest are counted, not sent** — and the
   count is published and shown as its own row. A package install touches
   hundreds of files under `/etc` in a second, and the honest report of that is
@@ -1625,7 +1630,11 @@ verdicts set findings aside on Debian endpoints; an advisory without a
 priority keeps its CVSS grade. Packages built from the kernel's source that are not a
 kernel (headers, `linux-libc-dev`, `bpftool`) are not matched against the
 kernel's advisories, which concern the running kernel; the kernel image
-itself is.
+itself is. Debian and Ubuntu build the signed one from a source of its own
+(`linux-signed-amd64`), so it is looked up as what was signed, and Debian's
+under the endpoint's release: all releases together have some 19,000 for any
+kernel. Of several installed kernels the running one counts, and the newest
+when that one is not among them.
 
 The rpm distributions differ in how they file: Red Hat and AlmaLinux by the
 installed package, SUSE by its source, Rocky by either, Amazon and Oracle only in

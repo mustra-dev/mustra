@@ -69,7 +69,16 @@ function renderPanel(p, compact) {
 // parse error -- a mark that looks clickable and is not is worse than one
 // that never offered.
 function drillable(p) {
-  return !compactMode && p && p.source === "endpoints" && !!p.group_by;
+  return drillableWhole(p) && !!p.group_by && p.group_by !== "ips" && !!queryField(p.group_by) &&
+    (!p.series_by || (p.series_by !== "ips" && !!queryField(p.series_by)));
+}
+
+// queryField is the query's name for a column of the endpoints source, or ""
+// for a column a query cannot ask about.
+function queryField(column) {
+  if (column === "ips") return "ip";
+  if (column.startsWith("attr_")) return "attr." + column.slice(5);
+  return ["agent_id", "hostname", "os", "arch", "platform", "platform_version", "agent_version", "site", "online", "managed"].includes(column) ? column : "";
 }
 
 // compactMode is set for the duration of a compact render: Home's micro
@@ -79,19 +88,41 @@ let compactMode = false;
 
 function quoteValue(v) {
   const text = String(v == null ? "" : v);
-  return /\s/.test(text) ? '"' + text.replace(/"/g, "") + '"' : text;
+  if (text !== "" && !/[\s()"']/.test(text) && !/^(and|or)$/i.test(text)) return text;
+  return text.includes('"') && !text.includes("'") ? `'${text}'` : '"' + text.replace(/"/g, "") + '"';
 }
 
-// drillHref builds "get <field> from all machines with <field> equals <v>",
-// plus the second condition when a stacked panel knows both dimensions.
+// valueCond asks for the endpoints counted under one mark.
+function valueCond(column, value) {
+  return value === "(not set)" ? `${queryField(column)} not_exists` : `${queryField(column)} equals ${quoteValue(value)}`;
+}
+
+// filterCond is the panel's own filter: a part of the text, whatever is
+// blank included when a leading "!" turns it round.
+function filterCond(p) {
+  const field = queryField(p.filter_column.trim()), value = p.filter_value.trim();
+  return value.startsWith("!") ? `(${field} not_contains ${quoteValue(value.slice(1))} or ${field} not_exists)`
+    : `${field} contains ${quoteValue(value)}`;
+}
+
+function hasFilter(p) { return !!((p.filter_column || "").trim() && (p.filter_value || "").trim()); }
+
+// drillHref asks for the endpoints behind one mark: its group, its series in
+// a stacked panel, and the panel's own filter.
 function drillHref(p, groupValue, seriesValue) {
-  const conds = [`${p.group_by} equals ${quoteValue(groupValue)}`];
-  const get = ["hostname", p.group_by];
+  const conds = [valueCond(p.group_by, groupValue)];
+  const get = ["hostname", queryField(p.group_by)];
   if (p.series_by && seriesValue != null) {
-    conds.push(`${p.series_by} equals ${quoteValue(seriesValue)}`);
-    get.push(p.series_by);
+    conds.push(valueCond(p.series_by, seriesValue));
+    get.push(queryField(p.series_by));
   }
-  const q = `get ${get.join(" and ")} from all machines with ${conds.join(" and ")}`;
+  if (hasFilter(p)) conds.push(filterCond(p));
+  return askLink(get, conds);
+}
+
+function askLink(get, conds) {
+  const q = `get ${[...new Set(get)].join(" and ")} from all machines` +
+    (conds.length ? ` with ${conds.join(" and ")}` : "");
   return "/interact#ask?q=" + encodeURIComponent(q);
 }
 
@@ -99,7 +130,7 @@ function drillHref(p, groupValue, seriesValue) {
 // is used rather than a click handler so the browser's own affordances --
 // middle-click, open in a new tab, the status bar -- keep working.
 function drillWrap(p, /* html-param: callers pass the chart mark they built */ markup, groupValue, seriesValue) {
-  if (!drillable(p)) return markup;
+  if (!drillable(p) || groupValue === null) return markup;
   return `<a class="drill" href="${chartEsc(safeUrl(drillHref(p, groupValue, seriesValue)))}">${markup}</a>`;
 }
 
@@ -108,7 +139,7 @@ function drillWrap(p, /* html-param: callers pass the chart mark they built */ m
 // rather than a stretched SVG, whose text was squeezed to a sliver on a
 // phone and smeared across a wide panel.
 function htmlMark(p, cls, style, tip, groupValue, seriesValue) {
-  return drillable(p)
+  return drillable(p) && groupValue !== null
     ? `<a class="drill ${chartEsc(cls)}"${sx(style)} title="${chartEsc(tip)}" href="${chartEsc(safeUrl(drillHref(p, groupValue, seriesValue)))}"></a>`
     : `<span class="${chartEsc(cls)}"${sx(style)} title="${chartEsc(tip)}"></span>`;
 }
@@ -116,32 +147,25 @@ function htmlMark(p, cls, style, tip, groupValue, seriesValue) {
 // keyOf is the value a mark was built from. The server tidies labels for
 // reading -- "microsoft windows 11 pro" becomes "Windows 11 Pro" -- and
 // sends the original alongside, because a query for the tidied one matches
-// nothing.
-function keyOf(point) { return (point && point.key) || (point && point.label) || ""; }
+// nothing. The slice the smallest groups were folded into stands for no
+// value, and has null.
+function keyOf(point) { return point && point.rest ? null : (point && point.key) || (point && point.label) || ""; }
 
 // A panel with no grouping is still worth a click: its number stands for a
 // set of endpoints, and "which forty" is the same question there. The query
 // is the panel's own filter, or every endpoint when it has none.
 function drillableWhole(p) {
-  return !compactMode && p && p.source === "endpoints";
+  return !compactMode && !!p && p.source === "endpoints" && (!hasFilter(p) || !!queryField(p.filter_column.trim()));
 }
 
 function wholeHref(p) {
-  const conds = [];
-  const get = ["hostname", "os"];
-  if (p.filter_column && p.filter_value) {
-    conds.push(`${p.filter_column} equals ${quoteValue(p.filter_value)}`);
-    if (!get.includes(p.filter_column)) get.push(p.filter_column);
-  }
-  const q = `get ${get.join(" and ")} from all machines` +
-    (conds.length ? ` with ${conds.join(" and ")}` : "");
-  return "/interact#ask?q=" + encodeURIComponent(q);
+  return askLink(hasFilter(p) ? ["hostname", "os", queryField(p.filter_column.trim())] : ["hostname", "os"], hasFilter(p) ? [filterCond(p)] : []);
 }
 
 // drillNote is appended to a mark's hover title, so the link is discoverable
 // without a legend entry explaining that charts are clickable.
-function drillNote(p) {
-  return drillable(p) ? " — click to list them" : "";
+function drillNote(p, point) {
+  return drillable(p) && !(point && point.rest) ? " — click to list them" : "";
 }
 
 function renderNumber(p, compact) {
@@ -175,7 +199,7 @@ function renderDonut(p, compact) {
     const gap = series.length > 1 ? Math.min(2.5, len / 2) : 0;
     const el = drillWrap(p, `<circle r="${r}" cx="${cx}" cy="${cy}" fill="none" stroke="${chartEsc(chartColor(i))}" stroke-width="${stroke}"
       stroke-dasharray="${Math.max(0, len - gap)} ${circ - Math.max(0, len - gap)}" stroke-dashoffset="${-offset}" transform="rotate(-90 ${cx} ${cy})">
-      <title>${chartEsc(s.label)}: ${chartNum(s.value)} (${s.share.toFixed(1)}%)${drillNote(p)}</title></circle>`, keyOf(s));
+      <title>${chartEsc(s.label)}: ${chartNum(s.value)} (${s.share.toFixed(1)}%)${drillNote(p, s)}</title></circle>`, keyOf(s));
     offset += len;
     return el;
   }).join("");
@@ -195,7 +219,7 @@ function renderBars(p, compact) {
   if (!compact) {
     const cols = series.map(s => {
       const pct = Math.max(1.5, (s.value / max) * 100);
-      const tip = `${s.label}: ${chartNum(s.value)} (${s.share.toFixed(1)}%)${drillNote(p)}`;
+      const tip = `${s.label}: ${chartNum(s.value)} (${s.share.toFixed(1)}%)${drillNote(p, s)}`;
       return `<div class="vb-col"><div class="vb-area"><span class="vb-val">${chartNum(s.value)}</span>` +
         htmlMark(p, "vb-bar", `height:${pct.toFixed(2)}%;background:${chartColor(0)}`, tip, keyOf(s)) +
         `</div><span class="vb-lbl" title="${chartEsc(s.label)}">${chartEsc(s.label)}</span></div>`;
@@ -225,7 +249,7 @@ function renderBars(p, compact) {
     // categorical slot is series-1; the label is the identity.
     const lbl = compact ? "" : `<text x="${x + bw / 2}" y="${h + 14}" text-anchor="middle" class="axis-label">${chartEsc(s.label.length > 10 ? s.label.slice(0, 9) + "…" : s.label)}</text>`;
     const val = compact || s.value / max < 0.12 ? "" : `<text x="${x + bw / 2}" y="${y - 3}" text-anchor="middle" class="value-label">${chartNum(s.value)}</text>`;
-    const bar = drillWrap(p, `<rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="3" fill="${chartEsc(chartColor(0))}"><title>${chartEsc(s.label)}: ${chartNum(s.value)} (${s.share.toFixed(1)}%)${drillNote(p)}</title></rect>`, keyOf(s));
+    const bar = drillWrap(p, `<rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="3" fill="${chartEsc(chartColor(0))}"><title>${chartEsc(s.label)}: ${chartNum(s.value)} (${s.share.toFixed(1)}%)${drillNote(p, s)}</title></rect>`, keyOf(s));
     return `<g>${bar}${val}${lbl}</g>`;
   }).join("");
   const svg = `<svg viewBox="0 0 ${w} ${h + labelH}" width="100%" height="${h + labelH}" preserveAspectRatio="none" role="${chartEsc(chartRole(bars))}" aria-label="${chartEsc(p.title)}">

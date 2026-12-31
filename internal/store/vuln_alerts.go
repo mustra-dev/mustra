@@ -20,6 +20,10 @@ const AlertMatched = ""
 // a source of their own.
 const AlertMatchedEPEL = "matched:epel"
 
+// AlertMatchedKernel is AlertMatched for the signed kernels of Debian and
+// Ubuntu, which releases before 1.42.0 did not match.
+const AlertMatchedKernel = "matched:kernel"
+
 // ListVulnAlerts returns the highest tier each finding has been announced at.
 func (s *Store) ListVulnAlerts(ctx context.Context) (map[VulnAlertKey]int, error) {
 	return s.listVulnAlerts(ctx, `SELECT agent_id, vuln_id, tier_rank FROM vuln_alerts`)

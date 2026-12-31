@@ -1100,6 +1100,7 @@ const IDP_GUIDES = {
       'Certificates &amp; secrets → New client secret → copy the <b>Value</b> (not the ID) into Client secret.',
       'Issuer URL is <code>https://login.microsoftonline.com/&lt;tenant-id&gt;/v2.0</code> — the tenant ID is on the app\'s Overview page.',
       'Token configuration → add optional claim <code>email</code> and <code>preferred_username</code> so accounts get readable names.',
+      'Token configuration → Add groups claim → Security groups, then enter the <b>Object ID</b> of each group that may sign in under SSO allowlist → groups. Entra does not say whether an address is verified, so an email or domain rule lets nobody from Entra in.',
     ],
     note: "Entra issues tokens with the v2.0 endpoint only when the issuer ends in /v2.0 — leaving it off is the usual cause of a discovery failure.",
   },

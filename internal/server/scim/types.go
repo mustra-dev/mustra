@@ -34,7 +34,17 @@ type email struct {
 }
 
 type name struct {
-	Formatted string `json:"formatted,omitempty"`
+	Formatted  string `json:"formatted,omitempty"`
+	GivenName  string `json:"givenName,omitempty"`
+	FamilyName string `json:"familyName,omitempty"`
+}
+
+// text is the name as one string. Okta and Entra ID may send only its parts.
+func (n name) text() string {
+	if n.Formatted != "" {
+		return n.Formatted
+	}
+	return strings.TrimSpace(n.GivenName + " " + n.FamilyName)
 }
 
 // userResource is the SCIM User representation.

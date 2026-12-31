@@ -322,7 +322,7 @@ func modular(version string) bool { return strings.Contains(version, ".module") 
 // vendors that nothing covers.
 func distroPackages(d distroSource, apps []proto.InstalledApp) (out []distroPackage, reason, others string) {
 	if !d.rpm {
-		for _, app := range apps {
+		for _, app := range debKernelsThatCount(apps, "") {
 			if app.Name == "" || app.Version == "" || kernelBuildOnly(app) {
 				continue
 			}

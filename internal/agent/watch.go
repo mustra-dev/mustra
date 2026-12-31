@@ -73,9 +73,13 @@ const (
 	maxWatchDepth = 6
 	// maxEventsPerBatch is how many events one flush may carry in full.
 	maxEventsPerBatch = 200
+	// maxNewEntries bounds how much of a folder that was just made or moved
+	// into the watch set is looked through.
+	maxNewEntries = 5000
 	// rewatchInterval re-scans for directories created since the last scan.
 	// inotify watches an inode, not a name, so a directory created after
-	// start is not watched until something adds it.
+	// start is not watched until something adds it: watchNew, for one that
+	// appears in a watched one, and this for the rest.
 	rewatchInterval = 10 * time.Minute
 	// integrityRepublishGap throttles the hash re-collection a burst of
 	// events triggers. Without it, a package install would kick off a
@@ -89,6 +93,7 @@ type fileWatcher struct {
 
 	mu         sync.Mutex
 	pending    map[string]proto.FileEvent
+	written    map[string]proto.FileEvent // the write of a pending path that went away after it
 	suppressed int
 	since      time.Time
 
@@ -129,6 +134,7 @@ func (a *Agent) runFileWatch(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			fw.stop(ctx)
 			return
 		case ev, ok := <-w.Events:
 			if !ok {
@@ -157,6 +163,30 @@ func (a *Agent) runFileWatch(ctx context.Context) {
 			// A new watch set from the server: add its directories now.
 			a.logger.Info("integrity watch set changed; re-scanning", "directories", fw.rewatch())
 		}
+	}
+}
+
+// watchStopWait is how long a stopping watcher waits for another event. The
+// library hands them over one at a time.
+const watchStopWait = 100 * time.Millisecond
+
+// stop sends what was gathered since the last flush, as procWatcher.stop. The
+// hash sweep a flush starts is left to the next start, which runs one anyway.
+func (fw *fileWatcher) stop(ctx context.Context) {
+	fw.lastIntegrityRepublish = time.Now()
+	last := time.After(time.Second) // however busy the files are
+	for {
+		select {
+		case ev, ok := <-fw.watcher.Events:
+			if ok {
+				fw.record(ev)
+				continue
+			}
+		case <-time.After(watchStopWait):
+		case <-last:
+		}
+		fw.flush(context.WithoutCancel(ctx), false)
+		return
 	}
 }
 
@@ -275,17 +305,109 @@ func (fw *fileWatcher) record(ev fsnotify.Event) {
 	if op == "" {
 		return
 	}
+	fw.note(ev.Name, op)
+	if op == "create" {
+		fw.watchNew(ev.Name)
+	}
+}
+
+// watchNew starts watching a folder that has just appeared where the watch set
+// covers it, and reports what is in it already: that was put there before
+// anybody watched.
+func (fw *fileWatcher) watchNew(dir string) {
+	if fw.watcher == nil || !inWatchSet(dir) || slices.Contains(fw.watcher.WatchList(), dir) {
+		return
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return
+	}
+	if kqueueWatches {
+		fw.rewatch() // which keeps to the budget of descriptors
+	}
+	seen := 0
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if seen++; seen > maxNewEntries {
+			fw.mu.Lock()
+			fw.suppressed++
+			fw.mu.Unlock()
+			return filepath.SkipAll
+		}
+		if path != dir {
+			fw.note(path, "create")
+		}
+		if d.IsDir() {
+			if !inWatchSet(path) {
+				return filepath.SkipDir
+			}
+			// Before its entries are read, so that none falls in between.
+			if !kqueueWatches && len(fw.watcher.WatchList()) < maxWatchDirs {
+				_ = fw.watcher.Add(path) // gone again, or the next rewatch tries it
+			}
+		}
+		return nil
+	})
+	fw.mu.Lock()
+	fw.watching = len(fw.watcher.WatchList())
+	fw.mu.Unlock()
+}
+
+// inWatchSet reports whether watchDirs would list a folder.
+func inWatchSet(dir string) bool {
+	for _, root := range append(integrityPaths(), extraWatchPaths()...) {
+		rel, ok := strings.CutPrefix(dir, strings.TrimSuffix(root, string(os.PathSeparator)))
+		if ok && (rel == "" || rel[0] == os.PathSeparator) && strings.Count(rel, string(os.PathSeparator)) <= maxWatchDepth {
+			return true
+		}
+	}
+	return false
+}
+
+func (fw *fileWatcher) note(path, op string) {
 	fw.mu.Lock()
 	defer fw.mu.Unlock()
-	// Coalesce per path. The last operation wins, which is the one that
-	// describes where the file ended up — a write followed by a chmod is
-	// reported as a chmod on a file that is also newly written, and the
-	// hash sweep this triggers settles what it now contains.
-	if _, exists := fw.pending[ev.Name]; !exists && len(fw.pending) >= maxEventsPerBatch {
+	// Coalesce per path. The last operation wins, except over a write:
+	// detection rules and scans of changed files go by create and write, and
+	// "write it, make it executable, run it, remove it" fits in one window.
+	before, exists := fw.pending[path]
+	if !exists && len(fw.pending) >= maxEventsPerBatch {
 		fw.suppressed++
 		return
 	}
-	fw.pending[ev.Name] = proto.FileEvent{Path: ev.Name, Op: op, At: time.Now().UTC()}
+	wasWritten := before.Op == "create" || before.Op == "write"
+	switch op {
+	case "chmod":
+		if wasWritten {
+			return
+		}
+	case "remove", "rename":
+		if wasWritten {
+			if fw.written == nil {
+				fw.written = map[string]proto.FileEvent{}
+			}
+			fw.written[path] = before
+		}
+	default:
+		delete(fw.written, path)
+	}
+	fw.pending[path] = proto.FileEvent{Path: path, Op: op, At: time.Now().UTC()}
+}
+
+// takeEvents empties the window: its events by path, a file's in the order
+// they happened. The caller holds fw.mu.
+func (fw *fileWatcher) takeEvents() []proto.FileEvent {
+	events := make([]proto.FileEvent, 0, len(fw.pending))
+	for _, m := range []map[string]proto.FileEvent{fw.written, fw.pending} {
+		for _, e := range m {
+			events = append(events, e)
+		}
+	}
+	fw.pending, fw.written = map[string]proto.FileEvent{}, nil
+	// Stable, because a clock can give both events of a file the same time.
+	sort.SliceStable(events, func(i, j int) bool { return events[i].Path < events[j].Path })
+	return events
 }
 
 func opName(op fsnotify.Op) string {
@@ -319,21 +441,15 @@ func (fw *fileWatcher) flush(ctx context.Context, force bool) {
 		fw.mu.Unlock()
 		return
 	}
-	events := make([]proto.FileEvent, 0, len(fw.pending))
-	for _, e := range fw.pending {
-		events = append(events, e)
-	}
 	watching := fw.watching
 	batch := proto.FileEventBatch{
-		AgentID: fw.agent.agentID, Events: events,
+		AgentID: fw.agent.agentID, Events: fw.takeEvents(),
 		Suppressed: fw.suppressed, Since: fw.since, Until: time.Now().UTC(),
 	}
-	fw.pending = map[string]proto.FileEvent{}
 	fw.suppressed = 0
 	fw.since = batch.Until
 	fw.mu.Unlock()
 
-	sort.Slice(batch.Events, func(i, j int) bool { return batch.Events[i].Path < batch.Events[j].Path })
 	batch.Watching = watching
 	fw.agent.saveDeployHistory("file_events", batch.Since, batch.Until, batch.Events, batch.Suppressed == 0 && batch.Watching > 0, fw.watcher.WatchList())
 

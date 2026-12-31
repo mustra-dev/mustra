@@ -68,6 +68,9 @@ func (a *Auth) resolveOIDCUser(ctx context.Context, providerID, issuer, subject,
 	if display == "" {
 		display = u.DisplayName
 	}
+	if email == "" {
+		email = u.Email // the provider did not say, which is not a removal
+	}
 	if err := a.store.RefreshOIDCProfile(ctx, u.ID, email, display); err != nil {
 		a.logger.Warn("refreshing sso profile failed", "username", u.Username, "error", err)
 	}
@@ -141,6 +144,7 @@ func (a *Auth) HandleSSOCallback(w http.ResponseWriter, r *http.Request) {
 	a.mu.RLock()
 	oauth2Cfg := lp.oauth2Cfg
 	verifier := lp.verifier
+	provider := lp.provider
 	providerID := lp.cfg.ID
 	a.mu.RUnlock()
 	if oauth2Cfg == nil || verifier == nil {
@@ -180,7 +184,7 @@ func (a *Auth) HandleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
+	ctx := oidc.ClientContext(r.Context(), oidcHTTP)
 	token, err := oauth2Cfg.Exchange(ctx, code, oauth2.VerifierOption(pkceCookie.Value))
 	if err != nil {
 		a.logger.Error("oidc code exchange failed", "error", err)
@@ -206,35 +210,34 @@ func (a *Auth) HandleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var claims struct {
-		Subject           string `json:"sub"`
-		Email             string `json:"email"`
-		PreferredUsername string `json:"preferred_username"`
-		Name              string `json:"name"`
-	}
 	raw := map[string]any{}
-	if err := idToken.Claims(&claims); err != nil || idToken.Claims(&raw) != nil {
+	if err := idToken.Claims(&raw); err != nil {
 		a.logger.Error("oidc claims decode failed", "error", err)
 		writeAuthError(w, http.StatusBadGateway, "decoding id_token claims", err)
 		return
 	}
-	if claims.Subject == "" {
+	if idToken.Subject == "" {
 		writeAuthError(w, http.StatusBadGateway, "id_token claims", fmt.Errorf("the ID token has no subject"))
 		return
 	}
 
+	policy := a.oidcPolicy(ctx)
+	raw = a.signInClaims(ctx, provider, token, idToken.Subject, raw, policy)
+	text := func(claim string) string { v, _ := raw[claim].(string); return v }
+	email := text("email")
+
 	// The allowlist. No rule means no SSO sign-in at all: an IdP anyone can
 	// make an account at must not be a way into the console.
-	if ok, why := a.oidcPolicy(ctx).Allows(raw); !ok {
+	if ok, why := policy.Allows(raw); !ok {
 		a.logger.Warn("sso login refused by allowlist", "provider", providerID, "issuer", idToken.Issuer,
-			"subject", claims.Subject, "email", claims.Email, "reason", why)
+			"subject", idToken.Subject, "email", email, "reason", why)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusForbidden)
 		fmt.Fprintf(w, "sign-in refused: %s.\nAsk an administrator to allow your account under Settings -> SSO allowlist.\n", why)
 		return
 	}
 
-	user, err := a.resolveOIDCUser(ctx, providerID, idToken.Issuer, claims.Subject, claims.PreferredUsername, claims.Email, claims.Name)
+	user, err := a.resolveOIDCUser(ctx, providerID, idToken.Issuer, idToken.Subject, text("preferred_username"), email, text("name"))
 	if err != nil {
 		a.logger.Error("resolving oidc user failed", "error", err)
 		writeAuthError(w, http.StatusInternalServerError, "saving the user record", fmt.Errorf("the account could not be saved"))
@@ -251,7 +254,7 @@ func (a *Auth) HandleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, http.StatusInternalServerError, "creating the session", err)
 		return
 	}
-	a.logger.Info("sso login succeeded", "provider", providerID, "username", username, "subject", claims.Subject)
+	a.logger.Info("sso login succeeded", "provider", providerID, "username", username, "subject", idToken.Subject)
 	// Not a 302: this request was started by the IdP's site, and the new
 	// SameSite=Strict session cookie would not ride along a redirect
 	// chain that began there. A same-origin hop does carry it.

@@ -20,6 +20,10 @@ import (
 // thing, and an unbounded upload is a way to fill the output volume.
 const maxUploadedBackup = 8 << 30 // 8 GiB
 
+// errUploadTooLarge is an uploaded archive past maxUploadedBackup.
+var errUploadTooLarge = fmt.Errorf("the archive is larger than the %d GiB an upload may be, so nothing was changed. "+
+	"Copy it into the server's backup directory instead and restore it from the list", maxUploadedBackup>>30)
+
 // listBackupsResponse is what GET /api/backups answers.
 type listBackupsResponse struct {
 	Backups  []BackupRecord `json:"backups"`
@@ -251,6 +255,10 @@ func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the upload could not be stored and nothing was changed: the disk is full. "+err.Error(), http.StatusInsufficientStorage)
 		return
 	}
+	if errors.Is(err, errUploadTooLarge) {
+		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -326,6 +334,10 @@ func (s *Server) backupToRestore(r *http.Request) (string, func(), error) {
 		return path, nil, err
 	}
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return "", nil, errUploadTooLarge
+		}
 		return "", nil, fmt.Errorf("send either ?id=<backup> or an archive as multipart form field \"file\": %w", err)
 	}
 	file, header, err := r.FormFile("file")
@@ -341,7 +353,12 @@ func (s *Server) backupToRestore(r *http.Request) (string, func(), error) {
 		return "", nil, err
 	}
 	cleanup := func() { os.Remove(tmp.Name()) }
-	if _, err := io.Copy(tmp, io.LimitReader(file, maxUploadedBackup)); err != nil {
+	// Refused, not cut: a cut archive was then reported as damaged.
+	if header.Size > maxUploadedBackup {
+		tmp.Close()
+		return "", cleanup, errUploadTooLarge
+	}
+	if _, err := io.Copy(tmp, file); err != nil {
 		tmp.Close()
 		return "", cleanup, err
 	}

@@ -3490,6 +3490,32 @@ function shownBoxes(root, selector) {
   return [...root.querySelectorAll(selector)].filter(cb => cb.closest("tr").style.display !== "none");
 }
 
+// Endpoints picked on one page and handed to another travel as ?agents= in
+// the address. A long list would be refused there, by the server or by a
+// proxy in front of it, so it waits in the tab's session storage and the
+// address names it.
+function agentsParam(ids) {
+  if (ids.length <= 50) return ids.join(",");
+  const name = "stored-" + Date.now().toString(36);
+  try {
+    Object.keys(sessionStorage).filter(k => k.startsWith("mustra-agents:")).forEach(k => sessionStorage.removeItem(k));
+    sessionStorage.setItem("mustra-agents:" + name, ids.join(","));
+    return name;
+  } catch (e) { return ids.join(","); }
+}
+
+// handedAgents is null when no endpoints were handed over. A list that is
+// gone (the address opened in another tab) is empty, never "all of them".
+function handedAgents() {
+  const raw = new URLSearchParams(window.location.search).get("agents");
+  if (!raw) return null;
+  if (!raw.startsWith("stored-")) return raw.split(",").filter(Boolean);
+  let list = "";
+  try { list = sessionStorage.getItem("mustra-agents:" + raw) || ""; } catch (e) {}
+  if (!list) showToast("The endpoints chosen for this page are no longer known here. Choose them again.", "error");
+  return list.split(",").filter(Boolean);
+}
+
 // --- DataTable: sortable/filterable/configurable-column tables ---
 //
 // Retrofits a plain server-rendered <table> (thead + tbody, one <tr> per
@@ -3536,6 +3562,16 @@ function initDataTable(table, opts) {
     return [...table.tBodies[0].rows].filter(r => r.cells.length >= colCount && !r.classList.contains("empty-row"));
   }
 
+  // A row's cells in the page's own column order, whatever order they are
+  // shown in: filters, sorting and hidden columns are kept by that number.
+  // Remembered on the first look, before the row is rearranged; a row whose
+  // cells the page has written anew is in the page's order again.
+  function cellsOf(row) {
+    const known = row._dtCells;
+    if (!known || known.length !== row.cells.length || known.some(td => td.parentNode !== row)) row._dtCells = [...row.cells];
+    return row._dtCells;
+  }
+
   // --- filter row ---
   const filterRow = document.createElement("tr");
   filterRow.className = "dt-filter-row";
@@ -3566,10 +3602,13 @@ function initDataTable(table, opts) {
   }
 
   function applyFilter() {
-    const active = Object.entries(state.filters);
+    // Not those of a hidden column: nothing on the page would say why rows
+    // are missing, nor let anybody clear it.
+    const active = Object.entries(state.filters).filter(([idx]) => !state.hidden.includes(+idx));
     dataRows().forEach(row => {
+      const cells = cellsOf(row);
       const match = active.every(([idx, needle]) => {
-        const td = row.cells[+idx];
+        const td = cells[+idx];
         const hay = (td ? td.textContent : "").toLowerCase();
         return hay.includes(needle.toLowerCase());
       });
@@ -3594,7 +3633,7 @@ function initDataTable(table, opts) {
   const parts = new Intl.Collator(undefined, { numeric: true });
 
   function sortText(row, colIdx) {
-    const td = row.cells[colIdx];
+    const td = cellsOf(row)[colIdx];
     if (!td) return "";
     return (td.dataset.sort !== undefined ? td.dataset.sort : td.textContent).trim();
   }
@@ -3654,8 +3693,8 @@ function initDataTable(table, opts) {
       th._dtFilterCell.style.display = hidden ? "none" : "";
     });
     dataRows().forEach(row => {
-      const cells = [...row.cells];
-      state.order.forEach(origIdx => row.appendChild(cells[origIdx]));
+      const cells = cellsOf(row);
+      state.order.forEach((origIdx, pos) => { if (row.cells[pos] !== cells[origIdx]) row.insertBefore(cells[origIdx], row.cells[pos] || null); });
       cells.forEach((td, idx) => { td.style.display = state.hidden.includes(idx) ? "none" : ""; });
     });
   }

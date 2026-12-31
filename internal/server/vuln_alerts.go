@@ -265,7 +265,8 @@ func (s *Server) announceNewVulnerabilities(ctx context.Context) error {
 	}
 	fresh, marks := newVulnFindings(rows, s.intelForRows(ctx, rows), seen)
 	fresh = slices.DeleteFunc(fresh, func(f vulnFinding) bool {
-		return f.Source == "" && (quiet.agents[f.AgentID] || quiet.epel[f.AgentID] && epelAdvisory(f.VulnID))
+		return f.Source == "" && (quiet.agents[f.AgentID] || quiet.epel[f.AgentID] && epelAdvisory(f.VulnID) ||
+			quiet.kernels[f.AgentID] && strings.HasPrefix(f.PackageName, "linux-image-"))
 	})
 	maps.Copy(marks, quiet.marks)
 	if err := s.store.RecordVulnAlerts(ctx, marks); err != nil {
@@ -286,14 +287,16 @@ func (s *Server) announceNewVulnerabilities(ctx context.Context) error {
 type newlyMatched struct {
 	agents map[string]bool
 	epel   map[string]bool // only its packages from EPEL
-	marks  map[store.VulnAlertKey]int
+	// kernels are the ones whose Debian or Ubuntu kernel was not matched before.
+	kernels map[string]bool
+	marks   map[store.VulnAlertKey]int
 }
 
 // newlyMatchedEndpoints are the ones whose own packages this scan could look
 // up for the first time: the server or the agent was upgraded, or a source
 // began to cover the release. What is found on them was there before.
 func (s *Server) newlyMatchedEndpoints(ctx context.Context, seen map[store.VulnAlertKey]int) (newlyMatched, error) {
-	out := newlyMatched{agents: map[string]bool{}, epel: map[string]bool{}, marks: map[store.VulnAlertKey]int{}}
+	out := newlyMatched{agents: map[string]bool{}, epel: map[string]bool{}, kernels: map[string]bool{}, marks: map[store.VulnAlertKey]int{}}
 	status, err := s.store.ListVulnScanStatus(ctx)
 	if err != nil {
 		return out, err
@@ -313,6 +316,10 @@ func (s *Server) newlyMatchedEndpoints(ctx context.Context, seen map[store.VulnA
 		}
 		key := store.VulnAlertKey{AgentID: a.AgentID, VulnID: store.AlertMatched}
 		before, known := seen[key]
+		kernelKey := store.VulnAlertKey{AgentID: a.AgentID, VulnID: store.AlertMatchedKernel}
+		_, kernelKnown := seen[kernelKey]
+		out.kernels[a.AgentID] = known && !kernelKnown
+		out.marks[kernelKey] = 1
 		// An endpoint seen before anything was said about EPEL has had its
 		// packages left out until now.
 		epelKey := store.VulnAlertKey{AgentID: a.AgentID, VulnID: store.AlertMatchedEPEL}

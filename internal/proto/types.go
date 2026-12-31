@@ -1778,7 +1778,8 @@ type ProcessEvent struct {
 	// minute; measured on a real one, collapsing by (name, command line,
 	// user) cut 1530 events a minute to 169, and the surviving rows say
 	// more — "×587" is a fact, five hundred and eighty-seven identical rows
-	// are noise. PID is whichever came first, because for a repeated
+	// are noise. From agent 1.32.0 the program's path, folder and parent
+	// count as well, since rules look at them. PID is whichever came first, because for a repeated
 	// identical command the individual PIDs carry nothing.
 	Count int `json:"count,omitempty"`
 }

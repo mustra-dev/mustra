@@ -79,6 +79,9 @@ func (a *Agent) startYaraScan(ctx context.Context, job *proto.YaraScanJob) proto
 		}
 	}
 	for _, p := range job.Paths {
+		if job.Origin == proto.YaraOriginFileChange {
+			break // names, which can look like anything
+		}
 		if err := proto.CheckEvidencePattern(p, runtime.GOOS == "windows"); err != nil && yaraPathIsOurs(p) {
 			return proto.AgentCommandResult{Error: err.Error()}
 		}
@@ -324,8 +327,16 @@ func scanYara(ctx context.Context, job proto.YaraScanJob, rules []compiledYaraRu
 	// Within a file, only time and a cancellation end the work.
 	lim.interrupted = func() bool { return ctx.Err() != nil || time.Now().After(lim.deadline) }
 	for _, requested := range job.Paths {
-		skips = yaraSkipsFor(filepath.Clean(strings.TrimSpace(requested)))
-		for _, root := range expandYaraPath(requested, walk) {
+		pattern := job.Origin != proto.YaraOriginFileChange
+		if pattern {
+			requested = strings.TrimSpace(requested)
+		}
+		skips = yaraSkipsFor(filepath.Clean(requested)) // the search below goes by it
+		roots := []string{requested}
+		if pattern {
+			roots = expandYaraPath(requested, walk)
+		}
+		for _, root := range roots {
 			if stop() {
 				return
 			}

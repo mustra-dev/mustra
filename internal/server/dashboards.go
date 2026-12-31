@@ -112,6 +112,8 @@ type seriesPoint struct {
 	Key   string  `json:"key,omitempty"`
 	Value int     `json:"value"`
 	Share float64 `json:"share"`
+	// Rest marks the slice the smallest ones are folded into.
+	Rest bool `json:"rest,omitempty"`
 }
 
 type stackedBar struct {
@@ -297,7 +299,7 @@ func foldSeries(in []seriesPoint, max int, total int) []seriesPoint {
 		return in
 	}
 	out := append([]seriesPoint{}, in[:max-1]...)
-	other := seriesPoint{Label: "Other"}
+	other := seriesPoint{Label: "Other", Rest: true}
 	for _, p := range in[max-1:] {
 		other.Value += p.Value
 	}

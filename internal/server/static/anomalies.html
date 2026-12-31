@@ -301,12 +301,15 @@ function actionButtons(agentIDs, ids, metric, direction) {
   if (canTriage() && metric) out.push(`<button class="tiny" data-suppress="${escapeHtml(metric)}">Suppress on a group…</button>`);
   if (can("deploy.manage") && agentIDs.length) out.push(`<button class="tiny" data-deploy="${escapeHtml(agentIDs.join(","))}">Run a package or action…</button>`);
   if (can("deploy.manage") && agentIDs.length && direction === "high" && FIX_FOR[metric]) out.push(`<a class="link" href="${escapeHtml(safeUrl(remediationLink(FIX_FOR[metric][0], agentIDs)))}">${escapeHtml(FIX_FOR[metric][1])}</a>`);
-  if (can("patches.manage") && agentIDs.length) out.push(`<a class="link" href="/patches?agents=${encodeURIComponent(agentIDs.join(","))}#deploy">Apply patches →</a>`);
+  if (can("patches.manage") && agentIDs.length) out.push(`<button class="tiny" data-patch="${escapeHtml(agentIDs.join(","))}">Apply patches…</button>`);
   if (can("deploy.manage")) out.push(`<a class="link" href="/playbooks#playbooks">Playbooks →</a>`);
   return out.join("");
 }
 function wireActions(el) {
   el.querySelectorAll("[data-ack]").forEach(b => b.addEventListener("click", () => acknowledge(b.dataset.ack.split(","))));
+  el.querySelectorAll("[data-patch]").forEach(b => b.addEventListener("click", () => {
+    window.location.href = `/patches?agents=${encodeURIComponent(agentsParam(b.dataset.patch.split(",")))}#deploy`;
+  }));
   el.querySelectorAll("[data-suppress]").forEach(b => b.addEventListener("click", () => suppressDialog(b.dataset.suppress)));
   el.querySelectorAll("[data-deploy]").forEach(b => b.addEventListener("click", () => deployDialog(b.dataset.deploy.split(","))));
 }
@@ -546,7 +549,7 @@ async function deployDialog(agentIDs) {
             <td>${escapeHtml(p.kind === "action" ? "action" : "software")}</td>
             <td class="row-actions"><button class="tiny" data-pkg="${escapeHtml(p.id)}" data-kind="${escapeHtml(p.kind || "")}">choose</button></td></tr>`).join("")}</tbody></table>`;
       list.querySelectorAll("[data-pkg]").forEach(b => b.addEventListener("click", () => {
-        const q = new URLSearchParams({ package: b.dataset.pkg, agents: agentIDs.join(",") });
+        const q = new URLSearchParams({ package: b.dataset.pkg, agents: agentsParam(agentIDs) });
         window.location.href = `/software?${q}${b.dataset.kind === "action" ? "#actions" : "#catalog"}`;
       }));
     };

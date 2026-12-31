@@ -54,6 +54,8 @@ Start again what is still needed.
 
 A restore also signs everybody out. API tokens and recovery codes are as they were when the backup was taken: revoke again what you have revoked since.
 
+Macs enrolled in Apple MDM after the backup was made are not in it. They keep their profiles, but mustra no longer lists them and cannot send them commands: enroll each again with a new link under **Apple MDM → Enrollment**. The server log names their identity when they call in.
+
 If a backup or restore fails, the page says why. A restore that fails has changed nothing.
 
 Package files in the backup replace the ones on the server. Evidence in it is checked against the hash recorded when it was collected and added to what the server holds; a damaged file is left out and named in the result. An uploaded archive can be up to 8 GB: copy a larger one into the server's backup folder, `backups` on the `output` volume, and restore it from the list.

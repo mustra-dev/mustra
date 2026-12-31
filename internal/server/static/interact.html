@@ -672,7 +672,8 @@ function refreshPicked() {
   } else {
     // Rows a filter hides stay selected, and an action reaches them too,
     // so say so rather than act on endpoints the operator cannot see.
-    const unseen = [...picked].filter(i => !rows.some(tr => Number(tr.dataset.i) === i)).length;
+    const seen = new Set(rows.map(tr => Number(tr.dataset.i)));
+    const unseen = [...picked].filter(i => !seen.has(i)).length;
     label.innerHTML = `${escapeHtml(picked.size)} row(s) selected — ${escapeHtml(pickedAgents().length)} endpoint(s)` +
       (unseen ? ` <span class="q-picked-note">(${escapeHtml(unseen)} hidden by a filter)</span>` : "");
   }
@@ -804,7 +805,7 @@ function renderDeployList() {
         </tr>`).join("")}</tbody></table>`;
   el.querySelectorAll("[data-pkg]").forEach(b => b.addEventListener("click", () => {
     const ids = pickedAgents();
-    const params = new URLSearchParams({ package: b.dataset.pkg, agents: ids.join(",") });
+    const params = new URLSearchParams({ package: b.dataset.pkg, agents: agentsParam(ids) });
     // Published Deploy revisions open in the versioned editor; a package
     // with none opens in the applicability drawer on the same page. Both
     // read the same handoff.
@@ -820,7 +821,7 @@ function renderDeployList() {
 document.getElementById("q-patch").addEventListener("click", () => {
   const ids = pickedAgents();
   if (ids.length === 0) return;
-  window.location.href = `/patches?agents=${encodeURIComponent(ids.join(","))}#deploy`;
+  window.location.href = `/patches?agents=${encodeURIComponent(agentsParam(ids))}#deploy`;
 });
 
 document.getElementById("q-export").addEventListener("click", () => {

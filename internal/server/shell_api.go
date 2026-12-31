@@ -221,7 +221,14 @@ func shellExitCode(reply proto.ShellReply) int {
 	return reply.ExitCode
 }
 
+// shellCutNote is what the console says when a command printed more than the
+// endpoint sends.
+const shellCutNote = "\n… output truncated at 256 KB"
+
 func shellLogOutput(reply proto.ShellReply) string {
+	if reply.Truncated {
+		reply.Output += shellCutNote
+	}
 	if reply.Error == "" {
 		return reply.Output
 	}

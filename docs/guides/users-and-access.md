@@ -53,7 +53,7 @@ The built-in **admin** and **user** roles cannot be edited or deleted, and are r
 
 1. **Administration → Single Sign-On**. Under **Add an identity provider**, enter the provider's issuer URL, client ID and client secret (from your identity provider's app registration), and choose **Save provider**.
 2. Copy the **Redirect URI** shown in the form into your identity provider's app registration.
-3. Under **SSO allowlist**, add a rule for who may sign in, for example your company's email domain, and choose **Save allowlist**. **With no rule, nobody can sign in through SSO.**
+3. Under **SSO allowlist**, add a rule for who may sign in, for example your company's email domain, and choose **Save allowlist**. **With no rule, nobody can sign in through SSO.** Email and domain rules need the provider to say that the address is verified. Microsoft Entra ID does not, so allow Entra accounts by group: add the groups claim to the app registration and enter the groups' object IDs.
 4. Give SSO accounts roles, or map identity-provider groups to mustra groups that hold roles.
 
 A person allowed by the allowlist gets an account the first time they sign in. Until it has a role (directly, or through a group), they see the "no access yet" page.

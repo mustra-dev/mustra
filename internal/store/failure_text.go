@@ -1,6 +1,10 @@
 package store
 
-import "strings"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
+)
 
 // failureText is an error as a text column can take it, at most n bytes long.
 // An error can quote what another system answered, in any encoding and cut
@@ -20,4 +24,27 @@ func failureText(s string, n int) string {
 // what it belongs to looking as if it never ended.
 func storableText(s string) string {
 	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
+}
+
+// makeStorable is storableText for the texts of an event or finding. They hold
+// what anybody on an endpoint wrote, and one that is refused takes the rest of
+// its batch with it.
+func makeStorable(texts ...*string) {
+	for _, t := range texts {
+		*t = storableText(*t)
+	}
+}
+
+// maxIndexedText leaves room for the other columns and the hash in the 2,704
+// bytes that a Postgres index takes at most.
+const maxIndexedText = 2400
+
+// indexedText is s as an indexed column can take it. What is cut from it is
+// replaced by a hash, so that two long values stay two.
+func indexedText(s string) string {
+	if len(s) <= maxIndexedText {
+		return s
+	}
+	sum := sha256.Sum256([]byte(s))
+	return strings.ToValidUTF8(s[:maxIndexedText], "") + "… (sha256 " + hex.EncodeToString(sum[:]) + ")"
 }

@@ -4,6 +4,53 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.42.0 — 2026-12-31
+
+Server 1.42.0 and agents 1.32.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- Endpoints with a Debian or Ubuntu kernel show many more vulnerabilities, often around a thousand, and their risk scores
+  rise. The first scan takes a few minutes longer.
+- The file and process feeds have more rows: a file that was written and removed gives two events, and the same command
+  from different parents one row for each.
+- Single sign-on makes one more request to the provider when the ID token leaves something out.
+
+### Security
+- **One event cannot make the server drop the others of its batch.** An event with a NUL character, or a matched value too
+  long for the database's index, made it refuse the whole batch, with every detection in it. Probably any local user of an
+  endpoint could cause that through the system journal, and so hide other events. Update the server.
+- **Deactivating a user through SCIM ends their sessions for good.** After a `PUT` they worked again once the user was
+  reactivated.
+
+### Fixed
+- **A file that is written and then made executable, renamed or removed right away is reported as written.** Only the last
+  step was sent, so Sigma file rules and YARA scans on change missed it. Needs agent 1.32.0.
+- **The same command from another parent, folder or program path is reported on its own.** It was counted with the first
+  one, and Sigma rules on `ParentImage`, `Image` or `CurrentDirectory` missed it. Needs agent 1.32.0.
+- **YARA scans of changed files cover names with special characters,** such as `job[1]`. One such as `x**y` stopped the
+  scan of the others that had changed with it. Needs agent 1.32.0.
+- **Events gathered just before an agent stops, restarts or updates are sent.** They were lost. Needs agent 1.32.0.
+- **A new folder in the integrity watch set is watched at once,** and files already in it are reported. It took up to ten
+  minutes. Needs agent 1.32.0.
+- **Debian and Ubuntu kernels are matched against advisories.** They had no findings at all. Only the kernel that runs
+  counts. The first scan lists what it finds without announcing it.
+- **A Direct Connect transcript says when a command's output was cut** at 256 KB.
+- **Sorting and filters of a table use the right column** after columns were moved or hidden.
+- **Thousands of selected endpoints can be handed to another page** from Interact and Anomalies. The address became too
+  long for the server. If the selection is lost on the way, nothing is selected.
+- **The list of backups opens faster.** Every archive was unpacked each time.
+- **An uploaded backup over the size limit is reported as too large,** not as damaged.
+- **Macs enrolled after a backup was made keep their enrollment when it is restored.** They removed it, with every profile.
+  Enroll them again with a new link to manage them.
+- **Single sign-on asks the provider for names, addresses and groups that the ID token leaves out,** and a missing address
+  does not erase the stored one. A provider that does not answer fails after 15 seconds instead of hanging. The set-up
+  steps for Entra ID say that sign-in has to be allowed by group.
+- **SCIM:** creating a user who exists but is inactive reactivates the account, the external ID of a group can be changed,
+  `count=0` returns only the total, and a display name is built from the given and family name.
+- **A very long section of a report is cut at a whole row and says so.** The sections after it were lost.
+- **The links of a dashboard panel list the endpoints that the panel counted.**
+- **A criticality that could not be saved says so** on the Risk Score page.
+
 ## 1.41.0 — 2026-12-30
 
 Server 1.41.0 and agents 1.31.0. Update the server first; older agents keep working. No new tables or columns.

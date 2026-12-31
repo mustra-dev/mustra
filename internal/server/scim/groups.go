@@ -143,6 +143,13 @@ func (s *Server) handleReplaceGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	// As for a user, one left out is kept.
+	if req.ExternalID != "" {
+		if err := s.store.SetGroupExternalID(r.Context(), id, req.ExternalID); err != nil {
+			s.writeSaveError(w, "scim replace group failed", err)
+			return
+		}
+	}
 	g, err := s.store.RenameGroup(r.Context(), id, req.DisplayName)
 	if err != nil {
 		s.writeSaveError(w, "scim replace group failed", err)
@@ -216,6 +223,18 @@ func (s *Server) handlePatchGroup(w http.ResponseWriter, r *http.Request) {
 			}
 			if _, err := s.store.RenameGroup(r.Context(), id, name); err != nil {
 				s.writeSaveError(w, "scim rename group failed", err)
+				return
+			}
+		case op.Path == "externalId":
+			ext, ok := op.Value.(string)
+			if op.Op == "remove" {
+				ext = ""
+			} else if !ok {
+				writeError(w, http.StatusBadRequest, "externalId must be text")
+				return
+			}
+			if err := s.store.SetGroupExternalID(r.Context(), id, ext); err != nil {
+				s.writeSaveError(w, "scim change group external id failed", err)
 				return
 			}
 		default:
