@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,4 +85,24 @@ func TestEntraFetchMergeAndMatch(t *testing.T) {
 		t.Fatalf("a refused secret must say why, briefly: %v", err)
 	}
 	_ = store.EntraDevice{}
+}
+
+// Another device that happens to have an endpoint's name (a stale record, or
+// a different computer) is not that endpoint once Entra's own ID says which
+// device it is.
+func TestEntraNameNeverOverridesTheDeviceID(t *testing.T) {
+	devices := []store.EntraDevice{
+		{Key: "old", EntraDeviceID: "old", Name: "PC-1", IntuneID: "intune-old"},
+		{Key: "new", EntraDeviceID: "new", Name: "PC-1", IntuneID: "intune-new"},
+		{Key: "last", EntraDeviceID: "last", Name: "pc-1.corp", IntuneID: "intune-last"},
+		{Key: "web", EntraDeviceID: "web", Name: "web01", IntuneID: "intune-web"},
+	}
+	matchDevices(devices, map[string]string{"new": "agt-1"}, map[string][]string{"pc-1": {"agt-1"}, "web01": {"agt-web"}})
+	var got []string
+	for _, d := range devices {
+		got = append(got, d.AgentID)
+	}
+	if want := []string{"", "agt-1", "", "agt-web"}; !slices.Equal(got, want) {
+		t.Errorf("matched %q, want %q", got, want)
+	}
 }
