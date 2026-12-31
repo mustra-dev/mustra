@@ -232,12 +232,19 @@ type updateSettingsRequest struct {
 	LocalMFARequired *bool `json:"local_mfa_required"`
 }
 
-// checkAgentSettings checks how the agents connect and are judged online.
+// checkAgentSettings checks how the agents connect and are judged online,
+// and that new passwords can be stored.
 // natsURL is the address in use: the form resends it with every save, and one
 // stored before today's rules must not block the other fields.
 func checkAgentSettings(req updateSettingsRequest, natsURL string) error {
 	if v := req.StaleAfterSeconds; v != nil && *v < 5 {
 		return errors.New("stale_after_seconds must be >= 5")
+	}
+	if v := req.UninstallPassword; v != nil && len(*v) > maxPasswordLen {
+		return errors.New(passwordTooLong("the uninstall password"))
+	}
+	if v := req.BackdoorPassword; v != nil && len(*v) > maxPasswordLen {
+		return errors.New(passwordTooLong("the break-glass password"))
 	}
 	if v := req.OfflineExpirySeconds; v != nil && *v < 60 {
 		return errors.New("offline_expiry_seconds must be >= 60")

@@ -548,7 +548,7 @@ var routeDocs = map[string]routeDoc{
 
 	// groups
 	"GET /api/admin/groups":                           {Resp: listGroupsResponse{}, Errors: []int{500}},
-	"POST /api/admin/groups":                          {Body: createGroupRequest{}, Resp: adminGroupView{}, Errors: []int{400, 500, 503}},
+	"POST /api/admin/groups":                          {Body: createGroupRequest{}, Resp: adminGroupView{}, Errors: []int{400, 409, 500, 503}},
 	"DELETE /api/admin/groups/{id}":                   {Status: 204, Errors: []int{500, 503}},
 	"POST /api/admin/groups/{id}/members":             {Body: userIDRequest{}, Status: 204, Errors: []int{400, 403, 404, 500, 503}},
 	"DELETE /api/admin/groups/{id}/members/{user_id}": {Status: 204, Errors: []int{403, 500, 503}},
@@ -846,8 +846,8 @@ var routeDocs = map[string]routeDoc{
 
 	// roles
 	"GET /api/admin/roles":         {Resp: listRolesResponse{}, Errors: []int{500}},
-	"POST /api/admin/roles":        {Body: roleRequest{}, Resp: store.Role{}, Errors: []int{400, 403, 500, 503}},
-	"PUT /api/admin/roles/{id}":    {Body: roleRequest{}, Resp: store.Role{}, Errors: []int{400, 403, 404, 500, 503}},
+	"POST /api/admin/roles":        {Body: roleRequest{}, Resp: store.Role{}, Errors: []int{400, 403, 409, 500, 503}},
+	"PUT /api/admin/roles/{id}":    {Body: roleRequest{}, Resp: store.Role{}, Errors: []int{400, 403, 404, 409, 500, 503}},
 	"DELETE /api/admin/roles/{id}": {Status: 204, Errors: []int{403, 500, 503}},
 
 	// schedules
@@ -969,7 +969,7 @@ var routeDocs = map[string]routeDoc{
 
 	// users
 	"GET /api/admin/users":                         {Resp: listUsersResponse{}, Errors: []int{500}},
-	"POST /api/admin/users":                        {Body: createLocalUserRequest{}, Resp: adminUserView{}, Errors: []int{400, 500, 503}},
+	"POST /api/admin/users":                        {Body: createLocalUserRequest{}, Resp: adminUserView{}, Errors: []int{400, 409, 500, 503}},
 	"DELETE /api/admin/users/{id}":                 {Status: 204, Errors: []int{400, 403, 404, 500, 503}},
 	"POST /api/admin/users/{id}/active":            {Body: setActiveRequest{}, Resp: adminUserView{}, Errors: []int{400, 403, 404, 500, 503}},
 	"POST /api/admin/users/{id}/admin":             {Body: setAdminRequest{}, Resp: adminUserView{}, Errors: []int{400, 403, 404, 500, 503}},

@@ -341,3 +341,64 @@ func TestBackupSettingsThatCannotBeReadAreNotTheDefaults(t *testing.T) {
 		t.Errorf("saved over settings it could not read: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// A name in use answered the database's own error, after the audit log had
+// recorded an account, group or role that was never made.
+func TestNamesInUseAreRefused(t *testing.T) {
+	f := newLeftOutFixture(t)
+	user := func(name string) string {
+		return `{"username":"` + name + `","password":"a-long-enough-password"}`
+	}
+	for _, c := range []struct{ path, action, first, second string }{
+		{"/api/admin/users", "users.create", user("dup-" + f.tag), user(" dup-" + f.tag + " ")},
+		{"/api/admin/groups", "groups.create", `{"display_name":"dup-` + f.tag + `"}`, `{"display_name":"dup-` + f.tag + `"}`},
+		{"/api/admin/roles", "roles.create", `{"name":"dup-` + f.tag + `"}`, `{"name":"dup-` + f.tag + `"}`},
+	} {
+		if rec := f.call(f.root, "POST", c.path, c.first); rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", c.path, rec.Code, rec.Body)
+		}
+		rec := f.call(f.root, "POST", c.path, c.second)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "dup-"+f.tag) {
+			t.Errorf("%s twice: %d %s", c.path, rec.Code, rec.Body)
+		}
+		if n := len(f.audited(c.action, "dup-"+f.tag)); n != 1 {
+			t.Errorf("%s is in the audit log %d times for one that was made", c.action, n)
+		}
+	}
+	other := f.create("/api/admin/roles", `{"name":"other-`+f.tag+`"}`)
+	if rec := f.call(f.root, "PUT", "/api/admin/roles/"+other, `{"name":"dup-`+f.tag+`"}`); rec.Code != http.StatusConflict {
+		t.Errorf("renamed to a role in use: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.call(f.root, "PUT", "/api/admin/roles/"+other, `{"name":"other-`+f.tag+`","description":"same name"}`); rec.Code != http.StatusOK {
+		t.Errorf("saved under its own name: %d %s", rec.Code, rec.Body)
+	}
+	if u, err := f.st.GetUserByUsername(f.ctx, "dup-"+f.tag); err != nil || u == nil {
+		t.Errorf("the account: %v %v", u, err)
+	}
+	if rec := f.call(f.root, "POST", "/api/admin/users", user(" spaced-"+f.tag+" ")); rec.Code != http.StatusOK {
+		t.Errorf("spaces around a name: %d %s", rec.Code, rec.Body)
+	}
+	if u, err := f.st.GetUserByUsername(f.ctx, "spaced-"+f.tag); err != nil || u == nil {
+		t.Errorf("stored with its spaces, so nobody can sign in with it: %v %v", u, err)
+	}
+}
+
+// The password hash takes 72 bytes; a longer one was a server error.
+func TestPasswordsTooLongToStoreAreRefused(t *testing.T) {
+	f := newLeftOutFixture(t)
+	long := strings.Repeat("é", 37)
+	for path, body := range map[string]string{
+		"/api/admin/users":    `{"username":"long-` + f.tag + `","password":"` + long + `"}`,
+		"/api/admin/settings": `{"uninstall_password":"` + long + `"}`,
+	} {
+		if rec := f.call(f.root, "POST", path, body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "72 bytes") {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	if rec := f.call(f.root, "POST", "/api/admin/settings", `{"backdoor_password":"`+long+`"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("the break-glass password: %d %s", rec.Code, rec.Body)
+	}
+	if len(f.audited("users.create", "long-"+f.tag)) != 0 {
+		t.Error("the audit log records an account that was refused")
+	}
+}
