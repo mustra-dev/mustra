@@ -454,7 +454,9 @@ func packageManagerBusy(out string) bool {
 	return strings.Contains(l, "could not get lock") || strings.Contains(l, "unable to acquire the dpkg frontend lock") ||
 		strings.Contains(l, "waiting for cache lock") || strings.Contains(l, "another app is currently holding") ||
 		strings.Contains(l, "is another process using it") || strings.Contains(l, "unable to lock database") ||
-		strings.Contains(l, "system management is locked")
+		strings.Contains(l, "system management is locked") ||
+		strings.Contains(l, "lock on a database, it is locked by another process") || // FreeBSD's pkg
+		strings.Contains(l, "can't create transaction lock") // rpm
 }
 
 // runWithLockRetry runs one package-manager step, retrying a few times
