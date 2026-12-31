@@ -190,6 +190,7 @@ func FuzzParseSCAPolicy(f *testing.F) {
 	f.Add("checks:\n  - id: 1\n    name: 'a''b'\n    rules:\n      - \"c:x -> r:\\\\d\"\n")
 	f.Add("checks:\n  - id: \"\\\n    rules:\n      - '\n      - \"\\\"\n")
 	f.Add("checks:\n - id: 1\n   compliance:\n    - \"\n    - a: [\"\\\"]\n   rules:\n    - a\n")
+	f.Add("checks:\n  - title: >\n      a\n\n        b\n    remediation: |-\n      rules:\n    rules:\n      - 'f:/x'\n")
 	f.Add("variables:\n  $a: /b,/c\nchecks:\n- id: 1\n  rules:\n    - 'f:$a$a -> r:$'\n")
 	f.Fuzz(func(t *testing.T, data string) {
 		checks, err := parseSCAPolicy([]byte(data))
@@ -266,5 +267,52 @@ func TestSCAVariablesAreBounded(t *testing.T) {
 		strings.Repeat("$a", 1<<20) + "'\n"
 	if _, err := parseSCAPolicy([]byte(policy)); err == nil {
 		t.Fatal("a policy that grows a million times was accepted")
+	}
+}
+
+// Some published policies write their texts below the key. Only the ">" was
+// read: no reason, and a fix of ">" copied into Enforce.
+func TestSCATextBelowItsKey(t *testing.T) {
+	checks, err := parseSCAPolicy([]byte(`checks:
+  - title: >
+      Ensure squashfs is
+      disabled
+    id: 21000
+    description: >
+      A compressed filesystem.
+    impact: |
+      id: 9
+      rules:
+        - 'f:/not/a/rule'
+    remediation: >
+      Edit a file
+      in /etc/modprobe.d.
+
+      Run:
+        modprobe -r squashfs
+    condition: any
+    rules:
+      - "c:modprobe -n -v squashfs -> r:install"
+  - id: 21001
+    title: "Next"
+    remediation: |-
+      one
+      two
+
+      three
+    rules:
+      - 'f:/x'
+`))
+	if err != nil || len(checks) != 2 {
+		t.Fatalf("%d checks, %v", len(checks), err)
+	}
+	c := checks[0]
+	if c.ID != "21000" || c.Title != "Ensure squashfs is disabled" || c.Rationale != "A compressed filesystem." || c.Condition != "any" ||
+		c.Remediation != "Edit a file in /etc/modprobe.d.\nRun:\n  modprobe -r squashfs" ||
+		!slices.Equal(c.Rules, []string{"c:modprobe -n -v squashfs -> r:install"}) {
+		t.Errorf("first check: %q", c)
+	}
+	if c := checks[1]; c.Title != "Next" || c.Remediation != "one\ntwo\n\nthree" || len(c.Rules) != 1 {
+		t.Errorf("second check: %q", c)
 	}
 }

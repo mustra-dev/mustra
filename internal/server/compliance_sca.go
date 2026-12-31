@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -77,12 +78,23 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 		rulesIndent = -1
 	}
 
+	// A value written as indented text under its key ("remediation: >").
+	var text *blockText
+
 	for _, raw := range lines {
 		line := strings.TrimRight(raw, " \t")
+		if text != nil {
+			if text.add(line) {
+				continue
+			}
+			text.done()
+			text = nil
+		}
 		if line == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}
 		indent := len(line) - len(strings.TrimLeft(line, " "))
+		keyIndent := indent
 		trimmed := strings.TrimSpace(line)
 
 		if !inChecks {
@@ -132,7 +144,9 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 			}
 			flush()
 			cur = &proto.ComplianceCheck{}
-			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
+			field := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
+			keyIndent += len(trimmed) - len(field)
+			trimmed = field
 			if trimmed == "" {
 				continue
 			}
@@ -151,7 +165,24 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 			continue
 		}
 		key = strings.TrimSpace(key)
-		value = unquote(strings.TrimSpace(value))
+		value = strings.TrimSpace(value)
+		if blockMark.MatchString(value) {
+			text = &blockText{keyIndent: keyIndent, folded: value[0] == '>', into: new(string)}
+			switch key {
+			case "name", "title":
+				if cur.Title == "" {
+					text.into = &cur.Title
+				}
+			case "rationale", "description":
+				if cur.Rationale == "" {
+					text.into = &cur.Rationale
+				}
+			case "remediation":
+				text.into = &cur.Remediation
+			}
+			continue
+		}
+		value = unquote(value)
 
 		switch key {
 		case "id":
@@ -182,6 +213,9 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 			}
 		}
 	}
+	if text != nil {
+		text.done()
+	}
 	flush()
 
 	if len(checks) == 0 {
@@ -191,6 +225,50 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 		return nil, err
 	}
 	return checks, nil
+}
+
+// blockMark is what stands after a key whose value is the indented text below.
+var blockMark = regexp.MustCompile(`^[|>][-+0-9]{0,2}$`)
+
+// blockText collects such a value. Text under a key nobody reads is collected
+// too, or a line of it that looks like a field would be taken for one.
+type blockText struct {
+	keyIndent, indent int
+	folded, gap       bool
+	text              strings.Builder
+	into              *string
+}
+
+func (b *blockText) done() { *b.into = b.text.String() }
+
+// add takes one line, or says that the text ended before it.
+func (b *blockText) add(line string) bool {
+	trimmed := strings.TrimLeft(line, " ")
+	if trimmed == "" {
+		b.gap = b.text.Len() > 0
+		return true
+	}
+	indent := len(line) - len(trimmed)
+	if indent <= b.keyIndent {
+		return false
+	}
+	if b.text.Len() == 0 {
+		b.indent = indent
+		b.text.WriteString(trimmed)
+		return true
+	}
+	// Folded text is one paragraph until an empty or a further indented line.
+	join := "\n"
+	switch {
+	case b.gap && !b.folded:
+		join = "\n\n"
+	case b.folded && !b.gap && indent <= b.indent:
+		join = " "
+	}
+	b.gap = false
+	b.text.WriteString(join)
+	b.text.WriteString(line[min(b.indent, indent):])
+	return true
 }
 
 // scaVars is a policy's `variables:` block: names that begin with a $, and
