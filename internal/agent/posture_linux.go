@@ -14,6 +14,30 @@ import (
 	"github.com/mustra-dev/mustra/internal/proto"
 )
 
+// nftFiltersInput reports whether a ruleset (nft list ruleset) does anything
+// to what comes in: a chain on the input hook that drops by default or has a
+// rule, as the iptables check asks. Any hook at all is not enough: Docker adds
+// its own for forwarding, and Debian's stock file has an input chain that
+// accepts everything.
+func nftFiltersInput(ruleset string) bool {
+	input := false // inside a chain on the input hook
+	for _, line := range strings.Split(ruleset, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "comment "):
+		case strings.HasPrefix(line, "chain "), line == "}":
+			input = false
+		case strings.HasPrefix(line, "type filter hook "):
+			if input = strings.HasPrefix(line, "type filter hook input "); input && strings.Contains(line, "policy drop;") {
+				return true
+			}
+		case input:
+			return true
+		}
+	}
+	return false
+}
+
 // collectPostureLinux: firewall from whichever front end is installed,
 // encryption from the block-device tree, no antimalware or application
 // control model (reported as "none", not as "off", because a Linux box
@@ -37,9 +61,7 @@ func collectPosturePlatform(ctx context.Context) proto.SecurityPosture {
 	} else if _, err := exec.LookPath("nft"); err == nil {
 		p.FirewallEngine = "nftables"
 		out, _ := run("nft", "list", "ruleset")
-		// A ruleset with any chain that has a hook is a live firewall; an
-		// empty ruleset means nftables is installed and doing nothing.
-		p.FirewallEnabled = strings.Contains(out, "hook ")
+		p.FirewallEnabled = nftFiltersInput(out)
 	} else if _, err := exec.LookPath("iptables"); err == nil {
 		p.FirewallEngine = "iptables"
 		out, _ := run("iptables", "-S")
