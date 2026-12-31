@@ -401,7 +401,8 @@ func (s *Server) macOSUpdateViaMDM(ctx context.Context, agentID, runID, patchAct
 		}
 	}
 	allowed := func(string) bool { return true }
-	if plans, err := s.planPatches(ctx, []string{agentID}); err == nil && plans[agentID].Restricted {
+	plans, planErr := s.planPatches(ctx, []string{agentID})
+	if plans[agentID].Restricted {
 		ok := map[string]bool{}
 		for _, n := range plans[agentID].Allowed {
 			ok[n] = true
@@ -422,6 +423,11 @@ func (s *Server) macOSUpdateViaMDM(ctx context.Context, agentID, runID, patchAct
 	}
 
 	open("Install macOS through Fleet MDM")
+	if planErr != nil {
+		// Installing anyway could install an update a list blocks.
+		fail("The patch lists could not be read, so no macOS update was installed: " + planErr.Error())
+		return
+	}
 	hostUUID, err := fleet.hostUUID(ctx, agent.Hostname)
 	if err != nil {
 		fail(err.Error())
