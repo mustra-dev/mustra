@@ -76,3 +76,25 @@ func TestSavingAReportKeepsWhatIsLeftOut(t *testing.T) {
 		t.Errorf("no sections: %d %s", w.Code, w.Body)
 	}
 }
+
+// A retired endpoint was reported as down for good, and one that was
+// reinstalled as up and down at once: both rows carry the same name.
+func TestTelemetryLeavesOutRetiredEndpoints(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	ctx := context.Background()
+	s := f.server()
+	s.telemetry = newTelemetryHub()
+	if err := f.st.SetAgentManaged(ctx, f.ids[0], false, "replaced"); err != nil {
+		t.Fatal(err)
+	}
+	endpoints, err := s.telemetryEndpoints(ctx, telemetrySettings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := endpoints[f.ids[0]]; ok {
+		t.Error("a retired endpoint is still reported")
+	}
+	if _, ok := endpoints[f.ids[1]]; !ok {
+		t.Error("one in use is not")
+	}
+}
