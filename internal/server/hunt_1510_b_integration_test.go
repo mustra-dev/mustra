@@ -10,6 +10,9 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // sql runs a statement on the test database.
@@ -49,5 +52,38 @@ func TestUpdateOfADeletedRecordMakesNone(t *testing.T) {
 		if rec := f.call(f.root, "PUT", path+"gone-"+f.tag, bodyExamples["PUT "+path+"{id}"]); rec.Code != http.StatusNotFound {
 			t.Errorf("PUT %s: %d %s, want 404", path, rec.Code, rec.Body)
 		}
+	}
+}
+
+// What was found for an indicator's old value is no finding of the new one,
+// and must not keep the new one from being announced.
+func TestIndicatorThatLooksForSomethingElseStartsAfresh(t *testing.T) {
+	f := newLeftOutFixture(t)
+	value := "evil-" + f.tag
+	id := f.create("/api/hunt/iocs", `{"name":"i `+f.tag+`","kind":"process_name","value":"`+value+`","severity":"warning"}`)
+	record := func() bool {
+		t.Helper()
+		isNew, err := f.st.RecordIOCFinding(f.ctx, store.IOCFinding{ID: idgen.New("ioc-f-"), IOCID: id, AgentID: f.agent, MatchedValue: "m"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return isNew
+	}
+	put := func(body string) {
+		t.Helper()
+		if rec := f.call(f.root, "PUT", "/api/hunt/iocs/"+id, body); rec.Code != http.StatusOK {
+			t.Fatalf("PUT %s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if !record() {
+		t.Fatal("the first sighting is not new")
+	}
+	put(`{"name":"renamed ` + f.tag + `","severity":"critical","value":"` + strings.ToUpper(value) + `"}`)
+	if record() {
+		t.Error("a new name, severity and spelling lost the findings")
+	}
+	put(`{"value":"other-` + f.tag + `"}`)
+	if !record() {
+		t.Error("the finding of the old value still stands for the new one")
 	}
 }
