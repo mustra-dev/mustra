@@ -35,7 +35,7 @@ process.name contains 'powershell' AND process.command_line contains '-enc'
 
 ## Import YARA and Sigma rules
 
-**Rules** holds detection rules written by others or by you: **YARA** rules, which look inside files and process memory on endpoints, and **Sigma** rules, which match the process, file, network, DNS and registry events mustra already collects. A hit is a finding under **Findings → Rule findings**, a notification, and an `alert` event to your integrations, with the rule, the endpoint and what matched.
+**Rules** holds detection rules written by others or by you: **YARA** rules, which look inside files and process memory on endpoints, and **Sigma** rules, which match the process, file, network, DNS and registry events mustra already collects. A hit is a finding under **Findings → Rule findings**, a notification, and an `alert` event to your integrations, with the rule, the endpoint and what matched. While a finding is open, further hits are only counted. If you acknowledge one and the rule matches there again, it opens again and you are told again; signals work the same way.
 
 1. Open **Threat Response → Rules**.
 2. Paste a YARA file or Sigma rules into **Import rules**, or choose **Load from files** (several files at once). A Sigma file can hold several rules, one per YAML document separated by `---`. A rule that depends on others (a YARA condition that names another rule, a Sigma correlation) must come in one text with them; they are stored with it.
