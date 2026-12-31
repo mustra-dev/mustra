@@ -667,7 +667,7 @@ func (s *Server) flushYaraOnChange(ctx context.Context) {
 			paths = append(paths, p)
 		}
 		sort.Strings(paths)
-		job := proto.YaraScanJob{ScanID: idgen.New("yscan-"), Rules: specs, Paths: paths, Origin: "file_change",
+		job := proto.YaraScanJob{ScanID: idgen.New("yscan-"), Rules: specs, Paths: paths, Origin: proto.YaraOriginFileChange,
 			MaxFiles: yaraOnChangeMax, TimeBudgetSeconds: yaraOnChangeBudget}
 		sc := s.dispatchYaraScan(ctx, agentID, "integrity monitoring ("+strings.Join(names, ", ")+")", "", job)
 		if sc.Status == "failed" {
