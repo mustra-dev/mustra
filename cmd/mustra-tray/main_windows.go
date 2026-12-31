@@ -123,11 +123,7 @@ func main() {
 	}
 
 	go func() {
-		// shown is the last notification this helper raised a toast for.
-		// Without it the poll would re-toast the same message every few
-		// seconds, which is how a notification becomes something people
-		// turn off.
-		shown := ""
+		var shown toasts
 		failures := 0
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
@@ -159,16 +155,10 @@ func main() {
 				mu.Unlock()
 				t.update(state)
 
-				switch {
-				case state.Notification == nil:
-					// Cleared or postponed: forget it, so the same message
-					// toasts again when a postponement ends.
-					shown = ""
-				case state.Notification.ID != shown:
-					if err := showToast(ctx, state.Notification, logo); err != nil {
+				for _, n := range shown.next(state) {
+					if err := showToast(ctx, n, logo); err != nil {
 						log.Printf("could not show the toast: %v", err)
 					}
-					shown = state.Notification.ID
 				}
 			}
 			select {

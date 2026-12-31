@@ -1280,8 +1280,8 @@ function renderNotification(n) {
   }
   if (n.allow_postpone) {
     (n.postpone_minutes || []).forEach(m => {
-      const label = m >= 60 ? `Remind me in ${Math.round(m / 60)}h` : `Remind me in ${m}m`;
-      add(label, false, () => respond(n.id, 'postponed', m));
+      const h = Math.floor(m / 60), rest = m % 60;
+      add(`Remind me in ${[h && `${h}h`, rest && `${rest}m`].filter(Boolean).join(' ')}`, false, () => respond(n.id, 'postponed', m));
     });
   }
 }
