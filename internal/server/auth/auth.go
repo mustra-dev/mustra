@@ -113,6 +113,8 @@ type Auth struct {
 
 	// limiter throttles failed local sign-ins; see ratelimit.go.
 	limiter *loginLimiter
+	// codeLimiter throttles wrong codes given while signed in, per account.
+	codeLimiter *loginLimiter
 
 	// policy returns the SSO allowlist; see oidc_policy.go.
 	policy func(ctx context.Context) OIDCPolicy
@@ -170,6 +172,7 @@ func New(ctx context.Context, st *store.Store, providers []OIDCConfig, cookieHTT
 		bgCtx:       ctx,
 		providers:   map[string]*liveProvider{},
 		limiter:     newLoginLimiter(),
+		codeLimiter: newLoginLimiter(),
 	}
 	a.SetProviders(providers)
 	return a

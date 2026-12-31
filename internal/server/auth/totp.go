@@ -216,6 +216,26 @@ func (a *Auth) CheckSecondFactor(ctx context.Context, userID, code string) (ok, 
 	return used, used, err
 }
 
+// RecheckSecondFactor is CheckSecondFactor for somebody already signed in,
+// with wrong codes counted: whoever holds a stolen session could otherwise
+// try all of them. They are counted per account whatever address they come
+// from, and apart from sign-in, so this never locks the owner out. wait is how
+// long until a code is looked at again; zero means this one was.
+func (a *Auth) RecheckSecondFactor(ctx context.Context, userID, code string) (ok bool, wait time.Duration, err error) {
+	if wait := a.codeLimiter.blocked(userID, ""); wait > 0 {
+		return false, wait, nil
+	}
+	ok, _, err = a.CheckSecondFactor(ctx, userID, code)
+	switch {
+	case err != nil:
+	case ok:
+		a.codeLimiter.succeed(userID, "")
+	default:
+		a.codeLimiter.fail(userID, "")
+	}
+	return ok, 0, err
+}
+
 // ConfirmTOTP verifies the first code for a pending secret and, if it
 // matches, enables the factor and returns new recovery codes to show.
 func (a *Auth) ConfirmTOTP(ctx context.Context, userID, code string) ([]string, bool, error) {

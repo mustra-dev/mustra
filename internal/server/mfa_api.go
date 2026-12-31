@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -192,6 +193,29 @@ func decodeCode(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return req.Code, true
 }
 
+// recheckSecondFactor asks for a current code before the second factor itself
+// is changed, and answers the request when it is not given.
+func (s *Server) recheckSecondFactor(w http.ResponseWriter, r *http.Request, u *store.User) bool {
+	code, ok := decodeCode(w, r)
+	if !ok {
+		return false
+	}
+	ok, wait, err := s.auth.RecheckSecondFactor(r.Context(), u.ID, code)
+	switch {
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	case wait > 0:
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		http.Error(w, "too many wrong codes; try again later", http.StatusTooManyRequests)
+	case !ok:
+		s.logger.Warn("two-step sign-in code rejected", "username", u.Username, "ip", auth.ClientIP(r))
+		http.Error(w, "that code is not valid", http.StatusBadRequest)
+	default:
+		return true
+	}
+	return false
+}
+
 func (s *Server) handleEnableMFA(w http.ResponseWriter, r *http.Request) {
 	u := s.localAccount(w, r)
 	if u == nil {
@@ -219,17 +243,7 @@ func (s *Server) handleMFARecoveryCodes(w http.ResponseWriter, r *http.Request) 
 	if u == nil {
 		return
 	}
-	code, ok := decodeCode(w, r)
-	if !ok {
-		return
-	}
-	ok, _, err := s.auth.CheckSecondFactor(r.Context(), u.ID, code)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if !ok {
-		http.Error(w, "that code is not valid", http.StatusBadRequest)
+	if !s.recheckSecondFactor(w, r, u) {
 		return
 	}
 	codes, err := s.auth.NewRecoveryCodesFor(r.Context(), u.ID)
@@ -250,17 +264,7 @@ func (s *Server) handleDisableMFA(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "two-step sign-in is required for local accounts; to move to a new device, an administrator can reset it", http.StatusConflict)
 		return
 	}
-	code, ok := decodeCode(w, r)
-	if !ok {
-		return
-	}
-	ok, _, err := s.auth.CheckSecondFactor(r.Context(), u.ID, code)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if !ok {
-		http.Error(w, "that code is not valid", http.StatusBadRequest)
+	if !s.recheckSecondFactor(w, r, u) {
 		return
 	}
 	if !s.auditIdentity(w, r, "auth.mfa_disabled", u.Username, map[string]any{"by": "self"}) {
