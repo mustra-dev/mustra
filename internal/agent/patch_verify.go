@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
-	"github.com/shirou/gopsutil/v4/host"
 )
 
 // A patch job that installed updates waiting on a restart ends at "pending
@@ -47,6 +46,14 @@ const (
 	// the first check has passed. The server waits for this report
 	// (patchStabilityWindow there) and fails the job without it.
 	patchStabilityWindow = 10 * time.Minute
+)
+
+// How long the check after a restart goes on asking for the list of updates,
+// and how often: the network and the update service may not be up yet. Within
+// the time the server gives the stability report. Variables for the tests.
+var (
+	patchVerifyBudget = 10 * time.Minute
+	patchVerifyRetry  = time.Minute
 )
 
 var patchVerifyMu sync.Mutex
@@ -110,7 +117,7 @@ func (a *Agent) verifyPatchesAfterRestart(ctx context.Context) {
 	if a.store == nil || len(a.loadPatchVerifications()) == 0 {
 		return
 	}
-	bootSecs, err := host.BootTimeWithContext(ctx)
+	bootSecs, err := hostBootTime(ctx)
 	if err != nil {
 		return
 	}
@@ -125,6 +132,7 @@ func (a *Agent) verifyPatchesAfterRestart(ctx context.Context) {
 	list := a.loadPatchVerifications()
 	patchVerifyMu.Unlock()
 	var after []proto.PatchInfo
+	var collectErr error
 	collected := false
 	var stable []patchVerification
 	for _, v := range list {
@@ -143,13 +151,21 @@ func (a *Agent) verifyPatchesAfterRestart(ctx context.Context) {
 			continue
 		}
 		if !collected {
-			if after, err = collectPatches(ctx, a.nc, a.agentID); err != nil {
-				a.logger.Warn("patch check after restart failed", "error", err)
+			after, collectErr = a.patchesAfterRestart(ctx)
+			if ctx.Err() != nil {
 				return // all kept; the next start tries again
 			}
 			collected = true
 		}
+		if collectErr != nil && !v.Restarting {
+			continue // nobody is waiting; the next start tries again
+		}
 		res, again := patchVerificationResult(v, after)
+		if collectErr != nil {
+			// The server is waiting, and would call the endpoint half hung.
+			res.OK, res.RebootRequired, again = false, false, false
+			res.Detail = "Back up after the restart, but the updates could not be checked: " + collectErr.Error()
+		}
 		addUpgradeFailure(&res, v.Names, windowsDisplayVersion(), v.Saved, setupDiagnosis)
 		again = again && res.OK
 		if v.Baseline != nil {
@@ -183,6 +199,23 @@ func (a *Agent) verifyPatchesAfterRestart(ctx context.Context) {
 		a.replacePatchVerification(v.ActionID, nil)
 		a.logger.Info("patch job stable after restart", "run_id", v.RunID, "ok", res.OK, "detail", res.Detail)
 		a.reportActionResult(ctx, res)
+	}
+}
+
+// patchesAfterRestart is the list of updates, asked for until it is given or
+// the budget has run out.
+func (a *Agent) patchesAfterRestart(ctx context.Context) ([]proto.PatchInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, patchVerifyBudget)
+	defer cancel()
+	for {
+		patches, err := collectPatches(ctx, a.nc, a.agentID)
+		if err == nil {
+			return patches, nil
+		}
+		a.logger.Warn("patch check after restart failed", "error", err)
+		if sleepCtx(ctx, patchVerifyRetry) != nil {
+			return nil, err
+		}
 	}
 }
 

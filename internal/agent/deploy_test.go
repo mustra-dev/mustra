@@ -9,6 +9,7 @@ import (
 	"github.com/mustra-dev/mustra/internal/deploylog"
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
+	bolt "go.etcd.io/bbolt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -191,6 +192,75 @@ func TestDeployRebootCheckpointDoesNotRepeatCommands(t *testing.T) {
 	raw, _ := os.ReadFile(marker)
 	if string(raw) != "x" {
 		t.Fatal("installer repeated after reboot", string(raw))
+	}
+}
+
+// An installer that asks for a restart, in a package validated after one, had
+// its endpoint restarted twice.
+func TestDeployRestartsOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix shell")
+	}
+	for _, c := range []struct {
+		name  string
+		codes []string // the exit code of each step
+		want  int
+	}{
+		{"asked for by the last step", []string{"0", "3010"}, 1},
+		{"asked for by an earlier step", []string{"3010", "0"}, 2},
+		{"not asked for", []string{"0"}, 1},
+		{"asked for by every step", []string{"3010", "3010"}, 2},
+	} {
+		r := deployTestRunner(t)
+		there := filepath.Join(t.TempDir(), "installed")
+		if e := os.WriteFile(there, nil, 0o600); e != nil {
+			t.Fatal(e)
+		}
+		a := proto.DeployAction{ValidateAfterReboot: true, Validation: &proto.DeployCheck{Kind: "file_exists", Path: there}}
+		for i, code := range c.codes {
+			// A shell's exit code ends at 255.
+			a.Steps = append(a.Steps, proto.DeployStep{ID: fmt.Sprint("s", i), RebootCodes: []int{194}, Script: &proto.DeployScript{Language: "shell", Source: "exit " + strings.Replace(code, "3010", "194", 1)}})
+		}
+		r.st.Job.Packages = []proto.DeployPackagePlan{{PackageID: "app", Operation: "install", Variant: proto.DeployVariant{OS: runtime.GOOS,
+			Detection: &proto.DeployCheck{Kind: "file_exists", Path: "/nonexistent"}, Actions: map[string]proto.DeployAction{"install": a}}}}
+		restarts := 0
+		var wait deployWait
+		e := r.run(context.Background())
+		for ; errors.As(e, &wait) && wait.status == "reboot_required" && restarts < 5; e = r.run(context.Background()) {
+			restarts++
+			r.st.RebootAt -= 3600
+		}
+		if e != nil || restarts != c.want {
+			t.Errorf("%s: %d restarts, %v; want %d", c.name, restarts, e, c.want)
+		}
+	}
+}
+
+func TestOldFinishedDeploymentsAreForgotten(t *testing.T) {
+	r := deployTestRunner(t)
+	st := r.a.store
+	for id, status := range map[string]string{"done": "succeeded", "waiting": "reboot_required"} {
+		job := proto.DeployJob{ID: id, Packages: []proto.DeployPackagePlan{{PackageID: "app"}}}
+		if e := st.saveDeploy(&deployState{Job: job, Status: status}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	stored := func() (ids []string) {
+		_ = st.db.View(func(tx *bolt.Tx) error {
+			return tx.Bucket(deployBucket).ForEach(func(k, _ []byte) error {
+				if !strings.HasPrefix(string(k), "act-test-") {
+					ids = append(ids, string(k))
+				}
+				return nil
+			})
+		})
+		return ids
+	}
+	if e := st.pruneDeploys(time.Now().Add(deployJobsKept - time.Hour)); e != nil || strings.Join(stored(), " ") != "done waiting" {
+		t.Errorf("forgotten too early: %v, %v", stored(), e)
+	}
+	if e := st.pruneDeploys(time.Now().Add(deployJobsKept + time.Hour)); e != nil || strings.Join(stored(), " ") != "waiting" {
+		t.Errorf("a finished one is kept, or a waiting one lost: %v, %v", stored(), e)
 	}
 }
 func TestDeployRecoveryMarksUncertainCommandInterrupted(t *testing.T) {

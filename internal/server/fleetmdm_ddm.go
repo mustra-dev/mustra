@@ -224,6 +224,10 @@ func (s *Server) macOSUpdateViaDeclaration(ctx context.Context, fleet *fleetClie
 	}
 	installNow := restartMode == "if_required" || restartMode == "always"
 	deadline := macOSDeadline(time.Now(), installNow)
+	// Before the upload: the deadline marks the declaration as this run's, so
+	// that an older run ending meanwhile leaves it in Fleet.
+	_ = s.store.SetActionSummary(ctx, actionID, fmt.Sprintf("Install %s through Fleet MDM (target %s, deadline %s)",
+		target.Name, target.NewVersion, deadline.Format("2006-01-02T15:04")))
 	if _, err := fleet.replaceDeclaration(ctx, macOSDeclarationID, "mustra-macos-update.json", macOSUpdateDeclaration(target.NewVersion, deadline)); err != nil {
 		why := "Fleet would not take the update declaration: " + err.Error()
 		if strings.Contains(err.Error(), ": 402 ") {
@@ -233,8 +237,6 @@ func (s *Server) macOSUpdateViaDeclaration(ctx context.Context, fleet *fleetClie
 		fail(why)
 		return
 	}
-	_ = s.store.SetActionSummary(ctx, actionID, fmt.Sprintf("Install %s through Fleet MDM (target %s, deadline %s)",
-		target.Name, target.NewVersion, deadline.Format("2006-01-02T15:04")))
 	msg := "Fleet delivers macOS " + target.NewVersion + " to the Mac as a declaration; it downloads, installs and restarts on its own. This finishes when it reports the new version."
 	if !installNow {
 		msg = "Fleet delivers macOS " + target.NewVersion + " to the Mac as a declaration. macOS asks the signed-in user to install it, and installs and restarts by itself after about " +
@@ -257,8 +259,19 @@ func macOSActionDeadline(summary string) (time.Time, bool) {
 
 // removeMacOSDeclaration deletes the update declaration from Fleet once an
 // install is over, best effort: a stale one would make a Mac enrolled later
-// install that version at a deadline long past.
-func (s *Server) removeMacOSDeclaration(ctx context.Context) {
+// install that version at a deadline long past. Fleet holds one declaration
+// for all runs, so it stays when a run later than this one put its own there.
+func (s *Server) removeMacOSDeclaration(ctx context.Context, over store.AgentAction) {
+	open, err := s.store.OpenAgentActions(ctx, macOSMDMKind)
+	if err != nil {
+		s.logger.Warn("remove the macOS update declaration from Fleet", "error", err)
+		return
+	}
+	for _, act := range open {
+		if _, declared := macOSActionDeadline(act.Summary); declared && act.StartedAt.After(over.StartedAt) {
+			return
+		}
+	}
 	fleet, _, err := s.fleetConfig(ctx)
 	if err != nil || fleet == nil {
 		return

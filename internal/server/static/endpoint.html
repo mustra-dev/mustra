@@ -659,7 +659,7 @@ function showShadow(out, control, reason) {
     ${others ? `<p class="hint">Other sessions on this endpoint:</p><ul class="hint">${others}</ul>` : ""}
   `, wrap => {
     wrap.querySelector("#shadow-copy").addEventListener("click", () => {
-      navigator.clipboard.writeText(out.command).then(() => showToast("Command copied", "ok"), () => showToast("Could not copy; select the command and copy it", "error"));
+      copyText(out.command).then(() => showToast("Command copied", "ok"), () => showToast("Could not copy; select the command and copy it", "error"));
     });
     const dl = wrap.querySelector("#shadow-dl");
     dl.href = URL.createObjectURL(new Blob(["@echo off\r\n" + out.command + "\r\n"], { type: "text/plain" }));

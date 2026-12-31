@@ -52,6 +52,7 @@ func (r *deployRunner) steps(ctx context.Context, p proto.DeployPackagePlan, a p
 				return deployStop{"expired", "Deployment expired before work could begin"}
 			}
 			r.st.ActiveStep, r.st.Begun = key, true
+			delete(r.st.Done, p.PackageID+":reboot") // a restart before this step is not one after it
 			if e = r.checkpoint(); e != nil {
 				return e
 			}
@@ -75,6 +76,9 @@ func (r *deployRunner) steps(ctx context.Context, p proto.DeployPackagePlan, a p
 				r.st.Done[key] = true
 				r.st.ActiveStep = ""
 				r.st.RebootAt = boot
+				// When this is the last step, the restart "validate after a
+				// restart" asks for is this one, and not another.
+				r.st.Done[p.PackageID+":reboot"] = true
 				if ce := r.checkpoint(); ce != nil {
 					return ce
 				}

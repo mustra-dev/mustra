@@ -102,9 +102,13 @@ func expirySeverity(left int) string {
 func (s *Server) expiringItems(ctx context.Context, sources map[string]bool) []expiringItem {
 	var items []expiringItem
 	managed := map[string][]store.ManagedCert{} // announced as such, by endpoint
+	gone, err := s.store.GoneAgents(ctx)
+	if err != nil {
+		s.logger.Warn("expiry alerts: retired endpoints not known, so theirs are included", "error", err)
+	}
 	if mcs, err := s.store.ListManagedCerts(ctx); err == nil {
 		for _, m := range mcs {
-			if !sources["managed"] || m.ExpiresAt == nil {
+			if gone[m.AgentID] || !sources["managed"] || m.ExpiresAt == nil {
 				continue
 			}
 			managed[m.AgentID] = append(managed[m.AgentID], m)

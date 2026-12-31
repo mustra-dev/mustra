@@ -244,6 +244,41 @@ func (s *Server) mcpTargets(ctx context.Context, tool string, agentIDs, hostname
 	return ids, true, nil, nil
 }
 
+// mcpNamed is the item with this ID, or the only one with this name. Names
+// are not unique: when several share it and none is spelled exactly so alone,
+// several says which IDs to choose from, since taking the first would act on
+// whichever happened to be listed first.
+func mcpNamed[T any](list []T, want string, key func(T) (id, name string)) (found *T, several string) {
+	var exact, folded []int
+	for i := range list {
+		id, name := key(list[i])
+		if id == want {
+			return &list[i], ""
+		}
+		if name == want {
+			exact = append(exact, i)
+		}
+		if strings.EqualFold(name, want) {
+			folded = append(folded, i)
+		}
+	}
+	if len(exact) > 0 {
+		folded = exact
+	}
+	switch len(folded) {
+	case 0:
+		return nil, ""
+	case 1:
+		return &list[folded[0]], ""
+	}
+	var ids []string
+	for _, i := range folded {
+		id, _ := key(list[i])
+		ids = append(ids, id)
+	}
+	return nil, want + "; give the ID (" + strings.Join(ids, ", ") + ")"
+}
+
 // mcpCheckReach refuses endpoints outside the caller's management rights
 // or the module's action group, exactly as the action's route would, and
 // records the refusal the same way.
@@ -337,12 +372,9 @@ func (s *Server) mcpRequestPlaybookRun(ctx context.Context, raw json.RawMessage)
 		s.logger.Error("mcp request_playbook_run failed", "error", err)
 		return nil, &mcpError{Code: mcpInternalError, Message: "could not read playbooks"}
 	}
-	var pb *store.Playbook
-	for i := range list {
-		if list[i].ID == args.Playbook || strings.EqualFold(list[i].Name, args.Playbook) {
-			pb = &list[i]
-			break
-		}
+	pb, several := mcpNamed(list, args.Playbook, func(p store.Playbook) (string, string) { return p.ID, p.Name })
+	if several != "" {
+		return mcpToolError("several playbooks are called " + several), nil
 	}
 	if pb == nil {
 		return mcpToolError("no playbook called " + args.Playbook + "; list_playbooks shows them"), nil
@@ -406,12 +438,9 @@ func (s *Server) mcpRequestPackageDeployment(ctx context.Context, raw json.RawMe
 		s.logger.Error("mcp request_package_deployment failed", "error", err)
 		return nil, &mcpError{Code: mcpInternalError, Message: "could not read the catalog"}
 	}
-	var pkg *store.SoftwarePackage
-	for i := range pkgs {
-		if pkgs[i].ID == args.Package || strings.EqualFold(pkgs[i].Name, args.Package) {
-			pkg = &pkgs[i]
-			break
-		}
+	pkg, several := mcpNamed(pkgs, args.Package, func(p store.SoftwarePackage) (string, string) { return p.ID, p.Name })
+	if several != "" {
+		return mcpToolError("several packages are called " + several), nil
 	}
 	if pkg == nil {
 		return mcpToolError("no package called " + args.Package + "; list_packages shows them"), nil

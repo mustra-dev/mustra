@@ -1058,7 +1058,9 @@ the only record. An endpoint that registers or heartbeats again is restored
 automatically, with its history. A computer group can target the retired
 with `managed equals false`. A separate purge, off by default, is the only
 thing that removes inventory, and it counts from when something was
-retired rather than from when it went quiet.
+retired rather than from when it went quiet. The certificates of an endpoint
+retired by hand, or quiet for more than 30 days, are no longer listed,
+announced as expiring or renewed; they come back with the endpoint.
 
 **Attributes** are what an operator knows that no sensor reports: owner,
 cost centre, location, whether a machine may be rebooted during the day.
@@ -2293,7 +2295,9 @@ leaves the endpoint — and returns a CSR; the CA signs it (Mustra's private CA,
 Let's Encrypt via Cloudflare DNS-01, Cloudflare Origin CA, or your Active
 Directory enterprise CA); the agent backs up the old files, writes the new ones
 with their owner and mode, reloads, checks the port presents the new
-certificate, and restores everything if any step fails. With **Tailscale** the
+certificate, and restores everything if any step fails. A path that is a link
+stays one, and the file behind it is changed (when root or that file's owner
+made the link; any other is replaced). With **Tailscale** the
 endpoint instead fetches a publicly trusted certificate for its own tailnet
 name (`tailscale cert`), and nothing is signed by Mustra. See also
 [Integrations](INTEGRATIONS.md).

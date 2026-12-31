@@ -508,42 +508,59 @@ func (s *Server) macOSMDMWatchLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
-		open, err := s.store.OpenAgentActions(ctx, macOSMDMKind)
-		if err != nil || len(open) == 0 {
+		s.checkMacOSInstalls(ctx)
+	}
+}
+
+// checkMacOSInstalls is one look at the installs still open.
+func (s *Server) checkMacOSInstalls(ctx context.Context) {
+	open, err := s.store.OpenAgentActions(ctx, macOSMDMKind)
+	if err != nil || len(open) == 0 {
+		return
+	}
+	timedOut := func(act store.AgentAction, agent *store.AgentRecord, why string) {
+		if err := s.store.FinishAgentAction(ctx, act.AgentID, act.ID, "failed", why); err != nil {
+			s.logger.Warn("finish a macOS install", "agent_id", act.AgentID, "error", err)
+			return // tried again in a minute, and told about then
+		}
+		s.notify(ctx, "warning", "Patch", "macOS update through Fleet failed on "+agent.Hostname, safeTruncate(why, 300), "/patches#deployments")
+	}
+	for _, act := range open {
+		m := targetVersionRE.FindStringSubmatch(act.Summary)
+		agent := s.agentByID(ctx, act.AgentID)
+		if agent == nil {
 			continue
 		}
-		for _, act := range open {
-			m := targetVersionRE.FindStringSubmatch(act.Summary)
-			agent := s.agentByID(ctx, act.AgentID)
-			if agent == nil {
-				continue
-			}
-			// A declaration's install may wait for its deadline; it is
-			// removed from Fleet once the install is over either way.
-			deadline, declared := macOSActionDeadline(act.Summary)
-			if m != nil && !macOSVersionNewer(m[1], agent.PlatformVersion) {
-				_ = s.store.FinishAgentAction(ctx, act.AgentID, act.ID, "succeeded", "macOS "+agent.PlatformVersion+" is installed.")
-				if declared {
-					s.removeMacOSDeclaration(ctx)
-				}
-				continue
-			}
-			if agent.Online && !versionIsNewer(macOSProgressAgentVersion, agent.AgentVersion) {
-				s.reportMacOSProgress(ctx, act, m)
-			}
+		// A declaration's install may wait for its deadline; it is
+		// removed from Fleet once the install is over either way.
+		deadline, declared := macOSActionDeadline(act.Summary)
+		if m != nil && !macOSVersionNewer(m[1], agent.PlatformVersion) {
+			_ = s.store.FinishAgentAction(ctx, act.AgentID, act.ID, "succeeded", "macOS "+agent.PlatformVersion+" is installed.")
 			if declared {
-				if time.Now().After(deadline.Add(24 * time.Hour)) {
-					why := fmt.Sprintf("The Mac still reports macOS %s a day after the update's deadline. Check System Settings → General → Software Update on it.", agent.PlatformVersion)
-					_ = s.store.FinishAgentAction(ctx, act.AgentID, act.ID, "failed", why)
-					s.removeMacOSDeclaration(ctx)
-				}
-				continue
+				s.removeMacOSDeclaration(ctx, act)
 			}
-			if time.Since(act.StartedAt) > macOSMDMLimit {
-				why := fmt.Sprintf("The Mac still reports macOS %s %s after the update was sent. Check System Settings → General → Software Update on it.",
-					agent.PlatformVersion, shortAgo(act.StartedAt))
-				_ = s.store.FinishAgentAction(ctx, act.AgentID, act.ID, "failed", why)
+			continue
+		}
+		if agent.Online && !versionIsNewer(macOSProgressAgentVersion, agent.AgentVersion) {
+			s.reportMacOSProgress(ctx, act, m)
+		}
+		if declared {
+			// One to install at once has a deadline that was past when it
+			// was sent.
+			if deadline.Before(act.StartedAt) {
+				deadline = act.StartedAt
 			}
+			if time.Since(deadline) > 24*time.Hour {
+				why := fmt.Sprintf("The Mac still reports macOS %s a day after the update's deadline. Check System Settings → General → Software Update on it.", agent.PlatformVersion)
+				timedOut(act, agent, why)
+				s.removeMacOSDeclaration(ctx, act)
+			}
+			continue
+		}
+		if time.Since(act.StartedAt) > macOSMDMLimit {
+			why := fmt.Sprintf("The Mac still reports macOS %s %s after the update was sent. Check System Settings → General → Software Update on it.",
+				agent.PlatformVersion, shortAgo(act.StartedAt))
+			timedOut(act, agent, why)
 		}
 	}
 }

@@ -5,11 +5,14 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // writeArchive builds a minimal archive the way createBackup does, so the
@@ -156,6 +159,30 @@ func TestPruneKeepsTheNewest(t *testing.T) {
 	}
 	if got[0].ID != "bk-3" || got[1].ID != "bk-2" {
 		t.Errorf("pruned the wrong ones; kept %s and %s", got[0].ID, got[1].ID)
+	}
+}
+
+// Somebody who takes a few backups by hand in one day must not lose the
+// nightly ones for it, nor the nightly schedule a backup taken by hand.
+func TestPruneCountsNightlyAndManualApart(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MUSTRA_BACKUP_DIR", dir)
+	for i, by := range []string{"admin", "scheduled", "scheduled", "scheduled", "ann", "admin", "admin"} {
+		id := fmt.Sprintf("bk-%d", i+1)
+		writeArchive(t, dir, id, BackupManifest{ID: id, CreatedBy: by, CreatedAt: time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC)}, nil)
+	}
+	s := &Server{logger: slog.Default()}
+	s.pruneBackups(2)
+	all, err := s.listBackups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, b := range all {
+		got = append(got, b.ID)
+	}
+	if want := []string{"bk-7", "bk-6", "bk-4", "bk-3"}; !slices.Equal(got, want) {
+		t.Errorf("kept %v, want %v", got, want)
 	}
 }
 

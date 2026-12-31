@@ -111,8 +111,14 @@ func TestStoppingServerFlushesHeartbeats(t *testing.T) {
 		publishHeartbeat(t, s, id, id, now)
 	}
 	// Not NumPending: it can read 0 before the consumer has noticed the
-	// newest messages.
-	eventually(t, "the heartbeats to be taken", func() bool { return heartbeatInfo(t, s).Delivered.Consumer == uint64(len(ids)) })
+	// newest messages. And the broker counts a message as delivered before it
+	// is on its way: one that has not arrived is delivered again later.
+	eventually(t, "the heartbeats to be taken", func() bool {
+		info := heartbeatInfo(t, s)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return info.Delivered.Consumer == uint64(len(ids)) && info.NumAckPending == h.batch.n
+	})
 	stop()
 	h.Stop()
 	if n := heartbeatInfo(t, s).NumAckPending; n != 0 {

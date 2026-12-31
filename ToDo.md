@@ -46,6 +46,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Check the Self Service category column on a real Windows and macOS desktop (`endpoint-ui-testing`): it was tested in the console's preview frame only, at desktop and narrow widths, in both themes.
 - [ ] Decide whether catalog package names should be unique. Nothing prevents two packages with the same name, which is how four entries called ShareX happened; the causes of that are fixed, but the shape is still possible. Uniqueness is not obviously right — the same application from two vendors is a real case — so this is a decision, not a fix.
+- [ ] Run a published package whose installer leaves a program running on a real Windows desktop: since agent 1.37.0 it should stay open. Only Linux was run.
 
 ## Sensor examples
 
@@ -53,6 +54,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## macOS
 
+- [ ] Watch an integrity folder that is a link to another link in real time. The file watcher follows one link only on macOS, so a change there is found by the periodic hash check. Needs a Mac to test.
 - [x] Sign the agent with a Developer ID certificate and notarize it. The release pipeline does this once the certificates exist (docs/SIGNING.md); until then the binary stays ad-hoc signed.
 - [ ] Obtain the Developer ID Application certificate and App Store Connect API key, add them to the `release` environment, and set `MUSTRA_SIGN_REQUIRED=1` (docs/SIGNING.md).
 - [ ] Sign the macOS Self Service app and menu bar helper. They are built on the Mac by the installer, not in the release, so the release cannot sign them; signing them needs a pre-built, signed app bundle in the release.

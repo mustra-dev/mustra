@@ -131,6 +131,9 @@ func (a *Agent) runDeployLoop(ctx context.Context) {
 					a.logger.Warn("retain deployment logs", "error", e)
 				}
 			}
+			if e := a.store.pruneDeploys(time.Now()); e != nil {
+				a.logger.Warn("forget old deployments", "error", e)
+			}
 			lastMaintenance = time.Now()
 		}
 		states, e := a.store.deployStates()
@@ -462,6 +465,7 @@ func (r *deployRunner) stage(ctx context.Context, p proto.DeployPackagePlan, a p
 		path := filepath.Join(cache, f.SHA256)
 		if !verifyCachedFile(path, f.SHA256) {
 			r.event(p.PackageID, step.ID, "download", "waiting_download", "Downloading "+f.Name)
+			dropPartDownloads(cache)
 			tmp, e := os.CreateTemp(cache, ".download-")
 			if e != nil {
 				return "", e
@@ -480,6 +484,11 @@ func (r *deployRunner) stage(ctx context.Context, p proto.DeployPackagePlan, a p
 				}
 				if strings.Contains(e.Error(), "content does not match") || strings.Contains(e.Error(), "payload size does not match") {
 					return "", e
+				}
+				// Tried again every few seconds, it would fetch the whole file
+				// each time and keep the disk full.
+				if diskFull(e) {
+					return "", fmt.Errorf("not enough free disk space on the endpoint: %w", e)
 				}
 				return "", deployWait{"waiting_download", fmt.Sprintf("Download %s unavailable: %v", f.Name, e)}
 			}
@@ -534,8 +543,9 @@ func (r *deployRunner) command(ctx context.Context, p proto.DeployPackagePlan, a
 	}
 	cctx, cancel := context.WithTimeout(ctx, time.Duration(budget)*time.Second)
 	defer cancel()
+	ended := false
 	defer func() {
-		if cctx.Err() != nil {
+		if !ended && cctx.Err() != nil {
 			err = fmt.Errorf("execution phase: %w", cctx.Err())
 		}
 	}()
@@ -582,7 +592,9 @@ func (r *deployRunner) command(ctx context.Context, p proto.DeployPackagePlan, a
 	for name, value := range p.Parameters {
 		cmd.Env = append(cmd.Env, "MUSTRA_PARAM_"+name+"="+value)
 	}
-	after, cleanup, e := configureSensorProcess(cmd)
+	// Not configureSensorProcess, which ends everything the script started when
+	// the script ends: an installer leaves its program running.
+	after, cleanup, e := configureSoftwareProcess(cmd)
 	if e != nil {
 		return -1, e
 	}
@@ -612,14 +624,18 @@ func (r *deployRunner) command(ctx context.Context, p proto.DeployPackagePlan, a
 		cmd.Wait()
 		return -1, e
 	}
-	e = cmd.Wait()
+	e = ignoreLeftBehind(cmd, cmd.Wait())
+	// Read now: writing the output below may take past the deadline, and that
+	// is not the script's time.
+	ended = true
+	stopped := cctx.Err()
 	stdout.flush()
 	stderr.flush()
 	q.close()
 	code = cmd.ProcessState.ExitCode()
 	r.writeEvent(p.PackageID, step.ID, "execution_result", "running", fmt.Sprintf("Command exited with code %d", code), &code)
-	if cctx.Err() != nil {
-		return code, fmt.Errorf("execution phase: %w", cctx.Err())
+	if e != nil && stopped != nil {
+		return code, fmt.Errorf("execution phase: %w", stopped)
 	}
 	if e != nil {
 		var exit *exec.ExitError

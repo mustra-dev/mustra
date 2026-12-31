@@ -254,8 +254,9 @@ async function send(text) {
   if (!q || asking) return;
   const ask = asking = new AbortController();
   input.value = "";
-  convo.push({ role: "user", content: q });
-  const messages = convo.filter(m => m.role === "user" || m.role === "assistant").map(m => ({ role: m.role, content: m.content }));
+  const asked = { role: "user", content: q };
+  convo.push(asked);
+  const messages = convo.filter(m => (m.role === "user" && !m.refused) || m.role === "assistant").map(m => ({ role: m.role, content: m.content }));
   const status = document.getElementById("as-status");
   const btn = document.getElementById("as-send");
   btn.disabled = true;
@@ -272,6 +273,11 @@ async function send(text) {
     });
     if (!r.ok) {
       end = { role: "error", content: (await r.text()).trim() || ("HTTP " + r.status) };
+      // Not part of the conversation: sent along with the next question, one
+      // that is too long would have that refused too. It goes back to be
+      // changed or asked again.
+      asked.refused = true;
+      if (asking === ask && !input.value) input.value = q;
       if (r.status === 404 && convoID) {
         end.content = "This conversation was deleted. Ask again to start a new one with it.";
         setConversation("");

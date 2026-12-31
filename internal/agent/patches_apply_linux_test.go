@@ -179,3 +179,35 @@ upgrade|needs-restarting) exit 0 ;; -y) ;;
 		}
 	}
 }
+
+// Proxmox and a minimal Debian have nothing that writes reboot-required.
+func TestAptKernelNeedsARestart(t *testing.T) {
+	old := rebootRequiredFile
+	t.Cleanup(func() { rebootRequiredFile = old })
+	rebootRequiredFile = filepath.Join(t.TempDir(), "reboot-required")
+	for line, want := range map[string]bool{
+		"Setting up linux-image-6.12.57+deb13-cloud-amd64 (6.12.57-1) ...":       true,
+		"Setting up linux-image-unsigned-6.8.0-49-generic (6.8.0-49.49) ...":     true,
+		"Setting up proxmox-kernel-6.8.12-5-pve-signed (6.8.12-5) ...":           true,
+		"Setting up pve-kernel-5.15.158-2-pve (5.15.158-2) ...":                  true,
+		"Setting up raspberrypi-kernel (1:1.20230405-1) ...":                     true,
+		"Setting up linux-image-amd64 (6.12.57-1) ...":                           false,
+		"Setting up linux-headers-6.12.57+deb13-amd64 (6.12.57-1) ...":           false,
+		"Setting up curl (8.14.1-2) ...":                                         false,
+		"Unpacking linux-image-6.12.57+deb13-amd64 (6.12.57-1) ...":              false,
+		"dpkg: error processing linux-image-6.12.57+deb13-amd64 (--configure):":  false,
+		"Preparing to unpack .../Setting up linux-image-6.12.57+deb13_amd64.deb": false,
+	} {
+		fakeAptSystem(t, map[string]string{"apt-mark": "", "apt-cache": "", "apt-get": `case "$*" in
+*-s*|*-d*|*update*) ;; *upgrade*) echo "Reading package lists..."; echo "` + line + `" ;; esac`})
+		res, err := applyLinux(t)
+		if err != nil || res.RebootRequired != want {
+			t.Errorf("%s: restart needed %v, %v; want %v", line, res.RebootRequired, err, want)
+		}
+	}
+	os.WriteFile(rebootRequiredFile, nil, 0o600)
+	fakeAptSystem(t, map[string]string{"apt-mark": "", "apt-cache": "", "apt-get": ""})
+	if res, err := applyLinux(t); err != nil || !res.RebootRequired {
+		t.Errorf("a package asked for a restart: %v, %v", res.RebootRequired, err)
+	}
+}

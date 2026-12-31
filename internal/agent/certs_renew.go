@@ -161,12 +161,14 @@ func installUploaded(ctx context.Context, job proto.CertJob) (string, error) {
 }
 
 // installMaterial writes a key and certificate chain where the job says,
-// reloads, verifies, and puts the old files back on any failure.
+// reloads, verifies, and puts back what was there before on any failure.
 func installMaterial(ctx context.Context, job proto.CertJob, keyPEM []byte, certChain string, leaf *x509.Certificate) (string, error) {
 	sum := sha256.Sum256(leaf.Raw)
 	fingerprint := hex.EncodeToString(sum[:])
 
-	combined := job.KeyPath == "" || job.KeyPath == job.CertPath
+	// Two names can lead to one file, and a certificate written over its key
+	// there would lose the key.
+	combined := job.KeyPath == "" || behindLink(job.KeyPath) == behindLink(job.CertPath)
 	type write struct {
 		path string
 		data []byte
@@ -179,50 +181,37 @@ func installMaterial(ctx context.Context, job proto.CertJob, keyPEM []byte, cert
 		writes = []write{{job.CertPath, []byte(certChain), 0o644}, {job.KeyPath, keyPEM, 0o600}}
 	}
 
-	// Back up, then write each file atomically with the old owner and mode.
-	var backups []string
-	restore := func() {
-		for i, w := range writes {
-			if i < len(backups) && backups[i] != "" {
-				_ = os.Rename(backups[i], w.path)
-			}
-		}
-	}
-	stamp := time.Now().UTC().Format("20060102T150405Z")
+	var done []replacedFile
+	stamp, backedUp := backupStamp(), false
 	for _, w := range writes {
-		// A first install may name a directory that does not exist yet.
-		if err := os.MkdirAll(filepath.Dir(w.path), 0o755); err != nil {
-			restore()
-			return "", fmt.Errorf("create %s: %w", filepath.Dir(w.path), err)
-		}
-		bak := ""
-		if st, err := os.Stat(w.path); err == nil {
-			w.mode = st.Mode().Perm()
-			bak = w.path + ".mustra-bak-" + stamp
-			if err := copyFile(w.path, bak, st); err != nil {
-				restore()
-				return "", fmt.Errorf("back up %s: %w", w.path, err)
+		f, err := replaceFile(w.path, func([]byte) ([]byte, error) { return w.data, nil }, w.mode, stamp)
+		if err != nil {
+			if len(done) > 0 {
+				err = fmt.Errorf("%w; %s", err, undoAll(done, "certificate"))
 			}
+			return "", err
 		}
-		backups = append(backups, bak)
-		if err := writeLike(w.path, w.data, w.mode); err != nil {
-			restore()
-			return "", fmt.Errorf("write %s: %w", w.path, err)
-		}
+		done = append(done, f)
+		backedUp = backedUp || f.backup != ""
 	}
 	var report bytes.Buffer
 	fmt.Fprintf(&report, "Wrote %s", job.CertPath)
 	if !combined {
 		fmt.Fprintf(&report, " and %s", job.KeyPath)
 	}
-	fmt.Fprintf(&report, " (backups kept as *.mustra-bak-%s).\n", stamp)
+	if backedUp {
+		fmt.Fprintf(&report, " (backups kept as *.mustra-bak-%s)", stamp)
+	}
+	report.WriteString(".\n")
 
 	fail := func(why string) (string, error) {
-		restore()
+		outcome := undoAll(done, "certificate")
 		if job.ReloadCmd != "" {
-			_, _ = runReload(ctx, job.ReloadCmd)
+			// Also when it is the time for the whole job that ran out: the
+			// service must not go on with what was just taken away.
+			_, _ = runReload(context.WithoutCancel(ctx), job.ReloadCmd)
 		}
-		return report.String(), fmt.Errorf("%s; the previous certificate was restored", why)
+		return fmt.Sprintf("Wrote %s, then took it back.\n", job.CertPath), fmt.Errorf("%s; %s", why, outcome)
 	}
 	if job.ReloadCmd != "" {
 		out, err := runReload(ctx, job.ReloadCmd)
@@ -262,59 +251,6 @@ func runReload(ctx context.Context, cmdline string) (string, error) {
 	}
 	out, err := cmd.CombinedOutput()
 	return consoleText(out), err
-}
-
-func copyFile(src, dst string, st fs.FileInfo) error {
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(dst, data, st.Mode().Perm()); err != nil {
-		return err
-	}
-	// The backup holds a private key: give it exactly the original's mode,
-	// whatever the umask or an existing file left behind.
-	if err := os.Chmod(dst, st.Mode().Perm()); err != nil && !modeManagedByFS(err) {
-		return err
-	}
-	chownLike(dst, st)
-	return nil
-}
-
-// writeLike replaces path atomically, keeping the old file's owner and mode
-// when there was one (Pi-hole's tls.pem belongs to the pihole user).
-func writeLike(path string, data []byte, mode fs.FileMode) error {
-	old, statErr := os.Stat(path)
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".mustra-cert-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(name)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(name)
-		return err
-	}
-	if err := os.Chmod(name, mode); err != nil && !modeManagedByFS(err) {
-		os.Remove(name)
-		return err
-	}
-	if statErr == nil {
-		chownLike(name, old)
-	}
-	return os.Rename(name, path)
-}
-
-// modeManagedByFS reports a chmod refused by a filesystem that sets
-// permissions itself: Proxmox's /etc/pve (pmxcfs) gives every file there
-// root:www-data 0640 and answers chmod with EPERM. The file is written and
-// as protected as that filesystem makes it, so the install carries on.
-func modeManagedByFS(err error) bool {
-	return errors.Is(err, fs.ErrPermission)
 }
 
 // certTailscale gets the endpoint's own certificate for its tailnet name

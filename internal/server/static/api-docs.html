@@ -273,7 +273,7 @@ function downloadSpec() {
   });
 }
 function copy(text, what) {
-  navigator.clipboard.writeText(text).then(() => showToast(`${what} copied`, "ok"), () => showToast("Could not copy to the clipboard", "error"));
+  copyText(text).then(() => showToast(`${what} copied`, "ok"), () => showToast("Could not copy to the clipboard", "error"));
 }
 document.getElementById("spec-download").addEventListener("click", downloadSpec);
 document.getElementById("spec-copy-url").addEventListener("click", () => copy(location.origin + SPEC_FORMATS[specFormat].path, "Spec URL"));

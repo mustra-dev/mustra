@@ -1,0 +1,176 @@
+package agent
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// replacedFile is one file replaceFile wrote, and what undo needs to put back
+// what was there before.
+type replacedFile struct {
+	path   string // the file itself, behind any link that was followed
+	backup string // empty when there was no file before
+	link   string // where a link pointed whose target did not exist
+}
+
+func backupStamp() string { return time.Now().UTC().Format("20060102T150405Z") }
+
+// replaceFile writes what edit makes of the file at path, nil when there is
+// none, with the owner and mode of that file, or with mode for a new one, and
+// keeps the old one beside it. When it fails, nothing has changed.
+//
+// The folder may belong to a user who is not to have root's rights: every
+// owner and mode is set on the open file, never by a name that could have
+// become a link to another file meanwhile, and nothing is written to a file
+// that is there already.
+func replaceFile(path string, edit func(old []byte) ([]byte, error), mode fs.FileMode, stamp string) (replacedFile, error) {
+	r := replacedFile{path: behindLink(path)}
+	old, st, err := readWithInfo(r.path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return r, fmt.Errorf("read %s: %w", r.path, err)
+	}
+	data, err := edit(old)
+	if err != nil {
+		return r, err
+	}
+	// A first install may name a directory that does not exist yet.
+	if err := os.MkdirAll(filepath.Dir(r.path), 0o755); err != nil {
+		return r, fmt.Errorf("create %s: %w", filepath.Dir(r.path), err)
+	}
+	if st != nil {
+		mode = st.Mode().Perm()
+		if r.backup, err = writeBackup(r.path+".mustra-bak-"+stamp, old, st); err != nil {
+			return r, fmt.Errorf("back up %s: %w", r.path, err)
+		}
+	} else if to, err := os.Readlink(r.path); err == nil {
+		r.link = to
+	}
+	if err := writeLike(r.path, data, mode, st); err != nil {
+		if r.backup != "" {
+			_ = os.Remove(r.backup)
+		}
+		return r, fmt.Errorf("write %s: %w", r.path, err)
+	}
+	return r, nil
+}
+
+// readWithInfo reads a file and what it says about its owner and mode, of one
+// and the same file. The information is nil when there is none.
+func readWithInfo(path string) ([]byte, fs.FileInfo, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, nil, errors.New("not a file")
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, nil, err
+	}
+	return data, st, nil
+}
+
+func (r replacedFile) undo() error {
+	if r.backup != "" {
+		return os.Rename(r.backup, r.path)
+	}
+	if err := os.Remove(r.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if r.link != "" {
+		return os.Symlink(r.link, r.path)
+	}
+	return nil
+}
+
+// undoAll puts everything back and says what that came to, for the end of the
+// message that explains why. what is "certificate" or "file".
+func undoAll(files []replacedFile, what string) string {
+	var failed []string
+	restored := false
+	for _, f := range files {
+		if err := f.undo(); err != nil {
+			failed = append(failed, err.Error())
+		}
+		restored = restored || f.backup != ""
+	}
+	switch {
+	case len(failed) > 0:
+		return "putting back what was there before failed too: " + strings.Join(failed, "; ")
+	case restored:
+		return "the previous " + what + " was restored"
+	}
+	return "there was no " + what + " before, so the new one was removed"
+}
+
+// writeBackup writes data to a new file, name or name with a number, and
+// returns which. It holds a private key: it gets exactly the original's owner
+// and mode, whatever the umask.
+func writeBackup(name string, data []byte, st fs.FileInfo) (string, error) {
+	path := name
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	for i := 2; errors.Is(err, fs.ErrExist) && i < 10; i++ {
+		path = fmt.Sprintf("%s-%d", name, i)
+		f, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := fillFile(f, data, st.Mode().Perm(), st); err != nil {
+		os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}
+
+// writeLike replaces path atomically, with the owner of the file that was
+// there, when there was one (Pi-hole's tls.pem belongs to the pihole user).
+func writeLike(path string, data []byte, mode fs.FileMode, old fs.FileInfo) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".mustra-cert-*")
+	if err != nil {
+		return err
+	}
+	if err := fillFile(tmp, data, mode, old); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// fillFile writes and closes a new file and gives it its mode and owner.
+func fillFile(f *os.File, data []byte, mode fs.FileMode, like fs.FileInfo) error {
+	_, err := f.Write(data)
+	if err == nil && like != nil {
+		chownLike(f, like)
+	}
+	if err == nil {
+		// After the owner, whose change can take mode bits away.
+		if err = f.Chmod(mode); err != nil && modeManagedByFS(err) {
+			err = nil
+		}
+	}
+	if ce := f.Close(); err == nil {
+		err = ce
+	}
+	return err
+}
+
+// modeManagedByFS reports a chmod refused by a filesystem that sets
+// permissions itself: Proxmox's /etc/pve (pmxcfs) gives every file there
+// root:www-data 0640 and answers chmod with EPERM. The file is written and
+// as protected as that filesystem makes it, so the install carries on.
+func modeManagedByFS(err error) bool {
+	return errors.Is(err, fs.ErrPermission)
+}

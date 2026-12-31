@@ -664,7 +664,14 @@ func (s *Server) checkManagedCerts(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	gone, err := s.store.GoneAgents(ctx)
+	if err != nil {
+		return
+	}
 	for _, mc := range list {
+		if gone[mc.AgentID] {
+			continue // it comes back with its endpoint
+		}
 		if exp := s.managedCertExpiry(ctx, mc); exp != nil {
 			_ = s.store.SetManagedCertExpiry(ctx, mc.ID, *exp)
 			mc.ExpiresAt = exp

@@ -4,6 +4,61 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.47.0 — 2026-12-31
+
+Server 1.47.0 and agents 1.37.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- **Backups to keep** counts nightly and manual backups separately: 7 keeps up to 7 of each, so the folder can take twice
+  the space.
+- An assistant that names several endpoints or groups at once gets their IDs back and has to choose.
+- Updating a computer group through the API keeps what the request leaves out. Send an empty value to clear it.
+- **Patch jobs that restart if needed now restart Proxmox and minimal Debian endpoints after a kernel update.** They
+  reported before that no restart was needed.
+- A program that a deployment script leaves running stays, also for one-off scripts. A timeout or a cancel still ends it.
+- Certificates of endpoints retired by hand, or quiet for more than 30 days, are no longer listed, announced as expiring
+  or renewed. They come back with the endpoint.
+
+### Security
+- **A local user can no longer turn the backup of a certificate or credential against the endpoint.** Whoever could write
+  to the folder of such a file could plant a link there and have the agent, which runs as root, overwrite any file. Linux,
+  macOS and FreeBSD; needs agent 1.37.0. Update the agents, and keep these files in folders that belong to root.
+
+### Changed
+- **The check for updates after a restart is repeated for up to ten minutes** when the network or Windows Update is not
+  ready yet. Needs agent 1.37.0.
+- **Of what an Enforce fix prints, the beginning and the end are sent.** A fix that printed a lot lost the results of the
+  whole policy run. Needs agent 1.37.0.
+- **Controls in Notify, Engage, Playbooks and Hunt show only to people who may use them.**
+- **Deleting a group says what was turned off with it,** and shows why a deletion was refused.
+- **A one-time software schedule that reaches no endpoint sends a notification.**
+
+### Fixed
+- **A group that SCIM creates under an existing name gets its members and external ID.** Members that cannot be stored are
+  now an error instead of being dropped.
+- **"Install now" for macOS updates through Fleet is no longer marked as failed after a minute,** an older run no longer
+  removes a newer declaration, and a timeout sends a notification.
+- **Manual backups no longer push out the nightly ones.**
+- **The Entra settings are stored whole or not at all,** and a refused save keeps what was typed.
+- **The group editor keeps members it cannot list,** and refuses a rule without a value.
+- **Renaming a computer group through the API no longer empties it.**
+- **Copy buttons work when the console is opened without HTTPS.**
+- **Forms that should be hidden stay hidden, and lists keep the choice when they are redrawn.**
+- **A refused question to the assistant no longer blocks the conversation.**
+
+These need agent 1.37.0:
+- **A first certificate or credential that fails to install is removed again,** and the message no longer says that a
+  previous one was restored.
+- **A certificate or credential path that is a link stays a link,** and the file behind it is changed. A credential put
+  back after a failed reload keeps its owner and mode.
+- **Writing a credential to an empty `KEY=` line no longer overwrites the next line.**
+- **A deployment whose download does not fit on the disk fails at once and says why,** instead of downloading again until
+  it expires. Partial downloads left by a restart of the agent are removed.
+- **A package script that leaves its program running no longer fails with "WaitDelay expired".**
+- **An installer that asks for a restart no longer causes two** when "validate after a restart" is set.
+- **Updates with long names or versions are no longer missing** on Amazon Linux 2 and CentOS 7.
+- **The agent forgets deployments that finished more than 90 days ago.**
+
 ## 1.46.0 — 2026-12-31
 
 Server 1.46.0 and agents 1.36.0. Update the server first; older agents keep working. No new tables or columns.
