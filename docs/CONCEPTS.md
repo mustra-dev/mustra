@@ -1420,7 +1420,8 @@ States are `compliant`, `drifted`, `remediated`, `failed`, `given up` and
 `unknown` — because "it was wrong and I fixed it" and "it was wrong and I
 couldn't" are the two answers anybody actually wants, and both are invisible
 in a boolean. `unknown` is never remediated: acting on an answer you don't
-have is how enforcement breaks machines.
+have is how enforcement breaks machines. A file, folder or registry key the agent
+may not read is `unknown` too, not absent.
 
 Deleting a computer group does **not** widen a policy to the whole fleet.
 Anything targeted at it is disabled in the same transaction and marked as
@@ -1871,6 +1872,10 @@ triage bundle per OS. Five decisions shape it:
 Agents are **not auto-updated**, deliberately. A fleet that silently replaces
 its own agent binary is a fleet that can silently break, all at once, with no
 one having decided anything. So an update is offered rather than applied.
+
+An update restarts the agent, which ends whatever it is running. So an endpoint
+refuses one while it installs patches or software, and says so: send it again
+when that is done.
 
 **Self Service** on the endpoint says when the agent is behind and offers a
 one-click update. The command comes from the server, never from the local

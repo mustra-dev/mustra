@@ -63,7 +63,7 @@ macOS hides parts of the disk even from root. Without Full Disk Access, some inv
 When the server is upgraded it carries the matching agent.
 
 1. **Client Management → Overview** lists **Endpoints behind the current version**.
-2. Choose **Update agent** next to one endpoint to try it first, then **Update all online**.
+2. Choose **Update agent** next to one endpoint to try it first, then **Update all online**. An endpoint that is installing patches or software refuses until it is done.
 3. An update that fails to start is rolled back on the endpoint automatically: the agent keeps a last-known-good copy and a scheduled job restores it.
 
 ## Watch health

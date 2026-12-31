@@ -9,7 +9,7 @@ Check endpoints against a security baseline such as the CIS Benchmarks, see a ha
 
 ## How it works
 
-A **policy** is a list of checks: "the firewall is on", "SSH root login is disabled", "the disk is encrypted". Each endpoint runs the checks for its own operating system and reports **pass**, **fail** or **unknown**. A check the endpoint cannot evaluate is *unknown*, never a pass.
+A **policy** is a list of checks: "the firewall is on", "SSH root login is disabled", "the disk is encrypted". Each endpoint runs the checks for its own operating system and reports **pass**, **fail** or **unknown**. A check the endpoint cannot evaluate, such as one on a file the agent may not read, is *unknown*, never a pass.
 
 A built-in **Linux baseline** works from the first minute. For Windows and macOS, and for full benchmarks on Linux, import CIS policies.
 
