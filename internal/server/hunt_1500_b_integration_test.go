@@ -1,13 +1,18 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"mime/multipart"
 	"net/http/httptest"
+	"os"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	gonats "github.com/nats-io/nats.go"
@@ -127,5 +132,53 @@ func TestScheduledSurveyWaitsForAnOfflineEndpoint(t *testing.T) {
 	runs, err := s.dispatchNetSurvey(auth.WithUser(ctx, who), n, who.Username)
 	if err != nil || len(runs) != 1 || runs[0].Status != "no_response" {
 		t.Errorf("asked for by a person: %+v, %v", runs, err)
+	}
+}
+
+// A boot file that was received and then not used stayed on the disk for good.
+func TestAnUploadThatFailsLeavesNoBootFile(t *testing.T) {
+	s, st := provisioningTestServer(t)
+	t.Setenv("MUSTRA_PACKAGE_FILE_DIR", t.TempDir())
+	ctx := context.Background()
+	im, err := st.SaveProvisioningImage(ctx, store.ProvisioningImage{ID: idgen.New("pim-"), Name: "leak", Family: "ubuntu", InstallSource: "http://mirror.example/a.iso"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = st.DeleteProvisioningImage(context.Background(), im.ID) })
+	upload := func(files int, end bool) int {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		_ = mw.WriteField("role", "kernel")
+		for range files {
+			part, _ := mw.CreateFormFile("file", "vmlinuz")
+			_, _ = part.Write([]byte("kernel"))
+		}
+		var sent io.Reader = &body
+		if end {
+			_ = mw.Close()
+		} else { // the connection breaks once the file has been sent
+			_, _ = mw.CreateFormField("rest")
+			body.Truncate(body.Len() - 10)
+			sent = io.MultiReader(&body, iotest.ErrReader(io.ErrUnexpectedEOF))
+		}
+		r := httptest.NewRequest("POST", "/", sent)
+		r.Header.Set("Content-Type", mw.FormDataContentType())
+		r.SetPathValue("id", im.ID)
+		w := httptest.NewRecorder()
+		s.handleUploadProvisioningFile(w, r.WithContext(auth.WithUser(ctx, hunt1320Admin)))
+		return w.Code
+	}
+	for _, c := range []struct {
+		files      int
+		end        bool
+		code, left int
+	}{{1, false, 400, 0}, {2, true, 400, 0}, {1, true, 200, 1}, {1, true, 200, 1}, {1, false, 400, 1}} {
+		if code := upload(c.files, c.end); code != c.code {
+			t.Errorf("%+v: %d", c, code)
+		}
+		left, err := os.ReadDir(provisioningFileDir())
+		if err != nil || len(left) != c.left {
+			t.Errorf("%+v: %d files on the disk, %v", c, len(left), err)
+		}
 	}
 }
