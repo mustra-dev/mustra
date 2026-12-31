@@ -228,14 +228,14 @@ func sensorCatalog() []sensorDoc {
 			Answers: "When was this virtual machine or container last backed up, is that backup verified, and is it in a backup job at all — joined to the Mustra endpoint running inside the guest.",
 			Returns: "vmid, name, type, status, node, macs, covered, jobs, last_backup, last_storage, last_size_bytes, last_verified, backups, storages, last_job_status, last_job_end",
 			Mechanism: []sensorMechanism{
-				{OS: "linux", How: "Only where /usr/bin/pvesh exists (a Proxmox VE node), as root: the node's qemu and lxc guests and their network cards, the backup storages' contents (Proxmox Backup Server, directories, NFS…), the node's last vzdump task, and the vzdump jobs in /etc/pve/jobs.cfg. Shared storages list the whole cluster's backups; each node reports only its own guests."},
+				{OS: "linux", How: "Only where /usr/bin/pvesh exists (a Proxmox VE node), as root: the node's qemu and lxc guests and their network cards, the backup storages' contents (Proxmox Backup Server, directories, NFS…), the node's last vzdump task, and the vzdump jobs in /etc/pve/jobs.cfg. Shared storages list the whole cluster's backups; each node reports only its own guests. A storage that is out of reach counts with what it last held."},
 				{OS: "windows", How: "Not collected (reports nothing)."},
 				{OS: "darwin", How: "Not collected (reports nothing)."},
 			},
 			Interval: "the agent's sensor interval (15 minutes by default)",
 			Timeout:  "3 minutes",
 			Cost:     "A few pvesh calls per guest on Proxmox nodes; nothing elsewhere.",
-			Caveat:   "Pool-based backup jobs are not expanded, so their guests show as not covered. Backups made outside Proxmox VE (inside the guest, or another tool) are not seen.",
+			Caveat:   "Backups made outside Proxmox VE (inside the guest, or another tool) are not seen.",
 		},
 		{
 			Kind:    string(proto.SensorContainers),
