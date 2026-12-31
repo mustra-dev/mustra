@@ -236,7 +236,9 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 		if err != nil {
 			return nil, nil, err
 		}
-		s.loadExceptions(ctx).apply(results)
+		if err := s.exceptResults(ctx, results); err != nil {
+			return nil, nil, err
+		}
 		rows := make([]map[string]any, 0, len(results))
 		for _, c := range results {
 			rows = append(rows, map[string]any{

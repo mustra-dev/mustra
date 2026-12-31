@@ -103,7 +103,10 @@ func (s *Server) handleComplianceResults(w http.ResponseWriter, r *http.Request)
 	if results == nil {
 		results = []store.ComplianceResult{}
 	}
-	s.loadExceptions(r.Context()).apply(results)
+	if err := s.exceptResults(r.Context(), results); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 
 	// Counts by state, and per-check failure counts — the two summaries
 	// worth having without scrolling: how bad is it, and which check is
@@ -237,7 +240,13 @@ func (s *Server) runCompliance(ctx context.Context, policy store.CompliancePolic
 		}
 	}
 
-	exceptions := s.loadExceptions(ctx)
+	exceptions, err := s.loadExceptions(ctx)
+	if err != nil {
+		s.logger.Warn("compliance run not started: the exceptions could not be read", "policy", policy.Name, "error", err)
+		s.emitCompleted("compliance", "Compliance scan failed: "+policy.Name, "failed", "warning", "The exceptions could not be read, so nothing was checked.",
+			policy.Name, "/compliance", map[string]any{"succeeded": 0, "failed": len(targets), "total": len(targets), "failing_checks": 0})
+		return
+	}
 	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 	var reported, failing atomic.Int64

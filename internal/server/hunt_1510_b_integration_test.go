@@ -2,12 +2,14 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -108,5 +110,30 @@ func TestAcknowledgingAnUnknownSignalFinding(t *testing.T) {
 	}
 	if !hasAudit(t, f.s, "hunt.signal.acknowledge", name) {
 		t.Error("the audit log does not name the signal")
+	}
+}
+
+// Without its exceptions, a check somebody decided to leave alone reads as
+// failing: in the scores, the reports and the drift alerts.
+func TestComplianceSaysWhenExceptionsCannotBeRead(t *testing.T) {
+	f := newLeftOutFixture(t)
+	policy := store.CompliancePolicy{ID: "pol-" + f.tag, Name: "exceptions " + f.tag, OS: "linux", Source: "imported", Checks: json.RawMessage(`[]`)}
+	if err := f.st.UpsertCompliancePolicy(f.ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.sql(`DELETE FROM compliance_policies WHERE id = $1`, policy.ID) })
+	if err := f.st.ReplaceComplianceResults(f.ctx, f.agent, policy.ID, []store.ComplianceResult{
+		{AgentID: f.agent, PolicyID: policy.ID, CheckID: "1", Title: "left alone " + f.tag, Severity: "medium", State: "fail"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.away("compliance_exceptions")
+	for _, path := range []string{"/api/compliance/results", "/api/compliance/scores", "/api/compliance/report.csv", "/api/compliance/controls?framework=cis_csc_v8"} {
+		if rec := f.call(f.root, "GET", path, ""); rec.Code != http.StatusInternalServerError {
+			t.Errorf("GET %s: %d, want an error rather than failing checks", path, rec.Code)
+		}
+	}
+	since := time.Now().Add(-time.Hour)
+	if got := f.s.rescoreExpired(f.ctx, since, time.Now()); !got.Equal(since) {
+		t.Error("the scores that could not be recorded are not tried again")
 	}
 }

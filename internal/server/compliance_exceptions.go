@@ -11,6 +11,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -80,11 +81,13 @@ func buildExceptionSet(excs []store.ComplianceException, members map[string]map[
 	return x
 }
 
-func (s *Server) loadExceptions(ctx context.Context) exceptionSet {
+// loadExceptions reads the exceptions in force. One that cannot be read is an
+// error and never "none": the checks it covers would count as failing, in the
+// scores, the trend and the alerts.
+func (s *Server) loadExceptions(ctx context.Context) (exceptionSet, error) {
 	excs, err := s.store.ListComplianceExceptions(ctx)
 	if err != nil {
-		s.logger.Warn("compliance exceptions unavailable", "error", err)
-		return exceptionSet{}
+		return exceptionSet{}, err
 	}
 	members := map[string]map[string]bool{}
 	for _, e := range excs {
@@ -95,12 +98,21 @@ func (s *Server) loadExceptions(ctx context.Context) exceptionSet {
 		// exceptions apply to nobody rather than everybody.
 		set, err := s.agentsInGroups(ctx, []string{e.GroupID})
 		if err != nil {
-			s.logger.Warn("compliance exception group unavailable", "group", e.GroupID, "error", err)
-			set = map[string]bool{}
+			return exceptionSet{}, fmt.Errorf("members of group %s, which has exceptions: %w", e.GroupID, err)
 		}
 		members[e.GroupID] = set
 	}
-	return buildExceptionSet(excs, members, time.Now())
+	return buildExceptionSet(excs, members, time.Now()), nil
+}
+
+// exceptResults marks the excepted results in place.
+func (s *Server) exceptResults(ctx context.Context, results []store.ComplianceResult) error {
+	x, err := s.loadExceptions(ctx)
+	if err != nil {
+		return err
+	}
+	x.apply(results)
+	return nil
 }
 
 // exceptionExpired says whether an exception ended after since.
@@ -113,12 +125,15 @@ func exceptionExpired(excs []store.ComplianceException, since, now time.Time) bo
 // rescoreAll records today's score for every endpoint and benchmark with
 // results, so an exception that is added, removed or expires shows in the
 // trend at once rather than after the next scan.
-func (s *Server) rescoreAll(ctx context.Context) {
+func (s *Server) rescoreAll(ctx context.Context) error {
 	results, err := s.store.ListComplianceResults(ctx)
 	if err != nil {
-		return
+		return err
 	}
-	x := s.loadExceptions(ctx)
+	x, err := s.loadExceptions(ctx)
+	if err != nil {
+		return err
+	}
 	byKey := map[[2]string][]store.ComplianceResult{}
 	for _, r := range results {
 		k := [2]string{r.AgentID, r.PolicyID}
@@ -127,6 +142,17 @@ func (s *Server) rescoreAll(ctx context.Context) {
 	for k, res := range byKey {
 		s.storeScore(ctx, k[0], k[1], res, x)
 	}
+	return nil
+}
+
+// rescoreSoon is rescoreAll for a request that has been answered.
+func (s *Server) rescoreSoon(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
+	go func() {
+		if err := s.rescoreAll(ctx); err != nil {
+			s.logger.Warn("hardening scores not recorded again; the next scan does", "error", err)
+		}
+	}()
 }
 
 // listComplianceExceptionsResponse is what GET /api/compliance/exceptions
@@ -224,7 +250,7 @@ func (s *Server) handleCreateComplianceException(w http.ResponseWriter, r *http.
 	}
 	s.audit(r.Context(), auditEvent{Action: "compliance.exception.create", Actor: e.CreatedBy, Target: e.Title, Severity: "notice",
 		Detail: map[string]any{"id": e.ID, "scope": scope, "benchmark": e.PolicyID, "reason": e.Reason, "expires": body.Expires}})
-	go s.rescoreAll(context.WithoutCancel(r.Context()))
+	s.rescoreSoon(r.Context())
 	writeJSONResponse(w, e)
 }
 
@@ -241,6 +267,6 @@ func (s *Server) handleDeleteComplianceException(w http.ResponseWriter, r *http.
 	}
 	s.audit(r.Context(), auditEvent{Action: "compliance.exception.delete", Actor: auth.CurrentUser(r.Context()).Username,
 		Target: e.Title, Severity: "notice", Detail: map[string]any{"id": e.ID, "group_id": e.GroupID, "benchmark": e.PolicyID, "reason": e.Reason}})
-	go s.rescoreAll(context.WithoutCancel(r.Context()))
+	s.rescoreSoon(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 }
