@@ -126,7 +126,8 @@ are kept for the reasoning; check the code before relying on any entry.
   authorization checks once there's a feature worth gating (e.g. command
   execution, once that exists).
 - **Full SCIM filter/PATCH grammar.** Only `attr eq "value"` filters (on
-  `userName`, `displayName` and `externalId`) and a handful of PATCH paths
+  `userName`, `displayName` and `externalId`), the membership question
+  `id eq "…" and members eq "…"` on groups, and a handful of PATCH paths
   (`active`, `userName`, `displayName`, `name.formatted`, `externalId`,
   the work email, `members`) are implemented, the shapes Authentik, Entra ID
   and Okta send. A different IdP might send
