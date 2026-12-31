@@ -843,7 +843,7 @@ func safeArtifactName(n string) string {
 
 // collectDirectoryEvidence zips one directory tree without following links.
 func collectDirectoryEvidence(ctx context.Context, job proto.EvidenceJob, dst string, man *proto.EvidenceManifest) (string, error) {
-	root := filepath.Clean(job.Paths[0])
+	root := throughLink(filepath.Clean(job.Paths[0]))
 	z, err := newEvidenceZip(dst, man, job.MaxBytes, job.MaxFiles)
 	if err != nil {
 		return "", err

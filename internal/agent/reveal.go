@@ -204,6 +204,7 @@ func scanReveal(ctx context.Context, job proto.RevealJob, patterns []reveal.Comp
 		if _, err := os.Lstat(root); err != nil {
 			continue
 		}
+		root = throughLink(root)
 		stop := false
 		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if stop {
