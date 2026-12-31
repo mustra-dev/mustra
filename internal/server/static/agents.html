@@ -645,7 +645,7 @@ function renderCredentials() {
       <td data-sort="${escapeHtml(c.created_at || "")}">${fmtAgo(c.created_at)}</td><td>${escapeHtml(c.created_by || "—")}</td>
       <td class="row-actions">
         ${c.auth_type === "private_key" ? `<button class="secondary u-w-auto u-p-6-10 u-fs-12" data-pubkey="${escapeHtml(c.id)}">Public key</button>` : ""}
-        <button class="danger" data-id="${escapeHtml(c.id)}">Delete</button>
+        <button class="danger" data-id="${escapeHtml(c.id)}" data-type="${escapeHtml(c.auth_type)}">Delete</button>
       </td>
     </tr>
   `).join("");
@@ -659,7 +659,9 @@ function renderCredentials() {
   }));
   body.querySelectorAll("button.danger").forEach(btn => {
     btn.addEventListener("click", async () => {
-      if (!confirm("Delete this credential? Any host you deployed with it stays as-is; you just won't be able to push with it again.")) return;
+      if (!confirm(btn.dataset.type === "ansible_vault"
+        ? "Delete this Ansible Vault password? You cannot choose it for a policy again. If an Enforce policy uses it, it is not deleted."
+        : "Delete this credential? Any host you deployed with it stays as-is; you just won't be able to push with it again.")) return;
       await sendChange(`/api/deploy/credentials/${btn.dataset.id}`, "DELETE");
       loadCredentials();
     });

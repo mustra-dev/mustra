@@ -62,7 +62,7 @@ Instead of switching the whole policy to enforce at once, choose **Promote in ri
 3. Paste the playbook. Each play must be for `hosts: localhost` (or `all`): the endpoint runs it against itself.
 4. Optionally add **Extra variables** as YAML, for example `motd: Managed by mustra`.
 5. If the playbook uses roles, templates or other files, put them in one .zip or .tar.gz with folders such as `roles/` and `templates/`, and choose it under **Roles, templates and files**. At most 4 MiB. Needs agent 1.12.0.
-6. If it uses values encrypted with Ansible Vault, first add the password under **Agents → Credential Vault** with the type **Ansible Vault password**, then choose it under **Ansible Vault password**. Needs agent 1.12.0.
+6. If it uses values encrypted with Ansible Vault, first add the password under **Agents → Credential Vault** with the type **Ansible Vault password**, then choose it under **Ansible Vault password**. While a policy uses the password, it cannot be deleted. Needs agent 1.12.0.
 7. Tick **record what each task would change** to see diffs in the results. Diffs can show file contents to everyone who can read Enforce results, so mark tasks that handle secrets `no_log: true`.
 8. Save in report mode and choose **Run now**. Each endpoint runs `ansible-playbook --check`: **drifted** lists the tasks that would change (choose **what would change**), **compliant** means none would.
 9. Under **Standing**, **Ansible tasks** counts the endpoints each task concerns. **Endpoints** shows only those.
