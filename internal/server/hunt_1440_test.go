@@ -440,6 +440,9 @@ func TestPlaybookSavedWithoutItsTargetsKeepsThem(t *testing.T) {
 	id, pkg := idgen.New("pb-"), f.commandPackage()
 	t.Cleanup(func() { _ = f.st.DeletePlaybook(context.Background(), id) })
 	post := func(who *store.User, more string) *httptest.ResponseRecorder {
+		if p, _ := f.st.GetPlaybook(context.Background(), id); p == nil {
+			return serveGated(f.s, "POST /api/playbooks", "POST", "/", `{"id":"`+id+`","name":"targets","steps":[{"kind":"package","package_id":"`+pkg+`"}]`+more+`}`, who, nil)
+		}
 		return serveGated(f.s, "PUT /api/playbooks/{id}", "PUT", "/", `{"name":"targets","steps":[{"kind":"package","package_id":"`+pkg+`"}]`+more+`}`, who, map[string]string{"id": id})
 	}
 	targets := func(want string) {
@@ -520,6 +523,9 @@ func TestScheduleTargetsThatNameNobodyAreRefused(t *testing.T) {
 	id, pkg := idgen.New("sch-"), f.commandPackage()
 	t.Cleanup(func() { _ = f.st.DeleteScheduledAction(context.Background(), id) })
 	save := func(more string) *httptest.ResponseRecorder {
+		if a, _ := f.st.GetScheduledAction(context.Background(), id); a == nil {
+			return serveGated(f.s, "POST /api/schedules", "POST", "/", `{"id":"`+id+`","name":"targets","package_id":"`+pkg+`","operation":"install","kind":"daily","time_of_day":"03:00"`+more+`}`, f.admin, nil)
+		}
 		return serveGated(f.s, "PUT /api/schedules/{id}", "PUT", "/", `{"name":"targets","package_id":"`+pkg+`","operation":"install","kind":"daily","time_of_day":"03:00"`+more+`}`, f.admin, map[string]string{"id": id})
 	}
 	if rec := save(`,"agent_ids":["` + f.ids[0] + `"]`); rec.Code != 200 {

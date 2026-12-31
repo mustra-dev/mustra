@@ -46,7 +46,10 @@ func TestEnforcePolicyChangesNeedRightsOverItsEndpoints(t *testing.T) {
 	f.allowed("reset my own", reset, "", "id", own.ID)
 	f.allowed("promote my own", rollout, plan, "id", own.ID)
 	f.allowed("delete my own", del, "", "id", own.ID)
-	if w := f.send(put, mineBody, "id", "enf-none"); w.Code >= 300 {
+	if w := f.send(put, mineBody, "id", "enf-none"); w.Code != http.StatusNotFound {
+		t.Errorf("an update of a policy that is not there: %d %q", w.Code, w.Body)
+	}
+	if w := f.send("POST /api/enforce/policies", `{"id":"enf-none",`+mineBody[1:]); w.Code >= 300 {
 		t.Errorf("a new policy under a chosen ID: %d %q", w.Code, w.Body)
 	}
 	f.after(func(ctx context.Context) { _ = f.st.DeleteEnforcePolicy(ctx, "enf-none") })
