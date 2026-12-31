@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -70,7 +71,7 @@ func runSoftwareCommandIn(ctx context.Context, command string, timeoutSeconds in
 		// path, or a script that changes directory itself.
 		cmd.Env = append(cmd.Env, "MUSTRA_PACKAGE_DIR="+workDir)
 	}
-	var out bytes.Buffer
+	var out endsBuffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := runProcessTree(cmd)
 	// A killed process only reports a generic non-zero exit, so say plainly
@@ -82,6 +83,40 @@ func runSoftwareCommandIn(ctx context.Context, command string, timeoutSeconds in
 		return consoleText(out.Bytes()), fmt.Errorf("command exceeded its %s timeout", budget)
 	}
 	return consoleText(out.Bytes()), err
+}
+
+// maxCommandOutput is how much of each end of a command's output is kept. A
+// command that prints without end would take all the endpoint's memory.
+const maxCommandOutput = 2 << 20
+
+// endsBuffer keeps the beginning and the end of what is written to it: what
+// was being done, and how it ended.
+type endsBuffer struct {
+	head, tail []byte
+	lost       int64
+}
+
+func (b *endsBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if room := maxCommandOutput - len(b.head); room > 0 {
+		take := min(room, len(p))
+		b.head = append(b.head, p[:take]...)
+		p = p[take:]
+	}
+	b.tail = append(b.tail, p...)
+	// Let it grow to twice its size, so that not every write moves it.
+	if over := len(b.tail) - maxCommandOutput; over > maxCommandOutput {
+		b.lost += int64(over)
+		b.tail = b.tail[:copy(b.tail, b.tail[over:])]
+	}
+	return n, nil
+}
+
+func (b *endsBuffer) Bytes() []byte {
+	if b.lost == 0 {
+		return slices.Concat(b.head, b.tail)
+	}
+	return slices.Concat(b.head, fmt.Appendf(nil, "\n… (%d bytes left out) …\n", b.lost), b.tail)
 }
 
 // runProcessTree runs cmd to its end. The whole process tree goes when its

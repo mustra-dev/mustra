@@ -42,6 +42,12 @@ func runEnforce(ctx context.Context, spec *proto.EnforcePolicySpec) []proto.Enfo
 	return out
 }
 
+// enforceOutputKept is how much of a fix's output is sent: with the mark in the
+// middle, what the server stores. All results of a run are one message, and
+// one over the broker's limit would lose every one of them, so that the server
+// counted no failure and the fix ran again and again.
+const enforceOutputKept = 3900
+
 func enforceSetting(ctx context.Context, setting proto.EnforceSetting) proto.EnforceResult {
 	if setting.Ansible != nil {
 		return enforceAnsible(ctx, setting)
@@ -75,7 +81,7 @@ func enforceSetting(ctx context.Context, setting proto.EnforceSetting) proto.Enf
 	}
 
 	output, runErr := runSoftwareCommandIn(ctx, command, remediationTimeoutSeconds, "")
-	res.Output = output
+	res.Output = cutMiddle(output, enforceOutputKept)
 
 	// Re-check regardless of the exit code, in both directions: a command
 	// that failed may still have done the job, and one that succeeded may

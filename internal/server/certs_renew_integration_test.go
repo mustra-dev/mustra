@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +153,63 @@ func TestCertificateIsNotDueWhenJustIssued(t *testing.T) {
 	for name, id := range map[string]string{"90 days": fresh, "approval": approve, "seven days": short} {
 		if mc := f.certState(id); mc.State != "idle" {
 			t.Errorf("%s: just issued, and due again: %s (%s)", name, mc.State, mc.LastDetail)
+		}
+	}
+}
+
+// What a thrown-away machine last reported is no certificate to renew. A
+// laptop that is off for a while still has its own.
+func TestRetiredEndpointsCertificates(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	f.broker.mu.Lock()
+	f.broker.fail[f.ids[0]] = true
+	f.broker.mu.Unlock()
+	s := f.server()
+	ctx := context.Background()
+	const day = 24 * time.Hour
+	id := f.managedCert("idle", "auto", 10*day, day)
+	fp := idgen.New("fp-")
+	raw, _ := json.Marshal([]proto.CertificateInfo{{Fingerprint: fp, Subject: "old.example", Path: "/etc/ssl/old.crt",
+		NotAfter: time.Now().Add(5 * day).UTC().Format(time.RFC3339), DaysLeft: 5}})
+	if err := f.st.UpsertSensorData(ctx, f.ids[0], string(proto.SensorCertificates), time.Now(), raw); err != nil {
+		t.Fatal(err)
+	}
+	seen := func() (listed, alert, managedAlert, coverage bool) {
+		t.Helper()
+		rows, err := s.certificateRows(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			listed = listed || r.Fingerprint == fp
+		}
+		for _, it := range s.expiringItems(ctx, map[string]bool{"fleet": true, "managed": true}) {
+			alert = alert || it.Key == "fp:"+fp
+			managedAlert = managedAlert || it.Key == "mc:"+id
+		}
+		w := httptest.NewRecorder()
+		s.handleCertificateCoverage(w, httptest.NewRequest("GET", "/api/certificates/coverage", nil))
+		return listed, alert, managedAlert, strings.Contains(w.Body.String(), `"`+f.ids[0]+`"`)
+	}
+	for _, c := range []struct {
+		name, retire string
+		want         bool
+	}{
+		{"by hand", `managed=false, retired_at=now(), retired_reason='replaced'`, false},
+		{"quiet for two months", `managed=false, retired_at=now()-interval '60 days', retired_reason='offline'`, false},
+		{"off since yesterday", `managed=false, retired_at=now()-interval '1 day', retired_reason='offline'`, true},
+		{"back again", `managed=true, retired_at=NULL, retired_reason=''`, true},
+	} {
+		f.exec(`UPDATE agents SET `+c.retire+` WHERE agent_id=$1`, f.ids[0])
+		if a, b, m, v := seen(); a != c.want || b != c.want || m != c.want || v != c.want {
+			t.Errorf("%s: listed %v, alert %v, managed alert %v, coverage %v; want all %v", c.name, a, b, m, v, c.want)
+		}
+		if !c.want {
+			s.checkManagedCerts(ctx)
+			time.Sleep(100 * time.Millisecond)
+			if mc := f.certState(id); mc.State != "idle" {
+				t.Errorf("%s: a renewal was tried: %+v", c.name, mc)
+			}
 		}
 	}
 }

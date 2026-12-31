@@ -8,14 +8,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
 
 // secretWrite puts a renewed application credential in place (see
 // proto.SecretWriteJob): backs the file up, writes it with the old mode
-// (0600 when new), reloads, and restores the backup if the reload fails.
+// (0600 when new), reloads, and puts back what was there if the reload fails.
 func secretWrite(ctx context.Context, job proto.SecretWriteJob) (string, error) {
 	if !filepath.IsAbs(job.Path) {
 		return "", errors.New("the path must be absolute")
@@ -24,10 +23,6 @@ func secretWrite(ctx context.Context, job proto.SecretWriteJob) (string, error) 
 		return "", errors.New("nothing to write")
 	}
 	old, readErr := os.ReadFile(job.Path)
-	mode := os.FileMode(0o600)
-	if st, err := os.Stat(job.Path); err == nil {
-		mode = st.Mode().Perm()
-	}
 	var data []byte
 	if job.Key != "" {
 		if readErr != nil {
@@ -41,18 +36,9 @@ func secretWrite(ctx context.Context, job proto.SecretWriteJob) (string, error) 
 	} else {
 		data = []byte(job.Content)
 	}
-	if err := os.MkdirAll(filepath.Dir(job.Path), 0o755); err != nil {
+	f, err := replaceFile(job.Path, data, 0o600, backupStamp())
+	if err != nil {
 		return "", err
-	}
-	bak := ""
-	if readErr == nil {
-		bak = job.Path + ".mustra-bak-" + time.Now().UTC().Format("20060102T150405Z")
-		if err := os.WriteFile(bak, old, 0o600); err != nil {
-			return "", fmt.Errorf("back up %s: %w", job.Path, err)
-		}
-	}
-	if err := writeLike(job.Path, data, mode); err != nil {
-		return "", fmt.Errorf("write %s: %w", job.Path, err)
 	}
 	var report strings.Builder
 	what := job.Path
@@ -60,17 +46,15 @@ func secretWrite(ctx context.Context, job proto.SecretWriteJob) (string, error) 
 		what = job.Key + " in " + job.Path
 	}
 	fmt.Fprintf(&report, "Wrote %s", what)
-	if bak != "" {
-		fmt.Fprintf(&report, " (backup %s)", filepath.Base(bak))
+	if f.backup != "" {
+		fmt.Fprintf(&report, " (backup %s)", f.backup)
 	}
 	report.WriteString(".\n")
 	if job.ReloadCmd != "" {
 		if out, err := runReload(ctx, job.ReloadCmd); err != nil {
-			if bak != "" {
-				_ = os.Rename(bak, job.Path)
-				_, _ = runReload(ctx, job.ReloadCmd)
-			}
-			return report.String(), fmt.Errorf("reload failed, the previous file was put back: %v %s", err, strings.TrimSpace(out))
+			outcome := undoAll([]replacedFile{f}, "file")
+			_, _ = runReload(context.WithoutCancel(ctx), job.ReloadCmd)
+			return fmt.Sprintf("Wrote %s, then took it back.\n", what), fmt.Errorf("reload failed: %v %s; %s", err, strings.TrimSpace(out), outcome)
 		}
 		fmt.Fprintf(&report, "Reloaded with: %s\n", job.ReloadCmd)
 	}
@@ -84,7 +68,9 @@ func replaceKeyValue(text, key, value string) (string, error) {
 	if strings.ContainsAny(value, "\r\n") {
 		return "", errors.New("a value written into a line cannot span lines; write the whole file instead")
 	}
-	re := regexp.MustCompile(`(?m)^(\s*(?:export\s+)?` + regexp.QuoteMeta(key) + `\s*[=:]\s*)(["']?)(.*?)(["']?)(\s*)$`)
+	// [ \t] and not \s, which takes a line break too: the value of an empty
+	// "KEY=" would be the whole next line.
+	re := regexp.MustCompile(`(?m)^([ \t]*(?:export[ \t]+)?` + regexp.QuoteMeta(key) + `[ \t]*[=:][ \t]*)(["']?)(.*?)(["']?)(\s*)$`)
 	matches := re.FindAllStringSubmatchIndex(text, -1)
 	switch len(matches) {
 	case 0:
@@ -98,5 +84,9 @@ func replaceKeyValue(text, key, value string) (string, error) {
 	if open != closeQ {
 		open, closeQ = "", ""
 	}
-	return text[:m[2]] + text[m[2]:m[3]] + open + value + closeQ + text[m[10]:m[11]] + text[m[1]:], nil
+	before := text[m[2]:m[3]]
+	if m[6] == m[7] && strings.HasSuffix(before, ":") {
+		before += " " // YAML reads "key:value" as one word
+	}
+	return text[:m[2]] + before + open + value + closeQ + text[m[10]:m[11]] + text[m[1]:], nil
 }

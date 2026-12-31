@@ -161,6 +161,28 @@ ON CONFLICT (agent_id, product_key) DO UPDATE SET
 // its licences, all the same.
 const presenceKeptOffline = 30 * 24 * time.Hour
 
+// GoneAgents are the endpoints that no longer count as part of the fleet:
+// retired by hand, or quiet for longer than presenceKeptOffline. What they
+// last reported is kept, and is not something to act on.
+func (s *Store) GoneAgents(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT agent_id FROM agents
+WHERE NOT managed AND NOT coalesce(retired_reason = 'offline' AND retired_at > now() - $1::interval, false)`, presenceKeptOffline)
+	if err != nil {
+		return nil, fmt.Errorf("list gone agents: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan gone agent: %w", err)
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
 // EachPresence calls use for every product currently present on every
 // endpoint, by product and then by hostname, apart from those retired by
 // hand or quiet for longer than that.

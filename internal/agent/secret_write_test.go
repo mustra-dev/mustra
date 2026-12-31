@@ -7,6 +7,9 @@ func TestReplaceKeyValue(t *testing.T) {
 		{"a=1\nclient_secret = old\nb=2\n", "client_secret", "new", "a=1\nclient_secret = new\nb=2\n"},
 		{"export CLIENT_SECRET=\"old\"\n", "CLIENT_SECRET", "n3w", "export CLIENT_SECRET=\"n3w\"\n"},
 		{"oidc:\n  client_secret: 'x'\n", "client_secret", "y$z", "oidc:\n  client_secret: 'y$z'\n"},
+		// An empty value is not the next line.
+		{"SECRET=\nPORT=8080\n", "SECRET", "n", "SECRET=n\nPORT=8080\n"},
+		{"oidc:\n  secret:\n  port: 1\n", "secret", "n", "oidc:\n  secret: n\n  port: 1\n"},
 	}
 	for _, c := range cases {
 		got, err := replaceKeyValue(c.in, c.key, c.val)

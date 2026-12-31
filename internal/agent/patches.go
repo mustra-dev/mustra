@@ -236,20 +236,29 @@ func collectPatchesDNF(ctx context.Context, mgr string, repos []string) ([]proto
 // parseDNFCheckUpdate reads the updates: "name.arch  version  repository".
 // dnf 4 also prints the progress of downloading repository data there, and
 // ends with an "Obsoleting Packages" section that names each replacement
-// again and, under it, the installed package it replaces.
+// again and, under it, the installed package it replaces. yum 3, on Amazon
+// Linux 2 and CentOS 7, goes on in the next line where a column is too narrow.
 func parseDNFCheckUpdate(out []byte) ([]proto.PatchInfo, error) {
 	var patches []proto.PatchInfo
+	var fields []string // of the update being read
+	done := func() {
+		if len(fields) == 3 && strings.Contains(fields[0], ".") {
+			patches = append(patches, proto.PatchInfo{Name: fields[0], NewVersion: fields[1]})
+		}
+		fields = nil
+	}
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		if strings.HasPrefix(sc.Text(), "Obsoleting") {
 			break
 		}
-		fields := strings.Fields(sc.Text())
-		if len(fields) != 3 || !strings.Contains(fields[0], ".") {
-			continue
+		line := strings.Fields(sc.Text())
+		if len(line) >= 3 || !strings.HasPrefix(sc.Text(), " ") {
+			done()
 		}
-		patches = append(patches, proto.PatchInfo{Name: fields[0], NewVersion: fields[1]})
+		fields = append(fields, line...)
 	}
+	done()
 	return patches, sc.Err()
 }
 
@@ -642,9 +651,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		report("installing", "restarting services that still run a replaced binary", res.Attempts)
 		buf.WriteString(restartStaleServices(ctx).summary())
 		res.Output = buf.String()
-		if _, statErr := os.Stat("/var/run/reboot-required"); statErr == nil {
-			res.RebootRequired = true
-		}
+		res.RebootRequired = aptRebootRequired(res.Output)
 		return res, err
 	}
 	if apkPresent() {
@@ -725,6 +732,24 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 	res.Output = buf.String()
 	res.RebootRequired = dnfRebootRequired(ctx, mgr)
 	return res, err
+}
+
+// rebootRequiredFile is where Debian's packages ask for a restart.
+var rebootRequiredFile = "/var/run/reboot-required"
+
+// aptKernelSetUp is dpkg finishing the installation of a kernel, by the names
+// of Debian and Ubuntu, Proxmox and Raspberry Pi OS. linux-image-amd64 and the
+// like only point to one.
+var aptKernelSetUp = regexp.MustCompile(`(?m)^Setting up (?:linux-image-(?:unsigned-|rpi-)?[0-9]|(?:proxmox|pve)-kernel-[0-9]|raspberrypi-kernel[ :])`)
+
+// aptRebootRequired goes by the file, and by the kernels this run set up: the
+// file is written by update-notifier or unattended-upgrades, and Proxmox and a
+// minimal Debian have neither.
+func aptRebootRequired(output string) bool {
+	if _, err := os.Stat(rebootRequiredFile); err == nil {
+		return true
+	}
+	return aptKernelSetUp.MatchString(output)
 }
 
 // dnfRebootRequired asks whether something was updated that only a restart
