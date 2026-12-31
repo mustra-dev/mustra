@@ -692,7 +692,10 @@ func (s *Server) evidenceBegin(ctx context.Context, ev *store.Evidence, up proto
 		return proto.EvidenceUploadReply{Error: "the server cannot store evidence: " + err.Error()}
 	}
 	var offset int64
-	if fi, err := os.Stat(evidencePart(ev.ID)); err == nil {
+	if fi, err := os.Stat(evidencePath(ev.ID)); resumed && err == nil {
+		// All of it is here: only recording that failed (evidenceFinish).
+		offset = fi.Size()
+	} else if fi, err := os.Stat(evidencePart(ev.ID)); err == nil {
 		offset = fi.Size()
 	}
 	if offset > up.Size {

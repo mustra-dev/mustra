@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -90,5 +91,42 @@ func TestEvidenceEmptyFileAndChangedFile(t *testing.T) {
 		if body, bad := download(ev); body != changed || !bad {
 			t.Errorf("a stored file of %d bytes instead of 8: failure recorded %v, sent %d bytes", len(changed), bad, len(body))
 		}
+	}
+}
+
+// Evidence that is stored, but whose arrival the database could not record,
+// is not sent a second time.
+func TestEvidenceStoredButNotRecorded(t *testing.T) {
+	f := newReplacementFixture(t)
+	t.Setenv("MUSTRA_EVIDENCE_DIR", t.TempDir())
+	content := "one\ntwo\n"
+	sum := sha256.Sum256([]byte(content))
+	id, token := idgen.New("ev-"), strings.Repeat("t", 40)
+	if err := f.st.CreateEvidence(t.Context(), store.Evidence{ID: id, AgentID: f.oldID, Kind: proto.EvidenceFiles, MaxBytes: 100,
+		RequestedBy: "test", Reason: "test", ActionID: idgen.New("act-"), TokenHash: hashEvidenceToken(token)}, ""); err != nil {
+		t.Fatal(err)
+	}
+	send := func(up proto.EvidenceUpload) proto.EvidenceUploadReply {
+		t.Helper()
+		up.ID, up.Token = id, token
+		b, _ := json.Marshal(up)
+		reply := f.s.handleEvidenceUpload(t.Context(), f.oldID, b)
+		if !reply.OK {
+			t.Fatalf("%s: %+v", up.Op, reply)
+		}
+		return reply
+	}
+	begin := proto.EvidenceUpload{Op: "begin", Name: "a.txt", Size: int64(len(content)), SHA256: hex.EncodeToString(sum[:])}
+	send(begin)
+	send(proto.EvidenceUpload{Op: "chunk", Data: []byte(content)})
+	if err := os.Rename(evidencePart(id), evidencePath(id)); err != nil { // as far as finish came
+		t.Fatal(err)
+	}
+	if reply := send(begin); reply.Offset != int64(len(content)) {
+		t.Errorf("the endpoint is to send again from byte %d", reply.Offset)
+	}
+	send(proto.EvidenceUpload{Op: "finish"})
+	if ev, err := f.st.GetEvidence(t.Context(), id); err != nil || ev.State != store.EvidenceUploaded {
+		t.Errorf("%+v %v", ev, err)
 	}
 }
