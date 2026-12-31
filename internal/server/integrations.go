@@ -26,6 +26,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"sort"
@@ -117,8 +118,9 @@ type integrationLane struct {
 }
 
 // integrationRetryAfter are the waits before a delivery that failed for now is
-// tried again.
-var integrationRetryAfter = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute}
+// tried again. Together they outlast the five minutes for which a mail server
+// that greylists turns a new sender away.
+var integrationRetryAfter = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 5 * time.Minute}
 
 // runIntegrationLane delivers one integration's events in order.
 func (s *Server) runIntegrationLane(ctx context.Context, lane integrationLane) {
@@ -172,12 +174,16 @@ type integrationStatusError struct {
 func (e integrationStatusError) Error() string { return fmt.Sprintf("%d %s", e.code, e.body) }
 
 // notDelivered reports a failure that is worth another try and cannot have
-// got through: nothing answered, or what did is too busy or only stands in
-// front. A timeout is not one, because a second incident or message is worse.
+// got through: nothing answered, or what did is too busy, only stands in
+// front, or is a mail server asking to come back later. A timeout is not one, because a second incident or message is worse.
 func notDelivered(err error) bool {
 	var status integrationStatusError
 	if errors.As(err, &status) {
 		return status.code == http.StatusTooManyRequests || status.code == http.StatusBadGateway || status.code == http.StatusServiceUnavailable
+	}
+	var smtpReply *textproto.Error
+	if errors.As(err, &smtpReply) {
+		return smtpReply.Code/100 == 4
 	}
 	var dns *net.DNSError
 	var op *net.OpError
