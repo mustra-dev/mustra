@@ -311,6 +311,15 @@ func (s *Store) RenameGroup(ctx context.Context, id, displayName string) (*Group
 	return g, nil
 }
 
+// SetGroupExternalID changes the ID an identity provider finds a group by;
+// empty clears it.
+func (s *Store) SetGroupExternalID(ctx context.Context, id, externalID string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE groups SET external_id = NULLIF($2, ''), updated_at = now() WHERE id = $1`, id, externalID); err != nil {
+		return fmt.Errorf("set group external id: %w", nameTaken(err))
+	}
+	return nil
+}
+
 func (s *Store) DeleteGroup(ctx context.Context, id string) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM groups WHERE id = $1`, id)
 	if err != nil {

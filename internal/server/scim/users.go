@@ -79,6 +79,19 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		// name stays invisible: returning it gave the IdP its id, and with
 		// it the ability to PATCH or DELETE it.
 		if existing.Source == "scim" && !existing.IsAdmin {
+			if !existing.Active && req.Active {
+				// Assigned again at the identity provider, which created the
+				// account instead of looking for the one it had deactivated.
+				u, err := s.store.ChangeSCIMUser(r.Context(), existing.ID, reactivation(req))
+				if err != nil {
+					s.writeSaveError(w, "scim reactivate user failed", err)
+					return
+				}
+				if u != nil {
+					s.logger.Info("scim user reactivated", "username", u.Username, "external_id", u.ExternalID)
+					existing = u
+				}
+			}
 			writeJSON(w, http.StatusOK, toUserResource(*existing))
 			return
 		}
@@ -89,7 +102,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	email := emailValue(req.Emails)
 	displayName := req.DisplayName
 	if displayName == "" && req.Name != nil {
-		displayName = req.Name.Formatted
+		displayName = req.Name.text()
 	}
 	// Real IdP provisioning clients (Authentik included) always send
 	// "active" explicitly on create, so trusting Go's JSON zero-value here
@@ -103,6 +116,22 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logger.Info("scim user created", "username", u.Username, "external_id", u.ExternalID)
 	writeJSON(w, http.StatusCreated, toUserResource(*u))
+}
+
+// reactivation is what a create changes of the inactive account it names:
+// what it sends, and nothing it leaves out.
+func reactivation(req userResource) store.SCIMUserChange {
+	given := func(v string) *string {
+		if v == "" {
+			return nil
+		}
+		return &v
+	}
+	display := req.DisplayName
+	if display == "" && req.Name != nil {
+		display = req.Name.text()
+	}
+	return store.SCIMUserChange{Active: &req.Active, ExternalID: given(req.ExternalID), Email: given(emailValue(req.Emails)), DisplayName: given(display)}
 }
 
 func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
@@ -135,7 +164,7 @@ func (s *Server) handleReplaceUser(w http.ResponseWriter, r *http.Request) {
 	email := emailValue(req.Emails)
 	displayName := req.DisplayName
 	if displayName == "" && req.Name != nil {
-		displayName = req.Name.Formatted
+		displayName = req.Name.text()
 	}
 	u, err := s.store.ReplaceSCIMUser(r.Context(), r.PathValue("id"), req.ExternalID, req.UserName, email, displayName, req.Active)
 	if err != nil {
@@ -190,7 +219,11 @@ func userChanges(ops []patchOperation) (store.SCIMUserChange, error) {
 			formatted, err = text()
 		case op.Path == "name":
 			if n, _ := op.Value.(map[string]any); n != nil {
-				if v, ok := n["formatted"].(string); ok {
+				var parts name
+				parts.Formatted, _ = n["formatted"].(string)
+				parts.GivenName, _ = n["givenName"].(string)
+				parts.FamilyName, _ = n["familyName"].(string)
+				if v := parts.text(); v != "" {
 					formatted = &v
 				}
 			}
@@ -277,8 +310,10 @@ func paginationParams(r *http.Request) (startIndex, count int) {
 		}
 	}
 	if v := r.URL.Query().Get("count"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			count = n
+		// Zero asks for the total alone, and less than zero is read as zero
+		// (RFC 7644, 3.4.2.4).
+		if n, err := strconv.Atoi(v); err == nil {
+			count = max(n, 0)
 		}
 	}
 	if count > maxSCIMPage {
