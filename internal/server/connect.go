@@ -724,6 +724,9 @@ func deliverSyslog(ctx context.Context, cfg store.ExportConfig, body []byte, all
 		// Over UDP a packet is a message: all rows in one were read as one,
 		// and past 64 KB there is no such packet.
 		packets = bytes.Split(bytes.TrimRight(body, "\n"), []byte("\n"))
+		if cfg.Format == "csv" {
+			packets = joinQuotedLines(packets)
+		}
 	}
 	for i, p := range packets {
 		if network == "udp" && len(p) > maxSyslogPacket {
@@ -740,7 +743,28 @@ func deliverSyslog(ctx context.Context, cfg store.ExportConfig, body []byte, all
 	return nil
 }
 
-// syslogLineFormats have one row on each line.
+// joinQuotedLines puts CSV rows back together that hold a line break inside
+// a quoted cell: with an odd number of quotes so far, the row goes on. Sent
+// apart, the collector got two broken rows for one.
+func joinQuotedLines(lines [][]byte) [][]byte {
+	var rows [][]byte
+	open := false
+	for _, line := range lines {
+		if open {
+			last := len(rows) - 1
+			rows[last] = append(append(rows[last], '\n'), line...)
+		} else {
+			rows = append(rows, bytes.Clone(line))
+		}
+		if bytes.Count(line, []byte{'"'})%2 == 1 {
+			open = !open
+		}
+	}
+	return rows
+}
+
+// syslogLineFormats have one row on each line, but for a line break inside
+// a CSV cell.
 var syslogLineFormats = map[string]bool{"ndjson": true, "csv": true, "cef": true, "syslog": true}
 
 // maxSyslogPacket leaves room for the note safeTruncate adds: a UDP packet
