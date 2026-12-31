@@ -184,7 +184,7 @@ func installMaterial(ctx context.Context, job proto.CertJob, keyPEM []byte, cert
 	var done []replacedFile
 	stamp, backedUp := backupStamp(), false
 	for _, w := range writes {
-		f, err := replaceFile(w.path, w.data, w.mode, stamp)
+		f, err := replaceFile(w.path, func([]byte) ([]byte, error) { return w.data, nil }, w.mode, stamp)
 		if err != nil {
 			if len(done) > 0 {
 				err = fmt.Errorf("%w; %s", err, undoAll(done, "certificate"))
