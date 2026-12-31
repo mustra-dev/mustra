@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -62,9 +63,12 @@ type procWatcher struct {
 	source string
 
 	events chan proto.ProcessEvent
-	// Keyed by (name, command line, user) so identical invocations collapse
-	// into one row with a count instead of hundreds of rows.
-	pending      map[string]*proto.ProcessEvent
+	// Keyed by all that detection rules look at, so identical invocations
+	// collapse into one row with a count instead of hundreds of rows, and one
+	// from another parent is not hidden behind them.
+	pending map[string]*proto.ProcessEvent
+	// commands is the first row of each (name, command line, user).
+	commands     map[string]*proto.ProcessEvent
 	order        []string
 	suppressed   int
 	unidentified int
@@ -157,8 +161,13 @@ func (pw *procWatcher) record(ev proto.ProcessEvent) {
 	}
 	ev.Cmdline = truncate(redactCmdline(ev.Cmdline), maxCmdlineEventChars)
 	ev.ParentCmdline = truncate(redactCmdline(ev.ParentCmdline), maxCmdlineEventChars)
-	key := ev.Name + "\x00" + ev.Cmdline + "\x00" + ev.Username
-	if existing, ok := pw.pending[key]; ok {
+	command := ev.Name + "\x00" + ev.Cmdline + "\x00" + ev.Username
+	key := strings.Join([]string{command, ev.Exe, ev.Cwd, ev.ParentName, ev.ParentExe, ev.ParentCmdline}, "\x00")
+	existing := pw.pending[key]
+	if existing == nil && len(pw.pending) >= maxProcEventsPerBatch {
+		existing = pw.commands[command]
+	}
+	if existing != nil {
 		// Same command again. Count it and move the timestamp forward to
 		// the most recent one, which is the answer to "is this still
 		// happening".
@@ -172,6 +181,12 @@ func (pw *procWatcher) record(ev proto.ProcessEvent) {
 	}
 	ev.Count = 1
 	pw.pending[key] = &ev
+	if pw.commands == nil {
+		pw.commands = map[string]*proto.ProcessEvent{}
+	}
+	if pw.commands[command] == nil {
+		pw.commands[command] = &ev
+	}
 	pw.order = append(pw.order, key)
 }
 
@@ -207,6 +222,7 @@ func (pw *procWatcher) flush(ctx context.Context, force bool) {
 		Since: pw.since, Until: time.Now().UTC(),
 	}
 	pw.pending = map[string]*proto.ProcessEvent{}
+	pw.commands = nil
 	pw.order = nil
 	pw.suppressed = 0
 	pw.unidentified = 0

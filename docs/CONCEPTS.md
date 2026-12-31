@@ -748,7 +748,9 @@ decides whether a quiet feed means a quiet machine.
 `systemctl status canary.service` several hundred times a minute. The agent
 merges identical ones inside its five-second flush — as far as it can go
 without delaying detection — and the server merges again into minute buckets
-when the batch lands. Measured on one of yours: 2,743 execs a minute became
+when the batch lands. Identical to the agent includes the program's path, its
+folder and its parent, because rules are written against those: `sh -c id`
+started by cron does not hide the one started by a web server. Measured on one of yours: 2,743 execs a minute became
 1,293 rows after the first pass and a fraction of that after the second, and
 the surviving rows say more, because "×587" is a fact where 587 identical
 rows are noise.

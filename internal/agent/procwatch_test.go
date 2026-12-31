@@ -54,6 +54,46 @@ func TestRecordCollapsesIdenticalInvocations(t *testing.T) {
 	}
 }
 
+// Detection rules are written against the program's path, its folder and what
+// started it. "sh -c id" from cron and from a web server are two facts.
+func TestRecordKeepsStartsApartThatRulesTellApart(t *testing.T) {
+	base := proto.ProcessEvent{Name: "sh", Cmdline: "sh -c id", Username: "www-data", Exe: "/bin/dash", Cwd: "/",
+		ParentName: "cron", ParentExe: "/usr/sbin/cron", ParentCmdline: "cron -f"}
+	for what, change := range map[string]func(*proto.ProcessEvent){
+		"another program":             func(e *proto.ProcessEvent) { e.Exe = "/tmp/sh" },
+		"another folder":              func(e *proto.ProcessEvent) { e.Cwd = "/dev/shm" },
+		"another parent":              func(e *proto.ProcessEvent) { e.ParentName, e.ParentExe = "nginx", "/usr/sbin/nginx" },
+		"another parent command line": func(e *proto.ProcessEvent) { e.ParentCmdline = "cron -f -x" },
+	} {
+		pw := newTestProcWatcher()
+		other := base
+		change(&other)
+		for _, ev := range []proto.ProcessEvent{base, other, base} {
+			pw.record(ev)
+		}
+		if len(pw.pending) != 2 {
+			t.Errorf("%s: %d rows, want 2", what, len(pw.pending))
+		}
+	}
+}
+
+// Once the batch is full, a start that differs from a listed one only in what
+// started it is counted there, as it was before those told starts apart.
+func TestRecordCountsAKnownCommandAtTheCap(t *testing.T) {
+	pw := newTestProcWatcher()
+	for i := range maxProcEventsPerBatch + 10 {
+		pw.record(proto.ProcessEvent{PID: int32(i), Name: "true", Cmdline: "true", ParentCmdline: fmt.Sprintf("make -C d%d", i)})
+	}
+	pw.record(proto.ProcessEvent{Name: "id", Cmdline: "id"})
+	total := 0
+	for _, ev := range pw.pending {
+		total += ev.Count
+	}
+	if len(pw.pending) != maxProcEventsPerBatch || total != maxProcEventsPerBatch+10 || pw.suppressed != 1 {
+		t.Errorf("%d rows of %d starts, %d suppressed; want %d of %d, 1", len(pw.pending), total, pw.suppressed, maxProcEventsPerBatch, maxProcEventsPerBatch+10)
+	}
+}
+
 // An exec the kernel reported but /proc could not describe is a number, not
 // a row: a row with no name is one nobody can act on, and a guessed name
 // would be worse than the gap.
