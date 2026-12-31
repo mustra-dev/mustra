@@ -432,3 +432,64 @@ func TestPlaybookPatchStepFollowsPatchRules(t *testing.T) {
 		t.Errorf("after the window opened: %+v", sent)
 	}
 }
+
+// Changing a playbook's steps from a script that does not mention its
+// targets keeps them: left out, they meant every endpoint of every system.
+func TestPlaybookSavedWithoutItsTargetsKeepsThem(t *testing.T) {
+	f := newLeftOut(t)
+	id, pkg := idgen.New("pb-"), f.commandPackage()
+	t.Cleanup(func() { _ = f.st.DeletePlaybook(context.Background(), id) })
+	post := func(who *store.User, more string) *httptest.ResponseRecorder {
+		return serveGated(f.s, "PUT /api/playbooks/{id}", "PUT", "/", `{"name":"targets","steps":[{"kind":"package","package_id":"`+pkg+`"}]`+more+`}`, who, map[string]string{"id": id})
+	}
+	targets := func(want string) {
+		t.Helper()
+		p, err := f.st.GetPlaybook(context.Background(), id)
+		if err != nil || p == nil {
+			t.Fatal(p, err)
+		}
+		if got := p.OS + "/" + p.GroupID; got != want {
+			t.Errorf("targets %q, want %q", got, want)
+		}
+	}
+	for _, c := range []struct{ more, want string }{
+		{``, "/"}, // a new one names none: every endpoint
+		{`,"os":"linux","group_id":"` + f.group + `"`, "linux/" + f.group},
+		{``, "linux/" + f.group},
+		{`,"os":null,"group_id":null`, "linux/" + f.group},
+		{`,"os":""`, "/" + f.group},
+		{`,"os":"linux","group_id":""`, "linux/"},
+		{`,"group_id":"` + f.group + `"`, "linux/" + f.group},
+	} {
+		if rec := post(f.admin, c.more); rec.Code != 200 {
+			t.Fatalf("%s: %d %s", c.more, rec.Code, rec.Body)
+		}
+		targets(c.want)
+	}
+
+	// Somebody who manages only that group may go on editing it, scheduled.
+	who, _ := f.person([]string{f.group}, auth.PermDeployManage, auth.PermFleetRead)
+	f.exec(`UPDATE computer_groups SET member_ids = $2 WHERE id = $1`, f.group, f.ids[:1])
+	f.s.invalidateAccess()
+	if rec := post(who, `,"schedule_kind":"daily","time_of_day":"03:00"`); rec.Code != 200 {
+		t.Errorf("an edit by the group's operator: %d %s", rec.Code, rec.Body)
+	}
+	if rec := post(who, `,"schedule_kind":"daily","time_of_day":"03:00","group_id":""`); rec.Code != 403 {
+		t.Errorf("widened by the group's operator: %d", rec.Code)
+	}
+	targets("linux/" + f.group)
+
+	// With its group deleted there is nothing to keep.
+	if _, _, err := f.st.DeleteComputerGroupAndOrphans(context.Background(), f.group); err != nil {
+		t.Fatal(err)
+	}
+	if rec := post(f.admin, ""); rec.Code != 400 || !strings.Contains(rec.Body.String(), "group was deleted") {
+		t.Errorf("after its group was deleted: %d %s", rec.Code, rec.Body)
+	}
+	if p, err := f.st.GetPlaybook(context.Background(), id); err != nil || !p.GroupDeleted {
+		t.Errorf("the playbook forgot that its group was deleted: %+v %v", p, err)
+	}
+	if rec := post(f.admin, `,"group_id":""`); rec.Code != 200 {
+		t.Errorf("every endpoint, said so: %d %s", rec.Code, rec.Body)
+	}
+}

@@ -2854,6 +2854,8 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.playbookRequest": {
 		Fields: map[string]string{
+			"GroupID":     "OS and GroupID say which endpoints the playbook runs on; empty is every system and every endpoint. An update that leaves one out keeps what the playbook has.",
+			"OS":          "OS and GroupID say which endpoints the playbook runs on; empty is every system and every endpoint. An update that leaves one out keeps what the playbook has.",
 			"WakeMinutes": "WakeMinutes, 0 (off) to 60, makes each scheduled run wake the playbook's offline targets with Wake-on-LAN first and start that many minutes later. The wake is done with the management rights of whoever saved the playbook and needs endpoints.wake. Run now and triggers do not wake anything.",
 		},
 	},
