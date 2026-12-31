@@ -9,9 +9,11 @@ import (
 	"syscall"
 )
 
-func chownLike(path string, st fs.FileInfo) {
+// chownLike gives an open file st's owner. Not by its name: in a folder that
+// somebody else can write to, that may lead elsewhere by now.
+func chownLike(f *os.File, st fs.FileInfo) {
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
-		_ = os.Chown(path, int(sys.Uid), int(sys.Gid))
+		_ = f.Chown(int(sys.Uid), int(sys.Gid))
 	}
 }
 

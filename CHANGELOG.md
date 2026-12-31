@@ -63,6 +63,11 @@ What behaves differently afterwards:
 - Certificates of endpoints retired by hand, or quiet for more than 30 days, are no longer listed, announced as expiring
   or renewed. They come back with the endpoint.
 
+### Security
+- **A local user can no longer turn the backup of a certificate or credential against the endpoint.** Whoever could write
+  to the folder of such a file could plant a link there and have the agent, which runs as root, overwrite any file. Linux,
+  macOS and FreeBSD; needs agent 1.37.0. Update the agents, and keep these files in folders that belong to root.
+
 ### Changed
 - **The check for updates after a restart is repeated for up to ten minutes** when the network or Windows Update is not
   ready yet. Needs agent 1.37.0.
