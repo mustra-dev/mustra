@@ -2,6 +2,7 @@ package server
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/deploy"
@@ -28,6 +30,29 @@ type importDeployFileRequest struct {
 	Name         string `json:"name"`
 	SHA256       string `json:"sha256"`
 	CredentialID string `json:"credential_id"`
+}
+
+// importStall ends an import that receives nothing for so long, and
+// importLimit one that never ends. An installer over a slow link may take
+// hours, so the time a whole download takes is no reason to stop it.
+var (
+	importStall  = 2 * time.Minute
+	importLimit  = 12 * time.Hour
+	importClient = guardedHTTPClient
+)
+
+// progressReader tells moved about every read that brought something.
+type progressReader struct {
+	r     io.Reader
+	moved func()
+}
+
+func (p progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.moved()
+	}
+	return n, err
 }
 
 func (s *Server) handleImportDeployFile(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +82,14 @@ func (s *Server) handleImportDeployFile(w http.ResponseWriter, r *http.Request) 
 		http.NotFound(w, r)
 		return
 	}
-	req, e := http.NewRequestWithContext(r.Context(), http.MethodGet, body.URL, nil)
+	// The import goes on when the page is closed or a proxy in front of the
+	// console stops waiting: the file is then in the library.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), importLimit)
+	defer cancel()
+	var stalled atomic.Bool
+	stall := time.AfterFunc(importStall, func() { stalled.Store(true); cancel() })
+	defer stall.Stop()
+	req, e := http.NewRequestWithContext(ctx, http.MethodGet, body.URL, nil)
 	if e != nil {
 		http.Error(w, "invalid URL", 400)
 		return
@@ -92,8 +124,12 @@ func (s *Server) handleImportDeployFile(w http.ResponseWriter, r *http.Request) 
 			req.SetBasicAuth(credential.Username, credential.Secret)
 		}
 	}
-	client := guardedHTTPClient(allowed, 30*time.Minute)
-	response, e := client.Do(req)
+	stopped := "the source sent nothing for " + importStall.String()
+	response, e := importClient(allowed, 0).Do(req)
+	if e != nil && stalled.Load() {
+		http.Error(w, "download failed: "+stopped, 502)
+		return
+	}
 	if e != nil {
 		s.logger.Warn("package import failed", "host", host, "error", hostOnlyError(e))
 		http.Error(w, "download failed; verify source URL and access", 502)
@@ -116,24 +152,37 @@ func (s *Server) handleImportDeployFile(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	h := sha256.New()
-	size, e := io.Copy(io.MultiWriter(f, h), io.LimitReader(response.Body, maxPackageFileBytes+1))
+	size, e := io.Copy(io.MultiWriter(f, h), io.LimitReader(progressReader{response.Body, func() { stall.Reset(importStall) }}, maxPackageFileBytes+1))
+	stall.Stop()
 	ce := f.Close()
 	if e == nil {
 		e = ce
 	}
 	digest := fmt.Sprintf("%x", h.Sum(nil))
-	if size > maxPackageFileBytes || e != nil || body.SHA256 != "" && !strings.EqualFold(body.SHA256, digest) {
+	why := ""
+	switch {
+	case size > maxPackageFileBytes:
+		why = "the file is over the size limit of 2 GiB"
+	case e != nil && stalled.Load():
+		why = "download failed: " + stopped
+	case e != nil:
+		s.logger.Warn("package import failed", "host", host, "bytes", size, "error", hostOnlyError(e))
+		why = "the download stopped before it was complete"
+	case body.SHA256 != "" && !strings.EqualFold(body.SHA256, digest):
+		why = "the file does not match the SHA-256 given; it is " + digest
+	}
+	if why != "" {
 		os.Remove(path)
-		http.Error(w, "download exceeded the size limit, failed, or did not match SHA-256", 400)
+		http.Error(w, why, 400)
 		return
 	}
-	record, e := s.store.CreatePackageFile(r.Context(), store.PackageFile{ID: id, PackageID: pkg.ID, Name: body.Name, SizeBytes: size, SHA256: digest, CreatedBy: auth.CurrentUser(r.Context()).Username})
+	record, e := s.store.CreatePackageFile(ctx, store.PackageFile{ID: id, PackageID: pkg.ID, Name: body.Name, SizeBytes: size, SHA256: digest, CreatedBy: auth.CurrentUser(r.Context()).Username})
 	if e != nil {
 		os.Remove(path)
 		http.Error(w, e.Error(), 500)
 		return
 	}
-	s.audit(r.Context(), auditEvent{Action: "deploy.file.import", Actor: auth.CurrentUser(r.Context()).Username, Target: pkg.ID, Severity: "notice", Detail: map[string]any{"file": id, "sha256": digest, "size": size}})
+	s.audit(ctx, auditEvent{Action: "deploy.file.import", Actor: auth.CurrentUser(r.Context()).Username, Target: pkg.ID, Severity: "notice", Detail: map[string]any{"file": id, "sha256": digest, "size": size}})
 	writeJSONResponse(w, record)
 }
 

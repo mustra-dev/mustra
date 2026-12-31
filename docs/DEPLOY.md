@@ -90,7 +90,9 @@ Upload files or import an HTTPS URL into the server library. Imports can use a
 vault password credential for HTTP Basic authentication, or a credential with no
 username for Bearer authentication. Credentials remain server-side. Direct
 endpoint HTTPS downloads require a pinned SHA-256. Authenticated sources should
-be imported through the server.
+be imported through the server. An import goes on when the page is closed, and
+the file is then in the uploaded library. It stops when the source sends
+nothing for two minutes.
 
 Each action has a **Require software files** checkbox and a file selection;
 steps reference only the files they need. An unchecked action downloads no
