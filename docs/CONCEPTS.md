@@ -1630,7 +1630,11 @@ verdicts set findings aside on Debian endpoints; an advisory without a
 priority keeps its CVSS grade. Packages built from the kernel's source that are not a
 kernel (headers, `linux-libc-dev`, `bpftool`) are not matched against the
 kernel's advisories, which concern the running kernel; the kernel image
-itself is.
+itself is. Debian and Ubuntu build the signed one from a source of its own
+(`linux-signed-amd64`), so it is looked up as what was signed, and Debian's
+under the endpoint's release: all releases together have some 19,000 for any
+kernel. Of several installed kernels the running one counts, and the newest
+when that one is not among them.
 
 The rpm distributions differ in how they file: Red Hat and AlmaLinux by the
 installed package, SUSE by its source, Rocky by either, Amazon and Oracle only in
