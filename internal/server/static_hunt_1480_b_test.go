@@ -5,6 +5,21 @@ import (
 	"testing"
 )
 
+// The flow under the steps is drawn from the steps, so a change to one shows.
+func TestPlaybookFlowFollowsTheSteps(t *testing.T) {
+	runPageScript(t, `
+let draft = [{ kind: "wait", wait_seconds: 5, on_failure: "stop" }], packages = [], canManage = true, flows = [];
+const KIND_LABEL = {}, stepBody = () => "", paramsToText = () => "", textToParams = () => ({});
+const renderFlow = () => flows.push(draft[0].on_failure + " " + draft[0].wait_seconds);
+const field = (f, value, type = "") => ({ dataset: { f, i: "0" }, value, type, on: {}, addEventListener(t, h) { this.on[t] = h; } });
+const fail = field("on_failure", "continue"), secs = field("wait_seconds", "90", "number");
+const host = { set innerHTML(v) {}, querySelectorAll: q => q === "[data-f]" ? [fail, secs] : [] };
+global.document = { getElementById: () => host };
+`+staticPart(t, "playbooks.html", "function renderSteps()", "async function editPlaybook")+`
+renderSteps(); fail.on.change(); secs.on.input();
+done(flows);`, `["stop 5","continue 5","continue 90"]`)
+}
+
 func TestConnectFormSaysWhatHappened(t *testing.T) {
 	page := staticPart(t, "connect.html", `<select id="e-source">`, "</html>")
 	options, _, _ := strings.Cut(page, "</select>")
