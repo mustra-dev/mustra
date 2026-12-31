@@ -115,6 +115,11 @@ func collectServicesLinux(ctx context.Context) ([]proto.ServiceInfo, error) {
 		if len(fields) < 4 {
 			continue
 		}
+		// Only mentioned by another unit, not installed. One that still runs
+		// after its file was removed is there.
+		if fields[1] == "not-found" && fields[2] == "inactive" {
+			continue
+		}
 		services = append(services, proto.ServiceInfo{
 			Name:   strings.TrimSuffix(fields[0], ".service"),
 			Status: fields[3], // SUB state: running, dead, exited, ...
