@@ -941,7 +941,9 @@ run one; a request nobody decides in eight hours expires, because an
 approval of yesterday's fleet is not an approval of today's. Only Deploy,
 Patches and Playbooks can be gated — those are the operations mustra can
 park and resume exactly as asked, and gating one it could not replay would
-be a way to lose work quietly.
+be a way to lose work quietly. A playbook run is one operation: the
+Playbooks policies decide about it, and those for Deploy and Patches do not
+look at its package and patch steps.
 
 **Server-wide permissions.** Some settings reach past any one endpoint:
 which internal hosts the server may contact (`network.allowlists`), where

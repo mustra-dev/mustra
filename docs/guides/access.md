@@ -45,6 +45,8 @@ A playbook that installs a package needs the package too: to save it, to run it,
 2. Choose which operations need approval (for example deployments to servers), and save.
 3. A matching operation waits under **Access → Approvals** until someone with **Decide approvals** chooses **Approve** or **Deny**. Nobody can approve their own.
 
+A policy for Deploy or Patches does not cover the package and patch steps of a playbook. A playbook run is held by a policy for **Playbooks** only, so if those operations need a second person, add a Playbooks policy for the same computer groups.
+
 ## Time-boxed access to an endpoint (Jump Gate)
 
 Jump Gate lets someone open a remote session on an endpoint for a limited time, with a reason and, if you choose, an approval.
