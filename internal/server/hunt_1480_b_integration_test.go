@@ -111,3 +111,42 @@ func TestAccessRulesNeedGroupsThatExist(t *testing.T) {
 		t.Errorf("a policy that keeps its deleted group: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestAdminGroupSaysSCIMProvisionedIt(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	s, ctx := f.server(), context.Background()
+	want := map[string]bool{}
+	for _, managed := range []bool{true, false} {
+		g, err := f.st.CreateGroup(ctx, idgen.New("grp-"), "", idgen.New("team-"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.st.DeleteGroup(context.Background(), g.ID) })
+		if managed {
+			if err := f.st.MarkGroupSCIMManaged(ctx, g.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want[g.ID] = managed
+	}
+	var out struct {
+		Groups []struct {
+			ID   string `json:"id"`
+			SCIM *bool  `json:"scim_managed"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal(ask(s.handleListGroups, f.author, "GET", "/api/admin/groups", "").Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range out.Groups {
+		if managed, mine := want[g.ID]; mine {
+			delete(want, g.ID)
+			if g.SCIM == nil || *g.SCIM != managed {
+				t.Errorf("group without an external ID: scim_managed %v, want %v", g.SCIM, managed)
+			}
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("not listed: %v", want)
+	}
+}
