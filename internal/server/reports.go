@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -376,9 +375,10 @@ func (s *Server) renderReport(ctx context.Context, rep store.Report, sections []
 	fmt.Fprintf(&summary, "%s — %s\n", rep.Name, generated.Format("2 Jan 2006 15:04 MST"))
 
 	out := renderedReport{Generated: generated, Sections: len(sections)}
+	var parts []string
 	for _, sec := range sections {
 		r := s.renderSection(ctx, sec)
-		body.WriteString(r.HTML)
+		parts = append(parts, r.HTML)
 		out.Rows += r.Rows
 		if r.Err != "" {
 			out.Failed++
@@ -396,26 +396,53 @@ func (s *Server) renderReport(ctx context.Context, rep store.Report, sections []
 			fmt.Fprintf(&summary, "\n  %s: %d (%.0f%%)", a.Label, a.Count, a.Share)
 		}
 	}
-	body.WriteString(`</div>`)
-
-	out.HTML = body.String()
-	if len(out.HTML) > maxRenderedReport {
-		// Cut at a section boundary rather than a byte offset: slicing
-		// mid-tag left an unclosed table that the download served as a
-		// standalone document, and slicing mid-rune produced invalid UTF-8.
-		cut := out.HTML[:maxRenderedReport]
-		if i := strings.LastIndex(cut, "</section>"); i > 0 {
-			cut = cut[:i+len("</section>")]
-		} else {
-			for len(cut) > 0 && !utf8.ValidString(cut) {
-				cut = cut[:len(cut)-1]
-			}
-		}
-		out.HTML = cut +
-			`<p class="rpt-more">… this rendering was truncated; narrow a section's rows or columns.</p></div>`
+	fitSections(parts, maxRenderedReport-body.Len())
+	for _, part := range parts {
+		body.WriteString(part)
 	}
+	body.WriteString(`</div>`)
+	out.HTML = body.String()
 	out.Summary = summary.String()
 	return out
+}
+
+// fitSections shortens the largest sections until all of them fit into room
+// bytes, so that one long table costs its own last rows and not the sections
+// after it.
+func fitSections(parts []string, room int) {
+	order := make([]int, len(parts))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool { return len(parts[order[a]]) < len(parts[order[b]]) })
+	for n, i := range order {
+		// Smallest first: what it leaves of its share goes to the rest.
+		share := room / (len(order) - n)
+		if len(parts[i]) > share {
+			parts[i] = cutSection(parts[i], share)
+		}
+		room -= len(parts[i])
+	}
+}
+
+// cutSection keeps as many whole rows of a section's table as fit into room
+// bytes, and says so.
+func cutSection(section string, room int) string {
+	const (
+		end  = `</tbody></table>`
+		note = `<p class="rpt-more">… this section was too long for the report and is cut here; narrow its rows or columns.</p></section>`
+	)
+	table, rows := strings.Index(section, "<table>"), strings.Index(section, "<tbody>")
+	if table < 0 || rows < 0 {
+		return `<section class="rpt-section">` + note // a title or note of that size
+	}
+	if at := room - len(end) - len(note); at > rows {
+		// Values are escaped, so a tag found here is one the table has.
+		if i := strings.LastIndex(section[:at], "</tr>"); i > rows {
+			return section[:i+len("</tr>")] + end + note
+		}
+	}
+	return section[:table] + note // not even one row fits
 }
 
 // reportDocument wraps a rendering in a standalone HTML file — the thing

@@ -24,7 +24,7 @@ type OIDCPolicy struct {
 	// AllowedGroups admits accounts whose GroupsClaim includes one of
 	// these values.
 	AllowedGroups []string
-	// GroupsClaim is the ID-token claim carrying group membership
+	// GroupsClaim is the claim carrying group membership
 	// ("groups" when empty).
 	GroupsClaim string
 }
@@ -32,6 +32,13 @@ type OIDCPolicy struct {
 // HasRules reports whether any allowlist rule is configured.
 func (p OIDCPolicy) HasRules() bool {
 	return len(p.AllowedDomains)+len(p.AllowedEmails)+len(p.AllowedGroups) > 0
+}
+
+func (p OIDCPolicy) groupsClaim() string {
+	if p.GroupsClaim == "" {
+		return "groups"
+	}
+	return p.GroupsClaim
 }
 
 // Allows checks one sign-in's claims. Email rules need email_verified to
@@ -67,12 +74,8 @@ func (p OIDCPolicy) Allows(claims map[string]any) (bool, string) {
 		}
 	}
 	if len(p.AllowedGroups) > 0 {
-		claim := p.GroupsClaim
-		if claim == "" {
-			claim = "groups"
-		}
 		have := map[string]bool{}
-		switch v := claims[claim].(type) {
+		switch v := claims[p.groupsClaim()].(type) {
 		case []any:
 			for _, g := range v {
 				if s, ok := g.(string); ok {

@@ -3750,6 +3750,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Key":   "Label is for a person; Key is the value the row actually held. A drill-down link is built from Key, because \"Windows Server 2025 Standard\" matches no endpoint and the string it was made from does. Key is omitted when it equals Label, which is most columns.",
 			"Label": "Label is for a person; Key is the value the row actually held. A drill-down link is built from Key, because \"Windows Server 2025 Standard\" matches no endpoint and the string it was made from does. Key is omitted when it equals Label, which is most columns.",
+			"Rest":  "Rest marks the slice the smallest ones are folded into.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.setActiveRequest": {

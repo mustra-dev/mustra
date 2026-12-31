@@ -193,7 +193,7 @@ var routeDocs = map[string]routeDoc{
 			{Name: "confirm", Required: true, Enum: []string{"replace-everything"}, Desc: "a restore replaces the whole database"},
 			{Name: "id", Desc: "restore this backup, already on the server, instead of an upload"},
 			flag("external", "the archive was not made by this server (administrators only)"),
-		}, Resp: RestoreResult{}, Errors: []int{400, 403, 409, 422, 428, 503, 507}},
+		}, Resp: RestoreResult{}, Errors: []int{400, 403, 409, 413, 422, 428, 503, 507}},
 	"PUT /api/backups/settings":      {Body: BackupSettings{}, Resp: BackupSettings{}, Errors: []int{400, 403, 500}},
 	"DELETE /api/backups/{id}":       {Resp: deleteBackupResponse{}, Errors: []int{404, 500}},
 	"GET /api/backups/{id}/download": {Content: "application/gzip", Errors: []int{403, 404, 503}},

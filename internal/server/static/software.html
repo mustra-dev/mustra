@@ -1532,6 +1532,7 @@ function renderDrawer(counts) {
   // Rebuilt whenever the operation changes: an endpoint that is a valid
   // target for Remove is not one for Install, and a list rendered once
   // keeps offering whichever was picked first.
+  const handoff = handedAgents();
   function renderDepRows() {
     const op = document.getElementById("dep-op").value;
     // Only what this operation can actually touch. An endpoint already on
@@ -1553,9 +1554,8 @@ function renderDrawer(counts) {
             </tr>`).join("");
     // Targets handed over from an Interact result: tick exactly those, and
     // nothing else, so the drawer opens on the operator's own selection.
-    const handoff = new URLSearchParams(location.search).get("agents");
     if (handoff) {
-      const want = new Set(handoff.split(",").filter(Boolean));
+      const want = new Set(handoff);
       document.querySelectorAll(".dep-pick").forEach(c => { c.checked = want.has(c.value); });
     }
     document.querySelectorAll(".dep-pick").forEach(c => c.addEventListener("change", refreshScope));
