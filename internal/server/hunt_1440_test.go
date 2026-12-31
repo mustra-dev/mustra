@@ -21,6 +21,7 @@ import (
 
 	"github.com/mustra-dev/mustra/internal/groups"
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/patchpolicy"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -354,4 +355,80 @@ func (f *softwareRolloutFixture) published(operations ...string) (store.Software
 		f.t.Fatal(err)
 	}
 	return *pkg, *rev
+}
+
+// A playbook's patch step is a patch job like any other: patch lists,
+// maintenance windows and the one job at a time apply to it.
+func TestPlaybookPatchStepFollowsPatchRules(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	s, ctx := f.server(), context.Background()
+	patchStepPoll = 10 * time.Millisecond
+	t.Cleanup(func() { patchStepPoll = 20 * time.Second })
+	id := f.ids[0]
+	target := store.AgentRecord{AgentID: id, OS: "linux", AgentVersion: "1.34.0"}
+	f.exec(`UPDATE agents SET agent_version = '1.34.0' WHERE agent_id = $1`, id)
+	var sent []proto.AgentCommand
+	s.agentRequest = func(_ context.Context, _ string, payload []byte) ([]byte, error) {
+		var c proto.AgentCommand
+		if err := json.Unmarshal(payload, &c); err != nil {
+			t.Error(err)
+		}
+		sent = append(sent, c)
+		go func() { _ = f.st.FinishAgentAction(ctx, id, c.ActionID, "succeeded", "patched") }()
+		return []byte(`{"ok":true}`), nil
+	}
+	step := playbookStep{Kind: "patch", TimeoutSeconds: 1}
+	run := func(step playbookStep) (string, string) {
+		return s.stepPatch(ctx, idgen.New("run-"), step, target, "test")
+	}
+	pending := func(names ...string) {
+		var list []proto.PatchInfo
+		for _, n := range names {
+			list = append(list, proto.PatchInfo{Name: n, NewVersion: "2"})
+		}
+		putSnapshot(t, f.st, id, proto.SensorPatches, time.Now(), list)
+	}
+
+	pending("curl-1440", "kernel-1440")
+	if status, detail := run(playbookStep{Kind: "patch", TimeoutSeconds: 30}); status != "succeeded" || len(sent) != 1 || sent[0].Selective {
+		t.Fatalf("without lists: %s (%s), sent %+v", status, detail, sent)
+	}
+
+	list := store.PatchPolicy{ID: idgen.New("pp-"), Name: idgen.New("hold "), Kind: "block", Enabled: true, GroupIDs: []string{}, CreatedBy: "test", Rules: patchpolicy.Rules{NamePatterns: []string{"kernel-1440"}}}
+	if err := f.st.UpsertPatchPolicy(ctx, list); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.st.DeletePatchPolicy(context.Background(), list.ID) })
+	if status, detail := run(playbookStep{Kind: "patch", TimeoutSeconds: 30}); status != "succeeded" || len(sent) != 2 || !sent[1].Selective || !slices.Equal(sent[1].Patches, []string{"curl-1440"}) {
+		t.Fatalf("with a block list: %s (%s), sent %+v", status, detail, sent[1:])
+	}
+	pending("kernel-1440")
+	if status, detail := run(step); status != "skipped" || len(sent) != 2 || !strings.Contains(detail, "patch lists") {
+		t.Fatalf("all blocked: %s (%s), sent %+v", status, detail, sent)
+	}
+
+	// One job at a time.
+	pending("curl-1440", "kernel-1440")
+	other := idgen.New("act-")
+	if busy, err := f.st.ClaimPatchAction(ctx, store.AgentAction{ID: other, AgentID: id, Kind: "patch_apply", RequestedBy: "t"}, "started", ""); err != nil || busy != nil {
+		t.Fatal(busy, err)
+	}
+	if status, detail := run(step); status != "failed" || len(sent) != 2 || !strings.Contains(detail, patchBusyPrefix) {
+		t.Fatalf("busy: %s (%s), sent %+v", status, detail, sent)
+	}
+	_ = f.st.FinishAgentAction(ctx, id, other, "succeeded", "")
+
+	// Outside its window the job waits, and is sent when that opens.
+	f.closedWindow(id)
+	s.invalidateWindowGate()
+	status, detail := run(step)
+	if status != "failed" || len(sent) != 2 || !strings.Contains(detail, "maintenance window") {
+		t.Fatalf("window closed: %s (%s), sent %+v", status, detail, sent)
+	}
+	f.exec(`DELETE FROM maintenance_windows`)
+	s.invalidateWindowGate()
+	s.releaseWaitingPatches(ctx)
+	if len(sent) != 3 || !slices.Equal(sent[2].Patches, []string{"curl-1440"}) {
+		t.Errorf("after the window opened: %+v", sent)
+	}
 }

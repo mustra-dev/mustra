@@ -12,7 +12,7 @@ A playbook runs several steps in order on a group of endpoints: tell people, pat
 
 1. Open **Playbooks**. Under **New playbook**, enter a name and description, the operating system and the target computer group.
 2. Choose **Add step** for each step, and pick its kind:
-   - **Apply patches**: install pending updates.
+   - **Apply patches**: install pending updates. Patch lists, block lists and maintenance windows apply, as in every patch run.
    - **Run a package**: install, update or remove a software package, or run an action package (for example one that restarts a service or the computer).
    - **Run an Enforce policy**: apply a setting and check it held.
    - **Check (gate)**: continue only on endpoints where a condition is true, for example a service is running.
