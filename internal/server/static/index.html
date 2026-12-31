@@ -383,7 +383,7 @@ renderPatchStatusGroup();
 // which packages/hosts they're on.
 async function renderRiskGroup() {
   try {
-    const resp = await fetch("/api/risk?view=grouped");
+    const resp = await fetch("/api/risk?view=overview");
     if (!resp.ok) return;
     const data = await resp.json();
     const agents = data.agents || [];
@@ -395,10 +395,8 @@ async function renderRiskGroup() {
     const severityEntries = ["critical", "high", "medium", "low"]
       .filter(s => counts[s] > 0).map(s => [s, counts[s], "/risk?severity=" + s]);
 
-    const byPackage = {};
-    for (const g of data.grouped || []) for (const p of g.packages) byPackage[p.name] = (byPackage[p.name] || 0) + p.count;
-    const topPackages = Object.entries(byPackage).sort((a, b) => b[1] - a[1]).slice(0, 5)
-      .map(([name, n]) => [name, n, "/risk?q=" + encodeURIComponent(name)]);
+    const topPackages = (data.top_packages || []).slice(0, 5)
+      .map(p => [p.name, p.count, "/risk?q=" + encodeURIComponent(p.name)]);
 
     const byHost = [...agents].sort((a, b) => b.vuln_count - a.vuln_count).slice(0, 5)
       .map(a => [a.hostname, a.vuln_count, "/endpoint/" + encodeURIComponent(a.agent_id)]);

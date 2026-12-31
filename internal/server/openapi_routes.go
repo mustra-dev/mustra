@@ -833,7 +833,7 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/risk": {Query: []queryParam{
 		{Name: "agent_id", Desc: "only this endpoint's findings"},
 		{Name: "vuln_id", Desc: "only this vulnerability's findings"},
-		{Name: "view", Enum: []string{"grouped"}, Desc: "grouped: one entry per vulnerability in grouped, and none in vulnerabilities, which on a large fleet is hundreds of megabytes"},
+		{Name: "view", Enum: []string{"grouped", "overview"}, Desc: "grouped: one entry per vulnerability in grouped, and none in vulnerabilities, which on a large fleet is hundreds of megabytes; overview: only the counts, the endpoints and the packages with the most findings"},
 	}, Resp: riskSummaryResponse{}, Errors: []int{400, 500}},
 	"POST /api/risk/criticality":             {Body: setCriticalityRequest{}, Resp: setCriticalityResponse{}, Errors: []int{400, 404, 500}},
 	"GET /api/risk/exploitability":           {Resp: exploitabilityResponse{}, Errors: []int{500}},

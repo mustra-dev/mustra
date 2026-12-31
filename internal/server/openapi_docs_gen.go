@@ -3312,6 +3312,7 @@ var typeDocs = map[string]typeDoc{
 			"Grouped":        "Grouped has one entry per vulnerability instead of the one per endpoint and package in vulnerabilities, which is then empty. Only with view=grouped.",
 			"SeverityCounts": "critical/high/medium/low/unknown",
 			"Suppressed":     "Suppressed says how many findings the distribution's own security team accounts for — surfaced rather than silently dropped, so the number is visible and the filtering is auditable rather than the list just mysteriously shrinking.",
+			"TopPackages":    "TopPackages are the packages with the most findings, most first. Only with view=overview, which lists no vulnerabilities.",
 			"Unmatched":      "Unmatched are the endpoints whose own packages were not, or not all, looked up. Without findings they are not shown to be free of vulnerabilities.",
 		},
 	},
