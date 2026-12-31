@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -12,8 +14,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	gonats "github.com/nats-io/nats.go"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -161,5 +165,106 @@ func TestSBOMSummaryLeavesOutRetiredEndpoints(t *testing.T) {
 	after := summary("")
 	if after.Endpoints != before.Endpoints-1 || after.EndpointsScanned != before.EndpointsScanned-1 || after.Places != before.Places-1 || after.Identities != before.Identities-1 {
 		t.Errorf("retiring an endpoint with one component: %+v, before %+v", after, before)
+	}
+}
+
+// An answer that does not come in time says nothing about whether the command
+// arrived, and an endpoint that was away for hours still holds what it
+// collected: neither may have its evidence refused.
+func TestEvidenceIsTakenFromAnEndpointThatWasGivenUp(t *testing.T) {
+	f := newLeftOutFixture(t)
+	t.Setenv("MUSTRA_EVIDENCE_DIR", t.TempDir())
+	var job proto.EvidenceJob
+	f.s.agentRequest = func(_ context.Context, _ string, payload []byte) ([]byte, error) {
+		var cmd proto.AgentCommand
+		_ = json.Unmarshal(payload, &cmd)
+		job = *cmd.Evidence
+		return nil, context.DeadlineExceeded
+	}
+	collect := func() {
+		t.Helper()
+		rec := f.call(f.root, "POST", "/api/agents/"+f.agent+"/evidence", `{"kind":"files","paths":["/var/log/auth.log"],"reason":"INC-3"}`)
+		if rec.Code != http.StatusGatewayTimeout || job.ID == "" {
+			t.Fatalf("collect: %d %s", rec.Code, rec.Body)
+		}
+	}
+	state := func() *store.Evidence {
+		t.Helper()
+		ev, err := f.st.GetEvidence(f.ctx, job.ID)
+		if err != nil || ev == nil {
+			t.Fatal(ev, err)
+		}
+		return ev
+	}
+	content := []byte("one\ntwo\n")
+	sum := sha256.Sum256(content)
+	send := func(up proto.EvidenceUpload) proto.EvidenceUploadReply {
+		t.Helper()
+		up.ID, up.Token = job.ID, job.Token
+		b, _ := json.Marshal(up)
+		return f.s.handleEvidenceUpload(f.ctx, f.agent, b)
+	}
+	begin := proto.EvidenceUpload{Op: "begin", Name: "auth.log", Size: int64(len(content)), SHA256: hex.EncodeToString(sum[:])}
+	upload := func() {
+		t.Helper()
+		for _, up := range []proto.EvidenceUpload{begin, {Op: "chunk", Data: content}, {Op: "finish"}} {
+			if reply := send(up); !reply.OK {
+				t.Fatalf("%s: %+v", up.Op, reply)
+			}
+		}
+		if ev := state(); ev.State != store.EvidenceUploaded || ev.Failure != "" {
+			t.Fatalf("after the upload: %s %q", ev.State, ev.Failure)
+		}
+	}
+	stall := func() {
+		t.Helper()
+		f.sql(`UPDATE evidence SET updated_at = now() - interval '7 hours' WHERE id = $1`, job.ID)
+		f.s.evidenceRetentionPass(f.ctx)
+		ev := state()
+		if ev.State != store.EvidenceFailed {
+			t.Fatalf("after 7 hours of nothing: %s", ev.State)
+		}
+		if a, err := f.st.GetAgentAction(f.ctx, ev.ActionID); err != nil || a == nil || a.Status != "failed" {
+			t.Errorf("its action: %+v %v", a, err)
+		}
+	}
+
+	collect()
+	if ev := state(); ev.State != store.EvidencePending {
+		t.Fatalf("an endpoint that may have the command: %s %q", ev.State, ev.Failure)
+	}
+	upload()
+
+	collect()
+	stall()
+	upload()
+
+	// Away in the middle of the upload: it goes on with a chunk, and is told to
+	// begin again rather than to throw the evidence away.
+	collect()
+	if reply := send(begin); !reply.OK {
+		t.Fatal(reply)
+	}
+	stall()
+	if reply := send(proto.EvidenceUpload{Op: "finish"}); reply.OK || reply.Abort {
+		t.Errorf("finish after a stall: %+v", reply)
+	}
+	if reply := send(proto.EvidenceUpload{Op: "chunk", Data: content}); reply.OK || reply.Abort || reply.Offset != 0 {
+		t.Errorf("chunk after a stall: %+v", reply)
+	}
+	upload()
+
+	// What the endpoint itself reported as failed stays failed.
+	collect()
+	send(proto.EvidenceUpload{Op: "fail", Name: "disk full"})
+	if reply := send(begin); !reply.Abort {
+		t.Errorf("begin after a failure: %+v", reply)
+	}
+
+	f.s.agentRequest = func(context.Context, string, []byte) ([]byte, error) { return nil, gonats.ErrNoResponders }
+	rec := f.call(f.root, "POST", "/api/agents/"+f.agent+"/evidence", `{"kind":"triage","reason":"INC-4"}`)
+	list, err := f.st.ListEvidence(f.ctx, f.agent, nil, 1)
+	if err != nil || len(list) != 1 || rec.Code != http.StatusGatewayTimeout || list[0].State != store.EvidenceFailed {
+		t.Errorf("an endpoint that is not connected: %d %s %+v %v", rec.Code, rec.Body, list, err)
 	}
 }

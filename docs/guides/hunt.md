@@ -532,7 +532,7 @@ A tool an endpoint does not have is listed as left out; it does not fail the bun
 - Nothing collected is ever run or opened by the server or the console. Downloads are sent as attachments.
 - A zip carries `MUSTRA-MANIFEST.json`: every file with its original path, size, SHA-256 and modification time, and everything left out with the reason.
 - Under **Storage** on the Evidence page, set how many days evidence is kept, the total storage quota and the largest single collection. When evidence expires or is deleted, the file is removed and the record and its chain of custody stay.
-- Evidence is stored in the server's `evidence` volume (`MUSTRA_EVIDENCE_DIR`, default `/var/lib/mustra/evidence`). Server backups do not include it.
+- Evidence is stored in the server's `evidence` volume (`MUSTRA_EVIDENCE_DIR`, default `/var/lib/mustra/evidence`). Server backups include it only when **include evidence** is ticked.
 
 ### Limits
 
@@ -542,5 +542,6 @@ A tool an endpoint does not have is listed as left out; it does not fail the bun
 - Reading another process's memory needs the agent to run as root and a ptrace policy that allows it.
 - On Windows, protected processes (for example LSASS with RunAsPPL) cannot be opened, and Microsoft Defender's rule that blocks credential stealing from LSASS stops a dump of LSASS.
 - The endpoint keeps 256 MB free on the disk of the agent's data (agent 1.35.0). A collection that would leave less fails and says so, and nothing of it is kept there.
-- A collection that makes no progress for 6 hours is marked failed as **no response**.
+- An endpoint that does not answer in time may have received the request all the same. The record stays open, and the evidence appears there if it did.
+- A collection that makes no progress for 6 hours is marked failed as **no response**. An endpoint that was only offline and still holds the evidence sends it when it is back, and the record goes on.
 - One collection runs at a time on each endpoint; others wait their turn.

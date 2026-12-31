@@ -230,7 +230,7 @@ func (s *Store) SetEvidenceState(ctx context.Context, id, state, failure string,
 // BeginEvidenceUpload records what the endpoint declared it is sending.
 func (s *Store) BeginEvidenceUpload(ctx context.Context, id, name string, size int64, sha string, manifest []byte) error {
 	_, err := s.pool.Exec(ctx, `UPDATE evidence SET state = 'uploading', file_name = $2, size_bytes = $3, sha256_agent = $4,
-		manifest = $5, updated_at = now() WHERE id = $1`, id, name, size, sha, manifest)
+		manifest = $5, failure = '', updated_at = now() WHERE id = $1`, id, name, size, sha, manifest)
 	if err != nil {
 		return fmt.Errorf("begin evidence upload: %w", err)
 	}

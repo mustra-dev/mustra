@@ -59,14 +59,24 @@ const (
 	// 512 KiB.
 	evidenceMaxChunk = 1 << 20
 	// evidenceStallAfter fails an item whose endpoint has said nothing for
-	// this long: it went offline, or was rebuilt, mid-collection.
+	// this long: it went offline, or was rebuilt, mid-collection. One that was
+	// only away carries on where it was (evidenceStalled).
 	evidenceStallAfter = 6 * time.Hour
+	// evidenceNoProgress begins the failure of an item that stalled.
+	evidenceNoProgress = "no response: the endpoint reported no progress for "
 )
 
 // evidenceDefaultMB is the cap a request gets when it does not name one,
 // per kind.
 var evidenceDefaultMB = map[string]int64{
 	proto.EvidenceFiles: 512, proto.EvidenceDirectory: 1024, proto.EvidenceTriage: 2048, proto.EvidenceMemory: 4096,
+}
+
+// evidenceStalled reports whether an item failed only because nothing was heard
+// of it. The endpoint can still hold what it collected, and nobody can collect
+// that a second time, so its upload is taken when it comes back.
+func evidenceStalled(ev *store.Evidence) bool {
+	return ev.State == store.EvidenceFailed && strings.HasPrefix(ev.Failure, evidenceNoProgress)
 }
 
 func evidenceDir() string {
@@ -219,7 +229,9 @@ func (s *Server) handleCollectEvidence(w http.ResponseWriter, r *http.Request) {
 	maxMB, err := s.checkEvidenceRequest(r.Context(), &req)
 	var out collectEvidenceResponse
 	if err == nil {
-		out, err = s.startEvidence(r.Context(), req, maxMB, r.PathValue("id"), auth.ClientIP(r), idgen.New("run-"), true)
+		// Whoever asked may leave before the endpoint answers, and its answer
+		// is recorded all the same.
+		out, err = s.startEvidence(context.WithoutCancel(r.Context()), req, maxMB, r.PathValue("id"), auth.ClientIP(r), idgen.New("run-"), true)
 	}
 	if err != nil {
 		writeHTTPError(w, err)
@@ -483,7 +495,13 @@ func (s *Server) startEvidence(ctx context.Context, req collectEvidenceRequest, 
 	}
 	data, err := s.commandAgent(ctx, agentID, payload, 30*time.Second)
 	if err != nil {
-		return out, httpError{http.StatusGatewayTimeout, fail("the endpoint did not respond: "+noReplyReason(err), "no_response")}
+		reason := "the endpoint did not respond: " + noReplyReason(err)
+		if !mayHaveArrived(err) {
+			return out, httpError{http.StatusGatewayTimeout, fail(reason, "no_response")}
+		}
+		// It may be collecting: a failed record would refuse what it sends.
+		_ = s.store.AddEvidenceEvent(ctx, ev.ID, "endpoint", "no_response", reason, "")
+		return out, httpError{http.StatusGatewayTimeout, reason + ". The record stays open, and the evidence appears there if the endpoint did receive it"}
 	}
 	var res proto.AgentCommandResult
 	if err := json.Unmarshal(data, &res); err != nil {
@@ -656,6 +674,10 @@ var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 func (s *Server) evidenceBegin(ctx context.Context, ev *store.Evidence, up proto.EvidenceUpload) proto.EvidenceUploadReply {
 	switch ev.State {
 	case store.EvidencePending, store.EvidenceCollecting, store.EvidenceUploading:
+	case store.EvidenceFailed:
+		if !evidenceStalled(ev) {
+			return evidenceAbort("this evidence is %s and accepts no upload", ev.State)
+		}
 	case store.EvidenceUploaded:
 		// The agent missed the reply to its finish; it is already done.
 		return proto.EvidenceUploadReply{OK: true, Offset: ev.SizeBytes}
@@ -727,10 +749,19 @@ func (s *Server) evidenceBegin(ctx context.Context, ev *store.Evidence, up proto
 	return proto.EvidenceUploadReply{OK: true, Offset: offset}
 }
 
+// evidenceBeginAgain has an agent whose upload stalled part way start it over:
+// it retries from the beginning on a refusal at offset 0.
+func evidenceBeginAgain() proto.EvidenceUploadReply {
+	return proto.EvidenceUploadReply{Error: "the upload stalled and has to begin again"}
+}
+
 func (s *Server) evidenceChunk(ctx context.Context, ev *store.Evidence, up proto.EvidenceUpload) proto.EvidenceUploadReply {
 	if ev.State != store.EvidenceUploading {
 		if ev.State == store.EvidenceUploaded {
 			return proto.EvidenceUploadReply{OK: true, Offset: ev.SizeBytes}
+		}
+		if evidenceStalled(ev) {
+			return evidenceBeginAgain()
 		}
 		return evidenceAbort("this evidence is %s and accepts no upload", ev.State)
 	}
@@ -767,6 +798,9 @@ func (s *Server) evidenceChunk(ctx context.Context, ev *store.Evidence, up proto
 func (s *Server) evidenceFinish(ctx context.Context, ev *store.Evidence) proto.EvidenceUploadReply {
 	if ev.State == store.EvidenceUploaded {
 		return proto.EvidenceUploadReply{OK: true, Offset: ev.SizeBytes}
+	}
+	if evidenceStalled(ev) {
+		return evidenceBeginAgain()
 	}
 	if ev.State != store.EvidenceUploading {
 		return evidenceAbort("this evidence is %s", ev.State)
@@ -823,6 +857,16 @@ func (s *Server) failEvidence(ctx context.Context, id, reason string) {
 		_ = s.store.AddEvidenceEvent(ctx, id, "server", "failed", reason, "")
 	}
 	_ = os.Remove(evidencePart(id))
+}
+
+// stallEvidence fails an item nothing was heard of for evidenceStallAfter, and
+// its action, which nothing else would close.
+func (s *Server) stallEvidence(ctx context.Context, id string) {
+	reason := evidenceNoProgress + "6 hours (offline, or the agent was reinstalled). If it still has the evidence, it sends it when it is back"
+	s.failEvidence(ctx, id, reason)
+	if ev, err := s.store.GetEvidence(ctx, id); err == nil && ev != nil && ev.State == store.EvidenceFailed {
+		_ = s.store.FinishAgentAction(ctx, ev.AgentID, ev.ActionID, "failed", reason)
+	}
 }
 
 func sanitizeEvidenceName(n string) string {
@@ -1128,7 +1172,7 @@ func (s *Server) evidenceRetentionPass(ctx context.Context) {
 	for _, id := range stalled {
 		lock := evidenceLock(id)
 		lock.Lock()
-		s.failEvidence(ctx, id, fmt.Sprintf("no response: the endpoint reported no progress for %s (offline, or the agent was reinstalled)", evidenceStallAfter))
+		s.stallEvidence(ctx, id)
 		lock.Unlock()
 		forgetEvidenceLock(id)
 	}

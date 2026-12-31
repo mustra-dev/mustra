@@ -58,7 +58,7 @@ func (s *Server) requestAgentOnce(ctx context.Context, subject string, payload [
 		return s.agentRequest(rctx, subject, payload)
 	}
 	if s.nc == nil {
-		return nil, errors.New("the server is not connected to the broker")
+		return nil, errNoBroker
 	}
 	msg, err := s.nc.RequestWithContext(rctx, subject, payload)
 	if err != nil {
@@ -100,6 +100,14 @@ func (s *Server) recentlySeen(ctx context.Context, agentID string) bool {
 	}
 	seen, _, err := s.store.AgentLastSeen(ctx, agentID)
 	return err == nil && seen != nil && time.Since(*seen) < s.staleAfter()
+}
+
+var errNoBroker = errors.New("the server is not connected to the broker")
+
+// mayHaveArrived reports whether a command that was not answered can have
+// reached the endpoint all the same.
+func mayHaveArrived(err error) bool {
+	return !errors.Is(err, nats.ErrNoResponders) && !errors.Is(err, errNoBroker)
 }
 
 // noReplyReason says what a missing reply means for the operator: whether
