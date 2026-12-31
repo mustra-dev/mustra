@@ -139,3 +139,38 @@ func TestShellCommandsDoNotWaitForEachOther(t *testing.T) {
 		t.Errorf("reply %+v %v", reply, err)
 	}
 }
+
+// A directory may be named as the shell would read it. One that is not there
+// is still an error, and leaves the session where it was.
+func TestShellCdReadsNamesAsTheShellDoes(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"My Files/deep", "app-1.2", "$literal"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("TEST_CD_DIR", dir)
+	a := &Agent{}
+	for command, want := range map[string]string{
+		`cd My\ Files`:         "My Files",
+		`cd "My Files"/deep`:   "My Files/deep",
+		`cd app-*`:             "app-1.2",
+		`cd $TEST_CD_DIR`:      "",
+		`cd $literal`:          "$literal",
+		`cd "My Files"`:        "My Files",
+		`cd My\ Files/deep/..`: "My Files",
+	} {
+		r := a.runShellCommand(t.Context(), proto.ShellRequest{Command: command, WorkingDir: dir})
+		if r.ExitCode != 0 || r.Error != "" || r.WorkingDir != filepath.Join(dir, want) {
+			t.Errorf("%s: %+v", command, r)
+		}
+	}
+	for _, command := range []string{"cd nowhere", "cd $NOT_SET_ANYWHERE/x", "cd no-*"} {
+		if r := a.runShellCommand(t.Context(), proto.ShellRequest{Command: command, WorkingDir: dir}); r.ExitCode == 0 || r.WorkingDir != dir {
+			t.Errorf("%s: %+v", command, r)
+		}
+	}
+}
