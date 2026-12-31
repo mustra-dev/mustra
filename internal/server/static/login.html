@@ -39,6 +39,7 @@
         var codes = Array.prototype.map.call(document.querySelectorAll("#mfa-codes code"), function (c) { return c.textContent; });
         var said = document.getElementById("mfa-copied");
         document.getElementById("mfa-copy").addEventListener("click", function () {
+          if (!navigator.clipboard) { said.textContent = "Copying needs HTTPS: use Download, or select the codes"; return; }
           navigator.clipboard.writeText(codes.join("\n")).then(function () { said.textContent = "Copied"; setTimeout(function () { said.textContent = ""; }, 2000); });
         });
         document.getElementById("mfa-download").addEventListener("click", function () {

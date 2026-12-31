@@ -307,16 +307,34 @@ func (s *Server) handleGetComputerGroupMembers(w http.ResponseWriter, r *http.Re
 // filters and reports show it whole.
 const groupMaxName = 100
 
+// upsertGroupRequest is a computer group. Of one that exists, everything but
+// the name may be left out and then stays as it is.
 type upsertGroupRequest struct {
 	ID string `json:"id"`
 	// Name is at most 100 characters. A group that already has a longer one
 	// keeps it until it is renamed.
 	Name        string        `json:"name" api:"required"`
-	Description string        `json:"description"`
+	Description *string       `json:"description"`
 	Kind        string        `json:"kind"`
 	MatchMode   string        `json:"match_mode"`
 	Rules       []groups.Rule `json:"rules"`
 	MemberIDs   []string      `json:"member_ids"`
+}
+
+// keep fills in what the request leaves out from the group as it stands. An
+// update of the name alone would otherwise empty a static group.
+func (req *upsertGroupRequest) keep(g store.ComputerGroup) {
+	if req.Description == nil {
+		req.Description = &g.Description
+	}
+	req.Kind = firstNonEmptyString(req.Kind, g.Kind)
+	req.MatchMode = firstNonEmptyString(req.MatchMode, g.MatchMode)
+	if req.Rules == nil {
+		req.Rules = g.Rules
+	}
+	if req.MemberIDs == nil {
+		req.MemberIDs = g.MemberIDs
+	}
 }
 
 func validateGroupRequest(req *upsertGroupRequest) error {
@@ -352,6 +370,19 @@ func (s *Server) handleUpsertComputerGroup(w http.ResponseWriter, r *http.Reques
 	if id := r.PathValue("id"); id != "" {
 		req.ID = id
 	}
+	// A POST may name an existing ID too, so the group as it stands is
+	// looked up whatever the method (groups_authz.go).
+	var existing *store.ComputerGroup
+	if req.ID != "" {
+		var err error
+		if existing, err = s.store.GetComputerGroup(r.Context(), req.ID); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	if existing != nil {
+		req.keep(*existing)
+	}
 	if err := s.validateCustomFields(r.Context(), nil, req.Rules, ""); err != nil {
 		http.Error(w, err.Error(), 400)
 		return
@@ -372,15 +403,11 @@ func (s *Server) handleUpsertComputerGroup(w http.ResponseWriter, r *http.Reques
 
 	u := auth.CurrentUser(r.Context())
 	proposed := store.ComputerGroup{
-		ID: req.ID, Name: req.Name, Description: req.Description, Kind: req.Kind,
+		ID: req.ID, Name: req.Name, Kind: req.Kind,
 		MatchMode: req.MatchMode, Rules: req.Rules, MemberIDs: req.MemberIDs, CreatedBy: u.Username,
 	}
-	// A POST may name an existing ID too, so the group as it stands is
-	// looked up whatever the method (groups_authz.go).
-	existing, err := s.store.GetComputerGroup(r.Context(), req.ID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	if req.Description != nil {
+		proposed.Description = *req.Description
 	}
 	if utf8.RuneCountInString(req.Name) > groupMaxName && (existing == nil || existing.Name != req.Name) {
 		http.Error(w, fmt.Sprintf("the name is longer than %d characters", groupMaxName), http.StatusBadRequest)

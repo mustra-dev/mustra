@@ -4269,6 +4269,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "upgradeRingResponse is what POST /api/clients/upgrade answers.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.upsertGroupRequest": {
+		Doc: "upsertGroupRequest is a computer group. Of one that exists, everything but the name may be left out and then stays as it is.",
 		Fields: map[string]string{
 			"Name": "Name is at most 100 characters. A group that already has a longer one keeps it until it is renamed.",
 		},

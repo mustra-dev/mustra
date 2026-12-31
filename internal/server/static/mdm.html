@@ -1282,7 +1282,7 @@ document.getElementById("tok-create").addEventListener("click", async () => {
     st.textContent = "";
     document.getElementById("tok-new").innerHTML = `<div class="notebox">Open this on the Mac, in Safari. It is shown only now:<div class="mono u-mt-8">${escapeHtml(r.data.url)}</div>
       <div class="actions u-mt-8"><button class="secondary tiny" id="tok-copy">Copy link</button></div></div>`;
-    document.getElementById("tok-copy").addEventListener("click", () => navigator.clipboard.writeText(r.data.url).then(() => showToast("Copied")));
+    document.getElementById("tok-copy").addEventListener("click", () => copyText(r.data.url).then(() => showToast("Copied"), copyFailed));
     loadTokens();
   } catch (err) { st.textContent = err.message; }
 });

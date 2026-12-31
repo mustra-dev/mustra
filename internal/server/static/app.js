@@ -3060,7 +3060,7 @@ function mountMFA(field) {
         <button class="tiny" type="button" data-done>Done</button><span class="scan-status" role="status"></span></div>`;
     const said = box.querySelector(".scan-status");
     box.querySelector("[data-copy]").addEventListener("click", async () => {
-      await navigator.clipboard.writeText(codes.join("\n")); said.textContent = "Copied";
+      try { await copyText(codes.join("\n")); said.textContent = "Copied"; } catch (err) { copyFailed(err); }
     });
     box.querySelector("[data-dl]").addEventListener("click", () => {
       const a = document.createElement("a");
@@ -3316,6 +3316,27 @@ function refillSelect(select, html) {
     [...select.options].forEach(o => { o.selected = had.has(o.value); });
   }
 }
+
+// Copies text, also where the browser has no clipboard for a page: it offers
+// one only over HTTPS and on localhost. Rejects when nothing was copied.
+async function copyText(text) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const had = document.activeElement;
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.readOnly = true;
+  area.className = "sr-only";
+  // Inside an open dialog, or its focus trap keeps the selection from it.
+  (had && had.closest("dialog") || document.body).appendChild(area);
+  area.select();
+  const copied = document.execCommand("copy");
+  area.remove();
+  if (had) had.focus();
+  if (!copied) throw new Error("the browser refused; select the text and copy it");
+}
+
+// For a button whose only answer is that it copied.
+const copyFailed = err => showToast("Could not copy: " + err.message, "error");
 
 // Sends a change made with one click and says why when it was refused, which
 // the list redrawn afterwards does not.

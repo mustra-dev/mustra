@@ -1464,11 +1464,11 @@ document.getElementById("token-create").addEventListener("click", async () => {
       </div>
     </div>`;
   document.getElementById("copy-token").addEventListener("click", () => {
-    navigator.clipboard.writeText(data.token).then(() => {
+    copyText(data.token).then(() => {
       const b = document.getElementById("copy-token");
       b.textContent = "Copied!";
       setTimeout(() => { b.textContent = "Copy"; }, 1500);
-    });
+    }, copyFailed);
   });
 
   document.getElementById("token-name").value = "";
@@ -1740,11 +1740,11 @@ document.getElementById("mcp-clients").addEventListener("keydown", e => {
 });
 function copyButton(id, text) {
   document.getElementById(id).addEventListener("click", () => {
-    navigator.clipboard.writeText(text()).then(() => {
+    copyText(text()).then(() => {
       const b = document.getElementById(id);
       b.textContent = "Copied";
       setTimeout(() => { b.textContent = "Copy"; }, 1500);
-    });
+    }, copyFailed);
   });
 }
 copyButton("mcp-url-copy", () => mcpURL);

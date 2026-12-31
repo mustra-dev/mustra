@@ -520,7 +520,7 @@
     });
     $("[data-copy]").addEventListener("click", async e => {
       e.preventDefault();
-      try { await navigator.clipboard.writeText(text()); showToast("Query copied to the clipboard", "ok"); }
+      try { await copyText(text()); showToast("Query copied to the clipboard", "ok"); }
       catch (err) { showToast("Could not copy: " + err.message, "error"); }
     });
     const qbp = $(".qbp");

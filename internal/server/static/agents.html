@@ -608,10 +608,10 @@ loadReenroll();
 document.querySelectorAll("button.copy").forEach(btn => {
   btn.addEventListener("click", () => {
     const text = document.getElementById(btn.dataset.target).textContent;
-    navigator.clipboard.writeText(text).then(() => {
+    copyText(text).then(() => {
       const orig = btn.textContent; btn.textContent = "Copied!";
       setTimeout(() => { btn.textContent = orig; }, 1500);
-    });
+    }, copyFailed);
   });
 });
 

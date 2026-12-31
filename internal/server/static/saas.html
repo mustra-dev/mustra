@@ -543,7 +543,7 @@ function renderSetup() {
       <button class="tiny" data-copy="${i}">Copy</button><button class="tiny" data-dl="${i}" data-file="${escapeHtml(file)}">Download</button></div>
       <pre class="policy">${escapeHtml(text)}</pre>`).join("");
   pol.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(blocks[Number(b.dataset.copy)][1]); showToast("Copied", "ok"); } catch { showToast("Copy failed", "error"); }
+    try { await copyText(blocks[Number(b.dataset.copy)][1]); showToast("Copied", "ok"); } catch { showToast("Copy failed", "error"); }
   }));
   pol.querySelectorAll("[data-dl]").forEach(b => b.addEventListener("click", () => {
     const a = document.createElement("a");
