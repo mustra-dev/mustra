@@ -1,0 +1,68 @@
+package server
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/store"
+)
+
+// sensorOn saves a custom sensor and answers a function that records one
+// result of it, and what is on record afterwards.
+func sensorOn(t *testing.T, f *mcpFixture, output proto.SensorOutput, fields ...proto.SensorField) (record func(raw string, collected, arrived time.Time) *store.SensorRecord) {
+	t.Helper()
+	c, err := f.st.UpsertCustomSensor(f.ctx, store.CustomSensor{ID: idgen.New("csn-"), Name: idgen.New("results "), Commands: map[string]string{"linux": "true"},
+		Platforms: map[string]proto.SensorPlatform{"linux": {Language: "shell", Output: output}}, Fields: fields, Enabled: true, IntervalSeconds: 60, TimeoutSeconds: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.st.DeleteCustomSensor(f.ctx, c.ID) })
+	return func(raw string, collected, arrived time.Time) *store.SensorRecord {
+		t.Helper()
+		data, _ := json.Marshal(proto.CustomSensorResult{Raw: &raw, Revision: c.Revision("linux")})
+		if err := f.s.recordSnapshot(f.ctx, proto.SensorSnapshot{AgentID: f.agent, Sensor: proto.SensorKind(c.SensorKind()), Timestamp: collected, Data: data}, arrived); err != nil {
+			t.Errorf("the result was refused: %v", err)
+		}
+		good, err := f.st.LastCustomSuccess(f.ctx, f.agent, c.SensorKind())
+		if err != nil {
+			t.Fatal(err)
+		}
+		now, err := f.st.GetSensorData(f.ctx, f.agent, c.SensorKind())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if good == nil || now == nil || string(good.Data) != string(now.Data) {
+			t.Errorf("the last result and the last good one differ: %+v, %+v", now, good)
+			return &store.SensorRecord{}
+		}
+		return now
+	}
+}
+
+func rawOf(t *testing.T, r *store.SensorRecord) string {
+	t.Helper()
+	var res proto.CustomSensorResult
+	if err := json.Unmarshal(r.Data, &res); err != nil || res.Raw == nil {
+		return ""
+	}
+	return *res.Raw
+}
+
+// Results are kept in the order they arrive. By the endpoint's own clock, one
+// that ran ahead for a while kept its old result until that time came.
+func TestCustomSensorResultsAfterAClockThatRanAhead(t *testing.T) {
+	f := newMCPFixture(t)
+	record := sensorOn(t, f, proto.SensorOutput{})
+	now := time.Now().UTC()
+	record("ahead", now.AddDate(1, 0, 0), now)
+	if got := rawOf(t, record("set right", now.Add(time.Minute), now.Add(time.Minute))); got != "set right" {
+		t.Errorf("on record: %q", got)
+	}
+	// One that arrives again, late, does not come back.
+	if got := rawOf(t, record("ahead", now.AddDate(1, 0, 0), now)); got != "set right" {
+		t.Errorf("after an old one was delivered again: %q", got)
+	}
+}

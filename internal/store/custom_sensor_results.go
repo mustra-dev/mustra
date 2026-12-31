@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jackc/pgx/v5"
 	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/sensoroutput"
@@ -46,7 +48,9 @@ func NormalizeCustomResult(def CustomSensor, os string, result proto.CustomSenso
 
 // Persist latest attempt and last success atomically so redelivery cannot turn a
 // failed collection into a successful empty answer or overwrite newer evidence.
-func (s *Store) RecordCustomSensor(ctx context.Context, snap proto.SensorSnapshot) error {
+// Newer is what entered the stream later, as for every sensor: an endpoint's own
+// clock can be wrong.
+func (s *Store) RecordCustomSensor(ctx context.Context, snap proto.SensorSnapshot, streamAt time.Time) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -69,11 +73,12 @@ func (s *Store) RecordCustomSensor(ctx context.Context, snap proto.SensorSnapsho
 	}
 	result = NormalizeCustomResult(*def, os, result)
 	data, _ := json.Marshal(result)
-	if _, err = tx.Exec(ctx, `INSERT INTO agent_sensor_data(agent_id,sensor,collected_at,data) VALUES($1,$2,$3,$4) ON CONFLICT(agent_id,sensor) DO UPDATE SET collected_at=EXCLUDED.collected_at,data=EXCLUDED.data WHERE agent_sensor_data.collected_at<=EXCLUDED.collected_at`, snap.AgentID, snap.Sensor, snap.Timestamp, data); err != nil {
+	stored, err := recordSensorSnapshot(ctx, tx, snap.AgentID, string(snap.Sensor), snap.Timestamp, streamAt, data)
+	if err != nil {
 		return err
 	}
 	if result.Error == "" {
-		if _, err = tx.Exec(ctx, `INSERT INTO custom_sensor_success(agent_id,sensor,collected_at,data) VALUES($1,$2,$3,$4) ON CONFLICT(agent_id,sensor) DO UPDATE SET collected_at=EXCLUDED.collected_at,data=EXCLUDED.data WHERE custom_sensor_success.collected_at<=EXCLUDED.collected_at`, snap.AgentID, snap.Sensor, snap.Timestamp, data); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO custom_sensor_success(agent_id,sensor,collected_at,data) VALUES($1,$2,$3,$4) ON CONFLICT(agent_id,sensor) DO UPDATE SET collected_at=EXCLUDED.collected_at,data=EXCLUDED.data WHERE $5`, snap.AgentID, snap.Sensor, snap.Timestamp, data, stored); err != nil {
 			return err
 		}
 	}

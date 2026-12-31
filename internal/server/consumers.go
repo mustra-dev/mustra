@@ -183,7 +183,7 @@ func (s *Server) recordSnapshot(ctx context.Context, snap proto.SensorSnapshot, 
 		snap.Data = s.escrowRecoveryKeys(ctx, snap)
 	}
 	if strings.HasPrefix(string(snap.Sensor), "custom_") {
-		return s.store.RecordCustomSensor(ctx, snap)
+		return s.store.RecordCustomSensor(ctx, snap, streamAt)
 	}
 	stored, err := s.store.RecordSensorSnapshot(ctx, snap.AgentID, string(snap.Sensor), snap.Timestamp, streamAt, snap.Data)
 	if err != nil {
