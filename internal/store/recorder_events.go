@@ -47,10 +47,12 @@ func queueRecorderEvents(batch *pgx.Batch, events []RecorderEvent) {
 		if count <= 0 {
 			count = 1
 		}
-		fields, _ := json.Marshal(e.Fields)
-		if e.Fields == nil {
-			fields = []byte("{}")
+		makeStorable(&e.Kind, &e.Process, &e.Username, &e.Op, &e.Summary, &e.Source)
+		clean := make(map[string]string, len(e.Fields))
+		for k, v := range e.Fields {
+			clean[storableText(k)] = storableText(v)
 		}
+		fields, _ := json.Marshal(clean)
 		batch.Queue(`INSERT INTO recorder_events (agent_id, kind, at, count, pid, process, username, op, summary, fields, source, matched_signal)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
 			e.AgentID, e.Kind, e.At, count, e.PID, e.Process, e.Username, e.Op, e.Summary, fields, e.Source, e.MatchedSignal)
@@ -256,6 +258,7 @@ func (s *Store) RecordSignalFinding(ctx context.Context, f SignalFinding) (bool,
 }
 
 func recordSignalFinding(ctx context.Context, q queryer, f SignalFinding) (bool, error) {
+	makeStorable(&f.Kind, &f.Summary)
 	inserted, _, err := newRow(q.QueryRow(ctx, `INSERT INTO signal_findings (id, signal_id, agent_id, kind, summary, count)
 		SELECT $1, id, $3, $4, $5, $6 FROM signals WHERE id = $2
 		ON CONFLICT (signal_id, agent_id) DO UPDATE SET last_seen = now(), summary = EXCLUDED.summary, kind = EXCLUDED.kind,

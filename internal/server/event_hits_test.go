@@ -3,9 +3,12 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -82,7 +85,17 @@ func TestRedeliveredEventsCountOnce(t *testing.T) {
 	}
 	paths := []string{"/tmp/" + marker + "/a", "/tmp/" + marker + "/b"}
 	bad := batch(paths...)
-	bad.Events[1].Path += "\x00" // Postgres refuses it
+	bad.Events[1].Path += "-refused"
+	c, err := pgx.Connect(f.ctx, os.Getenv("MUSTRA_TEST_DEPLOY_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(f.ctx)
+	const refusal = "test_refusal"
+	if _, err := c.Exec(f.ctx, `ALTER TABLE file_events ADD CONSTRAINT `+refusal+` CHECK (path NOT LIKE '%-refused') NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Exec(f.ctx, `ALTER TABLE file_events DROP CONSTRAINT IF EXISTS `+refusal)
 	if err := f.s.handleFileEvents(f.ctx, "1@1", bad); err == nil {
 		t.Fatal("a batch that cannot be stored was accepted")
 	}

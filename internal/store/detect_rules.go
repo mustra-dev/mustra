@@ -211,6 +211,8 @@ func (s *Store) RecordRuleFinding(ctx context.Context, f RuleFinding) (bool, err
 }
 
 func recordRuleFinding(ctx context.Context, tx pgx.Tx, f RuleFinding) (bool, error) {
+	makeStorable(&f.MatchedValue, &f.Context)
+	f.MatchedValue = indexedText(f.MatchedValue)
 	detail, err := json.Marshal(f.Detail)
 	if err != nil || f.Detail == nil {
 		detail = []byte("{}")
