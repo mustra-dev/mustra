@@ -221,10 +221,35 @@ func parseSCAPolicy(data []byte) ([]proto.ComplianceCheck, error) {
 	if len(checks) == 0 {
 		return nil, fmt.Errorf("no checks found — is this a Wazuh SCA policy file?")
 	}
+	uniqueIDs(checks)
 	if err := vars.fill(checks); err != nil {
 		return nil, err
 	}
 	return checks, nil
+}
+
+// uniqueIDs gives a check its own ID when an earlier one has the same:
+// results are stored by it.
+func uniqueIDs(checks []proto.ComplianceCheck) {
+	taken := map[string]bool{}
+	for _, c := range checks {
+		taken[c.ID] = true
+	}
+	seen, last := map[string]bool{}, map[string]int{}
+	for i := range checks {
+		id := checks[i].ID
+		if !seen[id] {
+			seen[id] = true
+			continue
+		}
+		n := max(last[id], 1) + 1
+		for taken[id+"-"+strconv.Itoa(n)] {
+			n++
+		}
+		last[id] = n
+		checks[i].ID = id + "-" + strconv.Itoa(n)
+		taken[checks[i].ID] = true
+	}
 }
 
 // blockMark is what stands after a key whose value is the indented text below.

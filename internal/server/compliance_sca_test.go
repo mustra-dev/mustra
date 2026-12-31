@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // A fragment in the exact shape Wazuh publishes, including the details
@@ -314,5 +316,51 @@ func TestSCATextBelowItsKey(t *testing.T) {
 	}
 	if c := checks[1]; c.Title != "Next" || c.Remediation != "one\ntwo\n\nthree" || len(c.Rules) != 1 {
 		t.Errorf("second check: %q", c)
+	}
+}
+
+// Results are stored by check ID. A policy put together from two files can
+// have one twice, and then no result of any scan with it could be stored.
+func TestSCARepeatedIDs(t *testing.T) {
+	checks, err := parseSCAPolicy([]byte(`checks:
+  - id: 1
+    title: "One"
+    rules: 
+      - 'f:/a'
+  - id: 1-2
+    title: "Taken"
+    rules:
+      - 'f:/b'
+  - id: 1
+    title: "Another"
+    rules:
+      - 'f:/c'
+  - rules:
+      - 'f:/d'
+  - rules:
+      - 'f:/e'
+`))
+	if err != nil || len(checks) != 5 {
+		t.Fatalf("%d checks, %v", len(checks), err)
+	}
+	seen := map[string]bool{}
+	for _, c := range checks {
+		if seen[c.ID] {
+			t.Errorf("%q is there twice", c.ID)
+		}
+		seen[c.ID] = true
+	}
+	if checks[0].ID != "1" || checks[1].ID != "1-2" {
+		t.Errorf("the first check of an ID was renamed: %q, %q", checks[0].ID, checks[1].ID)
+	}
+
+	f, policy, checksOf := complianceFixture(t)
+	p := policy("Twice " + f.host)
+	var rows []store.ComplianceResult
+	for _, c := range checks {
+		rows = append(rows, store.ComplianceResult{AgentID: f.agent, PolicyID: p.ID, CheckID: c.ID, Title: c.Title, State: "pass"})
+	}
+	if err := f.st.ReplaceComplianceResults(f.ctx, f.agent, p.ID, rows); err != nil || checksOf(p.ID) != 5 {
+		t.Errorf("%d results stored, %v", checksOf(p.ID), err)
 	}
 }
