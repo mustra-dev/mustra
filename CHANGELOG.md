@@ -4,6 +4,34 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.47.0 — 2026-12-31
+
+Server 1.47.0 and agents 1.37.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- **Backups to keep** counts nightly and manual backups separately: 7 keeps up to 7 of each, so the folder can take twice
+  the space.
+- An assistant that names several endpoints or groups at once gets their IDs back and has to choose.
+- Updating a computer group through the API keeps what the request leaves out. Send an empty value to clear it.
+
+### Changed
+- **Controls in Notify, Engage, Playbooks and Hunt show only to people who may use them.**
+- **Deleting a group says what was turned off with it,** and shows why a deletion was refused.
+- **A one-time software schedule that reaches no endpoint sends a notification.**
+
+### Fixed
+- **A group that SCIM creates under an existing name gets its members and external ID.** Members that cannot be stored are
+  now an error instead of being dropped.
+- **"Install now" for macOS updates through Fleet is no longer marked as failed after a minute,** an older run no longer
+  removes a newer declaration, and a timeout sends a notification.
+- **Manual backups no longer push out the nightly ones.**
+- **The Entra settings are stored whole or not at all,** and a refused save keeps what was typed.
+- **The group editor keeps members it cannot list,** and refuses a rule without a value.
+- **Renaming a computer group through the API no longer empties it.**
+- **Copy buttons work when the console is opened without HTTPS.**
+- **Forms that should be hidden stay hidden, and lists keep the choice when they are redrawn.**
+- **A refused question to the assistant no longer blocks the conversation.**
+
 ## 1.46.0 — 2026-12-31
 
 Server 1.46.0 and agents 1.36.0. Update the server first; older agents keep working. No new tables or columns.
