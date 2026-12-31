@@ -61,7 +61,9 @@ func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ServiceProviderConfig", s.handleServiceProviderConfig)
 	mux.HandleFunc("GET /ResourceTypes", s.handleResourceTypes)
+	mux.HandleFunc("GET /ResourceTypes/{id}", s.handleResourceTypes)
 	mux.HandleFunc("GET /Schemas", s.handleSchemas)
+	mux.HandleFunc("GET /Schemas/{id}", s.handleSchemas)
 
 	mux.HandleFunc("GET /Users", s.handleListUsers)
 	mux.HandleFunc("POST /Users", s.handleCreateUser)
@@ -112,22 +114,6 @@ func (s *Server) handleServiceProviderConfig(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-func (s *Server) handleResourceTypes(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, []map[string]any{
-		{"id": "User", "name": "User", "endpoint": "/Users", "schema": schemaUser},
-		{"id": "Group", "name": "Group", "endpoint": "/Groups", "schema": schemaGroup},
-	})
-}
-
-func (s *Server) handleSchemas(w http.ResponseWriter, r *http.Request) {
-	// A minimal stub — enough for clients that fetch this only to satisfy a
-	// discovery step, not to drive their own schema-aware UI against us.
-	writeJSON(w, http.StatusOK, []map[string]any{
-		{"id": schemaUser, "name": "User"},
-		{"id": schemaGroup, "name": "Group"},
-	})
-}
-
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/scim+json")
 	w.WriteHeader(status)
@@ -159,6 +145,8 @@ func httpStatusText(status int) string {
 		return "400"
 	case http.StatusUnauthorized:
 		return "401"
+	case http.StatusForbidden:
+		return "403"
 	case http.StatusNotFound:
 		return "404"
 	case http.StatusConflict:

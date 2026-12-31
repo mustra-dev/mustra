@@ -33,3 +33,15 @@ func parseEqFilter(filter string, known ...string) (attr, value string, ok bool)
 	}
 	return "", "", false
 }
+
+var memberFilterRE = regexp.MustCompile(`(?i)^\s*id\s+eq\s+("(?:[^"\\]|\\.)*")\s+and\s+members(?:\.value)?\s+eq\s+("(?:[^"\\]|\\.)*")\s*$`)
+
+// parseMemberFilter recognizes how Entra ID asks whether somebody is in a
+// group: `id eq "<group>" and members eq "<user>"`.
+func parseMemberFilter(filter string) (group, member string, ok bool) {
+	m := memberFilterRE.FindStringSubmatch(filter)
+	if m == nil || json.Unmarshal([]byte(m[1]), &group) != nil || json.Unmarshal([]byte(m[2]), &member) != nil {
+		return "", "", false
+	}
+	return group, member, true
+}

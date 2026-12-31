@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
@@ -12,9 +13,14 @@ import (
 )
 
 func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
-	attr, value, ok := parseEqFilter(r.URL.Query().Get("filter"), "displayName", "externalId")
+	filter := r.URL.Query().Get("filter")
+	if group, member, ok := parseMemberFilter(filter); ok {
+		s.listGroupIfMember(w, r, group, member)
+		return
+	}
+	attr, value, ok := parseEqFilter(filter, "displayName", "externalId")
 	if !ok {
-		writeError(w, http.StatusBadRequest, `unsupported filter: use displayName eq "..." or externalId eq "..."`)
+		writeError(w, http.StatusBadRequest, `unsupported filter: use displayName eq "...", externalId eq "..." or id eq "..." and members eq "..."`)
 		return
 	}
 	startIndex, count := paginationParams(r)
@@ -32,6 +38,23 @@ func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, listResponse{
 		Schemas: []string{schemaListResponse}, TotalResults: total, StartIndex: startIndex, ItemsPerPage: len(resources), Resources: resources,
 	})
+}
+
+// listGroupIfMember answers with the group when the user is in it, and with an
+// empty list otherwise. The members are left out: the question was about one.
+func (s *Server) listGroupIfMember(w http.ResponseWriter, r *http.Request, groupID, userID string) {
+	g, err := s.scimGroup(r.Context(), groupID)
+	if err != nil {
+		s.logger.Error("scim get group failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	found := []any{}
+	if g != nil && slices.Contains(g.MemberIDs, userID) {
+		g.MemberIDs = nil
+		found = append(found, groupToResource(*g))
+	}
+	writeJSON(w, http.StatusOK, listOf(found))
 }
 
 func groupToResource(g store.Group) groupResource {
