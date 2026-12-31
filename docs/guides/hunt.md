@@ -541,5 +541,6 @@ A tool an endpoint does not have is listed as left out; it does not fail the bun
 - Tick **With thread registers** to get a backtrace of every thread from a Linux dump in a debugger (`gdb /path/to/program file.core`). The process is stopped while the registers and the stacks in use are read, usually for a few milliseconds and at most about two seconds, and the dump says for how long. A program that does not expect to be interrupted can misbehave, so leave it off for one that must not be disturbed. Needs agent 1.13.0; the dump of an older agent says that it has none.
 - Reading another process's memory needs the agent to run as root and a ptrace policy that allows it.
 - On Windows, protected processes (for example LSASS with RunAsPPL) cannot be opened, and Microsoft Defender's rule that blocks credential stealing from LSASS stops a dump of LSASS.
+- The endpoint keeps 256 MB free on the disk of the agent's data (agent 1.35.0). A collection that would leave less fails and says so, and nothing of it is kept there.
 - A collection that makes no progress for 6 hours is marked failed as **no response**.
 - One collection runs at a time on each endpoint; others wait their turn.

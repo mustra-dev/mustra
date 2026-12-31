@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -121,6 +122,68 @@ func FuzzRevealUTF8(f *testing.F) {
 	f.Add([]byte("\xff\xfea\x00"))
 	f.Add([]byte("\xfe\xff\xd8\x00"))
 	f.Fuzz(func(t *testing.T, data []byte) { revealUTF8(data) })
+}
+
+func TestEvidenceLeavesRoomOnTheDisk(t *testing.T) {
+	was := revealDiskFree
+	defer func() { revealDiskFree = was }()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "in")
+	big := filepath.Join(src, "big")
+	put1450(t, big, "")
+	if err := os.Truncate(big, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	job := proto.EvidenceJob{ID: "ev-12345678", Kind: proto.EvidenceFiles, Paths: []string{big}, MaxBytes: 1 << 30}
+	a := &Agent{}
+	a.cfg.DataDir = filepath.Join(dir, "agent", "data.db")
+	if err := os.MkdirAll(a.evidenceDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	collect := func(job proto.EvidenceJob) error {
+		err := a.collectEvidence(context.Background(), &evidenceState{Job: job})
+		if _, artifact := a.evidencePaths(job.ID); err != nil {
+			for _, p := range []string{artifact, artifact + ".part"} {
+				if _, err := os.Lstat(p); err == nil {
+					t.Errorf("%s was left behind", p)
+				}
+			}
+		}
+		return err
+	}
+	refused := func(what string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "not enough room") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	revealDiskFree = func(string) (uint64, error) { return revealDiskSpare + 1<<10, nil }
+	refused("one file", collect(job))
+	revealDiskFree = func(string) (uint64, error) { return revealDiskSpare - 1, nil }
+	for _, kind := range []string{proto.EvidenceTriage, proto.EvidenceDirectory} {
+		j := job
+		j.Kind, j.Paths = kind, []string{src}
+		refused(kind, collect(j))
+	}
+	// Room at the start, and none after some of it was written.
+	looks := 0
+	revealDiskFree = func(string) (uint64, error) {
+		if looks++; looks > 3 {
+			return 0, nil
+		}
+		return 1 << 40, nil
+	}
+	w := &evidenceWriter{to: io.Discard, dst: big}
+	var err error
+	for n := 0; n < 100 && err == nil; n++ {
+		_, err = w.Write(make([]byte, 1<<20))
+	}
+	refused("a growing archive", err)
+
+	revealDiskFree = func(string) (uint64, error) { return 0, os.ErrInvalid }
+	if err := collect(job); err != nil {
+		t.Errorf("an unknown amount of room refused it: %v", err)
+	}
 }
 
 func TestYaraLooksIntoANamedFolderThatIsALink(t *testing.T) {

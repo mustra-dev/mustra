@@ -210,6 +210,9 @@ func dumpProcessMemory(ctx context.Context, job proto.EvidenceJob, dst string, m
 		return "", fmt.Errorf("pid %d has %d bytes of memory to dump, more than the %d-byte cap; raise the cap to collect it",
 			pid, dataOff+total, maxBytes)
 	}
+	if err := evidenceRoom(dst, int64(dataOff+total)); err != nil {
+		return "", err
+	}
 
 	mem, err := os.Open(fmt.Sprintf("/proc/%d/mem", pid))
 	if err != nil {
