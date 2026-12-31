@@ -172,9 +172,7 @@ func (s *Server) handleUpsertEUN(w http.ResponseWriter, r *http.Request) {
 	if body.CountdownMinutes <= 0 {
 		body.CountdownMinutes = 15
 	}
-	if body.GentleMinutes <= 0 {
-		body.GentleMinutes = 60
-	}
+	body.GentleMinutes = max(body.GentleMinutes, 0)
 	cleaned := make([]int, 0, len(body.PostponeMinutes))
 	for _, m := range body.PostponeMinutes {
 		if m > 0 {
