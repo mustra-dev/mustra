@@ -23,6 +23,9 @@ What behaves differently afterwards:
 - **A user can no longer become root through a deployment that runs as the logged-in user.** The agent gives that user
   the deployment's folder, and a file placed there could make it hand over a file of root's as well. Mainly macOS and
   FreeBSD; Linux refuses the simplest way by default. Needs agent 1.39.0, so update the agents.
+- **The database password is no longer on the command line of `pg_dump` and `psql`.** While a backup or restore ran, every
+  account on the server's host could read it. If other people have accounts there, or command lines are recorded, change
+  the password after the update.
 - **On macOS, the agent uses its download cache only when the folder is its own.** Any account could prepare it, and so
   choose where the agent deleted and wrote files. Needs agent 1.39.0.
 - **A stored secret stays with the server it was saved for.** Changing the address of remote_write, Fleet, a Splunk, Loki
