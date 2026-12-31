@@ -151,6 +151,11 @@ func (s *Server) applyRevealRuleSet(ctx context.Context, set store.RevealRuleSet
 		}
 		rule.GroupIDs = append([]string{}, set.GroupIDs...)
 		rule.Enabled = set.Enabled
+		if rule.Enabled {
+			if rule.CreatedBy, err = s.revealRuleAuthor(ctx, rule.CreatedBy); err != nil {
+				return n, err
+			}
+		}
 		if err := s.store.UpsertRevealRule(ctx, *rule); err != nil {
 			return n, err
 		}

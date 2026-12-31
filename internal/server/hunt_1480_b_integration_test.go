@@ -1,0 +1,77 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/server/auth"
+	"github.com/mustra-dev/mustra/internal/store"
+)
+
+func hasAudit(t *testing.T, s *Server, action, target string) bool {
+	t.Helper()
+	events, err := s.store.ListAuditEvents(context.Background(), action, "", "", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.ContainsFunc(events, func(e store.AuditEvent) bool { return e.Action == action && e.Target == target })
+}
+
+// A rule paused because its author left runs again once somebody with an
+// account saves it, as the audit log says; while its author is there, the
+// rule stays theirs.
+func TestRevealRuleSavedAgainAfterItsAuthorLeft(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	s, ctx := f.server(), context.Background()
+	gone, err := f.st.CreateLocalUser(ctx, idgen.New("usr-"), idgen.New("left-"), "", "left")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.st.DeleteUser(context.Background(), gone.ID) })
+	save := func(u *store.User, id string) store.RevealRule {
+		t.Helper()
+		rec := ask(s.handleSaveRevealRule, u, "POST", "/api/reveal/rules", `{"id":"`+id+`","name":"cards","enabled":true,"group_ids":["cgrp-nobody"],
+			"roots":{"linux":["/srv"]},"pattern_ids":["credit_card"],"interval_hours":24,"min_matches":1}`)
+		var out store.RevealRule
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("save: %d %s", rec.Code, rec.Body)
+		}
+		return out
+	}
+	rule := save(gone, "")
+	t.Cleanup(func() { _ = f.st.DeleteRevealRule(context.Background(), rule.ID) })
+	if got := save(f.author, rule.ID); got.CreatedBy != gone.Username {
+		t.Errorf("saved by somebody else while its author is active: runs as %q, want %q", got.CreatedBy, gone.Username)
+	}
+	// An account that could not be read is not one that is gone.
+	withoutTable(t, "users", func() {
+		if _, _, err := s.dispatchRevealRule(ctx, rule, nil, false, false); err == nil || errors.Is(err, errRevealAuthorGone) {
+			t.Errorf("its author could not be read: %v, which pauses the rule for good", err)
+		}
+	})
+	set := store.RevealRuleSet{ID: idgen.New("rvs-"), Name: "set", RuleIDs: []string{rule.ID}, Enabled: true}
+
+	f.exec(`UPDATE users SET active = false WHERE id = $1`, gone.ID)
+	if _, _, err := s.dispatchRevealRule(ctx, rule, nil, false, false); !errors.Is(err, errRevealAuthorGone) {
+		t.Fatalf("a rule whose author left: %v", err)
+	}
+	// Turned on through a rule set, it is adopted as well.
+	if _, err := s.applyRevealRuleSet(auth.WithUser(ctx, f.author), set); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.st.GetRevealRule(ctx, rule.ID); got.CreatedBy != f.author.Username {
+		t.Errorf("turned on through a rule set: runs as %q, want %q", got.CreatedBy, f.author.Username)
+	}
+	f.exec(`UPDATE reveal_rules SET created_by = $2 WHERE id = $1`, rule.ID, gone.Username)
+	got := save(f.author, rule.ID)
+	if got.CreatedBy != f.author.Username {
+		t.Errorf("saved after its author left: runs as %q, want %q", got.CreatedBy, f.author.Username)
+	}
+	if _, _, err := s.dispatchRevealRule(ctx, got, nil, false, false); err != nil {
+		t.Errorf("saved again under an active account: %v", err)
+	}
+}
