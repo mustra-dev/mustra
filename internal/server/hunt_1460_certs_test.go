@@ -118,3 +118,33 @@ func TestAnOlderStoreCertificateReplacesNothing(t *testing.T) {
 		t.Errorf("current is %v, want the newer %s", got, newer)
 	}
 }
+
+// A certificate kept in /etc/ssl/certs and served to clients was filed with
+// the roots the system trusts: not counted, and its expiry never announced.
+func TestAServedCertificateIsNotTheTrustStore(t *testing.T) {
+	const day = 24 * time.Hour
+	f := newSoftwareRolloutFixture(t)
+	s := f.server()
+	served, root := idgen.New("aa"), idgen.New("bb")
+	file := testCertInfo("/etc/ssl/certs/web.pem", served, -10*day, 5*day)
+	file.TrustStore = true
+	bundled := testCertInfo("/etc/ssl/certs/root.pem", root, -10*day, 5*day)
+	bundled.TrustStore = true
+	f.reportCerts(file, testCertInfo("tls://127.0.0.1:443", served, -10*day, 5*day), bundled)
+	rows, err := s.certificateRows(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, c := range rows {
+		if c.Fingerprint == served || c.Fingerprint == root {
+			seen++
+			if c.TrustStore != (c.Fingerprint == root) {
+				t.Errorf("%v: trust store %v", c.Locations, c.TrustStore)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Errorf("%d of 2 certificates listed", seen)
+	}
+}
