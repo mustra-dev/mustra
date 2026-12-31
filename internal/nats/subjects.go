@@ -20,18 +20,34 @@ import (
 // SubjectRegister is where agents send RegisterRequest via request/reply.
 const SubjectRegister = "beacon.register"
 
+// maxSubject is far more than any subject here needs, and well below the 4096
+// bytes the broker reads of a command line, which holds the subject twice when
+// a reply is asked for.
+const maxSubject = 1024
+
+// bounded is subject, or "" when it is too long: publishing on "" is refused by
+// the client, while the broker answers a line that is too long by closing the
+// connection for good, and with it everything else the server does. IDs and
+// site names reach these builders from requests.
+func bounded(subject string) string {
+	if len(subject) > maxSubject {
+		return ""
+	}
+	return subject
+}
+
 // QAll returns the subject every agent subscribes to.
 func QAll() string { return "beacon.q.all" }
 
 // QOS returns the subject for agents running a given OS (runtime.GOOS value,
 // e.g. "windows", "linux", "darwin").
-func QOS(os string) string { return fmt.Sprintf("beacon.q.os.%s", os) }
+func QOS(os string) string { return bounded(fmt.Sprintf("beacon.q.os.%s", os)) }
 
 // QSite returns the subject for agents at a given site.
-func QSite(site string) string { return fmt.Sprintf("beacon.q.site.%s", site) }
+func QSite(site string) string { return bounded(fmt.Sprintf("beacon.q.site.%s", site)) }
 
 // QAgent returns the subject for a single agent by ID.
-func QAgent(agentID string) string { return fmt.Sprintf("beacon.q.agent.%s", agentID) }
+func QAgent(agentID string) string { return bounded(fmt.Sprintf("beacon.q.agent.%s", agentID)) }
 
 // Register returns the legacy registration request/reply subject. It
 // carries no identity — anyone allowed to publish on it can claim any
@@ -42,7 +58,7 @@ func Register() string { return SubjectRegister }
 // RegisterAgent is the per-agent registration subject. The broker grants
 // publish on it only to the connection authenticated as agentID, which is
 // what binds a registration to the identity that sent it.
-func RegisterAgent(agentID string) string { return SubjectRegister + "." + agentID }
+func RegisterAgent(agentID string) string { return bounded(SubjectRegister + "." + agentID) }
 
 // RegisterAgentWildcard is the server's subscription for RegisterAgent.
 func RegisterAgentWildcard() string { return SubjectRegister + ".*" }
@@ -87,12 +103,12 @@ func AgentIDFromSubject(subject string) (string, bool) {
 
 // AgentHeartbeat returns the subject an agent publishes heartbeats to.
 func AgentHeartbeat(agentID string) string {
-	return fmt.Sprintf("beacon.agent.%s.heartbeat", agentID)
+	return bounded(fmt.Sprintf("beacon.agent.%s.heartbeat", agentID))
 }
 
 // AgentFacts returns the subject an agent publishes fact snapshots to.
 func AgentFacts(agentID string) string {
-	return fmt.Sprintf("beacon.agent.%s.facts", agentID)
+	return bounded(fmt.Sprintf("beacon.agent.%s.facts", agentID))
 }
 
 // AgentWildcard returns the subject filter matching every per-agent subject
@@ -111,7 +127,7 @@ func AgentFactsWildcard() string { return "beacon.agent.*.facts" }
 // AgentSensor returns the subject an agent publishes a periodic sensor
 // snapshot to (see proto.SensorKind).
 func AgentSensor(agentID string, sensor string) string {
-	return fmt.Sprintf("beacon.agent.%s.sensor.%s", agentID, sensor)
+	return bounded(fmt.Sprintf("beacon.agent.%s.sensor.%s", agentID, sensor))
 }
 
 // AgentSensorWildcard matches every agent's every sensor subject. Used by
@@ -121,25 +137,29 @@ func AgentSensorWildcard() string { return "beacon.agent.*.sensor.*" }
 // Cmd returns the targeted-command request/reply subject for a single
 // agent — operational control (e.g. adjusting a sensor's publish interval)
 // as opposed to a fleet-wide query.
-func Cmd(agentID string) string { return fmt.Sprintf("beacon.cmd.%s", agentID) }
+func Cmd(agentID string) string { return bounded(fmt.Sprintf("beacon.cmd.%s", agentID)) }
 
 // PatchListQuery returns the subject an agent uses to ask the server which
 // patch-list repo scoping (if any) applies to it — request/reply in the
 // opposite direction of Cmd: the agent is the requester here, since this is
 // driven by the agent's own periodic sensor timer, not a server-initiated
 // action.
-func PatchListQuery(agentID string) string { return fmt.Sprintf("beacon.patchlist.%s", agentID) }
+func PatchListQuery(agentID string) string {
+	return bounded(fmt.Sprintf("beacon.patchlist.%s", agentID))
+}
 
 // SelfService returns the subject an agent uses to ask the server about
 // its own catalog and history, and to request an install. Agent-initiated,
 // like PatchListQuery.
-func SelfService(agentID string) string { return fmt.Sprintf("beacon.selfservice.%s", agentID) }
+func SelfService(agentID string) string {
+	return bounded(fmt.Sprintf("beacon.selfservice.%s", agentID))
+}
 
 // Shell is the per-agent subject for an interactive command session. One
 // subject per agent, with the session ID inside the message rather than in
 // the subject, so an agent needs exactly one subscription no matter how
 // many sessions it serves.
-func Shell(agentID string) string { return "beacon.shell." + agentID }
+func Shell(agentID string) string { return bounded("beacon.shell." + agentID) }
 
 // ShellWildcard subscribes the server to every agent's shell subject.
 func ShellWildcard() string { return "beacon.shell.*" }
@@ -156,14 +176,14 @@ func PatchListQueryWildcard() string { return "beacon.patchlist.*" }
 // keyed by query only, so the server cannot tell from the subject who sent
 // it. Agents holding the old shared credential still use it; an agent with
 // its own credential uses ResultFrom instead.
-func Result(queryID string) string { return fmt.Sprintf("beacon.r.%s", queryID) }
+func Result(queryID string) string { return bounded(fmt.Sprintf("beacon.r.%s", queryID)) }
 
 // ResultFrom is the per-agent result subject: the answering agent's ID is
 // the last token, and the broker only lets that agent publish there (see
 // AgentPermissions), so the server attributes the result from the subject
 // rather than from the agent_id field the sender wrote itself.
 func ResultFrom(queryID, agentID string) string {
-	return fmt.Sprintf("beacon.r.%s.%s", queryID, agentID)
+	return bounded(fmt.Sprintf("beacon.r.%s.%s", queryID, agentID))
 }
 
 // ResultWildcard matches every query's result subject, both the legacy
@@ -193,7 +213,7 @@ func ResultAgentFromSubject(subject string) (string, bool) {
 // existing agent stream (AgentWildcard) captures it and a result survives
 // the server being restarted mid-patch.
 func AgentActionResult(agentID string) string {
-	return fmt.Sprintf("beacon.agent.%s.actionresult", agentID)
+	return bounded(fmt.Sprintf("beacon.agent.%s.actionresult", agentID))
 }
 
 // AgentActionResultWildcard matches every agent's action-result subject.
@@ -205,7 +225,7 @@ func AgentActionResultWildcard() string { return "beacon.agent.*.actionresult" }
 // collection is driven by the agent's own timer, so the agent asks rather
 // than the server pushing.
 func CustomSensors(agentID string) string {
-	return fmt.Sprintf("beacon.customsensors.%s", agentID)
+	return bounded(fmt.Sprintf("beacon.customsensors.%s", agentID))
 }
 
 // CustomSensorsWildcard matches every agent's custom-sensor query subject.
@@ -217,7 +237,7 @@ func CustomSensorsWildcard() string { return "beacon.customsensors.*" }
 // which is what makes an interrupted upload resumable. Request/reply rather
 // than the JetStream stream: evidence can be gigabytes, and the stream is
 // sized for reports, not files.
-func Evidence(agentID string) string { return "beacon.evidence." + agentID }
+func Evidence(agentID string) string { return bounded("beacon.evidence." + agentID) }
 
 // EvidenceWildcard matches every agent's evidence upload subject.
 func EvidenceWildcard() string { return "beacon.evidence.*" }
@@ -228,7 +248,7 @@ func EvidenceWildcard() string { return "beacon.evidence.*" }
 // snapshots: a security event that evaporates on a reconnect is the one
 // you most needed to keep.
 func AgentFileEvents(agentID string) string {
-	return fmt.Sprintf("beacon.agent.%s.fileevents", agentID)
+	return bounded(fmt.Sprintf("beacon.agent.%s.fileevents", agentID))
 }
 
 // AgentFileEventsWildcard is the server-side subscription.
@@ -237,7 +257,7 @@ func AgentFileEventsWildcard() string { return "beacon.agent.*.fileevents" }
 // AgentProcessEvents carries process starts as they happen — the other
 // half of real-time detection, alongside file events.
 func AgentProcessEvents(agentID string) string {
-	return fmt.Sprintf("beacon.agent.%s.procevents", agentID)
+	return bounded(fmt.Sprintf("beacon.agent.%s.procevents", agentID))
 }
 
 // AgentProcessEventsWildcard is the server-side subscription.
@@ -246,7 +266,7 @@ func AgentProcessEventsWildcard() string { return "beacon.agent.*.procevents" }
 // AgentRecorderEvents carries registry, network, DNS and logon events as
 // they happen; the third real-time feed beside file and process events.
 func AgentRecorderEvents(agentID string) string {
-	return fmt.Sprintf("beacon.agent.%s.recevents", agentID)
+	return bounded(fmt.Sprintf("beacon.agent.%s.recevents", agentID))
 }
 
 // AgentRecorderEventsWildcard is the server-side subscription.
@@ -256,7 +276,7 @@ func AgentRecorderEventsWildcard() string { return "beacon.agent.*.recevents" }
 // outside beacon.agent.*: the agent stream would keep every batch, and a
 // metrics batch is worthless fifteen seconds later.
 func TelemetryMetrics(agentID string) string {
-	return fmt.Sprintf("beacon.telemetry.%s.metrics", agentID)
+	return bounded(fmt.Sprintf("beacon.telemetry.%s.metrics", agentID))
 }
 
 // TelemetryMetricsWildcard matches every agent's metrics subject; the

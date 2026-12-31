@@ -4,7 +4,22 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## Unreleased
+## 1.43.0 — 2026-12-31
+
+Server 1.43.0 and agents 1.33.0. Update the server first; older agents keep working. The table `agent_watch_baseline`
+gets one column, which the server adds when it starts.
+
+What behaves differently afterwards:
+- A finding that you acknowledged alerts again when it fires again.
+- A webhook whose address answers with a 301 or 302 redirect shows as failed. Enter the address it leads to.
+- Software seats can go down, as retired endpoints no longer take one.
+- The first integrity list of an endpoint that had a full one is a new baseline: changes made between the two lists are
+  not reported.
+
+### Security
+- **A request with a very long endpoint ID cannot cut the server off from its endpoints.** Any signed-in account could
+  send one to `POST /api/query`; the message broker then closed the server's connection until the server was restarted.
+  Update the server.
 
 ### Changed
 - **An acknowledged signal, Sigma or YARA finding that fires again alerts again.** It opened again, but nobody was told.

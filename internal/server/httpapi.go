@@ -1324,7 +1324,10 @@ func (s *Server) handleStartQuery(w http.ResponseWriter, r *http.Request) {
 		expected      int
 	)
 	if req.AgentID != "" {
-		targetSubject = bnats.QAgent(req.AgentID)
+		if targetSubject = bnats.QAgent(req.AgentID); targetSubject == "" {
+			http.Error(w, "no such endpoint", http.StatusBadRequest)
+			return
+		}
 		expected = 1
 	} else {
 		targetSubject = bnats.QAll()
