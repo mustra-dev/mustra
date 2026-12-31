@@ -102,6 +102,7 @@ func (s *Server) handleTestCustomSensor(w http.ResponseWriter, r *http.Request) 
 	if timeout > 60 {
 		timeout = 60
 	}
+	wait := timeout + 5
 	// With its inputs' defaults, as periodic collection runs it.
 	if len(c.Parameters) > 0 && caps[body.AgentID] < 3 {
 		http.Error(w, "endpoint needs an agent upgrade: its agent does not support sensor inputs", 409)
@@ -128,15 +129,16 @@ func (s *Server) handleTestCustomSensor(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		def.Command = ""
+		wait += 30 // the download of a program is not part of its time
 	}
-	payload, _ := json.Marshal(proto.AgentCommand{Cmd: "test_custom_sensor", CustomSensor: &def, WaitSeconds: timeout + 5})
+	payload, _ := json.Marshal(proto.AgentCommand{Cmd: "test_custom_sensor", CustomSensor: &def, WaitSeconds: wait})
 	// Preview executes operator code, so attribute it before dispatch just like other direct actions.
 	detail, _ := json.Marshal(map[string]any{"name": c.Name, "language": p.Language, "revision": c.Revision(target.OS), "namespace": p.Namespace})
 	if err := s.store.RecordAuditEvent(r.Context(), store.AuditEvent{Action: "sensors.custom.test", Actor: auth.CurrentUser(r.Context()).Username, Target: body.AgentID, AgentID: body.AgentID, Severity: "notice", Outcome: "started", Detail: string(detail)}); err != nil {
 		http.Error(w, "cannot record endpoint test audit", 500)
 		return
 	}
-	data, err := s.commandAgent(r.Context(), body.AgentID, payload, time.Duration(timeout+5)*time.Second)
+	data, err := s.commandAgent(r.Context(), body.AgentID, payload, time.Duration(wait)*time.Second)
 	if err != nil {
 		http.Error(w, "The endpoint did not respond: "+noReplyReason(err), 502)
 		return

@@ -75,8 +75,6 @@ func executeCustomSensorAs(ctx context.Context, def proto.CustomSensorDef, ident
 	if timeout > 600 {
 		timeout = 600
 	}
-	cctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
-	defer cancel()
 	dir, err := execTempDir("mustra-sensor-")
 	if err != nil {
 		res.Error = err.Error()
@@ -87,16 +85,22 @@ func executeCustomSensorAs(ctx context.Context, def proto.CustomSensorDef, ident
 	var cmd *exec.Cmd
 	script := def.Command
 	filename := "sensor.sh"
-	switch lang {
-	case "go":
+	if lang == "go" {
 		filename = "sensor.bin"
 		if runtime.GOOS == "windows" {
 			filename = "sensor.exe"
 		}
-		if err := stageGoSensor(cctx, def.Artifact, filepath.Join(dir, filename)); err != nil {
-			res.Error = err.Error()
+		// Before the sensor's own time starts: how long its first download
+		// takes says nothing about how long it runs. It has a limit of its own.
+		if err := stageGoSensor(ctx, def.Artifact, filepath.Join(dir, filename)); err != nil {
+			res.Error = "download the sensor: " + err.Error()
 			return res
 		}
+	}
+	cctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	defer cancel()
+	switch lang {
+	case "go":
 		cmd = exec.CommandContext(cctx, filepath.Join(dir, filename))
 	case "shell":
 		if runtime.GOOS == "windows" {
