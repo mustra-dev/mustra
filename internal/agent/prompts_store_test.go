@@ -91,7 +91,7 @@ func TestPromptsThatNoLongerApplyAreDropped(t *testing.T) {
 			if shown := b.notificationForWindow() != nil; shown != tc.shown {
 				t.Errorf("shown = %v, want %v", shown, tc.shown)
 			}
-			if open := len(b.openPromptActions(restarted)) == 1; open != (tc.shown || tc.restarted) {
+			if open := len(b.openPromptActions(restarted)) == 1; open != (tc.shown || tc.restarted || tc.msg.Deadline != nil) { // an expired one is still to be reported
 				t.Errorf("open = %v", open)
 			}
 		})

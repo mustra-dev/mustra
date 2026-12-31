@@ -1277,6 +1277,10 @@ type EUNButton struct {
 	Primary bool `json:"primary,omitempty"`
 }
 
+// PromptExpired is the status of an AgentActionResult for a message or a survey
+// that can no longer be answered: its deadline passed or a newer one replaced it.
+const PromptExpired = "expired"
+
 type EndUserNotification struct {
 	ID    string `json:"id"`
 	Kind  string `json:"kind"` // "notice" | "restart"
@@ -1291,7 +1295,8 @@ type EndUserNotification struct {
 	// Deadline is when the message stops being worth showing at all.
 	Deadline *time.Time `json:"deadline,omitempty"`
 
-	// Restart only.
+	// Restart only. Nothing acts on CountdownMinutes and GentleMinutes, and
+	// nothing did before: they are kept for peers that send or read them.
 	AllowPostpone    bool  `json:"allow_postpone,omitempty"`
 	CountdownMinutes int   `json:"countdown_minutes,omitempty"`
 	GentleMinutes    int   `json:"gentle_minutes,omitempty"`

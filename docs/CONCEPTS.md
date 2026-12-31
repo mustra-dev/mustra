@@ -1942,10 +1942,13 @@ two kinds:
 |---|---|---|
 | Purpose | Tells them something | Asks them to reboot |
 | Buttons | Acknowledge | Restart now, plus postponements |
-| Extras | — | Countdown, gentle warning, deadline |
+| Extras | Deadline | Deadline |
 
 Postponement options are a **fixed list**, not a free-text box — "remind me
-later" with no bound is how a machine goes unpatched for a month.
+later" with no bound is how a machine goes unpatched for a month. A postponed
+message is shown again when its time is up. Nothing restarts by itself: the
+restart happens when the person chooses it. A message that is not answered by
+its deadline, or that a newer one replaces, ends as **expired**.
 
 They are delivered two ways, and the two are not redundant. The **Self
 Service window is reliable**: it is already a local web UI the agent serves,

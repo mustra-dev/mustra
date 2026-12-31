@@ -33,6 +33,18 @@ func (a *activeSurvey) set(p *proto.SurveyPrompt) {
 	a.shownAt = time.Now()
 }
 
+// takeExpired removes and returns the survey once its deadline has passed.
+func (a *activeSurvey) takeExpired(now time.Time) *proto.SurveyPrompt {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p := a.prompt
+	if p == nil || p.Deadline == nil || !now.After(*p.Deadline) {
+		return nil
+	}
+	a.prompt = nil
+	return p
+}
+
 func (a *activeSurvey) clear() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -61,8 +73,12 @@ func (a *activeSurvey) visible() *proto.SurveyPrompt {
 }
 
 func (a *Agent) showSurvey(ctx context.Context, p *proto.SurveyPrompt) {
+	old := a.survey.get()
 	a.survey.set(p)
 	a.savePrompts()
+	if old != nil && old.ActionID != p.ActionID {
+		a.reportUnanswered(ctx, "survey", old.RunID, old.ActionID, "not answered: a newer survey took its place")
+	}
 	go a.nativeToast(context.WithoutCancel(ctx), &proto.EndUserNotification{
 		Kind: proto.EUNKindNotice, Title: p.Title,
 		Body: "Open mustra Self Service to answer.",
