@@ -140,12 +140,9 @@ func (s *Server) mcpGroup(ctx context.Context, tool, group string) (string, map[
 		res, rpc := s.mcpRouteFailure(tool, e)
 		return "", nil, res, rpc
 	}
-	var g *groupView
-	for i := range list.Groups {
-		if list.Groups[i].ID == group || strings.EqualFold(list.Groups[i].Name, group) {
-			g = &list.Groups[i]
-			break
-		}
+	g, several := mcpNamed(list.Groups, group, func(g groupView) (string, string) { return g.ID, g.Name })
+	if several != "" {
+		return "", nil, mcpToolError("several computer groups are called " + several), nil
 	}
 	if g == nil {
 		return "", nil, mcpToolError("no computer group called " + group + "; list_groups shows them"), nil

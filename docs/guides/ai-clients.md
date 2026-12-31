@@ -89,6 +89,7 @@ Each one checks the request as the action would (the token's permission, your ma
 - A request from a client always waits for approval, even when its token is **Approval-exempt**.
 - Approving runs it as the token that asked, with what that token may do then. A token revoked in the meantime runs nothing. The same goes for a client connected by signing in.
 - Nobody deciding within eight hours expires it.
+- A playbook, package or computer group can be named or given by ID. When several share the name, the client is told their IDs and nothing is filed.
 - A package or patch request always names its endpoints; none targets the whole fleet. A playbook whose computer group was deleted cannot be requested.
 
 ## The assistant in the console
