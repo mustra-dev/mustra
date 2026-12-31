@@ -87,7 +87,12 @@ type createBackupRequest struct {
 
 func (s *Server) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 	var body createBackupRequest
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	// No body is a plain backup. One that cannot be read may have asked for
+	// evidence or package files, and a backup without them looks complete.
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	if body.IncludeEvidence && !s.requireAdminOr(w, r, auth.PermThreatsCollect, "put collected evidence in a backup") {
 		return

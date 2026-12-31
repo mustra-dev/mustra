@@ -355,6 +355,12 @@ func addTreeToTar(tw *tar.Writer, root, prefix string, digest *treeDigest) error
 		return nil
 	}
 	return filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		// Packages are deleted and uploaded while a backup runs. A file that
+		// is gone is left out, and one still arriving is taken as long as it
+		// was: neither is a reason to have no backup.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -369,6 +375,9 @@ func addTreeToTar(tw *tar.Writer, root, prefix string, digest *treeDigest) error
 			return err
 		}
 		f, err := os.Open(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -380,7 +389,7 @@ func addTreeToTar(tw *tar.Writer, root, prefix string, digest *treeDigest) error
 			return err
 		}
 		h := sha256.New()
-		if _, err = io.Copy(io.MultiWriter(tw, h), f); err != nil {
+		if _, err = io.CopyN(io.MultiWriter(tw, h), f, info.Size()); err != nil {
 			return err
 		}
 		if digest != nil {
