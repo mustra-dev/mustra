@@ -4,6 +4,30 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## Unreleased
+
+### Added
+- **A warning when two machines use one agent identity,** for example after a disk was copied with the agent on it.
+
+### Changed
+- **An acknowledged indicator finding opens and alerts again** when the process starts again, the file is created or
+  written again, or something comes back after it was gone for a day.
+- **The server stops with an error when its connection to the message broker is closed for good,** so that Docker starts
+  it again. It ran on without hearing from any endpoint. A server that you run by hand needs something to restart it.
+
+### Fixed
+- **Alerts that wait for an integration are kept when the server is stopped,** and delivered after the next start.
+- **An alert that cannot be listed in the console still reaches integrations and playbooks.**
+- **YARA findings are not lost when the database fails while they are saved.**
+- **An agent whose broker connection is closed for good starts again by itself** and carries on with evidence uploads.
+  Needs agent 1.34.0.
+- **Evidence with a very long list of files or memory regions arrives.** The upload failed after an hour of tries. Needs
+  agent 1.34.0.
+- **Evidence that the server already stored is not sent again.**
+- **`cd $HOME`, `cd /opt/app*` and `cd My\ Files` work in Direct Connect.** Needs agent 1.34.0.
+- **Long evidence file names that are not in English no longer end in a broken character.** Needs agent 1.34.0 for the
+  part on the endpoint.
+
 ## 1.43.0 — 2026-12-31
 
 Server 1.43.0 and agents 1.33.0. Update the server first; older agents keep working. The table `agent_watch_baseline`
