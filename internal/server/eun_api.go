@@ -232,6 +232,12 @@ func (s *Server) handleSendEUN(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such message", http.StatusNotFound)
 		return
 	}
+	// Endpoints do not show a message past its deadline, so people would be
+	// told of one that is not there.
+	if msg.DeadlineAt != nil && !msg.DeadlineAt.After(time.Now()) {
+		http.Error(w, "this message's deadline has passed; set a later one to send it again", http.StatusConflict)
+		return
+	}
 	var req eunSendRequest
 	if r.ContentLength != 0 {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
