@@ -764,8 +764,8 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/me/mfa":                 {Resp: mfaStatus{}, Errors: []int{500}},
 	"POST /api/me/mfa/setup":          {NoBody: true, Resp: mfaSetupResponse{}, Errors: []int{409, 500, 503}},
 	"POST /api/me/mfa/enable":         {Body: mfaCodeRequest{}, Resp: mfaRecoveryCodesResponse{}, Errors: []int{400, 409, 500, 503}},
-	"POST /api/me/mfa/recovery-codes": {Body: mfaCodeRequest{}, Resp: mfaRecoveryCodesResponse{}, Errors: []int{400, 409, 500, 503}},
-	"POST /api/me/mfa/disable":        {Body: mfaCodeRequest{}, Resp: mfaStatus{}, Errors: []int{400, 409, 500, 503}},
+	"POST /api/me/mfa/recovery-codes": {Body: mfaCodeRequest{}, Resp: mfaRecoveryCodesResponse{}, Errors: []int{400, 409, 429, 500, 503}},
+	"POST /api/me/mfa/disable":        {Body: mfaCodeRequest{}, Resp: mfaStatus{}, Errors: []int{400, 409, 429, 500, 503}},
 
 	// process-events
 	"GET /api/process-events": {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, {Name: "limit", Type: "integer", Desc: "at most this many"}, {Name: "matched", Desc: "any value: only events that matched a rule"}, {Name: "q", Desc: "search text"}}, Resp: listProcessEventsResponse{}, Errors: []int{500}},
