@@ -11,7 +11,6 @@ import (
 
 	"github.com/nats-io/nats.go"
 
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -99,22 +98,20 @@ func (s *Server) updateAgentWith(ctx context.Context, a store.AgentRecord, downg
 	// updater, not when the update finishes. Waiting for the latter would
 	// mean waiting for a service that is about to restart from under the
 	// reply.
-	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(a.AgentID), payload)
+	data, err := s.commandAgent(ctx, a.AgentID, payload, 30*time.Second)
 	if errors.Is(err, nats.ErrNoResponders) {
 		// Nothing is subscribed for this agent right now. Usually it is
 		// mid-restart -- often from an update already asked for -- and the
 		// console still shows it online until the next heartbeat is missed.
-		out.Detail = "not connected right now; it may be restarting from an update already in progress"
+		out.Detail = "not connected right now, so this update was not started; it may be restarting from one already in progress"
 		return out
 	}
 	if err != nil {
-		out.Detail = "did not respond: " + err.Error()
+		out.Detail = noReplyReason(err)
 		return out
 	}
 	var result proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &result); err != nil {
+	if err := json.Unmarshal(data, &result); err != nil {
 		out.Detail = "unreadable reply: " + err.Error()
 		return out
 	}

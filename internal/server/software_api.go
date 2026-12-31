@@ -24,7 +24,6 @@ import (
 	"github.com/mustra-dev/mustra/internal/deploy"
 	"github.com/mustra-dev/mustra/internal/groups"
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -1566,14 +1565,12 @@ func (s *Server) sendSoftwareCommand(ctx context.Context, agentID, command strin
 	}
 	// The endpoint downloads the files first, outside the command's own time.
 	wait += time.Duration(len(files)) * packageFileWait
-	rctx, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(agentID), payload)
+	data, err := s.commandAgent(ctx, agentID, payload, wait)
 	if err != nil {
 		return "", err
 	}
 	var result proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &result); err != nil {
+	if err := json.Unmarshal(data, &result); err != nil {
 		return "", err
 	}
 	if !result.OK {

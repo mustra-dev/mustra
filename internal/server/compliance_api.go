@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -252,16 +251,7 @@ func (s *Server) runCompliance(ctx context.Context, policy store.CompliancePolic
 			}
 			// Generous: every rule may shell out, and the agent bounds each
 			// command at 20 seconds.
-			rctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-			defer cancel()
-			var data []byte
-			if s.agentRequest != nil {
-				data, err = s.agentRequest(rctx, bnats.Cmd(target.AgentID), payload)
-			} else if msg, rerr := s.nc.RequestWithContext(rctx, bnats.Cmd(target.AgentID), payload); rerr != nil {
-				err = rerr
-			} else {
-				data = msg.Data
-			}
+			data, err := s.commandAgent(ctx, target.AgentID, payload, 10*time.Minute)
 			if err != nil {
 				s.logger.Warn("compliance run failed on endpoint",
 					"hostname", target.Hostname, "error", err)

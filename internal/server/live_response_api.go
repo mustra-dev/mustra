@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -108,16 +107,14 @@ func (s *Server) handleKillProcess(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(agentID), payload)
+	data, err := s.commandAgent(ctx, agentID, payload, 15*time.Second)
 	if err != nil {
-		_ = s.store.FinishAgentAction(ctx, agentID, actionID, "failed", "agent did not respond: "+err.Error())
-		http.Error(w, "the endpoint did not respond: "+err.Error(), http.StatusGatewayTimeout)
+		_ = s.store.FinishAgentAction(ctx, agentID, actionID, "failed", "agent did not respond: "+noReplyReason(err))
+		http.Error(w, "the endpoint did not respond: "+noReplyReason(err), http.StatusGatewayTimeout)
 		return
 	}
 	var res proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &res); err != nil {
+	if err := json.Unmarshal(data, &res); err != nil {
 		_ = s.store.FinishAgentAction(ctx, agentID, actionID, "failed", "malformed response")
 		http.Error(w, "malformed response from the endpoint", http.StatusBadGateway)
 		return

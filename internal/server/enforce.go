@@ -13,7 +13,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -447,16 +446,7 @@ func (s *Server) dispatchEnforce(ctx context.Context, target store.AgentRecord,
 	if err != nil {
 		return nil, err
 	}
-	rctx, cancel := context.WithTimeout(ctx, enforceDispatchTimeout)
-	defer cancel()
-	var data []byte
-	if s.agentRequest != nil {
-		data, err = s.agentRequest(rctx, bnats.Cmd(target.AgentID), payload)
-	} else if msg, rerr := s.nc.RequestWithContext(rctx, bnats.Cmd(target.AgentID), payload); rerr != nil {
-		err = rerr
-	} else {
-		data = msg.Data
-	}
+	data, err := s.commandAgent(ctx, target.AgentID, payload, enforceDispatchTimeout)
 	if err != nil {
 		return nil, err
 	}

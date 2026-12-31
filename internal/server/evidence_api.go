@@ -472,14 +472,12 @@ func (s *Server) startEvidence(ctx context.Context, req collectEvidenceRequest, 
 		_ = s.store.FinishAgentAction(ctx, agentID, ev.ActionID, "failed", reason)
 		return reason
 	}
-	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(agentID), payload)
+	data, err := s.commandAgent(ctx, agentID, payload, 30*time.Second)
 	if err != nil {
-		return out, httpError{http.StatusGatewayTimeout, fail("the endpoint did not respond: "+err.Error(), "no_response")}
+		return out, httpError{http.StatusGatewayTimeout, fail("the endpoint did not respond: "+noReplyReason(err), "no_response")}
 	}
 	var res proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &res); err != nil {
+	if err := json.Unmarshal(data, &res); err != nil {
 		return out, httpError{http.StatusBadGateway, fail("malformed response from the endpoint", "refused")}
 	}
 	if !res.OK {

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -724,15 +723,13 @@ func (s *Server) stepNotify(ctx context.Context, runID string, step playbookStep
 	if err != nil {
 		return "failed", err.Error()
 	}
-	rctx, cancel := context.WithTimeout(ctx, step.timeout(defaultNotifyStepTimeout))
-	defer cancel()
-	reply, err := s.nc.RequestWithContext(rctx, bnats.Cmd(target.AgentID), payload)
+	data, err := s.commandAgent(ctx, target.AgentID, payload, step.timeout(defaultNotifyStepTimeout))
 	if err != nil {
-		_ = s.store.FinishAgentAction(ctx, target.AgentID, actionID, "failed", "did not respond: "+err.Error())
-		return "failed", "the endpoint did not take the message: " + err.Error()
+		_ = s.store.FinishAgentAction(ctx, target.AgentID, actionID, "failed", "did not respond: "+noReplyReason(err))
+		return "failed", "the endpoint did not take the message: " + noReplyReason(err)
 	}
 	var res proto.AgentCommandResult
-	if err := json.Unmarshal(reply.Data, &res); err != nil || !res.OK {
+	if err := json.Unmarshal(data, &res); err != nil || !res.OK {
 		reason := res.Error
 		if reason == "" {
 			reason = "malformed response"
@@ -761,14 +758,12 @@ func (s *Server) stepCheck(ctx context.Context, step playbookStep, target store.
 	if err != nil {
 		return "failed", err.Error()
 	}
-	rctx, cancel := context.WithTimeout(ctx, step.timeout(defaultCheckStepTimeout))
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(target.AgentID), payload)
+	data, err := s.commandAgent(ctx, target.AgentID, payload, step.timeout(defaultCheckStepTimeout))
 	if err != nil {
-		return "failed", "the endpoint did not answer the check: " + err.Error()
+		return "failed", "the endpoint did not answer the check: " + noReplyReason(err)
 	}
 	var res proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &res); err != nil || !res.OK {
+	if err := json.Unmarshal(data, &res); err != nil || !res.OK {
 		reason := res.Error
 		if reason == "" {
 			reason = "malformed response"
