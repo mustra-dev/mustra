@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -160,6 +161,30 @@ func TestTheAuditLogHoldsNoDeliveryAddress(t *testing.T) {
 	for _, a := range []string{"telemetry.settings", "report.create"} {
 		if !seen[a] {
 			t.Errorf("no %s entry: %v", a, seen)
+		}
+	}
+}
+
+func TestAClientSecretStaysWithItsIssuer(t *testing.T) {
+	f := newLeftOutFixture(t)
+	idp := "idp-" + f.tag
+	if _, err := f.st.UpsertOIDCProvider(f.ctx, store.OIDCProviderRow{ID: idp, Label: "Test", Kind: "generic", IssuerURL: "https://a.invalid/one",
+		ClientID: "c", ClientSecret: "stored", RedirectURL: "https://m.invalid/cb"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.st.DeleteOIDCProvider(context.Background(), idp) })
+	for _, c := range []struct {
+		body string
+		want int
+	}{
+		{`{"issuer_url":"https://b.invalid/one"}`, http.StatusBadRequest},
+		{`{"issuer_url":"https://a.invalid/two"}`, http.StatusBadRequest},
+		{`{"label":"Renamed"}`, http.StatusOK},
+		{`{"issuer_url":"https://a.invalid/one/"}`, http.StatusOK},
+		{`{"issuer_url":"https://b.invalid/one","client_secret":"other"}`, http.StatusOK},
+	} {
+		if rec := f.call(f.root, "PUT", "/api/admin/oidc-providers/"+idp, c.body); rec.Code != c.want {
+			t.Errorf("%s: %d %s, want %d", c.body, rec.Code, rec.Body, c.want)
 		}
 	}
 }
