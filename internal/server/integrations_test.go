@@ -11,7 +11,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -89,4 +91,41 @@ func TestIntegrationDeliveryFormats(t *testing.T) {
 func asJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// A POST that is redirected with 301 or 302 arrives as a GET without its body: whoever
+// answers that with a page has not received the alert.
+func TestARedirectedWebhookIsNotDelivered(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got = append(got, r.Method+" "+r.URL.Path+" "+string(raw))
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/301", "/302", "/303":
+			w.Header().Set("Location", "/page?token=secret")
+			w.WriteHeader(map[string]int{"/301": 301, "/302": 302, "/303": 303}[r.URL.Path])
+		case "/308":
+			w.Header().Set("Location", "/hook")
+			w.WriteHeader(http.StatusPermanentRedirect)
+		}
+	}))
+	defer srv.Close()
+	for _, p := range []string{"/301", "/302"} {
+		err := integrationPost(context.Background(), srv.URL+p, []byte("alert"), nil)
+		if err == nil || !strings.Contains(err.Error(), "redirect") || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	if err := integrationPost(context.Background(), srv.URL+"/308", []byte("alert"), nil); err != nil {
+		t.Errorf("a redirect that keeps the request: %v", err)
+	}
+	if err := integrationPost(context.Background(), srv.URL+"/303", []byte("alert"), nil); err != nil {
+		t.Errorf("taken, with the answer elsewhere: %v", err)
+	}
+	if want := []string{"POST /301 alert", "POST /302 alert", "POST /308 alert", "POST /hook alert", "POST /303 alert", "GET /page "}; !slices.Equal(got, want) {
+		t.Errorf("requests: %q", got)
+	}
 }

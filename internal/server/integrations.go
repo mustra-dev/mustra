@@ -542,7 +542,23 @@ func integrationPostJSON(ctx context.Context, target string, payload any, header
 	return integrationPost(ctx, target, raw, headers)
 }
 
-var integrationClient = &http.Client{Timeout: 15 * time.Second}
+var integrationClient = &http.Client{Timeout: 15 * time.Second, CheckRedirect: checkIntegrationRedirect}
+
+// checkIntegrationRedirect refuses a redirect that turns what was sent into
+// a GET without its body: the page behind it answers 200, and the alert would
+// count as delivered. 303 is different, as it says that the request was taken;
+// a Google Apps Script means the same by its 302.
+func checkIntegrationRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	last := via[len(via)-1]
+	if req.Method == last.Method || req.Response == nil || req.Response.StatusCode == http.StatusSeeOther || last.URL.Host == "script.google.com" {
+		return nil
+	}
+	return fmt.Errorf("answered with a redirect (%d) to %s://%s, which drops what was sent; use the address it leads to",
+		req.Response.StatusCode, req.URL.Scheme, req.URL.Host)
+}
 
 func integrationPost(ctx context.Context, target string, raw []byte, headers map[string]string) error {
 	return integrationSend(ctx, http.MethodPost, target, raw, headers)
