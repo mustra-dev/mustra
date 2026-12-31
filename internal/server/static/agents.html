@@ -57,6 +57,8 @@
   .grant-path-h { font-weight: 600; color: var(--text); margin-bottom: 5px; }
   .grant-path code { font-family: var(--mono); font-size: var(--fs-meta); background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
   .grant-note { font-size: 12px; color: var(--text-muted); margin-top: 9px; }
+  .ch-pick { min-width: 0; max-width: 100%; }
+  .ch-pick select { min-width: 0; flex: 0 1 auto; }
   .button-link { display: inline-block; text-decoration: none; padding: 6px 12px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 12px; }
   .button-link:hover { border-color: var(--accent); }
   .sev-pill { font-size: var(--fs-meta); text-transform: uppercase; letter-spacing: .04em; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
@@ -376,7 +378,7 @@
     <div class="module-section" id="section-health" hidden>
       <div class="stat-tiles" id="ch-tiles"></div>
       <div class="panel">
-        <div class="panel-header"><h2>Client health</h2><div class="u-d-flex u-gap-8 u-ai-center"><select id="ch-group"><option value="">every group</option></select><button class="tiny" id="ch-refresh">Refresh</button></div></div>
+        <div class="panel-header"><h2>Client health</h2><div class="u-d-flex u-gap-8 u-ai-center ch-pick"><select id="ch-group" aria-label="Computer group"><option value="">every group</option></select><button class="tiny" id="ch-refresh">Refresh</button></div></div>
         <p class="hint">Named checks on the agent itself: offline, behind the served version, facts stale, a core sensor missing or stale, patch scan stale. <b>Drift</b> is a setting the client is not running with despite its profile. Upgrade rings come from profiles: ring 1 first, ring 0 is the deferral ring a roll never reaches on its own.</p>
         <div class="chart-grid">
           <div class="chart-card"><div class="chart-title">Agents by version</div><div class="chart-sub">Served version first</div><div class="hbars" id="ch-versions"></div></div>

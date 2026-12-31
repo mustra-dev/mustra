@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"encoding/xml"
 	"strings"
 	"testing"
@@ -163,5 +164,48 @@ func TestUnknownActivationIsRefused(t *testing.T) {
 		if _, _, _, ok := parseActivation(arg); ok {
 			t.Fatalf("%q was accepted", arg)
 		}
+	}
+}
+
+func TestPostponeLabels(t *testing.T) {
+	for m, want := range map[int]string{45: "45m", 60: "1h", 90: "1h 30m", 240: "4h", 1441: "24h 1m"} {
+		if got := postponeLabel(m); got != "Remind me in "+want {
+			t.Errorf("%d minutes: %q", m, got)
+		}
+	}
+}
+
+// The agent leaves every toast to this helper while it runs, so a survey that
+// it did not know about was never announced on Windows.
+func TestASurveyIsAnnouncedOnce(t *testing.T) {
+	var state agentState
+	if err := json.Unmarshal([]byte(`{"notification":{"id":"n","kind":"restart","title":"Restart"},"survey":{"id":"s","title":"How <is> it?","questions":[]}}`), &state); err != nil {
+		t.Fatal(err)
+	}
+	var shown toasts
+	got := shown.next(&state)
+	if len(got) != 2 || got[0].Title != "Restart" || got[1].Title != "How <is> it?" || got[0].tag == got[1].tag {
+		t.Fatalf("shown first: %+v", got)
+	}
+	doc, err := buildToastXML(got[1], "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(doc, `content="Answer"`) || strings.Count(doc, "<action ") != 1 || strings.Contains(doc, "://answer") {
+		t.Errorf("a survey is answered in the window:\n%s", doc)
+	}
+	if _, _, _, ok := parseActivation(button{Action: actionOpen}.activationURI("s")); ok {
+		t.Error("opening the window was taken for an answer")
+	}
+	if again := shown.next(&state); len(again) != 0 {
+		t.Errorf("shown again: %+v", again)
+	}
+	// Postponed and back: the message only.
+	msg := state.Notification
+	state.Notification = nil
+	shown.next(&state)
+	state.Notification = msg
+	if back := shown.next(&state); len(back) != 1 || back[0].Kind != "restart" {
+		t.Errorf("after a postponement: %+v", back)
 	}
 }

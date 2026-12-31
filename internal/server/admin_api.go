@@ -345,7 +345,8 @@ func (s *Server) handleRemoveUserRole(w http.ResponseWriter, r *http.Request) {
 type adminGroupView struct {
 	ID          string    `json:"id"`
 	DisplayName string    `json:"display_name"`
-	ExternalID  string    `json:"external_id,omitempty"` // set if SCIM-provisioned; empty means created locally in the console
+	ExternalID  string    `json:"external_id,omitempty"` // the identity provider's ID for it, which not every provider sends
+	SCIMManaged bool      `json:"scim_managed"`          // provisioned by SCIM, which may change and delete it; otherwise made in the console
 	MemberIDs   []string  `json:"member_ids"`
 	RoleIDs     []string  `json:"role_ids"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -357,7 +358,7 @@ func (s *Server) buildAdminGroupView(r *http.Request, g store.Group) (adminGroup
 		return adminGroupView{}, err
 	}
 	return adminGroupView{
-		ID: g.ID, DisplayName: g.DisplayName, ExternalID: g.ExternalID,
+		ID: g.ID, DisplayName: g.DisplayName, ExternalID: g.ExternalID, SCIMManaged: g.SCIMManaged,
 		MemberIDs: nonNil(g.MemberIDs), RoleIDs: nonNil(roleIDs), CreatedAt: g.CreatedAt,
 	}, nil
 }

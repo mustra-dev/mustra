@@ -23,10 +23,13 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"strings"
 	"unicode/utf8"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/mustra-dev/mustra/internal/server/auth"
 )
@@ -159,9 +162,9 @@ type setupRequest struct {
 
 // handleSetupSubmit creates the first administrator.
 //
-// Order matters: the claim is taken before the account is created, so the
-// loser of a race is told the deployment is already set up rather than
-// quietly overwriting the winner's account.
+// The claim is taken before the account is created, so the loser of a race is
+// told the deployment is already set up rather than quietly overwriting the
+// winner's account.
 func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 	if !s.setupPending(r) {
 		writeSetupError(w, http.StatusConflict, "this deployment has already been set up; sign in instead")
@@ -203,41 +206,28 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	hash, err := auth.HashPassword(req.Password)
+	if errors.Is(err, bcrypt.ErrPasswordTooLong) {
+		writeSetupError(w, http.StatusBadRequest, "use a shorter password: at most 72 bytes, which is 72 plain letters and digits")
+		return
+	}
 	if err != nil {
 		s.logger.Error("hashing the first administrator's password failed", "error", err)
 		writeSetupError(w, http.StatusInternalServerError, "could not store that password")
 		return
 	}
 
-	// One atomic write decides who owns this deployment.
-	won, err := s.store.ClaimSetting(r.Context(), settingSetupCompleted, "true", req.Username)
+	// One atomic write decides who owns this deployment, and gives them the
+	// account: a failure leaves the setup page open for another try.
+	user, won, err := s.store.ClaimDeployment(r.Context(), settingSetupCompleted, map[string]string{
+		settingBackdoorUsername: req.Username, settingBackdoorPasswordHash: hash,
+	}, req.Username, hash)
 	if err != nil {
-		s.logger.Error("claiming first-run setup failed", "error", err)
-		writeSetupError(w, http.StatusInternalServerError, "could not complete setup")
+		s.logger.Error("completing first-run setup failed", "error", err)
+		writeSetupError(w, http.StatusInternalServerError, "could not complete setup; try again")
 		return
 	}
 	if !won {
 		writeSetupError(w, http.StatusConflict, "this deployment has already been set up; sign in instead")
-		return
-	}
-
-	// From here the deployment is claimed, so a failure has to be loud: it
-	// leaves a console nobody can sign in to, which is recoverable only by
-	// clearing the flag.
-	if err := s.store.SetSetting(r.Context(), settingBackdoorUsername, req.Username, req.Username); err != nil {
-		s.logger.Error("storing the first administrator's username failed", "error", err)
-		writeSetupError(w, http.StatusInternalServerError, "could not complete setup")
-		return
-	}
-	if err := s.store.SetSetting(r.Context(), settingBackdoorPasswordHash, hash, req.Username); err != nil {
-		s.logger.Error("storing the first administrator's password failed", "error", err)
-		writeSetupError(w, http.StatusInternalServerError, "could not complete setup")
-		return
-	}
-	user, err := s.store.UpsertLocalAdmin(r.Context(), req.Username, hash)
-	if err != nil {
-		s.logger.Error("creating the first administrator failed", "error", err)
-		writeSetupError(w, http.StatusInternalServerError, "could not create the account")
 		return
 	}
 	s.live.setBackdoorUsername(req.Username)

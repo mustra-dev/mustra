@@ -1083,7 +1083,7 @@ const (
 	}`
 
 	// The notice of the body examples, as stored: a notice takes the
-	// default countdown and reminder interval and cannot be postponed.
+	// default countdown_minutes, which nothing acts on, and cannot be postponed.
 	eunNoticeFields = `"id": "eun-2d8f4b0a6c1e47e3a9b5d7f1c3e9a0b6",
 		"kind": "notice",
 		"name": "Patch window notice",
@@ -1092,7 +1092,7 @@ const (
 		"deadline_at": "2026-11-03T23:00:00Z",
 		"allow_postpone": false,
 		"countdown_minutes": 15,
-		"gentle_minutes": 60,
+		"gentle_minutes": 0,
 		"postpone_minutes": [],
 		"buttons": [{"label": "Got it", "action": "acknowledged", "primary": true}],
 		"created_at": "2026-10-20T09:05:18Z"`
@@ -4893,7 +4893,7 @@ var respExamples = map[string]string{
 				"body": "Updates were installed on your computer and need a restart to take effect.",
 				"allow_postpone": true,
 				"countdown_minutes": 15,
-				"gentle_minutes": 60,
+				"gentle_minutes": 0,
 				"postpone_minutes": [60, 240],
 				"buttons": [
 					{"label": "Restart now", "action": "restart_now", "primary": true},
@@ -4976,6 +4976,7 @@ var respExamples = map[string]string{
 				"id": "grp-4a8c2e6f0b1d47e3a9c5b7d1f3e8a0c2",
 				"display_name": "Service desk",
 				"external_id": "5d1c8e4a-2f6b-4d9e-a7c3-0b8f2e6d4a1c",
+				"scim_managed": true,
 				"member_ids": ["usr-2e6a0c4f8b1d47e3a9c5f1b7d3e0a8c6"],
 				"role_ids": ["role-7c3e9a1f5b2d48e6a0c4b8d2f6e1a3c9"],
 				"created_at": "2026-02-11T08:55:40Z"
@@ -4987,6 +4988,7 @@ var respExamples = map[string]string{
 	"POST /api/admin/groups": `{
 		"id": "grp-9d3f7b1e5a2c46e8b0d4a6c8e2f1b3d5",
 		"display_name": "Helpdesk",
+		"scim_managed": false,
 		"member_ids": [],
 		"role_ids": [],
 		"created_at": "2026-10-20T09:21:33Z"

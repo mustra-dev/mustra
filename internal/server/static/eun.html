@@ -72,8 +72,8 @@
         <div class="panel-header"><h2>Messages</h2><span class="scan-status" id="eun-status"></span></div>
         <p class="hint">
           What the person at the endpoint sees. A <strong>notice</strong> tells them something; a
-          <strong>restart</strong> asks them to do something disruptive, so it negotiates — a countdown, a
-          deadline, and a bounded set of postponements. Answers come back as a deployment, so "who did we tell
+          <strong>restart</strong> asks them to do something disruptive, so it negotiates — a
+          deadline and a bounded set of postponements. Answers come back as a deployment, so "who did we tell
           and what did they say" is the same question as "who did we patch and did it work".
         </p>
         <div class="table-scroll">
@@ -94,7 +94,7 @@
           </label>
           <label class="kind-opt">
             <input type="radio" name="e-kind" value="restart">
-            <span><b>Restart required</b><br>Asks for a reboot, with a countdown and postponement options. The person can accept or defer.</span>
+            <span><b>Restart required</b><br>Asks for a reboot, with postponement options. The person can accept or defer; nothing restarts without them.</span>
           </label>
         </div>
 
@@ -116,13 +116,10 @@
             <label><input type="checkbox" id="e-postpone" checked> Let them postpone</label>
           </div>
           <div class="form-grid">
-            <div class="field"><label for="e-countdown">Final countdown (minutes)</label><input id="e-countdown" type="number" min="1" value="15"></div>
-            <div class="field"><label for="e-gentle">Gentle warning first (minutes)</label><input id="e-gentle" type="number" min="0" value="60"></div>
             <div class="field"><label for="e-postpone-opts">Postponement options (minutes, comma separated)</label><input id="e-postpone-opts" value="60, 240, 480"></div>
           </div>
           <p class="hint">
-            The gentle warning is what stops a restart prompt being the first anyone hears of it. Postponement
-            options are deliberately a fixed list rather than a free-text box — "remind me later" with no bound
+            A postponed message comes back when its time is up. The options are deliberately a fixed list rather than a free-text box — "remind me later" with no bound
             is how a machine goes unpatched for a month.
           </p>
         </div>
@@ -361,7 +358,7 @@ function defaultButtons() {
     : [{ label: "Got it", action: "acknowledged", minutes: 0, primary: true }];
   if (allowPostpone) {
     parsePostponeOptions().slice(0, 5).forEach(m => out.push({
-      label: m >= 60 ? `Remind me in ${Math.round(m / 60)}h` : `Remind me in ${m}m`,
+      label: remindLabel(m),
       action: "postponed", minutes: m, primary: false,
     }));
   }
@@ -377,7 +374,13 @@ function previewActions(restart, allowPostpone, opts) {
   }
   return `<span class="primary">${restart ? "Restart now" : "Got it"}</span>` +
     (allowPostpone ? opts.map(m =>
-      `<span>${escapeHtml(m >= 60 ? `Remind me in ${Math.round(m / 60)}h` : `Remind me in ${m}m`)}</span>`).join("") : "");
+      `<span>${escapeHtml(remindLabel(m))}</span>`).join("") : "");
+}
+
+// As the Self Service window writes it.
+function remindLabel(m) {
+  const h = Math.floor(m / 60), rest = m % 60;
+  return `Remind me in ${[h && `${h}h`, rest && `${rest}m`].filter(Boolean).join(" ")}`;
 }
 
 function parsePostponeOptions() {
@@ -437,8 +440,6 @@ function edit(id) {
   document.getElementById("e-body").value = m.body || "";
   document.getElementById("e-deadline").value = localInputValue(m.deadline_at);
   document.getElementById("e-postpone").checked = !!m.allow_postpone;
-  document.getElementById("e-countdown").value = m.countdown_minutes || 15;
-  document.getElementById("e-gentle").value = m.gentle_minutes || 60;
   document.getElementById("e-postpone-opts").value = (m.postpone_minutes || []).join(", ");
   buttons = (m.buttons || []).map(b => ({ ...b }));
   document.getElementById("e-custom-buttons").checked = buttons.length > 0;
@@ -454,8 +455,6 @@ function reset() {
   ["e-name", "e-title", "e-body", "e-deadline"].forEach(id => { document.getElementById(id).value = ""; });
   document.querySelector('input[name="e-kind"][value="notice"]').checked = true;
   document.getElementById("e-postpone").checked = true;
-  document.getElementById("e-countdown").value = 15;
-  document.getElementById("e-gentle").value = 60;
   document.getElementById("e-postpone-opts").value = "60, 240, 480";
   document.getElementById("e-save-status").textContent = "";
   buttons = [];
@@ -477,8 +476,6 @@ document.getElementById("e-save").addEventListener("click", async () => {
     body: document.getElementById("e-body").value,
     deadline_at: deadline ? new Date(deadline).toISOString() : null,
     allow_postpone: document.getElementById("e-postpone").checked,
-    countdown_minutes: Number(document.getElementById("e-countdown").value) || 15,
-    gentle_minutes: Number(document.getElementById("e-gentle").value) || 60,
     postpone_minutes: parsePostponeOptions(),
     buttons: customButtonsOn() ? buttons.map(b => ({
       label: (b.label || "").trim(),

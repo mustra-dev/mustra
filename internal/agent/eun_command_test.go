@@ -34,7 +34,7 @@ func TestNotificationTextNeverReachesTheShell(t *testing.T) {
 		"linux":  "--\n" + title + "\n" + body + "\n",
 		"darwin": "asuser\n501\n/usr/bin/osascript\n-e\ndisplay notification " + appleScriptString(body) + " with title " + appleScriptString(title) + "\n",
 	} {
-		argv := toastCommand(goos, title, body, "")
+		argv := toastCommand(goos, "", title, body, "")
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "OUT="+out)
 		if b, err := cmd.CombinedOutput(); err != nil {
@@ -47,6 +47,19 @@ func TestNotificationTextNeverReachesTheShell(t *testing.T) {
 		if _, err := os.Stat(ran); err == nil {
 			t.Fatalf("%s: text of the notification ran as a command", goos)
 		}
+	}
+
+	// Where the login records are gone, the user comes from systemd-logind.
+	stub("who", "exit 0")
+	stub("id", `echo "id $*" >> "$OUT.id"`)
+	argv := toastCommand("linux", "alice", title, body, "")
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "OUT="+out)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, b)
+	}
+	if got, _ := os.ReadFile(out + ".id"); string(got) != "id -u alice\n" {
+		t.Errorf("shown to %q", got)
 	}
 	if got := appleScriptString(`a"b\c`); got != `"a\"b\\c"` || strings.Contains(got, "\n") {
 		t.Errorf("AppleScript literal %s", got)

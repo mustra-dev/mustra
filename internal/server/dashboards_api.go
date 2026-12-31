@@ -346,13 +346,22 @@ func (s *Server) requirePanelQuestions(w http.ResponseWriter, r *http.Request, p
 		if q == nil {
 			continue // the panel says so itself
 		}
-		if !s.requireContent(w, r, "questions", q.ID, q.Name) {
+		if !s.requireQuestion(w, r, *q) {
 			return false
 		}
-		if err := s.checkQuestionSensors(r.Context(), *q); err != nil {
-			writeSensorFieldsError(w, err)
-			return false
-		}
+	}
+	return true
+}
+
+// requireQuestion answers false, having refused the request, when the caller
+// may not ask q in Interact.
+func (s *Server) requireQuestion(w http.ResponseWriter, r *http.Request, q store.SavedQuestion) bool {
+	if !s.requireContent(w, r, "questions", q.ID, q.Name) {
+		return false
+	}
+	if err := s.checkQuestionSensors(r.Context(), q); err != nil {
+		writeSensorFieldsError(w, err)
+		return false
 	}
 	return true
 }

@@ -2452,24 +2452,44 @@ async function openCollectEvidence(target) {
   });
 }
 
+// A dialog over the page. It takes the focus, keeps Tab inside, and gives the
+// focus back to what opened it however it is closed: the callers close it with
+// wrap.remove().
 function openModal(title, /* html-param: callers pass markup they escaped */ bodyHTML, onMount) {
   document.getElementById("mustra-modal")?.remove();
+  const opener = document.activeElement;
   const wrap = document.createElement("div");
   wrap.className = "modal-wrap";
   wrap.id = "mustra-modal";
   wrap.innerHTML = `
-    <div class="modal">
-      <div class="modal-head"><h3>${escapeHtml(title)}</h3>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mustra-modal-title" tabindex="-1">
+      <div class="modal-head"><h3 id="mustra-modal-title">${escapeHtml(title)}</h3>
         <button class="modal-close" type="button" aria-label="Close">✕</button></div>
       <div class="modal-body">${bodyHTML}</div>
     </div>`;
   document.body.appendChild(wrap);
+  const dialog = wrap.querySelector(".modal");
+  const keys = e => {
+    if (e.key === "Escape") { close(); return; }
+    // A dialog opened on top of this one keeps its own focus.
+    if (e.key !== "Tab" || (document.activeElement !== document.body && !wrap.contains(document.activeElement))) return;
+    const stops = [...wrap.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex='0']")].filter(x => !x.disabled && x.checkVisibility());
+    const first = stops[0], last = stops[stops.length - 1], at = document.activeElement;
+    if (e.shiftKey ? at !== first && at !== dialog && at !== document.body : at !== last && at !== document.body) return;
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  };
+  wrap.remove = () => {
+    if (!wrap.isConnected) return;
+    Element.prototype.remove.call(wrap);
+    document.removeEventListener("keydown", keys);
+    if (opener && opener.isConnected) opener.focus();
+  };
   const close = () => wrap.remove();
   wrap.querySelector(".modal-close").addEventListener("click", close);
   wrap.addEventListener("click", e => { if (e.target === wrap) close(); });
-  document.addEventListener("keydown", function esc(e) {
-    if (e.key === "Escape") { close(); document.removeEventListener("keydown", esc); }
-  });
+  document.addEventListener("keydown", keys);
+  dialog.focus();
   if (onMount) onMount(wrap);
 }
 
@@ -3602,6 +3622,7 @@ function initDataTable(table, opts) {
     input.type = "search";
     input.placeholder = "filter…";
     input.className = "dt-filter-input";
+    input.setAttribute("aria-label", `Filter by ${th.textContent.replace(/[▴▾⚙]/g, "").trim() || "this column"}`);
     input.value = state.filters[idx] || "";
     input.addEventListener("input", () => {
       if (input.value) state.filters[idx] = input.value; else delete state.filters[idx];

@@ -403,8 +403,8 @@ CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications (created_a
 --
 -- These are two kinds, and the split earns its keep. A
 -- *notice* tells someone something; a *restart* asks them to do something
--- disruptive and therefore has to negotiate -- a countdown, a deadline, and
--- a bounded set of postponements. Collapsing them into one "message with
+-- disruptive and therefore has to negotiate -- a deadline and a bounded set
+-- of postponements. Collapsing them into one "message with
 -- optional buttons" produces a shape where every notice carries reboot
 -- machinery it will never use.
 CREATE TABLE IF NOT EXISTS eun_messages (
@@ -418,10 +418,8 @@ CREATE TABLE IF NOT EXISTS eun_messages (
     -- maintenance is noise on Wednesday.
     deadline_at TIMESTAMPTZ,
 
-    -- Restart-only. countdown_minutes is how long the person has once the
-    -- final prompt appears; gentle_minutes is the softer warning shown
-    -- before that, which is what stops a restart prompt being the first
-    -- someone hears of it.
+    -- Restart-only. countdown_minutes and gentle_minutes have no effect: no
+    -- endpoint ever acted on them. They stay for clients that send them.
     allow_postpone   BOOLEAN NOT NULL DEFAULT true,
     countdown_minutes INTEGER NOT NULL DEFAULT 15,
     gentle_minutes    INTEGER NOT NULL DEFAULT 60,

@@ -14,6 +14,11 @@ import (
 // durable consumers (e.g. a metrics writer) later without losing history.
 const AgentStreamName = "BEACON_AGENTS"
 
+// APITimeout is how long the server waits for the broker to set up a stream or
+// a consumer. The library gives up after five seconds, and the server then ends:
+// on a slow disk, with a full buffer to read, it would do so again at each start.
+const APITimeout = 30 * time.Second
+
 // EnsureAgentStream creates the agent stream if it does not exist, or
 // updates it in place if its config has drifted. Safe to call on every
 // server startup.
@@ -57,7 +62,7 @@ const MaxStreamRetention = 7 * 24 * time.Hour
 // already past it, so the settings handler calls this again rather than
 // needing a restart.
 func EnsureAgentStream(ctx context.Context, nc *nats.Conn, retention time.Duration) (jetstream.Stream, error) {
-	js, err := jetstream.New(nc)
+	js, err := jetstream.New(nc, jetstream.WithDefaultTimeout(APITimeout))
 	if err != nil {
 		return nil, err
 	}

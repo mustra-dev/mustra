@@ -1539,6 +1539,10 @@ func (s *Server) packageFileRefs(ctx context.Context, packageID string) ([]proto
 	return out, nil
 }
 
+// packageFileWait is how long an agent may take over each file of a command
+// package (stageDownloadTimeout there).
+const packageFileWait = 30 * time.Minute
+
 // sendSoftwareCommand asks one agent to run a package operation and waits
 // for its result. The timeout is generous because installers are slow;
 // the agent acknowledges immediately and streams nothing, so a long wait
@@ -1560,6 +1564,8 @@ func (s *Server) sendSoftwareCommand(ctx context.Context, agentID, command strin
 	if timeoutSeconds > 0 {
 		wait = time.Duration(timeoutSeconds)*time.Second + time.Minute
 	}
+	// The endpoint downloads the files first, outside the command's own time.
+	wait += time.Duration(len(files)) * packageFileWait
 	rctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(agentID), payload)

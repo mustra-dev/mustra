@@ -101,6 +101,14 @@ func (s *Server) checkGroupChange(ctx context.Context, existing, proposed *store
 	if scope == nil {
 		return nil
 	}
+	// Endpoints deleted since stay listed in a static group. They are nobody's
+	// to manage, so the ones already in it do not count.
+	var gone map[string]bool
+	if existing != nil && existing.Kind == "static" {
+		if gone, err = s.deletedMembers(ctx, existing.MemberIDs, scope); err != nil {
+			return err
+		}
+	}
 	if existing != nil {
 		refs, err := s.groupAccessReferences(ctx, existing.ID)
 		if err != nil {
@@ -110,26 +118,48 @@ func (s *Server) checkGroupChange(ctx context.Context, existing, proposed *store
 			return errGroupScope{fmt.Sprintf("%q decides access (%s), so only someone whose management rights cover the whole fleet can change or delete it",
 				existing.Name, strings.Join(refs, ", "))}
 		}
-		if err := s.groupWithinScope(ctx, *existing, scope, "contains"); err != nil {
+		if err := s.groupWithinScope(ctx, *existing, scope, gone, "contains"); err != nil {
 			return err
 		}
 	}
 	if proposed != nil {
-		if err := s.groupWithinScope(ctx, *proposed, scope, "would contain"); err != nil {
+		if err := s.groupWithinScope(ctx, *proposed, scope, gone, "would contain"); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Server) groupWithinScope(ctx context.Context, g store.ComputerGroup, scope map[string]bool, verb string) error {
+// deletedMembers is which of a static group's members outside scope are no
+// endpoint any more.
+func (s *Server) deletedMembers(ctx context.Context, members []string, scope map[string]bool) (map[string]bool, error) {
+	gone := map[string]bool{}
+	for _, id := range members {
+		if !scope[id] {
+			gone[id] = true
+		}
+	}
+	if len(gone) == 0 {
+		return nil, nil
+	}
+	agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range agents {
+		delete(gone, a.AgentID)
+	}
+	return gone, nil
+}
+
+func (s *Server) groupWithinScope(ctx context.Context, g store.ComputerGroup, scope, gone map[string]bool, verb string) error {
 	members, err := s.resolveGroupMembers(ctx, g)
 	if err != nil {
 		return err
 	}
 	var outside []string
 	for _, id := range members {
-		if !scope[id] {
+		if !scope[id] && !gone[id] {
 			outside = append(outside, id)
 		}
 	}

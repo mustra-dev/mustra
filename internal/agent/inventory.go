@@ -124,24 +124,14 @@ func collectLoggedInUsers(ctx context.Context) ([]proto.LoggedInUser, error) {
 		}
 		return parseQuser(consoleText(out), time.Local), nil
 	}
-	users, err := host.UsersWithContext(ctx)
+	users, err := loginSessions(ctx)
 	if err != nil {
-		// Not every platform/container can answer this (no utmp, for
-		// instance). An empty list is the honest result, not an error that
-		// would mark the whole sensor as failing forever.
+		// Not every platform/container can answer this. An empty list is the
+		// honest result, not an error that would mark the whole sensor as
+		// failing forever.
 		return []proto.LoggedInUser{}, nil
 	}
-	out := make([]proto.LoggedInUser, 0, len(users))
-	for _, u := range users {
-		started := ""
-		if u.Started > 0 {
-			started = time.Unix(int64(u.Started), 0).UTC().Format(time.RFC3339)
-		}
-		out = append(out, proto.LoggedInUser{
-			User: u.User, Terminal: u.Terminal, Host: u.Host, Started: started,
-		})
-	}
-	return out, nil
+	return users, nil
 }
 
 // collectHardware gathers the machine's fixed characteristics plus a few

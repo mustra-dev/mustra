@@ -656,6 +656,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	// Operator-authored sensors, pulled from the server rather than
 	// configured here, so adding one is a change in a single place.
 	goRun(func() { a.runCustomSensorLoop(ctx) })
+	goRun(func() { a.followPrompts(ctx) })
 	// Patch jobs that were waiting on the restart this start may follow.
 	goRun(func() { a.verifyPatchesAfterRestart(ctx) })
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	bnats "github.com/mustra-dev/mustra/internal/nats"
@@ -59,7 +60,7 @@ func sensorIngestFixture(tb testing.TB, agents int) (*Server, []string) {
 	if _, err := bnats.EnsureAgentStream(ctx, nc, time.Hour); err != nil {
 		tb.Fatal(err)
 	}
-	js, err := bnats.JetStream(nc)
+	js, err := bnats.JetStream(nc, jetstream.WithDefaultTimeout(bnats.APITimeout))
 	if err != nil {
 		tb.Fatal(err)
 	}

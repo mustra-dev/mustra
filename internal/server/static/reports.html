@@ -535,6 +535,7 @@ async function editReport(id) {
   syncSchedule();
   renderSections();
   window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+  document.getElementById("f-name").focus({ preventScroll: true });
 }
 
 function resetEditor() {

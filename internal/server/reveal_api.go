@@ -231,9 +231,13 @@ func (s *Server) handleSaveRevealRule(w http.ResponseWriter, r *http.Request) {
 	if rule.ID == "" || strings.HasPrefix(rule.ID, "template-") {
 		rule.ID = idgen.New("rvl-")
 	}
-	// The author of a new rule, whose rights it runs with; a stored rule
-	// keeps its own.
 	rule.CreatedBy = who
+	if now != nil {
+		if rule.CreatedBy, err = s.revealRuleAuthor(r.Context(), now.CreatedBy); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	if err := s.store.UpsertRevealRule(r.Context(), rule); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -242,6 +246,17 @@ func (s *Server) handleSaveRevealRule(w http.ResponseWriter, r *http.Request) {
 		Detail: map[string]any{"name": rule.Name, "patterns": len(rule.PatternIDs) + len(rule.CustomPatterns), "enabled": rule.Enabled}})
 	saved, _ := s.store.GetRevealRule(r.Context(), rule.ID)
 	writeJSONResponse(w, saved)
+}
+
+// revealRuleAuthor is who a stored rule runs as once the caller has saved
+// it: its author, or the caller when that account is gone or inactive. The
+// scheduler pauses such a rule until somebody with an account saves it.
+func (s *Server) revealRuleAuthor(ctx context.Context, author string) (string, error) {
+	_, active, err := s.endpointActionAuthor(ctx, author)
+	if u := auth.CurrentUser(ctx); err == nil && !active && u != nil {
+		return u.Username, nil
+	}
+	return author, err
 }
 
 func (s *Server) handleDeleteRevealRule(w http.ResponseWriter, r *http.Request) {
@@ -663,7 +678,9 @@ func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, 
 	pctx := ctx
 	if auth.CurrentUser(ctx) == nil {
 		var ok bool
-		if pctx, ok = s.endpointActionPrincipal(ctx, rule.CreatedBy); !ok {
+		if pctx, ok, err = s.endpointActionAuthor(ctx, rule.CreatedBy); err != nil {
+			return 0, 0, err // tried again in a minute; the rule is not paused for it
+		} else if !ok {
 			return 0, 0, errRevealAuthorGone
 		}
 	}

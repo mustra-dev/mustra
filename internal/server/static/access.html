@@ -270,9 +270,11 @@
         <p class="hint">
           Which operations wait for a second person. A policy matches on module, optionally on the computer groups the
           operation touches, and optionally on how many endpoints it targets — so "any deploy that reaches a domain
-          controller" and "any patch run over fifty machines" are both expressible. Only Deploy, Patches and Playbooks can
-          be gated: those are the operations mustra can park and resume exactly as asked. Deciding takes
-          <code>approvals.decide</code>.
+          controller" and "any patch run over fifty machines" are both expressible. Only Deploy, Patches,
+          Playbooks, Evidence and Discover can be gated: those are the operations mustra can park and resume exactly as
+          asked. A playbook is held as a whole by a policy for Playbooks, when somebody starts it or a finding does. Its
+          package and patch steps do not wait for the Deploy and Patches policies, and a run started by a schedule, a
+          webhook or a Guide item waits for no policy. Deciding takes <code>approvals.decide</code>.
         </p>
         <div class="table-scroll">
           <table>
@@ -376,6 +378,8 @@ const gName = id => (acGroups.find(g => g.id === id) || {}).name || id;
 // Group IDs a saved record still names but no group has any more. Only
 // once the list has loaded: an empty list would make every ID look gone.
 const isGoneGroup = id => acGroupsLoaded && !acGroups.some(g => g.id === id);
+const groupNames = ids => ids.map(id => isGoneGroup(id)
+  ? `<span class="hint" title="${escapeHtml(id)}">deleted group</span>` : escapeHtml(gName(id))).join(", ");
 const goneGroups = ids => (ids || []).filter(isGoneGroup);
 
 // ---- approvals ----------------------------------------------------------
@@ -508,7 +512,7 @@ async function loadActionGroups() {
     const parent = (d.covered_by || {})[m], covered = !capped && parent && isCapped(parent) ? parent : "";
     return `<tr>
       <td><b>${escapeHtml(m)}</b></td>
-      <td>${capped ? a.group_ids.map(gName).map(escapeHtml).join(", ") : `<span class="hint">${covered ? `as ${escapeHtml(covered)}, until it has its own` : "whole fleet"}</span>`}</td>
+      <td>${capped ? groupNames(a.group_ids) : `<span class="hint">${covered ? `as ${escapeHtml(covered)}, until it has its own` : "whole fleet"}</span>`}</td>
       <td>${capped || covered ? `${escapeHtml(resolved[covered || m] || 0)} of ${escapeHtml(total)}` : escapeHtml(total)}</td>
       <td>${capped ? '<span class="state-pill state-approved">capped</span>' : "—"}</td>
       <td>${a ? escapeHtml(a.updated_by || "") : ""}</td>
@@ -531,7 +535,7 @@ async function loadPolicies() {
   document.getElementById("pol-status").textContent = policies.length ? `${policies.filter(p => p.enabled).length} enabled of ${policies.length}` : "";
   document.getElementById("pol-body").innerHTML = policies.length ? policies.map(p => `<tr${sx(p.enabled ? "" : "opacity:.55")}>
     <td><b>${escapeHtml(p.name)}</b></td><td>${escapeHtml(p.module)}</td>
-    <td>${(p.group_ids || []).length ? p.group_ids.map(gName).map(escapeHtml).join(", ") : '<span class="hint">any endpoint</span>'}</td>
+    <td>${(p.group_ids || []).length ? groupNames(p.group_ids) : '<span class="hint">any endpoint</span>'}</td>
     <td>${p.min_devices ? escapeHtml(p.min_devices) : '<span class="hint">any</span>'}</td><td>${p.enabled ? "yes" : "no"}</td>
     <td class="u-ws-nowrap"><button class="tiny" data-pedit="${escapeHtml(p.id)}">Edit</button> <button class="tiny danger" data-pdel="${escapeHtml(p.id)}">Delete</button></td></tr>`).join("")
     : '<tr><td class="empty" colspan="6">No policies. Nothing waits for approval.</td></tr>';
@@ -552,6 +556,7 @@ function editPolicy(p) {
   document.getElementById("p-min").value = p ? p.min_devices : 0;
   document.getElementById("p-enabled").value = p ? String(!!p.enabled) : "true";
   document.getElementById("p-error").textContent = "";
+  if (p) document.getElementById("p-name").focus();
 }
 
 function wire() {
@@ -687,8 +692,7 @@ async function loadJumpPolicies() {
   document.getElementById("jp-status").textContent = (jumpPolicies.length ? `${jumpPolicies.filter(p => p.enabled).length} enabled of ${jumpPolicies.length}` : "") + (d.webhook_set ? " · chat webhook set" : "");
   document.getElementById("jp-body").innerHTML = jumpPolicies.length ? jumpPolicies.map(p => `<tr${sx(p.enabled ? "" : "opacity:.55")}>
     <td><b>${escapeHtml(p.name)}</b></td>
-    <td>${(p.group_ids || []).length ? p.group_ids.map(id => isGoneGroup(id)
-      ? `<span class="hint" title="${escapeHtml(id)}">deleted group</span>` : escapeHtml(gName(id))).join(", ") : '<span class="hint">every endpoint</span>'}</td>
+    <td>${(p.group_ids || []).length ? groupNames(p.group_ids) : '<span class="hint">every endpoint</span>'}</td>
     <td>${p.require_reason ? "required" : "—"}</td><td>${p.require_approval ? "required" : "—"}</td>
     <td>${escapeHtml(p.max_minutes)}m</td><td>${escapeHtml(p.priority)}</td><td>${p.enabled ? "yes" : "no"}</td>
     <td class="u-ws-nowrap"><button class="tiny" data-jpe="${escapeHtml(p.id)}">Edit</button> <button class="tiny danger" data-jpd="${escapeHtml(p.id)}">Delete</button></td></tr>`).join("")

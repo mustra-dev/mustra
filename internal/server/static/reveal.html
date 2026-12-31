@@ -21,6 +21,8 @@
   .pill.running { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
   .snippet { font-family: var(--mono); font-size: var(--fs-meta); color: var(--text-muted); white-space: normal; max-width: 420px; min-width: 90px; word-break: break-all; }
   .path { font-family: var(--mono); font-size: var(--fs-meta); word-break: break-all; max-width: 380px; min-width: 150px; white-space: normal; }
+  .rule-row .rule-open { background: none; border: 0; padding: 0; min-height: 0; font: inherit; font-weight: 600; color: inherit; text-align: left; cursor: pointer; }
+  .rule-row .rule-open:hover { text-decoration: underline; }
   .rule-row { cursor: pointer; } .rule-row:hover { background: var(--surface-2); }
   .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
   .editor { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px 16px; }
@@ -292,7 +294,7 @@ async function loadRules() {
       const targets = r.group_ids.length ? r.group_ids.map(id => (groups.find(g => g.id === id) || {}).name || id).join(", ") : "every endpoint";
       const pats = [...r.pattern_ids.map(id => patternNames[id] || id), ...r.custom_patterns.map(c => c.name)].join(", ");
       return `<tr class="rule-row" data-id="${escapeHtml(r.id)}">
-        <td><strong>${escapeHtml(r.name)}</strong><br><small class="u-c-text-muted">${escapeHtml(r.description || "")}</small></td>
+        <td><button type="button" class="rule-open" data-open-rule="${escapeHtml(r.id)}">${escapeHtml(r.name)}</button><br><small class="u-c-text-muted">${escapeHtml(r.description || "")}</small></td>
         <td class="u-ws-normal u-maxw-260">${escapeHtml(pats)}</td>
         <td class="u-ws-normal u-maxw-200">${escapeHtml(targets)}</td>
         <td>${escapeHtml(r.interval_hours)}h</td>
@@ -302,6 +304,7 @@ async function loadRules() {
       </tr>`;
     }).join("");
   body.querySelectorAll(".rule-row").forEach(tr => tr.addEventListener("click", ev => { if (ev.target.tagName === "BUTTON") return; openRule(rules.find(r => r.id === tr.dataset.id)); }));
+  body.querySelectorAll("[data-open-rule]").forEach(b => b.addEventListener("click", () => openRule(rules.find(r => r.id === b.dataset.openRule))));
   body.querySelectorAll("[data-run]").forEach(b => b.addEventListener("click", () => runRule(b.dataset.run, "full" in b.dataset)));
 }
 
@@ -333,6 +336,7 @@ function openRule(r) {
   document.getElementById("rl-delete").hidden = !r.id;
   document.getElementById("rule-editor-status").textContent = "";
   document.getElementById("rule-editor").scrollIntoView({ behavior: "smooth", block: "start" });
+  document.getElementById("rl-name").focus({ preventScroll: true });
 }
 function addCustomRow(c = { name: "", regex: "" }) {
   const row = document.createElement("div"); row.className = "custom-row";

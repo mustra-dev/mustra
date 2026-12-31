@@ -27,6 +27,8 @@ To find a file wherever it is, set **Look for** to **Files by SHA-256** and past
 3. Set the folders to search per operating system, the endpoints or groups, and how often. To leave something out, give a folder name (`archive`, wherever it is) or a full path (`/srv/data`, that folder and all below it).
 4. Choose **Save and scan now**, or **Save rule** to wait for the schedule.
 
+A rule scans as the person who created it, within their management rights. If that account is deactivated or deleted, the rule is paused and says so. Somebody else can take it over: open it and save it, and it scans as them from then on.
+
 **Rule sets** group rules for a purpose; templates for PCI, HIPAA/PII, GDPR and secrets are a starting point.
 
 ### Fewer false alarms: patterns near each other

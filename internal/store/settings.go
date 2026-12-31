@@ -57,14 +57,15 @@ func (s *Store) ListSettings(ctx context.Context) ([]Setting, error) {
 	return out, rows.Err()
 }
 
+const setSettingSQL = `
+INSERT INTO settings (key, value, updated_at, updated_by) VALUES ($1, $2, now(), $3)
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now(), updated_by = EXCLUDED.updated_by`
+
 // SetSetting upserts one setting. Used both for the initial env-derived
 // seed (updatedBy "startup-seed") and for admin edits (updatedBy the
 // editing user's username).
 func (s *Store) SetSetting(ctx context.Context, key, value, updatedBy string) error {
-	const q = `
-INSERT INTO settings (key, value, updated_at, updated_by) VALUES ($1, $2, now(), $3)
-ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now(), updated_by = EXCLUDED.updated_by`
-	if _, err := s.pool.Exec(ctx, q, key, value, updatedBy); err != nil {
+	if _, err := s.pool.Exec(ctx, setSettingSQL, key, value, updatedBy); err != nil {
 		return fmt.Errorf("set setting %q: %w", key, err)
 	}
 	return nil
@@ -98,22 +99,6 @@ func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
 		return "", fmt.Errorf("get setting %q: %w", key, err)
 	}
 	return value, nil
-}
-
-// ClaimSetting writes a key only if nobody has, and reports whether this
-// call is the one that did it. SetSettingIfAbsent does the same write but
-// cannot tell a caller it lost, which is the whole question when the write
-// is a one-shot claim -- first-run setup uses it so two people opening a
-// fresh console at once cannot both create the first administrator.
-func (s *Store) ClaimSetting(ctx context.Context, key, value, updatedBy string) (bool, error) {
-	const q = `
-INSERT INTO settings (key, value, updated_at, updated_by) VALUES ($1, $2, now(), $3)
-ON CONFLICT (key) DO NOTHING`
-	tag, err := s.pool.Exec(ctx, q, key, value, updatedBy)
-	if err != nil {
-		return false, fmt.Errorf("claim setting %q: %w", key, err)
-	}
-	return tag.RowsAffected() == 1, nil
 }
 
 // CountUsers reports how many accounts exist, of any source. First-run

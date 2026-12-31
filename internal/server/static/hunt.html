@@ -323,7 +323,7 @@
           <button class="tiny" data-kind="log">Event logs</button>
         </div>
         <div class="panel-actions u-mb-12">
-          <input class="search-input u-maxw-320" id="act-search" type="search" placeholder="Filter by name or command line…">
+          <input class="search-input u-maxw-320" id="act-search" type="search" aria-label="Filter activity" placeholder="Filter by name or command line…">
           <label class="u-fs-12 u-c-text-muted u-d-flex u-ai-center u-gap-6">
             <input type="checkbox" id="act-matched"> only what matched an indicator
           </label>
@@ -822,6 +822,7 @@ function editIOC(id) {
   document.getElementById("i-enabled").checked = !!i.enabled;
   syncKindHint();
   window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+  document.getElementById("i-name").focus({ preventScroll: true });
 }
 
 function resetIOC() {
@@ -956,7 +957,11 @@ function editSignal(sg) {
   document.getElementById("s-enabled").checked = !sg || sg.enabled;
   document.getElementById("s-save-status").textContent = "";
   document.getElementById("s-test-out").innerHTML = "";
-  if (sg) { window.location.hash = "signals"; document.getElementById("sig-editor-title").scrollIntoView({ block: "nearest" }); }
+  if (sg) {
+    window.location.hash = "signals";
+    document.getElementById("sig-editor-title").scrollIntoView({ block: "nearest" });
+    document.getElementById("s-name").focus({ preventScroll: true });
+  }
 }
 document.getElementById("s-example").addEventListener("change", (e) => {
   const ex = signalExamples[Number(e.target.value)]; e.target.value = "";

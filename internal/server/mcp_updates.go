@@ -94,6 +94,11 @@ func (s *Server) mcpListPendingUpdates(ctx context.Context, raw json.RawMessage)
 		s.logger.Error("mcp list_pending_updates failed", "error", err)
 		return nil, &mcpError{Code: mcpInternalError, Message: "could not read pending updates"}
 	}
+	gone, err := s.store.GoneAgents(ctx)
+	if err != nil {
+		s.logger.Error("mcp list_pending_updates failed", "error", err)
+		return nil, &mcpError{Code: mcpInternalError, Message: "could not read endpoints"}
+	}
 	patches := map[string][]proto.PatchInfo{}
 	collected := map[string]time.Time{}
 	for _, row := range rows {
@@ -113,6 +118,9 @@ func (s *Server) mcpListPendingUpdates(ctx context.Context, raw json.RawMessage)
 		known = true
 		if args.OS != "" && a.OS != args.OS {
 			continue
+		}
+		if gone[a.AgentID] && args.AgentID == "" && args.Hostname == "" {
+			continue // unless asked about by name
 		}
 		list, reported := patches[a.AgentID]
 		st, hasStatus := statuses[a.AgentID]

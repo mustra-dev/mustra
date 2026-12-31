@@ -8,7 +8,10 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
+
+func init() { Limit = 5 * time.Minute } // a shared CI machine compiles slowly
 
 func TestValidate(t *testing.T) {
 	for _, source := range []string{`package main; import "example.com/foo"; func main(){}`, `package main; import "C"; func main(){}`, "package main\n//go:embed /etc/passwd\nvar s string\nfunc main(){}", `package other; func main(){}`} {
@@ -77,4 +80,19 @@ func TestCompilerMatchesGoMod(t *testing.T) {
 		}
 	}
 	t.Fatal("no go directive in go.mod")
+}
+
+// "exit status 1" and nothing else sent people looking for a mistake in their
+// source.
+func TestBuildSaysThatItTookTooLong(t *testing.T) {
+	if os.Getenv("MUSTRA_GO_BUILD_TEST") != "1" {
+		t.Skip("set MUSTRA_GO_BUILD_TEST=1 with pinned compiler")
+	}
+	limit := Limit
+	Limit = 10 * time.Millisecond
+	t.Cleanup(func() { Limit = limit })
+	got := Build(context.Background(), Request{Source: "package main\nfunc main(){}", OS: "linux", Arch: "amd64"})
+	if !strings.Contains(got.Error, "stopped after 10ms") {
+		t.Errorf("got %q", got.Error)
+	}
 }
