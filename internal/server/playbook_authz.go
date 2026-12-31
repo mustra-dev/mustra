@@ -126,16 +126,17 @@ func (s *Server) playbookReachIDs(ctx context.Context, groupID, os string, group
 // only ever run by hand is checked when somebody runs it.
 func resolvePlaybookSave(s *Server, r *http.Request, body []byte) (endpointAction, error) {
 	var req struct {
-		ID           string `json:"id"`
-		GroupID      string `json:"group_id"`
-		OS           string `json:"os"`
-		ScheduleKind string `json:"schedule_kind"`
+		ID           string  `json:"id"`
+		GroupID      *string `json:"group_id"`
+		OS           *string `json:"os"`
+		ScheduleKind string  `json:"schedule_kind"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return endpointAction{}, httpError{http.StatusBadRequest, "invalid request body: " + err.Error()}
 	}
 	unattended := req.ScheduleKind != "" && req.ScheduleKind != "none"
-	if id := firstNonEmptyString(r.PathValue("id"), req.ID); id != "" && !unattended {
+	id := firstNonEmptyString(r.PathValue("id"), req.ID)
+	if id != "" && !unattended {
 		triggers, err := s.store.ListPlaybookTriggers(r.Context())
 		if err != nil {
 			return endpointAction{}, err
@@ -150,8 +151,16 @@ func resolvePlaybookSave(s *Server, r *http.Request, body []byte) (endpointActio
 	if !unattended {
 		return endpointAction{}, nil
 	}
+	var stored *store.Playbook
+	if id != "" {
+		var err error
+		if stored, err = s.store.GetPlaybook(r.Context(), id); err != nil {
+			return endpointAction{}, err
+		}
+	}
+	os, groupID := playbookTargeting(stored, req.OS, req.GroupID)
 	return endpointAction{Summary: "save scheduled or triggered playbook", Fleet: func(ctx context.Context) ([]string, error) {
-		return s.playbookReachIDs(ctx, req.GroupID, req.OS, false)
+		return s.playbookReachIDs(ctx, groupID, os, false)
 	}}, nil
 }
 

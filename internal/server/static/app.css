@@ -205,6 +205,9 @@ a:hover { text-decoration-thickness: 2px; }
   font-size: 13.5px;
   line-height: 1.4;
 }
+/* A select is as wide as its longest option, which may be a name somebody
+   chose; it stays inside its line all the same. */
+:where(select) { max-width: 100%; }
 :where(input, select, textarea)::placeholder { color: var(--text-muted); opacity: 1; }
 :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus { border-color: var(--focus); }
 :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus-visible {
@@ -1840,7 +1843,8 @@ body.has-env-banner .sidebar-overlay { top: calc(52px + var(--env-h)); }
    cards rendered as bare stacked text. */
 .home-dash-filters { display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
   font-size: 13px; color: var(--text-muted); margin-bottom: 12px; }
-.home-dash-filters label { display: inline-flex; align-items: center; gap: 6px; }
+.home-dash-filters label { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.home-dash-filters select { min-width: 0; } /* or its longest option sets the width */
 .home-dash-filters select {
   padding: 6px 8px; min-height: 34px; border-radius: var(--radius-md); border: 1px solid var(--border-input);
   background: var(--input-bg); color: var(--text); font: inherit; font-size: 13px; }

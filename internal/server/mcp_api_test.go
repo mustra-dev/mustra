@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -297,6 +298,20 @@ func TestMCPListContainers(t *testing.T) {
 	}
 	if none := call(`{"hostname":"no-such-host"}`); none.Containers == nil || none.Total != 0 {
 		t.Errorf("none: %+v", none)
+	}
+
+	// A NUL is answered to the caller, not logged as a fault of the server.
+	var logs bytes.Buffer
+	s.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	for _, params := range []string{
+		`{"name":"list_containers","arguments":{"hostname":"web\u0000"}}`,
+		`{"name":"list_containers","arguments":{"agent_id":"agt\u0000"}}`,
+		`{"name":"list_container_changes","arguments":{"container":"a","agent_id":"agt\u0000"}}`,
+	} {
+		res, rpcErr := mcpResult(t, mcpCall(t, s, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+params+`}`))
+		if rpcErr != nil || res["isError"] != true || strings.Contains(logs.String(), "ERROR") {
+			t.Errorf("%s: %v %v, logged %s", params, res, rpcErr, logs.String())
+		}
 	}
 }
 

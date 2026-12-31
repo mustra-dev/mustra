@@ -269,7 +269,7 @@ func TestDiscoveredSoftwareSaysWhenItIsCut(t *testing.T) {
 	if err := f.st.UpsertSensorData(t.Context(), f.ids[0], string(proto.SensorInstalledApps), time.Now(), raw); err != nil {
 		t.Fatal(err)
 	}
-	found, total, err := f.st.DiscoverInstalledSoftware(t.Context(), 1)
+	found, total, err := f.server().discoverInstalledSoftware(t.Context(), 1)
 	if err != nil || len(found) != 10000 || total < 10005 {
 		t.Errorf("%d of %d: %v", len(found), total, err)
 	}

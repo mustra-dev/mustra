@@ -231,7 +231,8 @@ func (s *Server) checkWarranties(ctx context.Context) {
 		return
 	}
 	for _, r := range rows {
-		if r.WarrantyDays == nil || *r.WarrantyDays > warrantyWarnDays || *r.WarrantyDays < -1 || r.State == "retired" || warned[r.AgentID] == r.WarrantyEnd {
+		// Retired either way: by the attribute, or no longer managed.
+		if !r.Managed || r.WarrantyDays == nil || *r.WarrantyDays > warrantyWarnDays || *r.WarrantyDays < -1 || r.State == "retired" || warned[r.AgentID] == r.WarrantyEnd {
 			continue
 		}
 		what := "ends in " + strconv.Itoa(*r.WarrantyDays) + " day(s)"

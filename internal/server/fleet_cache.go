@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -49,6 +50,8 @@ type fleetSensor[T any] struct {
 	mu   sync.Mutex
 	rows map[string]decodedSnapshot[T]
 	idle *time.Timer
+	// shared goes with rows: what their decoder made once for all of them.
+	shared *sharedRows
 }
 
 type decodedSnapshot[T any] struct {
@@ -59,8 +62,19 @@ type decodedSnapshot[T any] struct {
 
 // list returns every endpoint that has a usable snapshot, by hostname.
 func (f *fleetSensor[T]) list(ctx context.Context, st *store.Store, logger *slog.Logger, sensor proto.SensorKind) ([]fleetRow[T], error) {
+	return f.listDecoded(ctx, st, logger, sensor, func(data []byte, _ *sharedRows) (v T, err error) {
+		err = json.Unmarshal(data, &v)
+		return v, err
+	})
+}
+
+// listDecoded is list with a decoder of the caller's, always the same one.
+func (f *fleetSensor[T]) listDecoded(ctx context.Context, st *store.Store, logger *slog.Logger, sensor proto.SensorKind, decode func([]byte, *sharedRows) (T, error)) ([]fleetRow[T], error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.shared == nil {
+		f.shared = &sharedRows{}
+	}
 	versions, err := st.ListSensorVersions(ctx, string(sensor))
 	if err != nil {
 		return nil, err
@@ -80,14 +94,18 @@ func (f *fleetSensor[T]) list(ctx context.Context, st *store.Store, logger *slog
 		if err != nil {
 			return nil, err
 		}
-		for id, snap := range snaps {
-			d := decodedSnapshot[T]{version: snap.Version}
-			if err := json.Unmarshal(snap.Data, &d.value); err != nil {
+		read := slices.Collect(maps.Keys(snaps))
+		for i, d := range eachSnapshot(read, func(id string) decodedSnapshot[T] {
+			var err error
+			d := decodedSnapshot[T]{version: snaps[id].Version}
+			if d.value, err = decode(snaps[id].Data, f.shared); err != nil {
 				logger.Warn("skipping unparsable sensor snapshot", "agent_id", id, "sensor", sensor, "error", err)
 				d.bad = true
 			}
-			next[id] = d
-			fresh[id] = store.SensorSnapshot{CollectedAt: snap.CollectedAt}
+			return d
+		}) {
+			next[read[i]] = d
+			fresh[read[i]] = store.SensorSnapshot{CollectedAt: snaps[read[i]].CollectedAt}
 		}
 	}
 	out := make([]fleetRow[T], 0, len(versions))
@@ -118,7 +136,7 @@ func (f *fleetSensor[T]) list(ctx context.Context, st *store.Store, logger *slog
 func (f *fleetSensor[T]) drop() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.rows = nil
+	f.rows, f.shared = nil, nil
 }
 
 // sharedView runs one computation at a time per key and gives its result to

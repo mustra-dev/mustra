@@ -126,3 +126,26 @@ func TestValuesOutOfRangeAreBadRequests(t *testing.T) {
 		}
 	}
 }
+
+// Postgres repeats the refused value before saying what is wrong with it,
+// so a long value must not hide the reason.
+func TestLongRefusedValuesAreBadRequests(t *testing.T) {
+	for _, pieces := range []int{1, 7} {
+		var logs bytes.Buffer
+		h := (&Server{logger: slog.New(slog.NewTextHandler(&logs, nil))}).scrubInternalErrors(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			detail := `list audit events: ERROR: invalid input syntax for type timestamp with time zone: "` + strings.Repeat("x", 100<<10) + `" (SQLSTATE 22007)`
+			for i := 0; i < pieces; i++ {
+				_, _ = w.Write([]byte(detail[len(detail)*i/pieces : len(detail)*(i+1)/pieces]))
+			}
+		}))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/audit", nil))
+		if rec.Code != http.StatusBadRequest || strings.Contains(logs.String(), "level=ERROR") {
+			t.Errorf("%d pieces: %d %s", pieces, rec.Code, rec.Body)
+		}
+		if logs.Len() > maxLoggedErrorBody+1024 {
+			t.Errorf("logged %d bytes", logs.Len())
+		}
+	}
+}

@@ -119,6 +119,13 @@ func (st playbookStep) timeout(fallback time.Duration) time.Duration {
 	return fallback
 }
 
+// commandStepTimeout is how long a step waits for a package's command. Without
+// a timeout of its own it outlasts the wait in sendSoftwareCommand, so that a
+// step does not fail while the endpoint is still allowed to run the command.
+func commandStepTimeout(step playbookStep, commandSeconds int) time.Duration {
+	return step.timeout(max(defaultPackageStepTimeout, time.Duration(commandSeconds)*time.Second+2*time.Minute))
+}
+
 // --- targeting and launching -----------------------------------------
 
 func (s *Server) playbookTargets(ctx context.Context, pb store.Playbook) ([]store.AgentRecord, error) {
@@ -535,7 +542,7 @@ func (s *Server) stepPackage(ctx context.Context, runID string, step playbookSte
 	}); err != nil {
 		s.logger.Warn("playbook: could not record a package action", "error", err)
 	}
-	sctx, cancel := context.WithTimeout(ctx, step.timeout(defaultPackageStepTimeout))
+	sctx, cancel := context.WithTimeout(ctx, commandStepTimeout(step, pkg.CommandTimeoutSeconds))
 	defer cancel()
 	out := ""
 	files, err := s.packageFileRefs(ctx, pkg.ID)
@@ -554,6 +561,9 @@ func (s *Server) stepPackage(ctx context.Context, runID string, step playbookSte
 	return "succeeded", out
 }
 
+// patchStepPoll is how often a patch step looks whether its job has ended.
+var patchStepPoll = 20 * time.Second
+
 // stepPatch applies pending patches and then waits for the real outcome.
 //
 // This is the step that justifies the engine. apply_patches acknowledges
@@ -561,40 +571,40 @@ func (s *Server) stepPackage(ctx context.Context, runID string, step playbookSte
 // "patch then verify" done by hand means a person watching a page. Here the
 // server does the waiting: it polls the action row until the agent's result
 // lands, and only then decides whether the next step still applies.
+//
+// The job itself is one like any other: the patch lists covering the
+// endpoint choose what it installs, it waits for the maintenance window, and
+// it is refused while another one is open.
 func (s *Server) stepPatch(ctx context.Context, runID string, step playbookStep,
 	target store.AgentRecord, who string) (string, string) {
 
 	if why := patchUnsupportedReason(target); why != "" {
 		return "skipped", why
 	}
-	actionID := idgen.New("act-")
-	if err := s.store.StartAgentAction(ctx, store.AgentAction{
-		ID: actionID, RunID: runID, AgentID: target.AgentID, Kind: "patch_apply",
+	action := store.AgentAction{
+		ID: idgen.New("act-"), RunID: runID, AgentID: target.AgentID, Kind: "patch_apply",
 		Summary: "Apply pending patches", RequestedBy: who,
-	}); err != nil {
-		s.logger.Warn("playbook: could not record a patch action", "error", err)
 	}
-	payload, err := json.Marshal(proto.AgentCommand{
-		Cmd: "apply_patches", RunID: runID, ActionID: actionID,
-	})
+	window := s.windowCheck(ctx, target.AgentID, "patch", time.Now())
+	status := "started"
+	if !window.Allowed {
+		status = "waiting" // patchWaitLoop sends it once the window opens
+	}
+	busy, err := s.store.ClaimPatchAction(ctx, action, status, window.Reason)
 	if err != nil {
-		return "failed", err.Error()
+		return "failed", "could not record the patch job: " + err.Error()
 	}
-	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(target.AgentID), payload)
-	cancel()
-	if err != nil {
-		_ = s.store.FinishAgentAction(ctx, target.AgentID, actionID, "failed", "did not respond: "+err.Error())
-		return "failed", "the endpoint did not accept the patch job: " + err.Error()
+	if busy != nil {
+		s.recordPatchRefusal(ctx, action, patchBusyReason(*busy))
+		return "failed", patchBusyReason(*busy)
 	}
-	var res proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &res); err != nil || !res.OK {
-		reason := res.Error
-		if reason == "" {
-			reason = "malformed response"
+	if window.Allowed {
+		if ok, why := s.dispatchPatchApply(ctx, target, runID, action.ID, patchRestart{}, nil); !ok {
+			if now, err := s.store.GetAgentAction(ctx, action.ID); err == nil && now.Status == "skipped" {
+				return "skipped", why
+			}
+			return "failed", "the endpoint was not patched: " + why
 		}
-		_ = s.store.FinishAgentAction(ctx, target.AgentID, actionID, "failed", reason)
-		return "failed", "the endpoint refused the patch job: " + reason
 	}
 
 	deadline := time.Now().Add(step.timeout(defaultPatchStepTimeout))
@@ -602,21 +612,24 @@ func (s *Server) stepPatch(ctx context.Context, runID string, step playbookStep,
 		select {
 		case <-ctx.Done():
 			return "failed", "the server stopped waiting"
-		case <-time.After(20 * time.Second):
+		case <-time.After(patchStepPoll):
 		}
-		action, err := s.store.GetAgentAction(ctx, actionID)
-		if err == nil && action.FinishedAt != nil {
-			if action.Status == "succeeded" {
-				return "succeeded", action.Detail
+		now, err := s.store.GetAgentAction(ctx, action.ID)
+		if err == nil && now.FinishedAt != nil {
+			if now.Status == "succeeded" || now.Status == "skipped" {
+				return now.Status, now.Detail
 			}
-			return "failed", action.Detail
+			return "failed", now.Detail
 		}
 		if time.Now().After(deadline) {
 			// The action is left open on purpose: the endpoint may still be
 			// installing, and the agent will close it when it finishes. What
 			// timed out is this step's patience, not the patch job.
-			return "failed", "the patch job had not reported back after " +
-				step.timeout(defaultPatchStepTimeout).String() + "; it may still be installing"
+			limit := step.timeout(defaultPatchStepTimeout).String()
+			if err == nil && now.Status == "waiting" {
+				return "failed", "the patch job was still waiting for the maintenance window after " + limit + ", and goes on by itself when it opens: " + now.Detail
+			}
+			return "failed", "the patch job had not reported back after " + limit + "; it may still be installing"
 		}
 	}
 }

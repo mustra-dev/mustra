@@ -19,7 +19,7 @@ A dynamic group stays correct by itself: a new laptop that matches the rules joi
 ## Create a dynamic group
 
 1. Open **Administration → Computer Groups**.
-2. Under **New computer group**, enter a **Name** and a **Description** that says who is in it.
+2. Under **New computer group**, enter a **Name** and a **Description** that says who is in it. A name has at most 100 characters.
 3. Leave **Type** on **Dynamic — matched by rules**.
 4. Choose **+ Add rule** and build a rule from a field, a comparison and a value. For example:
    - **Operating system** equals `windows`

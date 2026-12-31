@@ -16,11 +16,12 @@ import (
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
-var benchSeeded bool
+var benchSeeded = os.Getenv("MUSTRA_BENCH_KEEP") != ""
 
 // benchFleet is a store holding 5,000 synthetic endpoints with 24 pending
 // patches each. It truncates the agents table, so it needs a database of its
-// own: MUSTRA_BENCH_FLEET_DSN, never the one the tests use.
+// own: MUSTRA_BENCH_FLEET_DSN, never the one the tests use. With
+// MUSTRA_BENCH_KEEP set it measures what an earlier run left there.
 func benchFleet(b *testing.B) (*Server, *pgx.Conn) {
 	b.Helper()
 	dsn := os.Getenv("MUSTRA_BENCH_FLEET_DSN")

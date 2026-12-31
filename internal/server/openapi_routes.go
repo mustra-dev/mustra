@@ -159,7 +159,7 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/assets/purge-after": {Body: setPurgeAfterRequest{}, Resp: setPurgeAfterResponse{}, Errors: []int{400, 500}},
 
 	// audit
-	"GET /api/audit": {Query: []queryParam{{Name: "action", Desc: "only actions starting with this, e.g. agent."}, {Name: "actor", Desc: "only this user"}, {Name: "limit", Type: "integer", Desc: "at most this many, 1–5000 (300 when absent)"}, {Name: "since", Desc: "only events after this time (RFC 3339), for incremental export"}}, Resp: auditEventsResponse{}, Errors: []int{500}},
+	"GET /api/audit": {Query: []queryParam{{Name: "action", Desc: "only actions starting with this, e.g. agent."}, {Name: "actor", Desc: "only this user"}, {Name: "limit", Type: "integer", Desc: "at most this many, 1–5000 (300 when absent)"}, {Name: "since", Desc: "only events after this time (RFC 3339), for incremental export"}}, Resp: auditEventsResponse{}, Errors: []int{400, 500}},
 
 	// backup-status
 	"GET /api/backup-status":           {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}}, Resp: backupsResponse{}, RespAlt: []any{backupGuestsResponse{}}, Errors: []int{500}},

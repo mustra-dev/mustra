@@ -48,6 +48,8 @@ type aiPartial struct {
 	finished bool
 	// cut is aiReply.Cut.
 	cut bool
+	// withheld is aiReply.Withheld.
+	withheld bool
 	// ended is set when nothing more is coming, not even usage.
 	ended  bool
 	onText func(string)
@@ -77,7 +79,7 @@ func (p *aiPartial) addArgs(c *aiPartialCall, s string) {
 }
 
 func (p *aiPartial) reply() aiReply {
-	r := aiReply{Text: p.text.String(), Usage: p.usage, Cut: p.cut}
+	r := aiReply{Text: p.text.String(), Usage: p.usage, Cut: p.cut, Withheld: p.withheld}
 	for i, c := range p.calls {
 		args := json.RawMessage(c.args)
 		if !json.Valid(args) {
