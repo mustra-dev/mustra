@@ -88,7 +88,19 @@ func TestReportsAndExportsKeepToTheContentSets(t *testing.T) {
 	if code, _ := export(who, theirs, sensor, "a/"); code != 403 {
 		t.Errorf("an export given another question: %d", code)
 	}
+	rec := ask(s.handleUpsertExport, who, "POST", "/api/connect/exports", `{"name":"hidden","source":"findings","saved_question_id":"`+unlisted+`","destination":"file","target":"a/","enabled":false}`)
+	var hidden store.ExportConfig
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &hidden) != nil {
+		t.Fatal(rec.Code, rec.Body)
+	}
+	t.Cleanup(func() { _ = f.st.DeleteExportConfig(ctx, hidden.ID) })
+	if code, _ := export(who, hidden.ID, unlisted, "a/"); code != 403 {
+		t.Errorf("a question put into an export of another source first: %d", code)
+	}
 	_, theirReport := report(f.author, "", unlisted)
+	if rec := ask(s.handleSaveReport, who, "POST", "/api/reports", `{"id":"`+theirReport+`","name":"sent","sections":[{"title":"t","source":"question","saved_question_id":"`+unlisted+`"}],"destination":"file","target":"b/"}`); rec.Code != 403 {
+		t.Errorf("a report sent somewhere else: %d", rec.Code)
+	}
 	if code, _ := report(who, theirReport, unlisted); code != 200 {
 		t.Errorf("a report that keeps its question: %d", code)
 	}

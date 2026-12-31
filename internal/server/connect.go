@@ -920,7 +920,10 @@ func (s *Server) handleUpsertExport(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no such export", http.StatusNotFound)
 			return
 		}
-		body.ID, keptQuestion = id, existing.SavedQuestionID
+		body.ID = id
+		if exportSource(existing.Source) == sourceQuestion { // with another source, nobody checked the question
+			keptQuestion = existing.SavedQuestionID
+		}
 		redirected = body.Destination != existing.Destination || body.Target != existing.Target
 		if in.Headers == nil {
 			// Headers omitted: keep what is stored. A row written before

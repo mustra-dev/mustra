@@ -241,9 +241,6 @@ func (s *Server) handleSaveReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !s.requireSectionQuestions(w, r, sections, existing) {
-		return
-	}
 	if existing != nil {
 		req.keep(given, *existing)
 	}
@@ -269,6 +266,13 @@ func (s *Server) handleSaveReport(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "this report's email template: "+err.Error(), http.StatusBadRequest)
 			return
 		}
+	}
+	kept := existing
+	if existing != nil && req.Destination != "" && (req.Destination != existing.Destination || strings.TrimSpace(req.Target) != existing.Target) {
+		kept = nil // sent somewhere else, it is like a new one
+	}
+	if !s.requireSectionQuestions(w, r, sections, kept) {
+		return
 	}
 
 	var next *time.Time
@@ -323,7 +327,7 @@ func (s *Server) handleSaveReport(w http.ResponseWriter, r *http.Request) {
 
 // requireSectionQuestions answers false, having refused the request, when a
 // section asks a saved question the caller may not ask in Interact. Those
-// already in the report are left alone, as on a dashboard.
+// already in the existing report are left alone, as on a dashboard.
 func (s *Server) requireSectionQuestions(w http.ResponseWriter, r *http.Request, sections []reportSection, existing *store.Report) bool {
 	checked := map[string]bool{}
 	if existing != nil {
