@@ -240,7 +240,8 @@ display name loses its trailing version, architecture and per-user markers
 ("Python 3.12.1 (64-bit)" is *Python*), a publisher loses its corporate
 suffix, and a dpkg package loses its `:amd64` qualifier. Two rows only merge
 when the cleaned names agree exactly; over-merging would count usage and
-cost against the wrong thing.
+cost against the wrong thing. An endpoint retired by hand, or because nobody
+heard from it for more than 30 days, takes no seat.
 
 **Usage** is graded per endpoint from two sources, neither of which runs
 anything new on the endpoint: the process starts the fleet already reports
