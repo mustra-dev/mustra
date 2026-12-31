@@ -13,9 +13,9 @@ import (
 // distinct from what the operator watching the console is told.
 //
 // The two kinds are not cosmetic. A notice informs; a restart negotiates.
-// A restart has to offer a deadline and a bounded set of postponements, because the alternative — rebooting someone's machine
-// under them — is how a fleet-management tool teaches a company to
-// uninstall it.
+// A restart has to offer a deadline and a bounded set of postponements,
+// because the alternative — rebooting someone's machine under them — is how a
+// fleet-management tool teaches a company to uninstall it.
 
 const (
 	EUNNotice  = "notice"

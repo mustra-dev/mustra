@@ -936,9 +936,6 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		gauge("mustra_backup_age_hours", "Hours since each Proxmox guest's newest backup (absent when it has none).")
 		states := map[string]int{"ok": 0, "overdue": 0, "never": 0, "not_covered": 0}
 		for _, g := range guests {
-			if gone[g.HostAgentID] {
-				continue
-			}
 			states[g.State]++
 			if g.AgeHours != nil {
 				fmt.Fprintf(&b, "mustra_backup_age_hours{guest=\"%s\",vmid=\"%d\",node=\"%s\",endpoint=\"%s\"} %.2f\n",

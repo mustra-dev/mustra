@@ -140,6 +140,10 @@ func (s *Server) patchesSummary(ctx context.Context) (patchesSummaryResponse, er
 	if err != nil {
 		return patchesSummaryResponse{}, err
 	}
+	gone, err := s.store.GoneAgents(ctx)
+	if err != nil {
+		return patchesSummaryResponse{}, err
+	}
 
 	agents := make([]patchAgentSummary, 0, len(rows))
 	type groupKey struct{ os, name, version string }
@@ -151,7 +155,13 @@ func (s *Server) patchesSummary(ctx context.Context) (patchesSummaryResponse, er
 	hotpatch := s.hotpatchStates(ctx)
 	now := time.Now()
 
+	for id := range gone { // nobody can patch those
+		delete(statuses, id)
+	}
 	for _, row := range rows {
+		if gone[row.AgentID] {
+			continue
+		}
 		patches := row.Value
 		agents = append(agents, patchAgentSummary{
 			AgentID: row.AgentID, Hostname: row.Hostname, OS: row.OS, Site: row.Site,

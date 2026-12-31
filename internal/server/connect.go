@@ -272,8 +272,15 @@ func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[s
 		if err != nil {
 			return nil, nil, err
 		}
+		gone, err := s.store.GoneAgents(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
 		rows := []map[string]any{}
 		for _, snap := range snapshots {
+			if gone[snap.AgentID] {
+				continue
+			}
 			for _, p := range snap.Value {
 				rows = append(rows, map[string]any{
 					"agent_id": snap.AgentID, "hostname": snap.Hostname,

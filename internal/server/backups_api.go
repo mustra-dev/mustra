@@ -20,6 +20,7 @@ import (
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/server/backupsrc"
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 const (
@@ -102,6 +103,12 @@ func (s *Server) backupStatuses(ctx context.Context) ([]backupStatus, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A node that left the fleet would have its guests overdue for ever.
+	gone, err := s.store.GoneAgents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows = slices.DeleteFunc(rows, func(r store.AgentSensorRow) bool { return gone[r.AgentID] })
 	agents, err := s.store.ListAgents(ctx, s.staleAfter())
 	if err != nil {
 		return nil, err

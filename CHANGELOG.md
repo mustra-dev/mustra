@@ -4,6 +4,37 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.48.0 — 2026-12-31
+
+Server 1.48.0 and agents 1.38.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- Messages and surveys that nobody answers before their deadline, or that a newer one replaces, end as **expired**. They
+  count as not successful in the totals, and raise no alert. Needs agent 1.38.0.
+- A message whose deadline has passed is refused, also as a step of a playbook, which then fails.
+- Endpoints retired by hand, or offline for more than 30 days, no longer count in the Prometheus metrics, the pending
+  patches and their export, and the backup status of Proxmox guests.
+- Updating a message or a survey through the API keeps what the request leaves out, the deadline too. Send `null` to
+  clear the deadline.
+
+### Changed
+- **Deployment downloads go on where they broke,** also after a restart of the agent, and no longer stop after 30
+  minutes. A package's own download limit still applies. Needs agent 1.38.0.
+- **Surveys are announced on Windows** while the tray helper runs. Needs agent 1.38.0.
+- **The Notify page no longer offers a final countdown and a gentle warning.** Neither ever did anything. The API still
+  accepts both fields.
+
+### Fixed
+- **A deployment that is at work past its expiry can download the files of its later steps.**
+- **The server waits while an endpoint downloads the files of a command package.**
+- **A maintenance window that starts in the hour skipped by daylight saving no longer opens an hour early.**
+- **First-run setup can be tried again after a database error,** and says so when a password is longer than 72 bytes.
+
+These need agent 1.38.0:
+- **Deployments as the signed-in user, the list of users and notifications work on Linux distributions without utmp.**
+- **Postponed messages are announced again on Linux and macOS.**
+- **"Remind me" buttons say 1h 30m for 90 minutes,** not 2h.
+
 ## 1.47.0 — 2026-12-31
 
 Server 1.47.0 and agents 1.37.0. Update the server first; older agents keep working. No new tables or columns.

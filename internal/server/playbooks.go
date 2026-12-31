@@ -706,6 +706,10 @@ func (s *Server) stepNotify(ctx context.Context, runID string, step playbookStep
 	if err != nil || msg == nil {
 		return "failed", "that message no longer exists"
 	}
+	// The endpoint would not show it, and the step would claim it had.
+	if msg.DeadlineAt != nil && !msg.DeadlineAt.After(time.Now()) {
+		return "failed", "that message's deadline has passed; set a later one"
+	}
 	actionID := idgen.New("act-")
 	if err := s.store.StartAgentAction(ctx, store.AgentAction{
 		ID: actionID, RunID: runID, AgentID: target.AgentID, Kind: "end_user_notification",
