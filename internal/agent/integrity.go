@@ -130,18 +130,26 @@ func hashWatched(ctx context.Context, roots []string, followSymlinks bool, limit
 			done = append(done, root)
 			continue // a path this OS doesn't have is not an error
 		}
+		walk := root
 		if !info.IsDir() {
+			// The link stays an entry of its own, or pointing it at another
+			// folder would only show as that many files changing.
+			var followed bool
+			walk, followed = watchedFolder(root)
 			if f, ok := describeIntegrityFileOpt(root, followSymlinks); ok && !seen[root] {
+				f.Followed = followed
 				seen[root] = true
 				list.files = append(list.files, f)
 				count++
 			}
-			done = append(done, root)
-			continue
+			if !followed {
+				done = append(done, root)
+				continue
+			}
 		}
 		rootDepth := strings.Count(filepath.Clean(root), string(os.PathSeparator))
 		last := ""
-		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		_ = filepath.WalkDir(walk, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}

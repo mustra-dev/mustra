@@ -229,13 +229,17 @@ func watchDirs() []string {
 		if err != nil {
 			continue // a path this OS does not have is not an error
 		}
+		walk := root
 		if !info.IsDir() {
 			add(filepath.Dir(root))
-			continue
+			var followed bool
+			if walk, followed = watchedFolder(root); !followed {
+				continue
+			}
 		}
 		add(root)
 		rootDepth := strings.Count(filepath.Clean(root), string(os.PathSeparator))
-		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		_ = filepath.WalkDir(walk, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || !d.IsDir() {
 				return nil
 			}
@@ -245,7 +249,7 @@ func watchDirs() []string {
 			if strings.Count(filepath.Clean(path), string(os.PathSeparator))-rootDepth > maxWatchDepth {
 				return filepath.SkipDir
 			}
-			add(path)
+			add(filepath.Clean(path)) // the root of a link ends in a separator
 			return nil
 		})
 	}

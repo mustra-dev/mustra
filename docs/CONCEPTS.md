@@ -851,8 +851,11 @@ Windows, registry keys, in addition to the built-in set every endpoint
 watches. Templates aligned to PCI-DSS, CIS Controls, HIPAA, SOX, NERC-CIP
 and Microsoft Exchange are starting points, not certifications. One list
 can carry Linux, macOS and Windows paths together; an agent skips a path
-its OS does not have. Follow-symlinks, per list, hashes what a link points
-at while still recording the target it names.
+its OS does not have. A watched directory that is itself a link is
+read through it (from agent 1.36.0; before that only the link was watched),
+except into `/proc`, `/sys` or `/dev`. Links inside a directory are not
+followed: follow-symlinks, per list, hashes the file one points at while still
+recording the target it names.
 
 A **monitor** applies a watchlist to computer groups. The union of an
 endpoint's monitors is its watch set: pushed to the agent as a `watch`

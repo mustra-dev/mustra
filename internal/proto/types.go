@@ -573,6 +573,10 @@ type IntegrityFile struct {
 	Group         string `json:"group,omitempty"`
 	Modified      string `json:"modified"`
 	SymlinkTarget string `json:"symlink_target,omitempty"`
+	// Followed marks a watched folder that is itself a link and whose files
+	// are in the list (agent 1.36.0 and newer). Older agents list only the
+	// link.
+	Followed bool `json:"followed,omitempty"`
 }
 
 // IntegrityLimit is how many files below watched folders an agent hashes. A
