@@ -19,6 +19,20 @@ What behaves differently afterwards:
   a score can change. Needs agent 1.39.0.
 - The first start removes references to Reveal rules, YARA rules, notifications and packages that no longer exist.
 
+### Security
+- **A user can no longer become root through a deployment that runs as the logged-in user.** The agent gives that user
+  the deployment's folder, and a file placed there could make it hand over a file of root's as well. Mainly macOS and
+  FreeBSD; Linux refuses the simplest way by default. Needs agent 1.39.0, so update the agents.
+- **On macOS, the agent uses its download cache only when the folder is its own.** Any account could prepare it, and so
+  choose where the agent deleted and wrote files. Needs agent 1.39.0.
+- **A stored secret stays with the server it was saved for.** Changing the address of remote_write, Fleet, a Splunk, Loki
+  or ServiceNow integration, a Connect export with headers or a credential provider to another host asks for the secret
+  again, also through the API.
+- **The audit log records only the host of a webhook or remote_write address.** The rest is often a credential, and
+  earlier entries still have it: if people may read the log who should not know it, replace those addresses.
+- **A sudo command with control characters is in the sign-in record, and a link into `/proc` no longer stops integrity
+  monitoring.** Linux; needs agent 1.39.0.
+
 ### Changed
 - **Many more changes are in the audit log:** deleted packages, credentials, schedules, policies, plans, templates and
   integrations, saved packages and plans, schedules and exports run by hand, patches applied to one endpoint, and
