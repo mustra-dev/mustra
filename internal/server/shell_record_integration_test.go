@@ -74,3 +74,21 @@ func TestShellTranscriptKeepsTheOutcome(t *testing.T) {
 		t.Errorf("working directory %+v %v", got, err)
 	}
 }
+
+// Output that was cut must not read as all there was: the transcript is what
+// somebody goes by later, and the page's own note is gone by then.
+func TestShellTranscriptSaysThatOutputWasCut(t *testing.T) {
+	for _, c := range []struct {
+		reply proto.ShellReply
+		want  string
+	}{
+		{proto.ShellReply{Output: "all of it\n"}, "all of it\n"},
+		{proto.ShellReply{Output: "the start", Truncated: true}, "the start" + shellCutNote},
+		{proto.ShellReply{Output: "the start", Truncated: true, Error: "command timed out after 1m0s"}, "the start" + shellCutNote + "\nerror: command timed out after 1m0s"},
+		{proto.ShellReply{Error: "not allowed"}, "error: not allowed"},
+	} {
+		if got := shellLogOutput(c.reply); got != c.want {
+			t.Errorf("%+v is recorded as %q, want %q", c.reply, got, c.want)
+		}
+	}
+}
