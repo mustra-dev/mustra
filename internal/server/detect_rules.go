@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -559,7 +560,10 @@ func (s *Server) recordYaraReport(ctx context.Context, snap proto.SensorSnapshot
 		s.logger.Warn("discarding yara report for an unknown scan", "agent_id", rep.AgentID, "scan", rep.ScanID)
 		return nil
 	}
-	sc, _ := s.store.GetYaraScan(ctx, rep.ScanID)
+	sc, err := s.store.GetYaraScan(ctx, rep.ScanID)
+	if err != nil {
+		return err
+	}
 	asked := map[string]bool{}
 	if sc != nil {
 		for _, id := range sc.RuleIDs {
@@ -567,13 +571,20 @@ func (s *Server) recordYaraReport(ctx context.Context, snap proto.SensorSnapshot
 		}
 	}
 	host := ""
+	// A finding that could not be written has the whole report delivered again.
+	// Those that were are not counted or announced twice.
+	var failed []error
 	for _, m := range rep.Matches {
 		if !asked[m.RuleID] {
 			continue
 		}
 		rule, err := s.store.GetDetectionRule(ctx, m.RuleID)
-		if err != nil || rule == nil {
+		if err != nil {
+			failed = append(failed, err)
 			continue
+		}
+		if rule == nil {
+			continue // deleted since
 		}
 		strs := make([]map[string]any, 0, len(m.Strings))
 		for _, st := range m.Strings {
@@ -588,7 +599,7 @@ func (s *Server) recordYaraReport(ctx context.Context, snap proto.SensorSnapshot
 				"scan_id": rep.ScanID, "origin": rep.Origin},
 		})
 		if err != nil {
-			s.logger.Warn("record yara finding", "rule", rule.Name, "error", err)
+			failed = append(failed, fmt.Errorf("record yara finding of %q: %w", rule.Name, err))
 			continue
 		}
 		if isNew {
@@ -603,7 +614,10 @@ func (s *Server) recordYaraReport(ctx context.Context, snap proto.SensorSnapshot
 		}
 	}
 	if sc != nil && sc.Memory {
-		s.recordProcessMatches(ctx, rep, asked)
+		failed = append(failed, s.recordProcessMatches(ctx, rep, asked))
+	}
+	if err := errors.Join(failed...); err != nil {
+		return err
 	}
 	s.logger.Info("yara report", "agent_id", rep.AgentID, "scan", rep.ScanID, "status", status,
 		"files_scanned", rep.FilesScanned, "processes_scanned", rep.ProcessesScanned,
