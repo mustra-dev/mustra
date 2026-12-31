@@ -150,6 +150,6 @@ func restoreWrapperFiles() (pre, post string, cleanup func(), err error) {
 // at the first error.
 func restorePsqlArgs(dsn, pre, dump, post string) []string {
 	// --no-psqlrc: nothing from the server's home directory joins in.
-	return []string{"--no-psqlrc", "--dbname", dsn, "-v", "ON_ERROR_STOP=1", "--single-transaction",
+	return []string{"--no-psqlrc", "--dbname", pgToolDSN(dsn), "-v", "ON_ERROR_STOP=1", "--single-transaction",
 		"--file", pre, "--file", dump, "--file", post}
 }
