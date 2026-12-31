@@ -106,3 +106,23 @@ func TestUnstorableCharactersAreBadRequests(t *testing.T) {
 		t.Fatalf("got %d %q, want a 400 without the driver message", rec.Code, rec.Body.String())
 	}
 }
+
+// A value the database has no room for is the caller's mistake too.
+func TestValuesOutOfRangeAreBadRequests(t *testing.T) {
+	for detail, want := range map[string]int{
+		`upsert software package: failed to encode args[18]: unable to encode 9223372036854775807 into binary format for int4 (OID 23): 9223372036854775807 is greater than maximum value for int4`: http.StatusBadRequest,
+		`ERROR: invalid input syntax for type timestamp with time zone: "abc" (SQLSTATE 22007)`:                                                                                                     http.StatusBadRequest,
+		`ERROR: date/time field value out of range: "0" (SQLSTATE 22008)`:                                                                                                                           http.StatusBadRequest,
+		`upsert computer group: ERROR: index row size 3456 exceeds btree version 4 maximum 2704 for index "computer_groups_name_key" (SQLSTATE 54000)`:                                              http.StatusBadRequest,
+		`failed to encode args[0]: unable to encode struct {}{} into text format for text (OID 25): cannot find encode plan`:                                                                        http.StatusInternalServerError,
+	} {
+		h := (&Server{}).scrubInternalErrors(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, detail, http.StatusInternalServerError)
+		}))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/x", nil))
+		if rec.Code != want || strings.Contains(rec.Body.String(), "index") || strings.Contains(rec.Body.String(), "int4") {
+			t.Errorf("%s: %d %s", detail, rec.Code, rec.Body)
+		}
+	}
+}
