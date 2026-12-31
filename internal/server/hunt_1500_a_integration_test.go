@@ -2,6 +2,8 @@ package server
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -91,4 +93,36 @@ func (f *leftOutFixture) customSensor(name string) string {
 	}
 	f.t.Cleanup(func() { f.call(f.root, "DELETE", "/api/sensors/custom/"+c.ID, "") })
 	return c.ID
+}
+
+// scriptChecker answers for the script tools that everything is fine.
+func (f *leftOutFixture) scriptChecker() {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"diagnostics":{"linux":[]}}`))
+	}))
+	f.t.Cleanup(srv.Close)
+	f.s.cfg.ScriptToolsURL = srv.URL
+}
+
+// The console's own way to save: an indicator and a sensor are also updated
+// by a POST that names them.
+func TestAPostThatNamesARecordKeepsWhatItLeavesOut(t *testing.T) {
+	f := newLeftOutFixture(t)
+	f.scriptChecker()
+	ioc := f.create("/api/hunt/iocs", `{"name":"post `+f.tag+`","kind":"process_name","value":"p`+f.tag+`","severity":"critical","source":"s"}`)
+	for route, id := range map[string]string{"POST /api/hunt/iocs": ioc, "POST /api/sensors/custom": f.customSensor("post " + f.tag)} {
+		want := f.kept(route, id)
+		want["description"] = "other"
+		if rec := f.call(f.root, "POST", strings.TrimPrefix(route, "POST "), `{"id":"`+id+`","description":"other"}`); rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", route, rec.Code, rec.Body)
+		}
+		if got := f.kept(route, id); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %v\nwant %v", route, got, want)
+		}
+	}
+	// Switching it off is still a matter of saying so.
+	f.save(f.root, "/api/hunt/iocs/"+ioc, `{"enabled":false}`, http.StatusOK)
+	if now, err := f.st.GetIOC(f.ctx, ioc); err != nil || now.Enabled || now.Severity != "critical" {
+		t.Errorf("switched off: %+v %v", now, err)
+	}
 }

@@ -99,9 +99,18 @@ type evidenceSettings struct {
 }
 
 func (s *Server) loadEvidenceSettings(ctx context.Context) evidenceSettings {
+	out, _ := s.readEvidenceSettings(ctx)
+	return out
+}
+
+// readEvidenceSettings also says when a setting could not be read, and its
+// default stands in for it.
+func (s *Server) readEvidenceSettings(ctx context.Context) (evidenceSettings, error) {
+	var failed error
 	get := func(key string, def int) int {
 		v, err := s.store.GetSetting(ctx, key)
-		if err != nil || strings.TrimSpace(v) == "" {
+		if err != nil {
+			failed = err
 			return def
 		}
 		n, err := strconv.Atoi(strings.TrimSpace(v))
@@ -122,7 +131,7 @@ func (s *Server) loadEvidenceSettings(ctx context.Context) evidenceSettings {
 		out.MaxItemMB = evidenceDefaultMaxItemMB
 	}
 	out.UsedBytes, _ = s.store.EvidenceStoredBytes(ctx, "")
-	return out
+	return out, failed
 }
 
 func (s *Server) handleGetEvidenceSettings(w http.ResponseWriter, r *http.Request) {

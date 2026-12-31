@@ -39,13 +39,12 @@ func (s *Server) handleListIOCs(w http.ResponseWriter, r *http.Request) {
 }
 
 // upsertIOCRequest is the body of POST /api/hunt/iocs and PUT
-// /api/hunt/iocs/{id}. A PUT replaces the whole indicator: a field it
-// leaves out takes its empty value, and enabled left out switches the
-// indicator off. Send every field, as read from GET /api/hunt/iocs.
+// /api/hunt/iocs/{id}. A PUT, or a POST that names an existing indicator's
+// id, changes what the body names: a field it leaves out stays as it is.
 type upsertIOCRequest struct {
 	store.IOC
 	// Enabled is true when a create leaves it out: an indicator is added
-	// to be hunted for. On a PUT, left out is false.
+	// to be hunted for.
 	Enabled *bool `json:"enabled"`
 }
 
@@ -56,7 +55,8 @@ func (s *Server) handleUpsertIOC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := req.IOC
-	body.Enabled = req.Enabled != nil && *req.Enabled
+	// An update that leaves it out has it filled in: leftOutRoutes.
+	body.Enabled = req.Enabled == nil || *req.Enabled
 	body.Name = strings.TrimSpace(body.Name)
 	body.Value = strings.TrimSpace(body.Value)
 	if body.Name == "" || body.Value == "" {
@@ -100,9 +100,6 @@ func (s *Server) handleUpsertIOC(w http.ResponseWriter, r *http.Request) {
 	if body.ID == "" {
 		body.ID = idgen.New("ioc-")
 		body.CreatedBy = auth.CurrentUser(r.Context()).Username
-		if req.Enabled == nil {
-			body.Enabled = true
-		}
 	}
 
 	out, err := s.store.UpsertIOC(r.Context(), body)
