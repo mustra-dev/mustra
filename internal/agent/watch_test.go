@@ -232,3 +232,72 @@ func TestRewatchLetsGoOfRemovedDirectories(t *testing.T) {
 		t.Errorf("watching %q (%d)", l, n)
 	}
 }
+
+// inotify watches the folders there are. One made inside a watched one, or a
+// watched one that did not exist yet, has to be added when it appears: a unit's
+// drop-in folder and the file in it are made in the same second.
+func TestNewFoldersAreWatchedAtOnce(t *testing.T) {
+	if kqueueWatches {
+		t.Skip("goes by the descriptor budget there")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	watched, later, beside := filepath.Join(root, "units"), filepath.Join(root, "later"), filepath.Join(root, "beside")
+	if err := os.Mkdir(watched, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "file") // which has its folder watched, but not what is in it
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := watchConfig.Load()
+	defer watchConfig.Store(old)
+	watchConfig.Store(&proto.WatchConfig{Paths: []string{watched, later, file}})
+	w, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Skip(err)
+	}
+	defer w.Close()
+	fw := &fileWatcher{agent: helpAgent(t), watcher: w, pending: map[string]proto.FileEvent{}, since: time.Now()}
+	fw.rewatch()
+	before := fw.watching
+	write := func(path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deep := filepath.Join(watched, "a.service.d", "more")
+	write(filepath.Join(deep, "first"))
+	write(filepath.Join(later, "first"))
+	write(filepath.Join(beside, "first"))
+	settle := func() {
+		for {
+			select {
+			case ev := <-w.Events:
+				fw.record(ev)
+			case <-time.After(200 * time.Millisecond):
+				return
+			}
+		}
+	}
+	settle()
+	write(filepath.Join(deep, "second")) // now that it is watched
+	settle()
+	for _, path := range []string{filepath.Join(deep, "first"), filepath.Join(deep, "second"), filepath.Join(later, "first")} {
+		if op := fw.pending[path].Op; op != "create" && op != "write" {
+			t.Errorf("%s: op %q, want it reported as written", path, op)
+		}
+	}
+	if _, ok := fw.pending[filepath.Join(beside, "first")]; ok {
+		t.Error("a folder outside the watch set was watched")
+	}
+	if fw.watching != before+3 {
+		t.Errorf("watching %d, want %d", fw.watching, before+3)
+	}
+}

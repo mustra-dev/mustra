@@ -73,9 +73,13 @@ const (
 	maxWatchDepth = 6
 	// maxEventsPerBatch is how many events one flush may carry in full.
 	maxEventsPerBatch = 200
+	// maxNewEntries bounds how much of a folder that was just made or moved
+	// into the watch set is looked through.
+	maxNewEntries = 5000
 	// rewatchInterval re-scans for directories created since the last scan.
 	// inotify watches an inode, not a name, so a directory created after
-	// start is not watched until something adds it.
+	// start is not watched until something adds it: watchNew, for one that
+	// appears in a watched one, and this for the rest.
 	rewatchInterval = 10 * time.Minute
 	// integrityRepublishGap throttles the hash re-collection a burst of
 	// events triggers. Without it, a package install would kick off a
@@ -301,12 +305,73 @@ func (fw *fileWatcher) record(ev fsnotify.Event) {
 	if op == "" {
 		return
 	}
+	fw.note(ev.Name, op)
+	if op == "create" {
+		fw.watchNew(ev.Name)
+	}
+}
+
+// watchNew starts watching a folder that has just appeared where the watch set
+// covers it, and reports what is in it already: that was put there before
+// anybody watched.
+func (fw *fileWatcher) watchNew(dir string) {
+	if fw.watcher == nil || !inWatchSet(dir) || slices.Contains(fw.watcher.WatchList(), dir) {
+		return
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return
+	}
+	if kqueueWatches {
+		fw.rewatch() // which keeps to the budget of descriptors
+	}
+	seen := 0
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if seen++; seen > maxNewEntries {
+			fw.mu.Lock()
+			fw.suppressed++
+			fw.mu.Unlock()
+			return filepath.SkipAll
+		}
+		if path != dir {
+			fw.note(path, "create")
+		}
+		if d.IsDir() {
+			if !inWatchSet(path) {
+				return filepath.SkipDir
+			}
+			// Before its entries are read, so that none falls in between.
+			if !kqueueWatches && len(fw.watcher.WatchList()) < maxWatchDirs {
+				_ = fw.watcher.Add(path) // gone again, or the next rewatch tries it
+			}
+		}
+		return nil
+	})
+	fw.mu.Lock()
+	fw.watching = len(fw.watcher.WatchList())
+	fw.mu.Unlock()
+}
+
+// inWatchSet reports whether watchDirs would list a folder.
+func inWatchSet(dir string) bool {
+	for _, root := range append(integrityPaths(), extraWatchPaths()...) {
+		rel, ok := strings.CutPrefix(dir, strings.TrimSuffix(root, string(os.PathSeparator)))
+		if ok && (rel == "" || rel[0] == os.PathSeparator) && strings.Count(rel, string(os.PathSeparator)) <= maxWatchDepth {
+			return true
+		}
+	}
+	return false
+}
+
+func (fw *fileWatcher) note(path, op string) {
 	fw.mu.Lock()
 	defer fw.mu.Unlock()
 	// Coalesce per path. The last operation wins, except over a write:
 	// detection rules and scans of changed files go by create and write, and
 	// "write it, make it executable, run it, remove it" fits in one window.
-	before, exists := fw.pending[ev.Name]
+	before, exists := fw.pending[path]
 	if !exists && len(fw.pending) >= maxEventsPerBatch {
 		fw.suppressed++
 		return
@@ -322,12 +387,12 @@ func (fw *fileWatcher) record(ev fsnotify.Event) {
 			if fw.written == nil {
 				fw.written = map[string]proto.FileEvent{}
 			}
-			fw.written[ev.Name] = before
+			fw.written[path] = before
 		}
 	default:
-		delete(fw.written, ev.Name)
+		delete(fw.written, path)
 	}
-	fw.pending[ev.Name] = proto.FileEvent{Path: ev.Name, Op: op, At: time.Now().UTC()}
+	fw.pending[path] = proto.FileEvent{Path: path, Op: op, At: time.Now().UTC()}
 }
 
 // takeEvents empties the window: its events by path, a file's in the order

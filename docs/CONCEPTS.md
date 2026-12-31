@@ -817,9 +817,12 @@ Three bounds keep an event feed from being worse than none:
   produces a firehose of build artefacts and log rotation in which the one
   interesting write is invisible. Watch descriptors are capped at 512,
   because the kernel's per-user limit is shared with everything else on the
-  box.
+  box. A folder that appears in the watch set is watched at once, and what is
+  in it by then is reported.
 - **Events are coalesced per path per flush** (5s). Writing a file produces
   several events; reporting the change four times teaches the reader to skim.
+  A write is never lost in this: one followed by a chmod is reported as the
+  write, and one followed by the file's removal as both.
 - **Past 200 paths in a window the rest are counted, not sent** — and the
   count is published and shown as its own row. A package install touches
   hundreds of files under `/etc` in a second, and the honest report of that is
