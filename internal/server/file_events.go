@@ -113,14 +113,16 @@ func (s *Server) handleFileEvents(ctx context.Context, message string, batch pro
 		lower := strings.ToLower(ev.Path)
 		for _, ioc := range pathIOCs {
 			if strings.Contains(lower, strings.ToLower(ioc.Value)) {
-				row.MatchedIOC = ioc.ID
+				// The row has room for one; every one has its finding.
+				if row.MatchedIOC == "" {
+					row.MatchedIOC = ioc.ID
+				}
 				hits[ioc.ID]++
 				found.iocs = append(found.iocs, store.IOCFinding{
 					ID: idgen.New("ioc-f-"), IOCID: ioc.ID, AgentID: batch.AgentID, MatchedValue: ev.Path,
 					Context: fmt.Sprintf("seen in real time: %s %s (matches %s)", ev.Path, fileOpText(ev.Op), ioc.Value),
 				})
 				hitAt[ioc.ID] = ev.At
-				break
 			}
 		}
 		if sig := s.matchSignals(ctx, &found, batch.AgentID, "file", fileFields(ev), ev.Op+" "+ev.Path, 1, ev.At); sig != "" && row.MatchedIOC == "" {
