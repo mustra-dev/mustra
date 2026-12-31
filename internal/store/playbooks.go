@@ -57,6 +57,9 @@ type PlaybookRun struct {
 	TriggeredBy string          `json:"triggered_by"`
 	StartedAt   time.Time       `json:"started_at"`
 	FinishedAt  *time.Time      `json:"finished_at"`
+	// RequesterID is the account that started the run, also when an API token
+	// of it did; empty for a schedule, a trigger and a run from before 1.45.
+	RequesterID string `json:"-"`
 }
 
 type PlaybookStepResult struct {
@@ -234,9 +237,9 @@ func (s *Store) StartPlaybookRun(ctx context.Context, r PlaybookRun) error {
 		steps = []byte("[]")
 	}
 	_, err := s.pool.Exec(ctx, `
-INSERT INTO playbook_runs (id, playbook_id, name, steps, target_desc, agent_count, triggered_by)
-VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		r.ID, nullable(r.PlaybookID), r.Name, steps, r.TargetDesc, r.AgentCount, r.TriggeredBy)
+INSERT INTO playbook_runs (id, playbook_id, name, steps, target_desc, agent_count, triggered_by, requester_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		r.ID, nullable(r.PlaybookID), r.Name, steps, r.TargetDesc, r.AgentCount, r.TriggeredBy, r.RequesterID)
 	if err != nil {
 		return fmt.Errorf("start playbook run: %w", err)
 	}
@@ -348,10 +351,10 @@ func (s *Store) GetPlaybookRun(ctx context.Context, id string) (*PlaybookRun, er
 	var steps []byte
 	err := s.pool.QueryRow(ctx, `
 SELECT id, coalesce(playbook_id,''), name, steps, target_desc, agent_count, status,
-       triggered_by, started_at, finished_at
+       triggered_by, started_at, finished_at, requester_id
 FROM playbook_runs WHERE id = $1`, id).
 		Scan(&r.ID, &r.PlaybookID, &r.Name, &steps, &r.TargetDesc,
-			&r.AgentCount, &r.Status, &r.TriggeredBy, &r.StartedAt, &r.FinishedAt)
+			&r.AgentCount, &r.Status, &r.TriggeredBy, &r.StartedAt, &r.FinishedAt, &r.RequesterID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

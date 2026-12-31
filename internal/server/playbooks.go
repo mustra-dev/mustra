@@ -305,9 +305,10 @@ func (s *Server) launchPlaybookClaiming(ctx context.Context, pb store.Playbook, 
 	}
 
 	s.walks.begin(runID)
+	requester, _, _ := accessPrincipal(ctx) // nobody, for a schedule or a trigger
 	if err := s.store.StartPlaybookRun(ctx, store.PlaybookRun{
 		ID: runID, PlaybookID: pb.ID, Name: pb.Name, Steps: pb.Steps,
-		TargetDesc: targetDesc, AgentCount: len(targets), TriggeredBy: who,
+		TargetDesc: targetDesc, AgentCount: len(targets), TriggeredBy: who, RequesterID: requester,
 	}); err != nil {
 		s.walks.end(runID, func() func() { return func() {} })
 		s.runs.release(claim)
@@ -476,9 +477,24 @@ func shouldRunStep(runIf, prev string) (skipReason string, run bool) {
 
 // --- the steps themselves --------------------------------------------
 
+// playbookStepModule is the module whose action group bounds a step, for the
+// steps that change an endpoint.
+var playbookStepModule = map[string]string{"package": "deploy", "patch": "patches", "enforce": "enforce", "quarantine": "shell"}
+
 func (s *Server) runPlaybookStep(ctx context.Context, runID string, step playbookStep,
 	target store.AgentRecord, who string) (status, detail string) {
 
+	// A step is an operation of its module, and what that module may not act
+	// on it may not reach by way of a playbook either.
+	if module := playbookStepModule[step.Kind]; module != "" {
+		why, err := s.outsideActionGroup(ctx, module, target.AgentID)
+		if err != nil {
+			return "failed", err.Error()
+		}
+		if why != "" {
+			return "skipped", why
+		}
+	}
 	switch step.Kind {
 	case "package":
 		return s.stepPackage(ctx, runID, step, target, who)

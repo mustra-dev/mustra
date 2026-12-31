@@ -170,6 +170,10 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if err := s.playbookContent(r.Context(), steps); err != nil {
+		writeHTTPError(w, err)
+		return
+	}
 	if groupID != "" {
 		g, gerr := s.store.GetComputerGroup(r.Context(), groupID)
 		if gerr != nil {
@@ -485,6 +489,12 @@ func (s *Server) handleRunPlaybook(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.requireQuarantineToRun(r, *pb); err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	var steps []playbookStep
+	_ = json.Unmarshal(pb.Steps, &steps) // the launch says what is wrong with them
+	if err := s.playbookContent(r.Context(), steps); err != nil {
+		writeHTTPError(w, err)
 		return
 	}
 	who := auth.CurrentUser(r.Context()).Username

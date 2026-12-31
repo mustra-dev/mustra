@@ -212,6 +212,20 @@ func (s *Server) actionCeiling(ctx context.Context, module string) (map[string]b
 	return nil, nil
 }
 
+// outsideActionGroup says why a module may not act on an endpoint, or "" when
+// it may. For work nobody is asking for as it starts, where the caller's
+// rights were settled earlier and only the ceiling is left to look at.
+func (s *Server) outsideActionGroup(ctx context.Context, module, agentID string) (string, error) {
+	ceiling, err := s.actionCeiling(ctx, module)
+	if err != nil {
+		return "", fmt.Errorf("the %s action group could not be read: %w", module, err)
+	}
+	if ceiling == nil || ceiling[agentID] {
+		return "", nil
+	}
+	return "outside the " + module + " action group", nil
+}
+
 // checkTargets refuses the operation unless every named endpoint is inside
 // both the caller's management rights and the module's action group. It
 // refuses rather than silently narrowing: an operator who asked to act on
