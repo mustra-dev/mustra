@@ -887,7 +887,7 @@ document.getElementById("devices-apply-selected").addEventListener("click", asyn
   const choice = await askPatchApply(idxs.map(i => agents[i].hostname));
   if (!choice) return;
   const out = document.getElementById("devices-apply-output");
-  out.style.display = "block";
+  out.hidden = false;
   out.textContent = `starting on ${idxs.length} device(s)…\n`;
   const btn = document.getElementById("devices-apply-selected");
   btn.disabled = true;
@@ -1420,7 +1420,7 @@ async function applyPatches(agentId, btn) {
   const output = document.getElementById("devices-apply-output");
   btn.disabled = true;
   btn.textContent = "Starting…";
-  output.style.display = "block";
+  output.hidden = false;
   output.textContent = "patch job started — this can take several minutes; refresh later to see updated status…";
   try {
     const job = await applyPatchesTo(agentId, choice);

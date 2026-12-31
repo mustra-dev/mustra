@@ -12,6 +12,12 @@
 
    Light is the same language inverted: white cards on a cool near-white
    canvas, hairline grey borders, near-navy text and the same primary. */
+/* Wins over every class that sets display: without it a flex or grid
+   element stays on screen while its page has it hidden, which showed people
+   forms they have no permission for. Twice, to win over the u-d-* utilities
+   too. */
+[hidden][hidden] { display: none !important; }
+
 :root {
   color-scheme: light;
   --bg: #f5f7fa;

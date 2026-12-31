@@ -621,8 +621,8 @@ async function loadCredentials() {
   const resp = await fetch("/api/deploy/credentials");
   if (resp.status === 401) { window.location.href = "/login"; return; }
   if (resp.status === 503) {
-    document.getElementById("vault-disabled-notice").style.display = "block";
-    document.getElementById("vault-section").style.display = "none";
+    document.getElementById("vault-disabled-notice").hidden = false;
+    document.getElementById("vault-section").hidden = true;
     return;
   }
   const data = await resp.json();
@@ -650,9 +650,9 @@ function renderCredentials() {
   body.querySelectorAll("[data-pubkey]").forEach(btn => btn.addEventListener("click", async () => {
     const resp = await fetch(`/api/deploy/credentials/${btn.dataset.pubkey}/public-key`);
     const box = document.getElementById("pubkey-box");
-    if (!resp.ok) { box.style.display = "block"; box.textContent = "couldn\'t derive a public key: " + await resp.text(); return; }
+    if (!resp.ok) { box.hidden = false; box.textContent = "couldn\'t derive a public key: " + await resp.text(); return; }
     const { public_key } = await resp.json();
-    box.style.display = "block";
+    box.hidden = false;
     box.innerHTML = `<div class="u-mb-6 u-c-text-muted">Add this line to <code>~/.ssh/authorized_keys</code> on any host that rejects this key:</div><code class="u-ow-anywhere">${escapeHtml(public_key)}</code>`;
   }));
   body.querySelectorAll("button.danger").forEach(btn => {
@@ -789,7 +789,7 @@ document.querySelectorAll("th[data-scan-sort]").forEach(th => th.addEventListene
   const kept = new Map(scanResults.map((h, i) => [h.ip, {
     cred: (document.getElementById(`scan-cred-${i}`) || {}).value,
     checked: !!(document.querySelector(`.scan-row-check[data-idx="${i}"]`) || {}).checked,
-    output: (document.getElementById(`scan-output-row-${i}`) || { style: {} }).style.display === "table-row"
+    output: (document.getElementById(`scan-output-row-${i}`) || { hidden: true }).hidden === false
       ? document.getElementById(`scan-output-${i}`).textContent : null,
   }]));
   sortScanResults();
@@ -802,7 +802,7 @@ document.querySelectorAll("th[data-scan-sort]").forEach(th => th.addEventListene
     const cb = document.querySelector(`.scan-row-check[data-idx="${i}"]`);
     if (cb) cb.checked = k.checked;
     if (k.output != null) {
-      document.getElementById(`scan-output-row-${i}`).style.display = "table-row";
+      document.getElementById(`scan-output-row-${i}`).hidden = false;
       document.getElementById(`scan-output-${i}`).textContent = k.output;
     }
   });
@@ -921,7 +921,7 @@ async function pushToHost(ip, idx, btn, hostKeyFingerprint) {
   const output = document.getElementById(`scan-output-${idx}`);
   if (btn) btn.disabled = true;
   pushesInFlight++;
-  outputRow.style.display = "table-row";
+  outputRow.hidden = false;
   output.textContent = "deploying…";
   try {
     const body = { target: ip, credential_id, site, hostname: host.hostname || "" };
