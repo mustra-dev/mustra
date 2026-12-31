@@ -213,7 +213,10 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 
 	// A deployment mustra ran recently explains a lot of change. Look it up
 	// once for the whole diff rather than per file.
-	expected, because := s.recentChangeWindow(ctx, agentID)
+	because, expected, err := s.store.ActionExplainingChanges(ctx, agentID, time.Now().Add(-2*time.Hour))
+	if err != nil {
+		return up, err
+	}
 
 	now := time.Now()
 	add := func(path, kind, what, was, nowValue string) {
@@ -332,27 +335,6 @@ func storableCut(c *proto.IntegrityCut) *proto.IntegrityCut {
 		}
 	}
 	return out
-}
-
-// recentChangeWindow reports whether mustra itself touched this endpoint
-// recently enough to explain file changes. This is what keeps FIM usable:
-// without it, every patch run produces a wall of findings that are simply
-// the patch run.
-func (s *Server) recentChangeWindow(ctx context.Context, agentID string) (bool, string) {
-	actions, err := s.store.ListAgentActions(ctx, agentID, 5)
-	if err != nil || len(actions) == 0 {
-		return false, ""
-	}
-	for _, a := range actions {
-		end := a.StartedAt
-		if a.FinishedAt != nil {
-			end = *a.FinishedAt
-		}
-		if time.Since(end) <= 2*time.Hour {
-			return true, a.Summary
-		}
-	}
-	return false, ""
 }
 
 func itoa(n int64) string {

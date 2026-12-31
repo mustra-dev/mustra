@@ -134,3 +134,44 @@ func TestFollowingLinksIsNoChangeToThem(t *testing.T) {
 	f.want("a link becomes a link to something readable", f.send(off, through, plainFile("/srv/w/file", "b")),
 		"modified /srv/w/link", "modified /srv/w/link", "modified /srv/w/link", "modified /srv/w/link")
 }
+
+// A change is explained by work that changes files. Asking the person at the
+// endpoint something, or collecting evidence there, is no such work, and
+// neither is a job that has not begun.
+func TestOnlyWorkThatChangesFilesExplainsAChange(t *testing.T) {
+	f := newIntegrityFeed(t)
+	f.send(nil, plainFile("/etc/hosts", "0"))
+	act := func(kind string) string {
+		id := idgen.New("act-")
+		if err := f.st.StartAgentAction(f.ctx, store.AgentAction{ID: id, RunID: idgen.New("run-"), AgentID: f.agent, Kind: kind, Summary: kind, RequestedBy: "t"}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	hash := 0
+	expected := func(when string, want bool) {
+		t.Helper()
+		hash++
+		got := f.send(nil, plainFile("/etc/hosts", string(rune('a'+hash))))
+		if len(got) != 1 || got[0].Expected != want {
+			t.Errorf("%s: %+v, want expected=%v", when, got, want)
+		}
+	}
+	for _, kind := range []string{"end_user_notification", "survey", "evidence", "live_response"} {
+		act(kind)
+		expected(kind, false)
+	}
+	if err := f.st.QueueAgentActions(f.ctx, []store.AgentAction{{ID: idgen.New("act-"), RunID: idgen.New("run-"), AgentID: f.agent, Kind: "software_install", Summary: "queued", RequestedBy: "t"}}); err != nil {
+		t.Fatal(err)
+	}
+	expected("an installation that has not started", false)
+	id := act("software_install")
+	for range 8 { // more than the newest few actions were looked at
+		act("survey")
+	}
+	expected("an installation under way", true)
+	if err := f.st.FinishAgentAction(f.ctx, f.agent, id, "failed", "half way"); err != nil {
+		t.Fatal(err)
+	}
+	expected("one that failed half way", true)
+}
