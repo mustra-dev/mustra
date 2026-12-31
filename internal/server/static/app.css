@@ -1843,7 +1843,8 @@ body.has-env-banner .sidebar-overlay { top: calc(52px + var(--env-h)); }
    cards rendered as bare stacked text. */
 .home-dash-filters { display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
   font-size: 13px; color: var(--text-muted); margin-bottom: 12px; }
-.home-dash-filters label { display: inline-flex; align-items: center; gap: 6px; }
+.home-dash-filters label { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.home-dash-filters select { min-width: 0; } /* or its longest option sets the width */
 .home-dash-filters select {
   padding: 6px 8px; min-height: 34px; border-radius: var(--radius-md); border: 1px solid var(--border-input);
   background: var(--input-bg); color: var(--text); font: inherit; font-size: 13px; }

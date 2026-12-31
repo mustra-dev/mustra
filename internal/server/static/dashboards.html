@@ -26,6 +26,8 @@
   .pcard-num { width: 22px; height: 22px; border-radius: 999px; background: var(--surface-2); color: var(--text-muted); font-size: var(--fs-meta); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
   .pcard-head .spacer { margin-left: auto; }
   .filters { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; font-size: 12px; color: var(--text-muted); }
+  /* A long group name must not stretch the picker past the page. */
+  .filters label { max-width: 100%; }
   .filters select { padding: 6px 8px; border-radius: var(--radius-md); border: 1px solid var(--border-input); background: var(--input-bg); color: var(--text); font: inherit; font-size: 12.5px; }
   .state-pill { font-size: var(--fs-meta); padding: 2px 8px; border-radius: 999px; font-weight: 600; white-space: nowrap; background: var(--surface-2); color: var(--text-muted); }
   .state-triggered { background: color-mix(in srgb, var(--off) 15%, transparent); color: var(--off); }
