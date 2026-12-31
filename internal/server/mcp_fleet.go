@@ -425,7 +425,7 @@ func (s *Server) mcpListVulnerabilities(ctx context.Context, raw json.RawMessage
 		return failed(err)
 	}
 	intel := s.intelForRows(ctx, rows)
-	risk, err := s.riskSummary(ctx, rows, intel, true)
+	risk, err := s.riskSummary(ctx, rows, intel, riskViewGrouped)
 	if err != nil {
 		return failed(err)
 	}

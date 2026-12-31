@@ -42,6 +42,7 @@ type fakeSMTP struct {
 	wasTLS   bool
 
 	rcptReply string // to RCPT, instead of taking the address
+	rcptOnly  string // gives rcptReply to this address alone
 }
 
 func (f *fakeSMTP) saw(prefix string) bool {
@@ -162,7 +163,7 @@ func (f *fakeSMTP) serve(c net.Conn, tlsConf *tls.Config) {
 			if f.hangsUp {
 				return
 			}
-		case strings.HasPrefix(cmd, "RCPT") && f.rcptReply != "":
+		case strings.HasPrefix(cmd, "RCPT") && f.rcptReply != "" && strings.Contains(line, f.rcptOnly):
 			reply(f.rcptReply)
 		case cmd == "QUIT":
 			reply("221 bye")
@@ -460,6 +461,25 @@ func TestMailAskedToComeBackIsTriedAgain(t *testing.T) {
 		err := deliverMail(context.Background(), f.config(mailSecurityTLS), loopbackAllowed, "mustra.test", testMail(), time.Now())
 		if err == nil || notDelivered(err) != again {
 			t.Errorf("%s: %v, try again %v", reply, err, notDelivered(err))
+		}
+	}
+}
+
+// One address that no longer exists kept the mail from everybody else on the
+// list, every time. The others get it, once, and the error names the address.
+func TestMailReachesTheOthersWhenOneRecipientIsRefused(t *testing.T) {
+	for reply, sent := range map[string]bool{"550 no such user": true, "451 4.7.1 greylisted, try again later": false} {
+		for _, only := range []string{"a@example.com", "b@example.com"} {
+			f := startFakeSMTP(t, true, false, "")
+			f.rcptReply, f.rcptOnly = reply, only
+			err := deliverMail(context.Background(), f.config(mailSecurityTLS), loopbackAllowed, "mustra.test", testMail(), time.Now())
+			if err == nil || !strings.Contains(err.Error(), only) {
+				t.Errorf("%s for %s: %v, want an error naming the address", reply, only, err)
+			}
+			// Tried again only when nobody has it, or they would get it twice.
+			if f.saw("DATA") != sent || notDelivered(err) == sent {
+				t.Errorf("%s for %s: sent %v, try again %v", reply, only, f.saw("DATA"), notDelivered(err))
+			}
 		}
 	}
 }

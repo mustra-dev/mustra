@@ -276,7 +276,7 @@ type telemetryEndpoint struct {
 	InScope bool
 }
 
-// telemetryEndpoints resolves the labels of every endpoint, with group
+// telemetryEndpoints resolves the labels of every endpoint not retired, with group
 // memberships (computed from rules, which is not free) cached briefly
 // since this runs for every send. An error means that the endpoints, or
 // which of them are in scope, are not known.
@@ -303,6 +303,11 @@ func (s *Server) telemetryEndpoints(ctx context.Context, t telemetrySettings) (m
 	}
 	out := make(map[string]telemetryEndpoint, len(agents))
 	for _, a := range agents {
+		// Its name may be in use again, and two endpoints with one name are
+		// one series with two values.
+		if !a.Managed {
+			continue
+		}
 		var fromGroups map[string]string
 		if g := guests[a.AgentID]; g != nil {
 			fromGroups = map[string]string{}

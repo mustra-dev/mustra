@@ -26,7 +26,16 @@ func oneAnswerPipe(t *testing.T, body string) string {
 	go func() {
 		h := first
 		for {
-			if err := windows.ConnectNamedPipe(h, nil); err != nil && err != windows.ERROR_PIPE_CONNECTED {
+			err := windows.ConnectNamedPipe(h, nil)
+			if err == windows.ERROR_NO_DATA {
+				// Opened and closed again before we got here, as pipeEngine
+				// does to read the owner. The next client needs it free.
+				if windows.DisconnectNamedPipe(h) != nil {
+					return
+				}
+				continue
+			}
+			if err != nil && err != windows.ERROR_PIPE_CONNECTED {
 				return
 			}
 			serving := h

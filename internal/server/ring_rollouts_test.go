@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +23,7 @@ type fakeRingDriver struct {
 	halt     string
 	abort    string
 	finished bool
+	startErr error
 }
 
 func (f *fakeRingDriver) targets(context.Context, *store.RingRollout) ([]string, string, error) {
@@ -33,6 +36,9 @@ func (f *fakeRingDriver) groupMembers(_ context.Context, id string) (map[string]
 }
 
 func (f *fakeRingDriver) startRing(_ context.Context, _ *store.RingRollout, i int) (string, error) {
+	if f.startErr != nil {
+		return "", f.startErr
+	}
 	f.started = append(f.started, i)
 	return fmt.Sprintf("run-%d", i), nil
 }
@@ -200,6 +206,32 @@ func TestRolloutHaltsBelowThresholdAndResumes(t *testing.T) {
 	}
 	if err := resumeRollout(r, "jdoe"); err == nil {
 		t.Fatal("resuming a running rollout should be refused")
+	}
+}
+
+// A ring that could not be sent has reached nobody. Resuming tries it again
+// instead of taking it as done and going on to the wider ring behind it.
+func TestResumeStartsARingThatCouldNotStart(t *testing.T) {
+	ctx, now := context.Background(), time.Now()
+	d := &fakeRingDriver{target: agents(10), outcome: map[int]store.RingOutcome{}, complete: map[int]bool{}, startErr: errors.New("database is down")}
+	r := newTestRollout(store.Ring{Name: "pilot", Percent: 50, SuccessRate: 80}, store.Ring{Name: "rest", Percent: 100})
+	for range 2 { // it may fail again
+		if _, err := advanceRollout(ctx, d, r, now); err != nil {
+			t.Fatal(err)
+		}
+		if r.Status != "halted" || r.Rings[0].State != "failed" || !strings.Contains(r.HaltReason, "database is down") {
+			t.Fatalf("after a ring that could not start: %+v", r)
+		}
+		if err := resumeRollout(r, "jdoe"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.startErr = nil
+	if _, err := advanceRollout(ctx, d, r, now); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(d.started, []int{0}) || r.CurrentRing != 0 || r.Rings[0].State != "running" || len(r.Rings[0].AgentIDs) != 5 || r.Rings[0].Note != "" {
+		t.Fatalf("the resume started ring(s) %v: %+v", d.started, r)
 	}
 }
 

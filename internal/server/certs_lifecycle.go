@@ -90,6 +90,9 @@ func (s *Server) adoptInstalledCerts(ctx context.Context, managed []store.Manage
 		if json.Unmarshal(rec.Data, &certs) != nil {
 			continue
 		}
+		if isWinStorePath(mc.CertPath) {
+			certs = newestManaged(mc, certs)
+		}
 		for _, c := range certs {
 			if !managedCertAt(mc, c) || strings.HasPrefix(c.Path, "tls://") || c.Fingerprint == "" || known[mc.ID][c.Fingerprint] {
 				continue
@@ -117,6 +120,23 @@ func (s *Server) adoptInstalledCerts(ctx context.Context, managed []store.Manage
 		}
 	}
 	return added
+}
+
+// newestManaged is the certificate issued last of those the Windows store has
+// under a managed certificate's name. An older one, from before Mustra, stays
+// there beside it and has replaced nothing.
+func newestManaged(mc store.ManagedCert, certs []proto.CertificateInfo) []proto.CertificateInfo {
+	var newest []proto.CertificateInfo
+	var last time.Time
+	for _, c := range certs {
+		if !managedCertAt(mc, c) {
+			continue
+		}
+		if at, _ := time.Parse(time.RFC3339, c.NotBefore); newest == nil || at.After(last) {
+			newest, last = []proto.CertificateInfo{c}, at
+		}
+	}
+	return newest
 }
 
 // issuanceStatus is what an issuance is now: revoked, expired, superseded

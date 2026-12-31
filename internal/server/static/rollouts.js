@@ -195,7 +195,7 @@ const Rollouts = (() => {
       const act = btn.dataset.rolloutAct;
       const base = { enforce: "/api/enforce/rollouts/", software: "/api/software/rollouts/" }[opts.kind] || "/api/patches/rollouts/";
       const question = act === "resume"
-        ? "Resume this rollout? The ring it halted on is accepted as it stands and the next ring starts within a minute."
+        ? "Resume this rollout? The ring it halted on is accepted as it stands and the next ring starts within a minute. A ring that could not be started is tried again."
         : (opts.kind === "enforce"
           ? "Abort this rollout? No further ring is promoted, and every endpoint goes back to report mode."
           : opts.kind === "software"

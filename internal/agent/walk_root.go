@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // throughLink is the root to give filepath.WalkDir for a folder somebody named.
@@ -21,4 +22,25 @@ func throughLink(root string) string {
 		return root
 	}
 	return filepath.Clean(root) + string(filepath.Separator)
+}
+
+// watchedFolder is throughLink for integrity monitoring, which looks at a
+// folder all the time, and reports whether root is a link it follows. Not to
+// the system's own filesystems: whoever owns a watched folder can point it
+// there, and reading a file such as /proc/kmsg never ends.
+func watchedFolder(root string) (string, bool) {
+	to := throughLink(root)
+	if to == root {
+		return root, false
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return root, false
+	}
+	for _, sys := range []string{"/proc", "/sys", "/dev"} {
+		if resolved == sys || strings.HasPrefix(resolved, sys+"/") {
+			return root, false
+		}
+	}
+	return to, true
 }

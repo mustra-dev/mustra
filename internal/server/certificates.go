@@ -145,6 +145,11 @@ func (s *Server) certificateRows(ctx context.Context) ([]certificateRow, error) 
 		hosts := map[string]bool{}
 		for _, l := range c.Locations {
 			hosts[l.AgentID] = true
+			// /etc/ssl/certs is also where people put the certificate of
+			// their own server, and one that is served is in use.
+			if !c.IsCA && strings.HasPrefix(l.Path, "tls://") {
+				c.TrustStore = false
+			}
 		}
 		c.Deployments = len(hosts)
 		sort.Slice(c.Locations, func(i, j int) bool { return c.Locations[i].Hostname < c.Locations[j].Hostname })

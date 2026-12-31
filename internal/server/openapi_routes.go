@@ -381,8 +381,8 @@ var routeDocs = map[string]routeDoc{
 	// dashboards
 	"GET /api/dashboards":             {Resp: listDashboardsResponse{}, Errors: []int{500}},
 	"POST /api/dashboards":            {Body: dashboardBody{}, Resp: store.Dashboard{}, Errors: []int{400, 403, 404, 500}},
-	"GET /api/dashboards/columns":     {Query: []queryParam{{Name: "question", Desc: "a saved question's ID, for source=question"}, {Name: "source", Desc: "the data source to list columns for"}}, Resp: dashboardColumnsResponse{}, Errors: []int{400}},
-	"POST /api/dashboards/preview":    {Body: dashboardPanel{}, Resp: panelData{}, Errors: []int{400}},
+	"GET /api/dashboards/columns":     {Query: []queryParam{{Name: "question", Desc: "a saved question's ID, for source=question"}, {Name: "source", Desc: "the data source to list columns for"}}, Resp: dashboardColumnsResponse{}, Errors: []int{400, 500}},
+	"POST /api/dashboards/preview":    {Body: dashboardPanel{}, Resp: panelData{}, Errors: []int{400, 500}},
 	"GET /api/dashboards/{id}":        {Resp: getDashboardResponse{}, Errors: []int{403, 404, 500}},
 	"PUT /api/dashboards/{id}":        {Body: dashboardBody{}, Resp: store.Dashboard{}, Errors: []int{400, 403, 404, 500}},
 	"DELETE /api/dashboards/{id}":     {Status: 204, Errors: []int{403, 404, 500}},
@@ -764,8 +764,8 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/me/mfa":                 {Resp: mfaStatus{}, Errors: []int{500}},
 	"POST /api/me/mfa/setup":          {NoBody: true, Resp: mfaSetupResponse{}, Errors: []int{409, 500, 503}},
 	"POST /api/me/mfa/enable":         {Body: mfaCodeRequest{}, Resp: mfaRecoveryCodesResponse{}, Errors: []int{400, 409, 500, 503}},
-	"POST /api/me/mfa/recovery-codes": {Body: mfaCodeRequest{}, Resp: mfaRecoveryCodesResponse{}, Errors: []int{400, 409, 500, 503}},
-	"POST /api/me/mfa/disable":        {Body: mfaCodeRequest{}, Resp: mfaStatus{}, Errors: []int{400, 409, 500, 503}},
+	"POST /api/me/mfa/recovery-codes": {Body: mfaCodeRequest{}, Resp: mfaRecoveryCodesResponse{}, Errors: []int{400, 409, 429, 500, 503}},
+	"POST /api/me/mfa/disable":        {Body: mfaCodeRequest{}, Resp: mfaStatus{}, Errors: []int{400, 409, 429, 500, 503}},
 
 	// process-events
 	"GET /api/process-events": {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, {Name: "limit", Type: "integer", Desc: "at most this many"}, {Name: "matched", Desc: "any value: only events that matched a rule"}, {Name: "q", Desc: "search text"}}, Resp: listProcessEventsResponse{}, Errors: []int{500}},
@@ -833,7 +833,7 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/risk": {Query: []queryParam{
 		{Name: "agent_id", Desc: "only this endpoint's findings"},
 		{Name: "vuln_id", Desc: "only this vulnerability's findings"},
-		{Name: "view", Enum: []string{"grouped"}, Desc: "grouped: one entry per vulnerability in grouped, and none in vulnerabilities, which on a large fleet is hundreds of megabytes"},
+		{Name: "view", Enum: []string{"grouped", "overview"}, Desc: "grouped: one entry per vulnerability in grouped, and none in vulnerabilities, which on a large fleet is hundreds of megabytes; overview: only the counts, the endpoints and the packages with the most findings"},
 	}, Resp: riskSummaryResponse{}, Errors: []int{400, 500}},
 	"POST /api/risk/criticality":             {Body: setCriticalityRequest{}, Resp: setCriticalityResponse{}, Errors: []int{400, 404, 500}},
 	"GET /api/risk/exploitability":           {Resp: exploitabilityResponse{}, Errors: []int{500}},

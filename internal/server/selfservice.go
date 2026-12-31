@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	gonats "github.com/nats-io/nats.go"
 
@@ -488,6 +489,12 @@ func (s *Server) selfServiceInstall(ctx context.Context, agentID string, req pro
 		}
 		return proto.SelfServiceReply{Error: "endpoint unavailable"}
 	}
+	// The agent runs this command as soon as it has the answer, so there is
+	// no job to hold until the window opens, as there is for a published
+	// package: it is refused, and the person told when it can be done.
+	if v := s.windowCheck(ctx, agentID, "deploy", time.Now()); !v.Allowed {
+		return proto.SelfServiceReply{Error: "this device can't be changed right now, try again later. " + v.Reason}
+	}
 	runID := idgen.New("run-")
 	requestedBy := req.User
 	if requestedBy == "" {
@@ -505,6 +512,8 @@ func (s *Server) selfServiceInstall(ctx context.Context, agentID string, req pro
 	}); err != nil {
 		s.logger.Warn("record self-service action failed", "error", err)
 	}
+	s.audit(ctx, auditEvent{Action: "software.install", Actor: "self-service:" + req.User, Target: item.Name, Severity: "notice",
+		Detail: map[string]any{"agent_id": agentID, "run_id": runID}})
 	s.logger.Info("self service install authorized", "agent_id", agentID, "item", item.Name,
 		"package", item.Package, "user", requestedBy)
 	return proto.SelfServiceReply{OK: true, Package: item.Package, RunID: runID,

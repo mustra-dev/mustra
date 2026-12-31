@@ -39,7 +39,10 @@ An LXC set up with the [Proxmox VE community scripts](https://community-scripts.
 2. Pick the target (all endpoints, an operating system, a site, or endpoints you tick), the days and time, and under **After patching** whether endpoints may restart and how long people are warned. A schedule does not restart anything unless you say so.
 3. Choose **Create schedule**. Schedules respect maintenance windows unless you tick **Override maintenance windows** (needs `deploy.override_windows`).
 
-A daily or weekly schedule fires once at its time on each day it covers; a one-off schedule fires once and then disables itself.
+A daily or weekly schedule fires once at its time on each day it covers; a one-off schedule fires once and then disables itself. If none of its endpoints was online then, you are notified, because it does not try again.
+
+A schedule whose author was deleted or deactivated is paused, and you are notified: save it again under an active account and turn it on.
+
 To patch machines that are asleep at night, set **Wake offline endpoints first**: the schedule wakes its offline targets with [Wake-on-LAN](wake-on-lan.md), waits the chosen minutes, then patches what is online.
 
 A common setup is a few pilot endpoints on Tuesday night and everyone else on Thursday night, so a bad update shows up on a few machines first.
@@ -60,9 +63,9 @@ A **rollout plan** does the pilot-then-everyone pattern inside one deployment an
 1. **Patch → Rollouts**, under **Rollout plans**, create a plan (needs `deploy.manage`). Each ring is a computer group or a percentage of the target, with a **Must succeed (%)** threshold and a **Soak** time. End with a 100% ring, or endpoints in no ring are left alone.
 2. Under **Deploy & Schedule**, choose the plan in **Rollout plan** when you deploy now or create a schedule.
 3. Follow it under **Patch → Rollouts**. Each ring is its own deployment. A ring passes once its results are in and enough succeeded (an endpoint that did not answer counts as not succeeded); it then soaks, is checked again, and the next ring starts.
-4. A ring that misses its threshold, or a patch that fails its health check, **halts** the rollout. **Resume** accepts that ring and starts the next; **Abort** ends the rollout and cancels the current ring's endpoints still waiting for their window.
+4. A ring that misses its threshold, or a patch that fails its health check, **halts** the rollout. **Resume** accepts that ring and starts the next, or tries again a ring that could not be started; **Abort** ends the rollout and cancels the current ring's endpoints still waiting for their window.
 
-A schedule whose last rollout is still running or halted skips its next firing, and so does one whose plan was deleted; neither ever falls back to patching everything at once.
+A schedule whose last rollout is still running or halted skips its next firing, and so does one whose plan was deleted; neither ever falls back to patching everything at once. You are notified of each. If a rollout cannot be started at all, the schedule tries again every minute, and you are notified once.
 
 ## Allow, hold back and pin updates
 

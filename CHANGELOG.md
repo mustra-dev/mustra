@@ -4,6 +4,50 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.46.0 — 2026-12-31
+
+Server 1.46.0 and agents 1.36.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- Self Service refuses a package that only has commands outside the endpoint's maintenance window, and says when to try
+  again. A package with a published version is queued, as before.
+- An integrity watchlist that names a folder which is itself a link now covers the files behind it. The first list after
+  the agent update is the baseline for them.
+- Updating a dashboard or a report through the API keeps what the request leaves out. Send an empty value to clear it.
+- Metrics of retired endpoints are no longer exported.
+
+### Security
+- **Wrong two-step codes given while signed in are limited.** Somebody with a stolen session of a local account could try
+  codes until one fits, and turn two-step sign-in off or replace the recovery codes. After five wrong codes the account
+  has to wait for these two; signing in counts separately.
+- **Dashboard panels keep to content sets.** Somebody whose role is limited by content sets could read other saved
+  questions and sensors through a panel. Panels that a dashboard already has stay.
+
+### Added
+- **Notifications when a patch schedule cannot start its rollout,** is paused because its author is gone, or was to run
+  once and reached no endpoint.
+- **`GET /api/risk?view=overview`** answers with the counts and the packages with the most findings only. Home uses it and
+  loads less.
+
+### Changed
+- **Resume on a rollout tries a ring that could not start again,** instead of counting it as done.
+- **Installs of command packages through Self Service are in the audit log.**
+
+### Fixed
+- **Intune data stays when a read of Intune fails.** It was gone until the next sync.
+- **Remote sessions end after the remote provider is changed from Guacamole.**
+- **macOS updates through Fleet are not installed when the patch lists cannot be read.**
+- **An email reaches the other recipients when the mail server refuses one address.**
+- **Integrity monitoring and the file watcher watch the files of a named folder that is itself a link.** Needs agent
+  1.36.0.
+- **A Debian release that is not affected by a vulnerability is no longer shown as "fixed in 0".**
+- **A managed certificate in the Windows store is announced once when it nears its end,** and an older copy beside it no
+  longer replaces the issued one.
+- **A certificate that is served from `/etc/ssl/certs` is counted.**
+- **An uploaded file with several certificates finds the one its key belongs to,** and an old-style encrypted key is named
+  as password protected.
+- **The guides say which approval policy covers the steps of a playbook:** only one for Playbooks.
+
 ## 1.45.0 — 2026-12-31
 
 Server 1.45.0 and agents 1.35.0. Update the server first; older agents keep working. One new column, added by itself:

@@ -123,9 +123,11 @@ func (s *Server) handleGetDashboard(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, getDashboardResponse{Dashboard: d, Editable: s.canEditDashboard(r, d)})
 }
 
+// dashboardBody is a dashboard. Of one that exists, what is left out stays as
+// it is.
 type dashboardBody struct {
 	Name        string           `json:"name" api:"required"`
-	Description string           `json:"description"`
+	Description *string          `json:"description"`
 	Shared      *bool            `json:"shared"`
 	Panels      []dashboardPanel `json:"panels"`
 }
@@ -152,7 +154,8 @@ func (s *Server) handleSaveDashboard(w http.ResponseWriter, r *http.Request) {
 		raw = []byte("[]")
 	}
 	u := auth.CurrentUser(r.Context())
-	d := store.Dashboard{Name: body.Name, Description: strings.TrimSpace(body.Description), Panels: raw, Shared: true, CreatedBy: u.Username}
+	d := store.Dashboard{Name: body.Name, Panels: raw, Shared: true, CreatedBy: u.Username}
+	var old []dashboardPanel
 	if id := r.PathValue("id"); id != "" {
 		existing, err := s.store.GetDashboard(r.Context(), id)
 		if err != nil {
@@ -168,9 +171,19 @@ func (s *Server) handleSaveDashboard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Left out, a private dashboard stays private.
-		d.ID, d.CreatedBy, d.Shared = existing.ID, existing.CreatedBy, existing.Shared
+		d.ID, d.CreatedBy, d.Shared, d.Description = existing.ID, existing.CreatedBy, existing.Shared, existing.Description
+		old, _ = decodePanels(existing.Panels)
+		if body.Panels == nil {
+			d.Panels, panels = existing.Panels, old
+		}
 	} else {
 		d.ID = idgen.New("db-")
+	}
+	if !s.requirePanelQuestions(w, r, panels, old) {
+		return
+	}
+	if body.Description != nil {
+		d.Description = strings.TrimSpace(*body.Description)
 	}
 	if body.Shared != nil {
 		d.Shared = *body.Shared
@@ -308,6 +321,42 @@ func (s *Server) handleDashboardData(w http.ResponseWriter, r *http.Request) {
 		Highlighted: highlighted, GeneratedAt: time.Now().UTC(), Editable: s.canEditDashboard(r, d)})
 }
 
+// requirePanelQuestions answers false, having refused the request, when a
+// panel asks a saved question the caller may not ask in Interact: one
+// outside their content sets, or one that reads a sensor outside them. The
+// questions of old are left alone, so a dashboard its author was given
+// keeps its panels.
+func (s *Server) requirePanelQuestions(w http.ResponseWriter, r *http.Request, panels, old []dashboardPanel) bool {
+	checked := map[string]bool{}
+	for _, p := range old {
+		if p.Source == string(sourceQuestion) {
+			checked[p.SavedQuestionID] = true
+		}
+	}
+	for _, p := range panels {
+		if p.Source != string(sourceQuestion) || checked[p.SavedQuestionID] {
+			continue
+		}
+		checked[p.SavedQuestionID] = true
+		q, err := s.store.GetSavedQuestion(r.Context(), p.SavedQuestionID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return false
+		}
+		if q == nil {
+			continue // the panel says so itself
+		}
+		if !s.requireContent(w, r, "questions", q.ID, q.Name) {
+			return false
+		}
+		if err := s.checkQuestionSensors(r.Context(), *q); err != nil {
+			writeSensorFieldsError(w, err)
+			return false
+		}
+	}
+	return true
+}
+
 // POST /api/dashboards/preview — evaluate one panel before it is saved.
 func (s *Server) handlePanelPreview(w http.ResponseWriter, r *http.Request) {
 	var p dashboardPanel
@@ -318,6 +367,9 @@ func (s *Server) handlePanelPreview(w http.ResponseWriter, r *http.Request) {
 	panels, err := s.validatePanels(r.Context(), []dashboardPanel{p})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if !s.requirePanelQuestions(w, r, panels, nil) {
 		return
 	}
 	writeJSONResponse(w, s.evaluatePanel(r.Context(), "", panels[0], nil, 0))
@@ -333,6 +385,9 @@ type dashboardColumnsResponse struct {
 // yields right now, for the group-by pickers.
 func (s *Server) handleDashboardColumns(w http.ResponseWriter, r *http.Request) {
 	sec := reportSection{Source: r.URL.Query().Get("source"), SavedQuestionID: r.URL.Query().Get("question")}
+	if !s.requirePanelQuestions(w, r, []dashboardPanel{{Source: sec.Source, SavedQuestionID: sec.SavedQuestionID}}, nil) {
+		return
+	}
 	rows, err := s.sectionRows(r.Context(), sec)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

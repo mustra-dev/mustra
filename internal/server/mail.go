@@ -237,10 +237,27 @@ func deliverMail(ctx context.Context, cfg mailConfig, allowed map[string]bool, h
 	if err := client.Mail(from.Address); err != nil {
 		return fmt.Errorf("SMTP sender refused: %w", err)
 	}
+	// An address the server will never take, such as somebody's who has left,
+	// must not keep the mail from the others. One it asks to try later stops
+	// here, before anybody has the message, so that all of them can be tried
+	// again without a second copy.
+	var refused error
+	taken := 0
 	for _, to := range msg.To {
-		if err := client.Rcpt(to); err != nil {
-			return fmt.Errorf("SMTP recipient %s refused: %w", to, err)
+		err := client.Rcpt(to)
+		if err == nil {
+			taken++
+			continue
 		}
+		err = fmt.Errorf("SMTP recipient %s refused: %w", to, err)
+		var reply *textproto.Error
+		if !errors.As(err, &reply) || reply.Code/100 != 5 {
+			return err
+		}
+		refused = errors.Join(refused, err)
+	}
+	if taken == 0 && refused != nil {
+		return refused
 	}
 	w, err := client.Data()
 	if err != nil {
@@ -255,6 +272,9 @@ func deliverMail(ctx context.Context, cfg mailConfig, allowed map[string]bool, h
 	// The server has the message now. One that hangs up instead of saying
 	// goodbye has still sent it, and an error here would say it had not.
 	_ = client.Quit()
+	if refused != nil {
+		return fmt.Errorf("sent to %d of %d recipients: %w", taken, len(msg.To), refused)
+	}
 	return nil
 }
 

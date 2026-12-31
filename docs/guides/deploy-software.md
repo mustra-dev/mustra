@@ -82,7 +82,7 @@ Choose a **Rollout plan** when you deploy to send a package to a few computers f
 
 1. The first ring starts at once. When its results are in and enough succeeded (a computer that did not answer counts as not succeeded), it soaks, is checked again, and the next ring starts.
 2. Follow it under **Deploy → Rollouts**. A server restart or upgrade does not lose it.
-3. A ring that misses its threshold **halts** the rollout and notifies you. **Resume** accepts that ring as it stands and starts the next; **Abort** ends the rollout and cancels computers that have not accepted their job yet.
+3. A ring that misses its threshold **halts** the rollout and notifies you. **Resume** accepts that ring as it stands and starts the next, or tries again a ring that could not be started; **Abort** ends the rollout and cancels computers that have not accepted their job yet.
 
 A rollout also halts if a ring's computer group is deleted, if the package is deleted or its version retired, or if the account that started it is disabled or loses the permission to deploy.
 

@@ -79,6 +79,8 @@ A step that needs approval waits under **Waiting for approval**. Someone with **
 
 One decision covers every endpoint at that step, also those that reach it later. A playbook with two approval steps asks twice.
 
+To hold a whole run before it starts, add an [approval policy](access.md#require-a-second-person-approval-policies) for **Playbooks**. Policies for Deploy and Patches do not cover the package and patch steps inside a playbook.
+
 ## If something goes wrong
 
 - **A run is stuck:** it may be waiting for a maintenance window or an approval. Open the run to see which step each endpoint is on.

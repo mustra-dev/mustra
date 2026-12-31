@@ -15,6 +15,10 @@ import (
 func TestBoundedHandlerRunsInParallelWithinBound(t *testing.T) {
 	const workers, msgs = 4, 32
 	var inFlight, peak atomic.Int64
+	// The first ones wait for each other, so that a slow machine cannot make
+	// parallel work look serial.
+	var arrived atomic.Int64
+	all := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(msgs)
 	h := boundedHandler(workers, func(*gonats.Msg) {
@@ -26,20 +30,22 @@ func TestBoundedHandlerRunsInParallelWithinBound(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(20 * time.Millisecond)
+		if arrived.Add(1) == workers {
+			close(all)
+		}
+		select {
+		case <-all:
+		case <-time.After(10 * time.Second):
+			t.Error("a message waited alone; they are not handled in parallel")
+		}
+		time.Sleep(time.Millisecond)
 		inFlight.Add(-1)
 	})
-	start := time.Now()
 	for range msgs {
 		h(&gonats.Msg{}) // delivered one at a time, as a subscription does
 	}
 	wg.Wait()
-	elapsed := time.Since(start)
 	if p := peak.Load(); p != workers {
 		t.Errorf("peak concurrency %d, want exactly %d", p, workers)
-	}
-	// Serial would be 32 x 20ms = 640ms; four at a time is about 160ms.
-	if elapsed > 500*time.Millisecond {
-		t.Errorf("32 messages took %s; they were not handled in parallel", elapsed)
 	}
 }
