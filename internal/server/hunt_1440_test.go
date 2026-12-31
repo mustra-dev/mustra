@@ -513,6 +513,35 @@ func TestQuarantineStepIsRefusedWhileATriggerNeedsThePlaybook(t *testing.T) {
 	}
 }
 
+// No targets at all means every endpoint, so a list that names none must not
+// be read as one.
+func TestScheduleTargetsThatNameNobodyAreRefused(t *testing.T) {
+	f := newLeftOut(t)
+	id, pkg := idgen.New("sch-"), f.commandPackage()
+	t.Cleanup(func() { _ = f.st.DeleteScheduledAction(context.Background(), id) })
+	save := func(more string) *httptest.ResponseRecorder {
+		return serveGated(f.s, "PUT /api/schedules/{id}", "PUT", "/", `{"name":"targets","package_id":"`+pkg+`","operation":"install","kind":"daily","time_of_day":"03:00"`+more+`}`, f.admin, map[string]string{"id": id})
+	}
+	if rec := save(`,"agent_ids":["` + f.ids[0] + `"]`); rec.Code != 200 {
+		t.Fatal(rec.Code, rec.Body)
+	}
+	for _, more := range []string{`,"agent_ids":[""]`, `,"group_ids":[" "]`, `,"agent_ids":["",""],"group_ids":[],"enabled":true`, `,"agent_ids":[null]`} {
+		if rec := save(more); rec.Code != 400 {
+			t.Errorf("%s: %d %s", more, rec.Code, rec.Body)
+		}
+		if a, err := f.st.GetScheduledAction(context.Background(), id); err != nil || len(a.AgentIDs) != 1 {
+			t.Errorf("%s: the schedule now names %v (%v)", more, a.AgentIDs, err)
+		}
+	}
+	// A blank beside a real one is still dropped, and empty lists still say
+	// every endpoint.
+	for _, more := range []string{`,"agent_ids":["` + f.ids[0] + `",""]`, `,"agent_ids":[""],"group_ids":["` + f.group + `"]`, `,"agent_ids":[],"group_ids":[]`} {
+		if rec := save(more); rec.Code != 200 {
+			t.Errorf("%s: %d %s", more, rec.Code, rec.Body)
+		}
+	}
+}
+
 // A command may be allowed longer than a playbook waits by default. The step
 // must not give up on one the endpoint is still running.
 func TestPackageStepWaitsAsLongAsItsCommandMay(t *testing.T) {

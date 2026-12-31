@@ -163,7 +163,14 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
+	named := len(body.AgentIDs)+len(body.GroupIDs) > 0
 	body.AgentIDs, body.GroupIDs = cleanIDs(body.AgentIDs), cleanIDs(body.GroupIDs)
+	// Without any targets the schedule is for the whole fleet, which a list
+	// of blanks did not ask for.
+	if named && len(body.AgentIDs)+len(body.GroupIDs) == 0 {
+		http.Error(w, "agent_ids and group_ids hold only blank IDs: name the targets, or leave both empty for every endpoint", http.StatusBadRequest)
+		return
+	}
 	if len(body.AgentIDs) > 5000 || len(body.GroupIDs) > 200 {
 		http.Error(w, "too many targets for one schedule", http.StatusBadRequest)
 		return
