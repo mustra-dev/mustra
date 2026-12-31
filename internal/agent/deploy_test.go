@@ -193,6 +193,47 @@ func TestDeployRebootCheckpointDoesNotRepeatCommands(t *testing.T) {
 		t.Fatal("installer repeated after reboot", string(raw))
 	}
 }
+
+// An installer that asks for a restart, in a package validated after one, had
+// its endpoint restarted twice.
+func TestDeployRestartsOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix shell")
+	}
+	for _, c := range []struct {
+		name  string
+		codes []string // the exit code of each step
+		want  int
+	}{
+		{"asked for by the last step", []string{"0", "3010"}, 1},
+		{"asked for by an earlier step", []string{"3010", "0"}, 2},
+		{"not asked for", []string{"0"}, 1},
+		{"asked for by every step", []string{"3010", "3010"}, 2},
+	} {
+		r := deployTestRunner(t)
+		there := filepath.Join(t.TempDir(), "installed")
+		if e := os.WriteFile(there, nil, 0o600); e != nil {
+			t.Fatal(e)
+		}
+		a := proto.DeployAction{ValidateAfterReboot: true, Validation: &proto.DeployCheck{Kind: "file_exists", Path: there}}
+		for i, code := range c.codes {
+			// A shell's exit code ends at 255.
+			a.Steps = append(a.Steps, proto.DeployStep{ID: fmt.Sprint("s", i), RebootCodes: []int{194}, Script: &proto.DeployScript{Language: "shell", Source: "exit " + strings.Replace(code, "3010", "194", 1)}})
+		}
+		r.st.Job.Packages = []proto.DeployPackagePlan{{PackageID: "app", Operation: "install", Variant: proto.DeployVariant{OS: runtime.GOOS,
+			Detection: &proto.DeployCheck{Kind: "file_exists", Path: "/nonexistent"}, Actions: map[string]proto.DeployAction{"install": a}}}}
+		restarts := 0
+		var wait deployWait
+		e := r.run(context.Background())
+		for ; errors.As(e, &wait) && wait.status == "reboot_required" && restarts < 5; e = r.run(context.Background()) {
+			restarts++
+			r.st.RebootAt -= 3600
+		}
+		if e != nil || restarts != c.want {
+			t.Errorf("%s: %d restarts, %v; want %d", c.name, restarts, e, c.want)
+		}
+	}
+}
 func TestDeployRecoveryMarksUncertainCommandInterrupted(t *testing.T) {
 	r := deployTestRunner(t)
 	r.st.ActiveStep = "app:installer"
