@@ -62,3 +62,39 @@ func TestDiscoverKnowsEndpointsByTheirCards(t *testing.T) {
 		}
 	}
 }
+
+// A laptop that was installed again has a new record beside its quiet old one,
+// and one that was retired by hand is no longer ours.
+func TestDiscoverCardsOfRetiredEndpoints(t *testing.T) {
+	s, st, ids := rolloutFixture(t)
+	ctx := context.Background()
+	older, newer, givenUp := ids[0], ids[1], ids[2]
+	n := rand.IntN(1 << 24)
+	mac := func(kind byte) string {
+		return fmt.Sprintf("a4:84:%02x:%02x:%02x:%02x", kind, n>>16&255, n>>8&255, n&255)
+	}
+	again, quiet, retired := mac(1), mac(2), mac(3)
+	for agent, cards := range map[string][]string{older: {again, quiet}, newer: {again}, givenUp: {retired}} {
+		var list []map[string]string
+		for _, m := range cards {
+			list = append(list, map[string]string{"name": "eth0", "mac": m})
+		}
+		raw, _ := json.Marshal(list)
+		if err := st.UpsertSensorData(ctx, agent, "network", time.Now(), raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetAgentManaged(ctx, older, false, "offline"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAgentManaged(ctx, givenUp, false, "retired by hand"); err != nil {
+		t.Fatal(err)
+	}
+	hosts := []discoveredHost{{MAC: again}, {MAC: quiet}, {MAC: retired}}
+	s.markOwnCards(ctx, hosts)
+	for i, want := range []string{newer, older, ""} {
+		if h := hosts[i]; h.AgentID != want || h.Managed != (want != "") {
+			t.Errorf("card %d is listed as %+v, want endpoint %q", i, h, want)
+		}
+	}
+}

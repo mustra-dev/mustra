@@ -11,6 +11,19 @@ rather than a page that can drift from it.
 - **Integrity Monitor names the endpoints that watch more than the 3,000 files they hash,** and says where the list ends.
   Files past the end are no longer reported as removed or added. Needs agent 1.33.0; for older agents it only shows that
   the list is full.
+- **Large fleets are much faster and need far less memory.** With 5,000 endpoints, computer groups answer in 3 seconds
+  instead of 16 to 19, the Risk page in 3 instead of 18, and security scores in 2 instead of 12. Interact, software,
+  exploitability and remediation gain as much. Storing vulnerability scan results is about four times faster.
+- **Software seats no longer count retired endpoints:** at once when retired by hand, after 30 days when an endpoint was
+  retired because it went quiet.
+- **MCP: `limit` of `list_pending_updates` is for the whole answer,** not for each endpoint, and at most 50 endpoints are
+  listed unless it is higher. `endpoints_total` and `truncated` say what is left out.
+
+### Added
+- **Questions can ask about `computer_group`.**
+- **`GET /api/risk` takes `agent_id`, `vuln_id` and `view=grouped`,** which gives one entry per vulnerability.
+- **SCIM: `/Schemas/{id}` and `/ResourceTypes/{id}` answer,** both lists have the standard format, and the membership
+  filter of Entra ID is accepted.
 
 ### Fixed
 - **Alert emails are tried again when the mail server asks to come back later,** as with greylisting. Deliveries that can
@@ -22,6 +35,11 @@ rather than a page that can drift from it.
 - **Cancelling a YARA scan that the endpoint no longer has ends it at once.** It showed as running for up to six hours.
 - **Linux endpoints without journald read `auth.log` or `secure` when it appears after the agent started,** for sign-in
   events and Sigma rules. Needs agent 1.33.0.
+- **Discover knows a managed laptop by its network cards** after it left the network, and no longer lists it as unmanaged.
+- **Remote sessions connect to the network card that has the router,** not to a virtual adapter.
+- **Links in a dashboard panel keep the computer group** that the panel was filtered by.
+- **The API answers 400 for numbers and dates out of range,** and 404 when retiring, restoring or describing an endpoint
+  that does not exist. Both were 500 or a false success.
 
 ## 1.42.0 — 2026-12-31
 
