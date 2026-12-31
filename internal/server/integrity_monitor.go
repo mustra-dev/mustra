@@ -487,24 +487,36 @@ func (s *Server) cachedWatchSets(ctx context.Context, load func(context.Context)
 	}
 }
 
-// changedWatchRoots compares the endpoint's current roots with what its
-// last diffed snapshot covered and returns the roots that are new and the
-// roots that are gone. Files under a new root appearing in this snapshot
-// are baseline, not "added"; files under a dropped root vanishing from it
-// are the watch ending, not "removed". baseline is the current roots, to be
-// stored with the snapshot for next time; nil when they are unchanged.
-func (s *Server) changedWatchRoots(ctx context.Context, agentID string) (fresh, dropped []string, baseline *store.WatchBaseline, err error) {
+// watchChange is how a list's watched roots differ from the last list's.
+// Files under a fresh root appearing in it are baseline, not "added"; files
+// under a dropped root vanishing from it are the watch ending, not "removed".
+type watchChange struct {
+	changed        bool
+	fresh, dropped []string
+	// baseline is the current roots, to be stored with the list for next
+	// time; nil when they are not what it was made with.
+	baseline *store.WatchBaseline
+}
+
+// changedWatchRoots compares the endpoint's current roots with what its last
+// diffed list covered. madeWith is the watch set the new list was made with.
+// An endpoint that was away when its monitors changed first sends one made
+// with the old set: taken for the new, the list that does cover the new roots
+// would report every file in them. Agents before 1.40.0 do not say, and get
+// the current set.
+func (s *Server) changedWatchRoots(ctx context.Context, agentID string, madeWith *string) (out watchChange, err error) {
 	rev, roots, err := s.watchRootsFor(ctx, agentID)
 	if err != nil {
-		return nil, nil, nil, err
+		return out, err
 	}
 	prevRev, prevRoots, err := s.store.GetWatchBaseline(ctx, agentID)
 	if err != nil {
-		return nil, nil, nil, err
+		return out, err
 	}
-	if prevRev == rev && prevRoots != nil {
-		return nil, nil, nil, nil
+	if madeWith != nil && *madeWith != rev && *madeWith == prevRev || prevRev == rev && prevRoots != nil {
+		return out, nil
 	}
+	out.changed = true
 	had := map[string]bool{}
 	for _, r := range prevRoots {
 		had[r] = true
@@ -513,15 +525,18 @@ func (s *Server) changedWatchRoots(ctx context.Context, agentID string) (fresh, 
 	for _, r := range roots {
 		have[r] = true
 		if !had[r] {
-			fresh = append(fresh, r)
+			out.fresh = append(out.fresh, r)
 		}
 	}
 	for _, r := range prevRoots {
 		if !have[r] {
-			dropped = append(dropped, r)
+			out.dropped = append(out.dropped, r)
 		}
 	}
-	return fresh, dropped, &store.WatchBaseline{Revision: rev, Roots: roots}, nil
+	if madeWith == nil || *madeWith == rev {
+		out.baseline = &store.WatchBaseline{Revision: rev, Roots: roots}
+	}
+	return out, nil
 }
 
 // underAnyRoot says whether a path sits under one of the roots.

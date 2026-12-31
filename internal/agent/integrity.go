@@ -75,6 +75,8 @@ func integrityPaths() []string {
 type integrityList struct {
 	files []proto.IntegrityFile
 	cut   *proto.IntegrityCut // nil when the list is whole
+	// revision is the watch set the pass was made with.
+	revision string
 }
 
 func (l integrityList) MarshalJSON() ([]byte, error) { return json.Marshal(l.files) }
@@ -85,6 +87,7 @@ func collectIntegrity(ctx context.Context) (integrityList, error) {
 	if err != nil {
 		return integrityList{}, err
 	}
+	list.revision = cfg.Revision
 	seen := make(map[string]bool, len(list.files))
 	for _, f := range list.files {
 		seen[f.Path] = true

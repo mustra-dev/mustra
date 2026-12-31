@@ -180,7 +180,7 @@ func (s *Server) handleIntegrity(w http.ResponseWriter, r *http.Request) {
 // the snapshot, so a failure leaves nothing behind and the retry sees the
 // same two snapshots. For the same reason a lookup that fails is an error
 // here, not an empty diff, which would lose the changes for good.
-func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, incoming []byte, cut *proto.IntegrityCut) (store.IntegrityUpdate, error) {
+func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, incoming []byte, cut *proto.IntegrityCut, madeWith *string) (store.IntegrityUpdate, error) {
 	up := store.IntegrityUpdate{Cut: cut}
 	prev, err := s.store.GetSensorData(ctx, agentID, string(proto.SensorIntegrity))
 	if err != nil {
@@ -234,11 +234,12 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 	// Roots that became watched since the last snapshot: what appears under
 	// them is the baseline for that root, not a change. Without this, adding
 	// a watchlist reports every file it covers as "added" on every endpoint.
-	fresh, dropped, baseline, err := s.changedWatchRoots(ctx, agentID)
+	watch, err := s.changedWatchRoots(ctx, agentID, madeWith)
 	if err != nil {
 		return up, err
 	}
-	up.Baseline = baseline
+	fresh, dropped := watch.fresh, watch.dropped
+	up.Baseline = watch.baseline
 	opened, closed := followedSince(before, after), followedSince(after, before)
 	for _, f := range after {
 		seen[f.Path] = true

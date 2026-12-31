@@ -160,7 +160,7 @@ func (s *Server) recordSnapshot(ctx context.Context, snap proto.SensorSnapshot, 
 			s.logSuperseded(snap)
 			return nil
 		}
-		up, err := s.diffIntegritySnapshot(ctx, snap.AgentID, snap.Data, storableCut(snap.IntegrityCut))
+		up, err := s.diffIntegritySnapshot(ctx, snap.AgentID, snap.Data, storableCut(snap.IntegrityCut), snap.WatchRevision)
 		if err != nil {
 			return err
 		}

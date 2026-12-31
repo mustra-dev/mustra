@@ -135,7 +135,7 @@ func TestIntegrityRecordsEveryKindOfChange(t *testing.T) {
 		{Path: "/etc/grew", Size: 90000000, Mode: "-rw-r--r--"},
 		{Path: "/etc/shrank", Hash: b, Size: 1, Mode: "-rw-r--r--"},
 		{Path: "/etc/hashed-now", Hash: b, Size: 5, Mode: "-rw-r--r--"},
-	}), nil)
+	}), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

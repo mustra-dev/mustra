@@ -180,6 +180,15 @@ func (a *Agent) collectAndPublishSensor(ctx context.Context, kind proto.SensorKi
 	a.publishSensor(ctx, kind, data)
 }
 
+// sensorSnapshot is the message for data, which raw is the JSON of.
+func sensorSnapshot(agentID string, kind proto.SensorKind, data any, raw []byte) proto.SensorSnapshot {
+	snap := proto.SensorSnapshot{AgentID: agentID, Sensor: kind, Timestamp: time.Now().UTC(), Data: raw}
+	if l, ok := data.(integrityList); ok {
+		snap.IntegrityCut, snap.WatchRevision = l.cut, &l.revision
+	}
+	return snap
+}
+
 // publishSensor publishes one collected snapshot as the sensor's latest.
 func (a *Agent) publishSensor(ctx context.Context, kind proto.SensorKind, data any) {
 	raw, err := json.Marshal(data)
@@ -187,11 +196,7 @@ func (a *Agent) publishSensor(ctx context.Context, kind proto.SensorKind, data a
 		a.logger.Error("marshal sensor data failed", "sensor", kind, "error", err)
 		return
 	}
-	snap := proto.SensorSnapshot{AgentID: a.agentID, Sensor: kind, Timestamp: time.Now().UTC(), Data: raw}
-	if l, ok := data.(integrityList); ok {
-		snap.IntegrityCut = l.cut
-	}
-	payload, err := json.Marshal(snap)
+	payload, err := json.Marshal(sensorSnapshot(a.agentID, kind, data, raw))
 	if err != nil {
 		a.logger.Error("marshal sensor snapshot failed", "sensor", kind, "error", err)
 		return

@@ -118,3 +118,23 @@ func TestNamedFileInACutFolderIsHashed(t *testing.T) {
 		}
 	}
 }
+
+// The server tells a list made with an older watch set by its revision. No
+// watch set is a revision too, and any other sensor names none.
+func TestIntegrityListNamesItsWatchSet(t *testing.T) {
+	was := watchConfig.Load()
+	t.Cleanup(func() { watchConfig.Store(was) })
+	for _, rev := range []string{"", "abc123"} {
+		watchConfig.Store(&proto.WatchConfig{Revision: rev, Paths: []string{t.TempDir()}})
+		list, err := collectIntegrity(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snap := sensorSnapshot("a", proto.SensorIntegrity, list, []byte("[]")); snap.WatchRevision == nil || *snap.WatchRevision != rev {
+			t.Errorf("a list made with %q names %v", rev, snap.WatchRevision)
+		}
+	}
+	if snap := sensorSnapshot("a", proto.SensorPatches, []string{}, []byte("[]")); snap.WatchRevision != nil {
+		t.Error("another sensor names a watch set")
+	}
+}
