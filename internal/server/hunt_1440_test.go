@@ -2,12 +2,14 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -76,5 +78,34 @@ func TestWarrantyWarningsLeaveOutRetiredEndpoints(t *testing.T) {
 	s.checkWarranties(ctx)
 	if warned(f.ids[0]) != 1 || warned(f.ids[1]) != 1 {
 		t.Errorf("after restoring: %d and %d", warned(f.ids[0]), warned(f.ids[1]))
+	}
+}
+
+// A new group's name is bounded. One saved before the limit can still be
+// edited, and only a new name has to be shorter.
+func TestGroupNameLength(t *testing.T) {
+	f := newLeftOut(t)
+	f.exec(`UPDATE computer_groups SET name = repeat('é', 300) || $1 WHERE id = $1`, f.group)
+	long := strings.Repeat("é", 300) + f.group
+	post := func(id, name string) int {
+		body, _ := json.Marshal(map[string]any{"id": id, "name": name, "kind": "static", "member_ids": f.ids[:1]})
+		return serveGated(f.s, "POST /api/groups", "POST", "/", string(body), f.admin, nil).Code
+	}
+	tag := f.group[len(f.group)-8:]
+	t.Cleanup(func() { f.exec(`DELETE FROM computer_groups WHERE name LIKE '%' || $1`, tag) })
+	for _, c := range []struct {
+		id, name string
+		want     int
+	}{
+		{"", strings.Repeat("é", 92) + tag, 200},
+		{"", strings.Repeat("é", 93) + tag, 400},
+		{f.group, long, 200},
+		{f.group, "x" + long, 400},
+		{f.group, "short " + tag, 200},
+		{f.group, long, 400},
+	} {
+		if got := post(c.id, c.name); got != c.want {
+			t.Errorf("%q named %.20q (%d characters): %d, want %d", c.id, c.name, utf8.RuneCountInString(c.name), got, c.want)
+		}
 	}
 }

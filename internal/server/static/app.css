@@ -205,6 +205,9 @@ a:hover { text-decoration-thickness: 2px; }
   font-size: 13.5px;
   line-height: 1.4;
 }
+/* A select is as wide as its longest option, which may be a name somebody
+   chose; it stays inside its line all the same. */
+:where(select) { max-width: 100%; }
 :where(input, select, textarea)::placeholder { color: var(--text-muted); opacity: 1; }
 :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus { border-color: var(--focus); }
 :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus-visible {

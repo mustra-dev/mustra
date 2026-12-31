@@ -4258,6 +4258,11 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.upgradeRingResponse": {
 		Doc: "upgradeRingResponse is what POST /api/clients/upgrade answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.upsertGroupRequest": {
+		Fields: map[string]string{
+			"Name": "Name is at most 100 characters. A group that already has a longer one keeps it until it is renamed.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.upsertIOCRequest": {
 		Doc: "upsertIOCRequest is the body of POST /api/hunt/iocs and PUT /api/hunt/iocs/{id}. A PUT replaces the whole indicator: a field it leaves out takes its empty value, and enabled left out switches the indicator off. Send every field, as read from GET /api/hunt/iocs.",
 		Fields: map[string]string{

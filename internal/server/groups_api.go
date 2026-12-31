@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/groups"
 	"github.com/mustra-dev/mustra/internal/idgen"
@@ -287,8 +288,14 @@ func (s *Server) handleGetComputerGroupMembers(w http.ResponseWriter, r *http.Re
 	writeJSONResponse(w, getComputerGroupMembersResponse{Group: g, Members: members})
 }
 
+// groupMaxName bounds a computer group's name, in characters. Pickers,
+// filters and reports show it whole.
+const groupMaxName = 100
+
 type upsertGroupRequest struct {
-	ID          string        `json:"id"`
+	ID string `json:"id"`
+	// Name is at most 100 characters. A group that already has a longer one
+	// keeps it until it is renamed.
 	Name        string        `json:"name" api:"required"`
 	Description string        `json:"description"`
 	Kind        string        `json:"kind"`
@@ -358,6 +365,10 @@ func (s *Server) handleUpsertComputerGroup(w http.ResponseWriter, r *http.Reques
 	existing, err := s.store.GetComputerGroup(r.Context(), req.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if utf8.RuneCountInString(req.Name) > groupMaxName && (existing == nil || existing.Name != req.Name) {
+		http.Error(w, fmt.Sprintf("the name is longer than %d characters", groupMaxName), http.StatusBadRequest)
 		return
 	}
 	if !s.allowGroupChange(w, r, existing, &proposed, "group.save") {
