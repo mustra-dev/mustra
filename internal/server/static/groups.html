@@ -124,9 +124,25 @@ async function loadFleet() {
   const resp = await fetch("/api/agents");
   if (!resp.ok) return;
   fleet = (await resp.json()).agents || [];
+  const chosen = [...document.getElementById("g-members").selectedOptions].map(o => o.value);
   document.getElementById("g-members").innerHTML = fleet.map(a =>
     `<option value="${escapeHtml(a.agent_id)}">${escapeHtml(a.hostname)} — ${escapeHtml(osDisplay(a))} / ${escapeHtml(a.site || "—")}</option>`
   ).join("");
+  selectMembers(chosen);
+}
+
+// selectMembers also lists members the page has no endpoint for (the list is
+// still loading, or could not be read): left out, saving would remove them.
+function selectMembers(ids) {
+  const sel = document.getElementById("g-members");
+  [...sel.options].forEach(o => { if (o.dataset.unlisted) o.remove(); });
+  const listed = new Set([...sel.options].map(o => o.value));
+  ids.filter(id => !listed.has(id)).forEach(id => {
+    const o = new Option(id + " (not in the endpoint list)", id);
+    o.dataset.unlisted = "1";
+    sel.add(o);
+  });
+  [...sel.options].forEach(o => { o.selected = ids.includes(o.value); });
 }
 
 async function loadGroups() {
@@ -165,9 +181,15 @@ function renderGroups() {
   body.querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => editGroup(b.dataset.edit)));
   body.querySelectorAll("[data-delete]").forEach(b => b.addEventListener("click", async () => {
     if (!confirm("Delete this group? Anything targeting it stops matching.")) return;
-    const r = await fetch(`/api/groups/${b.dataset.delete}`, { method: "DELETE" });
-    const d = r.ok ? await r.json() : {};
+    const r = await fetch(`/api/groups/${encodeURIComponent(b.dataset.delete)}`, { method: "DELETE" });
+    if (!r.ok) { showToast((await r.text()).trim(), "error"); return; }
+    const d = await r.json();
+    const off = [[d.disabled_enforce_policies, "Enforce policies"], [d.disabled_playbooks, "playbooks"], [d.disabled_mdm_update_policies, "Apple update policies"]]
+      .filter(([n]) => n > 0).map(([n, what]) => `${what}: ${n}`);
+    if (off.length) showToast("Turned off, because they targeted this group. " + off.join(", "), "warn");
     if (d.saas_monitoring) showToast("SaaS monitoring was limited to this group: its endpoints are no longer measured", "warn");
+    // Left open, saving it would make the group again.
+    if (editingID === b.dataset.delete) resetBuilder();
     loadGroups();
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "computer-groups" });
@@ -255,6 +277,15 @@ function currentRules() {
  return out;
 }
 
+// emptyRule names a rule without a value. The preview leaves such a rule out
+// while it is being typed; saved like that, the group would match more
+// endpoints than the page shows rules for.
+function emptyRule() {
+  const row = [...document.querySelectorAll(".rule-row")].find(r =>
+    !["exists", "not_exists"].includes(r.querySelector(".r-op").value) && r.querySelector(".r-value").value === "");
+  return row ? row.querySelector(".r-field").selectedOptions[0]?.textContent || "" : null;
+}
+
 // Debounced so typing a hostname doesn't fire a request per keystroke.
 let previewTimer = null;
 function schedulePreview() {
@@ -327,9 +358,7 @@ function editGroup(id) {
   nextRowGroup=1;
   (g.rules || []).forEach(addRule);
   if ((g.rules || []).length === 0 && g.kind !== "static") addRule();
-  [...document.getElementById("g-members").options].forEach(o => {
-    o.selected = (g.member_ids || []).includes(o.value);
-  });
+  selectMembers(g.member_ids || []);
   schedulePreview();
   document.getElementById("builder-title").scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -345,7 +374,7 @@ function resetBuilder() {
   document.getElementById("static-editor").hidden = true;
   document.getElementById("rules").innerHTML = "";
   nextRowGroup=1;
-  [...document.getElementById("g-members").options].forEach(o => { o.selected = false; });
+  selectMembers([]);
   document.getElementById("g-status").textContent = "";
   addRule();
 }
@@ -365,6 +394,8 @@ document.getElementById("g-save").addEventListener("click", async () => {
       : [],
   };
   if (!body.name) { status.textContent = "name is required"; return; }
+  const empty = kind === "static" ? null : emptyRule();
+  if (empty !== null) { status.textContent = `the rule on ${empty} has no value: fill it in or remove it`; return; }
 
   status.textContent = "saving…";
   const url = editingID ? `/api/groups/${editingID}` : "/api/groups";
@@ -374,8 +405,8 @@ document.getElementById("g-save").addEventListener("click", async () => {
     body: JSON.stringify(body),
   });
   if (!resp.ok) { status.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return; }
+  resetBuilder(); // clears the status too
   status.innerHTML = `<span class="u-c-ok">saved</span>`;
-  resetBuilder();
   loadGroups();
 });
 </script>
