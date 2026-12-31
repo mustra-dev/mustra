@@ -192,6 +192,9 @@ func storedNetSurvey(s *Server, r *http.Request, id string) (any, error) {
 		TimeoutMillis: n.TimeoutMillis, BudgetSeconds: n.BudgetSeconds}, nil
 }
 
+// errNothingToUpdate answers an update of a record that is not there.
+var errNothingToUpdate = httpError{http.StatusNotFound, "there is nothing with this ID to update; it may have been deleted"}
+
 // keepLeftOut is the middleware of leftOutFields.
 func (s *Server) keepLeftOut(spec leftOutFields, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -207,7 +210,7 @@ func (s *Server) keepLeftOut(spec leftOutFields, next http.Handler) http.Handler
 			return
 		}
 		if body, err = s.fillLeftOut(r, spec, body); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			writeHTTPError(w, err)
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
@@ -217,8 +220,7 @@ func (s *Server) keepLeftOut(spec leftOutFields, next http.Handler) http.Handler
 }
 
 // fillLeftOut answers the body with what it leaves out. One that is not an
-// object, or names no stored record, comes back as it is: the handler
-// refuses it, or creates a record.
+// object, or a create, comes back as it is.
 func (s *Server) fillLeftOut(r *http.Request, spec leftOutFields, body []byte) ([]byte, error) {
 	var given jsonObject
 	if json.Unmarshal(body, &given) != nil || given == nil {
@@ -232,8 +234,16 @@ func (s *Server) fillLeftOut(r *http.Request, spec leftOutFields, body []byte) (
 		return body, nil
 	}
 	now, err := spec.stored(s, r, id)
-	if err != nil || now == nil {
+	if err != nil {
 		return body, err
+	}
+	if now == nil {
+		if r.PathValue("id") != "" {
+			// Saving would make a record of that ID: a page left open would
+			// bring back what somebody deleted meanwhile.
+			return nil, errNothingToUpdate
+		}
+		return body, nil
 	}
 	raw, err := json.Marshal(now)
 	if err != nil {
