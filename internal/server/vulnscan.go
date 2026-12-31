@@ -43,7 +43,8 @@ func ecosystemForPlatform(platform string) (string, bool) {
 // all about the running kernel; attributing them to every host that has
 // the kernel headers installed for building software would bury every
 // real finding. The kernel image itself (linux-image-*, Alpine's linux-lts
-// and siblings) is still scanned.
+// and siblings) is still scanned. Ubuntu builds more kernels, each from a
+// source of its own (linux-hwe-6.11, linux-aws).
 func kernelBuildOnly(app proto.InstalledApp) bool {
 	switch src := app.Source; {
 	case src == "linux" || strings.HasPrefix(src, "linux-signed"):
@@ -51,7 +52,51 @@ func kernelBuildOnly(app proto.InstalledApp) bool {
 	case src == "linux-lts" || src == "linux-virt" || src == "linux-edge" || src == "linux-stable" || strings.HasPrefix(src, "linux-rpi"):
 		return app.Name != src
 	}
-	return false
+	return kernelPartRe.MatchString(app.Name) && kernelFlavourRe.MatchString(app.Source)
+}
+
+var (
+	kernelPartRe = regexp.MustCompile(`^linux-(.+-)?(headers|modules|tools|buildinfo|lib-rust|source|doc)(-|$)`)
+	// kernelFlavourRe leaves out what only starts like a kernel's source.
+	kernelFlavourRe = regexp.MustCompile(`^linux-([0-9]|hwe|aws|azure|gcp|gke|ibm|intel|kvm|lowlatency|nvidia|oem|oracle|raspi|realtime|riscv|xilinx)`)
+	// signedKernelRe is the source a signed kernel is built from: Debian's
+	// linux-signed-amd64, Ubuntu's linux-signed and linux-signed-hwe-7.0.
+	signedKernelRe = regexp.MustCompile(`^linux-signed(-.+?)??(-(amd64|arm64|i386))?$`)
+	debKernelRe    = regexp.MustCompile(`^linux-image-(unsigned-)?([0-9]+\.[0-9].*)$`)
+)
+
+// debKernelsThatCount leaves one kernel of those a Debian or Ubuntu host has
+// installed, as runningKernelOnly does for rpm: the one it runs, or the newest
+// when that is not known. The package that only brings the current kernel along
+// (linux-image-amd64) says nothing about either.
+func debKernelsThatCount(apps []proto.InstalledApp, running string) []proto.InstalledApp {
+	newest, runs, others := "", false, false
+	for _, app := range apps {
+		if m := debKernelRe.FindStringSubmatch(app.Name); m != nil {
+			runs = runs || m[2] == running
+			if newest == "" || debsec.Compare(app.Version, newest) > 0 {
+				newest = app.Version
+			}
+		} else if running != "" && strings.Contains(app.Name, "-kernel-"+running) {
+			others = true // Proxmox VE's, on a Debian that kept its own
+		}
+	}
+	if newest == "" {
+		return apps
+	}
+	return slices.DeleteFunc(slices.Clone(apps), func(app proto.InstalledApp) bool {
+		if !strings.HasPrefix(app.Name, "linux-image-") {
+			return false
+		}
+		m := debKernelRe.FindStringSubmatch(app.Name)
+		switch {
+		case m == nil:
+			return true
+		case runs:
+			return m[2] != running
+		}
+		return others || app.Version != newest
+	})
 }
 
 // osvEcosystem is the ecosystem a host's packages are queried under, with
@@ -107,9 +152,17 @@ type pkgKey struct{ ecosystem, name, version string }
 // scanSource is the package and version a vulnerability scan looks an
 // installed package up by: its source package when the agent reported one
 // (advisories are filed by source package: libssl3t64's are openssl's),
-// else the package itself, as agents before Source was reported send.
+// else the package itself, as agents before Source was reported send. A signed
+// kernel is the exception: its advisories are filed under what was signed.
 func scanSource(app proto.InstalledApp) (string, string) {
 	if app.Source != "" && app.SourceVersion != "" {
+		if m := signedKernelRe.FindStringSubmatch(app.Source); m != nil {
+			version := app.SourceVersion
+			if !strings.Contains(version, "-") { // Debian's 6.1.196+1 signs 6.1.196-1
+				version = strings.Replace(version, "+", "-", 1)
+			}
+			return "linux" + m[1], version
+		}
 		return app.Source, app.SourceVersion
 	}
 	return app.Name, app.Version
@@ -297,7 +350,7 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 			release = debsec.ReleaseForVersion(row.PlatformVersion)
 		}
 		scannable = append(scannable, agentPkgs{agentID: row.AgentID, debRelease: release, source: source})
-		for _, app := range apps {
+		for _, app := range debKernelsThatCount(apps, running[row.AgentID]) {
 			if app.Name == "" || app.Version == "" {
 				continue
 			}
@@ -306,6 +359,14 @@ func (s *Server) runVulnScan(ctx context.Context) error {
 			}
 			src, srcVersion := scanSource(app)
 			k := pkgKey{ecosystem: ecosystem, name: src, version: srcVersion}
+			if ecosystem == "Debian" && strings.HasPrefix(app.Name, "linux-image-") {
+				// All releases together have some 19,000 for any kernel, and
+				// one that is not known has no verdicts to sort them by.
+				if source.release == "" {
+					continue
+				}
+				k.ecosystem = source.release
+			}
 			pkgOwners[k] = append(pkgOwners[k], owner{agentID: row.AgentID, name: app.Name, version: app.Version})
 			ask(k)
 		}

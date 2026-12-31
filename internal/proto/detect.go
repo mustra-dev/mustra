@@ -20,6 +20,10 @@ type YaraRuleSpec struct {
 	Source string `json:"source"`
 }
 
+// YaraOriginFileChange is the Origin of a scan of files that just changed.
+// Its paths are names, not patterns.
+const YaraOriginFileChange = "file_change"
+
 // YaraScanJob carries a scan for "yara_scan". The agent answers
 // "started" (or "queued") immediately and publishes a YaraScanReport when
 // the walk finishes. Zero limits take the agent's defaults; the agent
