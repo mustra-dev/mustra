@@ -4,9 +4,9 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## 1.50.0 — Unreleased
+## 1.50.0 — 2026-12-31
 
-Server 1.50.0 and agents 1.40.0. Update the server first; older agents keep working.
+Server 1.50.0 and agents 1.40.0. Update the server first; older agents keep working. No new tables or columns.
 
 What behaves differently afterwards:
 - **Discover can show devices it did not show before,** and raise alerts for them. It took a device for an endpoint when
