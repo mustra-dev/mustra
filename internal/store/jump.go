@@ -214,10 +214,17 @@ func (s *Store) RevokeJumpGrant(ctx context.Context, id, who string) (bool, erro
 	return tag.RowsAffected() > 0, nil
 }
 
-// ExpireJumpGrants retires windows that have closed.
+// jumpRequestKeep is how long a request for access waits for an answer. The
+// access would open when somebody agrees, and whoever asked last week is no
+// longer waiting for it.
+const jumpRequestKeep = 7 * 24 * time.Hour
+
+// ExpireJumpGrants retires windows that have closed, and requests nobody
+// answered.
 func (s *Store) ExpireJumpGrants(ctx context.Context) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE jump_grants SET state = 'expired'
-		WHERE state IN ('approved','pending') AND expires_at IS NOT NULL AND expires_at < now()`)
+		WHERE (state IN ('approved','pending') AND expires_at IS NOT NULL AND expires_at < now())
+		   OR (state = 'pending' AND requested_at < $1)`, time.Now().Add(-jumpRequestKeep))
 	if err != nil {
 		return 0, fmt.Errorf("expire jump grants: %w", err)
 	}

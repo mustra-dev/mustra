@@ -56,5 +56,5 @@ A policy for Deploy or Patches does not cover the package and patch steps of a p
 Jump Gate lets someone open a remote session on an endpoint for a limited time, with a reason and, if you choose, an approval.
 
 1. **Access → Jump Gate → Jump policies → New jump policy**: the endpoints it covers, whether a reason and approval are required, and the longest time allowed.
-2. People request access from the endpoint; requests appear under **Access requests**.
+2. People request access from the endpoint; requests appear under **Access requests**. One nobody answers within seven days expires.
 3. **Sessions** lists recorded sessions; choose **Transcript** to read what was done, or **Revoke** to end access early.

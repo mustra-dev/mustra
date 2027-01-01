@@ -177,6 +177,8 @@ func (s *Server) pruneHistory(ctx context.Context, now time.Time) {
 			{"deployment runs", s.store.PruneDeploymentRuns},
 			{"MDM commands", s.store.PruneMDMCommands},
 			{"network survey runs", s.store.PruneNetworkSurveyRuns},
+			{"approval requests", s.store.PruneApprovalRequests},
+			{"endpoint access requests", s.store.PruneJumpGrants},
 		} {
 			if n, err := p.prune(ctx, before); err != nil {
 				s.logger.Warn("pruning old records failed", "what", p.what, "error", err)
