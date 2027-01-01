@@ -1234,7 +1234,7 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Write(payload)
+	w.Write(compressed(w, payload))
 }
 
 // handleAgentsStream is the SSE feed backing the console's live endpoint

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -88,5 +89,19 @@ func TestCompressedRoutesAreRegisteredLists(t *testing.T) {
 		if !known[p] || strings.Contains(p, "stream") || strings.Contains(p, "download") || strings.Contains(p, "{") {
 			t.Errorf("%s should not be here", p)
 		}
+	}
+}
+
+// The endpoint list is encoded once for the page and the live feed, and not
+// by writeJSONResponse.
+func TestTheEndpointListIsCompressed(t *testing.T) {
+	src, err := os.ReadFile("httpapi.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := strings.Cut(string(src), "func (s *Server) handleListAgents(")
+	body, _, _ = strings.Cut(body, "\n}\n")
+	if !strings.Contains(body, "compressed(w, payload)") {
+		t.Error("handleListAgents writes its list as it is")
 	}
 }
