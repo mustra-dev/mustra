@@ -56,6 +56,10 @@ const (
 	stateNotApplicable   = "not_applicable"
 )
 
+// reasonRetired is why a package does not apply to an endpoint that left the
+// fleet: a deployment to everybody would wait for it for ever.
+const reasonRetired = "this endpoint is retired"
+
 type applicabilityRow struct {
 	AgentID  string `json:"agent_id"`
 	Hostname string `json:"hostname"`
@@ -585,6 +589,10 @@ func (s *Server) applicability(ctx context.Context, pkg store.SoftwarePackage) (
 	if err != nil {
 		return nil, nil, err
 	}
+	gone, err := s.store.GoneAgents(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	counts := map[string]int{}
 	rows := make([]applicabilityRow, 0, len(agents))
@@ -594,6 +602,9 @@ func (s *Server) applicability(ctx context.Context, pkg store.SoftwarePackage) (
 			Platform: a.Platform, Site: a.Site, Online: a.Online,
 		}
 		row.State, row.Found, row.Reason = evaluateApplicability(pkg, a, installed[a.AgentID], scoped)
+		if gone[a.AgentID] {
+			row.State, row.Reason = stateNotApplicable, reasonRetired
+		}
 		counts[row.State]++
 		rows = append(rows, row)
 	}
@@ -628,6 +639,10 @@ func (s *Server) applicabilityAll(ctx context.Context, pkgs []store.SoftwarePack
 	if err != nil {
 		return nil, err
 	}
+	gone, err := s.store.GoneAgents(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	out := make(map[string]map[string]int, len(pkgs))
 	var mu sync.Mutex
@@ -643,6 +658,9 @@ func (s *Server) applicabilityAll(ctx context.Context, pkgs []store.SoftwarePack
 			counts := map[string]int{}
 			for _, a := range agents {
 				state, _, _ := evaluateApplicability(pkg, a, installed[a.AgentID], scoped)
+				if gone[a.AgentID] {
+					state = stateNotApplicable
+				}
 				counts[state]++
 			}
 			mu.Lock()

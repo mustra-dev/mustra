@@ -442,6 +442,7 @@ func (s *Server) handleDeployRun(w http.ResponseWriter, r *http.Request) {
 	if !s.requireOverride(w, r, req.OverrideWindows) {
 		return
 	}
+	named := req.AgentIDs
 	if e := s.resolveDeployGroups(r.Context(), &req); e != nil {
 		http.Error(w, e.Error(), 400)
 		return
@@ -549,11 +550,21 @@ func (s *Server) handleDeployRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	gone, e := s.store.GoneAgents(r.Context())
+	if e != nil {
+		http.Error(w, e.Error(), 500)
+		return
+	}
 	var jobs []proto.DeployJob
 	skipped := []map[string]string{}
 	planCtx := withRunMemo(r.Context())
 	for _, target := range targets {
 		if len(req.AgentIDs) > 0 && !slices.Contains(req.AgentIDs, target.AgentID) {
+			continue
+		}
+		// Somebody who names a retired endpoint wants it done when it is back.
+		if gone[target.AgentID] && !slices.Contains(named, target.AgentID) {
+			skipped = append(skipped, map[string]string{"agent_id": target.AgentID, "reason": reasonRetired})
 			continue
 		}
 		job, e := s.planDeploy(planCtx, *pkg, *rev, target, req)
