@@ -14,10 +14,21 @@ What behaves differently afterwards:
 - **The API refuses to apply patches to an endpoint, or to update agents, when it cannot read the request.** A mistyped
   ring updated every ring, and a mistyped restart warning became one minute. A request without a body works as before.
 
+- **Import your Wazuh SCA policies again.** Rules that wrap over several lines, or that are written at the same indent as
+  `rules:`, were dropped, and comments became part of a value. Policies already imported keep the rules they have. After a
+  new import a check that passed by mistake can fail, and where Enforce remediates it, Enforce will act on it.
+
 ### Fixed
 - **A nightly backup that was written while the server's clock was ahead** no longer stops the later ones until that date.
 - **A guest taken out of its backup job is no longer announced as "Backup recovered".**
 - Backup status matches a guest to its endpoint when one side has the full host name and the other the short one.
+
+- **The lists of recorded sessions say how many there are** when they show only the newest 200. In the API a shell session
+  that is still open comes first.
+- **A triage fix that needed an approval finds its run** also when the deployment gave a long answer.
+- **Anomalies close again on fleets with more than 5,000 open ones.**
+- **Several SCIM group lists at the same time no longer block each other** and everything else that needs the database.
+- An open remote desktop ends when its endpoint is removed from the inventory.
 
 These need agent 1.48.0:
 - **A network survey that runs out of time keeps the device it was reading,** and the next run does not report devices as new
