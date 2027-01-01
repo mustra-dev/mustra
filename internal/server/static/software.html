@@ -1077,7 +1077,7 @@ async function loadSchedules() {
   // Running now deliberately does not touch the cadence: it is how you find
   // out whether a schedule does what its author thinks without waiting a
   // week to see.
-  body.querySelectorAll("[data-sched-run]").forEach(b => b.addEventListener("click", async () => {
+  body.querySelectorAll("[data-sched-run]").forEach(b => onClickOnce(b, async () => {
     const status = document.getElementById("sched-status");
     status.textContent = "firing…";
     const resp = await fetch(`/api/schedules/${encodeURIComponent(b.dataset.schedRun)}/run`, { method: "POST" });
@@ -1276,7 +1276,7 @@ document.getElementById("sc-operation").addEventListener("change",renderSchedule
 for(const id of ["sc-revision","sc-follow-latest","sc-target"])document.getElementById(id).addEventListener("change",renderScheduleParams);
 document.getElementById("sc-cancel").addEventListener("click", resetSchedule);
 
-document.getElementById("sc-save").addEventListener("click", async () => {
+onClickOnce(document.getElementById("sc-save"), async () => {
   const status = document.getElementById("sc-save-status");
   const name = document.getElementById("sc-name").value.trim();
   if (!name) { status.textContent = "a name is required"; return; }
@@ -2258,7 +2258,7 @@ async function removeUnused(p) {
       <label id="ru-override-label" class="u-fs-12" ${canOverrideWindows ? "" : "hidden"}><input type="checkbox" id="ru-override"> override maintenance windows</label>
       <button class="tiny danger" id="ru-go" ${d.devices.length ? "" : "disabled"}>Remove from ${escapeHtml(d.devices.length)} endpoint(s)</button>
     </div>`, wrap => {
-    wrap.querySelector("#ru-go").addEventListener("click", async () => {
+    onClickOnce(wrap.querySelector("#ru-go"), async () => {
       const resp = await fetch(`/api/software-inventory/product/${encodeURIComponent(p.key)}/remove-unused`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ unused_days: days, override_windows: !!wrap.querySelector("#ru-override")?.checked }) });

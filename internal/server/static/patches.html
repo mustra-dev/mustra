@@ -1329,7 +1329,7 @@ function renderSchedules(schedules) {
   if (dt) dt.refresh();
 }
 
-document.getElementById("sched-add").addEventListener("click", async () => {
+onClickOnce(document.getElementById("sched-add"), async () => {
   const name = document.getElementById("sched-name").value.trim();
   if (!name) { alert("name is required"); return; }
   const schedRaw = document.getElementById("sched-target").value;
