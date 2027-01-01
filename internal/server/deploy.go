@@ -640,6 +640,36 @@ if [ -z "$SITE_NAMED" ]; then
   [ -z "$site_now" ] || SITE=$site_now
 fi
 
+# So do the settings somebody added to this host's service definition, such as
+# --no-container-update-checks: it is the only place for them on macOS, and it
+# is rewritten below. Only known flags, with values that mean nothing to a
+# shell, a unit file or a plist.
+installed_flags() {
+  local tok want=""
+  set -f
+  for tok in $(sed -e '/^[[:space:]]*#/d' -e 's/<[^>]*>/ /g' \
+      /etc/systemd/system/mustra-agent.service /etc/init.d/mustra-agent \
+      /usr/local/etc/rc.d/mustra_agent /Library/LaunchDaemons/com.mustra.agent.plist 2>/dev/null | tr '"\\' '  '); do
+    case "$tok" in --*) ;; -*) tok="-$tok" ;; esac
+    if [ -n "$want" ]; then
+      case "$tok" in
+        --*) if [ "$want" = --self-service-addr ]; then echo "$want="; fi ;; # empty turns it off
+        *) tok="$want=$tok" ;;
+      esac
+      want=""
+    fi
+    case "$tok" in
+      *[!A-Za-z0-9_./,:*@=+-]*) ;;
+      --no-container-update-checks|--no-container-image-scan) echo "$tok" ;;
+      --sbom-roots=*|--sbom-exclude=*|--sbom-interval=*|--self-service-addr=*|--log-level=*) echo "$tok" ;;
+      --heartbeat-interval=*|--facts-interval=*|--sensor-interval=*) echo "$tok" ;;
+      --sbom-roots|--sbom-exclude|--sbom-interval|--self-service-addr|--log-level) want=$tok ;;
+      --heartbeat-interval|--facts-interval|--sensor-interval) want=$tok ;;
+    esac
+  done
+}
+KEPT_FLAGS=$(installed_flags | tr '\n' ' ')
+
 pinned_sha() {
   case "$1" in
 {{- range $name, $sum := .Pins}}
@@ -1078,7 +1108,7 @@ if [ "$goos" = "linux" ] && [ ! -d /run/systemd/system ] && has_openrc; then
 description="mustra endpoint agent"
 supervisor=supervise-daemon
 command="$INSTALL_DIR/mustra-agent"
-command_args="--nats-url $NATS_URL --site $SITE --data-dir $DATA_DIR $NATS_CA_ARGS"
+command_args="--nats-url $NATS_URL --site $SITE --data-dir $DATA_DIR $NATS_CA_ARGS $KEPT_FLAGS"
 respawn_delay=5
 respawn_max=0
 output_log=/var/log/mustra-agent.log
@@ -1132,7 +1162,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=$INSTALL_DIR/mustra-agent --nats-url $NATS_URL --site $SITE --data-dir $DATA_DIR $NATS_CA_ARGS
+ExecStart=$INSTALL_DIR/mustra-agent --nats-url $NATS_URL --site $SITE --data-dir $DATA_DIR $NATS_CA_ARGS $KEPT_FLAGS
 Restart=always
 RestartSec=5s
 StateDirectory=mustra-agent
@@ -1186,7 +1216,7 @@ load_rc_config \$name
 pidfile=/var/run/mustra_agent.pid
 procname=/usr/sbin/daemon
 command=/usr/sbin/daemon
-command_args="-f -r -R 5 -P \${pidfile} -o /var/log/mustra-agent.log $INSTALL_DIR/mustra-agent --nats-url $NATS_URL --site $SITE --data-dir $DATA_DIR $NATS_CA_ARGS"
+command_args="-f -r -R 5 -P \${pidfile} -o /var/log/mustra-agent.log $INSTALL_DIR/mustra-agent --nats-url $NATS_URL --site $SITE --data-dir $DATA_DIR $NATS_CA_ARGS $KEPT_FLAGS"
 start_precmd=mustra_agent_prestart
 
 mustra_agent_prestart() {
@@ -1223,6 +1253,12 @@ elif [ "$goos" = "darwin" ]; then
     PLIST_CA_ARGS="    <string>--nats-ca</string><string>$INSTALL_DIR/ca.crt</string>
 "
   fi
+  set -f
+  for flag in $KEPT_FLAGS; do
+    PLIST_CA_ARGS="$PLIST_CA_ARGS    <string>$flag</string>
+"
+  done
+  set +f
   cat > "$PLIST" <<PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1603,9 +1639,14 @@ $Site = {{psq .Site}}
 # Nobody named a site, so an endpoint that is being updated stays in its own:
 # the service's command line is rewritten below.
 $SiteNamed = {{if .SiteNamed}}$true{{else}}$false{{end}}
+$ServiceNow = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\mustra-agent" -Name ImagePath -ErrorAction SilentlyContinue
 if (-not $SiteNamed) {
-  $ServiceNow = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\mustra-agent" -Name ImagePath -ErrorAction SilentlyContinue
   if ($ServiceNow -and $ServiceNow.ImagePath -match ' --site ([A-Za-z0-9_-]{1,64}) ') { $Site = $Matches[1] }
+}
+# So do the settings somebody added to that command line.
+$KeptFlags = ""
+if ($ServiceNow) {
+  foreach ($m in [regex]::Matches($ServiceNow.ImagePath, ' --?(no-container-update-checks|no-container-image-scan|(sbom-roots|sbom-exclude|sbom-interval|self-service-addr|log-level|heartbeat-interval|facts-interval|sensor-interval)[ =]("[^"]*"|[^ "]+))(?= |$)')) { $KeptFlags += $m.Value }
 }
 $DownloadBase = {{psq .DownloadBase}}
 $AgentVersion = {{psq .AgentVersion}}
@@ -1822,7 +1863,7 @@ foreach ($name in @("MUSTRA_NATS_USER", "MUSTRA_NATS_PASSWORD", "MUSTRA_NATS_CA"
   [Environment]::SetEnvironmentVariable($name, $null, "Machine")
 }
 
-$binPath = '"' + $InstallDir + '\mustra-agent.exe" --nats-url ' + $NatsUrl + ' --site ' + $Site + ' --data-dir "' + $DataDir + '"' + $CaArgs
+$binPath = '"' + $InstallDir + '\mustra-agent.exe" --nats-url ' + $NatsUrl + ' --site ' + $Site + ' --data-dir "' + $DataDir + '"' + $CaArgs + $KeptFlags
 if ($ExistingService) {
   # The registry value rather than sc.exe config binPath=, because Windows
   # PowerShell 5.1 strips the embedded quotes a path with spaces needs when

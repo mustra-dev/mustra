@@ -127,3 +127,58 @@ func TestInstallShNamesAFailedDownload(t *testing.T) {
 		t.Errorf("%v: %q", err, out)
 	}
 }
+
+// Running an install command is one way to update an agent. It wrote the
+// service definition anew and dropped the flags somebody had set there, so a
+// host that was not to ask registries about its containers did so again.
+func TestInstallShKeepsFlagsSetOnTheHost(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	script := renderInstallSh(t)
+	for name, c := range map[string]struct{ path, body, want string }{
+		"systemd": {"/etc/systemd/system/mustra-agent.service",
+			"# --log-level debug\nExecStart=/opt/mustra-agent/mustra-agent --nats-url tls://x:4222 --site a --data-dir /d --nats-ca /c \\\n --no-container-update-checks --sbom-exclude /srv/*,/x --log-level=warn\n",
+			"--no-container-update-checks --sbom-exclude=/srv/*,/x --log-level=warn"},
+		"openrc": {"/etc/init.d/mustra-agent", `command_args="--nats-url tls://x:4222 --site a --data-dir /d -sbom-interval 0"` + "\n", "--sbom-interval=0"},
+		"launchd": {"/Library/LaunchDaemons/com.mustra.agent.plist",
+			"<string>--site</string><string>a</string>\n<string>--self-service-addr</string><string></string>\n<string>--no-container-image-scan</string>\n",
+			"--self-service-addr= --no-container-image-scan"},
+		"hostile": {"/usr/local/etc/rc.d/mustra_agent", "--log-level $(id) --sbom-roots=`id` --nats-password x --enroll-token y\n", ""},
+		"plain":   {"/etc/init.d/mustra-agent", `command_args="--nats-url tls://x:4222 --site a --data-dir /d "` + "\n", ""},
+	} {
+		root := t.TempDir()
+		fn := shFunction(t, script, "installed_flags")
+		for _, p := range []string{"/etc/systemd/system/mustra-agent.service", "/etc/init.d/mustra-agent", "/usr/local/etc/rc.d/mustra_agent", "/Library/LaunchDaemons/com.mustra.agent.plist"} {
+			fn = strings.ReplaceAll(fn, p, filepath.Join(root, p))
+		}
+		f := filepath.Join(root, c.path)
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(c.body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// Twice: what an install wrote is what the next one reads.
+		for range 2 {
+			out, err := exec.Command(bash, "-c", "set -euo pipefail\n"+fn+"\nKEPT=$(installed_flags | tr '\\n' ' '); printf %s \"$KEPT\"").CombinedOutput()
+			if got := strings.TrimSpace(string(out)); err != nil || got != c.want {
+				t.Errorf("%s: kept %q (%v), want %q", name, got, err, c.want)
+			}
+			if err := os.WriteFile(f, append([]byte("x --data-dir /d "), out...), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if n := strings.Count(script, "$NATS_CA_ARGS $KEPT_FLAGS"); n != 3 {
+		t.Errorf("%d of 3 service definitions carry the flags", n)
+	}
+	if !strings.Contains(script, `<string>$flag</string>`) {
+		t.Error("the plist does not carry the flags")
+	}
+	ps := renderInstallPs1(t)
+	if read, write := strings.Index(ps, "$KeptFlags += "), strings.Index(ps, "$CaArgs + $KeptFlags"); read < 0 || write < read {
+		t.Error("install.ps1 does not carry the flags")
+	}
+}
