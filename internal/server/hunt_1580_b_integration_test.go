@@ -131,3 +131,54 @@ func TestKeepKnownDetailsNeedsTheSameDevice(t *testing.T) {
 		t.Errorf("the same device lost its serial: %+v", devs[0])
 	}
 }
+
+// A guest taken out of its backup job has no newer backup than before, so
+// its open alert ends without a word of recovery.
+func TestBackupAlertOfAGuestNoLongerCovered(t *testing.T) {
+	h := newTriageHarness(t)
+	node := h.agent("pve-"+h.tag, "")
+	tag := "uncovered-" + h.tag
+	report := func(covered bool, last time.Duration) {
+		t.Helper()
+		raw, _ := json.Marshal([]proto.BackupGuest{{VMID: 90418, Name: tag, Type: "qemu", Node: tag, Covered: covered,
+			LastBackup: time.Now().Add(-last).UTC().Format(time.RFC3339)}})
+		if err := h.st.UpsertSensorData(h.ctx, node, string(proto.SensorBackups), time.Now(), raw); err != nil {
+			t.Fatal(err)
+		}
+		h.s.checkBackups(h.ctx)
+	}
+	titles := func() (overdue, recovered int, open bool) {
+		t.Helper()
+		list, _, err := h.st.ListNotifications(h.ctx, "", 200)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range list {
+			switch n.Title {
+			case "Backup overdue: " + tag:
+				overdue++
+			case "Backup recovered: " + tag:
+				recovered++
+			}
+		}
+		alerts, err := h.st.BackupAlerts(h.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, open = alerts[tag+"/90418"]
+		return
+	}
+	report(true, 2000*time.Hour)
+	if o, r, open := titles(); o != 1 || r != 0 || !open {
+		t.Fatalf("overdue: %d overdue, %d recovered, open %v", o, r, open)
+	}
+	report(false, 2000*time.Hour)
+	if o, r, open := titles(); o != 1 || r != 0 || open {
+		t.Errorf("taken out of the job: %d overdue, %d recovered, open %v; want 1, 0 and closed", o, r, open)
+	}
+	report(true, 2000*time.Hour)
+	report(true, time.Hour)
+	if o, r, open := titles(); o != 2 || r != 1 || open {
+		t.Errorf("backed up again: %d overdue, %d recovered, open %v; want 2, 1 and closed", o, r, open)
+	}
+}

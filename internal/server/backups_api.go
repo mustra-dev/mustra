@@ -482,7 +482,10 @@ func (s *Server) checkBackups(ctx context.Context) {
 					Detail: map[string]any{"source": sys.Name, "item": it.Key, "state": it.State}})
 				_ = s.store.SetBackupAlert(ctx, key, true)
 			case !bad && alerted:
-				s.notify(ctx, "info", "Backups", "Backup recovered: "+name, "backed up again ("+sys.Name+")", "/backup-status")
+				// Not when nothing protects it any more: see below.
+				if it.State == "ok" {
+					s.notify(ctx, "info", "Backups", "Backup recovered: "+name, "backed up again ("+sys.Name+")", "/backup-status")
+				}
 				_ = s.store.SetBackupAlert(ctx, key, false)
 			}
 		}
@@ -508,7 +511,10 @@ func (s *Server) checkBackups(ctx context.Context) {
 				Detail: map[string]any{"vmid": b.VMID, "node": b.Node, "last_backup": b.LastBackup}})
 			_ = s.store.SetBackupAlert(ctx, keys[i], true)
 		case !bad && alerted:
-			s.notify(ctx, "info", "Backups", "Backup recovered: "+name, "newest backup "+b.LastBackup, "/backup-status")
+			// One taken out of its backup job has no newer backup than before.
+			if b.State == "ok" {
+				s.notify(ctx, "info", "Backups", "Backup recovered: "+name, "newest backup "+b.LastBackup, "/backup-status")
+			}
 			_ = s.store.SetBackupAlert(ctx, keys[i], false)
 		}
 	}
