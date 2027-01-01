@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -287,6 +288,8 @@ func (c *swappingConn) Write([]byte) (int, error) {
 	return 0, net.ErrClosed
 }
 
+func (c *swappingConn) SetWriteDeadline(time.Time) error { return nil }
+
 func (c *swappingConn) Close() error { return nil }
 
 // An event whose write lost a race with a save goes to the new connection
@@ -544,5 +547,130 @@ func TestSyslogForwardingRecovers(t *testing.T) {
 	s.syslog.retryAt = time.Now().Add(-time.Second)
 	s.syslog.mu.Unlock()
 	s.forwardSyslog(auditEvent{Action: "back.up"}, "")
+	// None is lost, and they arrive in the order they happened.
+	c.expect(t, "while.down")
+	c.expect(t, "still.down")
 	c.expect(t, "back.up")
+}
+
+// A collector that is restarted closes the connection. The first write to a
+// closed one succeeds, so that event was lost without a word.
+func TestSyslogCollectorRestartLosesNothing(t *testing.T) {
+	s := quietServer()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	startForwarding(t, s, "tcp://"+ln.Addr().String())
+	first, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+	ln.Close()
+	time.Sleep(50 * time.Millisecond) // the close reaches the other end
+	c := newCollector(t)
+	s.syslog.mu.Lock()
+	s.syslog.dial = func(network, _ string) (net.Conn, error) { return net.Dial(network, c.ln.Addr().String()) }
+	s.syslog.mu.Unlock()
+	s.forwardSyslog(auditEvent{Action: "after.restart"}, "")
+	c.expect(t, "after.restart")
+}
+
+// stuckConn takes the connection and never reads, as a hung collector does
+// once the buffers are full.
+type stuckConn struct {
+	net.Conn
+	mu       sync.Mutex
+	deadline time.Time
+	closed   chan struct{}
+}
+
+func (c *stuckConn) SetWriteDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.deadline = t
+	return nil
+}
+
+func (c *stuckConn) Write([]byte) (int, error) {
+	c.mu.Lock()
+	d := c.deadline
+	c.mu.Unlock()
+	if d.IsZero() {
+		<-c.closed
+		return 0, net.ErrClosed
+	}
+	return 0, os.ErrDeadlineExceeded
+}
+
+func (c *stuckConn) Close() error { return nil }
+
+// Every request that is audited, each sign-in among them, waited for a
+// collector that had stopped reading.
+func TestSyslogStuckCollectorHoldsNobodyUp(t *testing.T) {
+	s := quietServer()
+	stuck := &stuckConn{closed: make(chan struct{})}
+	defer close(stuck.closed)
+	s.syslog.apply(syslogChange{cfg: syslogConfig{Enabled: true, Target: "tcp://192.0.2.1:514", Format: "json"},
+		network: "tcp", addr: "192.0.2.1:514", conn: stuck})
+	c := newCollector(t)
+	s.syslog.dial = func(network, _ string) (net.Conn, error) { return net.Dial(network, c.ln.Addr().String()) }
+	done := make(chan struct{})
+	go func() {
+		s.audit(context.Background(), auditEvent{Action: "sign.in"})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("recording an audit event waits for the collector")
+	}
+	c.expect(t, "sign.in")
+}
+
+// An event keeps the time it happened at, however late it is sent, and the
+// oldest go first when a collector is away for very long.
+func TestSyslogQueueIsBoundedAndKeepsTheTime(t *testing.T) {
+	s := quietServer()
+	s.syslog.apply(syslogChange{cfg: syslogConfig{Enabled: true, Target: "tcp://192.0.2.1:514", Format: "json"}, network: "tcp", addr: "192.0.2.1:514"})
+	s.syslog.dial = func(string, string) (net.Conn, error) { return nil, errors.New("refused") }
+	for i := range maxSyslogQueue + 5 {
+		s.forwardSyslog(auditEvent{Action: "n", Target: strconv.Itoa(i)}, "")
+	}
+	s.syslog.mu.Lock()
+	n, first, dropped := len(s.syslog.queue), s.syslog.queue[0].ev.Target, s.syslog.dropped
+	s.syslog.mu.Unlock()
+	if n != maxSyslogQueue || first != "5" || dropped != 5 {
+		t.Errorf("%d waiting from %s, %d dropped", n, first, dropped)
+	}
+	at := time.Date(2026, 3, 1, 4, 5, 6, 0, time.UTC)
+	for _, format := range []string{"json", "rfc5424"} {
+		if line := syslogLine(format, auditEvent{Action: "x", at: at}, ""); !strings.Contains(line, "2026-03-01T04:05:06Z") {
+			t.Errorf("%s: %s", format, line)
+		}
+	}
+}
+
+// A datagram holds 64 KB at most; a longer event was refused by the network
+// stack and never sent.
+func TestSyslogLongEventOverUDP(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	s := quietServer()
+	startForwarding(t, s, pc.LocalAddr().String())
+	s.audit(context.Background(), auditEvent{Action: "long.one", Target: "x", Detail: map[string]any{"script": strings.Repeat("é", 50_000)}})
+	buf := make([]byte, 70_000)
+	_ = pc.SetReadDeadline(time.Now().Add(5 * time.Second))
+	n, _, err := pc.ReadFrom(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.TrimSpace(string(buf[:n]))
+	if i := strings.Index(line, "{"); i < 0 || !json.Valid([]byte(line[i:])) || !strings.Contains(line, "long.one") {
+		t.Errorf("got %.200s", line)
+	}
 }

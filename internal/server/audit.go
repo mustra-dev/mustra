@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -42,6 +43,8 @@ type auditEvent struct {
 	Outcome  string         // "ok" | "failed" | "denied"
 	Severity string         // "info" | "notice" | "warning"
 	Detail   map[string]any // action-specific, kept small
+
+	at time.Time // when it happened, for a forwarder that sends it later
 }
 
 // audit records one event. It never returns an error and never blocks the
@@ -194,8 +197,7 @@ type syslogSink struct {
 	// dialling a new target and swapping it in happen as one step, so two
 	// saves cannot interleave. A save holds edit, not mu, across its dial,
 	// so events keep flowing to the old connection while a new one is
-	// tried. (The forwarder's own one-shot reconnect after a failed write
-	// does dial under mu, as it always has.)
+	// tried.
 	edit sync.Mutex
 
 	mu      sync.RWMutex
@@ -209,6 +211,16 @@ type syslogSink struct {
 	// retryAt is when a collector that could not be reached may be tried
 	// again; conn is nil until then.
 	retryAt time.Time
+
+	// queue holds the events not sent yet, oldest first. One goroutine
+	// sends them (sending says it runs), so nothing that is audited waits
+	// for a collector and events stay in order. retry starts it again at
+	// retryAt. dropped counts what a full queue lost since the last log line.
+	queue   []queuedEvent
+	lastSeq uint64
+	sending bool
+	retry   *time.Timer
+	dropped int
 
 	// dial connects to a collector; nil means dialSyslog. Tests replace it
 	// to act while a dial is in progress.
@@ -316,86 +328,175 @@ func (k *syslogSink) apply(ch syslogChange) {
 	k.enabled, k.target, k.format = ch.cfg.Enabled, ch.cfg.Target, ch.cfg.Format
 	k.network, k.addr = ch.network, ch.addr
 	k.retryAt = time.Time{}
+	if ch.conn != nil {
+		k.watch(ch.conn)
+	}
+	if !k.enabled {
+		k.queue, k.dropped = nil, 0
+	}
 }
 
-// syslogRetryEvery spaces the attempts to reach a collector that is down.
-const syslogRetryEvery = 30 * time.Second
+const (
+	// syslogRetryEvery spaces the attempts to reach a collector that is down.
+	syslogRetryEvery = 30 * time.Second
+	// syslogWriteTimeout is how long a collector may leave a line unread.
+	syslogWriteTimeout = 10 * time.Second
+	// maxSyslogQueue is how many events wait for a collector that is down:
+	// several days of an ordinary server's, and a few megabytes.
+	maxSyslogQueue = 10_000
+)
 
-// reconnectSyslog tries a collector that could not be reached again, and sends ev
-// when it answers. It dials apart from the caller: recording an audit event
-// must not wait for a collector.
-func (s *Server) reconnectSyslog(ev auditEvent, detail string) {
-	k := s.syslog
-	k.mu.Lock()
-	if !k.enabled || k.conn != nil || time.Now().Before(k.retryAt) {
-		k.mu.Unlock()
+type queuedEvent struct {
+	seq    uint64
+	ev     auditEvent
+	detail string
+}
+
+// watch notices a TCP collector that closes the connection, as one that is
+// restarted does. The first write to a closed connection succeeds, so the
+// event in it would be lost without an error.
+func (k *syslogSink) watch(conn net.Conn) {
+	tcp, ok := conn.(*net.TCPConn)
+	if !ok {
 		return
 	}
-	k.retryAt = time.Now().Add(syslogRetryEvery)
-	network, addr := k.network, k.addr
-	k.mu.Unlock()
 	go func() {
-		c, err := k.dialer()(network, addr)
-		if err != nil {
-			s.logger.Warn("syslog forwarding is still down", "target", addr, "error", err)
-			return
-		}
+		_, _ = io.Copy(io.Discard, tcp)
 		k.mu.Lock()
 		defer k.mu.Unlock()
-		if !k.enabled || k.conn != nil || k.network != network || k.addr != addr {
-			c.Close() // reconfigured meanwhile
-			return
+		if k.conn == conn {
+			conn.Close()
+			k.conn = nil
 		}
-		k.conn = c
-		s.logger.Info("syslog forwarding is back", "target", addr)
-		_, _ = c.Write([]byte(syslogLine(k.format, ev, detail) + "\n"))
 	}()
 }
 
+// forwardSyslog queues ev for the collector. It never waits for one.
 func (s *Server) forwardSyslog(ev auditEvent, detail string) {
-	s.syslog.mu.RLock()
-	enabled, format, conn := s.syslog.enabled, s.syslog.format, s.syslog.conn
-	s.syslog.mu.RUnlock()
-	if !enabled {
+	k := s.syslog
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !k.enabled {
 		return
 	}
-	if conn == nil {
-		s.reconnectSyslog(ev, detail)
-		return
+	if ev.at.IsZero() {
+		ev.at = time.Now()
 	}
+	if detail != "" {
+		ev.Detail = nil // the caller's map, which may have changed by the time it is sent
+	}
+	if len(k.queue) >= maxSyslogQueue {
+		k.queue = k.queue[1:]
+		k.dropped++
+	}
+	k.lastSeq++
+	k.queue = append(k.queue, queuedEvent{k.lastSeq, ev, detail})
+	s.startSyslogSender()
+}
 
-	line := syslogLine(format, ev, detail)
-	if _, err := conn.Write([]byte(line + "\n")); err != nil {
-		s.syslog.mu.Lock()
-		defer s.syslog.mu.Unlock()
-		if s.syslog.conn != conn {
-			// Reconfigured while this event was being written: the
-			// connection that failed was closed on purpose (or already
-			// redialled by another event). Send to whatever replaced it
-			// rather than redialling over it, in the format it now
-			// expects, which the change may have switched.
-			if s.syslog.enabled && s.syslog.conn != nil {
-				_, _ = s.syslog.conn.Write([]byte(syslogLine(s.syslog.format, ev, detail) + "\n"))
+// startSyslogSender is called with the sink's mu held.
+func (s *Server) startSyslogSender() {
+	if k := s.syslog; !k.sending && len(k.queue) > 0 {
+		k.sending = true
+		go s.sendSyslog()
+	}
+}
+
+// sendSyslog sends the queue, oldest first, and ends when it is empty or the
+// collector is down. An event leaves the queue only once it is written.
+func (s *Server) sendSyslog() {
+	k := s.syslog
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	defer func() { k.sending = false }()
+	failures := 0
+	for k.enabled && len(k.queue) > 0 {
+		if k.conn == nil {
+			if wait := time.Until(k.retryAt); wait > 0 {
+				if k.retry == nil {
+					k.retry = time.AfterFunc(wait, func() {
+						k.mu.Lock()
+						defer k.mu.Unlock()
+						k.retry = nil
+						s.startSyslogSender()
+					})
+				}
+				return
 			}
-			return
+			s.redialSyslog()
+			continue
 		}
-		// One reconnect attempt: a TCP collector restarting shouldn't
-		// permanently sever the stream.
-		conn.Close()
-		if c, derr := s.syslog.dialer()(s.syslog.network, s.syslog.addr); derr == nil {
-			s.syslog.conn = c
-			_, _ = c.Write([]byte(line + "\n"))
-		} else {
-			s.syslog.conn = nil
-			s.syslog.retryAt = time.Now().Add(syslogRetryEvery)
-			s.logger.Warn("syslog forwarding is down", "target", s.syslog.target, "error", derr)
+		conn, head := k.conn, k.queue[0]
+		line := syslogLine(k.format, head.ev, head.detail)
+		if k.network == "udp" && len(line) > maxSyslogPacket {
+			short := head.ev
+			short.Target = safeTruncate(short.Target, 1000)
+			line = syslogLine(k.format, short, `{"omitted":"too long for one UDP packet; see the audit log"}`)
+		}
+		k.mu.Unlock()
+		_ = conn.SetWriteDeadline(time.Now().Add(syslogWriteTimeout))
+		_, err := conn.Write([]byte(line + "\n"))
+		k.mu.Lock()
+		if err != nil {
+			// Unless a save replaced the connection meanwhile, try another
+			// at once: a collector that restarted answers. One that takes
+			// connections and fails every write is left alone for a while.
+			if k.conn == conn {
+				conn.Close()
+				k.conn = nil
+				if failures++; failures > 1 {
+					failures = 0
+					k.retryAt = time.Now().Add(syslogRetryEvery)
+					s.logger.Warn("syslog forwarding is down", "target", k.target, "waiting", len(k.queue), "error", err)
+				}
+			}
+			continue
+		}
+		failures = 0
+		// The head may be gone: the queue filled up, or was emptied by
+		// turning forwarding off, while it was being written.
+		if len(k.queue) > 0 && k.queue[0].seq == head.seq {
+			k.queue = k.queue[1:]
+		}
+		if k.dropped > 0 {
+			s.logger.Warn("audit events were not forwarded: the syslog collector was away for too long", "events", k.dropped)
+			k.dropped = 0
 		}
 	}
+}
+
+// redialSyslog makes one attempt to reach the collector, with mu released
+// while it dials.
+func (s *Server) redialSyslog() {
+	k := s.syslog
+	network, addr, dial := k.network, k.addr, k.dialer()
+	k.mu.Unlock()
+	c, err := dial(network, addr)
+	k.mu.Lock()
+	if !k.enabled || k.conn != nil || k.network != network || k.addr != addr {
+		if c != nil {
+			c.Close() // reconfigured meanwhile
+		}
+		return
+	}
+	if err != nil {
+		k.retryAt = time.Now().Add(syslogRetryEvery)
+		s.logger.Warn("syslog forwarding is down", "target", k.target, "waiting", len(k.queue), "error", err)
+		return
+	}
+	k.conn = c
+	k.watch(c)
+	s.logger.Info("syslog forwarding is connected again", "target", k.target)
 }
 
 // syslogLine renders one audit event in a forwarding format.
 func syslogLine(format string, ev auditEvent, detail string) string {
 	host, _ := os.Hostname()
+	at := ev.at
+	if at.IsZero() {
+		at = time.Now()
+	}
+	when := at.UTC().Format(time.RFC3339)
 	var line string
 	switch format {
 	case "cef":
@@ -410,9 +511,10 @@ func syslogLine(format string, ev auditEvent, detail string) string {
 			// before it.
 			line += " msg=" + cefValue(detail)
 		}
+		line += fmt.Sprintf(" rt=%d", at.UnixMilli()) // CEF has no time in its header
 	case "json":
 		b, _ := json.Marshal(map[string]any{
-			"ts": time.Now().UTC().Format(time.RFC3339), "host": host,
+			"ts": when, "host": host,
 			"action": ev.Action, "actor": ev.Actor, "target": ev.Target,
 			"agent_id": ev.AgentID, "outcome": ev.Outcome, "severity": ev.Severity,
 			"detail": detail,
@@ -430,17 +532,21 @@ func syslogLine(format string, ev auditEvent, detail string) string {
 		// while anything downstream — Loki's `| json`, Splunk, Elastic —
 		// gets real fields instead of a string to regex apart. Structured
 		// framing on the outside, structured content on the inside.
+		var fields any = ev.Detail
+		if detail != "" {
+			fields = json.RawMessage(detail)
+		}
 		body, err := json.Marshal(map[string]any{
 			"action": ev.Action, "actor": ev.Actor, "target": ev.Target,
 			"agent_id": ev.AgentID, "outcome": ev.Outcome,
-			"severity": ev.Severity, "detail": ev.Detail,
+			"severity": ev.Severity, "detail": fields,
 		})
 		if err != nil {
 			// Detail couldn't be encoded. The action still has to be valid JSON.
 			body, _ = json.Marshal(map[string]string{"action": ev.Action})
 		}
 		line = fmt.Sprintf("<%d>1 %s %s mustra - %s - %s",
-			pri, time.Now().UTC().Format(time.RFC3339), host, ev.Action, body)
+			pri, when, host, ev.Action, body)
 	}
 	return line
 }

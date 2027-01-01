@@ -68,6 +68,10 @@ func (t *routeTable) Handle(pattern string, h http.Handler) {
 		h = &permGuard{perms: pg.perms, all: pg.all, check: pg.wrap(t.s.keepLeftOut(spec, pg.next)), next: pg.next, wrap: pg.wrap}
 	}
 	t.entries = append(t.entries, routeEntry{Pattern: pattern, Handler: h})
+	if compressedRoutes[pattern] {
+		t.ServeMux.Handle(pattern, compressJSON(h))
+		return
+	}
 	t.ServeMux.Handle(pattern, h)
 }
 

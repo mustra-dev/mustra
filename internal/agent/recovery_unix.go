@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -21,6 +22,7 @@ const (
 	recoverUnit      = "/etc/systemd/system/mustra-agent-recover.service"
 	recoverTimer     = "/etc/systemd/system/mustra-agent-recover.timer"
 	recoverCron      = "/etc/cron.d/mustra-agent-recover"
+	recoverPeriodic  = "/etc/periodic/15min/mustra-agent-recover"
 	recoverPlist     = "/Library/LaunchDaemons/com.mustra.agent.recover.plist"
 	recoverLDLabel   = "com.mustra.agent.recover"
 )
@@ -124,13 +126,11 @@ WantedBy=timers.target
 		}
 		return exec.Command("systemctl", "enable", "--now", "mustra-agent-recover.timer").Run()
 	case runtime.GOOS == "linux" || runtime.GOOS == "freebsd":
-		// FreeBSD's cron reads /etc/cron.d in the same system format.
-		if !fileExists("/etc/cron.d") {
-			return fmt.Errorf("no systemd and no /etc/cron.d to schedule recovery with")
+		path, content, mode, err := recoveryCronFile("/", busyboxCrond(), args)
+		if err != nil {
+			return err
 		}
-		line := fmt.Sprintf("# mustra agent recovery; removed with the agent.\n*/%d * * * * root %s >/dev/null 2>&1\n",
-			int(recoverInterval.Minutes()), shellJoin(args))
-		_, err := writeIfChanged(recoverCron, line, 0o644)
+		_, err = writeIfChanged(path, content, mode)
 		return err
 	case runtime.GOOS == "darwin":
 		var b strings.Builder
@@ -163,6 +163,50 @@ WantedBy=timers.target
 	return fmt.Errorf("no scheduler for recovery on %s", runtime.GOOS)
 }
 
+// busyboxCrond reports whether this host's crond is BusyBox's, as on Alpine.
+func busyboxCrond() bool {
+	p, err := exec.LookPath("crond")
+	if err != nil {
+		return false
+	}
+	p, err = filepath.EvalSymlinks(p)
+	return err == nil && strings.HasPrefix(filepath.Base(p), "busybox")
+}
+
+// recoveryCronFile is the file that has this host's cron run the recovery
+// job. root is "/" outside tests. FreeBSD's cron reads /etc/cron.d in the
+// same system format as Linux's. BusyBox's reads only the crontabs, never
+// /etc/cron.d even where a package created it, but Alpine's root crontab
+// runs /etc/periodic/15min, where the job can have a file of its own rather
+// than a line in a crontab that belongs to the administrator.
+func recoveryCronFile(root string, busybox bool, args []string) (path, content string, mode os.FileMode, err error) {
+	if busybox {
+		crontab, _ := os.ReadFile(filepath.Join(root, "/etc/crontabs/root"))
+		path = filepath.Join(root, recoverPeriodic)
+		if !fileExists(filepath.Dir(path)) || !runsPeriodic15min(string(crontab)) {
+			return "", "", 0, fmt.Errorf("BusyBox crond is used here and root's crontab does not run /etc/periodic/15min, so there is nothing to schedule recovery with")
+		}
+		return path, "#!/bin/sh\n# mustra agent recovery; removed with the agent.\nexec " + shellJoin(args) + " >/dev/null 2>&1\n", 0o755, nil
+	}
+	path = filepath.Join(root, recoverCron)
+	if !fileExists(filepath.Dir(path)) {
+		return "", "", 0, fmt.Errorf("no systemd and no /etc/cron.d to schedule recovery with")
+	}
+	return path, fmt.Sprintf("# mustra agent recovery; removed with the agent.\n*/%d * * * * root %s >/dev/null 2>&1\n",
+		int(recoverInterval.Minutes()), shellJoin(args)), 0o644, nil
+}
+
+// runsPeriodic15min reports whether a crontab has a live line for
+// /etc/periodic/15min; a commented-out one runs nothing.
+func runsPeriodic15min(crontab string) bool {
+	for _, line := range strings.Split(crontab, "\n") {
+		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "#") && strings.Contains(line, "/etc/periodic/15min") {
+			return true
+		}
+	}
+	return false
+}
+
 // uninstallRecoveryJob removes the job once the agent itself is gone.
 func uninstallRecoveryJob() error {
 	switch runtime.GOOS {
@@ -174,6 +218,7 @@ func uninstallRecoveryJob() error {
 			_ = exec.Command("systemctl", "daemon-reload").Run()
 		}
 		_ = os.Remove(recoverCron)
+		_ = os.Remove(recoverPeriodic)
 	case "freebsd":
 		_ = os.Remove(recoverCron)
 	case "darwin":

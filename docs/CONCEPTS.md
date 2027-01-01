@@ -1917,8 +1917,9 @@ each agent keeps a **last-known-good** copy of itself beside its binary
 (`mustra-agent.lkg`, `mustra-agent.lkg.exe`), taken once a build has run
 for ten minutes, and registers a recovery job with the OS: a systemd
 timer (`mustra-agent-recover.timer`), a cron entry where there is no
-systemd, a launchd job (`com.mustra.agent.recover`) or a scheduled task
-(`\mustra\agent recovery`, as SYSTEM). Every ten minutes it runs the
+systemd (`/etc/periodic/15min/mustra-agent-recover` on Alpine, which needs
+`crond` running; the installer says so when it is not), a launchd job (`com.mustra.agent.recover`) or a scheduled task
+(`\mustra\agent recovery`, as SYSTEM). Every ten minutes (fifteen on Alpine) it runs the
 known-good copy, which looks at the heartbeat the agent writes each minute.
 If the heartbeat is more than fifteen minutes old, and still is ninety
 seconds later, it restarts the service, and if the installed build is not

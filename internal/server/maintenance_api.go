@@ -202,8 +202,14 @@ func (s *Server) inOpenWindow(ctx context.Context, agentID string, at time.Time)
 
 // engineWindow is a stored window as internal/maintenance evaluates it.
 func engineWindow(w store.MaintenanceWindow) maintenance.Window {
+	start := w.StartDate
+	if start == "" && w.Interval > 1 && !w.CreatedAt.IsZero() {
+		// Every second week needs a first one to count from, or it is every
+		// week. The console always sends a date; an API client may not.
+		start = w.CreatedAt.In(windowLocation(w, store.AgentZone{})).Format(time.DateOnly)
+	}
 	return maintenance.Window{Recurrence: w.Recurrence, Interval: w.Interval, Weekdays: w.Weekdays, Start: w.StartTime,
-		StartDate: w.StartDate, DurationMinutes: w.DurationMinutes, MonthDay: w.MonthDay, MonthWeek: w.MonthWeek,
+		StartDate: start, DurationMinutes: w.DurationMinutes, MonthDay: w.MonthDay, MonthWeek: w.MonthWeek,
 		MonthWeekday: w.MonthWeekday, Timezone: w.Timezone, NoDST: !w.ObserveDST}
 }
 
