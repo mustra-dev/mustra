@@ -47,6 +47,9 @@ type auditEvent struct {
 	at time.Time // when it happened, for a forwarder that sends it later
 }
 
+// auditWriteLimit bounds one write, its retries included.
+const auditWriteLimit = 15 * time.Second
+
 // audit records one event. It never returns an error and never blocks the
 // caller on storage: an action must not fail because its audit row could
 // not be written, but a dropped write is logged loudly rather than
@@ -65,6 +68,10 @@ func (s *Server) audit(ctx context.Context, ev auditEvent) {
 		}
 	}
 
+	// The action has happened. That whoever asked for it has hung up since,
+	// which ends the request's context, is no reason to leave it out.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditWriteLimit)
+	defer cancel()
 	if s.store == nil {
 		s.logger.Error("AUDIT WRITE FAILED — no store", "action", ev.Action, "actor", ev.Actor)
 	} else if err := s.recordAudit(ctx, store.AuditEvent{
