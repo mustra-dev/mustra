@@ -126,6 +126,29 @@ func (s *Server) sharedSourceRows(ctx context.Context, sec reportSection) ([]map
 	}
 }
 
+// questionRowsInGroups is sectionRows for a saved question asked of the
+// endpoints in some group of every list. It is answered anew and not
+// filtered, as its rows are answers and need not name an endpoint.
+func (s *Server) questionRowsInGroups(ctx context.Context, sec reportSection, lists [][]string) ([]map[string]any, error) {
+	within := make([]map[string]bool, 0, len(lists))
+	key := sec.SavedQuestionID
+	for _, ids := range lists {
+		members, err := s.agentsInGroups(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		within = append(within, members)
+		key += "\n" + strings.Join(ids, ",")
+	}
+	rows, err := exportRowsMemo(ctx, sec.Source, key, func() ([]map[string]any, error) {
+		return s.questionRows(ctx, sec.SavedQuestionID, within)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return filterRows(rows, sec.FilterColumn, sec.FilterValue), nil
+}
+
 // exportMemo lets the panels of one dashboard (or the sections of one
 // report) that read the same source share one read of it. The built-in
 // Fleet overview is six panels over "endpoints" and Security posture three
@@ -187,24 +210,34 @@ func filterRows(rows []map[string]any, column, value string) []map[string]any {
 	return out
 }
 
+// rowWeight is how many a row counts for: a query for one value answers with
+// a row for each value and the number of endpoints that gave it.
+func rowWeight(row map[string]any) int {
+	if n, ok := row["count"].(int); ok && n > 1 {
+		return n
+	}
+	return 1
+}
+
 // aggregate counts rows by one column, biggest first. A blank value is
 // reported as "(not set)" rather than silently folded into another bucket
 // or dropped — "how many endpoints have no site" is a real question and
 // usually an unwelcome answer.
 func aggregate(rows []map[string]any, column string) []aggregateRow {
-	counts := map[string]int{}
+	counts, total := map[string]int{}, 0
 	for _, r := range rows {
 		label := strings.TrimSpace(stringify(r[column]))
 		if label == "" {
 			label = "(not set)"
 		}
-		counts[label]++
+		counts[label] += rowWeight(r)
+		total += rowWeight(r)
 	}
 	out := make([]aggregateRow, 0, len(counts))
 	for label, n := range counts {
 		share := 0.0
-		if len(rows) > 0 {
-			share = float64(n) * 100 / float64(len(rows))
+		if total > 0 {
+			share = float64(n) * 100 / float64(total)
 		}
 		out = append(out, aggregateRow{Label: label, Count: n, Share: share})
 	}

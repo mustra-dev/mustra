@@ -95,42 +95,52 @@ func findingRows(vulns []store.AgentVulnRow, intel map[string]store.ExploitIntel
 	return rows
 }
 
+// questionRows answers a saved question, one row for each of its answers; of
+// the endpoints that are in every one of within, when there are any.
+func (s *Server) questionRows(ctx context.Context, questionID string, within []map[string]bool) ([]map[string]any, error) {
+	if questionID == "" {
+		return nil, fmt.Errorf("this export needs a saved query to run")
+	}
+	saved, err := s.store.GetSavedQuestion(ctx, questionID)
+	if err != nil || saved == nil {
+		return nil, fmt.Errorf("saved query not found")
+	}
+	var where []groups.Rule
+	_ = json.Unmarshal(saved.Where, &where)
+	devices, err := s.devicesForQuestion(ctx, saved.Get, where, saved.RecordSensor)
+	if err != nil {
+		return nil, err
+	}
+	devices = slices.DeleteFunc(devices, func(d groups.Device) bool {
+		return slices.ContainsFunc(within, func(members map[string]bool) bool { return !members[d.AgentID] })
+	})
+	result := answerQuestion(devices, questionRequest{
+		Get: saved.Get, Where: where, MatchAll: saved.MatchAll, Text: saved.Name, RecordSensor: saved.RecordSensor,
+	})
+	rows := make([]map[string]any, 0, len(result.Rows))
+	for _, r := range result.Rows {
+		row := map[string]any{"count": r.Count}
+		if r.Hostname != "" {
+			row["hostname"] = r.Hostname
+		}
+		for i, field := range result.Get {
+			if i < len(r.Values) {
+				row[field] = r.Values[i]
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
 // runExport produces the rows for one source. Every source answers as
 // []map[string]any so formatting is source-agnostic. The cursor is nil for
 // a source that sends its whole state every time.
 func (s *Server) runExport(ctx context.Context, cfg store.ExportConfig) ([]map[string]any, *exportCursor, error) {
 	switch exportSource(cfg.Source) {
 	case sourceQuestion:
-		if cfg.SavedQuestionID == "" {
-			return nil, nil, fmt.Errorf("this export needs a saved query to run")
-		}
-		saved, err := s.store.GetSavedQuestion(ctx, cfg.SavedQuestionID)
-		if err != nil || saved == nil {
-			return nil, nil, fmt.Errorf("saved query not found")
-		}
-		var where []groups.Rule
-		_ = json.Unmarshal(saved.Where, &where)
-		devices, err := s.devicesForQuestion(ctx, saved.Get, where, saved.RecordSensor)
-		if err != nil {
-			return nil, nil, err
-		}
-		result := answerQuestion(devices, questionRequest{
-			Get: saved.Get, Where: where, MatchAll: saved.MatchAll, Text: saved.Name, RecordSensor: saved.RecordSensor,
-		})
-		rows := make([]map[string]any, 0, len(result.Rows))
-		for _, r := range result.Rows {
-			row := map[string]any{"count": r.Count}
-			if r.Hostname != "" {
-				row["hostname"] = r.Hostname
-			}
-			for i, field := range result.Get {
-				if i < len(r.Values) {
-					row[field] = r.Values[i]
-				}
-			}
-			rows = append(rows, row)
-		}
-		return rows, nil, nil
+		rows, err := s.questionRows(ctx, cfg.SavedQuestionID, nil)
+		return rows, nil, err
 
 	case sourceDeployments:
 		cursor := newExportCursor(cfg.Cursor, cfg.CursorSeen)

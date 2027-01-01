@@ -233,17 +233,22 @@ func (s *Server) evaluatePanel(ctx context.Context, dashboardID string, p dashbo
 		d.Text = p.Text
 		return d
 	}
-	rows, err := s.sectionRows(ctx, p.reportSection)
+	// One after the other: asked together, a panel about the servers would
+	// gain the laptops of a viewer who filters by laptops.
+	lists := slices.DeleteFunc([][]string{p.GroupIDs, groupIDs}, func(ids []string) bool { return len(ids) == 0 })
+	var rows []map[string]any
+	var err error
+	if exportSource(p.Source) == sourceQuestion && len(lists) > 0 {
+		rows, err = s.questionRowsInGroups(ctx, p.reportSection, lists)
+		lists = nil
+	} else {
+		rows, err = s.sectionRows(ctx, p.reportSection)
+	}
 	if err != nil {
 		d.Error = err.Error()
 		return d
 	}
-	// One after the other: asked together, a panel about the servers would
-	// gain the laptops of a viewer who filters by laptops.
-	for _, ids := range [][]string{p.GroupIDs, groupIDs} {
-		if len(ids) == 0 {
-			continue
-		}
+	for _, ids := range lists {
 		if rows, err = s.rowsInGroups(ctx, rows, ids); err != nil {
 			d.Error = err.Error()
 			return d
@@ -259,6 +264,14 @@ func (s *Server) evaluatePanel(ctx context.Context, dashboardID string, p dashbo
 	}
 	d.Count = len(rows)
 	d.Total = len(rows)
+	if p.Chart == "donut" || p.Chart == "bar" || p.Chart == "stacked" {
+		// What the slices add up to.
+		d.Count = 0
+		for _, r := range rows {
+			d.Count += rowWeight(r)
+		}
+		d.Total = d.Count
+	}
 	switch p.Chart {
 	case "donut", "bar":
 		for _, a := range aggregate(rows, p.GroupBy) {
@@ -408,17 +421,18 @@ func stack(rows []map[string]any, by, seriesBy string) []stackedBar {
 			bars[bl] = b
 			order = append(order, bl)
 		}
-		b.Total++
+		n := rowWeight(r)
+		b.Total += n
 		found := false
 		for i := range b.Parts {
 			if seriesKey(b.Parts[i]) == sl {
-				b.Parts[i].Value++
+				b.Parts[i].Value += n
 				found = true
 				break
 			}
 		}
 		if !found {
-			b.Parts = append(b.Parts, newSeriesPoint(seriesBy, sl, 1, 0))
+			b.Parts = append(b.Parts, newSeriesPoint(seriesBy, sl, n, 0))
 		}
 		if _, ok := seriesOrder[sl]; !ok {
 			seriesOrder[sl] = len(seriesOrder)

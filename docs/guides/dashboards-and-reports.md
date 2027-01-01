@@ -16,6 +16,7 @@ Build dashboards to watch what matters to you, raise alerts when a number crosse
    - what to **group by** (for example operating system), or a **filter** (for example severity equals critical);
    - a **chart**: number, bar, stacked bar, donut, area over time or table;
    - optionally, computer groups to limit it to.
+   A saved question for one value, such as the operating system, answers with a row for each value and how many endpoints gave it. A donut, a bar or a report's **Count by** adds up those endpoints; a number counts the different values.
 3. Choose **Preview** to check a panel, and **↑**/**↓** to order them.
 4. Tick **shared** if everyone should see it, and choose **Save dashboard**.
 
