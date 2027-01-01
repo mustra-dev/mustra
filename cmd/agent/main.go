@@ -141,7 +141,7 @@ func main() {
 	// that fails to start leaves nothing at all to diagnose.
 	logOut := io.Writer(os.Stdout)
 	if isService() {
-		if f, err := openServiceLog(filepath.Join(*dataDir, "agent.log")); err == nil {
+		if f, err := openServiceLog(filepath.Join(*dataDir, "agent.log"), maxServiceLog); err == nil {
 			logOut = f
 		}
 	}
@@ -205,16 +205,6 @@ func main() {
 // exitQuarantineKept tells the uninstaller that the endpoint may still be cut
 // off, as opposed to an agent too old to know the flag (which exits with 2).
 const exitQuarantineKept = 3
-
-// openServiceLog opens the agent's log file, rotating it once if it has
-// grown past 10MB. A service runs unattended for months; an unbounded log
-// on the system drive is its own outage.
-func openServiceLog(path string) (*os.File, error) {
-	if fi, err := os.Stat(path); err == nil && fi.Size() > 10<<20 {
-		_ = os.Rename(path, path+".1")
-	}
-	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-}
 
 // envOr reads MUSTRA_<KEY> first and falls back to the pre-rename
 // BEACON_<KEY>, so a deployment whose .env predates the rename keeps
