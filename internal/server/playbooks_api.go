@@ -531,6 +531,12 @@ func (s *Server) handleRunPlaybook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// Said now: parked for approval, it would run on whatever is online by
+	// then, which nobody approved.
+	if len(planned) == 0 {
+		http.Error(w, errPlaybookNoTargets.Error(), http.StatusBadRequest)
+		return
+	}
 	plannedIDs := make([]string, 0, len(planned))
 	for _, a := range planned {
 		plannedIDs = append(plannedIDs, a.AgentID)
