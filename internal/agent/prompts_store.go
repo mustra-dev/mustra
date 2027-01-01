@@ -21,6 +21,16 @@ type storedPrompts struct {
 	From           bootMark                   `json:"from,omitzero"`
 }
 
+// localDeadline is a message's deadline by this endpoint's clock. With one
+// hours ahead it had passed on arrival, and nobody was shown the message.
+func localDeadline(deadline *time.Time, sentAt, now time.Time) *time.Time {
+	if deadline == nil || sentAt.IsZero() || now.Sub(sentAt).Abs() <= clockOff {
+		return deadline
+	}
+	local := deadline.Add(now.Sub(sentAt))
+	return &local
+}
+
 func (a *Agent) savePrompts() {
 	if a.store == nil {
 		return

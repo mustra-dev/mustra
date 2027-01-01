@@ -1169,6 +1169,11 @@ type AgentCommand struct {
 	// RevealFile is what to do with a file a finding names, for
 	// "reveal_file".
 	RevealFile *RevealFileJob `json:"reveal_file,omitempty"`
+	// SentAt is when the server sent a "notify_user" or "ask_user", by its
+	// own clock: what the deadline in it is measured from. Absent from a
+	// server before 1.56.0.
+	SentAt time.Time `json:"sent_at,omitzero"`
+
 	// Notify carries the message for "notify_user".
 	Notify *EndUserNotification `json:"notify,omitempty"`
 
