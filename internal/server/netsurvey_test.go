@@ -207,6 +207,14 @@ func TestClassifyDevice(t *testing.T) {
 		{proto.NetSurveyDevice{Protocols: []string{"modbus"}, Model: "PLC-200"}, devTypePLC},
 		{proto.NetSurveyDevice{Protocols: []string{"modbus"}, Model: "Energy meter"}, devTypeIndustrial},
 		{proto.NetSurveyDevice{Protocols: []string{"snmp"}}, devTypeOther},
+		// Short words inside longer ones say nothing.
+		{proto.NetSurveyDevice{Protocols: []string{"snmp"}, Name: "backups-01", Description: "Linux backups-01 6.1.0", Services: 72}, devTypeHost},
+		{proto.NetSurveyDevice{Protocols: []string{"snmp"}, Name: "jonas-pc", Description: "Hardware: Intel64 - Software: Windows Version 10.0"}, devTypeHost},
+		{proto.NetSurveyDevice{Protocols: []string{"snmp"}, Name: "casa", Description: "Linux casa 6.1.0", Services: 72}, devTypeHost},
+		{proto.NetSurveyDevice{Protocols: []string{"snmp"}, Description: "Cisco Adaptive Security Appliance, ASA 9.16"}, devTypeFirewall},
+		{proto.NetSurveyDevice{Protocols: []string{"snmp"}, Name: "nas01"}, devTypeNAS},
+		{proto.NetSurveyDevice{Protocols: []string{"snmp"}, Name: "rack2-ups1"}, devTypeUPS},
+		{proto.NetSurveyDevice{Protocols: []string{"snmp"}, Name: "lobby_nvr"}, devTypeCamera},
 	}
 	for _, c := range cases {
 		if got := classifyDevice(c.d); got != c.want {

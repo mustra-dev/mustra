@@ -3,9 +3,11 @@ package server
 import (
 	"encoding/json"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -55,6 +57,14 @@ func classifyDevice(d proto.NetSurveyDevice) string {
 		}
 		return false
 	}
+	// Short words are part of others: a host named "backups" is no UPS. A
+	// digit may follow one, as in "nas01".
+	words := strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	word := func(short ...string) bool {
+		return slices.ContainsFunc(words, func(w string) bool {
+			return slices.Contains(short, strings.TrimRight(w, "0123456789"))
+		})
+	}
 	switch {
 	case has(proto.NetSurveyENIP):
 		switch d.DeviceTypeCode {
@@ -88,16 +98,16 @@ func classifyDevice(d proto.NetSurveyDevice) string {
 	}
 	vendor := strings.ToLower(d.Vendor)
 	switch {
-	case anyOf("firewall", "fortigate", "pan-os", "asa ", "pfsense", "opnsense") ||
+	case anyOf("firewall", "fortigate", "pan-os", "pfsense", "opnsense") || word("asa") ||
 		vendor == "fortinet" || vendor == "palo alto networks":
 		return devTypeFirewall
 	case anyOf("access point", "wireless", "wlan", "unifi ap", " ap "):
 		return devTypeAP
-	case anyOf("ups", "smart-ups", "powerware", "uninterruptible") || vendor == "apc":
+	case anyOf("smartups", "powerware", "uninterruptible") || word("ups") || vendor == "apc":
 		return devTypeUPS
-	case anyOf("camera", "nvr", "axis ", "hikvision"):
+	case anyOf("camera", "axis ", "hikvision") || word("nvr"):
 		return devTypeCamera
-	case anyOf("nas", "diskstation", "synology", "qnap", "truenas") || vendor == "synology" || vendor == "qnap":
+	case anyOf("diskstation", "readynas", "freenas", "turbonas", "synology", "qnap", "truenas") || word("nas") || vendor == "synology" || vendor == "qnap":
 		return devTypeNAS
 	case anyOf("switch", "catalyst", "procurve", "arubaos-cx", "edgeswitch"):
 		return devTypeSwitch
