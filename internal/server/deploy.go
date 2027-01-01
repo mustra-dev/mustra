@@ -1801,7 +1801,23 @@ if ((Test-Path $OldData) -and -not (Test-Path "$DataDir\mustra-agent.db")) {
 # Services console, a monitoring agent), and New-Service then failed after
 # the binary had already been replaced, leaving no service at all.
 $ExistingService = Get-Service mustra-agent -ErrorAction SilentlyContinue
+# From here to the start of the new agent, whatever goes wrong (a file that
+# antivirus or a running sensor holds open, say) must not leave the endpoint
+# without the agent it had: nobody could reach it from the console again.
+$StoppedAgent = $false
+trap {
+  if ($StoppedAgent) {
+    $StoppedAgent = $false
+    if ((Test-Path "$InstallDir\mustra-agent.exe.previous") -and -not (Test-Path "$InstallDir\mustra-agent.exe")) {
+      Move-Item -Force "$InstallDir\mustra-agent.exe.previous" "$InstallDir\mustra-agent.exe" -ErrorAction SilentlyContinue
+    }
+    Start-Service mustra-agent -ErrorAction SilentlyContinue
+    Write-Host "the install did not finish; the agent that was installed was started again"
+  }
+  break
+}
 if ($ExistingService) {
+  $StoppedAgent = $true
   if ($ExistingService.Status -ne 'Stopped') {
     Stop-Service mustra-agent -Force
     $ExistingService.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
@@ -1898,7 +1914,10 @@ sc.exe failure mustra-agent reset= 86400 actions= restart/5000/restart/10000/res
 sc.exe failureflag mustra-agent 1 | Out-Null
 sc.exe description mustra-agent "Keeps this endpoint inventoried, patched, and manageable by mustra." | Out-Null
 
-Start-Service mustra-agent
+$StoppedAgent = $false
+# A binary that Windows refuses to start must get to the check below as well,
+# which puts the previous one back.
+try { Start-Service mustra-agent } catch { Write-Host "starting the mustra agent failed: $_" }
 # Started is not staying up: give it a few seconds, and if it has stopped,
 # put the previous binary back rather than leaving the endpoint without an
 # agent that can be told anything.

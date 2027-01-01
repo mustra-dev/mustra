@@ -348,3 +348,72 @@ echo 'echo installed >> "$ROOT/log"' > "$out"; printf 200
 		t.Error("the token itself was kept")
 	}
 }
+
+// A file held open while the old agent was stopped, or a binary that Windows
+// would not start, ended the update with no agent running at all.
+func TestInstallPs1LeavesAnAgentRunningWhenItFails(t *testing.T) {
+	pwsh, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("pwsh not available")
+	}
+	script := renderInstallPs1(t)
+	start, end := strings.Index(script, "$ExistingService = Get-Service"), strings.Index(script, `Write-Host "mustra-agent installed and started as`)
+	if start < 0 || end < start {
+		t.Fatal("the part that replaces the agent was not found")
+	}
+	const fakes = `$ErrorActionPreference = "Stop"
+$global:running = $true
+function Get-Service { $s = [pscustomobject]@{ Status = $(if ($global:running) { 'Running' } else { 'Stopped' }) }; $s | Add-Member ScriptMethod WaitForStatus { }; $s }
+function Stop-Service { $global:running = $false }
+function Start-Service {
+  [CmdletBinding()] param($Name)
+  if ((Get-Content "$InstallDir/mustra-agent.exe") -eq $env:BROKEN) { Write-Error "not a valid Win32 application" } else { $global:running = $true }
+}
+function sc.exe { }
+function Set-ItemProperty { }
+function Set-Service { }
+function Start-Sleep { }
+function Move-Item {
+  [CmdletBinding()] param([switch]$Force, $Path, $Destination)
+  if ($env:LOCKED -and $Path -like $env:LOCKED) { throw "the file is in use" }
+  Microsoft.PowerShell.Management\Move-Item -Force:$Force $Path $Destination
+}
+`
+	for name, c := range map[string]struct {
+		env  []string
+		fail bool
+		exe  string
+	}{
+		"update":                {nil, false, "new"},
+		"python in use":         {[]string{`LOCKED=*agent\python`}, true, "old"},
+		"new binary held":       {[]string{"LOCKED=*.new"}, true, "old"},
+		"new binary not wanted": {[]string{"BROKEN=new"}, true, "old"},
+	} {
+		dir := filepath.Join(t.TempDir(), "Program Files", "mustra-agent")
+		for f, body := range map[string]string{"mustra-agent.exe": "old", "mustra-agent.exe.new": "new", "ca.crt.new": "ca",
+			"python/v": "old", ".python-x/python/v": "new"} {
+			p := filepath.Join(dir, f)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		vars := `$InstallDir = "` + dir + `"; $DataDir = "$InstallDir/data"; $PythonStage = "$InstallDir/.python-x"; $AgentStage = "$InstallDir/mustra-agent.exe.new"
+$CaStage = "$InstallDir/ca.crt.new"; $HasCa = $true; $EnrollToken = ""; $NatsUrl = "tls://x:4222"; $Site = "a"; $KeptFlags = ""
+`
+		file := filepath.Join(t.TempDir(), "t.ps1")
+		body := fakes + vars + "try {\n" + script[start:end] + "\n} finally { \"running: $global:running\" }\n"
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(pwsh, "-NoProfile", "-File", file)
+		cmd.Env = append(os.Environ(), c.env...)
+		out, err := cmd.CombinedOutput()
+		exe, _ := os.ReadFile(filepath.Join(dir, "mustra-agent.exe"))
+		if (err != nil) != c.fail || !strings.Contains(string(out), "running: True") || string(exe) != c.exe {
+			t.Errorf("%s: err=%v, binary %q\n%s", name, err, exe, out)
+		}
+	}
+}
