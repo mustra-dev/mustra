@@ -387,20 +387,29 @@ async function agentsForPicker() {
   return agentList;
 }
 
+// A survey may name endpoints the picker does not list, retired or deleted
+// since: they stay chosen until somebody takes them out.
+function surveyAgentOptions(agents, sv) {
+  const chosen = sv ? sv.agent_ids : [], listed = new Set(agents.map(a => a.agent_id));
+  const names = new Map(((sv && sv.agents) || []).map(a => [a.agent_id, a.hostname]));
+  return agents.map(a =>
+    `<option value="${escapeHtml(a.agent_id)}" ${chosen.includes(a.agent_id) ? "selected" : ""}>${escapeHtml(a.hostname)}${a.online ? "" : " (offline)"} · ${escapeHtml((a.ips || []).slice(0, 2).join(", "))}</option>`).join("")
+    + chosen.filter(id => !listed.has(id)).map(id =>
+      `<option value="${escapeHtml(id)}" selected>${escapeHtml(names.get(id) || id)} (not managed)</option>`).join("");
+}
+
 async function editSurvey(sv) {
   let agents;
   try { agents = await agentsForPicker(); }
   catch (e) { showToast("Could not load the endpoints: " + e.message, "error"); return; }
   const snmp = (sv && sv.snmp) || {};
-  const chosen = new Set(sv ? sv.agent_ids : []);
   const protos = new Set(sv ? sv.protocols : ["snmp", "ipp"]);
   const opt = (v, cur, label) => `<option value="${escapeHtml(v)}" ${v === cur ? "selected" : ""}>${escapeHtml(label || v)}</option>`;
   const secretHint = set => set ? "set — leave empty to keep it" : "";
   const body = `<form class="survey-form" id="survey-form" novalidate>
     <label class="wide">Name<input type="text" name="name" maxlength="80" required value="${escapeHtml(sv ? sv.name : "")}"></label>
     <label class="wide">Survey from these endpoints
-      <select name="agent_ids" multiple required>${agents.map(a =>
-        `<option value="${escapeHtml(a.agent_id)}" ${chosen.has(a.agent_id) ? "selected" : ""}>${escapeHtml(a.hostname)}${a.online ? "" : " (offline)"} · ${escapeHtml((a.ips || []).slice(0, 2).join(", "))}</option>`).join("")}</select></label>
+      <select name="agent_ids" multiple required>${surveyAgentOptions(agents, sv)}</select></label>
     <label class="wide">Subnets, one per line (IPv4, /22 or smaller)
       <textarea name="subnets" required placeholder="192.168.10.0/24">${escapeHtml(sv ? sv.subnets.join("\n") : "")}</textarea></label>
     <label class="wide check"><input type="checkbox" name="allow_off_link" ${sv && sv.allow_off_link ? "checked" : ""}>

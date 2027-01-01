@@ -22,7 +22,7 @@ Every endpoint has a page with everything mustra knows about it, and the actions
 
 ## Act on this endpoint
 
-The buttons at the top depend on your permissions and on how the endpoint was enrolled:
+The buttons at the top depend on your permissions and on how the endpoint was enrolled. On an endpoint outside your [management rights](access.md) there are none, and a line says so:
 
 - **Wake** appears while the endpoint is offline: online endpoints on its network send it a Wake-on-LAN packet. The page then shows the last wake and its outcome. See [Wake-on-LAN](wake-on-lan.md).
 - **Jump** (**Deploy software and run actions**, `deploy.manage`) lists every way in: remote desktop (RDP, VNC or SSH by operating system, when remote access is set up), **Shadow session (view)** and **Shadow session (control)** on Windows, which join the signed-in user's own session after Windows asks them, and **PowerShell** or **Shell**, a recorded shell session through the agent. See [Direct Connect and remote desktop](remote-access.md).
