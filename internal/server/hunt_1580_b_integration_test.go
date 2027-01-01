@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -283,6 +284,8 @@ func TestExpiryOfAServedSelfSignedCertificate(t *testing.T) {
 	raw, _ := json.Marshal([]proto.CertificateInfo{
 		cert("served", "/etc/nginx/tls.pem", false), cert("served", "tls://127.0.0.1:443", false),
 		cert("kept", "/etc/nginx/ca.pem", false), cert("root", "/etc/ssl/cert.pem", true),
+		// Kept where the system keeps its roots, which is what it is filed as.
+		cert("filed", "/etc/ssl/certs/web.pem", true), cert("filed", "tls://127.0.0.1:8443", false),
 	})
 	if err := h.st.UpsertSensorData(h.ctx, id, string(proto.SensorCertificates), time.Now(), raw); err != nil {
 		t.Fatal(err)
@@ -293,7 +296,8 @@ func TestExpiryOfAServedSelfSignedCertificate(t *testing.T) {
 			got = append(got, strings.TrimSuffix(it.Name, h.tag))
 		}
 	}
-	if len(got) != 1 || got[0] != "served" {
-		t.Errorf("announced %v, want only the one a service presents", got)
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"filed", "served"}) {
+		t.Errorf("announced %v, want only the ones a service presents", got)
 	}
 }

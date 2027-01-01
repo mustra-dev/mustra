@@ -132,6 +132,8 @@ type Server struct {
 	integ integrationBus // event streaming to integrations (integrations.go)
 	// tunnels: open Guacamole tunnels per remote session (remote_jit.go).
 	tunnels remoteTunnels
+	// streamRecheck is streamRecheckEvery when zero; tests shorten it.
+	streamRecheck time.Duration
 	// trustKick wakes the trusted-roots push (trust_roots.go) after a change.
 	trustKick chan struct{}
 	// entraOverride replaces the Graph client in tests (entra.go).

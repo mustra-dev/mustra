@@ -75,7 +75,7 @@ func TestDeployNowSaysWhyNothingStarted(t *testing.T) {
 let click; const els = {}, document = { getElementById: id => els[id] ||= { value: "all", addEventListener: (_, f) => { click = f; } } };
 const parseTargetValue = () => ({}), loadHistory = () => {}, window = {};
 `+staticPart(t, "patches.html", `document.getElementById("deploy-now-btn").addEventListener`, "// --- Schedules ---")+`
-(async () => { const say = []; els["deploy-plan"] = { value: "" }; els["deploy-override"] = {}; code = 200;
+(async () => { const say = []; els["deploy-plan"] = { value: "" }; els["deploy-target"] = { value: "all", selectedOptions: [] }; els["deploy-override"] = {}; code = 200;
   for (reply of [{ started: null, failed: { web1: "offline" }, target_desc: "all" }, { approval_required: true, message: "Parked for approval" }]) {
     const el = els["deploy-summary"] = {}; await click(); say.push((el.innerHTML || el.textContent).replace(/<[^>]*>/g, "")); }
   done(say); })();`,

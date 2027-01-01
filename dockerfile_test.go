@@ -52,3 +52,36 @@ func TestDockerfileCopiesAgentPackages(t *testing.T) {
 		}
 	}
 }
+
+// TestServerImagesCanBackUp: the server runs pg_dump and psql for backups and
+// restores. The image releases publish comes from Dockerfile.image, which once
+// lacked them while Dockerfile.server, the one everybody builds from the
+// checkout, had them: every backup on a published image failed.
+func TestServerImagesCanBackUp(t *testing.T) {
+	compose, err := os.ReadFile("deploy/docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^\s*image: postgres:(\d+)`).FindSubmatch(compose)
+	if m == nil {
+		t.Fatal("no postgres image in deploy/docker-compose.yml")
+	}
+	client := "postgresql" + string(m[1]) + "-client"
+	for _, name := range []string{"deploy/Dockerfile.server", "deploy/Dockerfile.image"} {
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Only the last stage is the image.
+		stages := strings.Split(string(raw), "\nFROM ")
+		var run strings.Builder
+		for _, line := range strings.Split(stages[len(stages)-1], "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+				run.WriteString(line + "\n")
+			}
+		}
+		if !regexp.MustCompile(`apk add [^&;]*` + client).MatchString(run.String()) {
+			t.Errorf("%s does not install %s, so its image cannot take or restore a backup", name, client)
+		}
+	}
+}

@@ -39,6 +39,8 @@ type sbomExportEndpoint struct {
 	Components []store.SBOMComponentRow
 	OSPackages []proto.InstalledApp
 	Vulns      []store.AgentVulnRow
+	// Notes say what may be missing from an endpoint's part.
+	Notes []string
 	// Image is set when this is a container image's instead. Agent then only
 	// holds the image's distribution, and Vulns also those of OSPackages,
 	// which have no Ecosystem.
@@ -245,9 +247,24 @@ func (s *Server) sbomExportData(ctx context.Context, agents []store.AgentRecord,
 	for _, v := range vulns {
 		vulnsByAgent[v.AgentID] = append(vulnsByAgent[v.AgentID], v)
 	}
+	scans, err := s.store.ListSBOMScans(ctx)
+	if err != nil {
+		return nil, err
+	}
+	scanOf := map[string]store.SBOMScan{}
+	for _, sc := range scans {
+		scanOf[sc.AgentID] = sc
+	}
 	out := make([]sbomExportEndpoint, 0, len(agents))
 	for _, a := range agents {
-		out = append(out, sbomExportEndpoint{Agent: a, Components: byAgent[a.AgentID], OSPackages: osApps[a.AgentID], Vulns: vulnsByAgent[a.AgentID]})
+		ep := sbomExportEndpoint{Agent: a, Components: byAgent[a.AgentID], OSPackages: osApps[a.AgentID], Vulns: vulnsByAgent[a.AgentID]}
+		// Whoever reads the document takes what it does not list as not there.
+		if sc, ok := scanOf[a.AgentID]; !ok {
+			ep.Notes = append(ep.Notes, "This endpoint has not reported a component scan, so the libraries inside its applications are not listed.")
+		} else if sc.Truncated {
+			ep.Notes = append(ep.Notes, "The component scan stopped early ("+cmp.Or(sc.TruncatedReason, "a limit was reached")+"), so components may be missing.")
+		}
+		out = append(out, ep)
 	}
 	return out, nil
 }
@@ -451,16 +468,14 @@ type cdxAffect struct {
 	Ref string `json:"ref"`
 }
 
-var spdxLicenseExpr = regexp.MustCompile(`^[A-Za-z0-9.+-]+( (AND|OR|WITH) [A-Za-z0-9.+-]+)*$`)
-
 func cdxLicenses(lic string) []cdxLicense {
 	lic = strings.TrimSpace(lic)
 	if lic == "" {
 		return nil
 	}
-	if strings.Contains(lic, " AND ") || strings.Contains(lic, " OR ") || strings.Contains(lic, " WITH ") {
-		if spdxLicenseExpr.MatchString(lic) {
-			return []cdxLicense{{Expression: lic}}
+	if strings.ContainsRune(lic, ' ') {
+		if expr, ok := spdxExpression(lic, nil); ok {
+			return []cdxLicense{{Expression: expr}}
 		}
 	}
 	return []cdxLicense{{License: &cdxLicenseName{Name: lic}}}
@@ -598,6 +613,9 @@ func cdxDevice(ep sbomExportEndpoint, ref string) cdxComponent {
 	if a.Platform != "" {
 		props = append(props, cdxProperty{Name: "mustra:platform", Value: strings.TrimSpace(a.Platform + " " + a.PlatformVersion)})
 	}
+	for _, n := range ep.Notes {
+		props = append(props, cdxProperty{Name: "mustra:note", Value: n})
+	}
 	return cdxComponent{Type: "device", BOMRef: ref, Name: a.Hostname, Properties: props}
 }
 
@@ -645,6 +663,9 @@ type spdxDoc struct {
 	CreationInfo      spdxCreationInfo   `json:"creationInfo"`
 	Packages          []spdxPackage      `json:"packages"`
 	Relationships     []spdxRelationship `json:"relationships"`
+
+	// The LicenseRef- names the packages use, each with what it stands for.
+	ExtractedLicenses []spdxExtractedLicense `json:"hasExtractedLicensingInfos,omitempty"`
 }
 
 type spdxCreationInfo struct {
@@ -681,17 +702,6 @@ type spdxRelationship struct {
 	RelatedSPDXElement string `json:"relatedSpdxElement"`
 }
 
-// spdxLicense is the declared license when it is a valid SPDX license
-// expression, else NOASSERTION: a free-text license in the field makes
-// the whole document invalid.
-func spdxLicense(lic string) string {
-	lic = strings.TrimSpace(lic)
-	if lic != "" && spdxLicenseExpr.MatchString(lic) && !strings.EqualFold(lic, "UNKNOWN") {
-		return lic
-	}
-	return "NOASSERTION"
-}
-
 func buildSPDX(name string, eps []sbomExportEndpoint, now time.Time, base string) spdxDoc {
 	id := uuid.NewString()
 	ns := "urn:uuid:" + id
@@ -702,11 +712,15 @@ func buildSPDX(name string, eps []sbomExportEndpoint, now time.Time, base string
 		DocumentNamespace: ns,
 		CreationInfo:      spdxCreationInfo{Created: now.Format(time.RFC3339), Creators: []string{"Tool: mustra-" + version.Version}},
 		Packages:          []spdxPackage{}, Relationships: []spdxRelationship{}}
+	lics := spdxLicenseRefs{}
 	for i, ep := range eps {
 		devID := fmt.Sprintf("SPDXRef-Endpoint-%d", i+1)
 		of := spdxPackage{Name: ep.Agent.Hostname, SPDXID: devID, DownloadLocation: "NOASSERTION",
 			LicenseConcluded: "NOASSERTION", LicenseDeclared: "NOASSERTION", CopyrightText: "NOASSERTION",
 			PrimaryPackagePurpose: "DEVICE", Comment: strings.TrimSpace(fmt.Sprintf("mustra endpoint %s; %s %s %s", ep.Agent.AgentID, ep.Agent.OS, ep.Agent.Platform, ep.Agent.PlatformVersion))}
+		for _, n := range ep.Notes {
+			of.Comment += ". " + n
+		}
 		installed := "installed package (installed_apps sensor)"
 		if im := ep.Image; im != nil {
 			of.Name, of.VersionInfo, of.PrimaryPackagePurpose = im.ImageID, im.ImageID, "CONTAINER"
@@ -733,7 +747,7 @@ func buildSPDX(name string, eps []sbomExportEndpoint, now time.Time, base string
 				purpose = "APPLICATION"
 			}
 			p := spdxPackage{Name: row.Name, SPDXID: pkgID, VersionInfo: row.Version, DownloadLocation: "NOASSERTION",
-				LicenseConcluded: "NOASSERTION", LicenseDeclared: spdxLicense(row.License), CopyrightText: "NOASSERTION",
+				LicenseConcluded: "NOASSERTION", LicenseDeclared: lics.declared(row.License), CopyrightText: "NOASSERTION",
 				PrimaryPackagePurpose: purpose, SourceInfo: "found at " + strings.Join(paths[row.ComponentID], "; "),
 				Comment: "ecosystem " + row.Ecosystem}
 			if row.Owner != "" {
@@ -763,5 +777,6 @@ func buildSPDX(name string, eps []sbomExportEndpoint, now time.Time, base string
 			doc.Relationships = append(doc.Relationships, spdxRelationship{SPDXElementID: devID, RelationshipType: "CONTAINS", RelatedSPDXElement: pkgID})
 		}
 	}
+	doc.ExtractedLicenses = lics.list()
 	return doc
 }

@@ -3934,6 +3934,11 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.softwareInventoryResponse": {
 		Doc: "softwareInventoryResponse is what GET /api/software-inventory answers.",
 	},
+	"github.com/mustra-dev/mustra/internal/server.spdxDoc": {
+		Fields: map[string]string{
+			"ExtractedLicenses": "The LicenseRef- names the packages use, each with what it stands for.",
+		},
+	},
 	"github.com/mustra-dev/mustra/internal/server.ssoAllowlistView": {
 		Doc: "ssoAllowlistView is the Settings page's SSO allowlist section.",
 		Fields: map[string]string{

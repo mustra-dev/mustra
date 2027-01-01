@@ -4,6 +4,67 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.59.0 — 2027-01-01
+
+Server 1.59.0 and agents 1.49.0. Update the server first; older agents keep working. No manual step.
+
+What behaves differently afterwards:
+- **Endpoints with apt or dnf install nothing while it is not known which patch list applies to them** (agent 1.49.0). When
+  the server cannot read the list or does not answer, the agent uses the last one it got. Without one the job fails with
+  that reason; before, it installed from the endpoint's own sources.
+- **In a question, "computer group is not X" finds endpoints that are in no group at all.** So do "does not contain" and
+  "is none of". Saved questions, and the triage fixes that use one, can match more endpoints than before.
+- **SCIM: creating a user as inactive is refused with a 409 when that account is active.** The answer was a 200, and the
+  account stayed active.
+- **A Windows update that Microsoft classifies as a security update counts as security, also without a severity rating**
+  (agent 1.49.0). Patch lists and rules for security updates only now include it, a block list for them blocks it, and
+  rules for updates without a severity no longer match it.
+- **The component search and the SBOM exports of the fleet or a group leave out retired endpoints.**
+
+### Security
+- **What is open ends with the access it was opened with.** The live endpoint list, a live question, the assistant's answer
+  and a remote desktop went on after their user had signed out, or the session had expired or the API token was revoked. A
+  remote desktop also went on without the permission or the computer group it needs. They are checked every 15 seconds now.
+  An open remote desktop therefore also ends when the sign-in reaches its maximum length.
+- **A live question's answers need the content set of its sensor.** The random ID of somebody else's question was enough to
+  read them while it ran.
+
+### Fixed
+- **Backup and restore work on the published server image.** It had no `pg_dump` and `psql`, so every backup under
+  Administration → Backup failed there. Images built from a checkout have them. If you run a published image, update, take a
+  backup and check that it is listed.
+- **Deploy patches keeps its target.** When the chosen endpoint, site or system left the list while the page was open, the
+  target became every online endpoint without a word. The choice stays now, and the confirmation names it.
+- **Deploy and Delete on the packages pages act only on the selected packages that are shown,** not on ones that a search or
+  a filter hides.
+- **The Deploy window starts each deployment once.** When one of several packages fails, pressing again sends only the rest.
+  "Run now", saving a schedule or a new Enforce policy, "Remove unused" and the deploy buttons of a CVE also act once per
+  click.
+- **Opening another Enforce policy while a typed one is still being prepared** no longer gives it the other policy's checks
+  and fixes.
+- **Ticked devices on the Patch page stay ticked** when the page reloads itself during a patch job.
+- **A late answer no longer replaces what was opened last:** built-in packages, playbooks and their runs, the preview of
+  macOS updates, the audit log and file events.
+- **SPDX exports are valid when a package names a license that is not on the SPDX list,** such as plain "BSD".
+- Enrollment token times use the server's time zone, like other times.
+- **A certificate kept in `/etc/ssl/certs` and presented by a service gets expiry alerts** also when it is marked as an
+  authority. Public roots still get none.
+- **An SBOM export says when an endpoint's scan stopped early or never ran.**
+- **MCP and the assistant say when a policy or an endpoint does not exist,** instead of finding no drift or no containers.
+  `list_enforce_drift` also takes a policy's name.
+- MCP and the assistant find the endpoints of a deployment by "no response" and "no_response" alike.
+
+These need agent 1.49.0:
+- **macOS: a job for selected updates fails with the reason when the list of updates cannot be read.** It was reported as
+  done. All updates with the same title are installed, and one that is no longer offered is named.
+- **Alpine and FreeBSD: a selected package that was removed no longer stops the other updates.** It is left out and named.
+- **Linux and FreeBSD: a kernel that was held back, by a pin for example, is reported as not installed,** not as waiting for
+  a restart.
+- **openSUSE and SLES: an endpoint that cannot reach its repositories and lists no updates shows a failed check,** not "up to
+  date".
+- **FreeBSD 15 with a packaged base system: a new kernel asks for a restart.**
+- **The gems that come with Ruby are in the software inventory.** Container images are read again once for it.
+
 ## 1.58.0 — 2027-01-01
 
 Server 1.58.0 and agents 1.48.0. Update the server first; older agents keep working. One column is added to an

@@ -3,12 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	gonats "github.com/nats-io/nats.go"
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // subscribePatchListQueries answers an agent's "what repos should I scope
@@ -26,29 +29,31 @@ func (s *Server) subscribePatchListQueries(ctx context.Context) (*gonats.Subscri
 			return
 		}
 
-		platform, site, err := s.store.GetAgentPlatformSite(ctx, agentID)
-		if err != nil {
-			// Unknown agent, or a transient DB hiccup — either way, reply
-			// empty (native repos) rather than leaving the agent hanging
-			// until its request times out.
-			s.logger.Warn("patch list query for unresolvable agent", "agent_id", agentID, "error", err)
-			s.respondPatchList(ctx, msg, agentID, proto.PatchListReply{})
-			return
-		}
-
-		pl, err := s.store.ResolvePatchListForAgent(ctx, agentID, platform, site)
-		if err != nil {
-			s.logger.Warn("resolve patch list failed", "agent_id", agentID, "error", err)
-			s.respondPatchList(ctx, msg, agentID, proto.PatchListReply{})
-			return
-		}
-		if pl == nil {
-			s.respondPatchList(ctx, msg, agentID, proto.PatchListReply{})
-			return
-		}
-		repos := splitRepoLines(pl.Repos)
-		s.respondPatchList(ctx, msg, agentID, proto.PatchListReply{OSFamily: pl.OSFamily, Repos: repos})
+		s.respondPatchList(ctx, msg, agentID, s.patchListReply(ctx, agentID))
 	})
+}
+
+// patchListReply is the sources an agent is to use. An agent nobody knows has
+// no list; a database that cannot say is an error the agent has to hear of,
+// or it would go on with its own sources, which the list is there to replace.
+func (s *Server) patchListReply(ctx context.Context, agentID string) proto.PatchListReply {
+	platform, site, err := s.store.GetAgentPlatformSite(ctx, agentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		s.logger.Warn("patch list query from an unknown agent", "agent_id", agentID)
+		return proto.PatchListReply{}
+	}
+	var pl *store.PatchList
+	if err == nil {
+		pl, err = s.store.ResolvePatchListForAgent(ctx, agentID, platform, site)
+	}
+	if err != nil {
+		s.logger.Warn("resolve patch list failed", "agent_id", agentID, "error", err)
+		return proto.PatchListReply{Error: "the server could not read which patch list applies to this endpoint"}
+	}
+	if pl == nil {
+		return proto.PatchListReply{}
+	}
+	return proto.PatchListReply{OSFamily: pl.OSFamily, Repos: splitRepoLines(pl.Repos)}
 }
 
 func (s *Server) respondPatchList(ctx context.Context, msg *gonats.Msg, agentID string, reply proto.PatchListReply) {

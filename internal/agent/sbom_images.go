@@ -65,7 +65,7 @@ const (
 
 	// imageCacheFormat changes when images should be read again because the
 	// agent recognises more in them.
-	imageCacheFormat = 3
+	imageCacheFormat = 4
 )
 
 // imageLimits bounds the reading of one image.

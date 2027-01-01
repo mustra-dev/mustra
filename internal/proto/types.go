@@ -2126,10 +2126,13 @@ type PatchListQuery struct{}
 
 // PatchListReply answers a PatchListQuery. An empty Repos means "no
 // override configured for this agent — use the distro's natively
-// configured repos," which is today's unchanged default behavior.
+// configured repos," which is today's unchanged default behavior, unless
+// Error is set: then the server could not tell. Agents before 1.49.0 do not
+// read it.
 type PatchListReply struct {
 	OSFamily string   `json:"os_family,omitempty"` // "apt" | "dnf"
 	Repos    []string `json:"repos,omitempty"`     // apt: full sources.list-format lines; dnf: bare repo IDs
+	Error    string   `json:"error,omitempty"`
 }
 
 // Security posture: the endpoint's own protective controls, in one row.

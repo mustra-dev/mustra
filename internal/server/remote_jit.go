@@ -299,23 +299,20 @@ const (
 	guacamoleConnectMax = 64 << 10
 )
 
-// trackGuacamoleTunnel keeps a session's last_seen_at fresh for as long as
-// its desktop is open. It returns the function to call when the request is
-// done and, for a request whose answer has to be seen, one to give the
-// answer to (nil otherwise). cut ends the request.
+// guacamoleSession is the remote session a request to one of Guacamole's
+// tunnels belongs to, or "" for any other request.
 //
 // A WebSocket tunnel is one request that lasts the whole connection and has
 // the token in its URL. Where WebSockets are blocked Guacamole falls back to
 // HTTP: a "connect" with the token in its body, answered with a tunnel ID,
-// then a "read" for the screen again and again, naming only that ID.
-func (s *Server) trackGuacamoleTunnel(r *http.Request, cut context.CancelFunc) (done func(), answered func(*http.Response)) {
-	nothing := func() {}
+// then a "read" for the screen again and again, and a "write" for what is
+// typed, naming only that ID.
+func (s *Server) guacamoleSession(r *http.Request) string {
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/websocket-tunnel"):
-		if id := s.sessionForGuacamoleToken(r.Context(), r.URL.Query().Get("token")); id != "" {
-			return s.trackRemoteSession(r.Context(), id, cut), nil
-		}
+		return s.sessionForGuacamoleToken(r.Context(), r.URL.Query().Get("token"))
 	case !strings.HasSuffix(r.URL.Path, "/tunnel"):
+		return ""
 	case r.URL.RawQuery == "connect" && r.Method == http.MethodPost && r.Body != nil:
 		head, _ := io.ReadAll(io.LimitReader(r.Body, guacamoleConnectMax))
 		r.Body = struct {
@@ -323,23 +320,43 @@ func (s *Server) trackGuacamoleTunnel(r *http.Request, cut context.CancelFunc) (
 			io.Closer
 		}{io.MultiReader(bytes.NewReader(head), r.Body), r.Body}
 		form, _ := url.ParseQuery(string(head)) // what parsed is kept on an error
-		id := s.sessionForGuacamoleToken(r.Context(), form.Get("token"))
-		if id == "" {
-			return nothing, nil
-		}
-		return nothing, func(resp *http.Response) { s.tunnels.learn(id, resp) }
-	default:
-		uuid, ok := strings.CutPrefix(r.URL.RawQuery, "read:")
-		if !ok {
-			break
-		}
-		uuid, _, _ = strings.Cut(uuid, ":")
-		if id := s.tunnels.session(uuid); id != "" {
-			untrack := s.trackRemoteSession(r.Context(), id, cut)
-			return func() { untrack(); s.tunnels.session(uuid) }, nil
-		}
+		return s.sessionForGuacamoleToken(r.Context(), form.Get("token"))
 	}
-	return nothing, nil
+	_, uuid, _ := guacamoleTunnelUse(r)
+	return s.tunnels.session(uuid)
+}
+
+// guacamoleTunnelUse reads the query of a request over an HTTP tunnel: what
+// it does, read or write, and the tunnel's ID.
+func guacamoleTunnelUse(r *http.Request) (op, uuid string, ok bool) {
+	op, rest, ok := strings.Cut(r.URL.RawQuery, ":")
+	if !ok || (op != "read" && op != "write") {
+		return "", "", false
+	}
+	uuid, _, _ = strings.Cut(rest, ":")
+	return op, uuid, true
+}
+
+// trackGuacamoleTunnel keeps session id's last_seen_at fresh for as long as
+// its desktop is open. It returns the function to call when the request is
+// done and, for a request whose answer has to be seen, one to give the
+// answer to (nil otherwise). cut ends the request.
+func (s *Server) trackGuacamoleTunnel(r *http.Request, id string, cut context.CancelFunc) (done func(), answered func(*http.Response)) {
+	nothing := func() {}
+	if id == "" {
+		return nothing, nil
+	}
+	if strings.HasSuffix(r.URL.Path, "/websocket-tunnel") {
+		return s.trackRemoteSession(r.Context(), id, cut), nil
+	}
+	switch op, uuid, _ := guacamoleTunnelUse(r); op {
+	case "read":
+		untrack := s.trackRemoteSession(r.Context(), id, cut)
+		return func() { untrack(); s.tunnels.session(uuid) }, nil
+	case "write":
+		return nothing, nil
+	}
+	return nothing, func(resp *http.Response) { s.tunnels.learn(id, resp) }
 }
 
 func (s *Server) sessionForGuacamoleToken(ctx context.Context, token string) string {

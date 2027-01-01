@@ -25,10 +25,10 @@ const loadExploitability = async () => {}, loadRisk = async () => {}, loadAlerts
 func TestRefusedPatchFromRiskSaysWhy(t *testing.T) {
 	runPageScript(t, `
 const confirm = () => true, status = {}, parkedNote = () => "", activeCveGroup = { devices: new Set(["a"]), cve_ids: ["CVE-1"], vuln_id: "V" };
-let click; const document = { getElementById: id => id === "cve-action-status" ? status : { addEventListener: (_, f) => { click = f; } } };
+let click; const onClickOnce = (_, f) => { click = f; }, document = { getElementById: id => id === "cve-action-status" ? status : { addEventListener: (_, f) => { click = f; } } };
 let reply = "outside your groups\n";
 const fetch = async () => ({ ok: typeof reply !== "string", text: async () => reply, json: async () => typeof reply === "string" ? JSON.parse(reply) : reply });
-`+staticPart(t, "risk.html", `document.getElementById("cve-deploy-now-btn").addEventListener`, `document.getElementById("cve-schedule-btn")`)+`
+`+staticPart(t, "risk.html", `onClickOnce(document.getElementById("cve-deploy-now-btn")`, `document.getElementById("cve-schedule-btn")`)+`
 (async () => { await click(); const no = status.innerHTML; reply = { started: ["a"] }; await click(); done([no, status.innerHTML]); })();`,
 		`["<span class=\"u-c-off\">failed: outside your groups</span>", "<span class=\"u-c-ok\">1 started</span>"]`)
 }
@@ -88,7 +88,7 @@ const document = { getElementById: id => els[id] ||= { value: "x", checked: true
 			`["ok: Signal saved."]`},
 		{"enforce policy", form + `els["p-group"] = { selectedOptions: [{ dataset: {} }] };
 const chooseGroups = () => {}, setQuarantine = chooseGroups, syncModeWarning = chooseGroups, renderKindForm = chooseGroups, load = chooseGroups;
-let editing = null, draftSettings = [], draftKind = "", draftConfig = null;` +
+let editTurn = 0, editing = null, draftSettings = [], draftKind = "", draftConfig = null;` +
 			staticPart(t, "enforce.html", "function resetEditor", "// --- Ring rollouts") + `const press = savePolicy;`,
 			`["ok: Policy saved."]`},
 	} {

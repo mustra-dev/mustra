@@ -645,10 +645,16 @@ function renderSettings() {
   if (!canManage) host.querySelectorAll("input, select, textarea").forEach(el => { el.disabled = true; });
 }
 
+// Counts what the editor was last asked to open: an older answer that comes
+// late must not replace it.
+let editTurn = 0;
 async function editPolicy(id) {
+  const turn = ++editTurn;
   const resp = await fetch(`/api/enforce/policies/${encodeURIComponent(id)}`);
+  if (turn !== editTurn) return;
   if (!resp.ok) { alert("couldn't load that policy"); return; }
   const p = (await resp.json()).policy;
+  if (turn !== editTurn) return;
   editing = p;
   document.getElementById("enf-editor-title").textContent = "Editing: " + p.name;
   document.getElementById("p-name").value = p.name;
@@ -669,6 +675,7 @@ async function editPolicy(id) {
 }
 
 function resetEditor() {
+  editTurn++;
   editing = null;
   draftSettings = [];
   document.getElementById("enf-editor-title").textContent = "New policy";
@@ -709,6 +716,9 @@ async function savePolicy() {
   if (body.quarantine.enabled && !(editing && editing.quarantine && editing.quarantine.enabled) &&
       !confirm(`Let "${body.name}" quarantine endpoints by itself?\n\nTargets: ${target.selectedOptions[0].textContent}\nAfter ${body.quarantine.after_failures} failed fix(es) in a row an endpoint is cut off the network until somebody releases it, up to ${body.quarantine.max_per_hour} endpoint(s) an hour. Endpoints mustra has already given up on count from the next pass.`)) return;
   status.textContent = "saving…";
+  // A second click would create a new policy a second time.
+  const btn = document.getElementById("p-save");
+  btn.disabled = true;
   try {
     const resp = await fetch("/api/enforce/policies", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -720,6 +730,8 @@ async function savePolicy() {
     await load();
   } catch (e) {
     status.textContent = "failed: " + e.message;
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -863,6 +875,8 @@ function sel(id, value, options) { return `<select data-k="${escapeHtml(id)}">${
 // A number that may be left out: blank is "not checked", which is not 0.
 function optNum(id, value, min, max) { return `<input type="number" data-k="${escapeHtml(id)}" data-optional min="${Number(min)}" max="${Number(max)}" value="${value == null ? "" : Number(value)}" placeholder="not checked">`; }
 function renderKindForm() {
+  // Whatever is still compiling belongs to what the editor held before.
+  compileTurn++;
   const host = document.getElementById("p-kind-form");
   const settingsTitle = document.getElementById("p-settings-title");
   const actions = document.getElementById("p-settings-actions");
@@ -1049,10 +1063,16 @@ async function wireAnsible() {
   if (chosen && ![...pick.options].some(o => o.value === chosen)) pick.add(new Option("A credential that was deleted", chosen));
   pick.value = chosen;
 }
+// A policy without a kind is saved with the settings in draftSettings, so a
+// late answer about the typed policy open before it would hand that one's
+// checks and fixes to this one.
+let compileTurn = 0;
 async function compilePreview() {
+  const turn = ++compileTurn;
   const host = document.getElementById("p-settings");
   const resp = await fetch("/api/enforce/compile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: draftKind, config: draftConfig }) });
   const text = await resp.text();
+  if (turn !== compileTurn) return;
   if (!resp.ok) { host.innerHTML = `<div class="scope-note warn">${escapeHtml(text.trim())}</div>`; draftSettings = []; return; }
   draftSettings = JSON.parse(text).settings || [];
   host.innerHTML = draftSettings.map(s => s.ansible ? `<div class="setting-card"><div class="setting-card-head"><b>${escapeHtml(s.name)}</b><span class="spacer"></span><span class="sev-pill none">${escapeHtml(s.severity || "medium")}</span></div>

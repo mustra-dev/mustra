@@ -78,8 +78,9 @@ func collectAppsFreeBSD(ctx context.Context) ([]proto.InstalledApp, error) {
 }
 
 // collectPatchesFreeBSD lists packages with a newer version in the remote
-// catalogue, which pkg refreshes first when it is out of date. Base system
-// updates (freebsd-update) are not packages and are not read.
+// catalogue, which pkg refreshes first when it is out of date. Those of the
+// base system are among them only with pkgbase; what freebsd-update installs
+// is not read.
 func collectPatchesFreeBSD(ctx context.Context) ([]proto.PatchInfo, error) {
 	if _, _, updatesFrom := freebsdAppliance(); strings.HasPrefix(updatesFrom, "TrueNAS") {
 		// TrueNAS disables pkg's repositories; its updates are whole images.
@@ -123,6 +124,8 @@ func parsePkgVersion(out []byte) []proto.PatchInfo {
 			continue
 		}
 		p := proto.PatchInfo{Name: f[0][:i], CurrentVersion: f[0][i+1:]}
+		// From FreeBSD 15 the base system can be packages too.
+		p.RestartRequired = strings.HasPrefix(p.Name, "FreeBSD-kernel-") && !strings.HasSuffix(p.Name, "-dbg")
 		line := sc.Text()
 		if _, rest, ok := strings.Cut(line, "(remote has "); ok {
 			p.NewVersion = strings.TrimSuffix(strings.TrimSpace(rest), ")")
@@ -152,6 +155,13 @@ func applyPatchesFreeBSD(ctx context.Context, names []string, report patchProgre
 		if len(res.Skipped) > 0 {
 			res.Notes = append(res.Notes, "Skipped locked package(s): "+strings.Join(res.Skipped, ", "))
 		}
+		if out, err := exec.CommandContext(ctx, "pkg", "query", "%n").Output(); err == nil && len(keep) > 0 {
+			installed := map[string]bool{}
+			for _, n := range strings.Fields(string(out)) {
+				installed[n] = true
+			}
+			keep = res.onlyInstalled(keep, installed)
+		}
 		if len(keep) == 0 {
 			return res, nil // no names would mean everything
 		}
@@ -162,10 +172,28 @@ func applyPatchesFreeBSD(ctx context.Context, names []string, report patchProgre
 		return combinedOutput(exec.CommandContext(ctx, "pkg", append([]string{"upgrade", "-y"}, names...)...))
 	})
 	res.Output = out
+	res.RebootRequired = freebsdKernelReplaced(ctx)
 	if err != nil {
 		return res, fmt.Errorf("pkg upgrade: %w", err)
 	}
 	return res, nil
+}
+
+// freebsdKernelReplaced is whether the kernel on disk is another than the one
+// running. A jail runs its host's, whatever it has on disk.
+func freebsdKernelReplaced(ctx context.Context) bool {
+	ask := func(name string, args ...string) string {
+		out, err := exec.CommandContext(ctx, name, args...).Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if ask("sysctl", "-n", "security.jail.jailed") == "1" {
+		return false
+	}
+	installed, running := ask("freebsd-version", "-k"), ask("freebsd-version", "-r")
+	return installed != "" && running != "" && installed != running
 }
 
 // parseFreeBSDNeighbors needs nothing of its own: arp -an and ndp -an print

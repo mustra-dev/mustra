@@ -251,20 +251,33 @@ func (s *Server) handleAgentSBOM(w http.ResponseWriter, r *http.Request) {
 
 // sbomTargets resolves the group_id query parameter: nil for the whole
 // fleet, the group's members otherwise (empty for a group that no longer
-// exists, never "everything").
+// exists, never "everything"). Endpoints that left the fleet keep their last
+// scan and are in neither, so a fleet that has any is listed.
 func (s *Server) sbomTargets(ctx context.Context, r *http.Request) ([]string, error) {
-	gid := strings.TrimSpace(r.URL.Query().Get("group_id"))
-	if gid == "" {
-		return nil, nil
-	}
-	members, err := s.groupMembers(ctx, []string{gid})
+	gone, err := s.store.GoneAgents(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if members == nil {
-		members = []string{}
+	members := []string{}
+	if gid := strings.TrimSpace(r.URL.Query().Get("group_id")); gid != "" {
+		ids, err := s.groupMembers(ctx, []string{gid})
+		if err != nil {
+			return nil, err
+		}
+		members = append(members, ids...)
+	} else {
+		if len(gone) == 0 {
+			return nil, nil
+		}
+		agents, err := s.store.ListAgents(ctx, s.staleAfter())
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range agents {
+			members = append(members, a.AgentID)
+		}
 	}
-	return members, nil
+	return slices.DeleteFunc(members, func(id string) bool { return gone[id] }), nil
 }
 
 // sbomFleetSummary describes the SBOM coverage of the fleet or a group.

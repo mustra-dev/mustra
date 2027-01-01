@@ -665,5 +665,19 @@ func (s *sbomScanner) rubyGemspec(p string) error {
 	}
 	return s.add(proto.SBOMComponent{Ecosystem: proto.SBOMEcosystemRubyGems, Name: name, Version: version,
 		PURL: "pkg:gem/" + url.PathEscape(name) + "@" + url.PathEscape(version), Path: p,
-		Owner: filepath.Dir(filepath.Dir(p)), License: lic})
+		Owner: gemHome(p), License: lic})
+}
+
+// gemHome is the directory gems are installed in, given the specification of
+// an installed one, or "". The gems that come with Ruby have a directory of
+// their own, specifications/default.
+func gemHome(spec string) string {
+	dir := filepath.Dir(spec)
+	if filepath.Base(dir) == "default" {
+		dir = filepath.Dir(dir)
+	}
+	if filepath.Base(dir) != "specifications" {
+		return ""
+	}
+	return filepath.Dir(dir)
 }

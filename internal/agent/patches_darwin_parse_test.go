@@ -62,6 +62,7 @@ The following packages have been kept back:
 }
 
 func TestPatchesStillPending(t *testing.T) {
+	setListedUntilRestart(t, "darwin")
 	after := []proto.PatchInfo{{Name: "pve-firewall"}, {Name: "macOS Tahoe 26.7.1", RestartRequired: true}, {Name: "unrelated"}}
 	r, n := patchesStillPending([]string{"pve-firewall", "macOS Tahoe 26.7.1", "jq"}, after)
 	if len(r) != 1 || r[0] != "macOS Tahoe 26.7.1" || len(n) != 1 || n[0] != "pve-firewall" {

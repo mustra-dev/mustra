@@ -80,11 +80,18 @@ func collectPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string) (
 	if inHAOSAddon() {
 		return collectPatchesHAOS(ctx)
 	}
-	override := fetchPatchListOverride(ctx, nc, agentID)
+	// Asked only where the sources can be replaced.
+	sources := func(family string) ([]string, error) {
+		override, err := fetchPatchListOverride(ctx, nc, agentID, false)
+		if err != nil || override.OSFamily != family {
+			return nil, err
+		}
+		return override.Repos, nil
+	}
 	if aptPresent() {
-		var repos []string
-		if override.OSFamily == "apt" {
-			repos = override.Repos
+		repos, err := sources("apt")
+		if err != nil {
+			return nil, err
 		}
 		return collectPatchesAPT(ctx, repos)
 	}
@@ -92,16 +99,16 @@ func collectPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string) (
 		return collectPatchesZypper(ctx)
 	}
 	if mgr, err := exec.LookPath("dnf"); err == nil {
-		var repos []string
-		if override.OSFamily == "dnf" {
-			repos = override.Repos
+		repos, err := sources("dnf")
+		if err != nil {
+			return nil, err
 		}
 		return collectPatchesDNF(ctx, mgr, repos)
 	}
 	if mgr, err := exec.LookPath("yum"); err == nil {
-		var repos []string
-		if override.OSFamily == "dnf" {
-			repos = override.Repos
+		repos, err := sources("dnf")
+		if err != nil {
+			return nil, err
 		}
 		return collectPatchesDNF(ctx, mgr, repos)
 	}
@@ -295,7 +302,7 @@ func listSoftwareUpdates(ctx context.Context) ([]macUpdate, error) {
 		if strings.Contains(string(out), "No new software available") {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("softwareupdate -l: %w", err)
+		return nil, fmt.Errorf("softwareupdate -l: %w: %s", err, lastLine(string(out), err))
 	}
 	return parseSoftwareUpdateList(string(out)), nil
 }
@@ -421,6 +428,30 @@ type patchApplyResult struct {
 	Superseded map[string]string
 }
 
+// leftOut records the selected updates that are not offered any more: removed
+// or updated by somebody since they were listed.
+func (r *patchApplyResult) leftOut(gone []string) {
+	r.Skipped = append(r.Skipped, gone...)
+	r.Notes = append(r.Notes, "Left out, no update is offered here any more: "+strings.Join(gone, ", "))
+}
+
+// onlyInstalled leaves out the names of packages removed since they were
+// listed: apk and pkg do nothing at all when they do not know one of them.
+func (r *patchApplyResult) onlyInstalled(names []string, installed map[string]bool) []string {
+	var keep, gone []string
+	for _, n := range names {
+		if installed[n] {
+			keep = append(keep, n)
+		} else {
+			gone = append(gone, n)
+		}
+	}
+	if len(gone) > 0 {
+		r.leftOut(gone)
+	}
+	return keep
+}
+
 // applyPatches installs pending OS updates: every one when names is
 // empty, only the named ones otherwise (the server's patch lists decide).
 // It is staged the way it happens -- download, then install --
@@ -488,7 +519,6 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 	if inHAOSAddon() {
 		return patchApplyResult{}, fmt.Errorf("Home Assistant OS updates install from Home Assistant (Settings → System → Updates), not from the agent")
 	}
-	override := fetchPatchListOverride(ctx, nc, agentID)
 	var res patchApplyResult
 	var buf bytes.Buffer
 	step := func(stage string, cmd func() *exec.Cmd) error {
@@ -502,6 +532,10 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		return err
 	}
 	if aptPresent() {
+		override, err := fetchPatchListOverride(ctx, nc, agentID, true)
+		if err != nil {
+			return res, err
+		}
 		var scopeArgs []string
 		if override.OSFamily == "apt" && len(override.Repos) > 0 {
 			sourceFile, err := writeSourcesTempFile(override.Repos)
@@ -585,7 +619,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 			return res, fmt.Errorf("apt-get download: %w", err)
 		}
 		before := buf.Len()
-		err := step("installing", func() *exec.Cmd { return exec.CommandContext(ctx, "apt-get", upgradeArgs()...) })
+		err = step("installing", func() *exec.Cmd { return exec.CommandContext(ctx, "apt-get", upgradeArgs()...) })
 		// "apt-get upgrade" never installs a package that is new to the
 		// machine, so any update needing one -- every kernel, pve-firewall
 		// -- is "kept back" and the run still exits 0 having done nothing
@@ -664,6 +698,19 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		// Alpine: refresh the index, then upgrade everything or only the
 		// named packages (apk upgrade never installs a package that is not
 		// there already).
+		if len(names) > 0 {
+			raw, err := os.ReadFile(apkInstalledDB)
+			if err != nil {
+				return res, err
+			}
+			installed := map[string]bool{}
+			for _, p := range parseApkInstalled(string(raw)) {
+				installed[p.Name] = true
+			}
+			if names = res.onlyInstalled(names, installed); len(names) == 0 {
+				return res, nil // not "everything"
+			}
+		}
 		uctx, cancel := context.WithTimeout(ctx, apkUpdateTimeout)
 		err := step("downloading", func() *exec.Cmd { return exec.CommandContext(uctx, "apk", "update", "--no-progress") })
 		cancel()
@@ -716,6 +763,10 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 	}
 	if err != nil {
 		return res, fmt.Errorf("no supported package manager found (tried apt-get, dnf, yum, zypper, apk, pacman)")
+	}
+	override, err := fetchPatchListOverride(ctx, nc, agentID, true)
+	if err != nil {
+		return res, err
 	}
 	args := func(extra ...string) []string {
 		// Options of the command go after it: dnf 5 refuses them before.
@@ -784,25 +835,37 @@ func applyPatchesDarwin(ctx context.Context, names []string, viaMDM bool, report
 	// The console selects by what it shows: the title since 0.57.8, the
 	// label (with its "Label:" prefix) before. Both are mapped back to the
 	// label softwareupdate installs by.
-	var labels []string
-	var listed []macUpdate
-	if len(names) > 0 {
-		listed, _ = listSoftwareUpdates(ctx)
+	// The list has to be read for that: softwareupdate calls it a success to
+	// be asked for something it does not know, and the job would too.
+	var labels, gone []string
+	listed, err := listSoftwareUpdates(ctx)
+	if err != nil {
+		return res, err
 	}
 	for _, n := range names {
 		n = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(n), "Label:"))
 		if n == "" {
 			continue
 		}
-		label := n
+		offered := false
+		// Apple offers several versions of one thing under the same title.
 		for _, u := range listed {
-			if u.Label == n || u.Name == n {
-				label = u.Label
-				break
+			if u.Label != n && u.Name != n {
+				continue
+			}
+			offered = true
+			if !slices.Contains(labels, u.Label) {
+				labels = append(labels, u.Label)
 			}
 		}
-		if !slices.Contains(labels, label) {
-			labels = append(labels, label)
+		if !offered {
+			gone = append(gone, n)
+		}
+	}
+	if len(gone) > 0 {
+		res.leftOut(gone)
+		if len(labels) == 0 {
+			return res, nil // not "everything"
 		}
 	}
 	titles := map[string]string{}
@@ -811,18 +874,11 @@ func applyPatchesDarwin(ctx context.Context, names []string, viaMDM bool, report
 		titles[u.Label] = u.Name
 		osUpdate[u.Label] = u.RestartRequired && strings.HasPrefix(u.Name, "macOS")
 	}
-	if len(labels) == 0 {
-		all, err := listSoftwareUpdates(ctx)
-		if err != nil {
-			return res, err
-		}
-		for _, u := range all {
+	all := len(labels) == 0
+	for _, u := range listed {
+		note(u)
+		if all {
 			labels = append(labels, u.Label)
-			note(u)
-		}
-	} else {
-		for _, u := range listed {
-			note(u)
 		}
 	}
 	// On Apple Silicon softwareupdate installs macOS itself only with the
@@ -1267,6 +1323,13 @@ func aptUnmetReason(out string) string {
 	return "apt could not resolve it"
 }
 
+// listsUntilRestart says whether an update installed there stays on the list
+// until the restart that finishes it. A package manager drops it at once, a
+// kernel too: one still listed was held back, by a pin for example.
+func listsUntilRestart(goos string) bool { return goos == "darwin" || goos == "windows" }
+
+var listedUntilRestart = listsUntilRestart(runtime.GOOS)
+
 // patchesStillPending checks the job's work against the machine: the
 // updates it set out to install (by name) that are still reported
 // pending afterwards. Split into those waiting only on a restart and the
@@ -1280,7 +1343,7 @@ func patchesStillPending(targeted []string, after []proto.PatchInfo) (needRestar
 		if !want[p.Name] {
 			continue
 		}
-		if p.RestartRequired {
+		if p.RestartRequired && listedUntilRestart {
 			needRestart = append(needRestart, p.Name)
 		} else {
 			notInstalled = append(notInstalled, p.Name)

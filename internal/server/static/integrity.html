@@ -536,15 +536,19 @@ document.getElementById("l-cancel").addEventListener("click", () => editLabel(nu
 const OP_TONE = { create: "added", remove: "removed", write: "modified",
                   rename: "modified", chmod: "modified", suppressed: "expected" };
 
+let eventsTurn = 0; // an answer from before the box was ticked is dropped
 async function loadEvents() {
+  const turn = ++eventsTurn;
   const matched = document.getElementById("only-matched").checked;
   const resp = await fetch(`/api/file-events?limit=300${matched ? "&matched=1" : ""}`);
+  if (turn !== eventsTurn) return;
   if (!resp.ok) {
     document.getElementById("ev-body").innerHTML =
       `<tr><td class="empty" colspan="5">couldn't load events</td></tr>`;
     return;
   }
   const d = await resp.json();
+  if (turn !== eventsTurn) return;
   const events = d.events || [];
   const sum = d.summary || {};
 

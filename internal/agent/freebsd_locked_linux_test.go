@@ -15,7 +15,8 @@ func fakePkg(t *testing.T, locked string) string {
 	return fakeAptSystem(t, map[string]string{"pkg": `case "$1" in
 version) echo 'curl-8.9.1   <   needs updating (remote has 8.10.0)'
          echo 'git-2.45.0   <   needs updating (remote has 2.46.0)' ;;
-query) [ -n "` + locked + `" ] || exit 1; echo "` + locked + `" ;;
+query) [ "$2" = %n ] && { echo curl; echo git; exit 0; }
+       [ -n "` + locked + `" ] || exit 1; echo "` + locked + `" ;;
 esac`})
 }
 

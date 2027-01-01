@@ -31,6 +31,8 @@ Comparisons are `equals`, `not_equals`, `contains`, `starts_with`, `ends_with`, 
 
 `exists` and `not_exists` ask about the one field you name: `directory.domain not_exists` finds endpoints that reported their directory and are in no domain. An endpoint that never reported the data matches neither.
 
+`computer_group not_equals Web` finds every endpoint outside that group, those in no group at all included.
+
 ## Read the answer
 
 - Ask for one field and identical answers collapse into a counted row, with the number of endpoints that gave it. Ask for several and you get a row per endpoint.

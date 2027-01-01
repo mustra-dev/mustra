@@ -205,6 +205,9 @@ func isKernelPackage(name string) bool {
 			return true
 		}
 	}
+	if apkKernelPackage(n) || strings.HasPrefix(n, "FreeBSD-kernel-") && !strings.HasSuffix(n, "-dbg") {
+		return true
+	}
 	// RPM names, sometimes with the architecture appended.
 	n, _, _ = strings.Cut(n, ".")
 	return slices.Contains([]string{"kernel", "kernel-core", "kernel-default", "kernel-uek", "kernel-rt"}, n)
