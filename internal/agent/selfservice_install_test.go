@@ -116,3 +116,21 @@ func TestSelfServiceInstallOutlivesItsWindow(t *testing.T) {
 		t.Errorf("reported result: %+v", req)
 	}
 }
+
+// A package queued at the server for the maintenance window is not a failure.
+func TestSelfServiceInstallWaitsForTheWindow(t *testing.T) {
+	nc := selfServiceServer(t, func(proto.SelfServiceRequest) proto.SelfServiceReply {
+		return proto.SelfServiceReply{OK: true, RunID: "run-1", Message: "7-Zip is queued", Error: "7-Zip is queued"}
+	})
+	a := &Agent{nc: nc, agentID: "agt-1", store: openTestStore(t), logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	w := httptest.NewRecorder()
+	a.handleSelfServiceInstall(w, httptest.NewRequest("POST", "/api/install", strings.NewReader(`{"item_id":"sw-1"}`)))
+	var got struct {
+		OK     bool   `json:"ok"`
+		Output string `json:"output"`
+		RunID  string `json:"run_id"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || !got.OK || got.Output != "7-Zip is queued" || got.RunID != "run-1" {
+		t.Errorf("the window is told %s (%v)", w.Body, err)
+	}
+}

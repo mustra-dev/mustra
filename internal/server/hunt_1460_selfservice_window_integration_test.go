@@ -40,8 +40,16 @@ func TestSelfServiceCommandPackageKeepsToTheMaintenanceWindow(t *testing.T) {
 		!strings.Contains(got.Error, "maintenance window") || !strings.Contains(got.Error, "next opens") {
 		t.Errorf("a command package outside the window: %+v", got)
 	}
-	if got := install(f.ids[0], published); !got.OK || got.Deploy == nil {
-		t.Errorf("a published package is queued for the window: %+v", got)
+	// The agent runs a job it is handed at once, so this one is not handed over.
+	queued := install(f.ids[0], published)
+	if !queued.OK || queued.Deploy != nil || queued.RunID == "" || !strings.Contains(queued.Message, "next opens") || queued.Error == "" {
+		t.Errorf("a published package is queued for the window: %+v", queued)
+	}
+	if jobs, err := f.st.ListDeployJobs(ctx, store.DeployJobFilter{RunID: queued.RunID}); err != nil || len(jobs) != 1 || jobs[0].Status != "queued" {
+		t.Errorf("the job waiting for the window: %+v, %v", jobs, err)
+	}
+	if got := install(f.ids[1], published); !got.OK || got.Deploy == nil {
+		t.Errorf("a published package with no window to wait for starts at once: %+v", got)
 	}
 	got := install(f.ids[1], command)
 	if !got.OK || got.RunID == "" {
