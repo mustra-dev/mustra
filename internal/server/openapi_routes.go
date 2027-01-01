@@ -347,12 +347,15 @@ var routeDocs = map[string]routeDoc{
 	"DELETE /api/compliance/policies/{id}":   {Status: 204, Errors: []int{400, 500}},
 	"POST /api/compliance/policies/{id}/run": {NoBody: true, Resp: runComplianceResponse{}, Errors: []int{400, 404, 500}},
 	"GET /api/compliance/report.csv":         {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}, {Name: "policy_id", Desc: "only this policy"}}, Content: "text/csv", Errors: []int{500}},
-	"GET /api/compliance/results":            {Resp: complianceResultsResponse{}, Errors: []int{500}},
-	"GET /api/compliance/controls":           {Query: controlsQueryParams, Resp: complianceControlsResponse{}, Errors: []int{500}},
-	"GET /api/compliance/controls.csv":       {Query: controlsQueryParams, Content: "text/csv", Errors: []int{500}},
-	"POST /api/compliance/scan":              {Body: scanBenchmarksRequest{}, BodyOptional: true, Resp: scanBenchmarksResponse{}, Errors: []int{400, 500}},
-	"GET /api/compliance/scores":             {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}}, Resp: complianceScoresResponse{}, Errors: []int{500}},
-	"POST /api/compliance/settings":          {Body: complianceSettingsRequest{}, Status: 204, Errors: []int{400, 500}},
+	"GET /api/compliance/results": {Query: []queryParam{
+		{Name: "state", Enum: []string{"pass", "fail", "unknown", "excepted"}, Desc: "list only the results in this state; the counts stay those of every result"},
+		{Name: "limit", Desc: "list at most this many results; every one when left out"},
+	}, Resp: complianceResultsResponse{}, Errors: []int{400, 500}},
+	"GET /api/compliance/controls":     {Query: controlsQueryParams, Resp: complianceControlsResponse{}, Errors: []int{500}},
+	"GET /api/compliance/controls.csv": {Query: controlsQueryParams, Content: "text/csv", Errors: []int{500}},
+	"POST /api/compliance/scan":        {Body: scanBenchmarksRequest{}, BodyOptional: true, Resp: scanBenchmarksResponse{}, Errors: []int{400, 500}},
+	"GET /api/compliance/scores":       {Query: []queryParam{{Name: "agent_id", Desc: "only this endpoint"}}, Resp: complianceScoresResponse{}, Errors: []int{500}},
+	"POST /api/compliance/settings":    {Body: complianceSettingsRequest{}, Status: 204, Errors: []int{400, 500}},
 
 	// confidence
 	"GET /api/confidence":         {Resp: confidenceResponse{}, Errors: []int{500}},

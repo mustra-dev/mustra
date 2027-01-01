@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -79,8 +80,11 @@ func (s *Server) handleListPolicies(w http.ResponseWriter, r *http.Request) {
 type complianceResultsResponse struct {
 	Checks             []complianceCheckSummary `json:"checks"`
 	EndpointsReporting int                      `json:"endpoints_reporting"`
-	Results            []store.ComplianceResult `json:"results"`
-	States             map[string]int           `json:"states"`
+	// Results are the ones asked for; the counts beside them are of all.
+	Results []store.ComplianceResult `json:"results"`
+	States  map[string]int           `json:"states"`
+	// Matching is how many results the request matches, listed or not.
+	Matching int `json:"matching"`
 }
 
 // complianceCheckSummary counts the endpoints in each state for one check of
@@ -94,9 +98,34 @@ type complianceCheckSummary struct {
 	Fail     int    `json:"fail"`
 	Unknown  int    `json:"unknown"`
 	Excepted int    `json:"excepted"`
+	// FailingOn names the first 12 endpoints it fails on.
+	FailingOn []complianceEndpoint `json:"failing_on,omitempty"`
 }
 
+type complianceEndpoint struct {
+	AgentID  string `json:"agent_id"`
+	Hostname string `json:"hostname"`
+}
+
+// complianceNamed is how many failing endpoints a check's summary names.
+const complianceNamed = 12
+
 func (s *Server) handleComplianceResults(w http.ResponseWriter, r *http.Request) {
+	// A fleet of 3,000 has 270,000 results, 60 MB of them: the page asks for
+	// the ones it shows. Without a limit all are listed, as they always were.
+	only, limit := r.URL.Query().Get("state"), 0
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			http.Error(w, "limit is a number from 1", http.StatusBadRequest)
+			return
+		}
+		limit = n
+	}
+	if only != "" && !slices.Contains([]string{"pass", "fail", "unknown", stateExcepted}, only) {
+		http.Error(w, "state is pass, fail, unknown or excepted", http.StatusBadRequest)
+		return
+	}
 	results, err := s.store.ListComplianceResults(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -133,6 +162,9 @@ func (s *Server) handleComplianceResults(w http.ResponseWriter, r *http.Request)
 			c.Pass++
 		case "fail":
 			c.Fail++
+			if len(c.FailingOn) < complianceNamed {
+				c.FailingOn = append(c.FailingOn, complianceEndpoint{AgentID: r.AgentID, Hostname: r.Hostname})
+			}
 		case stateExcepted:
 			c.Excepted++
 		default:
@@ -144,8 +176,15 @@ func (s *Server) handleComplianceResults(w http.ResponseWriter, r *http.Request)
 		checks = append(checks, *byCheck[key])
 	}
 
+	if only != "" {
+		results = slices.DeleteFunc(results, func(r store.ComplianceResult) bool { return r.State != only })
+	}
+	matching := len(results)
+	if limit > 0 && matching > limit {
+		results = results[:limit]
+	}
 	writeJSONResponse(w, complianceResultsResponse{
-		Results: results, States: states, Checks: checks,
+		Results: results, States: states, Checks: checks, Matching: matching,
 		EndpointsReporting: len(hosts),
 	})
 }

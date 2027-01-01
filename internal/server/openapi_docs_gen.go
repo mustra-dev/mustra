@@ -996,6 +996,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.complianceCheckSummary": {
 		Doc: "complianceCheckSummary counts the endpoints in each state for one check of one benchmark.",
+		Fields: map[string]string{
+			"FailingOn": "FailingOn names the first 12 endpoints it fails on.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.complianceControl": {
 		Doc: "complianceControl is one control and the evidence for it. State is \"fail\" when a mapped check fails anywhere, \"unknown\" when none fails but one could not be evaluated, \"pass\" when every result passed, and \"untested\" when its checks have not run on any endpoint yet. An exception neither passes nor fails a control.",
@@ -1018,6 +1021,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.complianceResultsResponse": {
 		Doc: "complianceResultsResponse is what GET /api/compliance/results answers.",
+		Fields: map[string]string{
+			"Matching": "Matching is how many results the request matches, listed or not.",
+			"Results":  "Results are the ones asked for; the counts beside them are of all.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.complianceScoresResponse": {
 		Doc: "complianceScoresResponse is what GET /api/compliance/scores answers. fleet_score is there only once an endpoint has been scored.",

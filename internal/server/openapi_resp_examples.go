@@ -3473,10 +3473,11 @@ var respExamples = map[string]string{
 	"GET /api/compliance/results": `{
 		"checks": [
 			{"policy_id": "imported-cis-ubuntu-24-04-lts-benchmark-v1-0-0", "check_id": "35010", "title": "Ensure separate partition exists for /var/log", "severity": "", "pass": 0, "fail": 0, "unknown": 0, "excepted": 1},
-			{"policy_id": "builtin-linux-baseline", "check_id": "ssh-password-auth", "title": "SSH password authentication is disabled", "severity": "medium", "pass": 0, "fail": 1, "unknown": 0, "excepted": 0},
+			{"policy_id": "builtin-linux-baseline", "check_id": "ssh-password-auth", "title": "SSH password authentication is disabled", "severity": "medium", "pass": 0, "fail": 1, "unknown": 0, "excepted": 0, "failing_on": [{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "hostname": "web-01"}]},
 			{"policy_id": "builtin-linux-baseline", "check_id": "ssh-root-login", "title": "SSH does not permit direct root login", "severity": "high", "pass": 1, "fail": 0, "unknown": 0, "excepted": 0}
 		],
 		"endpoints_reporting": 1,
+		"matching": 3,
 		"results": [
 			{
 				"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4",
