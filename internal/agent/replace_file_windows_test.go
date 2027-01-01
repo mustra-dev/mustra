@@ -52,3 +52,29 @@ func TestReplacedFileKeepsItsAccessList(t *testing.T) {
 		t.Errorf("holds %q, %v", got, err)
 	}
 }
+
+// A new key or secret is for SYSTEM and administrators only, whatever its
+// folder gives to others, as it is root's alone elsewhere. A certificate is
+// for whoever may read the folder.
+func TestANewKeyIsClosedToOthers(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := exec.Command("icacls", dir, "/grant", "*S-1-5-32-545:(OI)(CI)R").CombinedOutput(); err != nil {
+		t.Fatalf("icacls: %v %s", err, out)
+	}
+	for name, c := range map[string]struct {
+		mode   os.FileMode
+		closed bool
+	}{"new.key": {0o600, true}, "new.crt": {0o644, false}} {
+		path := filepath.Join(dir, name)
+		if _, err := replaceFile(path, func([]byte) ([]byte, error) { return []byte("new"), nil }, c.mode, backupStamp()); err != nil {
+			t.Fatal(err)
+		}
+		sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := sd.String(); strings.Contains(got, ";;;BU)") == c.closed || strings.Contains(got, "D:P") != c.closed {
+			t.Errorf("%s has %s", name, got)
+		}
+	}
+}

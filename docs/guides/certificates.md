@@ -23,6 +23,8 @@ Set **Alerts** to be told 60, 30, 14, 7 and 1 days before expiry, through any in
 
 On renewal, the endpoint creates the new key itself (it never leaves the machine), the CA signs it, and the endpoint backs up the old files, writes the new ones, reloads the service and checks the port. If anything fails, it puts the old certificate back. The copy of the old files stays beside them, and the next renewal replaces it: only the newest copy is kept (agent 1.50.0).
 
+A key file that replaces another keeps who may read it. A new one is for its owner only: root on Linux and macOS, SYSTEM and the administrators on Windows, whatever its folder allows (agent 1.51.0). If the service runs under another account, give that account access to the file once; renewals keep it.
+
 ## Use the private CA
 
 mustra has its own certificate authority for internal services. Under **Trusted Roots**, choose which endpoints should trust it; mustra adds it to their trust stores. **Revoke** revokes a certificate it issued; the revocation list is published at `/pki/mustra-ca.crl`.
