@@ -235,3 +235,49 @@ func TestJITOrphanProfilePattern(t *testing.T) {
 		}
 	}
 }
+
+// The agent is what removes these administrators at their deadline, so an
+// uninstall in the middle of a session left one behind for good.
+func TestUninstallRemovesTemporaryAccounts(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(filepath.Join(dir, "mustra-agent.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	for _, r := range []jitRecord{
+		{Username: "mustra-aaaaaa", ExpiresAt: later},
+		{Username: "mustra-bbbbbb", ExpiresAt: later},
+		{Username: "mustra-cccccc", ExpiresAt: later},
+		{Username: "mustra-dddddd", ExpiresAt: later, ProfileSID: "S-1-5-21-1"},
+	} {
+		if err := store.putJIT(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store.Close()
+	t.Setenv("SUDO_USER", "mustra-cccccc")
+	t.Setenv("USERNAME", "")
+	var removed []string
+	was := jitDeleteAccount
+	t.Cleanup(func() { jitDeleteAccount = was })
+	jitDeleteAccount = func(_ context.Context, name string) (string, error) {
+		if name == "mustra-bbbbbb" {
+			return "", errors.New("busy")
+		}
+		removed = append(removed, name)
+		return "", nil
+	}
+	said := strings.Join(RemoveTemporaryAccountsForUninstall(dir), "\n")
+	if len(removed) != 1 || removed[0] != "mustra-aaaaaa" {
+		t.Errorf("removed %v", removed)
+	}
+	for _, want := range []string{"Removed the temporary administrator mustra-aaaaaa", "mustra-bbbbbb could not be removed: busy", "signed in as the temporary administrator mustra-cccccc"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("said %q, without %q", said, want)
+		}
+	}
+	if said := RemoveTemporaryAccountsForUninstall(t.TempDir()); said != nil {
+		t.Errorf("with no agent there: %q", said)
+	}
+}
