@@ -484,7 +484,7 @@ func (s *Store) RunOutcomeCounts(ctx context.Context, runIDs []string) (map[stri
 	}
 	rows, err := s.pool.Query(ctx, `
 SELECT run_id, status, count(*) FROM agent_actions
-WHERE run_id = ANY($1) GROUP BY run_id, status`, runIDs)
+WHERE run_id = ANY($1) AND run_id <> '' GROUP BY run_id, status`, runIDs)
 	if err != nil {
 		return nil, fmt.Errorf("run outcome counts: %w", err)
 	}
@@ -530,7 +530,7 @@ func (s *Store) RunActionKinds(ctx context.Context, runIDs []string) (map[string
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-SELECT DISTINCT run_id, kind FROM agent_actions WHERE run_id = ANY($1)
+SELECT DISTINCT run_id, kind FROM agent_actions WHERE run_id = ANY($1) AND run_id <> ''
 UNION
 SELECT DISTINCT run_id, 'deploy_job' FROM deploy_jobs WHERE run_id = ANY($1)`, runIDs)
 	if err != nil {

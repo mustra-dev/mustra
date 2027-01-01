@@ -301,8 +301,10 @@ type PatchJobRun struct {
 	NotifyOnFinish bool `json:"notify_on_finish,omitempty"`
 }
 
-// runOpenSince is PatchJobRun.OpenSince of the run r.
-const runOpenSince = `(SELECT max(a.started_at) FROM agent_actions a WHERE a.run_id = r.id AND a.finished_at IS NULL)`
+// runOpenSince is PatchJobRun.OpenSince of the run r. The index on run_id
+// leaves out the empty ones, and Postgres uses it only for a query that says
+// so itself: without that, each run listed reads every action there ever was.
+const runOpenSince = `(SELECT max(a.started_at) FROM agent_actions a WHERE a.run_id = r.id AND a.run_id <> '' AND a.finished_at IS NULL)`
 
 // GetPatchJobRun loads one deployment by ID. Returns nil when there is no
 // such run.
