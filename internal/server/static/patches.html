@@ -922,7 +922,8 @@ document.getElementById("devices-apply-selected").addEventListener("click", asyn
 function distinctTargets() {
   const agents = summary.agents || [];
   const oses = [...new Set(agents.map(a => a.os))].sort();
-  const sites = [...new Set(agents.map(a => a.site))].sort();
+  // No blank site: "site:" with nothing after it would mean every endpoint.
+  const sites = [...new Set(agents.map(a => a.site).filter(Boolean))].sort();
   return { oses, sites, agents };
 }
 
@@ -940,12 +941,23 @@ function renderTargetOptions() {
   for (const prefix of ["deploy", "sched"]) {
     const sel = document.getElementById(`${prefix}-target`);
     const keep = sel.value;
+    const was = sel.selectedOptions[0];
+    const label = was ? was.dataset.label || was.textContent : "";
     sel.innerHTML = targetOptionsHtml();
     if (prefix === "sched") addKeptTarget(sel);
     // This is re-rendered every time the summary reloads. Without putting
     // the choice back, a target picked a moment ago — or handed over from
     // Interact — silently reverts to "All online agents".
-    if (keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
+    // The list may no longer offer it (the endpoint was removed, or one site
+    // or OS is left and is not worth a choice). It stays chosen all the
+    // same: it still names its own target, and the next best would be the
+    // whole fleet.
+    if (keep && ![...sel.options].some(o => o.value === keep)) {
+      const gone = new Option(`${label} (no longer listed)`, keep);
+      gone.dataset.label = label;
+      sel.prepend(gone);
+    }
+    if (keep) sel.value = keep;
     syncTargetMode(prefix);
   }
 }
@@ -1062,7 +1074,11 @@ fetch("/api/maintenance-windows").then(r => r.ok ? r.json() : {}).then(d => {
 // What Deploy now would do, before the click: how many pending patches the
 // lists permit, how many they block, who is outside a window, and which
 // agents are too old to apply a narrowed set.
+let previewTurn = 0;
 async function previewDeploy() {
+  // Only the answer about the target chosen now may be shown: a slower one
+  // about the target before it would put the wrong number beside the button.
+  const turn = ++previewTurn;
   const el = document.getElementById("deploy-preview");
   const raw = document.getElementById("deploy-target").value;
   const target = parseTargetValue(raw, "deploy");
@@ -1075,8 +1091,9 @@ async function previewDeploy() {
   if (document.getElementById("deploy-override").checked) target.override_windows = true;
   try {
     const resp = await fetch("/api/patches/deploy/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(target) });
-    if (!resp.ok) { el.textContent = (await resp.text()).trim(); return; }
+    if (!resp.ok) { const why = (await resp.text()).trim(); if (turn === previewTurn) el.textContent = why; return; }
     const d = await resp.json(); const t = d.totals || {};
+    if (turn !== previewTurn) return;
     const parts = [`${escapeHtml(d.matched)} online endpoint(s)`, `${escapeHtml(t.pending || 0)} pending`, `${escapeHtml(t.allowed || 0)} permitted by patch lists`];
     // A feature update is a long install with a restart, and a driver can
     // take a device down: neither should hide inside the total.
@@ -1087,7 +1104,7 @@ async function previewDeploy() {
     if (t.waiting) parts.push(`${escapeHtml(t.waiting)} endpoint(s) will wait for a maintenance window`);
     if (t.agent_too_old) parts.push(`<span class="bad">${escapeHtml(t.agent_too_old)} agent(s) too old to honour patch lists</span>`);
     el.innerHTML = parts.join(" · ");
-  } catch (e) { el.textContent = ""; }
+  } catch (e) { if (turn === previewTurn) el.textContent = ""; }
 }
 document.getElementById("deploy-target").addEventListener("change", previewDeploy);
 document.getElementById("deploy-override").addEventListener("change", previewDeploy);
@@ -1098,9 +1115,13 @@ document.getElementById("deploy-now-btn").addEventListener("click", async () => 
   if (document.getElementById("deploy-override").checked) target.override_windows = true;
   const planID = document.getElementById("deploy-plan").value;
   if (planID) target.plan_id = planID;
-  const scope = raw === "specific"
-    ? `the ${target.target_agents.length} selected endpoint(s)`
-    : "every online device matching this target";
+  // The confirmation names the target, so a wrong one is seen here.
+  const picked = document.getElementById("deploy-target").selectedOptions[0];
+  const name = picked ? picked.dataset.label || picked.textContent : "";
+  const scope = raw === "specific" ? `the ${target.target_agents.length} selected endpoint(s)`
+    : raw === "" ? "every online endpoint"
+    : raw.startsWith("agent:") ? name
+    : `every online endpoint with the ${raw.startsWith("os:") ? "OS" : "site"} ${name}`;
   const how = planID ? " ring by ring, through the plan you chose (the first ring starts now)" : "";
   if (!confirm(`Deploy patches now to ${scope}${how}? This can take several minutes per device.`)) return;
   const btn = document.getElementById("deploy-now-btn");

@@ -1157,7 +1157,7 @@ function readScheduleParams() {
 function targetOptionsHtml() {
  const agents=summary.agents;
  const oses=[...new Set(agents.map(a=>a.os))].sort();
- const sites=[...new Set(agents.map(a=>a.site))].sort();
+ const sites=[...new Set(agents.map(a=>a.site).filter(Boolean))].sort();
  return '<option value="">All online agents</option>'+oses.map(os=>`<option value="os:${escapeHtml(os)}">${escapeHtml(osLabel(os))}</option>`).join('')+sites.map(site=>`<option value="site:${escapeHtml(site)}">Site: ${escapeHtml(site)}</option>`).join('')+agents.map(a=>`<option value="agent:${escapeHtml(a.agent_id)}">${escapeHtml(a.hostname)}</option>`).join('');
 }
 function renderScheduleVersions(pkg) {
