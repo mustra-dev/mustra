@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mustra-dev/mustra/internal/cmdsecret"
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -67,6 +68,14 @@ func normalizeTyped[T any](raw json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(v)
 }
 
+// redactProcesses hides the secrets in command lines from agents that do not
+// do it themselves.
+func redactProcesses(procs []proto.ProcessInfo) {
+	for i := range procs {
+		procs[i].Cmdline = cmdsecret.Redact(procs[i].Cmdline)
+	}
+}
+
 // normalizeSnapshotData returns the snapshot's data re-encoded through its
 // type. A kind this server does not know is refused: it would have no
 // renderer here anyway, and storing shapes nobody validated is the bug.
@@ -82,7 +91,12 @@ func normalizeSnapshotData(kind proto.SensorKind, raw json.RawMessage) (json.Raw
 	}
 	switch kind {
 	case proto.SensorProcesses:
-		return normalizeTyped[[]proto.ProcessInfo](raw)
+		var procs []proto.ProcessInfo
+		if err := json.Unmarshal(raw, &procs); err != nil {
+			return nil, err
+		}
+		redactProcesses(procs)
+		return json.Marshal(procs)
 	case proto.SensorServices:
 		return normalizeTyped[[]proto.ServiceInfo](raw)
 	case proto.SensorInstalledApps:

@@ -234,6 +234,7 @@ func (s *Server) subscribeResults(ctx context.Context) (*gonats.Subscription, er
 		if !ok {
 			return // query already expired or unknown; drop
 		}
+		redactProcesses(result.Processes)
 
 		aq.mu.Lock()
 		if aq.responded[result.AgentID] {

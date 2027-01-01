@@ -419,6 +419,8 @@ This applies to all rules that wait for more than one event.
 
 How much is seen depends on the platform, and the page says which mechanism each endpoint uses: on Linux every process start is seen; on Windows and macOS, processes that live longer than a few seconds. A quiet feed from a Linux endpoint means nothing ran.
 
+Passwords on a command line are replaced with `[redacted]` before the line is stored: in URLs (`scheme://user:password@host`), after common options and variables such as `--password=`, `--token` or `PGPASSWORD=`, and after the short options of `mysql`, `sshpass` and `curl`. The rest of the line stays, so rules still match it. A program with an unusual way to take a password is not recognised.
+
 ## Respond
 
 From a finding, open the endpoint and:

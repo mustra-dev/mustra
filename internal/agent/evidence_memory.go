@@ -7,6 +7,7 @@ import (
 
 	"github.com/shirou/gopsutil/v4/process"
 
+	"github.com/mustra-dev/mustra/internal/cmdsecret"
 	"github.com/mustra-dev/mustra/internal/proto"
 )
 
@@ -46,7 +47,8 @@ func describeEvidenceProcess(p *process.Process) *proto.EvidenceProcess {
 	out := &proto.EvidenceProcess{PID: p.Pid}
 	out.Name, _ = p.Name()
 	out.Exe, _ = p.Exe()
-	out.Cmdline, _ = p.Cmdline()
+	cmdline, _ := p.Cmdline()
+	out.Cmdline = cmdsecret.Redact(cmdline)
 	out.Username, _ = p.Username()
 	out.CreateTime, _ = p.CreateTime()
 	return out

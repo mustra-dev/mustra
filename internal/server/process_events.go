@@ -11,6 +11,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/mustra-dev/mustra/internal/cmdsecret"
 	"github.com/mustra-dev/mustra/internal/idgen"
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -88,6 +89,9 @@ func (s *Server) handleProcessEvents(ctx context.Context, message string, batch 
 	var found eventHits
 
 	for _, ev := range batch.Events {
+		// Older agents send command lines with the passwords in them. Here,
+		// before the findings quote the line too.
+		ev.Cmdline, ev.ParentCmdline = cmdsecret.Redact(ev.Cmdline), cmdsecret.Redact(ev.ParentCmdline)
 		what := ev.Name
 		if ev.Cmdline != "" {
 			what = ev.Name + " " + ev.Cmdline
