@@ -23,10 +23,12 @@ func sudoersGrants(base string) []sudoGrant {
 		}
 	}
 	type rule struct {
-		users []string
-		via   string
+		users      []string
+		via        string
+		noPassword bool
 	}
 	var rules []rule
+	rootPassword := false
 	aliases := map[string][]string{} // a file can use one another defines
 	for _, path := range files {
 		text, err := os.ReadFile(path)
@@ -41,6 +43,8 @@ func sudoersGrants(base string) []sudoGrant {
 			line = strings.TrimSpace(line)
 			word, rest, _ := strings.Cut(strings.ReplaceAll(line, "\t", " "), " ")
 			switch {
+			case word == "Defaults":
+				rootPassword = sudoersRootPassword(rest, rootPassword)
 			case line == "" || line[0] == '#' || line[0] == '@' || strings.HasPrefix(line, "Defaults") || !strings.Contains(line, "="):
 			case word == "User_Alias":
 				for rest != "" {
@@ -52,7 +56,7 @@ func sudoersGrants(base string) []sudoGrant {
 			case strings.HasSuffix(word, "_Alias"):
 			default:
 				users, _ := sudoersList(line)
-				rules = append(rules, rule{users, via})
+				rules = append(rules, rule{users, via, strings.Contains(line, "NOPASSWD:")})
 			}
 		}
 	}
@@ -80,10 +84,31 @@ func sudoersGrants(base string) []sudoGrant {
 	}
 	for _, r := range rules {
 		for _, u := range r.users {
+			// SUSE's own file lets ALL run everything, for the password of
+			// root. That makes nobody an administrator who was not one.
+			if u == "ALL" && rootPassword && !r.noPassword {
+				continue
+			}
 			add(u, r.via, map[string]bool{})
 		}
 	}
 	return out
+}
+
+// sudoersRootPassword reads the options of a Defaults line for everybody:
+// whether sudo asks for the password of root (or of the account the command
+// runs as) and not for the caller's own. was is what the lines before it said.
+func sudoersRootPassword(options string, was bool) bool {
+	options, _, _ = strings.Cut(options, "#")
+	for _, o := range strings.Split(options, ",") {
+		switch strings.Join(strings.Fields(o), "") {
+		case "targetpw", "rootpw":
+			was = true
+		case "!targetpw", "!rootpw":
+			was = false
+		}
+	}
+	return was
 }
 
 // sudoersList reads the comma-separated list s starts with, and returns what

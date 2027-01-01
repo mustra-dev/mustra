@@ -83,8 +83,14 @@ func collectLocalAdmins(ctx context.Context) ([]proto.LocalAdmin, error) {
 		}
 	}
 
-	// FreeBSD's sudo is a package, so its files are under /usr/local.
-	for _, base := range []string{"/etc/sudoers", "/usr/local/etc/sudoers"} {
+	// FreeBSD's sudo is a package, so its files are under /usr/local. SUSE
+	// keeps the file it ships in /usr/etc, where sudo reads it while there is
+	// none in /etc.
+	bases := []string{"/etc/sudoers", "/usr/local/etc/sudoers"}
+	if _, err := os.Stat("/etc/sudoers"); os.IsNotExist(err) {
+		bases = append(bases, "/usr/etc/sudoers")
+	}
+	for _, base := range bases {
 		for _, g := range sudoersGrants(base) {
 			add(g.name, g.kind, g.via)
 		}
