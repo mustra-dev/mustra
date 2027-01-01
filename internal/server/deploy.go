@@ -1988,6 +1988,9 @@ if (Test-Path $HashFile) {
     $secure = Read-Host -AsSecureString "Uninstall password"
     $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
       [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+    # Windows PowerShell pipes to programs as ASCII, which turns every other
+    # letter into a question mark.
+    $OutputEncoding = New-Object System.Text.UTF8Encoding $false
     $plain | & "C:\Program Files\mustra-agent\mustra-agent.exe" -verify-uninstall-password $HashFile
     if ($LASTEXITCODE -eq 0) { break }
     if ($attempts -ge 3) {

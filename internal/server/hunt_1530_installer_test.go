@@ -307,4 +307,7 @@ func TestUninstallersLiftAQuarantineFirst(t *testing.T) {
 			t.Errorf("%s: stops at %d, lifts at %d, removes at %d", name, stop, lift, remove)
 		}
 	}
+	if !strings.Contains(ps.String(), "$OutputEncoding = New-Object System.Text.UTF8Encoding $false") {
+		t.Error("uninstall.ps1 pipes the password in an encoding that loses letters")
+	}
 }
