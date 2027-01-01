@@ -49,7 +49,8 @@ func scanCertIssuance(row pgx.Row) (CertIssuance, error) {
 }
 
 // RecordCertIssuance stores a new issuance and marks the managed
-// certificate's earlier ones superseded, in one transaction.
+// certificate's earlier ones superseded, in one transaction. One it has
+// recorded before is in use again.
 func (s *Store) RecordCertIssuance(ctx context.Context, c CertIssuance) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -65,7 +66,7 @@ WHERE managed_cert_id = $1 AND superseded_at IS NULL AND id <> $2`, c.ManagedCer
 	if _, err := tx.Exec(ctx, `INSERT INTO cert_issuances (id, managed_cert_id, agent_id, name, names, cert_path, ca, serial,
   fingerprint, issuer, not_before, not_after, cert_pem, source, issued_by)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-ON CONFLICT DO NOTHING`, c.ID, c.ManagedCertID, c.AgentID, c.Name, c.Names, c.CertPath, c.CA, c.Serial,
+ON CONFLICT (managed_cert_id, ca, serial, fingerprint) WHERE serial <> '' DO UPDATE SET superseded_at = NULL`, c.ID, c.ManagedCertID, c.AgentID, c.Name, c.Names, c.CertPath, c.CA, c.Serial,
 		c.Fingerprint, c.Issuer, c.NotBefore, c.NotAfter, c.CertPEM, c.Source, c.IssuedBy); err != nil {
 		return fmt.Errorf("record cert issuance: %w", err)
 	}
@@ -104,10 +105,11 @@ LEFT JOIN agents a ON a.agent_id = i.agent_id WHERE i.id = $1`, id))
 }
 
 // MarkCertRevoked records a revocation. It reports false when the
-// issuance was already revoked, changing nothing.
+// issuance was already revoked, changing nothing. The same certificate on
+// other endpoints is revoked with it.
 func (s *Store) MarkCertRevoked(ctx context.Context, id, by, reason, detail string) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE cert_issuances SET revoked_at = now(), revoked_by = $2, revoke_reason = $3, revoke_detail = $4
-WHERE id = $1 AND revoked_at IS NULL`, id, by, reason, detail)
+WHERE revoked_at IS NULL AND (id = $1 OR fingerprint <> '' AND (ca, fingerprint) = (SELECT ca, fingerprint FROM cert_issuances WHERE id = $1))`, id, by, reason, detail)
 	if err != nil {
 		return false, fmt.Errorf("mark cert revoked: %w", err)
 	}
@@ -116,9 +118,9 @@ WHERE id = $1 AND revoked_at IS NULL`, id, by, reason, detail)
 
 // RevokedPrivateSerials lists what Mustra's own CA has revoked, for its CRL.
 func (s *Store) RevokedPrivateSerials(ctx context.Context) ([]CertIssuance, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+certIssuanceCols+` FROM cert_issuances i
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ON (i.serial) `+certIssuanceCols+` FROM cert_issuances i
 LEFT JOIN agents a ON a.agent_id = i.agent_id WHERE i.ca = 'private' AND i.revoked_at IS NOT NULL AND i.serial <> ''
-ORDER BY i.revoked_at`)
+ORDER BY i.serial, i.revoked_at`)
 	if err != nil {
 		return nil, fmt.Errorf("revoked private serials: %w", err)
 	}

@@ -2672,7 +2672,10 @@ CREATE TABLE IF NOT EXISTS cert_issuances (
     revoke_detail   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_cert_issuances_managed ON cert_issuances (managed_cert_id, issued_at DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_cert_issuances_ca_serial ON cert_issuances (ca, serial) WHERE serial <> '';
+-- Per managed certificate: one certificate may be uploaded for several
+-- endpoints, and two authorities may use the same serial number.
+DROP INDEX IF EXISTS idx_cert_issuances_ca_serial;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cert_issuances_managed_cert ON cert_issuances (managed_cert_id, ca, serial, fingerprint) WHERE serial <> '';
 
 -- Enterprise application credentials (Cert Manager → App Credentials):
 -- client secrets, client certificates, SAML signing certificates and
