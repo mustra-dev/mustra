@@ -109,6 +109,74 @@ func (s *Store) SetManagedCertState(ctx context.Context, id, state, detail strin
 	return err
 }
 
+// ClaimManagedCert marks a certificate as being renewed and returns it as it was
+// before. It returns nil when it already is: two renewals at once install two
+// certificates, and the key of one may end up beside the other. Every step
+// of a renewal writes last_attempt_at, and one that wrote nothing for lost was
+// cut off and does not count. With since, it is also nil when something
+// happened to the certificate after that attempt, which was the last one then.
+func (s *Store) ClaimManagedCert(ctx context.Context, id, detail string, lost time.Duration, since *ManagedCert) (*ManagedCert, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("claim managed cert: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp() FROM managed_certs WHERE id = $1 FOR UPDATE`, id).Scan(&now); errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("claim managed cert: %w", err)
+	}
+	m, err := scanManagedCert(tx.QueryRow(ctx, `SELECT `+managedCertCols+` FROM managed_certs m LEFT JOIN agents a ON a.agent_id = m.agent_id WHERE m.id = $1`, id))
+	if err != nil {
+		return nil, fmt.Errorf("claim managed cert: %w", err)
+	}
+	if m.State == "renewing" && m.LastAttemptAt != nil && now.Sub(*m.LastAttemptAt) < lost {
+		return nil, nil
+	}
+	if since != nil && !sameTime(m.LastAttemptAt, since.LastAttemptAt) {
+		return nil, nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE managed_certs SET state = 'renewing', last_detail = $2, last_attempt_at = clock_timestamp(), waiting_by = '', updated_at = now()
+WHERE id = $1`, id, detail); err != nil {
+		return nil, fmt.Errorf("claim managed cert: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("claim managed cert: %w", err)
+	}
+	return &m, nil
+}
+
+func sameTime(a, b *time.Time) bool {
+	return a == nil && b == nil || a != nil && b != nil && a.Equal(*b)
+}
+
+// EndLostManagedCert records that a renewal was cut off, unless it went on or
+// another one began since m was read.
+func (s *Store) EndLostManagedCert(ctx context.Context, m ManagedCert, detail string) (*ManagedCert, error) {
+	ended := m
+	err := s.pool.QueryRow(ctx, `UPDATE managed_certs SET state = 'failed', last_detail = $2, last_attempt_at = now(), waiting_by = '', updated_at = now()
+WHERE id = $1 AND state = 'renewing' AND last_attempt_at IS NOT DISTINCT FROM $3 RETURNING last_attempt_at`, m.ID, detail, m.LastAttemptAt).Scan(&ended.LastAttemptAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("end lost renewal: %w", err)
+	}
+	return &ended, nil
+}
+
+// AskManagedCertApproval has a certificate wait for approval, and reports false
+// when something happened to it since m was read.
+func (s *Store) AskManagedCertApproval(ctx context.Context, m ManagedCert, detail string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE managed_certs SET state = 'awaiting_approval', last_detail = $2, last_attempt_at = now(), waiting_by = '', updated_at = now()
+WHERE id = $1 AND state <> 'renewing' AND last_attempt_at IS NOT DISTINCT FROM $3`, m.ID, detail, m.LastAttemptAt)
+	if err != nil {
+		return false, fmt.Errorf("ask for a renewal's approval: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // SetManagedCertWaiting records a renewal that failed because the endpoint is
 // offline and is done when it is back.
 func (s *Store) SetManagedCertWaiting(ctx context.Context, id, by, detail string) error {

@@ -468,7 +468,12 @@ func (s *Server) privateCRLURL(ctx context.Context) string {
 
 // issueNow starts the first issuance of a just-saved certificate in the
 // background; the page follows its state.
-func (s *Server) issueNow(ctx context.Context, id, by string) {
-	_ = s.store.SetManagedCertState(ctx, id, "renewing", "Queued: issuing and installing", false, nil)
-	go func() { _ = s.renewManagedCert(context.WithoutCancel(ctx), id, by) }()
+func (s *Server) issueNow(ctx context.Context, id, by string) error {
+	ctx = context.WithoutCancel(ctx)
+	mc, err := s.claimManagedCert(ctx, id, certRenewQueued, nil)
+	if err != nil {
+		return err
+	}
+	go func() { _ = s.renewClaimedCert(ctx, mc, by) }()
+	return nil
 }
