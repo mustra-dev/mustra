@@ -283,8 +283,9 @@ func runReload(ctx context.Context, cmdline string) (string, error) {
 	} else {
 		cmd = exec.CommandContext(cctx, "/bin/sh", "-c", cmdline)
 	}
-	out, err := cmd.CombinedOutput()
-	return consoleText(out), err
+	// A reload may start the service it reloads, and that keeps the output.
+	out, err := combinedOutput(cmd)
+	return consoleText([]byte(out)), err
 }
 
 // certTailscale gets the endpoint's own certificate for its tailnet name

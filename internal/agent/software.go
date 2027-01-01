@@ -151,9 +151,10 @@ func ignoreLeftBehind(cmd *exec.Cmd, err error) error {
 	return err
 }
 
-// combinedOutput is cmd.CombinedOutput for a package manager: a daemon that a
-// package's script started, and that still holds the output, does not keep the
-// call from returning, not even past the command's time limit.
+// combinedOutput is cmd.CombinedOutput for a package manager, an app's own
+// update or a service's reload: a daemon that it started, and that still holds
+// the output, does not keep the call from returning, not even past the
+// command's time limit.
 func combinedOutput(cmd *exec.Cmd) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out

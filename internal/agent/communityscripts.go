@@ -385,8 +385,8 @@ func runCommunityUpdate(ctx context.Context, report patchProgress) (string, erro
 	cmd := exec.CommandContext(cctx, "bash", communityUpdateCmd)
 	cmd.Env = append(os.Environ(), "PHS_SILENT=1", "TERM=dumb", "DEBIAN_FRONTEND=noninteractive")
 	cmd.Stdin = nil
-	out, err := cmd.CombinedOutput()
-	text := stripANSI(string(out))
+	out, err := combinedOutput(cmd) // the script starts the app again
+	text := stripANSI(out)
 	if len(text) > 64<<10 {
 		text = text[:16<<10] + "\n… (truncated) …\n" + text[len(text)-32<<10:]
 	}
