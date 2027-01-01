@@ -33,7 +33,7 @@
         padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
   .st-succeeded { background: var(--ok-bg); color: var(--ok); }
   .st-running { background: var(--ok-bg); color: var(--accent); }
-  .st-failed, .st-interrupted { background: var(--off-bg); color: var(--off); }
+  .st-failed, .st-interrupted, .st-no_response { background: var(--off-bg); color: var(--off); }
   .st-skipped, .st-pending { background: var(--surface-2); color: var(--text-muted); }
   .st-partial { background: var(--off-bg); color: var(--off); }
   .matrix td, .matrix th { vertical-align: top; }
@@ -556,7 +556,7 @@ async function refreshRun() {
         ${steps.map((s, i) => {
           const r = h.steps[i];
           if (!r) return `<td><span class="st st-pending">pending</span></td>`;
-          return `<td><span class="st st-${escapeHtml(r.status)}">${escapeHtml(r.status)}</span>
+          return `<td><span class="st st-${escapeHtml(r.status)}">${escapeHtml(r.status.replace("_", " "))}</span>
             ${r.detail ? `<span class="cell-detail">${escapeHtml(r.detail.slice(0, 220))}</span>` : ""}</td>`;
         }).join("")}
       </tr>`).join("");

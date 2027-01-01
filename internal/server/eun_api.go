@@ -345,7 +345,11 @@ func (s *Server) deliverEUN(ctx context.Context, msg store.EUNMessage,
 				err = errors.New(cmp.Or(res.Error, "malformed response"))
 			}
 			if err != nil {
-				_ = s.store.FinishAgentAction(ctx, agentID, actionID, "failed", err.Error())
+				status := "failed"
+				if errors.As(err, new(noReply)) {
+					status = unansweredStatus(err)
+				}
+				_ = s.store.FinishAgentAction(ctx, agentID, actionID, status, err.Error())
 				return
 			}
 			// Deliberately left open. The endpoint HAS the message; the

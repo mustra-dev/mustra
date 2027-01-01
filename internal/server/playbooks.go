@@ -725,8 +725,9 @@ func (s *Server) stepNotify(ctx context.Context, runID string, step playbookStep
 	}
 	data, err := s.commandAgent(ctx, target.AgentID, payload, step.timeout(defaultNotifyStepTimeout))
 	if err != nil {
-		_ = s.store.FinishAgentAction(ctx, target.AgentID, actionID, "failed", "did not respond: "+noReplyReason(err))
-		return "failed", "the endpoint did not take the message: " + noReplyReason(err)
+		status := unansweredStatus(err)
+		_ = s.store.FinishAgentAction(ctx, target.AgentID, actionID, status, "did not respond: "+noReplyReason(err))
+		return status, "the endpoint did not confirm the message: " + noReplyReason(err)
 	}
 	var res proto.AgentCommandResult
 	if err := json.Unmarshal(data, &res); err != nil || !res.OK {
