@@ -19,6 +19,14 @@ What behaves differently afterwards:
 - **Updating an Enforce policy through the API without `os` keeps its platform.** It used to widen it to every platform;
   send an empty value for that.
 
+### Security
+- **Passwords on command lines are hidden before they are stored.** The process history and the process list of every
+  endpoint kept them, for all who may open it. They are replaced in URLs, after common options and variables, and after
+  the short options of `mysql`, `curl`, `sshpass`, `openssl` and FreeRDP. The server does this for older agents too. An
+  unusual option is not recognised. Older entries keep theirs until they expire, after 30 days at most.
+- **Deployment logs hide a secret also** inside JSON, when another secret begins with it, and when it spans several lines.
+  Needs agent 1.42.0.
+
 ### Fixed
 - **Triage no longer lists compliance checks under an exception as failing.**
 - **A scheduled network survey catches up with endpoints that were offline** once they are back, and no longer calls a
