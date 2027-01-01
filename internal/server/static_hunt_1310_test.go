@@ -114,3 +114,9 @@ func TestTimeCellsOfSortableTablesSortByTime(t *testing.T) {
 		t.Errorf("hunt.html: %s has no data-sort", m)
 	}
 }
+
+func TestEnforceResultsSayHowManyAreDrawn(t *testing.T) {
+	runPageScript(t, staticPart(t, "enforce.html", "const RESULTS_DRAWN", "function renderResults")+`
+done([resultsDrawn(12, 40), resultsDrawn(1000, 1000), resultsDrawn(3000, 45000)]);`,
+		`["12 of 40", "1000 of 1000", "the first 1000 of 3000 shown, 45000 in all"]`)
+}
