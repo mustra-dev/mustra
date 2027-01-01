@@ -24,30 +24,32 @@ type sentLink struct {
 	jetstream.JetStream
 	refuse string
 	sent   []string
+	last   *nats.Msg
 	// during runs once, while the next direct publish waits for its answer.
 	during func()
 }
 
-func (l *sentLink) take(subject string, payload []byte) error {
-	if subject == l.refuse {
+func (l *sentLink) take(msg *nats.Msg) error {
+	if msg.Subject == l.refuse {
 		return errors.New("refused")
 	}
-	l.sent = append(l.sent, string(payload))
+	l.sent = append(l.sent, string(msg.Data))
+	l.last = msg
 	return nil
 }
 
-func (l *sentLink) Publish(_ context.Context, subject string, payload []byte, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+func (l *sentLink) PublishMsg(_ context.Context, msg *nats.Msg, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
 	if during := l.during; during != nil {
 		l.during = nil
 		during()
 		return nil, errors.New("no answer")
 	}
-	return &jetstream.PubAck{}, l.take(subject, payload)
+	return &jetstream.PubAck{}, l.take(msg)
 }
 
-func (l *sentLink) PublishAsync(subject string, payload []byte, _ ...jetstream.PublishOpt) (jetstream.PubAckFuture, error) {
+func (l *sentLink) PublishMsgAsync(msg *nats.Msg, _ ...jetstream.PublishOpt) (jetstream.PubAckFuture, error) {
 	f := fakeAck{ok: make(chan *jetstream.PubAck, 1), err: make(chan error, 1)}
-	if err := l.take(subject, payload); err != nil {
+	if err := l.take(msg); err != nil {
 		f.err <- err
 	} else {
 		f.ok <- &jetstream.PubAck{}
@@ -207,4 +209,37 @@ func TestBacklogLeavesOutSupersededSnapshots(t *testing.T) {
 	if n, _ := st.Pending(); n != 0 {
 		t.Errorf("%d messages are left", n)
 	}
+}
+
+// Every way out carries the clock of the moment it is sent, so the server can
+// tell how long a message waited from a clock that is wrong.
+func TestMessagesSayWhenTheyWereSent(t *testing.T) {
+	link := &sentLink{}
+	st := openTestStore(t)
+	p := newDurablePublisher(connectedConn(t), link, st, slog.New(slog.DiscardHandler))
+	sent := func(what string) {
+		t.Helper()
+		if link.last == nil {
+			t.Fatalf("%s: nothing was sent", what)
+		}
+		at, err := time.Parse(time.RFC3339Nano, link.last.Header.Get(proto.SentAtHeader))
+		if err != nil || time.Since(at).Abs() > time.Minute {
+			t.Errorf("%s: sent at %v (%v), want now", what, at, err)
+		}
+		link.last = nil
+	}
+	if err := p.PublishLatest(t.Context(), bnats.AgentSensor("a", "disks"), []byte("direct")); err != nil {
+		t.Fatal(err)
+	}
+	sent("a snapshot")
+	if err := p.Publish(t.Context(), bnats.AgentActionResult("a"), []byte("direct")); err != nil {
+		t.Fatal(err)
+	}
+	sent("a result")
+	queued(t, st, bnats.AgentSensor("a", "users"), "waited", 3*time.Hour)
+	p.flushOnce(t.Context())
+	sent("a buffered snapshot")
+	queued(t, st, bnats.AgentActionResult("a"), "waited", 3*time.Hour)
+	p.flushOnce(t.Context())
+	sent("a buffered result")
 }

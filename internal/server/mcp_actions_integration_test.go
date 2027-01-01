@@ -46,7 +46,7 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 	f.requester = f.user(auth.PermFleetRead, auth.PermDeployManage, auth.PermPatchesManage)
 	f.approver = f.user(auth.PermFleetRead, auth.PermApprovalsDecide)
 	f.host = idgen.New("mcpa-")
-	f.agent = "agt-" + f.host
+	f.agent = idgen.New("agt-")
 	if err := st.UpsertOnRegister(ctx, f.agent, proto.AgentInfo{Hostname: f.host, OS: "linux"}); err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestMCPApprovedRequestRunsAsTheToken(t *testing.T) {
 	if _, err := f.st.DecideApprovalRequest(f.ctx, req.ID, "approved", f.approver.Username, ""); err != nil {
 		t.Fatal(err)
 	}
-	f.s.runApproved(f.ctx, *req)
+	approveAndRun(t, f.s, *req)
 	done, _ := f.st.GetApprovalRequest(f.ctx, req.ID)
 	if done.State != "failed" || !strings.Contains(done.Outcome, "no longer live") {
 		t.Errorf("a revoked token's request replayed: %s %s", done.State, done.Outcome)

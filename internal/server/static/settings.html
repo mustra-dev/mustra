@@ -562,7 +562,7 @@
           <div class="field">
             <label for="history-retention">Keep run history for (days)</label>
             <input id="history-retention" type="number" min="90" max="3650" placeholder="forever" aria-describedby="history-retention-hint">
-            <p class="u-fs-12 u-c-text-muted" id="history-retention-hint">Questions asked, deployment, patch and playbook runs with their results, Apple MDM commands and network survey runs. Empty keeps them forever.</p>
+            <p class="u-fs-12 u-c-text-muted" id="history-retention-hint">Questions asked, deployment, patch and playbook runs with their results, Apple MDM commands, network survey runs, and decided approval and access requests. Recorded sessions are never deleted. Empty keeps them all forever.</p>
           </div>
           <div class="field">
             <label for="audit-retention">Keep the audit log for (days)</label>
@@ -2626,7 +2626,7 @@ document.getElementById("stream-save").addEventListener("click", () => {
 // --- Record retention ---
 
 const RECORD_LIMITS = [
-  { id: "history-retention", key: "history_retention_days", what: "Questions, finished runs and MDM commands" },
+  { id: "history-retention", key: "history_retention_days", what: "Questions, finished runs, MDM commands and decided requests" },
   { id: "audit-retention", key: "audit_retention_days", what: "Audit entries" },
 ];
 let recordLimits = {};

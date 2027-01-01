@@ -694,6 +694,24 @@ func deliverFile(cfg store.ExportConfig, body []byte) error {
 	return deliverFileAs(cfg, body, "out")
 }
 
+// emptyExportFile writes the export's document with no rows in it. A CSV has
+// no header line either, as its columns are those of the rows.
+func emptyExportFile(cfg store.ExportConfig) error {
+	var body []byte
+	if cfg.Format == "json" {
+		body = []byte("[]")
+	}
+	return deliverFile(cfg, body)
+}
+
+// namesFile reports whether a file target is a file of its own rather than a
+// directory to put one in.
+func namesFile(target string) bool {
+	target = strings.TrimSpace(target)
+	path := filepath.Clean(target)
+	return !strings.HasSuffix(target, "/") && path != "." && path != exportDir() && filepath.Ext(path) != ""
+}
+
 // deliverFileAs writes to a directory or an exact path. The extension only
 // applies to the generated name: a report is an HTML document and calling
 // it .out would make it something nobody double-clicks.
@@ -724,7 +742,7 @@ func deliverFileAs(cfg store.ExportConfig, body []byte, ext string) error {
 	}
 	// A timestamped name unless the operator asked for a fixed one, so
 	// successive runs don't silently overwrite each other's output.
-	named := rel != "." && !strings.HasSuffix(rel, "/") && filepath.Ext(rel) != ""
+	named := namesFile(path)
 	if !named {
 		rel = filepath.Join(rel, fmt.Sprintf("mustra-%s-%s.%s",
 			cfg.Source, time.Now().UTC().Format("20060102T150405Z"), ext))
@@ -1271,6 +1289,14 @@ func (s *Server) executeExport(ctx context.Context, cfg store.ExportConfig) (int
 		// Nothing new is a successful run, not a failure — and sending an
 		// empty payload to a chat webhook every interval is how people
 		// come to hate a tool.
+		// A file that holds the whole state is the exception: left alone it
+		// goes on showing rows that are gone.
+		if cursor == nil && cfg.Destination == "file" && namesFile(cfg.Target) {
+			if err := emptyExportFile(cfg); err != nil {
+				_ = s.store.RecordExportRun(record, cfg.ID, 0, err.Error())
+				return 0, "", err
+			}
+		}
 		_ = s.store.RecordExportRun(record, cfg.ID, 0, "")
 		s.saveExportCursor(record, cfg, cursor)
 		return 0, cursor.String(), nil

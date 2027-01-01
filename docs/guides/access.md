@@ -47,6 +47,8 @@ A report or a Connect export needs its saved question, and the sensors that ques
 2. Choose which operations need approval (for example deployments to servers), and save. The modules a policy can cover are Deploy, Patches, Playbooks, Evidence, Discover and Apple MDM (**mdm**). Direct Connect, quarantine, Enforce and Reveal cannot be held: give the permission for them only to the people who should act alone, and use an action group to keep endpoints out of reach.
 3. A matching operation waits under **Access → Approvals** until someone with **Decide approvals** chooses **Approve** or **Deny**. Nobody can approve their own.
 
+An approved operation runs once, right away. If the server restarts at that moment, the request turns to **failed** and says whether nothing was done or it may have run in part, and a notification tells you. It is never run again by itself: check, and ask for it again.
+
 A policy for Deploy or Patches does not cover the package and patch steps of a playbook. A playbook run is held by a policy for **Playbooks** only, so if those operations need a second person, add a Playbooks policy for the same computer groups. That policy holds the runs somebody starts and those a detection finding starts. Runs started by a schedule, a webhook or a Guide item wait for no policy: give such a playbook an approval step of its own.
 
 ## Time-boxed access to an endpoint (Jump Gate)
@@ -54,5 +56,5 @@ A policy for Deploy or Patches does not cover the package and patch steps of a p
 Jump Gate lets someone open a remote session on an endpoint for a limited time, with a reason and, if you choose, an approval.
 
 1. **Access → Jump Gate → Jump policies → New jump policy**: the endpoints it covers, whether a reason and approval are required, and the longest time allowed.
-2. People request access from the endpoint; requests appear under **Access requests**.
+2. People request access from the endpoint; requests appear under **Access requests**. One nobody answers within seven days expires.
 3. **Sessions** lists recorded sessions; choose **Transcript** to read what was done, or **Revoke** to end access early.

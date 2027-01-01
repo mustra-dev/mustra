@@ -844,6 +844,13 @@ func (s *Server) runApproved(ctx context.Context, req store.ApprovalRequest) {
 		hr.SetPathValue(k, v)
 	}
 	hr = hr.WithContext(withApproval(asRequester, req.ID))
+	// Noted before anything is sent, so a restart from here on cannot be
+	// taken for one that came before it.
+	if may, err := s.store.StartApproved(ctx, req.ID); err != nil || !may {
+		s.logger.Warn("approved operation not run", "request", req.ID, "error", err)
+		_ = s.store.SetApprovalOutcome(ctx, req.ID, "failed", "it was not run: the server could not record that it was starting; ask for it again")
+		return
+	}
 	rec := &captureWriter{header: http.Header{}}
 	h(rec, hr)
 	outcome := safeTruncate(strings.TrimSpace(rec.body.String()), 800)
@@ -857,6 +864,29 @@ func (s *Server) runApproved(ctx context.Context, req store.ApprovalRequest) {
 	}
 	s.logger.Info("approved operation replayed", "request", req.ID, "module", req.Module,
 		"requested_by", req.RequestedBy, "state", state)
+}
+
+// What became of an approved operation the server stopped in the middle of.
+const (
+	approvalNotRun   = "Not run: the server restarted between the approval and the run. Nothing was done. Ask for it again if it is still wanted."
+	approvalMaybeRun = "Cut off: the server restarted while this was starting. It may have run, in whole or in part, and is not run again. Check the endpoints before asking again."
+)
+
+// closeInterruptedApprovals fails the approved operations the last stop of
+// the server cut off and says so, since whoever approved one was told it was
+// approved and has no reason to look again.
+func (s *Server) closeInterruptedApprovals(ctx context.Context) {
+	cut, err := s.store.CloseInterruptedApprovals(ctx, approvalNotRun, approvalMaybeRun)
+	if err != nil {
+		s.logger.Warn("closing the approvals a restart cut off failed", "error", err)
+	}
+	for _, req := range cut {
+		s.logger.Warn("approved operation cut off by a restart", "request", req.ID, "module", req.Module, "outcome", req.Outcome)
+		s.audit(ctx, auditEvent{Action: "approval.interrupted", Actor: "system", Target: req.Summary, Outcome: "failed", Severity: "warning",
+			Detail: map[string]any{"request_id": req.ID, "requested_by": req.RequestedBy, "approved_by": req.DecidedBy, "reason": req.Outcome}})
+		s.notify(ctx, "warning", "Approvals", "Approved, then cut off by a restart: "+req.Summary,
+			req.Outcome+" Asked for by "+req.RequestedBy+", approved by "+req.DecidedBy+".", "/access#approvals")
+	}
 }
 
 // captureWriter collects a replayed handler's response so the outcome can

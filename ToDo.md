@@ -157,6 +157,7 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Profinet DCP on Windows and macOS. It needs a raw Ethernet socket (Npcap, BPF); those endpoints report Profinet as unsupported.
 - [ ] Test against real hardware: no real PLC, BACnet controller, Profinet device or managed switch has been surveyed yet, only simulators (net-snmp, pymodbus, bacpypes3, cpppo, ippeveprinter); the Profinet frame parser is tested only against a frame built from the specification.
 - [ ] Allow surveys in inventory-and-patching mode if operators ask for it; the mode refuses them now, like every command not on its list.
+- [ ] A survey whose time budget ends: keep the device whose SNMP answer was being read (now dropped; half an answer must not look like a change of the device), and do not mark devices it never reached as new in the next run.
 
 ## OS provisioning
 

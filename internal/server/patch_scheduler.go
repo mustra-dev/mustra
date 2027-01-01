@@ -494,25 +494,35 @@ func (s *Server) runDuePatchSchedules(ctx context.Context) {
 // narrowPatchScheduleTargets applies the schedule author's current reach
 // and the patches action group to a firing, returning what may still be
 // patched. held is true when it must not fire now: its author no longer
-// exists or is inactive, and it was disabled with the reason recorded, or
-// the rights could not be read, and it stays due for the next minute.
+// exists, is inactive or may no longer patch, and it was disabled with the
+// reason recorded, or the rights could not be read, and it stays due for the next minute.
 func (s *Server) narrowPatchScheduleTargets(ctx context.Context, sched store.PatchSchedule, agents []store.AgentRecord) (kept []store.AgentRecord, held bool) {
 	pctx, ok, err := s.endpointActionAuthor(ctx, sched.CreatedBy)
 	if err != nil {
 		s.logger.Warn("reading patch schedule author failed; not running", "schedule", sched.Name, "error", err)
 		return nil, true
 	}
+	gone := "no longer exists or is inactive"
+	if ok {
+		perm, err := s.missingPermission(pctx, auth.PermPatchesManage)
+		if err != nil {
+			s.logger.Warn("reading patch schedule author failed; not running", "schedule", sched.Name, "error", err)
+			return nil, true
+		}
+		if ok = perm == ""; !ok {
+			gone = "no longer has the " + perm + " permission"
+		}
+	}
 	if !ok {
-		s.logger.Warn("patch schedule paused: its author no longer exists or is inactive",
-			"schedule", sched.Name, "created_by", sched.CreatedBy)
+		s.logger.Warn("patch schedule paused: its author "+gone, "schedule", sched.Name, "created_by", sched.CreatedBy)
 		if err := s.store.SetPatchScheduleEnabled(ctx, sched.ID, false, nil); err != nil {
 			s.logger.Warn("pausing patch schedule failed", "schedule", sched.Name, "error", err)
 		}
 		s.audit(ctx, auditEvent{Action: "patch_schedule.paused", Actor: "system", Target: sched.Name, Severity: "warning",
 			Detail: map[string]any{"id": sched.ID, "created_by": sched.CreatedBy,
-				"reason": "the schedule's author no longer exists or is inactive; save it again under an active account"}})
+				"reason": "the schedule's author " + gone + "; save it again under an account that may patch"}})
 		s.notify(ctx, "warning", "Patch", "Scheduled patching paused: "+sched.Name,
-			fmt.Sprintf("It runs as %q, who no longer exists or is inactive. Save it again under an active account and turn it on.", sched.CreatedBy), "/patches#deploy")
+			fmt.Sprintf("It runs as %q, who %s. Save it again under an account that may patch and turn it on.", sched.CreatedBy, gone), "/patches#deploy")
 		return nil, true
 	}
 	ids := make([]string, 0, len(agents))

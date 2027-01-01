@@ -113,6 +113,12 @@ func (s *Server) ingestSensorMessage(ctx context.Context, it *ingestItem) error 
 		normalized = s.concludeContainers(normalized)
 	}
 	snap.Data = normalized
+	collected := madeAt(snap.Timestamp, it.sentAt, it.at)
+	if snap.Sensor == proto.SensorPatchStatus {
+		// Compared with the time of the list it describes, so by the same clock.
+		snap.Data = shiftPatchCheck(snap.Data, collected.Sub(snap.Timestamp))
+	}
+	snap.Timestamp = collected
 	if err := s.recordSnapshot(ctx, snap, it.at); err != nil {
 		if !errors.Is(err, errDiscard) {
 			s.logger.Warn("record sensor data failed", "error", err, "agent_id", snap.AgentID, "sensor", snap.Sensor)
@@ -183,12 +189,6 @@ func (s *Server) recordSnapshot(ctx context.Context, snap proto.SensorSnapshot, 
 		snap.Data = s.escrowRecoveryKeys(ctx, snap)
 	}
 	if strings.HasPrefix(string(snap.Sensor), "custom_") {
-		// Nothing is collected after it arrived. Kept as an endpoint's fast
-		// clock dated it, the result would count as current for that much
-		// longer once the sensor stopped.
-		if !streamAt.IsZero() && snap.Timestamp.After(streamAt) {
-			snap.Timestamp = streamAt
-		}
 		return s.store.RecordCustomSensor(ctx, snap, streamAt)
 	}
 	stored, err := s.store.RecordSensorSnapshot(ctx, snap.AgentID, string(snap.Sensor), snap.Timestamp, streamAt, snap.Data)
@@ -245,6 +245,9 @@ func (s *Server) consumeActionResults(ctx context.Context) (jetstream.ConsumeCon
 			return
 		}
 		res.AgentID = id
+		if meta, err := msg.Metadata(); err == nil {
+			res.Timestamp = madeAt(res.Timestamp, sentAt(msg), meta.Timestamp)
+		}
 		if res.DeployEvent != nil {
 			ev := *res.DeployEvent
 			if msg.Subject() != bnats.AgentActionResult(ev.AgentID) {
@@ -432,16 +435,11 @@ func (s *Server) consumeActionResults(ctx context.Context) (jetstream.ConsumeCon
 		// opening, and then the one that mattered is missed too.
 		if status == "degraded" {
 			s.reportPatchHealthFailure(ctx, res.AgentID, "", res.RunID, status, res.Detail)
-		} else if status != "succeeded" && status != "pending_restart" && status != proto.PromptExpired {
-			severity := "warning"
-			title := "Patch run failed on an endpoint"
-			if status == "timed_out" {
-				title = "Patch run timed out on an endpoint"
-			}
+		} else if source, title, link := failedActionNotice(res.Kind, status); title != "" {
 			// The notification body is a Postgres text column too, and a
 			// patch transcript cut at 300 bytes lands mid-character often.
 			detail := safeTruncate(strings.TrimSpace(res.Detail), 300)
-			s.notify(ctx, severity, "Patch", title, detail, "/patches#deployments")
+			s.notify(ctx, "warning", source, title, detail, link)
 		}
 		// A Mac's patch job leaves macOS itself to the MDM, which can
 		// install it without a user's password; started once the agent's
@@ -453,6 +451,26 @@ func (s *Server) consumeActionResults(ctx context.Context) (jetstream.ConsumeCon
 			"action_id", res.ActionID, "kind", res.Kind, "status", status)
 		msg.Ack()
 	})
+}
+
+// failedActionNotice is how an action that ended badly is announced, or an
+// empty title when it is not. Playbooks start on the source and title, so one
+// that waits for failed patch runs must not see anything else.
+func failedActionNotice(kind, status string) (source, title, link string) {
+	switch status {
+	case "succeeded", "pending_restart", proto.PromptExpired:
+		return "", "", ""
+	}
+	switch kind {
+	case "catalog_install": // whoever asked for it reads the result in Self Service
+		return "", "", ""
+	case "evidence":
+		return "Evidence", "Evidence collection failed on an endpoint", "/hunt#evidence"
+	}
+	if status == "timed_out" {
+		return "Patch", "Patch run timed out on an endpoint", "/patches#deployments"
+	}
+	return "Patch", "Patch run failed on an endpoint", "/patches#deployments"
 }
 
 // recordPatchObservations notes when the fleet first saw each pending

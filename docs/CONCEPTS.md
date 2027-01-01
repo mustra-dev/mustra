@@ -32,7 +32,7 @@ where it came from:
 | Platform | How the patches sensor actually reads it |
 |---|---|
 | Windows | The Windows Update Agent COM API directly (`Microsoft.Update.Session`), *not* the PSWindowsUpdate module — which isn't installed by default, so this works on a stock box |
-| Linux | `apt-get update` then a simulated upgrade, `dnf check-update`, `zypper` on openSUSE and SLES, `apk`, or `pacman -Qu` on Arch |
+| Linux | `apt list --upgradable` from the package index as it is (the agent does not run `apt-get update` for this), `dnf check-update`, `zypper` on openSUSE and SLES, `apk`, or `pacman -Qu` on Arch |
 | macOS | `softwareupdate -l` |
 
 Two sensor properties are worth knowing:
@@ -1024,7 +1024,8 @@ A **grant** is one person's time-boxed permission to reach one endpoint.
 Asking records the reason, raises a console notification and posts to
 Discord or Slack when a webhook is configured. Approving starts the clock
 at the moment of the decision rather than of the request: a window that
-began while nobody was looking is not just-in-time. An approver may
+began while nobody was looking is not just-in-time. A request nobody
+answers in seven days expires. An approver may
 shorten a window but never extend it past its policy, cannot approve their
 own request, and can revoke one — which closes any session using it
 immediately rather than waiting for a clock it has just been taken off. A

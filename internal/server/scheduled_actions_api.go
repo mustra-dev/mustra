@@ -102,10 +102,15 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 	if pkg.Kind == store.KindAction && pkg.DeployRevision != "" {
 		body.Operation = "run"
 	}
+	// Only what is left out has a default: a mistyped one would do something
+	// else than was asked, every night.
 	switch body.Operation {
+	case "":
+		body.Operation = "install"
 	case "install", "update", "remove", "run":
 	default:
-		body.Operation = "install"
+		http.Error(w, fmt.Sprintf(`unknown operation %q: use "install", "update", "remove" or "run"`, body.Operation), http.StatusBadRequest)
+		return
 	}
 	if pkg.DeployRevision != "" {
 		revisionID := body.RevisionID
@@ -128,9 +133,12 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 
 	}
 	switch body.Kind {
+	case "":
+		body.Kind = "daily"
 	case "once", "daily", "weekly":
 	default:
-		body.Kind = "daily"
+		http.Error(w, fmt.Sprintf(`unknown kind %q: use "once", "daily" or "weekly"`, body.Kind), http.StatusBadRequest)
+		return
 	}
 	if body.TimeOfDay == "" {
 		body.TimeOfDay = "03:00"
@@ -345,14 +353,13 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 	} else if !allowed {
 		return "", 0, scheduleError("The package is no longer in a content set the schedule's author holds")
 	}
-	if plan != nil {
-		// The first ring would find this too, but only once the run and a
-		// halted rollout are on record.
-		if perm, perr := s.missingDeployPermission(pctx, act.OverrideWindows); perr != nil {
-			return "", 0, perr
-		} else if perm != "" {
-			return "", 0, scheduleError("The schedule's author no longer has the " + perm + " permission")
+	if perm, perr := s.missingDeployPermission(pctx, act.OverrideWindows); perr != nil {
+		return "", 0, perr
+	} else if perm != "" {
+		if auth.CurrentUser(ctx) != nil {
+			return "", 0, scheduleError("Running this schedule needs the " + perm + " permission")
 		}
+		return "", 0, scheduleError("The schedule's author no longer has the " + perm + " permission")
 	}
 	ids := make([]string, 0, len(targets))
 	for _, t := range targets {

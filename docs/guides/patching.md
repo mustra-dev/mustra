@@ -131,4 +131,5 @@ The endpoint runs its probes before a patch job, after it, and again after the r
 ## If something goes wrong
 
 - **A Windows endpoint shows no patches at all:** the first Windows Update search can take up to ten minutes; check again later. If it stays empty, look under **Client Health**.
+- **Debian or Ubuntu shows no updates, or old ones:** the check reads the package index that is on the endpoint and does not refresh it. Ubuntu's daily apt timer does; a minimal Debian often has it switched off. Turn it on with `APT::Periodic::Update-Package-Lists "1";` in a file under `/etc/apt/apt.conf.d`. A patch job refreshes the index before it installs.
 - **Linux shows updates that will not install:** the repository may require a newer package manager key; run `apt-get update` on the endpoint through Direct Connect to see the error.

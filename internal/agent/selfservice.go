@@ -355,7 +355,7 @@ func (a *Agent) handleSelfServiceInstall(w http.ResponseWriter, r *http.Request)
 	pending, err := a.store.deployStates()
 	if err != nil || len(pending) > 0 {
 		detail := "A software deployment is already pending; try again after it completes"
-		a.askServer(r.Context(), proto.SelfServiceRequest{Action: "install_result", RunID: auth.RunID, OK: false, Detail: detail})
+		a.reportSelfServiceInstall(context.WithoutCancel(r.Context()), auth, false, detail)
 		writeLocalJSON(w, map[string]any{"ok": false, "error": detail})
 		return
 	}
@@ -364,14 +364,23 @@ func (a *Agent) handleSelfServiceInstall(w http.ResponseWriter, r *http.Request)
 	// It runs to its end when the window is closed: a package manager
 	// killed half way leaves a broken package behind.
 	out, err := runSoftwareCommand(context.WithoutCancel(r.Context()), auth.Package, 0)
-	result := proto.SelfServiceRequest{
-		Action: "install_result", RunID: auth.RunID, OK: err == nil, Detail: out,
-	}
+	detail := out
 	if err != nil {
-		result.Detail = err.Error() + "\n" + out
+		detail = err.Error() + "\n" + out
 	}
-	a.askServer(context.WithoutCancel(r.Context()), result)
+	a.reportSelfServiceInstall(context.WithoutCancel(r.Context()), auth, err == nil, detail)
 
 	writeLocalJSON(w, map[string]any{"ok": err == nil, "output": out,
 		"error": errString(err), "command": auth.Package})
+}
+
+// reportSelfServiceInstall tells the server how an install went. Asked
+// directly, so that the window shows the result at once; when there is no
+// answer, as after an install that took the network down, the result waits in
+// the outbox. An older server names no action, and then it is lost.
+func (a *Agent) reportSelfServiceInstall(ctx context.Context, auth proto.SelfServiceReply, ok bool, detail string) {
+	if a.askServer(ctx, proto.SelfServiceRequest{Action: "install_result", RunID: auth.RunID, OK: ok, Detail: detail}).OK {
+		return
+	}
+	a.reportActionResult(ctx, proto.AgentActionResult{RunID: auth.RunID, ActionID: auth.ActionID, Kind: "catalog_install", OK: ok, Detail: detail})
 }

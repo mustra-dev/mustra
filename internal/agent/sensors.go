@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -98,14 +99,33 @@ func collectServices(ctx context.Context) ([]proto.ServiceInfo, error) {
 	}
 }
 
+// errSensorUnsupported marks what this endpoint can never collect, as opposed
+// to a collection that went wrong.
+var errSensorUnsupported = errors.New("not supported here")
+
+// Containers, and distributions on runit, s6 or dinit. Not an empty list: that
+// would say that a service somebody asks about is not installed.
+var errServicesUnsupported = fmt.Errorf("services are %w: this system was started by neither systemd nor OpenRC", errSensorUnsupported)
+
 func collectServicesLinux(ctx context.Context) ([]proto.ServiceInfo, error) {
-	if _, err := exec.LookPath("systemctl"); err != nil {
-		if _, rcErr := exec.LookPath("rc-status"); rcErr == nil {
-			return collectServicesOpenRC(ctx)
+	_, err := exec.LookPath("systemctl")
+	if err != nil {
+		if _, err := exec.LookPath("rc-status"); err != nil {
+			return nil, errServicesUnsupported
 		}
+		services, err := collectServicesOpenRC(ctx)
+		if err == nil && len(services) == 0 {
+			// Installed, but it is not what started this system.
+			return nil, errServicesUnsupported
+		}
+		return services, err
 	}
 	out, err := exec.CommandContext(ctx, "systemctl", "list-units", "--type=service", "--all", "--no-legend", "--no-pager", "--plain").Output()
 	if err != nil {
+		// A container has systemctl when a package brought it along.
+		if !hasSystemd() {
+			return nil, errServicesUnsupported
+		}
 		return nil, fmt.Errorf("systemctl list-units: %w", err)
 	}
 	var services []proto.ServiceInfo

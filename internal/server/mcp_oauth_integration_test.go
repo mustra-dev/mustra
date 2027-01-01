@@ -928,7 +928,7 @@ func TestMCPOAuthRequestIsFiledForThePerson(t *testing.T) {
 	if _, err := f.st.RevokeMCPOAuthGrant(f.ctx, req.TokenID); err != nil {
 		t.Fatal(err)
 	}
-	f.s.runApproved(f.ctx, *req)
+	approveAndRun(t, f.s, *req)
 	if after, _ := f.st.GetApprovalRequest(f.ctx, req.ID); after == nil || !strings.Contains(after.Outcome+after.State, "failed") {
 		t.Errorf("a revoked client's request: %+v", after)
 	}

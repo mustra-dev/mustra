@@ -31,7 +31,7 @@ func TestFileExportsStayInExportDir(t *testing.T) {
 	if err := deliverFileAs(store.ExportConfig{Target: "link/x.csv", Source: "agents"}, []byte("x"), "csv"); err == nil {
 		t.Error("a write through a symlink out of the export directory was accepted")
 	}
-	for _, target := range []string{"reports/", "fixed.csv", filepath.Join(dir, "abs") + "/", dir} {
+	for _, target := range []string{"reports/", "fixed.csv", ".", "reports/..", filepath.Join(dir, "abs") + "/", dir} {
 		if err := deliverFileAs(store.ExportConfig{Target: target, Source: "agents"}, []byte("x"), "csv"); err != nil {
 			t.Errorf("target %q refused: %v", target, err)
 		}

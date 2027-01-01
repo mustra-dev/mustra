@@ -59,6 +59,7 @@
             <tbody id="ap-body"><tr><td class="empty" colspan="8">loading…</td></tr></tbody>
           </table>
         </div>
+        <p class="hint u-m-8-0-0" id="ap-more" role="status" hidden></p>
       </div>
       <div class="panel">
         <div class="panel-header"><h2>Your scope</h2><span class="scan-status" id="scope-status"></span></div>
@@ -128,6 +129,7 @@
           clock at the moment of the decision rather than of the request — a window that began while nobody was looking is
           not just-in-time. An approver may shorten a window but never extend it past its policy. Revoking ends any session
           using it immediately, rather than waiting for a clock it has just been taken off. You cannot approve your own.
+          A request nobody answers within seven days expires.
         </p>
         <div class="table-scroll">
           <table>
@@ -135,6 +137,7 @@
             <tbody id="jg-body"><tr><td class="empty" colspan="8">loading…</td></tr></tbody>
           </table>
         </div>
+        <p class="hint u-m-8-0-0" id="jg-more" role="status" hidden></p>
       </div>
       <div class="panel">
         <div class="panel-header"><h2>Jump policies</h2><span class="scan-status" id="jp-status"></span></div>
@@ -382,6 +385,13 @@ const groupNames = ids => ids.map(id => isGoneGroup(id)
   ? `<span class="hint" title="${escapeHtml(id)}">deleted group</span>` : escapeHtml(gName(id))).join(", ");
 const goneGroups = ids => (ids || []).filter(isGoneGroup);
 
+// A list holds the newest requests only. Say so when there are more.
+function showMore(id, shown, total) {
+  const el = document.getElementById(id);
+  el.hidden = !(total > shown);
+  el.textContent = el.hidden ? "" : `Showing the newest ${shown.toLocaleString()} of ${total.toLocaleString()}.`;
+}
+
 // ---- approvals ----------------------------------------------------------
 async function loadApprovals() {
   const state = document.getElementById("ap-filter").value;
@@ -394,6 +404,7 @@ async function loadApprovals() {
     { label: "You may decide", value: canDecide ? "yes" : "no", cls: canDecide ? "ok" : "" },
     { label: "Shown", value: requests.length },
   ].map(t => `<div class="stat-tile"><div class="stat-tile-label">${escapeHtml(t.label)}</div><div class="stat-tile-value ${escapeHtml(t.cls || "")}">${escapeHtml(String(t.value))}</div></div>`).join("");
+  showMore("ap-more", requests.length, d.total || 0);
   const body = document.getElementById("ap-body");
   if (!requests.length) { body.innerHTML = `<tr><td class="empty" colspan="8">nothing ${escapeHtml(state || "recorded")}</td></tr>`; return; }
   body.innerHTML = requests.map(a => {
@@ -639,6 +650,7 @@ async function loadJump() {
     { label: "Access open now", value: active, cls: active ? "off" : "ok" },
     { label: "You may approve", value: canApprove ? "yes" : "no", cls: canApprove ? "ok" : "" },
   ].map(t => `<div class="stat-tile"><div class="stat-tile-label">${escapeHtml(t.label)}</div><div class="stat-tile-value ${escapeHtml(t.cls || "")}">${escapeHtml(String(t.value))}</div></div>`).join("");
+  showMore("jg-more", grants.length, d.total || 0);
   const body = document.getElementById("jg-body");
   if (!grants.length) { body.innerHTML = `<tr><td class="empty" colspan="8">nothing ${escapeHtml(state || "recorded")}</td></tr>`; return; }
   body.innerHTML = grants.map(g => {

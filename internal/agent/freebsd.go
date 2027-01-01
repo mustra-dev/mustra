@@ -78,9 +78,8 @@ func collectAppsFreeBSD(ctx context.Context) ([]proto.InstalledApp, error) {
 }
 
 // collectPatchesFreeBSD lists packages with a newer version in the remote
-// catalogue. pkg refreshes the catalogue first when it is out of date, the
-// way the agent refreshes apt's lists. Base system updates (freebsd-update)
-// are not packages and are not read.
+// catalogue, which pkg refreshes first when it is out of date. Base system
+// updates (freebsd-update) are not packages and are not read.
 func collectPatchesFreeBSD(ctx context.Context) ([]proto.PatchInfo, error) {
 	if _, _, updatesFrom := freebsdAppliance(); strings.HasPrefix(updatesFrom, "TrueNAS") {
 		// TrueNAS disables pkg's repositories; its updates are whole images.

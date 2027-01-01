@@ -73,8 +73,9 @@ type settingsView struct {
 	StreamMessages       uint64 `json:"stream_messages"`
 	StreamBytes          uint64 `json:"stream_bytes"`
 
-	// Days finished runs, questions, MDM commands and survey runs are kept,
-	// and days audit entries are. 0 keeps them for ever.
+	// Days finished runs, questions, MDM commands, survey runs and decided
+	// approval and access requests are kept, and days audit entries are. 0
+	// keeps them for ever.
 	HistoryRetentionDays int `json:"history_retention_days"`
 	AuditRetentionDays   int `json:"audit_retention_days"`
 

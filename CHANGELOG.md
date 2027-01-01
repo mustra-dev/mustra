@@ -4,6 +4,56 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.57.0 — 2027-01-01
+
+Server 1.57.0 and agents 1.47.0. Update the server first; older agents keep working. One column is added to an
+existing table at the first start; no manual step.
+
+What behaves differently afterwards:
+- **Group rules and saved queries compare reported numbers as numbers:** 95.0 equals 95. "In", "not in" and the text
+  operators now work on counts, the number of CPUs and memory; a rule made through the API with one of them matched nothing
+  and can match endpoints now. Version numbers are text as before: 1.1 is not 1.10.
+- **Decided approval and access requests are deleted with the run history,** after 400 days unless you set another number
+  under Administration → Record Retention. Recorded sessions and their transcripts are never deleted.
+- **An endpoint access request that nobody answers within seven days expires.**
+- **The API refuses a software schedule with an unknown operation or frequency.** An `uninstall` was saved as a daily
+  install; the operation is called `remove`.
+- **Evidence that could not be collected is announced as that,** with the source "Evidence". It came as "Patch run failed",
+  which could also start playbooks that wait for failed patch runs. If a playbook of yours relied on that, give it the new
+  source.
+- **Linux without systemd or OpenRC (most containers, runit, s6, dinit): services are "not supported here".** Every
+  collection failed there. Needs agent 1.47.0.
+
+### Security
+- **Work that runs later stops when the person it runs as loses the permission for it:** patch schedules and rollouts,
+  scheduled deployments, unattended playbooks, Reveal rules and network surveys. It went on as long as the account was
+  active, and without any role left it was not limited to computer groups either. The reason is shown; somebody with the
+  permission can save it again and take it over. **Check after the update that your schedules still run** if the people who
+  made them have changed roles.
+- **An approval given through an API token runs the operation with the rights of whoever asked for it,** and not with those
+  of the token.
+- Running a schedule by hand that overrides maintenance windows needs the permission to override them.
+
+### Fixed
+- **An approved operation that a restart of the server cut off is marked as failed,** and a notification says whether nothing
+  was done or it may have run in part. It stayed "approved" for ever. It is never run again by itself.
+- **The lists of approvals and access requests say when they are shortened,** and show up to 1,000 waiting requests. They
+  stopped at 200 without a word.
+- **An export to a file with a fixed name empties the file when nothing is left to list.** It went on showing what was gone.
+- **A ring of a patch rollout is no longer started twice** when the server could not save that it had started.
+- **Apple MDM: a command that the server can no longer decrypt fails with the reason,** and the ones behind it go out. It
+  held them up.
+- **An Apple MDM enrollment link is used up only by the profile it hands out.** A link preview in a chat, or an error on the
+  server, could spend it.
+- **Discover no longer shows a "last seen" in the future** when the endpoint that found the device has a clock that is ahead.
+- **Network surveys no longer take a host named "backups" for a UPS,** "jonas-pc" for a NAS or "casa" for a firewall.
+- The sensor catalog and the guides say how the update check on Debian and Ubuntu works: it reads the package index as it
+  is and does not refresh it. They also say how to have it refreshed.
+
+These need agent 1.47.0:
+- **Results from an endpoint whose clock is wrong are dated correctly.** A custom sensor that just ran was shown as stale.
+- **The result of a Self Service install is no longer lost** when the connection drops during the install.
+
 ## 1.56.0 — 2027-01-01
 
 Server 1.56.0 and agents 1.46.0. Update the server first; older agents keep working. Three columns are added to existing

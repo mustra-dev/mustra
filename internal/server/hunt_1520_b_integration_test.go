@@ -19,6 +19,7 @@ import (
 	"github.com/mustra-dev/mustra/internal/groups"
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -33,6 +34,10 @@ func TestScheduledSurveyCatchesUpWithEndpointsThatWereOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.DeleteUser(context.Background(), who.ID) })
+	s.auth = auth.New(ctx, st, nil, false, slog.Default())
+	if _, err := st.SetUserAdmin(ctx, who.ID, true); err != nil {
+		t.Fatal(err)
+	}
 	pool, err := pgxpool.New(ctx, os.Getenv("MUSTRA_TEST_DEPLOY_DSN"))
 	if err != nil {
 		t.Fatal(err)

@@ -2193,6 +2193,10 @@ CREATE INDEX IF NOT EXISTS idx_approval_requests_state ON approval_requests (sta
 -- with that token's permissions, and only while it is still live.
 ALTER TABLE approval_requests ADD COLUMN IF NOT EXISTS requester_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE approval_requests ADD COLUMN IF NOT EXISTS token_id TEXT NOT NULL DEFAULT '';
+-- How far an approved request got: 'waiting' from the approval until it is
+-- run, 'started' until its outcome is recorded, '' otherwise. A restart in
+-- between lost the operation, and the row went on saying approved.
+ALTER TABLE approval_requests ADD COLUMN IF NOT EXISTS run_state TEXT NOT NULL DEFAULT '';
 
 -- Jump Gate on Direct Connect (0.61.0): just-in-time, just-enough endpoint
 -- access.

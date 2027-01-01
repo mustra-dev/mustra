@@ -134,3 +134,31 @@ func TestSelfServiceInstallWaitsForTheWindow(t *testing.T) {
 		t.Errorf("the window is told %s (%v)", w.Body, err)
 	}
 }
+
+// An install can take the network down, a VPN client or a driver for one. Its
+// result then waits in the outbox: nothing else ever closes the action.
+func TestSelfServiceInstallResultSurvivesALostConnection(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the package command is a shell command")
+	}
+	var nc *nats.Conn
+	nc = selfServiceServer(t, func(req proto.SelfServiceRequest) proto.SelfServiceReply {
+		time.AfterFunc(300*time.Millisecond, nc.Close) // while the command runs
+		return proto.SelfServiceReply{OK: true, RunID: "run-1", ActionID: "act-1", Package: "sleep 1; echo installed"}
+	})
+	a := &Agent{nc: nc, agentID: "agt-1", store: openTestStore(t), logger: slog.New(slog.DiscardHandler)}
+	a.pub = newDurablePublisher(nc, nil, a.store, a.logger)
+	a.handleSelfServiceInstall(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/install", strings.NewReader(`{"item_id":"sw-1"}`)))
+
+	batch, err := a.store.PeekBatch(10)
+	if err != nil || len(batch) != 1 {
+		t.Fatalf("%d results wait to be sent, want 1 (%v)", len(batch), err)
+	}
+	var res proto.AgentActionResult
+	if err := json.Unmarshal(batch[0].Msg.Payload, &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.RunID != "run-1" || res.ActionID != "act-1" || res.Kind != "catalog_install" || !res.OK || !strings.Contains(res.Detail, "installed") {
+		t.Errorf("the buffered result: %+v", res)
+	}
+}
