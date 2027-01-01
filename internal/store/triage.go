@@ -426,7 +426,7 @@ const triageFixSelect = `SELECT f.id, f.item_id, f.kind, f.ref_id, f.name, f.req
 		WHEN 'patches' THEN (SELECT a.status FROM agent_actions a WHERE a.run_id = f.run_id AND a.agent_id = f.agent_id AND f.run_id <> ''
 		                     ORDER BY a.started_at DESC LIMIT 1)
 		WHEN 'enforce' THEN (CASE WHEN f.state IN ('succeeded','failed') THEN f.state END)
-	END, CASE WHEN f.approval_id <> '' THEN (SELECT 'approval_' || ar.state FROM approval_requests ar WHERE ar.id = f.approval_id) END, '')
+	END, CASE WHEN f.approval_id <> '' AND f.state <> 'skipped' THEN (SELECT 'approval_' || ar.state FROM approval_requests ar WHERE ar.id = f.approval_id) END, '')
 FROM triage_fixes f`
 
 func scanTriageFix(row pgx.Row) (TriageFix, error) {

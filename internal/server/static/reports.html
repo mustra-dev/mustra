@@ -155,6 +155,7 @@
     <div class="module-section" id="section-renderings" hidden>
       <div class="panel" id="view-panel" hidden>
         <div class="panel-header"><h2 id="view-title">Rendering</h2><span class="scan-status" id="view-meta"></span></div>
+        <p class="u-c-off" id="view-error" role="alert" hidden></p>
         <div class="panel-actions u-mb-12">
           <button class="tiny" id="view-back">Back to all renderings</button>
           <a class="tiny u-td-none u-d-iblock" id="view-download" href="#">Download as HTML</a>
@@ -361,7 +362,12 @@ async function showRun(id) {
   document.getElementById("runs-panel").hidden = true;
   document.getElementById("view-title").textContent = run.name;
   document.getElementById("view-meta").textContent =
-    `${run.section_count} sections · ${run.row_count} rows · generated ${fmtAgo(run.generated_at)}`;
+    `${run.section_count} sections · ${run.row_count} rows · generated ${fmtAgo(run.generated_at)}${run.delivered ? " · sent" : ""}`;
+  // A report that was not sent still renders, and the list with its error is
+  // hidden behind this view.
+  const failed = document.getElementById("view-error");
+  failed.hidden = !run.error;
+  failed.textContent = (run.error || "").replace(/^ *· */, "");
   document.getElementById("view-download").href = `/api/reports/runs/${encodeURIComponent(id)}?download=1`;
   // The document is mustra's own rendering, already escaped where it was
   // built — the console only has to scope it so it cannot restyle the page.

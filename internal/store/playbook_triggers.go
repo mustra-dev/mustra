@@ -363,7 +363,7 @@ func (s *Store) DecidePlaybookPause(ctx context.Context, runID string, step int,
 	const q = `
 UPDATE playbook_run_pauses
 SET state = $3, decided_by = $4, note = $5, decided_at = now()
-WHERE run_id = $1 AND step_index = $2 AND state = 'pending'`
+WHERE run_id = $1 AND step_index = $2 AND state = 'pending' AND (expires_at IS NULL OR expires_at > now())`
 	tag, err := s.pool.Exec(ctx, q, runID, step, state, who, note)
 	if err != nil {
 		return false, fmt.Errorf("decide playbook pause: %w", err)

@@ -490,7 +490,7 @@ func (s *Server) handleDecidePlaybookPause(w http.ResponseWriter, r *http.Reques
 	}
 	if !decided {
 		release()
-		http.Error(w, "that run has already been decided", http.StatusConflict)
+		http.Error(w, "that run has already been decided, or nobody decided it in time", http.StatusConflict)
 		return
 	}
 	s.audit(r.Context(), auditEvent{

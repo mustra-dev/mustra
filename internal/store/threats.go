@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -236,7 +237,16 @@ func (s *Store) SaveThreatBrief(ctx context.Context, b ThreatBrief) (*ThreatBrie
 	if b.CVEs == nil {
 		b.CVEs = []string{}
 	}
-	out, err := scanThreatBrief(s.pool.QueryRow(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("save threat brief: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	before, err := activeBriefCVEs(ctx, tx, b.ID)
+	if err != nil {
+		return nil, err
+	}
+	out, err := scanThreatBrief(tx.QueryRow(ctx, `
 INSERT INTO threat_briefs (id, title, cves, summary, mitigation, refs, rule, questions, archived, created_by)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, cves = EXCLUDED.cves, summary = EXCLUDED.summary,
@@ -247,15 +257,105 @@ RETURNING `+threatBriefColumns,
 	if err != nil {
 		return nil, fmt.Errorf("save threat brief: %w", err)
 	}
-	return out, nil
+	after := out.CVEs
+	if out.Archived {
+		after = nil
+	}
+	if err := moveThreatState(ctx, tx, b.ID, before, after); err != nil {
+		return nil, err
+	}
+	return out, tx.Commit(ctx)
 }
 
 func (s *Store) DeleteThreatBrief(ctx context.Context, id string) error {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM threat_briefs WHERE id = $1`, id); err != nil {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("delete threat brief: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	before, err := activeBriefCVEs(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM threat_briefs WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("delete threat brief: %w", err)
+	}
+	if err := moveThreatState(ctx, tx, id, before, nil); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("delete threat brief: %w", err)
 	}
 	_, _ = s.pool.Exec(ctx, `DELETE FROM threat_counts WHERE brief_key = $1`, id)
 	_, _ = s.pool.Exec(ctx, `DELETE FROM threat_alerts WHERE brief_key = $1`, id)
+	return nil
+}
+
+// activeBriefCVEs are the CVEs a written briefing covers now: none when it
+// is archived or not there yet.
+func activeBriefCVEs(ctx context.Context, tx pgx.Tx, id string) ([]string, error) {
+	var cves []string
+	err := tx.QueryRow(ctx, `SELECT cves FROM threat_briefs WHERE id = $1 AND NOT archived FOR UPDATE`, id).Scan(&cves)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("read threat brief: %w", err)
+	}
+	return cves, nil
+}
+
+// moveThreatState takes what is known about a CVE's endpoints along when a
+// written briefing starts or stops standing in for CISA's entry for it (key
+// kev-<CVE>): since when they are vulnerable and what has been notified.
+// Attempts at patching start over, because the packages may be others.
+// Rows that turn out not to apply go at the next hourly pass.
+func moveThreatState(ctx context.Context, tx pgx.Tx, id string, before, after []string) error {
+	var taken, given []string
+	for _, c := range after {
+		if !slices.Contains(before, c) {
+			taken = append(taken, "kev-"+c)
+		}
+	}
+	for _, c := range before {
+		if !slices.Contains(after, c) {
+			given = append(given, c)
+		}
+	}
+	if len(taken) > 0 {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO threat_exposures (brief_key, agent_id, first_seen, overdue_notified)
+SELECT $1, agent_id, min(first_seen), bool_or(overdue_notified) FROM threat_exposures WHERE brief_key = ANY($2) GROUP BY agent_id
+ON CONFLICT (brief_key, agent_id) DO NOTHING`, id, taken); err != nil {
+			return fmt.Errorf("take over threat exposures: %w", err)
+		}
+		// Only when all of it has been notified: a CVE nobody has heard of
+		// yet is worth a second notification about the others.
+		if _, err := tx.Exec(ctx, `
+INSERT INTO threat_alerts (brief_key, endpoints)
+SELECT $1, max(endpoints) FROM threat_alerts WHERE brief_key = ANY($2) HAVING count(*) = $3
+ON CONFLICT (brief_key) DO NOTHING`, id, taken, len(after)); err != nil {
+			return fmt.Errorf("take over threat alerts: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM threat_alerts WHERE brief_key = ANY($1)`, taken); err != nil {
+			return fmt.Errorf("take over threat alerts: %w", err)
+		}
+	}
+	if len(given) > 0 {
+		// Only for CISA's entries, and not while another briefing covers it.
+		const entries = ` FROM kev_entries k WHERE k.cve = ANY($2)
+  AND NOT EXISTS (SELECT 1 FROM threat_briefs b WHERE b.id <> $1 AND NOT b.archived AND k.cve = ANY(b.cves))`
+		if _, err := tx.Exec(ctx, `
+INSERT INTO threat_exposures (brief_key, agent_id, first_seen, overdue_notified)
+SELECT 'kev-' || g.cve, e.agent_id, e.first_seen, e.overdue_notified AND coalesce(g.due_date < now() - interval '1 day', false)
+FROM threat_exposures e, (SELECT k.cve, k.due_date`+entries+`) g WHERE e.brief_key = $1
+ON CONFLICT (brief_key, agent_id) DO NOTHING`, id, given); err != nil {
+			return fmt.Errorf("hand back threat exposures: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+INSERT INTO threat_alerts (brief_key, endpoints)
+SELECT 'kev-' || g.cve, a.endpoints FROM threat_alerts a, (SELECT k.cve`+entries+`) g WHERE a.brief_key = $1
+ON CONFLICT (brief_key) DO NOTHING`, id, given); err != nil {
+			return fmt.Errorf("hand back threat alerts: %w", err)
+		}
+	}
 	return nil
 }
 
