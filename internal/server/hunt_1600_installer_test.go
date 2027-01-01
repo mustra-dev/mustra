@@ -2,11 +2,13 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func renderInstallPs1(t *testing.T) string {
@@ -267,5 +269,82 @@ func TestInstallShWritesTheUninstallerBeforeTheService(t *testing.T) {
 	}
 	if supervised := strings.Index(script, `if [ "${MUSTRA_NO_SERVICE:-}" = 1 ]; then`); supervised < 0 || supervised > uninstaller {
 		t.Error("the Home Assistant add-on would get an uninstaller that does not fit it")
+	}
+}
+
+// On Home Assistant OS an endpoint whose credential was revoked did not come
+// back with a new install command: the add-on left the new token out because it
+// had a credential, and the installer said that all was well.
+func TestAddonEnrollsAgainWithANewToken(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	for _, tool := range []string{"jq", "sha256sum"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " not available")
+		}
+	}
+	raw, err := os.ReadFile("haosaddon/run.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	script := strings.NewReplacer("/data/", root+"/data/", "/opt/mustra-agent", root+"/opt", "/var/lib/mustra-agent", root+"/state",
+		"/addon-build-id 2", root+"/build 2", "/tmp/install.sh", root+"/install.sh").Replace(string(raw))
+	fakes := writeFakes(t, map[string]string{
+		// The server hands out the installer without a token, or with a good one.
+		"curl": `#!/bin/sh
+for a; do case "$a" in "Authorization: Bearer "*) echo "token ${a##* }" >> "$ROOT/log"; [ "${a##* }" = "$GOOD" ] || { printf 401; exit 22; } ;; esac; [ "$prev" = -o ] && out=$a; prev=$a; done
+echo 'echo installed >> "$ROOT/log"' > "$out"; printf 200
+`,
+		// The add-on is stopped once it has started the agent and would wait.
+		"sleep": "#!/bin/sh\nkill -TERM $PPID\n",
+	})
+	write := func(name, body string) {
+		t.Helper()
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("opt/mustra-agent", "#!/bin/sh\necho agent >> \"$ROOT/log\"\n")
+	write("opt/service.env", "")
+	start := func(build, token, good string) string {
+		t.Helper()
+		write("build", build)
+		write("data/options.json", `{"server_url":"https://c.example.com","enroll_token":"`+token+`"}`)
+		_ = os.Remove(filepath.Join(root, "log"))
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, bash, "-c", script)
+		cmd.Env = append(os.Environ(), "PATH="+fakes+":"+os.Getenv("PATH"), "ROOT="+root, "GOOD="+good)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		log, _ := os.ReadFile(filepath.Join(root, "log"))
+		return strings.Join(strings.Fields(string(log)), " ")
+	}
+	steps := []struct{ what, build, token, good, want string }{
+		{"first install", "1", "mte_a", "mte_a", "token mte_a installed agent"},
+		{"a restart", "1", "mte_a", "", "agent"},
+		{"an update", "2", "mte_a", "", "installed agent"},
+		{"a new token", "3", "mte_b", "mte_b", "token mte_b installed agent"},
+		{"a token that is no good", "4", "mte_c", "", "token mte_c installed agent"},
+		{"and the update after it", "5", "mte_c", "", "installed agent"},
+	}
+	for i, s := range steps {
+		if got := start(s.build, s.token, s.good); got != s.want {
+			t.Errorf("%s: %q, want %q", s.what, got, s.want)
+		}
+		if i == 0 {
+			write("state/agent-credential.json", "{}")
+		}
+	}
+	if seen, _ := os.ReadFile(filepath.Join(root, "data/enroll-token-sent")); strings.Contains(string(seen), "mte_") {
+		t.Error("the token itself was kept")
 	}
 }

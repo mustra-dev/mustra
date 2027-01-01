@@ -2,6 +2,8 @@ package server
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -280,7 +282,12 @@ func TestAddonSendsTheTokenForAnApprovedInstaller(t *testing.T) {
 			}
 		}
 		part := strings.ReplaceAll(script[start:end], "/var/lib/mustra-agent/agent-credential.json", cred)
-		out, err := exec.Command(bash, "-c", "token=mte_x no_remote_code="+tc.mode+"\n"+part+"\necho ${#auth[@]}").CombinedOutput()
+		marker := filepath.Join(t.TempDir(), "sent")
+		sum := sha256.Sum256([]byte("mte_x"))
+		if err := os.WriteFile(marker, []byte(hex.EncodeToString(sum[:])+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command(bash, "-c", "token=mte_x token_marker="+marker+" no_remote_code="+tc.mode+"\n"+part+"\necho ${#auth[@]}").CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
