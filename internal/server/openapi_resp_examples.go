@@ -4865,7 +4865,7 @@ var respExamples = map[string]string{
 		"commands": {
 			"unix": "curl -fsSL -H 'Authorization: Bearer mte_<token, shown once>' 'https://mustra.corp.example.com/install.sh?site=dc-east' | sudo bash",
 			"alpine": "apk add --no-cache bash curl && curl -fsSL -H 'Authorization: Bearer mte_<token, shown once>' 'https://mustra.corp.example.com/install.sh?site=dc-east' | bash",
-			"windows": "irm -UseBasicParsing -Headers @{Authorization='Bearer mte_<token, shown once>'} 'https://mustra.corp.example.com/install.ps1?site=dc-east' | iex"
+			"windows": "$p=[Net.ServicePointManager];if([int]$p::SecurityProtocol){$p::SecurityProtocol=$p::SecurityProtocol -bor 3072}; irm -UseBasicParsing -Headers @{Authorization='Bearer mte_<token, shown once>'} 'https://mustra.corp.example.com/install.ps1?site=dc-east' | iex"
 		},
 		"record": {
 			"id": "etk-1d5f9b3e7a2c46e8b0d4f6a8c2e1b3d7",

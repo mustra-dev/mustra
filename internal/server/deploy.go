@@ -1615,8 +1615,16 @@ if [ -n "$ENROLL_TOKEN" ]; then
 fi
 `
 
+// psOfferTLS12 lets Windows PowerShell download from servers that want TLS 1.2
+// or later. Before .NET Framework 4.7 (Windows Server 2016 has 4.6.2) it offers
+// 1.0 at most. Later ones have 0 here, which leaves the choice to Windows and
+// includes TLS 1.3; a fixed version would take that away. Short, as the first
+// sign-in command has a limit.
+const psOfferTLS12 = "$p=[Net.ServicePointManager];if([int]$p::SecurityProtocol){$p::SecurityProtocol=$p::SecurityProtocol -bor 3072};"
+
 const installPs1Script = `# mustra agent installer (Windows). Run from an elevated PowerShell.
 $ErrorActionPreference = "Stop"
+` + psOfferTLS12 + `
 
 # The agent runs as a Windows service under LocalSystem, which is what
 # gives it the rights to install software and read every process. Creating
