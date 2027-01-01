@@ -14,10 +14,12 @@ Build dashboards to watch what matters to you, raise alerts when a number crosse
 2. Choose **Add a panel** for each chart. A panel has:
    - a **source**: endpoints, vulnerabilities, patches, compliance results, software components, a saved question, and others;
    - what to **group by** (for example operating system), or a **filter** (for example severity equals critical);
-   - a **chart**: number, bar, stacked bar, donut or table;
+   - a **chart**: number, bar, stacked bar, donut, area over time or table;
    - optionally, computer groups to limit it to.
 3. Choose **Preview** to check a panel, and **↑**/**↓** to order them.
 4. Tick **shared** if everyone should see it, and choose **Save dashboard**.
+
+An area panel draws the values recorded for the whole panel, so while the dashboard is filtered by a computer group it shows only the present one. Changing what a panel counts (its source, question, filter or computer groups) starts its history again; changing its title, chart or width does not.
 
 Choose **Show on Home** to put a dashboard on your Home page, or **Add to Home list** to keep it one click away there. **Clone** copies a dashboard to change it.
 
