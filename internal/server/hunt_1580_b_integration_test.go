@@ -248,3 +248,24 @@ func TestBackupItemsFindTheirEndpointByFullName(t *testing.T) {
 		t.Errorf("%d of %d rows checked", seen, 2*len(want))
 	}
 }
+
+// Read as if it were empty, a body with one wrong type patched with a
+// one-minute restart warning instead of the one asked for, and updated the
+// agents of every ring instead of one.
+func TestUnreadableBodyStartsNothing(t *testing.T) {
+	f := newPatchDeployAuditFixture(t)
+	for _, body := range []string{`{"restart_mode":"always","restart_warn_minutes":"30"}`, `{"restart_mode":"always"`, `[]`} {
+		if w := f.applyPatches(t, f.user, f.agent, body); w.Code != 400 {
+			t.Errorf("apply %s: %d %s, want 400", body, w.Code, w.Body)
+		}
+	}
+	if runs := f.runsNaming(t, "patch-audit-"+f.agent); len(runs) != 0 {
+		t.Errorf("refused requests left deployments behind: %+v", runs)
+	}
+	h := newTriageHarness(t)
+	for body, want := range map[string]int{`{"ring":"2"}`: 400, `{"ring":2`: 400, ``: 200, `{"ring":97}`: 200} {
+		if code := h.call(h.s.handleUpgradeRing, f.user, "POST", "/api/clients/upgrade", body, nil, nil); code != want {
+			t.Errorf("upgrade %q: %d, want %d", body, code, want)
+		}
+	}
+}

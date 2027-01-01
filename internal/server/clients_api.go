@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"sort"
@@ -647,7 +649,11 @@ type upgradeRingResponse struct {
 // it by accident.
 func (s *Server) handleUpgradeRing(w http.ResponseWriter, r *http.Request) {
 	var req upgradeRingRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	// No body means every ring. One that cannot be read may have named one.
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
 	agents, err := s.store.ListAgents(r.Context(), s.staleAfter())
 	if err != nil {
 		http.Error(w, err.Error(), 500)
