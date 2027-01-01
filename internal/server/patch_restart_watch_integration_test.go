@@ -100,13 +100,15 @@ func TestPatchRestartNeverBackFailsAndHoldsRun(t *testing.T) {
 func TestPatchRestartBackAndStable(t *testing.T) {
 	s, st, agent := threatRemediationFixture(t, "1.7.0")
 	ctx := context.Background()
-	for _, broken := range []bool{false, true} {
+	for i, broken := range []bool{false, true} {
 		runID := idgen.New("run-")
 		act := startPatchJob(t, st, runID, agent)
 		finishWithRestart(t, s, proto.AgentActionResult{AgentID: agent, RunID: runID, ActionID: act, Kind: "patch_apply", OK: true,
 			Detail: "Verified: all 2 update(s) are installed.", Health: &proto.PatchHealth{Checked: true, RestartScheduled: true, RestartInMinutes: 1}})
 
-		back := time.Now().Add(2 * time.Minute)
+		// The second restart is minutes after the first: two boots closer
+		// than that are one boot and a corrected clock.
+		back := time.Now().Add(time.Duration(2+3*i) * time.Minute)
 		if err := st.RecordFacts(ctx, proto.Facts{AgentID: agent, Hostname: "tr-" + agent, OS: "linux", Arch: "amd64",
 			KernelVer: "6.1.0-55-amd64", Timestamp: back, UptimeSec: 30}); err != nil {
 			t.Fatal(err)
