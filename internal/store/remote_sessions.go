@@ -89,20 +89,22 @@ func (s *Store) TouchRemoteSession(ctx context.Context, id string) error {
 }
 
 // RemoteSessionsToEnd lists open sessions whose window has passed, whose
-// grant is no longer approved and live, or whose tunnel has been closed
-// for longer than idle, with the reason for each. Like ActiveJumpGrant,
-// "live" is the clock's answer, not the state column's.
+// grant is no longer approved and live, whose endpoint was removed, or whose
+// tunnel has been closed for longer than idle, with the reason for each. Like
+// ActiveJumpGrant, "live" is the clock's answer, not the state column's.
 func (s *Store) RemoteSessionsToEnd(ctx context.Context, idle time.Duration) ([]RemoteSession, error) {
 	rows, err := s.pool.Query(ctx, `SELECT r.id, r.agent_id, r.hostname, r.username, r.protocol, r.provider, r.grant_id, r.guac_token, r.opened_at, r.expires_at,
 			r.jit_username,
 			CASE WHEN r.expires_at IS NOT NULL AND r.expires_at <= now() THEN 'window ended'
 			     WHEN r.grant_id <> '' AND g.state IS DISTINCT FROM 'approved' THEN 'grant ' || COALESCE(g.state, 'removed')
 			     WHEN r.grant_id <> '' AND g.expires_at <= now() THEN 'grant window ended'
+			     WHEN a.agent_id IS NULL THEN 'endpoint removed'
 			     ELSE 'disconnected' END
-		FROM remote_sessions r LEFT JOIN jump_grants g ON g.id = r.grant_id AND r.grant_id <> ''
+		FROM remote_sessions r LEFT JOIN jump_grants g ON g.id = r.grant_id AND r.grant_id <> '' LEFT JOIN agents a ON a.agent_id = r.agent_id
 		WHERE r.ended_at IS NULL AND (
 			(r.expires_at IS NOT NULL AND r.expires_at <= now())
 			OR (r.grant_id <> '' AND (g.state IS DISTINCT FROM 'approved' OR g.expires_at <= now()))
+			OR a.agent_id IS NULL
 			OR r.last_seen_at <= now() - make_interval(secs => $1))`, idle.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("remote sessions to end: %w", err)
