@@ -259,14 +259,12 @@ func (s *Store) ListSessionTranscripts(ctx context.Context, limit int) ([]Sessio
 // sessionTranscripts reads the newest sessions, or with an id that one alone.
 func (s *Store) sessionTranscripts(ctx context.Context, id string, limit int) ([]SessionTranscript, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT ss.id, ss.agent_id, coalesce(a.hostname,''), ss.opened_by, ss.opened_at, ss.closed_at, ss.expires_at,
-       ss.reason, ss.grant_id, coalesce(g.decided_by,''), count(sc.id)::int
+SELECT ss.id, ss.agent_id, ss.hostname, ss.opened_by, ss.opened_at, ss.closed_at, ss.expires_at,
+       ss.reason, ss.grant_id, ss.approved_by, count(sc.id)::int
 FROM shell_sessions ss
-LEFT JOIN agents a ON a.agent_id = ss.agent_id
-LEFT JOIN jump_grants g ON g.id = ss.grant_id
 LEFT JOIN shell_commands sc ON sc.session_id = ss.id
 WHERE $1 = '' OR ss.id = $1
-GROUP BY ss.id, a.hostname, g.decided_by
+GROUP BY ss.id
 ORDER BY ss.opened_at DESC LIMIT $2`, id, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list session transcripts: %w", err)
