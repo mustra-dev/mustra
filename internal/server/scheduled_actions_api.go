@@ -353,14 +353,13 @@ func (s *Server) fireScheduledAction(ctx context.Context, act store.ScheduledAct
 	} else if !allowed {
 		return "", 0, scheduleError("The package is no longer in a content set the schedule's author holds")
 	}
-	if plan != nil {
-		// The first ring would find this too, but only once the run and a
-		// halted rollout are on record.
-		if perm, perr := s.missingDeployPermission(pctx, act.OverrideWindows); perr != nil {
-			return "", 0, perr
-		} else if perm != "" {
-			return "", 0, scheduleError("The schedule's author no longer has the " + perm + " permission")
+	if perm, perr := s.missingDeployPermission(pctx, act.OverrideWindows); perr != nil {
+		return "", 0, perr
+	} else if perm != "" {
+		if auth.CurrentUser(ctx) != nil {
+			return "", 0, scheduleError("Running this schedule needs the " + perm + " permission")
 		}
+		return "", 0, scheduleError("The schedule's author no longer has the " + perm + " permission")
 	}
 	ids := make([]string, 0, len(targets))
 	for _, t := range targets {

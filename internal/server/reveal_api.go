@@ -246,10 +246,16 @@ func (s *Server) handleSaveRevealRule(w http.ResponseWriter, r *http.Request) {
 }
 
 // revealRuleAuthor is who a stored rule runs as once the caller has saved
-// it: its author, or the caller when that account is gone or inactive. The
-// scheduler pauses such a rule until somebody with an account saves it.
+// it: its author, or the caller when that account is gone, inactive or may no
+// longer run one. The scheduler pauses such a rule until somebody who may
+// saves it.
 func (s *Server) revealRuleAuthor(ctx context.Context, author string) (string, error) {
-	_, active, err := s.endpointActionAuthor(ctx, author)
+	pctx, active, err := s.endpointActionAuthor(ctx, author)
+	if err == nil && active {
+		var perm string
+		perm, err = s.missingPermission(pctx, auth.PermDeployManage)
+		active = perm == ""
+	}
 	if u := auth.CurrentUser(ctx); err == nil && !active && u != nil {
 		return u.Username, nil
 	}
@@ -583,6 +589,9 @@ func (s *Server) handleRevealOverview(w http.ResponseWriter, r *http.Request) {
 // to act as.
 var errRevealAuthorGone = errors.New("the rule's author no longer exists or is inactive")
 
+// errRevealAuthorLapsed: its author is still there and may no longer do this.
+var errRevealAuthorLapsed = errors.New("the rule's author lacks a permission")
+
 // revealTarget is an endpoint a run sends a scan to, with the roots for
 // its OS.
 type revealTarget struct {
@@ -679,6 +688,11 @@ func (s *Server) dispatchRevealRule(ctx context.Context, rule store.RevealRule, 
 			return 0, 0, err // tried again in a minute; the rule is not paused for it
 		} else if !ok {
 			return 0, 0, errRevealAuthorGone
+		}
+		if perm, err := s.missingPermission(pctx, auth.PermDeployManage); err != nil {
+			return 0, 0, err
+		} else if perm != "" {
+			return 0, 0, fmt.Errorf("%w: %s", errRevealAuthorLapsed, perm)
 		}
 	}
 	candidates := make([]string, 0, len(agents))
@@ -945,7 +959,7 @@ func (s *Server) revealSchedulerLoop(ctx context.Context) {
 				continue
 			}
 			sent, skipped, err := s.dispatchRevealRule(ctx, rule, nil, false, false)
-			if errors.Is(err, errRevealAuthorGone) {
+			if errors.Is(err, errRevealAuthorGone) || errors.Is(err, errRevealAuthorLapsed) {
 				// Paused rather than warned about every minute: it runs
 				// again once somebody with an account saves it.
 				off := rule
@@ -953,10 +967,10 @@ func (s *Server) revealSchedulerLoop(ctx context.Context) {
 				if uerr := s.store.UpsertRevealRule(ctx, off); uerr != nil {
 					s.logger.Warn("reveal: pausing rule failed", "rule", rule.Name, "error", uerr)
 				}
-				s.logger.Warn("reveal: rule paused, its author no longer exists or is inactive", "rule", rule.Name, "created_by", rule.CreatedBy)
+				s.logger.Warn("reveal: rule paused", "rule", rule.Name, "created_by", rule.CreatedBy, "reason", err)
 				s.audit(ctx, auditEvent{Action: "reveal_rule.paused", Actor: "system", Target: rule.Name, Severity: "warning",
 					Detail: map[string]any{"id": rule.ID, "created_by": rule.CreatedBy,
-						"reason": "the rule's author no longer exists or is inactive; save it again under an active account"}})
+						"reason": err.Error() + "; save it again under an account that may run it"}})
 			} else if err != nil {
 				s.logger.Warn("reveal: scheduled dispatch failed", "rule", rule.Name, "error", err)
 			} else if sent > 0 {

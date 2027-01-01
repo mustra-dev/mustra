@@ -175,6 +175,9 @@ func (s *Server) rolloutReach(ctx context.Context, ro store.RingRollout) ([]stri
 	if err != nil || !ok {
 		return ids, err
 	}
+	if perm, err := s.missingPermission(pctx, auth.PermPatchesManage); err != nil || perm != "" {
+		return ids, err
+	}
 	p := patchParams(&ro)
 	agents, err := s.resolvePatchTargetsWith(ctx, p.TargetOS, p.TargetSite, p.TargetAgent, p.TargetVulnID, true)
 	if err != nil {

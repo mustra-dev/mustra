@@ -519,6 +519,22 @@ func (s *Server) endpointActionPrincipal(ctx context.Context, username string) (
 	return pctx, ok && err == nil
 }
 
+// missingPermission is the first of perms the account on pctx does not hold
+// now, "" when it holds them all. Work that runs later is checked with it at
+// every run: narrowTargets alone says where the account may act, not whether
+// it still may, and one whose roles were all taken away is limited to no
+// group at all.
+func (s *Server) missingPermission(pctx context.Context, perms ...string) (string, error) {
+	for _, p := range perms {
+		if ok, err := s.auth.HasPermission(pctx, auth.CurrentUser(pctx), p); err != nil {
+			return "", err
+		} else if !ok {
+			return p, nil
+		}
+	}
+	return "", nil
+}
+
 // errAccountUnread is why endpointActionAuthor could not answer.
 var errAccountUnread = errors.New("the account could not be read")
 
