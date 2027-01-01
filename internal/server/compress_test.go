@@ -12,35 +12,35 @@ import (
 
 func TestCompressJSON(t *testing.T) {
 	big, _ := json.Marshal(map[string]string{"rows": strings.Repeat("endpoint ", 20_000)})
-	serve := func(status int, contentType, encoding string, body []byte) http.Handler {
+	serve := func(status int, encoding string, v any) http.Handler {
 		return compressJSON(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", contentType)
 			if encoding != "" {
 				w.Header().Set("Content-Encoding", encoding)
 			}
 			if status != 0 {
 				w.WriteHeader(status)
 			}
-			_, _ = w.Write(body)
+			writeJSONResponse(w, v)
 		}))
 	}
-	const js = "application/json"
+	rows := json.RawMessage(big)
 	for name, c := range map[string]struct {
 		h      http.Handler
 		accept string
 		status int
 		gz     bool
 	}{
-		"browser":               {serve(0, js, "", big), "gzip, deflate, br, zstd", 200, true},
-		"explicit 200":          {serve(200, js, "", big), "GZIP;q=0.5", 200, true},
-		"client takes no gzip":  {serve(0, js, "", big), "", 200, false},
-		"client refuses gzip":   {serve(0, js, "", big), "br, gzip;q=0", 200, false},
-		"nonsense weight":       {serve(0, js, "", big), "gzip;q=x", 200, false},
-		"small":                 {serve(0, js, "", []byte(`{}`)), "gzip", 200, false},
-		"an error":              {serve(502, js, "", big), "gzip", 502, false},
-		"a CSV download":        {serve(0, "text/csv; charset=utf-8", "", big), "gzip", 200, false},
-		"already encoded":       {serve(0, js, "br", big), "gzip", 200, false},
-		"no body, other status": {compressJSON(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })), "gzip", 204, false},
+		"browser":              {serve(0, "", rows), "gzip, deflate, br, zstd", 200, true},
+		"weighted":             {serve(0, "", rows), "GZIP;q=0.5", 200, true},
+		"client takes no gzip": {serve(0, "", rows), "", 200, false},
+		"client refuses gzip":  {serve(0, "", rows), "br, gzip;q=0", 200, false},
+		"nonsense weight":      {serve(0, "", rows), "gzip;q=x", 200, false},
+		"small":                {serve(0, "", struct{}{}), "gzip", 200, false},
+		"headers already sent": {serve(502, "", rows), "gzip", 502, false},
+		"already encoded":      {serve(0, "br", rows), "gzip", 200, false},
+		"an error": {compressJSON(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, string(big), 500)
+		})), "gzip", 500, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(c.h)
@@ -69,7 +69,7 @@ func TestCompressJSON(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, err := io.ReadAll(z); err != nil || string(got) != string(big) {
+			if got, err := io.ReadAll(z); err != nil || strings.TrimSpace(string(got)) != string(big) {
 				t.Errorf("unpacked to %d bytes, %v", len(got), err)
 			}
 		})

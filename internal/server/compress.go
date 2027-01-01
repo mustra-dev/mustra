@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"compress/gzip"
 	"net/http"
 	"strconv"
@@ -41,13 +42,10 @@ var gzipWriters = sync.Pool{New: func() any {
 func compressJSON(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept-Encoding")
-		if r.Method != http.MethodGet || !acceptsGzip(r.Header.Values("Accept-Encoding")) {
-			next.ServeHTTP(w, r)
-			return
+		if r.Method == http.MethodGet && acceptsGzip(r.Header.Values("Accept-Encoding")) {
+			w = &gzipReply{ResponseWriter: w}
 		}
-		cw := &compressWriter{ResponseWriter: w}
-		defer cw.close()
-		next.ServeHTTP(cw, r)
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -68,61 +66,38 @@ func acceptsGzip(headers []string) bool {
 	return false
 }
 
-// compressWriter decides at the first write, which for these handlers is the
-// whole answer: only a successful JSON answer over compressMin that nothing
-// else has encoded is compressed. A handler that sends no body, or an error,
-// is passed through.
-type compressWriter struct {
+// gzipReply marks a request whose JSON answer writeJSONResponse may compress.
+// Whatever else a handler writes, such as an error, passes through as it is.
+type gzipReply struct {
 	http.ResponseWriter
-	status  int
-	decided bool
-	z       *gzip.Writer
+	begun bool // the headers are sent, so it is too late to say "gzip"
 }
 
-func (w *compressWriter) WriteHeader(code int) {
-	if w.status == 0 {
-		w.status = code
-	}
-}
-
-func (w *compressWriter) Write(b []byte) (int, error) {
-	if !w.decided {
-		h := w.Header()
-		ok := (w.status == 0 || w.status == http.StatusOK) && len(b) >= compressMin &&
-			strings.HasPrefix(h.Get("Content-Type"), "application/json") && h.Get("Content-Encoding") == ""
-		if ok {
-			h.Set("Content-Encoding", "gzip")
-			h.Del("Content-Length")
-		}
-		w.sendHeader()
-		if ok {
-			w.z = gzipWriters.Get().(*gzip.Writer)
-			w.z.Reset(w.ResponseWriter)
-		}
-	}
-	if w.z != nil {
-		return w.z.Write(b)
-	}
-	return w.ResponseWriter.Write(b)
-}
-
-func (w *compressWriter) sendHeader() {
-	w.decided = true
-	if w.status != 0 {
-		w.ResponseWriter.WriteHeader(w.status)
-	}
-}
-
-func (w *compressWriter) close() {
-	if !w.decided {
-		w.sendHeader()
-	}
-	if w.z != nil {
-		_ = w.z.Close()
-		w.z.Reset(nil)
-		gzipWriters.Put(w.z)
-	}
+func (w *gzipReply) WriteHeader(code int) {
+	w.begun = true
+	w.ResponseWriter.WriteHeader(code)
 }
 
 // Unwrap lets http.ResponseController reach the connection's deadlines.
-func (w *compressWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *gzipReply) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// compressed is body as it should be sent to w, which is told when that is
+// compressed.
+func compressed(w http.ResponseWriter, body []byte) []byte {
+	g, ok := w.(*gzipReply)
+	if !ok || g.begun || len(body) < compressMin || w.Header().Get("Content-Encoding") != "" {
+		return body
+	}
+	var out bytes.Buffer
+	z := gzipWriters.Get().(*gzip.Writer)
+	defer gzipWriters.Put(z)
+	z.Reset(&out)
+	if _, err := z.Write(body); err != nil {
+		return body
+	}
+	if err := z.Close(); err != nil {
+		return body
+	}
+	w.Header().Set("Content-Encoding", "gzip")
+	return out.Bytes()
+}
