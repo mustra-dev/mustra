@@ -563,7 +563,7 @@ async function loadHistory() {
   if (!resp.ok) return;
   const d = await resp.json();
   const rows = d.anomalies;
-  document.getElementById("hist-status").textContent = `${rows.length} closed`;
+  document.getElementById("hist-status").textContent = d.truncated ? `the newest ${rows.length} closed` : `${rows.length} closed`;
   document.getElementById("hist-hint").textContent = `Anomalies that settled back inside their band, or whose endpoint stopped reporting the metric for a day, newest first. Kept ${d.closed_retention_days} days.`;
   document.getElementById("hist-body").innerHTML = rows.map(a => `<tr>
     <td><a href="/endpoint/${encodeURIComponent(a.agent_id)}">${escapeHtml(a.hostname)}</a></td>
