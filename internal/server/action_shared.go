@@ -24,6 +24,8 @@ type packageUse struct {
 
 const (
 	packageUsers = "schedules, playbooks, rollouts or Self Service already use this package on"
+	messageUsers = "schedules, playbooks or rollouts already show this message on"
+	planUsers    = "schedules already roll out through this plan to"
 )
 
 // packageReach lists the endpoints the package's uses that match reach.
@@ -248,4 +250,49 @@ func packageOfRevision(s *Server, ctx context.Context, r *http.Request) (string,
 		return "", err
 	}
 	return rev.PackageID, nil
+}
+
+// overShared is over for content that reaches endpoints through what uses
+// it, and says so when it refuses.
+func overShared(param, usedAs string, reach storedReach) actionResolver {
+	inner := over(param, reach)
+	return func(s *Server, r *http.Request, body []byte) (endpointAction, error) {
+		a, err := inner(s, r, body)
+		a.StoredAs = usedAs
+		return a, err
+	}
+}
+
+// messageReach is where an end-user message is shown unattended.
+func (s *Server) messageReach(ctx context.Context, id string) ([]string, error) {
+	return s.unattendedReach(ctx,
+		func(a store.ScheduledAction) bool { return a.NotifyMessageID == id },
+		func(st playbookStep) bool { return st.MessageID == id },
+		func(p softwareRolloutParams) bool { return p.NotifyMessageID == id })
+}
+
+// planReach is what the schedules that roll out through a plan reach. A
+// rollout under way keeps the rings it started with.
+func (s *Server) planReach(ctx context.Context, id string) ([]string, error) {
+	never := func(softwareRolloutParams) bool { return false }
+	ids, err := s.unattendedReach(ctx, func(a store.ScheduledAction) bool { return a.PlanID == id },
+		func(playbookStep) bool { return false }, never)
+	if err != nil {
+		return nil, err
+	}
+	schedules, err := s.store.ListPatchSchedules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, sc := range schedules {
+		if sc.PlanID != id {
+			continue
+		}
+		agents, err := s.resolvePatchTargetsWith(ctx, sc.TargetOS, sc.TargetSite, sc.TargetAgent, sc.TargetVulnID, true)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, agentIDsOf(filterToAgents(agents, sc.TargetAgents))...)
+	}
+	return ids, nil
 }

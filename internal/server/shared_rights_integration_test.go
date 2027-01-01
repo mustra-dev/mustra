@@ -211,3 +211,47 @@ func TestGalleryUpdateNeedsRightsOverWhatRunsIt(t *testing.T) {
 	f.schedule(store.ScheduledAction{PackageID: pkg, FollowLatest: true, GroupIDs: []string{f.bothGroup}})
 	f.refused("publish the gallery's version", "POST /api/remediations/{id}/import", `{"package_only":true}`, "id", e.ID)
 }
+
+// A restart message a schedule shows restarts the endpoints it is shown on.
+func TestMessageChangesNeedRightsOverWhereItIsShown(t *testing.T) {
+	f := newRightsFixture(t)
+	message := func() string {
+		m, err := f.st.UpsertEUNMessage(f.ctx, store.EUNMessage{ID: idgen.New("eun-"), Kind: store.EUNNotice, Name: "rights", Title: "Hello", CountdownMinutes: 15, PostponeMinutes: []int{}, CreatedBy: "test"})
+		f.must(err)
+		f.after(func(ctx context.Context) { _ = f.st.DeleteEUNMessage(ctx, m.ID) })
+		return m.ID
+	}
+	pkg, _ := f.versioned()
+	const put, del = "PUT /api/eun/{id}", "DELETE /api/eun/{id}"
+	scheduled, step, own := message(), message(), message()
+	f.schedule(store.ScheduledAction{PackageID: pkg, NotifyMessageID: scheduled, GroupIDs: []string{f.bothGroup}})
+	f.playbook(f.bothGroup, "daily", `[{"kind":"notify","message_id":"`+step+`"}]`)
+	f.schedule(store.ScheduledAction{PackageID: pkg, NotifyMessageID: own, GroupIDs: []string{f.mineGroup}})
+	for what, id := range map[string]string{"a schedule's": scheduled, "a playbook's": step} {
+		f.refused("make a restart of "+what, put, `{"kind":"restart","countdown_minutes":1}`, "id", id)
+		f.refused("delete "+what, del, "", "id", id)
+		if m, err := f.st.GetEUNMessage(f.ctx, id); err != nil || m == nil || m.Kind != store.EUNNotice {
+			t.Errorf("%s message is now %+v (%v)", what, m, err)
+		}
+	}
+	f.allowed("edit mine", put, `{"title":"Hi"}`, "id", own)
+	f.allowed("delete mine", del, "", "id", own)
+}
+
+// A plan is the brake of every schedule that rolls out through it.
+func TestPlanChangesNeedRightsOverItsSchedules(t *testing.T) {
+	f := newRightsFixture(t)
+	const put, body = "PUT /api/deployment-plans/{id}", `{"name":"rights","rings":[{"name":"All","percent":100}]}`
+	pkg, _ := f.versioned()
+	software, patch, own := f.plan(), f.plan(), f.plan()
+	f.schedule(store.ScheduledAction{PackageID: pkg, PlanID: software, GroupIDs: []string{f.bothGroup}})
+	sched, err := f.st.CreatePatchSchedule(f.ctx, store.PatchSchedule{ID: idgen.New("psch-"), Name: "rights", Kind: "daily", TimeOfDay: "03:00",
+		TargetAgents: []string{f.mine, f.other}, PlanID: patch, CreatedBy: f.requester.Username})
+	f.must(err)
+	f.after(func(ctx context.Context) { _ = f.st.DeletePatchSchedule(ctx, sched.ID) })
+	f.schedule(store.ScheduledAction{PackageID: pkg, PlanID: own, GroupIDs: []string{f.mineGroup}})
+	f.refused("a software schedule's", put, body, "id", software)
+	f.refused("a patch schedule's", put, body, "id", patch)
+	f.allowed("mine", put, body, "id", own)
+	f.allowed("one nothing uses", put, body, "id", f.plan())
+}

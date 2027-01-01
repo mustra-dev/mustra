@@ -273,6 +273,9 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"POST /api/remediations/{id}/import":            {Resolve: overPackage(remediationPackage, func(u packageUse) bool { return u.Latest })},
 		"POST /api/deploy/packages/{id}/import":         {Resolve: overPackage(commandPackageInPath, anyPackageUse)},
 		"DELETE /api/software/files/{fileID}":           {Resolve: overPackage(commandPackageOfFile, anyPackageUse)},
+		"PUT /api/eun/{id}":                             {Resolve: overShared("id", messageUsers, (*Server).messageReach)},
+		"DELETE /api/eun/{id}":                          {Resolve: overShared("id", messageUsers, (*Server).messageReach)},
+		"PUT /api/deployment-plans/{id}":                {Resolve: overShared("id", planUsers, (*Server).planReach)},
 
 		// --- device replacement -------------------------------------------
 		// Exactly one target, the new endpoint, and one approval for the
