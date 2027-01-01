@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -305,7 +306,7 @@ func (s *Server) handleUpdateNetworkDevice(w http.ResponseWriter, r *http.Reques
 	}
 	if body.Label != nil {
 		v := strings.TrimSpace(*body.Label)
-		if len(v) > 120 {
+		if utf8.RuneCountInString(v) > 120 {
 			http.Error(w, "the label is too long", http.StatusBadRequest)
 			return
 		}

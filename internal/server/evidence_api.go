@@ -366,7 +366,7 @@ func (s *Server) checkEvidenceRequest(ctx context.Context, req *collectEvidenceR
 	if req.Reason == "" {
 		return 0, httpError{http.StatusBadRequest, "a reason (the case note) is required: it is the first entry in the chain of custody"}
 	}
-	if len(req.Reason) > 2000 {
+	if utf8.RuneCountInString(req.Reason) > 2000 {
 		return 0, httpError{http.StatusBadRequest, "the reason is limited to 2000 characters"}
 	}
 	defMB, ok := evidenceDefaultMB[req.Kind]

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"text/template"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -323,7 +324,7 @@ func validShareSecret(p string) error {
 // validateImage checks an image for the family it says it is.
 func validateImage(im *store.ProvisioningImage) error {
 	im.Name = strings.TrimSpace(im.Name)
-	if im.Name == "" || len(im.Name) > 120 {
+	if im.Name == "" || utf8.RuneCountInString(im.Name) > 120 {
 		return errors.New("an image needs a name of at most 120 characters")
 	}
 	if !validFamily(im.Family) {

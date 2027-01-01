@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/server/auth"
@@ -105,7 +106,7 @@ func (s *Server) handleCreateEnrollToken(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	req.Label = strings.TrimSpace(req.Label)
-	if len(req.Label) > 120 {
+	if utf8.RuneCountInString(req.Label) > 120 {
 		http.Error(w, "label is too long", http.StatusBadRequest)
 		return
 	}
