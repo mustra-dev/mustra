@@ -23,7 +23,9 @@ server=${server%/}
 site=$(jq -r '.site // "default"' "$opts")
 # The enrollment token install.sh passed through, used only until the agent
 # has its own credential: after that the token is spent, and the console
-# serves enrolled endpoints a token-free update script.
+# serves enrolled endpoints a token-free update script. Inventory-and-patching
+# mode always sends it: the installer that was approved by hash is the one the
+# token gets, and without it the download never matched.
 token=$(jq -r '.enroll_token // ""' "$opts")
 # Inventory-and-patching mode. On this one machine the switch is the add-on's
 # configuration, which only a Home Assistant administrator can change.
@@ -47,7 +49,7 @@ trap '[ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null; [ -n "$pid" ] && wait "$pi
 
 while true; do
   auth=()
-  if [ -n "$token" ] && [ ! -s /var/lib/mustra-agent/agent-credential.json ]; then
+  if [ -n "$token" ] && { [ "$no_remote_code" = true ] || [ ! -s /var/lib/mustra-agent/agent-credential.json ]; }; then
     auth=(-H "Authorization: Bearer $token")
   fi
   if [ "$no_remote_code" != true ] && [ -f "$agent.verified" ]; then
