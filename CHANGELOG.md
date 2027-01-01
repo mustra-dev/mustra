@@ -21,6 +21,14 @@ What behaves differently afterwards:
   rules for updates without a severity no longer match it.
 - **The component search and the SBOM exports of the fleet or a group leave out retired endpoints.**
 
+### Security
+- **What is open ends with the access it was opened with.** The live endpoint list, a live question, the assistant's answer
+  and a remote desktop went on after their user had signed out, or the session had expired or the API token was revoked. A
+  remote desktop also went on without the permission or the computer group it needs. They are checked every 15 seconds now.
+  An open remote desktop therefore also ends when the sign-in reaches its maximum length.
+- **A live question's answers need the content set of its sensor.** The random ID of somebody else's question was enough to
+  read them while it ran.
+
 ### Fixed
 - **Deploy patches keeps its target.** When the chosen endpoint, site or system left the list while the page was open, the
   target became every online endpoint without a word. The choice stays now, and the confirmation names it.
