@@ -6,7 +6,7 @@ Know when important files, folders and Windows registry keys change, on which en
 ## Before you start
 
 - Reading changes needs **See the fleet**. Creating watchlists, monitors and labels needs **Manage settings** (`settings.manage`). Acknowledging changes needs **Triage alerts** (`alerts.triage`) or **Manage settings**.
-- Every endpoint already watches a built-in set of system locations. Watchlists add your own.
+- Every endpoint already watches a built-in set of system locations. Watchlists add your own. On FreeBSD, `master.passwd`, `rc.conf` and rc.d scripts, crontabs, sudoers and package sources belong to it from agent 1.44.0.
 
 ## Watch something new
 

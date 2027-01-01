@@ -592,6 +592,16 @@ const IntegrityLimit = 3000
 // A larger one is reported without a hash.
 const IntegrityHashLimit = 32 << 20
 
+// FreeBSDIntegrityPaths joined the paths every FreeBSD agent watches in
+// 1.44.0. The server knows them so that what they hold is not reported as
+// new when an endpoint is updated; the first is on every FreeBSD.
+var FreeBSDIntegrityPaths = []string{
+	"/etc/master.passwd", "/etc/rc.conf", "/etc/rc.conf.local", "/etc/rc.conf.d", "/etc/rc.local",
+	"/boot/loader.conf", "/etc/periodic.conf", "/var/cron/tabs", "/etc/pkg",
+	"/usr/local/etc/sudoers", "/usr/local/etc/sudoers.d", "/usr/local/etc/rc.d", "/usr/local/etc/cron.d",
+	"/usr/local/etc/pkg/repos",
+}
+
 // IntegrityCut says which part of the watched set an integrity list covers.
 // A file that is outside it and not in the list is not one that is gone.
 type IntegrityCut struct {

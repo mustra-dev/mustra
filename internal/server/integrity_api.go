@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -242,6 +243,13 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 		return up, err
 	}
 	fresh, dropped := watch.fresh, watch.dropped
+	// Every FreeBSD has this file, so a list that holds it for the first time
+	// comes from an agent that was updated to watch these paths.
+	if had := func(files []proto.IntegrityFile) bool {
+		return slices.ContainsFunc(files, func(f proto.IntegrityFile) bool { return f.Path == proto.FreeBSDIntegrityPaths[0] })
+	}; had(after) && !had(before) {
+		fresh = append(slices.Clone(fresh), proto.FreeBSDIntegrityPaths...)
+	}
 	up.Baseline = watch.baseline
 	opened, closed := followedSince(before, after), followedSince(after, before)
 	for _, f := range after {
