@@ -747,11 +747,14 @@ func (s *Server) dispatchDeployJobs(ctx context.Context) {
 
 func (s *Server) dispatchDeployJob(ctx context.Context, record store.DeployJobRecord, silent map[string]bool) {
 	j := record.Job
-	end := func(status, detail string) {
-		_ = s.store.UpdateDeployJob(ctx, j.ID, j.AgentID, status, detail)
-		_ = s.store.FinishAgentAction(ctx, j.AgentID, j.ID, status, detail)
+	endAs := func(status, actionStatus, detail string) {
+		if e := s.store.EndDeployJob(ctx, j.ID, j.AgentID, status, detail, actionStatus, detail); e != nil {
+			s.logger.Warn("end a deployment; trying again in the next pass", "job", j.ID, "status", status, "error", e)
+			return
+		}
 		s.notifyRunFinished(ctx, j.RunID)
 	}
+	end := func(status, detail string) { endAs(status, status, detail) }
 	if record.EndpointGone {
 		end("cancelled", "The endpoint was removed from the inventory")
 		return
@@ -815,9 +818,7 @@ func (s *Server) dispatchDeployJob(ctx context.Context, record store.DeployJobRe
 		var caps proto.AgentCommandResult
 		if json.Unmarshal(message.Data, &caps) != nil || caps.DeployVersion < deploy.RequiredVersion(j) {
 			cancel()
-			_ = s.store.UpdateDeployJob(ctx, j.ID, j.AgentID, "unsupported", "Agent upgrade required for Deploy")
-			_ = s.store.FinishAgentAction(ctx, j.AgentID, j.ID, "failed", "Agent upgrade required for Deploy")
-			s.notifyRunFinished(ctx, j.RunID)
+			endAs("unsupported", "failed", "Agent upgrade required for Deploy")
 			return
 		}
 	}
@@ -940,19 +941,18 @@ func (s *Server) consumeDeployEvent(ctx context.Context, event proto.DeployEvent
 	if ending && (event.Status == "failed" || event.Status == "timed_out") {
 		detail = deployFailureDetail(ctx, logDir, record.Job, event)
 	}
-	if e = s.store.UpdateDeployJob(ctx, event.JobID, event.AgentID, event.Status, safeTruncate(detail, 8000)); e != nil {
-		return e
-	}
 	if ending {
 		status := event.Status
 		if status == "skipped" {
 			status = "succeeded"
 		}
-		if e = s.store.FinishAgentAction(ctx, event.AgentID, event.JobID, status, detail); e != nil {
+		if e = s.store.EndDeployJob(ctx, event.JobID, event.AgentID, event.Status, safeTruncate(detail, 8000), status, detail); e != nil {
 			return e
 		}
 		s.notifyRunFinished(ctx, record.Job.RunID)
 		s.afterRemediation(ctx, event.AgentID)
+	} else if e = s.store.UpdateDeployJob(ctx, event.JobID, event.AgentID, event.Status, safeTruncate(detail, 8000)); e != nil {
+		return e
 	}
 	if event.Stage == "validated" && record.Job.Operation != "run" {
 		for _, p := range record.Job.Packages {

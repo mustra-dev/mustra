@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/scarules"
@@ -262,7 +263,7 @@ func (s *Server) handleSaveComplianceCorrection(w http.ResponseWriter, r *http.R
 		return
 	}
 	body.Reason = strings.TrimSpace(body.Reason)
-	if body.Reason == "" || len(body.Reason) > 2000 {
+	if body.Reason == "" || utf8.RuneCountInString(body.Reason) > 2000 {
 		http.Error(w, "reason is required: what is wrong with the benchmark's own rule", http.StatusBadRequest)
 		return
 	}

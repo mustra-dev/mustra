@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -198,7 +199,7 @@ func (s *Server) handleRetireDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body retireDeployRequest
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body) != nil || len(body.Note) > 500 {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body) != nil || utf8.RuneCountInString(body.Note) > 500 {
 		http.Error(w, "invalid retirement", 400)
 		return
 	}

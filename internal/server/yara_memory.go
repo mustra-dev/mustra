@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -116,7 +117,7 @@ func (req *yaraMemoryScanRequest) check() error {
 	req.Reason = strings.TrimSpace(req.Reason)
 	req.AgentIDs, req.Processes = cleanIDs(req.AgentIDs), cleanIDs(req.Processes)
 	switch {
-	case len(req.Reason) > 2000:
+	case utf8.RuneCountInString(req.Reason) > 2000:
 		return bad("the reason is limited to 2000 characters")
 	case len(req.AgentIDs) == 0 || len(req.AgentIDs) > yaraMemoryMaxEndpoints:
 		return bad(fmt.Sprintf("name between 1 and %d endpoints", yaraMemoryMaxEndpoints))

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -217,7 +218,7 @@ func checkPatchProbe(p store.PatchProbe) error {
 	switch {
 	case p.Name == "":
 		return fmt.Errorf("name is required")
-	case len(p.Name) > 100 || len(p.Target) > 500 || len(p.ExpectText) > 200:
+	case utf8.RuneCountInString(p.Name) > 100 || len(p.Target) > 500 || len(p.ExpectText) > 200:
 		return fmt.Errorf("a name is at most 100 characters, an address 500 and the expected text 200")
 	case strings.ContainsFunc(p.Name+p.Target+p.ExpectText, unicode.IsControl):
 		return fmt.Errorf("a probe cannot hold control characters")

@@ -905,6 +905,12 @@ func (s *Server) fetchVulnDetails(ctx context.Context, ids []string) []store.Vul
 	return out
 }
 
+const vulnScanEvery = 6 * time.Hour
+
+// vulnScanRetry is how soon a scan that failed is repeated; a variable so
+// tests need not wait for it.
+var vulnScanRetry = 15 * time.Minute
+
 // vulnScanLoop runs the vulnerability scan on startup and every 6 hours
 // after — OS package vulnerability data doesn't change fast enough to
 // need anything more frequent, and OSV is a shared public service not
@@ -920,17 +926,25 @@ func (s *Server) vulnScanLoop(ctx context.Context) {
 		return
 	case <-s.debsecTried:
 	}
-	if err := s.runVulnScan(ctx); err != nil {
-		s.logger.Warn("initial vuln scan failed", "error", err)
+	// The first at once. One that failed is repeated soon: the source or the
+	// database is mostly back within minutes.
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	scan := func() error {
+		err := s.runVulnScan(ctx)
+		next := vulnScanEvery
+		if err != nil {
+			next = vulnScanRetry
+		}
+		timer.Reset(next)
+		return err
 	}
-	ticker := time.NewTicker(6 * time.Hour)
-	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			if err := s.runVulnScan(ctx); err != nil {
+		case <-timer.C:
+			if err := scan(); err != nil {
 				s.logger.Warn("vuln scan failed", "error", err)
 			}
 		case <-s.vulnKick:
@@ -946,7 +960,7 @@ func (s *Server) vulnScanLoop(ctx context.Context) {
 			case <-s.vulnKick:
 			default:
 			}
-			if err := s.runVulnScan(ctx); err != nil {
+			if err := scan(); err != nil {
 				s.logger.Warn("vuln scan after remediation failed", "error", err)
 			} else {
 				s.logger.Info("vuln scan after remediation finished")

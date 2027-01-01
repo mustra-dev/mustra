@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/mdm"
@@ -66,7 +67,7 @@ func (q mdmUpdatePolicyRequest) policy() (p store.MDMUpdatePolicy, err error) {
 		DetailsURL: strings.TrimSpace(q.DetailsURL), Enabled: q.Enabled}
 	at, terr := time.Parse("15:04", p.TimeOfDay)
 	switch {
-	case p.Name == "" || len(p.Name) > 120:
+	case p.Name == "" || utf8.RuneCountInString(p.Name) > 120:
 		return bad("name must have 1 to 120 characters")
 	case len(p.GroupIDs) == 0:
 		return bad("choose at least one computer group; a policy never means every Mac")

@@ -547,6 +547,8 @@ ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS restart_warn_minutes INTEGER 
 -- job cancelled for any other reason.
 ALTER TABLE agent_actions ADD COLUMN IF NOT EXISTS held_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_agent_actions_run ON agent_actions (run_id) WHERE run_id <> '';
+-- The few that are still open, which several loops ask for every minute.
+CREATE INDEX IF NOT EXISTS idx_agent_actions_open ON agent_actions (run_id, started_at) WHERE finished_at IS NULL;
 
 -- One row per (agent, version) the moment that agent first reports it, so
 -- "when did this box move to 0.3.0, and what was it running before" has an

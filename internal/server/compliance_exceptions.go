@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -204,13 +205,13 @@ func (s *Server) handleCreateComplianceException(w http.ResponseWriter, r *http.
 		return
 	}
 	body.Title, body.Reason = strings.TrimSpace(body.Title), strings.TrimSpace(body.Reason)
-	if body.Title == "" || len(body.Title) > 500 {
+	if body.Title == "" || utf8.RuneCountInString(body.Title) > 500 {
 		http.Error(w, "title is required (the check's title, as the benchmark words it)", http.StatusBadRequest)
 		return
 	}
 	// A reason is the point: an exception nobody can explain later is just
 	// a hidden failure.
-	if body.Reason == "" || len(body.Reason) > 2000 {
+	if body.Reason == "" || utf8.RuneCountInString(body.Reason) > 2000 {
 		http.Error(w, "reason is required", http.StatusBadRequest)
 		return
 	}

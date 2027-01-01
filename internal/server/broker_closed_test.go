@@ -41,7 +41,7 @@ func TestAClosedBrokerConnectionEndsTheServer(t *testing.T) {
 			} else {
 				lost <- c.lost
 			}
-			if err := s.serveUntil(ctx, lost, nil); !errors.Is(err, c.want) {
+			if err := s.serveUntil(ctx, lost, nil, nil); !errors.Is(err, c.want) {
 				t.Errorf("ended with %v, want %v", err, c.want)
 			}
 			select {

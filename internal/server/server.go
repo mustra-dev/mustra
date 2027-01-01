@@ -619,11 +619,20 @@ func Run(ctx context.Context, cfg Config) error {
 	defer telemetrySub.Unsubscribe()
 	go s.telemetrySendLoop(ctx)
 
+	streamLost := make(chan error, 1)
+	go s.brokerWatchLoop(ctx, durableConsumers, brokerWatchEvery, func(err error) { streamLost <- err })
+
 	// Before anything can queue a command of its own.
 	if n, err := s.store.CloseLostSoftwareQueue(ctx, "The server restarted before this endpoint's turn came, so nothing was sent. Deploy it again."); err != nil {
 		s.logger.Warn("closing the commands queued before the restart failed", "error", err)
 	} else if n > 0 {
 		s.logger.Info("closed the commands queued before the restart", "count", n)
+	}
+
+	if n, err := s.store.CloseLostPatchQueue(ctx, "The server restarted before this endpoint's turn came, so nothing was sent. Patch it again."); err != nil {
+		s.logger.Warn("closing the patch jobs queued before the restart failed", "error", err)
+	} else if n > 0 {
+		s.logger.Warn("patch jobs queued before the restart were not sent", "count", n)
 	}
 
 	// Before an approval can come in, or it would be taken for one of them.
@@ -740,12 +749,12 @@ func Run(ctx context.Context, cfg Config) error {
 		}()
 	}
 
-	return s.serveUntil(ctx, brokerLost, serveErr)
+	return s.serveUntil(ctx, brokerLost, streamLost, serveErr)
 }
 
 // serveUntil waits for the end of the server and closes its listeners. It
 // returns why the server has to be started again, or nil when ctx ended.
-func (s *Server) serveUntil(ctx context.Context, brokerLost, serveErr <-chan error) error {
+func (s *Server) serveUntil(ctx context.Context, brokerLost, streamLost, serveErr <-chan error) error {
 	logger := s.logger
 	var ended error
 	select {
@@ -756,6 +765,8 @@ func (s *Server) serveUntil(ctx context.Context, brokerLost, serveErr <-chan err
 		// Every consumer and subscription hangs on the connection, so the
 		// way back is a new start, which the service manager sees to.
 		ended = fmt.Errorf("the connection to the message broker was closed for good: %w", cmp.Or(err, gonats.ErrConnectionClosed))
+		logger.Error("stopping, to be started again", "error", ended)
+	case ended = <-streamLost:
 		logger.Error("stopping, to be started again", "error", ended)
 	case err := <-serveErr:
 		return err
