@@ -83,6 +83,8 @@ When the server is upgraded it carries the matching agent.
 
 If **Administration → Uninstall Password** is set, the uninstaller asks for it. Removing the agent does not remove the endpoint from the console; it shows as offline until you delete it.
 
+An endpoint in [network quarantine](hunt.md) is let back on the network when its agent is uninstalled, because nothing could release it afterwards. This needs agent 1.43.0; with an older one, choose **Release…** first.
+
 ## If something goes wrong
 
 - **The command fails with a certificate error:** the server's agent certificate does not name the address the endpoint used. Ask the server's administrator to re-run the server setup with that address.

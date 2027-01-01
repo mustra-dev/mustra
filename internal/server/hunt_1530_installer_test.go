@@ -289,3 +289,22 @@ func TestAddonSendsTheTokenForAnApprovedInstaller(t *testing.T) {
 		}
 	}
 }
+
+// Both uninstallers lift a quarantine after they stop the agent, whose
+// database is locked until then, and before they delete what knows how.
+func TestUninstallersLiftAQuarantineFirst(t *testing.T) {
+	var ps bytes.Buffer
+	if err := installPs1Template.Execute(&ps, installScriptData{Site: defaultSite}); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct{ script, stop, remove string }{
+		"uninstall.sh":  {renderInstallSh(t), "systemctl disable --now mustra-agent 2>", `rm -rf "$INSTALL_DIR" "$DATA_DIR"`},
+		"uninstall.ps1": {ps.String(), "sc.exe delete mustra-agent", `"C:\ProgramData\mustra-agent")) {`},
+	} {
+		lift := strings.Index(c.script, "--release-quarantine")
+		stop, remove := strings.LastIndex(c.script, c.stop), strings.LastIndex(c.script, c.remove)
+		if lift < 0 || stop < 0 || remove < 0 || stop > lift || lift > remove {
+			t.Errorf("%s: stops at %d, lifts at %d, removes at %d", name, stop, lift, remove)
+		}
+	}
+}

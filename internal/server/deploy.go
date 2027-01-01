@@ -1484,6 +1484,14 @@ else
   rm -f /etc/systemd/system/mustra-agent.service
   systemctl daemon-reload 2>/dev/null || true
 fi
+# A quarantine is firewall rules, which would outlive the agent and leave this
+# machine cut off with nothing to release it. The stopped agent lifts it.
+"$INSTALL_DIR/mustra-agent" --release-quarantine "$DATA_DIR"
+if [ $? -eq 3 ]; then
+  echo "This endpoint may still be in network quarantine: its firewall rules could not be removed (see above)." >&2
+  echo "The agent is stopped, and its files were kept. Run this again once that is fixed." >&2
+  exit 1
+fi
 rm -rf "$INSTALL_DIR" "$DATA_DIR"
 echo "mustra removed. This endpoint will stop reporting to the console."
 UNINSTALL_EOF
@@ -2002,6 +2010,15 @@ Stop-Service mustra-agent -Force -ErrorAction SilentlyContinue
 if (Get-Service mustra-agent -ErrorAction SilentlyContinue) {
   sc.exe delete mustra-agent | Out-Null
   if ($LASTEXITCODE -ne 0) { $failures += "the mustra-agent service" }
+}
+# A quarantine is firewall rules, which would outlive the agent and leave this
+# machine cut off, restarts included, with nothing to release it. The stopped
+# agent lifts it.
+& "C:\Program Files\mustra-agent\mustra-agent.exe" --release-quarantine "C:\ProgramData\mustra-agent"
+if ($LASTEXITCODE -eq 3) {
+  Write-Host "This endpoint may still be in network quarantine: its firewall rules could not be removed (see above)."
+  Write-Host "The agent is stopped, and its files were kept. Run this again once that is fixed."
+  exit 1
 }
 foreach ($name in @("MUSTRA_NATS_USER", "MUSTRA_NATS_PASSWORD", "MUSTRA_NATS_CA")) {
   [Environment]::SetEnvironmentVariable($name, $null, "Machine")

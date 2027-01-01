@@ -33,7 +33,9 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -342,6 +344,40 @@ func (a *Agent) releaseQuarantine(ctx context.Context, be quarantineBackend, run
 		detail = "Released: this endpoint had no quarantine recorded; any rules of mustra's left over were removed"
 	}
 	a.quarantineResult(ctx, runID, actionID, true, detail, rep)
+}
+
+// ReleaseQuarantineForUninstall lifts a quarantine this endpoint is in, for the
+// uninstaller, once the service is stopped. The rules are the firewall's, not
+// the agent's: left behind they kept the machine cut off, across restarts on
+// Windows, with no agent left that the console could tell to release it.
+func ReleaseQuarantineForUninstall(dataDir string) (released bool, err error) {
+	return releaseForUninstall(dataDir, platformQuarantineBackend)
+}
+
+func releaseForUninstall(dataDir string, backend func(pref, dataDir string) (quarantineBackend, error)) (bool, error) {
+	path := filepath.Join(dataDir, "mustra-agent.db")
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	store, err := OpenStore(path)
+	if err != nil {
+		return false, err
+	}
+	defer store.Close()
+	st, err := store.loadQuarantine()
+	if err != nil || st == nil {
+		return false, err
+	}
+	be, err := backend(st.Saved.Backend, dataDir)
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*quarantineCmdTimeout)
+	defer cancel()
+	if err := be.Release(ctx, st.Saved); err != nil {
+		return false, err
+	}
+	return true, store.clearQuarantine()
 }
 
 // verifyQuarantine waits for the broker to be reachable through the rules.
