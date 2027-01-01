@@ -288,13 +288,13 @@ func TestMDMGroupDeadlineAccess(t *testing.T) {
 	if err := f.st.DeclareMDMOSUpdate(ctx, store.MDMOSUpdate{ID: idgen.New("mdmu-"), UDID: mdmUDIDB, TargetVersion: "27.2", Deadline: "2027-01-15T18:00:00"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	f.s.runApproved(ctx, *ar)
+	approveAndRun(t, f.s, *ar)
 	ar, _ = f.st.GetApprovalRequest(ctx, parked.ID)
 	if ar.State != "approved" || !strings.Contains(ar.Outcome, "Done for 1 of 2") || f.current(mdmUDIDA) != "27.1" || f.current(mdmUDIDB) != "27.2" || f.current(mdmUDIDC) != "" {
 		t.Fatalf("approved: %s %s; A %q B %q C %q", ar.State, ar.Outcome, f.current(mdmUDIDA), f.current(mdmUDIDB), f.current(mdmUDIDC))
 	}
 	// An approval none of whose Macs could be changed reads as failed.
-	f.s.runApproved(ctx, *ar)
+	approveAndRun(t, f.s, *ar)
 	if ar, _ = f.st.GetApprovalRequest(ctx, parked.ID); ar.State != "failed" {
 		t.Errorf("nothing done: %s %s", ar.State, ar.Outcome)
 	}

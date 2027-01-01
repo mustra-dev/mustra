@@ -302,7 +302,7 @@ func TestReimageIsApprovalGated(t *testing.T) {
 
 	// Approved: the replay runs as the requester, arms the machine for
 	// that endpoint, and (no bus here) falls back to manual instructions.
-	s.runApproved(ctx, *req)
+	approveAndRun(t, s, *req)
 	done, _ := st.GetApprovalRequest(ctx, req.ID)
 	if done.State != "approved" || !strings.Contains(done.Outcome, `"method":"manual"`) {
 		t.Fatalf("replay: %s %s", done.State, done.Outcome)

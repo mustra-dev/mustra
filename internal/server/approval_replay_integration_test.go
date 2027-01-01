@@ -71,7 +71,7 @@ func TestApprovalReplayRechecksTheRequester(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.runApproved(ctx, *got)
+		approveAndRun(t, s, *got)
 		done, err := st.GetApprovalRequest(ctx, req.ID)
 		if err != nil {
 			t.Fatal(err)

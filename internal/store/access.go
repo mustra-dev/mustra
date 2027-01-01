@@ -355,7 +355,8 @@ func (s *Store) GetApprovalRequest(ctx context.Context, id string) (*ApprovalReq
 // operation, so the state change is the lock. One that has expired is not
 // decided either, whether or not ExpirePendingApprovals has been by.
 func (s *Store) DecideApprovalRequest(ctx context.Context, id, state, who, note string) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE approval_requests SET state = $2, decided_by = $3, decided_at = now(), decision_note = $4
+	tag, err := s.pool.Exec(ctx, `UPDATE approval_requests SET state = $2, decided_by = $3, decided_at = now(), decision_note = $4,
+		run_state = CASE WHEN $2 = 'approved' THEN 'waiting' ELSE '' END
 		WHERE id = $1 AND state = 'pending' AND (expires_at IS NULL OR expires_at > now())`, id, state, who, note)
 	if err != nil {
 		return false, fmt.Errorf("decide approval request: %w", err)
@@ -363,8 +364,40 @@ func (s *Store) DecideApprovalRequest(ctx context.Context, id, state, who, note 
 	return tag.RowsAffected() > 0, nil
 }
 
+// StartApproved notes that an approved request is about to run, and reports
+// whether it may: only one that was waiting to.
+func (s *Store) StartApproved(ctx context.Context, id string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE approval_requests SET run_state = 'started' WHERE id = $1 AND run_state = 'waiting'`, id)
+	if err != nil {
+		return false, fmt.Errorf("start approved request: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// CloseInterruptedApprovals fails the approved requests a restart cut off,
+// and returns them. None is run again: the approval was for that moment, and
+// one that had started may have done its work.
+func (s *Store) CloseInterruptedApprovals(ctx context.Context, notRun, maybeRun string) ([]ApprovalRequest, error) {
+	rows, err := s.pool.Query(ctx, `UPDATE approval_requests SET state = 'failed', run_state = '',
+		outcome = CASE WHEN run_state = 'waiting' THEN $1 ELSE $2 END
+		WHERE run_state <> '' RETURNING `+approvalRequestColumns, notRun, maybeRun)
+	if err != nil {
+		return nil, fmt.Errorf("close interrupted approvals: %w", err)
+	}
+	defer rows.Close()
+	var out []ApprovalRequest
+	for rows.Next() {
+		a, err := scanApprovalRequest(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan approval request: %w", err)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) SetApprovalOutcome(ctx context.Context, id, state, outcome string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE approval_requests SET state = $2, outcome = $3 WHERE id = $1`, id, state, failureText(outcome, 4000))
+	_, err := s.pool.Exec(ctx, `UPDATE approval_requests SET state = $2, outcome = $3, run_state = '' WHERE id = $1`, id, state, failureText(outcome, 4000))
 	return err
 }
 

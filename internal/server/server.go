@@ -624,6 +624,9 @@ func Run(ctx context.Context, cfg Config) error {
 		s.logger.Info("closed the commands queued before the restart", "count", n)
 	}
 
+	// Before an approval can come in, or it would be taken for one of them.
+	s.closeInterruptedApprovals(ctx)
+
 	// Stopped by a restore, whose database is not theirs to work on.
 	loops, stopLoops := context.WithCancel(ctx)
 	defer stopLoops()
