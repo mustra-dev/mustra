@@ -24,3 +24,21 @@ drawnAgents.forEach(d => d.tds.forEach(t => { t.isConnected = false; }));
 update([a("x", "2", true), a("y", "1", false)]);
 done(out);`, `[[true, 0], [true, 2], ["2", 0], [false, 0], [false, 0], [false, 0]]`)
 }
+
+// With a filter typed letter by letter, the answer to the first letters is
+// the largest and can arrive last. It must not replace the later one.
+func TestHuntActivityKeepsTheLatestAnswer(t *testing.T) {
+	runPageScript(t, `
+const els = {}, asks = [];
+globalThis.document = { getElementById: id => els[id] ||= { value: "", checked: false }, querySelectorAll: () => [] };
+globalThis.fetch = () => new Promise(r => asks.push(r));
+`+staticPart(t, "hunt.html", `let actKind = "process";`, "function syncKindHint")+`
+(async () => {
+  const first = loadActivity(), second = loadActivity();
+  asks[1]({ ok: true, json: async () => ({ events: [], summary: {} }) });
+  await second;
+  asks[0]({ ok: false });
+  await first;
+  done(els["act-body"].innerHTML.includes("nothing recorded yet"));
+})();`, `true`)
+}
