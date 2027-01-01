@@ -104,7 +104,7 @@ func (s *Server) reportedCerts(ctx context.Context) ([]fleetRow[[]*reportedCert]
 					return nil, err
 				}
 				c.expires, _ = time.Parse(time.RFC3339, c.NotAfter)
-				shared.addCert(raw, c)
+				c = shared.addCert(raw, c)
 			}
 			out[i] = c
 		}

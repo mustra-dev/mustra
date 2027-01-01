@@ -45,13 +45,19 @@ func (s *sharedRows) cert(said []byte) *reportedCert {
 	return s.certs[string(said)]
 }
 
-func (s *sharedRows) addCert(said []byte, c *reportedCert) {
+// addCert returns the certificate to use: another endpoint, read at the same
+// time, may have added the same one first.
+func (s *sharedRows) addCert(said []byte, c *reportedCert) *reportedCert {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if have := s.certs[string(said)]; have != nil {
+		return have
+	}
 	if s.certs == nil || len(s.certs) >= maxSharedRows {
 		s.certs = map[string]*reportedCert{}
 	}
 	s.certs[string(said)] = c
+	return c
 }
 
 // sensorFieldRows is sensorRows with only the named fields of each row. A
