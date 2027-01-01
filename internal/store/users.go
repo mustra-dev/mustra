@@ -296,6 +296,23 @@ WHERE u.active`
 	return u, nil
 }
 
+// PeekSessionUser is GetSessionUser without counting as use of the session.
+func (s *Store) PeekSessionUser(ctx context.Context, tokenHash string, idle time.Duration) (*User, error) {
+	u, err := scanUser(s.pool.QueryRow(ctx, `
+SELECT `+userColumnsPrefixed("u")+`
+FROM sessions s JOIN users u ON u.id = s.user_id
+WHERE s.token = $1 AND s.hashed AND s.expires_at > now()
+  AND ($2::bigint <= 0 OR s.last_seen_at > now() - make_interval(secs => $2::bigint))
+  AND u.active`, tokenHash, int64(idle/time.Second)))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("peek session user: %w", err)
+	}
+	return u, nil
+}
+
 // DeleteSession removes a session (logout), by token hash.
 func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE token = $1`, tokenHash)

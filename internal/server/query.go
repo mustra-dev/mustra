@@ -24,6 +24,7 @@ const queryExpiry = 5 * time.Minute
 // collected so far.
 type activeQuery struct {
 	ID       string
+	Kind     proto.QueryKind
 	Expected int
 	IssuedAt time.Time
 
@@ -116,6 +117,7 @@ func (qm *queryManager) Start(kind proto.QueryKind, predicate *proto.Predicate, 
 
 	aq := &activeQuery{
 		ID:        env.QueryID,
+		Kind:      kind,
 		Expected:  expected,
 		IssuedAt:  env.IssuedAt,
 		responded: make(map[string]bool),
