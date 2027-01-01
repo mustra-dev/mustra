@@ -36,6 +36,8 @@ For a threat that is not in CISA's list, or to add your organisation's own guida
 2. Fill in the summary, affected products, mitigation, references and hunting notes.
 3. Choose **Save**. It appears under **Written briefings**, where **Edit**, **Archive** (and **Restore**) and **Delete** are on its page.
 
+A written briefing stands in for the one mustra shows for the same CVE, and that one comes back when you archive or delete yours. Either way an endpoint keeps the day it was found vulnerable, so the wait before automatic patching does not start again, and what was already notified is not notified again.
+
 ## Automatic remediation and alerts
 
 The line at the top of the page says whether **Automatic remediation** and **Past-due alerts** are on. To change them, choose **Change**:
