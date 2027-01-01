@@ -40,7 +40,7 @@ For a threat that is not in CISA's list, or to add your organisation's own guida
 
 The line at the top of the page says whether **Automatic remediation** and **Past-due alerts** are on. To change them, choose **Change**:
 
-1. Tick **Patch vulnerable endpoints automatically**. It installs the pending updates for the vulnerable packages only, on endpoints the scan confirms as vulnerable (never "product present"), within maintenance windows and patch lists, with at most three attempts a day apart.
+1. Tick **Patch vulnerable endpoints automatically**. It installs the pending updates for the vulnerable packages only, on endpoints the scan confirms as vulnerable (never "product present"), within maintenance windows and patch lists, with at most three attempts a day apart. Days on which nothing could be installed, because the maintenance window does not open or a patch list holds the update back, are not attempts.
 2. Under **Wait**, choose how many days after an endpoint is found vulnerable to patch, or patch at the next hourly check.
 3. Under **Afterwards**, choose **Don't restart** or **Restart if the updates need it** (with a 15-minute warning).
 4. Tick **Alert for endpoints still vulnerable after CISA's due date** for one notification per endpoint and briefing.
