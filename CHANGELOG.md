@@ -4,9 +4,9 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## 1.54.0 — Unreleased
+## 1.54.0 — 2027-01-01
 
-Server 1.54.0; agents stay 1.43.0. No manual step.
+Server 1.54.0 and agents 1.44.0. Update the server first; older agents keep working. No manual step.
 
 What behaves differently afterwards:
 - **A deployment to everybody or to a group leaves out endpoints that were retired,** by hand or after more than 30 days
@@ -16,8 +16,19 @@ What behaves differently afterwards:
   own page keeps what they last reported, and what was found meanwhile is announced when they come back.
 - **Certificates lists show the first 200 rows,** with a search box that looks through all of them.
 - **Renewing a certificate, or uploading one, while a renewal of it runs answers 409.**
+- **A maintenance window repeated every few weeks keeps to that interval without a start date,** counted from the day it was
+  created. It opened every week, so patches and deployments that wait for such a window now run less often. The console
+  always sets a date; only windows made through the API can be without one.
+- **File integrity on FreeBSD also watches** `master.passwd`, `rc.conf`, rc.d scripts, crontabs, sudoers and package sources.
+  Needs agent 1.44.0. Update the server before the agents, or the first check reports these files as new.
+- **`deploy/init.sh --start` gives agents their own version number,** not the server's. A stack that already hands out agents
+  numbered like the server keeps doing so, and the script says it.
 
 ### Fixed
+- **Syslog forwarding no longer loses events while the collector restarts,** and a slow collector no longer holds up the
+  console. Up to 10,000 events wait, in order and with the time they happened; those dropped beyond that are counted in the
+  server's log.
+- **Large lists of the whole fleet are sent compressed.**
 - **Large fleets: Certificates opens in under a second,** and expiry alerts take far fewer queries. With 3,000 endpoints
   the page took 7 seconds.
 - **A managed certificate has one renewal at a time.** Two could run at once and install two certificates. A server restart
@@ -31,6 +42,15 @@ What behaves differently afterwards:
 - **The first expiry check of a large fleet no longer overruns the queue of an integration,** which dropped events.
 - Waking a group that still names a removed endpoint works with a remembered SecureOn password.
 - A removed endpoint leaves other open consoles at once.
+- The guides and the Patch page say that schedules are kept in UTC, and that a run missed while the server was down starts
+  once it is back.
+
+These need agent 1.44.0:
+- **The agent's recovery job works on Alpine.** The installer says so when no cron service runs it.
+- **Triage bundles from FreeBSD, OPNsense and TrueNAS CORE hold that system's own files and connections,** and those from
+  Alpine include connections, mounts and services.
+- **FreeBSD endpoints report the name of their time zone,** so windows in their local time follow clock changes.
+- **An agent running as root on RHEL 7 and 8 is no longer reported as having reduced rights.**
 
 ## 1.53.0 — 2027-01-01
 
