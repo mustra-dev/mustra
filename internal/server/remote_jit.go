@@ -544,6 +544,10 @@ func (s *Server) openGuacamole(ctx context.Context, c remoteConfig, target store
 	sessionID = newID("rs")
 	rec := store.RemoteSession{ID: sessionID, AgentID: target.AgentID, Hostname: target.Hostname, Username: auth.CurrentUser(ctx).Username,
 		Protocol: protocol, Provider: "guacamole", GrantID: grantID, ExpiresAt: expires, Reason: reason}
+	rec.UserID = auth.CurrentUser(ctx).ID
+	if tok, ok := auth.Token(ctx); ok {
+		rec.UserID = tok.CreatorID
+	}
 	if c.Record {
 		rec.Recording = sessionID
 	}
