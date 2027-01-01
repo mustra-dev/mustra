@@ -183,6 +183,12 @@ func (s *Server) recordSnapshot(ctx context.Context, snap proto.SensorSnapshot, 
 		snap.Data = s.escrowRecoveryKeys(ctx, snap)
 	}
 	if strings.HasPrefix(string(snap.Sensor), "custom_") {
+		// Nothing is collected after it arrived. Kept as an endpoint's fast
+		// clock dated it, the result would count as current for that much
+		// longer once the sensor stopped.
+		if !streamAt.IsZero() && snap.Timestamp.After(streamAt) {
+			snap.Timestamp = streamAt
+		}
 		return s.store.RecordCustomSensor(ctx, snap, streamAt)
 	}
 	stored, err := s.store.RecordSensorSnapshot(ctx, snap.AgentID, string(snap.Sensor), snap.Timestamp, streamAt, snap.Data)
