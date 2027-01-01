@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 func sampleRows() []map[string]any {
@@ -136,5 +138,24 @@ func TestRenderedSectionEscapesData(t *testing.T) {
 func TestFilterRowsNegationWithASpace(t *testing.T) {
 	if got := filterRows(sampleRows(), "state", "! fail"); len(got) != 2 {
 		t.Fatalf("got %d rows, want the 2 that did not fail", len(got))
+	}
+}
+
+// A report is dated where its schedule is: one sent at half past midnight in
+// Berlin is that day's, not the day before's.
+func TestReportIsDatedInItsZone(t *testing.T) {
+	s := &Server{}
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for zone, want := range map[string]*time.Location{"Europe/Berlin": berlin, "": time.UTC, "UTC": time.UTC, "No/Such": time.UTC} {
+		r := s.renderReport(t.Context(), store.Report{Name: "r", Timezone: zone}, nil)
+		if day := r.Generated.In(want).Format("2 January 2006, 15:04 MST"); !strings.Contains(r.HTML, day) {
+			t.Errorf("%q: %s is not in %s", zone, day, r.HTML)
+		}
+		if day := r.Generated.In(want).Format("2 Jan 2006 15:04 MST"); !strings.Contains(r.Summary, day) || r.Generated.Location().String() != want.String() {
+			t.Errorf("%q: %s is not in %s", zone, day, r.Summary)
+		}
 	}
 }

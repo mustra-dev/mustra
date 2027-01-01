@@ -396,7 +396,13 @@ type renderedReport struct {
 
 func (s *Server) renderReport(ctx context.Context, rep store.Report, sections []reportSection) renderedReport {
 	ctx = withExportMemo(ctx)
-	generated := time.Now().UTC().Truncate(time.Microsecond)
+	// In the schedule's zone: shortly after midnight there it can still be
+	// the day before in UTC.
+	zone, err := time.LoadLocation(rep.Timezone)
+	if err != nil {
+		zone = time.UTC
+	}
+	generated := time.Now().In(zone).Truncate(time.Microsecond)
 	var body strings.Builder
 	fmt.Fprintf(&body, `<div class="rpt"><header class="rpt-head"><h1>%s</h1>`, esc(rep.Name))
 	if strings.TrimSpace(rep.Description) != "" {
@@ -517,7 +523,7 @@ func (s *Server) runReport(ctx context.Context, rep store.Report, who string, pr
 	rendered := s.renderReport(ctx, rep, sections)
 
 	run := store.ReportRun{
-		ID: idgen.New("rpt-"), ReportID: rep.ID, Name: rep.Name, GeneratedAt: rendered.Generated, GeneratedBy: who,
+		ID: idgen.New("rpt-"), ReportID: rep.ID, Name: rep.Name, GeneratedAt: rendered.Generated.UTC(), GeneratedBy: who,
 		SectionCount: rendered.Sections, RowCount: rendered.Rows,
 		HTML: rendered.HTML, Summary: rendered.Summary, Preview: preview,
 	}
