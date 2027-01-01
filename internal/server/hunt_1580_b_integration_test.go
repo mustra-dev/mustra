@@ -10,6 +10,7 @@ import (
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/server/backupsrc"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -180,5 +181,70 @@ func TestBackupAlertOfAGuestNoLongerCovered(t *testing.T) {
 	report(true, time.Hour)
 	if o, r, open := titles(); o != 2 || r != 1 || open {
 		t.Errorf("backed up again: %d overdue, %d recovered, open %v; want 2, 1 and closed", o, r, open)
+	}
+}
+
+// Rubrik and Proxmox often hold the full name of a machine whose agent
+// reports the short one, or the other way round.
+func TestBackupItemsFindTheirEndpointByFullName(t *testing.T) {
+	h := newTriageHarness(t)
+	short := h.agent("bka-"+h.tag, "")
+	full := h.agent("bkb-"+h.tag+".one.example.com", "")
+	src, err := h.st.SaveBackupSource(h.ctx, store.BackupSource{ID: newID("bks-"), Kind: "rubrik", Name: "names", URL: "https://x.my.rubrik.com", TokenID: "t", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = h.st.DeleteBackupSource(context.Background(), src.ID) })
+	want := map[string]string{
+		"bka-" + h.tag:                      short,
+		"BKA-" + h.tag + ".one.example.com": short,
+		"bkb-" + h.tag:                      full,
+		"bkb-" + h.tag + ".one.example.com": full,
+		"bkb-" + h.tag + ".two.example.com": "", // another machine
+		"bkc-" + h.tag + ".one.example.com": "",
+	}
+	now := time.Now()
+	var items []backupsrc.Item
+	var guests []proto.BackupGuest
+	for name := range want {
+		items = append(items, backupsrc.Item{Key: name, Name: name, LastBackup: &now, Protected: true})
+		guests = append(guests, proto.BackupGuest{VMID: 90500 + len(guests), Name: name, Type: "qemu", Node: h.tag})
+	}
+	res, _ := json.Marshal(backupsrc.Result{Items: items})
+	if err := h.st.RecordBackupSourcePoll(h.ctx, src.ID, res, ""); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(guests)
+	if err := h.st.UpsertSensorData(h.ctx, h.agent("pve-"+h.tag, ""), string(proto.SensorBackups), now, raw); err != nil {
+		t.Fatal(err)
+	}
+	list, err := h.s.backupStatuses(h.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, b := range list {
+		if b.Node == h.tag {
+			if seen++; b.AgentID != want[b.Name] {
+				t.Errorf("guest %s is put to %q, want %q", b.Name, b.AgentID, want[b.Name])
+			}
+		}
+	}
+	systems, err := h.s.backupSystems(h.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sys := range systems {
+		if sys.ID != src.ID {
+			continue
+		}
+		for _, it := range sys.Items {
+			if seen++; it.AgentID != want[it.Name] {
+				t.Errorf("item %s is put to %q, want %q", it.Name, it.AgentID, want[it.Name])
+			}
+		}
+	}
+	if seen != 2*len(want) {
+		t.Errorf("%d of %d rows checked", seen, 2*len(want))
 	}
 }

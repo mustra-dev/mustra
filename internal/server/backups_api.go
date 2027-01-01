@@ -98,6 +98,32 @@ func (s *Server) backupStaleHours(ctx context.Context) float64 {
 	return defaultBackupStaleHours
 }
 
+// endpointsByName finds an endpoint by the name a backup system has for it.
+// Either side may hold the full name and the other the short one; two full
+// names that differ are two machines.
+func endpointsByName(agents []store.AgentRecord) func(name string) (int, bool) {
+	full, short := map[string]int{}, map[string][]int{}
+	for i, a := range agents {
+		name := strings.ToLower(a.Hostname)
+		full[name] = i
+		host, _, _ := strings.Cut(name, ".")
+		short[host] = append(short[host], i)
+	}
+	return func(name string) (int, bool) {
+		name = strings.ToLower(name)
+		if i, ok := full[name]; ok {
+			return i, true
+		}
+		host, _, hasDomain := strings.Cut(name, ".")
+		for _, i := range slices.Backward(short[host]) {
+			if !hasDomain || !strings.Contains(agents[i].Hostname, ".") {
+				return i, true
+			}
+		}
+		return 0, false
+	}
+}
+
 func (s *Server) backupStatuses(ctx context.Context) ([]backupStatus, error) {
 	rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorBackups))
 	if err != nil {
@@ -113,8 +139,8 @@ func (s *Server) backupStatuses(ctx context.Context) ([]backupStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Endpoints by MAC (from the network sensor) and by short hostname.
-	byMAC, byName := map[string]int{}, map[string]int{}
+	// Endpoints by MAC (from the network sensor) and by name.
+	byMAC, byName := map[string]int{}, endpointsByName(agents)
 	if nets, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorNetwork)); err == nil {
 		idx := map[string]int{}
 		for i, a := range agents {
@@ -131,10 +157,6 @@ func (s *Server) backupStatuses(ctx context.Context) ([]backupStatus, error) {
 				}
 			}
 		}
-	}
-	for i, a := range agents {
-		short, _, _ := strings.Cut(strings.ToLower(a.Hostname), ".")
-		byName[short] = i
 	}
 	stale := s.backupStaleHours(ctx)
 	out := []backupStatus{}
@@ -153,7 +175,7 @@ func (s *Server) backupStatuses(ctx context.Context) ([]backupStatus, error) {
 				}
 			}
 			if !found {
-				if i, ok := byName[strings.ToLower(g.Name)]; ok {
+				if i, ok := byName(g.Name); ok {
 					idx, found = i, true
 				}
 			}
@@ -299,11 +321,7 @@ func (s *Server) backupSystems(ctx context.Context, guests []backupStatus) ([]ba
 	if err != nil {
 		return nil, err
 	}
-	byName := map[string]int{}
-	for i, a := range agents {
-		short, _, _ := strings.Cut(strings.ToLower(a.Hostname), ".")
-		byName[short] = i
-	}
+	byName := endpointsByName(agents)
 	stale, now := s.backupStaleHours(ctx), time.Now()
 	for _, src := range sources {
 		if !src.Enabled {
@@ -326,7 +344,7 @@ func (s *Server) backupSystems(ctx context.Context, guests []backupStatus) ([]ba
 				case it.VMID != 0 && known:
 					st.GuestName, st.AgentID, st.Hostname, st.InProxmox = g.Name, g.AgentID, g.Hostname, true
 				case it.VMID == 0:
-					if i, ok := byName[strings.ToLower(it.Name)]; ok {
+					if i, ok := byName(it.Name); ok {
 						st.AgentID, st.Hostname = agents[i].AgentID, agents[i].Hostname
 					}
 				}
