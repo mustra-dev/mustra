@@ -1400,18 +1400,22 @@ document.getElementById("disc-filters-toggle").addEventListener("click", e => {
 
 // --- deployment drawer ---
 
+let drawerTurn = 0; // Deploy acts on the package the drawer was last opened for
 async function openPackage(id) {
  const published=packages.find(p=>p.id===id&&p.deploy_revision);if(published){window.location.href="/software?package="+encodeURIComponent(id)+(published.kind==="action"?"#actions":"#catalog");return;}
+  const turn = ++drawerTurn;
   selected = new Set();
   document.getElementById("pkg-drawer").classList.add("open");
   document.getElementById("pkg-overlay").classList.add("open");
   document.getElementById("pkg-drawer-body").innerHTML = '<p class="empty">loading…</p>';
   const resp = await fetch(`/api/software/${encodeURIComponent(id)}/applicability`);
+  if (turn !== drawerTurn) return;
   if (!resp.ok) {
     document.getElementById("pkg-drawer-body").innerHTML = `<p class="empty">${escapeHtml(await resp.text())}</p>`;
     return;
   }
   const data = await resp.json();
+  if (turn !== drawerTurn) return;
   drawerPackage = data.package;
   drawerRows = data.endpoints || [];
   renderDrawer(data.counts || {});
