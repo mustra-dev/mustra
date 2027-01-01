@@ -33,6 +33,9 @@ const (
 	// answered.
 	discoverNameRetry    = time.Hour
 	discoverNamesPerPass = 60
+	// discoverAddressMoved is how much later another device must be seen at an
+	// address for it to have moved: two sites can use the same one at a time.
+	discoverAddressMoved = time.Hour
 	// discoverNewFor is how long a device counts as new.
 	discoverNewFor = 24 * time.Hour
 	// surveyAlertsMax is how many new devices one survey report announces
@@ -198,8 +201,19 @@ func (s *Server) lookupDeviceNames(ctx context.Context) {
 	}
 	settings, _ := s.store.GetAllSettings(ctx)
 	resolvers := discoverResolvers(settings[settingDiscoverDNS])
+	// DNS names whoever holds an address now. A device that has gone, or was
+	// given another, would take that one's name or lose its own.
+	holder := map[string]time.Time{}
+	for _, d := range devices {
+		if d.LastSeen.After(holder[d.IP]) {
+			holder[d.IP] = d.LastSeen
+		}
+	}
 	n := 0
 	for _, d := range devices {
+		if time.Since(d.LastSeen) > discoverNameRefresh || holder[d.IP].Sub(d.LastSeen) > discoverAddressMoved {
+			continue
+		}
 		if d.IP == "" || (d.NameAt != nil && time.Since(*d.NameAt) < discoverNameRefresh) {
 			continue
 		}
