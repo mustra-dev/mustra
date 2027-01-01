@@ -18,7 +18,7 @@ Send mustra's answers to another system on a schedule: your full inventory to a 
    - **Vulnerability findings**.
    - **A saved query's answer**: pick the **Saved query**.
 4. Choose the **Format**: **JSON**, **NDJSON** (one object per line, for Loki or Vector), **CSV**, **CEF** (ArcSight and most SIEMs) or **Syslog RFC 5424**.
-5. Choose the **Destination**: **HTTP webhook** (plain, Discord or Slack style), **File on the server**, or **Syslog socket**, and enter the **Target** (a URL, a file name or a host and port).
+5. Choose the **Destination**: **HTTP webhook** (plain, Discord or Slack style), **File on the server**, or **Syslog socket**, and enter the **Target** (a URL, a file name or a host and port). To Discord or Slack a run is at most five messages; one with more rows says how much was left out, so use another destination for large exports.
 6. Set **Run every (minutes)** and choose **Save export**.
 
 ## Keep the ServiceNow CMDB up to date
