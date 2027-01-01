@@ -497,15 +497,7 @@ func (s *Server) mdmTakeReport(ctx context.Context, dev *store.MDMDevice, rep *m
 		}
 	}
 	if !info.Query && mdm.Final(updated.State) {
-		// What changed the Mac is on the audit trail with its outcome,
-		// next to who asked for it.
-		outcome, sev := "ok", "notice"
-		if updated.State != mdm.StateAcknowledged {
-			outcome, sev = "failed", "warning"
-		}
-		s.audit(ctx, auditEvent{Action: "mdm.command_result", Actor: mdmDeviceActor, Target: cmd.RequestType + " on " + mdmDeviceLabel(dev),
-			AgentID: dev.AgentID, Outcome: outcome, Severity: sev,
-			Detail: map[string]any{"udid": dev.UDID, "command": cmd.UUID, "state": updated.State, "requested_by": cmd.RequestedBy, "user_id": cmd.UserID, "errors": rep.ErrorChain}})
+		s.mdmAuditResult(ctx, dev, cmd, updated.State, rep.ErrorChain)
 		// Keep the installed-profile list current after a change to it.
 		// After a renewal it also gives the Mac something to sign with the
 		// new identity.
@@ -531,41 +523,71 @@ func (s *Server) mdmTakeReport(ctx context.Context, dev *store.MDMDevice, rep *m
 }
 
 // mdmSendNext answers a connect request with the device's next command,
-// or its user's, or an empty 200 when that queue is empty.
+// or its user's, or an empty 200 when that queue is empty. An empty answer
+// ends the session, so a command that cannot be sent is failed and the one
+// behind it goes out instead.
 func (s *Server) mdmSendNext(w http.ResponseWriter, r *http.Request, dev *store.MDMDevice, userID string) {
 	ctx := r.Context()
-	cmd, err := s.store.MDMNextCommand(ctx, dev.UDID, userID)
-	if err != nil {
-		http.Error(w, "try again later", http.StatusServiceUnavailable)
-		return
-	}
-	if cmd == nil {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	payload := cmd.Payload
-	if cmd.RequestType == mdm.CmdRenewIdentity {
-		if payload, err = s.mdmRenewalPayload(ctx, dev, cmd.UUID); err != nil {
-			s.logger.Error("apple mdm: an identity renewal cannot be made; failing it", "udid", dev.UDID, "command", cmd.UUID, "error", err)
-			chain, _ := json.Marshal([]mdm.ErrorChainItem{{ErrorDomain: "mustra", LocalizedDescription: "the renewal could not be made on the server: " + err.Error()}})
-			_, _ = s.store.MDMRecordReport(ctx, dev.UDID, cmd.UUID, mdm.StatusError, nil, chain)
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-	} else if cmd.PayloadSealed {
-		plain, err := s.mdmOpen(mdmPayloadAAD(cmd.UUID), string(cmd.Payload))
+	for {
+		cmd, err := s.store.MDMNextCommand(ctx, dev.UDID, userID)
 		if err != nil {
-			s.logger.Error("apple mdm: a sealed command cannot be opened; failing it", "command", cmd.UUID, "error", err)
-			_, _ = s.store.MDMRecordReport(ctx, dev.UDID, cmd.UUID, mdm.StatusError, nil,
-				json.RawMessage(`[{"code":0,"domain":"mustra","description":"the command could not be decrypted on the server"}]`))
+			http.Error(w, "try again later", http.StatusServiceUnavailable)
+			return
+		}
+		if cmd == nil {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
-		payload = []byte(plain)
+		payload, reason := s.mdmCommandPayload(ctx, dev, cmd)
+		if reason == "" {
+			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = w.Write(payload)
+			return
+		}
+		errs := []mdm.ErrorChainItem{{ErrorDomain: "mustra", LocalizedDescription: reason}}
+		chain, _ := json.Marshal(errs)
+		if _, err := s.store.MDMRecordReport(ctx, dev.UDID, cmd.UUID, mdm.StatusError, nil, chain); err != nil {
+			http.Error(w, "try again later", http.StatusServiceUnavailable)
+			return
+		}
+		if info, _ := mdm.LookupCommand(cmd.RequestType); !info.Query {
+			s.mdmAuditResult(ctx, dev, cmd, mdm.StateError, errs)
+		}
 	}
-	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(payload)
+}
+
+// mdmCommandPayload is what is sent for cmd, or why it cannot be sent.
+func (s *Server) mdmCommandPayload(ctx context.Context, dev *store.MDMDevice, cmd *store.MDMCommand) (payload []byte, reason string) {
+	if cmd.RequestType == mdm.CmdRenewIdentity {
+		payload, err := s.mdmRenewalPayload(ctx, dev, cmd.UUID)
+		if err != nil {
+			s.logger.Error("apple mdm: an identity renewal cannot be made; failing it", "udid", dev.UDID, "command", cmd.UUID, "error", err)
+			return nil, "the renewal could not be made on the server: " + err.Error()
+		}
+		return payload, ""
+	}
+	if !cmd.PayloadSealed {
+		return cmd.Payload, ""
+	}
+	plain, err := s.mdmOpen(mdmPayloadAAD(cmd.UUID), string(cmd.Payload))
+	if err != nil {
+		s.logger.Error("apple mdm: a sealed command cannot be opened; failing it", "command", cmd.UUID, "error", err)
+		return nil, "the command could not be decrypted on the server"
+	}
+	return []byte(plain), ""
+}
+
+// mdmAuditResult puts the outcome of a command that changes the Mac on the
+// audit trail, next to who asked for it.
+func (s *Server) mdmAuditResult(ctx context.Context, dev *store.MDMDevice, cmd *store.MDMCommand, state string, errs []mdm.ErrorChainItem) {
+	outcome, sev := "ok", "notice"
+	if state != mdm.StateAcknowledged {
+		outcome, sev = "failed", "warning"
+	}
+	s.audit(ctx, auditEvent{Action: "mdm.command_result", Actor: mdmDeviceActor, Target: cmd.RequestType + " on " + mdmDeviceLabel(dev),
+		AgentID: dev.AgentID, Outcome: outcome, Severity: sev,
+		Detail: map[string]any{"udid": dev.UDID, "command": cmd.UUID, "state": state, "requested_by": cmd.RequestedBy, "user_id": cmd.UserID, "errors": errs}})
 }
 
 func mdmDeviceLabel(d *store.MDMDevice) string {
