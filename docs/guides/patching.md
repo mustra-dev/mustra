@@ -41,6 +41,8 @@ An LXC set up with the [Proxmox VE community scripts](https://community-scripts.
 
 A daily or weekly schedule fires once at its time on each day it covers; a one-off schedule fires once and then disables itself. If none of its endpoints was online then, you are notified, because it does not try again.
 
+Times are kept in UTC, so a daily or weekly run comes an hour earlier or later by your clock after it changes to or from summer time: **edit** the schedule to move it back. A run that came due while the server was down starts when the server is back, once.
+
 A schedule whose author was deleted or deactivated is paused, and you are notified: save it again under an active account and turn it on.
 
 To patch machines that are asleep at night, set **Wake offline endpoints first**: the schedule wakes its offline targets with [Wake-on-LAN](wake-on-lan.md), waits the chosen minutes, then patches what is online.
