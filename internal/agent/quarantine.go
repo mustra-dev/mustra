@@ -350,9 +350,19 @@ func (a *Agent) releaseQuarantine(ctx context.Context, be quarantineBackend, run
 // uninstaller, once the service is stopped. The rules are the firewall's, not
 // the agent's: left behind they kept the machine cut off, across restarts on
 // Windows, with no agent left that the console could tell to release it.
-func ReleaseQuarantineForUninstall(dataDir string) (released bool, err error) {
-	return releaseForUninstall(dataDir, platformQuarantineBackend)
+//
+// An error means a quarantine is still in place. A database that cannot be
+// read is only a warning: it would never become readable, and an agent that
+// was not in quarantine could then not be uninstalled at all.
+func ReleaseQuarantineForUninstall(dataDir string) (released bool, warning string, err error) {
+	released, err = releaseForUninstall(dataDir, platformQuarantineBackend)
+	if errors.Is(err, errQuarantineUnknown) {
+		return false, err.Error(), nil
+	}
+	return released, "", err
 }
+
+var errQuarantineUnknown = errors.New("could not tell whether this endpoint is in network quarantine; if it has no network afterwards, remove mustra's firewall rules")
 
 func releaseForUninstall(dataDir string, backend func(pref, dataDir string) (quarantineBackend, error)) (bool, error) {
 	path := filepath.Join(dataDir, "mustra-agent.db")
@@ -361,12 +371,15 @@ func releaseForUninstall(dataDir string, backend func(pref, dataDir string) (qua
 	}
 	store, err := OpenStore(path)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("%w: %w", errQuarantineUnknown, err)
 	}
 	defer store.Close()
 	st, err := store.loadQuarantine()
-	if err != nil || st == nil {
-		return false, err
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", errQuarantineUnknown, err)
+	}
+	if st == nil {
+		return false, nil
 	}
 	be, err := backend(st.Saved.Backend, dataDir)
 	if err != nil {

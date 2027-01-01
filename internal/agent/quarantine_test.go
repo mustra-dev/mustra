@@ -366,3 +366,16 @@ func TestUninstallLiftsAQuarantine(t *testing.T) {
 		t.Fatalf("again: released %v, %v, calls %s", released, err, fw.log())
 	}
 }
+
+// A damaged database never becomes readable, so it must not keep the agent
+// installed for good.
+func TestUninstallGoesOnWithADamagedDatabase(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "mustra-agent.db"), []byte(strings.Repeat("damaged ", 4096)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	released, warning, err := ReleaseQuarantineForUninstall(dir)
+	if released || warning == "" || err != nil {
+		t.Fatalf("released %v, warning %q, %v", released, warning, err)
+	}
+}

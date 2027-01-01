@@ -100,10 +100,13 @@ func main() {
 	}
 
 	if *releaseQuar != "" {
-		released, err := agent.ReleaseQuarantineForUninstall(*releaseQuar)
+		released, warning, err := agent.ReleaseQuarantineForUninstall(*releaseQuar)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(exitQuarantineKept)
+		}
+		if warning != "" {
+			fmt.Fprintln(os.Stderr, warning)
 		}
 		if released {
 			fmt.Println("This endpoint was in network quarantine. The quarantine was lifted.")
