@@ -560,6 +560,8 @@ const (
 		"stream_max_hours": 168,
 		"stream_messages": 18342,
 		"stream_bytes": 41938211,
+		"history_retention_days": 400,
+		"audit_retention_days": 0,
 		"logo_url": "/branding/logo?v=1",
 		"update_repo": "mustra-dev/mustra",
 		"update_token": "",

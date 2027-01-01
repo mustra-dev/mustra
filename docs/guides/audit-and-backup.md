@@ -15,6 +15,8 @@ Sign-ins are there as `auth.sign_in` and `auth.sign_in_failed`, with the address
 
 To keep it outside mustra, under **Forward to syslog, Splunk, or a SIEM**, enter the destination and choose **Save**. Every new event is sent as it happens. While the destination is away, up to 10,000 events wait and are sent, in order, once it answers; they are not kept over a restart of mustra.
 
+The log is kept forever. An administrator can set a limit under **Administration → Record Retention**; see [Old records](administration.md#old-records).
+
 **Log level** sets how much the server writes to its own log, for troubleshooting.
 
 ## Back up the server

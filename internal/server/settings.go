@@ -62,6 +62,10 @@ const (
 	// work is lost. See internal/nats/jetstream.go for why the default is
 	// four hours rather than a day.
 	settingStreamRetentionHours = "stream.retention_hours"
+	// How many days finished records and audit entries are kept; "0" is for
+	// ever. See recordRetention for the defaults.
+	settingHistoryRetentionDays = "records.history_days"
+	settingAuditRetentionDays   = "records.audit_days"
 	// settingVaultLegacySealedOff records that every stored vault value has
 	// been re-sealed bound to its record, after which unbound (v1)
 	// ciphertexts are refused.

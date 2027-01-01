@@ -73,6 +73,11 @@ type settingsView struct {
 	StreamMessages       uint64 `json:"stream_messages"`
 	StreamBytes          uint64 `json:"stream_bytes"`
 
+	// Days finished runs, questions, MDM commands and survey runs are kept,
+	// and days audit entries are. 0 keeps them for ever.
+	HistoryRetentionDays int `json:"history_retention_days"`
+	AuditRetentionDays   int `json:"audit_retention_days"`
+
 	// Console branding — the uploaded logo itself is fetched as an image
 	// from /branding/logo rather than shipped through this JSON.
 	LogoURL string `json:"logo_url"`
@@ -137,7 +142,13 @@ func (s *Server) currentSettingsView(r *http.Request) settingsView {
 
 	mailPort, _ := strconv.Atoi(settingsMap[settingMailPort])
 
+	// A stored value that cannot be read deletes nothing, so 0 is the truth.
+	historyDays, _ := retentionDays(settingsMap, settingHistoryRetentionDays, defaultHistoryRetentionDays)
+	auditDays, _ := retentionDays(settingsMap, settingAuditRetentionDays, defaultAuditRetentionDays)
+
 	return settingsView{
+		HistoryRetentionDays:      historyDays,
+		AuditRetentionDays:        auditDays,
 		SSOStatus:                 ssoStatus,
 		SSOAllowlist:              s.ssoAllowlist(settingsMap, len(providers)),
 		ImportAllowedHosts:        settingsMap[settingImportAllowedHosts],
@@ -201,6 +212,11 @@ type updateSettingsRequest struct {
 
 	StreamRetentionHours *int `json:"stream_retention_hours"`
 
+	// Days to keep finished runs and audit entries: 0 for ever, or 90 to
+	// 3650. Only an administrator can change how long the audit log is kept.
+	HistoryRetentionDays *int `json:"history_retention_days"`
+	AuditRetentionDays   *int `json:"audit_retention_days"`
+
 	UpdateRepo  *string `json:"update_repo"`
 	UpdateToken *string `json:"update_token" api:"writeonly"`
 
@@ -254,6 +270,12 @@ func checkAgentSettings(req updateSettingsRequest, natsURL string) error {
 	if v := req.StreamRetentionHours; v != nil && (*v < lowest || *v > highest) {
 		return fmt.Errorf("stream_retention_hours must be between %d and %d", lowest, highest)
 	}
+	if err := checkRecordRetention("history_retention_days", req.HistoryRetentionDays); err != nil {
+		return err
+	}
+	if err := checkRecordRetention("audit_retention_days", req.AuditRetentionDays); err != nil {
+		return err
+	}
 	if v := req.AgentNATSURL; v != nil && strings.TrimSpace(*v) != natsURL {
 		return validateAgentNATSURL(strings.TrimSpace(*v))
 	}
@@ -278,6 +300,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	u := auth.CurrentUser(r.Context())
 	ctx := r.Context()
+
+	if changes, err := s.changesAuditRetention(ctx, req.AuditRetentionDays); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	} else if changes && !requireAdmin(w, r, "change how long the audit log is kept") {
+		return
+	}
 
 	if req.UninstallPassword != nil {
 		// Empty clears the requirement rather than being ignored: taking a
@@ -571,6 +600,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			Detail: map[string]any{"hours": hours},
 		})
 		s.logger.Info("agent stream retention updated", "hours", hours, "updated_by", u.Username)
+	}
+
+	if !s.updateRecordRetention(w, r, req, u.Username) {
+		return
 	}
 
 	if req.UpdateRepo != nil {

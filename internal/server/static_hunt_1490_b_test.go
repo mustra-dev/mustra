@@ -37,7 +37,7 @@ const settingsForms = `
 const els = {}, document = { getElementById: id => els[id] ??= { id, value: "", checked: false, isConnected: true, dataset: {}, options: [1], style: {},
     addEventListener(_, f) { this.click = f; }, closest: () => ({ contains: el => el.id.split("-")[0] === id.split("-")[0] }) },
   querySelectorAll: () => Object.values(els) };
-const window = { location: { origin: "https://m" } }, statusPill = () => {}, renderStreamSettings = () => {}, renderFleet = () => {}, renderMDMEnroll = () => {},
+const window = { location: { origin: "https://m" } }, statusPill = () => {}, renderStreamSettings = () => {}, renderRecordSettings = () => {}, renderFleet = () => {}, renderMDMEnroll = () => {},
   renderLogoPreview = () => {}, setupDuration = () => {}, setDuration = () => {}, setTimeout = () => {};
 const field = id => document.getElementById(id);
 `
