@@ -83,10 +83,15 @@ ON CONFLICT (%[2]s, vuln_id) DO UPDATE
 	return nil
 }
 
-// PruneVulnAlerts forgets findings of endpoints and images not seen since before.
+// PruneVulnAlerts forgets findings of endpoints and images not seen since
+// before. Nobody looks at those of a retired endpoint, so they are kept: what
+// was announced for it is no news when it comes back.
 func (s *Store) PruneVulnAlerts(ctx context.Context, before time.Time) error {
-	for _, table := range []string{"vuln_alerts", "image_vuln_alerts"} {
-		if _, err := s.pool.Exec(ctx, `DELETE FROM `+table+` WHERE last_seen < $1`, before); err != nil {
+	for table, kept := range map[string]string{
+		"vuln_alerts":       ` AND agent_id NOT IN (SELECT agent_id FROM agents WHERE NOT managed)`,
+		"image_vuln_alerts": "",
+	} {
+		if _, err := s.pool.Exec(ctx, `DELETE FROM `+table+` WHERE last_seen < $1`+kept, before); err != nil {
 			return fmt.Errorf("prune %s: %w", table, err)
 		}
 	}

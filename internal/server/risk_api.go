@@ -104,14 +104,40 @@ type riskPackageCount struct {
 	Count int    `json:"count"`
 }
 
-// findings is every open finding of the fleet. The pages that show them ask
-// several routes at once; those share one reading, begun after the request
-// so that nothing written before it is missing. The rows are shared and must
-// not be changed.
+// findings is every open finding of the fleet, without the endpoints that
+// left it. The pages that show them ask several routes at once; those share
+// one reading, begun after the request so that nothing written before it is
+// missing. The rows are shared and must not be changed.
 func (s *Server) findings(ctx context.Context) ([]store.AgentVulnRow, error) {
 	return s.findingsView.get(ctx, "", 0, func(ctx context.Context) ([]store.AgentVulnRow, error) {
-		return s.store.ListAgentFindings(ctx, store.FindingFilter{})
+		return s.fleetFindings(ctx, store.FindingFilter{})
 	})
+}
+
+func (s *Server) fleetFindings(ctx context.Context, filter store.FindingFilter) ([]store.AgentVulnRow, error) {
+	rows, err := s.store.ListAgentFindings(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	gone, err := s.store.GoneAgents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(rows, func(r store.AgentVulnRow) bool { return gone[r.AgentID] }), nil
+}
+
+// fleetAgents is every endpoint that counts as part of the fleet: not one
+// retired by hand, or quiet for so long that it is taken for gone.
+func (s *Server) fleetAgents(ctx context.Context) ([]store.AgentRecord, error) {
+	agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	if err != nil {
+		return nil, err
+	}
+	gone, err := s.store.GoneAgents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(agents, func(a store.AgentRecord) bool { return gone[a.AgentID] }), nil
 }
 
 func (s *Server) handleRiskSummary(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +157,7 @@ func (s *Server) handleRiskSummary(w http.ResponseWriter, r *http.Request) {
 	if view != riskViewOverview {
 		intel = s.intelForRows(r.Context(), rows)
 	}
-	out, err := s.riskSummary(r.Context(), rows, intel, view)
+	out, err := s.riskSummary(r.Context(), rows, intel, view, filter.AgentID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -148,9 +174,12 @@ func (s *Server) riskFindings(ctx context.Context, filter store.FindingFilter) (
 	var countErr error
 	var wg sync.WaitGroup
 	wg.Go(func() { suppressed, countErr = s.store.CountSuppressedFindings(ctx, filter) })
-	if filter == (store.FindingFilter{}) {
+	switch {
+	case filter == (store.FindingFilter{}):
 		rows, err = s.findings(ctx)
-	} else {
+	case filter.AgentID == "":
+		rows, err = s.fleetFindings(ctx, filter)
+	default: // its own page shows what it last reported
 		rows, err = s.store.ListAgentFindings(ctx, filter)
 	}
 	wg.Wait()
@@ -158,7 +187,8 @@ func (s *Server) riskFindings(ctx context.Context, filter store.FindingFilter) (
 }
 
 // riskSummary is GET /api/risk's answer about rows, but for what was ruled out.
-func (s *Server) riskSummary(ctx context.Context, rows []store.AgentVulnRow, intel map[string]store.ExploitIntel, view string) (out riskSummaryResponse, err error) {
+// agentID is the endpoint asked about, if any.
+func (s *Server) riskSummary(ctx context.Context, rows []store.AgentVulnRow, intel map[string]store.ExploitIntel, view, agentID string) (out riskSummaryResponse, err error) {
 	severityCounts := map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0, "unknown": 0}
 	agents := []riskAgentSummary{}
 	agentAt := map[string]int{}
@@ -216,7 +246,7 @@ func (s *Server) riskSummary(ctx context.Context, rows []store.AgentVulnRow, int
 		lastScan = &f
 	}
 
-	unmatched, err := s.unmatchedEndpoints(ctx)
+	unmatched, err := s.unmatchedEndpoints(ctx, agentID)
 	if err != nil {
 		return out, err
 	}
