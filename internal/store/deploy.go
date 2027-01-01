@@ -442,7 +442,7 @@ SELECT p.id FROM patch_job_runs p
 WHERE p.completion_announced_at IS NULL AND p.started_at >= $3
   AND NOT EXISTS (SELECT 1 FROM playbook_runs WHERE id = p.id)
   AND (EXISTS (SELECT 1 FROM deploy_jobs WHERE run_id = p.id)
-       OR EXISTS (SELECT 1 FROM agent_actions WHERE run_id = p.id AND kind = 'patch_apply')
+       OR EXISTS (SELECT 1 FROM agent_actions WHERE run_id = p.id AND run_id <> '' AND kind = 'patch_apply')
        OR `+finishedRun+`)`, deployFinalStatuses, actionOpenStatuses, since)
 	if e != nil {
 		return nil, fmt.Errorf("list unannounced runs: %w", e)
@@ -519,9 +519,9 @@ SELECT status, count(*) FROM (
 // has none yet for the rings to come, so an open rollout is not over.
 const finishedRun = `(CASE WHEN EXISTS (SELECT 1 FROM deploy_jobs WHERE run_id = p.id)
   THEN NOT EXISTS (SELECT 1 FROM deploy_jobs WHERE run_id = p.id AND NOT (status = ANY($1)))
-  ELSE NOT EXISTS (SELECT 1 FROM agent_actions WHERE run_id = p.id AND status = ANY($2))
+  ELSE NOT EXISTS (SELECT 1 FROM agent_actions WHERE run_id = p.id AND run_id <> '' AND status = ANY($2))
     AND NOT EXISTS (SELECT 1 FROM ring_rollouts r WHERE r.kind = 'software' AND r.status IN ('running','halted') AND r.params->>'run_id' = p.id)
-    AND (EXISTS (SELECT 1 FROM agent_actions WHERE run_id = p.id AND kind LIKE 'software\_%')
+    AND (EXISTS (SELECT 1 FROM agent_actions WHERE run_id = p.id AND run_id <> '' AND kind LIKE 'software\_%')
       OR EXISTS (SELECT 1 FROM ring_rollouts r WHERE r.kind = 'software' AND r.params->>'run_id' = p.id))
   END)`
 

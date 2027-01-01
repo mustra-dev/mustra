@@ -391,7 +391,7 @@ document.getElementById("sc-auto").addEventListener("change", async (ev) => {
   if (!r.ok) { alert("failed: " + await r.text()); ev.target.checked = !ev.target.checked; }
   loadScores();
 });
-document.getElementById("only-fail").addEventListener("change", renderResults);
+document.getElementById("only-fail").addEventListener("change", loadResults);
 
 let groupNames = {};
 async function loadExceptions() {
@@ -452,7 +452,11 @@ document.getElementById("exc-save").addEventListener("click", async () => {
 });
 
 async function loadResults() {
-  const resp = await fetch("/api/compliance/results");
+  // Only what the table shows is asked for: of a few thousand endpoints,
+  // every result is tens of megabytes.
+  const onlyFail = document.getElementById("only-fail").checked;
+  const resp = await fetch(`/api/compliance/results?limit=${RESULTS_LISTED}${onlyFail ? "&state=fail" : ""}`);
+  if (onlyFail !== document.getElementById("only-fail").checked) return; // ticked since: that answer is on its way
   if (resp.status === 401) { window.location.href = "/login"; return; }
   if (!resp.ok) return;
   meta = await resp.json();
@@ -519,11 +523,12 @@ function resultsShown(matching, total, onlyFail) {
 
 function renderResults() {
   const onlyFail = document.getElementById("only-fail").checked;
-  const shown = onlyFail ? results.filter(r => r.state === "fail") : results;
-  document.getElementById("results-status").textContent = resultsShown(shown.length, results.length, onlyFail);
+  const shown = results, matching = meta.matching || 0;
+  const total = Object.values(meta.states || {}).reduce((a, b) => a + b, 0);
+  document.getElementById("results-status").textContent = resultsShown(matching, total, onlyFail);
   document.getElementById("results-body").innerHTML = shown.length === 0
-    ? `<tr><td class="empty" colspan="6">${results.length === 0 ? "no results yet" : "nothing failing"}</td></tr>`
-    : shown.slice(0, RESULTS_LISTED).map(r => `
+    ? `<tr><td class="empty" colspan="6">${total === 0 ? "no results yet" : "nothing failing"}</td></tr>`
+    : shown.map(r => `
       <tr>
         <td><a href="/endpoint/${escapeHtml(r.agent_id)}">${escapeHtml(r.hostname || r.agent_id)}</a></td>
         <td>${escapeHtml(r.title || r.check_id)}</td>
@@ -534,7 +539,7 @@ function renderResults() {
           data-enforce-host="${escapeHtml(r.hostname || r.agent_id)}">create Enforce setting</button>` : ""}</td>
       </tr>`).join("");
   const dt = initDataTable(document.getElementById("results-body").closest("table"), { storageKey: "comply-results" });
-  if (dt) dt.refresh(shown.length > RESULTS_LISTED);
+  if (dt) dt.refresh(matching > RESULTS_LISTED);
 }
 
 async function loadPolicies() {
@@ -582,6 +587,8 @@ document.getElementById("imp-go").addEventListener("click", async () => {
   const file = document.getElementById("imp-file").files[0];
   const status = document.getElementById("imp-status");
   if (!file) { status.textContent = "choose a .yml file first"; return; }
+  // Checked here too: a browser still sending a refused file reports a lost connection.
+  if (file.size > 8 * 1024 * 1024) { status.innerHTML = '<span class="u-c-off">that file is larger than 8 MB, the most a policy may be; nothing was imported</span>'; return; }
   const name = document.getElementById("imp-name").value.trim() || file.name.replace(/\.(yml|yaml)$/, "");
   status.textContent = "importing…";
   const resp = await fetch(`/api/compliance/import?name=${encodeURIComponent(name)}`, {
@@ -596,12 +603,16 @@ document.getElementById("imp-go").addEventListener("click", async () => {
 // --- Controls: the results turned around by framework control ----------
 let controls = null;
 const CTL_STATE = { fail: "failing", unknown: "can't tell", pass: "passing", untested: "not scanned" };
+let controlsTurn = 0;
 async function loadControls() {
+  const turn = ++controlsTurn;
   const sel = document.getElementById("ctl-fw");
   const fw = sel.value || new URLSearchParams(location.search).get("framework") || "nist_800_53";
   const r = await fetch("/api/compliance/controls?framework=" + encodeURIComponent(fw));
   if (!r.ok) { document.getElementById("ctl-families").innerHTML = `<p class="empty">${escapeHtml((await r.text()).trim())}</p>`; return; }
-  controls = await r.json();
+  const answer = await r.json();
+  if (turn !== controlsTurn) return; // another framework was chosen meanwhile
+  controls = answer;
   sel.innerHTML = (controls.frameworks.length ? controls.frameworks : [{ id: controls.framework, label: controls.label, controls: 0 }])
     .map(f => `<option value="${escapeHtml(f.id)}"${f.id === controls.framework ? " selected" : ""}>${escapeHtml(f.label)} · ${escapeHtml(f.controls)}</option>`).join("");
   document.getElementById("ctl-csv").href = "/api/compliance/controls.csv?framework=" + encodeURIComponent(controls.framework);
@@ -688,17 +699,18 @@ document.getElementById("ctl-families").addEventListener("click", e => {
 });
 
 // One check under a control: its title and benchmark, its counts, and the
-// endpoints it fails on, from the results the page already holds.
+// endpoints it fails on, which the results name for each check.
 function controlCheckHTML(k) {
-  const failing = (results || []).filter(r => r.policy_id === k.policy_id && r.check_id === k.check_id && r.state === "fail");
-  const hosts = failing.slice(0, 12).map(r => `<a href="/endpoint/${escapeHtml(r.agent_id)}">${escapeHtml(r.hostname || r.agent_id)}</a>`).join(", ");
+  const failing = (meta.checks || []).find(c => c.policy_id === k.policy_id && c.check_id === k.check_id)?.failing_on || [];
+  const more = k.fail - failing.length;
+  const hosts = failing.map(r => `<a href="/endpoint/${escapeHtml(r.agent_id)}">${escapeHtml(r.hostname || r.agent_id)}</a>`).join(", ");
   return `<div class="ctl-check">
     <span class="ctl-check-title">${escapeHtml(k.title)}</span>
     <span class="ctl-check-counts">${!(k.fail || k.pass || k.unknown || k.excepted) ? "not scanned" : [
       k.fail ? `<span class="f">${escapeHtml(k.fail)} failing</span>` : "", k.pass ? `${escapeHtml(k.pass)} passing` : "",
       k.unknown ? `${escapeHtml(k.unknown)} can't tell` : "", k.excepted ? `${escapeHtml(k.excepted)} excepted` : ""].filter(Boolean).join(" · ")}</span>
     <span class="ctl-check-meta">${escapeHtml(k.policy_name)} · check ${escapeHtml(k.check_id)}${k.severity ? ` · ${escapeHtml(k.severity)}` : ""}</span>
-    ${failing.length ? `<span class="ctl-hosts">Fails on ${/* safe-html: built from escaped values above */ hosts}${failing.length > 12 ? ` and ${escapeHtml(failing.length - 12)} more` : ""}</span>` : ""}
+    ${failing.length ? `<span class="ctl-hosts">Fails on ${/* safe-html: built from escaped values above */ hosts}${more > 0 ? ` and ${escapeHtml(more)} more` : ""}</span>` : ""}
   </div>`;
 }
 

@@ -33,6 +33,8 @@ A dynamic group stays correct by itself: a new laptop that matches the rules joi
 
 > **Tip:** list fields such as installed applications or directory groups match on any item. `equals Finance` means "one of them is Finance"; `not equals Finance` means "none of them is".
 
+> **Tip:** when an endpoint's data cannot be read, the page names the endpoint, because rules on that data leave it out.
+
 ## Create a static group
 
 1. Set **Type** to **Static — a fixed list of devices**.

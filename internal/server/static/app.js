@@ -3638,9 +3638,9 @@ function initDataTable(table, opts) {
   // filter row sticks just below it, at the header's measured height, so
   // the column filters stay in reach however far the list is scrolled.
   if (headRow && typeof ResizeObserver === "function") {
-    const setHead = () => table.style.setProperty("--dt-head-h", headRow.getBoundingClientRect().height + "px");
-    new ResizeObserver(setHead).observe(headRow);
-    setHead();
+    // The observer also reports the height it starts with. Measured here it
+    // would lay out the whole table once more, a second for a few thousand rows.
+    new ResizeObserver(() => table.style.setProperty("--dt-head-h", headRow.getBoundingClientRect().height + "px")).observe(headRow);
   }
 
   function applyFilter() {
@@ -3697,11 +3697,12 @@ function initDataTable(table, opts) {
   function applySort() {
     if (state.sortCol === null) return;
     const tbody = table.tBodies[0];
-    const keyed = dataRows().map(row => ({ row, text: sortText(row, state.sortCol) }));
+    const now = dataRows(), keyed = now.map(row => ({ row, text: sortText(row, state.sortCol) }));
     const compare = cellComparator(keyed.map(k => k.text), state.sortDir);
     keyed.sort((a, b) => compare(a.text, b.text));
-    const rows = keyed.map(k => k.row);
-    rows.forEach(r => tbody.appendChild(r));
+    // Rows already in order stay put: moving them lays all of them out again.
+    if (keyed.every((k, i) => k.row === now[i])) return;
+    keyed.forEach(k => tbody.appendChild(k.row));
   }
 
   originalHeaders.forEach((th, idx) => {
@@ -3727,8 +3728,10 @@ function initDataTable(table, opts) {
 
   // --- column order/visibility ---
   function applyOrderAndVisibility() {
-    state.order.forEach(origIdx => headRow.appendChild(originalHeaders[origIdx]));
-    state.order.forEach(origIdx => filterRow.appendChild(originalHeaders[origIdx]._dtFilterCell));
+    if (state.order.some((origIdx, pos) => headRow.cells[pos] !== originalHeaders[origIdx])) {
+      state.order.forEach(origIdx => headRow.appendChild(originalHeaders[origIdx]));
+      state.order.forEach(origIdx => filterRow.appendChild(originalHeaders[origIdx]._dtFilterCell));
+    }
     originalHeaders.forEach((th, idx) => {
       const hidden = state.hidden.includes(idx);
       th.style.display = hidden ? "none" : "";

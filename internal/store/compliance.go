@@ -63,12 +63,16 @@ VALUES ($1,$2,$3,$4,$5,$6,$7, now())`,
 	return tx.Commit(ctx)
 }
 
+// ListComplianceResults returns every result, in an order that is the same
+// each time. By bytes: in the database's language the sort takes three times
+// as long.
 func (s *Store) ListComplianceResults(ctx context.Context) ([]ComplianceResult, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT c.agent_id, coalesce(a.hostname,''), c.policy_id, c.check_id, c.title,
        c.severity, c.state, c.detail, c.checked_at
 FROM compliance_results c LEFT JOIN agents a ON a.agent_id = c.agent_id
-ORDER BY c.state, c.severity, c.check_id`)
+ORDER BY c.state COLLATE "C", c.severity COLLATE "C", c.check_id COLLATE "C",
+         c.agent_id COLLATE "C", c.policy_id COLLATE "C"`)
 	if err != nil {
 		return nil, fmt.Errorf("list compliance results: %w", err)
 	}

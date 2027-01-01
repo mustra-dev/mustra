@@ -659,7 +659,7 @@ func (s *Server) mcpListDeployments(ctx context.Context, raw json.RawMessage) (a
 	}
 	// The route stops at a number of runs. A caller told that this is all of
 	// them would conclude that an older one never ran.
-	out := mcpDeploymentList{Deployments: []deploymentSummary{}, Truncated: len(list.Deployments) >= deploymentListRuns}
+	out := mcpDeploymentList{Deployments: []deploymentSummary{}, Truncated: list.Total > len(list.Deployments)}
 	for _, d := range src {
 		if args.Status != "" && d.Status != args.Status || args.Category != "" && d.Category != args.Category {
 			continue

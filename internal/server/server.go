@@ -171,6 +171,8 @@ type Server struct {
 	// agentHubKick requests a coalesced agent-list broadcast; see
 	// refreshAgentHub. nil outside Run.
 	agentHubKick chan struct{}
+	// agentHubSize is how many endpoints the last broadcast listed.
+	agentHubSize atomic.Int64
 	// resultsNC carries live-query answers only (see Run); nil means nc.
 	resultsNC *gonats.Conn
 	// Software Inventory & Usage view cache, by window; see swinventory_api.go.
@@ -770,9 +772,15 @@ func (s *Server) serveUntil(ctx context.Context, brokerLost, serveErr <-chan err
 // that is O(fleet) work per message and O(fleet²) per heartbeat interval:
 // at 2,000 endpoints, 200 heartbeats a second each re-reading 2,000 rows,
 // on the consumer goroutine that is supposed to be recording them.
-// Coalescing to one rebuild a second keeps the feed exactly as live as a
-// person watching it can tell.
-const agentHubInterval = time.Second
+// Coalescing to one rebuild a second keeps a small fleet's feed exactly as
+// live as a person watching it can tell.
+//
+// Each broadcast is the whole list, for every console that is open: 1.3 MB at
+// 3,000 endpoints. So a large fleet's goes out less often, never slower than
+// every 10 seconds.
+func agentHubInterval(endpoints int) time.Duration {
+	return min(time.Second+time.Duration(endpoints/500)*time.Second, 10*time.Second)
+}
 
 // refreshAgentHub asks for the agent list to be re-read and broadcast to
 // every subscribed SSE client. Called after any write (registration,
@@ -796,14 +804,16 @@ func (s *Server) refreshAgentHub(ctx context.Context) {
 }
 
 func (s *Server) agentHubLoop(ctx context.Context) {
-	coalesceLoop(ctx, s.agentHubKick, agentHubInterval, s.agentHub.HasSubscribers, s.broadcastAgents)
+	coalesceLoop(ctx, s.agentHubKick, func() time.Duration {
+		return agentHubInterval(int(s.agentHubSize.Load()))
+	}, s.agentHub.HasSubscribers, s.broadcastAgents)
 }
 
 // coalesceLoop runs run once for each burst of signals on kick, at most once
 // per interval, skipping it while active reports false. A signal that
 // arrives during the pause stays in kick (buffered, capacity one), so the
 // last change before a quiet spell is always acted on.
-func coalesceLoop(ctx context.Context, kick <-chan struct{}, interval time.Duration, active func() bool, run func(context.Context)) {
+func coalesceLoop(ctx context.Context, kick <-chan struct{}, interval func() time.Duration, active func() bool, run func(context.Context)) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -816,7 +826,7 @@ func coalesceLoop(ctx context.Context, kick <-chan struct{}, interval time.Durat
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(interval):
+		case <-time.After(interval()):
 		}
 	}
 }
@@ -828,6 +838,7 @@ func (s *Server) broadcastAgents(ctx context.Context) {
 		s.logger.Warn("list agents for broadcast failed", "error", err)
 		return
 	}
+	s.agentHubSize.Store(int64(len(agents)))
 	payload, err := encodeAgents(agents)
 	if err != nil {
 		s.logger.Warn("encode agents for broadcast failed", "error", err)

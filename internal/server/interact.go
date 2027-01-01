@@ -494,8 +494,9 @@ func (s *Server) handleSaveQuestion(w http.ResponseWriter, r *http.Request) {
 	// record and the id the server's to mint; an existing question is
 	// changed by its author or an administrator, as it is deleted.
 	me := auth.CurrentUser(r.Context()).Username
+	var existing *store.SavedQuestion
 	if body.ID != "" {
-		existing, err := s.store.GetSavedQuestion(r.Context(), body.ID)
+		existing, err = s.store.GetSavedQuestion(r.Context(), body.ID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -517,6 +518,9 @@ func (s *Server) handleSaveQuestion(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if existing != nil && asksSomethingElse(*existing, body) {
+		s.forgetQuestionSamples(r.Context(), body.ID)
 	}
 	s.audit(r.Context(), auditEvent{Action: "interact.question.save", Actor: me, Target: saved.Name, Severity: "info",
 		Detail: map[string]any{"id": saved.ID}})

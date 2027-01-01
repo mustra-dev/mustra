@@ -54,7 +54,7 @@ done(out);`, `[true, true, true, false, "Column filters search only the 2 rows l
 		"integrity.html":  `dt.refresh((meta.matching || 0) > changes.length)`,
 		"hunt.html":       `dt.refresh(findingCounts.total > findings.length)`,
 		"endpoint.html":   `dt.refresh(total > actions.length)`,
-		"compliance.html": `dt.refresh(shown.length > RESULTS_LISTED)`,
+		"compliance.html": `dt.refresh(matching > RESULTS_LISTED)`,
 	} {
 		if b, err := staticFS.ReadFile("static/" + file); err != nil || !strings.Contains(string(b), want) {
 			t.Errorf("%s: the table does not know that its list is capped (%v)", file, err)
@@ -113,4 +113,10 @@ func TestTimeCellsOfSortableTablesSortByTime(t *testing.T) {
 	if m := cell.FindString(staticPart(t, "hunt.html", "function renderFindings()", `document.getElementById("hunt-run")`)); m != "" {
 		t.Errorf("hunt.html: %s has no data-sort", m)
 	}
+}
+
+func TestEnforceResultsSayHowManyAreDrawn(t *testing.T) {
+	runPageScript(t, staticPart(t, "enforce.html", "const RESULTS_DRAWN", "function renderResults")+`
+done([resultsDrawn(12, 40), resultsDrawn(1000, 1000), resultsDrawn(3000, 45000)]);`,
+		`["12 of 40", "1000 of 1000", "the first 1000 of 3000 shown, 45000 in all"]`)
 }

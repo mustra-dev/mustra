@@ -60,6 +60,7 @@ func (s *Server) devicesForMatching(ctx context.Context, read map[string]map[str
 
 	// One query per sensor kind rather than one per agent.
 	sensorsByAgent := map[string]map[string][]map[string]any{}
+	unreadByAgent := map[string][]string{}
 	for _, kind := range []proto.SensorKind{
 		proto.SensorInstalledApps, proto.SensorServices, proto.SensorProcesses, proto.SensorPatches,
 		proto.SensorDisks, proto.SensorNetwork, proto.SensorUsers, proto.SensorHardware,
@@ -104,6 +105,7 @@ func (s *Server) devicesForMatching(ctx context.Context, read map[string]map[str
 				// that has nothing to report, and the two are very different.
 				s.logger.Warn("sensor snapshot not usable for matching",
 					"sensor", kind, "agent_id", agentID, "error", d.err)
+				unreadByAgent[agentID] = append(unreadByAgent[agentID], string(kind))
 				continue
 			}
 			if sensorsByAgent[agentID] == nil {
@@ -124,6 +126,7 @@ func (s *Server) devicesForMatching(ctx context.Context, read map[string]map[str
 			flat, err := directoryTargetRow(row.Data)
 			if err != nil {
 				s.logger.Warn("directory snapshot not usable for matching", "agent_id", row.AgentID, "error", err)
+				unreadByAgent[row.AgentID] = append(unreadByAgent[row.AgentID], string(proto.SensorDirectory))
 				continue
 			}
 			if sensorsByAgent[row.AgentID] == nil {
@@ -150,6 +153,7 @@ func (s *Server) devicesForMatching(ctx context.Context, read map[string]map[str
 			AgentVersion: a.AgentVersion, IPs: a.IPs, CPUCount: a.CPUCount,
 			MemTotalMB: a.MemTotalMB, Online: a.Online, Managed: a.Managed,
 			Attributes: attrs[a.AgentID], Sensors: sensorsByAgent[a.AgentID],
+			Unread: unreadByAgent[a.AgentID],
 		})
 	}
 	if err := s.addCustomMatching(ctx, devices, read); err != nil {
@@ -219,10 +223,32 @@ type groupView struct {
 	MemberCount int `json:"member_count"`
 }
 
+// unreadSnapshots is an endpoint with data the rules ask about and that could
+// not be read: the rules do not match it, whatever is on it.
+type unreadSnapshots struct {
+	AgentID  string   `json:"agent_id"`
+	Hostname string   `json:"hostname"`
+	Sensors  []string `json:"sensors"`
+}
+
+func unreadOf(devices []groups.Device) []unreadSnapshots {
+	var out []unreadSnapshots
+	for _, d := range devices {
+		if len(d.Unread) > 0 {
+			out = append(out, unreadSnapshots{AgentID: d.AgentID, Hostname: d.Hostname, Sensors: d.Unread})
+		}
+	}
+	return out
+}
+
 // listComputerGroupsResponse is what GET /api/groups answers.
 type listComputerGroupsResponse struct {
 	Fields []groups.FieldSpec `json:"fields"`
 	Groups []groupView        `json:"groups"`
+	// Unread are the endpoints with data the groups' rules ask about that
+	// could not be read, so those rules do not match them. Left out when
+	// there is none.
+	Unread []unreadSnapshots `json:"unread,omitempty"`
 }
 
 func (s *Server) handleListComputerGroups(w http.ResponseWriter, r *http.Request) {
@@ -269,7 +295,7 @@ func (s *Server) handleListComputerGroups(w http.ResponseWriter, r *http.Request
 	for _, a := range attrs {
 		fields = append(fields, groups.AttributeField(a.Name, a.Label, a.Kind))
 	}
-	writeJSONResponse(w, listComputerGroupsResponse{Groups: out, Fields: fields})
+	writeJSONResponse(w, listComputerGroupsResponse{Groups: out, Fields: fields, Unread: unreadOf(devices)})
 }
 
 // getComputerGroupMembersResponse is what GET /api/groups/{id}/members
@@ -507,6 +533,9 @@ type previewComputerGroupResponse struct {
 	Matched int                 `json:"matched"`
 	Members []store.AgentRecord `json:"members"`
 	Total   int                 `json:"total"`
+	// Unread are the endpoints with data the rules ask about that could not
+	// be read, so those rules do not match them. Left out when there is none.
+	Unread []unreadSnapshots `json:"unread,omitempty"`
 }
 
 // handlePreviewComputerGroup evaluates an unsaved rule set so the builder
@@ -540,7 +569,7 @@ func (s *Server) handlePreviewComputerGroup(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	writeJSONResponse(w, previewComputerGroupResponse{
-		Matched: len(matched), Total: len(devices), Members: matched,
+		Matched: len(matched), Total: len(devices), Members: matched, Unread: unreadOf(devices),
 	})
 }
 

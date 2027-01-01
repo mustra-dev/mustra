@@ -472,6 +472,12 @@ function renderTasks(shown) {
   }));
 }
 
+// The server lists what needs attention first, so the rows drawn are those.
+const RESULTS_DRAWN = 1000;
+function resultsDrawn(shown, total) {
+  return shown > RESULTS_DRAWN ? `the first ${RESULTS_DRAWN} of ${shown} shown, ${total} in all` : `${shown} of ${total}`;
+}
+
 function renderResults() {
   const wantPolicy = document.getElementById("enf-filter-policy").value;
   const wantState = document.getElementById("enf-filter-state").value;
@@ -485,7 +491,7 @@ function renderResults() {
   const shown = !taskFilter ? matching
     : matching.filter(r => r.policy_id === taskFilter.policy && (r.tasks || []).some(t => t.name === taskFilter.name));
   document.getElementById("enf-results-status").textContent =
-    `${shown.length} of ${results.length}` + (taskFilter ? `, with the task “${taskFilter.name}”` : "");
+    resultsDrawn(shown.length, results.length) + (taskFilter ? `, with the task “${taskFilter.name}”` : "");
   const body = document.getElementById("enf-results-body");
   if (shown.length === 0) {
     body.innerHTML = `<tr><td class="empty" colspan="7">nothing matches — which for "needs attention" is the good answer</td></tr>`;
@@ -493,7 +499,7 @@ function renderResults() {
   }
   const byPolicy = {};
   for (const p of policies) byPolicy[p.id] = p.name;
-  body.innerHTML = shown.map((r, i) => `
+  body.innerHTML = shown.slice(0, RESULTS_DRAWN).map((r, i) => `
     <tr>
       <td><a href="/endpoint/${encodeURIComponent(r.agent_id)}">${escapeHtml(r.hostname || r.agent_id)}</a></td>
       <td>${escapeHtml(byPolicy[r.policy_id] || r.policy_id)}</td>

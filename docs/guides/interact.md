@@ -29,6 +29,8 @@ With conditions on a sensor that reports many records (installed applications, s
 
 Comparisons are `equals`, `not_equals`, `contains`, `starts_with`, `ends_with`, `greater_than`, `less_than`, `exists` and others; the builder lists them all. If you are not sure what to type, choose **Build query**. It is a form: pick the fields to **get**, then add **where** conditions, and it writes the question for you.
 
+`exists` and `not_exists` ask about the one field you name: `directory.domain not_exists` finds endpoints that reported their directory and are in no domain. An endpoint that never reported the data matches neither.
+
 ## Read the answer
 
 - Ask for one field and identical answers collapse into a counted row, with the number of endpoints that gave it. Ask for several and you get a row per endpoint.

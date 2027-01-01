@@ -110,6 +110,16 @@ func mayHaveArrived(err error) bool {
 	return !errors.Is(err, nats.ErrNoResponders) && !errors.Is(err, errNoBroker)
 }
 
+// unansweredStatus is the outcome of a command that was not answered:
+// "failed" when it certainly did nothing, "no_response" when the endpoint may
+// have it and act on it all the same.
+func unansweredStatus(err error) string {
+	if mayHaveArrived(err) {
+		return "no_response"
+	}
+	return "failed"
+}
+
 // noReplyReason says what a missing reply means for the operator: whether
 // the command certainly did not start, or may have.
 func noReplyReason(err error) string {
