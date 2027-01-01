@@ -2638,6 +2638,9 @@ CREATE INDEX IF NOT EXISTS idx_managed_certs_agent ON managed_certs (agent_id);
 -- verify_port) or to Remote Desktop ("rdp").
 ALTER TABLE managed_certs ADD COLUMN IF NOT EXISTS win_bind TEXT NOT NULL DEFAULT '';
 ALTER TABLE managed_certs ADD COLUMN IF NOT EXISTS iis_site TEXT NOT NULL DEFAULT '';
+-- Whose renewal found the endpoint offline and runs when it is back: a user
+-- who approved it, or "schedule".
+ALTER TABLE managed_certs ADD COLUMN IF NOT EXISTS waiting_by TEXT NOT NULL DEFAULT '';
 
 -- Every certificate Mustra issued, and what became of it: the inventory of
 -- what it put on endpoints, and the record revocation works from. A
