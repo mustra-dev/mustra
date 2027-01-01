@@ -449,8 +449,9 @@ live here in `deploy/` rather than in the database:
   encrypted with it, so restoring a database onto a deployment with a
   different key leaves those rows undecryptable. A backup carrying the key
   that protects it would protect nothing.
-- `nats/certs/`. Losing them takes the bus down; they are regenerated with
-  `nats/gen-certs.sh`, not restored.
+- `nats/certs/`. Every installed agent verifies the broker against the CA in
+  it. Without `ca.crt` and `ca.key` you can only make a new one, and then
+  every agent has to be reinstalled.
 
 Back both up by whatever means you already use for host files, and keep them
 somewhere other than the machine they came from. Or have every backup carry

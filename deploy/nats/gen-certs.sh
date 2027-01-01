@@ -9,12 +9,22 @@
 # Usage:
 #   ./gen-certs.sh 192.0.2.5                # your host's LAN address
 #   ./gen-certs.sh 192.0.2.5 mustra.lan     # any number of extra IPs/names
+#   ./gen-certs.sh --add 192.0.2.9          # another address for a broker that has
+#                                           # a certificate; keeps the CA and every
+#                                           # address the current one names
 #   MUSTRA_NATS_SANS="IP:192.0.2.5,DNS:nats" ./gen-certs.sh   # full control
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)/certs"
 mkdir -p "$DIR"; cd "$DIR"
 
-if [ -f ca.crt ] && [ -f server.crt ]; then
+ADD=false
+if [ "${1:-}" = --add ]; then
+  ADD=true; shift
+  if [ $# -eq 0 ]; then echo "error: --add needs an address or a name" >&2; exit 2; fi
+  if [ ! -f ca.crt ] || [ ! -f server.crt ]; then
+    echo "error: there is no certificate in $DIR to add to; run $0 <address> instead" >&2; exit 1
+  fi
+elif [ -f ca.crt ] && [ -f server.crt ]; then
   echo "certs already exist in $DIR -- delete them to regenerate"; exit 0
 fi
 
@@ -24,6 +34,25 @@ fi
 # the wrong place entirely. The names compose needs are always included;
 # the address agents use comes from the arguments.
 SANS="${MUSTRA_NATS_SANS:-DNS:nats,DNS:localhost,IP:127.0.0.1}"
+if [ "$ADD" = true ]; then
+  # Whatever the current certificate names, some agent may be using.
+  now=$(openssl x509 -in server.crt -noout -ext subjectAltName | tail -n 1 | tr -d ' ' | sed 's/IPAddress:/IP:/g')
+  case "$now" in
+    DNS:*|IP:*) SANS="$now" ;;
+    *) echo "error: could not read the names in $DIR/server.crt; nothing was changed" >&2; exit 1 ;;
+  esac
+  missing=false
+  for extra in "$@"; do
+    flag=-checkhost
+    if [[ "$extra" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ || "$extra" == *:*:* ]]; then flag=-checkip; fi
+    # Judged by what it says: whether a mismatch also fails depends on the version.
+    case "$(openssl x509 -in server.crt -noout "$flag" "$extra" 2>&1 || true)" in
+      *"does match"*) ;;
+      *) missing=true ;;
+    esac
+  done
+  if [ "$missing" = false ]; then echo "the certificate already names $*; nothing was changed"; exit 0; fi
+fi
 for extra in "$@"; do
   if [[ "$extra" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ || "$extra" == *:*:* ]]; then
     SANS="$SANS,IP:$extra"
@@ -39,7 +68,8 @@ fi
 # An existing CA is kept: every installed agent verifies the broker against
 # it, so replacing it would cut the whole fleet off. Deleting only
 # server.crt and server.key and re-running issues a new server certificate
-# from it (for example to move an older install to an ECDSA server key).
+# from it, for the addresses given then (for example to move an older install
+# to an ECDSA server key); --add keeps the addresses too.
 if [ -f ca.crt ] && [ -f ca.key ]; then
   echo "keeping the existing CA; issuing a new server certificate from it"
 elif [ -f ca.crt ]; then
@@ -59,15 +89,19 @@ fi
 # handshakes alone and were still not back after 13 minutes; with P-256
 # they were back in 8 seconds. Agents verify it against the CA above as
 # before, so changing it needs nothing on the endpoints.
-openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout server.key -out server.csr \
+#
+# Written beside the current pair and moved into place once both are there.
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout server.key.new -out server.csr \
   -subj "/CN=mustra-nats" >/dev/null 2>&1
 
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
-  -out server.crt -days 3650 -sha256 \
+  -out server.crt.new -days 3650 -sha256 \
   -extfile <(printf "subjectAltName=%s\nextendedKeyUsage=serverAuth\n" "$SANS") >/dev/null 2>&1
 
 rm -f server.csr ca.srl
-chmod 644 ca.crt server.crt
-chmod 600 ca.key server.key
+chmod 644 ca.crt server.crt.new
+chmod 600 ca.key server.key.new
+mv -f server.key.new server.key
+mv -f server.crt.new server.crt
 echo "generated in $DIR:"
 openssl x509 -in server.crt -noout -subject -ext subjectAltName | sed 's/^/  /'
