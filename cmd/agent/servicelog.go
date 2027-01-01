@@ -11,7 +11,7 @@ import (
 const maxServiceLog = 10 << 20
 
 // serviceLog is the agent's log file where the service manager keeps none
-// (Windows). It keeps one older file beside it, and rotates while the agent
+// (Windows; launchedLog is for those that keep one without a limit). It keeps one older file beside it, and rotates while the agent
 // runs: one that stays up never opens its log again.
 type serviceLog struct {
 	path string
