@@ -148,6 +148,8 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"POST /api/clients/upgrade":              {Module: "deploy", Resolve: fleetOnly},
 		"POST /api/clients/profiles/apply":       {Resolve: fleetOnly},
 		"PUT /api/deploy/settings":               {Resolve: fleetOnly},
+		// Automatic threat patching reaches the whole fleet on its own.
+		"PUT /api/threat-settings":               {Module: "patches", Resolve: definition(fleetOnly)},
 		"POST /api/integrity/watch-status/apply": {Resolve: fleetOnly},
 		"POST /api/compliance/policies/{id}/run": {Resolve: fleetOnly},
 		"POST /api/enforce/policies/{id}/run":    {Module: "enforce", Resolve: resolveEnforceRun},
