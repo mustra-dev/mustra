@@ -41,11 +41,13 @@ Patching, playbooks and approvals:
   notifications. The guide names the permission for writing one, `alerts.triage`.
 
 Compliance, Enforce, file integrity and Discover:
-- **Results that hold a NUL character are stored.** They were refused, so the check kept its old state and Enforce went on.
+- **Results that hold a NUL character are stored,** as the output of some Windows tools does. One such check lost the whole
+  compliance scan, and a failing Enforce fix with such output ran again at every pass. It now stops after three failures.
 - Drift is matched across versions of a benchmark that renumber their checks.
 - A "none" check says what it found (agent 1.51.0).
 - The controls and results reports fail with an error when a benchmark cannot be read, instead of leaving it out.
-- **File integrity reports a write to a file that could not be read before,** and knows a watched folder however it is spelled.
+- **File integrity reports a write to a file that a program held open,** and a watched path such as `C:/inetpub` no longer
+  reports every file as added.
 - Discover keeps the name of a device that has gone.
 
 Windows:
