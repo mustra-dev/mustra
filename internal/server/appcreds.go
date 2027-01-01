@@ -59,6 +59,9 @@ type credRotation struct {
 	KeyPEM     string
 	JSON       string
 	Note       string
+	// InUse: the provider has stopped using the previous one already, and
+	// Retire cannot bring it back.
+	InUse bool
 }
 
 // material is what is downloaded or pushed for a rotation.
@@ -205,11 +208,40 @@ func (s *Server) rotateAppCred(ctx context.Context, id, by string) error {
 		notes = append(notes, rot.Note)
 	}
 	material := rot.material()
+	grace := c.GraceDays
+	if grace < 1 {
+		grace = 1
+	}
+	retire := time.Now().Add(time.Duration(grace) * 24 * time.Hour)
+	prev := c.ExternalID
 	if c.Mode == "push" && c.PushAgentID != "" && c.PushPath != "" {
 		_ = s.store.SetAppCredState(ctx, c.ID, "rotating", "Writing it on the endpoint")
 		res, err := s.agentSecretWrite(work, c.PushAgentID, proto.SecretWriteJob{Path: c.PushPath, Key: c.PushKey, Content: material, ReloadCmd: c.PushReload})
 		if err != nil || !res.OK {
 			why := firstNonEmpty(res.Error, errString(err))
+			// Where the new one has to stay, it is kept for download: without
+			// it nobody could give it to the application.
+			unknown := err != nil && mayHaveArrived(err)
+			if rot.InUse || unknown {
+				sealed, serr := sealWith(s.vault, materialAAD(c.ID), material)
+				if serr == nil {
+					var retireAfter *time.Time
+					if rot.InUse && prev != "" && prev != rot.ExternalID {
+						retireAfter = &retire
+					}
+					serr = s.store.SetAppCredRotation(ctx, c.ID, rot.ExternalID, prev, rot.ExpiresAt, retireAfter, sealed, &retire, "")
+				}
+				why = "pushing it to the endpoint: " + why + ". "
+				if rot.InUse {
+					why += appCredKinds[c.Kind] + " uses the new one already, so the application needs it now"
+				} else {
+					why += "The endpoint may have it or not, so both the new and the previous one stay at " + appCredKinds[c.Kind] + "; remove the one that is not used there"
+				}
+				if serr != nil {
+					return fail(why + ". It could not be kept for download: " + serr.Error())
+				}
+				return fail(why + ". Download the new one before " + retire.UTC().Format("2006-01-02") + ".")
+			}
 			// The application still uses the old one; take the new one back.
 			if rerr := p.Retire(ctx, *c, rot.ExternalID); rerr != nil {
 				why += "; removing the new credential at the provider also failed (" + rerr.Error() + "), remove it there by hand"
@@ -223,13 +255,7 @@ func (s *Server) rotateAppCred(ctx context.Context, id, by string) error {
 		sealed = ""
 		notes = append(notes, "The new material could not be stored for download.")
 	}
-	grace := c.GraceDays
-	if grace < 1 {
-		grace = 1
-	}
-	retire := time.Now().Add(time.Duration(grace) * 24 * time.Hour)
 	var retireAfter *time.Time
-	prev := c.ExternalID
 	if prev != "" && prev != rot.ExternalID {
 		retireAfter = &retire
 		notes = append(notes, fmt.Sprintf("The previous one is removed at the provider on %s.", retire.UTC().Format("2006-01-02")))

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,5 +106,53 @@ func TestInterruptedAppCredRenewalIsTriedAgain(t *testing.T) {
 	}
 	if err := s.rotateAppCred(context.Background(), running, "test"); !errors.Is(err, errAppCredRotating) {
 		t.Errorf("a second renewal at the same time: %v", err)
+	}
+}
+
+// When the endpoint refuses the new secret, it is removed at the provider
+// again. Authentik has replaced the old one by then: thrown away here, the new
+// one was lost and the application cut off, with nothing to give it.
+func TestAppCredPushThatFails(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	s := f.server()
+	f.broker.mu.Lock()
+	f.broker.fail[f.ids[0]] = true
+	f.broker.mu.Unlock()
+	okta := newOkta()
+	undone := f.appCred(s, "okta", "client_secret", "push", okta)
+	if err := s.rotateAppCred(context.Background(), undone, "test"); err == nil {
+		t.Error("a push that failed is reported as done")
+	}
+	if c := f.appCredNow(undone); c.State != "failed" || c.ExternalID != "old" || c.Material != "" || !slices.Contains(okta.seen, "DELETE /api/v1/apps/a1/credentials/secrets/new") {
+		t.Errorf("the new secret was not taken back: %+v %q", c, okta.seen)
+	}
+	authentik := &fakeAPI{routes: map[string]string{"PATCH /api/v3/providers/oauth2/a1/": `{}`}}
+	kept := f.appCred(s, "authentik", "client_secret", "push", authentik)
+	if err := s.rotateAppCred(context.Background(), kept, "test"); err == nil || !strings.Contains(err.Error(), "Download") {
+		t.Errorf("the operator is told %v", err)
+	}
+	c := f.appCredNow(kept)
+	secret, _ := openWith(s.vault, materialAAD(kept), c.Material)
+	if c.State != "failed" || c.MaterialUntil == nil || secret == "" || !strings.Contains(authentik.bodies["PATCH /api/v3/providers/oauth2/a1/"], secret) {
+		t.Errorf("the secret Authentik uses now is not kept: %+v", c)
+	}
+}
+
+// Without an answer the endpoint may well have the new secret in place.
+func TestAppCredPushWithoutAnAnswer(t *testing.T) {
+	f := newSoftwareRolloutFixture(t)
+	s := f.server()
+	f.broker.mu.Lock()
+	f.broker.mute[f.ids[0]] = true
+	f.broker.received = s.nc.Close // the connection is lost while waiting
+	f.broker.mu.Unlock()
+	okta := newOkta()
+	id := f.appCred(s, "okta", "client_secret", "push", okta)
+	if err := s.rotateAppCred(context.Background(), id, "test"); err == nil {
+		t.Error("a push without an answer is reported as done")
+	}
+	c := f.appCredNow(id)
+	if c.State != "failed" || c.ExternalID != "new" || c.Material == "" || c.RetireAfter != nil || slices.Contains(okta.seen, "DELETE /api/v1/apps/a1/credentials/secrets/new") {
+		t.Errorf("want both secrets left at the provider and the new one kept: %+v %q (%s)", c, okta.seen, c.LastDetail)
 	}
 }

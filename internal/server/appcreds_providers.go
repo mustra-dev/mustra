@@ -369,7 +369,7 @@ func (p *entraProvider) Rotate(ctx context.Context, c store.AppCredential) (cred
 		if err := p.send(ctx, "PATCH", "/servicePrincipals/"+url.PathEscape(sp), map[string]any{"preferredTokenSigningKeyThumbprint": thumb}, nil); err != nil {
 			return credRotation{}, fmt.Errorf("made the certificate but could not make it active: %w", err)
 		}
-		return credRotation{ExternalID: res.KeyID, ExpiresAt: parseTime(res.EndDateTime), CertPEM: certPEMFromBase64(res.Key),
+		return credRotation{ExternalID: res.KeyID, ExpiresAt: parseTime(res.EndDateTime), CertPEM: certPEMFromBase64(res.Key), InUse: true,
 			Note: "Entra now signs with the new certificate; the application must trust it."}, nil
 	}
 	return credRotation{}, fmt.Errorf("Entra cannot rotate a %s", c.CredType)
@@ -478,7 +478,7 @@ func (p *authentikProvider) Rotate(ctx context.Context, c store.AppCredential) (
 		if err := p.call(ctx, "PATCH", "/providers/oauth2/"+url.PathEscape(c.AppID)+"/", map[string]any{"client_secret": secret}, nil); err != nil {
 			return credRotation{}, err
 		}
-		return credRotation{ExternalID: "rotated-" + time.Now().UTC().Format("20060102T150405Z"), Secret: secret,
+		return credRotation{ExternalID: "rotated-" + time.Now().UTC().Format("20060102T150405Z"), Secret: secret, InUse: true,
 			Note: "Authentik replaces the secret at once: the application needs the new one now."}, nil
 	case "saml_signing":
 		var kp struct {
@@ -497,7 +497,7 @@ func (p *authentikProvider) Rotate(ctx context.Context, c store.AppCredential) (
 			return credRotation{}, err
 		}
 		exp := time.Now().Add(730 * 24 * time.Hour)
-		return credRotation{ExternalID: kp.PK, ExpiresAt: &exp, CertPEM: view.Data,
+		return credRotation{ExternalID: kp.PK, ExpiresAt: &exp, CertPEM: view.Data, InUse: true,
 			Note: "Authentik now signs with the new certificate; the application must trust it."}, nil
 	}
 	return credRotation{}, fmt.Errorf("Authentik cannot rotate a %s", c.CredType)
@@ -628,7 +628,7 @@ func (p *oktaProvider) Rotate(ctx context.Context, c store.AppCredential) (credR
 		if len(key.X5c) > 0 {
 			pemText = certPEMFromBase64(key.X5c[0])
 		}
-		return credRotation{ExternalID: key.Kid, ExpiresAt: parseTime(key.ExpiresAt), CertPEM: pemText,
+		return credRotation{ExternalID: key.Kid, ExpiresAt: parseTime(key.ExpiresAt), CertPEM: pemText, InUse: true,
 			Note: "Okta now signs with the new certificate; the application must trust it."}, nil
 	}
 	return credRotation{}, fmt.Errorf("Okta cannot rotate a %s", c.CredType)
