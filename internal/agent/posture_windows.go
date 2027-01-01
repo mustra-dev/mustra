@@ -25,7 +25,7 @@ func collectPosturePlatform(ctx context.Context) proto.SecurityPosture {
 	cmd := exec.CommandContext(cctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", postureScript)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		p.Errors = append(p.Errors, "posture script: "+err.Error()+": "+strings.TrimSpace(stderr.String()))
+		p.Errors = append(p.Errors, "posture script: "+err.Error()+": "+strings.TrimSpace(consoleText(stderr.Bytes())))
 		return p
 	}
 	var raw struct {
