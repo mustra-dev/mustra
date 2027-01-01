@@ -571,19 +571,12 @@ func stringify(v any) string {
 // cefLine renders one row as ArcSight CEF, which is what most SIEMs ingest
 // without a custom parser.
 func cefLine(source string, row map[string]any) string {
-	esc := func(s string) string {
-		s = strings.ReplaceAll(s, `\`, `\\`)
-		s = strings.ReplaceAll(s, "|", `\|`)
-		s = strings.ReplaceAll(s, "=", `\=`)
-		// An event is one line; a check's detail is often several.
-		return strings.NewReplacer("\r\n", `\n`, "\n", `\n`, "\r", `\n`).Replace(s)
-	}
 	var ext strings.Builder
 	for _, k := range columnsOf([]map[string]any{row}) {
-		fmt.Fprintf(&ext, "%s=%s ", esc(k), esc(stringify(row[k])))
+		fmt.Fprintf(&ext, "%s=%s ", cefValue(k), cefValue(stringify(row[k])))
 	}
 	return fmt.Sprintf("CEF:0|mustra|mustra|1.0|%s|%s|3|%s",
-		esc(source), esc(source), strings.TrimSpace(ext.String()))
+		cefEscape(source), cefEscape(source), strings.TrimSpace(ext.String()))
 }
 
 // ---- destinations ----
