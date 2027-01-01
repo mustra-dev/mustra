@@ -21,6 +21,11 @@ What behaves differently afterwards:
 - **An export to Discord or Slack sends up to five messages,** and says how many lines were left out. It cut everything
   after the first message.
 
+### Security
+- **Transcripts and recordings of remote sessions are kept when an endpoint is removed or purged.** Somebody with the
+  permission to remove an endpoint could remove the record of what they did on it.
+- **An action is in the audit log also when its caller has hung up** before the entry was written.
+
 ### Fixed
 - **Somebody renamed by the identity provider (SCIM) keeps what is theirs:** schedules, dashboards, saved questions,
   triggers, rollouts and triage assignments.
