@@ -335,3 +335,26 @@ func TestTriageContextLeavesOutExceptedChecks(t *testing.T) {
 		t.Errorf("failing %+v", got.Failing)
 	}
 }
+
+// Left out of an update, the platform became "any", so that a Linux policy
+// reached the Windows endpoints of its group too.
+func TestEnforcePolicyKeepsItsPlatform(t *testing.T) {
+	s, st := saveRouteServer(t)
+	ctx := context.Background()
+	id := idgen.New("enf-")
+	const settings = `"settings":[{"name":"x","rules":["f:/etc/hosts"],"remediate_linux":"true"}]`
+	t.Cleanup(func() { _ = st.DeleteEnforcePolicy(context.Background(), id) })
+	for _, c := range []struct{ body, os string }{
+		{`{"name":"p",` + settings + `}`, ""}, // new, and for every platform
+		{`{"name":"p","os":"linux",` + settings + `}`, "linux"},
+		{`{"name":"renamed",` + settings + `}`, "linux"},
+		{`{"name":"renamed","os":"",` + settings + `}`, ""},
+	} {
+		if w := callSave(s.handleSaveEnforcePolicy, "PUT", "/api/enforce/policies/"+id, id, c.body); w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", c.body, w.Code, w.Body)
+		}
+		if p, err := st.GetEnforcePolicy(ctx, id); err != nil || p == nil || p.OS != c.os {
+			t.Errorf("%s: platform %+v, want %q (%v)", c.body, p, c.os, err)
+		}
+	}
+}

@@ -84,7 +84,9 @@ type enforcePolicyRequest struct {
 	ID          string `json:"id"`
 	Name        string `json:"name" api:"required"`
 	Description string `json:"description"`
-	OS          string `json:"os"`
+	// OS is linux, windows or darwin, or "" for every platform. Left out of
+	// an update it stays as it is.
+	OS *string `json:"os"`
 	// GroupID is the computer group the policy covers, "" for every
 	// endpoint. Left out of an update it stays as it is.
 	GroupID  *string                `json:"group_id"`
@@ -148,7 +150,24 @@ func (s *Server) handleSaveEnforcePolicy(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "a policy needs a name", http.StatusBadRequest)
 		return
 	}
-	if !enforcePlatforms[req.OS] {
+	// A failed read is not "new": taken as one, an update audited itself as
+	// a create and kept the old settings' failure counters.
+	var existing *store.EnforcePolicy
+	if req.ID != "" {
+		var err error
+		if existing, err = s.store.GetEnforcePolicy(r.Context(), req.ID); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	platform := ""
+	switch {
+	case req.OS != nil:
+		platform = *req.OS
+	case existing != nil:
+		platform = existing.OS
+	}
+	if !enforcePlatforms[platform] {
 		http.Error(w, "platform must be blank, linux, windows or darwin", http.StatusBadRequest)
 		return
 	}
@@ -175,7 +194,7 @@ func (s *Server) handleSaveEnforcePolicy(w http.ResponseWriter, r *http.Request)
 		req.Settings = compiled
 		for _, k := range enforcekinds.Kinds() {
 			if string(k.Kind) == req.Kind {
-				req.OS = k.OS
+				platform = k.OS
 			}
 		}
 	} else {
@@ -189,7 +208,7 @@ func (s *Server) handleSaveEnforcePolicy(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
-	settings, err := validateEnforceSettings(req.Settings, req.Mode, req.OS)
+	settings, err := validateEnforceSettings(req.Settings, req.Mode, platform)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -221,15 +240,7 @@ func (s *Server) handleSaveEnforcePolicy(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	who := auth.CurrentUser(r.Context()).Username
-	// A failed read is not "new": taken as one, an update audited itself as
-	// a create and kept the old settings' failure counters.
-	var existing *store.EnforcePolicy
-	if req.ID != "" {
-		if existing, err = s.store.GetEnforcePolicy(r.Context(), req.ID); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-	} else {
+	if req.ID == "" {
 		req.ID = idgen.New("enf-")
 	}
 	group := ""
@@ -262,7 +273,7 @@ func (s *Server) handleSaveEnforcePolicy(w http.ResponseWriter, r *http.Request)
 	}
 	policy := store.EnforcePolicy{
 		ID: req.ID, Name: req.Name, Description: strings.TrimSpace(req.Description),
-		OS: req.OS, GroupID: group, Mode: req.Mode, Enabled: enabled,
+		OS: platform, GroupID: group, Mode: req.Mode, Enabled: enabled,
 		Settings: encoded, UpdatedBy: who, Kind: req.Kind, Config: req.Config,
 		Quarantine: quarantine,
 	}
