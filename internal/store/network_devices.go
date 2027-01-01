@@ -87,6 +87,13 @@ func (s *Store) SetNetworkDeviceName(ctx context.Context, mac, name string) erro
 	return err
 }
 
+// RetryNetworkDeviceName keeps the name of a device whose lookup failed.
+// lookedUp, the time recorded for the lookup, decides when it is repeated.
+func (s *Store) RetryNetworkDeviceName(ctx context.Context, mac string, lookedUp time.Time) error {
+	_, err := s.pool.Exec(ctx, `UPDATE network_devices SET name_at = $2 WHERE mac = $1`, mac, lookedUp)
+	return err
+}
+
 // MarkNetworkBaseline records devices as present before discovery began.
 func (s *Store) MarkNetworkBaseline(ctx context.Context, macs []string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE network_devices SET alerted = true, baseline = true WHERE mac = ANY($1)`, macs)
