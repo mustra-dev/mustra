@@ -241,7 +241,9 @@
 let me = null, canSettings = false, cfg = null;
 let images = [], roles = {}, templates = {}, variables = [], machines = [], installs = [];
 let agents = [];
-let editingMachine = null, editingImage = null;
+// imageTurn counts what the image form was opened for: an answer that comes
+// once it shows something else belongs to the image before.
+let editingMachine = null, editingImage = null, imageTurn = 0;
 
 const stateInfo = {
   script_served: ["script served", "live"], answer_served: ["answer served", "live"], installing: ["installing", "live"],
@@ -289,6 +291,9 @@ async function send(method, url, body) {
   return { status: r.status, data: text ? JSON.parse(text) : null };
 }
 
+// Left undefined by a server from before 1.60.0, which does not say.
+function showProvisioningOff(enabled) { document.getElementById("pv-off").hidden = enabled !== false; }
+
 async function loadAll() {
   await loadImages();
   await loadMachines();
@@ -299,7 +304,7 @@ async function loadAll() {
 async function loadSettings() {
   const d = await getJSON("/api/provisioning/settings");
   cfg = d.config;
-  document.getElementById("pv-off").hidden = cfg.enabled;
+  showProvisioningOff(cfg.enabled);
   document.getElementById("s-enabled").checked = cfg.enabled;
   document.getElementById("s-url").value = cfg.boot_url || "";
   document.getElementById("s-nets").value = (cfg.allowed_networks || []).join("\n");
@@ -332,6 +337,7 @@ document.getElementById("s-save").addEventListener("click", async () => {
 async function loadImages() {
   const d = await getJSON("/api/provisioning/images");
   images = d.images || []; roles = d.roles || {}; templates = d.default_templates || {}; variables = d.variables || [];
+  showProvisioningOff(d.enabled);
   document.getElementById("pv-images-status").textContent = `${images.length} image(s)`;
   const body = document.getElementById("pv-images");
   body.innerHTML = images.length ? images.map(im => `<tr>
@@ -412,14 +418,21 @@ function fmtBytes(n) {
 
 async function uploadAsset(role, file) {
   if (!file || !editingImage) return;
-  const st = document.getElementById("i-status");
+  const st = document.getElementById("i-status"), im = editingImage;
   st.textContent = `uploading ${file.name}…`;
   const fd = new FormData();
   fd.append("role", role);
   fd.append("file", file);
-  const r = await fetch(`/api/provisioning/images/${encodeURIComponent(editingImage.id)}/files`, { method: "POST", body: fd });
-  if (!r.ok) { st.textContent = "upload failed: " + (await r.text()).trim(); return; }
-  editingImage = await r.json();
+  const r = await fetch(`/api/provisioning/images/${encodeURIComponent(im.id)}/files`, { method: "POST", body: fd });
+  const open = () => editingImage && editingImage.id === im.id;
+  if (!r.ok) {
+    const why = "upload failed: " + (await r.text()).trim();
+    if (open()) st.textContent = why; else showToast(`${im.name}: ${why}`, "error");
+    return;
+  }
+  const saved = await r.json();
+  if (!open()) { showToast(`Uploaded ${file.name} to ${im.name}`, "ok"); loadImages(); return; }
+  editingImage = saved;
   st.textContent = `uploaded ${file.name}`;
   // The rows are drawn from what is saved; keep what is typed for the others.
   const typed = {};
@@ -430,6 +443,7 @@ async function uploadAsset(role, file) {
 }
 
 function openImage(im) {
+  imageTurn++;
   editingImage = im || null;
   document.getElementById("i-editor").hidden = false;
   document.getElementById("i-new-wrap").hidden = true;
@@ -452,6 +466,7 @@ function openImage(im) {
 }
 document.getElementById("i-new").addEventListener("click", () => openImage(null));
 document.getElementById("i-cancel").addEventListener("click", () => {
+  imageTurn++;
   editingImage = null;
   document.getElementById("i-editor").hidden = true;
   document.getElementById("i-new-wrap").hidden = !canSettings;
@@ -461,7 +476,8 @@ document.getElementById("i-builtin").addEventListener("click", () => {
   if (t.value.trim() && !confirm("Replace the template in the box with the built-in one?")) return;
   t.value = templates[document.getElementById("i-family").value] || "";
 });
-document.getElementById("i-save").addEventListener("click", async () => {
+onClickOnce(document.getElementById("i-save"), async () => {
+  const turn = imageTurn;
   const st = document.getElementById("i-status"); st.textContent = "saving…";
   const fam = document.getElementById("i-family").value;
   const assets = {};
@@ -482,13 +498,17 @@ document.getElementById("i-save").addEventListener("click", async () => {
   };
   try {
     const res = await send(editingImage ? "PUT" : "POST", editingImage ? "/api/provisioning/images/" + encodeURIComponent(editingImage.id) : "/api/provisioning/images", body);
+    if (turn !== imageTurn) { showToast(`${res.data.name} saved`, "ok"); loadImages(); return; }
     editingImage = res.data;
     st.textContent = res.data.missing ? "saved; still " + res.data.missing : "saved";
     document.getElementById("i-family").disabled = true;
     document.getElementById("i-title").textContent = "Edit " + res.data.name;
     renderAssetRows(fam);
     loadImages();
-  } catch (err) { st.textContent = "not saved: " + err.message; }
+  } catch (err) {
+    if (turn === imageTurn) st.textContent = "not saved: " + err.message;
+    else showToast(`${body.name}: not saved: ${err.message}`, "error");
+  }
 });
 
 // --- machines ---------------------------------------------------------------

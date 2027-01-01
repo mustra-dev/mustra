@@ -2025,7 +2025,8 @@ var respExamples = map[string]string{
 		"images": [` + provisioningImageExample + `],
 		"roles": {"ubuntu": ["kernel", "initrd"], "debian": ["kernel", "initrd"], "windows": ["wimboot", "bcd", "boot.sdi", "boot.wim"]},
 		"default_templates": {"ubuntu": "#cloud-config\n…", "debian": "# mustra answer file …", "windows": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n…"},
-		"variables": ["admin_user", "disk", "hostname", "image_index", "keyboard", "locale", "product_key", "ssh_key", "timezone"]
+		"variables": ["admin_user", "disk", "hostname", "image_index", "keyboard", "locale", "product_key", "ssh_key", "timezone"],
+		"enabled": true
 	}`,
 	"POST /api/provisioning/images":            provisioningImageExample,
 	"PUT /api/provisioning/images/{id}":        provisioningImageExample,

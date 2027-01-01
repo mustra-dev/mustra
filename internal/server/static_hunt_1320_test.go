@@ -34,7 +34,7 @@ func TestSavesAreConfirmed(t *testing.T) {
 	const page = `
 const toasts = [], showToast = (m, k) => toasts.push([m, k]), els = {};
 const document = { querySelectorAll: () => [], querySelector: () => null, getElementById: id => els[id] ||= { value: "x", dataset: {}, selectedOptions: [{ dataset: {} }], checked: true, focus() {}, addEventListener(_, f) { this.click = f; } } };
-let editing = null, draft = [{}]; const load = async () => {}; let status = 200;
+let editing = null, savingReport = false, draft = [{}]; const load = async () => {}; let status = 200;
 global.fetch = async () => answer(status, status === 200 ? "{}" : "a name is needed");
 `
 	const reset = `const resetEditor = () => { document.getElementById("f-status").textContent = ""; };
