@@ -271,12 +271,22 @@ func complianceDrift(prev, now []store.ComplianceResult, x exceptionSet) (regres
 	n := append([]store.ComplianceResult(nil), now...)
 	x.apply(p)
 	x.apply(n)
-	was := map[string]string{}
+	// By title as well: a newer version of a benchmark gives the numbers to
+	// other checks. By number too, as a benchmark can use a title twice.
+	type check struct{ id, title string }
+	byCheck, byTitle, times := map[check]string{}, map[string]string{}, map[string]int{}
 	for _, r := range p {
-		was[r.CheckID] = r.State
+		title := exceptionKey(r.Title)
+		byCheck[check{r.CheckID, title}], byTitle[title] = r.State, r.State
+		times[title]++
 	}
 	for _, r := range n {
-		if r.State == "fail" && was[r.CheckID] == "pass" {
+		title := exceptionKey(r.Title)
+		was, same := byCheck[check{r.CheckID, title}]
+		if !same && times[title] == 1 {
+			was = byTitle[title]
+		}
+		if r.State == "fail" && was == "pass" {
 			regressed = append(regressed, r.Title)
 		}
 	}
