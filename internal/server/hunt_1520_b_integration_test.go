@@ -358,3 +358,17 @@ func TestEnforcePolicyKeepsItsPlatform(t *testing.T) {
 		}
 	}
 }
+
+// An endpoint keeps several kernels installed, each with the finding.
+func TestVulnerablePackageIsCountedOncePerEndpoint(t *testing.T) {
+	var g riskVulnGroup
+	for _, r := range []struct {
+		pkg, version string
+		at           int
+	}{{"kernel", "1", 0}, {"kernel", "2", 0}, {"kernel-core", "1", 0}, {"kernel", "3", 0}, {"kernel", "1", 1}} {
+		g.add(store.AgentVulnRow{PackageName: r.pkg, PackageVersion: r.version}, r.at)
+	}
+	if want := []riskPackageCount{{"kernel", 2}, {"kernel-core", 1}}; !slices.Equal(g.Packages, want) {
+		t.Errorf("%+v, want %+v", g.Packages, want)
+	}
+}

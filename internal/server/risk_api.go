@@ -95,6 +95,8 @@ type riskVulnGroup struct {
 	Packages []riskPackageCount `json:"packages"`
 	// Endpoints are the affected ones, as positions in agents.
 	Endpoints []int `json:"endpoints"`
+	// lastAt is, for each of Packages, the last endpoint counted.
+	lastAt []int
 }
 
 type riskPackageCount struct {
@@ -262,11 +264,16 @@ func (g *riskVulnGroup) add(row store.AgentVulnRow, at int) {
 	}
 	for i := range g.Packages {
 		if g.Packages[i].Name == row.PackageName {
-			g.Packages[i].Count++
+			// Once, however many versions of it are installed side by side.
+			if g.lastAt[i] != at {
+				g.Packages[i].Count++
+				g.lastAt[i] = at
+			}
 			return
 		}
 	}
 	g.Packages = append(g.Packages, riskPackageCount{Name: row.PackageName, Count: 1})
+	g.lastAt = append(g.lastAt, at)
 }
 
 // riskScanNowResponse is what POST /api/risk/scan answers.
