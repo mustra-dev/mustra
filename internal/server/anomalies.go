@@ -294,7 +294,7 @@ func (s *Server) detectAnomalies(ctx context.Context, now time.Time) error {
 		k := anomalyKey{r.AgentID, r.Metric}
 		series[k] = append(series[k], anomaly.Sample{At: r.At, Value: r.Value})
 	}
-	open, err := s.store.ListAnomalies(ctx, store.AnomalyFilter{State: "open"})
+	open, err := s.store.ListAnomalies(ctx, store.AnomalyFilter{State: "open", Whole: true})
 	if err != nil {
 		return err
 	}
