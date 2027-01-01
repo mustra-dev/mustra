@@ -17,6 +17,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -160,29 +161,103 @@ var severityWeight = map[string]float64{"critical": 4, "high": 3, "medium": 2, "
 
 // hardeningScore: severity-weighted share of evaluated checks that pass.
 func hardeningScore(results []store.ComplianceResult) (score float64, pass, fail, unknown int) {
-	var got, total float64
+	var t complianceTally
 	for _, r := range results {
-		w := severityWeight[strings.ToLower(r.Severity)]
-		if w == 0 {
-			w = 1
+		t.add(r.Severity, r.State, 1)
+	}
+	return t.score(), t.pass, t.fail, t.unknown
+}
+
+// complianceTally counts results by state, exceptions applied.
+type complianceTally struct {
+	pass, fail, unknown, excepted int
+	got, total                    float64 // weighed by severity
+	checkedAt                     time.Time
+}
+
+type tallyKey struct{ agentID, policyID string }
+
+func (t *complianceTally) add(severity, state string, n int) {
+	w := severityWeight[strings.ToLower(severity)]
+	if w == 0 {
+		w = 1
+	}
+	switch state {
+	case "pass":
+		t.pass += n
+		t.got += w * float64(n)
+		t.total += w * float64(n)
+	case "fail":
+		t.fail += n
+		t.total += w * float64(n)
+	case stateExcepted:
+		t.excepted += n
+	default:
+		t.unknown += n
+	}
+}
+
+func (t *complianceTally) score() float64 {
+	if t.total == 0 {
+		return 0
+	}
+	return math.Round(1000*t.got/t.total) / 10
+}
+
+// complianceTallies counts the results of one endpoint, or of all, for each
+// benchmark. It also returns the exceptions it applied and the titles they
+// cover.
+func (s *Server) complianceTallies(ctx context.Context, agentID string) (map[tallyKey]*complianceTally, coveredTitles, error) {
+	var covered coveredTitles
+	var err error
+	if covered.set, err = s.loadExceptions(ctx); err != nil {
+		return nil, covered, err
+	}
+	if len(covered.set.fleet)+len(covered.set.byAgent) > 0 {
+		titles, err := s.store.ComplianceTitles(ctx, agentID)
+		if err != nil {
+			return nil, covered, err
 		}
-		switch r.State {
-		case "pass":
-			pass++
-			got += w
-			total += w
-		case "fail":
-			fail++
-			total += w
-		case stateExcepted:
-		default:
-			unknown++
+		for _, t := range titles {
+			if covered.set.excepted("", t.PolicyID, t.Title) {
+				covered.everywhere = append(covered.everywhere, t)
+			} else if covered.set.exceptedAnywhere(t.PolicyID, t.Title) {
+				covered.somewhere = append(covered.somewhere, t)
+			}
 		}
 	}
-	if total == 0 {
-		return 0, pass, fail, unknown
+	counts, err := s.store.CountComplianceResults(ctx, agentID, slices.Concat(covered.everywhere, covered.somewhere))
+	if err != nil {
+		return nil, covered, err
 	}
-	return math.Round(1000*got/total) / 10, pass, fail, unknown
+	out := map[tallyKey]*complianceTally{}
+	for _, c := range counts {
+		k := tallyKey{c.AgentID, c.PolicyID}
+		t := out[k]
+		if t == nil {
+			t = &complianceTally{}
+			out[k] = t
+		}
+		if c.Title != "" && covered.set.excepted(c.AgentID, c.PolicyID, c.Title) {
+			c.State = stateExcepted
+			if !covered.set.excepted("", c.PolicyID, c.Title) {
+				covered.somewhereCount += c.Count
+			}
+		}
+		t.add(c.Severity, c.State, c.Count)
+		if c.CheckedAt.After(t.checkedAt) {
+			t.checkedAt = c.CheckedAt
+		}
+	}
+	return out, covered, nil
+}
+
+// coveredTitles are the titles that exceptions cover on every endpoint, and
+// those they cover on some.
+type coveredTitles struct {
+	set                   exceptionSet
+	everywhere, somewhere []store.ComplianceTitle
+	somewhereCount        int // results the second kind covers
 }
 
 // complianceDrift lists the checks that passed on the previous scan and
@@ -433,25 +508,17 @@ func (s *Server) handleComplianceScores(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	results, err := s.store.ListComplianceResults(ctx)
+	want := r.URL.Query().Get("agent_id")
+	tallies, _, err := s.complianceTallies(ctx, want)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := s.exceptResults(ctx, results); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	byKey := map[string][]store.ComplianceResult{}
-	for _, res := range results {
-		byKey[res.AgentID+"|"+res.PolicyID] = append(byKey[res.AgentID+"|"+res.PolicyID], res)
-	}
-	history, _ := s.store.ComplianceScoreHistory(ctx, 30)
+	history, _ := s.store.ComplianceScoreHistory(ctx, 30, want)
 	trend := map[string][]float64{}
 	for _, h := range history {
 		trend[h.AgentID+"|"+h.PolicyID] = append(trend[h.AgentID+"|"+h.PolicyID], h.Score)
 	}
-	want := r.URL.Query().Get("agent_id")
 	out := []endpointScore{}
 	var sum float64
 	scored := 0
@@ -462,18 +529,10 @@ func (s *Server) handleComplianceScores(w http.ResponseWriter, r *http.Request) 
 		e := endpointScore{AgentID: a.AgentID, Hostname: a.Hostname, OS: a.OS, Platform: a.Platform, Trend: []float64{}}
 		if p, exact, ok := pickBenchmark(a, policies); ok {
 			e.PolicyID, e.Benchmark, e.Exact = p.ID, p.Name, exact
-			if res := byKey[a.AgentID+"|"+p.ID]; len(res) > 0 {
-				score, pass, fail, unknown := hardeningScore(res)
-				e.Pass, e.Fail, e.Unknown = pass, fail, unknown
-				for _, x := range res {
-					if x.CheckedAt.After(e.CheckedAt) {
-						e.CheckedAt = x.CheckedAt
-					}
-					if x.State == stateExcepted {
-						e.Excepted++
-					}
-				}
-				if pass+fail > 0 {
+			if t := tallies[tallyKey{a.AgentID, p.ID}]; t != nil {
+				e.Pass, e.Fail, e.Unknown, e.Excepted, e.CheckedAt = t.pass, t.fail, t.unknown, t.excepted, t.checkedAt
+				if t.pass+t.fail > 0 {
+					score := t.score()
 					e.Score = &score
 					sum += score
 					scored++

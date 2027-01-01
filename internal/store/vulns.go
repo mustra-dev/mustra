@@ -125,7 +125,8 @@ func (s *Store) ListAgentFindings(ctx context.Context, filter FindingFilter) ([]
 }
 
 // CountSuppressedFindings is how many findings ListAgentFindings leaves out,
-// under the same filter.
+// under the same filter; for the whole fleet, without the endpoints that
+// left it (GoneAgents).
 func (s *Store) CountSuppressedFindings(ctx context.Context, filter FindingFilter) (int, error) {
 	var n int
 	// Endpoint by endpoint: grouping the whole table sorts millions of rows.
@@ -135,7 +136,7 @@ SELECT coalesce(sum(n), 0) FROM agents a, LATERAL (
     SELECT 1 FROM agent_vulnerabilities v WHERE v.agent_id = a.agent_id AND ($2 = '' OR v.vuln_id = $2)
     GROUP BY v.package_name, v.vuln_id HAVING bool_and(v.suppressed)
   ) ruled_out
-) per_endpoint WHERE $1 = '' OR a.agent_id = $1`, filter.AgentID, filter.VulnID).Scan(&n)
+) per_endpoint WHERE a.agent_id = $1 OR $1 = '' AND NOT `+goneAgent(3), filter.AgentID, filter.VulnID, presenceKeptOffline).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count suppressed findings: %w", err)
 	}

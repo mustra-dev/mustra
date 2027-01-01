@@ -78,6 +78,17 @@ func (w *waitingEvents) remove(id string, first bool) {
 	w.changes++
 }
 
+// most is how many events wait for the integration with the most of them.
+func (w *waitingEvents) most() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := 0
+	for _, evs := range w.events {
+		n = max(n, len(evs))
+	}
+	return n
+}
+
 // state is how many events wait, the count of changes, and whether an event has
 // waited for long.
 func (w *waitingEvents) state() (count, changes int, long bool) {

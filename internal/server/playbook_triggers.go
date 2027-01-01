@@ -55,8 +55,16 @@ func (s *Server) fireEventTriggers(ctx context.Context, n store.Notification) {
 		s.logger.Warn("could not read playbook triggers", "error", err)
 		return
 	}
+	s.fireTriggers(ctx, triggers, n)
+}
+
+func triggeredBy(t store.PlaybookTrigger, n store.Notification) bool {
+	return t.Kind == store.TriggerEvent && t.Enabled && eventMatches(t, n)
+}
+
+func (s *Server) fireTriggers(ctx context.Context, triggers []store.PlaybookTrigger, n store.Notification) {
 	for _, t := range triggers {
-		if t.Kind != store.TriggerEvent || !t.Enabled || !eventMatches(t, n) {
+		if !triggeredBy(t, n) {
 			continue
 		}
 		detail := fmt.Sprintf("%s: %s", n.Source, n.Title)

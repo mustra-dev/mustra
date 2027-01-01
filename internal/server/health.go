@@ -74,7 +74,7 @@ type healthResponse struct {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	agents, err := s.store.ListAgents(r.Context(), s.staleAfter())
+	agents, err := s.fleetAgents(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -192,7 +192,7 @@ type riskScoresResponse struct {
 }
 
 func (s *Server) handleRiskScores(w http.ResponseWriter, r *http.Request) {
-	agents, err := s.store.ListAgents(r.Context(), s.staleAfter())
+	agents, err := s.fleetAgents(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

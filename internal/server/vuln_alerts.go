@@ -305,7 +305,7 @@ func (s *Server) newlyMatchedEndpoints(ctx context.Context, seen map[store.VulnA
 	if err != nil {
 		return out, err
 	}
-	agents, err := s.store.ListAgents(ctx, s.staleAfter())
+	agents, err := s.fleetAgents(ctx)
 	if err != nil {
 		return out, err
 	}

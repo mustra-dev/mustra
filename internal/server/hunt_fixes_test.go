@@ -82,7 +82,7 @@ func TestExpiredExceptionRescoresToday(t *testing.T) {
 	}
 	score := func() float64 {
 		t.Helper()
-		all, err := f.st.ComplianceScoreHistory(f.ctx, 1)
+		all, err := f.st.ComplianceScoreHistory(f.ctx, 1, "")
 		if err != nil {
 			t.Fatal(err)
 		}
