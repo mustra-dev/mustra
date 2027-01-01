@@ -17,13 +17,31 @@ What behaves differently afterwards:
 - **An install command that names no site keeps the endpoint's site.** It used to move it to the default one, and out of
   the groups and schedules that target its site.
 - **A rollout's end-user notice is shown as each ring starts,** not to everyone at the beginning.
+- **"Has a value" and "has no value" ask about the field you name,** not about its whole sensor: `directory.domain
+  not_exists` finds endpoints in no domain. Saved computer groups keep their members: their rules are rewritten once, as a
+  comparison of the sensor's count. Add the rule again to use the new meaning. Saved questions use it at once.
+- **A playbook message that gets no answer is recorded as "no response",** not as failed. It still stops the playbook
+  unless the step says to carry on.
+- **Home refreshes less often on a large fleet:** every 7 seconds at 3,000 endpoints, never slower than every 10.
 - **Home Assistant: an ordinary install command is refused while the add-on is set to inventory and patching only.** Use
   one created for that mode.
 
 ### Added
 - `deploy/nats/gen-certs.sh --add <address>` adds an address to the broker's certificate and keeps those it has.
+- `GET /api/compliance/results` takes `state` and `limit`. Without them it lists everything, as before.
 
 ### Fixed
+- **Large fleets: Threats, Deployments, Comply, Patch and Home open or update much faster.** With 3,000 endpoints, Threats
+  took 11 seconds and takes less than one.
+- **A halted or waiting deployment stays under Active,** however many started after it.
+- **Lists that are cut say so:** Deployments, Anomalies, Hunt, Integrity and Enforce.
+- **A group preview always matches the rules on the page,** and filters in software inventory, components and controls no
+  longer show a late answer to an earlier choice.
+- **Computer Groups names the endpoints whose data could not be read,** as rules on that data leave them out.
+- **Changing a saved question restarts the history of the dashboard panels that use it.**
+- **A compliance policy file over 8 MB is refused** instead of being cut off.
+- Anomalies counts only open ones as acknowledged or suppressed, and a dashboard alert no longer rounds its number onto the
+  threshold.
 - **Percentage rings keep their share when a rollout's target shrinks,** as it does when patched endpoints leave it.
 - **Cancelling a deployment whose start was not confirmed asks the endpoint.** It was marked cancelled, although it may run.
 - **Certificate and app credential renewals that found the endpoint offline run soon after it is back,** not up to twelve
