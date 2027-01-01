@@ -465,6 +465,7 @@ function categoryChips(p) {
   return chips.length ? chips.join("") : '<span class="u-c-text-muted">Other</span>';
 }
 
+let drawnCategories = {}; // id -> the name and icon its row was drawn with
 function renderCategories() {
   const newIcon = document.getElementById("cat-new-icon");
   if (!newIcon.options.length) {
@@ -473,6 +474,11 @@ function renderCategories() {
   }
   document.getElementById("cats-status").textContent = categories.length ? `${categories.length} categor${categories.length === 1 ? "y" : "ies"}` : "";
   const body = document.getElementById("cats-body");
+  // What is typed in the other rows is not saved yet: put it back.
+  const typed = [...body.querySelectorAll("[data-cat-id]")].map(row => ({ id: row.dataset.catId,
+    name: row.querySelector("[data-cat-name]").value, icon: row.querySelector("[data-cat-icon]").value }))
+    .filter(t => drawnCategories[t.id] && (t.name !== drawnCategories[t.id].name || t.icon !== drawnCategories[t.id].icon));
+  drawnCategories = Object.fromEntries(categories.map(c => [c.id, { name: c.name, icon: c.icon || "" }]));
   body.innerHTML = categories.length === 0
     ? '<tr><td class="empty" colspan="5">no categories: every package appears under All</td></tr>'
     : categories.map((c, i) => `
@@ -490,6 +496,14 @@ function renderCategories() {
           <button class="tiny danger" type="button" data-cat-delete>delete</button>
         </td>
       </tr>`).join("");
+  for (const row of body.querySelectorAll("[data-cat-id]")) {
+    const t = typed.find(t => t.id === row.dataset.catId);
+    if (!t) continue;
+    row.querySelector("[data-cat-name]").value = t.name;
+    const pick = row.querySelector("[data-cat-icon]");
+    pick.value = t.icon;
+    pick.nextElementSibling.innerHTML = icon(t.icon);
+  }
 }
 
 async function categoryRequest(method, path, body) {
@@ -529,9 +543,12 @@ document.getElementById("cats-body").addEventListener("click", async e => {
   const c = categories.find(c => c.id === id);
   if (!c) return;
   if (e.target.closest("[data-cat-save]")) {
-    const name = row.querySelector("[data-cat-name]").value.trim();
+    const typed = row.querySelector("[data-cat-name]").value, name = typed.trim();
     const ic = row.querySelector("[data-cat-icon]").value;
-    if (await categoryRequest("PUT", `/api/selfservice/categories/${encodeURIComponent(id)}`, { name, icon: ic })) showToast(`Saved ${name}`, "ok");
+    if (await categoryRequest("PUT", `/api/selfservice/categories/${encodeURIComponent(id)}`, { name, icon: ic })) {
+      drawnCategories[id] = { name: typed, icon: ic };
+      showToast(`Saved ${name}`, "ok");
+    }
     loadCategories();
   } else if (e.target.closest("[data-cat-delete]")) {
     const filed = c.package_count ? ` ${c.package_count} package(s) filed under it move to Other unless they are in another category.` : "";

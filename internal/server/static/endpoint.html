@@ -118,6 +118,7 @@
     </div>
 
     <div class="fact-strip" id="fact-strip"></div>
+    <p class="hint" id="ep-outside" hidden>This endpoint is outside your management rights: you can look at it, but not act on it. <a href="/access">What you may act on</a></p>
     <div id="ep-stalled" hidden></div>
     <div id="ep-quarantine" role="status" aria-live="polite" hidden></div>
     <div id="ep-wake-last" class="ep-wake-last" hidden></div>
@@ -174,8 +175,20 @@ const TABS = [
   { id: "risk", label: "Risk & Compliance" },
 ];
 
-document.addEventListener("mustra:user", (e) => {
-  const perms = (e.detail && e.detail.permissions) || [];
+// Whether the viewer's roles are limited to computer groups this endpoint is
+// not in. Unknown counts as no: the server refuses what it must.
+async function outsideMyRights(user) {
+  if (!user || user.is_admin) return false;
+  const r = await fetch("/api/access/me").catch(() => null);
+  if (!r || !r.ok) return false;
+  const me = await r.json();
+  return !me.unrestricted && !(me.agent_ids || []).includes(agentId);
+}
+
+document.addEventListener("mustra:user", async (e) => {
+  const outside = await outsideMyRights(e.detail);
+  document.getElementById("ep-outside").hidden = !outside;
+  const perms = (!outside && e.detail && e.detail.permissions) || [];
   const admin = !!(e.detail && e.detail.is_admin);
   canPatch = admin || perms.includes("patches.manage");
   canKill = admin || perms.includes("deploy.manage");
@@ -187,10 +200,10 @@ document.addEventListener("mustra:user", (e) => {
   renderQuarantine();
   fetch("/api/remote/config").then(r => r.ok ? r.json() : null).then(c => { if (c) { remoteCfg = c; renderActions(); } });
   if (canKill) loadShadowReadiness();
-  // The user arrives after the first paint, so a Processes tab drawn before
-  // then has no kill column. Redraw it rather than leave the operator
-  // wondering why the button is missing.
-  if (agent && currentTab() === "processes") renderTabContent("processes");
+  // The user arrives after the first paint, so a tab with buttons drawn
+  // before then lacks them. Redraw it rather than leave the operator
+  // wondering why they are missing.
+  if (agent && ["overview", "attributes", "sbom", "processes"].includes(currentTab())) renderTabContent(currentTab());
 });
 
 // Reported by the agent in its facts; only a file on the endpoint sets it.

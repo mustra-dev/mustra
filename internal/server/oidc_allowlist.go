@@ -79,14 +79,15 @@ func (s *Server) ssoAllowlist(settings map[string]string, providers int) ssoAllo
 	return v
 }
 
-// updateSSOAllowlist applies the allowlist fields of a settings update.
-// Widening who may sign in needs identity.manage.
-func (s *Server) updateSSOAllowlist(w http.ResponseWriter, r *http.Request, domains, emails, groups, claim *string) bool {
+// checkSSOAllowlist checks the allowlist fields of a settings update and
+// returns what stores them. It answers the request itself when it refuses,
+// and so does store when it fails.
+func (s *Server) checkSSOAllowlist(w http.ResponseWriter, r *http.Request, domains, emails, groups, claim *string) (store func() bool, ok bool) {
 	if domains == nil && emails == nil && groups == nil && claim == nil {
-		return true
+		return func() bool { return true }, true
 	}
 	if !s.requireAdminOr(w, r, auth.PermIdentityManage, "change who may sign in through SSO") {
-		return false
+		return nil, false
 	}
 	norm := func(v *string) string { return strings.Join(auth.SplitList(*v), "\n") }
 	detail := map[string]any{}
@@ -97,7 +98,7 @@ func (s *Server) updateSSOAllowlist(w http.ResponseWriter, r *http.Request, doma
 			d = strings.ToLower(strings.TrimPrefix(d, "@"))
 			if strings.ContainsAny(d, " /@") || !strings.Contains(d, ".") {
 				http.Error(w, "not an email domain: "+d, http.StatusBadRequest)
-				return false
+				return nil, false
 			}
 			out = append(out, d)
 		}
@@ -108,7 +109,7 @@ func (s *Server) updateSSOAllowlist(w http.ResponseWriter, r *http.Request, doma
 		for _, e := range auth.SplitList(*emails) {
 			if !strings.Contains(e, "@") || strings.ContainsAny(e, " ") {
 				http.Error(w, "not an email address: "+e, http.StatusBadRequest)
-				return false
+				return nil, false
 			}
 		}
 		set[settingOIDCAllowedEmails] = norm(emails)
@@ -122,20 +123,22 @@ func (s *Server) updateSSOAllowlist(w http.ResponseWriter, r *http.Request, doma
 		c := strings.TrimSpace(*claim)
 		if strings.ContainsAny(c, " \t\n") || len(c) > 64 {
 			http.Error(w, "the groups claim must be a single claim name", http.StatusBadRequest)
-			return false
+			return nil, false
 		}
 		set[settingOIDCGroupsClaim] = c
 		detail["groups_claim"] = c
 	}
-	if !s.auditIdentity(w, r, "settings.sso_allowlist", "SSO allowlist", detail) {
-		return false
-	}
-	who := auth.CurrentUser(r.Context()).Username
-	for k, v := range set {
-		if err := s.store.SetSetting(r.Context(), k, v, who); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+	return func() bool {
+		if !s.auditIdentity(w, r, "settings.sso_allowlist", "SSO allowlist", detail) {
 			return false
 		}
-	}
-	return true
+		who := auth.CurrentUser(r.Context()).Username
+		for k, v := range set {
+			if err := s.store.SetSetting(r.Context(), k, v, who); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return false
+			}
+		}
+		return true
+	}, true
 }

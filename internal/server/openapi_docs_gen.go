@@ -2719,7 +2719,7 @@ var typeDocs = map[string]typeDoc{
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.myAccessResponse": {
-		Doc: "myAccessResponse is what GET /api/access/me answers. endpoints and hostnames are there only when the caller's reach is limited.",
+		Doc: "myAccessResponse is what GET /api/access/me answers. endpoints, hostnames and agent_ids are there only when the caller's reach is limited.",
 	},
 	"github.com/mustra-dev/mustra/internal/server.myMCPClientsResponse": {
 		Doc: "myMCPClientsResponse is what GET /api/me/mcp-clients answers.",

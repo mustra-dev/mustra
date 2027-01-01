@@ -250,6 +250,19 @@ type updateSettingsRequest struct {
 	LocalMFARequired *bool `json:"local_mfa_required"`
 }
 
+// hostNames reads an allowlist of host names.
+func hostNames(list, v string) ([]string, error) {
+	var hosts []string
+	for _, h := range auth.SplitList(v) {
+		h = strings.ToLower(strings.TrimSuffix(h, "."))
+		if strings.ContainsAny(h, " /:@") {
+			return nil, fmt.Errorf("the %s allowlist takes host names only (no scheme, port or path): %s", list, h)
+		}
+		hosts = append(hosts, h)
+	}
+	return hosts, nil
+}
+
 // checkAgentSettings checks how the agents connect and are judged online,
 // and that new passwords can be stored.
 // natsURL is the address in use: the form resends it with every save, and one
@@ -309,6 +322,140 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.MacMDMEnrollURL != nil {
+		if err := validateMDMEnrollURL(strings.TrimSpace(*req.MacMDMEnrollURL)); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	// The break-glass account is a full administrator, so changing it is an
+	// administrator's call: settings.manage alone used to be able to set
+	// its password and sign in as admin. Same for SCIM (whoever holds the
+	// SCIM token provisions accounts) and the agents' bus address (where
+	// every new endpoint connects and takes commands from).
+	if (req.BackdoorUsername != nil || req.BackdoorPassword != nil) && !requireAdmin(w, r, "change the break-glass account") {
+		return
+	}
+	if req.SCIMToken != nil && !s.requireAdminOr(w, r, auth.PermIdentityManage, "change the SCIM token") {
+		return
+	}
+	// An MDM token can install, lock or erase Macs, so it and where it is
+	// sent are an administrator's call too.
+	if (req.FleetURL != nil || req.FleetToken != nil || req.FleetMacOSMajor != nil) && !s.requireAdminOr(w, r, auth.PermIntegrationsManage, "change the macOS MDM connection") {
+		return
+	}
+	// Requiring two-step sign-in decides who can sign in at all.
+	if req.LocalMFARequired != nil {
+		if !s.requireAdminOr(w, r, auth.PermIdentityManage, "change the two-step sign-in requirement") {
+			return
+		}
+		if *req.LocalMFARequired && !s.auth.MFAAvailable() {
+			http.Error(w, "two-step sign-in needs the server's credential encryption key (MUSTRA_CREDENTIAL_ENCRYPTION_KEY); without it nobody could set it up", http.StatusConflict)
+			return
+		}
+	}
+	if req.AgentNATSURL != nil {
+		// The form resends the current value with every agent-settings
+		// save; only an actual change needs the permission.
+		_, _, current, _ := s.live.snapshot()
+		if strings.TrimSpace(*req.AgentNATSURL) == current {
+			req.AgentNATSURL = nil
+		} else if !s.requireAdminOr(w, r, auth.PermAgentTrustManage, "change the agents' NATS address") {
+			return
+		}
+	}
+	var importHosts, webhookHosts []string
+	if req.ImportAllowedHosts != nil {
+		if !s.requireAdminOr(w, r, auth.PermAllowlistsManage, "change the import allowlist") {
+			return
+		}
+		var err error
+		if importHosts, err = hostNames("import", *req.ImportAllowedHosts); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	// Mail goes only to an internal server the list names, and one save may
+	// bring both.
+	internal := s.webhookAllowedHosts(ctx)
+	if req.WebhookAllowedHosts != nil {
+		if !s.requireAdminOr(w, r, auth.PermAllowlistsManage, "change the internal destinations allowlist") {
+			return
+		}
+		var err error
+		if webhookHosts, err = hostNames("webhook", *req.WebhookAllowedHosts); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		internal = webhookHostSet(strings.Join(webhookHosts, "\n"))
+	}
+	storeSSO, ok := s.checkSSOAllowlist(w, r, req.SSOAllowedDomains, req.SSOAllowedEmails, req.SSOAllowedGroups, req.SSOGroupsClaim)
+	if !ok {
+		return
+	}
+	if req.SCIMToken != nil && *req.SCIMToken != "" && len(strings.TrimSpace(*req.SCIMToken)) < minSCIMTokenLen {
+		http.Error(w, fmt.Sprintf("a SCIM token must be at least %d characters; use Generate", minSCIMTokenLen), http.StatusBadRequest)
+		return
+	}
+	if req.BackdoorPassword != nil && *req.BackdoorPassword != "" && len(*req.BackdoorPassword) < minLocalPasswordLen {
+		http.Error(w, fmt.Sprintf("the break-glass password must be at least %d characters", minLocalPasswordLen), http.StatusBadRequest)
+		return
+	}
+
+	if req.BackdoorUsername != nil {
+		*req.BackdoorUsername = strings.TrimSpace(*req.BackdoorUsername)
+		if name := *req.BackdoorUsername; name != "" && name != s.backdoorUsername() {
+			if store.ReservedUsername(name) {
+				http.Error(w, store.ErrNameReserved.Error(), http.StatusBadRequest)
+				return
+			}
+			// Saving takes over the row with this name: password, source and
+			// administrator rights. Only a former break-glass account, which
+			// a rename left behind deactivated before 1.56.0, may be taken back.
+			other, err := s.store.GetUserByUsername(ctx, name)
+			former := other != nil && other.Source == "local" && other.IsAdmin && !other.Active
+			if refuseTaken(w, other != nil && !former, err, "user", name) {
+				return
+			}
+		}
+	}
+	if req.BackdoorUsername != nil || req.BackdoorPassword != nil {
+		hash, err := s.store.GetSetting(ctx, settingBackdoorPasswordHash)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		named := s.backdoorUsername() != "" || req.BackdoorUsername != nil && *req.BackdoorUsername != ""
+		if !named || hash == "" && (req.BackdoorPassword == nil || *req.BackdoorPassword == "") {
+			http.Error(w, "backdoor account needs both a username and a password", http.StatusBadRequest)
+			return
+		}
+	}
+	if req.FleetURL != nil && strings.TrimSpace(*req.FleetURL) != "" && req.FleetToken == nil {
+		stored, err := s.store.GetAllSettings(ctx)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if stored[settingFleetToken] != "" && !sameServer(stored[settingFleetURL], *req.FleetURL) {
+			http.Error(w, "enter the Fleet API token again to use it with a different server", http.StatusBadRequest)
+			return
+		}
+	}
+
+	if req.FleetURL != nil {
+		if err := validateFleetURL(strings.TrimRight(strings.TrimSpace(*req.FleetURL), "/")); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	storeMail, ok := s.checkMailSettings(w, r, req, u.Username, internal)
+	if !ok {
+		return
+	}
+
+	// Nothing below refuses the request for what it says.
+
 	if req.UninstallPassword != nil {
 		// Empty clears the requirement rather than being ignored: taking a
 		// password off is a thing an administrator may legitimately want,
@@ -339,10 +486,6 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 
 	if req.MacMDMEnrollURL != nil {
 		enrollURL := strings.TrimSpace(*req.MacMDMEnrollURL)
-		if err := validateMDMEnrollURL(enrollURL); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
 		if err := s.store.SetSetting(ctx, settingMacMDMEnrollURL, enrollURL, u.Username); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -359,31 +502,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			Detail: map[string]any{"state": state}})
 	}
 
-	// The break-glass account is a full administrator, so changing it is an
-	// administrator's call: settings.manage alone used to be able to set
-	// its password and sign in as admin. Same for SCIM (whoever holds the
-	// SCIM token provisions accounts) and the agents' bus address (where
-	// every new endpoint connects and takes commands from).
-	if (req.BackdoorUsername != nil || req.BackdoorPassword != nil) && !requireAdmin(w, r, "change the break-glass account") {
-		return
-	}
-	if req.SCIMToken != nil && !s.requireAdminOr(w, r, auth.PermIdentityManage, "change the SCIM token") {
-		return
-	}
-	// An MDM token can install, lock or erase Macs, so it and where it is
-	// sent are an administrator's call too.
-	if (req.FleetURL != nil || req.FleetToken != nil || req.FleetMacOSMajor != nil) && !s.requireAdminOr(w, r, auth.PermIntegrationsManage, "change the macOS MDM connection") {
-		return
-	}
-	// Requiring two-step sign-in decides who can sign in at all.
 	if req.LocalMFARequired != nil {
-		if !s.requireAdminOr(w, r, auth.PermIdentityManage, "change the two-step sign-in requirement") {
-			return
-		}
-		if *req.LocalMFARequired && !s.auth.MFAAvailable() {
-			http.Error(w, "two-step sign-in needs the server's credential encryption key (MUSTRA_CREDENTIAL_ENCRYPTION_KEY); without it nobody could set it up", http.StatusConflict)
-			return
-		}
 		if !s.auditIdentity(w, r, "settings.local_mfa_required", "local accounts", map[string]any{"required": *req.LocalMFARequired}) {
 			return
 		}
@@ -392,87 +511,28 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if req.AgentNATSURL != nil {
-		// The form resends the current value with every agent-settings
-		// save; only an actual change needs the permission.
-		_, _, current, _ := s.live.snapshot()
-		if strings.TrimSpace(*req.AgentNATSURL) == current {
-			req.AgentNATSURL = nil
-		} else if !s.requireAdminOr(w, r, auth.PermAgentTrustManage, "change the agents' NATS address") {
-			return
-		}
-	}
 	if req.ImportAllowedHosts != nil {
-		if !s.requireAdminOr(w, r, auth.PermAllowlistsManage, "change the import allowlist") {
+		if !s.auditIdentity(w, r, "settings.import_allowlist", "package import allowlist", map[string]any{"hosts": importHosts}) {
 			return
 		}
-		var hosts []string
-		for _, h := range auth.SplitList(*req.ImportAllowedHosts) {
-			h = strings.ToLower(strings.TrimSuffix(h, "."))
-			if strings.ContainsAny(h, " /:@") {
-				http.Error(w, "the import allowlist takes host names only (no scheme, port or path): "+h, http.StatusBadRequest)
-				return
-			}
-			hosts = append(hosts, h)
-		}
-		if !s.auditIdentity(w, r, "settings.import_allowlist", "package import allowlist", map[string]any{"hosts": hosts}) {
-			return
-		}
-		if err := s.store.SetSetting(ctx, settingImportAllowedHosts, strings.Join(hosts, "\n"), u.Username); err != nil {
+		if err := s.store.SetSetting(ctx, settingImportAllowedHosts, strings.Join(importHosts, "\n"), u.Username); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 	}
 	if req.WebhookAllowedHosts != nil {
-		if !s.requireAdminOr(w, r, auth.PermAllowlistsManage, "change the internal destinations allowlist") {
+		if !s.auditIdentity(w, r, "settings.webhook_allowlist", "webhook allowlist", map[string]any{"hosts": webhookHosts}) {
 			return
 		}
-		var hosts []string
-		for _, h := range auth.SplitList(*req.WebhookAllowedHosts) {
-			h = strings.ToLower(strings.TrimSuffix(h, "."))
-			if strings.ContainsAny(h, " /:@") {
-				http.Error(w, "the webhook allowlist takes host names only (no scheme, port or path): "+h, http.StatusBadRequest)
-				return
-			}
-			hosts = append(hosts, h)
-		}
-		if !s.auditIdentity(w, r, "settings.webhook_allowlist", "webhook allowlist", map[string]any{"hosts": hosts}) {
-			return
-		}
-		if err := s.store.SetSetting(ctx, settingWebhookAllowedHosts, strings.Join(hosts, "\n"), u.Username); err != nil {
+		if err := s.store.SetSetting(ctx, settingWebhookAllowedHosts, strings.Join(webhookHosts, "\n"), u.Username); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 	}
-	if !s.updateSSOAllowlist(w, r, req.SSOAllowedDomains, req.SSOAllowedEmails, req.SSOAllowedGroups, req.SSOGroupsClaim) {
-		return
-	}
-	if req.SCIMToken != nil && *req.SCIMToken != "" && len(strings.TrimSpace(*req.SCIMToken)) < minSCIMTokenLen {
-		http.Error(w, fmt.Sprintf("a SCIM token must be at least %d characters; use Generate", minSCIMTokenLen), http.StatusBadRequest)
-		return
-	}
-	if req.BackdoorPassword != nil && *req.BackdoorPassword != "" && len(*req.BackdoorPassword) < minLocalPasswordLen {
-		http.Error(w, fmt.Sprintf("the break-glass password must be at least %d characters", minLocalPasswordLen), http.StatusBadRequest)
+	if !storeSSO() {
 		return
 	}
 
-	if req.BackdoorUsername != nil {
-		*req.BackdoorUsername = strings.TrimSpace(*req.BackdoorUsername)
-		if name := *req.BackdoorUsername; name != "" && name != s.backdoorUsername() {
-			if store.ReservedUsername(name) {
-				http.Error(w, store.ErrNameReserved.Error(), http.StatusBadRequest)
-				return
-			}
-			// Saving takes over the row with this name: password, source and
-			// administrator rights. Only a former break-glass account, which
-			// a rename left behind deactivated before 1.56.0, may be taken back.
-			other, err := s.store.GetUserByUsername(ctx, name)
-			former := other != nil && other.Source == "local" && other.IsAdmin && !other.Active
-			if refuseTaken(w, other != nil && !former, err, "user", name) {
-				return
-			}
-		}
-	}
 	if req.BackdoorUsername != nil || req.BackdoorPassword != nil {
 		if !s.auditIdentity(w, r, "settings.breakglass", "break-glass account", map[string]any{
 			"username_changed": req.BackdoorUsername != nil && *req.BackdoorUsername != "" && *req.BackdoorUsername != s.backdoorUsername(),
@@ -502,10 +562,6 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-		}
-		if newUsername == "" || hash == "" {
-			http.Error(w, "backdoor account needs both a username and a password", http.StatusBadRequest)
-			return
 		}
 		// A rename keeps the account, and with it its second factor, its API
 		// tokens and its schedules.
@@ -636,27 +692,11 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if !s.updateMailSettings(w, r, req, u.Username) {
+	if !storeMail() {
 		return
 	}
-	if req.FleetURL != nil && strings.TrimSpace(*req.FleetURL) != "" && req.FleetToken == nil {
-		stored, err := s.store.GetAllSettings(ctx)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if stored[settingFleetToken] != "" && !sameServer(stored[settingFleetURL], *req.FleetURL) {
-			http.Error(w, "enter the Fleet API token again to use it with a different server", http.StatusBadRequest)
-			return
-		}
-	}
-
 	if req.FleetURL != nil {
 		fleetURL := strings.TrimRight(strings.TrimSpace(*req.FleetURL), "/")
-		if err := validateFleetURL(fleetURL); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
 		if err := s.store.SetSetting(ctx, settingFleetURL, fleetURL, u.Username); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

@@ -157,3 +157,51 @@ func TestRecordRetentionSettings(t *testing.T) {
 		t.Errorf("%d clean-ups of the audit log are in it, want one more than %d", n, was)
 	}
 }
+
+// One save may bring several sections, and a refusal in the last used to
+// leave the earlier ones stored without a word.
+func TestARefusedSectionStoresNoOther(t *testing.T) {
+	f := newMCPFixture(t)
+	admin := auth.WithUser(context.Background(), &store.User{ID: f.requester.ID, Username: f.requester.Username, IsAdmin: true})
+	was, err := f.st.GetAllSettings(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := func() {
+		now, _ := f.st.GetAllSettings(context.Background())
+		for k, v := range now {
+			if v != was[k] {
+				_ = f.st.SetSetting(context.Background(), k, was[k], "test")
+			}
+		}
+	}
+	t.Cleanup(restore)
+	for _, refused := range []string{
+		`"macos_mdm_enroll_url":"ftp://x"`,
+		`"import_allowed_hosts":"https://a.example/x"`,
+		`"webhook_allowed_hosts":"https://a.example/x"`,
+		`"sso_allowed_domains":"nodot"`,
+		`"scim_token":"short"`,
+		`"backdoor_password":"short"`,
+		`"backdoor_username":"somebody"`,
+		`"mail_host":"a b","mail_from":"a@example.com"`,
+		`"fleet_url":"ftp://x"`,
+	} {
+		body := `{"uninstall_password":"a long enough one","update_repo":"a/b","import_allowed_hosts":"b.example",` + refused + `}`
+		rec := httptest.NewRecorder()
+		f.s.handleUpdateSettings(rec, httptest.NewRequestWithContext(admin, "POST", "/api/admin/settings", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", refused, rec.Code, rec.Body)
+		}
+		now, err := f.st.GetAllSettings(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range now {
+			if v != was[k] {
+				t.Errorf("%s: refused, but %s is stored", refused, k)
+			}
+		}
+		restore()
+	}
+}

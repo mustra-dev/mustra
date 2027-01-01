@@ -1779,6 +1779,7 @@ var respExamples = map[string]string{
 	// access
 	"GET /api/access/me": `{
 		"action_group_endpoints": {"deploy": 12, "discover": 12},
+		"agent_ids": ["agt-9b1d7e3a5c2f48d0a6e4b8c1f3d5a7e9"],
 		"content_sets": ["cs-3b7f1d5a9c2e48e6b0a4d8c2f6e1b3a5"],
 		"content_unrestricted": false,
 		"endpoints": 1,
