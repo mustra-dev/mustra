@@ -863,7 +863,7 @@ func (s *Server) dispatchNetSurveyTo(ctx context.Context, n store.NetworkSurvey,
 
 // surveyNotSent is the detail of a run that never reached its endpoint. The
 // schedule looks for it to know which endpoints still owe a run.
-const surveyNotSent = "the endpoint is offline; nothing was sent"
+const surveyNotSent = "the endpoint is offline, so nothing was started"
 
 // sendNetSurvey hands one endpoint its run and says what became of it:
 // running, or why not (no_response, unsupported, failed).
