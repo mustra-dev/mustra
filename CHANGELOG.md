@@ -4,6 +4,31 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.57.0 — 2027-01-01
+
+Server 1.57.0 and agents 1.47.0. Update the server first; older agents keep working. No manual step.
+
+What behaves differently afterwards:
+- **Evidence that could not be collected is announced as that,** with the source "Evidence". It came as "Patch run failed",
+  which could also start playbooks that wait for failed patch runs. If a playbook of yours relied on that, give it the new
+  source.
+- **Linux without systemd or OpenRC (most containers, runit, s6, dinit): services are "not supported here".** Every
+  collection failed there. Needs agent 1.47.0.
+
+### Fixed
+- **Apple MDM: a command that the server can no longer decrypt fails with the reason,** and the ones behind it go out. It
+  held them up.
+- **An Apple MDM enrollment link is used up only by the profile it hands out.** A link preview in a chat, or an error on the
+  server, could spend it.
+- **Discover no longer shows a "last seen" in the future** when the endpoint that found the device has a clock that is ahead.
+- **Network surveys no longer take a host named "backups" for a UPS,** "jonas-pc" for a NAS or "casa" for a firewall.
+- The sensor catalog and the guides say how the update check on Debian and Ubuntu works: it reads the package index as it
+  is and does not refresh it. They also say how to have it refreshed.
+
+These need agent 1.47.0:
+- **Results from an endpoint whose clock is wrong are dated correctly.** A custom sensor that just ran was shown as stale.
+- **The result of a Self Service install is no longer lost** when the connection drops during the install.
+
 ## 1.56.0 — 2027-01-01
 
 Server 1.56.0 and agents 1.46.0. Update the server first; older agents keep working. Three columns are added to existing
