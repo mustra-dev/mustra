@@ -260,6 +260,20 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"PUT /api/clients/profiles/{id}":           {Resolve: definition(editKeepingGroups((*Server).clientProfileReach))},
 		"DELETE /api/clients/profiles/{id}":        {Resolve: over("id", (*Server).clientProfileReach)},
 
+		// --- shared content ------------------------------------------------
+		// These name no endpoints, and change what somebody else's schedule,
+		// playbook, rollout or Self Service offer does on them
+		// (action_shared.go).
+		"POST /api/software":                            {Resolve: resolvePackageSave},
+		"PUT /api/software/{id}":                        {Resolve: resolvePackageSave},
+		"DELETE /api/software/{id}":                     {Resolve: overPackage(packageInPath, anyPackageUse)},
+		"PUT /api/deploy/packages/{id}":                 {Resolve: resolvePackageSave},
+		"POST /api/deploy/revisions/{revision}/publish": {Resolve: resolvePublish},
+		"POST /api/deploy/revisions/{revision}/retire":  {Resolve: resolveRetire},
+		"POST /api/remediations/{id}/import":            {Resolve: overPackage(remediationPackage, func(u packageUse) bool { return u.Latest })},
+		"POST /api/deploy/packages/{id}/import":         {Resolve: overPackage(commandPackageInPath, anyPackageUse)},
+		"DELETE /api/software/files/{fileID}":           {Resolve: overPackage(commandPackageOfFile, anyPackageUse)},
+
 		// --- device replacement -------------------------------------------
 		// Exactly one target, the new endpoint, and one approval for the
 		// job; each package then goes through POST /api/software/deploy's

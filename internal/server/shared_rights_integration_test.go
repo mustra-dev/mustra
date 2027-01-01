@@ -1,0 +1,213 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/server/auth"
+	"github.com/mustra-dev/mustra/internal/store"
+)
+
+// Content is shared: somebody else's schedule, playbook, rollout or Self
+// Service offer runs it on endpoints its editor does not manage.
+
+func sharedDefinition() proto.DeployDefinition {
+	return proto.DeployDefinition{Version: 2, Kind: store.KindAction, Variants: []proto.DeployVariant{{ID: "linux", OS: "linux",
+		Actions: map[string]proto.DeployAction{"run": {Identity: "administrator", DownloadSeconds: 60, Steps: []proto.DeployStep{
+			{ID: "run", Name: "Run", Script: &proto.DeployScript{Language: "shell", Source: "true", TimeoutSeconds: 60}}}}}}}}
+}
+
+// versioned is a package with one published version.
+func (f *rightsFixture) versioned() (pkg, rev string) {
+	f.t.Helper()
+	p, err := f.st.UpsertSoftwarePackage(f.ctx, store.SoftwarePackage{ID: idgen.New("sw-"), Name: "shared", Kind: store.KindAction,
+		Commands: map[string]store.SoftwareOps{}, CreatedBy: f.requester.Username})
+	f.must(err)
+	f.after(func(context.Context) {
+		f.sql(`DELETE FROM deploy_revisions WHERE package_id = $1`, p.ID)
+		f.sql(`DELETE FROM software_packages WHERE id = $1`, p.ID)
+	})
+	rev = f.draft(p.ID, "1.0")
+	r, err := f.st.GetDeployRevision(f.ctx, rev)
+	f.must(err)
+	f.must(f.st.PublishDeployRevision(f.ctx, *r))
+	return p.ID, rev
+}
+
+func (f *rightsFixture) draft(pkg, label string) string {
+	f.t.Helper()
+	r, err := f.st.SaveDeployDraft(f.ctx, proto.DeployRevision{ID: idgen.New("rev-"), PackageID: pkg, Label: label,
+		Definition: sharedDefinition(), CreatedBy: f.requester.Username})
+	f.must(err)
+	return r.ID
+}
+
+// command is a package without versions.
+func (f *rightsFixture) command() string {
+	f.t.Helper()
+	p, err := f.st.UpsertSoftwarePackage(f.ctx, store.SoftwarePackage{ID: idgen.New("sw-"), Name: "shared command", Kind: store.KindAction,
+		Enabled: true, Commands: map[string]store.SoftwareOps{"linux": {Install: "true"}}, CreatedBy: f.requester.Username})
+	f.must(err)
+	f.after(func(context.Context) { f.sql(`DELETE FROM software_packages WHERE id = $1`, p.ID) })
+	return p.ID
+}
+
+func (f *rightsFixture) schedule(a store.ScheduledAction) string {
+	f.t.Helper()
+	a.ID, a.Name, a.Operation, a.Kind, a.TimeOfDay, a.CreatedBy = idgen.New("sch-"), "rights", "run", "daily", "03:00", f.requester.Username
+	out, err := f.st.UpsertScheduledAction(f.ctx, a)
+	f.must(err)
+	f.after(func(ctx context.Context) { _ = f.st.DeleteScheduledAction(ctx, out.ID) })
+	return out.ID
+}
+
+func (f *rightsFixture) playbook(group, schedule, steps string) {
+	f.t.Helper()
+	id := idgen.New("pb-")
+	f.must(f.st.UpsertPlaybook(f.ctx, store.Playbook{ID: id, Name: "rights", GroupID: group, Steps: []byte(steps),
+		ScheduleKind: schedule, TimeOfDay: "03:00", Enabled: true, CreatedBy: f.requester.Username, UpdatedBy: f.requester.Username}, nil))
+	f.after(func(ctx context.Context) { _ = f.st.DeletePlaybook(ctx, id) })
+}
+
+const publishRoute, retireRoute = "POST /api/deploy/revisions/{revision}/publish", "POST /api/deploy/revisions/{revision}/retire"
+
+// A new version is what everything that follows the latest runs next.
+func TestPublishingNeedsRightsOverWhatFollowsTheLatestVersion(t *testing.T) {
+	f := newRightsFixture(t)
+	for what, use := range map[string]func(pkg string){
+		"a schedule": func(pkg string) {
+			f.schedule(store.ScheduledAction{PackageID: pkg, FollowLatest: true, GroupIDs: []string{f.bothGroup}})
+		},
+		"a scheduled playbook": func(pkg string) {
+			f.playbook(f.bothGroup, "daily", `[{"kind":"package","package_id":"`+pkg+`","follow_latest":true}]`)
+		},
+		"Self Service": func(pkg string) {
+			f.sql(`UPDATE software_packages SET kind = 'software', self_service = true, self_service_follow_latest = true WHERE id = $1`, pkg)
+		},
+		"an approved request": func(pkg string) {
+			f.sql(`UPDATE software_packages SET self_service_follow_latest = true WHERE id = $1`, pkg)
+			id := idgen.New("creq-")
+			f.must(f.st.CreateCatalogRequest(f.ctx, store.CatalogRequest{ID: id, ItemID: pkg, AgentID: f.other}))
+			_, err := f.st.DecideCatalogRequest(f.ctx, id, "approved", "test")
+			f.must(err)
+		},
+	} {
+		pkg, _ := f.versioned()
+		use(pkg)
+		draft := f.draft(pkg, "2.0")
+		f.refused(what, publishRoute, `{}`, "revision", draft)
+		if r, err := f.st.GetDeployRevision(f.ctx, draft); err != nil || r == nil || r.Published {
+			t.Errorf("%s: the draft is now %+v (%v)", what, r, err)
+		}
+	}
+}
+
+// What a limited role may go on doing with a package others use as well.
+func TestPublishingWithinRights(t *testing.T) {
+	f := newRightsFixture(t)
+	pkg, first := f.versioned()
+	f.schedule(store.ScheduledAction{PackageID: pkg, FollowLatest: true, GroupIDs: []string{f.mineGroup}})
+	// Pinned to a version, which a new one does not change.
+	f.schedule(store.ScheduledAction{PackageID: pkg, RevisionID: first, GroupIDs: []string{f.bothGroup}})
+	// Only run by people, who are checked when they run it.
+	f.playbook(f.bothGroup, "none", `[{"kind":"package","package_id":"`+pkg+`","follow_latest":true}]`)
+	definition, _ := json.Marshal(sharedDefinition())
+	f.allowed("save a draft", "POST /api/deploy/packages/{id}/revisions",
+		`{"label":"1.5","definition":`+string(definition)+`}`, "id", pkg)
+	f.refused("retire the pinned version with it", publishRoute, `{"retire_previous":true}`, "revision", f.draft(pkg, "2.0"))
+	second := f.draft(pkg, "3.0")
+	f.allowed("publish beside it", publishRoute, `{}`, "revision", second)
+	f.refused("retire the pinned version", retireRoute, `{}`, "revision", first)
+	f.refused("retire the whole package", retireRoute, `{"entire_package":true}`, "revision", second)
+	if r, err := f.st.GetDeployRevision(f.ctx, first); err != nil || r.Retired {
+		t.Errorf("the pinned version is now %+v (%v)", r, err)
+	}
+	f.allowed("retire the version only mine run", retireRoute, `{}`, "revision", second)
+}
+
+// Nothing of a package without versions is frozen: its commands, inputs and
+// files are read when it runs.
+func TestPackageChangesNeedRightsOverItsUsers(t *testing.T) {
+	t.Setenv("MUSTRA_PACKAGE_FILE_DIR", t.TempDir())
+	f := newRightsFixture(t)
+	const edit = `"name":"shared command","kind":"action","enabled":true,"commands":{"linux":{"install":"id"}}`
+	upload := func(pkg string) *httptest.ResponseRecorder {
+		var b bytes.Buffer
+		m := multipart.NewWriter(&b)
+		part, _ := m.CreateFormFile("file", "run.sh")
+		_, _ = part.Write([]byte("id"))
+		_ = m.Close()
+		r := httptest.NewRequest("POST", "/api/software/"+pkg+"/files", &b)
+		r.Header.Set("Content-Type", m.FormDataContentType())
+		r.SetPathValue("id", pkg)
+		w := httptest.NewRecorder()
+		f.s.handleUploadPackageFile(w, r.WithContext(auth.WithUser(f.ctx, f.op)))
+		return w
+	}
+	file := func(pkg string) string {
+		id := idgen.New("pf-")
+		_, err := f.st.CreatePackageFile(f.ctx, store.PackageFile{ID: id, PackageID: pkg, Name: "run.sh"})
+		f.must(err)
+		return id
+	}
+
+	theirs := f.command()
+	f.schedule(store.ScheduledAction{PackageID: theirs, GroupIDs: []string{f.bothGroup}})
+	f.refused("edit its command", "PUT /api/software/{id}", `{`+edit+`}`, "id", theirs)
+	f.refused("edit it by the ID in the body", "POST /api/software", `{"ID":"`+theirs+`",`+edit+`}`)
+	f.refused("change its settings", "PUT /api/deploy/packages/{id}", `{"enabled":false}`, "id", theirs)
+	f.refused("delete it", "DELETE /api/software/{id}", "", "id", theirs)
+	f.refused("delete its file", "DELETE /api/software/files/{fileID}", "", "fileID", file(theirs))
+	if w := upload(theirs); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "management rights") {
+		t.Errorf("add a file: %d %q", w.Code, w.Body)
+	}
+	if p, err := f.st.GetSoftwarePackage(f.ctx, theirs); err != nil || p == nil || !p.Enabled || p.Commands["linux"].Install != "true" {
+		t.Errorf("the package is now %+v (%v)", p, err)
+	}
+
+	own := f.command()
+	f.schedule(store.ScheduledAction{PackageID: own, GroupIDs: []string{f.mineGroup}})
+	f.allowed("edit my own", "PUT /api/software/{id}", `{`+edit+`}`, "id", own)
+	f.allowed("disable my own", "PUT /api/deploy/packages/{id}", `{"enabled":false}`, "id", own)
+	f.allowed("delete my own file", "DELETE /api/software/files/{fileID}", "", "fileID", file(own))
+	if w := upload(own); w.Code != http.StatusOK {
+		t.Errorf("add a file to my own: %d %q", w.Code, w.Body)
+	}
+	f.allowed("create one", "POST /api/software", `{"id":"sw-rights-new",`+edit+`}`)
+	f.allowed("delete it", "DELETE /api/software/{id}", "", "id", "sw-rights-new")
+}
+
+// An offer without groups is an offer to every endpoint.
+func TestOfferingInSelfServiceStaysWithinRights(t *testing.T) {
+	f := newRightsFixture(t)
+	pkg, _ := f.versioned()
+	f.sql(`UPDATE software_packages SET kind = 'software' WHERE id = $1`, pkg)
+	const put = "PUT /api/deploy/packages/{id}"
+	f.refused("offer it to everybody", put, `{"self_service":true,"group_ids":[]}`, "id", pkg)
+	f.refused("offer it to a group I do not manage", put, `{"self_service":true,"group_ids":["`+f.bothGroup+`"]}`, "id", pkg)
+	f.allowed("offer it to mine", put, `{"self_service":true,"group_ids":["`+f.mineGroup+`"]}`, "id", pkg)
+	f.allowed("rename it", put, `{"name":"renamed"}`, "id", pkg)
+	f.allowed("take it back", put, `{"self_service":false,"group_ids":[]}`, "id", pkg)
+	f.refused("offer a new one to everybody", "POST /api/software", `{"name":"x","self_service":true,"commands":{"linux":{"install":"true"}}}`)
+}
+
+func TestGalleryUpdateNeedsRightsOverWhatRunsIt(t *testing.T) {
+	f := newRightsFixture(t)
+	entries, err := remediationGallery()
+	f.must(err)
+	e := entries[0]
+	f.sql(`DELETE FROM remediation_imports WHERE gallery_id = $1`, e.ID)
+	pkg, _ := f.versioned()
+	f.must(f.st.SaveRemediationImport(f.ctx, store.RemediationImport{GalleryID: e.ID, PackageID: pkg, Version: 0, ImportedBy: "test"}))
+	f.after(func(context.Context) { f.sql(`DELETE FROM remediation_imports WHERE gallery_id = $1`, e.ID) })
+	f.schedule(store.ScheduledAction{PackageID: pkg, FollowLatest: true, GroupIDs: []string{f.bothGroup}})
+	f.refused("publish the gallery's version", "POST /api/remediations/{id}/import", `{"package_only":true}`, "id", e.ID)
+}
