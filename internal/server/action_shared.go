@@ -296,3 +296,38 @@ func (s *Server) planReach(ctx context.Context, id string) ([]string, error) {
 	}
 	return ids, nil
 }
+
+func (s *Server) surveyReachSent(ctx context.Context, id string) ([]string, error) {
+	return s.store.SurveySentTo(ctx, id)
+}
+
+// credConnectionReach is the endpoints that are sent what a connection's
+// provider issues.
+func (s *Server) credConnectionReach(ctx context.Context, id string) ([]string, error) {
+	creds, err := s.store.ListAppCredentials(ctx)
+	var ids []string
+	for _, c := range creds {
+		if c.ConnectionID == id && c.Mode == "push" && c.PushAgentID != "" {
+			ids = append(ids, c.PushAgentID)
+		}
+	}
+	return ids, err
+}
+
+// attributeReach is the endpoints with a value for the attribute. Deleting
+// it takes them out of the groups that ask for one, some of which decide
+// access.
+func (s *Server) attributeReach(ctx context.Context, id string) ([]string, error) {
+	attr, err := s.store.GetAssetAttribute(ctx, id)
+	if err != nil || attr == nil {
+		return nil, err
+	}
+	values, err := s.store.AttributeValuesByAgent(ctx)
+	var ids []string
+	for agent, v := range values {
+		if _, ok := v[attr.Name]; ok {
+			ids = append(ids, agent)
+		}
+	}
+	return ids, err
+}

@@ -276,6 +276,14 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"PUT /api/eun/{id}":                             {Resolve: overShared("id", messageUsers, (*Server).messageReach)},
 		"DELETE /api/eun/{id}":                          {Resolve: overShared("id", messageUsers, (*Server).messageReach)},
 		"PUT /api/deployment-plans/{id}":                {Resolve: overShared("id", planUsers, (*Server).planReach)},
+		// A survey is kept with the answers of everybody it was sent to.
+		"PUT /api/surveys/{id}":    {Resolve: overShared("id", "this survey was already sent to", (*Server).surveyReachSent)},
+		"DELETE /api/surveys/{id}": {Resolve: overShared("id", "this survey was already sent to", (*Server).surveyReachSent)},
+		"PUT /api/certificates/apps/connections/{id}": {Resolve: overShared("id",
+			"this connection's credentials are already pushed to", (*Server).credConnectionReach)},
+		"DELETE /api/certificates/apps/connections/{id}": {Resolve: overShared("id",
+			"this connection's credentials are already pushed to", (*Server).credConnectionReach)},
+		"DELETE /api/asset-attributes/{id}": {Resolve: overShared("id", "this attribute is already set on", (*Server).attributeReach)},
 
 		// --- device replacement -------------------------------------------
 		// Exactly one target, the new endpoint, and one approval for the

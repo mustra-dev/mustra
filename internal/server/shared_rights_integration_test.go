@@ -255,3 +255,59 @@ func TestPlanChangesNeedRightsOverItsSchedules(t *testing.T) {
 	f.allowed("mine", put, body, "id", own)
 	f.allowed("one nothing uses", put, body, "id", f.plan())
 }
+
+// A survey keeps the answers of everybody it was sent to.
+func TestSurveyChangesNeedRightsOverWhomItAsked(t *testing.T) {
+	f := newRightsFixture(t)
+	survey := func(agents ...string) string {
+		v, err := f.st.UpsertSurvey(f.ctx, store.Survey{ID: idgen.New("svy-"), Name: "rights", Title: "Rights", CreatedBy: "test",
+			Questions: []proto.SurveyQuestion{{ID: "q1", Kind: "text", Text: "How?"}}})
+		f.must(err)
+		f.after(func(ctx context.Context) { _ = f.st.DeleteSurvey(ctx, v.ID) })
+		for _, a := range agents {
+			f.must(f.st.RecordSurveySend(f.ctx, v.ID, a, idgen.New("run-")))
+		}
+		return v.ID
+	}
+	theirs, own := survey(f.mine, f.other), survey(f.mine)
+	f.refused("edit theirs", "PUT /api/surveys/{id}", `{"title":"x"}`, "id", theirs)
+	f.refused("delete theirs", "DELETE /api/surveys/{id}", "", "id", theirs)
+	f.allowed("edit mine", "PUT /api/surveys/{id}", `{"title":"x"}`, "id", own)
+	f.allowed("delete mine", "DELETE /api/surveys/{id}", "", "id", own)
+}
+
+// The connection decides which secret a renewal writes to the endpoint.
+func TestCredentialConnectionChangesNeedRightsOverItsEndpoints(t *testing.T) {
+	f := newRightsFixture(t)
+	connection := func(agent string) string {
+		c := store.AppCredConnection{ID: idgen.New("acc-"), Kind: "entra", Name: "rights", Config: map[string]string{}, Secret: "sealed", CreatedBy: "test"}
+		f.must(f.st.SaveAppCredConnection(f.ctx, c))
+		f.after(func(ctx context.Context) { _ = f.st.DeleteAppCredConnection(ctx, c.ID) })
+		cred := store.AppCredential{ID: idgen.New("apc-"), ConnectionID: c.ID, Kind: c.Kind, AppName: "rights", CredType: "secret",
+			Mode: "push", PushAgentID: agent, PushPath: "/etc/app/secret", State: "ok", CreatedBy: "test"}
+		f.must(f.st.SaveAppCredential(f.ctx, cred))
+		f.after(func(ctx context.Context) { f.sql(`DELETE FROM app_credentials WHERE id = $1`, cred.ID) })
+		return c.ID
+	}
+	theirs, own := connection(f.other), connection(f.mine)
+	f.refused("point it elsewhere", "PUT /api/certificates/apps/connections/{id}", `{"name":"x"}`, "id", theirs)
+	f.refused("delete it", "DELETE /api/certificates/apps/connections/{id}", "", "id", theirs)
+	f.allowed("delete my own", "DELETE /api/certificates/apps/connections/{id}", "", "id", own)
+}
+
+// Deleting an attribute takes its value off every endpoint, and with it
+// their place in the groups that ask for one.
+func TestDeletingAnAttributeNeedsRightsOverItsEndpoints(t *testing.T) {
+	f := newRightsFixture(t)
+	f.op = f.scopedUser(f.mineGroup, auth.PermFleetRead, auth.PermGroupsManage)
+	attribute := func(agent string) string {
+		id := idgen.New("attr-")
+		f.must(f.st.UpsertAssetAttribute(f.ctx, store.AssetAttribute{ID: id, Name: "rights_" + strings.ToLower(id[5:13]), Label: "Rights", Kind: "text", CreatedBy: "test"}))
+		f.after(func(ctx context.Context) { _ = f.st.DeleteAssetAttribute(ctx, id) })
+		f.must(f.st.SetAssetAttributeValue(f.ctx, agent, id, "prod", "test"))
+		return id
+	}
+	const del = "DELETE /api/asset-attributes/{id}"
+	f.refused("one set on another endpoint", del, "", "id", attribute(f.other))
+	f.allowed("one only mine have", del, "", "id", attribute(f.mine))
+}
