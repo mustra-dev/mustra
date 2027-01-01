@@ -33,6 +33,15 @@ func TestSameReleaseVersion(t *testing.T) {
 		{"1.8.20", "1.8.2", false}, // a later release, not a revision of this one
 		{"1.8.1", "1.8.2", false},
 		{"", "1.8.2", false},
+		{"7.4.6.0", "7.4.6", true}, // PowerShell's installer
+		{"24.09.00.0", "24.09", true},
+		{"1.2", "1.2.0", true},
+		{"1.2.0-3", "1.2", true},
+		{"7.4.6.1", "7.4.6", false},
+		{"1.2.0.5", "1.2", false},
+		{"1.20", "1.2", false},
+		{"10", "1.0", false},
+		{"1.0", "10", false},
 	} {
 		if got := sameReleaseVersion(c.installed, c.release); got != c.want {
 			t.Errorf("sameReleaseVersion(%q, %q) = %v", c.installed, c.release, got)
