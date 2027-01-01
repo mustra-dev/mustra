@@ -28,7 +28,7 @@ type fakeAck struct {
 func (f fakeAck) Ok() <-chan *jetstream.PubAck { return f.ok }
 func (f fakeAck) Err() <-chan error            { return f.err }
 
-func (l *slowLink) PublishAsync(string, []byte, ...jetstream.PublishOpt) (jetstream.PubAckFuture, error) {
+func (l *slowLink) PublishMsgAsync(*nats.Msg, ...jetstream.PublishOpt) (jetstream.PubAckFuture, error) {
 	f := fakeAck{ok: make(chan *jetstream.PubAck, 1), err: make(chan error, 1)}
 	if l.sent < l.perFlush {
 		f.ok <- &jetstream.PubAck{}

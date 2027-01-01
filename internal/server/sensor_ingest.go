@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	bnats "github.com/mustra-dev/mustra/internal/nats"
+	"github.com/mustra-dev/mustra/internal/proto"
 )
 
 // Sensor snapshots are ingested by several workers at once, each agent's in
@@ -85,6 +86,30 @@ func refusedForContent(err error) bool {
 	return errors.Is(err, pgx.ErrNoRows)
 }
 
+// sentAt is when the endpoint's clock says it sent msg, or zero.
+func sentAt(msg jetstream.Msg) time.Time {
+	at, _ := time.Parse(time.RFC3339Nano, msg.Headers().Get(proto.SentAtHeader))
+	return at
+}
+
+// madeAt turns the time written into a message, by the endpoint's clock, into
+// one by the broker's. How long the message waited is the difference between
+// two readings of the same clock, so it holds where that clock is wrong. Agents
+// before 1.47.0 do not say when they sent it, and a slow clock then looks like
+// a long wait; that nothing is made after it arrived holds for them too.
+func madeAt(written, sent, arrived time.Time) time.Time {
+	if arrived.IsZero() || written.IsZero() {
+		return written
+	}
+	if !sent.IsZero() {
+		return arrived.Add(-max(sent.Sub(written), 0))
+	}
+	if written.After(arrived) {
+		return arrived
+	}
+	return written
+}
+
 // ingestItem is one message taken from the broker and not yet answered.
 type ingestItem struct {
 	// msg is guarded by the pool's lock: a redelivery replaces it.
@@ -94,6 +119,7 @@ type ingestItem struct {
 	data    []byte
 	seq     uint64
 	at      time.Time // when it entered the stream, by the broker's clock
+	sentAt  time.Time // when it was sent, by the endpoint's; zero if not said
 	// tries counts the attempts including the next one, across servers.
 	tries   uint64
 	touched time.Time
@@ -196,7 +222,7 @@ func (p *ingestPool) submit(key string, msg jetstream.Msg) {
 		return
 	}
 	it := &ingestItem{msg: msg, key: key, subject: msg.Subject(), data: msg.Data(), seq: meta.Sequence.Stream,
-		at: meta.Timestamp, tries: max(meta.NumDelivered, 1), touched: time.Now()}
+		at: meta.Timestamp, sentAt: sentAt(msg), tries: max(meta.NumDelivered, 1), touched: time.Now()}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -1824,6 +1824,11 @@ type FileEvent struct {
 // it is a place in an outbox, which another message can have later.
 const MessageIDPrefix = "m-"
 
+// SentAtHeader is the endpoint's clock when it sent a message, which may be
+// long after what the message says was written down (agent 1.47.0 and newer).
+// The difference is how old that is, also where the clock is wrong.
+const SentAtHeader = "Mustra-Sent-At"
+
 // FileEventBatch is what the agent publishes on a flush.
 //
 // Suppressed is load-bearing rather than diagnostic. A package install can

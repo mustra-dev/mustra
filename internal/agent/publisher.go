@@ -156,7 +156,7 @@ func (p *durablePublisher) Publish(ctx context.Context, subject string, payload 
 	id := newMessageID()
 	if p.nc.IsConnected() {
 		pctx, cancel := context.WithTimeout(ctx, publishTimeout)
-		_, err := p.js.Publish(pctx, subject, payload, jetstream.WithMsgID(id))
+		_, err := p.js.PublishMsg(pctx, outgoing(subject, payload), jetstream.WithMsgID(id))
 		cancel()
 		if err == nil {
 			p.noteAck()
@@ -165,6 +165,13 @@ func (p *durablePublisher) Publish(ctx context.Context, subject string, payload 
 		p.logger.Warn("publish failed, buffering", "subject", subject, "error", err)
 	}
 	return p.store.Enqueue(BufferedMessage{ID: id, Subject: subject, Payload: payload, Queued: time.Now()})
+}
+
+// outgoing is a message as it is sent now. Each attempt makes its own, so that
+// the time in it is that of the attempt.
+func outgoing(subject string, payload []byte) *nats.Msg {
+	return &nats.Msg{Subject: subject, Data: payload,
+		Header: nats.Header{proto.SentAtHeader: {time.Now().UTC().Format(time.RFC3339Nano)}}}
 }
 
 func newMessageID() string {
@@ -180,7 +187,7 @@ func (p *durablePublisher) PublishLatest(ctx context.Context, subject string, pa
 	made := time.Now()
 	if p.nc.IsConnected() {
 		pctx, cancel := context.WithTimeout(ctx, latestPublishTimeout)
-		_, err := p.js.Publish(pctx, subject, payload)
+		_, err := p.js.PublishMsg(pctx, outgoing(subject, payload))
 		cancel()
 		if err == nil {
 			p.newestMu.Lock()
@@ -273,7 +280,7 @@ func (p *durablePublisher) flushOnce(ctx context.Context) {
 		}
 		pctx, cancel := context.WithTimeout(ctx, latestPublishTimeout)
 		defer cancel()
-		_, err := p.js.Publish(pctx, msg.Subject, msg.Payload)
+		_, err := p.js.PublishMsg(pctx, outgoing(msg.Subject, msg.Payload))
 		if err == nil {
 			p.noteAck()
 		}
@@ -405,7 +412,7 @@ func (p *durablePublisher) publishBatch(ctx context.Context, batch []OutboxEntry
 		if id == "" {
 			id = fmt.Sprintf("%s/%x", e.Msg.Subject, e.Key)
 		}
-		f, err := p.js.PublishAsync(e.Msg.Subject, e.Msg.Payload, jetstream.WithMsgID(id))
+		f, err := p.js.PublishMsgAsync(outgoing(e.Msg.Subject, e.Msg.Payload), jetstream.WithMsgID(id))
 		if err != nil {
 			if i == 0 {
 				return 0, &batch[0].Msg, err

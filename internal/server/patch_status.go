@@ -45,6 +45,20 @@ func (s *Server) carryPatchFailingSince(ctx context.Context, agentID string, dat
 	return out
 }
 
+// shiftPatchCheck moves the time of a check by what the endpoint's clock is off.
+func shiftPatchCheck(data json.RawMessage, by time.Duration) json.RawMessage {
+	var st proto.PatchStatus
+	if by == 0 || json.Unmarshal(data, &st) != nil || st.CheckedAt.IsZero() {
+		return data
+	}
+	st.CheckedAt = st.CheckedAt.Add(by)
+	out, err := json.Marshal(st)
+	if err != nil {
+		return data
+	}
+	return out
+}
+
 // recordPatchStatus stores a check's outcome observed by the server itself
 // (Rescan now, for agents too old to publish patch_status). It knows nothing of
 // holds, so what the agent last said of them stays.

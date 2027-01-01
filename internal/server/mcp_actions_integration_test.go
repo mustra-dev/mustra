@@ -46,7 +46,7 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 	f.requester = f.user(auth.PermFleetRead, auth.PermDeployManage, auth.PermPatchesManage)
 	f.approver = f.user(auth.PermFleetRead, auth.PermApprovalsDecide)
 	f.host = idgen.New("mcpa-")
-	f.agent = "agt-" + f.host
+	f.agent = idgen.New("agt-")
 	if err := st.UpsertOnRegister(ctx, f.agent, proto.AgentInfo{Hostname: f.host, OS: "linux"}); err != nil {
 		t.Fatal(err)
 	}

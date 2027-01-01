@@ -113,6 +113,12 @@ func (s *Server) ingestSensorMessage(ctx context.Context, it *ingestItem) error 
 		normalized = s.concludeContainers(normalized)
 	}
 	snap.Data = normalized
+	collected := madeAt(snap.Timestamp, it.sentAt, it.at)
+	if snap.Sensor == proto.SensorPatchStatus {
+		// Compared with the time of the list it describes, so by the same clock.
+		snap.Data = shiftPatchCheck(snap.Data, collected.Sub(snap.Timestamp))
+	}
+	snap.Timestamp = collected
 	if err := s.recordSnapshot(ctx, snap, it.at); err != nil {
 		if !errors.Is(err, errDiscard) {
 			s.logger.Warn("record sensor data failed", "error", err, "agent_id", snap.AgentID, "sensor", snap.Sensor)
@@ -183,12 +189,6 @@ func (s *Server) recordSnapshot(ctx context.Context, snap proto.SensorSnapshot, 
 		snap.Data = s.escrowRecoveryKeys(ctx, snap)
 	}
 	if strings.HasPrefix(string(snap.Sensor), "custom_") {
-		// Nothing is collected after it arrived. Kept as an endpoint's fast
-		// clock dated it, the result would count as current for that much
-		// longer once the sensor stopped.
-		if !streamAt.IsZero() && snap.Timestamp.After(streamAt) {
-			snap.Timestamp = streamAt
-		}
 		return s.store.RecordCustomSensor(ctx, snap, streamAt)
 	}
 	stored, err := s.store.RecordSensorSnapshot(ctx, snap.AgentID, string(snap.Sensor), snap.Timestamp, streamAt, snap.Data)
@@ -245,6 +245,9 @@ func (s *Server) consumeActionResults(ctx context.Context) (jetstream.ConsumeCon
 			return
 		}
 		res.AgentID = id
+		if meta, err := msg.Metadata(); err == nil {
+			res.Timestamp = madeAt(res.Timestamp, sentAt(msg), meta.Timestamp)
+		}
 		if res.DeployEvent != nil {
 			ev := *res.DeployEvent
 			if msg.Subject() != bnats.AgentActionResult(ev.AgentID) {
