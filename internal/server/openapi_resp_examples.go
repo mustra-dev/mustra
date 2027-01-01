@@ -5924,6 +5924,7 @@ var respExamples = map[string]string{
 		"totals": {"pending": 3, "allowed": 2, "blocked": 1, "waiting": 1, "drivers": 1, "feature_updates": 0}
 	}`,
 	"GET /api/patches/deployments": `{
+		"total": 2,
 		"active": [{` + patchRunFields + `, "status": "installing", "outcomes": {"succeeded": 1, "installing": 1}, "kind": "bulk", "category": "patch"}],
 		"deployments": [
 			{` + patchRunFields + `, "status": "installing", "outcomes": {"succeeded": 1, "installing": 1}, "kind": "bulk", "category": "patch"},

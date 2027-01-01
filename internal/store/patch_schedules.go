@@ -371,6 +371,35 @@ FROM (SELECT * FROM patch_job_runs `+window+`) r ORDER BY started_at DESC`, args
 	return out, rows.Err()
 }
 
+// ListDeploymentRuns is the newest limit runs, and the older ones somebody
+// still has to see: a software rollout that is running or halted, and a run
+// with jobs waiting for a maintenance window. Newest first, with how many runs
+// are recorded in all.
+func (s *Store) ListDeploymentRuns(ctx context.Context, limit int) ([]PatchJobRun, int, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT id, coalesce(schedule_id, ''), schedule_name, target_desc, agent_count, triggered_by, started_at, `+runOpenSince+`,
+  (SELECT count(*) FROM patch_job_runs)
+FROM patch_job_runs r
+WHERE id IN (SELECT id FROM patch_job_runs ORDER BY started_at DESC LIMIT $1)
+   OR id IN (SELECT params->>'run_id' FROM ring_rollouts WHERE kind = 'software' AND status IN ('running','halted'))
+   OR id IN (SELECT run_id FROM agent_actions WHERE status = 'waiting')
+ORDER BY started_at DESC`, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list deployment runs: %w", err)
+	}
+	defer rows.Close()
+	var out []PatchJobRun
+	total := 0
+	for rows.Next() {
+		var r PatchJobRun
+		if err := rows.Scan(&r.ID, &r.ScheduleID, &r.ScheduleName, &r.TargetDesc, &r.AgentCount, &r.TriggeredBy, &r.StartedAt, &r.OpenSince, &total); err != nil {
+			return nil, 0, fmt.Errorf("scan deployment run: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, total, rows.Err()
+}
+
 // SetPatchScheduleWakeStarted marks a firing as waiting for its wakes
 // (at set) or clears the mark (nil).
 func (s *Store) SetPatchScheduleWakeStarted(ctx context.Context, id string, at *time.Time) error {

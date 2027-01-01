@@ -1971,6 +1971,9 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listDeploymentsResponse": {
 		Doc: "listDeploymentsResponse is what GET /api/patches/deployments answers.",
+		Fields: map[string]string{
+			"Total": "Total is how many are recorded, listed or not. Listed are the newest 200, and older ones whose rollout is still open or whose jobs wait for a maintenance window.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listDetectionRulesResponse": {
 		Doc: "listDetectionRulesResponse is what GET /api/hunt/rules answers.",
