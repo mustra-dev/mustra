@@ -6,10 +6,17 @@ rather than a page that can drift from it.
 
 ## 1.56.0 — 2027-01-01
 
-Server 1.56.0 and agents 1.46.0. Update the server first; older agents keep working. One column is added to an existing
-table at the first start; no manual step.
+Server 1.56.0 and agents 1.46.0. Update the server first; older agents keep working. Three columns are added to existing
+tables at the first start; no manual step.
 
 What behaves differently afterwards:
+- **Run history is deleted after 400 days:** questions asked, deployment, patch and playbook runs, MDM commands and network
+  surveys. It was kept for ever. The first clean-up comes soon after the update, so if you need older runs, set another
+  number under Administration → Record Retention first thing, or export them before; 0 keeps everything. The audit log is
+  not touched: it can have a limit of its own now, which is off.
+- **Dashboard panels and reports on a saved question count endpoints,** and keep to the computer groups of the person they
+  run for. They counted different answers. Numbers in such donuts, bars and stacked charts change, and alerts on them can
+  fire differently.
 - **Linux: the firewall in use is reported,** not the first one installed. A ufw or firewalld that is switched off hid the
   nftables or iptables rules beside it. Compliance results and groups that ask about the firewall can change. Needs agent
   1.46.0.
@@ -19,7 +26,18 @@ What behaves differently afterwards:
 - **Alpine: the agent refreshes the package index every four hours,** so updates are found without somebody running
   `apk update`. If that fails and nothing is found, the reason is shown. Needs agent 1.46.0.
 
+### Added
+- **Scheduled reports and YARA scans have a time zone,** as the other schedules do since 1.55.0. Existing ones stay in UTC
+  until you edit them. A report carries the date of its own zone.
+
 ### Fixed
+- **An incremental export to a file with a fixed name adds to the file.** Each run replaced what the runs before had written.
+  Two exports in the same second no longer overwrite each other either.
+- **Renaming the break-glass account keeps its schedules, second factor and API tokens.**
+- **An approval request that has expired can no longer be approved.**
+- **Copies of the database left behind by an interrupted backup or restore are removed** after a day.
+- A report filter such as `! fail`, with a space, works.
+- A report or playbook with the schedule `once` is refused with the reason; it never ran.
 - **Questions with several conditions on one software component find their matches again.**
 - **An endpoint with a slow clock is no longer shown as offline.**
 - **The restart check after patching no longer misjudges an endpoint whose clock is wrong.**
