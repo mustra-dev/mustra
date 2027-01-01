@@ -75,7 +75,7 @@ func evaluateCheck(ctx context.Context, check proto.ComplianceCheck) proto.Compl
 	}
 
 	passed, unknown := 0, 0
-	var failedRules []string
+	var failedRules, heldRules []string
 	unknownNote := ""
 	for _, rule := range check.Rules {
 		ok, known, note := evaluateRuleNote(ctx, rule)
@@ -87,6 +87,7 @@ func evaluateCheck(ctx context.Context, check proto.ComplianceCheck) proto.Compl
 			}
 		case ok:
 			passed++
+			heldRules = append(heldRules, rule)
 		default:
 			if note != "" {
 				rule = note
@@ -146,7 +147,12 @@ func evaluateCheck(ctx context.Context, check proto.ComplianceCheck) proto.Compl
 	if result.Pass {
 		result.State = "pass"
 	}
-	if !result.Pass && len(failedRules) > 0 {
+	switch {
+	case result.Pass:
+	case condition == "none":
+		// What should not be there and is; the other rules are in order.
+		result.Detail = truncate("found: "+strings.Join(heldRules, "; "), 500)
+	case len(failedRules) > 0:
 		result.Detail = truncate("failed: "+strings.Join(failedRules, "; "), 500)
 	}
 	return result

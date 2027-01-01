@@ -401,3 +401,18 @@ func TestCommandThatIsNotInstalledIsNoEvidence(t *testing.T) {
 		}
 	}
 }
+
+// A "none" check fails because of a rule that holds. The detail named those
+// that do not, which are in order, or nothing at all.
+func TestDetailOfANoneCheckNamesWhatWasFound(t *testing.T) {
+	dir := t.TempDir()
+	found, absent := "d:"+dir, "f:"+dir+"/not-here"
+	got := evaluateCheck(context.Background(), proto.ComplianceCheck{ID: "n", Condition: "none", Rules: []string{found, absent}})
+	if got.State != "fail" || !strings.Contains(got.Detail, found) || strings.Contains(got.Detail, "not-here") {
+		t.Errorf("one of two: %+v", got)
+	}
+	got = evaluateCheck(context.Background(), proto.ComplianceCheck{ID: "n", Condition: "none", Rules: []string{found}})
+	if got.State != "fail" || !strings.Contains(got.Detail, found) {
+		t.Errorf("the only one: %+v", got)
+	}
+}
