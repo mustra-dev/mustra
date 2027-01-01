@@ -598,10 +598,13 @@ func (s *Server) handleComplianceReport(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	names := map[string]string{}
-	if ps, err := s.store.ListCompliancePolicies(ctx); err == nil {
-		for _, p := range ps {
-			names[p.ID] = p.Name
-		}
+	policies, err := s.store.ListCompliancePolicies(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	for _, p := range policies {
+		names[p.ID] = p.Name
 	}
 	name := "fleet"
 	if agentID != "" && len(results) > 0 {

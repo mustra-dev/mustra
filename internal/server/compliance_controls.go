@@ -202,12 +202,17 @@ func (s *Server) complianceControls(ctx context.Context, framework, policyFilter
 			continue
 		}
 		p, err := s.store.GetCompliancePolicy(ctx, lp.ID)
-		if err != nil || p == nil {
-			continue
+		if err != nil {
+			// Left out, its controls would be missing from an assessor's
+			// evidence with nothing to say so.
+			return out, err
+		}
+		if p == nil {
+			continue // deleted since the list was read
 		}
 		var checks []proto.ComplianceCheck
-		if json.Unmarshal(p.Checks, &checks) != nil {
-			continue
+		if err := json.Unmarshal(p.Checks, &checks); err != nil {
+			return out, fmt.Errorf("the checks of benchmark %q cannot be read: %w", p.Name, err)
 		}
 		mapped := false
 		for _, c := range checks {
