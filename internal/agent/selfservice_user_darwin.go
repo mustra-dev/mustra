@@ -14,10 +14,5 @@ func interactiveUser() string {
 	if err != nil {
 		return ""
 	}
-	name := strings.TrimSpace(string(out))
-	switch name {
-	case "", "root", "_mbsetupuser", "loginwindow":
-		return "" // nobody signed in, or Setup Assistant
-	}
-	return name
+	return macPerson(strings.TrimSpace(string(out)))
 }
