@@ -582,6 +582,8 @@ document.getElementById("imp-go").addEventListener("click", async () => {
   const file = document.getElementById("imp-file").files[0];
   const status = document.getElementById("imp-status");
   if (!file) { status.textContent = "choose a .yml file first"; return; }
+  // Checked here too: a browser still sending a refused file reports a lost connection.
+  if (file.size > 8 * 1024 * 1024) { status.innerHTML = '<span class="u-c-off">that file is larger than 8 MB, the most a policy may be; nothing was imported</span>'; return; }
   const name = document.getElementById("imp-name").value.trim() || file.name.replace(/\.(yml|yaml)$/, "");
   status.textContent = "importing…";
   const resp = await fetch(`/api/compliance/import?name=${encodeURIComponent(name)}`, {

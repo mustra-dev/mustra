@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -353,6 +355,9 @@ type importPolicyResponse struct {
 	PolicyID string `json:"policy_id"`
 }
 
+// maxPolicyFile bounds an imported policy file, in bytes.
+const maxPolicyFile = 8 << 20
+
 // handleImportPolicy accepts a Wazuh SCA policy file. Importing rather
 // than bundling keeps someone else's GPLv2 content out of this AGPL-3.0
 // repository while still letting their benchmark work here.
@@ -360,7 +365,12 @@ func (s *Server) handleImportPolicy(w http.ResponseWriter, r *http.Request) {
 	if !s.mayAuthorRules(w, r) {
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	// Refused and not cut off: half a benchmark reads as a whole one.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPolicyFile))
+	if errors.As(err, new(*http.MaxBytesError)) {
+		http.Error(w, fmt.Sprintf("that file is larger than %d MB, the most a policy may be; nothing was imported", maxPolicyFile>>20), http.StatusRequestEntityTooLarge)
+		return
+	}
 	if err != nil {
 		http.Error(w, "could not read the policy", http.StatusBadRequest)
 		return
