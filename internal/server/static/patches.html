@@ -532,8 +532,18 @@ function applyDeviceHandoff() {
 
 // patchSystems names the systems a pending patch is pending on (Debian,
 // Raspberry Pi OS), from its affected devices, rather than the kernel family.
+// The names are worked out once for each answer: a patch is one of hundreds
+// and an endpoint one of thousands.
+let systemNames = { agents: null, byId: {} };
+function systemsById() {
+  if (systemNames.agents !== summary.agents) {
+    systemNames = { agents: summary.agents,
+      byId: Object.fromEntries((summary.agents || []).map(a => [a.agent_id, platformLabel(a.distro) || osLabel(a.os)])) };
+  }
+  return systemNames.byId;
+}
 function patchSystems(p) {
-  const byId = Object.fromEntries((summary.agents || []).map(a => [a.agent_id, platformLabel(a.distro) || osLabel(a.os)]));
+  const byId = systemsById();
   const names = [...new Set((p.affected_agents || []).map(x => byId[x.agent_id]).filter(Boolean))].sort();
   return names.length ? names : [osLabel(p.os)];
 }
@@ -600,8 +610,7 @@ function renderDashboard() {
   // Grouped by the system each affected device actually runs (Debian,
   // Raspberry Pi OS, Ubuntu, a Windows edition), not the kernel family: a
   // patch pending on Debian and Raspberry Pi OS boxes counts once in each.
-  const distroOf = {};
-  for (const a of agents) distroOf[a.agent_id] = platformLabel(a.distro) || osLabel(a.os);
+  const distroOf = systemsById();
   const byOS = {};
   for (const p of patches) {
     const systems = new Set((p.affected_agents || []).map(x => distroOf[x.agent_id]).filter(Boolean));
