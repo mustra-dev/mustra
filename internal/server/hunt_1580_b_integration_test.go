@@ -269,3 +269,31 @@ func TestUnreadableBodyStartsNothing(t *testing.T) {
 		}
 	}
 }
+
+// openssl req -x509 marks the certificate it signs itself as an authority.
+// A service that presents one still stops being trusted when it expires.
+func TestExpiryOfAServedSelfSignedCertificate(t *testing.T) {
+	h := newTriageHarness(t)
+	id := h.agent("tls-"+h.tag, "")
+	exp := time.Now().Add(5 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	cert := func(name, path string, trust bool) proto.CertificateInfo {
+		return proto.CertificateInfo{Path: path, Subject: name + h.tag, Issuer: name + h.tag, Fingerprint: name + h.tag, NotAfter: exp,
+			DaysLeft: 5, IsCA: true, SelfSigned: true, TrustStore: trust}
+	}
+	raw, _ := json.Marshal([]proto.CertificateInfo{
+		cert("served", "/etc/nginx/tls.pem", false), cert("served", "tls://127.0.0.1:443", false),
+		cert("kept", "/etc/nginx/ca.pem", false), cert("root", "/etc/ssl/cert.pem", true),
+	})
+	if err := h.st.UpsertSensorData(h.ctx, id, string(proto.SensorCertificates), time.Now(), raw); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range h.s.expiringItems(h.ctx, map[string]bool{"fleet": true}) {
+		if strings.HasSuffix(it.Name, h.tag) {
+			got = append(got, strings.TrimSuffix(it.Name, h.tag))
+		}
+	}
+	if len(got) != 1 || got[0] != "served" {
+		t.Errorf("announced %v, want only the one a service presents", got)
+	}
+}

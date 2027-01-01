@@ -390,7 +390,7 @@
         </p>
         <div class="form-grid">
           <div class="field"><label for="al-th">Thresholds (days before expiry) <button type="button" class="help-q" data-help="Comma separated, for example 60,30,14,7,1. Something that has already expired is always announced once too.">?</button></label><input id="al-th" placeholder="60,30,14,7,1"></div>
-          <div class="field u-gc-span2"><label>Watch <button type="button" class="help-q" data-help="Managed certificates are the ones Mustra renews. Service certificates are every certificate found on your endpoints (not OS trust stores or CAs). App credentials are the secrets and certificates under App Credentials.">?</button></label>
+          <div class="field u-gc-span2"><label>Watch <button type="button" class="help-q" data-help="Managed certificates are the ones Mustra renews. Service certificates are every certificate found on your endpoints (not OS trust stores, nor CAs that no service presents). App credentials are the secrets and certificates under App Credentials.">?</button></label>
             <div class="al-src"><label class="nc-check"><input type="checkbox" value="managed" class="al-src-cb"> Managed certificates</label>
             <label class="nc-check"><input type="checkbox" value="fleet" class="al-src-cb"> Every service certificate on endpoints</label>
             <label class="nc-check"><input type="checkbox" value="apps" class="al-src-cb"> App credentials</label></div></div>
