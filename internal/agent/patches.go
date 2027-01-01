@@ -80,11 +80,18 @@ func collectPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string) (
 	if inHAOSAddon() {
 		return collectPatchesHAOS(ctx)
 	}
-	override := fetchPatchListOverride(ctx, nc, agentID)
+	// Asked only where the sources can be replaced.
+	sources := func(family string) ([]string, error) {
+		override, err := fetchPatchListOverride(ctx, nc, agentID, false)
+		if err != nil || override.OSFamily != family {
+			return nil, err
+		}
+		return override.Repos, nil
+	}
 	if aptPresent() {
-		var repos []string
-		if override.OSFamily == "apt" {
-			repos = override.Repos
+		repos, err := sources("apt")
+		if err != nil {
+			return nil, err
 		}
 		return collectPatchesAPT(ctx, repos)
 	}
@@ -92,16 +99,16 @@ func collectPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string) (
 		return collectPatchesZypper(ctx)
 	}
 	if mgr, err := exec.LookPath("dnf"); err == nil {
-		var repos []string
-		if override.OSFamily == "dnf" {
-			repos = override.Repos
+		repos, err := sources("dnf")
+		if err != nil {
+			return nil, err
 		}
 		return collectPatchesDNF(ctx, mgr, repos)
 	}
 	if mgr, err := exec.LookPath("yum"); err == nil {
-		var repos []string
-		if override.OSFamily == "dnf" {
-			repos = override.Repos
+		repos, err := sources("dnf")
+		if err != nil {
+			return nil, err
 		}
 		return collectPatchesDNF(ctx, mgr, repos)
 	}
@@ -512,7 +519,6 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 	if inHAOSAddon() {
 		return patchApplyResult{}, fmt.Errorf("Home Assistant OS updates install from Home Assistant (Settings → System → Updates), not from the agent")
 	}
-	override := fetchPatchListOverride(ctx, nc, agentID)
 	var res patchApplyResult
 	var buf bytes.Buffer
 	step := func(stage string, cmd func() *exec.Cmd) error {
@@ -526,6 +532,10 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		return err
 	}
 	if aptPresent() {
+		override, err := fetchPatchListOverride(ctx, nc, agentID, true)
+		if err != nil {
+			return res, err
+		}
 		var scopeArgs []string
 		if override.OSFamily == "apt" && len(override.Repos) > 0 {
 			sourceFile, err := writeSourcesTempFile(override.Repos)
@@ -609,7 +619,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 			return res, fmt.Errorf("apt-get download: %w", err)
 		}
 		before := buf.Len()
-		err := step("installing", func() *exec.Cmd { return exec.CommandContext(ctx, "apt-get", upgradeArgs()...) })
+		err = step("installing", func() *exec.Cmd { return exec.CommandContext(ctx, "apt-get", upgradeArgs()...) })
 		// "apt-get upgrade" never installs a package that is new to the
 		// machine, so any update needing one -- every kernel, pve-firewall
 		// -- is "kept back" and the run still exits 0 having done nothing
@@ -753,6 +763,10 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 	}
 	if err != nil {
 		return res, fmt.Errorf("no supported package manager found (tried apt-get, dnf, yum, zypper, apk, pacman)")
+	}
+	override, err := fetchPatchListOverride(ctx, nc, agentID, true)
+	if err != nil {
+		return res, err
 	}
 	args := func(extra ...string) []string {
 		// Options of the command go after it: dnf 5 refuses them before.

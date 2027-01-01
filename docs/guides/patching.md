@@ -75,7 +75,7 @@ A schedule whose last rollout is still running or halted skips its next firing, 
 
 - A **patch list** names the updates allowed; a **block list** names updates that must never be installed (for example a driver that broke laptops).
 - **Assignments** apply lists to computer groups.
-- **Repository lists** (Linux) choose which package repositories updates may come from.
+- **Repository lists** (Linux) choose which package repositories updates may come from. From agent 1.49.0 an endpoint that cannot learn from the server which list applies keeps to the last answer it had, and installs nothing if it has none.
 
 Choose **Save list**, then **Assign** it. **Export JSON** and **Import JSON** move lists between servers.
 

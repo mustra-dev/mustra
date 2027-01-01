@@ -177,7 +177,7 @@ func TestNoRemoteCodeIgnoresServerPatchSources(t *testing.T) {
 	noRemoteCodeActive.Store(true)
 	defer noRemoteCodeActive.Store(false)
 	// A nil connection would panic if it were used.
-	if got := fetchPatchListOverride(context.Background(), nil, "agt-1"); got.OSFamily != "" || len(got.Repos) != 0 {
+	if got, err := fetchPatchListOverride(context.Background(), nil, "agt-1", true); err != nil || got.OSFamily != "" || len(got.Repos) != 0 {
 		t.Errorf("override: %+v", got)
 	}
 }
