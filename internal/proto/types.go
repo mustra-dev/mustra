@@ -122,6 +122,11 @@ type WatchConfig struct {
 // refusal, which will never change, from a failure worth retrying.
 const NoRemoteCodeRefusal = "this endpoint runs in inventory-and-patching mode and refuses code from the server"
 
+// UnknownDeployRefusal is an endpoint's answer to cancel_deploy for a job it
+// has no record of. It remembers even finished ones for months, so its record
+// was lost: the agent was installed anew, or its data was removed.
+const UnknownDeployRefusal = "unknown deployment"
+
 // AgentSettings are the runtime settings a client configuration profile
 // pushes. Zero values mean "not set": an agent keeps whatever it has.
 type AgentSettings struct {

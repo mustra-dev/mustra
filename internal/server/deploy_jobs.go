@@ -825,10 +825,16 @@ func (s *Server) dispatchDeployJob(ctx context.Context, record store.DeployJobRe
 	}
 }
 
-// refusedDeploy ends a job on an endpoint that refuses code from the server.
-// Every other failed reply is retried, but this one won't change on its own, and
-// retrying it would keep the job open until the mode came off and then run it.
+// refusedDeploy ends a job on an endpoint that refuses code from the server,
+// and a cancelled one the endpoint has no record of. Every other failed reply is
+// retried, but these won't change on their own, and retrying the first would
+// keep the job open until the mode came off and then run it.
 func refusedDeploy(reply proto.AgentCommandResult, cancelRequested bool) (status, detail string, refused bool) {
+	// The second text is how agents before 1.42.0 say it, once they have had
+	// another job.
+	if cancelRequested && !reply.OK && (reply.Error == proto.UnknownDeployRefusal || reply.Error == "unexpected end of JSON input") {
+		return "cancelled", "The endpoint has no record of this deployment, as after installing the agent anew. What it had done by then is unknown", true
+	}
 	if reply.OK || reply.Error != proto.NoRemoteCodeRefusal {
 		return "", "", false
 	}
