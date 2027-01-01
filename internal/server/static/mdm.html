@@ -903,11 +903,14 @@ function showBulkFields() {
 }
 // What is applied is what was previewed, so a change to the form takes the
 // preview away.
+let osuTry = 0;
 function dropPreview() {
-  if (!osuBody) return;
+  osuTry++; // one still being made is about the form as it was
+  if (!osuBody) { if (document.getElementById("bulk-status").textContent === CHECKING) document.getElementById("bulk-status").textContent = ""; return; }
   osuBody = null; document.getElementById("bulk-result").innerHTML = ""; document.getElementById("bulk-status").textContent = "";
 }
 ["input", "change"].forEach(e => document.getElementById("bulk-panel").addEventListener(e, ev => { if (!ev.target.closest("#bulk-result")) dropPreview(); }));
+const CHECKING = "checking each Mac…";
 let osuBody = null;
 const osuTime = v => v.length === 16 ? v + ":00" : v;
 function osuRequest(t) {
@@ -949,12 +952,14 @@ function osuTable(d, preview) {
 }
 async function previewUpdates(t, who) {
   const out = document.getElementById("bulk-result"), st = document.getElementById("bulk-status"), btn = document.getElementById("bulk-send");
+  const turn = ++osuTry;
   osuBody = null; out.innerHTML = "";
   let body;
   try { body = osuRequest(t); } catch (err) { st.textContent = err.message; return; }
-  st.textContent = "checking each Mac…"; btn.disabled = true;
+  st.textContent = CHECKING; btn.disabled = true;
   try {
     const d = (await api("POST", "/api/mdm/os-updates/preview", { ...body, ...who })).data;
+    if (turn !== osuTry) return;
     osuBody = body; st.textContent = d.message;
     out.innerHTML = osuTable(d, true) + (d.ready ? `<p class="hint u-mt-8">${t === "set_deadline" ? "At the deadline each Mac closes every app and restarts, and unsaved work is lost. " : ""}This is done once, for the Macs ticked here. A Mac that joins the group later is not included; an <a href="#updates">update policy</a> includes it.</p>
       <div class="actions"><button class="primary" id="osu-apply"></button><span class="muted" id="osu-status" role="status"></span></div>` : "");
@@ -964,7 +969,7 @@ async function previewUpdates(t, who) {
     out.querySelectorAll("[data-osu]").forEach(x => x.addEventListener("change", label));
     apply.addEventListener("click", () => applyUpdates(t, ticked()));
     label();
-  } catch (err) { st.textContent = err.message; }
+  } catch (err) { if (turn === osuTry) st.textContent = err.message; }
   finally { btn.disabled = false; }
 }
 async function applyUpdates(t, udids) {

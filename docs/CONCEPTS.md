@@ -373,7 +373,9 @@ search answers for images in a list of its own.
 container image, or for a group or the whole fleet, with OS packages included by default
 (`os_packages=false` leaves them out). The CycloneDX document carries the
 open findings as `vulnerabilities`, so a scanner that reads it gets mustra's
-verdicts with it.
+verdicts with it. A license name that is not on the SPDX License List, such as
+plain "BSD", is written in the SPDX document as a `LicenseRef-` that the
+document explains.
 
 ## Device replacement — one laptop's software onto the next
 

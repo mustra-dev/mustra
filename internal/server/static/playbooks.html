@@ -527,10 +527,13 @@ function closeRun() {
 }
 
 async function refreshRun() {
-  if (!openRun) return;
-  const resp = await fetch(`/api/playbooks/runs/${encodeURIComponent(openRun)}`);
+  const id = openRun;
+  if (!id) return;
+  const resp = await fetch(`/api/playbooks/runs/${encodeURIComponent(id)}`);
+  if (openRun !== id) return; // closed, or another run opened meanwhile
   if (!resp.ok) { document.getElementById("run-body").innerHTML = `<tr><td class="empty">couldn't load that run</td></tr>`; return; }
   const { run, results } = await resp.json();
+  if (openRun !== id) return;
   const steps = Array.isArray(run.steps) ? run.steps : [];
 
   document.getElementById("run-title").textContent = run.name;
@@ -848,10 +851,14 @@ function renderSteps() {
   renderFlow();
 }
 
+let editTurn = 0; // what the editor was last asked to open wins
 async function editPlaybook(id) {
+  const turn = ++editTurn;
   const resp = await fetch(`/api/playbooks/${encodeURIComponent(id)}`);
+  if (turn !== editTurn) return;
   if (!resp.ok) { alert("couldn't load that playbook"); return; }
   const p = (await resp.json()).playbook;
+  if (turn !== editTurn) return;
   editing = p;
   document.getElementById("pb-editor-title").textContent = "Editing: " + p.name;
   document.getElementById("f-name").value = p.name;
@@ -871,6 +878,7 @@ async function editPlaybook(id) {
 }
 
 function resetEditor() {
+  editTurn++;
   editing = null;
   draft = [];
   document.getElementById("pb-editor-title").textContent = "New playbook";

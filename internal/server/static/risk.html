@@ -565,7 +565,7 @@ function closeCveDrawer() {
 document.getElementById("cve-drawer-close").addEventListener("click", closeCveDrawer);
 document.getElementById("cve-overlay").addEventListener("click", closeCveDrawer);
 
-document.getElementById("cve-deploy-now-btn").addEventListener("click", async () => {
+onClickOnce(document.getElementById("cve-deploy-now-btn"), async () => {
   if (!activeCveGroup) return;
   if (!confirm(`Deploy patches now to every online device of the ${activeCveGroup.devices.length} affected by ${activeCveGroup.cve_ids.join(", ")}? This can take several minutes per device.`)) return;
   const status = document.getElementById("cve-action-status");
@@ -598,7 +598,7 @@ document.getElementById("cve-sched-kind").addEventListener("change", (e) => {
   document.getElementById("cve-sched-field-weekday").hidden = kind !== "weekly";
 });
 
-document.getElementById("cve-sched-create").addEventListener("click", async () => {
+onClickOnce(document.getElementById("cve-sched-create"), async () => {
   if (!activeCveGroup) return;
   const kind = document.getElementById("cve-sched-kind").value;
   const body = { name: `${activeCveGroup.cve_ids.join(", ")} remediation`, kind, target_vuln_id: activeCveGroup.vuln_id };
