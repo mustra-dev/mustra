@@ -387,6 +387,37 @@ fi
 : "${MUSTRA_BUILD_TIME:=$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 export MUSTRA_VERSION MUSTRA_COMMIT MUSTRA_BUILD_TIME
 
+# Agents have a version of their own. Without one the build gives them the
+# server's, and every server-only change tells every endpoint it is behind.
+# The newest release in the changelog names the agents that belong to this
+# checkout; what git describe adds for commits since the tag is kept.
+if [ -z "${MUSTRA_AGENT_VERSION:-}" ] && [ -z "$(env_get MUSTRA_AGENT_VERSION)" ]; then
+  agent_release=$(awk '/^## [0-9]/ { on = 1 } on && /^Server [0-9.]+ and agents [0-9]+\.[0-9]+\.[0-9]+/ { sub(/\.$/, "", $5); print $5; exit }' ../CHANGELOG.md 2>/dev/null || true)
+  if [ -n "$agent_release" ]; then
+    MUSTRA_AGENT_VERSION="$agent_release$(printf '%s' "${MUSTRA_VERSION:-}" | sed -n 's/^[0-9]*\.[0-9]*\.[0-9]*\(-.*\)$/\1/p')"
+    # An agent refuses a version older than its own. Where an earlier start
+    # gave agents the server's number, they only keep getting updates if
+    # this one does too.
+    if [ "$EXISTING_INSTALL" = true ]; then
+      served=$(docker compose exec -T server wget -qO- http://127.0.0.1:8080/download/mustra-agent-linux-amd64.sig 2>/dev/null |
+        sed -n 's/.*"version": *"\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' | head -1 || true)
+      if [ -z "$served" ] || [ "$(printf '%s\n' "$served" "$agent_release" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" != "$agent_release" ]; then
+        MUSTRA_AGENT_VERSION=""
+        echo
+        if [ -n "$served" ]; then
+          echo "note: this server already hands out agents numbered $served, and agents refuse an older number,"
+          echo "      so this build numbers them like the server again, not $agent_release."
+        else
+          echo "note: the server is not running, so which agent version it handed out is unknown. This build numbers"
+          echo "      agents like the server, as earlier ones did. If yours run $agent_release or older, start the old"
+          echo "      stack and run this again, or set MUSTRA_AGENT_VERSION=$agent_release first."
+        fi
+      fi
+    fi
+  fi
+  if [ -n "${MUSTRA_AGENT_VERSION:-}" ]; then export MUSTRA_AGENT_VERSION; fi
+fi
+
 echo
 echo "Building and starting the stack. The first build cross-compiles seven agent"
 echo "binaries and packages their Python runtimes, so it takes a few minutes."

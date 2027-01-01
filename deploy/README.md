@@ -100,7 +100,10 @@ on every `v*` tag. CI compiles once and packages the same agent binaries into
 both image architectures and release downloads.
 
 **Building is the path that always works**, and the one `init.sh --start`
-and `make up` take. The published packages are public, so pulling needs no
+and `make up` take. `init.sh --start` gives the agents their own version, the
+one the newest release in `CHANGELOG.md` names, unless `MUSTRA_AGENT_VERSION`
+is set. Agents refuse a lower number than they have, so a server that already
+hands out agents under its own number keeps doing so, and the script says it. The published packages are public, so pulling needs no
 login; but `server` waits on `script-tools` being healthy, so a pull that
 fetched only one image (a tag published for one and not the other) sits
 there rather than failing loudly. Pin `MUSTRA_IMAGE_TAG` to a release that

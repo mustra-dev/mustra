@@ -89,6 +89,8 @@ type initScript struct {
 	certs        []string
 	args         []string
 	wantExitCode int
+	served       string // the update manifest the running server answers with
+	version      string // MUSTRA_VERSION in the environment
 }
 
 func (r initScript) run(t *testing.T) (out, env, certArgs string) {
@@ -113,8 +115,18 @@ func (r initScript) run(t *testing.T) (out, env, certArgs string) {
 	}
 	write("deploy/init.sh", string(script), 0o755)
 	write("deploy/version.env", "MUSTRA_IMAGE_TAG=latest\n", 0o644)
-	write("deploy/.env", r.env, 0o600)
+	write("CHANGELOG.md", "# Changelog\n\n## Unreleased\n\nServer 9.9.9 and agents 9.9.9.\n\n## 1.53.0 — 2027-01-01\n\n"+
+		"Server 1.53.0 and agents 1.43.0. Update the server first.\n\n## 1.52.0 — 2027-01-01\n\nServer 1.52.0 and agents 1.42.0.\n", 0o644)
+	if r.env != "" {
+		write("deploy/.env", r.env, 0o600)
+	}
 	write("deploy/nats/gen-certs.sh", "#!/bin/sh\necho \"$@\" > ../cert-args\n", 0o755)
+	example, err := os.ReadFile("deploy/.env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("deploy/.env.example", string(example), 0o644)
+	write("deploy/nats/gen-callout-key.sh", "#!/bin/sh\necho seed\necho issuer\n", 0o755)
 	for _, c := range r.certs {
 		write("deploy/nats/certs/"+c, "x", 0o600)
 	}
@@ -127,6 +139,8 @@ func (r initScript) run(t *testing.T) (out, env, certArgs string) {
 case "$*" in
   "version "*) echo `+r.dockerMajor+`.1.5 ;;
   "compose config") echo "name: deploy" ;;
+  "compose exec -T server wget "*) printf '%s' '`+r.served+`' ;;
+  "compose build") echo "building agents [${MUSTRA_AGENT_VERSION-unset}]" ;;
   "network ls "*) `+networks+` ;;
   "network inspect "*) for a; do :; done; echo "172.$((17 + ${a##*-})).0.0/16" ;;
 esac
@@ -134,6 +148,9 @@ exit 0
 `, 0o755)
 	cmd := exec.Command(bash, append([]string{filepath.Join(dir, "deploy/init.sh")}, r.args...)...)
 	cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin") + ":" + os.Getenv("PATH"), "HOME=" + dir}
+	if r.version != "" {
+		cmd.Env = append(cmd.Env, "MUSTRA_VERSION="+r.version)
+	}
 	raw, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
@@ -210,6 +227,38 @@ func TestInitScriptFlagWithoutAValue(t *testing.T) {
 	out, _, _ := initScript{env: existingEnv, dockerMajor: "29", args: []string{"--ip"}, wantExitCode: 2}.run(t)
 	if !strings.Contains(out, "--ip needs a value") {
 		t.Errorf("got %q", out)
+	}
+}
+
+// --start gave the agents the server's version, so every server-only change
+// told every endpoint that it was behind.
+func TestInitScriptStartGivesAgentsTheirOwnVersion(t *testing.T) {
+	sig := func(v string) string { return "{\n  \"v\": 1,\n  \"version\": \"" + v + "\"\n}\n" }
+	for name, c := range map[string]struct {
+		run  initScript
+		want string // what compose gets; "unset" falls back to the server's
+	}{
+		"release":              {initScript{env: existingEnv, version: "1.53.0", served: sig("1.42.0")}, "1.43.0"},
+		"same version":         {initScript{env: existingEnv, version: "1.53.0", served: sig("1.43.0")}, "1.43.0"},
+		"commits since":        {initScript{env: existingEnv, version: "1.53.0-12-gabc1234", served: sig("1.43.0-3-gabc1230")}, "1.43.0-12-gabc1234"},
+		"no tags":              {initScript{env: existingEnv, version: "abc1234", served: sig("1.9.0")}, "1.43.0"},
+		"not a git checkout":   {initScript{env: existingEnv, served: sig("1.9.0")}, "1.43.0"},
+		"fresh install":        {initScript{version: "1.53.0"}, "1.43.0"},
+		"pinned in .env":       {initScript{env: existingEnv + "MUSTRA_AGENT_VERSION=1.41.0\n", version: "1.53.0"}, "unset"},
+		"had the server's":     {initScript{env: existingEnv, version: "1.53.0", served: sig("1.52.0")}, "unset"},
+		"server does not tell": {initScript{env: existingEnv, version: "1.53.0"}, "unset"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c.run.dockerMajor, c.run.certs = "29", []string{"ca.crt", "server.crt"}
+			c.run.args = []string{"--ip", "192.0.2.7", "--start"}
+			out, _, _ := c.run.run(t)
+			if !strings.Contains(out, "building agents ["+c.want+"]") {
+				t.Errorf("want agents [%s]:\n%s", c.want, out)
+			}
+			if kept := strings.Contains(out, "like the server"); kept != (c.want == "unset" && !strings.Contains(c.run.env, "AGENT_VERSION")) {
+				t.Errorf("says it keeps the server's number: %v\n%s", kept, out)
+			}
+		})
 	}
 }
 
