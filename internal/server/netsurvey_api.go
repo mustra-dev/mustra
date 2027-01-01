@@ -549,6 +549,9 @@ func (s *Server) handleSaveNetSurvey(w http.ResponseWriter, r *http.Request) {
 	}
 	if prev == nil {
 		n.ID, n.CreatedBy = idgen.New("nsv-"), who
+	} else if n.CreatedBy, err = s.storedAuthor(ctx, prev.CreatedBy); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	problem, err := s.checkSurveyAgents(ctx, n)
 	if err != nil {
@@ -807,7 +810,12 @@ func (s *Server) dispatchNetSurveyTo(ctx context.Context, n store.NetworkSurvey,
 	if auth.CurrentUser(ctx) == nil {
 		pctx, ok := s.endpointActionPrincipal(ctx, n.CreatedBy)
 		if !ok {
-			return nil, fmt.Errorf("the survey's creator %q can no longer act on endpoints", n.CreatedBy)
+			return nil, fmt.Errorf("it acts as %q, who no longer exists or is inactive; save it again under an active account", n.CreatedBy)
+		}
+		if perm, err := s.missingPermission(pctx, auth.PermDeployManage); err != nil {
+			return nil, err
+		} else if perm != "" {
+			return nil, fmt.Errorf("it acts as %q, who no longer has the %s permission; save it again under an account that does", n.CreatedBy, perm)
 		}
 		kept, dropped, err := s.narrowTargets(pctx, "discover", targets)
 		if err != nil {
@@ -1013,6 +1021,7 @@ func (s *Server) runDueNetSurveys(ctx context.Context) {
 				continue // still running, or nothing to run on: try next tick
 			}
 			s.logger.Warn("scheduled network survey failed", "survey", n.Name, "error", err)
+			s.notify(ctx, "warning", "Discover", "Scheduled network survey could not run: "+n.Name, safeTruncate(err.Error(), 300), "/discover")
 			// Do not retry every minute: wait out the interval.
 			_ = s.store.MarkNetworkSurveyRun(ctx, n.ID)
 		}

@@ -50,8 +50,8 @@ func scanNetworkSurvey(row pgx.Row) (NetworkSurvey, error) {
 	return n, err
 }
 
-// SaveNetworkSurvey inserts or replaces a survey. created_by and
-// created_at are kept from the first save.
+// SaveNetworkSurvey inserts or replaces a survey. created_by is who it runs
+// as, and can change; created_at is kept from the first save.
 func (s *Store) SaveNetworkSurvey(ctx context.Context, n NetworkSurvey) error {
 	_, err := s.pool.Exec(ctx, `INSERT INTO network_surveys (id, name, enabled, agent_ids, subnets, allow_off_link, protocols,
 		interval_hours, packets_per_second, concurrency, timeout_ms, budget_seconds, snmp_version, snmp_user, snmp_security_level,
@@ -63,7 +63,7 @@ func (s *Store) SaveNetworkSurvey(ctx context.Context, n NetworkSurvey) error {
 			concurrency = EXCLUDED.concurrency, timeout_ms = EXCLUDED.timeout_ms, budget_seconds = EXCLUDED.budget_seconds,
 			snmp_version = EXCLUDED.snmp_version, snmp_user = EXCLUDED.snmp_user, snmp_security_level = EXCLUDED.snmp_security_level,
 			snmp_auth_protocol = EXCLUDED.snmp_auth_protocol, snmp_priv_protocol = EXCLUDED.snmp_priv_protocol,
-			snmp_secret_enc = EXCLUDED.snmp_secret_enc, updated_at = now()`,
+			snmp_secret_enc = EXCLUDED.snmp_secret_enc, created_by = EXCLUDED.created_by, updated_at = now()`,
 		n.ID, n.Name, n.Enabled, nonNilStrings(n.AgentIDs), nonNilStrings(n.Subnets), n.AllowOffLink, nonNilStrings(n.Protocols),
 		n.IntervalHours, n.PacketsPerSecond, n.Concurrency, n.TimeoutMillis, n.BudgetSeconds, n.SNMPVersion, n.SNMPUser,
 		n.SNMPSecurityLevel, n.SNMPAuthProtocol, n.SNMPPrivProtocol, n.SNMPSecretEnc, n.CreatedBy)

@@ -246,14 +246,7 @@ func (s *Server) missingDeployPermission(author context.Context, overrideWindows
 	if overrideWindows {
 		need = append(need, auth.PermDeployOverride)
 	}
-	for _, perm := range need {
-		if ok, err := s.auth.HasPermission(author, auth.CurrentUser(author), perm); err != nil {
-			return "", err
-		} else if !ok {
-			return perm, nil
-		}
-	}
-	return "", nil
+	return s.missingPermission(author, need...)
 }
 
 type softwareRingDriver struct{ s *Server }
