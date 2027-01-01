@@ -305,6 +305,9 @@
   function library(){
     const root=$('deploy-library');if(!root)return;
     const kind=state.catalogKind;const {all,shown,cols:baseCols}=rowsFor(kind);
+    // The selection counts and acts on the rows shown only: a package ticked
+    // before a search or filter hid it must not be deployed or deleted unseen.
+    const chosen=shown.filter(p=>list.sel.has(p.id)&&!isBuiltin(p));
     // Saved column order first, any column it doesn't know after, in place.
     const order=pref.get('col-order-'+kind,[]);const rank=c=>{const i=order.indexOf(c.key);return i<0?order.length+baseCols.indexOf(c):i;};
     const allCols=[...baseCols].sort((a,b)=>rank(a)-rank(b));
@@ -329,7 +332,7 @@
     const bar=node('div',undefined,'cl-bar');
     const count=node('div',undefined,'cl-count-line');count.innerHTML=`<strong>${escapeHtml(shown.length.toLocaleString())}</strong> of <strong>${escapeHtml(all.length.toLocaleString())}</strong> Items`;
     const tools=node('div',undefined,'cl-tools');
-    const exp=button('Export CSV',()=>exportCSV(kind,list.sel.size?shown.filter(p=>list.sel.has(p.id)):shown));exp.className='cl-btn';exp.title=list.sel.size?'Export the selected rows':'Export the rows shown';
+    const exp=button('Export CSV',()=>exportCSV(kind,chosen.length?chosen:shown));exp.className='cl-btn';exp.title=chosen.length?'Export the selected rows':'Export the rows shown';
     const search=node('label',undefined,'cl-search');search.innerHTML=icon('search');const input=node('input');input.type='search';input.placeholder='Filter items';input.setAttribute('aria-label','Filter items');input.value=list.q;
     input.oninput=()=>{list.q=input.value.trim().toLowerCase();const pos=input.selectionStart;library();const again=$('deploy-library').querySelector('.cl-search input');again.focus();again.setSelectionRange(pos,pos);};
     search.append(input);
@@ -367,11 +370,10 @@
     }
     panel.append(fwrap);
     // Bulk bar appears only with a selection, so it never sits there disabled.
-    if(list.sel.size){
-      const bulk=node('div',undefined,'cl-bulk');bulk.append(node('span',`${list.sel.size} selected`,'cl-bulk-n'));
-      const chosen=state.packages.filter(p=>list.sel.has(p.id));const ready=chosen.filter(canDeploy);
+    if(chosen.length){
+      const bulk=node('div',undefined,'cl-bulk');bulk.append(node('span',`${chosen.length} selected`,'cl-bulk-n'));const ready=chosen.filter(canDeploy);
       const dep=button(`Deploy${ready.length<chosen.length?` ${ready.length}`:''}`,()=>act(()=>openDeployWindow(ready)));dep.className='cl-btn cl-primary';dep.disabled=!ready.length;if(ready.length<chosen.length)dep.title=`${chosen.length-ready.length} selected package(s) have no published version`;
-      const del=button('Delete',()=>act(()=>deleteSelected(kind)));del.className='cl-btn cl-danger';
+      const del=button('Delete',()=>act(()=>deleteSelected(chosen)));del.className='cl-btn cl-danger';
       const clr=button('Clear selection',()=>{list.sel.clear();library();});clr.className='cl-link';
       bulk.append(dep,del,clr);panel.append(bulk);
     }
@@ -442,8 +444,8 @@
     }
     await openPackage(p);
   }
-  async function deleteSelected(kind){
-    const targets=state.packages.filter(p=>list.sel.has(p.id)&&!isBuiltin(p));if(!targets.length)return;
+  async function deleteSelected(targets){
+    if(!targets.length)return;
     if(!confirm(`Delete ${targets.length} package${targets.length===1?'':'s'}?\n\n${targets.map(p=>'• '+p.name).join('\n')}\n\nPackages with published versions are kept: retire those instead, so the record of what endpoints were sent stays intact.`))return;
     const failed=[];
     for(const p of targets){try{await api(`/api/software/${p.id}`,'DELETE');list.sel.delete(p.id);}catch(e){failed.push(`${p.name}: ${e.message.trim()}`);}}
