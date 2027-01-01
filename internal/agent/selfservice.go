@@ -340,6 +340,11 @@ func (a *Agent) handleSelfServiceInstall(w http.ResponseWriter, r *http.Request)
 		writeLocalJSON(w, map[string]any{"ok": true, "output": "Deployment queued; progress appears in Activity", "run_id": auth.RunID})
 		return
 	}
+	// Recorded at the server, which sends it when the maintenance window opens.
+	if auth.OK && auth.Package == "" && auth.RunID != "" {
+		writeLocalJSON(w, map[string]any{"ok": true, "output": auth.Message, "run_id": auth.RunID})
+		return
+	}
 	if !auth.OK || auth.Package == "" {
 		writeLocalJSON(w, map[string]any{"ok": false, "error": firstNonEmpty(auth.Error, "install was not authorized")})
 		return

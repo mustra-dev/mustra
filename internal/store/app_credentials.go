@@ -207,7 +207,15 @@ func (s *Store) ClearAppCredMaterial(ctx context.Context, id string) error {
 	return err
 }
 
-func (s *Store) SetAppCredNotified(ctx context.Context, id string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE app_credentials SET notified_at = now() WHERE id = $1`, id)
-	return err
+// ClaimAppCredRotation marks a credential as being renewed, and reports false
+// when it already is: two renewals at once make two credentials, and one is
+// lost. One that began before lost was cut off and does not count. notified_at
+// is when the last one began.
+func (s *Store) ClaimAppCredRotation(ctx context.Context, id, detail string, lost time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE app_credentials SET state = 'rotating', last_detail = $2, notified_at = now()
+WHERE id = $1 AND (state <> 'rotating' OR notified_at IS NULL OR notified_at < $3)`, id, detail, lost)
+	if err != nil {
+		return false, fmt.Errorf("claim app credential renewal: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
 }

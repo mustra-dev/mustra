@@ -24,6 +24,8 @@ type sentLink struct {
 	jetstream.JetStream
 	refuse string
 	sent   []string
+	// during runs once, while the next direct publish waits for its answer.
+	during func()
 }
 
 func (l *sentLink) take(subject string, payload []byte) error {
@@ -35,6 +37,11 @@ func (l *sentLink) take(subject string, payload []byte) error {
 }
 
 func (l *sentLink) Publish(_ context.Context, subject string, payload []byte, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+	if during := l.during; during != nil {
+		l.during = nil
+		during()
+		return nil, errors.New("no answer")
+	}
 	return &jetstream.PubAck{}, l.take(subject, payload)
 }
 
@@ -152,5 +159,52 @@ func TestScanReportsAreKeptWhileOffline(t *testing.T) {
 	p.flushOnce(context.Background())
 	if !slices.Equal(link.sent, want) {
 		t.Errorf("sent %q, want %q", link.sent, want)
+	}
+}
+
+// A publish takes seconds to fail. A newer snapshot of the same sensor that
+// went out or was buffered meanwhile stays the one the server ends up with.
+func TestFailedPublishDoesNotReplaceANewerSnapshot(t *testing.T) {
+	patches := bnats.AgentSensor("a", "patches")
+	for name, refuse := range map[string]string{"the newer one went out": "", "the newer one is buffered": patches} {
+		t.Run(name, func(t *testing.T) {
+			st, link := openTestStore(t), &sentLink{refuse: refuse}
+			p := newDurablePublisher(connectedConn(t), link, st, slog.New(slog.DiscardHandler))
+			publish := func(payload string) {
+				if err := p.PublishLatest(context.Background(), patches, []byte(payload)); err != nil {
+					t.Error(err)
+				}
+			}
+			link.during = func() {
+				time.Sleep(time.Millisecond)
+				publish("new")
+			}
+			publish("old")
+			link.refuse = ""
+			p.flushOnce(context.Background())
+			if want := []string{"new"}; !slices.Equal(link.sent, want) {
+				t.Errorf("sent %q, want %q", link.sent, want)
+			}
+		})
+	}
+}
+
+// Snapshots go out with the backlog when one in front of them is refused. One
+// that is out of date by then must not.
+func TestBacklogLeavesOutSupersededSnapshots(t *testing.T) {
+	patches := bnats.AgentSensor("a", "patches")
+	st, link := openTestStore(t), &sentLink{}
+	p := newDurablePublisher(connectedConn(t), link, st, slog.New(slog.DiscardHandler))
+	queued(t, st, bnats.AgentActionResult("a"), "result", time.Hour)
+	queued(t, st, patches, "old patches", time.Hour)
+	if err := p.PublishLatest(context.Background(), patches, []byte("new patches")); err != nil {
+		t.Fatal(err)
+	}
+	p.flushBacklog(context.Background())
+	if want := []string{"new patches", "result"}; !slices.Equal(link.sent, want) {
+		t.Errorf("sent %q, want %q", link.sent, want)
+	}
+	if n, _ := st.Pending(); n != 0 {
+		t.Errorf("%d messages are left", n)
 	}
 }

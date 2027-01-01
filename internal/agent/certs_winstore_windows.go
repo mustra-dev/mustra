@@ -233,17 +233,7 @@ func winStoreInstall(ctx context.Context, job proto.CertJob) (string, error) {
 	// Desktop negotiates TLS inside its own protocol and was read back above.
 	if job.WinBind == "iis" && job.VerifyPort > 0 {
 		target := net.JoinHostPort("127.0.0.1", strconv.Itoa(job.VerifyPort))
-		served := ""
-		for i := 0; i < 10; i++ {
-			if c := presentedCertificate(ctx, target, leaf.Subject.CommonName); c != nil {
-				s := sha256.Sum256(c.Raw)
-				if served = hex.EncodeToString(s[:]); served == fingerprint {
-					break
-				}
-			}
-			time.Sleep(1500 * time.Millisecond)
-		}
-		if served != fingerprint {
+		if !comesToPresent(ctx, target, job.Names, leaf) {
 			return fail(fmt.Sprintf("port %d still presents a different certificate", job.VerifyPort))
 		}
 		fmt.Fprintf(&report, "Verified: port %d presents the new certificate.\n", job.VerifyPort)

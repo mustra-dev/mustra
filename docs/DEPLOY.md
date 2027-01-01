@@ -82,7 +82,10 @@ conflicting revisions before dispatch. Missing prerequisites are installed and
 validated before the parent. Dependencies can bind their own inputs. Uninstall
 does not remove prerequisites. Removing a package required by another recorded
 installation is blocked unless an operator explicitly overrides that protection.
-Version constraints accept comma-separated bounds such as `>=8, <9`.
+Version constraints accept comma-separated bounds such as `>=8, <9`. In a check,
+"Greater than", "At least", "Less than" and "At most" order versions and numbers
+by value, so 10.0 is above 9.0; "Equals" compares the text. A SHA-256 may be
+written in capitals.
 
 ## Files
 

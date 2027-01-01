@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -222,23 +223,56 @@ func installMaterial(ctx context.Context, job proto.CertJob, keyPEM []byte, cert
 	}
 	if job.VerifyPort > 0 {
 		target := net.JoinHostPort("127.0.0.1", strconv.Itoa(job.VerifyPort))
-		served := ""
-		for i := 0; i < 10; i++ {
-			if c := presentedCertificate(ctx, target, leaf.Subject.CommonName); c != nil {
-				s := sha256.Sum256(c.Raw)
-				if served = hex.EncodeToString(s[:]); served == fingerprint {
-					break
-				}
-			}
-			time.Sleep(1500 * time.Millisecond)
-		}
-		if served != fingerprint {
+		if !comesToPresent(ctx, target, job.Names, leaf) {
 			return fail(fmt.Sprintf("port %d still presents a different certificate after the reload", job.VerifyPort))
 		}
 		fmt.Fprintf(&report, "Verified: port %d presents the new certificate.\n", job.VerifyPort)
 	}
 	return report.String() + "fingerprint " + fingerprint, nil
 }
+
+// servedNames are the names to ask a service for a certificate by: a service
+// with several sites picks it by name. The common name alone is not enough:
+// Cloudflare's origin certificates all have "CloudFlare Origin Certificate"
+// there, and an uploaded one can have anything.
+func servedNames(names []string, leaf *x509.Certificate) []string {
+	const most = 5 // each is a connection, several times over
+	var out []string
+	for _, n := range append(append(slices.Clone(names), leaf.DNSNames...), leaf.Subject.CommonName) {
+		n = strings.TrimSuffix(strings.TrimSpace(n), ".")
+		if n == "" || strings.ContainsAny(n, " /:@") || net.ParseIP(n) != nil || slices.Contains(out, n) {
+			continue
+		}
+		if out = append(out, n); len(out) == most {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return []string{""} // whatever the service presents by default
+	}
+	return out
+}
+
+// comesToPresent waits for the service to present the certificate under one of
+// its names, which a reload can take a while to get to.
+func comesToPresent(ctx context.Context, target string, names []string, leaf *x509.Certificate) bool {
+	names = servedNames(names, leaf)
+	giveUp := time.Now().Add(time.Minute)
+	for range 10 {
+		for _, name := range names {
+			if c := presentedCertificate(ctx, target, name); c != nil && c.Equal(leaf) {
+				return true
+			}
+			if ctx.Err() != nil || time.Now().After(giveUp) {
+				return false
+			}
+		}
+		time.Sleep(certPresentPoll)
+	}
+	return false
+}
+
+var certPresentPoll = 1500 * time.Millisecond
 
 func runReload(ctx context.Context, cmdline string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)

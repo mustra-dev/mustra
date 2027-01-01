@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -130,6 +131,9 @@ func TestAuthentikProvider(t *testing.T) {
 	f := &fakeAPI{routes: map[string]string{
 		"GET /api/v3/providers/oauth2/":                                `{"results":[{"pk":3,"name":"Grafana","client_type":"confidential"},{"pk":4,"name":"SPA","client_type":"public"}]}`,
 		"GET /api/v3/providers/saml/":                                  `{"results":[{"pk":7,"name":"Wiki","signing_kp":"kp1"}]}`,
+		"GET /api/v3/crypto/certificatekeypairs/kp1/used_by/":          `[{"app":"authentik_providers_oauth2","model_name":"oauth2provider","pk":"3","name":"Grafana","action":"set_null"}]`,
+		"GET /api/v3/crypto/certificatekeypairs/kp9/used_by/":          `[]`,
+		"DELETE /api/v3/crypto/certificatekeypairs/kp9/":               ``,
 		"GET /api/v3/crypto/certificatekeypairs/kp1/":                  `{"name":"wiki","cert_expiry":"2027-02-01T00:00:00Z"}`,
 		"PATCH /api/v3/providers/oauth2/3/":                            `{}`,
 		"POST /api/v3/crypto/certificatekeypairs/generate/":            `{"pk":"kp2"}`,
@@ -152,13 +156,67 @@ func TestAuthentikProvider(t *testing.T) {
 	if rot, err := p.Rotate(ctx, found[1]); err != nil || rot.ExternalID != "kp2" || !strings.Contains(rot.CertPEM, "BEGIN CERTIFICATE") {
 		t.Fatalf("rotate SAML: %+v %v", rot, err)
 	}
-	// kp1 is still listed as in use by the fake, so it must be kept.
+	if err := p.Retire(ctx, found[1], "kp9"); err != nil || !slices.Contains(f.seen, "DELETE /api/v3/crypto/certificatekeypairs/kp9/") {
+		t.Errorf("a key pair nothing uses is removed: %v", err)
+	}
+	// No SAML provider uses kp1 any more, but an OAuth provider signs with it.
+	f.routes["GET /api/v3/providers/saml/"] = `{"results":[{"pk":7,"name":"Wiki","signing_kp":"kp2"}]}`
 	if err := p.Retire(ctx, found[1], "kp1"); err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range f.seen {
 		if s == "DELETE /api/v3/crypto/certificatekeypairs/kp1/" {
 			t.Error("a key pair still in use must not be deleted")
+		}
+	}
+}
+
+// A provider with more applications than fit on a page has them all found.
+func TestDiscoverReadsEveryPage(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		answer := "{}"
+		switch r.URL.Path {
+		case "/api/v3/providers/oauth2/":
+			answer = `{"pagination":{"next":2},"results":[{"pk":1,"name":"one","client_type":"confidential"}]}`
+			if q.Get("page") == "2" {
+				answer = `{"pagination":{"next":0},"results":[{"pk":2,"name":"two","client_type":"confidential"}]}`
+			}
+		case "/api/v1/apps":
+			answer = `[{"id":"2","label":"two","signOnMode":"OPENID_CONNECT"}]`
+			if q.Get("after") == "" {
+				answer = `[{"id":"1","label":"one","signOnMode":"OPENID_CONNECT"}]`
+				w.Header().Add("Link", `<https://elsewhere.example/api/v1/apps?limit=200>; rel="self"`)
+				w.Header().Add("Link", `<https://elsewhere.example/api/v1/apps?after=x&limit=200>; rel="next"`)
+			}
+		case "/api/v1/apps/1/credentials/secrets", "/api/v1/apps/2/credentials/secrets":
+			answer = `[{"id":"s","status":"ACTIVE"}]`
+		case "/graph/servicePrincipals":
+			answer = `{"value":[{"id":"1","keyCredentials":[{"keyId":"k","usage":"Sign"}]}],"@odata.nextLink":"` + srv.URL + `/graph/servicePrincipals?$skiptoken=x"}`
+			if q.Get("$skiptoken") != "" {
+				answer = `{"value":[{"id":"2","keyCredentials":[{"keyId":"k","usage":"Sign"}]}]}`
+			}
+		case "/iam/projects/p/serviceAccounts":
+			answer = `{"accounts":[{"email":"1"}],"nextPageToken":"x"}`
+			if q.Get("pageToken") != "" {
+				answer = `{"accounts":[{"email":"2"}]}`
+			}
+		case "/iam/projects/-/serviceAccounts/1/keys", "/iam/projects/-/serviceAccounts/2/keys":
+			answer = `{"keys":[{"name":"k"}]}`
+		}
+		_, _ = io.WriteString(w, answer)
+	}))
+	defer srv.Close()
+	for name, p := range map[string]credProvider{
+		"authentik": &authentikProvider{base: srv.URL},
+		"okta":      &oktaProvider{base: srv.URL},
+		"entra":     &entraProvider{graphBase: srv.URL + "/graph", token: "t"},
+		"gcp":       &gcpProvider{project: "p", token: "t", iamBase: srv.URL + "/iam/"},
+	} {
+		found, err := p.Discover(context.Background())
+		if err != nil || len(found) != 2 {
+			t.Errorf("%s: found %d of 2 (%v)", name, len(found), err)
 		}
 	}
 }

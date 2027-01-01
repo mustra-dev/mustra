@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -133,11 +134,11 @@ type durablePublisher struct {
 	// pruned is when the limits were last applied without a connection.
 	pruned time.Time
 
-	// sent is when the last snapshot that went out directly was made, by
-	// subject. A buffered one from before that is out of date, and the server
-	// takes the one that arrives last for the newest.
-	sentMu sync.Mutex
-	sent   map[string]time.Time
+	// newest is when the newest snapshot that went out directly or was
+	// buffered was made, by subject. A buffered one from before that is out of
+	// date, and the server takes the one that arrives last for the newest.
+	newestMu sync.Mutex
+	newest   map[string]time.Time
 }
 
 func newDurablePublisher(nc *nats.Conn, js jetstream.JetStream, store *Store, logger *slog.Logger) *durablePublisher {
@@ -182,12 +183,9 @@ func (p *durablePublisher) PublishLatest(ctx context.Context, subject string, pa
 		_, err := p.js.Publish(pctx, subject, payload)
 		cancel()
 		if err == nil {
-			p.sentMu.Lock()
-			if p.sent == nil {
-				p.sent = map[string]time.Time{}
-			}
-			p.sent[subject] = made
-			p.sentMu.Unlock()
+			p.newestMu.Lock()
+			p.noteNewest(subject, made)
+			p.newestMu.Unlock()
 			p.noteAck()
 			return nil
 		}
@@ -196,7 +194,39 @@ func (p *durablePublisher) PublishLatest(ctx context.Context, subject string, pa
 		}
 		p.logger.Warn("publish failed, buffering latest", "subject", subject, "error", err)
 	}
-	return p.store.EnqueueLatest(BufferedMessage{Subject: subject, Payload: payload, Queued: time.Now()})
+	// Held while it is buffered: the same sensor can be collected twice at
+	// once, and the attempt above takes seconds, so a newer snapshot may have
+	// gone out or been buffered by now.
+	p.newestMu.Lock()
+	defer p.newestMu.Unlock()
+	if made.Before(p.newest[subject]) {
+		return nil
+	}
+	if err := p.store.EnqueueLatest(BufferedMessage{Subject: subject, Payload: payload, Queued: made}); err != nil {
+		return err
+	}
+	p.noteNewest(subject, made)
+	return nil
+}
+
+// noteNewest is called with newestMu held.
+func (p *durablePublisher) noteNewest(subject string, made time.Time) {
+	if p.newest == nil {
+		p.newest = map[string]time.Time{}
+	}
+	if !made.Before(p.newest[subject]) {
+		p.newest[subject] = made
+	}
+}
+
+// superseded says whether a newer snapshot than this buffered one went out.
+func (p *durablePublisher) superseded(msg BufferedMessage) bool {
+	if !isLatestSubject(msg.Subject) {
+		return false
+	}
+	p.newestMu.Lock()
+	defer p.newestMu.Unlock()
+	return msg.Queued.Before(p.newest[msg.Subject])
 }
 
 // runFlushLoop periodically drains the outbox while connected. It stops
@@ -238,10 +268,7 @@ func (p *durablePublisher) flushOnce(ctx context.Context) {
 	// handful (one per subject) and they are what marks the endpoint
 	// online.
 	err = p.store.DrainWhere(isLatestSubject, func(msg BufferedMessage) error {
-		p.sentMu.Lock()
-		superseded := msg.Queued.Before(p.sent[msg.Subject])
-		p.sentMu.Unlock()
-		if superseded {
+		if p.superseded(msg) {
 			return nil
 		}
 		pctx, cancel := context.WithTimeout(ctx, latestPublishTimeout)
@@ -296,6 +323,23 @@ func (p *durablePublisher) flushBacklog(ctx context.Context) {
 		}
 		if len(batch) == 0 {
 			break
+		}
+		// Snapshots are here when flushOnce could not send them first. A newer
+		// one may have gone out since.
+		var outdated [][]byte
+		batch = slices.DeleteFunc(batch, func(e OutboxEntry) bool {
+			old := p.superseded(e.Msg)
+			if old {
+				outdated = append(outdated, e.Key)
+			}
+			return old
+		})
+		if err := p.store.DeleteKeys(outdated); err != nil {
+			p.logger.Error("delete outdated snapshots failed", "error", err)
+			return
+		}
+		if len(batch) == 0 {
+			continue
 		}
 		acked, failed, ferr := p.publishBatch(ctx, batch)
 		if acked > 0 {

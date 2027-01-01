@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -79,8 +80,8 @@ func (s *Store) saveDeploy(st *deployState) error {
 func (s *Store) cancelDeploy(id string) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(deployBucket)
-		if b == nil {
-			return fmt.Errorf("unknown deployment")
+		if b == nil || b.Get([]byte(id)) == nil {
+			return errors.New(proto.UnknownDeployRefusal)
 		}
 		var st deployState
 		if e := json.Unmarshal(b.Get([]byte(id)), &st); e != nil {

@@ -90,6 +90,14 @@ func (s *Store) DeleteDeployDraft(ctx context.Context, id string) (jobs int64, d
 		return 0, false, nil
 	}
 
+	// Nothing would end a test that is still open once its job is gone, and the
+	// run would show as in progress for good.
+	if _, err := tx.Exec(ctx, `UPDATE agent_actions SET status = 'cancelled', finished_at = now(),
+  detail = 'The draft was deleted during its test. The endpoint may still have run it.'
+WHERE finished_at IS NULL AND id IN (SELECT id FROM deploy_jobs WHERE revision_id = $1)`, id); err != nil {
+		return 0, false, fmt.Errorf("end draft tests: %w", err)
+	}
+
 	tag, err := tx.Exec(ctx, `DELETE FROM deploy_jobs WHERE revision_id = $1`, id)
 	if err != nil {
 		return 0, false, fmt.Errorf("delete draft jobs: %w", err)
@@ -287,19 +295,22 @@ func (s *Store) CancelDeployJob(ctx context.Context, id string, force bool) erro
 	_, e := s.pool.Exec(ctx, `UPDATE deploy_jobs SET cancel_requested=true,force_cancel=$2 WHERE id=$1`, id, force)
 	return e
 }
+
+// DeployDependents names the packages deployed to an endpoint that need this one.
 func (s *Store) DeployDependents(ctx context.Context, agentID, packageID string) ([]string, error) {
-	rows, e := s.pool.Query(ctx, `SELECT package_id FROM deploy_installations WHERE agent_id=$1 AND $2=ANY(dependencies)`, agentID, packageID)
+	rows, e := s.pool.Query(ctx, `SELECT coalesce(p.name, i.package_id || ' (no longer in the library)') FROM deploy_installations i
+LEFT JOIN software_packages p ON p.id=i.package_id WHERE i.agent_id=$1 AND $2=ANY(i.dependencies) ORDER BY 1`, agentID, packageID)
 	if e != nil {
 		return nil, e
 	}
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
-		var id string
-		if e = rows.Scan(&id); e != nil {
+		var name string
+		if e = rows.Scan(&name); e != nil {
 			return nil, e
 		}
-		out = append(out, id)
+		out = append(out, name)
 	}
 	return out, rows.Err()
 }

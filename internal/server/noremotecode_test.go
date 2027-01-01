@@ -19,6 +19,14 @@ func TestRefusedDeployEndsTheJobOnlyOnARefusal(t *testing.T) {
 	if status, _, refused := refusedDeploy(refusal, true); !refused || status != "cancelled" {
 		t.Fatalf("refused cancel: %q %v", status, refused)
 	}
+	for _, unknown := range []string{"unknown deployment", "unexpected end of JSON input"} {
+		if status, _, refused := refusedDeploy(proto.AgentCommandResult{Error: unknown}, true); !refused || status != "cancelled" {
+			t.Errorf("cancelling a job the endpoint does not know, %q: %q %v", unknown, status, refused)
+		}
+		if _, _, refused := refusedDeploy(proto.AgentCommandResult{Error: unknown}, false); refused {
+			t.Errorf("%q ends a job nobody cancelled", unknown)
+		}
+	}
 	for _, reply := range []proto.AgentCommandResult{{OK: true}, {Error: "invalid deployment target"}, {}} {
 		if _, _, refused := refusedDeploy(reply, false); refused {
 			t.Fatalf("%+v must keep being retried", reply)
