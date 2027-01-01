@@ -193,3 +193,28 @@ func TestWindowsScriptsPrintUTF8(t *testing.T) {
 		}
 	}
 }
+
+// Microsoft leaves the severity rating of some security updates out; what
+// marks them all is the Security Updates classification. A security-only
+// patch list would otherwise pass them over.
+func TestWindowsSecurityUpdateWithoutRating(t *testing.T) {
+	update := func(severity, id, name string) wuaUpdate {
+		return wuaUpdate{Title: "2026-12 Cumulative Update for Windows 11 (KB5070003)", Severity: severity, Type: 1,
+			Categories: []byte(`[{"Id":"` + id + `","Name":"` + name + `","Type":"UpdateClassification"},{"Id":"x","Name":"Windows 11","Type":"Product"}]`)}
+	}
+	for _, c := range []struct {
+		u    wuaUpdate
+		want string
+	}{
+		{update("", "0FA1201D-4330-4FA8-8AE9-B877473B6441", "Security Updates"), "security"},
+		{update("", "0fa1201d-4330-4fa8-8ae9-b877473b6441", "Sicherheitsupdates"), "security"},
+		{update("Important", "cd5ffd1e-e932-4e3a-bf74-18bf0b1bbd83", "Updates"), "security"},
+		{update("", "cd5ffd1e-e932-4e3a-bf74-18bf0b1bbd83", "Updates"), ""},
+		{update("", "e6cf1350-c01b-414d-a61f-263d14d133b4", "Critical Updates"), ""}, // fixes that are not about security
+		{wuaUpdate{Title: "Security Updates", Type: 1}, ""},
+	} {
+		if got := classifyWindowsUpdate(c.u).Severity; got != c.want {
+			t.Errorf("severity %q, categories %s: got %q, want %q", c.u.Severity, c.u.Categories, got, c.want)
+		}
+	}
+}
