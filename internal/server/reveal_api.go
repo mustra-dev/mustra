@@ -230,7 +230,7 @@ func (s *Server) handleSaveRevealRule(w http.ResponseWriter, r *http.Request) {
 	}
 	rule.CreatedBy = who
 	if now != nil {
-		if rule.CreatedBy, err = s.revealRuleAuthor(r.Context(), now.CreatedBy); err != nil {
+		if rule.CreatedBy, err = s.storedAuthor(r.Context(), now.CreatedBy); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -245,11 +245,11 @@ func (s *Server) handleSaveRevealRule(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, saved)
 }
 
-// revealRuleAuthor is who a stored rule runs as once the caller has saved
-// it: its author, or the caller when that account is gone, inactive or may no
-// longer run one. The scheduler pauses such a rule until somebody who may
-// saves it.
-func (s *Server) revealRuleAuthor(ctx context.Context, author string) (string, error) {
+// storedAuthor is who a stored rule or survey runs as once the caller has
+// saved it: its author, or the caller when that account is gone, inactive or
+// may no longer run one. The scheduler leaves such a one until somebody who
+// may saves it.
+func (s *Server) storedAuthor(ctx context.Context, author string) (string, error) {
 	pctx, active, err := s.endpointActionAuthor(ctx, author)
 	if err == nil && active {
 		var perm string

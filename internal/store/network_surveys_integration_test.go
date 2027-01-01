@@ -37,7 +37,7 @@ func TestNetworkSurveysRoundTrip(t *testing.T) {
 	if err != nil || got == nil {
 		t.Fatalf("%v %v", got, err)
 	}
-	if got.Name != "line 3 (edited)" || !got.Enabled || got.CreatedBy != "alice" || string(got.SNMPSecretEnc) != "\x01\x02\x03" || got.LastRunAt != nil {
+	if got.Name != "line 3 (edited)" || !got.Enabled || got.CreatedBy != "bob" || string(got.SNMPSecretEnc) != "\x01\x02\x03" || got.LastRunAt != nil {
 		t.Fatalf("%+v", got)
 	}
 

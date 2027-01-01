@@ -1,14 +1,17 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -110,8 +113,36 @@ func TestStoredWorkStopsWithItsAuthorsPermission(t *testing.T) {
 			t.Errorf("dispatched: %v", err)
 		}
 		// Whoever saves it next takes it over, or it would stay paused.
-		if now, err := s.revealRuleAuthor(auth.WithUser(context.Background(), f.author), who.Username); err != nil || now != f.author.Username {
+		if now, err := s.storedAuthor(auth.WithUser(context.Background(), f.author), who.Username); err != nil || now != f.author.Username {
 			t.Errorf("saved by %q it runs as %q, %v", f.author.Username, now, err)
+		}
+	})
+	t.Run("network survey", func(t *testing.T) {
+		f := newSoftwareRolloutFixture(t)
+		s := f.server()
+		who, _ := f.person(nil, auth.PermDeployManage, auth.PermFleetRead)
+		n := store.NetworkSurvey{ID: idgen.New("nsv-"), Name: idgen.New("lapsed-"), Enabled: true, AgentIDs: f.ids[:1], Subnets: []string{"10.0.0.0/24"},
+			Protocols: []string{proto.NetSurveyModbus}, IntervalHours: 720, PacketsPerSecond: 20, Concurrency: 8, TimeoutMillis: 1000, BudgetSeconds: 60, CreatedBy: who.Username}
+		if err := f.st.SaveNetworkSurvey(context.Background(), n); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = f.st.DeleteNetworkSurvey(context.Background(), n.ID) })
+		f.withoutRoles(who)
+		s.runDueNetSurveys(context.Background())
+		if sent := f.commandsSent(); sent != 0 {
+			t.Errorf("%d commands sent", sent)
+		}
+		if told := f.notified(n.Name); len(told) != 1 || !strings.Contains(told[0].Body, auth.PermDeployManage) {
+			t.Errorf("told %+v, want the permission that is missing", told)
+		}
+		body, _ := json.Marshal(netSurveyRequest{Name: n.Name, Enabled: true, AgentIDs: n.AgentIDs, Subnets: n.Subnets, Protocols: n.Protocols,
+			IntervalHours: n.IntervalHours, PacketsPerSecond: n.PacketsPerSecond, AllowOffLink: true})
+		r := httptest.NewRequest("PUT", "/api/discover/surveys/"+n.ID, bytes.NewReader(body))
+		r.SetPathValue("id", n.ID)
+		rec := httptest.NewRecorder()
+		s.handleSaveNetSurvey(rec, r.WithContext(auth.WithUser(r.Context(), f.author)))
+		if got, err := f.st.GetNetworkSurvey(context.Background(), n.ID); rec.Code != http.StatusOK || err != nil || got.CreatedBy != f.author.Username {
+			t.Errorf("saved by %q: %d %s, it runs as %q, %v", f.author.Username, rec.Code, rec.Body, got.CreatedBy, err)
 		}
 	})
 }
