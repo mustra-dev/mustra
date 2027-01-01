@@ -209,5 +209,5 @@ func probeModbus(ctx context.Context, lim *Limiter, addr netip.Addr, timeout tim
 	if name := objects[0x06]; name != "" {
 		dev.Name = name
 	}
-	return dev, nil
+	return dev, ctx.Err() // with an error, objects are missing
 }

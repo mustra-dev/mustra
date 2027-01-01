@@ -66,6 +66,27 @@ func TestOnlyTheNightlyBackupCountsAsTaken(t *testing.T) {
 	}
 }
 
+// A backup written while the server's clock was ahead is not the one due
+// tonight, nor on any night until its date.
+func TestABackupFromTheFutureIsNotTonights(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MUSTRA_BACKUP_DIR", dir)
+	s := &Server{logger: slog.New(slog.DiscardHandler)}
+	now := time.Now().UTC()
+	due := now.Add(-time.Hour)
+	add := func(id string, at time.Time) {
+		writeArchive(t, dir, id, BackupManifest{ID: id, CreatedBy: "scheduled", CreatedAt: at}, nil)
+	}
+	add("bk-ahead", now.AddDate(3, 0, 0))
+	if s.nightlyTakenSince(due) {
+		t.Error("a backup dated three years ahead counts as tonight's")
+	}
+	add("bk-tonight", now.Add(time.Minute)) // the clock was set back a little
+	if !s.nightlyTakenSince(due) {
+		t.Error("tonight's backup is not found")
+	}
+}
+
 // Only an archive nobody writes any more is removed, and no finished one.
 func TestUnfinishedBackupsAreRemoved(t *testing.T) {
 	dir := t.TempDir()

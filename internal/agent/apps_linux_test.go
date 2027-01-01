@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -36,7 +37,22 @@ func TestInstalledAppsPassOverAnEmptyPackageTool(t *testing.T) {
 		t.Fatalf("with no packages at all: %+v, %v", apps, err)
 	}
 	fakeTools(t, nil)
-	if _, err = collectAppsLinux(t.Context()); err == nil {
-		t.Fatal("no package tool at all is not an error")
+	if _, err = collectAppsLinux(t.Context()); !errors.Is(err, errSensorUnsupported) {
+		t.Fatalf("no package tool at all: %v, want not supported here", err)
+	}
+}
+
+// A Debian with rpm for building packages: when dpkg fails, rpm's empty
+// database must not empty the list of what is installed.
+func TestInstalledAppsFailedToolIsNotEmpty(t *testing.T) {
+	for name, tools := range map[string]map[string]string{
+		"dpkg fails, rpm is empty": {"dpkg-query": "exit 2", "rpm": "exit 0"},
+		"rpm fails, dpkg is empty": {"dpkg-query": "exit 0", "rpm": "exit 1"},
+		"only dpkg, and it fails":  {"dpkg-query": "exit 2"},
+	} {
+		fakeTools(t, tools)
+		if apps, err := collectAppsLinux(t.Context()); err == nil || errors.Is(err, errSensorUnsupported) {
+			t.Errorf("%s: %+v, %v; want the failure", name, apps, err)
+		}
 	}
 }

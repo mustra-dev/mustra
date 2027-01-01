@@ -120,7 +120,9 @@ func (s *Server) expiringItems(ctx context.Context, sources map[string]bool) []e
 	if sources["fleet"] {
 		if rows, err := s.certificateRows(ctx); err == nil {
 			for _, c := range rows {
-				if c.TrustStore || c.IsCA {
+				// An authority is nobody's to renew here, unless a service
+				// presents it: openssl marks what it signs itself as one.
+				if c.TrustStore || c.IsCA && !slices.ContainsFunc(c.Locations, func(l certLocation) bool { return strings.HasPrefix(l.Path, "tls://") }) {
 					continue
 				}
 				exp, err := time.Parse(time.RFC3339, c.NotAfter)

@@ -540,19 +540,7 @@ var sbomScanRunning atomic.Bool
 // database, so a restart does not mean a rescan.
 func (a *Agent) runSBOMLoop(ctx context.Context, intervalCh <-chan time.Duration) {
 	interval := a.sbomInterval()
-	lastFile := a.sbomLastScanPath()
-	next := func() time.Duration {
-		if interval < 0 {
-			return 365 * 24 * time.Hour // scheduled scans off; requests still run
-		}
-		wait := sbomStartDelay
-		if raw, err := os.ReadFile(lastFile); err == nil {
-			if t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(raw))); err == nil {
-				wait = max(time.Until(t.Add(interval)), sbomStartDelay)
-			}
-		}
-		return wait
-	}
+	next := func() time.Duration { return a.untilSBOMScan(interval) }
 	timer := time.NewTimer(next())
 	defer timer.Stop()
 	run := func(trigger string) {
@@ -598,6 +586,21 @@ func (a *Agent) runSBOMLoop(ctx context.Context, intervalCh <-chan time.Duration
 			timer.Reset(next())
 		}
 	}
+}
+
+// untilSBOMScan is how long to wait before the next scheduled scan.
+func (a *Agent) untilSBOMScan(interval time.Duration) time.Duration {
+	if interval < 0 {
+		return 365 * 24 * time.Hour // scheduled scans off; requests still run
+	}
+	if raw, err := os.ReadFile(a.sbomLastScanPath()); err == nil {
+		if t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(raw))); err == nil {
+			// Never longer than the interval: a scan noted while the clock was
+			// ahead would put off the next one until that date.
+			return max(min(time.Until(t.Add(interval)), interval), sbomStartDelay)
+		}
+	}
+	return sbomStartDelay
 }
 
 func (a *Agent) sbomLastScanPath() string {
