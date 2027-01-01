@@ -26,6 +26,11 @@ What behaves differently afterwards:
 - **Alpine: the agent refreshes the package index every four hours,** so updates are found without somebody running
   `apk update`. If that fails and nothing is found, the reason is shown. Needs agent 1.46.0.
 
+### Security
+- **A new account no longer gets what a deleted account with the same username owned:** schedules, private dashboards, saved
+  questions and pending approval requests. They move to `name (deleted)`, and the audit log says so. Accounts that took over
+  a username before this update keep what they have; check those.
+
 ### Added
 - **Scheduled reports and YARA scans have a time zone,** as the other schedules do since 1.55.0. Existing ones stay in UTC
   until you edit them. A report carries the date of its own zone.
