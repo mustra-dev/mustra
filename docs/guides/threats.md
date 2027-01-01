@@ -5,7 +5,7 @@ A page per vulnerability attackers are exploiting right now: which endpoints hav
 
 ## Before you start
 
-- Reading briefings needs **See the fleet**. Writing briefings, changing settings and patching from here need **Manage patches** (`patches.manage`). Deploying a Software catalog package from a briefing needs **Deploy software and run actions** (`deploy.manage`).
+- Reading briefings needs **See the fleet**. Writing, editing, archiving and deleting briefings need **Triage alerts** (`alerts.triage`). Changing the automatic remediation settings and patching from here need **Manage patches** (`patches.manage`), and the settings need it over every endpoint. Deploying a Software catalog package from a briefing needs **Deploy software and run actions** (`deploy.manage`).
 
 ## What is here
 
