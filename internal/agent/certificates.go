@@ -231,12 +231,12 @@ func isTrustStorePath(path string) bool {
 		strings.Contains(filepath.Base(clean), "ca-bundle.crt")
 }
 
-// isTrustBundle names the single files BSD and Alpine keep the public roots
-// in. An administrator may put a server's certificate there as well, so only
+// isTrustBundle names the single files BSD, Alpine and SUSE keep the public
+// roots in. An administrator may put a server's certificate there as well, so only
 // the authorities in them belong to the trust store.
 func isTrustBundle(path string) bool {
 	switch filepath.ToSlash(path) {
-	case "/etc/ssl/cert.pem", "/usr/local/etc/ssl/cert.pem":
+	case "/etc/ssl/cert.pem", "/usr/local/etc/ssl/cert.pem", "/etc/ssl/ca-bundle.pem":
 		return true
 	}
 	return false
