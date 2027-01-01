@@ -7,7 +7,9 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 
@@ -32,6 +34,7 @@ func TestAnOutageOfTheDatabaseDropsNoMessage(t *testing.T) {
 		"refused the value": {&pgconn.PgError{Code: "22P05"}, "term 1"},
 		"breaks a rule":     {&pgconn.PgError{Code: "23503"}, "term 1"},
 		"statement stuck":   {context.DeadlineExceeded, "term 1"},
+		"bad file name":     {&os.PathError{Op: "open", Path: "x", Err: syscall.ENAMETOOLONG}, "term 1"},
 		"not ours":          {errors.New("deployment event does not match a persisted target"), "term 1"},
 	} {
 		log := &brokerLog{}

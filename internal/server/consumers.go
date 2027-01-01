@@ -67,7 +67,8 @@ func databaseAway(err error) bool {
 		}
 		return false
 	}
-	var netErr net.Error
+	// Not net.Error: a bare errno, as of a file that cannot be written, is one.
+	var netErr *net.OpError
 	return errors.As(err, &netErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || pgconn.SafeToRetry(err)
 }
 
