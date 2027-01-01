@@ -84,7 +84,7 @@ func (a *Agent) runSensorLoop(ctx context.Context, kind proto.SensorKind, initia
 	// without an offset they all run in the same second, every interval;
 	// on a Windows domain controller that was three PowerShell sensors at
 	// once, over a core of CPU. The offset is the sensor's place in
-	// sensorPhases, kept for every later tick because the ticker starts
+	// sensorPhases, kept for every later tick because the timer starts
 	// after it.
 	if off := sensorPhaseOffset(kind); off > 0 {
 		select {
@@ -93,8 +93,9 @@ func (a *Agent) runSensorLoop(ctx context.Context, kind proto.SensorKind, initia
 		case <-time.After(off):
 		}
 	}
-	ticker := time.NewTicker(initial)
-	defer ticker.Stop()
+	interval := initial
+	next := newDueTimer(interval)
+	defer next.timer.Stop()
 
 	publish := func() {
 		// A profile's random delay spreads a fleet sharing one interval
@@ -114,14 +115,18 @@ func (a *Agent) runSensorLoop(ctx context.Context, kind proto.SensorKind, initia
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			publish()
+		case <-next.timer.C:
+			if next.Due() {
+				next.Reset(interval)
+				publish()
+			}
 		case newInterval, ok := <-intervalCh:
 			if !ok {
 				continue
 			}
 			a.logger.Info("sensor interval changed", "sensor", kind, "interval", newInterval)
-			ticker.Reset(newInterval)
+			interval = newInterval
+			next.Reset(interval)
 		}
 	}
 }
