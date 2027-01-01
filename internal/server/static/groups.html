@@ -306,7 +306,11 @@ function schedulePreview() {
   previewTimer = setTimeout(runPreview, 250);
 }
 
+// The rules can change while the server reads the fleet for a preview; only
+// the answer to the latest ones is shown.
+let previewTurn = 0;
 async function runPreview() {
+  const turn = ++previewTurn;
   if (document.getElementById("g-kind").value === "static") {
     const chosen = [...document.getElementById("g-members").selectedOptions];
     document.getElementById("preview-count").innerHTML =
@@ -336,11 +340,12 @@ async function runPreview() {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ match_mode: document.getElementById("g-match").value, rules }),
     });
+    const data = resp.ok ? await resp.json() : await resp.text();
+    if (turn !== previewTurn) return;
     if (!resp.ok) {
-      countEl.innerHTML = `<span class="u-c-off u-fs-13">${escapeHtml(await resp.text())}</span>`;
+      countEl.innerHTML = `<span class="u-c-off u-fs-13">${escapeHtml(data)}</span>`;
       return;
     }
-    const data = await resp.json();
     countEl.innerHTML = `${escapeHtml(data.matched)} <span class="of">of ${escapeHtml(data.total)} device(s) match</span>`;
     document.getElementById("preview-unread").textContent = unreadNote(data.unread || []);
     body.innerHTML = (data.members || []).length === 0
@@ -353,6 +358,7 @@ async function runPreview() {
             <td><span class="badge-pill ${a.online ? "online" : "offline"}">${a.online ? "online" : "offline"}</span></td>
           </tr>`).join("");
   } catch (e) {
+    if (turn !== previewTurn) return;
     countEl.innerHTML = `<span class="u-c-off u-fs-13">preview failed: ${escapeHtml(e.message)}</span>`;
   }
 }

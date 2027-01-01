@@ -42,3 +42,31 @@ globalThis.fetch = () => new Promise(r => asks.push(r));
   done(els["act-body"].innerHTML.includes("nothing recorded yet"));
 })();`, `true`)
 }
+
+// The preview says what a group will cover. The answer to rules that were
+// changed since must not be shown as the answer to the ones on the page.
+func TestGroupPreviewKeepsTheLatestAnswer(t *testing.T) {
+	runPageScript(t, `
+const els = {}, asks = [];
+globalThis.document = { getElementById: id => els[id] ||= { value: "dynamic" }, querySelectorAll: () => [] };
+globalThis.fetch = () => new Promise(r => asks.push(r));
+let rules = [{ field: "hostname", op: "contains", value: "a" }];
+const currentRules = () => rules, unreadNote = () => "", osDisplay = a => a.os;
+`+staticPart(t, "groups.html", "let previewTimer", `document.getElementById("g-members").addEventListener`)+`
+(async () => {
+  const out = [], count = () => parseInt(els["preview-count"].innerHTML);
+  const first = runPreview(), second = runPreview();
+  asks[1](answer(200, { matched: 2, total: 9, members: [] }));
+  await second;
+  asks[0](answer(200, { matched: 7, total: 9, members: [] }));
+  await first;
+  out.push(count());
+  const third = runPreview();
+  rules = [];
+  await runPreview(); // the last rule was taken away
+  asks[2](answer(200, { matched: 7, total: 9, members: [] }));
+  await third;
+  out.push(els["preview-count"].innerHTML.startsWith("—"));
+  done(out);
+})();`, `[2, true]`)
+}

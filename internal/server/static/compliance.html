@@ -603,12 +603,16 @@ document.getElementById("imp-go").addEventListener("click", async () => {
 // --- Controls: the results turned around by framework control ----------
 let controls = null;
 const CTL_STATE = { fail: "failing", unknown: "can't tell", pass: "passing", untested: "not scanned" };
+let controlsTurn = 0;
 async function loadControls() {
+  const turn = ++controlsTurn;
   const sel = document.getElementById("ctl-fw");
   const fw = sel.value || new URLSearchParams(location.search).get("framework") || "nist_800_53";
   const r = await fetch("/api/compliance/controls?framework=" + encodeURIComponent(fw));
   if (!r.ok) { document.getElementById("ctl-families").innerHTML = `<p class="empty">${escapeHtml((await r.text()).trim())}</p>`; return; }
-  controls = await r.json();
+  const answer = await r.json();
+  if (turn !== controlsTurn) return; // another framework was chosen meanwhile
+  controls = answer;
   sel.innerHTML = (controls.frameworks.length ? controls.frameworks : [{ id: controls.framework, label: controls.label, controls: 0 }])
     .map(f => `<option value="${escapeHtml(f.id)}"${f.id === controls.framework ? " selected" : ""}>${escapeHtml(f.label)} · ${escapeHtml(f.controls)}</option>`).join("");
   document.getElementById("ctl-csv").href = "/api/compliance/controls.csv?framework=" + encodeURIComponent(controls.framework);
