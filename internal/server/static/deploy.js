@@ -779,26 +779,37 @@
       cols2.append(when);
       // Footer.
       const foot=node('div',undefined,'dw-foot');const status=node('div',undefined,'dw-status');status.setAttribute('role','status');status.id='dw-status';
-      const go=button(w.when==='now'?'Deploy now':'Create schedule',()=>submit(status),true);
+      const go=button(w.when==='now'?'Deploy now':'Create schedule',()=>submit(status),true);go.disabled=!!w.sending;
       const acts=node('div',undefined,'dw-acts');if(single&&w.when==='now')acts.append(button('Preview',()=>preview(status)));acts.append(button('Cancel',close),go);
       foot.append(status,acts);dlg.append(foot);
     }
     function request(p){return {package_id:p.id,revision_id:w.rev[p.id]?.id||'',operation:w.operation,agent_ids:[...w.agents],group_ids:[...w.groups],parameters:single?w.parameters:{},allow_reboot:w.allow_reboot,force_remove:w.operation==='remove'&&w.force_remove,expire_seconds:w.expire_seconds,override_windows:state.canOverride&&w.override_windows,plan_id:w.plan_id,notify_message_id:w.notify_message_id,notify_on_finish:w.notify_on_finish};}
     function check(){if(!w.agents.size&&!w.groups.size)throw Error('Pick at least one computer or group.');if(!opsAvailable().includes(w.operation))throw Error('Pick an operation these packages support.');}
     async function preview(status){try{check();status.textContent='Checking…';const r=await api('/api/deploy/preview','POST',request(pkgs[0]));const skipped=r.skipped||[];status.textContent=`${r.targets} computer(s) would run it.`+(skipped.length?` ${skipped.length} skipped: `+skipped.slice(0,3).map(s=>((state.agents.find(a=>a.agent_id===s.agent_id)||{}).hostname||s.agent_id)+' ('+s.reason+')').join('; '):'');status.className='dw-status';}catch(e){status.textContent=e.message;status.className='dw-status is-error';}}
+    // A second click while the first is on its way would start everything
+    // twice, so the button waits. What a press did send is remembered: when
+    // one package of several fails, pressing again sends only the rest.
+    const sent=new Map();
     async function submit(status){
-      try{check();status.className='dw-status';status.textContent=w.when==='now'?'Starting…':'Saving…';const done=[];
+      if(w.sending)return;
+      w.sending=true;let finished=false;const go=()=>dlg.querySelector('.dw-acts .primary');go().disabled=true;const done=[];
+      try{check();status.className='dw-status';status.textContent=w.when==='now'?'Starting…':'Saving…';
         for(const p of pkgs){const req=request(p);
-          if(w.when==='now'){const r=await api('/api/deploy/run','POST',req);done.push({p,run:r.run_id,n:r.targets,parked:parkedNote(r)});}
+          if(w.when==='now'){const key=JSON.stringify(req);if(!sent.has(key)){const r=await api('/api/deploy/run','POST',req);sent.set(key,{p,run:r.run_id,n:r.targets,parked:parkedNote(r)});}done.push(sent.get(key));}
           else{const sched={name:pkgs.length>1?`${w.name} · ${p.name}`:w.name,package_id:p.id,revision_id:req.revision_id,follow_latest:false,operation:req.operation,parameters:req.parameters,agent_ids:req.agent_ids,group_ids:req.group_ids,allow_reboot:req.allow_reboot,force_remove:req.force_remove,expire_seconds:req.expire_seconds,override_windows:req.override_windows,plan_id:req.plan_id,notify_message_id:req.notify_message_id,notify_on_finish:req.notify_on_finish,wake_minutes:w.wake_minutes,enabled:true,kind:w.when};
             if(w.when==='once'){if(!w.run_at)throw Error('Pick a date and time.');sched.run_at=new Date(w.run_at).toISOString();sched.time_of_day='00:00';}
             else{sched.time_of_day=w.time||'03:00';sched.timezone=localZone;if(w.when==='weekly')sched.weekday=w.weekday;}
-            const r=await api('/api/schedules','POST',sched);done.push({p,schedule:r});}}
-        status.replaceChildren();
-        for(const d of done){if(d.parked)status.append(node('div',`${d.p.name}: ${d.parked}`));else if(d.run){const a=node('a',`${d.p.name}: started on ${d.n} computer(s) — watch it →`);a.href=`/software?run=${encodeURIComponent(d.run)}#deployments`;a.onclick=e=>{if(e.metaKey||e.ctrlKey||e.button!==0)return;e.preventDefault();close();location.hash='deployments';if(typeof softwareDeployments!=='undefined'){softwareDeployments.reload();softwareDeployments.open(d.run);}};status.append(a,node('br'));}
-          else{const a=node('a',`${d.schedule.name}: next run ${d.schedule.next_run_at?fmtTime(d.schedule.next_run_at):'—'} →`);a.href='/software#schedules';status.append(a,node('br'));}}
-        status.className='dw-status is-ok';dlg.querySelector('.dw-acts .primary').disabled=true;
-      }catch(e){status.textContent=e.message;status.className='dw-status is-error';}
+            const key=JSON.stringify(sched);if(!sent.has(key))sent.set(key,{p,schedule:await api('/api/schedules','POST',sched)});done.push(sent.get(key));}}
+        showDone(status,done);status.className='dw-status is-ok';finished=true;
+      }catch(e){
+        showDone(status,done);const left=pkgs.filter(p=>!done.some(d=>d.p===p));
+        status.append(node('div',done.length?`${left[0].name}: ${e.message.trim()}. Not sent: ${left.map(p=>p.name).join(', ')}. Pressing again sends only what is left.`:e.message));status.className='dw-status is-error';
+      }finally{w.sending=false;const b=go();if(b)b.disabled=finished;}
+    }
+    function showDone(status,done){
+      status.replaceChildren();
+      for(const d of done){if(d.parked)status.append(node('div',`${d.p.name}: ${d.parked}`));else if(d.run){const a=node('a',`${d.p.name}: started on ${d.n} computer(s) — watch it →`);a.href=`/software?run=${encodeURIComponent(d.run)}#deployments`;a.onclick=e=>{if(e.metaKey||e.ctrlKey||e.button!==0)return;e.preventDefault();close();location.hash='deployments';if(typeof softwareDeployments!=='undefined'){softwareDeployments.reload();softwareDeployments.open(d.run);}};status.append(a,node('br'));}
+        else{const a=node('a',`${d.schedule.name}: next run ${d.schedule.next_run_at?fmtTime(d.schedule.next_run_at):'—'} →`);a.href='/software#schedules';status.append(a,node('br'));}}
     }
     draw();document.body.append(overlay);dlg.querySelector('.dw-search')?.focus();
   }
