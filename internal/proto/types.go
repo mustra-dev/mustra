@@ -583,6 +583,10 @@ type IntegrityFile struct {
 // list from an agent before 1.33.0 that holds as many may be cut short.
 const IntegrityLimit = 3000
 
+// IntegrityHashLimit is the size up to which an agent hashes a watched file.
+// A larger one is reported without a hash.
+const IntegrityHashLimit = 32 << 20
+
 // IntegrityCut says which part of the watched set an integrity list covers.
 // A file that is outside it and not in the list is not one that is gone.
 type IntegrityCut struct {

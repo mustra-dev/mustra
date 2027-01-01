@@ -257,7 +257,7 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 		if watch.changed && old.SymlinkTarget != "" && f.SymlinkTarget != "" && isLinkMode(old.Mode) != isLinkMode(f.Mode) {
 			// Links are followed now, or no longer: the link itself and what
 			// it leads to have nothing to compare but where it points.
-			old.Hash, old.Size, old.Mode, old.Owner, old.Group = f.Hash, f.Size, f.Mode, f.Owner, f.Group
+			old.Hash, old.Size, old.Mode, old.Owner, old.Group, old.Modified = f.Hash, f.Size, f.Mode, f.Owner, f.Group, f.Modified
 		}
 		// Each on its own: a replaced file that also became setuid is two
 		// changes, and the second is the one to see.
@@ -270,6 +270,10 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 			// Files too large to hash still report size, which catches the
 			// common case rather than reporting nothing at all.
 			add(f.Path, "modified", "size", itoa(old.Size), itoa(f.Size))
+		case old.Hash == "" && f.Hash == "" && f.Size > proto.IntegrityHashLimit && old.Modified != "" && f.Modified != "" && old.Modified != f.Modified:
+			// Too large to hash and as long as before: the time it was last
+			// written is all there is to tell that it was.
+			add(f.Path, "modified", "modification time", old.Modified, f.Modified)
 		}
 		if old.Mode != f.Mode {
 			add(f.Path, "modified", "permissions", old.Mode, f.Mode)
