@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // The MCP endpoint: lets an AI agent ask mustra about its fleet, over
@@ -225,6 +227,19 @@ func (s *Server) mcpListContainers(ctx context.Context, raw json.RawMessage) (an
 	if err != nil {
 		s.logger.Error("mcp list_containers failed", "error", err)
 		return nil, &mcpError{Code: mcpInternalError, Message: "could not read containers"}
+	}
+	if list.Reporting == 0 && (args.AgentID != "" || args.Hostname != "") {
+		// "No containers" for an endpoint that does not exist is a wrong answer.
+		agents, err := s.store.ListAgents(ctx, s.staleAfter())
+		if err != nil {
+			s.logger.Error("mcp list_containers failed", "error", err)
+			return nil, &mcpError{Code: mcpInternalError, Message: "could not read endpoints"}
+		}
+		if !slices.ContainsFunc(agents, func(a store.AgentRecord) bool {
+			return (args.AgentID == "" || a.AgentID == args.AgentID) && (args.Hostname == "" || strings.EqualFold(a.Hostname, args.Hostname))
+		}) {
+			return mcpToolError("no endpoint matches; list_endpoints shows them"), nil
+		}
 	}
 	out := mcpContainers{containersResponse: list, Total: len(list.Containers)}
 	if out.Total > args.Limit {

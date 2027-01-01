@@ -611,7 +611,19 @@ func (s *Server) mcpListEnforceDrift(ctx context.Context, raw json.RawMessage) (
 	}
 	q := url.Values{}
 	if args.Policy != "" {
-		q.Set("policy", args.Policy)
+		// No results for a policy that does not exist would read as no drift.
+		var policies listEnforcePoliciesResponse
+		if e := s.mcpGet(ctx, "/api/enforce/policies", nil, &policies); e != nil {
+			return s.mcpRouteFailure("list_enforce_drift", e)
+		}
+		p, several := mcpNamed(policies.Policies, args.Policy, func(p enforceOverview) (string, string) { return p.ID, p.Name })
+		if several != "" {
+			return mcpToolError("several Enforce policies are called " + several), nil
+		}
+		if p == nil {
+			return mcpToolError("no Enforce policy called " + args.Policy + "; leave policy out to see the results of all of them"), nil
+		}
+		q.Set("policy", p.ID)
 	}
 	var list listEnforceResultsResponse
 	if e := s.mcpGet(ctx, "/api/enforce/results", q, &list); e != nil {
@@ -670,7 +682,7 @@ func (s *Server) mcpListDeployments(ctx context.Context, raw json.RawMessage) (a
 	// them would conclude that an older one never ran.
 	out := mcpDeploymentList{Deployments: []deploymentSummary{}, Truncated: list.Total > len(list.Deployments)}
 	for _, d := range src {
-		if args.Status != "" && d.Status != args.Status || args.Category != "" && d.Category != args.Category {
+		if args.Status != "" && !sameStatus(d.Status, args.Status) || args.Category != "" && d.Category != args.Category {
 			continue
 		}
 		out.Total++
@@ -717,7 +729,7 @@ func (s *Server) mcpGetDeployment(ctx context.Context, raw json.RawMessage) (any
 		return cmp.Compare(deviceUrgency(a.Status), deviceUrgency(b.Status))
 	})
 	for _, dev := range devices {
-		if args.Status != "" && dev.Status != args.Status {
+		if args.Status != "" && !sameStatus(dev.Status, args.Status) {
 			continue
 		}
 		out.Total++
@@ -731,11 +743,19 @@ func (s *Server) mcpGetDeployment(ctx context.Context, raw json.RawMessage) (any
 	return mcpToolResult(out)
 }
 
+// sameStatus compares a status with the one a caller asks for. A run is "no
+// response" and "timed out", its endpoints "no_response" and "timed_out", and
+// a model uses the spelling it saw for either.
+func sameStatus(have, asked string) bool {
+	words := func(s string) string { return strings.ReplaceAll(strings.TrimSpace(s), "_", " ") }
+	return strings.EqualFold(words(have), words(asked))
+}
+
 func deviceUrgency(status string) int {
 	switch status {
 	case "failed", "interrupted", "degraded":
 		return 0
-	case "timed_out", "timeout", "expired", "no response", "stalled":
+	case "timed_out", "timeout", "expired", "no_response", "stalled":
 		return 1
 	case "succeeded", "skipped", "unsupported", "cancelled":
 		return 3
@@ -1049,7 +1069,7 @@ var mcpFleetTools = []mcpTool{
 	mcpReadTool("list_enforce_drift", "Enforce drift",
 		"Settings Enforce holds in place that have drifted or are failing to remediate, per endpoint, with how many times in a row remediation failed. Compliant results are counted and left out unless include_compliant is set."+mcpDataNote,
 		withProps(mcpEndpointProps, map[string]any{
-			"policy":            map[string]any{"type": "string", "description": "only this Enforce policy, by ID"},
+			"policy":            map[string]any{"type": "string", "description": "only this Enforce policy, by ID or name"},
 			"include_compliant": map[string]any{"type": "boolean", "description": "list compliant results too"},
 			"limit":             mcpLimitProp("results"),
 		}), nil, (*Server).mcpListEnforceDrift),

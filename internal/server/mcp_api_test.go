@@ -296,7 +296,7 @@ func TestMCPListContainers(t *testing.T) {
 	if len(limited.Containers) != 1 || !limited.Truncated || limited.Total != 4 || limited.Counts[proto.ContainerUpToDate] != 1 {
 		t.Errorf("limited: %+v", limited)
 	}
-	if none := call(`{"hostname":"no-such-host"}`); none.Containers == nil || none.Total != 0 {
+	if none := call(`{"agent_id":"` + agentID + `","update":"check_failed"}`); none.Containers == nil || none.Total != 0 {
 		t.Errorf("none: %+v", none)
 	}
 

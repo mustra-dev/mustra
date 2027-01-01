@@ -366,3 +366,29 @@ func TestNumericAttributeMatchesTextOperators(t *testing.T) {
 		}
 	}
 }
+
+// Unlike an attribute nobody set, membership is always known: an endpoint in
+// no group at all is not in this one.
+func TestNotInAGroupHoldsForAnEndpointInNone(t *testing.T) {
+	none, web, db := Device{}, Device{Groups: []string{"Web", "All"}}, Device{Groups: []string{"DB"}}
+	for _, c := range []struct {
+		op, value string
+		want      [3]bool // none, web, db
+	}{
+		{OpNotEquals, "Web", [3]bool{true, false, true}},
+		{OpNotContain, "We", [3]bool{true, false, true}},
+		{OpNotIn, "Web, DB", [3]bool{true, false, false}},
+		{OpEquals, "Web", [3]bool{false, true, false}},
+		{OpExists, "", [3]bool{false, true, true}},
+		{OpNotExists, "", [3]bool{true, false, false}},
+	} {
+		for i, d := range []Device{none, web, db} {
+			if got := Matches(d, []Rule{{Field: GroupsField, Op: c.op, Value: c.value}}, true); got != c.want[i] {
+				t.Errorf("%s %q on %v: %v", c.op, c.value, d.Groups, got)
+			}
+		}
+	}
+	if Matches(none, []Rule{{Field: "attr.owner", Op: OpNotEquals, Value: "x"}}, true) {
+		t.Error("an attribute nobody set is unknown, not different")
+	}
+}

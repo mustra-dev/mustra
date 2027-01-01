@@ -55,11 +55,16 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
-	var req userResource
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var body struct {
+		userResource
+		Active *bool `json:"active"` // nil when the create does not say
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+	req := body.userResource
+	req.Active = body.Active != nil && *body.Active
 	if req.UserName == "" {
 		writeError(w, http.StatusBadRequest, "userName is required")
 		return
@@ -79,6 +84,17 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		// name stays invisible: returning it gave the IdP its id, and with
 		// it the ability to PATCH or DELETE it.
 		if existing.Source == "scim" && !existing.IsAdmin {
+			if existing.Active && body.Active != nil && !*body.Active {
+				// Success would tell the provider that the account is now
+				// inactive. A create changes no account in use, so it is the
+				// duplicate RFC 7644 (3.3) has a 409 for, and the provider
+				// deactivates the one it then finds.
+				writeJSON(w, http.StatusConflict, scimError{
+					Schemas: []string{schemaError}, Status: httpStatusText(http.StatusConflict), ScimType: "uniqueness",
+					Detail: "userName belongs to an active account; to deactivate it, change that account with PATCH or PUT",
+				})
+				return
+			}
 			if !existing.Active && req.Active {
 				if !s.signOut(w, r, existing.ID) { // left by a server before 1.42.0
 					return
