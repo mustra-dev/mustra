@@ -577,7 +577,11 @@ func (s *Server) deliverSurvey(ctx context.Context, sv store.Survey, targets []s
 				err = errors.New(cmp.Or(res.Error, "malformed response"))
 			}
 			if err != nil {
-				_ = s.store.FinishAgentAction(ctx, agentID, actionID, "failed", err.Error())
+				status := "failed"
+				if errors.As(err, new(noReply)) {
+					status = unansweredStatus(err)
+				}
+				_ = s.store.FinishAgentAction(ctx, agentID, actionID, status, err.Error())
 				return
 			}
 			// Only now is this endpoint part of the denominator. Recording
