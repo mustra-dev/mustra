@@ -98,7 +98,9 @@ type Agent struct {
 	// once at start, from a file only an administrator on the endpoint can
 	// change.
 	noRemoteCode bool
-	logs         *logFollow
+	// unsupported holds the sensors already logged as not supported here.
+	unsupported sync.Map
+	logs        *logFollow
 
 	// wake relays Wake-on-LAN for the server (wake.go); its rate window
 	// lives as long as the agent.

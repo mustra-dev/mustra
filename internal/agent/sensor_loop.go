@@ -173,6 +173,13 @@ func (a *Agent) collectAndPublishSensor(ctx context.Context, kind proto.SensorKi
 	data, err := collect(cctx)
 	timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded)
 	cancel()
+	if errors.Is(err, errSensorUnsupported) {
+		// Said once: it will be the same every time.
+		if _, said := a.unsupported.LoadOrStore(kind, true); !said {
+			a.logger.Info("sensor skipped", "sensor", kind, "reason", err)
+		}
+		return
+	}
 	if err != nil {
 		// Say so explicitly when the budget ran out: a killed child
 		// process only reports a generic non-zero exit, which reads as an

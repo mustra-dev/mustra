@@ -66,8 +66,11 @@ func startAgentService(dataDir string) error {
 	return fmt.Errorf("no service manager to restart the agent on %s", runtime.GOOS)
 }
 
+// systemdRunDir exists where systemd started the system (sd_booted).
+var systemdRunDir = "/run/systemd/system"
+
 func hasSystemd() bool {
-	_, err := os.Stat("/run/systemd/system")
+	_, err := os.Stat(systemdRunDir)
 	return err == nil
 }
 
