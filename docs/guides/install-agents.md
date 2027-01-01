@@ -29,6 +29,8 @@ Put the mustra agent on Windows, macOS and Linux endpoints, one at a time or man
 
 5. The endpoint appears under **Client Status** within a minute. The token's **Uses** count goes up by one.
 
+If an install on Windows fails after it started setting up the agent, remove what is there under **Settings → Apps → Installed apps**, or run the command again.
+
 Running an install command on an endpoint that already has the agent updates it and keeps its identity, along with flags you added to its service yourself, such as `--sbom-exclude`.
 
 Anyone holding the command can enroll machines until the token is used up or expires. Choose **Revoke** next to a token you no longer need.

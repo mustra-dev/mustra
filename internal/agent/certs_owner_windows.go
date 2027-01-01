@@ -86,5 +86,12 @@ func accessLike(f *os.File, like fs.FileInfo) error {
 	return nil
 }
 
+// closeToOthers gives a new file that is for its owner only to SYSTEM and the
+// administrators. Windows takes nothing from the mode, and the file would get
+// its folder's access list, which can let all users read.
+func closeToOthers(f *os.File) error {
+	return accessLike(f, fileWithAccess{sddl: secretFileSDDL})
+}
+
 // behindLink follows no link on Windows, where who made one is not checked.
 func behindLink(path string) string { return path }

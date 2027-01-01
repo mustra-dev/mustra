@@ -17,7 +17,7 @@ func TestLegacyUpdateCommandKeepsTheEndpointsSite(t *testing.T) {
 	}{
 		{"linux", "lab", `curl -fsSL 'https://console.example/install.sh?site=lab' | bash`},
 		{"darwin", "homelab", `curl -fsSL 'https://console.example/install.sh?site=homelab' | bash`},
-		{"windows", "branch_2", `irm 'https://console.example/install.ps1?site=branch_2' -UseBasicParsing -OutFile $env:TEMP\mustra-install.ps1; & $env:TEMP\mustra-install.ps1`},
+		{"windows", "branch_2", psOfferTLS12 + ` irm 'https://console.example/install.ps1?site=branch_2' -UseBasicParsing -OutFile $env:TEMP\mustra-install.ps1; & $env:TEMP\mustra-install.ps1`},
 		// A site the installer would refuse is left out instead of failing the update.
 		{"linux", "a b';id", `curl -fsSL 'https://console.example/install.sh' | bash`},
 		{"linux", "", `curl -fsSL 'https://console.example/install.sh' | bash`},

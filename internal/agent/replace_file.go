@@ -190,6 +190,8 @@ func fillFile(f *os.File, data []byte, mode fs.FileMode, like fs.FileInfo) error
 	var err error
 	if like != nil {
 		err = accessLike(f, like)
+	} else if mode&0o077 == 0 {
+		err = closeToOthers(f)
 	}
 	if err == nil {
 		_, err = f.Write(data)

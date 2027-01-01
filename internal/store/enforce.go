@@ -228,10 +228,13 @@ func (s *Store) RecordEnforceResult(ctx context.Context, r EnforceResult, ran js
 	// 'failing' means nothing was tried any more — counting either would
 	// report "seven failures" for three attempts and four passes spent
 	// deliberately not touching the machine.
-	tasks := r.Tasks
-	if tasks == nil {
-		tasks = []proto.EnforceTask{}
+	tasks := make([]proto.EnforceTask, 0, len(r.Tasks))
+	for _, t := range r.Tasks {
+		makeStorable(&t.Name, &t.Action, &t.State)
+		tasks = append(tasks, t)
 	}
+	// A failure that is refused is not counted, and its fix runs for ever.
+	makeStorable(&r.Name, &r.Severity, &r.State, &r.Detail, &r.Output)
 	row := s.pool.QueryRow(ctx, `
 INSERT INTO enforce_results (agent_id, policy_id, setting_id, name, severity, state, detail, output,
                              consecutive_failures, remediation_count, checked_at, last_remediated_at, tasks)

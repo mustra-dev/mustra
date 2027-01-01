@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 	"sync"
@@ -539,12 +540,24 @@ func (s *Server) changedWatchRoots(ctx context.Context, agentID string, madeWith
 	return out, nil
 }
 
-// underAnyRoot says whether a path sits under one of the roots.
-func underAnyRoot(path string, roots []string) bool {
-	lp := strings.ToLower(path)
+// watchedName is a path the way agents report it, whatever way a watchlist
+// spells it: C:/inetpub and /srv//www name the same folders as C:\inetpub and
+// /srv/www.
+func watchedName(p string) string {
+	if !strings.HasPrefix(p, "/") {
+		p = strings.ReplaceAll(p, `\`, "/")
+	}
+	return strings.ToLower(strings.TrimRight(path.Clean(p), "/"))
+}
+
+// underAnyRoot says whether a file sits under one of the roots.
+func underAnyRoot(file string, roots []string) bool {
+	if len(roots) == 0 {
+		return false
+	}
+	name := watchedName(file)
 	for _, r := range roots {
-		lr := strings.ToLower(strings.TrimRight(r, `/\`))
-		if lp == lr || strings.HasPrefix(lp, lr+"/") || strings.HasPrefix(lp, lr+`\`) {
+		if root := watchedName(r); name == root || strings.HasPrefix(name, root+"/") {
 			return true
 		}
 	}
