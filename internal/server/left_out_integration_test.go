@@ -360,7 +360,7 @@ func TestUpdatesKeepWhatTheBodyLeavesOut(t *testing.T) {
 		{route: "PUT /api/sensors/custom/{id}", add: func() string { return f.customSensor(n("sensor")) }},
 		{route: "PUT /api/evidence/settings", field: "quota_gb", value: "61", put: `{"retention_days":45,"quota_gb":60,"max_item_mb":700}`},
 		{route: "PUT /api/telemetry", field: "scrape", value: `{"enabled":true}`,
-			put: `{"metrics":{"enabled":true,"interval_seconds":45,"group_ids":["` + f.group + `"]},"remote_write":{"url":"http://127.0.0.1:1/w","username":"u"},"scrape":{"enabled":false},"labels":{"job":"j","extra":{"a":"b"}}}`},
+			put: `{"metrics":{"enabled":true,"interval_seconds":45,"group_ids":["` + f.group + `"]},"remote_write":{"url":"http://127.0.0.1:1/w","username":"u","clear_secret":true},"scrape":{"enabled":false},"labels":{"job":"j","extra":{"a":"b"}}}`},
 		{route: "PUT /api/deploy/settings", field: "cache_mb", value: "77",
 			put: `{"cache_mb":55,"endpoint_logs":{"retention_days":9,"archive_mb":90,"rotate_mb":9,"compress_files":3},"server_logs":{"retention_days":8,"archive_mb":80,"rotate_mb":8,"compress_files":2}}`},
 		{route: "PUT /api/backups/settings", field: "hour_utc", value: "5", put: `{"enabled":true,"hour_utc":4,"keep":21,"include_package_files":true,"include_evidence":true}`},

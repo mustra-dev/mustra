@@ -952,6 +952,11 @@ func (s *Server) handleUpsertExport(w http.ResponseWriter, r *http.Request) {
 		}
 		redirected = body.Destination != existing.Destination || body.Target != existing.Target
 		if in.Headers == nil {
+			if (existing.HeadersSealed != "" || len(existing.Headers) > 0) && body.Destination == "webhook" &&
+				(existing.Destination != "webhook" || !sameServer(existing.Target, body.Target)) {
+				http.Error(w, "enter the headers again to send them to a different server, or send {} to remove them", http.StatusBadRequest)
+				return
+			}
 			// Headers omitted: keep what is stored. A row written before
 			// headers were sealed is sealed on its way back.
 			body.HeadersSealed = existing.HeadersSealed

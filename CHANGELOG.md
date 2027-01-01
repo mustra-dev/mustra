@@ -4,9 +4,9 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
-## 1.51.0 — Unreleased
+## 1.51.0 — 2026-12-31
 
-Server 1.51.0 and agents 1.41.0. Update the server first; older agents keep working.
+Server 1.51.0 and agents 1.41.0. Update the server first; older agents keep working. No new tables or columns.
 
 What behaves differently afterwards:
 - **Sign-ins and failed sign-ins are in the audit log,** and go to syslog and integrations with it. After 20 failures in
@@ -46,9 +46,9 @@ These need agent 1.41.0:
 - **Packages locked on FreeBSD are left alone, and a busy `pkg` or `rpm` is waited for.**
 - Shortened text no longer ends in half a character.
 
-## 1.50.0 — Unreleased
+## 1.50.0 — 2026-12-31
 
-Server 1.50.0 and agents 1.40.0. Update the server first; older agents keep working.
+Server 1.50.0 and agents 1.40.0. Update the server first; older agents keep working. No new tables or columns.
 
 What behaves differently afterwards:
 - **Discover can show devices it did not show before,** and raise alerts for them. It took a device for an endpoint when
@@ -58,6 +58,11 @@ What behaves differently afterwards:
 - **Only work that can change files marks a file change as expected.** Notices, surveys, evidence, quarantine, stopped
   processes and jobs that still wait no longer do.
 - Deleting an Ansible Vault password that an Enforce policy uses is refused, with the names of the policies.
+
+### Security
+- **A local user can no longer hang or exhaust the agent through a file it reads** for a compliance check, Enforce or
+  integrity monitoring, such as a pipe or an endless or huge file. A file over 32 MB, or a link the agent refuses, is
+  unknown to these checks. Needs agent 1.40.0, so update the agents.
 
 ### Fixed
 - **Notices, surveys, certificates, app credentials, temporary accounts, wake requests and settings reach an agent that is
@@ -72,6 +77,7 @@ What behaves differently afterwards:
   Acknowledging an indicator finding that does not exist answers 404.
 - **Turning "follow links" on or off no longer reports links as changed.**
 - **A failed upload of a provisioning boot file leaves no file.**
+- **An import whose source went silent says so** every time, instead of "context canceled" now and then.
 
 These need agent 1.40.0:
 - **An SBOM scan cut short by a restart runs again.**
@@ -93,6 +99,23 @@ What behaves differently afterwards:
 - **A file, folder or registry key the agent may not read is unknown to compliance checks and Enforce,** not absent, so
   a score can change. Needs agent 1.39.0.
 - The first start removes references to Reveal rules, YARA rules, notifications and packages that no longer exist.
+
+### Security
+- **A user can no longer become root through a deployment that runs as the logged-in user.** The agent gives that user
+  the deployment's folder, and a file placed there could make it hand over a file of root's as well. Mainly macOS and
+  FreeBSD; Linux refuses the simplest way by default. Needs agent 1.39.0, so update the agents.
+- **The database password is no longer on the command line of `pg_dump` and `psql`.** While a backup or restore ran, every
+  account on the server's host could read it. If other people have accounts there, or command lines are recorded, change
+  the password after the update.
+- **On macOS, the agent uses its download cache only when the folder is its own.** Any account could prepare it, and so
+  choose where the agent deleted and wrote files. Needs agent 1.39.0.
+- **A stored secret stays with the server it was saved for.** Changing the address of remote_write, Fleet, a Splunk, Loki
+  or ServiceNow integration, a Connect export with headers or a credential provider to another host asks for the secret
+  again, also through the API. So does an identity provider when its issuer changes.
+- **The audit log records only the host of a webhook or remote_write address.** The rest is often a credential, and
+  earlier entries still have it: if people may read the log who should not know it, replace those addresses.
+- **A sudo command with control characters is in the sign-in record, and a link into `/proc` no longer stops integrity
+  monitoring.** Linux; needs agent 1.39.0.
 
 ### Changed
 - **Many more changes are in the audit log:** deleted packages, credentials, schedules, policies, plans, templates and

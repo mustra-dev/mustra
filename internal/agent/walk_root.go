@@ -4,7 +4,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // throughLink is the root to give filepath.WalkDir for a folder somebody named.
@@ -37,10 +36,8 @@ func watchedFolder(root string) (string, bool) {
 	if err != nil {
 		return root, false
 	}
-	for _, sys := range []string{"/proc", "/sys", "/dev"} {
-		if resolved == sys || strings.HasPrefix(resolved, sys+"/") {
-			return root, false
-		}
+	if inSystemFS(resolved) {
+		return root, false
 	}
 	return to, true
 }
