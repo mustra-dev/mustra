@@ -925,12 +925,20 @@ func (s *Server) recordNetSurveyReport(ctx context.Context, snap proto.SensorSna
 	if run.Status != "dispatched" && run.Status != "running" && run.Status != "timed_out" && run.Status != "no_response" && !unreported {
 		return nil // a redelivery of a report already recorded
 	}
+	partial := joinPartialDevices(&rep)
 	status, detail, keep, dropped := surveyReportOutcome(*run, rep)
+	if (rep.TimedOut || rep.Cancelled) && len(keep) > 0 {
+		stored, err := s.store.ListNetworkSurveyDevices(ctx)
+		if err != nil {
+			return err
+		}
+		keepKnownDetails(keep, partial, stored)
+	}
 	if dropped > 0 {
 		s.logger.Warn("network survey report carried answers outside its subnets", "agent_id", snap.AgentID, "run", run.ID, "dropped", dropped)
 	}
 	summary, _ := json.Marshal(map[string]any{"refused": rep.Refused, "unsupported": rep.Unsupported, "errors": rep.Errors,
-		"truncated": rep.Truncated, "error": rep.Error, "discarded": dropped})
+		"truncated": rep.Truncated, "error": rep.Error, "discarded": dropped, "reached": rep.Reached})
 	run.Status, run.Detail, run.HostsPlanned, run.Probes, run.DevicesFound, run.Summary = status, detail, rep.HostsPlanned, rep.Probes, len(keep), summary
 	seen := snap.Timestamp
 	if seen.IsZero() || seen.After(time.Now().Add(5*time.Minute)) {

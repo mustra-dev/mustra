@@ -71,6 +71,8 @@ func inEnglish(cmd *exec.Cmd) *exec.Cmd {
 	return cmd
 }
 
+var errPatchesUnsupported = fmt.Errorf("pending updates are %w: no supported package manager found (tried apt-get, dnf, yum, zypper, apk, pacman)", errSensorUnsupported)
+
 // collectPatchesLinux tries apt (Debian/Ubuntu) first, then dnf/yum
 // (Fedora/RHEL/derivatives) — whichever package manager is actually
 // present, same pattern as collectAppsLinux.
@@ -109,7 +111,7 @@ func collectPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string) (
 	if pacmanPresent() {
 		return collectPatchesPacman(ctx)
 	}
-	return nil, fmt.Errorf("no supported package manager found (tried apt-get, dnf, yum, zypper, apk, pacman)")
+	return nil, errPatchesUnsupported
 }
 
 // writeSourcesTempFile writes a Scan Management patch list's repo lines

@@ -25,8 +25,9 @@ import (
 // rows, and retries are off: one packet per request, each through the
 // run's rate limiter.
 
+var snmpPort uint16 = 161 // tests use one they may open
+
 const (
-	snmpPort       = 161
 	snmpMaxIfRows  = 64
 	snmpMaxSupply  = 32
 	snmpMaxEntRows = 16
@@ -130,6 +131,8 @@ func snmpUSM(c proto.NetSurveyCred) (*gosnmp.UsmSecurityParameters, gosnmp.SnmpV
 
 // probeSNMP reads one host. A host that does not answer the system group
 // is not an SNMP device (or the credential is wrong): no error, no device.
+// When ctx ends while the tables are read, it returns both the context's
+// error and the device, without the tables that were cut short.
 func probeSNMP(ctx context.Context, lim *Limiter, cred proto.NetSurveyCred, addr netip.Addr, timeout time.Duration) (*proto.NetSurveyDevice, error) {
 	g, err := snmpClient(ctx, lim, cred, addr, timeout)
 	if err != nil {
@@ -181,6 +184,9 @@ func probeSNMP(ctx context.Context, lim *Limiter, cred proto.NetSurveyCred, addr
 			}
 		})
 	}
+	if ctx.Err() != nil {
+		return d, ctx.Err()
+	}
 	for _, idx := range order {
 		d.Interfaces = append(d.Interfaces, *ifs[idx])
 	}
@@ -207,6 +213,9 @@ func probeSNMP(ctx context.Context, lim *Limiter, cred proto.NetSurveyCred, addr
 				s.level = pduInt(p)
 			}
 		})
+		if ctx.Err() != nil {
+			return d, ctx.Err()
+		}
 		for _, idx := range sOrder {
 			s := supplies[idx]
 			d.Supplies = append(d.Supplies, proto.NetSurveySupply{Name: s.name, Percent: supplyPercent(s.level, s.max)})

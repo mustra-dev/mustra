@@ -325,7 +325,10 @@ func (s *Server) handleCloseShell(w http.ResponseWriter, r *http.Request) {
 
 // listShellSessionsResponse is what GET /api/shell/sessions answers.
 type listShellSessionsResponse struct {
+	// Sessions are at most 100: those still open, then the others, each
+	// newest first. Total counts every recorded one.
 	Sessions []store.ShellSession `json:"sessions"`
+	Total    int                  `json:"total"`
 }
 
 func (s *Server) handleListShellSessions(w http.ResponseWriter, r *http.Request) {
@@ -337,19 +340,28 @@ func (s *Server) handleListShellSessions(w http.ResponseWriter, r *http.Request)
 	if sessions == nil {
 		sessions = []store.ShellSession{}
 	}
-	writeJSONResponse(w, listShellSessionsResponse{Sessions: sessions})
+	total, err := s.store.CountShellSessions(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSONResponse(w, listShellSessionsResponse{Sessions: sessions, Total: total})
 }
 
 // shellAuditResponse is what GET /api/shell/audit answers.
 type shellAuditResponse struct {
+	// Commands are the newest 300; Total counts all of them, or all of the
+	// session asked for.
 	Commands []store.ShellCommand `json:"commands"`
+	Total    int                  `json:"total"`
 }
 
 // handleShellAudit serves the command log — the whole reason this feature
 // is defensible. Readable by anyone who can open a shell, deliberately: an
 // audit log only one person can read is not much of an audit log.
 func (s *Server) handleShellAudit(w http.ResponseWriter, r *http.Request) {
-	commands, err := s.store.ListShellCommands(r.Context(), r.URL.Query().Get("session_id"), 300)
+	session := r.URL.Query().Get("session_id")
+	commands, err := s.store.ListShellCommands(r.Context(), session, 300)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -357,5 +369,10 @@ func (s *Server) handleShellAudit(w http.ResponseWriter, r *http.Request) {
 	if commands == nil {
 		commands = []store.ShellCommand{}
 	}
-	writeJSONResponse(w, shellAuditResponse{Commands: commands})
+	total, err := s.store.CountShellCommands(r.Context(), session)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSONResponse(w, shellAuditResponse{Commands: commands, Total: total})
 }

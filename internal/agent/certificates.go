@@ -231,15 +231,20 @@ func isTrustStorePath(path string) bool {
 		strings.Contains(filepath.Base(clean), "ca-bundle.crt")
 }
 
-// isTrustBundle names the single files BSD, Alpine and SUSE keep the public
-// roots in. An administrator may put a server's certificate there as well, so only
-// the authorities in them belong to the trust store.
+// isTrustBundle names the single files BSD, Alpine, SUSE, Red Hat and Homebrew
+// keep the public roots in. An administrator may put a server's certificate
+// there as well, so only the authorities in them belong to the trust store.
 func isTrustBundle(path string) bool {
-	switch filepath.ToSlash(path) {
-	case "/etc/ssl/cert.pem", "/usr/local/etc/ssl/cert.pem", "/etc/ssl/ca-bundle.pem":
+	clean := filepath.ToSlash(path)
+	switch clean {
+	case "/etc/ssl/cert.pem", "/usr/local/etc/ssl/cert.pem", "/etc/ssl/ca-bundle.pem",
+		"/etc/pki/tls/cert.pem", "/opt/homebrew/etc/ca-certificates/cert.pem":
 		return true
 	}
-	return false
+	// Homebrew has one folder for each OpenSSL version.
+	version, ok := strings.CutPrefix(clean, "/opt/homebrew/etc/openssl@")
+	_, file, _ := strings.Cut(version, "/")
+	return ok && file == "cert.pem"
 }
 
 func contains(list []string, v string) bool {

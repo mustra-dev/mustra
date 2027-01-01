@@ -314,7 +314,7 @@ func scanAnomaly(row pgx.Row) (Anomaly, error) {
 	return x, err
 }
 
-// AnomaliesListed is the most ListAnomalies returns.
+// AnomaliesListed is the most ListAnomalies returns of a list to show.
 const AnomaliesListed = 5000
 
 // AnomalyFilter narrows ListAnomalies. State is "open" (the default),
@@ -322,6 +322,9 @@ const AnomaliesListed = 5000
 type AnomalyFilter struct {
 	State   string
 	AgentID string
+	// Whole returns every match, however many: for what works on them rather
+	// than shows them.
+	Whole bool
 }
 
 // ListAnomalies returns anomalies, the open ones first and each newest first:
@@ -334,12 +337,16 @@ func (s *Store) ListAnomalies(ctx context.Context, f AnomalyFilter) ([]Anomaly, 
 	case "all":
 		where = "true"
 	}
+	var limit *int // none
+	if !f.Whole {
+		limit = new(AnomaliesListed)
+	}
 	rows, err := s.pool.Query(ctx, `
 SELECT `+anomalyCols+`
 FROM anomalies n JOIN agents a ON a.agent_id = n.agent_id
 WHERE `+where+` AND ($1 = '' OR n.agent_id = $1)
 ORDER BY (n.ended_at IS NULL) DESC, n.started_at DESC
-LIMIT $2`, f.AgentID, AnomaliesListed)
+LIMIT $2`, f.AgentID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list anomalies: %w", err)
 	}

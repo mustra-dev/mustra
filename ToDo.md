@@ -7,6 +7,10 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 - [ ] Ship the Python runtime and the Windows tray through the signed Go update path; today only the agent binary updates that way and the others need the installer re-run.
 - [ ] Run inventory-and-patching mode on a real Home Assistant host. The add-on has been tested with a stand-in Supervisor only.
 
+## Recorded sessions
+
+- [ ] Reach sessions older than the newest 200 under Access → Sessions: the page says how many there are, but its search looks only through those listed.
+
 ## Evidence collection
 
 - [ ] Run memory and triage collection on real Windows and macOS endpoints; so far only Linux has been exercised live, and the Windows minidump path is cross-compiled only.
@@ -157,7 +161,6 @@ The first slice (#96) is macOS with user-approved enrollment, a per-device ident
 - [ ] Profinet DCP on Windows and macOS. It needs a raw Ethernet socket (Npcap, BPF); those endpoints report Profinet as unsupported.
 - [ ] Test against real hardware: no real PLC, BACnet controller, Profinet device or managed switch has been surveyed yet, only simulators (net-snmp, pymodbus, bacpypes3, cpppo, ippeveprinter); the Profinet frame parser is tested only against a frame built from the specification.
 - [ ] Allow surveys in inventory-and-patching mode if operators ask for it; the mode refuses them now, like every command not on its list.
-- [ ] A survey whose time budget ends: keep the device whose SNMP answer was being read (now dropped; half an answer must not look like a change of the device), and do not mark devices it never reached as new in the next run.
 
 ## OS provisioning
 

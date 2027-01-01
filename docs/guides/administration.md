@@ -45,7 +45,7 @@ Keep at least one local administrator with a strong password and two-step sign-i
 mustra deletes old records every hour, so the database does not grow without end. Set the limits under **Administration → Record Retention**, from 90 to 3650 days; an empty field keeps everything.
 
 - **Run history**, 400 days unless you change it: questions asked, deployment, patch and playbook runs with their results, Apple MDM commands, network survey runs, and approval and endpoint access requests that were decided or expired. Whatever is unfinished stays, however old it is, and so does what mustra still needs: the last command that installed each profile on a Mac, a Mac's unlock PIN, the survey run that later ones are compared with, and the request behind a triage fix or a recorded session.
-- **Recorded sessions** and their transcripts are never deleted: they are the evidence of what was done on an endpoint, and by whose agreement.
+- **Recorded sessions** and their transcripts are never deleted: they are the evidence of what was done on an endpoint, and by whose agreement. They stay when the endpoint is removed from the inventory.
 - **The audit log** is kept forever unless an administrator sets a limit. Check how long you have to keep it first. Once a limit is set, entries past it are deleted about once a day, and each clean-up is in the log as `audit.pruned` with how many entries went. To keep them elsewhere, forward the log or export it first: see [Audit log and server backups](audit-and-backup.md).
 
 A shorter limit takes effect within the hour. Only a [backup](audit-and-backup.md) brings deleted records back.

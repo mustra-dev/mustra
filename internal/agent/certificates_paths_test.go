@@ -18,14 +18,21 @@ func TestCertificateSearchOnFreeBSD(t *testing.T) {
 		t.Error("Linux searches FreeBSD's paths")
 	}
 	for path, want := range map[string]bool{
-		"/usr/local/etc/ssl/cert.pem":              true,
-		"/etc/ssl/cert.pem":                        true,
-		"/etc/ssl/ca-bundle.pem":                   true, // SUSE
-		"/etc/ssl/private/ca-bundle.pem":           false,
-		"/usr/local/etc/nginx/cert.pem":            false,
-		"/var/etc/cert.pem":                        false,
-		"/usr/local/etc/ssl/www.pem":               false,
-		"/usr/local/etc/letsencrypt/live/cert.pem": false,
+		"/usr/local/etc/ssl/cert.pem":                true,
+		"/etc/ssl/cert.pem":                          true,
+		"/etc/ssl/ca-bundle.pem":                     true, // SUSE
+		"/etc/ssl/private/ca-bundle.pem":             false,
+		"/etc/pki/tls/cert.pem":                      true, // Red Hat, Fedora, Amazon Linux
+		"/etc/pki/tls/private/cert.pem":              false,
+		"/opt/homebrew/etc/ca-certificates/cert.pem": true,
+		"/opt/homebrew/etc/openssl@3/cert.pem":       true,
+		"/opt/homebrew/etc/openssl@1.1/cert.pem":     true,
+		"/opt/homebrew/etc/openssl@3/certs/cert.pem": false,
+		"/opt/homebrew/etc/nginx/cert.pem":           false,
+		"/usr/local/etc/nginx/cert.pem":              false,
+		"/var/etc/cert.pem":                          false,
+		"/usr/local/etc/ssl/www.pem":                 false,
+		"/usr/local/etc/letsencrypt/live/cert.pem":   false,
 	} {
 		if got := isTrustBundle(path); got != want {
 			t.Errorf("isTrustBundle(%s) = %v", path, got)

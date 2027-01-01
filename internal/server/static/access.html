@@ -189,6 +189,7 @@
             <tbody id="tx-body"><tr><td class="empty" colspan="8">loading…</td></tr></tbody>
           </table>
         </div>
+        <p class="hint u-m-8-0-0" id="tx-more" role="status" hidden></p>
       </div>
       <div class="panel">
         <div class="panel-header"><h2>Remote desktop</h2><div class="u-d-flex u-gap-8 u-ai-center">
@@ -206,6 +207,7 @@
             <tbody id="rs-body"><tr><td class="empty" colspan="8">loading…</td></tr></tbody>
           </table>
         </div>
+        <p class="hint u-m-8-0-0" id="rs-more" role="status" hidden></p>
       </div>
     </div>
 
@@ -742,7 +744,9 @@ function editJumpPolicy(p) {
 async function loadTranscripts() {
   const r = await fetch("/api/sessions");
   if (!r.ok) { document.getElementById("tx-body").innerHTML = '<tr><td class="empty" colspan="8">needs sessions.audit or deploy.manage</td></tr>'; return; }
-  transcripts = (await r.json()).sessions || [];
+  const d = await r.json();
+  transcripts = d.sessions || [];
+  showMore("tx-more", transcripts.length, d.total || 0);
   renderTranscripts();
 }
 function renderTranscripts() {
@@ -750,7 +754,7 @@ function renderTranscripts() {
   const rows = transcripts.filter(t => !q || (t.hostname || "").toLowerCase().includes(q)
     || (t.opened_by || "").toLowerCase().includes(q) || (t.reason || "").toLowerCase().includes(q));
   const body = document.getElementById("tx-body");
-  if (!rows.length) { body.innerHTML = '<tr><td class="empty" colspan="8">no recorded sessions</td></tr>'; return; }
+  if (!rows.length) { body.innerHTML = `<tr><td class="empty" colspan="8">${transcripts.length ? "none of the sessions listed matches" : "no recorded sessions"}</td></tr>`; return; }
   body.innerHTML = rows.map(t => `<tr>
     <td title="${escapeHtml(t.opened_at)}">${escapeHtml(fmtAgo(t.opened_at))}</td>
     <td>${escapeHtml(t.opened_by)}</td><td>${escapeHtml(t.hostname || t.agent_id)}</td>
@@ -766,6 +770,7 @@ async function loadRemoteSessions() {
   const r = await fetch("/api/remote/sessions");
   if (!r.ok) { document.getElementById("rs-body").innerHTML = '<tr><td class="empty" colspan="8">needs sessions.audit or deploy.manage</td></tr>'; return; }
   remoteSessions = await r.json() || [];
+  showMore("rs-more", remoteSessions.length, Number(r.headers.get("X-Total-Count")) || 0);
   renderRemoteSessions();
 }
 function renderRemoteSessions() {
@@ -773,7 +778,7 @@ function renderRemoteSessions() {
   const rows = remoteSessions.filter(t => !q || (t.hostname || "").toLowerCase().includes(q)
     || (t.username || "").toLowerCase().includes(q) || (t.reason || "").toLowerCase().includes(q));
   const body = document.getElementById("rs-body");
-  if (!rows.length) { body.innerHTML = '<tr><td class="empty" colspan="8">no remote desktop sessions</td></tr>'; return; }
+  if (!rows.length) { body.innerHTML = `<tr><td class="empty" colspan="8">${remoteSessions.length ? "none of the sessions listed matches" : "no remote desktop sessions"}</td></tr>`; return; }
   const jit = t => {
     if (!t.jit_username) return "—";
     const name = `<code>${escapeHtml(t.jit_username)}</code> `;

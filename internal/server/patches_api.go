@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -299,7 +301,12 @@ func (s *Server) handleApplyPatches(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req applyPatchesRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	// No body is a plain apply. One that cannot be read may have asked for a
+	// restart warning or the like, and the job would run without it.
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
 	if !s.requireOverride(w, r, req.OverrideWindows) {
 		return
 	}

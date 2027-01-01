@@ -2417,7 +2417,10 @@ other, and is then kept past the 30 days after which an unanswered device is
 dropped. When a neighbour table later lists it, its label and ignore flag go
 with it. A new one raises the same alert, except on the first look at a
 network: until an earlier run of the survey has covered a device's subnet, the
-device is recorded as part of the baseline. More than five new devices in one
+device is recorded as part of the baseline. A run that was cut short covers
+only the addresses it reached (agent 1.48.0 and later; older agents do not say
+how far they came), and what it did not get to ask about a known device stays
+as it was. More than five new devices in one
 report are one alert. Discover shows vendor, model, firmware,
 serial, supplies, interfaces and which endpoint surveyed it, and classifies
 each device (printer, switch, router, firewall, access point, PLC, HMI,

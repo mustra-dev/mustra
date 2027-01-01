@@ -64,7 +64,7 @@ func (s *Server) anomalyPatterns(ctx context.Context, now time.Time) (map[string
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.store.ListAnomalies(ctx, store.AnomalyFilter{State: "open"})
+	rows, err := s.store.ListAnomalies(ctx, store.AnomalyFilter{State: "open", Whole: true})
 	if err != nil {
 		return nil, err
 	}

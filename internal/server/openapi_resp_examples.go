@@ -7045,7 +7045,8 @@ var respExamples = map[string]string{
 				"reason": "VPN client drops every few minutes",
 				"command_count": 2
 			}
-		]
+		],
+		"total": 2
 	}`,
 	// The session with every command it ran, newest first: the error log
 	// the shell body example asks for shows timeouts, and rpatel then
@@ -7201,9 +7202,10 @@ var respExamples = map[string]string{
 				"exit_code": 0,
 				"ran_at": "2026-10-20T09:15:37Z"
 			}
-		]
+		],
+		"total": 1
 	}`,
-	// Newest first: rpatel's session, still open under the Jump Gate
+	// Open ones first: rpatel's session, still open under the Jump Gate
 	// grant that allowed it, and one jdoe closed before the Jump Gate
 	// policy existed, so it has no reason, grant or end.
 	"GET /api/shell/sessions": `{
@@ -7230,7 +7232,8 @@ var respExamples = map[string]string{
 				"commands": 3,
 				"working_dir": "/etc/nginx"
 			}
-		]
+		],
+		"total": 2
 	}`,
 	"POST /api/shell/sessions": `{
 		"expires_at": "2026-10-20T09:42:40Z",

@@ -573,11 +573,8 @@ func (s *Server) triageFixesWithRuns(ctx context.Context, itemID string) ([]stor
 			}
 			continue
 		}
-		var ran struct {
-			RunID string `json:"run_id"`
-		}
-		if json.Unmarshal([]byte(req.Outcome), &ran) == nil && ran.RunID != "" {
-			if err := s.store.SetTriageFixRun(ctx, f.ID, ran.RunID); err == nil {
+		if run := answeredRunID(req.Outcome); run != "" {
+			if err := s.store.SetTriageFixRun(ctx, f.ID, run); err == nil {
 				changed = true
 			}
 		}
@@ -586,6 +583,31 @@ func (s *Server) triageFixesWithRuns(ctx context.Context, itemID string) ([]stor
 		return s.store.ListTriageFixes(ctx, itemID)
 	}
 	return fixes, nil
+}
+
+// answeredRunID is the run_id of a recorded answer. A long answer is kept cut
+// short and is no longer valid JSON, so it is read only as far as the field.
+func answeredRunID(answer string) string {
+	dec := json.NewDecoder(strings.NewReader(answer))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return ""
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return ""
+		}
+		if key == "run_id" {
+			var id string
+			_ = json.Unmarshal(value, &id)
+			return id
+		}
+	}
+	return ""
 }
 
 func (s *Server) handleTriageSimilarPreview(w http.ResponseWriter, r *http.Request) {

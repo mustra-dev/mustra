@@ -499,7 +499,9 @@ func (s *Server) handleDeleteJumpPolicy(w http.ResponseWriter, r *http.Request) 
 
 // listTranscriptsResponse is what GET /api/sessions answers.
 type listTranscriptsResponse struct {
+	// Sessions are the newest 200; Total counts every recorded one.
 	Sessions []store.SessionTranscript `json:"sessions"`
+	Total    int                       `json:"total"`
 }
 
 func (s *Server) handleListTranscripts(w http.ResponseWriter, r *http.Request) {
@@ -508,7 +510,12 @@ func (s *Server) handleListTranscripts(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, listTranscriptsResponse{Sessions: list})
+	total, err := s.store.CountShellSessions(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSONResponse(w, listTranscriptsResponse{Sessions: list, Total: total})
 }
 
 func (s *Server) handleGetTranscript(w http.ResponseWriter, r *http.Request) {

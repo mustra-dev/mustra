@@ -224,38 +224,124 @@ func surveyReportOutcome(run store.NetworkSurveyRun, rep proto.NetSurveyReport) 
 	return status, safeTruncate(strings.Join(notes, "; "), 2000), keep, dropped
 }
 
+// joinPartialDevices adds the devices a run was still reading when it was cut
+// short to the finished ones, and says which addresses they are. What such an
+// answer adds to a device that another protocol finished goes into that one.
+func joinPartialDevices(rep *proto.NetSurveyReport) map[string]bool {
+	at := map[string]int{}
+	for i, d := range rep.Devices {
+		if d.IP != "" {
+			at[d.IP] = i
+		}
+	}
+	partial := map[string]bool{}
+	for _, p := range rep.Partial {
+		if i, ok := at[p.IP]; ok {
+			rep.Devices[i] = fillSurveyDevice(rep.Devices[i], p)
+		} else if p.IP != "" {
+			at[p.IP] = len(rep.Devices)
+			rep.Devices = append(rep.Devices, p)
+			partial[p.IP] = true
+		}
+	}
+	return partial
+}
+
+// keepKnownDetails completes devices from a run that was cut short with what
+// is stored about them: what such a run did not report it may not have asked.
+// An answer that was itself cut short changes nothing that is known.
+func keepKnownDetails(devs []proto.NetSurveyDevice, partial map[string]bool, stored []store.NetworkSurveyDevice) {
+	byKey := make(map[string]store.NetworkSurveyDevice, len(stored))
+	for _, sd := range stored {
+		byKey[sd.Key] = sd
+	}
+	for i, d := range devs {
+		sd, ok := byKey[surveyDeviceKey(d)]
+		if !ok {
+			sd, ok = byKey["ip:"+d.IP]
+		}
+		var known proto.NetSurveyDevice
+		if !ok || json.Unmarshal(sd.Device, &known) != nil {
+			continue
+		}
+		if sd.MAC == "" && known.Name != "" && d.Name != "" && known.Name != d.Name {
+			continue // only the address is the same: this may be another device
+		}
+		if partial[d.IP] {
+			known.IP, known.MAC = d.IP, firstNonEmpty(d.MAC, known.MAC)
+			devs[i] = fillSurveyDevice(known, d)
+		} else {
+			devs[i] = fillSurveyDevice(d, known)
+		}
+	}
+}
+
+// fillSurveyDevice gives d the fields it lacks from other. Empty fields are
+// not in a device's JSON, so the fields need no list here.
+func fillSurveyDevice(d, other proto.NetSurveyDevice) proto.NetSurveyDevice {
+	fields := map[string]json.RawMessage{}
+	for _, v := range []proto.NetSurveyDevice{other, d} {
+		raw, err := json.Marshal(v)
+		if err != nil || json.Unmarshal(raw, &fields) != nil {
+			return d
+		}
+	}
+	raw, err := json.Marshal(fields)
+	var out proto.NetSurveyDevice
+	if err != nil || json.Unmarshal(raw, &out) != nil {
+		return d
+	}
+	out.Protocols = slices.Clone(d.Protocols)
+	for _, p := range other.Protocols {
+		if !slices.Contains(out.Protocols, p) {
+			out.Protocols = append(out.Protocols, p)
+		}
+	}
+	return out
+}
+
 // markSurveyBaseline marks the devices found on networks the survey had not
 // looked at before this run: they were there already, so the first look at a
 // network records them quietly. earlier are the survey's runs that had
 // finished looking when this one started. A subnet a run was refused does not count
 // as looked at. A device with no address answered on the endpoint's own link,
-// so only an earlier run from the same endpoint had looked there.
+// so only an earlier run from the same endpoint had looked there. A run that
+// was cut short looked at the addresses it reached, and not at layer 2.
 func markSurveyBaseline(devs []store.NetworkSurveyDevice, run store.NetworkSurveyRun, earlier []store.NetworkSurveyRun) {
-	var looked []netip.Prefix
+	type look struct {
+		subnet netip.Prefix
+		upTo   netip.Addr // not valid: all of it, and layer 2
+	}
+	var looked []look
 	sameEndpoint := false
 	for _, e := range earlier {
-		sameEndpoint = sameEndpoint || e.AgentID == run.AgentID
 		var sum struct {
 			Refused []proto.NetSurveyRefusal `json:"refused"`
+			Reached string                   `json:"reached"`
 		}
 		_ = json.Unmarshal(e.Summary, &sum)
+		upTo, _ := netip.ParseAddr(sum.Reached)
+		sameEndpoint = sameEndpoint || e.AgentID == run.AgentID && !upTo.IsValid()
 		refused := map[string]bool{}
 		for _, r := range sum.Refused {
 			refused[r.Subnet] = true
 		}
 		for _, raw := range e.Subnets {
 			if p, err := netip.ParsePrefix(raw); err == nil && !refused[raw] {
-				looked = append(looked, p.Masked())
+				looked = append(looked, look{p.Masked(), upTo})
 			}
 		}
 	}
 	for i := range devs {
 		known := sameEndpoint
 		if ip, err := netip.ParseAddr(devs[i].IP); err == nil {
-			known = false
-			for _, p := range looked {
-				known = known || p.Contains(ip.Unmap())
-			}
+			ip = ip.Unmap()
+			var d proto.NetSurveyDevice
+			_ = json.Unmarshal(devs[i].Device, &d)
+			layer2 := len(d.Protocols) == 1 && d.Protocols[0] == proto.NetSurveyProfinet
+			known = slices.ContainsFunc(looked, func(l look) bool {
+				return l.subnet.Contains(ip) && (!l.upTo.IsValid() || !layer2 && !l.upTo.Less(ip))
+			})
 		}
 		devs[i].Baseline = !known
 	}

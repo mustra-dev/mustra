@@ -85,16 +85,24 @@ type NetSurveyReport struct {
 	Finished string `json:"finished"`
 	// HostsPlanned is the addresses the run set out to probe after
 	// scoping; Probes the packets and connection attempts it made.
-	HostsPlanned int                     `json:"hosts_planned"`
-	Probes       int                     `json:"probes"`
-	Refused      []NetSurveyRefusal      `json:"refused,omitempty"`
-	Unsupported  []NetSurveyUnsupported  `json:"unsupported,omitempty"`
-	Truncated    bool                    `json:"truncated,omitempty"`
-	TimedOut     bool                    `json:"timed_out,omitempty"`
-	Cancelled    bool                    `json:"cancelled,omitempty"`
-	Error        string                  `json:"error,omitempty"`
-	Devices      []NetSurveyDevice       `json:"devices"`
-	Errors       []NetSurveyProtocolNote `json:"errors,omitempty"`
+	HostsPlanned int                    `json:"hosts_planned"`
+	Probes       int                    `json:"probes"`
+	Refused      []NetSurveyRefusal     `json:"refused,omitempty"`
+	Unsupported  []NetSurveyUnsupported `json:"unsupported,omitempty"`
+	Truncated    bool                   `json:"truncated,omitempty"`
+	TimedOut     bool                   `json:"timed_out,omitempty"`
+	Cancelled    bool                   `json:"cancelled,omitempty"`
+	Error        string                 `json:"error,omitempty"`
+	Devices      []NetSurveyDevice      `json:"devices"`
+	// Partial are devices that were still being read when the run was cut
+	// short. Apart from Devices because what is missing here says nothing
+	// about the device; a server that does not know the field drops them.
+	Partial []NetSurveyDevice `json:"partial,omitempty"`
+	// Reached is set when the run was cut short: every planned address up to
+	// it was asked, those after it perhaps not, and layer 2 not reliably.
+	// "0.0.0.0" is none. An older agent leaves it out.
+	Reached string                  `json:"reached,omitempty"`
+	Errors  []NetSurveyProtocolNote `json:"errors,omitempty"`
 }
 
 // NetSurveyRefusal is a subnet the endpoint would not survey, and why.

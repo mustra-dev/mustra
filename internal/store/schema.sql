@@ -2940,6 +2940,8 @@ ALTER TABLE remote_sessions ADD COLUMN IF NOT EXISTS jit_attempts INT NOT NULL D
 ALTER TABLE remote_sessions ADD COLUMN IF NOT EXISTS jit_error TEXT NOT NULL DEFAULT '';
 ALTER TABLE remote_sessions ADD COLUMN IF NOT EXISTS jit_next_try_at TIMESTAMPTZ;
 ALTER TABLE remote_sessions ADD COLUMN IF NOT EXISTS jit_removed_at TIMESTAMPTZ;
+-- Who opened it, so that it ends with their account; '' before 1.58.0.
+ALTER TABLE remote_sessions ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_remote_sessions_token ON remote_sessions (token_hash) WHERE ended_at IS NULL AND token_hash <> '';
 CREATE INDEX IF NOT EXISTS idx_remote_sessions_jit ON remote_sessions (jit_next_try_at) WHERE jit_state = 'active';
 CREATE INDEX IF NOT EXISTS idx_remote_sessions_opened ON remote_sessions (opened_at DESC);

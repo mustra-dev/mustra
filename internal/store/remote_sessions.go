@@ -21,6 +21,7 @@ type RemoteSession struct {
 	Provider  string     `json:"provider"`
 	GrantID   string     `json:"grant_id"`
 	Reason    string     `json:"reason,omitempty"`
+	UserID    string     `json:"-"` // who opened it; of an API token, who made that
 	GuacToken string     `json:"-"`
 	TokenHash string     `json:"-"`
 	OpenedAt  time.Time  `json:"opened_at"`
@@ -41,11 +42,11 @@ type RemoteSession struct {
 
 func (s *Store) CreateRemoteSession(ctx context.Context, r RemoteSession) error {
 	tag, err := s.pool.Exec(ctx, `INSERT INTO remote_sessions (id, agent_id, hostname, username, protocol, provider, grant_id, guac_token, expires_at,
-			token_hash, recording, reason, jit_username, jit_state, jit_next_try_at)
-		SELECT $1, a.agent_id, $3,$4,$5,$6,$7,$8,$9::timestamptz,$10,$11,$12,$13,$14, CASE WHEN $14 = 'active' THEN now() END
+			token_hash, recording, reason, jit_username, jit_state, jit_next_try_at, user_id)
+		SELECT $1, a.agent_id, $3,$4,$5,$6,$7,$8,$9::timestamptz,$10,$11,$12,$13,$14, CASE WHEN $14 = 'active' THEN now() END, $15
 		FROM agents a WHERE a.agent_id = $2 FOR KEY SHARE`,
 		r.ID, r.AgentID, r.Hostname, r.Username, r.Protocol, r.Provider, r.GrantID, r.GuacToken, r.ExpiresAt,
-		r.TokenHash, r.Recording, r.Reason, r.JITUsername, r.JITState)
+		r.TokenHash, r.Recording, r.Reason, r.JITUsername, r.JITState, r.UserID)
 	if err != nil {
 		return fmt.Errorf("create remote session: %w", err)
 	}
@@ -89,20 +90,26 @@ func (s *Store) TouchRemoteSession(ctx context.Context, id string) error {
 }
 
 // RemoteSessionsToEnd lists open sessions whose window has passed, whose
-// grant is no longer approved and live, or whose tunnel has been closed
-// for longer than idle, with the reason for each. Like ActiveJumpGrant,
-// "live" is the clock's answer, not the state column's.
+// grant is no longer approved and live, whose endpoint was removed, whose
+// user was deactivated or deleted, or whose tunnel has been closed for longer
+// than idle, with the reason for each. Like ActiveJumpGrant, "live" is the
+// clock's answer, not the state column's.
 func (s *Store) RemoteSessionsToEnd(ctx context.Context, idle time.Duration) ([]RemoteSession, error) {
 	rows, err := s.pool.Query(ctx, `SELECT r.id, r.agent_id, r.hostname, r.username, r.protocol, r.provider, r.grant_id, r.guac_token, r.opened_at, r.expires_at,
 			r.jit_username,
 			CASE WHEN r.expires_at IS NOT NULL AND r.expires_at <= now() THEN 'window ended'
 			     WHEN r.grant_id <> '' AND g.state IS DISTINCT FROM 'approved' THEN 'grant ' || COALESCE(g.state, 'removed')
 			     WHEN r.grant_id <> '' AND g.expires_at <= now() THEN 'grant window ended'
+			     WHEN r.user_id <> '' AND u.active IS NOT TRUE THEN 'account deactivated'
+			     WHEN a.agent_id IS NULL THEN 'endpoint removed'
 			     ELSE 'disconnected' END
-		FROM remote_sessions r LEFT JOIN jump_grants g ON g.id = r.grant_id AND r.grant_id <> ''
+		FROM remote_sessions r LEFT JOIN jump_grants g ON g.id = r.grant_id AND r.grant_id <> '' LEFT JOIN agents a ON a.agent_id = r.agent_id
+			LEFT JOIN users u ON u.id = r.user_id
 		WHERE r.ended_at IS NULL AND (
 			(r.expires_at IS NOT NULL AND r.expires_at <= now())
 			OR (r.grant_id <> '' AND (g.state IS DISTINCT FROM 'approved' OR g.expires_at <= now()))
+			OR (r.user_id <> '' AND u.active IS NOT TRUE)
+			OR a.agent_id IS NULL
 			OR r.last_seen_at <= now() - make_interval(secs => $1))`, idle.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("remote sessions to end: %w", err)
@@ -202,6 +209,14 @@ func (s *Store) ListRemoteSessions(ctx context.Context, limit int) ([]RemoteSess
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// CountRemoteSessions is how many sessions are on record.
+func (s *Store) CountRemoteSessions(ctx context.Context) (n int, err error) {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM remote_sessions`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count remote sessions: %w", err)
+	}
+	return n, nil
 }
 
 // GetRemoteSession returns one session, or nil.

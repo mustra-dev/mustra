@@ -2174,6 +2174,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listShellSessionsResponse": {
 		Doc: "listShellSessionsResponse is what GET /api/shell/sessions answers.",
+		Fields: map[string]string{
+			"Sessions": "Sessions are at most 100: those still open, then the others, each newest first. Total counts every recorded one.",
+			"Total":    "Sessions are at most 100: those still open, then the others, each newest first. Total counts every recorded one.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listSignalFindingsResponse": {
 		Doc: "listSignalFindingsResponse is what GET /api/hunt/signal-findings answers.",
@@ -2199,6 +2203,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.listTranscriptsResponse": {
 		Doc: "listTranscriptsResponse is what GET /api/sessions answers.",
+		Fields: map[string]string{
+			"Sessions": "Sessions are the newest 200; Total counts every recorded one.",
+			"Total":    "Sessions are the newest 200; Total counts every recorded one.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listTriageResponse": {
 		Doc: "listTriageResponse is what GET /api/triage/items answers.",
@@ -3891,6 +3899,10 @@ var typeDocs = map[string]typeDoc{
 	},
 	"github.com/mustra-dev/mustra/internal/server.shellAuditResponse": {
 		Doc: "shellAuditResponse is what GET /api/shell/audit answers.",
+		Fields: map[string]string{
+			"Commands": "Commands are the newest 300; Total counts all of them, or all of the session asked for.",
+			"Total":    "Commands are the newest 300; Total counts all of them, or all of the session asked for.",
+		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.shellExecRequest": {
 		Doc: "shellExecRequest is the body of POST /api/shell/sessions/{id}/exec.",

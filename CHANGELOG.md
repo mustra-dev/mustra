@@ -4,6 +4,45 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.58.0 — 2027-01-01
+
+Server 1.58.0 and agents 1.48.0. Update the server first; older agents keep working. One column is added to an
+existing table at the first start; no manual step.
+
+What behaves differently afterwards:
+- **Expiry alerts cover a self-signed certificate that a service presents,** also when it is marked as an authority, as
+  openssl does. There can be a first round of alerts for certificates that are about to expire or already have.
+- **The API refuses to apply patches to an endpoint, or to update agents, when it cannot read the request.** A mistyped
+  ring updated every ring, and a mistyped restart warning became one minute. A request without a body works as before.
+
+- **Import your Wazuh SCA policies again.** Rules that wrap over several lines, or that are written at the same indent as
+  `rules:`, were dropped, and comments became part of a value. Policies already imported keep the rules they have. After a
+  new import a check that passed by mistake can fail, and where Enforce remediates it, Enforce will act on it.
+
+### Security
+- **An open remote desktop (Guacamole) ends when its user's account is deactivated or deleted,** within about 20 seconds. It
+  went on until they closed it or its time ran out. Desktops that are open during the update are not covered.
+
+### Fixed
+- **A nightly backup that was written while the server's clock was ahead** no longer stops the later ones until that date.
+- **A guest taken out of its backup job is no longer announced as "Backup recovered".**
+- Backup status matches a guest to its endpoint when one side has the full host name and the other the short one.
+
+- **The lists of recorded sessions say how many there are** when they show only the newest 200. In the API a shell session
+  that is still open comes first.
+- **A triage fix that needed an approval finds its run** also when the deployment gave a long answer.
+- **Anomalies close again on fleets with more than 5,000 open ones.**
+- **Several SCIM group lists at the same time no longer block each other** and everything else that needs the database.
+- An open remote desktop ends when its endpoint is removed from the inventory.
+
+These need agent 1.48.0:
+- **A network survey that runs out of time keeps the device it was reading,** and the next run does not report devices as new
+  that this one never reached.
+- **A software inventory scan noted while the endpoint's clock was ahead** no longer stops the scheduled scans until that date.
+- **Red Hat, Rocky, Fedora, Amazon Linux and Homebrew on a Mac: the public roots in `cert.pem`** are no longer listed as
+  certificates of the endpoint.
+- Linux without a known package manager no longer logs an error each time installed apps and pending updates are checked.
+
 ## 1.57.0 — 2027-01-01
 
 Server 1.57.0 and agents 1.47.0. Update the server first; older agents keep working. One column is added to an

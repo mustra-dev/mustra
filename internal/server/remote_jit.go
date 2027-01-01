@@ -41,6 +41,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -449,14 +450,21 @@ type remoteSessionRow struct {
 	HasTypescript bool `json:"has_typescript"`
 }
 
-// GET /api/remote/sessions: recent remote desktop sessions, with their
-// temporary accounts and recordings.
+// GET /api/remote/sessions: the newest 200 remote desktop sessions, with
+// their temporary accounts and recordings. The answer is a plain list, so how
+// many there are in all is in the X-Total-Count header.
 func (s *Server) handleListRemoteSessions(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.ListRemoteSessions(r.Context(), 200)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	total, err := s.store.CountRemoteSessions(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("X-Total-Count", strconv.Itoa(total))
 	out := make([]remoteSessionRow, 0, len(list))
 	for _, rs := range list {
 		x := remoteSessionRow{RemoteSession: rs}
@@ -536,6 +544,10 @@ func (s *Server) openGuacamole(ctx context.Context, c remoteConfig, target store
 	sessionID = newID("rs")
 	rec := store.RemoteSession{ID: sessionID, AgentID: target.AgentID, Hostname: target.Hostname, Username: auth.CurrentUser(ctx).Username,
 		Protocol: protocol, Provider: "guacamole", GrantID: grantID, ExpiresAt: expires, Reason: reason}
+	rec.UserID = auth.CurrentUser(ctx).ID
+	if tok, ok := auth.Token(ctx); ok {
+		rec.UserID = tok.CreatorID
+	}
 	if c.Record {
 		rec.Recording = sessionID
 	}

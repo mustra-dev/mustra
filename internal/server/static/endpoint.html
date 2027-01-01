@@ -677,7 +677,7 @@ async function forgetThisEndpoint() {
   const stillReporting = agent.online
     ? "\n\nThis endpoint is ONLINE. The agent is still installed, so it will register again within a minute and reappear. To actually remove it, uninstall the agent first."
     : "";
-  if (!confirm(`Remove ${agent.hostname} from inventory?\n\nThis deletes the entry and its collected history. It does not change the machine.${stillReporting}`)) return;
+  if (!confirm(`Remove ${agent.hostname} from inventory?\n\nThis deletes the entry and its collected history; recorded sessions are kept. It does not change the machine.${stillReporting}`)) return;
   const r = await fetch(`/api/agents/${encodeURIComponent(agentId)}`, { method: "DELETE" });
   if (!r.ok && r.status !== 204) { alert(await r.text() || "could not remove that endpoint"); return; }
   window.location.href = "/agents";
