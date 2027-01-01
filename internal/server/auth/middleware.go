@@ -23,9 +23,12 @@ func withUser(ctx context.Context, u *store.User) context.Context {
 // request. It exists for replaying an operation somebody approved: the
 // work runs later, under the identity of whoever asked for it, so the
 // audit trail and every permission check name the requester rather than
-// the approver or the server itself.
+// the approver or the server itself. An API token the context came with is
+// dropped: its permissions and its creator's rights come before the user's
+// wherever both are present, and it is not the one acting.
 func WithUser(ctx context.Context, u *store.User) context.Context {
-	return withUser(ctx, u)
+	ctx = context.WithValue(ctx, tokenPermsKey{}, nil)
+	return withUser(context.WithValue(ctx, tokenInfoKey{}, nil), u)
 }
 
 // CurrentUser returns the authenticated user for this request, or nil if

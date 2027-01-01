@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -53,12 +55,9 @@ func patchParams(r *store.RingRollout) patchRolloutParams {
 // the same filter, the explicit endpoint list, then the rollout author's
 // current reach inside the patches action group.
 func (d patchRingDriver) targets(ctx context.Context, r *store.RingRollout) ([]string, string, error) {
-	agents, err := d.s.patchRolloutAgents(ctx, r)
-	if err != nil {
-		return nil, "", err
-	}
-	if agents == nil {
-		return nil, "the rollout's author no longer exists or is inactive", nil
+	agents, halt, err := d.s.patchRolloutAgents(ctx, r)
+	if err != nil || halt != "" {
+		return nil, halt, err
 	}
 	ids := make([]string, 0, len(agents))
 	for _, a := range agents {
@@ -67,20 +66,26 @@ func (d patchRingDriver) targets(ctx context.Context, r *store.RingRollout) ([]s
 	return ids, "", nil
 }
 
-// patchRolloutAgents returns nil (not empty) when the author is gone.
-func (s *Server) patchRolloutAgents(ctx context.Context, r *store.RingRollout) ([]store.AgentRecord, error) {
+// patchRolloutAgents is the endpoints the rollout may patch now, or why it
+// has to halt: its author is gone or may no longer patch.
+func (s *Server) patchRolloutAgents(ctx context.Context, r *store.RingRollout) ([]store.AgentRecord, string, error) {
 	p := patchParams(r)
 	agents, err := s.resolvePatchTargets(ctx, p.TargetOS, p.TargetSite, p.TargetAgent, p.TargetVulnID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	agents = filterToAgents(agents, p.TargetAgents)
 	pctx, ok, err := s.endpointActionAuthor(ctx, r.CreatedBy)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if !ok {
-		return nil, nil
+		return nil, "the rollout's author no longer exists or is inactive", nil
+	}
+	if perm, err := s.missingPermission(pctx, auth.PermPatchesManage); err != nil {
+		return nil, "", err
+	} else if perm != "" {
+		return nil, "the rollout's author no longer has the " + perm + " permission", nil
 	}
 	ids := make([]string, 0, len(agents))
 	for _, a := range agents {
@@ -88,7 +93,7 @@ func (s *Server) patchRolloutAgents(ctx context.Context, r *store.RingRollout) (
 	}
 	allowed, _, err := s.narrowTargets(pctx, "patches", ids)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	keep := make(map[string]bool, len(allowed))
 	for _, id := range allowed {
@@ -100,7 +105,7 @@ func (s *Server) patchRolloutAgents(ctx context.Context, r *store.RingRollout) (
 			out = append(out, a)
 		}
 	}
-	return out, nil
+	return out, "", nil
 }
 
 func (d patchRingDriver) groupMembers(ctx context.Context, groupID string) (map[string]bool, bool, error) {
@@ -172,9 +177,12 @@ func (d patchRingDriver) afterSave(ctx context.Context, r *store.RingRollout, ev
 func (d patchRingDriver) sendRing(ctx context.Context, r *store.RingRollout, ring store.RolloutRing) error {
 	s := d.s
 	p := patchParams(r)
-	all, err := s.patchRolloutAgents(ctx, r)
+	all, halt, err := s.patchRolloutAgents(ctx, r)
 	if err != nil {
 		return err
+	}
+	if halt != "" {
+		return errors.New(halt)
 	}
 	want := map[string]bool{}
 	for _, id := range ring.AgentIDs {
