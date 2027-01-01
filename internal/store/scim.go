@@ -386,14 +386,20 @@ func (s *Store) listGroups(ctx context.Context, where string, args []any, offset
 		if err != nil {
 			return nil, 0, fmt.Errorf("scan group row: %w", err)
 		}
-		members, err := s.ListGroupMemberIDs(ctx, g.ID)
-		if err != nil {
-			return nil, 0, err
-		}
-		g.MemberIDs = members
 		out = append(out, *g)
 	}
-	return out, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("list groups: %w", err)
+	}
+	// After the list has given its connection back: holding one while asking
+	// for another, as many lists as there are connections wait for each other.
+	rows.Close()
+	for i := range out {
+		if out[i].MemberIDs, err = s.ListGroupMemberIDs(ctx, out[i].ID); err != nil {
+			return nil, 0, err
+		}
+	}
+	return out, total, nil
 }
 
 func (s *Store) RenameGroup(ctx context.Context, id, displayName string) (*Group, error) {
