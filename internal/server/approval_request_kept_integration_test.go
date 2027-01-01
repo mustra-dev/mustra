@@ -52,7 +52,7 @@ func TestApprovedRequestIsTheOneThatWasAsked(t *testing.T) {
 			if _, err := f.st.DecideApprovalRequest(ctx, req.ID, "approved", "somebody", ""); err != nil {
 				t.Fatal(err)
 			}
-			s.runApproved(ctx, *req)
+			approveAndRun(t, s, *req)
 			done, err := f.st.GetApprovalRequest(ctx, req.ID)
 			if err != nil {
 				t.Fatal(err)

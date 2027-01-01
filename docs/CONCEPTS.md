@@ -1024,7 +1024,8 @@ A **grant** is one person's time-boxed permission to reach one endpoint.
 Asking records the reason, raises a console notification and posts to
 Discord or Slack when a webhook is configured. Approving starts the clock
 at the moment of the decision rather than of the request: a window that
-began while nobody was looking is not just-in-time. An approver may
+began while nobody was looking is not just-in-time. A request nobody
+answers in seven days expires. An approver may
 shorten a window but never extend it past its policy, cannot approve their
 own request, and can revoke one — which closes any session using it
 immediately rather than waiting for a clock it has just been taken off. A

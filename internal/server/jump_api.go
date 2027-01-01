@@ -265,22 +265,26 @@ type listJumpGrantsResponse struct {
 	// time has not run out, whatever state was asked for.
 	Pending int `json:"pending"`
 	Open    int `json:"open"`
+	// Total counts the grants in the state asked for. grants holds the
+	// newest of them, at most 1000 waiting for a decision or 200 otherwise.
+	Total int `json:"total"`
 }
 
 func (s *Server) handleListJumpGrants(w http.ResponseWriter, r *http.Request) {
-	list, err := s.store.ListJumpGrants(r.Context(), r.URL.Query().Get("state"), 200)
+	state := r.URL.Query().Get("state")
+	list, err := s.store.ListJumpGrants(r.Context(), state, requestsShown(state))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	u := auth.CurrentUser(r.Context())
 	can, _ := s.auth.HasPermission(r.Context(), u, auth.PermJumpApprove)
-	pending, open, err := s.store.CountJumpGrants(r.Context())
+	total, pending, open, err := s.store.CountJumpGrants(r.Context(), state)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, listJumpGrantsResponse{Grants: list, Pending: pending, Open: open, CanApprove: can, Me: u.Username})
+	writeJSONResponse(w, listJumpGrantsResponse{Grants: list, Total: total, Pending: pending, Open: open, CanApprove: can, Me: u.Username})
 }
 
 // decideJumpGrantRequest is the body of POST /api/jump/grants/{id}/decide.

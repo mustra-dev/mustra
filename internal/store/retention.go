@@ -48,6 +48,34 @@ func (s *Store) PruneNetworkSurveyDevices(ctx context.Context, before time.Time)
 	return tag.RowsAffected(), nil
 }
 
+// PruneApprovalRequests deletes requests decided, or expired, before a time.
+// One a triage fix or rollout came from stays as long as that does, since it
+// reads its state from the request.
+func (s *Store) PruneApprovalRequests(ctx context.Context, before time.Time) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM approval_requests a WHERE a.state <> 'pending' AND a.run_state = ''
+  AND COALESCE(a.decided_at, a.expires_at, a.requested_at) < $1
+  AND NOT EXISTS (SELECT 1 FROM triage_fixes f WHERE f.approval_id = a.id)
+  AND NOT EXISTS (SELECT 1 FROM triage_rollouts r WHERE r.approval_id = a.id)`, before)
+	if err != nil {
+		return 0, fmt.Errorf("prune approval requests: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// PruneJumpGrants deletes access requests and grants that ended before a
+// time, except those a recorded session was opened with: the session names
+// who agreed to it by its grant, and sessions are never pruned.
+func (s *Store) PruneJumpGrants(ctx context.Context, before time.Time) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM jump_grants g WHERE g.state <> 'pending'
+  AND GREATEST(g.requested_at, g.decided_at, g.expires_at) < $1
+  AND NOT EXISTS (SELECT 1 FROM shell_sessions x WHERE x.grant_id = g.id)
+  AND NOT EXISTS (SELECT 1 FROM remote_sessions x WHERE x.grant_id = g.id)`, before)
+	if err != nil {
+		return 0, fmt.Errorf("prune jump grants: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // PruneQuestionHistory deletes questions asked before a time.
 func (s *Store) PruneQuestionHistory(ctx context.Context, before time.Time) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM question_history WHERE asked_at < $1`, before)

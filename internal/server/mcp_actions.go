@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -96,19 +95,16 @@ func (s *Server) mcpFileRequest(ctx context.Context, f mcpFiling) (any, *mcpErro
 	requesterID, tokenID := approvalRequester(ctx)
 	hosts := s.mcpHostnames(ctx, f.AgentIDs)
 
-	pending, err := s.store.ListApprovalRequests(ctx, "pending", 200)
+	same, err := s.store.FindPendingApproval(ctx, u.Username, tokenID, f.Path, parked)
 	if err != nil {
-		s.logger.Error("mcp: listing pending approvals failed", "error", err)
+		s.logger.Error("mcp: looking for the same pending approval failed", "error", err)
 		return nil, &mcpError{Code: mcpInternalError, Message: "could not read pending approvals"}
 	}
-	for _, p := range pending {
-		if p.RequestedBy == u.Username && p.TokenID == tokenID && p.Path == f.Path && bytes.Equal(p.Body, parked) &&
-			(p.ExpiresAt == nil || time.Now().Before(*p.ExpiresAt)) {
-			out := s.mcpFiledAnswer(ctx, p, hosts)
-			out.AlreadyPending = true
-			out.Message = "An identical request is already waiting for approval; nothing new was filed. " + out.Message
-			return mcpToolResult(out)
-		}
+	if same != nil {
+		out := s.mcpFiledAnswer(ctx, *same, hosts)
+		out.AlreadyPending = true
+		out.Message = "An identical request is already waiting for approval; nothing new was filed. " + out.Message
+		return mcpToolResult(out)
 	}
 
 	expires := time.Now().Add(approvalWindow)

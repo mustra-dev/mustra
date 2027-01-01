@@ -19,7 +19,7 @@ Send mustra's answers to another system on a schedule: your full inventory to a 
    - **A saved query's answer**: pick the **Saved query**.
 4. Choose the **Format**: **JSON**, **NDJSON** (one object per line, for Loki or Vector), **CSV**, **CEF** (ArcSight and most SIEMs) or **Syslog RFC 5424**.
 5. Choose the **Destination**: **HTTP webhook** (plain, Discord or Slack style), **File on the server**, or **Syslog socket**, and enter the **Target** (a URL, a file name or a host and port). To Discord or Slack a run is at most five messages; one with more rows says how much was left out, so use another destination for large exports.
-   A file target that is a directory gets a new file for each run that has rows. In a file you name, an incremental source adds its new rows to those already there, and every other source replaces the file. mustra never shortens or deletes these files: move or empty the file when you have collected it, and the next run starts it again.
+   A file target that is a directory gets a new file for each run that has rows. In a file you name, an incremental source adds its new rows to those already there, and every other source replaces the file, with an empty one when there is nothing left to list. mustra never shortens or deletes these files: move or empty the file when you have collected it, and the next run starts it again.
 6. Set **Run every (minutes)** and choose **Save export**.
 
 ## Keep the ServiceNow CMDB up to date

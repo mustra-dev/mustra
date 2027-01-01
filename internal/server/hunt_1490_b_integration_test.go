@@ -176,7 +176,7 @@ func TestAnApprovalPolicyCanCoverAppleMDM(t *testing.T) {
 	if rec.Code != http.StatusAccepted || err != nil || req == nil {
 		t.Fatalf("not held: %d %s", rec.Code, rec.Body)
 	}
-	ts.s.runApproved(ctx, *req)
+	approveAndRun(t, ts.s, *req)
 	if got, _ := ts.st.GetApprovalRequest(ctx, req.ID); got == nil || got.State != "approved" {
 		t.Errorf("the approved command did not run: %+v", got)
 	}

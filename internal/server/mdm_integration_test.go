@@ -476,7 +476,7 @@ func TestMDMDestructiveCommandsNeedApproval(t *testing.T) {
 	}
 
 	// Approved: replayed as the requester, queued with a sealed PIN.
-	ts.s.runApproved(ctx, *req)
+	approveAndRun(t, ts.s, *req)
 	done, _ := ts.st.GetApprovalRequest(ctx, req.ID)
 	if done.State != "approved" {
 		t.Fatalf("replay: %s %s", done.State, done.Outcome)

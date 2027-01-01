@@ -1922,6 +1922,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "listApprovalRequestsResponse is what GET /api/approvals answers.",
 		Fields: map[string]string{
 			"Pending": "Pending counts every request waiting, whatever state was asked for.",
+			"Total":   "Total counts the requests in the state asked for. requests holds the newest of them, at most 1000 waiting for a decision or 200 otherwise.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listAssetAttributesResponse": {
@@ -2040,6 +2041,7 @@ var typeDocs = map[string]typeDoc{
 		Fields: map[string]string{
 			"Open":    "Pending counts the requests waiting, and Open the approved ones whose time has not run out, whatever state was asked for.",
 			"Pending": "Pending counts the requests waiting, and Open the approved ones whose time has not run out, whatever state was asked for.",
+			"Total":   "Total counts the grants in the state asked for. grants holds the newest of them, at most 1000 waiting for a decision or 200 otherwise.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.listJumpPoliciesResponse": {
@@ -3850,14 +3852,14 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.settingsView": {
 		Doc: "settingsView is what the admin Settings tab reads and edits. Secrets (the SCIM, update and Fleet tokens) are never returned, only whether each is set; the backdoor and uninstall passwords are stored only as hashes, so there is nothing to show back. An update that leaves a secret out keeps it; what an empty one does depends on the field (see updateSettingsRequest): an empty uninstall password, for one, removes the requirement.",
 		Fields: map[string]string{
-			"AuditRetentionDays":        "Days finished runs, questions, MDM commands and survey runs are kept, and days audit entries are. 0 keeps them for ever.",
+			"AuditRetentionDays":        "Days finished runs, questions, MDM commands, survey runs and decided approval and access requests are kept, and days audit entries are. 0 keeps them for ever.",
 			"CookieSecure":              "Read-only, env-configured — shown for visibility only.",
 			"CredentialVaultConfigured": "Read-only, env-configured — shown for visibility only.",
 			"FleetMacOSMajor":           "The MDM that installs macOS itself on Apple Silicon (fleetmdm.go). The token is never returned, only whether one is set.",
 			"FleetTokenSet":             "The MDM that installs macOS itself on Apple Silicon (fleetmdm.go). The token is never returned, only whether one is set.",
 			"FleetURL":                  "The MDM that installs macOS itself on Apple Silicon (fleetmdm.go). The token is never returned, only whether one is set.",
 			"HTTPAddr":                  "Read-only, env-configured — shown for visibility only.",
-			"HistoryRetentionDays":      "Days finished runs, questions, MDM commands and survey runs are kept, and days audit entries are. 0 keeps them for ever.",
+			"HistoryRetentionDays":      "Days finished runs, questions, MDM commands, survey runs and decided approval and access requests are kept, and days audit entries are. 0 keeps them for ever.",
 			"ImportAllowedHosts":        "ImportAllowedHosts, one per line; see netguard.go.",
 			"LocalMFARequired":          "LocalMFARequired: every local account must use two-step sign-in.",
 			"LogoURL":                   "Console branding — the uploaded logo itself is fetched as an image from /branding/logo rather than shipped through this JSON.",

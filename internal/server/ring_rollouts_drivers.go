@@ -128,17 +128,53 @@ func (s *Server) rolloutGroupMembers(ctx context.Context, groupID string) (map[s
 	return set, true, nil
 }
 
+func patchRolloutName(r *store.RingRollout) string {
+	if r.SourceName == "" {
+		return "Patch rollout"
+	}
+	return r.SourceName
+}
+
 // startRing records the ring as a patch run of its own, so the Deployments
-// view shows each ring's devices and status, and sends it through the one
-// patch dispatch path: patch lists, maintenance windows, the one-job-per-
-// endpoint rule and the health checks all apply to every ring.
+// view shows each ring's devices and status. Nothing is sent yet: sent from
+// here, a ring that could then not be saved as started was started again, and
+// a failed health check could not find the rollout to halt.
 func (d patchRingDriver) startRing(ctx context.Context, r *store.RingRollout, i int) (string, error) {
-	s := d.s
 	p := patchParams(r)
 	ring := r.Rings[i]
+	runID := idgen.New("run-")
+	if err := d.s.store.RecordPatchJobRun(ctx, store.PatchJobRun{
+		ID: runID, ScheduleID: p.ScheduleID,
+		ScheduleName: fmt.Sprintf("%s — ring %d of %d: %s", patchRolloutName(r), i+1, len(r.Rings), ring.Name),
+		TargetDesc:   p.targetDesc(), AgentCount: len(ring.AgentIDs), TriggeredBy: p.RequestedBy,
+	}); err != nil {
+		return "", err
+	}
+	return runID, nil
+}
+
+// afterSave sends a ring that has just started. If the server stops first,
+// its endpoints count as no response, and the ring is judged on that.
+func (d patchRingDriver) afterSave(ctx context.Context, r *store.RingRollout, events []rolloutEvent) {
+	for _, e := range events {
+		if e.Kind != "ring_started" {
+			continue
+		}
+		if err := d.sendRing(ctx, r, r.Rings[e.Ring]); err != nil {
+			d.s.logger.Warn("send a patch ring failed", "rollout", r.ID, "ring", e.Ring+1, "error", err)
+		}
+	}
+}
+
+// sendRing sends a ring through the one patch dispatch path: patch lists,
+// maintenance windows, the one-job-per-endpoint rule and the health checks
+// all apply to every ring.
+func (d patchRingDriver) sendRing(ctx context.Context, r *store.RingRollout, ring store.RolloutRing) error {
+	s := d.s
+	p := patchParams(r)
 	all, err := s.patchRolloutAgents(ctx, r)
 	if err != nil {
-		return "", err
+		return err
 	}
 	want := map[string]bool{}
 	for _, id := range ring.AgentIDs {
@@ -150,25 +186,13 @@ func (d patchRingDriver) startRing(ctx context.Context, r *store.RingRollout, i 
 			members = append(members, a)
 		}
 	}
-	runID := idgen.New("run-")
-	name := r.SourceName
-	if name == "" {
-		name = "Patch rollout"
-	}
-	if err := s.store.RecordPatchJobRun(ctx, store.PatchJobRun{
-		ID: runID, ScheduleID: p.ScheduleID,
-		ScheduleName: fmt.Sprintf("%s — ring %d of %d: %s", name, i+1, len(r.Rings), ring.Name),
-		TargetDesc:   p.targetDesc(), AgentCount: len(members), TriggeredBy: p.RequestedBy,
-	}); err != nil {
-		return "", err
-	}
 	restart, err := patchRestart{Mode: p.RestartMode, WarnMinutes: p.RestartWarn}.clean()
 	if err != nil {
 		restart = patchRestart{}
 	}
-	override := p.OverrideWindows && s.mayStillOverrideWindows(ctx, r.CreatedBy, name)
-	s.deployPatchesToAgents(ctx, members, p.RequestedBy, runID, override, restart, nil)
-	return runID, nil
+	override := p.OverrideWindows && s.mayStillOverrideWindows(ctx, r.CreatedBy, patchRolloutName(r))
+	s.deployPatchesToAgents(ctx, members, p.RequestedBy, ring.RunID, override, restart, nil)
+	return nil
 }
 
 func (d patchRingDriver) ringOutcome(ctx context.Context, r *store.RingRollout, i int, now time.Time) (store.RingOutcome, bool, error) {

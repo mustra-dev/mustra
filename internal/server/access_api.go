@@ -421,23 +421,37 @@ type listApprovalRequestsResponse struct {
 	CanDecide bool   `json:"can_decide"`
 	Me        string `json:"me"`
 	// Pending counts every request waiting, whatever state was asked for.
-	Pending  int                     `json:"pending"`
+	Pending int `json:"pending"`
+	// Total counts the requests in the state asked for. requests holds the
+	// newest of them, at most 1000 waiting for a decision or 200 otherwise.
+	Total    int                     `json:"total"`
 	Requests []store.ApprovalRequest `json:"requests"`
 }
 
+// requestsShown is how many requests of a state one answer lists. Those
+// waiting for a decision can only be decided from the list, and each expires,
+// so it has room for far more of them.
+func requestsShown(state string) int {
+	if state == "pending" {
+		return 1000
+	}
+	return 200
+}
+
 func (s *Server) handleListApprovalRequests(w http.ResponseWriter, r *http.Request) {
-	list, err := s.store.ListApprovalRequests(r.Context(), r.URL.Query().Get("state"), 200)
+	state := r.URL.Query().Get("state")
+	list, err := s.store.ListApprovalRequests(r.Context(), state, requestsShown(state))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	can, _ := s.auth.HasPermission(r.Context(), auth.CurrentUser(r.Context()), auth.PermApprovalsDecide)
-	pending, err := s.store.CountPendingApprovals(r.Context())
+	total, pending, err := s.store.CountApprovalRequests(r.Context(), state)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONResponse(w, listApprovalRequestsResponse{Requests: list, Pending: pending, CanDecide: can,
+	writeJSONResponse(w, listApprovalRequestsResponse{Requests: list, Total: total, Pending: pending, CanDecide: can,
 		Me: auth.CurrentUser(r.Context()).Username})
 }
 

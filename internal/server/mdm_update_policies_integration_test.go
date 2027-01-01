@@ -508,7 +508,7 @@ func TestMDMUpdatePolicyApproval(t *testing.T) {
 	if !strings.Contains(ar.Summary, "every supervised Mac of "+f.group+", now and later") || !strings.Contains(ar.Summary, "14 day(s), at 18:00") || f.current(mdmUDIDA) != "" {
 		t.Errorf("the approver is shown %q", ar.Summary)
 	}
-	f.s.runApproved(ctx, *ar)
+	approveAndRun(t, f.s, *ar)
 	f.run()
 	got, _ := f.st.GetMDMUpdatePolicy(ctx, pol.ID)
 	if x := f.deadline(t, mdmUDIDA); !got.Enabled || got.ApprovalID != ar.ID || got.UpdatedBy != f.op.Username || x == nil || x.ApprovalID != ar.ID {
@@ -517,7 +517,7 @@ func TestMDMUpdatePolicyApproval(t *testing.T) {
 	// An approval given late does not undo what was decided since.
 	ar = park(mdmPolicyUpdateRoute, pol.ID, f.body(true, "3", f.group))
 	f.save(t, f.op, pol.ID, f.body(false, "14", f.group))
-	f.s.runApproved(ctx, *ar)
+	approveAndRun(t, f.s, *ar)
 	f.run()
 	if got, _ = f.st.GetMDMUpdatePolicy(ctx, pol.ID); got.Enabled || got.Days != 14 || f.current(mdmUDIDA) != "" {
 		t.Errorf("a pause was undone: %+v", got)

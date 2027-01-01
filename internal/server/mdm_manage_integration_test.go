@@ -656,7 +656,7 @@ func TestMDMApprovedInstallRefusesAChangedProfile(t *testing.T) {
 		req   *store.ApprovalRequest
 		state string
 	}{{stale, "failed"}, {fresh, "approved"}} {
-		ts.s.runApproved(ctx, *c.req)
+		approveAndRun(t, ts.s, *c.req)
 		if got, _ := ts.st.GetApprovalRequest(ctx, c.req.ID); got.State != c.state {
 			t.Errorf("replay: %s %s, want %s", got.State, got.Outcome, c.state)
 		}
