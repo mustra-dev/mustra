@@ -102,3 +102,24 @@ const at = h => { location.hash = h; route(); };
   done([shown, lastDetail.id, element("tb-edit-view").hidden, element("tb-detail-view").hidden, element("tb-detail").innerHTML.includes("no such briefing")]);
 })();`, `[["detail b", "edit new"], "b", true, false, true]`)
 }
+
+const ruleSetForm = `
+const refillSelect = () => {}, chooseGroups = () => {}, chosenGroups = () => [], sx = () => "", groups = [], confirm = () => true, showToast = () => {}, loadRules = () => {};
+`
+
+// The form stays open after a new rule set is saved; saving it again made a
+// second one.
+func TestSavingANewRuleSetTwiceMakesOne(t *testing.T) {
+	runPageScript(t, formStub+ruleSetForm+staticPart(t, "reveal.html", "// ---- rule sets", "</script>")+onClickOnceJS(t)+`
+(async () => {
+  const b = element("rs-save"), save = () => b.disabled ? null : b.handlers.click(), sent = () => calls.filter(c => c[0] !== "GET").map(c => c[0] + " " + c[1]);
+  element("rs-new").handlers.click();
+  const first = save(); save();
+  waiting[0](answer(200, { rule_set: { id: "rset-1", name: "PCI" }, rules_updated: 1 })); await first;
+  const canDelete = !element("rs-delete").hidden;
+  const again = save(); waiting[waiting.length - 1](answer(200, { rule_set: { id: "rset-1", name: "PCI" }, rules_updated: 1 })); await again;
+  openRuleSet({ id: "rset-1", name: "PCI", rule_ids: [] }); const late = save();
+  openRuleSet({ id: "rset-2", name: "GDPR", rule_ids: [] }); waiting[waiting.length - 1](answer(200, { rule_set: { id: "rset-1", name: "PCI" }, rules_updated: 1 })); await late;
+  done([sent(), canDelete, editingSet, element("rs-msg").textContent]);
+})();`, `[["POST /api/reveal/rule-sets", "PUT /api/reveal/rule-sets/rset-1", "PUT /api/reveal/rule-sets/rset-1"], true, "rset-2", ""]`)
+}
