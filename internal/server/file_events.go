@@ -235,7 +235,7 @@ type listFileEventsResponse struct {
 func (s *Server) handleListFileEvents(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	events, err := s.store.ListFileEvents(r.Context(),
-		r.URL.Query().Get("agent"), r.URL.Query().Get("matched") != "", limit)
+		r.URL.Query().Get("agent"), matchedOnly(r), limit)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -249,4 +249,12 @@ func (s *Server) handleListFileEvents(w http.ResponseWriter, r *http.Request) {
 		Events: events, Summary: summary,
 		RetentionDays: int(store.FileEventRetention.Hours() / 24),
 	})
+}
+
+// matchedOnly reads ?matched=. Any value used to switch it on, so callers may
+// send any; the ones that plainly say no are taken at their word.
+func matchedOnly(r *http.Request) bool {
+	v := r.URL.Query().Get("matched")
+	on, err := strconv.ParseBool(v)
+	return v != "" && (err != nil || on)
 }

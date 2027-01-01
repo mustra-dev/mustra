@@ -352,9 +352,7 @@ type RevealMatchFilter struct {
 // ListRevealMatches lists findings, confirmed ones first, up to the filter's
 // limit, and says how many there are.
 func (s *Store) ListRevealMatches(ctx context.Context, f RevealMatchFilter) (matches []RevealMatch, total int, err error) {
-	if f.Limit <= 0 || f.Limit > 5000 {
-		f.Limit = 2000
-	}
+	f.Limit = ListLimit(f.Limit, 2000, 5000)
 	rows, err := s.pool.Query(ctx, `SELECT m.rule_id, coalesce(r.name,''), m.agent_id, coalesce(a.hostname,''), coalesce(a.os,''), m.path, m.pattern_id,
 		m.count, m.confirmed, m.size, m.modified, m.snippet, m.first_seen, m.last_seen, m.sha256,
 		coalesce(b.label,''), coalesce(b.note,''), coalesce(b.set_by,''), b.set_at, count(*) OVER ()

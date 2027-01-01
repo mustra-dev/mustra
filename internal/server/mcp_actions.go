@@ -472,9 +472,13 @@ func (s *Server) mcpRequestPackageDeployment(ctx context.Context, raw json.RawMe
 	if bad := s.mcpCheckReach(ctx, "deploy", ids); bad != nil {
 		return bad, nil
 	}
+	rev, err := s.store.GetDeployRevision(ctx, pkg.DeployRevision)
+	if err != nil {
+		return nil, &mcpError{Code: mcpInternalError, Message: "could not read the package's version"}
+	}
 	return s.mcpFileRequest(ctx, mcpFiling{
 		Tool: "request_package_deployment", Module: "deploy", Handler: "software.deploy", Path: "/api/software/deploy",
-		Summary: fmt.Sprintf("%s %s on %d endpoint(s)", args.Operation, pkg.Name, len(ids)), Reason: args.Reason,
+		Summary: fmt.Sprintf("%s %s on %d endpoint(s)", args.Operation, versionedName(pkg.Name, rev), len(ids)), Reason: args.Reason,
 		AgentIDs: ids,
 		Body:     softwareDeployRequest{PackageID: pkg.ID, Operation: args.Operation, AgentIDs: ids, Parameters: args.Parameters},
 	})

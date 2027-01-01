@@ -108,9 +108,7 @@ func scanWakeRun(row pgx.Row) (*WakeRun, error) {
 // ListWakeRuns returns the newest runs first, optionally only those that
 // include agentID as a target.
 func (s *Store) ListWakeRuns(ctx context.Context, agentID string, limit int) ([]WakeRun, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
-	}
+	limit = ListLimit(limit, 100, 500)
 	rows, err := s.pool.Query(ctx, `SELECT r.id, r.requested_by, r.source, r.summary, r.relays_per_target, r.wait_seconds, r.created_at, `+wakeRunCounts+`
 FROM wake_runs r
 WHERE $1 = '' OR EXISTS (SELECT 1 FROM wake_targets t WHERE t.run_id = r.id AND t.agent_id = $1)

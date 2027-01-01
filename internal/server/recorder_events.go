@@ -149,7 +149,7 @@ func (s *Server) handleListRecorderEvents(w http.ResponseWriter, r *http.Request
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	kind := r.URL.Query().Get("kind")
 	events, err := s.store.ListRecorderEvents(r.Context(), kind, r.URL.Query().Get("agent"),
-		strings.TrimSpace(r.URL.Query().Get("q")), r.URL.Query().Get("matched") != "", limit)
+		strings.TrimSpace(r.URL.Query().Get("q")), matchedOnly(r), limit)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

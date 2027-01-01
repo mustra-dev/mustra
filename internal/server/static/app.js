@@ -102,10 +102,11 @@ new MutationObserver(records => {
 // treats a cell starting with = + - @ (or a tab or carriage return) as a
 // formula, and agent-reported values -- hostnames, paths, snippets -- land in
 // these cells, so such a cell is prefixed with a single quote and shown as
-// text. Same rule as the server's csvsafe.go.
+// text. A negative number is none and stays one. Same rule as the server's
+// csvsafe.go.
 function csvCell(v) {
   let s = String(v ?? "");
-  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  if (/^[=+\-@\t\r]/.test(s) && !/^-[0-9]+(\.[0-9]+)?$/.test(s)) s = "'" + s;
   return '"' + s.replace(/"/g, '""') + '"';
 }
 

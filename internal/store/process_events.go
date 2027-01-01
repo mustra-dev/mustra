@@ -113,9 +113,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 // matches the process name or its command line, because "did anything run
 // powershell with -enc" is the question this table exists to answer.
 func (s *Store) ListProcessEvents(ctx context.Context, agentID, search string, matchedOnly bool, limit int) ([]ProcessEvent, error) {
-	if limit <= 0 || limit > 1000 {
-		limit = 200
-	}
+	limit = ListLimit(limit, 200, 1000)
 	rows, err := s.pool.Query(ctx, `
 SELECT e.id, e.agent_id, coalesce(a.hostname,''), e.pid, e.ppid, e.name, e.cmdline,
        e.username, e.at, e.source, e.kind, e.count, e.matched_ioc, coalesce(i.name, sg.name, dr.name, ''),

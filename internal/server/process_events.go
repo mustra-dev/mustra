@@ -210,7 +210,7 @@ func (s *Server) handleListProcessEvents(w http.ResponseWriter, r *http.Request)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	events, err := s.store.ListProcessEvents(r.Context(),
 		r.URL.Query().Get("agent"), strings.TrimSpace(r.URL.Query().Get("q")),
-		r.URL.Query().Get("matched") != "", limit)
+		matchedOnly(r), limit)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

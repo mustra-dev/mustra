@@ -375,9 +375,30 @@ func resolveScheduledActionRun(s *Server, r *http.Request, _ []byte) (endpointAc
 	if act == nil {
 		return endpointAction{}, httpError{http.StatusNotFound, "no such schedule"}
 	}
-	return endpointAction{Summary: "run schedule " + act.Name,
+	what, err := s.scheduleRuns(r.Context(), *act)
+	if err != nil {
+		return endpointAction{}, httpError{http.StatusInternalServerError, err.Error()}
+	}
+	return endpointAction{Summary: "run schedule " + act.Name + what,
 		Content: []contentRef{{Kind: "packages", ID: act.PackageID, Name: "That package"}},
 		Fleet:   func(ctx context.Context) ([]string, error) { return s.scheduleTargetIDs(ctx, *act) }}, nil
+}
+
+// scheduleRuns says what a schedule runs now, to go after its name.
+func (s *Server) scheduleRuns(ctx context.Context, act store.ScheduledAction) (string, error) {
+	pkg, err := s.store.GetSoftwarePackage(ctx, act.PackageID)
+	if err != nil || pkg == nil {
+		return "", err
+	}
+	version := act.RevisionID
+	if version == "" || act.FollowLatest {
+		version = pkg.DeployRevision
+	}
+	rev, err := s.store.GetDeployRevision(ctx, version)
+	if err != nil {
+		return "", err
+	}
+	return ": " + act.Operation + " " + versionedName(pkg.Name, rev), nil
 }
 
 // resolveScheduledActionBody reads the body as handleUpsertScheduledAction

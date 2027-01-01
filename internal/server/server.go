@@ -246,6 +246,8 @@ type Server struct {
 	// walks is what is walking endpoints through playbook runs now
 	// (playbook_runs.go).
 	walks playbookWalks
+	// playbookRetryEvery replaces playbookRetry in tests.
+	playbookRetryEvery time.Duration
 	// deployLogWarned keeps a full disk from filling the server's log too.
 	deployLogWarned everySoOften
 

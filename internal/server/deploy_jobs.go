@@ -585,7 +585,7 @@ func (s *Server) handleDeployRun(w http.ResponseWriter, r *http.Request) {
 		jobIDs = append(jobIDs, job.AgentID)
 	}
 	act := endpointAction{
-		Module: "deploy", Summary: fmt.Sprintf("%s %s on %d endpoint(s)", req.Operation, pkg.Name, len(jobs)),
+		Module: "deploy", Summary: fmt.Sprintf("%s %s on %d endpoint(s)", req.Operation, versionedName(pkg.Name, rev), len(jobs)),
 		Explicit: req.AgentIDs, NarrowFleet: true,
 		Fleet:    func(context.Context) ([]string, error) { return jobIDs, nil },
 		Content:  []contentRef{{Kind: "packages", ID: pkg.ID, Name: pkg.Name}},

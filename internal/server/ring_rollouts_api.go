@@ -35,9 +35,7 @@ func (s *Server) handleListRollouts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
+	limit = store.ListLimit(limit, 50, 200)
 	rollouts, err := s.store.ListRingRollouts(r.Context(), kind, q.Get("source_id"), limit)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

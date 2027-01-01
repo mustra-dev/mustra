@@ -1,6 +1,7 @@
 package server
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -14,7 +15,7 @@ import (
 func FuzzCSVCell(f *testing.F) {
 	for _, s := range []string{
 		"", "host-1", "=HYPERLINK(1)", "+1", "-1", "@SUM", "\tx", "\rx",
-		"=1+2", "normal", " =leadingspace", "a=b", "\x00", "=\n=",
+		"=1+2", "-1+2", "-61.5", "-1\n", "normal", " =leadingspace", "a=b", "\x00", "=\n=",
 	} {
 		f.Add(s)
 	}
@@ -26,7 +27,10 @@ func FuzzCSVCell(f *testing.F) {
 			}
 			return
 		}
-		dangerous := strings.IndexByte("=+-@\t\r", s[0]) >= 0
+		// A plain negative number is the one exception: read as a formula it
+		// is that number.
+		number := regexp.MustCompile(`\A-[0-9]+(\.[0-9]+)?\z`).MatchString(s)
+		dangerous := !number && strings.IndexByte("=+-@\t\r", s[0]) >= 0
 		if dangerous {
 			if out != "'"+s {
 				t.Fatalf("dangerous cell %q not neutralized: %q", s, out)
@@ -36,7 +40,7 @@ func FuzzCSVCell(f *testing.F) {
 		}
 		// The neutralized value must never itself start with a formula
 		// trigger (the quote is the first byte).
-		if out != "" && strings.IndexByte("=+-@\t\r", out[0]) >= 0 {
+		if !number && strings.IndexByte("=+-@\t\r", out[0]) >= 0 {
 			t.Fatalf("csvCell(%q)=%q still starts with a formula trigger", s, out)
 		}
 	})

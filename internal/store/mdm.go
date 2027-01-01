@@ -770,9 +770,7 @@ func (s *Store) GetMDMCommand(ctx context.Context, uuid string) (*MDMCommand, er
 
 // ListMDMCommands is a device's command history, newest first.
 func (s *Store) ListMDMCommands(ctx context.Context, udid string, limit int) ([]MDMCommand, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
-	}
+	limit = ListLimit(limit, 100, 500)
 	return s.queryMDMCommands(ctx, ` WHERE udid = $1 ORDER BY created_at DESC LIMIT $2`, udid, limit)
 }
 
