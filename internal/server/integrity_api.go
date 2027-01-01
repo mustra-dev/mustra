@@ -282,6 +282,11 @@ func (s *Server) diffIntegritySnapshot(ctx context.Context, agentID string, inco
 			// Too large to hash and as long as before: the time it was last
 			// written is all there is to tell that it was.
 			add(f.Path, "modified", "modification time", old.Modified, f.Modified)
+		case (old.Hash == "") != (f.Hash == "") && old.Modified != "" && f.Modified != "" && old.Modified != f.Modified:
+			// It could not be read for one of the two, as when a program holds
+			// it open. The hash before that is not kept, so this is the only
+			// comparison that can tell of what was written meanwhile.
+			add(f.Path, "modified", "modification time", old.Modified, f.Modified)
 		}
 		if old.Mode != f.Mode {
 			add(f.Path, "modified", "permissions", old.Mode, f.Mode)
