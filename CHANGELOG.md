@@ -6,9 +6,14 @@ rather than a page that can drift from it.
 
 ## 1.55.0 — 2027-01-01
 
-Server 1.55.0 and agents 1.45.0. Update the server first; older agents keep working. No manual step.
+Server 1.55.0 and agents 1.45.0. Update the server first; older agents keep working. Three columns are added to existing
+tables at the first start; no manual step.
 
 What behaves differently afterwards:
+- **Patch, software and playbook schedules have a time zone.** A daily or weekly run keeps its time when the clocks change;
+  it came an hour earlier or later. New schedules start in your browser's zone. Existing ones stay in UTC and run as before
+  until you edit them and choose another. An API request with a `time_of_day` and no `timezone` means UTC. A server before
+  1.55.0 reads every time as UTC, so check these schedules if you ever go back to one.
 - **Retiring an endpoint that is online is refused, with the reason.** Its next heartbeat used to undo it without a word.
   Turn it off or uninstall the agent first.
 - **Compliance and Enforce results leave out retired endpoints,** also in reports and exports: those retired by hand and
@@ -21,11 +26,20 @@ What behaves differently afterwards:
   triggers, rollouts and triage assignments.
 - **A certificate uploaded for several endpoints is on record for each of them,** and revoking it covers them all.
 - **Alerts lost because a delivery queue is full are written to the server log.**
+- **Retiring an old version of a package no longer changes which version is current.**
+- **A package's update is no longer offered for ever where Windows writes the same version with more zeros,** as 7.4.6.0 for
+  7.4.6.
+- The uninstall hint names `sudo` only on systems that have it; Alpine and FreeBSD come without.
 
 These need agent 1.45.0:
 - **Certificates on FreeBSD and OPNsense are found where those systems keep them:** `/usr/local/etc`, `/var/etc`,
   `/var/db/acme` and `/etc/certificates`.
 - **The public roots in `/etc/ssl/cert.pem` on Alpine and BSD count as trust store,** not as certificates of the endpoint.
+- **A changed clock is no longer taken for a restart.** A deployment, a patch job or a restart prompt that waits for one went
+  on without it, or kept waiting when the restart corrected the clock.
+- **Deployments no longer expire on arrival at an endpoint whose clock is ahead.**
+- **On a Windows in another language, SYSTEM and similar accounts** among the local administrators are no longer listed as
+  domain accounts.
 
 ## 1.54.0 — 2027-01-01
 
