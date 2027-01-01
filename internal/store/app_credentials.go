@@ -48,11 +48,20 @@ type AppCredential struct {
 	LastRotatedAt      *time.Time `json:"last_rotated_at,omitempty" api:"readonly"`
 	PreviousExternalID string     `json:"previous_external_id,omitempty"`
 	RetireAfter        *time.Time `json:"retire_after,omitempty"`
-	Material           string     `json:"-"` // vault-sealed, for one-time download
-	MaterialUntil      *time.Time `json:"material_until,omitempty"`
-	NotifiedAt         *time.Time `json:"notified_at,omitempty" api:"readonly"`
-	CreatedBy          string     `json:"created_by" api:"readonly"`
-	CreatedAt          time.Time  `json:"created_at" api:"readonly"`
+	// AlsoRetire are credentials replaced before PreviousExternalID that the
+	// provider still has.
+	AlsoRetire    []RetiringCred `json:"also_retire,omitempty" api:"readonly"`
+	Material      string         `json:"-"` // vault-sealed, for one-time download
+	MaterialUntil *time.Time     `json:"material_until,omitempty"`
+	NotifiedAt    *time.Time     `json:"notified_at,omitempty" api:"readonly"`
+	CreatedBy     string         `json:"created_by" api:"readonly"`
+	CreatedAt     time.Time      `json:"created_at" api:"readonly"`
+}
+
+// RetiringCred is a replaced credential and when to remove it.
+type RetiringCred struct {
+	ExternalID string    `json:"external_id"`
+	After      time.Time `json:"after"`
 }
 
 func (s *Store) ListAppCredConnections(ctx context.Context) ([]AppCredConnection, error) {
@@ -117,14 +126,14 @@ func (s *Store) DeleteAppCredConnection(ctx context.Context, id string) error {
 
 const appCredCols = `id, connection_id, kind, app_id, app_name, cred_type, external_id, display_name, expires_at, rotate_days,
   renew_days, mode, push_agent_id, push_path, push_key, push_reload, grace_days, state, last_detail, last_rotated_at,
-  previous_external_id, retire_after, material, material_until, notified_at, created_by, created_at`
+  previous_external_id, retire_after, material, material_until, notified_at, created_by, created_at, also_retire`
 
 func scanAppCred(row pgx.Row) (AppCredential, error) {
 	var c AppCredential
 	err := row.Scan(&c.ID, &c.ConnectionID, &c.Kind, &c.AppID, &c.AppName, &c.CredType, &c.ExternalID, &c.DisplayName,
 		&c.ExpiresAt, &c.RotateDays, &c.RenewDays, &c.Mode, &c.PushAgentID, &c.PushPath, &c.PushKey, &c.PushReload,
 		&c.GraceDays, &c.State, &c.LastDetail, &c.LastRotatedAt, &c.PreviousExternalID, &c.RetireAfter, &c.Material,
-		&c.MaterialUntil, &c.NotifiedAt, &c.CreatedBy, &c.CreatedAt)
+		&c.MaterialUntil, &c.NotifiedAt, &c.CreatedBy, &c.CreatedAt, &c.AlsoRetire)
 	return c, err
 }
 
@@ -186,11 +195,14 @@ func (s *Store) SetAppCredState(ctx context.Context, id, state, detail string) e
 
 // SetAppCredRotation records a rotation: the new credential's id and
 // expiry, the one it replaced (retired after retireAfter), and any material
-// kept for download.
+// kept for download. One still waiting to be retired from the rotation before
+// goes to also_retire.
 func (s *Store) SetAppCredRotation(ctx context.Context, id, newExternalID, previousExternalID string, expires, retireAfter *time.Time,
 	material string, materialUntil *time.Time, detail string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE app_credentials SET external_id = $2, previous_external_id = $3, expires_at = $4,
-  retire_after = $5, material = $6, material_until = $7, state = 'idle', last_detail = $8, last_rotated_at = now(), notified_at = NULL
+  retire_after = $5, material = $6, material_until = $7, state = 'idle', last_detail = $8, last_rotated_at = now(), notified_at = NULL,
+  also_retire = also_retire || CASE WHEN previous_external_id NOT IN ('', $2, $3) AND retire_after IS NOT NULL
+    THEN jsonb_build_array(jsonb_build_object('external_id', previous_external_id, 'after', retire_after)) ELSE '[]' END
 WHERE id = $1`, id, newExternalID, previousExternalID, expires, retireAfter, material, materialUntil, detail)
 	return err
 }
@@ -199,6 +211,14 @@ WHERE id = $1`, id, newExternalID, previousExternalID, expires, retireAfter, mat
 func (s *Store) ClearAppCredRetired(ctx context.Context, id, detail string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE app_credentials SET previous_external_id = '', retire_after = NULL,
   last_detail = $2 || E'\n' || last_detail WHERE id = $1`, id, detail)
+	return err
+}
+
+// ClearAppCredAlsoRetired notes that one of AlsoRetire is gone.
+func (s *Store) ClearAppCredAlsoRetired(ctx context.Context, id, externalID, detail string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE app_credentials SET last_detail = $3 || E'\n' || last_detail,
+  also_retire = (SELECT coalesce(jsonb_agg(x), '[]') FROM jsonb_array_elements(also_retire) x WHERE x->>'external_id' <> $2)
+WHERE id = $1`, id, externalID, detail)
 	return err
 }
 

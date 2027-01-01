@@ -2718,6 +2718,9 @@ CREATE TABLE IF NOT EXISTS app_credentials (
     created_by           TEXT NOT NULL DEFAULT '',
     created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Credentials replaced before previous_external_id, when two renewals fall
+-- within one grace period: [{"external_id", "after"}].
+ALTER TABLE app_credentials ADD COLUMN IF NOT EXISTS also_retire JSONB NOT NULL DEFAULT '[]';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_app_credentials_external ON app_credentials (connection_id, app_id, cred_type, external_id) WHERE connection_id <> '';
 
 -- Expiry alerts (Cert Manager → Alerts): which threshold each certificate
