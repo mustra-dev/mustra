@@ -573,6 +573,17 @@ func (s *Server) triageFixesWithRuns(ctx context.Context, itemID string) ([]stor
 			}
 			continue
 		}
+		// It may have had nothing left to do by the time it was approved. An
+		// answer the store cut short is no longer JSON, and says nothing.
+		if json.Valid([]byte(req.Outcome)) {
+			rec := &captureWriter{status: http.StatusOK}
+			rec.body.WriteString(req.Outcome)
+			ran := f
+			if triageFixFromAnswer(&ran, f.Kind, rec); ran.State == "skipped" {
+				changed = s.store.SetTriageFixResult(ctx, f.ID, ran.State, ran.Detail) == nil || changed
+				continue
+			}
+		}
 		if run := answeredRunID(req.Outcome); run != "" {
 			if err := s.store.SetTriageFixRun(ctx, f.ID, run); err == nil {
 				changed = true
