@@ -63,3 +63,22 @@ const html = surveyAgentOptions([{ agent_id: "a", hostname: "alpha", online: tru
 done([...html.matchAll(/<option value="(\w+)" (selected)?[^>]*>([^<]*)/g)].map(m => [m[1], !!m[2], m[3].trim()]));`,
 		`[["a", true, "alpha ·"], ["n", false, "new ·"], ["r", true, "retired (not managed)"], ["d", true, "d (not managed)"]]`)
 }
+
+// Somebody limited to some computer groups was offered every action on the
+// other endpoints, and refused after the click.
+func TestEndpointPageOffersNothingOutsideTheRights(t *testing.T) {
+	runPageScript(t, formStub+`
+const agentId = "a";
+`+staticPart(t, "endpoint.html", "async function outsideMyRights", "document.addEventListener(\"mustra:user\"")+`
+(async () => {
+  const seen = [];
+  for (const [user, status, body] of [
+    [{ is_admin: true }, 0], [{}, 200, { unrestricted: true }], [{}, 200, { unrestricted: false, agent_ids: ["a"] }],
+    [{}, 200, { unrestricted: false, agent_ids: ["b"] }], [{}, 500, {}]]) {
+    const p = outsideMyRights(user);
+    if (status) waiting.pop()(answer(status, body));
+    seen.push(await p);
+  }
+  done(seen);
+})();`, `[false, false, false, true, false]`)
+}

@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -95,4 +97,18 @@ func (f *rightsFixture) revealRule(groups ...string) store.RevealRule {
 	f.must(f.st.UpsertRevealRule(f.ctx, r))
 	f.after(func(ctx context.Context) { _ = f.st.DeleteRevealRule(ctx, r.ID) })
 	return r
+}
+
+// The endpoint page asks this before it offers an action.
+func TestMyAccessNamesTheEndpoints(t *testing.T) {
+	f := newRightsFixture(t)
+	rec := httptest.NewRecorder()
+	f.s.handleMyAccess(rec, httptest.NewRequestWithContext(auth.WithUser(f.ctx, f.op), "GET", "/api/access/me", nil))
+	var got myAccessResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("%v: %s", err, rec.Body)
+	}
+	if got.Unrestricted || got.AgentIDs == nil || !slices.Equal(*got.AgentIDs, []string{f.mine}) {
+		t.Errorf("limited to %s, got %s", f.mine, rec.Body)
+	}
 }
