@@ -1087,8 +1087,11 @@ func (s *Server) nightlyTakenSince(due time.Time) bool {
 		// transient read error, which is the wrong way to be wrong.
 		return false
 	}
+	// One written while this server's clock was ahead would otherwise count
+	// for every night until its date. A little ahead is a clock set back.
+	latest := time.Now().Add(time.Hour)
 	for _, b := range all {
-		if b.CreatedBy == "scheduled" && !b.CreatedAt.Before(due) {
+		if b.CreatedBy == "scheduled" && !b.CreatedAt.Before(due) && !b.CreatedAt.After(latest) {
 			return true
 		}
 	}
