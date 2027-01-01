@@ -180,3 +180,19 @@ const sensors = [{ kind: "users", template: { name: "Users", description: "", co
 element("sensor-list").handlers.click({ target: { closest: () => ({ dataset: { cloneBuiltin: "users" } }) } });
 done([editorShown, element("cs-name").value, location.hash]);`, `[true, "Users", "custom"]`)
 }
+
+// The endpoint page offers what the role may do: removing an endpoint takes
+// deploy.manage, as does Intune, and attributes take groups.manage.
+func TestEndpointPageOffersWhatTheRoleMayDo(t *testing.T) {
+	runPageScript(t, formStub+`
+let agentId = "a", canAttributes = false;
+const el = { innerHTML: "", querySelectorAll: () => [], querySelector: () => null };
+`+staticPart(t, "endpoint.html", "async function renderAttributes", "</script>")+
+		staticPart(t, "endpoint.html", "const removeButton", "function renderActions")+
+		staticPart(t, "endpoint.html", "const intuneButtons", "// ---- attributes")+`
+(async () => {
+  const p = renderAttributes(el); waiting[0](answer(200, { attributes: [{ id: "x", name: "owner", label: "Owner" }], values: { x: "Kim" } })); await p;
+  done([/disabled/.test(el.innerHTML), /at-save/.test(el.innerHTML), /Kim/.test(el.innerHTML),
+    removeButton(false, "c"), removeButton(true, "c") !== "", intuneButtons({ intune_id: "i" }, false), intuneButtons({ intune_id: "i" }, true) !== ""]);
+})();`, `[true, false, true, "", true, "", true]`)
+}
