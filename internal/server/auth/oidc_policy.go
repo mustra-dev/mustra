@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // OIDCPolicy decides which IdP accounts may sign in at all.
@@ -132,7 +134,7 @@ func (a *Auth) oidcPolicy(ctx context.Context) OIDCPolicy {
 func usernameFromClaims(preferred, email, subject string) string {
 	for _, c := range []string{preferred, email, subject} {
 		c = strings.TrimSpace(c)
-		if c == "" || len(c) > 200 || strings.IndexFunc(c, unicode.IsControl) >= 0 {
+		if c == "" || len(c) > 200 || strings.IndexFunc(c, unicode.IsControl) >= 0 || store.ReservedUsername(c) {
 			continue
 		}
 		return c

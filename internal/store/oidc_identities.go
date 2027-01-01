@@ -60,12 +60,11 @@ func (s *Store) GetUserByExternalID(ctx context.Context, id string) (*User, erro
 // Returns (nil, nil) when the username is already taken, so the caller can
 // pick another rather than attach to somebody else's account.
 func (s *Store) CreateOIDCUser(ctx context.Context, id, username, email, displayName string) (*User, error) {
-	row := s.pool.QueryRow(ctx, `
+	u, err := s.createUser(ctx, username, `
 INSERT INTO users (id, username, email, display_name, source, active, updated_at)
 VALUES ($1, $2, $3, $4, 'oidc', true, now())
 ON CONFLICT (username) DO NOTHING
 RETURNING `+userColumns, id, username, email, displayName)
-	u, err := scanUser(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
