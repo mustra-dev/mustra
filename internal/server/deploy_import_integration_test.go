@@ -89,8 +89,10 @@ func TestAnImportStopsOnlyWhenTheSourceDoes(t *testing.T) {
 			for range 8 {
 				_, _ = w.Write([]byte("x"))
 				w.(http.Flusher).Flush()
-				time.Sleep(100 * time.Millisecond)
+				time.Sleep(300 * time.Millisecond)
 			}
+		case "whole":
+			_, _ = w.Write([]byte("x"))
 		case "stall":
 			_, _ = w.Write([]byte("x"))
 			w.(http.Flusher).Flush()
@@ -106,17 +108,22 @@ func TestAnImportStopsOnlyWhenTheSourceDoes(t *testing.T) {
 		}
 	})
 	defer close(stop)
-	importStall = 400 * time.Millisecond
+	// Longer than a busy machine takes to connect, shorter than the download.
+	importStall = 2 * time.Second
 	if w := run(context.Background(), ""); w.Code != http.StatusOK {
 		t.Errorf("a slow download: %d: %s", w.Code, w.Body)
 	}
 	for m, want := range map[string]string{"stall": "sent nothing for", "silent": "sent nothing for", "cut": "before it was complete"} {
 		mode.Store(m)
+		if importStall = 2 * time.Second; m == "cut" {
+			importStall = time.Minute
+		}
 		if w := run(context.Background(), ""); w.Code < 400 || !strings.Contains(w.Body.String(), want) {
 			t.Errorf("%s: %d: %s, want %q", m, w.Code, w.Body, want)
 		}
 	}
-	mode.Store("slow")
+	mode.Store("whole")
+	importStall = time.Minute
 	if w := run(context.Background(), strings.Repeat("0", 64)); w.Code != 400 || !strings.Contains(w.Body.String(), "SHA-256") {
 		t.Errorf("another file than expected: %d: %s", w.Code, w.Body)
 	}
