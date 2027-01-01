@@ -144,10 +144,36 @@ func rotatable(c store.AppCredential) bool {
 
 // --- rotation ---------------------------------------------------------------
 
+const (
+	// A renewal ends within appCredRotateLimit; one still "rotating" after
+	// appCredRotateLost was cut off by a server restart.
+	appCredRotateLimit = 10 * time.Minute
+	appCredRotateLost  = 30 * time.Minute
+)
+
+var errAppCredRotating = errors.New("this credential is being renewed already")
+
 // rotateAppCred renews one credential end to end.
 func (s *Server) rotateAppCred(ctx context.Context, id, by string) error {
+	// Closing the page does not stop it: the provider may already have the new
+	// credential, and nobody else has it. work is for the steps that wait on
+	// others, ctx for recording.
+	ctx = context.WithoutCancel(ctx)
+	work, cancel := context.WithTimeout(ctx, appCredRotateLimit)
+	defer cancel()
 	c, err := s.store.GetAppCredential(ctx, id)
 	if err != nil || c == nil {
+		return errors.New("no such credential")
+	}
+	claimed, err := s.store.ClaimAppCredRotation(ctx, c.ID, "Creating the new credential at "+appCredKinds[c.Kind], time.Now().Add(-appCredRotateLost))
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		return errAppCredRotating
+	}
+	// Read again: one that ended just before this claim changed it.
+	if c, err = s.store.GetAppCredential(ctx, id); err != nil || c == nil {
 		return errors.New("no such credential")
 	}
 	label := c.AppName + " · " + appCredTypes[c.CredType]
@@ -170,8 +196,7 @@ func (s *Server) rotateAppCred(ctx context.Context, id, by string) error {
 	if err != nil {
 		return fail(err.Error())
 	}
-	_ = s.store.SetAppCredState(ctx, c.ID, "rotating", "Creating the new credential at "+appCredKinds[c.Kind])
-	rot, err := p.Rotate(ctx, *c)
+	rot, err := p.Rotate(work, *c)
 	if err != nil {
 		return fail("creating the new credential: " + err.Error())
 	}
@@ -182,7 +207,7 @@ func (s *Server) rotateAppCred(ctx context.Context, id, by string) error {
 	material := rot.material()
 	if c.Mode == "push" && c.PushAgentID != "" && c.PushPath != "" {
 		_ = s.store.SetAppCredState(ctx, c.ID, "rotating", "Writing it on the endpoint")
-		res, err := s.agentSecretWrite(ctx, c.PushAgentID, proto.SecretWriteJob{Path: c.PushPath, Key: c.PushKey, Content: material, ReloadCmd: c.PushReload})
+		res, err := s.agentSecretWrite(work, c.PushAgentID, proto.SecretWriteJob{Path: c.PushPath, Key: c.PushKey, Content: material, ReloadCmd: c.PushReload})
 		if err != nil || !res.OK {
 			why := firstNonEmpty(res.Error, errString(err))
 			// The application still uses the old one; take the new one back.
@@ -264,6 +289,11 @@ func (s *Server) checkAppCreds(ctx context.Context) {
 				}
 			}
 		}
+		if c.State == "rotating" && (c.NotifiedAt == nil || now.Sub(*c.NotifiedAt) > appCredRotateLost) {
+			_ = s.store.SetAppCredState(ctx, c.ID, "failed", "Interrupted: the server restarted during this. "+
+				appCredKinds[c.Kind]+" may have a new credential that nobody has; remove it there.")
+			c.State = "interrupted" // not a failure to wait twelve hours after
+		}
 		due := dueAt(c)
 		if due == nil || now.Before(*due) || c.State == "rotating" {
 			continue
@@ -276,7 +306,6 @@ func (s *Server) checkAppCreds(ctx context.Context) {
 		if c.State == "failed" && c.NotifiedAt != nil && now.Sub(*c.NotifiedAt) < 12*time.Hour {
 			continue
 		}
-		_ = s.store.SetAppCredNotified(ctx, c.ID)
 		go func(id string) { _ = s.rotateAppCred(context.WithoutCancel(ctx), id, "schedule") }(c.ID)
 	}
 }
@@ -588,7 +617,12 @@ func (s *Server) handleDeleteAppCred(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/certificates/apps/credentials/{id}/renew
 func (s *Server) handleRenewAppCred(w http.ResponseWriter, r *http.Request) {
-	if err := s.rotateAppCred(r.Context(), r.PathValue("id"), auth.CurrentUser(r.Context()).Username); err != nil {
+	err := s.rotateAppCred(r.Context(), r.PathValue("id"), auth.CurrentUser(r.Context()).Username)
+	if errors.Is(err, errAppCredRotating) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
