@@ -32,6 +32,9 @@ const networkDeviceColumns = `mac, ip, name, name_at, vendor, seen_by, first_see
 // MAC or, when the survey never learned one, by address. Only a match by MAC
 // is certainly the same device, so only that one keeps its first sighting
 // and is left out of the new ones when the survey already accounted for it.
+//
+// A last sighting in the future is from before the clocks of endpoints were
+// allowed for, and gives way.
 func (s *Store) ObserveNetworkDevices(ctx context.Context, seen []NetworkDevice) ([]string, error) {
 	var created []string
 	for _, d := range seen {
@@ -45,7 +48,8 @@ func (s *Store) ObserveNetworkDevices(ctx context.Context, seen []NetworkDevice)
 				LEAST(now(), min(first_seen) FILTER (WHERE same)), COALESCE(bool_or(baseline AND same), false), COALESCE(bool_or(known AND same), false)
 			FROM survey
 			ON CONFLICT (mac) DO UPDATE SET ip = EXCLUDED.ip, vendor = EXCLUDED.vendor, seen_by = EXCLUDED.seen_by,
-				last_seen = GREATEST(network_devices.last_seen, EXCLUDED.last_seen)
+				last_seen = CASE WHEN network_devices.last_seen > now() THEN EXCLUDED.last_seen
+					ELSE GREATEST(network_devices.last_seen, EXCLUDED.last_seen) END
 			RETURNING (xmax = 0), alerted`, d.MAC, d.IP, d.Vendor, d.SeenBy, d.LastSeen).Scan(&inserted, &known)
 		if err != nil {
 			return created, fmt.Errorf("observe network device: %w", err)
