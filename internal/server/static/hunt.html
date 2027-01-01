@@ -1743,7 +1743,7 @@ async function loadYaraScans() {
       <td>${escapeHtml(x.origin === "file_change" ? "file change" : x.origin === "schedule" ? "schedule" : "manual")}</td>
       <td class="ioc-value u-maxw-340">${escapeHtml(scanned)}</td>
       <td class="u-ws-normal"><span class="sev-pill ${cls}">${escapeHtml(SCAN_STATUS[x.status] || x.status)}</span>${x.truncated ? ' <span class="kind-badge" title="stopped at a limit (time, size, files or matches)">partial</span>' : ""}
-        ${x.error ? `<div class="u-fs-meta u-c-off">${escapeHtml(x.error)}</div>` : ""}${x.left_out ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(x.left_out)}</div>` : ""}
+        ${x.error ? `<div class="u-fs-meta ${x.finished_at ? "u-c-off" : "u-c-text-muted"}">${escapeHtml(x.error)}</div>` : ""}${x.left_out ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(x.left_out)}</div>` : ""}
         ${x.processes_partial ? `<div class="u-fs-meta u-c-text-muted">${escapeHtml(x.processes_partial)} process(es) read only in part</div>` : ""}
         ${undecided.length ? `<details class="u-fs-meta"><summary>${escapeHtml(undecided.length)} rule(s) not evaluated</summary><ul class="hit-strings">${undecided.map(n => `<li>${escapeHtml(n.rule)}: ${escapeHtml(n.reason)}${n.count ? ` · on ${escapeHtml(n.count)}` : ""}${n.example ? `, such as ${escapeHtml(n.example)}` : ""}</li>`).join("")}</ul></details>` : ""}</td>
       <td class="num">${/* safe-html: escaped numbers and fixed markup */ files}</td>

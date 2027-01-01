@@ -334,7 +334,7 @@ function renderArea(p, compact) {
   const svg = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none" role="${chartEsc(drillableWhole(p) ? "group" : "img")}" aria-label="${chartEsc(p.title)}">
     ${drillableWhole(p) ? `<a class="drill" href="${chartEsc(safeUrl(wholeHref(p)))}">${plot}</a>` : plot}</svg>`;
   const axis = compact ? `<div class="hero-label">${chartEsc(p.title)} · ${chartNum(last.value)}</div>`
-    : `<div class="spark-axis"><span>${chartEsc(fmtDate(first.at))}</span><span>now <b>${chartNum(last.value)}</b>${chartEsc(pts.length > 1 ? ` · ${pts.length} samples, peak ${chartNum(max)}` : "")}</span></div>`;
+    : `<div class="spark-axis"><span>${chartEsc(fmtDate(first.at))}</span><span>now <b>${chartNum(last.value)}</b>${chartEsc(pts.length > 1 ? ` · ${pts.length} samples, peak ${chartNum(max)}` : "")}</span></div>${p.history_note ? `<div class="pnl-more">${chartEsc(p.history_note)}</div>` : ""}`;
   return `<div class="area-wrap">${svg}${axis}</div>`;
 }
 

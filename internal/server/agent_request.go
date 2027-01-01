@@ -118,6 +118,10 @@ func noReplyReason(err error) string {
 		return "its agent is not connected right now, so nothing was started; try again when it is back"
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, nats.ErrTimeout):
 		return "no answer in time; it may still have received the command, so check the endpoint before sending it again"
+	case errors.Is(err, context.Canceled):
+		return "the request was ended before an answer came; the endpoint may still have received the command, so check it before sending it again"
+	case errors.Is(err, nats.ErrConnectionClosed), errors.Is(err, nats.ErrDisconnected), errors.Is(err, nats.ErrConnectionReconnecting):
+		return "the server lost its connection to the broker; the endpoint may have received the command, so check it before sending it again"
 	}
 	return err.Error()
 }

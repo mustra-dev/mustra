@@ -123,10 +123,15 @@ func surveyDeviceKey(d proto.NetSurveyDevice) string {
 	return "ip:" + d.IP
 }
 
+// maxSurveyDevices is how many devices one run's report may add.
+const maxSurveyDevices = 2048
+
 // surveyReportOutcome decides a run's status from its report and which
 // devices to keep. Every device must lie inside the subnets the run was
 // sent with: the endpoint scopes its probes, and the server does not take
 // its word for it. Devices with no address (Profinet on layer 2) need a MAC.
+// dropped counts the answers that fail this; a device that answered twice,
+// such as a router with two addresses, is no such answer.
 func surveyReportOutcome(run store.NetworkSurveyRun, rep proto.NetSurveyReport) (status, detail string, keep []proto.NetSurveyDevice, dropped int) {
 	var prefixes []netip.Prefix
 	for _, s := range run.Subnets {
@@ -147,6 +152,7 @@ func surveyReportOutcome(run store.NetworkSurveyRun, rep proto.NetSurveyReport) 
 		return false
 	}
 	seen := map[string]bool{}
+	repeated, overLimit := 0, 0
 	for _, d := range rep.Devices {
 		d.MAC = strings.ToLower(strings.TrimSpace(d.MAC))
 		if _, err := netip.ParseAddr(d.IP); d.IP != "" && err != nil {
@@ -158,8 +164,12 @@ func surveyReportOutcome(run store.NetworkSurveyRun, rep proto.NetSurveyReport) 
 			continue
 		}
 		k := surveyDeviceKey(d)
-		if seen[k] || len(keep) >= 2048 {
-			dropped++
+		if seen[k] {
+			repeated++
+			continue
+		}
+		if len(keep) >= maxSurveyDevices {
+			overLimit++
 			continue
 		}
 		seen[k] = true
@@ -179,6 +189,12 @@ func surveyReportOutcome(run store.NetworkSurveyRun, rep proto.NetSurveyReport) 
 	}
 	if dropped > 0 {
 		notes = append(notes, itoaInt(dropped)+" answer(s) outside the survey's subnets were discarded")
+	}
+	if repeated > 0 {
+		notes = append(notes, itoaInt(repeated)+" more answer(s) came from devices already listed and were left out")
+	}
+	if overLimit > 0 {
+		notes = append(notes, itoaInt(overLimit)+" device(s) beyond the first "+itoaInt(maxSurveyDevices)+" were left out")
 	}
 	switch {
 	case rep.Error != "" && len(rep.Refused) > 0 && rep.HostsPlanned == 0:

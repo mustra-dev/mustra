@@ -269,7 +269,9 @@ func TestIngestRunsAgentsInParallelAndOneAgentInOrder(t *testing.T) {
 func TestIngestDropsPoisonMessages(t *testing.T) {
 	var mu sync.Mutex
 	tries := map[uint64]int{}
-	p, log := testIngestPool(t, 2, func(_ context.Context, it *ingestItem) error {
+	// One worker: an answer is given after the agent's next message is let go,
+	// so two workers may give theirs in either order.
+	p, log := testIngestPool(t, 1, func(_ context.Context, it *ingestItem) error {
 		mu.Lock()
 		defer mu.Unlock()
 		tries[it.seq]++

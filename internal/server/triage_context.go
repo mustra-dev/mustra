@@ -9,8 +9,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 
@@ -100,6 +102,40 @@ type triageContextChanges struct {
 }
 
 const triageContextRows = 10
+
+// endpointCompliance counts an endpoint's compliance results by state and
+// lists its failures, worst first, as Comply does: a check under an exception
+// is not failing.
+func (s *Server) endpointCompliance(ctx context.Context, agentID string, limit int) (triageContextFindings, error) {
+	out := triageContextFindings{Counts: []store.StateCount{}, Failing: []store.EndpointFinding{}}
+	results, err := s.store.ComplianceResultsFor(ctx, agentID, "")
+	if err != nil {
+		return out, err
+	}
+	if err := s.exceptResults(ctx, results); err != nil {
+		return out, err
+	}
+	policies, err := s.store.ListCompliancePolicies(ctx)
+	if err != nil {
+		return out, err
+	}
+	names := map[string]string{}
+	for _, p := range policies {
+		names[p.ID] = p.Name
+	}
+	counts := map[string]int{}
+	for _, r := range results {
+		counts[r.State]++
+		if r.State == "fail" && len(out.Failing) < limit {
+			out.Failing = append(out.Failing, store.EndpointFinding{Policy: firstNonEmpty(names[r.PolicyID], r.PolicyID),
+				Title: r.Title, Severity: r.Severity, State: r.State, CheckedAt: r.CheckedAt})
+		}
+	}
+	for _, state := range slices.Sorted(maps.Keys(counts)) {
+		out.Counts = append(out.Counts, store.StateCount{State: state, Count: counts[state]})
+	}
+	return out, nil
+}
 
 // triageContext assembles the page. A section whose source fails is left
 // empty rather than failing the page: a broken compliance table should not
@@ -202,8 +238,8 @@ func (s *Server) triageContext(ctx context.Context, it store.TriageItem) (triage
 	} else {
 		warn("vulnerabilities", err)
 	}
-	if c, f, err := s.store.EndpointComplianceSummary(ctx, it.AgentID, triageContextRows); err == nil {
-		out.Compliance = triageContextFindings{Counts: c, Failing: f}
+	if c, err := s.endpointCompliance(ctx, it.AgentID, triageContextRows); err == nil {
+		out.Compliance = c
 	} else {
 		warn("compliance", err)
 	}
