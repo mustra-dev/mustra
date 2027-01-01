@@ -673,10 +673,30 @@ func (s *Server) handleGuacamoleProxy(w http.ResponseWriter, r *http.Request) {
 	// Guacamole frames its own pages (blank.html for file transfer and the
 	// clipboard); this server's DENY would block them. Same-origin only.
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-	ctx, cut := context.WithCancel(r.Context())
+	// The route's own check is of the permission, when a request begins. A
+	// desktop is one endpoint's, and a WebSocket to it one request for as
+	// long as it is open.
+	var ctx context.Context
+	var cut context.CancelFunc
+	id := s.guacamoleSession(r)
+	if id != "" && s.auth != nil {
+		ok, err := s.mayUseRemoteSession(r.Context(), id)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if !ok {
+			http.Error(w, "you may no longer use this remote session", http.StatusForbidden)
+			return
+		}
+		// Work on a desktop is use of the console's session.
+		ctx, cut = s.whileAllowed(r, true, func(ctx context.Context) (bool, error) { return s.mayUseRemoteSession(ctx, id) })
+	} else {
+		ctx, cut = context.WithCancel(r.Context())
+	}
 	defer cut()
 	r = r.WithContext(ctx)
-	done, answered := s.trackGuacamoleTunnel(r, cut)
+	done, answered := s.trackGuacamoleTunnel(r, id, cut)
 	defer done()
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {

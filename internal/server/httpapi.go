@@ -1247,9 +1247,12 @@ func (s *Server) handleAgentsStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+	// Who may see the list at all is anybody signed in (GET /api/agents).
+	ctx, stop := s.whileAllowed(r, false, nil)
+	defer stop()
 	setSSEHeaders(w)
 
-	agents, err := s.store.ListAgents(r.Context(), s.staleAfter())
+	agents, err := s.store.ListAgents(ctx, s.staleAfter())
 	if err == nil {
 		if payload, err := encodeAgents(agents); err == nil {
 			writeSSE(w, payload)
@@ -1260,7 +1263,6 @@ func (s *Server) handleAgentsStream(w http.ResponseWriter, r *http.Request) {
 	ch := s.agentHub.Subscribe()
 	defer s.agentHub.Unsubscribe(ch)
 
-	ctx := r.Context()
 	for {
 		select {
 		case <-ctx.Done():
@@ -1378,12 +1380,25 @@ func (s *Server) handleQueryStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "query not found or expired", http.StatusNotFound)
 		return
 	}
+	// The answers are a sensor's, whoever asked for them.
+	isSensor := aq.Kind != "" && aq.Kind != proto.QueryKindFacts
+	if isSensor && !s.requireSensor(w, r, string(aq.Kind)) {
+		return
+	}
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+	ctx, stop := s.whileAllowed(r, false, func(ctx context.Context) (bool, error) {
+		if !isSensor {
+			return true, nil
+		}
+		allowed, err := s.sensorFilter(ctx)
+		return err == nil && allowed(string(aq.Kind)), err
+	})
+	defer stop()
 	setSSEHeaders(w)
 
 	next := func() any { return aq.snapshot() }
@@ -1404,7 +1419,7 @@ func (s *Server) handleQueryStream(w http.ResponseWriter, r *http.Request) {
 		writeSSE(w, payload)
 		flusher.Flush()
 	}
-	streamQueryUpdates(r.Context(), ch, queryStreamInterval, next, func(payload []byte) {
+	streamQueryUpdates(ctx, ch, queryStreamInterval, next, func(payload []byte) {
 		writeSSE(w, payload)
 		flusher.Flush()
 	})

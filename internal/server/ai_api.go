@@ -689,7 +689,11 @@ func (s *Server) handleAIChat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("you have asked %d questions in a minute; wait %d seconds and ask again", aiQuestionsPerMinute, secs), http.StatusTooManyRequests)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), aiChatTimeout)
+	allowed, stop := s.whileAllowed(r, false, func(ctx context.Context) (bool, error) {
+		return s.auth.HasPermission(ctx, auth.CurrentUser(ctx), auth.PermAIUse)
+	})
+	defer stop()
+	ctx, cancel := context.WithTimeout(allowed, aiChatTimeout)
 	defer cancel()
 	tools := s.mcpToolsFor(ctx)
 	var events *aiEventWriter
@@ -722,6 +726,15 @@ func (s *Server) handleAIChat(w http.ResponseWriter, r *http.Request) {
 	out, err := aiConverse(ctx, client, aiSystemPrompt(u.DisplayName, u.Username), msgs, aiToolSpecs(tools), run)
 	out.Connection = conn.Name
 	stopPings()
+	if allowed.Err() != nil && r.Context().Err() == nil {
+		const lost = "you were signed out, or may no longer use the assistant"
+		if events != nil && events.begun() {
+			events.send(aiChatEvent{Type: "error", Error: lost})
+			return
+		}
+		http.Error(w, lost, http.StatusUnauthorized)
+		return
+	}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		// The page was closed: nobody is there to answer, and an answer
 		// nobody saw is not kept.
