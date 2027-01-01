@@ -139,7 +139,7 @@ func (r initScript) run(t *testing.T) (out, env, certArgs string) {
 case "$*" in
   "version "*) echo `+r.dockerMajor+`.1.5 ;;
   "compose config") echo "name: deploy" ;;
-  "compose exec -T server wget "*) printf '%s' '`+r.served+`' ;;
+  "compose exec -T server wget "*"/downloads/mustra-agent-linux-amd64.sig") printf '%s' '`+r.served+`' ;;
   "compose build") echo "building agents [${MUSTRA_AGENT_VERSION-unset}]" ;;
   "network ls "*) `+networks+` ;;
   "network inspect "*) for a; do :; done; echo "172.$((17 + ${a##*-})).0.0/16" ;;

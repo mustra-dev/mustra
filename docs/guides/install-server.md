@@ -5,7 +5,7 @@ Run your own mustra server with Docker, from a fresh Linux machine to a console 
 
 ## What you need
 
-- A Linux server (a virtual machine is fine). The image build needs about **6 GB** of free disk, and the message broker reserves **3 GB** more for agent messages; allow room for the database to grow with your fleet. The first build compiles the agent for six platforms and is the slowest step.
+- A Linux server (a virtual machine is fine). The image build needs about **6 GB** of free disk, and the message broker reserves **3 GB** more for agent messages; allow room for the database to grow with your fleet. The first build compiles the agent for seven platforms and is the slowest step.
 - **Docker** with the **compose** plugin (version 2).
 - An address your endpoints can reach: the server's LAN IP, or a DNS name.
 - Two free ports: **8080** for the console and **4222** for agents. You can choose others.

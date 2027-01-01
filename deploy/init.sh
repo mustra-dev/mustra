@@ -348,12 +348,9 @@ NOTE
 
 next_step() {
   if [ "$EXISTING_INSTALL" = true ]; then
-    cat <<NOTE
-  cd .. && make up VERSION=<server version> AGENT_VERSION=<agent version>
-                               # a build without versions serves agents that
-                               # cannot be offered to existing endpoints; see
-                               # README "Upgrading to per-agent identity"
-NOTE
+    # Not a plain `docker compose up --build`: a build without versions
+    # serves agents that cannot be offered to existing endpoints.
+    echo "  ./init.sh --start            # builds this checkout and restarts the stack with it"
   else
     echo "  ./init.sh --start            # or: docker compose up -d --build --wait"
   fi
@@ -399,7 +396,7 @@ if [ -z "${MUSTRA_AGENT_VERSION:-}" ] && [ -z "$(env_get MUSTRA_AGENT_VERSION)" 
     # gave agents the server's number, they only keep getting updates if
     # this one does too.
     if [ "$EXISTING_INSTALL" = true ]; then
-      served=$(docker compose exec -T server wget -qO- http://127.0.0.1:8080/download/mustra-agent-linux-amd64.sig 2>/dev/null |
+      served=$(docker compose exec -T server wget -qO- http://127.0.0.1:8080/downloads/mustra-agent-linux-amd64.sig 2>/dev/null |
         sed -n 's/.*"version": *"\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' | head -1 || true)
       if [ -z "$served" ] || [ "$(printf '%s\n' "$served" "$agent_release" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" != "$agent_release" ]; then
         MUSTRA_AGENT_VERSION=""
