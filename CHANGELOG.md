@@ -16,9 +16,26 @@ What behaves differently afterwards:
   "is none of". Saved questions, and the triage fixes that use one, can match more endpoints than before.
 - **SCIM: creating a user as inactive is refused with a 409 when that account is active.** The answer was a 200, and the
   account stayed active.
+- **A Windows update that Microsoft classifies as a security update counts as security, also without a severity rating**
+  (agent 1.49.0). Patch lists and rules for security updates only now include it, a block list for them blocks it, and
+  rules for updates without a severity no longer match it.
 - **The component search and the SBOM exports of the fleet or a group leave out retired endpoints.**
 
 ### Fixed
+- **Deploy patches keeps its target.** When the chosen endpoint, site or system left the list while the page was open, the
+  target became every online endpoint without a word. The choice stays now, and the confirmation names it.
+- **Deploy and Delete on the packages pages act only on the selected packages that are shown,** not on ones that a search or
+  a filter hides.
+- **The Deploy window starts each deployment once.** When one of several packages fails, pressing again sends only the rest.
+  "Run now", saving a schedule or a new Enforce policy, "Remove unused" and the deploy buttons of a CVE also act once per
+  click.
+- **Opening another Enforce policy while a typed one is still being prepared** no longer gives it the other policy's checks
+  and fixes.
+- **Ticked devices on the Patch page stay ticked** when the page reloads itself during a patch job.
+- **A late answer no longer replaces what was opened last:** built-in packages, playbooks and their runs, the preview of
+  macOS updates, the audit log and file events.
+- **SPDX exports are valid when a package names a license that is not on the SPDX list,** such as plain "BSD".
+- Enrollment token times use the server's time zone, like other times.
 - **A certificate kept in `/etc/ssl/certs` and presented by a service gets expiry alerts** also when it is marked as an
   authority. Public roots still get none.
 - **An SBOM export says when an endpoint's scan stopped early or never ran.**
