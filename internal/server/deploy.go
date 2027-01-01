@@ -178,8 +178,12 @@ type installScriptData struct {
 	// while a MUSTRA_NATS_CA it had inherited was still in its environment.
 	// The installer deletes that variable, so the first reboot afterwards
 	// left the agent rejecting the broker (dc01 and dc02, 2026-10-11).
-	HasCA        bool
-	Site         string
+	HasCA bool
+	Site  string
+	// SiteNamed is set when somebody asked for this site, with ?site= or in
+	// the token. Otherwise Site is the default, which is only for an endpoint
+	// that has none yet: the installers keep the one it was installed with.
+	SiteNamed    bool
 	DownloadBase string
 	AgentVersion string
 	// EnrollToken is the token this request was authorized with. Empty
@@ -261,16 +265,14 @@ func (s *Server) installScriptData(r *http.Request) (installScriptData, error) {
 		}
 		tokenSite = t.Site
 	}
-	if site == "" {
-		site = firstNonEmptyString(tokenSite, defaultSite)
-	}
-	data, err := s.renderInstallData(ctx, site, token)
+	data, err := s.renderInstallData(ctx, firstNonEmptyString(site, tokenSite), token)
 	data.NoRemoteCode = noRemoteCode
 	return data, err
 }
 
 // renderInstallData is the part shared with the SSH push, which mints its
-// own single-use token rather than having one in a request.
+// own single-use token rather than having one in a request. An empty site
+// means nobody named one.
 func (s *Server) renderInstallData(ctx context.Context, site, token string) (installScriptData, error) {
 	base, err := s.agentPublicURL(ctx)
 	if err != nil {
@@ -282,7 +284,7 @@ func (s *Server) renderInstallData(ctx context.Context, site, token string) (ins
 			"the agent NATS URL (MUSTRA_AGENT_NATS_URL, or Settings) is not set to a valid nats:// or tls:// address"}
 	}
 	data := installScriptData{
-		NatsURL: natsURL, HasCA: s.cfg.NATSCreds.CAFile != "", Site: site, DownloadBase: base,
+		NatsURL: natsURL, HasCA: s.cfg.NATSCreds.CAFile != "", Site: firstNonEmptyString(site, defaultSite), SiteNamed: site != "", DownloadBase: base,
 		AgentVersion: version.AgentVersion, MacMenuBar: macMenuBarScript,
 	}
 	if token == "" {
@@ -348,9 +350,6 @@ func (s *Server) installPins() map[string]string {
 // installScriptHashes renders both installers exactly as a request with this
 // token would get them, for the install command to pin.
 func (s *Server) installScriptHashes(ctx context.Context, site, token string, noRemoteCode bool) (sh, ps1 string, err error) {
-	if site == "" {
-		site = defaultSite
-	}
 	data, err := s.renderInstallData(ctx, site, token)
 	if err != nil {
 		return "", "", err
@@ -376,10 +375,7 @@ func (s *Server) installScriptHashes(ctx context.Context, site, token string, no
 // installScriptDataForPush is what an SSH push installs with: a fresh
 // single-use token, short-lived, attributed to whoever started the push.
 func (s *Server) installScriptDataForPush(ctx context.Context, site, actor, target string, noRemoteCode bool) (installScriptData, error) {
-	if site == "" {
-		site = defaultSite
-	}
-	if !validSite(site) {
+	if site != "" && !validSite(site) {
 		return installScriptData{}, errors.New("site may contain only letters, digits, '-' and '_'")
 	}
 	token, _, err := s.mintEnrollToken(ctx, "ssh push to "+target, site, actor, 1, pushTokenTTL)
@@ -628,6 +624,22 @@ if [ -z "$ENROLL_TOKEN" ] && ! already_enrolled; then
   exit 1
 fi
 
+# Nobody named a site for this install, so an endpoint that is being updated
+# stays in the one it has. The service definition is rewritten below, and a
+# default written there moved the endpoint out of its site, and out of every
+# group, schedule and policy that targets it.
+SITE_NAMED={{if .SiteNamed}}1{{end}}
+installed_site() {
+  sed -n -e 's/.* --site \([A-Za-z0-9_-]\{1,64\}\) .*/\1/p' \
+    -e 's/.*<string>--site<\/string><string>\([A-Za-z0-9_-]\{1,64\}\)<\/string>.*/\1/p' \
+    /etc/systemd/system/mustra-agent.service /etc/init.d/mustra-agent \
+    /usr/local/etc/rc.d/mustra_agent /Library/LaunchDaemons/com.mustra.agent.plist 2>/dev/null | head -n 1
+}
+if [ -z "$SITE_NAMED" ]; then
+  site_now=$(installed_site || true)
+  [ -z "$site_now" ] || SITE=$site_now
+fi
+
 pinned_sha() {
   case "$1" in
 {{- range $name, $sum := .Pins}}
@@ -654,7 +666,7 @@ file_sha() {
 # there, install that instead of refusing.
 install_haos_addon() {
   local token="$1" slug=local_mustra_agent dir=/addons/mustra_agent info state
-  local no_remote_code=false install_sha256=""
+  local no_remote_code=false install_sha256="" options
 {{- if .NoRemoteCode}}
   # The add-on runs this installer again once it starts, so it is told this
   # script's hash and runs nothing else. A script piped into bash has no file to
@@ -667,6 +679,14 @@ install_haos_addon() {
   install_sha256=$(file_sha "$0")
 {{- end}}
   sup() { curl -fsS -H "Authorization: Bearer $token" -H "Content-Type: application/json" "$@"; }
+  # What the add-on is configured with now, if it is installed. Running this
+  # again keeps whatever it does not bring a new value for.
+  options=$(sup "http://supervisor/addons/$slug/info" 2>/dev/null | jq -c '.data.options // {}' 2>/dev/null) || options=""
+  [ -n "$options" ] || options='{}'
+  if [ "$no_remote_code" = false ] && [ "$(printf '%s' "$options" | jq -r '.no_remote_code // false')" = true ]; then
+    echo "The mustra agent add-on is set to inventory and patching only, and this is not an installer for that mode. Create the enrollment token with \"Inventory and patching only\" ticked and run its command. To leave the mode, turn off no_remote_code in the add-on's configuration first. Nothing was changed." >&2
+    return 1
+  fi
   echo "Installing the mustra agent as a Home Assistant add-on."
   rm -rf "$dir.new" && mkdir -p "$dir.new"
   local tarball addon_expected
@@ -704,7 +724,10 @@ install_haos_addon() {
     sup -X POST --max-time 900 "http://supervisor/addons/$slug/rebuild" >/dev/null || { echo "the Supervisor could not rebuild the add-on" >&2; return 1; }
   fi
   sup -X POST "http://supervisor/addons/$slug/options" \
-    -d "$(jq -n --arg u "$DOWNLOAD_BASE" --arg s "$SITE" --arg t "$ENROLL_TOKEN" --argjson nrc "$no_remote_code" --arg sum "$install_sha256" '{options: {server_url: $u, site: $s, log_level: "info", enroll_token: $t, no_remote_code: $nrc, install_sha256: $sum}, boot: "auto"}')" >/dev/null \
+    -d "$(printf '%s' "$options" | jq -c --arg u "$DOWNLOAD_BASE" --arg s "$SITE" --arg named "$SITE_NAMED" --arg t "$ENROLL_TOKEN" --argjson nrc "$no_remote_code" --arg sum "$install_sha256" '
+      {options: (. + {server_url: $u, log_level: (.log_level // "info"), no_remote_code: $nrc, install_sha256: $sum,
+        site: (if $named != "" then $s else (.site // $s) end),
+        enroll_token: (if $t != "" or $nrc then $t else (.enroll_token // "") end)}), boot: "auto"}')" >/dev/null \
     || { echo "the Supervisor rejected the add-on's options" >&2; return 1; }
   state=$(sup "http://supervisor/addons/$slug/info" | jq -r '.data.state')
   if [ "$state" = started ]; then
@@ -1554,6 +1577,13 @@ $HasCa = {{if .HasCA}}$true{{else}}$false{{end}}
 # What each download must hash to, from the script the install command pinned.
 $Pins = @{ {{- range $name, $sum := .Pins}} '{{$name}}' = '{{$sum}}'; {{- end}} }
 $Site = {{psq .Site}}
+# Nobody named a site, so an endpoint that is being updated stays in its own:
+# the service's command line is rewritten below.
+$SiteNamed = {{if .SiteNamed}}$true{{else}}$false{{end}}
+if (-not $SiteNamed) {
+  $ServiceNow = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\mustra-agent" -Name ImagePath -ErrorAction SilentlyContinue
+  if ($ServiceNow -and $ServiceNow.ImagePath -match ' --site ([A-Za-z0-9_-]{1,64}) ') { $Site = $Matches[1] }
+}
 $DownloadBase = {{psq .DownloadBase}}
 $AgentVersion = {{psq .AgentVersion}}
 # The enrollment token this script was fetched with; empty when it was
