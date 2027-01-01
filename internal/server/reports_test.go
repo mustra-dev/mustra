@@ -130,3 +130,11 @@ func TestRenderedSectionEscapesData(t *testing.T) {
 		t.Fatal("expected the value to survive, escaped")
 	}
 }
+
+// "! fail" is how somebody writes it who puts a space after the mark; it
+// looked for " fail", which nothing contains, and so left every row in.
+func TestFilterRowsNegationWithASpace(t *testing.T) {
+	if got := filterRows(sampleRows(), "state", "! fail"); len(got) != 2 {
+		t.Fatalf("got %d rows, want the 2 that did not fail", len(got))
+	}
+}

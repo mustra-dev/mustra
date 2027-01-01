@@ -199,7 +199,7 @@ func filterRows(rows []map[string]any, column, value string) []map[string]any {
 		return rows
 	}
 	negate := strings.HasPrefix(value, "!")
-	needle := strings.ToLower(strings.TrimPrefix(value, "!"))
+	needle := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(value, "!")))
 	out := make([]map[string]any, 0, len(rows))
 	for _, r := range rows {
 		hit := strings.Contains(strings.ToLower(stringify(r[column])), needle)
@@ -293,7 +293,7 @@ func (s *Server) renderSection(ctx context.Context, sec reportSection) renderedS
 	if sec.FilterColumn != "" && sec.FilterValue != "" {
 		meta += fmt.Sprintf(", where %s %s %q", sec.FilterColumn,
 			map[bool]string{true: "does not contain", false: "contains"}[strings.HasPrefix(sec.FilterValue, "!")],
-			strings.TrimPrefix(sec.FilterValue, "!"))
+			strings.TrimSpace(strings.TrimPrefix(sec.FilterValue, "!")))
 	}
 	fmt.Fprintf(&body, `<p class="rpt-meta">%s</p>`, esc(meta))
 
