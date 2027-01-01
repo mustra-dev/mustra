@@ -113,7 +113,7 @@ var routeDocs = map[string]routeDoc{
 	"DELETE /api/agents/{id}/wake-password":   {Status: 204, Errors: []int{500}},
 	"GET /api/wake/settings":                  {Resp: wakeSettings{}, Errors: []int{500}},
 	"PUT /api/wake/settings":                  {Body: wakeSettings{}, Resp: wakeSettings{}, Errors: []int{400, 500}},
-	"POST /api/agents/{id}/managed":           {Body: setAgentManagedRequest{}, Resp: setAgentManagedResponse{}, Errors: []int{400, 404, 500}},
+	"POST /api/agents/{id}/managed":           {Body: setAgentManagedRequest{}, Resp: setAgentManagedResponse{}, Errors: []int{400, 404, 409, 500}},
 	"POST /api/agents/{id}/revoke-credential": {NoBody: true, Resp: revokeAgentCredentialResponse{}, Errors: []int{400, 404, 500}},
 	"POST /api/agents/{id}/sensor-interval":   {Body: setSensorIntervalRequest{}, Resp: proto.AgentCommandResult{}, Errors: []int{400, 503, 504}},
 	"GET /api/agents/{id}/sensor/{kind}":      {Resp: sensorDataResponse{}, Errors: []int{403, 404, 500}},
