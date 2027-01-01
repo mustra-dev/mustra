@@ -1055,13 +1055,15 @@ everything recorded about it stay, `managed` becomes false, and Last Seen
 says when it was last true. What a decommissioned machine was running is
 exactly the question somebody asks months later, and deleting it threw away
 the only record. An endpoint that registers or heartbeats again is restored
-automatically, with its history. A computer group can target the retired
+automatically, with its history. That is also why one that is online cannot be
+retired by hand: its next heartbeat would undo it. A computer group can target the retired
 with `managed equals false`. A separate purge, off by default, is the only
 thing that removes inventory, and it counts from when something was
 retired rather than from when it went quiet. The certificates of an endpoint
 retired by hand, or quiet for more than 30 days, are no longer listed,
 announced as expiring or renewed; they come back with the endpoint. The same
-goes for its vulnerabilities and its risk and health scores, and a deployment
+goes for its vulnerabilities, its risk and health scores and its compliance and
+Enforce results, and a deployment
 to everybody or to a group leaves it out. Name it in a deployment of a
 published version to have the job wait for its return.
 
