@@ -1423,7 +1423,7 @@ cat > "$INSTALL_DIR/uninstall.sh" <<'UNINSTALL_EOF'
 # Removes the mustra agent from this machine.
 set -u
 if [ "$(id -u)" -ne 0 ]; then
-  echo "run this with sudo" >&2
+  echo "run this as root" >&2
   exit 1
 fi
 INSTALL_DIR=/opt/mustra-agent
@@ -1506,10 +1506,11 @@ rm -rf "$INSTALL_DIR" "$DATA_DIR"
 echo "mustra removed. This endpoint will stop reporting to the console."
 UNINSTALL_EOF
 chmod 700 "$INSTALL_DIR/uninstall.sh"
-if [ "$goos" = freebsd ]; then
-  echo "To remove mustra from this machine, as root: $INSTALL_DIR/uninstall.sh"
-else
+# FreeBSD and Alpine come without sudo.
+if command -v sudo >/dev/null 2>&1; then
   echo "To remove mustra from this machine: sudo $INSTALL_DIR/uninstall.sh"
+else
+  echo "To remove mustra from this machine, as root: $INSTALL_DIR/uninstall.sh"
 fi
 
 # Full Disk Access, which root does not confer.
