@@ -173,6 +173,9 @@ func TestSnapshotRefusesABadKeyAndSaysSo(t *testing.T) {
 	if !strings.Contains(st.Error, "not an age public key") {
 		t.Errorf("status %+v", st)
 	}
+	if strings.Contains(st.Error, "NOTAPUBLICKEY") {
+		t.Errorf("the status shows the private key: %s", st.Error)
+	}
 	// A stale snapshot must not be mistaken for a current one.
 	if _, err := os.Stat(filepath.Join(out, BlobName)); !os.IsNotExist(err) {
 		t.Error("kept the previous snapshot after a failure")
