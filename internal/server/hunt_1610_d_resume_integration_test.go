@@ -10,12 +10,12 @@ import (
 func TestADecidedPlaybookRunOutlastsADatabaseError(t *testing.T) {
 	for name, c := range map[string]struct{ breaks, mends string }{
 		"reading the run": {`ALTER TABLE playbook_runs RENAME TO playbook_runs_away`, `ALTER TABLE playbook_runs_away RENAME TO playbook_runs`},
-		"recording the decision": {`CREATE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'away'; END $$;
-			CREATE TRIGGER test_refuse BEFORE UPDATE ON playbook_step_results FOR EACH ROW EXECUTE FUNCTION test_refuse()`,
-			`DROP TRIGGER IF EXISTS test_refuse ON playbook_step_results; DROP FUNCTION IF EXISTS test_refuse()`},
-		"closing the run": {`CREATE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'away'; END $$;
-			CREATE TRIGGER test_refuse BEFORE UPDATE OF finished_at ON playbook_runs FOR EACH ROW EXECUTE FUNCTION test_refuse()`,
-			`DROP TRIGGER IF EXISTS test_refuse ON playbook_runs; DROP FUNCTION IF EXISTS test_refuse()`},
+		"recording the decision": {`CREATE FUNCTION test_refuse_run() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'away'; END $$;
+			CREATE TRIGGER test_refuse_run BEFORE UPDATE ON playbook_step_results FOR EACH ROW EXECUTE FUNCTION test_refuse_run()`,
+			`DROP TRIGGER IF EXISTS test_refuse_run ON playbook_step_results; DROP FUNCTION IF EXISTS test_refuse_run()`},
+		"closing the run": {`CREATE FUNCTION test_refuse_run() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'away'; END $$;
+			CREATE TRIGGER test_refuse_run BEFORE UPDATE OF finished_at ON playbook_runs FOR EACH ROW EXECUTE FUNCTION test_refuse_run()`,
+			`DROP TRIGGER IF EXISTS test_refuse_run ON playbook_runs; DROP FUNCTION IF EXISTS test_refuse_run()`},
 	} {
 		for _, state := range []string{"approved", "rejected"} {
 			t.Run(name+" "+state, func(t *testing.T) {
