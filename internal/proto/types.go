@@ -692,7 +692,7 @@ type PrivilegeInfo struct {
 	Account    string `json:"account"`           // the account the agent runs as
 	UID        int    `json:"uid"`               // -1 on Windows
 	Elevated   bool   `json:"elevated"`          // root, or a LocalSystem/Administrator token
-	Service    string `json:"service,omitempty"` // systemd / launchd / windows-service
+	Service    string `json:"service,omitempty"` // systemd / openrc / launchd / windows-service
 	FullRights bool   `json:"full_rights"`       // nothing in Limitations blocks management
 
 	// Limitations are the things this agent currently cannot do, in words
