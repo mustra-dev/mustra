@@ -219,7 +219,7 @@
 <script src="/static/app.js"></script>
 <script>
 let patterns = [], rules = [], groups = [], agents = [], templates = [], patternNames = {};
-let editing = null;
+let editing = null, savingRule = null;
 
 document.addEventListener("mustra:user", async (e) => {
   initModuleSections([
@@ -410,15 +410,28 @@ function readRule() {
   };
 }
 async function saveRule() {
+  const rule = editing;
+  if (rule && savingRule === rule) return null; // pressed twice: a new rule would exist twice
+  savingRule = rule;
+  try { return await sendRule(rule); } finally { if (savingRule === rule) savingRule = null; }
+}
+async function sendRule(rule) {
   const st = document.getElementById("rule-editor-status");
   st.textContent = "saving…";
   const resp = await fetch("/api/reveal/rules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(readRule()) });
-  if (!resp.ok) { st.innerHTML = `<span class="u-c-off">${escapeHtml(await resp.text())}</span>`; return null; }
+  if (!resp.ok) {
+    const why = (await resp.text()).trim();
+    if (editing === rule) st.innerHTML = `<span class="u-c-off">${escapeHtml(why)}</span>`;
+    else showToast("Rule not saved: " + why, "error");
+    return null;
+  }
   const saved = await resp.json();
+  loadRules();
+  // Another rule was opened meanwhile: the form is that one's.
+  if (editing !== rule) return saved;
   editing = saved;
   document.getElementById("rl-delete").hidden = false;
   st.innerHTML = '<span class="u-c-ok">saved</span>';
-  loadRules();
   return saved;
 }
 document.getElementById("rl-save").addEventListener("click", saveRule);

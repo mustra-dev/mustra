@@ -123,3 +123,18 @@ func TestSavingANewRuleSetTwiceMakesOne(t *testing.T) {
   done([sent(), canDelete, editingSet, element("rs-msg").textContent]);
 })();`, `[["POST /api/reveal/rule-sets", "PUT /api/reveal/rule-sets/rset-1", "PUT /api/reveal/rule-sets/rset-1"], true, "rset-2", ""]`)
 }
+
+// The answer of a save belongs to the rule it was sent for.
+func TestSavingARevealRuleOnceAndForItself(t *testing.T) {
+	runPageScript(t, formStub+`
+let editing = { id: "" }, savingRule = null; const showToast = () => {}, loadRules = () => {}, readRule = () => ({ id: editing ? editing.id : "" });
+`+staticPart(t, "reveal.html", "async function saveRule", `document.getElementById("rl-save")`)+`
+(async () => {
+  const first = saveRule(), second = await saveRule();
+  waiting[0](answer(200, { id: "r1" })); await first;
+  const afterNew = editing.id;
+  const late = saveRule(); editing = { id: "r2" }; element("rule-editor-status").textContent = "";
+  waiting[1](answer(200, { id: "r1" })); const saved = await late;
+  done([calls.map(c => c[2].id), second, afterNew, editing.id, saved.id, element("rule-editor-status").textContent]);
+})();`, `[["", "r1"], null, "r1", "r2", "r1", ""]`)
+}
