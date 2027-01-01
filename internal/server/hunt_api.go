@@ -102,15 +102,24 @@ func (s *Server) handleUpsertIOC(w http.ResponseWriter, r *http.Request) {
 		body.CreatedBy = auth.CurrentUser(r.Context()).Username
 	}
 
+	was, err := s.store.GetIOC(r.Context(), body.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	out, err := s.store.UpsertIOC(r.Context(), body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	detail := map[string]any{"kind": out.Kind, "value": out.Value, "severity": out.Severity}
+	if was != nil && (was.Kind != out.Kind || was.Value != out.Value) {
+		detail["previous_kind"], detail["previous_value"] = was.Kind, was.Value
+	}
 	s.audit(r.Context(), auditEvent{
 		Action: "hunt.ioc.save", Actor: auth.CurrentUser(r.Context()).Username,
 		Target: out.Name, Severity: "notice",
-		Detail: map[string]any{"kind": out.Kind, "severity": out.Severity},
+		Detail: detail,
 	})
 	writeJSONResponse(w, out)
 }

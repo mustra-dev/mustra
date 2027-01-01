@@ -88,4 +88,4 @@ A session ends after 12 hours, or after an hour without activity, whichever come
 ## Check it worked
 
 - Sign in as the new account in a private browser window. With a role, the rail shows the modules that role may open; without one, you see "Your account has no access yet".
-- **Administration → Audit Log** records every account, role and sign-in change.
+- **Administration → Audit Log** records every account, role and sign-in change, and who signed in from where.

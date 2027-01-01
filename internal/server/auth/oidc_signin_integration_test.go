@@ -137,6 +137,9 @@ func TestSignInAsksUserinfoForMissingClaims(t *testing.T) {
 	a.SetOIDCPolicySource(func(context.Context) OIDCPolicy { return policy })
 	waitReady(t, a)
 
+	var told []SignIn
+	a.SetSignInAudit(func(_ context.Context, e SignIn) { told = append(told, e) })
+
 	sub := idgen.New("sub-")
 	mail := sub + "@example.com"
 	type m = map[string]any
@@ -158,7 +161,7 @@ func TestSignInAsksUserinfoForMissingClaims(t *testing.T) {
 		{"verified at userinfo is another address", m{"sub": sub, "email": mail}, m{"sub": sub, "email": "else@example.com", "email_verified": true}, 403, mail, "Ann", 1},
 		{"the ID token's groups win", m{"sub": sub, "groups": []string{}}, m{"sub": sub, "groups": []string{"admins"}}, 403, mail, "Ann", 1},
 	} {
-		p.idToken, p.userinfo, p.asked = c.token, c.info, 0
+		p.idToken, p.userinfo, p.asked, told = c.token, c.info, 0, nil
 		rec := p.signIn(t, a)
 		if rec.Code != c.code || p.asked != c.asked {
 			t.Errorf("%s: %d (userinfo asked %d times), want %d (%d)\n%s", c.name, rec.Code, p.asked, c.code, c.asked, rec.Body)
@@ -169,6 +172,9 @@ func TestSignInAsksUserinfoForMissingClaims(t *testing.T) {
 		}
 		if session != (c.code == 200) {
 			t.Errorf("%s: session cookie %v", c.name, session)
+		}
+		if len(told) != 1 || told[0].OK != session || told[0].Provider != "idp" || session != (told[0].Username != "") || session == (told[0].Reason != "") {
+			t.Errorf("%s: the audit log is told %+v", c.name, told)
 		}
 		u, err := st.GetUserByOIDCIdentity(ctx, p.URL, sub)
 		if err != nil || u == nil {

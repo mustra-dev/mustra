@@ -428,6 +428,7 @@ func (a *Auth) HandleMFALogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if wait := a.limiter.blocked(ip, user.Username); wait > 0 {
 		w.Header().Set("Retry-After", itoa(int(wait.Seconds())+1))
+		a.recordSignIn(r, SignIn{Username: user.Username, Method: "code", Throttled: true})
 		codeFail("too many failed sign-in attempts; try again later")
 		return
 	}
@@ -449,6 +450,7 @@ func (a *Auth) HandleMFALogin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		a.limiter.fail(ip, user.Username)
 		a.logger.Warn("sign-in code rejected", "username", user.Username, "ip", ip)
+		a.recordSignIn(r, SignIn{Username: user.Username, Method: "code", Reason: "the password was right, the code was not"})
 		if n, _ := a.store.FailLoginChallenge(ctx, hash); n >= maxChallengeAttempts {
 			_ = a.store.DeleteLoginChallenge(ctx, hash)
 			a.setMFACookie(w, "", -1)
@@ -466,6 +468,11 @@ func (a *Auth) HandleMFALogin(w http.ResponseWriter, r *http.Request) {
 		redirectLoginError(w, r, "creating the session failed: "+err.Error(), ch.Next)
 		return
 	}
+	method := "code"
+	if recovery {
+		method = "recovery code"
+	}
+	a.recordSignIn(r, SignIn{Username: user.Username, Method: method, OK: true})
 	switch {
 	case ch.Purpose == "enroll":
 		a.audit(ctx, "auth.mfa_enrolled", user.Username, map[string]any{"at": "sign-in"})

@@ -4,6 +4,48 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.51.0 — 2026-12-31
+
+Server 1.51.0 and agents 1.41.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- **Sign-ins and failed sign-ins are in the audit log,** and go to syslog and integrations with it. After 20 failures in
+  ten minutes, the rest share one entry.
+- **Updating a record that does not exist answers 404.** It used to create it, so an old page could bring back what
+  somebody had deleted. Create with POST; it still takes an ID of your choice.
+- **An indicator with a new value or kind drops the findings of the old one.**
+- **The break-glass account cannot take the name of somebody's account.** It took over that account before.
+- **nftables counts as a firewall only when it filters incoming traffic,** so some Linux endpoints will show their
+  firewall as off. Needs agent 1.41.0.
+- **Watching one file reports only that file,** not its whole folder. Needs agent 1.41.0.
+
+### Changed
+- **The audit log names the group, role, token or AI connection that was changed,** and records changes of the agent
+  timeouts and the update repository. Removing one that does not exist answers 404.
+- **Names in use, passwords over 72 bytes and unreadable backup requests are refused with the reason.** A role without
+  permissions can be created, and spaces around a new username are dropped.
+- Switching an identity provider without saying on or off is refused. It used to switch it off.
+
+### Fixed
+- **Evidence is accepted from an endpoint that answered late or was away,** instead of being thrown away.
+- **Old backups are not deleted when the backup settings cannot be read,** and a package that is uploaded or deleted
+  during a backup no longer makes it fail.
+- **Go sensors and scripts are built again after a restore** from a backup without package files.
+- **Compliance shows an error when its exceptions cannot be read,** instead of counting them as failures.
+- **The SBOM summary leaves out retired endpoints.**
+- **Reveal and SBOM scans, network surveys, network boot for a reinstall and action logs reach an agent that is just
+  reconnecting.**
+- Cancelling a YARA scan says why the endpoint did not answer, and acknowledging a signal finding that does not exist
+  answers 404.
+
+These need agent 1.41.0:
+- **Patch jobs do not call held or phased updates installed,** and end when the final check hangs. A finished job clears
+  an old "last check failed".
+- **A container engine that fails keeps its containers in the list, and Proxmox backup storage out of reach its backups.**
+- **Linux services that are not installed are no longer listed as stopped.**
+- **Packages locked on FreeBSD are left alone, and a busy `pkg` or `rpm` is waited for.**
+- Shortened text no longer ends in half a character.
+
 ## 1.50.0 — 2026-12-31
 
 Server 1.50.0 and agents 1.40.0. Update the server first; older agents keep working. No new tables or columns.

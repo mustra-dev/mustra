@@ -29,11 +29,12 @@ import (
 // was doing, short enough that a pathological one cannot bloat the sensor.
 const maxCmdlineChars = 512
 
+// truncate cuts s after n bytes, and never inside a character.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "…"
+	return strings.ToValidUTF8(s[:n], "") + "…"
 }
 
 func collectProcesses(ctx context.Context) ([]proto.ProcessInfo, error) {
@@ -112,6 +113,11 @@ func collectServicesLinux(ctx context.Context) ([]proto.ServiceInfo, error) {
 		// UNIT LOAD ACTIVE SUB DESCRIPTION
 		fields := strings.Fields(sc.Text())
 		if len(fields) < 4 {
+			continue
+		}
+		// Only mentioned by another unit, not installed. One that still runs
+		// after its file was removed is there.
+		if fields[1] == "not-found" && fields[2] == "inactive" {
 			continue
 		}
 		services = append(services, proto.ServiceInfo{

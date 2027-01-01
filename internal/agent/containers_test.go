@@ -93,6 +93,17 @@ func TestCollectNoEngineIsEmptyNotNull(t *testing.T) {
 	}
 }
 
+// refusingSocket leaves a socket file nothing listens on.
+func refusingSocket(t *testing.T, path string) {
+	t.Helper()
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.SetUnlinkOnClose(false)
+	l.Close()
+}
+
 // A socket nothing answers on must not read as "no containers", or a daemon
 // restart would empty the fleet view.
 func TestCollectDeadEngineIsAnError(t *testing.T) {
@@ -102,12 +113,7 @@ func TestCollectDeadEngineIsAnError(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	sock := filepath.Join(dir, "d.sock")
-	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	l.SetUnlinkOnClose(false)
-	l.Close()
+	refusingSocket(t, sock)
 	c := &containerCollector{sockets: []string{sock}, logger: slog.New(slog.DiscardHandler)}
 	if _, err := c.collect(context.Background()); err == nil {
 		t.Fatal("no error from a dead engine")

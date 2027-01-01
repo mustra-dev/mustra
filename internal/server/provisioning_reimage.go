@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -253,22 +252,9 @@ func (s *Server) handleReimage(w http.ResponseWriter, r *http.Request) {
 // having no method rather than as a failure: the machine is armed and a
 // person at the console can still pick network boot.
 func (s *Server) sendNetBoot(ctx context.Context, agentID string, job proto.NetBootJob, runID, actionID string) (proto.AgentCommandResult, error) {
-	payload, err := json.Marshal(proto.AgentCommand{Cmd: "net_boot_once", NetBoot: &job, RunID: runID, ActionID: actionID})
+	res, err := s.askAgent(ctx, agentID, proto.AgentCommand{Cmd: "net_boot_once", NetBoot: &job, RunID: runID, ActionID: actionID}, 30*time.Second)
 	if err != nil {
-		return proto.AgentCommandResult{}, err
-	}
-	if s.nc == nil {
-		return proto.AgentCommandResult{}, fmt.Errorf("the message bus is not connected")
-	}
-	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(agentID), payload)
-	if err != nil {
-		return proto.AgentCommandResult{}, fmt.Errorf("the endpoint did not respond: %w", err)
-	}
-	var res proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &res); err != nil {
-		return res, fmt.Errorf("malformed response from the endpoint")
+		return res, err
 	}
 	if !res.OK {
 		if strings.HasPrefix(res.Error, "unknown command") {

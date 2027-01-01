@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -13,7 +14,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -384,18 +384,21 @@ func (s *Server) sbomSummary(ctx context.Context, targets []string) (sbomFleetSu
 	if err != nil {
 		return sum, err
 	}
-	in := func(id string) bool { return targets == nil || slices.Contains(targets, id) }
+	// A retired endpoint keeps its last scan, and is not part of the fleet
+	// whose coverage this is.
+	managed := map[string]bool{}
 	for _, a := range agents {
-		if in(a.AgentID) {
-			sum.Endpoints++
+		if a.Managed && (targets == nil || slices.Contains(targets, a.AgentID)) {
+			managed[a.AgentID] = true
 		}
 	}
+	sum.Endpoints = len(managed)
 	scans, err := s.store.ListSBOMScans(ctx)
 	if err != nil {
 		return sum, err
 	}
 	for _, sc := range scans {
-		if !in(sc.AgentID) {
+		if !managed[sc.AgentID] {
 			continue
 		}
 		sum.EndpointsScanned++
@@ -407,7 +410,7 @@ func (s *Server) sbomSummary(ctx context.Context, targets []string) (sbomFleetSu
 			sum.LastScanAt = &t
 		}
 	}
-	counts, err := s.store.SBOMEcosystemCounts(ctx, targets)
+	counts, err := s.store.SBOMEcosystemCounts(ctx, slices.AppendSeq([]string{}, maps.Keys(managed)))
 	if err != nil {
 		return sum, err
 	}
@@ -416,27 +419,18 @@ func (s *Server) sbomSummary(ctx context.Context, targets []string) (sbomFleetSu
 		sum.Identities += c.Identities
 		sum.Places += c.Places
 	}
-	vulnerable, err := s.store.SBOMVulnerableComponents(ctx)
+	perAgent, err := s.store.SBOMVulnCounts(ctx, "")
 	if err != nil {
 		return sum, err
 	}
-	if targets == nil {
-		sum.Vulnerable = len(vulnerable)
-	} else {
-		// In a group, only what its own endpoints carry.
-		perAgent, err := s.store.SBOMVulnCounts(ctx, "")
-		if err != nil {
-			return sum, err
+	vulnerable := map[string]bool{}
+	for key := range perAgent {
+		agent, rest, _ := strings.Cut(key, "\x00")
+		if managed[agent] {
+			vulnerable[rest] = true
 		}
-		seen := map[string]bool{}
-		for key := range perAgent {
-			agent, rest, _ := strings.Cut(key, "\x00")
-			if slices.Contains(targets, agent) {
-				seen[rest] = true
-			}
-		}
-		sum.Vulnerable = len(seen)
 	}
+	sum.Vulnerable = len(vulnerable)
 	return sum, nil
 }
 
@@ -651,7 +645,6 @@ func (s *Server) handleSBOMScan(w http.ResponseWriter, r *http.Request) {
 	// Recorded before anything is sent, like every endpoint action.
 	s.audit(ctx, auditEv)
 
-	payload, _ := json.Marshal(proto.AgentCommand{Cmd: "sbom_scan"})
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 32)
@@ -661,23 +654,7 @@ func (s *Server) handleSBOMScan(w http.ResponseWriter, r *http.Request) {
 		go func(a store.AgentRecord) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			reason := ""
-			rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			msg, err := s.nc.RequestWithContext(rctx, bnats.Cmd(a.AgentID), payload)
-			cancel()
-			if err != nil {
-				reason = "did not answer"
-			} else {
-				var res proto.AgentCommandResult
-				switch {
-				case json.Unmarshal(msg.Data, &res) != nil:
-					reason = "malformed answer"
-				case !res.OK && strings.HasPrefix(res.Error, "unknown command"):
-					reason = "agent " + a.AgentVersion + " cannot scan for an SBOM; upgrade it"
-				case !res.OK:
-					reason = res.Error
-				}
-			}
+			reason := s.startSBOMScan(ctx, a)
 			mu.Lock()
 			defer mu.Unlock()
 			if reason == "" {
@@ -690,4 +667,18 @@ func (s *Server) handleSBOMScan(w http.ResponseWriter, r *http.Request) {
 	wg.Wait()
 	sort.Slice(resp.NotStarted, func(i, j int) bool { return resp.NotStarted[i].Hostname < resp.NotStarted[j].Hostname })
 	writeJSONResponse(w, resp)
+}
+
+// startSBOMScan asks one endpoint to scan, and says why it did not start.
+func (s *Server) startSBOMScan(ctx context.Context, a store.AgentRecord) string {
+	res, err := s.askAgent(ctx, a.AgentID, proto.AgentCommand{Cmd: "sbom_scan"}, 10*time.Second)
+	switch {
+	case err != nil:
+		return err.Error()
+	case !res.OK && strings.HasPrefix(res.Error, "unknown command"):
+		return "agent " + a.AgentVersion + " cannot scan for an SBOM; upgrade it"
+	case !res.OK:
+		return res.Error
+	}
+	return ""
 }

@@ -297,7 +297,18 @@ ORDER BY f.acknowledged, f.last_seen DESC LIMIT $1`, limit)
 	return out, rows.Err()
 }
 
-func (s *Store) AcknowledgeSignalFinding(ctx context.Context, id string, ack bool) error {
-	_, err := s.pool.Exec(ctx, `UPDATE signal_findings SET acknowledged = $2 WHERE id = $1`, id, ack)
-	return err
+// AcknowledgeSignalFinding marks a finding handled, or re-opens it, and
+// answers which one it was: nil for one that does not exist.
+func (s *Store) AcknowledgeSignalFinding(ctx context.Context, id string, ack bool) (*SignalFinding, error) {
+	f := SignalFinding{ID: id, Acknowledged: ack}
+	err := s.pool.QueryRow(ctx, `UPDATE signal_findings f SET acknowledged = $2 WHERE f.id = $1
+		RETURNING f.signal_id, f.agent_id, f.summary, coalesce((SELECT name FROM signals WHERE id = f.signal_id), '')`,
+		id, ack).Scan(&f.SignalID, &f.AgentID, &f.Summary, &f.SignalName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("acknowledge signal finding: %w", err)
+	}
+	return &f, nil
 }

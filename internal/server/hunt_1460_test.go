@@ -44,9 +44,14 @@ func TestSavingADashboardKeepsWhatIsLeftOut(t *testing.T) {
 func TestSavingAReportKeepsWhatIsLeftOut(t *testing.T) {
 	s, st := saveRouteServer(t)
 	ctx := context.Background()
-	id := idgen.New("rep-")
-	t.Cleanup(func() { _ = st.DeleteReport(context.Background(), id) })
 	const sections = `"sections":[{"title":"Endpoints","source":"endpoints"}]`
+	w := callSave(s.handleSaveReport, "POST", "/api/reports", "", `{"name":"Weekly","description":"for Monday",`+sections+`,"schedule_kind":"weekly","time_of_day":"07:00","weekday":1,
+		"destination":"email","target":"ops@example.com","email_template":{"subject":"Week"}}`)
+	id := idIn(w.Body.Bytes())
+	if w.Code != http.StatusOK || id == "" {
+		t.Fatalf("created: %d %s", w.Code, w.Body)
+	}
+	t.Cleanup(func() { _ = st.DeleteReport(context.Background(), id) })
 	put := func(body string) store.Report {
 		t.Helper()
 		if w := callSave(s.handleSaveReport, "PUT", "/api/reports/"+id, id, body); w.Code != http.StatusOK {
@@ -58,8 +63,6 @@ func TestSavingAReportKeepsWhatIsLeftOut(t *testing.T) {
 		}
 		return *r
 	}
-	put(`{"name":"Weekly","description":"for Monday",` + sections + `,"schedule_kind":"weekly","time_of_day":"07:00","weekday":1,
-		"destination":"email","target":"ops@example.com","email_template":{"subject":"Week"}}`)
 	r := put(`{"name":"Weekly summary",` + sections + `}`)
 	if r.Name != "Weekly summary" || r.Description != "for Monday" || r.ScheduleKind != "weekly" || r.TimeOfDay != "07:00" ||
 		r.Weekday == nil || *r.Weekday != 1 || r.NextRunAt == nil || r.Destination != "email" || r.Target != "ops@example.com" || r.EmailTemplate.Subject != "Week" {

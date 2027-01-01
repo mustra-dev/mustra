@@ -39,7 +39,9 @@ func newRevealFixture(t *testing.T) *revealFixture {
 		t.Helper()
 		method, path, _ := strings.Cut(pattern, " ")
 		r := httptest.NewRequest(method, strings.ReplaceAll(path, "{id}", f.agent), strings.NewReader(body))
-		r.SetPathValue("id", f.agent)
+		if strings.Contains(path, "{id}") {
+			r.SetPathValue("id", f.agent)
+		}
 		w := httptest.NewRecorder()
 		handlers[pattern].ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), u)))
 		return w

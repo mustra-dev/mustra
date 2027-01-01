@@ -790,7 +790,7 @@ func (s *Server) handleCancelYaraScan(w http.ResponseWriter, r *http.Request) {
 		Target: s.hostnameFor(r.Context(), sc.AgentID), AgentID: sc.AgentID, Severity: "notice", Detail: map[string]any{"scan_id": sc.ID}})
 	res, err := s.sendAgentCommand(r.Context(), sc.AgentID, proto.AgentCommand{Cmd: "yara_cancel", ActionID: sc.ID})
 	if err != nil {
-		http.Error(w, "the endpoint did not answer: "+err.Error(), http.StatusGatewayTimeout)
+		http.Error(w, "the endpoint did not answer: "+noReplyReason(err), http.StatusGatewayTimeout)
 		return
 	}
 	if !res.OK {

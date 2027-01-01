@@ -321,27 +321,27 @@ func (s *Server) handleUpdateAPIToken(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, cur)
 }
 
-// tokenExists answers 404 for an ID no token has. Saying "revoked" there
+// tokenInPath answers 404 for an ID no token has. Saying "revoked" there
 // would leave somebody who mistyped the ID of a leaked token believing it
 // no longer works.
-func (s *Server) tokenExists(w http.ResponseWriter, r *http.Request) bool {
+func (s *Server) tokenInPath(w http.ResponseWriter, r *http.Request) *store.APIToken {
 	t, err := s.store.GetAPIToken(r.Context(), r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return false
+		return nil
 	}
 	if t == nil {
 		http.Error(w, "no such token", http.StatusNotFound)
-		return false
 	}
-	return true
+	return t
 }
 
 func (s *Server) handleRevokeAPIToken(w http.ResponseWriter, r *http.Request) {
-	if !s.tokenExists(w, r) {
+	t := s.tokenInPath(w, r)
+	if t == nil {
 		return
 	}
-	if !s.auditIdentity(w, r, "tokens.revoke", r.PathValue("id"), nil) {
+	if !s.auditIdentity(w, r, "tokens.revoke", t.Name, map[string]any{"token_id": t.ID}) {
 		return
 	}
 	if err := s.store.RevokeAPIToken(r.Context(), r.PathValue("id")); err != nil {
@@ -354,10 +354,11 @@ func (s *Server) handleRevokeAPIToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteAPIToken(w http.ResponseWriter, r *http.Request) {
-	if !s.tokenExists(w, r) {
+	t := s.tokenInPath(w, r)
+	if t == nil {
 		return
 	}
-	if !s.auditIdentity(w, r, "tokens.delete", r.PathValue("id"), nil) {
+	if !s.auditIdentity(w, r, "tokens.delete", t.Name, map[string]any{"token_id": t.ID}) {
 		return
 	}
 	if err := s.store.DeleteAPIToken(r.Context(), r.PathValue("id")); err != nil {

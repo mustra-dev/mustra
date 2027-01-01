@@ -310,7 +310,22 @@ func validateProviderRequest(req *upsertOIDCProviderRequest) error {
 
 // setOIDCProviderEnabledRequest is the body of POST /api/admin/oidc-providers/{id}/enabled.
 type setOIDCProviderEnabledRequest struct {
-	Enabled bool `json:"enabled"`
+	// Enabled is required. A body without it is refused rather than read
+	// as false, which would switch the provider's sign-in off.
+	Enabled *bool `json:"enabled" api:"required"`
+}
+
+// providerInPath answers 404 for an ID no identity provider has.
+func (s *Server) providerInPath(w http.ResponseWriter, r *http.Request) *store.OIDCProviderRow {
+	p, err := s.store.GetOIDCProvider(r.Context(), r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return nil
+	}
+	if p == nil {
+		http.Error(w, "no such identity provider", http.StatusNotFound)
+	}
+	return p
 }
 
 func (s *Server) handleSetOIDCProviderEnabled(w http.ResponseWriter, r *http.Request) {
@@ -319,13 +334,21 @@ func (s *Server) handleSetOIDCProviderEnabled(w http.ResponseWriter, r *http.Req
 		http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	if req.Enabled == nil {
+		http.Error(w, "enabled is required: true or false", http.StatusBadRequest)
+		return
+	}
 	if !s.requireAdminOr(w, r, auth.PermIdentityManage, "enable or disable an identity provider") {
 		return
 	}
-	if !s.auditIdentity(w, r, "sso.provider_enabled", r.PathValue("id"), map[string]any{"enabled": req.Enabled}) {
+	provider := s.providerInPath(w, r)
+	if provider == nil {
 		return
 	}
-	if err := s.store.SetOIDCProviderEnabled(r.Context(), r.PathValue("id"), req.Enabled); err != nil {
+	if !s.auditIdentity(w, r, "sso.provider_enabled", provider.ID, map[string]any{"label": provider.Label, "enabled": *req.Enabled}) {
+		return
+	}
+	if err := s.store.SetOIDCProviderEnabled(r.Context(), provider.ID, *req.Enabled); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -340,7 +363,11 @@ func (s *Server) handleDeleteOIDCProvider(w http.ResponseWriter, r *http.Request
 	if !s.requireAdminOr(w, r, auth.PermIdentityManage, "remove an identity provider") {
 		return
 	}
-	if !s.auditIdentity(w, r, "sso.provider_delete", r.PathValue("id"), nil) {
+	provider := s.providerInPath(w, r)
+	if provider == nil {
+		return
+	}
+	if !s.auditIdentity(w, r, "sso.provider_delete", provider.ID, map[string]any{"label": provider.Label}) {
 		return
 	}
 	if err := s.store.DeleteOIDCProvider(r.Context(), r.PathValue("id")); err != nil {

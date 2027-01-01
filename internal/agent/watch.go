@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -95,7 +96,10 @@ type fileWatcher struct {
 	pending    map[string]proto.FileEvent
 	written    map[string]proto.FileEvent // the write of a pending path that went away after it
 	suppressed int
-	since      time.Time
+	// The same for paths beside a watched file, which are kept in the local
+	// history only and never use up the room of the watched ones.
+	beside, besideMissed int
+	since                time.Time
 
 	lastIntegrityRepublish time.Time
 
@@ -361,12 +365,52 @@ func (fw *fileWatcher) watchNew(dir string) {
 // inWatchSet reports whether watchDirs would list a folder.
 func inWatchSet(dir string) bool {
 	for _, root := range append(integrityPaths(), extraWatchPaths()...) {
-		rel, ok := strings.CutPrefix(dir, strings.TrimSuffix(root, string(os.PathSeparator)))
-		if ok && (rel == "" || rel[0] == os.PathSeparator) && strings.Count(rel, string(os.PathSeparator)) <= maxWatchDepth {
+		if rel, ok := below(dir, root); ok && strings.Count(rel, string(os.PathSeparator)) <= maxWatchDepth {
 			return true
 		}
 	}
 	return false
+}
+
+// below is what follows root in the name of root itself or of something in it.
+func below(path, root string) (string, bool) {
+	root = strings.TrimSuffix(root, string(os.PathSeparator))
+	if len(path) < len(root) || !(path[:len(root)] == root || foldedPaths && strings.EqualFold(path[:len(root)], root)) {
+		return "", false
+	}
+	rel := path[len(root):]
+	return rel, rel == "" || rel[0] == os.PathSeparator
+}
+
+// foldedPaths: the system finds a file whatever the case of its name, so a
+// watch set may spell one differently from the events about it.
+const foldedPaths = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+
+// watchedPath reports whether the watch set names a path or a folder it is
+// in, or else something inside it. A file is watched through its folder,
+// whose other files nobody asked about.
+func watchedPath(path string) (watched, above bool) {
+	for _, root := range append(integrityPaths(), extraWatchPaths()...) {
+		if _, ok := below(path, root); ok {
+			return true, false
+		}
+		if _, ok := below(root, path); ok {
+			above = true
+		}
+	}
+	return false, above
+}
+
+// onlyWatched is the events to report: those of the watch set, and a folder
+// that went away or came back with what is watched in it.
+func onlyWatched(events []proto.FileEvent) []proto.FileEvent {
+	out := make([]proto.FileEvent, 0, len(events))
+	for _, e := range events {
+		if watched, above := watchedPath(e.Path); watched || above && e.Op != "write" && e.Op != "chmod" {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func (fw *fileWatcher) note(path, op string) {
@@ -376,9 +420,17 @@ func (fw *fileWatcher) note(path, op string) {
 	// detection rules and scans of changed files go by create and write, and
 	// "write it, make it executable, run it, remove it" fits in one window.
 	before, exists := fw.pending[path]
-	if !exists && len(fw.pending) >= maxEventsPerBatch {
-		fw.suppressed++
-		return
+	if !exists {
+		if watched, above := watchedPath(path); !watched && !above {
+			if fw.beside >= maxEventsPerBatch {
+				fw.besideMissed++
+				return
+			}
+			fw.beside++
+		} else if len(fw.pending)-fw.beside >= maxEventsPerBatch {
+			fw.suppressed++
+			return
+		}
 	}
 	wasWritten := before.Op == "create" || before.Op == "write"
 	switch op {
@@ -408,7 +460,7 @@ func (fw *fileWatcher) takeEvents() []proto.FileEvent {
 			events = append(events, e)
 		}
 	}
-	fw.pending, fw.written = map[string]proto.FileEvent{}, nil
+	fw.pending, fw.written, fw.beside = map[string]proto.FileEvent{}, nil, 0
 	// Stable, because a clock can give both events of a file the same time.
 	sort.SliceStable(events, func(i, j int) bool { return events[i].Path < events[j].Path })
 	return events
@@ -446,16 +498,22 @@ func (fw *fileWatcher) flush(ctx context.Context, force bool) {
 		return
 	}
 	watching := fw.watching
+	all, missed := fw.takeEvents(), fw.suppressed+fw.besideMissed
 	batch := proto.FileEventBatch{
-		AgentID: fw.agent.agentID, Events: fw.takeEvents(),
+		AgentID: fw.agent.agentID, Events: onlyWatched(all),
 		Suppressed: fw.suppressed, Since: fw.since, Until: time.Now().UTC(),
 	}
-	fw.suppressed = 0
+	fw.suppressed, fw.besideMissed = 0, 0
 	fw.since = batch.Until
 	fw.mu.Unlock()
 
 	batch.Watching = watching
-	fw.agent.saveDeployHistory("file_events", batch.Since, batch.Until, batch.Events, batch.Suppressed == 0 && batch.Watching > 0, fw.watcher.WatchList())
+	// All of it: this history covers whole folders, and a deployment check may
+	// ask about any file in them.
+	fw.agent.saveDeployHistory("file_events", batch.Since, batch.Until, all, missed == 0 && batch.Watching > 0, fw.watcher.WatchList())
+	if len(batch.Events) == 0 && batch.Suppressed == 0 {
+		return
+	}
 
 	payload, err := json.Marshal(batch)
 	if err != nil {

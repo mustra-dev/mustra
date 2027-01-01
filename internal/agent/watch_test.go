@@ -1,19 +1,39 @@
 package agent
 
 import (
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	bolt "go.etcd.io/bbolt"
 
 	"github.com/mustra-dev/mustra/internal/proto"
 )
+
+// watchAlso adds paths to the watch set for the length of a test.
+func watchAlso(t *testing.T, paths ...string) {
+	t.Helper()
+	old := watchConfig.Load()
+	t.Cleanup(func() { watchConfig.Store(old) })
+	watchConfig.Store(&proto.WatchConfig{Paths: paths})
+}
+
+// fullPath spells a made-up path as the system does: on Windows one without a
+// drive is not a full path, and is no part of a watch set.
+func fullPath(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + filepath.FromSlash(p)
+	}
+	return p
+}
 
 func newTestWatcher() *fileWatcher {
 	return &fileWatcher{pending: map[string]proto.FileEvent{}, since: time.Now().UTC()}
@@ -82,10 +102,11 @@ func TestRecordKeepsThatAFileWasWritten(t *testing.T) {
 // counted, not sent — and the count is kept so the window is never
 // reported as quiet.
 func TestRecordCapsABurstAndCountsTheRest(t *testing.T) {
+	watchAlso(t, fullPath("/etc/f"))
 	fw := newTestWatcher()
 	const burst = maxEventsPerBatch + 50
 	for i := 0; i < burst; i++ {
-		fw.record(fsnotify.Event{Name: filepath.Join("/etc", "f", string(rune('a'+i%26)), string(rune(i))), Op: fsnotify.Create})
+		fw.record(fsnotify.Event{Name: filepath.Join(fullPath("/etc/f"), string(rune('a'+i%26)), string(rune(i))), Op: fsnotify.Create})
 	}
 	if len(fw.pending) > maxEventsPerBatch {
 		t.Fatalf("pending = %d, want no more than %d", len(fw.pending), maxEventsPerBatch)
@@ -103,11 +124,12 @@ func TestRecordCapsABurstAndCountsTheRest(t *testing.T) {
 // new slot, and refusing it would freeze the batch's view of that file at
 // its first operation.
 func TestRecordStillUpdatesAKnownPathAtTheCap(t *testing.T) {
+	watchAlso(t, fullPath("/etc/f"))
 	fw := newTestWatcher()
 	for i := 0; i < maxEventsPerBatch; i++ {
-		fw.record(fsnotify.Event{Name: filepath.Join("/etc", string(rune(i))), Op: fsnotify.Create})
+		fw.record(fsnotify.Event{Name: filepath.Join(fullPath("/etc/f"), string(rune(i))), Op: fsnotify.Create})
 	}
-	known := filepath.Join("/etc", string(rune(0)))
+	known := filepath.Join(fullPath("/etc/f"), string(rune(0)))
 	fw.record(fsnotify.Event{Name: known, Op: fsnotify.Remove})
 	if fw.pending[known].Op != "remove" {
 		t.Errorf("op = %q, want remove — a known path must still update at the cap", fw.pending[known].Op)
@@ -299,5 +321,133 @@ func TestNewFoldersAreWatchedAtOnce(t *testing.T) {
 	}
 	if fw.watching != before+3 {
 		t.Errorf("watching %d, want %d", fw.watching, before+3)
+	}
+}
+
+// eventsPublished is what a watcher sent, and what it kept for checks.
+func eventsPublished(t *testing.T, a *Agent) (sent []proto.FileEventBatch) {
+	t.Helper()
+	queued, err := a.store.PeekBatch(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys [][]byte
+	for _, e := range queued {
+		var b proto.FileEventBatch
+		if err := json.Unmarshal(e.Msg.Payload, &b); err != nil {
+			t.Fatal(err)
+		}
+		sent, keys = append(sent, b), append(keys, e.Key)
+	}
+	if err := a.store.DeleteKeys(keys); err != nil {
+		t.Fatal(err)
+	}
+	return sent
+}
+
+// A file is watched through its folder. That must not report every other file
+// there: watching /etc/hosts is not watching /etc.
+func TestWatchingAFileReportsOnlyThatFile(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(root, "app")
+	if err := os.Mkdir(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	named, other := filepath.Join(app, "named.conf"), filepath.Join(app, "other.log")
+	if err := os.WriteFile(named, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	watchAlso(t, named)
+	w, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Skip(err)
+	}
+	defer w.Close()
+	a := helpAgent(t)
+	fw := &fileWatcher{agent: a, watcher: w, pending: map[string]proto.FileEvent{}, since: time.Now().UTC(), lastIntegrityRepublish: time.Now()}
+	if fw.rewatch(); !slices.Contains(w.WatchList(), app) {
+		t.Skip("over the budget of directories here")
+	}
+	settle := func() {
+		for {
+			select {
+			case ev := <-w.Events:
+				fw.record(ev)
+			case <-time.After(200 * time.Millisecond):
+				fw.flush(t.Context(), false)
+				return
+			}
+		}
+	}
+	if err := os.WriteFile(other, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	for _, b := range eventsPublished(t, a) {
+		for _, e := range b.Events {
+			if strings.HasPrefix(e.Path, root) {
+				t.Errorf("reported %s of %s, which is not watched", e.Op, e.Path)
+			}
+		}
+	}
+	// A replacement by rename is how most of them change.
+	if err := os.Rename(other, named); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	var got []string
+	for _, b := range eventsPublished(t, a) {
+		for _, e := range b.Events {
+			if strings.HasPrefix(e.Path, root) {
+				got = append(got, e.Op+" "+filepath.Base(e.Path))
+			}
+		}
+	}
+	if len(got) != 1 || !strings.HasSuffix(got[0], " named.conf") {
+		t.Errorf("after replacing the watched file: %q", got)
+	}
+	// Its folder going away takes it along.
+	if err := os.RemoveAll(app); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	got = nil
+	for _, b := range eventsPublished(t, a) {
+		for _, e := range b.Events {
+			got = append(got, e.Path)
+		}
+	}
+	if !slices.Contains(got, named) || !slices.Contains(got, app) {
+		t.Errorf("after removing the folder: %q", got)
+	}
+	// A deployment check reads the local history, which speaks for the folder.
+	var kept strings.Builder
+	if err := a.store.db.View(func(tx *bolt.Tx) error {
+		return tx.Bucket(deployHistoryBucket).Bucket([]byte("file_events")).ForEach(func(_, v []byte) error {
+			kept.Write(v)
+			return nil
+		})
+	}); err != nil || !strings.Contains(kept.String(), "other.log") {
+		t.Errorf("the local history lost the folder's other files: %v %s", err, kept.String())
+	}
+}
+
+// What nobody watches must not use up the room of what is watched.
+func TestABusyFolderDoesNotCrowdOutTheWatchedFile(t *testing.T) {
+	named := fullPath("/srv/busy/named.conf")
+	watchAlso(t, named)
+	fw := newTestWatcher()
+	for i := range maxEventsPerBatch * 2 {
+		fw.record(fsnotify.Event{Name: fullPath(fmt.Sprintf("/srv/busy/%d", i)), Op: fsnotify.Write})
+	}
+	fw.record(fsnotify.Event{Name: named, Op: fsnotify.Write})
+	if fw.suppressed != 0 || fw.pending[named].Op != "write" {
+		t.Errorf("%d suppressed, the watched file: %+v", fw.suppressed, fw.pending[named])
+	}
+	if got := onlyWatched(fw.takeEvents()); len(got) != 1 {
+		t.Errorf("reported %+v", got)
 	}
 }

@@ -454,7 +454,9 @@ func packageManagerBusy(out string) bool {
 	return strings.Contains(l, "could not get lock") || strings.Contains(l, "unable to acquire the dpkg frontend lock") ||
 		strings.Contains(l, "waiting for cache lock") || strings.Contains(l, "another app is currently holding") ||
 		strings.Contains(l, "is another process using it") || strings.Contains(l, "unable to lock database") ||
-		strings.Contains(l, "system management is locked")
+		strings.Contains(l, "system management is locked") ||
+		strings.Contains(l, "lock on a database, it is locked by another process") || // FreeBSD's pkg
+		strings.Contains(l, "can't create transaction lock") // rpm
 }
 
 // runWithLockRetry runs one package-manager step, retrying a few times
@@ -527,6 +529,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 				}
 			}
 			if len(skipped) > 0 {
+				res.Skipped = append(res.Skipped, skipped...)
 				res.Notes = append(res.Notes, "Skipped held package(s): "+strings.Join(skipped, ", "))
 			}
 			if len(keep) == 0 {
@@ -564,6 +567,7 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 				}
 			}
 			if len(skipped) > 0 {
+				res.Skipped = append(res.Skipped, skipped...)
 				res.Notes = append(res.Notes, "Left alone, Ubuntu is still phasing in the update and has not reached this endpoint: "+strings.Join(skipped, ", "))
 			}
 			return keep
@@ -1289,16 +1293,19 @@ func patchesStillPending(targeted []string, after []proto.PatchInfo) (needRestar
 // patch_status sensor.
 func (a *Agent) collectPatchesReported(ctx context.Context) ([]proto.PatchInfo, error) {
 	patches, err := collectPatches(ctx, a.nc, a.agentID)
+	a.publishPatchStatus(ctx, err)
+	return patches, err
+}
+
+// publishPatchStatus reports how a check for pending updates went. ctx is the
+// one the check ran with.
+func (a *Agent) publishPatchStatus(ctx context.Context, err error) {
 	st := proto.PatchStatus{OK: err == nil, CheckedAt: time.Now().UTC(), Holds: collectFeatureHolds()}
 	if err != nil {
-		st.Error = err.Error()
-		if len(st.Error) > 2000 {
-			st.Error = st.Error[:2000]
-		}
+		st.Error = truncate(err.Error(), 2000)
 		st.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	}
 	a.publishSensor(context.WithoutCancel(ctx), proto.SensorPatchStatus, st)
-	return patches, err
 }
 
 // applyPatchesLinuxWithApps applies OS updates, then a community-script app

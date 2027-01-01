@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -324,12 +325,17 @@ func (s *Server) handleAckSignalFinding(w http.ResponseWriter, r *http.Request) 
 	if req.Acknowledged != nil {
 		ack = *req.Acknowledged
 	}
-	if err := s.store.AcknowledgeSignalFinding(r.Context(), r.PathValue("id"), ack); err != nil {
+	found, err := s.store.AcknowledgeSignalFinding(r.Context(), r.PathValue("id"), ack)
+	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	s.audit(r.Context(), auditEvent{Action: "hunt.signal.acknowledge", Actor: auth.CurrentUser(r.Context()).Username, Target: r.PathValue("id"),
-		Detail: map[string]any{"acknowledged": ack}})
+	if found == nil {
+		http.Error(w, "no such finding", http.StatusNotFound)
+		return
+	}
+	s.audit(r.Context(), auditEvent{Action: "hunt.signal.acknowledge", Actor: auth.CurrentUser(r.Context()).Username, Target: cmp.Or(found.SignalName, found.SignalID),
+		AgentID: found.AgentID, Detail: map[string]any{"acknowledged": ack, "id": found.ID}})
 	w.WriteHeader(204)
 }
 

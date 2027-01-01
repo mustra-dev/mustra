@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -89,7 +90,20 @@ func collectPatchesFreeBSD(ctx context.Context) ([]proto.PatchInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pkg version: %w", err)
 	}
-	return parsePkgVersion(out), nil
+	locked := pkgLocked(ctx)
+	return slices.DeleteFunc(parsePkgVersion(out), func(p proto.PatchInfo) bool { return locked[p.Name] }), nil
+}
+
+// pkgLocked is the packages somebody locked (pkg lock). pkg leaves them alone,
+// so to the agent they are what a held package is on Debian: not pending.
+func pkgLocked(ctx context.Context) map[string]bool {
+	// Fails when there are none.
+	out, _ := exec.CommandContext(ctx, "pkg", "query", "-e", "%k = 1", "%n").Output()
+	locked := map[string]bool{}
+	for _, n := range strings.Fields(string(out)) {
+		locked[n] = true
+	}
+	return locked
 }
 
 // parsePkgVersion reads `pkg version -vRl '<'`:
@@ -125,6 +139,24 @@ func applyPatchesFreeBSD(ctx context.Context, names []string, report patchProgre
 	var res patchApplyResult
 	if _, _, updatesFrom := freebsdAppliance(); updatesFrom != "" {
 		return res, errors.New(updatesFrom)
+	}
+	if len(names) > 0 {
+		locked := pkgLocked(ctx)
+		var keep []string
+		for _, n := range names {
+			if locked[n] {
+				res.Skipped = append(res.Skipped, n)
+			} else {
+				keep = append(keep, n)
+			}
+		}
+		if len(res.Skipped) > 0 {
+			res.Notes = append(res.Notes, "Skipped locked package(s): "+strings.Join(res.Skipped, ", "))
+		}
+		if len(keep) == 0 {
+			return res, nil // no names would mean everything
+		}
+		names = keep
 	}
 	report("installing", "", 1)
 	out, err := runWithLockRetry(ctx, "installing", report, &res.Attempts, func() (string, error) {

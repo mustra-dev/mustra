@@ -309,7 +309,10 @@ func (s *Server) rescoreExpired(ctx context.Context, since, now time.Time) time.
 		return since
 	}
 	if exceptionExpired(excs, since, now) {
-		s.rescoreAll(ctx)
+		if err := s.rescoreAll(ctx); err != nil {
+			s.logger.Warn("hardening scores not recorded again; tried again in an hour", "error", err)
+			return since
+		}
 	}
 	return now
 }
@@ -430,8 +433,15 @@ func (s *Server) handleComplianceScores(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	results, _ := s.store.ListComplianceResults(ctx)
-	s.loadExceptions(ctx).apply(results)
+	results, err := s.store.ListComplianceResults(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := s.exceptResults(ctx, results); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	byKey := map[string][]store.ComplianceResult{}
 	for _, res := range results {
 		byKey[res.AgentID+"|"+res.PolicyID] = append(byKey[res.AgentID+"|"+res.PolicyID], res)
@@ -514,7 +524,10 @@ func (s *Server) handleComplianceReport(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.loadExceptions(ctx).apply(results)
+	if err := s.exceptResults(ctx, results); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	names := map[string]string{}
 	if ps, err := s.store.ListCompliancePolicies(ctx); err == nil {
 		for _, p := range ps {

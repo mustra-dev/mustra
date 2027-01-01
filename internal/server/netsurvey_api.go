@@ -736,16 +736,12 @@ func (s *Server) handleCancelNetSurvey(w http.ResponseWriter, r *http.Request) {
 // only an endpoint that says it is not running it has it closed here.
 func (s *Server) cancelNetSurveyRun(ctx context.Context, run store.NetworkSurveyRun, who string) netSurveyCancelView {
 	v := netSurveyCancelView{ID: run.ID, AgentID: run.AgentID, Hostname: s.hostnameFor(ctx, run.AgentID), Status: "no_response"}
-	payload, _ := json.Marshal(proto.AgentCommand{Cmd: "cancel_network_survey", ActionID: run.ID})
-	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(cctx, bnats.Cmd(run.AgentID), payload)
+	res, err := s.askAgent(ctx, run.AgentID, proto.AgentCommand{Cmd: "cancel_network_survey", ActionID: run.ID}, 8*time.Second)
 	if err != nil {
 		v.Detail = "the endpoint did not answer; it stops by itself when the run's time budget ends"
 		return v
 	}
-	var res proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &res); err != nil || !res.OK {
+	if !res.OK {
 		v.Detail = "the endpoint refused: " + safeTruncate(res.Error, 500)
 		return v
 	}
@@ -865,19 +861,12 @@ func (s *Server) sendNetSurvey(ctx context.Context, a store.AgentRecord, n store
 	job := proto.NetSurveyJob{RunID: run.ID, SurveyID: n.ID, Name: n.Name, Subnets: n.Subnets, AllowOffLink: n.AllowOffLink,
 		Protocols: n.Protocols, PacketsPerSecond: n.PacketsPerSecond, Concurrency: n.Concurrency,
 		TimeoutMillis: n.TimeoutMillis, BudgetSeconds: n.BudgetSeconds, SNMP: cred}
-	payload, err := json.Marshal(proto.AgentCommand{Cmd: "network_survey", NetSurvey: &job})
+	res, err := s.askAgent(ctx, a.AgentID, proto.AgentCommand{Cmd: "network_survey", NetSurvey: &job}, 8*time.Second)
+	if errors.As(err, new(noReply)) {
+		return "no_response", err.Error()
+	}
 	if err != nil {
 		return "failed", err.Error()
-	}
-	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	msg, err := s.nc.RequestWithContext(cctx, bnats.Cmd(a.AgentID), payload)
-	if err != nil {
-		return "no_response", "the endpoint did not answer: " + err.Error()
-	}
-	var res proto.AgentCommandResult
-	if err := json.Unmarshal(msg.Data, &res); err != nil {
-		return "failed", "unreadable answer from the endpoint"
 	}
 	switch {
 	case res.OK:

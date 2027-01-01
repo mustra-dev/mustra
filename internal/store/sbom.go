@@ -443,28 +443,6 @@ func (s *Store) PruneSBOMComponents(ctx context.Context) (int64, error) {
 	return tag.RowsAffected(), nil
 }
 
-// SBOMVulnerableComponents counts, per component identity
-// ("ecosystem\x00name\x00version"), the distinct open vulnerabilities the
-// scan matched to it on any endpoint.
-func (s *Store) SBOMVulnerableComponents(ctx context.Context) (map[string]int, error) {
-	rows, err := s.pool.Query(ctx, `SELECT ecosystem, package_name, package_version, count(DISTINCT vuln_id)
-FROM agent_vulnerabilities WHERE source = 'sbom' AND NOT suppressed GROUP BY 1, 2, 3`)
-	if err != nil {
-		return nil, fmt.Errorf("sbom vulnerable components: %w", err)
-	}
-	defer rows.Close()
-	out := map[string]int{}
-	for rows.Next() {
-		var e, n, v string
-		var c int
-		if err := rows.Scan(&e, &n, &v, &c); err != nil {
-			return nil, err
-		}
-		out[e+"\x00"+n+"\x00"+v] = c
-	}
-	return out, rows.Err()
-}
-
 // SBOMEcosystemCount is one ecosystem's share of the fleet's components.
 type SBOMEcosystemCount struct {
 	Ecosystem  string

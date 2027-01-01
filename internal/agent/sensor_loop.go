@@ -26,6 +26,9 @@ type sensorCollector func(ctx context.Context) (any, error)
 // the console showed a clean success.
 const patchApplyTimeout = 2 * time.Hour
 
+// patchCheckTimeout bounds one reading of the pending updates.
+var patchCheckTimeout = 10 * time.Minute
+
 // featureUpdateApplyTimeout is the budget of a job that may install a
 // Windows feature update, which downloads several gigabytes and then
 // migrates the whole installation before its restart.
@@ -46,7 +49,7 @@ func patchApplyTimeoutFor(opts patchApplyOptions) time.Duration {
 // killed on nearly every tick and the console never saw a patch list.
 func sensorTimeout(kind proto.SensorKind) time.Duration {
 	if kind == proto.SensorPatches {
-		return 10 * time.Minute
+		return patchCheckTimeout
 	}
 	if kind == proto.SensorDirectory {
 		return time.Minute // an LDAP round trip to a distant DC, then PowerShell
@@ -517,9 +520,17 @@ func (a *Agent) handleCommand(ctx context.Context, data []byte, intervalChans ma
 			checked := false
 			if !errors.Is(actx.Err(), context.DeadlineExceeded) {
 				progress("installing", "checking that the updates are installed", res.Attempts)
+				// Bounded on its own: a listing that hangs would keep the job
+				// open, and the agent from updating itself, for good.
+				cctx, done := context.WithTimeout(ctx, patchCheckTimeout)
 				var afterErr error
-				after, afterErr = collectPatches(ctx, a.nc, a.agentID)
-				checked = afterErr == nil
+				if after, afterErr = collectPatches(cctx, a.nc, a.agentID); afterErr == nil {
+					checked = true
+					a.publishPatchStatus(cctx, nil)
+				} else {
+					out = "Not verified: the pending updates could not be read after the install (" + firstLine(afterErr.Error()) + ").\n" + out
+				}
+				done()
 			}
 			if checked {
 				targeted = slices.DeleteFunc(slices.Clone(targeted), func(n string) bool { return slices.Contains(res.Skipped, n) })

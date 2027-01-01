@@ -163,7 +163,7 @@ RETURNING ` + userColumns
 	row := s.pool.QueryRow(ctx, q, id, username, displayName, passwordHash)
 	u, err := scanUser(row)
 	if err != nil {
-		return nil, fmt.Errorf("create local user: %w", err)
+		return nil, fmt.Errorf("create local user: %w", nameTaken(err))
 	}
 	return u, nil
 }

@@ -122,6 +122,9 @@ func (s *Store) GetRole(ctx context.Context, id string) (*Role, error) {
 }
 
 func (s *Store) CreateRole(ctx context.Context, id, name, description string, permissions, groupIDs []string) (*Role, error) {
+	if permissions == nil {
+		permissions = []string{}
+	}
 	if groupIDs == nil {
 		groupIDs = []string{}
 	}
@@ -132,7 +135,7 @@ RETURNING ` + roleColumns
 	row := s.pool.QueryRow(ctx, q, id, name, description, permissions, groupIDs)
 	r, err := scanRole(row)
 	if err != nil {
-		return nil, fmt.Errorf("create role: %w", err)
+		return nil, fmt.Errorf("create role: %w", nameTaken(err))
 	}
 	return r, nil
 }
@@ -155,7 +158,7 @@ RETURNING ` + roleColumns
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("update role: %w", err)
+		return nil, fmt.Errorf("update role: %w", nameTaken(err))
 	}
 	return r, nil
 }

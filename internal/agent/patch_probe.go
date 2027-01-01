@@ -258,5 +258,5 @@ func probeError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("no answer within %s", probeTimeout)
 	}
-	return errors.New(truncateString(err.Error(), 200))
+	return errors.New(truncate(err.Error(), 200))
 }

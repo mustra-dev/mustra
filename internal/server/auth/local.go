@@ -59,6 +59,7 @@ func (a *Auth) HandleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	if wait := a.limiter.blocked(ip, username); wait > 0 {
 		a.logger.Warn("local login throttled", "username", username, "ip", ip, "retry_in", wait.Round(time.Second))
 		w.Header().Set("Retry-After", itoa(int(wait.Seconds())+1))
+		a.recordSignIn(r, SignIn{Method: "password", Throttled: true})
 		slowFail("too many failed sign-in attempts; try again later")
 		return
 	}
@@ -82,6 +83,9 @@ func (a *Auth) HandleLocalLogin(w http.ResponseWriter, r *http.Request) {
 	if !VerifyPassword(hash, password) || !usable {
 		a.limiter.fail(ip, username)
 		a.logger.Warn("local login failed", "username", username, "ip", ip)
+		// Written for an account that does not exist too, before the floor, so
+		// that it takes no longer for one that does.
+		a.recordSignIn(r, SignIn{Username: usernameOf(user), Method: "password", Reason: "wrong password or no usable local account"})
 		slowFail("invalid username or password")
 		return
 	}
@@ -99,6 +103,7 @@ func (a *Auth) HandleLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.logger.Info("local login succeeded", "username", username)
+	a.recordSignIn(r, SignIn{Username: user.Username, Method: "password", OK: true})
 	http.Redirect(w, r, next, http.StatusFound)
 }
 

@@ -3,13 +3,16 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
@@ -21,7 +24,7 @@ import (
 // reported, so a cluster's nodes do not double count. Any other endpoint
 // reports nothing.
 
-const pveshPath = "/usr/bin/pvesh"
+var pveshPath = "/usr/bin/pvesh" // a variable for the tests
 
 func collectBackups(ctx context.Context) ([]proto.BackupGuest, error) {
 	if _, err := os.Stat(pveshPath); err != nil {
@@ -75,24 +78,27 @@ func collectBackups(ctx context.Context) ([]proto.BackupGuest, error) {
 	var storages []struct {
 		Storage string `json:"storage"`
 		Active  int    `json:"active"`
+		Enabled int    `json:"enabled"`
 	}
 	if err := pvesh(ctx, &storages, "get", "/nodes/"+node+"/storage", "--content", "backup"); err != nil {
 		return nil, err
 	}
+	used := map[string]bool{}
+	var unknown error
 	for _, st := range storages {
-		if st.Active != 1 {
+		if st.Active != 1 && st.Enabled != 1 {
+			continue // taken out of use
+		}
+		used[st.Storage] = true
+		var content []storedBackup
+		err := errors.New("not reachable")
+		if st.Active == 1 {
+			err = pvesh(ctx, &content, "get", "/nodes/"+node+"/storage/"+st.Storage+"/content", "--content", "backup")
+		}
+		content, err = backupStorages.remember(st.Storage, content, err)
+		if err != nil {
+			unknown = fmt.Errorf("backup storage %s: %w", st.Storage, err)
 			continue
-		}
-		var content []struct {
-			VMID         json.Number `json:"vmid"`
-			Ctime        int64       `json:"ctime"`
-			Size         int64       `json:"size"`
-			Verification *struct {
-				State string `json:"state"`
-			} `json:"verification"`
-		}
-		if err := pvesh(ctx, &content, "get", "/nodes/"+node+"/storage/"+st.Storage+"/content", "--content", "backup"); err != nil {
-			continue // one unreachable remote storage must not hide the rest
 		}
 		for _, c := range content {
 			id, _ := c.VMID.Int64()
@@ -114,6 +120,11 @@ func collectBackups(ctx context.Context) ([]proto.BackupGuest, error) {
 		}
 	}
 
+	backupStorages.keep(used)
+	if unknown != nil {
+		return nil, unknown
+	}
+
 	var tasks []struct {
 		Status  string `json:"status"`
 		EndTime int64  `json:"endtime"`
@@ -131,6 +142,59 @@ func collectBackups(ctx context.Context) ([]proto.BackupGuest, error) {
 		guests = []proto.BackupGuest{}
 	}
 	return guests, nil
+}
+
+// storedBackup is one backup as a storage lists it.
+type storedBackup struct {
+	VMID         json.Number `json:"vmid"`
+	Ctime        int64       `json:"ctime"`
+	Size         int64       `json:"size"`
+	Verification *struct {
+		State string `json:"state"`
+	} `json:"verification"`
+}
+
+// storageGrace is how many collections in a row a storage may be out of
+// reach, never having been read, before the rest is reported without it.
+const storageGrace = 3
+
+// storageMemory keeps what each backup storage last held. One that is out of
+// reach has not lost its backups, and reported without them its guests would
+// read as not backed up.
+type storageMemory struct {
+	mu     sync.Mutex
+	held   map[string][]storedBackup
+	missed map[string]int
+}
+
+var backupStorages storageMemory
+
+// remember returns what a storage holds: what was just read, or else what it
+// last held. The error is that this is not known yet.
+func (m *storageMemory) remember(storage string, content []storedBackup, err error) ([]storedBackup, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.held == nil {
+		m.held, m.missed = map[string][]storedBackup{}, map[string]int{}
+	}
+	if err == nil {
+		m.held[storage] = content
+		delete(m.missed, storage)
+		return content, nil
+	}
+	last, known := m.held[storage]
+	if m.missed[storage]++; !known && m.missed[storage] <= storageGrace {
+		return nil, err
+	}
+	return last, nil
+}
+
+// keep forgets the storages that are no longer in use.
+func (m *storageMemory) keep(used map[string]bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	maps.DeleteFunc(m.held, func(s string, _ []storedBackup) bool { return !used[s] })
+	maps.DeleteFunc(m.missed, func(s string, _ int) bool { return !used[s] })
 }
 
 func pvesh(ctx context.Context, out any, args ...string) error {

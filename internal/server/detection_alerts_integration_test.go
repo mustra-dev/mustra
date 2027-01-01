@@ -112,7 +112,7 @@ func TestAReopenedFindingIsToldAbout(t *testing.T) {
 	}
 	for _, s := range signals {
 		if s.SignalID == signal {
-			if err := f.st.AcknowledgeSignalFinding(f.ctx, s.ID, true); err != nil {
+			if _, err := f.st.AcknowledgeSignalFinding(f.ctx, s.ID, true); err != nil {
 				t.Fatal(err)
 			}
 		}
