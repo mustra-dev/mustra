@@ -16,6 +16,19 @@ What behaves differently afterwards:
   beside the file, which hold the old private key, are deleted after the next successful change.
 - **Uninstalling the agent keeps files in Reveal's quarantine.** The folder `reveal-quarantine` stays behind.
 
+### Security
+- **A role limited to computer groups can no longer change what runs outside them.** It could publish, edit or retire a
+  package that somebody else's schedule, playbook, rollout or Self Service runs on other endpoints, and so run its own
+  commands there. The same goes for end-user messages, rollout plans, surveys, credential connections, attributes and
+  automatic threat patching, and for installing the agent over SSH on a host that is somebody else's endpoint. The refusal
+  names the endpoints. Drafts, and packages that nobody outside the groups uses, work as before.
+- **Self Service branding and help need a role that covers the whole fleet.**
+- **Uninstalling the agent removes the temporary administrators of open remote sessions** (agent 1.50.0). They stayed, with
+  `sudo` without a password on Linux.
+- **Windows: a renewed certificate, key or secret keeps its access list** (agent 1.50.0). It took the folder's, which can let
+  every user read it. Check the keys that were renewed before this update.
+- A private backup key that was set in place of the public one is no longer shown in the console and the log.
+
 ### Added
 - **Deploying an update warns when an endpoint has a newer version than the target,** in the list of endpoints and in the
   confirmation. The applicability API has `newer_than_target`.
