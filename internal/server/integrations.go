@@ -105,7 +105,16 @@ func (s *Server) emitEvent(ev integrationEvent) {
 	select {
 	case b.queue <- ev:
 	default:
-		b.dropped.Add(1)
+		s.eventLost("every integration")
+	}
+}
+
+// eventLost counts an event that found its queue full, and says so for the
+// first and every hundredth: nothing else does, and the integration itself
+// shows its last delivery as sent.
+func (s *Server) eventLost(integration string) {
+	if n := s.integrations().dropped.Add(1); n%100 == 1 {
+		s.logger.Error("alerts are lost: too many wait for delivery already", "integration", integration, "lost_since_start", n)
 	}
 }
 
@@ -249,7 +258,7 @@ func (s *Server) integrationLoop(ctx context.Context, waiting map[string][]integ
 				case lane.queue <- ev:
 				default:
 					b.waiting.undo(in.ID)
-					b.dropped.Add(1)
+					s.eventLost(in.Name)
 				}
 			}
 		}
