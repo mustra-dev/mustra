@@ -1978,7 +1978,9 @@ Set-Content -Path $UninstallScript -Encoding UTF8 -Value @'
 # then announce that mustra had been removed.
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-  Start-Process -FilePath powershell.exe -Verb RunAs -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath)
+  # Start-Process joins these with spaces and quotes nothing, and this file is
+  # under "Program Files".
+  Start-Process -FilePath powershell.exe -Verb RunAs -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ('"' + $PSCommandPath + '"'))
   exit
 }
 $ErrorActionPreference = "Continue"
