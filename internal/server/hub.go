@@ -4,9 +4,9 @@ import "sync"
 
 // hub is a tiny fan-out broadcaster for SSE: each subscriber gets a
 // buffered channel of pre-encoded JSON payloads. A slow or gone subscriber
-// never blocks the publisher — if its buffer is full, the update is
-// dropped for that subscriber (the next broadcast supersedes it anyway,
-// since every payload here is a full snapshot, not a delta).
+// never blocks the publisher — if its buffer is full, the oldest update in
+// it is dropped for the new one. Every payload here is a full snapshot, not
+// a delta, so the newest is the one that must arrive.
 type hub struct {
 	mu   sync.Mutex
 	subs map[chan []byte]struct{}
@@ -44,7 +44,14 @@ func (h *hub) Publish(payload []byte) {
 	for ch := range h.subs {
 		select {
 		case ch <- payload:
+			continue
 		default:
 		}
+		// Only Publish sends, under the lock, so this leaves room.
+		select {
+		case <-ch:
+		default:
+		}
+		ch <- payload
 	}
 }
