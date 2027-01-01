@@ -4936,6 +4936,16 @@ async function withButtonState(btn, run, doneLabel) {
   }
 }
 
+// onClickOnce runs a button's action and holds the button until it is over.
+// Without it a double click sends the request twice, and what it starts or
+// creates then exists twice.
+function onClickOnce(btn, run) {
+  btn.addEventListener("click", async e => {
+    btn.disabled = true;
+    try { await run(e); } finally { btn.disabled = false; }
+  });
+}
+
 // flashDone shows a drawn check and label in a button for a moment, then
 // puts its own content back: the outcome of a save, where the click was.
 function flashDone(btn, doneLabel) {

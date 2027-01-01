@@ -1077,7 +1077,7 @@ async function loadSchedules() {
   // Running now deliberately does not touch the cadence: it is how you find
   // out whether a schedule does what its author thinks without waiting a
   // week to see.
-  body.querySelectorAll("[data-sched-run]").forEach(b => b.addEventListener("click", async () => {
+  body.querySelectorAll("[data-sched-run]").forEach(b => onClickOnce(b, async () => {
     const status = document.getElementById("sched-status");
     status.textContent = "firing…";
     const resp = await fetch(`/api/schedules/${encodeURIComponent(b.dataset.schedRun)}/run`, { method: "POST" });
@@ -1157,7 +1157,7 @@ function readScheduleParams() {
 function targetOptionsHtml() {
  const agents=summary.agents;
  const oses=[...new Set(agents.map(a=>a.os))].sort();
- const sites=[...new Set(agents.map(a=>a.site))].sort();
+ const sites=[...new Set(agents.map(a=>a.site).filter(Boolean))].sort();
  return '<option value="">All online agents</option>'+oses.map(os=>`<option value="os:${escapeHtml(os)}">${escapeHtml(osLabel(os))}</option>`).join('')+sites.map(site=>`<option value="site:${escapeHtml(site)}">Site: ${escapeHtml(site)}</option>`).join('')+agents.map(a=>`<option value="agent:${escapeHtml(a.agent_id)}">${escapeHtml(a.hostname)}</option>`).join('');
 }
 function renderScheduleVersions(pkg) {
@@ -1276,7 +1276,7 @@ document.getElementById("sc-operation").addEventListener("change",renderSchedule
 for(const id of ["sc-revision","sc-follow-latest","sc-target"])document.getElementById(id).addEventListener("change",renderScheduleParams);
 document.getElementById("sc-cancel").addEventListener("click", resetSchedule);
 
-document.getElementById("sc-save").addEventListener("click", async () => {
+onClickOnce(document.getElementById("sc-save"), async () => {
   const status = document.getElementById("sc-save-status");
   const name = document.getElementById("sc-name").value.trim();
   if (!name) { status.textContent = "a name is required"; return; }
@@ -1400,18 +1400,22 @@ document.getElementById("disc-filters-toggle").addEventListener("click", e => {
 
 // --- deployment drawer ---
 
+let drawerTurn = 0; // Deploy acts on the package the drawer was last opened for
 async function openPackage(id) {
  const published=packages.find(p=>p.id===id&&p.deploy_revision);if(published){window.location.href="/software?package="+encodeURIComponent(id)+(published.kind==="action"?"#actions":"#catalog");return;}
+  const turn = ++drawerTurn;
   selected = new Set();
   document.getElementById("pkg-drawer").classList.add("open");
   document.getElementById("pkg-overlay").classList.add("open");
   document.getElementById("pkg-drawer-body").innerHTML = '<p class="empty">loading…</p>';
   const resp = await fetch(`/api/software/${encodeURIComponent(id)}/applicability`);
+  if (turn !== drawerTurn) return;
   if (!resp.ok) {
     document.getElementById("pkg-drawer-body").innerHTML = `<p class="empty">${escapeHtml(await resp.text())}</p>`;
     return;
   }
   const data = await resp.json();
+  if (turn !== drawerTurn) return;
   drawerPackage = data.package;
   drawerRows = data.endpoints || [];
   renderDrawer(data.counts || {});
@@ -2258,7 +2262,7 @@ async function removeUnused(p) {
       <label id="ru-override-label" class="u-fs-12" ${canOverrideWindows ? "" : "hidden"}><input type="checkbox" id="ru-override"> override maintenance windows</label>
       <button class="tiny danger" id="ru-go" ${d.devices.length ? "" : "disabled"}>Remove from ${escapeHtml(d.devices.length)} endpoint(s)</button>
     </div>`, wrap => {
-    wrap.querySelector("#ru-go").addEventListener("click", async () => {
+    onClickOnce(wrap.querySelector("#ru-go"), async () => {
       const resp = await fetch(`/api/software-inventory/product/${encodeURIComponent(p.key)}/remove-unused`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ unused_days: days, override_windows: !!wrap.querySelector("#ru-override")?.checked }) });

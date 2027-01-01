@@ -4,6 +4,39 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.59.0 — 2027-01-01
+
+Server 1.59.0 and agents 1.49.0. Update the server first; older agents keep working. No manual step.
+
+What behaves differently afterwards:
+- **Endpoints with apt or dnf install nothing while it is not known which patch list applies to them** (agent 1.49.0). When
+  the server cannot read the list or does not answer, the agent uses the last one it got. Without one the job fails with
+  that reason; before, it installed from the endpoint's own sources.
+- **In a question, "computer group is not X" finds endpoints that are in no group at all.** So do "does not contain" and
+  "is none of". Saved questions, and the triage fixes that use one, can match more endpoints than before.
+- **SCIM: creating a user as inactive is refused with a 409 when that account is active.** The answer was a 200, and the
+  account stayed active.
+- **The component search and the SBOM exports of the fleet or a group leave out retired endpoints.**
+
+### Fixed
+- **A certificate kept in `/etc/ssl/certs` and presented by a service gets expiry alerts** also when it is marked as an
+  authority. Public roots still get none.
+- **An SBOM export says when an endpoint's scan stopped early or never ran.**
+- **MCP and the assistant say when a policy or an endpoint does not exist,** instead of finding no drift or no containers.
+  `list_enforce_drift` also takes a policy's name.
+- MCP and the assistant find the endpoints of a deployment by "no response" and "no_response" alike.
+
+These need agent 1.49.0:
+- **macOS: a job for selected updates fails with the reason when the list of updates cannot be read.** It was reported as
+  done. All updates with the same title are installed, and one that is no longer offered is named.
+- **Alpine and FreeBSD: a selected package that was removed no longer stops the other updates.** It is left out and named.
+- **Linux and FreeBSD: a kernel that was held back, by a pin for example, is reported as not installed,** not as waiting for
+  a restart.
+- **openSUSE and SLES: an endpoint that cannot reach its repositories and lists no updates shows a failed check,** not "up to
+  date".
+- **FreeBSD 15 with a packaged base system: a new kernel asks for a restart.**
+- **The gems that come with Ruby are in the software inventory.** Container images are read again once for it.
+
 ## 1.58.0 — 2027-01-01
 
 Server 1.58.0 and agents 1.48.0. Update the server first; older agents keep working. One column is added to an

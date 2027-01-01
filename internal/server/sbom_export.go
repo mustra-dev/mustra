@@ -468,16 +468,14 @@ type cdxAffect struct {
 	Ref string `json:"ref"`
 }
 
-var spdxLicenseExpr = regexp.MustCompile(`^[A-Za-z0-9.+-]+( (AND|OR|WITH) [A-Za-z0-9.+-]+)*$`)
-
 func cdxLicenses(lic string) []cdxLicense {
 	lic = strings.TrimSpace(lic)
 	if lic == "" {
 		return nil
 	}
-	if strings.Contains(lic, " AND ") || strings.Contains(lic, " OR ") || strings.Contains(lic, " WITH ") {
-		if spdxLicenseExpr.MatchString(lic) {
-			return []cdxLicense{{Expression: lic}}
+	if strings.ContainsRune(lic, ' ') {
+		if expr, ok := spdxExpression(lic, nil); ok {
+			return []cdxLicense{{Expression: expr}}
 		}
 	}
 	return []cdxLicense{{License: &cdxLicenseName{Name: lic}}}
@@ -665,6 +663,9 @@ type spdxDoc struct {
 	CreationInfo      spdxCreationInfo   `json:"creationInfo"`
 	Packages          []spdxPackage      `json:"packages"`
 	Relationships     []spdxRelationship `json:"relationships"`
+
+	// The LicenseRef- names the packages use, each with what it stands for.
+	ExtractedLicenses []spdxExtractedLicense `json:"hasExtractedLicensingInfos,omitempty"`
 }
 
 type spdxCreationInfo struct {
@@ -701,17 +702,6 @@ type spdxRelationship struct {
 	RelatedSPDXElement string `json:"relatedSpdxElement"`
 }
 
-// spdxLicense is the declared license when it is a valid SPDX license
-// expression, else NOASSERTION: a free-text license in the field makes
-// the whole document invalid.
-func spdxLicense(lic string) string {
-	lic = strings.TrimSpace(lic)
-	if lic != "" && spdxLicenseExpr.MatchString(lic) && !strings.EqualFold(lic, "UNKNOWN") {
-		return lic
-	}
-	return "NOASSERTION"
-}
-
 func buildSPDX(name string, eps []sbomExportEndpoint, now time.Time, base string) spdxDoc {
 	id := uuid.NewString()
 	ns := "urn:uuid:" + id
@@ -722,6 +712,7 @@ func buildSPDX(name string, eps []sbomExportEndpoint, now time.Time, base string
 		DocumentNamespace: ns,
 		CreationInfo:      spdxCreationInfo{Created: now.Format(time.RFC3339), Creators: []string{"Tool: mustra-" + version.Version}},
 		Packages:          []spdxPackage{}, Relationships: []spdxRelationship{}}
+	lics := spdxLicenseRefs{}
 	for i, ep := range eps {
 		devID := fmt.Sprintf("SPDXRef-Endpoint-%d", i+1)
 		of := spdxPackage{Name: ep.Agent.Hostname, SPDXID: devID, DownloadLocation: "NOASSERTION",
@@ -756,7 +747,7 @@ func buildSPDX(name string, eps []sbomExportEndpoint, now time.Time, base string
 				purpose = "APPLICATION"
 			}
 			p := spdxPackage{Name: row.Name, SPDXID: pkgID, VersionInfo: row.Version, DownloadLocation: "NOASSERTION",
-				LicenseConcluded: "NOASSERTION", LicenseDeclared: spdxLicense(row.License), CopyrightText: "NOASSERTION",
+				LicenseConcluded: "NOASSERTION", LicenseDeclared: lics.declared(row.License), CopyrightText: "NOASSERTION",
 				PrimaryPackagePurpose: purpose, SourceInfo: "found at " + strings.Join(paths[row.ComponentID], "; "),
 				Comment: "ecosystem " + row.Ecosystem}
 			if row.Owner != "" {
@@ -786,5 +777,6 @@ func buildSPDX(name string, eps []sbomExportEndpoint, now time.Time, base string
 			doc.Relationships = append(doc.Relationships, spdxRelationship{SPDXElementID: devID, RelationshipType: "CONTAINS", RelatedSPDXElement: pkgID})
 		}
 	}
+	doc.ExtractedLicenses = lics.list()
 	return doc
 }

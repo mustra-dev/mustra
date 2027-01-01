@@ -43,6 +43,10 @@ import (
 //     Windows Update report, not taken from a Microsoft reference page, so
 //     the classification's name and, for drivers, IUpdate.Type are checked
 //     as well, and a feature update is also recognised by its title.
+//   - A security update need not have an MsrcSeverity: Microsoft calls the
+//     ones without a rating "unspecified", and the Security Updates
+//     classification (0FA1201D-... in the same list) is what they share:
+//     https://learn.microsoft.com/archive/blogs/dubaisec/windows-update-categories
 //   - Hotpatch updates are the security updates that "install and take
 //     effect without requiring you to restart the device". Microsoft's
 //     update titles call them "... Security Hotpatch Update ..." (the
@@ -103,6 +107,7 @@ const (
 	wuaTypeDriver        = 2
 	wuaUpgradesCategory  = "3689bdc8-b205-4af4-8d4a-a63924c5e9d5"
 	wuaDriversCategory   = "ebfc1fc5-71a4-4f7b-9aca-3b9a503104a0"
+	wuaSecurityCategory  = "0fa1201d-4330-4fa8-8ae9-b877473b6441"
 	wuaClassificationTyp = "UpdateClassification"
 )
 
@@ -179,7 +184,7 @@ func isHotpatchTitle(title string) bool {
 // sees.
 func classifyWindowsUpdate(u wuaUpdate) proto.PatchInfo {
 	p := proto.PatchInfo{Name: u.Title}
-	if u.Severity != "" {
+	if u.Severity != "" || u.classifiedAs(wuaSecurityCategory, "Security Updates") {
 		p.Severity = "security"
 	}
 	switch {

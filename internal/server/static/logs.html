@@ -131,13 +131,16 @@ document.getElementById("refresh").addEventListener("click", load);
   document.getElementById(id).addEventListener("keydown", e => { if (e.key === "Enter") load(); }));
 
 const SHOWN = 300; // the newest that match; the filters reach older ones
+let loadTurn = 0; // an answer about an earlier filter is dropped
 async function load() {
+  const turn = ++loadTurn;
   const q = new URLSearchParams({ limit: SHOWN });
   const a = document.getElementById("f-action").value.trim();
   const w = document.getElementById("f-actor").value.trim();
   if (a) q.set("action", a);
   if (w) q.set("actor", w);
   const resp = await fetch("/api/audit?" + q);
+  if (turn !== loadTurn) return;
   if (resp.status === 401) { window.location.href = "/login"; return; }
   if (!resp.ok) {
     document.getElementById("audit-status").textContent = "";
@@ -145,6 +148,7 @@ async function load() {
     return;
   }
   const d = await resp.json();
+  if (turn !== loadTurn) return;
   const events = d.events || [];
 
   const counts = d.action_counts || {};
