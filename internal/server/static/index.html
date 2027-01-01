@@ -285,7 +285,7 @@ function updateAgentRows(list, rows) {
     rows[i].forEach((c, col) => {
       const was = d.cells[col], td = d.tds[col];
       if (was.sort !== c.sort) td.dataset.sort = c.sort;
-      if (was.html !== c.html) { delete td.dataset.os; td.innerHTML = c.html; } // a system gets its icon again
+      if (was.html !== c.html) { delete td.dataset.os; td.innerHTML = /* safe-html: agentCells escapes each value */ c.html; } // a system gets its icon again
     });
     d.cells = rows[i];
   });
@@ -313,7 +313,7 @@ function applyAgentFilter() {
   const rows = filtered.map(agentCells);
   if (!updateAgentRows(filtered, rows)) {
     body.innerHTML = rows.map(cells => `<tr>${cells.map(c =>
-      `<td${c.sort === undefined ? "" : ` data-sort="${escapeHtml(c.sort)}"`}>${c.html}</td>`).join("")}</tr>`).join("");
+      `<td${c.sort === undefined ? "" : ` data-sort="${escapeHtml(c.sort)}"`}>${/* safe-html: agentCells escapes each value */ c.html}</td>`).join("")}</tr>`).join("");
     drawnAgents = filtered.map((a, i) => ({ id: a.agent_id, cells: rows[i], tds: [...body.rows[i].cells] }));
   }
   const dt = initDataTable(body.closest("table"), { storageKey: "endpoints" });

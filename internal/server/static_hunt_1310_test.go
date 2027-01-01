@@ -54,7 +54,7 @@ done(out);`, `[true, true, true, false, "Column filters search only the 2 rows l
 		"integrity.html":  `dt.refresh((meta.matching || 0) > changes.length)`,
 		"hunt.html":       `dt.refresh(findingCounts.total > findings.length)`,
 		"endpoint.html":   `dt.refresh(total > actions.length)`,
-		"compliance.html": `dt.refresh(shown.length > RESULTS_LISTED)`,
+		"compliance.html": `dt.refresh(matching > RESULTS_LISTED)`,
 	} {
 		if b, err := staticFS.ReadFile("static/" + file); err != nil || !strings.Contains(string(b), want) {
 			t.Errorf("%s: the table does not know that its list is capped (%v)", file, err)

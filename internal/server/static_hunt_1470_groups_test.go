@@ -45,7 +45,7 @@ done([early, listed, (selectMembers([]), names())]);`, `[["a*", "b*"], ["a*", "c
 func TestGroupDeleteSaysWhatHappened(t *testing.T) {
 	runPageScript(t, groupsStub+`
 const button = { dataset: { delete: "g1" }, addEventListener(_, f) { this.on = f; } };
-let resets = 0; const resetBuilder = () => { resets++; editingID = null; }, editGroup = () => {}, describeRules = () => "";
+let resets = 0; const resetBuilder = () => { resets++; editingID = null; }, editGroup = () => {}, describeRules = () => "", unread = [], unreadNote = () => "";
 el("groups-body").querySelectorAll = q => q.includes("delete") ? [button] : [];
 allGroups = [{ id: "g1", name: "n", kind: "static" }]; editingID = "g1";
 `+staticPart(t, "groups.html", "function renderGroups", "function describeRules")+`
