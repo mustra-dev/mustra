@@ -19,6 +19,16 @@ A role can be limited to computer groups: its holders may act only on endpoints 
 
 Someone whose management rights are limited can still create and change computer groups if their role has **Manage computer groups**, but only groups whose endpoints are all within their rights, before and after the change. A dynamic group is checked against what its rules match when it is saved. They cannot change or delete a group that a role, an action group, an approval policy, a jump policy or a maintenance window uses: those groups decide access, so only someone whose rights cover the whole fleet changes them.
 
+The same goes for what other people's work uses. A role limited to some computer groups can write packages, messages, plans and surveys, but it cannot change one that already reaches an endpoint outside its groups. The refusal says what reaches those endpoints and names them:
+
+- **Packages:** publishing a version is refused when a schedule, an unattended playbook or Self Service follows the latest version there. Retiring is refused when one of them, or an open rollout, uses that version. Settings are refused when any of them uses the package, and so are the files of a package without versions. Saving a draft, and publishing a version nobody outside follows, still work. Offering a package in Self Service needs rights over everybody it is offered to.
+- **End-user messages** that a schedule, a playbook or a rollout shows there, and **deployment plans** that a schedule there rolls out through.
+- **Surveys** sent to an endpoint there, **credential connections** that push to one, and deleting an **attribute** that has a value on one.
+- **Installing the agent over SSH** on a host that is already an endpoint outside the groups.
+- The **branding and help** of Self Service, which are the same on every endpoint, need a role that covers the whole fleet.
+
+Anybody whose rights cover those endpoints can make the change. To do it differently on your own endpoints, create a package, message or plan of your own.
+
 ## Keep endpoints out of a module's reach (action groups)
 
 An action group is a ceiling on a module, for everybody including administrators. For example: Deploy may never act on domain controllers.

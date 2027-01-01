@@ -912,7 +912,11 @@ scope is the union of their roles' groups; a role with no groups means the
 whole fleet, so one unscoped role keeps a user unscoped. An operation that
 names an endpoint outside the scope is refused and the endpoints are
 named. A fleet-wide operation that names no endpoints — "patch every
-Debian box" — is narrowed instead, and says how many it dropped.
+Debian box" — is narrowed instead, and says how many it dropped. Content
+that others use (a package, an end-user message, a deployment plan) names
+no endpoints, but a change to it runs on theirs, so it is checked against
+the endpoints that schedules, unattended playbooks, rollouts and Self
+Service already take it to.
 
 **Action groups** are a ceiling on a module rather than on a person:
 which endpoints Deploy, Patches, Playbooks, Direct Connect, Enforce or
