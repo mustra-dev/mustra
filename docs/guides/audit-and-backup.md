@@ -13,7 +13,7 @@ See who did what, forward it to your SIEM, and keep a backup of the server you c
 
 Sign-ins are there as `auth.sign_in` and `auth.sign_in_failed`, with the address, the method and, for a refused one, the reason. A failed one names the account only if it exists, because people type passwords into the name field. The first 20 failures in ten minutes each have an entry; more of them share one, **more attempts**, with how many there were and the accounts and addresses. The server's own log has every one. API tokens are not sign-ins and are not listed.
 
-To keep it outside mustra, under **Forward to syslog, Splunk, or a SIEM**, enter the destination and choose **Save**. Every new event is sent as it happens.
+To keep it outside mustra, under **Forward to syslog, Splunk, or a SIEM**, enter the destination and choose **Save**. Every new event is sent as it happens. While the destination is away, up to 10,000 events wait and are sent, in order, once it answers; they are not kept over a restart of mustra.
 
 **Log level** sets how much the server writes to its own log, for troubleshooting.
 
