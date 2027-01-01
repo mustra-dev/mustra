@@ -98,13 +98,7 @@ func (s *Store) saveSCIMUser(ctx context.Context, update, id string, args ...any
 		if u.Username == before {
 			return nil
 		}
-		for _, o := range ownedByName {
-			if _, err := tx.Exec(ctx, `UPDATE `+o.table+` SET `+o.column+` = $2 WHERE `+o.column+` = $1`, before, u.Username); err != nil {
-				return fmt.Errorf("rename the owner in %s: %w", o.table, err)
-			}
-		}
-		_, err = tx.Exec(ctx, `UPDATE playbook_finding_runs SET authors = array_replace(authors, $1, $2) WHERE $1 = ANY(authors)`, before, u.Username)
-		return err
+		return renameOwner(ctx, tx, before, u.Username)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -137,6 +131,19 @@ var ownedByName = []struct{ table, column string }{
 	{"scheduled_actions", "created_by"},
 	{"triage_items", "assignee"},
 	{"yara_schedules", "created_by"},
+}
+
+// renameOwner gives what belongs to one username to another.
+func renameOwner(ctx context.Context, tx pgx.Tx, from, to string) error {
+	for _, o := range ownedByName {
+		if _, err := tx.Exec(ctx, `UPDATE `+o.table+` SET `+o.column+` = $2 WHERE `+o.column+` = $1`, from, to); err != nil {
+			return fmt.Errorf("rename the owner in %s: %w", o.table, err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE playbook_finding_runs SET authors = array_replace(authors, $1, $2) WHERE $1 = ANY(authors)`, from, to); err != nil {
+		return fmt.Errorf("rename the owner in playbook_finding_runs: %w", err)
+	}
+	return nil
 }
 
 // SetUserActive enables or disables an account of any kind.

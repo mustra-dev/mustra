@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/mustra-dev/mustra/internal/idgen"
 )
 
 // User is a console account, regardless of how it got here: a local
@@ -75,9 +77,53 @@ func (s *Store) UpsertLocalAdmin(ctx context.Context, username, passwordHash str
 func upsertLocalAdmin(ctx context.Context, db interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, username, passwordHash string) (*User, error) {
-	u, err := scanUser(db.QueryRow(ctx, upsertLocalAdminSQL, "usr-"+username, username, passwordHash))
+	// Not made from the name: an account keeps its ID when it is renamed.
+	u, err := scanUser(db.QueryRow(ctx, upsertLocalAdminSQL, idgen.New("usr-"), username, passwordHash))
 	if err != nil {
 		return nil, fmt.Errorf("upsert local admin: %w", err)
+	}
+	return u, nil
+}
+
+// RenameLocalAdmin gives the break-glass account another name and password,
+// and what belongs to it follows. The setting with its name is part of the
+// same write, or the next start would make a second account from it. An
+// account that already has the new name, which the caller has checked to be a
+// former break-glass account, takes the old one and is inactive.
+func (s *Store) RenameLocalAdmin(ctx context.Context, from, to, passwordHash, nameKey, by string) (*User, error) {
+	var u *User
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var id string
+		err := tx.QueryRow(ctx, `SELECT id FROM users WHERE username = $1 FOR UPDATE`, from).Scan(&id)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows): // deleted meanwhile, so there is only an account to make
+		case err != nil:
+			return err
+		default:
+			former := ""
+			if err := tx.QueryRow(ctx, `UPDATE users SET username = id || ' ' || gen_random_uuid(), active = false, updated_at = now()
+				WHERE username = $1 RETURNING id`, to).Scan(&former); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE users SET username = $2, display_name = CASE WHEN display_name = $3 THEN $2 ELSE display_name END
+				WHERE id = $1`, id, to, from); err != nil {
+				return nameTaken(err)
+			}
+			if _, err := tx.Exec(ctx, `UPDATE users SET username = $2 WHERE id = $1`, former, from); err != nil {
+				return err
+			}
+			if err := renameOwner(ctx, tx, from, to); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, setSettingSQL, nameKey, to, by); err != nil {
+			return err
+		}
+		u, err = upsertLocalAdmin(ctx, tx, to, passwordHash)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("rename local admin: %w", err)
 	}
 	return u, nil
 }

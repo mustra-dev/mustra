@@ -552,6 +552,32 @@
       </div>
     </div>
 
+    <div class="module-section" id="section-records" hidden>
+      <div class="panel settings-section">
+        <h2>Record retention</h2>
+        <p class="u-fs-12_5 u-c-text-muted u-mt-n8 u-lh-1_55">
+          Old records are deleted every hour. Anything unfinished is kept, whatever its age.
+        </p>
+        <div class="form-grid top">
+          <div class="field">
+            <label for="history-retention">Keep run history for (days)</label>
+            <input id="history-retention" type="number" min="90" max="3650" placeholder="forever" aria-describedby="history-retention-hint">
+            <p class="u-fs-12 u-c-text-muted" id="history-retention-hint">Questions asked, deployment, patch and playbook runs with their results, Apple MDM commands and network survey runs. Empty keeps them forever.</p>
+          </div>
+          <div class="field">
+            <label for="audit-retention">Keep the audit log for (days)</label>
+            <input id="audit-retention" type="number" min="90" max="3650" placeholder="forever" aria-describedby="audit-retention-hint audit-retention-note">
+            <p class="u-fs-12 u-c-text-muted" id="audit-retention-hint">Empty keeps it forever. Check how long you have to keep it before you set a limit.</p>
+            <p class="u-fs-12 u-c-text-muted" id="audit-retention-note" hidden>Only an administrator can change this.</p>
+          </div>
+        </div>
+        <div class="save-row">
+          <button class="primary" id="records-save">Save</button>
+          <span class="save-status" id="records-save-status"></span>
+        </div>
+      </div>
+    </div>
+
     <div class="module-section" id="section-message-buffer" hidden>
       <div class="panel settings-section">
         <h2>Message buffer</h2>
@@ -1003,6 +1029,7 @@ async function loadSettings(savedStatus) {
   setDuration("stale-after", s.stale_after_seconds);
   setDuration("offline-expiry", s.offline_expiry_seconds);
   renderStreamSettings(s);
+  renderRecordSettings(s);
   document.getElementById("agent-nats-url").value = s.agent_nats_url || "";
   document.getElementById("import-allowed-hosts").value = s.import_allowed_hosts || "";
   document.getElementById("webhook-allowed-hosts").value = s.webhook_allowed_hosts || "";
@@ -2596,6 +2623,53 @@ document.getElementById("stream-save").addEventListener("click", () => {
   saveSettings({ stream_retention_hours: hours }, "stream-save-status");
 });
 
+// --- Record retention ---
+
+const RECORD_LIMITS = [
+  { id: "history-retention", key: "history_retention_days", what: "Questions, finished runs and MDM commands" },
+  { id: "audit-retention", key: "audit_retention_days", what: "Audit entries" },
+];
+let recordLimits = {};
+let viewerIsAdmin = false;
+
+function renderRecordSettings(s) {
+  recordLimits = {};
+  for (const f of RECORD_LIMITS) {
+    recordLimits[f.key] = s[f.key] || 0;
+    document.getElementById(f.id).value = recordLimits[f.key] || "";
+  }
+  document.getElementById("audit-retention").disabled = !viewerIsAdmin;
+  document.getElementById("audit-retention-note").hidden = viewerIsAdmin;
+}
+
+document.getElementById("records-save").addEventListener("click", () => {
+  const status = document.getElementById("records-save-status");
+  const body = {}, shorter = [];
+  for (const f of RECORD_LIMITS) {
+    const field = document.getElementById(f.id);
+    const text = field.value.trim();
+    const days = text === "" ? 0 : Number(text);
+    // A number field gives "" for text it cannot read, which would pass for
+    // "keep forever".
+    if (field.validity.badInput || !Number.isInteger(days) || (days !== 0 && (days < 90 || days > 3650))) {
+      status.textContent = "enter 90 to 3650 days, or leave it empty to keep everything";
+      field.focus();
+      return;
+    }
+    const was = recordLimits[f.key];
+    if (days === was) continue;
+    body[f.key] = days;
+    if (days && (!was || days < was)) shorter.push(`${f.what} older than ${days} days`);
+  }
+  if (!Object.keys(body).length) {
+    status.textContent = "nothing to save";
+    return;
+  }
+  if (shorter.length && !confirm(`Delete old records?\n\n${shorter.join("\n")} will be deleted within the hour, and every hour from then on. `
+      + "Only a backup brings them back.")) return;
+  saveSettings(body, "records-save-status");
+});
+
 // --- Admin (users/groups/roles) ---
 
 let users = [], groups = [], roles = [], availablePermissions = [];
@@ -3277,6 +3351,7 @@ document.getElementById("int-save").addEventListener("click", async () => {
 // the data the viewer is actually allowed to see. ---
 document.addEventListener("mustra:user", (e) => {
   const u = e.detail;
+  viewerIsAdmin = !!u.is_admin;
   const items = [];
   if (hasPermission(u, "settings.manage")) {
     items.push(
@@ -3291,6 +3366,7 @@ document.addEventListener("mustra:user", (e) => {
       { hash: "email", label: "Email" },
       { hash: "network-allowlists", label: "Network Allowlists" },
       { hash: "message-buffer", label: "Message Buffer" },
+      { hash: "records", label: "Record Retention" },
       { hash: "telemetry", label: "Telemetry" },
       { hash: "directory", label: "Directory" },
       { hash: "environment", label: "Branding" },

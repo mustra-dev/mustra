@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/maintenance"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
@@ -155,9 +156,13 @@ type reportRequest struct {
 	ScheduleKind string          `json:"schedule_kind"`
 	TimeOfDay    string          `json:"time_of_day"`
 	Weekday      *int            `json:"weekday"`
-	Destination  string          `json:"destination"`
-	Target       string          `json:"target"`
-	WebhookStyle string          `json:"webhook_style"`
+	// Timezone is the IANA name of the zone time_of_day and weekday are in,
+	// such as Europe/Berlin. A request with a time_of_day and no timezone
+	// means UTC.
+	Timezone     string `json:"timezone,omitempty"`
+	Destination  string `json:"destination"`
+	Target       string `json:"target"`
+	WebhookStyle string `json:"webhook_style"`
 	// EmailTemplate overrides the email this report goes out as.
 	EmailTemplate store.EmailTemplate `json:"email_template"`
 }
@@ -173,6 +178,11 @@ func (req *reportRequest) keep(given map[string]json.RawMessage, old store.Repor
 	}
 	if left("time_of_day") {
 		req.TimeOfDay = old.TimeOfDay
+		// A time of day says nothing without its zone, so a body that names the
+		// time alone means UTC.
+		if left("timezone") {
+			req.Timezone = old.Timezone
+		}
 	}
 	if left("weekday") {
 		req.Weekday = old.Weekday
@@ -279,15 +289,25 @@ func (s *Server) handleSaveReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	zone, err := maintenance.Zone(req.Timezone)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	var next *time.Time
+	if req.ScheduleKind == maintenance.Once {
+		// NextRun takes it, and leaves the time to a run_at this has none of.
+		http.Error(w, "schedule_kind must be daily or weekly, or empty to run it only by hand", http.StatusBadRequest)
+		return
+	}
 	if req.ScheduleKind != "" && req.ScheduleKind != "none" {
-		next, err = computeNextRun(req.ScheduleKind, req.TimeOfDay, req.Weekday, time.Now().UTC())
+		next, err = maintenance.NextRun(req.ScheduleKind, req.TimeOfDay, req.Weekday, zone, time.Now().UTC())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 	} else {
-		req.ScheduleKind, req.TimeOfDay, req.Weekday = "", "", nil
+		req.ScheduleKind, req.TimeOfDay, req.Weekday, zone = "", "", nil, "UTC"
 	}
 
 	encoded, err := json.Marshal(sections)
@@ -308,7 +328,7 @@ func (s *Server) handleSaveReport(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.UpsertReport(r.Context(), store.Report{
 		ID: req.ID, Name: req.Name, Description: strings.TrimSpace(req.Description),
 		Sections: encoded, Enabled: enabled, ScheduleKind: req.ScheduleKind,
-		TimeOfDay: req.TimeOfDay, Weekday: req.Weekday, Destination: req.Destination,
+		TimeOfDay: req.TimeOfDay, Weekday: req.Weekday, Timezone: zone, Destination: req.Destination,
 		Target: strings.TrimSpace(req.Target), WebhookStyle: req.WebhookStyle, EmailTemplate: req.EmailTemplate, UpdatedBy: who,
 	}, next); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -322,7 +342,7 @@ func (s *Server) handleSaveReport(w http.ResponseWriter, r *http.Request) {
 	// data leaving mustra, on a timer, to an address somebody chose.
 	s.audit(r.Context(), auditEvent{
 		Action: action, Actor: who, Target: req.Name,
-		Detail: map[string]any{"sections": len(sections), "schedule": req.ScheduleKind,
+		Detail: map[string]any{"sections": len(sections), "schedule": req.ScheduleKind, "timezone": zone,
 			"destination": req.Destination, "target": auditTarget(req.Destination, req.Target), "enabled": enabled},
 	})
 	saved, _ := s.store.GetReport(r.Context(), req.ID)

@@ -6,8 +6,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/server/auth"
+	"github.com/mustra-dev/mustra/internal/server/scim"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -63,5 +66,94 @@ func TestAnOldNATSAddressDoesNotBlockOtherSettings(t *testing.T) {
 	}
 	if checkAgentSettings(updateSettingsRequest{AgentNATSURL: &changed}, old) == nil {
 		t.Error("a new address that is not one was accepted")
+	}
+}
+
+// The limits are checked before they are stored, only an administrator
+// changes the audit log's, and nothing is deleted from it until one is set.
+func TestRecordRetentionSettings(t *testing.T) {
+	f := newMCPFixture(t)
+	f.s.js, f.s.scim = noStreams{}, &scim.Server{}
+	keys := []string{settingHistoryRetentionDays, settingAuditRetentionDays}
+	set := func(k, v string) {
+		t.Helper()
+		if err := f.st.SetSetting(context.Background(), k, v, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, k := range keys {
+		set(k, "")
+	}
+	t.Cleanup(func() {
+		for _, k := range keys {
+			_ = f.st.SetSetting(context.Background(), k, "", "test")
+		}
+	})
+	save := func(isAdmin bool, body string) int {
+		ctx := auth.WithUser(context.Background(), &store.User{ID: f.requester.ID, Username: f.requester.Username, IsAdmin: isAdmin})
+		rec := httptest.NewRecorder()
+		f.s.handleUpdateSettings(rec, httptest.NewRequestWithContext(ctx, "POST", "/api/admin/settings", strings.NewReader(body)))
+		return rec.Code
+	}
+	stored := func() string {
+		t.Helper()
+		now, err := f.st.GetAllSettings(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return now[keys[0]] + "/" + now[keys[1]]
+	}
+	for _, c := range []struct {
+		admin bool
+		body  string
+		code  int
+		want  string
+	}{
+		{true, `{"history_retention_days":89}`, 400, "/"},
+		{true, `{"history_retention_days":-1}`, 400, "/"},
+		{true, `{"history_retention_days":100,"audit_retention_days":3651}`, 400, "/"},
+		{false, `{"history_retention_days":100,"audit_retention_days":100}`, 403, "/"},
+		{false, `{"audit_retention_days":0,"history_retention_days":120}`, 200, "120/"},
+		{true, `{"audit_retention_days":365}`, 200, "120/365"},
+		{false, `{"audit_retention_days":0}`, 403, "120/365"},
+		{true, `{"history_retention_days":0,"audit_retention_days":0}`, 200, "0/0"},
+	} {
+		if code := save(c.admin, c.body); code != c.code || stored() != c.want {
+			t.Errorf("%s (administrator: %v): %d, stored %q, want %d and %q", c.body, c.admin, code, stored(), c.code, c.want)
+		}
+	}
+
+	mark := idgen.New("old-")
+	old := func() int {
+		return cleanupCount(t, `SELECT (SELECT count(*) FROM audit_events WHERE target = $1) + (SELECT count(*) FROM question_history WHERE text = $1)`, mark)
+	}
+	cleanupCount(t, `WITH a AS (INSERT INTO audit_events (action, actor, target, at) VALUES ('test','test',$1,now() - interval '30 years') RETURNING 1),
+		q AS (INSERT INTO question_history (id, text, asked_at) VALUES ($1,$1,now() - interval '30 years') RETURNING 1) SELECT count(*) FROM a, q`, mark)
+	f.s.pruneRecords(f.ctx, time.Now())
+	if n := old(); n != 2 {
+		t.Errorf("both kept for ever, but %d of 2 are left", n)
+	}
+	for _, k := range keys {
+		set(k, "soon") // not a number: keep, and do not guess
+	}
+	f.s.pruneRecords(f.ctx, time.Now())
+	if n := old(); n != 2 {
+		t.Errorf("unreadable limits, but %d of 2 are left", n)
+	}
+	for _, k := range keys {
+		set(k, "")
+	}
+	f.s.pruneRecords(f.ctx, time.Now())
+	if n := old(); n != 1 {
+		t.Errorf("by default: %d left, want the audit entry only", n)
+	}
+	set(settingAuditRetentionDays, "3650")
+	was := cleanupCount(t, `SELECT count(*) FROM audit_events WHERE action = 'audit.pruned'`)
+	f.s.pruneRecords(f.ctx, time.Now())
+	if n := old(); n != 0 {
+		t.Errorf("with a limit: %d left", n)
+	}
+	if n := cleanupCount(t, `SELECT count(*) FROM audit_events WHERE action = 'audit.pruned'`); n != was+1 {
+		t.Errorf("%d clean-ups of the audit log are in it, want one more than %d", n, was)
 	}
 }

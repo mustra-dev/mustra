@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -86,6 +87,55 @@ func TestUnfinishedBackupsAreRemoved(t *testing.T) {
 	for name, kept := range map[string]bool{".partial-old": false, ".partial-running": true, "bk-1.tar.gz": true} {
 		if _, err := os.Stat(filepath.Join(dir, name)); (err == nil) != kept {
 			t.Errorf("%s: kept = %v, want %v", name, err == nil, kept)
+		}
+	}
+}
+
+// A server that stopped while it took or restored a backup left the whole
+// database in the temporary directory, and staged files beside the real ones,
+// for good. What a restore set aside is only removed by that restore.
+func TestLeftoversOfABackupAreRemoved(t *testing.T) {
+	tmp, packages, evidence := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("MUSTRA_BACKUP_DIR", t.TempDir())
+	t.Setenv("MUSTRA_PACKAGE_FILE_DIR", packages)
+	t.Setenv("MUSTRA_EVIDENCE_DIR", evidence)
+	s := &Server{logger: slog.New(slog.DiscardHandler)}
+	now := time.Now()
+	want := map[string]bool{}
+	add := func(path string, age time.Duration, dir, kept bool) {
+		t.Helper()
+		file := path
+		if dir {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			file = filepath.Join(path, "x")
+		}
+		if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+		want[path] = kept
+	}
+	const old, recent = 25 * time.Hour, 3 * time.Hour
+	for _, name := range []string{"mustra-dump-1.sql", "mustra-restore-1.sql", "mustra-upload-1.tar.gz"} {
+		add(filepath.Join(tmp, name), old, false, false)
+		add(filepath.Join(tmp, strings.Replace(name, "1", "2", 1)), recent, false, true)
+	}
+	add(filepath.Join(tmp, "other.sql"), old, false, true)
+	for _, dir := range []string{packages, evidence} {
+		add(filepath.Join(dir, ".restore-1"), old, true, false)
+		add(filepath.Join(dir, ".restore-2"), recent, true, true)
+		add(filepath.Join(dir, ".previous-1"), old, true, true)
+		add(filepath.Join(dir, "pf-1"), old, false, true)
+	}
+	s.removePartialBackups(now)
+	for path, kept := range want {
+		if _, err := os.Stat(path); (err == nil) != kept {
+			t.Errorf("%s: kept = %v, want %v", path, err == nil, kept)
 		}
 	}
 }

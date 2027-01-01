@@ -143,7 +143,7 @@ func TestSettleRestoreKeepsTheLocalTime(t *testing.T) {
 	now := time.Now().In(zone)
 	// Half a year ago, on the other side of a clock change.
 	due := time.Date(now.Year(), now.Month()-6, 15, 22, 0, 0, 0, zone)
-	for table, kind := range map[string]string{"patch_schedules": "kind", "playbooks": "schedule_kind", "scheduled_actions": "kind"} {
+	for table, kind := range map[string]string{"patch_schedules": "kind", "playbooks": "schedule_kind", "scheduled_actions": "kind", "reports": "schedule_kind", "yara_schedules": "kind"} {
 		extra, value := "", ""
 		if table == "scheduled_actions" {
 			if _, err := st.pool.Exec(ctx, `INSERT INTO software_packages (id, name) VALUES ('p1','tool')`); err != nil {
@@ -160,10 +160,10 @@ VALUES ('z1', 'n', 'daily', '22:00', 'Europe/Berlin', $1, true`+value+`)`, due);
 		t.Fatal(err)
 	}
 	got, err := st.SettleRestore(ctx)
-	if err != nil || got == nil || got.Recurring != 3 {
+	if err != nil || got == nil || got.Recurring != 5 {
 		t.Fatalf("settled %+v, %v", got, err)
 	}
-	for _, table := range []string{"patch_schedules", "playbooks", "scheduled_actions"} {
+	for _, table := range []string{"patch_schedules", "playbooks", "scheduled_actions", "reports", "yara_schedules"} {
 		var next time.Time
 		if err := st.pool.QueryRow(ctx, `SELECT next_run_at FROM `+table+` WHERE id = 'z1'`).Scan(&next); err != nil {
 			t.Fatal(err)

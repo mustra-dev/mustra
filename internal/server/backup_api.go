@@ -366,7 +366,7 @@ func (s *Server) backupToRestore(r *http.Request) (string, func(), error) {
 	if !strings.HasSuffix(header.Filename, ".tar.gz") {
 		return "", nil, fmt.Errorf("a mustra backup is a .tar.gz archive")
 	}
-	tmp, err := os.CreateTemp("", "mustra-upload-*.tar.gz")
+	tmp, err := os.CreateTemp("", uploadPrefix+"*.tar.gz")
 	if err != nil {
 		return "", nil, err
 	}

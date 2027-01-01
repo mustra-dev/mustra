@@ -167,3 +167,118 @@ func TestIntegritySnapshotIsStoredWhole(t *testing.T) {
 		t.Errorf("after a late snapshot: snapshot %q, baseline %q, %d changes", h, r, n)
 	}
 }
+
+// What the history limit deletes, and the old records something still needs.
+func TestPruneHistory(t *testing.T) {
+	s := ownDatabase(t)
+	ctx := context.Background()
+	s.testExec(t, `INSERT INTO agents (agent_id, hostname, os, arch, site) VALUES ('a1','web1','linux','amd64','')`)
+	s.testExec(t, `INSERT INTO software_packages (id, name) VALUES ('p1','tool')`)
+	s.testExec(t, `INSERT INTO deploy_revisions (id, package_id, label, definition, created_by) VALUES ('r1','p1','1','{}','x')`)
+	s.testExec(t, `INSERT INTO mdm_devices (udid) VALUES ('mac1')`)
+	s.testExec(t, `INSERT INTO network_surveys (id, name) VALUES ('sv1','office')`)
+	s.testExec(t, `INSERT INTO question_history (id, text, asked_at) VALUES ('old','q',now() - interval '40 days'), ('new','q',now())`)
+	s.testExec(t, `INSERT INTO playbook_runs (id, started_at, finished_at) VALUES
+		('old', now() - interval '40 days', now() - interval '40 days'),
+		('recent', now() - interval '40 days', now()), ('open', now() - interval '40 days', NULL)`)
+	s.testExec(t, `INSERT INTO playbook_step_results (run_id, agent_id, step_index) VALUES ('old','a1',0), ('open','a1',0)`)
+
+	s.testExec(t, `INSERT INTO patch_job_runs (id, target_desc, started_at)
+		SELECT r, 'all', now() - interval '40 days' FROM unnest(ARRAY['bare','done','job-open','job-held','job-recent','action-open','action-recent','ring','ring-software','ring-over','held','open']) r`)
+	s.testExec(t, `INSERT INTO patch_job_runs (id, target_desc) VALUES ('new','all')`)
+	s.testExec(t, `INSERT INTO deploy_jobs (id, run_id, agent_id, package_id, revision_id, job, status, updated_at) VALUES
+		('j-done','done','a1','p1','r1','{}','succeeded',now() - interval '40 days'),
+		('j-open','job-open','a1','p1','r1','{}','running',now() - interval '40 days'),
+		('j-held','job-held','a1','p1','r1','{}','held',now() - interval '40 days'),
+		('j-recent','job-recent','a1','p1','r1','{}','failed',now()),
+		('j-alone','','a1','p1','r1','{}','failed',now() - interval '40 days'),
+		('j-alone-open','','a1','p1','r1','{}','queued',now() - interval '40 days')`)
+	s.testExec(t, `INSERT INTO agent_actions (id, agent_id, kind, run_id, finished_at) VALUES
+		('a-done','a1','patch_apply','done',now() - interval '40 days'),
+		('a-open','a1','patch_apply','action-open',NULL),
+		('a-recent','a1','patch_apply','action-recent',now()),
+		('a-ring','a1','patch_apply','ring',now() - interval '40 days'),
+		('a-playbook','a1','patch_apply','open',now() - interval '40 days'),
+		('a-alone','a1','reboot','',now() - interval '40 days'),
+		('a-alone-open','a1','reboot','',NULL),
+		('a-alone-new','a1','reboot','',now())`)
+	s.testExec(t, `INSERT INTO ring_rollouts (id, kind, status, rings, params) VALUES
+		('ro1','patch','halted','[{"run_id":"ring"},{}]','{}'),
+		('ro2','software','running','[]','{"run_id":"ring-software"}'),
+		('ro3','patch','completed','[{"run_id":"ring-over"}]','{}')`)
+	s.testExec(t, `INSERT INTO patch_schedules (id, name, kind, held_run_id) VALUES ('ps1','nightly','daily','held')`)
+
+	s.testExec(t, `INSERT INTO mdm_commands (uuid, udid, request_type, profile_id, params, payload, state, pin_sealed, created_at, finished_at)
+		SELECT uuid, 'mac1', type, profile, params::jsonb, '', state, pin, now() - make_interval(days => age), CASE WHEN state = 'queued' THEN NULL ELSE now() - make_interval(days => age) END
+		FROM (VALUES
+		('info-1','DeviceInformation','','{}','acknowledged','',50), ('info-2','DeviceInformation','','{}','acknowledged','',40),
+		('wifi-1','InstallProfile','wifi','{}','acknowledged','',60), ('wifi-2','InstallProfile','wifi','{}','acknowledged','',50),
+		('wifi-3','InstallProfile','wifi','{}','error','',45), ('wifi-4','InstallProfile','wifi','{}','error','',44), ('wifi-5','InstallProfile','wifi','{}','cancelled','',43),
+		('vpn-1','InstallProfile','vpn','{}','acknowledged','',60),
+		('rm-a','RemoveProfile','','{"identifier":"a"}','acknowledged','',60), ('rm-b','RemoveProfile','','{"identifier":"b"}','acknowledged','',50),
+		('lock-1','DeviceLock','','{}','acknowledged','sealed',60), ('lock-2','DeviceLock','','{}','acknowledged','',50),
+		('wait-1','EraseDevice','','{}','queued','',60), ('wait-2','EraseDevice','','{}','queued','',50)) v(uuid, type, profile, params, state, pin, age)`)
+	s.testExec(t, `INSERT INTO network_survey_runs (id, survey_id, agent_id, status, probes, subnets, started_at, finished_at)
+		SELECT id, 'sv1', agent, status, probes, ARRAY[net], now() - make_interval(days => age), CASE WHEN status = 'running' THEN NULL ELSE now() - make_interval(days => age) END
+		FROM (VALUES
+		('s1','a1','succeeded',9,'n1',60), ('s2','a1','timed_out',9,'n1',50), ('s3','a1','failed',0,'n1',45), ('s4','a1','timed_out',0,'n1',44),
+		('other-net','a1','succeeded',9,'n2',60), ('other-agent','a2','succeeded',9,'n1',60), ('going','a1','running',0,'n1',60)) v(id, agent, status, probes, net, age)`)
+
+	before := time.Now().Add(-30 * 24 * time.Hour)
+	prune := func() {
+		t.Helper()
+		for what, f := range map[string]func(context.Context, time.Time) (int64, error){
+			"questions": s.PruneQuestionHistory, "playbooks": s.PrunePlaybookRuns, "mdm": s.PruneMDMCommands,
+			"surveys": s.PruneNetworkSurveyRuns, "deployments": s.PruneDeploymentRuns,
+		} {
+			if _, err := f(ctx, before); err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
+		}
+	}
+	prune()
+	prune() // what the first one left is left again
+	for _, c := range []struct{ table, id, want string }{
+		{"question_history", "id", "new"},
+		{"playbook_runs", "id", "open recent"},
+		{"playbook_step_results", "run_id", "open"},
+		{"patch_job_runs", "id", "action-open action-recent held job-held job-open job-recent new open ring ring-software"},
+		{"deploy_jobs", "id", "j-alone-open j-held j-open j-recent"},
+		{"agent_actions", "id", "a-alone-new a-alone-open a-open a-playbook a-recent a-ring"},
+		{"mdm_commands", "uuid", "info-2 lock-1 lock-2 rm-a rm-b vpn-1 wait-1 wait-2 wifi-2 wifi-4"},
+		{"network_survey_runs", "id", "going other-agent other-net s2"},
+	} {
+		var have string
+		if err := s.pool.QueryRow(ctx, `SELECT coalesce(string_agg(`+c.id+`, ' ' ORDER BY `+c.id+` COLLATE "C"), '') FROM `+c.table).Scan(&have); err != nil || have != c.want {
+			t.Errorf("%s:\n have %s %v\n want %s", c.table, have, err, c.want)
+		}
+	}
+}
+
+// More runs than one transaction takes all go in one clean-up.
+func TestPruneDeploymentRunsInBatches(t *testing.T) {
+	s := ownDatabase(t)
+	s.testExec(t, `INSERT INTO patch_job_runs (id, target_desc, started_at) SELECT 'r' || n, 'all', now() - interval '40 days' FROM generate_series(1, 1200) n`)
+	if n, err := s.PruneDeploymentRuns(context.Background(), time.Now().Add(-30*24*time.Hour)); err != nil || n != 1200 {
+		t.Errorf("deleted %d %v, want 1200", n, err)
+	}
+}
+
+// The clean-up waits until there is a day's worth, so its own entries do not
+// become most of the log.
+func TestPruneAuditEventsOnceADay(t *testing.T) {
+	s := ownDatabase(t)
+	ctx := context.Background()
+	before := time.Now().Add(-100 * 24 * time.Hour)
+	s.testExec(t, `INSERT INTO audit_events (action, actor, at) VALUES ('x','half a day over',$1), ('x','new',now())`, before.Add(-12*time.Hour))
+	if n, err := s.PruneAuditEvents(ctx, before); err != nil || n != 0 {
+		t.Errorf("half a day over: deleted %d %v", n, err)
+	}
+	s.testExec(t, `INSERT INTO audit_events (action, actor, at) VALUES ('x','two days over',$1)`, before.Add(-48*time.Hour))
+	if n, err := s.PruneAuditEvents(ctx, before); err != nil || n != 2 {
+		t.Errorf("two days over: deleted %d %v, want both old ones", n, err)
+	}
+	if !s.testExists(t, "audit_events", "actor", "new") {
+		t.Error("a new entry was deleted")
+	}
+}

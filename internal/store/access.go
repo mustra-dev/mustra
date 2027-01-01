@@ -333,10 +333,11 @@ func (s *Store) GetApprovalRequest(ctx context.Context, id string) (*ApprovalReq
 
 // DecideApprovalRequest moves a request out of pending, but only from
 // pending: two approvers clicking at once must not both replay the
-// operation, so the state change is the lock.
+// operation, so the state change is the lock. One that has expired is not
+// decided either, whether or not ExpirePendingApprovals has been by.
 func (s *Store) DecideApprovalRequest(ctx context.Context, id, state, who, note string) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE approval_requests SET state = $2, decided_by = $3, decided_at = now(), decision_note = $4
-		WHERE id = $1 AND state = 'pending'`, id, state, who, note)
+		WHERE id = $1 AND state = 'pending' AND (expires_at IS NULL OR expires_at > now())`, id, state, who, note)
 	if err != nil {
 		return false, fmt.Errorf("decide approval request: %w", err)
 	}

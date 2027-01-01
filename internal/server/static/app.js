@@ -764,6 +764,7 @@ const NAV_TREE = [
       { label: "Email", href: "/settings", hash: "email", perm: "settings.manage", icon: "mail", desc: "The SMTP account reports and email integrations send through." },
       { label: "Network Allowlists", href: "/settings", hash: "network-allowlists", perm: "settings.manage", icon: "globe", desc: "The internal hosts the server may reach and import from." },
       { label: "Message Buffer", href: "/settings", hash: "message-buffer", perm: "settings.manage", icon: "database", desc: "How long NATS keeps agents' messages while the server is down." },
+      { label: "Record Retention", href: "/settings", hash: "records", perm: "settings.manage", icon: "clock", desc: "How long run history and the audit log are kept." },
       { label: "Directory", href: "/settings", hash: "directory", perm: "settings.manage", icon: "users", desc: "Read users, groups and computers from Active Directory for Impact." },
       { label: "Branding", href: "/settings", hash: "environment", perm: "settings.manage", icon: "globe", desc: "The console logo in the top bar, the rail and the menu." },
       { label: "API Tokens", href: "/settings", hash: "tokens", perm: "settings.manage", icon: "plug", desc: "Scoped tokens so scripts can call the same API the console uses." },

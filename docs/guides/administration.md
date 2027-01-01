@@ -24,6 +24,7 @@ Configure the server: integrations, how agents behave, network allowlists, brand
 | **Email** | The SMTP account reports and Email integrations send through, and a test send |
 | **Network Allowlists** | Which internal hosts the server may reach (webhooks, syslog, LDAP) and import from |
 | **Message Buffer** | How long agent messages are kept when the server cannot process them |
+| **Record Retention** | How long run history and the audit log are kept. See [Old records](#old-records) below |
 | **Directory** | Read Active Directory over LDAP, for targeting and Impact |
 | **Branding** | Your logo in the console |
 | **API Tokens** | Tokens for scripts and other systems, and **Connect an AI client**. See [Automate with the API](api.md) and [Connect an AI client](ai-clients.md) |
@@ -38,6 +39,15 @@ Keep at least one local administrator with a strong password and two-step sign-i
 ## Upgrades
 
 **Administration → About** shows the running version and the changelog. **Check for updates** asks GitHub for a newer release; under **Update source** you can point it at another repository, with an access token if that repository is private. Upgrading the server is done where it runs; see [Install the server](install-server.md). After an upgrade, update agents from **Client Management**. Each release in the changelog says whether it needs the server, the agents or both.
+
+## Old records
+
+mustra deletes old records every hour, so the database does not grow without end. Set the limits under **Administration → Record Retention**, from 90 to 3650 days; an empty field keeps everything.
+
+- **Run history**, 400 days unless you change it: questions asked, deployment, patch and playbook runs with their results, Apple MDM commands and network survey runs. Whatever is unfinished stays, however old it is, and so does what mustra still needs: the last command that installed each profile on a Mac, a Mac's unlock PIN, and the survey run that later ones are compared with.
+- **The audit log** is kept forever unless an administrator sets a limit. Check how long you have to keep it first. Once a limit is set, entries past it are deleted about once a day, and each clean-up is in the log as `audit.pruned` with how many entries went. To keep them elsewhere, forward the log or export it first: see [Audit log and server backups](audit-and-backup.md).
+
+A shorter limit takes effect within the hour. Only a [backup](audit-and-backup.md) brings deleted records back.
 
 ## Endpoint metrics
 

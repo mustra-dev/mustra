@@ -87,7 +87,7 @@ A program that contains your rules' strings for its own reasons, such as another
 ### Scan on a schedule
 
 1. Fill in **Scan endpoints with YARA** as above, then choose **Schedule it…**.
-2. Give it a name, and choose **Daily**, **Weekly** or **Once**. Times are UTC.
+2. Give it a name, and choose **Daily**, **Weekly** or **Once**. The **Time zone** starts as your browser's. The time stays the same when that zone's clocks change to or from summer time. One from before server 1.56.0 is in UTC and runs as it did until you edit it and choose another zone.
 3. Select endpoints, computer groups or both, or tick **Scan every endpoint you manage**. With none of these it cannot be saved.
 4. Choose **Save schedule**. **Scheduled scans** shows the next run and what the last one did.
 
