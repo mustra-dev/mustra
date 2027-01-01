@@ -35,6 +35,7 @@ What behaves differently afterwards:
   Acknowledging an indicator finding that does not exist answers 404.
 - **Turning "follow links" on or off no longer reports links as changed.**
 - **A failed upload of a provisioning boot file leaves no file.**
+- **An import whose source went silent says so** every time, instead of "context canceled" now and then.
 
 These need agent 1.40.0:
 - **An SBOM scan cut short by a restart runs again.**

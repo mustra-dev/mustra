@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/x509"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -124,5 +125,34 @@ func TestAnImportStopsOnlyWhenTheSourceDoes(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(packageFileDir()); len(left) != 1 {
 		t.Errorf("%d files on disk, want 1", len(left))
+	}
+}
+
+type importTrip func(*http.Request) (*http.Response, error)
+
+func (f importTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type importBody func([]byte) (int, error)
+
+func (f importBody) Read(p []byte) (int, error) { return f(p) }
+
+// Giving up on a silent source makes it end its answer, and that end can be
+// read before the connection is closed: the file then looks complete.
+func TestAStalledImportThatEndsCleanlyIsNotAFile(t *testing.T) {
+	f, pkg, run := importFixture(t, func(http.ResponseWriter, *http.Request) {})
+	importStall = 50 * time.Millisecond
+	importClient = func(map[string]bool, time.Duration) *http.Client {
+		return &http.Client{Transport: importTrip(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(importBody(func([]byte) (int, error) {
+				<-r.Context().Done()
+				return 0, io.EOF
+			}))}, nil
+		})}
+	}
+	if w := run(context.Background(), ""); w.Code != 400 || !strings.Contains(w.Body.String(), "sent nothing for") {
+		t.Errorf("%d: %s", w.Code, w.Body)
+	}
+	if files := f.packageFiles(pkg); len(files) != 0 {
+		t.Errorf("in the library: %+v", files)
 	}
 }
