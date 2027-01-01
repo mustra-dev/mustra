@@ -889,6 +889,18 @@ func (s *Server) consumeDeployEvent(ctx context.Context, event proto.DeployEvent
 	if e != nil {
 		return e
 	}
+	if record == nil {
+		// Deleting a draft takes its tests' jobs with it, not their actions.
+		// The endpoint still finishes such a test.
+		a, e := s.store.GetAgentAction(ctx, event.JobID)
+		if e != nil {
+			return e
+		}
+		if a != nil && a.AgentID == event.AgentID && a.RunID == event.RunID {
+			s.logger.Debug("dropping the result of a deleted draft's test", "job", event.JobID, "agent_id", event.AgentID)
+			return nil
+		}
+	}
 	if record == nil || record.Job.AgentID != event.AgentID || record.Job.RunID != event.RunID {
 		return fmt.Errorf("deployment event does not match a persisted target")
 	}
