@@ -95,15 +95,15 @@ func wait(t *testing.T, ch <-chan struct{}, what string) {
 }
 
 // refusedTarget is a TCP address nothing listens on, so dialling it is
-// refused at once.
+// refused at once. Port 1 is never handed out to a listener that asks for any
+// port; one that was free a moment ago can be taken by another test.
 func refusedTarget(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	const addr = "127.0.0.1:1"
+	if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+		conn.Close()
+		t.Skip("something listens on " + addr)
 	}
-	addr := ln.Addr().String()
-	ln.Close()
 	return "tcp://" + addr
 }
 
