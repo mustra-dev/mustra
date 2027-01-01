@@ -777,12 +777,16 @@ fetch() {
     if command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"; else /usr/bin/fetch -q -o "$2" "$1"; fi
     return
   fi
+  # curl before 7.71 (RHEL and Rocky 8, Ubuntu 20.04) does not know
+  # --retry-all-errors and refuses the whole command over it.
+  local retry="--retry 3"
+  if curl --retry-all-errors --version >/dev/null 2>&1; then retry="$retry --retry-all-errors"; fi
   # The first attempt is speculative, so its noise is suppressed: curl
   # reporting "Recv failure" on a transfer that the next line retries and
   # completes reads like a broken install rather than a working fallback.
-  if curl -fsSL --retry 3 --retry-all-errors "$1" -o "$2" 2>/dev/null; then return 0; fi
+  if curl -fsSL $retry "$1" -o "$2" 2>/dev/null; then return 0; fi
   echo "download reset, retrying over HTTP/1.1: $1" >&2
-  curl -fsSL --http1.1 --retry 3 --retry-all-errors "$1" -o "$2"
+  curl -fsSL --http1.1 $retry "$1" -o "$2"
 }
 
 # Stage and verify the application-owned interpreter before replacing it.
