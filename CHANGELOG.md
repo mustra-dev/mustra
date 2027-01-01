@@ -11,8 +11,8 @@ tables at the first start; no manual step.
 
 What behaves differently afterwards:
 - **Run history is deleted after 400 days:** questions asked, deployment, patch and playbook runs, MDM commands and network
-  surveys. It was kept for ever. The first clean-up comes soon after the update, so if you need older runs, set another
-  number under Administration → Record Retention first thing, or export them before; 0 keeps everything. The audit log is
+  surveys. It was kept for ever. The first clean-up comes an hour after the update. If you need older runs, set another
+  number under Administration → Record Retention before that; 0 keeps everything. The audit log is
   not touched: it can have a limit of its own now, which is off.
 - **Dashboard panels and reports on a saved question count endpoints,** and keep to the computer groups of the person they
   run for. They counted different answers. Numbers in such donuts, bars and stacked charts change, and alerts on them can
