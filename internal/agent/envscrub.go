@@ -2,7 +2,6 @@ package agent
 
 import (
 	"os"
-	"regexp"
 	"strings"
 )
 
@@ -47,21 +46,6 @@ func ScrubSecretEnv() {
 // childEnv is os.Environ() without credential variables, for exec.Cmd.Env.
 func childEnv() []string {
 	return filterEnv(os.Environ())
-}
-
-// enrollTokenPattern matches a mustra enrollment token. The console's
-// install one-liner carries one on the command line, and a machine that
-// already runs an agent records that command line as a process start.
-var enrollTokenPattern = regexp.MustCompile(`mte_[A-Za-z0-9_-]{16,}`)
-
-// redactCmdline removes enrollment tokens from a command line before it
-// is reported, so a token that may still have uses left is never stored
-// in the console's process history for every viewer to read.
-func redactCmdline(s string) string {
-	if !strings.Contains(s, "mte_") {
-		return s
-	}
-	return enrollTokenPattern.ReplaceAllString(s, "mte_[redacted]")
 }
 
 func filterEnv(env []string) []string {

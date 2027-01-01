@@ -203,6 +203,20 @@ func (s *Store) ActiveNetworkSurveyRuns(ctx context.Context, surveyID string) ([
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (NetworkSurveyRun, error) { return scanNetworkSurveyRun(row) })
 }
 
+// MissedNetworkSurveyAgents lists the endpoints whose newest run of a survey
+// since since ended no_response with the detail notSent, and was started
+// before before.
+func (s *Store) MissedNetworkSurveyAgents(ctx context.Context, surveyID string, since time.Time, notSent string, before time.Time) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT agent_id FROM (
+			SELECT DISTINCT ON (agent_id) agent_id, status, detail, started_at FROM network_survey_runs
+			WHERE survey_id = $1 AND started_at >= $2 ORDER BY agent_id, started_at DESC, id
+		) newest WHERE status = 'no_response' AND detail = $3 AND started_at < $4 ORDER BY agent_id`, surveyID, since, notSent, before)
+	if err != nil {
+		return nil, fmt.Errorf("missed network survey runs: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // SurveyRunActive reports whether a survey has a run still going.
 func (s *Store) SurveyRunActive(ctx context.Context, surveyID string) (bool, error) {
 	var n int

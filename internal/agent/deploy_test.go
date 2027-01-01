@@ -395,3 +395,25 @@ func TestDeployGoesOnAfterARestartEmptiedTheTemporaryDirectory(t *testing.T) {
 		t.Errorf("no folder to run in: %v", err)
 	}
 }
+
+// The server ends a cancelled job on this answer, so it has to be exact.
+func TestCancelOfAnUnknownDeployment(t *testing.T) {
+	st := openTestStore(t)
+	a := &Agent{store: st, agentID: "agt-1"}
+	cancel := func(id string) proto.AgentCommandResult {
+		raw, _ := json.Marshal(proto.AgentCommand{Cmd: "cancel_deploy", ActionID: id})
+		return a.handleCommand(t.Context(), raw, nil)
+	}
+	if got := cancel("gone"); got.OK || got.Error != proto.UnknownDeployRefusal {
+		t.Errorf("before any job: %+v", got)
+	}
+	if err := st.acceptDeploy(proto.DeployJob{ID: "known", Packages: []proto.DeployPackagePlan{{}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cancel("gone"); got.OK || got.Error != proto.UnknownDeployRefusal {
+		t.Errorf("beside another job: %+v", got)
+	}
+	if got := cancel("known"); !got.OK {
+		t.Errorf("a job it has: %+v", got)
+	}
+}

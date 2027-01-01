@@ -160,8 +160,14 @@ func TestSurveyReportOutcomeDropsOutOfScopeAnswers(t *testing.T) {
 		{IP: "10.40.7.20", MAC: "aa:bb:cc:00:11:22"},                // a duplicate
 	}}
 	status, detail, keep, dropped := surveyReportOutcome(run, rep)
-	if status != "succeeded" || len(keep) != 2 || dropped != 4 || !strings.Contains(detail, "outside") {
+	if status != "succeeded" || len(keep) != 2 || dropped != 3 || !strings.Contains(detail, "3 answer(s) outside") || !strings.Contains(detail, "1 more answer(s) came from devices already listed") {
 		t.Fatalf("%s %q keep=%d dropped=%d", status, detail, len(keep), dropped)
+	}
+	// A router answers at each of its addresses, all inside the subnets.
+	_, detail, keep, dropped = surveyReportOutcome(run, proto.NetSurveyReport{Devices: []proto.NetSurveyDevice{
+		{IP: "10.40.7.1", MAC: "AA:BB:CC:00:11:22"}, {IP: "10.40.7.2", MAC: "aa:bb:cc:00:11:22"}}})
+	if len(keep) != 1 || dropped != 0 || strings.Contains(detail, "outside") {
+		t.Fatalf("two addresses of one device: %q keep=%d dropped=%d", detail, len(keep), dropped)
 	}
 	if keep[0].MAC != "aa:bb:cc:00:11:22" {
 		t.Fatalf("MAC not normalised: %q", keep[0].MAC)

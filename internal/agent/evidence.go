@@ -43,10 +43,14 @@ const (
 	// evidenceChunk is one upload request's payload. Base64 in JSON makes
 	// it about 700 KiB on the wire, under NATS's default 1 MiB limit.
 	evidenceChunk = 512 << 10
-	// evidenceAttempts bounds how often an upload is retried before the
-	// agent gives up and reports it failed. With the backoff below that is
-	// roughly an hour of trying.
+	// evidenceAttempts is how many failures in a row, while connected, make an
+	// upload hopeless, once the evidence is older than evidenceKeep. That is
+	// several hours of trying after an endpoint comes back from a long absence.
 	evidenceAttempts = 60
+	// evidenceKeep is how long evidence is kept for a server that does not
+	// take it, such as one that is down for the weekend. What it showed may
+	// be gone from the endpoint by then, so giving up early loses it for good.
+	evidenceKeep = 7 * 24 * time.Hour
 	// evidenceMaxPatterns bounds the paths one "files" job may name.
 	evidenceMaxPatterns = 64
 	// evidenceDefaultMaxFiles applies when a job does not say.
@@ -73,6 +77,8 @@ type evidenceState struct {
 	Size     int64                   `json:"size,omitempty"`
 	SHA256   string                  `json:"sha256,omitempty"`
 	Manifest *proto.EvidenceManifest `json:"manifest,omitempty"`
+	// held is the most the server said it holds, in this run of the agent.
+	held int64
 }
 
 // evidenceEnvelope is room for what a message holds besides the manifest.
@@ -86,10 +92,22 @@ var evidenceIDPattern = regexp.MustCompile(`^ev-[A-Za-z0-9-]{8,80}$`)
 var (
 	evidenceMu      sync.Mutex
 	evidenceRunning = map[string]bool{}
-	// evidenceSlot serialises collections: two memory dumps at once would
-	// double the disk and I/O an incident response already costs.
+	// evidenceSlot serialises collections and uploads: two memory dumps at
+	// once would double the disk and I/O an incident response already costs.
+	// An upload waiting to try again does not hold it.
 	evidenceSlot = make(chan struct{}, 1)
 )
+
+// inEvidenceSlot runs fn when no other collection or upload does.
+func inEvidenceSlot(ctx context.Context, fn func() error) error {
+	select {
+	case evidenceSlot <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-evidenceSlot }()
+	return fn()
+}
 
 func (a *Agent) evidenceDir() string {
 	return filepath.Join(filepath.Dir(a.cfg.DataDir), "evidence")
@@ -194,13 +212,6 @@ func (a *Agent) dropEvidence(id string) {
 // outcome on the durable path.
 func (a *Agent) runEvidence(ctx context.Context, st *evidenceState) {
 	defer releaseEvidence(st.Job.ID)
-	select {
-	case evidenceSlot <- struct{}{}:
-	case <-ctx.Done():
-		return
-	}
-	defer func() { <-evidenceSlot }()
-
 	finish := func(ok bool, detail string) {
 		a.reportActionResult(ctx, proto.AgentActionResult{
 			RunID: st.RunID, ActionID: st.ActionID, Kind: "evidence", OK: ok, Detail: detail,
@@ -208,7 +219,7 @@ func (a *Agent) runEvidence(ctx context.Context, st *evidenceState) {
 		a.dropEvidence(st.Job.ID)
 	}
 	if !st.Staged {
-		if err := a.collectEvidence(ctx, st); err != nil {
+		if err := inEvidenceSlot(ctx, func() error { return a.collectEvidence(ctx, st) }); err != nil {
 			if ctx.Err() != nil {
 				return // the agent is stopping; the next start reports it
 			}
@@ -394,25 +405,47 @@ func (a *Agent) evidenceRequest(ctx context.Context, req proto.EvidenceUpload) (
 	return reply, nil
 }
 
-func (a *Agent) uploadEvidence(ctx context.Context, st *evidenceState) error {
-	var last error
-	for attempt := 0; attempt < evidenceAttempts; attempt++ {
-		if attempt > 0 {
-			wait := time.Duration(1<<min(attempt, 6)) * time.Second
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(wait):
-			}
-		}
-		err := a.uploadOnce(ctx, st)
-		if err == nil || errors.Is(err, errEvidenceAbort) {
-			return err
-		}
-		last = err
-		a.logger.Info("evidence upload interrupted, will resume", "id", st.Job.ID, "attempt", attempt+1, "error", err)
+// evidenceWait is how long to wait after so many failures in a row. It is a
+// variable so that a test does not take hours.
+var evidenceWait = func(failures int) time.Duration {
+	if failures >= evidenceAttempts {
+		return 10 * time.Minute
 	}
-	return last
+	return time.Duration(1<<min(failures, 6)) * time.Second
+}
+
+// uploadEvidence sends the staged artifact, however long the server is away,
+// until it is taken, refused, or too old to keep.
+func (a *Agent) uploadEvidence(ctx context.Context, st *evidenceState) error {
+	_, artifact := a.evidencePaths(st.Job.ID)
+	staged := time.Now()
+	if fi, err := os.Stat(artifact); err == nil {
+		staged = fi.ModTime()
+	}
+	failures := 0
+	for {
+		// Without a connection nothing was tried, so nothing failed.
+		if nc := a.evidenceConn(); nc != nil && nc.IsConnected() {
+			held := st.held
+			err := inEvidenceSlot(ctx, func() error { return a.uploadOnce(ctx, st) })
+			if err == nil || errors.Is(err, errEvidenceAbort) || ctx.Err() != nil {
+				return err
+			}
+			if st.held > held {
+				failures = 0
+			}
+			failures++
+			if failures >= evidenceAttempts && time.Since(staged) > evidenceKeep {
+				return err
+			}
+			a.logger.Info("evidence upload interrupted, will resume", "id", st.Job.ID, "attempt", failures, "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(evidenceWait(failures)):
+		}
+	}
 }
 
 // fitManifest returns man, or a copy with shorter lists when its JSON is over
@@ -494,6 +527,7 @@ func (a *Agent) uploadOnce(ctx context.Context, st *evidenceState) error {
 			return errors.New(reply.Error)
 		}
 		offset = reply.Offset
+		st.held = max(st.held, offset)
 	}
 	reply, err = a.evidenceRequest(ctx, proto.EvidenceUpload{Op: "finish", ID: st.Job.ID, Token: st.Job.Token})
 	if err != nil {

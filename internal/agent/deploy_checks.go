@@ -81,6 +81,9 @@ func (r *deployRunner) check(ctx context.Context, p proto.DeployPackagePlan, c *
 			return false, e
 		}
 		value = fmt.Sprintf("%x", h.Sum(nil))
+		if c.Operator != "matches" { // capitals mean something in a pattern
+			want = strings.ToLower(strings.TrimSpace(want))
+		}
 	case "file_version":
 		v, e := deployFileVersion(ctx, c.Path)
 		if errors.Is(e, fs.ErrNotExist) {

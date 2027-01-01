@@ -132,6 +132,14 @@ func (s *Store) ListPanelSamples(ctx context.Context, dashboardID, panelID strin
 	return out, rows.Err()
 }
 
+// DeletePanelSamples forgets what was sampled for some of a dashboard's panels.
+func (s *Store) DeletePanelSamples(ctx context.Context, dashboardID string, panelIDs []string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM panel_samples WHERE dashboard_id = $1 AND panel_id = ANY($2)`, dashboardID, nonNilStrings(panelIDs)); err != nil {
+		return fmt.Errorf("delete panel samples: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) PrunePanelSamples(ctx context.Context, keep time.Duration) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM panel_samples WHERE at < $1`, time.Now().Add(-keep))
 	if err != nil {

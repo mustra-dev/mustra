@@ -122,6 +122,11 @@ type WatchConfig struct {
 // refusal, which will never change, from a failure worth retrying.
 const NoRemoteCodeRefusal = "this endpoint runs in inventory-and-patching mode and refuses code from the server"
 
+// UnknownDeployRefusal is an endpoint's answer to cancel_deploy for a job it
+// has no record of. It remembers even finished ones for months, so its record
+// was lost: the agent was installed anew, or its data was removed.
+const UnknownDeployRefusal = "unknown deployment"
+
 // AgentSettings are the runtime settings a client configuration profile
 // pushes. Zero values mean "not set": an agent keeps whatever it has.
 type AgentSettings struct {
@@ -582,6 +587,10 @@ type IntegrityFile struct {
 // IntegrityLimit is how many files below watched folders an agent hashes. A
 // list from an agent before 1.33.0 that holds as many may be cut short.
 const IntegrityLimit = 3000
+
+// IntegrityHashLimit is the size up to which an agent hashes a watched file.
+// A larger one is reported without a hash.
+const IntegrityHashLimit = 32 << 20
 
 // IntegrityCut says which part of the watched set an integrity list covers.
 // A file that is outside it and not in the list is not one that is gone.

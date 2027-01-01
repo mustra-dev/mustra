@@ -22,17 +22,6 @@ func TestSecretEnvKeys(t *testing.T) {
 	}
 }
 
-func TestRedactCmdline(t *testing.T) {
-	in := "curl -fsSL -H Authorization: Bearer mte_wH6v4JqCvvNP4jL0pYkiL3PA95pt7uGoQTDJCLaTS1I https://c/install.sh"
-	out := redactCmdline(in)
-	if strings.Contains(out, "wH6v4") || !strings.Contains(out, "mte_[redacted]") {
-		t.Fatalf("token not redacted: %s", out)
-	}
-	if redactCmdline("/usr/bin/sleep 30") != "/usr/bin/sleep 30" {
-		t.Fatal("ordinary command line changed")
-	}
-}
-
 // S4: a command the agent runs must not see the bus credential, whatever
 // put it in the agent's environment.
 func TestChildProcessesDoNotInheritCredentials(t *testing.T) {

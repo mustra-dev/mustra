@@ -34,7 +34,7 @@ import (
 // an attacker who can write the file can write the baseline beside it.
 
 const (
-	maxIntegrityBytes = 32 << 20 // hashing a 4 GB log every interval helps nobody
+	maxIntegrityBytes = proto.IntegrityHashLimit // hashing a 4 GB log every interval helps nobody
 	maxIntegrityDepth = 8
 	// Beyond the limit files are counted, not hashed: to this many and for
 	// this long.

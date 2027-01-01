@@ -192,6 +192,11 @@ func (s *Server) handleSaveDashboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if changed := recountedPanels(old, panels); len(changed) > 0 {
+		if err := s.store.DeletePanelSamples(r.Context(), d.ID, changed); err != nil {
+			s.logger.Warn("dashboard: the history of edited panels stays", "dashboard", d.Name, "error", err)
+		}
+	}
 	s.audit(r.Context(), auditEvent{Action: "dashboard.save", Actor: u.Username, Target: d.Name, Severity: "info", Detail: map[string]any{"id": d.ID, "panels": len(panels)}})
 	out, _ := s.store.GetDashboard(r.Context(), d.ID)
 	writeJSONResponse(w, out)

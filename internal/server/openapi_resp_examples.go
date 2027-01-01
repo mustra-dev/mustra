@@ -1992,7 +1992,7 @@ var respExamples = map[string]string{
 	"GET /api/wake/settings":         `{"server_fallback": false}`,
 	"PUT /api/wake/settings":         `{"server_fallback": false}`,
 	"POST /api/agents/{id}/evidence": `{"id": "ev-3c9e1a7f5b2d48e6a0c4f8b2d6e1a9c3", "run_id": "run-7a2c48e6b0a4c8d2f6e1a3b51f5b9d3e", "state": "collecting", "message": "The endpoint is collecting. The evidence appears under Threat Response → Evidence once it has uploaded and its hash is verified."}`,
-	"POST /api/evidence/bulk":        `{"run_id": "run-7a2c48e6b0a4c8d2f6e1a3b51f5b9d3e", "started": 1, "failed": 1, "results": [{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "ok": true, "evidence_id": "ev-3c9e1a7f5b2d48e6a0c4f8b2d6e1a9c3"}, {"agent_id": "agt-9b1d3f5a7c2e48d6b0a4c8e2f6d1b3a7", "ok": false, "error": "the endpoint did not respond: nats: no responders available for request"}]}`,
+	"POST /api/evidence/bulk":        `{"run_id": "run-7a2c48e6b0a4c8d2f6e1a3b51f5b9d3e", "started": 1, "failed": 1, "results": [{"agent_id": "agt-4f2a9c1e7b3d48e6a05c9d2f81b7e3a4", "ok": true, "evidence_id": "ev-3c9e1a7f5b2d48e6a0c4f8b2d6e1a9c3"}, {"agent_id": "agt-9b1d3f5a7c2e48d6b0a4c8e2f6d1b3a7", "ok": false, "error": "the endpoint did not respond: its agent is not connected right now, so nothing was started; try again when it is back"}]}`,
 	"GET /api/evidence":              `{"evidence": [` + evidenceMemoryExample + `], "settings": ` + evidenceSettingsExample + `}`,
 	"GET /api/evidence/settings":     evidenceSettingsExample,
 	"PUT /api/evidence/settings":     evidenceSettingsExample,

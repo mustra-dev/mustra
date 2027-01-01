@@ -4,6 +4,49 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.52.0 — 2027-01-01
+
+Server 1.52.0 and agents 1.42.0. Update the server first; older agents keep working. No new tables or columns.
+
+What behaves differently afterwards:
+- **Self Service installs of published packages wait for the endpoint's maintenance window.** They started at once before.
+  Agents before 1.42.0 show the "queued" message as an error.
+- **Changing what a dashboard panel counts starts its history again** and deletes the old samples. With a computer group
+  filter, an area panel shows the present value only, instead of the whole fleet's history.
+- **Integrity Monitor reports files over 32 MB that were changed in place,** by their modification time. One that is
+  written all the time, such as a database, is reported often.
+- **When endpoint data cannot be read, computer groups answer an error** instead of looking empty.
+- **Updating an Enforce policy through the API without `os` keeps its platform.** It used to widen it to every platform;
+  send an empty value for that.
+
+### Security
+- **Passwords on command lines are hidden before they are stored.** The process history and the process list of every
+  endpoint kept them, for all who may open it. They are replaced in URLs, after common options and variables, and after
+  the short options of `mysql`, `curl`, `sshpass`, `openssl` and FreeRDP. The server does this for older agents too. An
+  unusual option is not recognised. Older entries keep theirs until they expire, after 30 days at most.
+- **Deployment logs hide a secret also** inside JSON, when another secret begins with it, and when it spans several lines.
+  Needs agent 1.42.0.
+
+### Fixed
+- **Triage no longer lists compliance checks under an exception as failing.**
+- **A scheduled network survey catches up with endpoints that were offline** once they are back, and no longer calls a
+  device that answered twice outside its subnets.
+- **Risk counts a vulnerable package once per endpoint.**
+- **A YARA scan whose start was not confirmed stays open and can be cancelled.** It was marked failed, although it may run.
+- **An interrupted app credential renewal is recorded and tried again,** and a second one at the same time is refused. A
+  new credential is kept for download when pushing it to the endpoint fails.
+- **App credentials: an Authentik key pair still in use is not deleted,** and applications beyond the provider's first page
+  are found.
+- **Cancelling a deployment that the endpoint no longer knows ends it.**
+- **Deleting a draft package ends its running tests,** and a refused removal names the software that needs the package.
+- When the connection to the message broker is lost, the console says so in words.
+
+These need agent 1.42.0:
+- **Collected evidence is kept for up to 7 days** while the server does not take it. It was dropped after 60 attempts.
+- **Deployment checks compare versions and numbers by value,** so 1.10 is newer than 1.9. A SHA-256 may be in capitals.
+- **A sensor snapshot that waited to be sent no longer replaces a newer one.**
+- **After a certificate renewal, the agent looks for the new certificate under the names it is for.**
+
 ## 1.51.0 — 2026-12-31
 
 Server 1.51.0 and agents 1.41.0. Update the server first; older agents keep working. No new tables or columns.

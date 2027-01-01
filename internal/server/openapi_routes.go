@@ -299,7 +299,7 @@ var routeDocs = map[string]routeDoc{
 	"PUT /api/certificates/apps/credentials/{id}":          {Body: credBody{}, Resp: store.AppCredential{}, Errors: []int{400, 404, 500}},
 	"DELETE /api/certificates/apps/credentials/{id}":       {Status: 204, Errors: []int{500}},
 	"GET /api/certificates/apps/credentials/{id}/download": {Content: "application/octet-stream", Errors: []int{404, 410, 500}},
-	"POST /api/certificates/apps/credentials/{id}/renew":   {NoBody: true, Resp: store.AppCredential{}, Errors: []int{422}},
+	"POST /api/certificates/apps/credentials/{id}/renew":   {NoBody: true, Resp: store.AppCredential{}, Errors: []int{409, 422}},
 	"GET /api/certificates/ca.crt":                         {Content: "application/x-x509-ca-cert", Errors: []int{500}},
 	"GET /api/certificates/coverage":                       {Resp: certificateCoverageResponse{}, Errors: []int{500}},
 	"GET /api/certificates/issued":                         {Resp: listIssuedResponse{}, Errors: []int{500}},

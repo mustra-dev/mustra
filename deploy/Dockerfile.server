@@ -18,6 +18,7 @@ COPY cmd/agent/ cmd/agent/
 COPY cmd/mustra-tray/ cmd/mustra-tray/
 COPY internal/agent/ internal/agent/
 COPY internal/ansiblebundle/ internal/ansiblebundle/
+COPY internal/cmdsecret/ internal/cmdsecret/
 COPY internal/deploy/ internal/deploy/
 COPY internal/deploylog/ internal/deploylog/
 COPY internal/idgen/ internal/idgen/

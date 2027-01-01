@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -48,5 +49,22 @@ func TestDeployChecksOfWhatIsNotThere(t *testing.T) {
 	dir := proto.DeployCheck{Kind: "file_hash", Path: t.TempDir(), Operator: "eq", Value: "00"}
 	if _, e := r.check(context.Background(), proto.DeployPackagePlan{}, &dir); e == nil {
 		t.Error("hashing a directory was no error")
+	}
+}
+
+// PowerShell's Get-FileHash and many download pages print the hash in capitals.
+func TestDeployHashCheckIgnoresCase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "setup.bin")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &deployRunner{}
+	for _, want := range []string{"2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881", " 2D711642B726B04401627CA9FBAC32F5C8530FB1903CC4DB02258717921A4881\n"} {
+		for op, holds := range map[string]bool{"": true, "eq": true, "ne": false} {
+			got, err := r.check(t.Context(), proto.DeployPackagePlan{}, &proto.DeployCheck{Kind: "file_hash", Path: path, Operator: op, Value: want})
+			if err != nil || got != holds {
+				t.Errorf("%q %q: %t, %v", op, want, got, err)
+			}
+		}
 	}
 }

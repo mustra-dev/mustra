@@ -762,6 +762,13 @@ func (s *Server) cancelNetSurveyRun(ctx context.Context, run store.NetworkSurvey
 // survey, narrowed by the discover action group, and not at all once that
 // account is gone.
 func (s *Server) dispatchNetSurvey(ctx context.Context, n store.NetworkSurvey, requestedBy string) ([]netSurveyRunView, error) {
+	return s.dispatchNetSurveyTo(ctx, n, requestedBy, nil)
+}
+
+// dispatchNetSurveyTo is dispatchNetSurvey. With missed it catches up
+// instead: only those endpoints that are online are sent the survey, and its
+// next scheduled run stays where it is.
+func (s *Server) dispatchNetSurveyTo(ctx context.Context, n store.NetworkSurvey, requestedBy string, missed []string) ([]netSurveyRunView, error) {
 	if !n.Enabled {
 		return nil, errSurveyDisabled
 	}
@@ -793,7 +800,7 @@ func (s *Server) dispatchNetSurvey(ctx context.Context, n store.NetworkSurvey, r
 	}
 	var targets []string
 	for _, id := range n.AgentIDs {
-		if a, ok := byID[id]; ok && a.Managed {
+		if a, ok := byID[id]; ok && a.Managed && (missed == nil || a.Online && slices.Contains(missed, id)) {
 			targets = append(targets, id)
 		}
 	}
@@ -819,8 +826,10 @@ func (s *Server) dispatchNetSurvey(ctx context.Context, n store.NetworkSurvey, r
 	if len(targets) == 0 {
 		return nil, errSurveyNoTargets
 	}
-	if err := s.store.MarkNetworkSurveyRun(ctx, n.ID); err != nil {
-		return nil, err
+	if missed == nil {
+		if err := s.store.MarkNetworkSurveyRun(ctx, n.ID); err != nil {
+			return nil, err
+		}
 	}
 
 	var mu sync.Mutex
@@ -852,17 +861,24 @@ func (s *Server) dispatchNetSurvey(ctx context.Context, n store.NetworkSurvey, r
 	return out, nil
 }
 
+// surveyNotSent is the detail of a run that never reached its endpoint. The
+// schedule looks for it to know which endpoints still owe a run.
+const surveyNotSent = "the endpoint is offline, so nothing was started"
+
 // sendNetSurvey hands one endpoint its run and says what became of it:
 // running, or why not (no_response, unsupported, failed).
 func (s *Server) sendNetSurvey(ctx context.Context, a store.AgentRecord, n store.NetworkSurvey, run store.NetworkSurveyRun, cred *proto.NetSurveyCred) (string, string) {
 	if !a.Online {
-		return "no_response", "the endpoint is offline; nothing was sent"
+		return "no_response", surveyNotSent
 	}
 	job := proto.NetSurveyJob{RunID: run.ID, SurveyID: n.ID, Name: n.Name, Subnets: n.Subnets, AllowOffLink: n.AllowOffLink,
 		Protocols: n.Protocols, PacketsPerSecond: n.PacketsPerSecond, Concurrency: n.Concurrency,
 		TimeoutMillis: n.TimeoutMillis, BudgetSeconds: n.BudgetSeconds, SNMP: cred}
 	res, err := s.askAgent(ctx, a.AgentID, proto.AgentCommand{Cmd: "network_survey", NetSurvey: &job}, 8*time.Second)
 	if errors.As(err, new(noReply)) {
+		if !mayHaveArrived(err) {
+			return "no_response", surveyNotSent
+		}
 		return "no_response", err.Error()
 	}
 	if err != nil {
@@ -874,7 +890,7 @@ func (s *Server) sendNetSurvey(ctx context.Context, a store.AgentRecord, n store
 	case strings.HasPrefix(res.Error, "unknown command"):
 		return "unsupported", "this endpoint's agent predates network surveys; update it"
 	default:
-		return "failed", safeTruncate(res.Error, 500)
+		return "failed", "the endpoint refused: " + safeTruncate(firstNonEmpty(res.Error, "it gave no reason"), 500)
 	}
 }
 
@@ -962,23 +978,56 @@ func (s *Server) netSurveyLoop(ctx context.Context) {
 		if n, err := s.store.ExpireNetworkSurveyRuns(ctx, netSurveyGrace); err == nil && n > 0 {
 			s.logger.Info("network survey runs timed out without a report", "runs", n)
 		}
-		surveys, err := s.store.ListNetworkSurveys(ctx)
-		if err != nil {
+		s.runDueNetSurveys(ctx)
+	}
+}
+
+// netSurveyRetryAfter is how long an endpoint that could not be sent its
+// scheduled survey is left alone before it is tried again.
+const netSurveyRetryAfter = 10 * time.Minute
+
+func (s *Server) runDueNetSurveys(ctx context.Context) {
+	surveys, err := s.store.ListNetworkSurveys(ctx)
+	if err != nil {
+		return
+	}
+	for _, n := range surveys {
+		next := nextSurveyRun(n)
+		if next == nil {
 			continue
 		}
-		for _, n := range surveys {
-			next := nextSurveyRun(n)
-			if next == nil || next.After(time.Now()) {
-				continue
-			}
-			if _, err := s.dispatchNetSurvey(ctx, n, "schedule"); err != nil {
-				if errors.Is(err, errSurveyBusy) || errors.Is(err, errSurveyNoTargets) || errors.Is(err, errSurveyNoBus) {
-					continue // still running, or nothing to run on: try next tick
-				}
-				s.logger.Warn("scheduled network survey failed", "survey", n.Name, "error", err)
-				// Do not retry every minute: wait out the interval.
-				_ = s.store.MarkNetworkSurveyRun(ctx, n.ID)
-			}
+		if next.After(time.Now()) {
+			s.catchUpNetSurvey(ctx, n)
+			continue
 		}
+		if _, err := s.dispatchNetSurvey(ctx, n, "schedule"); err != nil {
+			if errors.Is(err, errSurveyBusy) || errors.Is(err, errSurveyNoTargets) || errors.Is(err, errSurveyNoBus) {
+				continue // still running, or nothing to run on: try next tick
+			}
+			s.logger.Warn("scheduled network survey failed", "survey", n.Name, "error", err)
+			// Do not retry every minute: wait out the interval.
+			_ = s.store.MarkNetworkSurveyRun(ctx, n.ID)
+		}
+	}
+}
+
+// catchUpNetSurvey sends a survey to the endpoints that were offline when it
+// last ran and are back. They would otherwise wait out its whole interval, up
+// to a month, and might be off again then.
+func (s *Server) catchUpNetSurvey(ctx context.Context, n store.NetworkSurvey) {
+	if n.LastRunAt == nil {
+		return
+	}
+	missed, err := s.store.MissedNetworkSurveyAgents(ctx, n.ID, *n.LastRunAt, surveyNotSent, time.Now().Add(-netSurveyRetryAfter))
+	if err != nil {
+		s.logger.Warn("network survey: could not look for endpoints that missed a run", "survey", n.Name, "error", err)
+		return
+	}
+	if len(missed) == 0 {
+		return
+	}
+	if _, err := s.dispatchNetSurveyTo(ctx, n, "schedule", missed); err != nil {
+		// Mostly that they are still offline, every minute until they are not.
+		s.logger.Debug("network survey: endpoints that missed a run were not sent it", "survey", n.Name, "error", err)
 	}
 }

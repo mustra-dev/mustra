@@ -21,6 +21,8 @@ var pathID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,96}$`)
 var hash = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
 var versionParts = regexp.MustCompile(`[0-9]+|[A-Za-z]+`)
 
+// numbered is text that is ordered by the numbers in it, such as a version.
+var numbered = regexp.MustCompile(`^v?[0-9]`)
 var versionEpoch = regexp.MustCompile(`^[0-9]+:`)
 
 // The server checks a pattern against every installed app on every
@@ -163,7 +165,13 @@ func Compare(actual any, op, want string) (bool, error) {
 		}
 		return (n == v) != (op == "ne"), nil
 	default:
-		return ordered(strings.Compare(fmt.Sprint(actual), want), op), nil
+		text := fmt.Sprint(actual)
+		// A file version or a registry number is text here, and as text 10
+		// comes before 9. Equal still means the same text.
+		if op != "" && op != "eq" && op != "ne" && numbered.MatchString(text) && numbered.MatchString(want) {
+			return ordered(CompareVersion(text, want), op), nil
+		}
+		return ordered(strings.Compare(text, want), op), nil
 	}
 }
 func Rows(rows []map[string]any, c proto.DeployCheck, params map[string]string) (bool, error) {

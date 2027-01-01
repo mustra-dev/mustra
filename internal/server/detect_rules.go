@@ -510,7 +510,13 @@ func (s *Server) dispatchYaraScan(ctx context.Context, agentID, requestedBy, sch
 	res, err := s.sendAgentCommand(ctx, agentID, proto.AgentCommand{Cmd: "yara_scan", Yara: &job})
 	switch {
 	case err != nil:
-		sc.Status, sc.Error = "failed", "the endpoint did not answer: "+noReplyReason(err)
+		sc.Error = "the endpoint did not answer: " + noReplyReason(err)
+		// One that may have arrived stays open: the endpoint may be scanning,
+		// and a closed scan could not be cancelled and would not stop its
+		// schedule from starting another. A report or FailLostYaraScans ends it.
+		if !mayHaveArrived(err) {
+			sc.Status = "failed"
+		}
 	case !res.OK:
 		sc.Status, sc.Error = "failed", res.Error
 		if strings.Contains(res.Error, "unknown command") {
@@ -519,7 +525,7 @@ func (s *Server) dispatchYaraScan(ctx context.Context, agentID, requestedBy, sch
 	case strings.HasPrefix(res.Output, "scan queued"):
 		sc.Status = "queued"
 	}
-	if sc.Status != "dispatched" {
+	if sc.Status != "dispatched" || sc.Error != "" {
 		_ = s.store.SetYaraScanStatus(ctx, sc.ID, sc.Status, sc.Error)
 	}
 	return sc

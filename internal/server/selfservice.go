@@ -485,6 +485,14 @@ func (s *Server) selfServiceInstall(ctx context.Context, agentID string, req pro
 			if e = s.store.CreateDeployRun(ctx, store.PatchJobRun{ID: job.RunID, TargetDesc: target.Hostname, ScheduleName: "Self Service: " + pkg.Name, TriggeredBy: who}, []proto.DeployJob{job}); e != nil {
 				return proto.SelfServiceReply{Error: e.Error()}
 			}
+			// The agent starts a job it is given at once and knows nothing of
+			// maintenance windows. Outside one the job stays here, and is sent
+			// like any other when the window opens. Agents before 1.42.0 show
+			// Error when there is no job in the answer.
+			if v := s.windowCheck(ctx, agentID, "deploy", time.Now()); !v.Allowed {
+				queued := pkg.Name + " is queued and installs in the next maintenance window. " + v.Reason
+				return proto.SelfServiceReply{OK: true, RunID: job.RunID, Message: queued, Error: queued}
+			}
 			return proto.SelfServiceReply{OK: true, Deploy: &job, RunID: job.RunID, Message: "Deployment queued"}
 		}
 		return proto.SelfServiceReply{Error: "endpoint unavailable"}

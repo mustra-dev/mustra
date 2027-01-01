@@ -126,6 +126,11 @@ func TestIntegrityRecordsEveryKindOfChange(t *testing.T) {
 		{Path: "/etc/grew", Hash: a, Size: 1, Mode: "-rw-r--r--"},
 		{Path: "/etc/shrank", Size: 90000000, Mode: "-rw-r--r--"},
 		{Path: "/etc/hashed-now", Size: 5, Mode: "-rw-r--r--"},
+		{Path: "/srv/in-place", Size: 90000000, Mode: "-rw-r--r--", Modified: "2026-10-01T00:00:00Z"},
+		{Path: "/srv/still", Size: 90000000, Mode: "-rw-r--r--", Modified: "2026-10-01T00:00:00Z"},
+		{Path: "/srv/no-time-before", Size: 90000000, Mode: "-rw-r--r--"},
+		{Path: "/etc/unreadable", Size: 5, Mode: "-rw-r--r--", Modified: "2026-10-01T00:00:00Z"},
+		{Path: "/etc/touched", Hash: a, Size: 5, Mode: "-rw-r--r--", Modified: "2026-10-01T00:00:00Z"},
 	})
 	if err := s.recordSnapshot(ctx, proto.SensorSnapshot{AgentID: agent, Sensor: proto.SensorIntegrity, Timestamp: time.Now(), Data: before}, time.Now()); err != nil {
 		t.Fatal(err)
@@ -135,6 +140,11 @@ func TestIntegrityRecordsEveryKindOfChange(t *testing.T) {
 		{Path: "/etc/grew", Size: 90000000, Mode: "-rw-r--r--"},
 		{Path: "/etc/shrank", Hash: b, Size: 1, Mode: "-rw-r--r--"},
 		{Path: "/etc/hashed-now", Hash: b, Size: 5, Mode: "-rw-r--r--"},
+		{Path: "/srv/in-place", Size: 90000000, Mode: "-rw-r--r--", Modified: "2026-10-02T00:00:00Z"},
+		{Path: "/srv/still", Size: 90000000, Mode: "-rw-r--r--", Modified: "2026-10-01T00:00:00Z"},
+		{Path: "/srv/no-time-before", Size: 90000000, Mode: "-rw-r--r--", Modified: "2026-10-02T00:00:00Z"},
+		{Path: "/etc/unreadable", Size: 5, Mode: "-rw-r--r--", Modified: "2026-10-02T00:00:00Z"},
+		{Path: "/etc/touched", Hash: a, Size: 5, Mode: "-rw-r--r--", Modified: "2026-10-02T00:00:00Z"},
 	}), nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -149,6 +159,7 @@ func TestIntegrityRecordsEveryKindOfChange(t *testing.T) {
 		"/usr/bin/tool ownership root:root>mallory:root",
 		"/etc/grew size 1>90000000",
 		"/etc/shrank size 90000000>1",
+		"/srv/in-place modification time 2026-10-0>2026-10-02T0",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

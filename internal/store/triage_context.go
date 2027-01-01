@@ -26,24 +26,6 @@ type EndpointFinding struct {
 	CheckedAt time.Time `json:"checked_at"`
 }
 
-// EndpointComplianceSummary counts an endpoint's compliance results by
-// state (pass, fail, unknown…) and lists its failures, worst first.
-func (s *Store) EndpointComplianceSummary(ctx context.Context, agentID string, limit int) ([]StateCount, []EndpointFinding, error) {
-	counts, err := s.stateCounts(ctx, `SELECT state, count(*) FROM compliance_results WHERE agent_id = $1 GROUP BY state ORDER BY state`, agentID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("compliance summary: %w", err)
-	}
-	rows, err := s.pool.Query(ctx, `SELECT coalesce(p.name, r.policy_id), r.title, r.severity, r.state, r.checked_at
-FROM compliance_results r LEFT JOIN compliance_policies p ON p.id = r.policy_id
-WHERE r.agent_id = $1 AND r.state = 'fail'
-ORDER BY CASE r.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, r.title LIMIT $2`, agentID, limit)
-	if err != nil {
-		return nil, nil, fmt.Errorf("compliance failures: %w", err)
-	}
-	findings, err := scanFindings(rows)
-	return counts, findings, err
-}
-
 // EndpointEnforceSummary counts an endpoint's Enforce settings by state
 // (compliant, drifted, remediated, failed, failing, unknown) and lists
 // those not compliant.

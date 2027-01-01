@@ -69,21 +69,23 @@ type panelThreshold struct {
 
 // panelData is what a panel evaluates to.
 type panelData struct {
-	ID        string          `json:"id"`
-	Chart     string          `json:"chart"`
-	Title     string          `json:"title"`
-	Count     int             `json:"count"`
-	Total     int             `json:"total"`
-	Series    []seriesPoint   `json:"series,omitempty"`
-	Stacked   []stackedBar    `json:"stacked,omitempty"`
-	Columns   []string        `json:"columns,omitempty"`
-	Rows      [][]string      `json:"rows,omitempty"`
-	History   []historyPoint  `json:"history,omitempty"`
-	Text      string          `json:"text,omitempty"`
-	Highlight bool            `json:"highlight"`
-	Error     string          `json:"error,omitempty"`
-	Width     int             `json:"width"`
-	Source    json.RawMessage `json:"-"`
+	ID      string         `json:"id"`
+	Chart   string         `json:"chart"`
+	Title   string         `json:"title"`
+	Count   int            `json:"count"`
+	Total   int            `json:"total"`
+	Series  []seriesPoint  `json:"series,omitempty"`
+	Stacked []stackedBar   `json:"stacked,omitempty"`
+	Columns []string       `json:"columns,omitempty"`
+	Rows    [][]string     `json:"rows,omitempty"`
+	History []historyPoint `json:"history,omitempty"`
+	// HistoryNote says why history holds the present value only.
+	HistoryNote string          `json:"history_note,omitempty"`
+	Text        string          `json:"text,omitempty"`
+	Highlight   bool            `json:"highlight"`
+	Error       string          `json:"error,omitempty"`
+	Width       int             `json:"width"`
+	Source      json.RawMessage `json:"-"`
 
 	// Every slice and bar, when the chart draws only the largest: what a
 	// threshold on a label reads.
@@ -287,6 +289,13 @@ func (s *Server) evaluatePanel(ctx context.Context, dashboardID string, p dashbo
 		if window <= 0 {
 			window = 30 * 24 * time.Hour
 		}
+		if len(groupIDs) > 0 {
+			// Samples are of the whole panel, so the chart would fall from
+			// those to what is left of it now.
+			d.HistoryNote = "History is recorded for the whole panel. With a computer group filter only the present value is shown."
+			d.History = []historyPoint{{At: time.Now(), Value: float64(d.Count)}}
+			break
+		}
 		samples, err := s.store.ListPanelSamples(ctx, dashboardID, p.ID, time.Now().Add(-window))
 		if err != nil {
 			d.Error = err.Error()
@@ -301,6 +310,25 @@ func (s *Server) evaluatePanel(ctx context.Context, dashboardID string, p dashbo
 		d.Highlight = thresholdHolds(*p.Highlight, d)
 	}
 	return d
+}
+
+// recountedPanels are the panels that count something else than they did. What
+// was sampled for them is not their history any more.
+func recountedPanels(old, now []dashboardPanel) []string {
+	was := map[string]dashboardPanel{}
+	for _, p := range old {
+		was[p.ID] = p
+	}
+	groups := func(p dashboardPanel) []string { return slices.Sorted(slices.Values(cleanIDs(p.GroupIDs))) }
+	var out []string
+	for _, p := range now {
+		o, ok := was[p.ID]
+		if ok && (o.Source != p.Source || o.SavedQuestionID != p.SavedQuestionID || o.FilterColumn != p.FilterColumn ||
+			o.FilterValue != p.FilterValue || !slices.Equal(groups(o), groups(p))) {
+			out = append(out, p.ID)
+		}
+	}
+	return out
 }
 
 // foldSeries keeps the first max-1 slices and folds the rest into

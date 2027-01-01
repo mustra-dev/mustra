@@ -1581,6 +1581,7 @@ var typeDocs = map[string]typeDoc{
 			"Config":     "Kind and Config describe a typed policy (internal/enforcekinds); when Kind is set the settings are compiled from Config and whatever arrived in Settings is ignored.",
 			"GroupID":    "GroupID is the computer group the policy covers, \"\" for every endpoint. Left out of an update it stays as it is.",
 			"Kind":       "Kind and Config describe a typed policy (internal/enforcekinds); when Kind is set the settings are compiled from Config and whatever arrived in Settings is ignored.",
+			"OS":         "OS is linux, windows or darwin, or \"\" for every platform. Left out of an update it stays as it is.",
 			"Quarantine": "Quarantine isolates an endpoint on which the policy keeps failing. Left out, the setting stays as it is.",
 		},
 	},
@@ -2786,6 +2787,7 @@ var typeDocs = map[string]typeDoc{
 			"DrillGroups":       "The names of the computer groups it was narrowed to, for the same: an endpoint counted is in one of each list.",
 			"DrillSeriesBy":     "The three below travel with the evaluated panel so the console can link a mark to the rows behind it — a slice labelled \"linux\" becomes a query for the endpoints that make it up. Without them the panel is a picture with nothing to click, which is what shipped first: the console had the drill-down and the data never carried what it needed.",
 			"DrillSource":       "The three below travel with the evaluated panel so the console can link a mark to the rows behind it — a slice labelled \"linux\" becomes a query for the endpoints that make it up. Without them the panel is a picture with nothing to click, which is what shipped first: the console had the drill-down and the data never carried what it needed.",
+			"HistoryNote":       "HistoryNote says why history holds the present value only.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.panelThreshold": {
