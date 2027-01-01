@@ -151,3 +151,20 @@ let quickRule = "q1", quickTimer = 7, quickHash = false, canCollect = false; con
   done([element("qs-body").innerHTML, stopped, quickTimer]);
 })();`, `["", [], 8]`)
 }
+
+// A second press while a report is being saved made a second report, and the
+// answer emptied a report opened meanwhile.
+func TestSavingAReportOnceAndForItself(t *testing.T) {
+	runPageScript(t, formStub+`
+let editing = null, savingReport = false, draft = [], reports = []; const reset = [], resetEditor = () => reset.push(1), showToast = () => {}, load = async () => {}, runReport = async () => {};
+`+staticPart(t, "reports.html", "async function saveReport", "async function runReport")+`
+(async () => {
+  const first = saveReport(false); saveReport(false);
+  const sent = calls.length;
+  waiting[0](answer(200, '{"id":"rep-1"}')); await first;
+  const afterNew = reset.length;
+  editing = { id: "rep-1" }; const late = saveReport(false); editing = { id: "rep-2" };
+  waiting[1](answer(200, '{"id":"rep-1"}')); await late;
+  done([sent, afterNew, reset.length, editing.id]);
+})();`, `[1, 1, 1, "rep-2"]`)
+}
