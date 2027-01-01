@@ -282,7 +282,7 @@ type setAgentManagedResponse struct {
 }
 
 // POST /api/agents/{id}/managed {"managed":bool,"reason":""} — retire or
-// restore one endpoint by hand.
+// restore one endpoint by hand. One that is online cannot be retired.
 func (s *Server) handleSetAgentManaged(w http.ResponseWriter, r *http.Request) {
 	var body setAgentManagedRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -293,6 +293,19 @@ func (s *Server) handleSetAgentManaged(w http.ResponseWriter, r *http.Request) {
 	reason := strings.TrimSpace(body.Reason)
 	if reason == "" {
 		reason = "retired by hand"
+	}
+	// Any endpoint that reports is managed, so its next heartbeat would undo
+	// this without a word.
+	if !body.Managed {
+		heartbeat, _, err := s.store.AgentLastSeen(r.Context(), agentID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if heartbeat != nil && time.Since(*heartbeat) < s.staleAfter() {
+			http.Error(w, "that endpoint is online, and an endpoint that reports is always managed: turn it off or uninstall the agent first, then retire it", http.StatusConflict)
+			return
+		}
 	}
 	if err := s.store.SetAgentManaged(r.Context(), agentID, body.Managed, reason); err != nil {
 		if errors.Is(err, store.ErrUnknownAgent) {

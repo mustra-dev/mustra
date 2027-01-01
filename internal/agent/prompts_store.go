@@ -18,6 +18,7 @@ type storedPrompts struct {
 	PostponedUntil time.Time                  `json:"postponed_until,omitzero"`
 	Survey         *proto.SurveyPrompt        `json:"survey,omitempty"`
 	SurveyShownAt  time.Time                  `json:"survey_shown_at,omitzero"`
+	From           bootMark                   `json:"from,omitzero"`
 }
 
 func (a *Agent) savePrompts() {
@@ -28,7 +29,7 @@ func (a *Agent) savePrompts() {
 	// leave the older state on disk.
 	a.promptsMu.Lock()
 	defer a.promptsMu.Unlock()
-	var s storedPrompts
+	s := storedPrompts{From: markBoot(context.Background())}
 	a.notification.mu.RLock()
 	s.Notification, s.ShownAt, s.PostponedUntil = a.notification.msg, a.notification.shownAt, a.notification.postponeUnti
 	a.notification.mu.RUnlock()
@@ -47,7 +48,7 @@ func (a *Agent) savePrompts() {
 // loadPrompts puts back what was still waiting. boot is when the endpoint
 // last started, zero when unknown. It returns the restart prompt that start
 // satisfied, for the caller to report once it is connected.
-func (a *Agent) loadPrompts(now, boot time.Time) (restarted *proto.EndUserNotification) {
+func (a *Agent) loadPrompts(ctx context.Context, now, boot time.Time) (restarted *proto.EndUserNotification) {
 	raw, err := a.store.LoadPrompts()
 	if err != nil || len(raw) == 0 {
 		return nil
@@ -60,7 +61,7 @@ func (a *Agent) loadPrompts(now, boot time.Time) (restarted *proto.EndUserNotifi
 	// One whose deadline has passed is not shown, and comes back all the same:
 	// followPrompts reports it as not answered.
 	if m := s.Notification; m != nil {
-		rebooted := boot.After(s.ShownAt) && (m.Deadline == nil || !now.After(*m.Deadline))
+		rebooted := s.From.restartedSince(ctx, boot.After(s.ShownAt)) && (m.Deadline == nil || !now.After(*m.Deadline))
 		switch {
 		case rebooted && m.Kind == proto.EUNKindRestart:
 			restarted = m

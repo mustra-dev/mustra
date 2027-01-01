@@ -70,9 +70,10 @@ func (s *Store) ListComplianceResults(ctx context.Context) ([]ComplianceResult, 
 	rows, err := s.pool.Query(ctx, `
 SELECT c.agent_id, coalesce(a.hostname,''), c.policy_id, c.check_id, c.title,
        c.severity, c.state, c.detail, c.checked_at
-FROM compliance_results c LEFT JOIN agents a ON a.agent_id = c.agent_id
+FROM compliance_results c JOIN agents a ON a.agent_id = c.agent_id
+WHERE NOT `+goneAgent(1)+`
 ORDER BY c.state COLLATE "C", c.severity COLLATE "C", c.check_id COLLATE "C",
-         c.agent_id COLLATE "C", c.policy_id COLLATE "C"`)
+         c.agent_id COLLATE "C", c.policy_id COLLATE "C"`, presenceKeptOffline)
 	if err != nil {
 		return nil, fmt.Errorf("list compliance results: %w", err)
 	}
@@ -119,8 +120,9 @@ func (s *Store) CountComplianceResults(ctx context.Context, agentID string, byTi
 SELECT c.agent_id, c.policy_id, coalesce(t.title, ''), c.severity, c.state, count(*), max(c.checked_at)
 FROM compliance_results c
 LEFT JOIN (SELECT DISTINCT * FROM unnest($2::text[], $3::text[]) AS u(policy_id, title)) t ON t.policy_id = c.policy_id AND t.title = c.title
-WHERE $1 = '' OR c.agent_id = $1
-GROUP BY 1, 2, 3, 4, 5`, agentID, policies, titles)
+JOIN agents a ON a.agent_id = c.agent_id
+WHERE c.agent_id = $1 OR $1 = '' AND NOT `+goneAgent(4)+`
+GROUP BY 1, 2, 3, 4, 5`, agentID, policies, titles, presenceKeptOffline)
 	if err != nil {
 		return nil, fmt.Errorf("count compliance results: %w", err)
 	}
@@ -134,12 +136,12 @@ func (s *Store) ComplianceResultsToAct(ctx context.Context, agentID string, leav
 	rows, err := s.pool.Query(ctx, `
 SELECT c.agent_id, coalesce(a.hostname,''), c.policy_id, c.check_id, c.title,
        c.severity, c.state, c.detail, c.checked_at
-FROM compliance_results c LEFT JOIN agents a ON a.agent_id = c.agent_id
-WHERE c.state <> 'pass' AND ($1 = '' OR c.agent_id = $1)
+FROM compliance_results c JOIN agents a ON a.agent_id = c.agent_id
+WHERE c.state <> 'pass' AND (c.agent_id = $1 OR $1 = '' AND NOT `+goneAgent(5)+`)
   AND NOT EXISTS (SELECT 1 FROM unnest($2::text[], $3::text[]) AS u(policy_id, title) WHERE u.policy_id = c.policy_id AND u.title = c.title)
 ORDER BY c.state COLLATE "C", c.severity COLLATE "C", c.check_id COLLATE "C",
          c.agent_id COLLATE "C", c.policy_id COLLATE "C"
-LIMIT $4`, agentID, policies, titles, limit)
+LIMIT $4`, agentID, policies, titles, limit, presenceKeptOffline)
 	if err != nil {
 		return nil, fmt.Errorf("compliance results to act on: %w", err)
 	}

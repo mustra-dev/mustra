@@ -93,9 +93,21 @@ func sameReleaseVersion(installed, release string) bool {
 	if installed == release {
 		return true
 	}
+	// Windows installers write four numbers: PowerShell 7.4.6 is 7.4.6.0 there.
+	release = endingZeros.ReplaceAllString(release, "")
 	rest, ok := strings.CutPrefix(installed, release)
-	return ok && rest != "" && (rest[0] == '-' || rest[0] == '+' || rest[0] == '~')
+	if !ok || release == "" {
+		return false
+	}
+	rest = leadingZeros.ReplaceAllString(rest, "$2")
+	return rest == "" || rest[0] == '-' || rest[0] == '+' || rest[0] == '~'
 }
+
+// The numbers of a version that say nothing: 1.2.0 is 1.2.
+var (
+	endingZeros  = regexp.MustCompile(`(\.0+)+$`)
+	leadingZeros = regexp.MustCompile(`^(\.0+)+($|[-+~])`)
+)
 
 // followPackageVersion moves one package to its upstream's latest release,
 // notifying when it changed (announce: false when an operator's own save

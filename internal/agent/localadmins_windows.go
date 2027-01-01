@@ -82,24 +82,6 @@ func adminKind(use uint32) string {
 	return "unknown"
 }
 
-// adminSource says where a member is defined: builtin (S-1-5-32-*, the
-// groups Windows ships with), local (this computer's own accounts), or
-// domain (Active Directory or Entra ID). Get-LocalGroupMember's
-// PrincipalSource made the same distinction.
-func adminSource(sid, domain, computer string) string {
-	switch {
-	case strings.HasPrefix(sid, "S-1-5-32-"):
-		return "builtin"
-	case strings.HasPrefix(sid, "S-1-12-1-"), strings.EqualFold(domain, "AzureAD"):
-		return "domain"
-	case domain != "" && strings.EqualFold(domain, computer):
-		return "local"
-	case domain != "" && !strings.EqualFold(domain, "NT AUTHORITY"):
-		return "domain"
-	}
-	return "unknown"
-}
-
 // splitNTAccount separates "DOMAIN\name" into its halves; a bare name has
 // no domain. A UPN ("name@domain") is left whole in the name, because the
 // server matches on either form.

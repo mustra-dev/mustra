@@ -11,6 +11,7 @@ import (
 
 	gonats "github.com/nats-io/nats.go"
 
+	"github.com/mustra-dev/mustra/internal/idgen"
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -23,8 +24,11 @@ func restartedAgent(t *testing.T, path string, boot time.Time) (*Agent, *proto.E
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	was := thisProcess
+	thisProcess = idgen.New("proc-")
+	t.Cleanup(func() { thisProcess = was })
 	a := &Agent{store: st, logger: slog.New(slog.DiscardHandler)}
-	return a, a.loadPrompts(time.Now(), boot)
+	return a, a.loadPrompts(t.Context(), time.Now(), boot)
 }
 
 func TestPromptsSurviveAnAgentRestart(t *testing.T) {
@@ -65,6 +69,9 @@ func TestPromptsSurviveAnAgentRestart(t *testing.T) {
 }
 
 func TestPromptsThatNoLongerApplyAreDropped(t *testing.T) {
+	old := hostBootID
+	t.Cleanup(func() { hostBootID = old })
+	hostBootID = func() string { return "" } // as on Windows: the clock decides
 	past := time.Now().Add(-time.Minute)
 	for name, tc := range map[string]struct {
 		msg       proto.EndUserNotification
@@ -98,13 +105,40 @@ func TestPromptsThatNoLongerApplyAreDropped(t *testing.T) {
 	}
 }
 
+// The boot time follows the clock, so a clock set forward moved it past the
+// prompt, which was then reported as answered by a restart.
+func TestRestartPromptIsNotAnsweredByAClockChange(t *testing.T) {
+	old := hostBootID
+	t.Cleanup(func() { hostBootID = old })
+	id := "boot-1"
+	hostBootID = func() string { return id }
+	path := filepath.Join(t.TempDir(), "agent.db")
+	a, _ := restartedAgent(t, path, time.Time{})
+	a.notification.set(&proto.EndUserNotification{Kind: proto.EUNKindRestart, ActionID: "act"})
+	a.savePrompts()
+	_ = a.store.Close()
+
+	b, restarted := restartedAgent(t, path, time.Now().Add(time.Hour))
+	if restarted != nil || b.notificationForWindow() == nil {
+		t.Error("a clock set forward was taken for the restart")
+	}
+	_ = b.store.Close()
+
+	// And one set back does not hide the restart that did happen.
+	id = "boot-2"
+	c, restarted := restartedAgent(t, path, time.Now().Add(-time.Hour))
+	if restarted == nil || c.notificationForWindow() != nil {
+		t.Error("the restart was not noticed")
+	}
+}
+
 func TestDamagedStoredPromptsAreIgnored(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent.db")
 	a, _ := restartedAgent(t, path, time.Time{})
 	if err := a.store.SavePrompts([]byte(`{"notification":`)); err != nil {
 		t.Fatal(err)
 	}
-	if m := a.loadPrompts(time.Now(), time.Time{}); m != nil || a.notificationForWindow() != nil {
+	if m := a.loadPrompts(t.Context(), time.Now(), time.Time{}); m != nil || a.notificationForWindow() != nil {
 		t.Error("damaged data became a message")
 	}
 }

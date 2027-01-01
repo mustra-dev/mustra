@@ -592,28 +592,65 @@ func (s *Server) deliver(ctx context.Context, cfg store.ExportConfig, body []byt
 }
 
 func (s *Server) deliverWebhook(ctx context.Context, cfg store.ExportConfig, body []byte, contentType string) error {
-	payload := body
-	ct := contentType
 	// Discord (and Slack) want a JSON object with a message field, not a
 	// bare array — so a plain webhook URL pointed at either works without
 	// the operator having to build a shim.
-	if cfg.WebhookStyle == "discord" || cfg.WebhookStyle == "slack" {
-		// Rune-safe: invalid UTF-8 here does not error, it gets silently
-		// replaced with U+FFFD on the way into the JSON envelope, so the
-		// export arrives subtly corrupted rather than obviously broken.
-		text := safeTruncate(string(body), 1800)
-		field := "content"
-		if cfg.WebhookStyle == "slack" {
-			field = "text"
-		}
-		wrapped, err := json.Marshal(map[string]string{field: "```\n" + text + "\n```"})
+	if cfg.WebhookStyle != "discord" && cfg.WebhookStyle != "slack" {
+		return s.postWebhook(ctx, cfg, body, contentType)
+	}
+	field := "content"
+	if cfg.WebhookStyle == "slack" {
+		field = "text"
+	}
+	for _, text := range chatMessages(string(body)) {
+		wrapped, err := json.Marshal(map[string]string{field: text})
 		if err != nil {
 			return err
 		}
-		payload = wrapped
-		ct = "application/json"
+		if err := s.postWebhook(ctx, cfg, wrapped, "application/json"); err != nil {
+			return err
+		}
 	}
+	return nil
+}
 
+const (
+	// chatMessageMax is the text of one chat message: Discord takes 2,000
+	// characters, with the fence and the note below.
+	chatMessageMax = 1800
+	// chatMessagesMax bounds the messages of one delivery. Discord refuses a
+	// sixth within two seconds, and nobody reads that many.
+	chatMessagesMax = 5
+)
+
+// chatMessages is a delivery as chat messages, broken between lines where it
+// can be. An incremental export does not send a row again, so what does not
+// fit in one message goes in the next, and what does not fit at all is said.
+func chatMessages(body string) []string {
+	// Invalid UTF-8 does not error in the JSON envelope: it is silently
+	// replaced there. Replaced here, a cut is the only place left to mind.
+	rest := strings.ToValidUTF8(strings.TrimRight(body, "\n"), "\uFFFD")
+	var out []string
+	for first := true; first || rest != ""; first = false {
+		part := rest
+		if len(part) > chatMessageMax {
+			part = strings.ToValidUTF8(part[:chatMessageMax], "")
+			if i := strings.LastIndexByte(part, '\n'); i > 0 {
+				part = part[:i]
+			}
+		}
+		rest = strings.TrimPrefix(rest[len(part):], "\n")
+		note := ""
+		if len(out) == chatMessagesMax-1 && rest != "" {
+			note = fmt.Sprintf("\nCut here: %d more lines are too many for a chat.", strings.Count(rest, "\n")+1)
+			rest = ""
+		}
+		out = append(out, "```\n"+part+"\n```"+note)
+	}
+	return out
+}
+
+func (s *Server) postWebhook(ctx context.Context, cfg store.ExportConfig, payload []byte, ct string) error {
 	client, allowed := s.webhookClient(ctx)
 	if err := checkWebhookURL(cfg.Target, allowed); err != nil {
 		return err

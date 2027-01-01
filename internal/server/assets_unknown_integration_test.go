@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/server/auth"
@@ -17,6 +18,7 @@ import (
 func TestChangesToAnUnknownEndpointAreRefused(t *testing.T) {
 	s, st, agent := threatRemediationFixture(t, "1.8.0")
 	s.agentHub = newHub()
+	s.live.setAgent(time.Nanosecond, 0, "") // offline, or it could not be retired
 	attr := store.AssetAttribute{ID: idgen.New("attr-"), Name: "u" + strings.ReplaceAll(idgen.New(""), "-", "")[:12], Label: "Unit", Kind: "text"}
 	if err := st.UpsertAssetAttribute(t.Context(), attr); err != nil {
 		t.Fatal(err)

@@ -25,10 +25,13 @@ func TestOldSessionTranscriptIsFound(t *testing.T) {
 	if err := s.UpsertOnRegister(ctx, agent, proto.AgentInfo{Hostname: "h-" + agent, OS: "linux", Arch: "amd64", Version: "1"}); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = s.DeleteAgent(context.Background(), agent) }()
+	defer func() {
+		_ = s.DeleteAgent(context.Background(), agent)
+		_, _ = s.pool.Exec(context.Background(), `DELETE FROM shell_sessions WHERE agent_id = $1`, agent)
+	}()
 	if _, err := s.pool.Exec(ctx, `
-INSERT INTO shell_sessions (id, agent_id, opened_by, opened_at)
-SELECT $1 || '-' || n, $1, 'alice', now() - n * interval '1 minute' FROM generate_series(1, 510) n`, agent); err != nil {
+INSERT INTO shell_sessions (id, agent_id, hostname, opened_by, opened_at)
+SELECT $1 || '-' || n, $1, 'h-' || $1, 'alice', now() - n * interval '1 minute' FROM generate_series(1, 510) n`, agent); err != nil {
 		t.Fatal(err)
 	}
 	old := agent + "-510"

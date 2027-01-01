@@ -92,7 +92,7 @@ Choose **Once**, **Daily** or **Weekly** under **When** in the deploy dialog, or
 
 Choose a **Rollout plan** to send each run out ring by ring, as above. A run that comes due while the last rollout is still running or halted, or after the plan was deleted, is skipped and you are notified; it never goes to everything at once instead. Resume or abort the halted rollout, or choose another plan, and the next run goes ahead.
 
-Times are kept in UTC, so a daily or weekly run comes an hour earlier or later by your clock after it changes to or from summer time. A run that came due while the server was down starts when the server is back, once.
+The deploy dialog uses your browser's time zone; **New schedule** lets you choose another under **Time zone**. The time stays the same when that zone's clocks change to or from summer time. On the day they skip it the run starts as much later; a time that comes twice gives one run. A schedule from before server 1.55.0 is in UTC and runs as it did until you edit it and choose another zone. A run that came due while the server was down starts when the server is back, once.
 
 A **Once** schedule that reaches no endpoint raises a notification, since it does not try again by itself: give it a new time.
 

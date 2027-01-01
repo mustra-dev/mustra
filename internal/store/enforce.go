@@ -298,11 +298,11 @@ func (s *Store) ListEnforceResults(ctx context.Context, policyID string) ([]Enfo
 SELECT r.agent_id, coalesce(a.hostname,''), r.policy_id, r.setting_id, r.name, r.severity,
        r.state, r.detail, r.output, r.consecutive_failures, r.remediation_count,
        r.checked_at, r.last_remediated_at, r.tasks
-FROM enforce_results r LEFT JOIN agents a ON a.agent_id = r.agent_id
-WHERE ($1 = '' OR r.policy_id = $1) AND NOT r.out_of_scope
+FROM enforce_results r JOIN agents a ON a.agent_id = r.agent_id
+WHERE ($1 = '' OR r.policy_id = $1) AND NOT r.out_of_scope AND NOT `+goneAgent(2)+`
 ORDER BY CASE r.state WHEN 'failing' THEN 0 WHEN 'failed' THEN 1 WHEN 'drifted' THEN 2
                       WHEN 'unknown' THEN 3 WHEN 'remediated' THEN 4 ELSE 5 END,
-         lower(coalesce(a.hostname,'')), r.name`, policyID)
+         lower(coalesce(a.hostname,'')), r.name`, policyID, presenceKeptOffline)
 	if err != nil {
 		return nil, fmt.Errorf("list enforce results: %w", err)
 	}

@@ -78,7 +78,7 @@ When the server is upgraded it carries the matching agent.
 | System | How |
 | --- | --- |
 | Linux, macOS | `sudo /opt/mustra-agent/uninstall.sh` |
-| FreeBSD, OPNsense, TrueNAS CORE | `/opt/mustra-agent/uninstall.sh`, as root |
+| Alpine, FreeBSD, OPNsense, TrueNAS CORE | `/opt/mustra-agent/uninstall.sh`, as root |
 | Windows | **Settings → Apps → Installed apps**, find **Mustra Agent & Self Service**, choose **Uninstall**; or run `C:\Program Files\mustra-agent\uninstall.ps1` as administrator |
 
 If **Administration → Uninstall Password** is set, the uninstaller asks for it. Removing the agent does not remove the endpoint from the console; it shows as offline until you delete it.

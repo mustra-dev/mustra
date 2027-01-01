@@ -278,7 +278,7 @@ CREATE TABLE IF NOT EXISTS scheduled_actions (
 
     kind        TEXT NOT NULL DEFAULT 'daily',     -- once | daily | weekly
     run_at      TIMESTAMPTZ,                       -- "once" only
-    time_of_day TEXT NOT NULL DEFAULT '03:00',     -- HH:MM UTC
+    time_of_day TEXT NOT NULL DEFAULT '03:00',     -- HH:MM in timezone (added below)
     weekday     INTEGER,                           -- 0 (Sunday) - 6, "weekly" only
 
     enabled     BOOLEAN NOT NULL DEFAULT true,
@@ -710,7 +710,7 @@ CREATE TABLE IF NOT EXISTS group_roles (
 -- target_os/target_site/target_agent is set, or all empty meaning "every
 -- agent") and either fires once (kind='once', run_at set, disabled after
 -- it fires) or on a recurring cadence (kind='daily'/'weekly', evaluated
--- against time_of_day/weekday in UTC — see patchSchedulerLoop). next_run_at
+-- against time_of_day/weekday in timezone — see patchSchedulerLoop). next_run_at
 -- is precomputed so the scheduler's poll is a cheap indexed lookup rather
 -- than recomputing every schedule's next occurrence every tick.
 CREATE TABLE IF NOT EXISTS patch_schedules (
@@ -723,7 +723,7 @@ CREATE TABLE IF NOT EXISTS patch_schedules (
     -- it existed) -- see the comment near that statement for semantics.
     kind          TEXT NOT NULL,              -- 'once' | 'daily' | 'weekly'
     run_at        TIMESTAMPTZ,                -- 'once' only
-    time_of_day   TEXT NOT NULL DEFAULT '',   -- 'HH:MM' UTC, 'daily'/'weekly' only
+    time_of_day   TEXT NOT NULL DEFAULT '',   -- 'HH:MM' in timezone (added below), 'daily'/'weekly' only
     weekday       INTEGER,                    -- 0 (Sunday) - 6, 'weekly' only
     enabled       BOOLEAN NOT NULL DEFAULT true,
     last_run_at   TIMESTAMPTZ,
@@ -967,9 +967,12 @@ CREATE TABLE IF NOT EXISTS deployment_plans (
 -- filled in afterwards, so a command that hangs or kills the agent still
 -- leaves a record of having been issued — which is exactly the one anybody
 -- investigating would want to find.
+--
+-- No foreign key to agents: removing an endpoint must not remove the record of
+-- what was done on it.
 CREATE TABLE IF NOT EXISTS shell_sessions (
     id          TEXT PRIMARY KEY,
-    agent_id    TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    agent_id    TEXT NOT NULL,
     opened_by   TEXT NOT NULL DEFAULT '',
     opened_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     closed_at   TIMESTAMPTZ,
@@ -1119,7 +1122,7 @@ CREATE INDEX IF NOT EXISTS idx_enforce_results_state ON enforce_results (policy_
 -- per step would be a table of mostly-null columns.
 --
 -- The schedule columns mirror patch_schedules deliberately: same kinds,
--- same UTC HH:MM, same weekday convention, so computeNextRun serves both
+-- same HH:MM and time zone, same weekday convention, so one function serves both
 -- and "daily at 03:00" cannot come to mean two different times.
 CREATE TABLE IF NOT EXISTS playbooks (
     id          TEXT PRIMARY KEY,
@@ -2235,6 +2238,13 @@ CREATE INDEX IF NOT EXISTS idx_jump_grants_who ON jump_grants (requested_by, age
 ALTER TABLE shell_sessions ADD COLUMN IF NOT EXISTS reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE shell_sessions ADD COLUMN IF NOT EXISTS grant_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE shell_sessions ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+-- What the endpoint was called and who approved the access, as they were when
+-- the session was opened: the endpoint and its grants may be removed since.
+ALTER TABLE shell_sessions DROP CONSTRAINT IF EXISTS shell_sessions_agent_id_fkey;
+ALTER TABLE shell_sessions ADD COLUMN IF NOT EXISTS hostname TEXT NOT NULL DEFAULT '';
+ALTER TABLE shell_sessions ADD COLUMN IF NOT EXISTS approved_by TEXT NOT NULL DEFAULT '';
+UPDATE shell_sessions s SET hostname = a.hostname FROM agents a WHERE s.hostname = '' AND a.hostname <> '' AND a.agent_id = s.agent_id;
+UPDATE shell_sessions s SET approved_by = g.decided_by FROM jump_grants g WHERE s.approved_by = '' AND s.grant_id <> '' AND g.decided_by <> '' AND g.id = s.grant_id;
 
 -- Asset retention and attributes (0.62.0).
 --
@@ -2672,7 +2682,18 @@ CREATE TABLE IF NOT EXISTS cert_issuances (
     revoke_detail   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_cert_issuances_managed ON cert_issuances (managed_cert_id, issued_at DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_cert_issuances_ca_serial ON cert_issuances (ca, serial) WHERE serial <> '';
+-- Per managed certificate: one certificate may be uploaded for several
+-- endpoints, and two authorities may use the same serial number.
+-- An index of the old name stays, no longer unique: a server before 1.55.0
+-- creates its unique one only when the name is free, and could not start after
+-- a rollback once a certificate is recorded twice.
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('idx_cert_issuances_ca_serial') AND indisunique) THEN
+        DROP INDEX idx_cert_issuances_ca_serial;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_cert_issuances_ca_serial ON cert_issuances (ca, serial) WHERE serial <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cert_issuances_managed_cert ON cert_issuances (managed_cert_id, ca, serial, fingerprint) WHERE serial <> '';
 
 -- Enterprise application credentials (Cert Manager → App Credentials):
 -- client secrets, client certificates, SAML signing certificates and
@@ -2764,9 +2785,10 @@ CREATE TABLE IF NOT EXISTS integrations (
 -- Remote desktop sessions that must end on time (0.85.0). Only sessions a
 -- Jump Gate window or grant bounds are recorded: the server logs the
 -- Guacamole session out when the window ends or the grant is revoked.
+-- No foreign key to agents: the row is what leads to the recording.
 CREATE TABLE IF NOT EXISTS remote_sessions (
     id          TEXT PRIMARY KEY,
-    agent_id    TEXT NOT NULL REFERENCES agents(agent_id) ON DELETE CASCADE,
+    agent_id    TEXT NOT NULL,
     hostname    TEXT NOT NULL DEFAULT '',
     username    TEXT NOT NULL DEFAULT '',
     protocol    TEXT NOT NULL DEFAULT '',
@@ -2779,6 +2801,7 @@ CREATE TABLE IF NOT EXISTS remote_sessions (
     end_reason  TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_remote_sessions_open ON remote_sessions (expires_at) WHERE ended_at IS NULL;
+ALTER TABLE remote_sessions DROP CONSTRAINT IF EXISTS remote_sessions_agent_id_fkey;
 
 -- Trusted roots pushed to endpoints' trust stores (0.86.0): one row per
 -- endpoint and root certificate (SHA-256 fingerprint).
@@ -4616,3 +4639,9 @@ UPDATE scheduled_actions a SET notify_message_id = ''
  WHERE notify_message_id <> '' AND NOT EXISTS (SELECT 1 FROM eun_messages m WHERE m.id = a.notify_message_id);
 UPDATE tracked_products t SET package_id = ''
  WHERE package_id <> '' AND NOT EXISTS (SELECT 1 FROM software_packages p WHERE p.id = t.package_id);
+
+-- The zone a schedule's time_of_day and weekday are in. A row from before
+-- this column was in UTC, and goes on running when it did.
+ALTER TABLE patch_schedules ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'UTC';
+ALTER TABLE scheduled_actions ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'UTC';
+ALTER TABLE playbooks ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'UTC';

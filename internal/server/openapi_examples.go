@@ -208,6 +208,7 @@ const (
 		"schedule_kind": "weekly",
 		"time_of_day": "22:00",
 		"weekday": 2,
+		"timezone": "UTC",
 		"wake_minutes": 15
 	}`
 
@@ -250,6 +251,7 @@ const (
 		"kind": "weekly",
 		"time_of_day": "22:00",
 		"weekday": 2,
+		"timezone": "UTC",
 		"wake_minutes": 15,
 		"restart_mode": "if_required",
 		"restart_warn_minutes": 15
@@ -266,6 +268,7 @@ const (
 		"kind": "weekly",
 		"time_of_day": "03:00",
 		"weekday": 0,
+		"timezone": "UTC",
 		"wake_minutes": 15,
 		"enabled": true
 	}`

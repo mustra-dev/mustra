@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/maintenance"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -181,7 +182,11 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	next, err := computeNextRun(body.Kind, body.TimeOfDay, body.Weekday, time.Now().UTC())
+	if body.Timezone, err = maintenance.Zone(body.Timezone); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	next, err := maintenance.NextRun(body.Kind, body.TimeOfDay, body.Weekday, body.Timezone, time.Now().UTC())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -224,7 +229,7 @@ func (s *Server) handleUpsertScheduledAction(w http.ResponseWriter, r *http.Requ
 	s.audit(r.Context(), auditEvent{
 		Action: "schedule.save", Actor: auth.CurrentUser(r.Context()).Username,
 		Target: out.Name, Severity: "notice",
-		Detail: map[string]any{"package": pkg.Name, "kind": out.Kind, "next": out.NextRunAt, "plan_id": out.PlanID, "wake_minutes": out.WakeMinutes},
+		Detail: map[string]any{"package": pkg.Name, "kind": out.Kind, "next": out.NextRunAt, "timezone": out.Timezone, "plan_id": out.PlanID, "wake_minutes": out.WakeMinutes},
 	})
 	writeJSONResponse(w, out)
 }
@@ -700,7 +705,7 @@ func (s *Server) runDueScheduledActions(ctx context.Context) {
 		now := time.Now().UTC()
 		var next *time.Time
 		if act.Kind != "once" {
-			if n, cerr := computeNextRun(act.Kind, act.TimeOfDay, act.Weekday, now); cerr == nil {
+			if n, cerr := maintenance.NextRun(act.Kind, act.TimeOfDay, act.Weekday, act.Timezone, now); cerr == nil {
 				next = n
 			}
 		}

@@ -53,13 +53,9 @@ UPDATE users SET username = $2, email = $3, display_name = $4, active = $5,
   external_id = COALESCE(NULLIF($6, ''), external_id), updated_at = now()
 WHERE id = $1 AND source = 'scim' AND NOT is_admin
 RETURNING ` + userColumns
-	row := s.pool.QueryRow(ctx, q, id, username, email, displayName, active, externalID)
-	u, err := scanUser(row)
+	u, err := s.saveSCIMUser(ctx, q, id, username, email, displayName, active, externalID)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("replace scim user: %w", nameTaken(err))
+		return nil, fmt.Errorf("replace scim user: %w", err)
 	}
 	return u, nil
 }
@@ -73,20 +69,74 @@ type SCIMUserChange struct {
 // ChangeSCIMUser applies a PATCH to a SCIM-provisioned user, all of it or
 // nothing.
 func (s *Store) ChangeSCIMUser(ctx context.Context, id string, c SCIMUserChange) (*User, error) {
-	u, err := scanUser(s.pool.QueryRow(ctx, `
+	u, err := s.saveSCIMUser(ctx, `
 UPDATE users SET username = COALESCE($2, username), email = COALESCE($3, email),
   display_name = COALESCE($4, display_name),
   external_id = CASE WHEN $5::text IS NULL THEN external_id ELSE NULLIF($5, '') END,
   active = COALESCE($6, active), updated_at = now()
 WHERE id = $1 AND source = 'scim' AND NOT is_admin
-RETURNING `+userColumns, id, c.Username, c.Email, c.DisplayName, c.ExternalID, c.Active))
+RETURNING `+userColumns, id, c.Username, c.Email, c.DisplayName, c.ExternalID, c.Active)
+	if err != nil {
+		return nil, fmt.Errorf("change scim user: %w", err)
+	}
+	return u, nil
+}
+
+// saveSCIMUser runs an update of one user. When it renames them, what is
+// theirs by name follows. It answers nil when no such SCIM user exists.
+func (s *Store) saveSCIMUser(ctx context.Context, update, id string, args ...any) (*User, error) {
+	var u *User
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var before string
+		if err := tx.QueryRow(ctx, `SELECT username FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&before); err != nil {
+			return err
+		}
+		var err error
+		if u, err = scanUser(tx.QueryRow(ctx, update, append([]any{id}, args...)...)); err != nil {
+			return nameTaken(err)
+		}
+		if u.Username == before {
+			return nil
+		}
+		for _, o := range ownedByName {
+			if _, err := tx.Exec(ctx, `UPDATE `+o.table+` SET `+o.column+` = $2 WHERE `+o.column+` = $1`, before, u.Username); err != nil {
+				return fmt.Errorf("rename the owner in %s: %w", o.table, err)
+			}
+		}
+		_, err = tx.Exec(ctx, `UPDATE playbook_finding_runs SET authors = array_replace(authors, $1, $2) WHERE $1 = ANY(authors)`, before, u.Username)
+		return err
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("change scim user: %w", nameTaken(err))
+		return nil, err
 	}
 	return u, nil
+}
+
+// ownedByName is where a username says whose something is, or as whom it
+// runs. Columns that only record who did something keep the name they had
+// then.
+var ownedByName = []struct{ table, column string }{
+	{"approval_requests", "requested_by"},
+	{"dashboards", "created_by"},
+	{"device_replacements", "requested_by"},
+	{"enforce_policies", "quarantine_by"},
+	{"jump_grants", "requested_by"},
+	{"mdm_update_policies", "updated_by"},
+	{"network_surveys", "created_by"},
+	{"patch_schedules", "created_by"},
+	{"playbook_run_pauses", "requested_by"},
+	{"playbook_triggers", "created_by"},
+	{"playbooks", "created_by"},
+	{"playbooks", "updated_by"},
+	{"reveal_rules", "created_by"},
+	{"ring_rollouts", "created_by"},
+	{"saved_questions", "created_by"},
+	{"scheduled_actions", "created_by"},
+	{"triage_items", "assignee"},
+	{"yara_schedules", "created_by"},
 }
 
 // SetUserActive enables or disables an account of any kind.
