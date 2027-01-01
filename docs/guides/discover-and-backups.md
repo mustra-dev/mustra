@@ -26,7 +26,7 @@ A neighbour table says a device is there, not what it is. A survey asks the devi
 2. Pick one or more endpoints that sit on the network you want to look at, and enter the subnets, one per line (for example `192.168.10.0/24`, at most a /22 each). Each subnet must be a network the endpoint is directly attached to; tick **Allow subnets the endpoints are not directly attached to** only when you mean to probe across a router.
 3. Choose the protocols. For SNMP, enter a read-only v2c community or a v3 user. The secrets are stored encrypted and never shown again; leave a field empty when editing to keep it.
 4. Keep the rate gentle on networks with old controllers: 20 probes per second and 8 hosts at once are the defaults. **Stop the run after** ends the run whatever it has reached.
-5. Tick **Enabled**, choose **Create survey**, then **Run now**. Set **Repeat every** to run it on a schedule. When all of its endpoints are offline at that time, it runs once one of them is back.
+5. Tick **Enabled**, choose **Create survey**, then **Run now**. Set **Repeat every** to run it on a schedule. When all of its endpoints are offline at that time, it runs once one of them is back. When only some are, the others run it on time, and each one that was offline runs it once it is back.
 
 To end a run early, choose **Stop** on the survey. Each endpoint stops probing and reports what it had found so far. An endpoint that does not answer is named; it stops by itself when the run's time is up.
 
