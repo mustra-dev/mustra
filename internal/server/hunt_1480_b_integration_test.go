@@ -28,11 +28,7 @@ func hasAudit(t *testing.T, s *Server, action, target string) bool {
 func TestRevealRuleSavedAgainAfterItsAuthorLeft(t *testing.T) {
 	f := newSoftwareRolloutFixture(t)
 	s, ctx := f.server(), context.Background()
-	gone, err := f.st.CreateLocalUser(ctx, idgen.New("usr-"), idgen.New("left-"), "", "left")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = f.st.DeleteUser(context.Background(), gone.ID) })
+	gone, _ := f.person(nil, auth.PermDeployManage)
 	save := func(u *store.User, id string) store.RevealRule {
 		t.Helper()
 		rec := ask(s.handleSaveRevealRule, u, "POST", "/api/reveal/rules", `{"id":"`+id+`","name":"cards","enabled":true,"group_ids":["cgrp-nobody"],

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -82,6 +83,15 @@ func (s *Server) unattendedPlaybookReach(ctx context.Context, pb store.Playbook,
 		}
 		if !ok {
 			return nil, 0, fmt.Errorf("it acts as %q, who no longer exists or is inactive; save it again under an active account", who)
+		}
+		perms := []string{auth.PermDeployManage}
+		if playbookStepsQuarantine(steps) {
+			perms = append(perms, auth.PermThreatsQuarantine)
+		}
+		if perm, err := s.missingPermission(pctx, perms...); err != nil {
+			return nil, 0, err
+		} else if perm != "" {
+			return nil, 0, fmt.Errorf("it acts as %q, who does not have the %s permission", who, perm)
 		}
 		if err := s.playbookContent(pctx, steps); err != nil {
 			return nil, 0, fmt.Errorf("it acts as %q: %w", who, err)

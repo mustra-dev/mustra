@@ -47,6 +47,16 @@ What behaves differently afterwards:
 - **Linux without systemd or OpenRC (most containers, runit, s6, dinit): services are "not supported here".** Every
   collection failed there. Needs agent 1.47.0.
 
+### Security
+- **Work that runs later stops when the person it runs as loses the permission for it:** patch schedules and rollouts,
+  scheduled deployments, unattended playbooks, Reveal rules and network surveys. It went on as long as the account was
+  active, and without any role left it was not limited to computer groups either. The reason is shown; somebody with the
+  permission can save it again and take it over. **Check after the update that your schedules still run** if the people who
+  made them have changed roles.
+- **An approval given through an API token runs the operation with the rights of whoever asked for it,** and not with those
+  of the token.
+- Running a schedule by hand that overrides maintenance windows needs the permission to override them.
+
 ### Fixed
 - **An approved operation that a restart of the server cut off is marked as failed,** and a notification says whether nothing
   was done or it may have run in part. It stayed "approved" for ever. It is never run again by itself.
