@@ -1790,6 +1790,107 @@ if ($HasCa) {
   }
 }
 
+# The uninstaller and its Add/Remove Programs entry, before there is a service:
+# an install that fails from here on can be removed the way people expect.
+$UninstallScript = "$InstallDir\uninstall.ps1"
+Set-Content -Path $UninstallScript -Encoding UTF8 -Value @'
+# Removing a LocalSystem service and a Program Files directory needs an
+# elevated shell. This used to run anyway, fail at every step silently and
+# then announce that mustra had been removed.
+$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  # Start-Process joins these with spaces and quotes nothing, and this file is
+  # under "Program Files".
+  Start-Process -FilePath powershell.exe -Verb RunAs -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ('"' + $PSCommandPath + '"'))
+  exit
+}
+$ErrorActionPreference = "Continue"
+$failures = @()
+
+# The password, when the console set one.
+#
+# What this stops is the person using the machine removing the agent
+# because it is in their way. It is not a defence against an administrator
+# of this machine and could not be: whoever can run this can also stop the
+# service and delete the directory. Saying so plainly is better than
+# implying a guarantee nobody can keep.
+$HashFile = "C:\Program Files\mustra-agent\uninstall.hash"
+if (Test-Path $HashFile) {
+  $attempts = 0
+  while ($true) {
+    $attempts++
+    $secure = Read-Host -AsSecureString "Uninstall password"
+    $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
+      [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+    # Windows PowerShell pipes to programs as ASCII, which turns every other
+    # letter into a question mark.
+    $OutputEncoding = New-Object System.Text.UTF8Encoding $false
+    $plain | & "C:\Program Files\mustra-agent\mustra-agent.exe" -verify-uninstall-password $HashFile
+    if ($LASTEXITCODE -eq 0) { break }
+    if ($attempts -ge 3) {
+      Write-Host "Uninstall cancelled."
+      exit 1
+    }
+    Write-Host "That password is not correct."
+  }
+}
+
+# The tray first: it holds its own executable open, and it owns per-user
+# registry entries that only it can remove from the session that has them.
+if (Test-Path "C:\Program Files\mustra-agent\mustra-tray.exe") { & "C:\Program Files\mustra-agent\mustra-tray.exe" --uninstall }
+Get-Process mustra-tray -ErrorAction SilentlyContinue | Stop-Process -Force
+Remove-Item -Force "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\Mustra Tray.lnk" -ErrorAction SilentlyContinue
+# The recovery job (internal/agent/recovery.go), before the service it
+# would otherwise try to start again.
+schtasks.exe /Delete /F /TN "\mustra\agent recovery" 2>$null | Out-Null
+Stop-Service mustra-agent -Force -ErrorAction SilentlyContinue
+if (Get-Service mustra-agent -ErrorAction SilentlyContinue) {
+  sc.exe delete mustra-agent | Out-Null
+  if ($LASTEXITCODE -ne 0) { $failures += "the mustra-agent service" }
+}
+# A quarantine is firewall rules, which would outlive the agent and leave this
+# machine cut off, restarts included, with nothing to release it. The stopped
+# agent lifts it.
+& "C:\Program Files\mustra-agent\mustra-agent.exe" --release-quarantine "C:\ProgramData\mustra-agent"
+if ($LASTEXITCODE -eq 3) {
+  Write-Host "This endpoint may still be in network quarantine: its firewall rules could not be removed (see above)."
+  Write-Host "The agent is stopped, and its files were kept. Run this again once that is fixed."
+  exit 1
+}
+foreach ($name in @("MUSTRA_NATS_USER", "MUSTRA_NATS_PASSWORD", "MUSTRA_NATS_CA")) {
+  [Environment]::SetEnvironmentVariable($name, $null, "Machine")
+}
+# Files that Reveal moved to quarantine are the only copies there are.
+$data = @("C:\ProgramData\mustra-agent")
+$kept = "C:\ProgramData\mustra-agent\reveal-quarantine"
+if (Get-ChildItem $kept -Force -ErrorAction SilentlyContinue) {
+  $data = @(Get-ChildItem "C:\ProgramData\mustra-agent" -Force | Where-Object { $_.Name -ne "reveal-quarantine" } | ForEach-Object { $_.FullName })
+  Write-Host "Files that Reveal had put in quarantine were kept in $kept, readable only by administrators."
+  Write-Host "The .meta file beside each one says where it was. Delete the folder when you need none of them."
+}
+foreach ($path in @("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Mustra", "$env:PUBLIC\Desktop\Mustra Self Service.lnk",
+                    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MustraAgent", "C:\Program Files\mustra-agent") + $data) {
+  if (Test-Path $path) {
+    Remove-Item -Recurse -Force $path -ErrorAction SilentlyContinue
+    if (Test-Path $path) { $failures += $path }
+  }
+}
+if ($failures.Count -gt 0) {
+  Write-Host "mustra was only partly removed. Still present:"
+  $failures | ForEach-Object { Write-Host "  $_" }
+  exit 1
+}
+Write-Host "mustra removed. The endpoint will stop reporting to the console."
+'@
+$Uninstall = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MustraAgent"
+if (-not (Test-Path $Uninstall)) { New-Item -Path $Uninstall -Force | Out-Null }
+Set-ItemProperty -Path $Uninstall -Name DisplayName -Value "Mustra Agent & Self Service"
+Set-ItemProperty -Path $Uninstall -Name Publisher -Value "mustra"
+Set-ItemProperty -Path $Uninstall -Name InstallLocation -Value $InstallDir
+Set-ItemProperty -Path $Uninstall -Name NoModify -Value 1 -Type DWord
+Set-ItemProperty -Path $Uninstall -Name NoRepair -Value 1 -Type DWord
+Set-ItemProperty -Path $Uninstall -Name UninstallString -Value ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $UninstallScript + '"')
+
 # Stop (and remove) any existing service first: Windows locks a running
 # executable's file, so overwriting mustra-agent.exe while the service is
 # still using it fails on a re-install/update.
@@ -1940,6 +2041,8 @@ if ((Get-Service mustra-agent).Status -ne 'Running') {
     Move-Item -Force "$InstallDir\mustra-agent.exe.previous" "$InstallDir\mustra-agent.exe"
     Start-Service mustra-agent -ErrorAction SilentlyContinue
     Write-Host "restored the previous agent binary"
+  } else {
+    Write-Host "To remove what was installed, run $UninstallScript"
   }
   throw "the new mustra agent did not stay running"
 }
@@ -2045,109 +2148,9 @@ if ($TrayPath) {
   Write-Host "Mustra tray helper installed; the agent starts it in the signed-in session."
 }
 
-# An Add/Remove Programs entry, so this is uninstallable the way people
-# expect rather than something that can only be removed by hand.
-$Uninstall = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MustraAgent"
-New-Item -Path $Uninstall -Force | Out-Null
-Set-ItemProperty -Path $Uninstall -Name DisplayName -Value "Mustra Agent & Self Service"
+# Only now: an update that failed still has the agent it had.
 Set-ItemProperty -Path $Uninstall -Name DisplayVersion -Value $AgentVersion
-Set-ItemProperty -Path $Uninstall -Name Publisher -Value "mustra"
-Set-ItemProperty -Path $Uninstall -Name InstallLocation -Value $InstallDir
-Set-ItemProperty -Path $Uninstall -Name NoModify -Value 1 -Type DWord
-Set-ItemProperty -Path $Uninstall -Name NoRepair -Value 1 -Type DWord
 if (Test-Path $IconPath) { Set-ItemProperty -Path $Uninstall -Name DisplayIcon -Value $IconPath }
-
-$UninstallScript = "$InstallDir\uninstall.ps1"
-Set-Content -Path $UninstallScript -Encoding UTF8 -Value @'
-# Removing a LocalSystem service and a Program Files directory needs an
-# elevated shell. This used to run anyway, fail at every step silently and
-# then announce that mustra had been removed.
-$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-  # Start-Process joins these with spaces and quotes nothing, and this file is
-  # under "Program Files".
-  Start-Process -FilePath powershell.exe -Verb RunAs -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ('"' + $PSCommandPath + '"'))
-  exit
-}
-$ErrorActionPreference = "Continue"
-$failures = @()
-
-# The password, when the console set one.
-#
-# What this stops is the person using the machine removing the agent
-# because it is in their way. It is not a defence against an administrator
-# of this machine and could not be: whoever can run this can also stop the
-# service and delete the directory. Saying so plainly is better than
-# implying a guarantee nobody can keep.
-$HashFile = "C:\Program Files\mustra-agent\uninstall.hash"
-if (Test-Path $HashFile) {
-  $attempts = 0
-  while ($true) {
-    $attempts++
-    $secure = Read-Host -AsSecureString "Uninstall password"
-    $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
-      [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
-    # Windows PowerShell pipes to programs as ASCII, which turns every other
-    # letter into a question mark.
-    $OutputEncoding = New-Object System.Text.UTF8Encoding $false
-    $plain | & "C:\Program Files\mustra-agent\mustra-agent.exe" -verify-uninstall-password $HashFile
-    if ($LASTEXITCODE -eq 0) { break }
-    if ($attempts -ge 3) {
-      Write-Host "Uninstall cancelled."
-      exit 1
-    }
-    Write-Host "That password is not correct."
-  }
-}
-
-# The tray first: it holds its own executable open, and it owns per-user
-# registry entries that only it can remove from the session that has them.
-& "C:\Program Files\mustra-agent\mustra-tray.exe" --uninstall
-Get-Process mustra-tray -ErrorAction SilentlyContinue | Stop-Process -Force
-Remove-Item -Force "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\Mustra Tray.lnk"
-# The recovery job (internal/agent/recovery.go), before the service it
-# would otherwise try to start again.
-schtasks.exe /Delete /F /TN "\mustra\agent recovery" 2>$null | Out-Null
-Stop-Service mustra-agent -Force -ErrorAction SilentlyContinue
-if (Get-Service mustra-agent -ErrorAction SilentlyContinue) {
-  sc.exe delete mustra-agent | Out-Null
-  if ($LASTEXITCODE -ne 0) { $failures += "the mustra-agent service" }
-}
-# A quarantine is firewall rules, which would outlive the agent and leave this
-# machine cut off, restarts included, with nothing to release it. The stopped
-# agent lifts it.
-& "C:\Program Files\mustra-agent\mustra-agent.exe" --release-quarantine "C:\ProgramData\mustra-agent"
-if ($LASTEXITCODE -eq 3) {
-  Write-Host "This endpoint may still be in network quarantine: its firewall rules could not be removed (see above)."
-  Write-Host "The agent is stopped, and its files were kept. Run this again once that is fixed."
-  exit 1
-}
-foreach ($name in @("MUSTRA_NATS_USER", "MUSTRA_NATS_PASSWORD", "MUSTRA_NATS_CA")) {
-  [Environment]::SetEnvironmentVariable($name, $null, "Machine")
-}
-# Files that Reveal moved to quarantine are the only copies there are.
-$data = @("C:\ProgramData\mustra-agent")
-$kept = "C:\ProgramData\mustra-agent\reveal-quarantine"
-if (Get-ChildItem $kept -Force -ErrorAction SilentlyContinue) {
-  $data = @(Get-ChildItem "C:\ProgramData\mustra-agent" -Force | Where-Object { $_.Name -ne "reveal-quarantine" } | ForEach-Object { $_.FullName })
-  Write-Host "Files that Reveal had put in quarantine were kept in $kept, readable only by administrators."
-  Write-Host "The .meta file beside each one says where it was. Delete the folder when you need none of them."
-}
-foreach ($path in @("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Mustra", "$env:PUBLIC\Desktop\Mustra Self Service.lnk",
-                    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MustraAgent", "C:\Program Files\mustra-agent") + $data) {
-  if (Test-Path $path) {
-    Remove-Item -Recurse -Force $path -ErrorAction SilentlyContinue
-    if (Test-Path $path) { $failures += $path }
-  }
-}
-if ($failures.Count -gt 0) {
-  Write-Host "mustra was only partly removed. Still present:"
-  $failures | ForEach-Object { Write-Host "  $_" }
-  exit 1
-}
-Write-Host "mustra removed. The endpoint will stop reporting to the console."
-'@
-Set-ItemProperty -Path $Uninstall -Name UninstallString -Value ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $UninstallScript + '"')
 
 Write-Host "Mustra Self Service added to the Start Menu and Desktop."
 

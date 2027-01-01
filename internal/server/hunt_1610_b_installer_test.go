@@ -64,3 +64,25 @@ func TestWindowsFirstLogonKeepsLongAddresses(t *testing.T) {
 		t.Errorf("%d characters, %v", len(cmd), err)
 	}
 }
+
+// An install can fail at starting the agent, with the service and its files in
+// place. It had nothing in Apps & features then, and no uninstall.ps1.
+func TestInstallPs1LeavesAnUninstallerWhenItFails(t *testing.T) {
+	script := renderInstallPs1(t)
+	registered := strings.Index(script, "-Name UninstallString")
+	written := strings.Index(script, "Set-Content -Path $UninstallScript")
+	checked := strings.Index(script, "agent checksum mismatch")
+	stopped := strings.Index(script, "$ExistingService = Get-Service mustra-agent")
+	created := strings.Index(script, "New-Service -Name mustra-agent")
+	if checked < 0 || written < checked || registered < written || stopped < registered || created < stopped {
+		t.Errorf("want checksum < uninstaller < its entry < the service, got %d %d %d %d %d", checked, written, registered, stopped, created)
+	}
+	// An update that fails must not say that the endpoint has the new version.
+	if v := strings.Index(script, "-Name DisplayVersion"); v < strings.Index(script, "did not stay running") {
+		t.Error("the new version is entered before the new agent runs")
+	}
+	// Recreating the key would drop the version of the agent that is there.
+	if strings.Contains(script, "New-Item -Path $Uninstall -Force | Out-Null\nSet") {
+		t.Error("the entry is made anew at every update")
+	}
+}
