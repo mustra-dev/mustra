@@ -95,6 +95,7 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 ## Windows
 
+- [ ] On real Windows: run the install command on a Server 2016 that has only .NET Framework 4.6.2, remove an install that failed through Apps & features, and run `TestANewKeyIsClosedToOthers`. The scripts ran in PowerShell on Linux only, the access lists were only compiled.
 - [ ] Check on a real domain-joined Windows endpoint that AppLocker rules from Group Policy are reported, that the Enforce firewall check follows a policy that overrides it, and that IPv6 neighbours are read; all three were only tested for what they ask Windows. Decide what an Enforce policy should do when Group Policy overrides it: today it keeps failing.
 - [ ] Look at package script output and the directory sensor on a real Windows in a language other than English, and at group names on a Mac bound to Active Directory; they are tested against documented output only.
 - [ ] List applications installed for one user only. The agent reads the machine's uninstall keys; a per-user installer writes to that person's own registry hive. Only the hives of people signed in are loaded, and loading another (`NTUSER.DAT`) can get in the way of a sign-in, so what was seen needs to be kept per account (by SID, dropped with its profile) or the applications would come and go with their owner. They also need a scope in the inventory: software detection and updates must not take one for an installation of the whole machine.
