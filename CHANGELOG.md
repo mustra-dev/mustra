@@ -30,6 +30,9 @@ What behaves differently afterwards:
   read them while it ran.
 
 ### Fixed
+- **Backup and restore work on the published server image.** It had no `pg_dump` and `psql`, so every backup under
+  Administration → Backup failed there. Images built from a checkout have them. If you run a published image, update, take a
+  backup and check that it is listed.
 - **Deploy patches keeps its target.** When the chosen endpoint, site or system left the list while the page was open, the
   target became every online endpoint without a word. The choice stays now, and the confirmation names it.
 - **Deploy and Delete on the packages pages act only on the selected packages that are shown,** not on ones that a search or
