@@ -853,7 +853,7 @@ func (s *Server) runApproved(ctx context.Context, req store.ApprovalRequest) {
 	}
 	rec := &captureWriter{header: http.Header{}}
 	h(rec, hr)
-	outcome := safeTruncate(strings.TrimSpace(rec.body.String()), 800)
+	outcome := strings.TrimSpace(rec.body.String()) // the store cuts it to what it keeps
 	state := "approved"
 	if rec.status >= 400 {
 		state = "failed"
