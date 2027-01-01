@@ -55,7 +55,7 @@ func TestPruneRequestsKeepsWhatTellsWhoAgreed(t *testing.T) {
 	s.testExec(t, grant, asked, agent, "pending", old, nil, nil)
 	s.testExec(t, grant, fresh, agent, "pending", now.Add(-24*time.Hour), nil, nil)
 	session := id("shs")
-	s.testExec(t, `INSERT INTO shell_sessions (id, agent_id, opened_by, opened_at, closed_at, grant_id) VALUES ($1,$2,'asker',$3,$3,$4)`, session, agent, old, shell)
+	s.testExec(t, `INSERT INTO shell_sessions (id, agent_id, opened_by, approved_by, opened_at, closed_at, grant_id) VALUES ($1,$2,'asker','agreed',$3,$3,$4)`, session, agent, old, shell)
 	s.testExec(t, `INSERT INTO remote_sessions (id, agent_id, username, protocol, grant_id, expires_at, ended_at) VALUES ($1,$2,'asker','rdp',$3,$4,$4)`, id("rem"), agent, remote, old)
 	if _, err := s.PruneJumpGrants(ctx, before); err != nil {
 		t.Fatal(err)
