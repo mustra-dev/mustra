@@ -372,13 +372,14 @@ WHERE run_id = $1 AND kind LIKE 'software\_%'`, runID)
 // never close another's action. Pass "" only from server-internal callers
 // that are not acting on an agent-reported id.
 func (s *Store) FinishAgentAction(ctx context.Context, agentID, id, status, detail string) error {
-	const q = `UPDATE agent_actions SET status = $2, detail = $3, finished_at = now()
-WHERE id = $1 AND ($4 = '' OR agent_id = $4)`
-	if _, err := s.pool.Exec(ctx, q, id, status, storableText(detail), agentID); err != nil {
+	if _, err := s.pool.Exec(ctx, finishAgentAction, id, status, storableText(detail), agentID); err != nil {
 		return fmt.Errorf("finish agent action: %w", err)
 	}
 	return nil
 }
+
+const finishAgentAction = `UPDATE agent_actions SET status = $2, detail = $3, finished_at = now()
+WHERE id = $1 AND ($4 = '' OR agent_id = $4)`
 
 // VerifyPendingRestart closes an action left at "pending restart" with the
 // agent's check after the restart, adding that check to its transcript.
