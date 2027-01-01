@@ -1406,8 +1406,10 @@ PLIST_EOF
   # the hardest kind of endpoint to notice.
   # Loaded is not running: give KeepAlive one cycle and check the job has a
   # live process that has not been restarted, as the systemd branch does.
+  # grep without -q, which ends early: launchctl then dies of SIGPIPE, and under
+  # pipefail a running agent would count as a failed one and be rolled back.
   sleep 8
-  if launchctl print system/com.mustra.agent 2>/dev/null | grep -q 'state = running' &&
+  if launchctl print system/com.mustra.agent 2>/dev/null | grep 'state = running' >/dev/null &&
      [ "$(launchctl print system/com.mustra.agent 2>/dev/null | awk -F'= ' '/runs =/{print $2; exit}')" = "1" ]; then
     rm -f "$INSTALL_DIR/mustra-agent.previous"
     echo "mustra-agent installed and started via launchd."
