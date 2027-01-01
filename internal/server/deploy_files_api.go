@@ -163,9 +163,9 @@ func (s *Server) handleImportDeployFile(w http.ResponseWriter, r *http.Request) 
 	switch {
 	case size > maxPackageFileBytes:
 		why = "the file is over the size limit of 2 GiB"
-	case e != nil && stalled.Load():
+	case stalled.Load(): // also without an error: giving up can make the source end its answer
 		why = "download failed: " + stopped
-	case e != nil:
+	case e != nil || ctx.Err() != nil:
 		s.logger.Warn("package import failed", "host", host, "bytes", size, "error", hostOnlyError(e))
 		why = "the download stopped before it was complete"
 	case body.SHA256 != "" && !strings.EqualFold(body.SHA256, digest):
