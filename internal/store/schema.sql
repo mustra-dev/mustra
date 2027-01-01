@@ -1510,6 +1510,8 @@ END $$;
 
 -- Outcome history must not prevent ordinary endpoint pruning.
 ALTER TABLE deploy_jobs DROP CONSTRAINT IF EXISTS deploy_jobs_agent_id_fkey;
+-- When a job still queued was sent without an answer: the endpoint may have it.
+ALTER TABLE deploy_jobs ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ;
 
 -- Retirement preserves immutable definitions and files used by historical runs.
 ALTER TABLE deploy_revisions ADD COLUMN IF NOT EXISTS retired boolean NOT NULL DEFAULT false;

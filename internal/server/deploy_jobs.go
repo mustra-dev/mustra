@@ -746,12 +746,19 @@ func (s *Server) dispatchDeployJob(ctx context.Context, record store.DeployJobRe
 		return
 	}
 	// A held job only leaves here cancelled: its expiry starts counting
-	// when its ring releases it.
-	if record.CancelRequested && (record.Status == "queued" || record.Status == "held") ||
-		record.Status == "queued" && !j.ExpiresAt.IsZero() && time.Now().After(j.ExpiresAt) {
+	// when its ring releases it. One that was sent without an answer may be
+	// running, so cancelling it is up to the endpoint.
+	if record.CancelRequested && !record.Sent && (record.Status == "queued" || record.Status == "held") {
+		end("cancelled", "Cancelled before dispatch")
+		return
+	}
+	if record.Status == "queued" && !j.ExpiresAt.IsZero() && time.Now().After(j.ExpiresAt) {
 		status, detail := "expired", "Deployment expired before endpoint acceptance"
 		if record.CancelRequested {
-			status, detail = "cancelled", "Cancelled before dispatch"
+			status = "cancelled"
+		}
+		if record.Sent {
+			detail = "It was sent, but the endpoint did not confirm it before it expired. The endpoint may have run it"
 		}
 		end(status, detail)
 		return
@@ -807,6 +814,11 @@ func (s *Server) dispatchDeployJob(ctx context.Context, record store.DeployJobRe
 	cancel()
 	if e != nil {
 		silent[j.AgentID] = true
+		if command.Cmd == "run_deploy" && !record.Sent && mayHaveArrived(e) {
+			if e := s.store.MarkDeployJobSent(ctx, j.ID); e != nil {
+				s.logger.Warn("record a deployment sent without an answer", "job", j.ID, "error", e)
+			}
+		}
 		return
 	}
 	var reply proto.AgentCommandResult
@@ -814,6 +826,9 @@ func (s *Server) dispatchDeployJob(ctx context.Context, record store.DeployJobRe
 		return
 	}
 	if status, detail, refused := refusedDeploy(reply, record.CancelRequested); refused {
+		if record.CancelRequested && record.Status == "queued" && reply.Error == proto.UnknownDeployRefusal {
+			detail = "Cancelled before the endpoint received it"
+		}
 		end(status, detail)
 		return
 	}

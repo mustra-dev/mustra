@@ -189,7 +189,10 @@ type DeployJobRecord struct {
 	// EndpointGone: the target was removed from the inventory, so nothing
 	// will ever answer for this job.
 	EndpointGone bool `json:"-"`
-	recordedAt   time.Time
+	// Sent: a queued job the endpoint may have, because it was sent and no
+	// answer came. Not set by GetDeployJob.
+	Sent       bool `json:"-"`
+	recordedAt time.Time
 }
 
 func (s *Store) CreateDeployJob(ctx context.Context, j proto.DeployJob) error {
@@ -204,7 +207,7 @@ func (s *Store) CreateDeployJob(ctx context.Context, j proto.DeployJob) error {
 // LEFT JOIN: deploy_jobs deliberately has no foreign key to agents (the
 // constraint is dropped in schema.sql), so an endpoint can be removed
 // from inventory while its job records remain.
-const deployJobSelect = `SELECT j.job,j.status,j.detail,j.cancel_requested,j.force_cancel,a.last_heartbeat,a.agent_id IS NULL,j.created_at FROM deploy_jobs j LEFT JOIN agents a ON a.agent_id = j.agent_id `
+const deployJobSelect = `SELECT j.job,j.status,j.detail,j.cancel_requested,j.force_cancel,a.last_heartbeat,a.agent_id IS NULL,j.created_at,j.sent_at IS NOT NULL FROM deploy_jobs j LEFT JOIN agents a ON a.agent_id = j.agent_id `
 
 // deployJobActive leaves out jobs held for a later ring: they can wait for
 // days, and there is nothing to do for them until they are released.
@@ -262,7 +265,7 @@ func scanDeployJobs(rows pgx.Rows) ([]DeployJobRecord, error) {
 	for rows.Next() {
 		var r DeployJobRecord
 		var raw []byte
-		if e := rows.Scan(&raw, &r.Status, &r.Detail, &r.CancelRequested, &r.ForceCancel, &r.LastHeartbeat, &r.EndpointGone, &r.recordedAt); e != nil {
+		if e := rows.Scan(&raw, &r.Status, &r.Detail, &r.CancelRequested, &r.ForceCancel, &r.LastHeartbeat, &r.EndpointGone, &r.recordedAt, &r.Sent); e != nil {
 			return nil, e
 		}
 		if e := json.Unmarshal(raw, &r.Job); e != nil {
@@ -289,6 +292,12 @@ func (s *Store) GetDeployJob(ctx context.Context, id string) (*DeployJobRecord, 
 }
 func (s *Store) UpdateDeployJob(ctx context.Context, id, agentID, status, detail string) error {
 	_, e := s.pool.Exec(ctx, `UPDATE deploy_jobs SET status=$3,detail=$4,updated_at=now() WHERE id=$1 AND agent_id=$2 AND ($3<>'accepted' OR status='queued') AND status NOT IN ('succeeded','failed','timed_out','cancelled','interrupted','expired','skipped','unsupported')`, id, agentID, status, storableText(detail))
+	return e
+}
+
+// MarkDeployJobSent records that a queued job was sent without an answer.
+func (s *Store) MarkDeployJobSent(ctx context.Context, id string) error {
+	_, e := s.pool.Exec(ctx, `UPDATE deploy_jobs SET sent_at=now() WHERE id=$1 AND status='queued' AND sent_at IS NULL`, id)
 	return e
 }
 func (s *Store) CancelDeployJob(ctx context.Context, id string, force bool) error {
