@@ -1,0 +1,133 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/proto"
+	"github.com/mustra-dev/mustra/internal/store"
+)
+
+func TestSurveyCutShort(t *testing.T) {
+	s, st := alertsFixture(t)
+	ctx := context.Background()
+	keepSetting(t, st, settingDiscoverAlerts)
+	if err := st.SetSetting(ctx, settingDiscoverAlerts, "", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ClaimNewSurveyDevices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	n := time.Now().UnixNano()
+	net := fmt.Sprintf("10.%d.%d.", byte(n>>8), byte(n>>16))
+	mac := func(i int) string { return fmt.Sprintf("00:11:33:%02x:%02x:%02x", byte(n>>8), byte(n>>16), i) }
+	agent := "agt-" + strings.ReplaceAll(idgen.New(""), "-", "")[:32]
+	survey := store.NetworkSurvey{ID: idgen.New("nsv-"), Name: "cut short", AgentIDs: []string{agent}, Subnets: []string{net + "0/24"}, Protocols: []string{"snmp"}}
+	if err := st.SaveNetworkSurvey(ctx, survey); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = st.DeleteNetworkSurvey(context.Background(), survey.ID)
+		_, _ = st.PruneNetworkSurveyDevices(context.Background(), time.Now().Add(time.Hour))
+	})
+	report := func(rep proto.NetSurveyReport) []integrationEvent {
+		t.Helper()
+		run := store.NetworkSurveyRun{ID: idgen.New("nsr-"), SurveyID: survey.ID, AgentID: agent, Status: "running", Subnets: survey.Subnets, BudgetSeconds: 60}
+		if err := st.CreateNetworkSurveyRun(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+		rep.RunID, rep.Probes, rep.HostsPlanned = run.ID, 254, 254
+		raw, _ := json.Marshal(rep)
+		if err := s.recordNetSurveyReport(ctx, proto.SensorSnapshot{AgentID: agent, Sensor: proto.SensorNetSurvey, Timestamp: time.Now(), Data: raw}); err != nil {
+			t.Fatal(err)
+		}
+		return alertsFrom(s, "Discover")
+	}
+	stored := func(key string) (proto.NetSurveyDevice, store.NetworkSurveyDevice) {
+		t.Helper()
+		devs, err := st.ListNetworkSurveyDevices(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, sd := range devs {
+			if sd.Key == key {
+				var d proto.NetSurveyDevice
+				if err := json.Unmarshal(sd.Device, &d); err != nil {
+					t.Fatal(err)
+				}
+				return d, sd
+			}
+		}
+		t.Fatalf("no device %s", key)
+		return proto.NetSurveyDevice{}, store.NetworkSurveyDevice{}
+	}
+	full := func(i int) proto.NetSurveyDevice {
+		return proto.NetSurveyDevice{IP: fmt.Sprintf("%s%d", net, i), MAC: mac(i), Name: fmt.Sprintf("sw-%d", i), Protocols: []string{"snmp", "ipp"},
+			Serial: "S1", Firmware: "1.2", PrinterState: "idle", Interfaces: []proto.NetSurveyInterface{{Name: "port 1", Status: "up"}}}
+	}
+
+	// The first run got as far as .5.
+	report(proto.NetSurveyReport{Devices: []proto.NetSurveyDevice{full(1)}, TimedOut: true, Reached: net + "5"})
+
+	// The next one finds a device it had not reached, one that layer 2 alone
+	// shows, and one that really is new.
+	profinet := proto.NetSurveyDevice{IP: net + "4", MAC: mac(4), Name: "io-4", Protocols: []string{"profinet"}}
+	got := report(proto.NetSurveyReport{Devices: []proto.NetSurveyDevice{full(1), full(2), full(3), profinet, full(9)}, TimedOut: true, Reached: net + "200"})
+	if len(got) != 2 || !strings.Contains(got[0].Title, "sw-2") || !strings.Contains(got[1].Title, "sw-3") {
+		t.Errorf("want alerts for .2 and .3: %+v", got)
+	}
+	for i, want := range map[int]bool{1: true, 2: false, 4: true, 9: true} {
+		if _, sd := stored(mac(i)); sd.Baseline != want {
+			t.Errorf(".%d: baseline %v, want %v", i, sd.Baseline, want)
+		}
+	}
+
+	// Cut short while reading .1, and after SNMP but before IPP for .2.
+	half := proto.NetSurveyDevice{IP: net + "1", MAC: mac(1), Name: "sw-1", Model: "half", Protocols: []string{"snmp"}}
+	noIPP := full(2)
+	noIPP.PrinterState, noIPP.Protocols, noIPP.Firmware = "", []string{"snmp"}, "1.3"
+	unknown := proto.NetSurveyDevice{IP: net + "50", MAC: mac(50), Name: "sw-50", Protocols: []string{"snmp"}}
+	outside := proto.NetSurveyDevice{IP: "192.0.2.9", MAC: mac(99), Name: "outside", Protocols: []string{"snmp"}}
+	report(proto.NetSurveyReport{Devices: []proto.NetSurveyDevice{noIPP}, Partial: []proto.NetSurveyDevice{half, unknown, outside}, TimedOut: true, Reached: net + "0"})
+	if d, _ := stored(mac(1)); d.Serial != "S1" || d.Firmware != "1.2" || d.PrinterState != "idle" || len(d.Interfaces) != 1 || len(d.Protocols) != 2 {
+		t.Errorf("half an answer changed the device: %+v", d)
+	}
+	if d, _ := stored(mac(2)); d.Firmware != "1.3" || d.PrinterState != "idle" || len(d.Protocols) != 2 {
+		t.Errorf("a device whose second protocol was not asked: %+v", d)
+	}
+	if d, _ := stored(mac(50)); d.Name != "sw-50" {
+		t.Errorf("a device seen for the first time: %+v", d)
+	}
+	if devs, _ := st.ListNetworkSurveyDevices(ctx); len(devs) > 0 {
+		for _, sd := range devs {
+			if sd.MAC == mac(99) {
+				t.Error("half an answer from outside the subnets was kept")
+			}
+		}
+	}
+
+	// A complete run does say what is gone.
+	gone := full(1)
+	gone.Serial, gone.Interfaces = "", nil
+	report(proto.NetSurveyReport{Devices: []proto.NetSurveyDevice{gone}})
+	if d, _ := stored(mac(1)); d.Serial != "" || len(d.Interfaces) != 0 {
+		t.Errorf("a complete run: %+v", d)
+	}
+}
+
+func TestKeepKnownDetailsNeedsTheSameDevice(t *testing.T) {
+	stored := []store.NetworkSurveyDevice{{Key: "ip:10.0.0.1", IP: "10.0.0.1", Device: json.RawMessage(`{"ip":"10.0.0.1","name":"old","serial":"S"}`)}}
+	devs := []proto.NetSurveyDevice{{IP: "10.0.0.1", Name: "other"}}
+	if keepKnownDetails(devs, nil, stored); devs[0].Serial != "" {
+		t.Errorf("another device at the address took its serial: %+v", devs[0])
+	}
+	devs = []proto.NetSurveyDevice{{IP: "10.0.0.1", Name: "old"}}
+	if keepKnownDetails(devs, nil, stored); devs[0].Serial != "S" {
+		t.Errorf("the same device lost its serial: %+v", devs[0])
+	}
+}

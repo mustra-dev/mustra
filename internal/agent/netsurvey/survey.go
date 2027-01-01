@@ -103,23 +103,25 @@ func Run(ctx context.Context, job proto.NetSurveyJob, env Env) (rep proto.NetSur
 		}
 	}
 
-	hosts := make(chan netip.Addr)
+	hosts := make(chan int)
+	asked := make([]bool, len(plan.Hosts))
 	var wg sync.WaitGroup
 	for i := 0; i < job.Concurrency; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for addr := range hosts {
-				probeHost(rctx, lim, job, enabled, bac, addr, timeout, res)
+			for i := range hosts {
+				probeHost(rctx, lim, job, enabled, bac, plan.Hosts[i], timeout, res)
+				asked[i] = rctx.Err() == nil
 			}
 		}()
 	}
 feed:
-	for _, h := range plan.Hosts {
+	for i := range plan.Hosts {
 		select {
 		case <-rctx.Done():
 			break feed
-		case hosts <- h:
+		case hosts <- i:
 		}
 	}
 	close(hosts)
@@ -171,16 +173,21 @@ feed:
 	case rctx.Err() != nil:
 		rep.TimedOut = true
 	}
+	if rep.Cancelled || rep.TimedOut {
+		rep.Reached = reachedAddr(plan.Hosts, asked)
+	}
 	rep.Probes = lim.Sent()
 	rep.Errors = res.notes()
-	rep.Devices = res.devices()
+	rep.Devices, rep.Partial = res.devices(), res.partial
 	if env.Neighbors != nil {
 		nctx, ncancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		arp := env.Neighbors(nctx)
 		ncancel()
-		for i := range rep.Devices {
-			if rep.Devices[i].MAC == "" {
-				rep.Devices[i].MAC = arp[rep.Devices[i].IP]
+		for _, devs := range [][]proto.NetSurveyDevice{rep.Devices, rep.Partial} {
+			for i := range devs {
+				if devs[i].MAC == "" {
+					devs[i].MAC = arp[devs[i].IP]
+				}
 			}
 		}
 	}
@@ -189,6 +196,19 @@ feed:
 		rep.Truncated = true
 	}
 	return rep
+}
+
+// reachedAddr is the last host before the first one that was not asked
+// everything. Hosts are in address order.
+func reachedAddr(hosts []netip.Addr, asked []bool) string {
+	reached := netip.IPv4Unspecified()
+	for i, h := range hosts {
+		if !asked[i] {
+			break
+		}
+		reached = h
+	}
+	return reached.String()
 }
 
 // probeHost runs every unicast probe the job enables against one host.
@@ -214,6 +234,8 @@ func probeHost(ctx context.Context, lim *Limiter, job proto.NetSurveyJob, enable
 		if err != nil {
 			if ctx.Err() == nil {
 				res.note(p.name, err)
+			} else if d != nil {
+				res.addPartial(*d)
 			}
 			continue
 		}
@@ -233,6 +255,8 @@ type results struct {
 	byIP map[string]*proto.NetSurveyDevice
 	byL2 []proto.NetSurveyDevice // layer 2 answers with no IP
 	errs map[string]*proto.NetSurveyProtocolNote
+	// partial are devices the end of the run cut short.
+	partial []proto.NetSurveyDevice
 }
 
 func newResults(plan *Plan) *results {
@@ -275,6 +299,12 @@ func (r *results) add(d proto.NetSurveyDevice) {
 		return
 	}
 	MergeDevice(cur, d)
+}
+
+func (r *results) addPartial(d proto.NetSurveyDevice) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.partial = append(r.partial, d)
 }
 
 func (r *results) devices() []proto.NetSurveyDevice {
