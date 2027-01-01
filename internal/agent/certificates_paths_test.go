@@ -20,6 +20,8 @@ func TestCertificateSearchOnFreeBSD(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/usr/local/etc/ssl/cert.pem":              true,
 		"/etc/ssl/cert.pem":                        true,
+		"/etc/ssl/ca-bundle.pem":                   true, // SUSE
+		"/etc/ssl/private/ca-bundle.pem":           false,
 		"/usr/local/etc/nginx/cert.pem":            false,
 		"/var/etc/cert.pem":                        false,
 		"/usr/local/etc/ssl/www.pem":               false,

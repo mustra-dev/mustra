@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/mustra-dev/mustra/internal/idgen"
 )
 
 // User is a console account, regardless of how it got here: a local
@@ -69,15 +71,77 @@ RETURNING ` + userColumns
 // OIDC provider is unreachable, since it never depends on anything but
 // Postgres.
 func (s *Store) UpsertLocalAdmin(ctx context.Context, username, passwordHash string) (*User, error) {
-	return upsertLocalAdmin(ctx, s.pool, username, passwordHash)
+	var u *User
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		u, err = upsertLocalAdmin(ctx, tx, username, passwordHash)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
 }
 
-func upsertLocalAdmin(ctx context.Context, db interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, username, passwordHash string) (*User, error) {
-	u, err := scanUser(db.QueryRow(ctx, upsertLocalAdminSQL, "usr-"+username, username, passwordHash))
+func upsertLocalAdmin(ctx context.Context, tx pgx.Tx, username, passwordHash string) (*User, error) {
+	// Not made from the name: an account keeps its ID when it is renamed.
+	id := idgen.New("usr-")
+	u, err := scanUser(tx.QueryRow(ctx, upsertLocalAdminSQL, id, username, passwordHash))
 	if err != nil {
 		return nil, fmt.Errorf("upsert local admin: %w", err)
+	}
+	if u.ID == id {
+		if err := releaseName(ctx, tx, username); err != nil {
+			return nil, fmt.Errorf("upsert local admin: %w", err)
+		}
+	}
+	return u, nil
+}
+
+// RenameLocalAdmin gives the break-glass account another name and password,
+// and what belongs to it follows. The setting with its name is part of the
+// same write, or the next start would make a second account from it. An
+// account that already has the new name, which the caller has checked to be a
+// former break-glass account, takes the old one and is inactive.
+func (s *Store) RenameLocalAdmin(ctx context.Context, from, to, passwordHash, nameKey, by string) (*User, error) {
+	var u *User
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var id string
+		err := tx.QueryRow(ctx, `SELECT id FROM users WHERE username = $1 FOR UPDATE`, from).Scan(&id)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows): // deleted meanwhile, so there is only an account to make
+		case err != nil:
+			return err
+		default:
+			former := ""
+			if err := tx.QueryRow(ctx, `UPDATE users SET username = id || ' ' || gen_random_uuid(), active = false, updated_at = now()
+				WHERE username = $1 RETURNING id`, to).Scan(&former); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE users SET username = $2, display_name = CASE WHEN display_name = $3 THEN $2 ELSE display_name END
+				WHERE id = $1`, id, to, from); err != nil {
+				return nameTaken(err)
+			}
+			if former == "" {
+				if err := releaseName(ctx, tx, to); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(ctx, `UPDATE users SET username = $2 WHERE id = $1`, former, from); err != nil {
+				return err
+			}
+			if err := renameOwner(ctx, tx, from, to); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, setSettingSQL, nameKey, to, by); err != nil {
+			return err
+		}
+		u, err = upsertLocalAdmin(ctx, tx, to, passwordHash)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("rename local admin: %w", err)
 	}
 	return u, nil
 }
@@ -160,8 +224,7 @@ func (s *Store) CreateLocalUser(ctx context.Context, id, username, passwordHash,
 INSERT INTO users (id, username, display_name, password_hash, source, is_admin, active, updated_at)
 VALUES ($1, $2, $3, $4, 'local', false, true, now())
 RETURNING ` + userColumns
-	row := s.pool.QueryRow(ctx, q, id, username, displayName, passwordHash)
-	u, err := scanUser(row)
+	u, err := s.createUser(ctx, username, q, id, username, displayName, passwordHash)
 	if err != nil {
 		return nil, fmt.Errorf("create local user: %w", nameTaken(err))
 	}

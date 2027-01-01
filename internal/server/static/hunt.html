@@ -230,8 +230,9 @@
             <div class="field"><label for="yq-kind">Runs</label><select id="yq-kind">
               <option value="daily">Daily</option><option value="weekly">Weekly</option><option value="once">Once</option></select></div>
             <div class="field" id="yq-weekday-field"><label for="yq-weekday">On</label><select id="yq-weekday"></select></div>
-            <div class="field" id="yq-time-field"><label for="yq-time">At (UTC)</label><input id="yq-time" type="time" value="03:00"></div>
-            <div class="field" id="yq-runat-field"><label for="yq-runat">Date and time (UTC)</label><input id="yq-runat" type="datetime-local"></div>
+            <div class="field" id="yq-time-field"><label for="yq-time">At</label><input id="yq-time" type="time" value="03:00"></div>
+            <div class="field" id="yq-zone-field"><label for="yq-zone">Time zone</label><select id="yq-zone"></select></div>
+            <div class="field" id="yq-runat-field"><label for="yq-runat">Date and time (your time)</label><input id="yq-runat" type="datetime-local"></div>
             <div class="field u-gc-full"><label for="yq-groups">Computer groups (besides the endpoints selected above)</label><select id="yq-groups" multiple size="4"></select></div>
           </div>
           <div class="checks u-mt-4"><label><input type="checkbox" id="yq-all"> Scan every endpoint you manage instead of the ones selected</label>
@@ -1581,6 +1582,7 @@ function syncScheduleKind() {
   const kind = document.getElementById("yq-kind").value;
   document.getElementById("yq-weekday-field").hidden = kind !== "weekly";
   document.getElementById("yq-time-field").hidden = kind === "once";
+  document.getElementById("yq-zone-field").hidden = kind === "once";
   document.getElementById("yq-runat-field").hidden = kind !== "once";
 }
 
@@ -1621,8 +1623,9 @@ function openSchedule(y) {
   $("yq-name").value = y ? y.name : "";
   $("yq-kind").value = y ? y.kind : "daily";
   $("yq-time").value = (y && y.time_of_day) || "03:00";
+  fillZones($("yq-zone"), y && y.kind !== "once" ? y.timezone : localZone);
   $("yq-weekday").value = String((y && y.weekday) || 0);
-  $("yq-runat").value = y && y.run_at ? new Date(y.run_at).toISOString().slice(0, 16) : "";
+  $("yq-runat").value = y && y.run_at ? localDateTimeValue(y.run_at) : "";
   $("yq-all").checked = !!(y && y.all_endpoints);
   $("yq-enabled").checked = y ? y.enabled : true;
   syncScheduleKind();
@@ -1637,7 +1640,8 @@ async function saveSchedule() {
     rule_ids: picked("ys-rules"), exclude: commaList($("ys-exclude").value), time_budget_seconds: Number($("ys-budget").value) || 300,
     max_file_bytes: old ? old.max_file_bytes : 0, all_endpoints: all, agent_ids: all ? [] : picked("ys-agents"), group_ids: all ? [] : picked("yq-groups"),
     kind, time_of_day: kind === "once" ? "" : $("yq-time").value, weekday: kind === "weekly" ? Number($("yq-weekday").value) : null,
-    run_at: kind === "once" && runAt ? new Date(runAt + "Z").toISOString() : null, enabled: $("yq-enabled").checked };
+    timezone: kind === "once" ? "" : $("yq-zone").value,
+    run_at: kind === "once" && runAt ? new Date(runAt).toISOString() : null, enabled: $("yq-enabled").checked };
   st.textContent = "saving…";
   if (!await putSchedule(yqEditing, body, msg => { st.innerHTML = `<span class="u-c-off">${escapeHtml(msg)}</span>`; })) return;
   closeSchedule();
@@ -1656,7 +1660,7 @@ async function putSchedule(id, body, fail) {
 
 function scheduleWhen(y) {
   if (y.kind === "once") return "once";
-  return (y.kind === "weekly" ? `${YQ_DAYS[y.weekday || 0]}s` : "daily") + ` at ${y.time_of_day} UTC`;
+  return (y.kind === "weekly" ? `${YQ_DAYS[y.weekday || 0]}s` : "daily") + ` at ${y.time_of_day} ${zoneName(y.timezone)}`;
 }
 
 function scheduleTargets(y) {

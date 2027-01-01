@@ -24,10 +24,29 @@ func (s *Store) CreateSCIMUser(ctx context.Context, id, externalID, username, em
 INSERT INTO users (id, username, email, display_name, source, external_id, active, updated_at)
 VALUES ($1, $2, $3, $4, 'scim', NULLIF($5, ''), $6, now())
 RETURNING ` + userColumns
-	row := s.pool.QueryRow(ctx, q, id, username, email, displayName, externalID, active)
-	u, err := scanUser(row)
+	u, err := s.createUser(ctx, username, q, id, username, email, displayName, externalID, active)
 	if err != nil {
 		return nil, fmt.Errorf("create scim user: %w", nameTaken(err))
+	}
+	return u, nil
+}
+
+// createUser runs the insert of a new account, and leaves what an earlier one
+// with the same name had with that one.
+func (s *Store) createUser(ctx context.Context, username, insert string, args ...any) (*User, error) {
+	if ReservedUsername(username) {
+		return nil, ErrNameReserved
+	}
+	var u *User
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		if u, err = scanUser(tx.QueryRow(ctx, insert, args...)); err != nil {
+			return err
+		}
+		return releaseName(ctx, tx, username)
+	})
+	if err != nil {
+		return nil, err
 	}
 	return u, nil
 }
@@ -98,13 +117,13 @@ func (s *Store) saveSCIMUser(ctx context.Context, update, id string, args ...any
 		if u.Username == before {
 			return nil
 		}
-		for _, o := range ownedByName {
-			if _, err := tx.Exec(ctx, `UPDATE `+o.table+` SET `+o.column+` = $2 WHERE `+o.column+` = $1`, before, u.Username); err != nil {
-				return fmt.Errorf("rename the owner in %s: %w", o.table, err)
-			}
+		if ReservedUsername(u.Username) {
+			return ErrNameReserved
 		}
-		_, err = tx.Exec(ctx, `UPDATE playbook_finding_runs SET authors = array_replace(authors, $1, $2) WHERE $1 = ANY(authors)`, before, u.Username)
-		return err
+		if err := releaseName(ctx, tx, u.Username); err != nil {
+			return err
+		}
+		return renameOwner(ctx, tx, before, u.Username)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -137,6 +156,40 @@ var ownedByName = []struct{ table, column string }{
 	{"scheduled_actions", "created_by"},
 	{"triage_items", "assignee"},
 	{"yara_schedules", "created_by"},
+}
+
+// renameOwner gives what belongs to one username to another.
+func renameOwner(ctx context.Context, tx pgx.Tx, from, to string) error {
+	_, err := moveOwner(ctx, tx, from, to)
+	return err
+}
+
+// builtinOwner is who the dashboards that come with the server belong to.
+const builtinOwner = "mustra"
+
+// moveOwner is renameOwner, and says how many records it changed by table.
+func moveOwner(ctx context.Context, tx pgx.Tx, from, to string) (map[string]int64, error) {
+	moved := map[string]int64{}
+	for _, o := range ownedByName {
+		if from == builtinOwner && o.table == "dashboards" {
+			continue
+		}
+		tag, err := tx.Exec(ctx, `UPDATE `+o.table+` SET `+o.column+` = $2 WHERE `+o.column+` = $1`, from, to)
+		if err != nil {
+			return nil, fmt.Errorf("rename the owner in %s: %w", o.table, err)
+		}
+		if tag.RowsAffected() > 0 {
+			moved[o.table] += tag.RowsAffected()
+		}
+	}
+	tag, err := tx.Exec(ctx, `UPDATE playbook_finding_runs SET authors = array_replace(authors, $1, $2) WHERE $1 = ANY(authors)`, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("rename the owner in playbook_finding_runs: %w", err)
+	}
+	if tag.RowsAffected() > 0 {
+		moved["playbook_finding_runs"] = tag.RowsAffected()
+	}
+	return moved, nil
 }
 
 // SetUserActive enables or disables an account of any kind.

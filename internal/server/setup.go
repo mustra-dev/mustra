@@ -32,6 +32,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/mustra-dev/mustra/internal/server/auth"
+	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // The setup token.
@@ -189,6 +190,10 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.ContainsAny(req.Username, " \t\r\n") {
 		writeSetupError(w, http.StatusBadRequest, "a username cannot contain spaces")
+		return
+	}
+	if store.ReservedUsername(req.Username) {
+		writeSetupError(w, http.StatusBadRequest, store.ErrNameReserved.Error())
 		return
 	}
 	if utf8.RuneCountInString(req.Password) < minSetupPasswordLength {

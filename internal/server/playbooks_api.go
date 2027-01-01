@@ -217,6 +217,11 @@ func (s *Server) handleSavePlaybook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var next *time.Time
+	if req.ScheduleKind == maintenance.Once {
+		// NextRun takes it, and leaves the time to a run_at this has none of.
+		http.Error(w, "schedule_kind must be daily or weekly, or empty to run it only by hand", http.StatusBadRequest)
+		return
+	}
 	if req.ScheduleKind != "" && req.ScheduleKind != "none" {
 		next, err = maintenance.NextRun(req.ScheduleKind, req.TimeOfDay, req.Weekday, zone, time.Now().UTC())
 		if err != nil {

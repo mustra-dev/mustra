@@ -88,7 +88,8 @@
             <option value="daily">Daily</option>
             <option value="weekly">Weekly</option>
           </select></div>
-          <div class="field" id="f-time-field"><label for="f-time">At (UTC, HH:MM)</label><input id="f-time" placeholder="07:00"></div>
+          <div class="field" id="f-time-field"><label for="f-time">At (HH:MM)</label><input id="f-time" placeholder="07:00"></div>
+          <div class="field" id="f-zone-field"><label for="f-zone">Time zone</label><select id="f-zone"></select></div>
           <div class="field" id="f-weekday-field"><label for="f-weekday">Weekday</label><select id="f-weekday">
             <option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option>
             <option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option>
@@ -290,10 +291,11 @@ async function load() {
 }
 
 function scheduleLabel(p) {
-  if (!p.schedule_kind) return "by hand";
+  // "once" was accepted before server 1.56.0 and never ran.
+  if (!p.schedule_kind || p.schedule_kind === "once") return "by hand";
   const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-  if (p.schedule_kind === "weekly") return `${days[p.weekday || 0]} ${p.time_of_day} UTC`;
-  return `daily ${p.time_of_day} UTC`;
+  if (p.schedule_kind === "weekly") return `${days[p.weekday || 0]} ${p.time_of_day} ${zoneName(p.timezone)}`;
+  return `daily ${p.time_of_day} ${zoneName(p.timezone)}`;
 }
 
 function destLabel(r) {
@@ -396,6 +398,7 @@ function wireEditor() {
     if (me && me.email && !have.includes(me.email)) t.value = have.concat(me.email).join(", ");
     t.focus();
   });
+  fillZones(document.getElementById("f-zone"), localZone);
   syncSchedule();
   document.getElementById("f-cancel").addEventListener("click", resetEditor);
   document.getElementById("view-back").addEventListener("click", closeView);
@@ -436,6 +439,7 @@ function syncDestHint() {
 function syncSchedule() {
   const k = document.getElementById("f-schedule").value;
   document.getElementById("f-time-field").hidden = !k;
+  document.getElementById("f-zone-field").hidden = !k;
   document.getElementById("f-weekday-field").hidden = k !== "weekly";
 }
 
@@ -521,6 +525,7 @@ async function editReport(id) {
   document.getElementById("f-description").value = rep.description || "";
   document.getElementById("f-schedule").value = rep.schedule_kind || "";
   document.getElementById("f-time").value = rep.time_of_day || "";
+  fillZones(document.getElementById("f-zone"), rep.schedule_kind ? rep.timezone : localZone);
   document.getElementById("f-weekday").value = String(rep.weekday == null ? 0 : rep.weekday);
   document.getElementById("f-destination").value = rep.destination || "";
   document.getElementById("f-target").value = rep.target || "";
@@ -544,6 +549,7 @@ function resetEditor() {
   document.getElementById("rp-editor-title").textContent = "New report";
   ["f-name", "f-description", "f-time", "f-target", "f-email-subject", "f-email-text", "f-email-html"].forEach(id => { document.getElementById(id).value = ""; });
   document.getElementById("f-schedule").value = "";
+  fillZones(document.getElementById("f-zone"), localZone);
   document.getElementById("f-destination").value = "";
   document.getElementById("f-style").value = "";
   document.getElementById("f-enabled").checked = true;
@@ -564,6 +570,7 @@ async function saveReport(sendNow) {
     enabled: document.getElementById("f-enabled").checked,
     schedule_kind: kind,
     time_of_day: kind ? document.getElementById("f-time").value : "",
+    timezone: kind ? document.getElementById("f-zone").value : "",
     weekday: kind === "weekly" ? Number(document.getElementById("f-weekday").value) : null,
     destination: document.getElementById("f-destination").value,
     target: document.getElementById("f-target").value,

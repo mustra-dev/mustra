@@ -3204,6 +3204,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "reportRequest is a whole report. Of one that exists, everything but the name and the sections may be left out and then stays as it is.",
 		Fields: map[string]string{
 			"EmailTemplate": "EmailTemplate overrides the email this report goes out as.",
+			"Timezone":      "Timezone is the IANA name of the zone time_of_day and weekday are in, such as Europe/Berlin. A request with a time_of_day and no timezone means UTC.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.reportRunResponse": {
@@ -3849,12 +3850,14 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.settingsView": {
 		Doc: "settingsView is what the admin Settings tab reads and edits. Secrets (the SCIM, update and Fleet tokens) are never returned, only whether each is set; the backdoor and uninstall passwords are stored only as hashes, so there is nothing to show back. An update that leaves a secret out keeps it; what an empty one does depends on the field (see updateSettingsRequest): an empty uninstall password, for one, removes the requirement.",
 		Fields: map[string]string{
+			"AuditRetentionDays":        "Days finished runs, questions, MDM commands and survey runs are kept, and days audit entries are. 0 keeps them for ever.",
 			"CookieSecure":              "Read-only, env-configured — shown for visibility only.",
 			"CredentialVaultConfigured": "Read-only, env-configured — shown for visibility only.",
 			"FleetMacOSMajor":           "The MDM that installs macOS itself on Apple Silicon (fleetmdm.go). The token is never returned, only whether one is set.",
 			"FleetTokenSet":             "The MDM that installs macOS itself on Apple Silicon (fleetmdm.go). The token is never returned, only whether one is set.",
 			"FleetURL":                  "The MDM that installs macOS itself on Apple Silicon (fleetmdm.go). The token is never returned, only whether one is set.",
 			"HTTPAddr":                  "Read-only, env-configured — shown for visibility only.",
+			"HistoryRetentionDays":      "Days finished runs, questions, MDM commands and survey runs are kept, and days audit entries are. 0 keeps them for ever.",
 			"ImportAllowedHosts":        "ImportAllowedHosts, one per line; see netguard.go.",
 			"LocalMFARequired":          "LocalMFARequired: every local account must use two-step sign-in.",
 			"LogoURL":                   "Console branding — the uploaded logo itself is fetched as an image from /branding/logo rather than shipped through this JSON.",
@@ -4280,13 +4283,15 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.updateSettingsRequest": {
 		Doc: "updateSettingsRequest uses pointer fields so an omitted JSON key means \"leave unchanged\" — the admin form only sends the fields the user actually edited, and secret fields (password, client secret, SCIM token) stay untouched unless explicitly resent.",
 		Fields: map[string]string{
-			"BackdoorPassword":    "nil = unchanged",
-			"ImportAllowedHosts":  "ImportAllowedHosts: hosts \"import from URL\" may reach although they are internal, and the only hosts a stored credential is sent to.",
-			"LocalMFARequired":    "LocalMFARequired makes every local account use two-step sign-in; one without it sets it up at its next sign-in.",
-			"MacMDMEnrollURL":     "MacMDMEnrollURL: nil leaves it alone, \"\" turns the offer off.",
-			"MailPassword":        "MailPassword: nil leaves it alone, \"\" removes it.",
-			"UninstallPassword":   "UninstallPassword: nil leaves it alone, \"\" removes the requirement, anything else replaces it.",
-			"WebhookAllowedHosts": "WebhookAllowedHosts: hosts a Connect, report or Jump Gate webhook may reach although they are internal (and the only ones allowed http).",
+			"AuditRetentionDays":   "Days to keep finished runs and audit entries: 0 for ever, or 90 to 3650. Only an administrator can change how long the audit log is kept.",
+			"BackdoorPassword":     "nil = unchanged",
+			"HistoryRetentionDays": "Days to keep finished runs and audit entries: 0 for ever, or 90 to 3650. Only an administrator can change how long the audit log is kept.",
+			"ImportAllowedHosts":   "ImportAllowedHosts: hosts \"import from URL\" may reach although they are internal, and the only hosts a stored credential is sent to.",
+			"LocalMFARequired":     "LocalMFARequired makes every local account use two-step sign-in; one without it sets it up at its next sign-in.",
+			"MacMDMEnrollURL":      "MacMDMEnrollURL: nil leaves it alone, \"\" turns the offer off.",
+			"MailPassword":         "MailPassword: nil leaves it alone, \"\" removes it.",
+			"UninstallPassword":    "UninstallPassword: nil leaves it alone, \"\" removes the requirement, anything else replaces it.",
+			"WebhookAllowedHosts":  "WebhookAllowedHosts: hosts a Connect, report or Jump Gate webhook may reach although they are internal (and the only ones allowed http).",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.updateTriageRequest": {
@@ -5113,6 +5118,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/store.Report": {
 		Fields: map[string]string{
 			"EmailTemplate": "EmailTemplate overrides the email this report goes out as. Blank fields use Administration → Email's.",
+			"Timezone":      "Timezone is the zone TimeOfDay and Weekday are in.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/store.ReportRun": {
@@ -5459,7 +5465,8 @@ var typeDocs = map[string]typeDoc{
 			"Paths":             "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
 			"RuleIDs":           "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
 			"TimeBudgetSeconds": "Paths, RuleIDs, Exclude, MaxFileBytes and TimeBudgetSeconds are what POST /api/hunt/rules/scan takes. A rule that is disabled or deleted later is left out of the scans; with no rule named, each scan uses every rule enabled at the time.",
-			"TimeOfDay":         "HH:MM, UTC",
+			"TimeOfDay":         "HH:MM in timezone",
+			"Timezone":          "Timezone is the IANA name of the zone time_of_day and weekday are in, such as Europe/Berlin. A request with a time_of_day and no timezone means UTC.",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/version.Info": {

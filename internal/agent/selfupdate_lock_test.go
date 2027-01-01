@@ -183,3 +183,43 @@ func TestAnUpdateThatCannotBeStagedIsWithdrawn(t *testing.T) {
 		t.Error("the downloaded build was left behind")
 	}
 }
+
+// An updater that died while the clock was ahead left files dated in the
+// future, and every update was refused until that time came. They block for
+// as long as any other now, and no shorter: their updater may be running.
+func TestUpdateFilesFromTheFutureExpire(t *testing.T) {
+	for _, name := range []string{updateLockFile, updateStateFile} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, name)
+		future := time.Now().Add(30 * 24 * time.Hour)
+		raw, _ := json.Marshal(updateState{Version: "1.46.0", Started: future})
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, future, future); err != nil {
+			t.Fatal(err)
+		}
+		if _, busy := updateInProgress(dir); !busy {
+			t.Errorf("%s: a running updater whose clock was set back is raced", name)
+		}
+		if name == updateLockFile {
+			if _, ok := acquireUpdateLock(dir); ok {
+				t.Error("its lock was taken over at once")
+			}
+		}
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if time.Until(fi.ModTime()) > time.Minute {
+			t.Fatalf("%s is still dated %s", name, fi.ModTime())
+		}
+		old := fi.ModTime().Add(-updateStale - time.Minute)
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+		if _, busy := updateInProgress(dir); busy {
+			t.Errorf("%s: still busy after %s", name, updateStale)
+		}
+	}
+}

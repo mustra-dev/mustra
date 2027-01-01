@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/server/auth"
@@ -493,6 +494,10 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
+		if req.ExpiresAt != nil && !time.Now().Before(*req.ExpiresAt) {
+			http.Error(w, "that request has expired; it has to be asked for again", http.StatusConflict)
+			return
+		}
 		http.Error(w, "somebody decided that one first", http.StatusConflict)
 		return
 	}

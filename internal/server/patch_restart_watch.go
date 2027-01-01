@@ -49,14 +49,13 @@ func judgeRestartWatch(w store.PatchRestartWatch, now time.Time, silence time.Du
 	var v restartVerdict
 	quiet := w.LastHeartbeat == nil || now.Sub(*w.LastHeartbeat) > silence
 	booted := w.BootedAt
-	rebooted := w.BootTime != nil && w.BootTime.After(w.CreatedAt) &&
-		w.LastHeartbeat != nil && !w.LastHeartbeat.Before(*w.BootTime)
+	boot := watchedRestart(w, now, quiet)
+	rebooted := boot != nil
 	// Back, but only after the deadline: the server was not looking when
 	// it passed (restarting itself, say). Late is still late.
-	late := rebooted && w.BootTime.After(w.CheckinDeadline)
+	late := rebooted && boot.Equal(*w.BootTime) && boot.After(w.CheckinDeadline)
 	if booted == nil && rebooted && !late {
-		b := *w.BootTime
-		booted = &b
+		booted = boot
 		v.State, v.BootedAt = "stabilizing", booted
 	}
 	if booted == nil {
@@ -104,6 +103,33 @@ func judgeRestartWatch(w store.PatchRestartWatch, now time.Time, silence time.Du
 			patchStabilityWindow, kernelSummary(w, true)))
 	}
 	return v
+}
+
+// bootDrift is how far a boot time may move without a restart: the endpoint
+// works it out from its clock, which is corrected now and then.
+const bootDrift = 2 * time.Minute
+
+// watchedRestart is when the endpoint came back on a new boot, or nil while it
+// has not. The boot times are by the endpoint's clock. One that cannot be
+// right by the server's is only good for telling two boots apart, and the
+// restart then counts from now, seconds after it was first heard of.
+func watchedRestart(w store.PatchRestartWatch, now time.Time, quiet bool) *time.Time {
+	if w.BootTime == nil || w.LastHeartbeat == nil {
+		return nil
+	}
+	if w.BootBefore != nil && w.BootTime.Sub(*w.BootBefore).Abs() < bootDrift {
+		return nil
+	}
+	if boot := *w.BootTime; boot.After(w.CreatedAt) && (w.BootBefore == nil || !boot.After(now)) {
+		if w.LastHeartbeat.Before(boot) {
+			return nil
+		}
+		return &boot
+	}
+	if w.BootBefore == nil || quiet {
+		return nil
+	}
+	return &now
 }
 
 // kernelSummary names the kernels involved, which is usually the first
@@ -314,8 +340,8 @@ func (s *Server) consumeWatchedVerification(ctx context.Context, res proto.Agent
 	if w.BootedAt == nil {
 		// The report is itself proof the endpoint is back.
 		boot := time.Now()
-		if w.BootTime != nil && w.BootTime.After(w.CreatedAt) {
-			boot = *w.BootTime
+		if at := watchedRestart(w, boot, false); at != nil {
+			boot = *at
 		}
 		if err := s.store.MarkPatchRestartBooted(ctx, res.ActionID, boot); err != nil {
 			return err

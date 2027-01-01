@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/maintenance"
 	"github.com/mustra-dev/mustra/internal/store"
 )
 
@@ -125,6 +126,29 @@ func (s *Server) sharedSourceRows(ctx context.Context, sec reportSection) ([]map
 	}
 }
 
+// questionRowsInGroups is sectionRows for a saved question asked of the
+// endpoints in some group of every list. It is answered anew and not
+// filtered, as its rows are answers and need not name an endpoint.
+func (s *Server) questionRowsInGroups(ctx context.Context, sec reportSection, lists [][]string) ([]map[string]any, error) {
+	within := make([]map[string]bool, 0, len(lists))
+	key := sec.SavedQuestionID
+	for _, ids := range lists {
+		members, err := s.agentsInGroups(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		within = append(within, members)
+		key += "\n" + strings.Join(ids, ",")
+	}
+	rows, err := exportRowsMemo(ctx, sec.Source, key, func() ([]map[string]any, error) {
+		return s.questionRows(ctx, sec.SavedQuestionID, within)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return filterRows(rows, sec.FilterColumn, sec.FilterValue), nil
+}
+
 // exportMemo lets the panels of one dashboard (or the sections of one
 // report) that read the same source share one read of it. The built-in
 // Fleet overview is six panels over "endpoints" and Security posture three
@@ -175,7 +199,7 @@ func filterRows(rows []map[string]any, column, value string) []map[string]any {
 		return rows
 	}
 	negate := strings.HasPrefix(value, "!")
-	needle := strings.ToLower(strings.TrimPrefix(value, "!"))
+	needle := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(value, "!")))
 	out := make([]map[string]any, 0, len(rows))
 	for _, r := range rows {
 		hit := strings.Contains(strings.ToLower(stringify(r[column])), needle)
@@ -186,24 +210,34 @@ func filterRows(rows []map[string]any, column, value string) []map[string]any {
 	return out
 }
 
+// rowWeight is how many a row counts for: a query for one value answers with
+// a row for each value and the number of endpoints that gave it.
+func rowWeight(row map[string]any) int {
+	if n, ok := row["count"].(int); ok && n > 1 {
+		return n
+	}
+	return 1
+}
+
 // aggregate counts rows by one column, biggest first. A blank value is
 // reported as "(not set)" rather than silently folded into another bucket
 // or dropped — "how many endpoints have no site" is a real question and
 // usually an unwelcome answer.
 func aggregate(rows []map[string]any, column string) []aggregateRow {
-	counts := map[string]int{}
+	counts, total := map[string]int{}, 0
 	for _, r := range rows {
 		label := strings.TrimSpace(stringify(r[column]))
 		if label == "" {
 			label = "(not set)"
 		}
-		counts[label]++
+		counts[label] += rowWeight(r)
+		total += rowWeight(r)
 	}
 	out := make([]aggregateRow, 0, len(counts))
 	for label, n := range counts {
 		share := 0.0
-		if len(rows) > 0 {
-			share = float64(n) * 100 / float64(len(rows))
+		if total > 0 {
+			share = float64(n) * 100 / float64(total)
 		}
 		out = append(out, aggregateRow{Label: label, Count: n, Share: share})
 	}
@@ -259,7 +293,7 @@ func (s *Server) renderSection(ctx context.Context, sec reportSection) renderedS
 	if sec.FilterColumn != "" && sec.FilterValue != "" {
 		meta += fmt.Sprintf(", where %s %s %q", sec.FilterColumn,
 			map[bool]string{true: "does not contain", false: "contains"}[strings.HasPrefix(sec.FilterValue, "!")],
-			strings.TrimPrefix(sec.FilterValue, "!"))
+			strings.TrimSpace(strings.TrimPrefix(sec.FilterValue, "!")))
 	}
 	fmt.Fprintf(&body, `<p class="rpt-meta">%s</p>`, esc(meta))
 
@@ -362,7 +396,13 @@ type renderedReport struct {
 
 func (s *Server) renderReport(ctx context.Context, rep store.Report, sections []reportSection) renderedReport {
 	ctx = withExportMemo(ctx)
-	generated := time.Now().UTC().Truncate(time.Microsecond)
+	// In the schedule's zone: shortly after midnight there it can still be
+	// the day before in UTC.
+	zone, err := time.LoadLocation(rep.Timezone)
+	if err != nil {
+		zone = time.UTC
+	}
+	generated := time.Now().In(zone).Truncate(time.Microsecond)
 	var body strings.Builder
 	fmt.Fprintf(&body, `<div class="rpt"><header class="rpt-head"><h1>%s</h1>`, esc(rep.Name))
 	if strings.TrimSpace(rep.Description) != "" {
@@ -483,7 +523,7 @@ func (s *Server) runReport(ctx context.Context, rep store.Report, who string, pr
 	rendered := s.renderReport(ctx, rep, sections)
 
 	run := store.ReportRun{
-		ID: idgen.New("rpt-"), ReportID: rep.ID, Name: rep.Name, GeneratedAt: rendered.Generated, GeneratedBy: who,
+		ID: idgen.New("rpt-"), ReportID: rep.ID, Name: rep.Name, GeneratedAt: rendered.Generated.UTC(), GeneratedBy: who,
 		SectionCount: rendered.Sections, RowCount: rendered.Rows,
 		HTML: rendered.HTML, Summary: rendered.Summary, Preview: preview,
 	}
@@ -565,7 +605,7 @@ func (s *Server) runDueReports(ctx context.Context) {
 	for _, rep := range due {
 		// The next slot is booked before the work, so a report that fails
 		// does not stay due and run again every minute.
-		next, err := computeNextRun(rep.ScheduleKind, rep.TimeOfDay, rep.Weekday, time.Now().UTC())
+		next, err := maintenance.NextRun(rep.ScheduleKind, rep.TimeOfDay, rep.Weekday, rep.Timezone, time.Now().UTC())
 		if err != nil {
 			s.logger.Warn("reports: bad schedule", "report", rep.Name, "error", err)
 			next = nil

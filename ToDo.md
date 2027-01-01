@@ -46,7 +46,6 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Check the Self Service category column on a real Windows and macOS desktop (`endpoint-ui-testing`): it was tested in the console's preview frame only, at desktop and narrow widths, in both themes.
 - [ ] Decide whether catalog package names should be unique. Nothing prevents two packages with the same name, which is how four entries called ShareX happened; the causes of that are fixed, but the shape is still possible. Uniqueness is not obviously right — the same application from two vendors is a real case — so this is a decision, not a fix.
-- [ ] Give scheduled reports and YARA scans a time zone too. They are in UTC, as patch, software and playbook schedules were before 1.55.0: `maintenance.NextRun` takes the zone.
 - [ ] Run a published package whose installer leaves a program running on a real Windows desktop: since agent 1.37.0 it should stay open. Only Linux was run.
 
 ## Sensor examples
@@ -94,6 +93,9 @@ Open work, kept here so it can be picked up. Add to it when deferring something,
 
 - [ ] Check on a real domain-joined Windows endpoint that AppLocker rules from Group Policy are reported, that the Enforce firewall check follows a policy that overrides it, and that IPv6 neighbours are read; all three were only tested for what they ask Windows. Decide what an Enforce policy should do when Group Policy overrides it: today it keeps failing.
 - [ ] Look at package script output and the directory sensor on a real Windows in a language other than English, and at group names on a Mac bound to Active Directory; they are tested against documented output only.
+- [ ] List applications installed for one user only. The agent reads the machine's uninstall keys; a per-user installer writes to that person's own registry hive. Only the hives of people signed in are loaded, and loading another (`NTUSER.DAT`) can get in the way of a sign-in, so what was seen needs to be kept per account (by SID, dropped with its profile) or the applications would come and go with their owner. They also need a scope in the inventory: software detection and updates must not take one for an installation of the whole machine.
+- [ ] Several people signed in at once (a Remote Desktop session host). Without somebody at the console the agent works in the one Remote Desktop session there is; with two people it starts no tray, and a step that runs as the signed-in user has to name one. A tray, messages and Self Service for each of them need the local page to know who asks, and an answer per person on the server.
+- [ ] Try the tray, Self Service, a notification and a "run as the signed-in user" step over Remote Desktop on a real Windows, with nobody at the console. The choice of the session is tested, the Windows calls were only compiled.
 - [x] Sign the Windows agent. The release pipeline signs the agent and tray with Authenticode once a certificate is configured (docs/SIGNING.md).
 - [ ] Obtain a publicly trusted code-signing certificate (in an HSM-backed service with a PKCS#11 library, or as a `.pfx`), add it to the `release` environment, and set `MUSTRA_SIGN_REQUIRED=1` (docs/SIGNING.md).
 - [ ] Support Microsoft Trusted Signing in `tools/signing/sign.sh` (through `jsign`'s `TRUSTEDSIGNING` store); osslsigncode cannot use it.

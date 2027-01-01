@@ -8,6 +8,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -26,8 +27,11 @@ const (
 	// "off" silences new-device alerts.
 	settingDiscoverAlerts = "discover.alert_new"
 
-	discoverEvery        = 5 * time.Minute
-	discoverNameRefresh  = 24 * time.Hour
+	discoverEvery       = 5 * time.Minute
+	discoverNameRefresh = 24 * time.Hour
+	// discoverNameRetry is when a lookup is repeated that no DNS server
+	// answered.
+	discoverNameRetry    = time.Hour
 	discoverNamesPerPass = 60
 	// discoverNewFor is how long a device counts as new.
 	discoverNewFor = 24 * time.Hour
@@ -202,7 +206,11 @@ func (s *Server) lookupDeviceNames(ctx context.Context) {
 		if n++; n > discoverNamesPerPass {
 			break
 		}
-		name := reverseName(ctx, resolvers, d.IP)
+		name, answered := reverseName(ctx, resolvers, d.IP)
+		if !answered {
+			_ = s.store.RetryNetworkDeviceName(ctx, d.MAC, time.Now().Add(discoverNameRetry-discoverNameRefresh))
+			continue
+		}
 		_ = s.store.SetNetworkDeviceName(ctx, d.MAC, name)
 	}
 }
@@ -230,23 +238,29 @@ func discoverResolvers(list string) []*net.Resolver {
 
 // reverseName returns the first PTR answer that looks like a name. Some
 // routers answer with the MAC in hex for clients that sent no hostname;
-// that is not a name.
-func reverseName(ctx context.Context, resolvers []*net.Resolver, ip string) string {
+// that is not a name. answered is false when there is no name and a server
+// failed to answer: it may be the one that knows it.
+func reverseName(ctx context.Context, resolvers []*net.Resolver, ip string) (name string, answered bool) {
+	answered = true
 	for _, r := range resolvers {
 		lctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		names, err := r.LookupAddr(lctx, ip)
 		cancel()
 		if err != nil {
+			var dnsErr *net.DNSError
+			if !errors.As(err, &dnsErr) || !dnsErr.IsNotFound {
+				answered = false
+			}
 			continue
 		}
 		for _, n := range names {
 			n = strings.TrimSuffix(n, ".")
 			if usefulDeviceName(n) {
-				return n
+				return n, true
 			}
 		}
 	}
-	return ""
+	return "", answered
 }
 
 func usefulDeviceName(n string) bool {

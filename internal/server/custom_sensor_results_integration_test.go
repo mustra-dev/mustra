@@ -83,6 +83,22 @@ func TestCustomSensorResultsAfterAClockThatRanAhead(t *testing.T) {
 	}
 }
 
+// A result counts until it is too old. Dated in the future, it counted for as
+// long as the endpoint's clock was ahead after the sensor had stopped.
+func TestCustomSensorResultFromTheFutureStillGoesStale(t *testing.T) {
+	f := newMCPFixture(t)
+	record := sensorOn(t, f, proto.SensorOutput{})
+	arrived := time.Now().UTC().Truncate(time.Second)
+	if got := record("ahead", arrived.Add(5*time.Hour), arrived).CollectedAt; !got.Equal(arrived) {
+		t.Errorf("collected at %s, after it arrived at %s", got, arrived)
+	}
+	// One that waited in the agent's outbox keeps the time it was collected.
+	collected := arrived.Add(-time.Hour)
+	if got := record("waited", collected, arrived.Add(time.Second)).CollectedAt; !got.Equal(collected) {
+		t.Errorf("collected at %s, want %s", got, collected)
+	}
+}
+
 // An agent that is told "no sensors" stops them, and runs them all at once
 // when they are back. That the server could not look is not that answer.
 func TestCustomSensorsAreNotDroppedWhenTheyCannotBeRead(t *testing.T) {

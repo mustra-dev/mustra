@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
+	"github.com/mustra-dev/mustra/internal/maintenance"
 	"github.com/mustra-dev/mustra/internal/proto"
 	"github.com/mustra-dev/mustra/internal/server/auth"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -68,7 +69,10 @@ func (s *Server) checkYaraSchedule(ctx context.Context, y *store.YaraSchedule) e
 	if y.MaxFileBytes < 0 || y.MaxFileBytes > yaraLimits.MaxFileBytesCap {
 		return bad(fmt.Sprintf("max_file_bytes is at most %d", yaraLimits.MaxFileBytesCap))
 	}
-	next, err := computeNextRun(y.Kind, y.TimeOfDay, y.Weekday, time.Now())
+	if y.Timezone, err = maintenance.Zone(y.Timezone); err != nil {
+		return bad(err.Error())
+	}
+	next, err := maintenance.NextRun(y.Kind, y.TimeOfDay, y.Weekday, y.Timezone, time.Now())
 	if err != nil {
 		return bad(err.Error())
 	}
@@ -138,7 +142,7 @@ func (s *Server) handleSaveYaraSchedule(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.audit(r.Context(), auditEvent{Action: "hunt.yara.schedule_save", Actor: y.CreatedBy, Target: out.Name, Severity: "notice",
-		Detail: map[string]any{"id": out.ID, "kind": out.Kind, "next": out.NextRunAt, "enabled": out.Enabled, "paths": out.Paths,
+		Detail: map[string]any{"id": out.ID, "kind": out.Kind, "timezone": out.Timezone, "next": out.NextRunAt, "enabled": out.Enabled, "paths": out.Paths,
 			"rule_ids": out.RuleIDs, "all_endpoints": out.AllEndpoints, "agent_ids": out.AgentIDs, "group_ids": out.GroupIDs}})
 	writeJSONResponse(w, out)
 }
@@ -236,7 +240,7 @@ func (s *Server) runDueYaraSchedules(ctx context.Context, now time.Time) {
 		}
 		var next *time.Time
 		if y.Kind != "once" {
-			if next, err = computeNextRun(y.Kind, y.TimeOfDay, y.Weekday, now); err != nil {
+			if next, err = maintenance.NextRun(y.Kind, y.TimeOfDay, y.Weekday, y.Timezone, now); err != nil {
 				s.logger.Warn("yara schedule has a bad cadence", "schedule", y.Name, "error", err)
 			}
 		}

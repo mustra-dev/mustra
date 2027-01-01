@@ -9,51 +9,26 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
-	"unsafe"
 )
 
-var wtsDeploy = windows.NewLazySystemDLL("wtsapi32.dll")
-
 func deployUser(wanted string) (string, error) {
-	session := windows.WTSGetActiveConsoleSessionId()
-	if session == 0xffffffff {
-		return "", fmt.Errorf("no active console session")
-	}
-	var token windows.Token
-	r, _, e := wtsDeploy.NewProc("WTSQueryUserToken").Call(uintptr(session), uintptr(unsafe.Pointer(&token)))
-	if r == 0 {
-		return "", e
-	}
-	defer token.Close()
-	u, e := token.GetTokenUser()
+	s, token, e := signedInSession(wanted)
 	if e != nil {
 		return "", e
 	}
-	name, domain, _, e := u.User.Sid.LookupAccount("")
-	if e != nil {
-		return "", e
-	}
-	full := domain + "\\" + name
-	if wanted != "" && !strings.EqualFold(wanted, name) && !strings.EqualFold(wanted, full) {
-		return "", fmt.Errorf("active session belongs to another user")
-	}
-	return full, nil
+	token.Close()
+	return s.full(), nil
 }
 func configureDeployUser(ctx context.Context, cmd *exec.Cmd, wanted, dir string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	name, e := deployUser(wanted)
+	s, token, e := signedInSession(wanted)
 	if e != nil {
 		return e
 	}
-	session := windows.WTSGetActiveConsoleSessionId()
-	var token windows.Token
-	r, _, e := wtsDeploy.NewProc("WTSQueryUserToken").Call(uintptr(session), uintptr(unsafe.Pointer(&token)))
-	if r == 0 {
-		return e
-	}
-	// exec.Cmd uses the token during Start; keep a duplicate alive for this command.
+	name := s.full()
+	// exec.Cmd uses the token during Start; cleanupDeployUser closes it.
 	cmd.SysProcAttr.Token = syscall.Token(token)
 	env, e := token.Environ(false)
 	if e != nil {

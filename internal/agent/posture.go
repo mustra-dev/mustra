@@ -92,7 +92,7 @@ func fileVaultVolume(out string) proto.VolumeEncryption {
 // machine's own settings, which a policy overrides without changing them.
 // AppLocker is read the same way: -Effective is the machine's own policy
 // merged with the ones from Group Policy, -Local leaves those out.
-const postureScript = `
+const postureScript = psUTF8Output + `
 $ErrorActionPreference = 'Stop'
 $out = [ordered]@{ errors = @() }
 try {

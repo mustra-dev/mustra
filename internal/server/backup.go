@@ -66,6 +66,11 @@ const (
 
 	// backupPartialPrefix names an archive that is still being written.
 	backupPartialPrefix = ".partial-"
+
+	// What the copies in the temporary directory are called.
+	dumpPrefix    = "mustra-dump-"
+	restorePrefix = "mustra-restore-"
+	uploadPrefix  = "mustra-upload-"
 )
 
 // BackupManifest describes an archive well enough to refuse a bad one
@@ -330,7 +335,7 @@ func (s *Server) createBackup(ctx context.Context, by, note string, include back
 // first -- streaming it twice would mean dumping twice, and two dumps taken
 // a minute apart are not the same database.
 func (s *Server) writeDatabaseDump(ctx context.Context, tw *tar.Writer) (string, int64, error) {
-	dump, err := os.CreateTemp("", "mustra-dump-*.sql")
+	dump, err := os.CreateTemp("", dumpPrefix+"*.sql")
 	if err != nil {
 		return "", 0, fmt.Errorf("staging the dump: %w", err)
 	}
@@ -612,7 +617,7 @@ func (s *Server) restoreBackup(ctx context.Context, path, by string, external bo
 	}
 	pkgDigest := newTreeDigest()
 
-	dump, err := os.CreateTemp("", "mustra-restore-*.sql")
+	dump, err := os.CreateTemp("", restorePrefix+"*.sql")
 	if err != nil {
 		return nil, err
 	}
@@ -971,6 +976,27 @@ func (s *Server) removePartialBackups(now time.Time) {
 			continue
 		}
 		s.logger.Info("removed an unfinished backup", "file", filepath.Base(path), "bytes", fi.Size())
+	}
+	// What a backup or restore works with besides, and removes itself unless
+	// the server is stopped first: copies of the database, and unpacked files.
+	// A large restore can leave one untouched for hours while it goes on.
+	for _, pattern := range []string{
+		filepath.Join(os.TempDir(), dumpPrefix+"*.sql"), filepath.Join(os.TempDir(), restorePrefix+"*.sql"),
+		filepath.Join(os.TempDir(), uploadPrefix+"*.tar.gz"),
+		filepath.Join(packageFileDir(), restoreStagePrefix+"*"), filepath.Join(evidenceDir(), restoreStagePrefix+"*"),
+	} {
+		found, _ := filepath.Glob(pattern)
+		for _, path := range found {
+			fi, err := os.Lstat(path)
+			if err != nil || now.Sub(fi.ModTime()) < 24*time.Hour {
+				continue
+			}
+			if err := os.RemoveAll(path); err != nil {
+				s.logger.Warn("could not remove what an interrupted backup or restore left", "path", path, "error", err)
+				continue
+			}
+			s.logger.Info("removed what an interrupted backup or restore left", "path", path)
+		}
 	}
 }
 

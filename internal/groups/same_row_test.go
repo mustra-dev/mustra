@@ -27,6 +27,23 @@ func TestExplicitSameRow(t *testing.T) {
 	}
 }
 
+// A question may ask for a library and its version in one record, and
+// ValidateQuestion takes it.
+func TestSameRowOnSoftwareComponents(t *testing.T) {
+	d := Device{Sensors: map[string][]map[string]any{SBOMSensor: {{"name": "log4j-core", "version": "2.17.1"}, {"name": "other", "version": "2.14.0"}}}}
+	rule := Rule{"sbom._row", "same_row", `[{"field":"sbom.name","op":"equals","value":"log4j-core"},{"field":"sbom.version","op":"starts_with","value":"2.17"}]`}
+	if err := rule.ValidateQuestion(); err != nil {
+		t.Fatal(err)
+	}
+	if !Matches(d, []Rule{rule}, true) {
+		t.Fatal("a component with both did not match")
+	}
+	rule.Value = `[{"field":"sbom.name","op":"equals","value":"log4j-core"},{"field":"sbom.version","op":"starts_with","value":"2.14"}]`
+	if Matches(d, []Rule{rule}, true) {
+		t.Fatal("matched across components")
+	}
+}
+
 func TestCustomNullsCannotProveAbsence(t *testing.T) {
 	d := Device{Sensors: map[string][]map[string]any{"custom_csn-test": {{"name": nil}, {"name": "a"}}}}
 	if Matches(d, []Rule{{"custom_csn-test.name", OpNotEquals, "b"}}, true) {

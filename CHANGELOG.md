@@ -4,6 +4,61 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.56.0 — 2027-01-01
+
+Server 1.56.0 and agents 1.46.0. Update the server first; older agents keep working. Three columns are added to existing
+tables at the first start; no manual step.
+
+What behaves differently afterwards:
+- **Run history is deleted after 400 days:** questions asked, deployment, patch and playbook runs, MDM commands and network
+  surveys. It was kept for ever. The first clean-up comes an hour after the update. If you need older runs, set another
+  number under Administration → Record Retention before that; 0 keeps everything. The audit log is
+  not touched: it can have a limit of its own now, which is off.
+- **Dashboard panels and reports on a saved question count endpoints,** and keep to the computer groups of the person they
+  run for. They counted different answers. Numbers in such donuts, bars and stacked charts change, and alerts on them can
+  fire differently.
+- **Linux: the firewall in use is reported,** not the first one installed. A ufw or firewalld that is switched off hid the
+  nftables or iptables rules beside it. Compliance results and groups that ask about the firewall can change. Needs agent
+  1.46.0.
+- **openSUSE and SLES: sudo's default rule no longer makes everybody an administrator.** It asks for the password of root.
+  The list of local administrators gets shorter, and groups and compliance results that use it can change. Needs agent
+  1.46.0.
+- **Alpine: the agent refreshes the package index every four hours,** so updates are found without somebody running
+  `apk update`. If that fails and nothing is found, the reason is shown. Needs agent 1.46.0.
+
+### Security
+- **A new account no longer gets what a deleted account with the same username owned:** schedules, private dashboards, saved
+  questions and pending approval requests. They move to `name (deleted)`, and the audit log says so. Accounts that took over
+  a username before this update keep what they have; check those.
+
+### Added
+- **Scheduled reports and YARA scans have a time zone,** as the other schedules do since 1.55.0. Existing ones stay in UTC
+  until you edit them. A report carries the date of its own zone.
+
+### Fixed
+- **An incremental export to a file with a fixed name adds to the file.** Each run replaced what the runs before had written.
+  Two exports in the same second no longer overwrite each other either.
+- **Renaming the break-glass account keeps its schedules, second factor and API tokens.**
+- **An approval request that has expired can no longer be approved.**
+- **Copies of the database left behind by an interrupted backup or restore are removed** after a day.
+- A report filter such as `! fail`, with a space, works.
+- A report or playbook with the schedule `once` is refused with the reason; it never ran.
+- **Questions with several conditions on one software component find their matches again.**
+- **An endpoint with a slow clock is no longer shown as offline.**
+- **The restart check after patching no longer misjudges an endpoint whose clock is wrong.**
+- **Discover keeps the names of devices when the DNS server fails,** and asks again an hour later.
+- A custom sensor that stopped is no longer shown as current for hours because the endpoint's clock was ahead.
+
+These need agent 1.46.0:
+- **Windows: the tray, Self Service and steps that run as the signed-in user work over Remote Desktop,** when nobody is at
+  the console and one person is connected.
+- **Temporary administrator accounts work on an endpoint whose clock is wrong,** and end when they should.
+- **Messages and surveys keep their deadline there too.**
+- **An update lock dated in the future no longer blocks agent updates.**
+- openSUSE and SLES: the system's public root certificates count as the trust store.
+- macOS: Setup Assistant's own account is no longer listed as a signed-in user.
+- Windows: errors of the security posture check show accented and non-Latin letters.
+
 ## 1.55.0 — 2027-01-01
 
 Server 1.55.0 and agents 1.45.0. Update the server first; older agents keep working. Three columns are added to existing

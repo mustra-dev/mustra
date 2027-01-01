@@ -97,7 +97,7 @@ var stagingUpdate sync.Mutex
 // updateInProgress reports a pending update that is not yet stale, so a
 // second request is refused instead of racing the first.
 func updateInProgress(dir string) (string, bool) {
-	if fi, err := os.Stat(filepath.Join(dir, updateLockFile)); err == nil && time.Since(fi.ModTime()) < updateStale {
+	if age, err := updateFileAge(filepath.Join(dir, updateLockFile)); err == nil && age < updateStale {
 		return "", true
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, updateStateFile))
@@ -108,7 +108,30 @@ func updateInProgress(dir string) (string, bool) {
 	if json.Unmarshal(raw, &st) != nil || time.Since(st.Started) >= updateStale {
 		return "", false
 	}
+	if time.Until(st.Started) > 0 {
+		if age, err := updateFileAge(filepath.Join(dir, updateStateFile)); err != nil || age >= updateStale {
+			return "", false
+		}
+	}
 	return st.Version, true
+}
+
+// updateFileAge is how old a file of the updater is. One dated in the future
+// was written before the clock was set back, and would block updates until
+// that time comes. Its real age is not known and its updater may still be
+// running, so it counts as new, and its age from now on.
+func updateFileAge(path string) (time.Duration, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0, err
+	}
+	age := time.Since(fi.ModTime())
+	if age < 0 {
+		now := time.Now()
+		_ = os.Chtimes(path, now, now)
+		age = 0
+	}
+	return age, nil
 }
 
 // acquireUpdateLock makes this updater the only one. A lock older than
@@ -122,8 +145,8 @@ func acquireUpdateLock(dir string) (release func(), ok bool) {
 			f.Close()
 			return func() { _ = os.Remove(path) }, true
 		}
-		fi, serr := os.Stat(path)
-		if serr != nil || time.Since(fi.ModTime()) < updateStale {
+		age, serr := updateFileAge(path)
+		if serr != nil || age < updateStale {
 			return nil, false
 		}
 		_ = os.Remove(path)

@@ -130,7 +130,7 @@ func leftOutRoutes() map[string]leftOutFields {
 		"PUT /api/hunt/signals/{id}":     {stored: storedBy((*store.Store).GetSignal)},
 		"PUT /api/hunt/rules/{id}":       {stored: storedBy((*store.Store).GetDetectionRule)},
 		"PUT /api/hunt/rule-schedules/{id}": {stored: storedBy((*store.Store).GetYaraSchedule),
-			together: []string{"all_endpoints", "agent_ids", "group_ids"}},
+			together: []string{"all_endpoints", "agent_ids", "group_ids"}, replacedWith: clock},
 		// Its headers are sealed, and stay unless the body names them.
 		"PUT /api/connect/exports/{id}": {stored: storedBy((*store.Store).GetExportConfig), except: []string{"headers"},
 			tied: map[string][]string{"destination": {"target", "webhook_style"}, "source": {"saved_question_id"}}},

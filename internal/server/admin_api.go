@@ -156,6 +156,10 @@ func (s *Server) handleCreateLocalUser(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, passwordTooLong("a local password"), http.StatusBadRequest)
 		return
 	}
+	if store.ReservedUsername(req.Username) {
+		http.Error(w, store.ErrNameReserved.Error(), http.StatusBadRequest)
+		return
+	}
 	existing, err := s.store.GetUserByUsername(r.Context(), req.Username)
 	if refuseTaken(w, existing != nil, err, "user", req.Username) {
 		return

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -46,6 +47,9 @@ type jitRecord struct {
 	SessionID string    `json:"session_id,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
 	CreatedAt time.Time `json:"created_at"`
+	// SeenAt is when the sweep last looked. A clock that stands before it
+	// was set back.
+	SeenAt time.Time `json:"seen_at,omitzero"`
 	// ProfileSID is set once the account is gone but its profile (a
 	// Windows profile still loaded at removal) is not; the sweep retries
 	// it until it is, for up to jitProfileRetryFor.
@@ -77,6 +81,20 @@ func validJITName(name string) bool { return jitNamePattern.MatchString(name) }
 // is never undone: the account it names is not one this request made.
 var errJITExists = errors.New("an account with that name already exists")
 
+// jitDeadline is when the account expires by this endpoint's clock, which may
+// be hours off the server's. Where the two seem to agree the earlier time
+// counts: an account may live shorter than the server meant, never longer.
+func jitDeadline(job proto.JITAccountJob, now time.Time) time.Time {
+	if job.SentAt.IsZero() { // a server before 1.56.0
+		return job.ExpiresAt
+	}
+	local := now.Add(job.ExpiresAt.Sub(job.SentAt))
+	if now.Sub(job.SentAt) <= clockOff && job.ExpiresAt.Before(local) {
+		return job.ExpiresAt
+	}
+	return local
+}
+
 func (a *Agent) jitCreate(ctx context.Context, job proto.JITAccountJob) (string, error) {
 	if !validJITName(job.Username) {
 		return "", fmt.Errorf("refusing account name %q: temporary accounts are named mustra-<random>", job.Username)
@@ -85,6 +103,7 @@ func (a *Agent) jitCreate(ctx context.Context, job proto.JITAccountJob) (string,
 		return "", errors.New("a temporary account needs a password or a key")
 	}
 	now := time.Now()
+	job.ExpiresAt = jitDeadline(job, now)
 	if !job.ExpiresAt.After(now) {
 		return "", errors.New("the account's deadline has already passed")
 	}
@@ -100,7 +119,7 @@ func (a *Agent) jitCreate(ctx context.Context, job proto.JITAccountJob) (string,
 			}
 		}
 	}
-	if err := a.store.putJIT(jitRecord{Username: job.Username, SessionID: job.SessionID, ExpiresAt: job.ExpiresAt, CreatedAt: now}); err != nil {
+	if err := a.store.putJIT(jitRecord{Username: job.Username, SessionID: job.SessionID, ExpiresAt: job.ExpiresAt, CreatedAt: now, SeenAt: now}); err != nil {
 		return "", fmt.Errorf("recording the account before creating it: %w", err)
 	}
 	out, err := jitCreateAccount(ctx, job)
@@ -168,6 +187,7 @@ func (a *Agent) sweepJIT(ctx context.Context, now time.Time) {
 		a.logger.Warn("listing temporary accounts failed", "error", err)
 		return
 	}
+	a.jitFollowClock(records, now)
 	// Profiles of temporary accounts that are gone but not on record (left
 	// by an older agent) are taken on, to be deleted like any other.
 	known := map[string]bool{}
@@ -194,6 +214,47 @@ func (a *Agent) sweepJIT(ctx context.Context, now time.Time) {
 		if _, err := a.jitRemove(ctx, r.Username); err != nil {
 			a.logger.Warn("removing an expired temporary account failed; retrying next minute", "username", r.Username, "error", err)
 		}
+	}
+}
+
+// jitFollowClock brings deadlines forward by as much as the clock was set
+// back since the last look: a clock that was ahead and is corrected would
+// give each account those hours on top.
+func (a *Agent) jitFollowClock(records []jitRecord, now time.Time) {
+	wall := now.Round(0)
+	var back time.Duration
+	if !a.jitSwept.IsZero() {
+		// now.Sub counts the time that passed, whatever the clock did.
+		back = now.Sub(a.jitSwept) - wall.Sub(a.jitSwept.Round(0))
+	}
+	a.jitSwept = now
+	for i := range records {
+		r := &records[i]
+		if r.ProfileSID != "" {
+			continue
+		}
+		moved := back
+		if !r.SeenAt.IsZero() { // also across a restart of the agent
+			moved = max(moved, r.SeenAt.Sub(wall))
+		}
+		if moved > time.Second {
+			r.ExpiresAt = r.ExpiresAt.Add(-moved)
+		}
+		r.SeenAt = wall
+		a.jitUpdate(*r)
+	}
+}
+
+// jitUpdate saves a record unless its account was removed meanwhile.
+func (a *Agent) jitUpdate(r jitRecord) {
+	a.jitMu.Lock()
+	defer a.jitMu.Unlock()
+	now, err := a.store.listJIT()
+	if err != nil || !slices.ContainsFunc(now, func(o jitRecord) bool { return o.Username == r.Username && o.ProfileSID == "" }) {
+		return
+	}
+	if err := a.store.putJIT(r); err != nil {
+		a.logger.Warn("saving a temporary account's deadline failed", "username", r.Username, "error", err)
 	}
 }
 
