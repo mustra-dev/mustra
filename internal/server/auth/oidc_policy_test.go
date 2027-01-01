@@ -50,3 +50,12 @@ func TestDisambiguatedUsernameIsStable(t *testing.T) {
 		t.Fatal("disambiguated username is not a stable function of (issuer, subject)")
 	}
 }
+
+// preferred_username is often what the person typed.
+func TestUsernameFromClaimsSkipsReservedNames(t *testing.T) {
+	for _, name := range []string{"token:ci", " token:ci", "trigger:finding", "alice (deleted)"} {
+		if got := usernameFromClaims(name, "a@example.com", "sub"); got != "a@example.com" {
+			t.Errorf("%q: %q", name, got)
+		}
+	}
+}

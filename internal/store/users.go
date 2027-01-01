@@ -71,16 +71,29 @@ RETURNING ` + userColumns
 // OIDC provider is unreachable, since it never depends on anything but
 // Postgres.
 func (s *Store) UpsertLocalAdmin(ctx context.Context, username, passwordHash string) (*User, error) {
-	return upsertLocalAdmin(ctx, s.pool, username, passwordHash)
+	var u *User
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		u, err = upsertLocalAdmin(ctx, tx, username, passwordHash)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
 }
 
-func upsertLocalAdmin(ctx context.Context, db interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, username, passwordHash string) (*User, error) {
+func upsertLocalAdmin(ctx context.Context, tx pgx.Tx, username, passwordHash string) (*User, error) {
 	// Not made from the name: an account keeps its ID when it is renamed.
-	u, err := scanUser(db.QueryRow(ctx, upsertLocalAdminSQL, idgen.New("usr-"), username, passwordHash))
+	id := idgen.New("usr-")
+	u, err := scanUser(tx.QueryRow(ctx, upsertLocalAdminSQL, id, username, passwordHash))
 	if err != nil {
 		return nil, fmt.Errorf("upsert local admin: %w", err)
+	}
+	if u.ID == id {
+		if err := releaseName(ctx, tx, username); err != nil {
+			return nil, fmt.Errorf("upsert local admin: %w", err)
+		}
 	}
 	return u, nil
 }
@@ -108,6 +121,11 @@ func (s *Store) RenameLocalAdmin(ctx context.Context, from, to, passwordHash, na
 			if _, err := tx.Exec(ctx, `UPDATE users SET username = $2, display_name = CASE WHEN display_name = $3 THEN $2 ELSE display_name END
 				WHERE id = $1`, id, to, from); err != nil {
 				return nameTaken(err)
+			}
+			if former == "" {
+				if err := releaseName(ctx, tx, to); err != nil {
+					return err
+				}
 			}
 			if _, err := tx.Exec(ctx, `UPDATE users SET username = $2 WHERE id = $1`, former, from); err != nil {
 				return err
@@ -206,8 +224,7 @@ func (s *Store) CreateLocalUser(ctx context.Context, id, username, passwordHash,
 INSERT INTO users (id, username, display_name, password_hash, source, is_admin, active, updated_at)
 VALUES ($1, $2, $3, $4, 'local', false, true, now())
 RETURNING ` + userColumns
-	row := s.pool.QueryRow(ctx, q, id, username, displayName, passwordHash)
-	u, err := scanUser(row)
+	u, err := s.createUser(ctx, username, q, id, username, displayName, passwordHash)
 	if err != nil {
 		return nil, fmt.Errorf("create local user: %w", nameTaken(err))
 	}
