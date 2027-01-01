@@ -113,6 +113,9 @@ func main() {
 		if released {
 			fmt.Println("This endpoint was in network quarantine. The quarantine was lifted.")
 		}
+		for _, said := range agent.RemoveTemporaryAccountsForUninstall(*releaseQuar) {
+			fmt.Fprintln(os.Stderr, said)
+		}
 		return
 	}
 
