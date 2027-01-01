@@ -274,7 +274,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.loadWatchConfig()
 	a.loadLogFollow()
 	a.loadBranding()
-	restarted := a.loadPrompts(time.Now(), systemBootTime(ctx))
+	restarted := a.loadPrompts(ctx, time.Now(), systemBootTime(ctx))
 	defer store.Close()
 	// The waits below have no limit of their own (stopwatch.go).
 	finished := make(chan struct{})
