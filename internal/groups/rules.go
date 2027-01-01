@@ -505,7 +505,10 @@ func (r Rule) matches(d Device) bool {
 	if !present {
 		return false
 	}
-	if numeric != nil && (len(values) == 0 || textAsNumber[r.Op]) {
+	if numeric != nil && len(values) == 0 {
+		return numberMatches(*numeric, r)
+	}
+	if numeric != nil && textAsNumber[r.Op] {
 		return compareNumeric(*numeric, r.Op, r.Value)
 	}
 	if numeric != nil && compareNumeric(*numeric, OpEquals, r.Value) {
@@ -517,8 +520,21 @@ func (r Rule) matches(d Device) bool {
 			return false
 		}
 	}
-	return anyOrNone(values, r)
+	return anyOrNone(values, nil, r)
 }
+
+// numberMatches applies any operator to a field that is always a number. The
+// text operators are not offered for one, but a rule made through the API may
+// use them, and "in 2, 4" used to match nothing at all.
+func numberMatches(n float64, r Rule) bool {
+	if compared[r.Op] {
+		return compareNumeric(n, r.Op, r.Value)
+	}
+	return anyOrNone([]string{FormatValue(n)}, []float64{n}, r)
+}
+
+// compared are the operators compareNumeric answers.
+var compared = map[string]bool{OpEquals: true, OpNotEquals: true, OpGT: true, OpGTE: true, OpLT: true, OpLTE: true}
 
 // textAsNumber are the operators an attribute that reads as a number answers
 // as one. The others match its text: an asset tag is made of digits and still
@@ -528,7 +544,7 @@ var textAsNumber = map[string]bool{OpGT: true, OpGTE: true, OpLT: true, OpLTE: t
 func (r Rule) matchesSensor(d Device, sensor, key string) bool {
 	if strings.HasPrefix(key, "_") {
 		v, ok := d.SensorStatus[sensor][key]
-		return ok && anyOrNone([]string{v}, r)
+		return ok && anyOrNone([]string{v}, nil, r)
 	}
 	rows, reported := d.Sensors[sensor]
 
@@ -539,7 +555,10 @@ func (r Rule) matchesSensor(d Device, sensor, key string) bool {
 		if !reported {
 			return false
 		}
-		return compareNumeric(float64(len(rows)), r.Op, r.Value)
+		if r.Op == OpExists || r.Op == OpNotExists {
+			return r.Op == OpExists // none is a count too
+		}
+		return numberMatches(float64(len(rows)), r)
 	}
 
 	// "Has a value" is about the field and not the sensor: an application
@@ -556,6 +575,13 @@ func (r Rule) matchesSensor(d Device, sensor, key string) bool {
 	}
 
 	var values []string
+	var numbers []float64
+	add := func(v any) {
+		values = append(values, FormatValue(v))
+		if n, ok := v.(float64); ok {
+			numbers = append(numbers, n)
+		}
+	}
 	missing := false
 	for _, row := range rows {
 		if v, ok := row[key]; ok && v != nil {
@@ -563,11 +589,11 @@ func (r Rule) matchesSensor(d Device, sensor, key string) bool {
 			// "in group Finance" is any item equal, "not in" is none.
 			if list, isList := v.([]any); isList {
 				for _, item := range list {
-					values = append(values, FormatValue(item))
+					add(item)
 				}
 				continue
 			}
-			values = append(values, FormatValue(v))
+			add(v)
 		} else {
 			missing = true
 		}
@@ -582,7 +608,7 @@ func (r Rule) matchesSensor(d Device, sensor, key string) bool {
 	if sensor == "stability" && len(values) == 0 {
 		return false
 	}
-	return anyOrNone(values, r)
+	return anyOrNone(values, numbers, r)
 }
 
 // hasValue reports whether any row says something for key. An empty text or
@@ -603,8 +629,10 @@ func hasValue(rows []map[string]any, key string) bool {
 }
 
 // anyOrNone applies a positive operator as "any value matches" and a
-// negative one as "no value matches".
-func anyOrNone(values []string, r Rule) bool {
+// negative one as "no value matches". numbers are those of the values that
+// were reported as numbers: to them 95.0 is 95. Text that only looks like a
+// number is not among them, as version 1.1 is not version 1.10.
+func anyOrNone(values []string, numbers []float64, r Rule) bool {
 	if len(values) == 0 {
 		return negativeOps[r.Op]
 	}
@@ -615,7 +643,25 @@ func anyOrNone(values []string, r Rule) bool {
 			return !negative
 		}
 	}
+	if len(numbers) > 0 && oneOfNumbers(numbers, positiveForm(r.Op), r.Value) {
+		return !negative
+	}
 	return negative
+}
+
+// oneOfNumbers reports whether an equals or in rule names one of numbers.
+func oneOfNumbers(numbers []float64, op, want string) bool {
+	var wanted []string
+	switch op {
+	case OpEquals:
+		wanted = []string{want}
+	case OpIn:
+		wanted = splitList(want)
+	}
+	return slices.ContainsFunc(wanted, func(w string) bool {
+		n, err := strconv.ParseFloat(strings.TrimSpace(w), 64)
+		return err == nil && slices.Contains(numbers, n)
+	})
 }
 
 func positiveForm(op string) string {
