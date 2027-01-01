@@ -291,7 +291,8 @@ async function load() {
 }
 
 function scheduleLabel(p) {
-  if (!p.schedule_kind) return "by hand";
+  // "once" was accepted before server 1.56.0 and never ran.
+  if (!p.schedule_kind || p.schedule_kind === "once") return "by hand";
   const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   if (p.schedule_kind === "weekly") return `${days[p.weekday || 0]} ${p.time_of_day} ${zoneName(p.timezone)}`;
   return `daily ${p.time_of_day} ${zoneName(p.timezone)}`;
