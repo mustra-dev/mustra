@@ -260,17 +260,28 @@ func collectInstalledApps(ctx context.Context) ([]proto.InstalledApp, error) {
 	}
 }
 
+var errAppsUnsupported = fmt.Errorf("installed apps are %w: no known package manager (dpkg, rpm, apk, pacman)", errSensorUnsupported)
+
 // collectAppsLinux asks each package tool in turn. One with no packages is
 // not the system's own: Fedora and Arch ship dpkg, and Debian rpm, for
-// building packages for the other.
+// building packages for the other. So an empty answer counts only when no
+// other tool failed: the one that did may hold the packages.
 func collectAppsLinux(ctx context.Context) ([]proto.InstalledApp, error) {
 	empty := false
+	var failed error
+	note := func(tool string, err error) {
+		if !errors.Is(err, exec.ErrNotFound) && failed == nil {
+			failed = fmt.Errorf("%s: %w", tool, err)
+		}
+	}
 	if out, err := exec.CommandContext(ctx, "dpkg-query", "-W",
 		"-f=${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\t${db:Status-Status}\n").Output(); err == nil {
 		if apps := parseDpkgApps(out); len(apps) > 0 {
 			return apps, nil
 		}
 		empty = true
+	} else {
+		note("dpkg-query", err)
 	}
 	if out, err := exec.CommandContext(ctx, "rpm", "-qa", "--qf", rpmAppsFormat+rpmModuleFormat).Output(); err == nil {
 		// An rpm that does not know module streams (SUSE's) says so for each
@@ -284,6 +295,8 @@ func collectAppsLinux(ctx context.Context) ([]proto.InstalledApp, error) {
 			return apps, nil
 		}
 		empty = true
+	} else {
+		note("rpm", err)
 	}
 	if apkPresent() {
 		return collectAppsAPK()
@@ -291,10 +304,13 @@ func collectAppsLinux(ctx context.Context) ([]proto.InstalledApp, error) {
 	if pacmanPresent() {
 		return collectAppsPacman()
 	}
+	if failed != nil {
+		return nil, fmt.Errorf("list installed packages: %w", failed)
+	}
 	if empty {
 		return nil, nil
 	}
-	return nil, fmt.Errorf("no supported package manager found (tried dpkg-query, rpm, apk, pacman)")
+	return nil, errAppsUnsupported
 }
 
 // dpkgInstallDate is when the package's file list was last written —
