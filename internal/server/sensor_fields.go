@@ -16,6 +16,8 @@ import (
 type sharedRows struct {
 	mu   sync.RWMutex
 	rows map[string]map[string]any
+	// certs are the certificates reportedCerts made, the same way.
+	certs map[string]*reportedCert
 }
 
 // maxSharedRows is when it starts over: processes, unlike applications, are
@@ -35,6 +37,21 @@ func (s *sharedRows) add(said []byte, row map[string]any) {
 		s.rows = map[string]map[string]any{}
 	}
 	s.rows[string(said)] = row
+}
+
+func (s *sharedRows) cert(said []byte) *reportedCert {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.certs[string(said)]
+}
+
+func (s *sharedRows) addCert(said []byte, c *reportedCert) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.certs == nil || len(s.certs) >= maxSharedRows {
+		s.certs = map[string]*reportedCert{}
+	}
+	s.certs[string(said)] = c
 }
 
 // sensorFieldRows is sensorRows with only the named fields of each row. A

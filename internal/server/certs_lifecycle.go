@@ -76,25 +76,27 @@ func (s *Server) recordIssuance(ctx context.Context, mc store.ManagedCert, leaf 
 // certificate; it reports whether anything was added.
 func (s *Server) adoptInstalledCerts(ctx context.Context, managed []store.ManagedCert, known map[string]map[string]bool) bool {
 	added := false
+	if len(managed) == 0 {
+		return false
+	}
+	reported, err := s.reportedCertsByAgent(ctx)
+	if err != nil {
+		s.logger.Warn("certificate inventory: what endpoints report could not be read", "error", err)
+		return false
+	}
 	for _, mc := range managed {
-		rec, err := s.store.GetSensorData(ctx, mc.AgentID, string(proto.SensorCertificates))
-		if err != nil || rec == nil {
-			continue
-		}
+		rec := reported[mc.AgentID]
 		// A scan from before the last renewal still shows the certificate
 		// it replaced; adopting that would supersede the new one.
 		if mc.LastRenewedAt != nil && !rec.CollectedAt.After(*mc.LastRenewedAt) {
 			continue
 		}
-		var certs []proto.CertificateInfo
-		if json.Unmarshal(rec.Data, &certs) != nil {
-			continue
-		}
+		certs := rec.Value
 		if isWinStorePath(mc.CertPath) {
 			certs = newestManaged(mc, certs)
 		}
 		for _, c := range certs {
-			if !managedCertAt(mc, c) || strings.HasPrefix(c.Path, "tls://") || c.Fingerprint == "" || known[mc.ID][c.Fingerprint] {
+			if !managedCertAt(mc, c.CertificateInfo) || strings.HasPrefix(c.Path, "tls://") || c.Fingerprint == "" || known[mc.ID][c.Fingerprint] {
 				continue
 			}
 			var nb, na *time.Time
@@ -125,15 +127,15 @@ func (s *Server) adoptInstalledCerts(ctx context.Context, managed []store.Manage
 // newestManaged is the certificate issued last of those the Windows store has
 // under a managed certificate's name. An older one, from before Mustra, stays
 // there beside it and has replaced nothing.
-func newestManaged(mc store.ManagedCert, certs []proto.CertificateInfo) []proto.CertificateInfo {
-	var newest []proto.CertificateInfo
+func newestManaged(mc store.ManagedCert, certs []*reportedCert) []*reportedCert {
+	var newest []*reportedCert
 	var last time.Time
 	for _, c := range certs {
-		if !managedCertAt(mc, c) {
+		if !managedCertAt(mc, c.CertificateInfo) {
 			continue
 		}
 		if at, _ := time.Parse(time.RFC3339, c.NotBefore); newest == nil || at.After(last) {
-			newest, last = []proto.CertificateInfo{c}, at
+			newest, last = []*reportedCert{c}, at
 		}
 	}
 	return newest

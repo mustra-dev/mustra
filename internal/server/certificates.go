@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/mustra-dev/mustra/internal/proto"
-	"github.com/mustra-dev/mustra/internal/store"
 )
 
 // Certificate Manager, server half.
@@ -81,11 +80,56 @@ func certDaysLeft(exp, now time.Time) int {
 	return int(math.Floor(exp.Sub(now).Hours() / 24))
 }
 
+// reportedCert is a certificate as an endpoint reported it. Endpoints that
+// report the same one at the same path share it, so nobody may change it: a
+// fleet of 3,000 reports the same 150 vendor roots 3,000 times.
+type reportedCert struct {
+	proto.CertificateInfo
+	expires time.Time // zero when NotAfter is no date
+}
+
+// reportedCerts is what every endpoint last reported, also those that are gone.
+func (s *Server) reportedCerts(ctx context.Context) ([]fleetRow[[]*reportedCert], error) {
+	return s.certSnapshots.listDecoded(ctx, s.store, s.logger, proto.SensorCertificates, func(data []byte, shared *sharedRows) ([]*reportedCert, error) {
+		var said []json.RawMessage
+		if err := json.Unmarshal(data, &said); err != nil {
+			return nil, err
+		}
+		out := make([]*reportedCert, len(said))
+		for i, raw := range said {
+			c := shared.cert(raw)
+			if c == nil {
+				c = &reportedCert{}
+				if err := json.Unmarshal(raw, &c.CertificateInfo); err != nil {
+					return nil, err
+				}
+				c.expires, _ = time.Parse(time.RFC3339, c.NotAfter)
+				shared.addCert(raw, c)
+			}
+			out[i] = c
+		}
+		return out, nil
+	})
+}
+
+// reportedCertsByAgent is reportedCerts for a caller that looks endpoints up.
+func (s *Server) reportedCertsByAgent(ctx context.Context) (map[string]fleetRow[[]*reportedCert], error) {
+	rows, err := s.reportedCerts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]fleetRow[[]*reportedCert], len(rows))
+	for _, r := range rows {
+		out[r.AgentID] = r
+	}
+	return out, nil
+}
+
 // certificateSnapshots is what each endpoint last reported, without those
 // that are gone for good: nobody renews a certificate on a machine that was
 // thrown away.
-func (s *Server) certificateSnapshots(ctx context.Context) ([]store.AgentSensorRow, error) {
-	rows, err := s.store.ListSensorDataForSensor(ctx, string(proto.SensorCertificates))
+func (s *Server) certificateSnapshots(ctx context.Context) ([]fleetRow[[]*reportedCert], error) {
+	rows, err := s.reportedCerts(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +137,7 @@ func (s *Server) certificateSnapshots(ctx context.Context) ([]store.AgentSensorR
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(rows, func(r store.AgentSensorRow) bool { return gone[r.AgentID] }), nil
+	return slices.DeleteFunc(rows, func(r fleetRow[[]*reportedCert]) bool { return gone[r.AgentID] }), nil
 }
 
 // certificateRows builds the fleet's certificate inventory from cached
@@ -102,33 +146,31 @@ func (s *Server) certificateSnapshots(ctx context.Context) ([]store.AgentSensorR
 // single-certificate view read it, so there is one definition of what a
 // certificate row means.
 func (s *Server) certificateRows(ctx context.Context) ([]certificateRow, error) {
-	now := time.Now()
 	rows, err := s.certificateSnapshots(ctx)
 	if err != nil {
 		return nil, err
 	}
+	return groupCertificates(rows, time.Now()), nil
+}
 
+func groupCertificates(rows []fleetRow[[]*reportedCert], now time.Time) []certificateRow {
 	// Group by fingerprint: the same certificate on five hosts is one
 	// certificate with five locations, and one renewal.
 	byFingerprint := map[string]*certificateRow{}
 	for _, row := range rows {
-		var certs []proto.CertificateInfo
-		if err := json.Unmarshal(row.Data, &certs); err != nil {
-			s.logger.Warn("certificate snapshot not usable", "agent_id", row.AgentID, "error", err)
-			continue
-		}
-		for _, c := range certs {
+		for _, c := range row.Value {
 			// The reported number is from the last scan, and an endpoint that
 			// is off stops counting down. Kept when lower: see below.
-			if exp, err := time.Parse(time.RFC3339, c.NotAfter); err == nil {
-				c.DaysLeft = min(c.DaysLeft, certDaysLeft(exp, now))
+			left := c.DaysLeft
+			if !c.expires.IsZero() {
+				left = min(left, certDaysLeft(c.expires, now))
 			}
 			existing, ok := byFingerprint[c.Fingerprint]
 			if !ok {
 				existing = &certificateRow{
 					Fingerprint: c.Fingerprint, Subject: c.Subject, Issuer: c.Issuer,
 					DNSNames: c.DNSNames, NotBefore: c.NotBefore, NotAfter: c.NotAfter,
-					DaysLeft: c.DaysLeft, IsCA: c.IsCA, SelfSigned: c.SelfSigned,
+					DaysLeft: left, IsCA: c.IsCA, SelfSigned: c.SelfSigned,
 					TrustStore:   c.TrustStore,
 					KeyAlgorithm: c.KeyAlgorithm, SigAlgorithm: c.SigAlgorithm,
 				}
@@ -137,8 +179,8 @@ func (s *Server) certificateRows(ctx context.Context) ([]certificateRow, error) 
 			// Keep the smallest days-left across reporters: if one host's
 			// clock says it's already expired, that host is broken now, and
 			// the optimistic reading would hide it.
-			if c.DaysLeft < existing.DaysLeft {
-				existing.DaysLeft = c.DaysLeft
+			if left < existing.DaysLeft {
+				existing.DaysLeft = left
 			}
 			// Any reporter calling this a trust-store certificate settles
 			// it. First-wins was wrong: a fleet mid-upgrade has agents that
@@ -159,17 +201,18 @@ func (s *Server) certificateRows(ctx context.Context) ([]certificateRow, error) 
 		// Distinct endpoints, not locations: the same certificate at two
 		// paths on one host is one host to go and fix, and counting it
 		// twice overstates the blast radius of every finding.
-		hosts := map[string]bool{}
-		for _, l := range c.Locations {
-			hosts[l.AgentID] = true
+		// An endpoint's are next to each other, as they were added.
+		c.Deployments = 0
+		for i, l := range c.Locations {
+			if i == 0 || c.Locations[i-1].AgentID != l.AgentID {
+				c.Deployments++
+			}
 			// /etc/ssl/certs is also where people put the certificate of
 			// their own server, and one that is served is in use.
 			if !c.IsCA && strings.HasPrefix(l.Path, "tls://") {
 				c.TrustStore = false
 			}
 		}
-		c.Deployments = len(hosts)
-		sort.Slice(c.Locations, func(i, j int) bool { return c.Locations[i].Hostname < c.Locations[j].Hostname })
 		out = append(out, *c)
 	}
 	// Soonest to break first — that is the only order this list is for.
@@ -180,7 +223,7 @@ func (s *Server) certificateRows(ctx context.Context) ([]certificateRow, error) 
 		return out[i].Subject < out[j].Subject
 	})
 
-	return out, nil
+	return out
 }
 
 // certificatesResponse is what GET /api/certificates answers.
@@ -205,16 +248,12 @@ type certificatesThresholds struct {
 }
 
 func (s *Server) handleCertificates(w http.ResponseWriter, r *http.Request) {
-	out, err := s.certificateRows(r.Context())
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
 	reporting, err := s.certificateSnapshots(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	out := groupCertificates(reporting, time.Now())
 
 	// Counts cover the certificates an operator can act on. A vendor's CA
 	// bundle is inventory, not a to-do list, and counting ~150 healthy
@@ -323,11 +362,7 @@ func (s *Server) handleCertificateCoverage(w http.ResponseWriter, r *http.Reques
 	}
 	reported := map[string]int{}
 	for _, row := range rows {
-		var certs []proto.CertificateInfo
-		if err := json.Unmarshal(row.Data, &certs); err != nil {
-			continue
-		}
-		reported[row.AgentID] = len(certs)
+		reported[row.AgentID] = len(row.Value)
 	}
 
 	out := make([]certCoverageRow, 0, len(agents))

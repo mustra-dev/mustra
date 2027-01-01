@@ -184,11 +184,13 @@ type Server struct {
 	patchStatusSnapshots fleetSensor[proto.PatchStatus]
 	hotpatchSnapshots    fleetSensor[[]proto.HotpatchStatus]
 	appSnapshots         fleetSensor[[]map[string]any]
+	certSnapshots        fleetSensor[[]*reportedCert]
 	patchesView          sharedView[patchesSummaryResponse]
 	sourceRowsView       sharedView[[]map[string]any]
 	findingsView         sharedView[[]store.AgentVulnRow]
 	// Compiled integrity labels; see integrity_monitor.go.
 	labelsMu sync.Mutex
+	expiryMu sync.Mutex // one expiry check at a time; see expiry_alerts.go
 	labels   []compiledLabel
 	labelsAt time.Time
 	// Effective watch sets by agent, for baselining new roots in the diff.

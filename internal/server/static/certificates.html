@@ -143,6 +143,7 @@
             <option value="trust">OS trust store</option>
             <option value="all">Everything</option>
           </select>
+          <input class="search-input u-maxw-320" id="cert-q" type="search" placeholder="Name, issuer, fingerprint…" aria-label="Search certificates">
           <button class="secondary u-w-auto" id="refresh">Refresh</button>
         </div>
         <div class="table-scroll">
@@ -258,6 +259,7 @@
           is also how you renew one early. To take over a certificate you already have, open it on the
           <a href="#overview">Overview</a> and choose <b>Manage renewal</b> where it is installed.
         </p>
+        <div class="query-row"><input class="search-input u-maxw-320" id="mc-q" type="search" placeholder="Name, endpoint or path…" aria-label="Search renewals"></div>
         <div class="table-scroll table-scroll-y rows-10 no-cards">
           <table class="table-compact table-nowrap">
             <thead><tr><th>Certificate</th><th>Endpoint</th><th>Path</th><th>Authority</th><th>Expires</th><th>Renews</th><th>State</th><th>Action</th></tr></thead>
@@ -283,6 +285,7 @@
             <option value="revoked">Revoked</option>
             <option value="all">Everything</option>
           </select>
+          <input class="search-input u-maxw-320" id="iss-q" type="search" placeholder="Name, endpoint or serial…" aria-label="Search issued certificates">
         </div>
         <div class="table-scroll table-scroll-y rows-10">
           <table class="table-compact">
@@ -297,6 +300,7 @@
           Which endpoints have reported their certificates. One that hasn't is a blind spot, not a clean bill of
           health — the two look identical from a summary and only one of them is fine.
         </p>
+        <div class="query-row"><input class="search-input u-maxw-320" id="cov-q" type="search" placeholder="Endpoint…" aria-label="Search endpoints"></div>
         <div class="table-scroll table-scroll-y rows-10">
           <table>
             <thead><tr><th>Endpoint</th><th>OS</th><th>Certificates found</th><th>State</th></tr></thead>
@@ -316,6 +320,7 @@
           <b>Install a replacement first</b> to keep the service working: Mustra installs a new certificate, then revokes the
           old one.
         </p>
+        <div class="query-row"><input class="search-input u-maxw-320" id="rv-q" type="search" placeholder="Name, endpoint or serial…" aria-label="Search certificates to revoke"></div>
         <div class="table-scroll table-scroll-y rows-10">
           <table class="table-compact">
             <thead><tr><th>Certificate</th><th>Endpoint</th><th>Authority</th><th>Serial</th><th>Expires</th><th>Status</th><th>Action</th></tr></thead>
@@ -489,7 +494,19 @@ correlation_id "mustra:&lt;key&gt;:&lt;expires_at&gt;".</pre></details>
 
 <script src="/static/app.js"></script>
 <script>
-let certs = [], meta = {};
+let certs = [], meta = {}, coverage = [];
+
+// A large fleet has thousands of certificates, and a page that draws them all
+// takes seconds. Each list draws its first LISTED rows, which are the ones
+// that need somebody first, and its search looks through all of them.
+const LISTED = 200;
+function searched(id, list, fields) {
+  const q = document.getElementById(id).value.trim().toLowerCase();
+  return q ? list.filter(x => fields(x).some(v => String(v || "").toLowerCase().includes(q))) : list;
+}
+function listedOf(matching, rest) {
+  return matching > LISTED ? `the first ${LISTED} of ${matching} listed${rest}` : `${matching} listed${rest}`;
+}
 
 let mcCanManage = false, mcIsAdmin = false, managed = [], mcAgents = [], mcEditing = null, caInfo = {};
 // Every endpoint, for the pickers and for OS pills that name the platform
@@ -536,6 +553,10 @@ document.addEventListener("mustra:user", async (e) => {
 });
 document.getElementById("refresh").addEventListener("click", () => { load(); loadCoverage(); });
 document.getElementById("filter").addEventListener("change", render);
+for (const [id, draw] of [["cert-q", () => render()], ["mc-q", () => renderManaged()], ["iss-q", () => renderIssued()], ["rv-q", () => renderRevoke()], ["cov-q", () => renderCoverage()]]) {
+  let wait;
+  document.getElementById(id).addEventListener("input", () => { clearTimeout(wait); wait = setTimeout(draw, 150); });
+}
 // Leaving the editor by the sidebar resets it to a blank new certificate.
 window.addEventListener("hashchange", () => { if (location.hash === "#new" && mcEditing) resetForm(); });
 
@@ -566,20 +587,20 @@ function render() {
   // Service certificates first by default: a host's bundled CA list is
   // ~150 healthy roots nobody renews, and showing them by default buries
   // the handful that someone actually has to act on.
-  const shown = certs.filter(x =>
+  const shown = searched("cert-q", certs.filter(x =>
     mode === "all" ? true :
     mode === "trust" ? x.trust_store :
     mode === "expired" ? (x.days_left < 0 && !x.trust_store) :
     mode === "attention" ? (x.days_left <= 90 && !x.trust_store) :
-    !x.trust_store);
+    !x.trust_store), x => [x.subject, x.issuer, x.fingerprint, ...(x.dns_names || [])]);
 
-  document.getElementById("cert-status").textContent = `${shown.length} shown of ${certs.length}`;
+  document.getElementById("cert-status").textContent = listedOf(shown.length, `, ${certs.length} in all`);
   const body = document.getElementById("cert-body");
   body.innerHTML = shown.length === 0
     ? `<tr><td class="empty" colspan="7">${certs.length === 0
         ? "no certificates reported yet — endpoints report on their sensor interval, and this needs agent 0.8.0 or newer"
-        : "nothing matches that filter — try Everything"}</td></tr>`
-    : shown.map((x, i) => `
+        : "nothing matches — try Everything, or another search"}</td></tr>`
+    : shown.slice(0, LISTED).map(x => `
       <tr class="cert-row" data-i="${certs.indexOf(x)}">
         <td>${escapeHtml(x.subject || "(no common name)")}${x.is_ca ? ' <span class="st notice">CA</span>' : ""}${x.trust_store ? ' <span class="st notice">trust store</span>' : ""}</td>
         <td class="names">${escapeHtml((x.dns_names || []).slice(0, 3).join(", ") || "—")}${(x.dns_names || []).length > 3 ? ` +${x.dns_names.length - 3}` : ""}</td>
@@ -593,7 +614,7 @@ function render() {
   body.querySelectorAll(".cert-row").forEach(tr =>
     tr.addEventListener("click", () => openCert(Number(tr.dataset.i))));
   const dt = initDataTable(body.closest("table"), { storageKey: "certificates" });
-  if (dt) dt.refresh();
+  if (dt) dt.refresh(shown.length > LISTED);
 }
 
 async function openCert(i) {
@@ -1003,7 +1024,6 @@ async function loadManaged() {
   caSel.value = keep || "private";
   showCANote();
   document.getElementById("mc-add").hidden = !mcCanManage;
-  document.getElementById("mc-status").textContent = `${managed.length} managed`;
   document.getElementById("ca-status").textContent = [d.private_ca_ready ? "private CA ready" : "private CA made on first use",
     d.cloudflare_token_set ? "Cloudflare token set" : "no Cloudflare token",
     d.adcs_config ? "AD CS set" : "no AD CS"].join(" · ");
@@ -1017,10 +1037,20 @@ async function loadManaged() {
   document.getElementById("ca-readonly").hidden = mcIsAdmin;
   document.getElementById("ca-save").disabled = !mcIsAdmin;
   document.querySelectorAll("#ca-form input, #ca-form select").forEach(el => { el.disabled = !mcIsAdmin; });
-  const body = document.getElementById("mc-body");
-  body.innerHTML = managed.length === 0
+  renderManaged();
+}
+
+// What waits for somebody is listed before what only expires soonest.
+const mcFirst = { awaiting_approval: 0, failed: 1, renewing: 2 };
+function renderManaged() {
+  const d = caInfo, body = document.getElementById("mc-body");
+  const shown = searched("mc-q", managed, m => [m.name, m.hostname, m.agent_id, m.cert_path, ...(m.names || [])])
+    .map((m, i) => [mcFirst[m.state] ?? 3, i, m]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+  document.getElementById("mc-status").textContent = listedOf(shown.length, `, ${managed.length} managed`);
+  body.innerHTML = managed.length > 0 && shown.length === 0 ? '<tr><td class="empty" colspan="8">nothing matches that search</td></tr>'
+    : managed.length === 0
     ? '<tr><td class="empty" colspan="8">none yet — create one under New Certificate, or open a certificate on the Overview and choose Manage renewal</td></tr>'
-    : managed.map(m => {
+    : shown.slice(0, LISTED).map(m => {
       const days = m.expires_at ? Math.floor((new Date(m.expires_at) - Date.now()) / 86400000) : null;
       return `<tr title="${escapeHtml(m.last_detail || "")}">
         <td><strong>${escapeHtml(m.name)}</strong>${m.enabled ? "" : ' <span class="sev-pill none">off</span>'}</td>
@@ -1050,7 +1080,7 @@ async function loadManaged() {
     loadManaged();
   }));
   const dt = initDataTable(body.closest("table"), { storageKey: "cert-renewals" });
-  if (dt) dt.refresh();
+  if (dt) dt.refresh(shown.length > LISTED);
 }
 
 // --- Inventory and revocation -------------------------------------------------
@@ -1078,45 +1108,46 @@ async function loadIssued() {
   renderIssued(); renderRevoke();
 }
 
+const issuedFields = c => [c.name, c.hostname, c.agent_id, c.cert_path, c.serial, c.fingerprint, ...(c.names || [])];
 function renderIssued() {
   const mode = document.getElementById("iss-filter").value;
-  const shown = issued.filter(c => mode === "all" ? true : mode === "active" ? c.status === "active" :
-    mode === "revoked" ? c.status === "revoked" : c.status === "active" || c.status === "superseded");
-  document.getElementById("iss-status").textContent = `${issued.filter(c => c.status === "active").length} active · ${issued.length} on record`;
+  const shown = searched("iss-q", issued.filter(c => mode === "all" ? true : mode === "active" ? c.status === "active" :
+    mode === "revoked" ? c.status === "revoked" : c.status === "active" || c.status === "superseded"), issuedFields);
+  document.getElementById("iss-status").textContent = listedOf(shown.length, ` · ${issued.filter(c => c.status === "active").length} active · ${issued.length} on record`);
   const body = document.getElementById("iss-body");
   body.innerHTML = shown.length === 0
-    ? `<tr><td class="empty" colspan="7">${issued.length ? "nothing matches that filter" : "nothing issued yet — create one under New Certificate"}</td></tr>`
-    : shown.map(c => `<tr>${issuedRow(c, `
+    ? `<tr><td class="empty" colspan="7">${issued.length ? "nothing matches" : "nothing issued yet — create one under New Certificate"}</td></tr>`
+    : shown.slice(0, LISTED).map(c => `<tr>${issuedRow(c, `
         <td data-sort="${escapeHtml(c.issued_at)}">${c.source === "discovered" ? '<span class="hint" title="Already on the endpoint when Mustra started managing it">found on endpoint</span>' : `${escapeHtml(day(c.issued_at))}<div class="locs">${escapeHtml(c.issued_by)}</div>`}</td>
         <td data-sort="${escapeHtml(c.not_after || "")}">${escapeHtml(day(c.not_after))}</td>
         <td><span class="st ${escapeHtml(c.status === "active" ? "ok" : c.status)}" title="${escapeHtml(c.revoke_detail || "")}">${escapeHtml(STATUS_LABELS[c.status] || c.status)}</span></td>`)}</tr>`).join("");
   const dt = initDataTable(body.closest("table"), { storageKey: "cert-issued" });
-  if (dt) dt.refresh();
+  if (dt) dt.refresh(shown.length > LISTED);
 }
 document.getElementById("iss-filter").addEventListener("change", renderIssued);
 
 function renderRevoke() {
-  const live = issued.filter(c => c.status === "active" || c.status === "superseded");
-  document.getElementById("rv-status").textContent = `${live.filter(c => c.revocable).length} can be revoked`;
+  const live = searched("rv-q", issued.filter(c => c.status === "active" || c.status === "superseded"), issuedFields);
+  document.getElementById("rv-status").textContent = listedOf(live.length, `, ${live.filter(c => c.revocable).length} can be revoked`);
   const body = document.getElementById("rv-body");
   body.innerHTML = live.length === 0
-    ? '<tr><td class="empty" colspan="7">no active certificates from Mustra</td></tr>'
-    : live.map(c => `<tr>${issuedRow(c, `
+    ? `<tr><td class="empty" colspan="7">${live.length || !document.getElementById("rv-q").value ? "no active certificates from Mustra" : "nothing matches that search"}</td></tr>`
+    : live.slice(0, LISTED).map(c => `<tr>${issuedRow(c, `
         <td data-sort="${escapeHtml(c.not_after || "")}">${escapeHtml(day(c.not_after))}</td>
         <td><span class="st ${escapeHtml(c.status === "active" ? "ok" : c.status)}">${escapeHtml(STATUS_LABELS[c.status])}</span></td>
         <td>${c.revocable && mcCanManage ? `<button class="tiny danger" data-revoke="${escapeHtml(c.id)}">Revoke…</button>`
           : `<span class="hint" title="${escapeHtml(c.why_not || "needs the Deploy permission")}">${escapeHtml(c.revocable ? "Deploy permission needed" : "can't revoke")}</span>`}</td>`)}</tr>`).join("");
   body.querySelectorAll("[data-revoke]").forEach(b => b.addEventListener("click", () => openRevoke(issued.find(c => c.id === b.dataset.revoke))));
   const revoked = issued.filter(c => c.status === "revoked");
-  document.getElementById("rvd-status").textContent = `${revoked.length} revoked`;
+  document.getElementById("rvd-status").textContent = listedOf(revoked.length, "");
   const rb = document.getElementById("rvd-body");
   rb.innerHTML = revoked.length === 0
     ? '<tr><td class="empty" colspan="7">nothing revoked</td></tr>'
-    : revoked.map(c => `<tr>${issuedRow(c, `
+    : revoked.slice(0, LISTED).map(c => `<tr>${issuedRow(c, `
         <td data-sort="${escapeHtml(c.revoked_at)}">${escapeHtml(day(c.revoked_at))}</td>
         <td>${escapeHtml(c.revoked_by || "—")}</td>
         <td title="${escapeHtml(c.revoke_detail || "")}">${escapeHtml(REASON_LABELS[c.revoke_reason] || c.revoke_reason)}</td>`)}</tr>`).join("");
-  [body, rb].forEach((b, i) => { const dt = initDataTable(b.closest("table"), { storageKey: i ? "cert-revoked" : "cert-revocable" }); if (dt) dt.refresh(); });
+  [body, rb].forEach((b, i) => { const dt = initDataTable(b.closest("table"), { storageKey: i ? "cert-revoked" : "cert-revocable" }); if (dt) dt.refresh((i ? revoked : live).length > LISTED); });
 }
 
 function openRevoke(c) {
@@ -1501,12 +1532,17 @@ document.getElementById("al-test").addEventListener("click", async () => {
 async function loadCoverage() {
   const resp = await fetch("/api/certificates/coverage");
   if (!resp.ok) return;
-  const cov = (await resp.json()).coverage || [];
-  const blind = cov.filter(c => !c.reported).length;
+  coverage = (await resp.json()).coverage || [];
+  renderCoverage();
+}
+
+function renderCoverage() {
+  const cov = searched("cov-q", coverage, c => [c.hostname, c.agent_id]);
+  const blind = coverage.filter(c => !c.reported).length;
   document.getElementById("cov-status").textContent =
-    blind ? `${blind} endpoint(s) haven't reported` : "every endpoint has reported";
+    listedOf(cov.length, blind ? `, ${blind} endpoint(s) haven't reported` : ", every endpoint has reported");
   const body = document.getElementById("cov-body");
-  body.innerHTML = cov.map(c => `
+  body.innerHTML = cov.length === 0 ? '<tr><td class="empty" colspan="4">nothing matches that search</td></tr>' : cov.slice(0, LISTED).map(c => `
     <tr>
       <td><a href="/endpoint/${escapeHtml(c.agent_id)}">${escapeHtml(c.hostname)}</a></td>
       <td>${osPillFor(c.agent_id, c.os)}</td>
@@ -1514,7 +1550,7 @@ async function loadCoverage() {
       <td>${c.reported ? '<span class="st ok">reported</span>' : '<span class="st warning">no data</span>'}</td>
     </tr>`).join("");
   const dt = initDataTable(body.closest("table"), { storageKey: "cert-coverage" });
-  if (dt) dt.refresh();
+  if (dt) dt.refresh(cov.length > LISTED);
 }
 </script>
 </body>

@@ -592,19 +592,11 @@ func managedCertAt(mc store.ManagedCert, c proto.CertificateInfo) bool {
 
 // managedCertExpiry is the certificate's current expiry from discovery: the
 // file at its path, or what its verify port serves.
-func (s *Server) managedCertExpiry(ctx context.Context, mc store.ManagedCert) *time.Time {
-	rec, err := s.store.GetSensorData(ctx, mc.AgentID, string(proto.SensorCertificates))
-	if err != nil || rec == nil {
-		return nil
-	}
+func managedCertExpiry(mc store.ManagedCert, rec fleetRow[[]*reportedCert]) *time.Time {
 	// A scan from before the last renewal still shows the old certificate;
 	// trusting it made a just-renewed certificate look due again, and it was
 	// renewed twice in a minute.
 	if mc.LastRenewedAt != nil && !rec.CollectedAt.After(*mc.LastRenewedAt) {
-		return nil
-	}
-	var certs []proto.CertificateInfo
-	if json.Unmarshal(rec.Data, &certs) != nil {
 		return nil
 	}
 	// A file and the port serving it are one certificate: the soonest
@@ -612,12 +604,12 @@ func (s *Server) managedCertExpiry(ctx context.Context, mc store.ManagedCert) *t
 	// linger, so the newest counts.
 	store := isWinStorePath(mc.CertPath)
 	var best *time.Time
-	for _, c := range certs {
-		if !managedCertAt(mc, c) {
+	for _, c := range rec.Value {
+		if c.expires.IsZero() || !managedCertAt(mc, c.CertificateInfo) {
 			continue
 		}
-		t, err := time.Parse(time.RFC3339, c.NotAfter)
-		if err == nil && (best == nil || (!store && t.Before(*best)) || (store && t.After(*best))) {
+		t := c.expires
+		if best == nil || (!store && t.Before(*best)) || (store && t.After(*best)) {
 			best = &t
 		}
 	}
@@ -662,12 +654,21 @@ func (s *Server) checkManagedCerts(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	var reported map[string]fleetRow[[]*reportedCert]
+	if len(list) > 0 {
+		// Without it the expiry known so far decides.
+		if reported, err = s.reportedCertsByAgent(ctx); err != nil {
+			s.logger.Warn("managed certificates: what endpoints report could not be read", "error", err)
+		}
+	}
 	for _, mc := range list {
 		if gone[mc.AgentID] {
 			continue // it comes back with its endpoint
 		}
-		if exp := s.managedCertExpiry(ctx, mc); exp != nil {
-			_ = s.store.SetManagedCertExpiry(ctx, mc.ID, *exp)
+		if exp := managedCertExpiry(mc, reported[mc.AgentID]); exp != nil {
+			if mc.ExpiresAt == nil || !mc.ExpiresAt.Equal(*exp) {
+				_ = s.store.SetManagedCertExpiry(ctx, mc.ID, *exp)
+			}
 			mc.ExpiresAt = exp
 		}
 		if mc.State == "renewing" {
