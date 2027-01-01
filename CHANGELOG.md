@@ -4,6 +4,29 @@ What has actually shipped, newest first. The console renders this file on
 Administration → About, so the running build always shows its own history
 rather than a page that can drift from it.
 
+## 1.55.0 — 2027-01-01
+
+Server 1.55.0 and agents 1.45.0. Update the server first; older agents keep working. No manual step.
+
+What behaves differently afterwards:
+- **Retiring an endpoint that is online is refused, with the reason.** Its next heartbeat used to undo it without a word.
+  Turn it off or uninstall the agent first.
+- **Compliance and Enforce results leave out retired endpoints,** also in reports and exports: those retired by hand and
+  those without contact for more than 30 days. The report of the endpoint itself keeps them.
+- **An export to Discord or Slack sends up to five messages,** and says how many lines were left out. It cut everything
+  after the first message.
+
+### Fixed
+- **Somebody renamed by the identity provider (SCIM) keeps what is theirs:** schedules, dashboards, saved questions,
+  triggers, rollouts and triage assignments.
+- **A certificate uploaded for several endpoints is on record for each of them,** and revoking it covers them all.
+- **Alerts lost because a delivery queue is full are written to the server log.**
+
+These need agent 1.45.0:
+- **Certificates on FreeBSD and OPNsense are found where those systems keep them:** `/usr/local/etc`, `/var/etc`,
+  `/var/db/acme` and `/etc/certificates`.
+- **The public roots in `/etc/ssl/cert.pem` on Alpine and BSD count as trust store,** not as certificates of the endpoint.
+
 ## 1.54.0 — 2027-01-01
 
 Server 1.54.0 and agents 1.44.0. Update the server first; older agents keep working. No manual step.
