@@ -547,7 +547,7 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/eun/{id}/send": {Body: eunSendRequest{}, BodyOptional: true, Resp: sendEUNResponse{}, Errors: []int{400, 404, 409, 500}},
 
 	// file-events
-	"GET /api/file-events": {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, {Name: "limit", Type: "integer", Desc: "at most this many (default 200, at most 1000)"}, {Name: "matched", Desc: "any value: only events that matched a rule"}}, Resp: listFileEventsResponse{}, Errors: []int{500}},
+	"GET /api/file-events": {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, {Name: "limit", Type: "integer", Desc: "at most this many (default 200, at most 1000)"}, {Name: "matched", Desc: "1: only events that matched a rule (any value but 0 and false does the same)"}}, Resp: listFileEventsResponse{}, Errors: []int{500}},
 
 	// groups
 	"GET /api/admin/groups":                           {Resp: listGroupsResponse{}, Errors: []int{500}},
@@ -771,7 +771,7 @@ var routeDocs = map[string]routeDoc{
 	"POST /api/me/mfa/disable":        {Body: mfaCodeRequest{}, Resp: mfaStatus{}, Errors: []int{400, 409, 429, 500, 503}},
 
 	// process-events
-	"GET /api/process-events": {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, {Name: "limit", Type: "integer", Desc: "at most this many (default 200, at most 1000)"}, {Name: "matched", Desc: "any value: only events that matched a rule"}, {Name: "q", Desc: "search text"}}, Resp: listProcessEventsResponse{}, Errors: []int{500}},
+	"GET /api/process-events": {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, {Name: "limit", Type: "integer", Desc: "at most this many (default 200, at most 1000)"}, {Name: "matched", Desc: "1: only events that matched a rule (any value but 0 and false does the same)"}, {Name: "q", Desc: "search text"}}, Resp: listProcessEventsResponse{}, Errors: []int{500}},
 
 	// provisioning
 	"GET /api/provisioning/settings":             {Resp: provisioningSettingsResponse{}, Errors: []int{500}},
@@ -794,7 +794,7 @@ var routeDocs = map[string]routeDoc{
 	"GET /api/query/{id}/stream": {Query: []queryParam{{Name: "changes", Desc: "1: each message holds only the results that arrived since the one before, and `from`, how many came before them (0 starts over)"}}, Content: "text/event-stream", Errors: []int{404, 500}},
 
 	// recorder-events
-	"GET /api/recorder-events": {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, {Name: "kind", Desc: "only events of this kind"}, {Name: "limit", Type: "integer", Desc: "at most this many (default 200, at most 1000)"}, {Name: "matched", Desc: "any value: only events that matched a rule"}, {Name: "q", Desc: "search text"}}, Resp: listRecorderEventsResponse{}, Errors: []int{500}},
+	"GET /api/recorder-events": {Query: []queryParam{{Name: "agent", Desc: "only this endpoint"}, {Name: "kind", Desc: "only events of this kind"}, {Name: "limit", Type: "integer", Desc: "at most this many (default 200, at most 1000)"}, {Name: "matched", Desc: "1: only events that matched a rule (any value but 0 and false does the same)"}, {Name: "q", Desc: "search text"}}, Resp: listRecorderEventsResponse{}, Errors: []int{500}},
 
 	// remote
 	"POST /api/admin/remote":                  {Body: saveRemoteConfigRequest{}, Resp: remoteConfigResponse{}, Errors: []int{400, 403, 500}},
