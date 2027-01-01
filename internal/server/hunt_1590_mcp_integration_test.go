@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mustra-dev/mustra/internal/idgen"
 	"github.com/mustra-dev/mustra/internal/store"
@@ -38,5 +39,35 @@ func TestMCPUnknownNamesAreNotEmptyAnswers(t *testing.T) {
 		if e := f.ask("list_containers", args, &containers); e != "" {
 			t.Errorf("%s: %s", args, e)
 		}
+	}
+}
+
+// A run is "no response" and its endpoints are "no_response"; a model uses
+// the one spelling it was told for both.
+func TestMCPDeploymentStatusSpelling(t *testing.T) {
+	f := newMCPFixture(t)
+	run := idgen.New("run-")
+	if err := f.st.RecordPatchJobRun(f.ctx, store.PatchJobRun{ID: run, ScheduleName: "spelling", StartedAt: time.Now(), TriggeredBy: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	act := idgen.New("act-")
+	if err := f.st.StartAgentAction(f.ctx, store.AgentAction{ID: act, AgentID: f.agent, RunID: run, Kind: "patch", RequestedBy: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.FinishAgentAction(f.ctx, f.agent, act, "no_response", "offline"); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"no response", "no_response"} {
+		var one mcpDeployment
+		if e := f.ask("get_deployment", `{"id":"`+run+`","status":"`+status+`"}`, &one); e != "" || one.Total != 1 {
+			t.Errorf("get_deployment %q: %s %d devices", status, e, one.Total)
+		}
+		var list mcpDeploymentList
+		if e := f.ask("list_deployments", `{"status":"`+status+`","limit":1000}`, &list); e != "" || list.Total < 1 {
+			t.Errorf("list_deployments %q: %s %d runs", status, e, list.Total)
+		}
+	}
+	if deviceUrgency("no_response") != deviceUrgency("timed_out") {
+		t.Error("an endpoint that did not answer is listed among those still at work")
 	}
 }

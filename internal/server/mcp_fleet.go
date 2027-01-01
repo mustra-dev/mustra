@@ -682,7 +682,7 @@ func (s *Server) mcpListDeployments(ctx context.Context, raw json.RawMessage) (a
 	// them would conclude that an older one never ran.
 	out := mcpDeploymentList{Deployments: []deploymentSummary{}, Truncated: list.Total > len(list.Deployments)}
 	for _, d := range src {
-		if args.Status != "" && d.Status != args.Status || args.Category != "" && d.Category != args.Category {
+		if args.Status != "" && !sameStatus(d.Status, args.Status) || args.Category != "" && d.Category != args.Category {
 			continue
 		}
 		out.Total++
@@ -729,7 +729,7 @@ func (s *Server) mcpGetDeployment(ctx context.Context, raw json.RawMessage) (any
 		return cmp.Compare(deviceUrgency(a.Status), deviceUrgency(b.Status))
 	})
 	for _, dev := range devices {
-		if args.Status != "" && dev.Status != args.Status {
+		if args.Status != "" && !sameStatus(dev.Status, args.Status) {
 			continue
 		}
 		out.Total++
@@ -743,11 +743,19 @@ func (s *Server) mcpGetDeployment(ctx context.Context, raw json.RawMessage) (any
 	return mcpToolResult(out)
 }
 
+// sameStatus compares a status with the one a caller asks for. A run is "no
+// response" and "timed out", its endpoints "no_response" and "timed_out", and
+// a model uses the spelling it saw for either.
+func sameStatus(have, asked string) bool {
+	words := func(s string) string { return strings.ReplaceAll(strings.TrimSpace(s), "_", " ") }
+	return strings.EqualFold(words(have), words(asked))
+}
+
 func deviceUrgency(status string) int {
 	switch status {
 	case "failed", "interrupted", "degraded":
 		return 0
-	case "timed_out", "timeout", "expired", "no response", "stalled":
+	case "timed_out", "timeout", "expired", "no_response", "stalled":
 		return 1
 	case "succeeded", "skipped", "unsupported", "cancelled":
 		return 3
