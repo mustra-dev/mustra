@@ -102,7 +102,7 @@ func (s *Server) authorizeStored(w http.ResponseWriter, r *http.Request, a endpo
 	s.audit(ctx, auditEvent{Action: firstNonEmptyString(a.Module, "endpoint") + ".denied", Actor: auth.CurrentUser(ctx).Username,
 		Target: firstNonEmptyString(a.Summary, r.URL.Path), Outcome: "denied", Severity: "warning",
 		Detail: map[string]any{"outside_rights": len(out), "path": r.URL.Path}})
-	http.Error(w, fmt.Sprintf("this already applies to %d endpoint(s) outside your management rights (%s)", len(out), s.hostnamesFor(ctx, out)), http.StatusForbidden)
+	http.Error(w, fmt.Sprintf("%s %d endpoint(s) outside your management rights (%s)", firstNonEmptyString(a.StoredAs, "this already applies to"), len(out), s.hostnamesFor(ctx, out)), http.StatusForbidden)
 	return false
 }
 

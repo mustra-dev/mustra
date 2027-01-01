@@ -223,6 +223,15 @@ func (s *Store) RunningRingRollouts(ctx context.Context) ([]RingRollout, error) 
 	return collectRingRollouts(rows)
 }
 
+// OpenSoftwareRollouts is the software rollouts that have rings to go.
+func (s *Store) OpenSoftwareRollouts(ctx context.Context) ([]RingRollout, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+ringRolloutColumns+` FROM ring_rollouts WHERE kind = 'software' AND status IN ('running','halted')`)
+	if err != nil {
+		return nil, fmt.Errorf("open software rollouts: %w", err)
+	}
+	return collectRingRollouts(rows)
+}
+
 // OpenRingRollout returns the running or halted rollout of a schedule or
 // policy, or nil.
 func (s *Store) OpenRingRollout(ctx context.Context, kind, sourceID string) (*RingRollout, error) {

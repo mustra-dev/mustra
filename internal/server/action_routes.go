@@ -260,6 +260,36 @@ func (s *Server) endpointActionRoutes() map[string]actionSpec {
 		"PUT /api/clients/profiles/{id}":           {Resolve: definition(editKeepingGroups((*Server).clientProfileReach))},
 		"DELETE /api/clients/profiles/{id}":        {Resolve: over("id", (*Server).clientProfileReach)},
 
+		// --- shared content ------------------------------------------------
+		// These name no endpoints, and change what somebody else's schedule,
+		// playbook, rollout or Self Service offer does on them
+		// (action_shared.go).
+		"POST /api/software":                            {Resolve: resolvePackageSave},
+		"PUT /api/software/{id}":                        {Resolve: resolvePackageSave},
+		"DELETE /api/software/{id}":                     {Resolve: overPackage(packageInPath, anyPackageUse)},
+		"PUT /api/deploy/packages/{id}":                 {Resolve: resolvePackageSave},
+		"POST /api/deploy/revisions/{revision}/publish": {Resolve: resolvePublish},
+		"POST /api/deploy/revisions/{revision}/retire":  {Resolve: resolveRetire},
+		"POST /api/remediations/{id}/import":            {Resolve: overPackage(remediationPackage, func(u packageUse) bool { return u.Latest })},
+		"POST /api/deploy/packages/{id}/import":         {Resolve: overPackage(commandPackageInPath, anyPackageUse)},
+		"DELETE /api/software/files/{fileID}":           {Resolve: overPackage(commandPackageOfFile, anyPackageUse)},
+		"PUT /api/eun/{id}":                             {Resolve: overShared("id", messageUsers, (*Server).messageReach)},
+		"DELETE /api/eun/{id}":                          {Resolve: overShared("id", messageUsers, (*Server).messageReach)},
+		"PUT /api/deployment-plans/{id}":                {Resolve: overShared("id", planUsers, (*Server).planReach)},
+		// A survey is kept with the answers of everybody it was sent to.
+		"PUT /api/surveys/{id}":    {Resolve: overShared("id", "this survey was already sent to", (*Server).surveyReachSent)},
+		"DELETE /api/surveys/{id}": {Resolve: overShared("id", "this survey was already sent to", (*Server).surveyReachSent)},
+		"PUT /api/certificates/apps/connections/{id}": {Resolve: overShared("id",
+			"this connection's credentials are already pushed to", (*Server).credConnectionReach)},
+		"DELETE /api/certificates/apps/connections/{id}": {Resolve: overShared("id",
+			"this connection's credentials are already pushed to", (*Server).credConnectionReach)},
+		"DELETE /api/asset-attributes/{id}": {Resolve: overShared("id", "this attribute is already set on", (*Server).attributeReach)},
+		// The Self Service window is the same on every endpoint.
+		"PUT /api/selfservice/branding": {Resolve: definition(fleetOnly)},
+		"PUT /api/selfservice/help":     {Resolve: definition(fleetOnly)},
+		// A push to a host that has the agent installs it again, as root.
+		"POST /api/deploy/push": {Resolve: resolvePush},
+
 		// --- device replacement -------------------------------------------
 		// Exactly one target, the new endpoint, and one approval for the
 		// job; each package then goes through POST /api/software/deploy's
