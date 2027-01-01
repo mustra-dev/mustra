@@ -85,7 +85,7 @@ func readWithInfo(path string) ([]byte, fs.FileInfo, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return data, st, nil
+	return data, withAccess(f, st), nil
 }
 
 // dropOlderBackups removes the backups that earlier changes of this file left
@@ -186,7 +186,14 @@ func writeLike(path string, data []byte, mode fs.FileMode, old fs.FileInfo) erro
 
 // fillFile writes and closes a new file and gives it its mode and owner.
 func fillFile(f *os.File, data []byte, mode fs.FileMode, like fs.FileInfo) error {
-	_, err := f.Write(data)
+	// Before there is anything in it to read.
+	var err error
+	if like != nil {
+		err = accessLike(f, like)
+	}
+	if err == nil {
+		_, err = f.Write(data)
+	}
 	if err == nil && like != nil {
 		chownLike(f, like)
 	}
