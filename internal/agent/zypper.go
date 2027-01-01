@@ -211,7 +211,7 @@ func applyPatchesZypper(ctx context.Context, names []string, res *patchApplyResu
 		var gone []string
 		names, gone = splitOffered(names, pending)
 		if len(gone) > 0 {
-			res.Notes = append(res.Notes, "Left out, no update is offered here any more: "+strings.Join(gone, ", "))
+			res.leftOut(gone)
 		}
 		if len(names) == 0 {
 			return nil // not "everything"

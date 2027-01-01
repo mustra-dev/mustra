@@ -428,6 +428,23 @@ func (r *patchApplyResult) leftOut(gone []string) {
 	r.Notes = append(r.Notes, "Left out, no update is offered here any more: "+strings.Join(gone, ", "))
 }
 
+// onlyInstalled leaves out the names of packages removed since they were
+// listed: apk and pkg do nothing at all when they do not know one of them.
+func (r *patchApplyResult) onlyInstalled(names []string, installed map[string]bool) []string {
+	var keep, gone []string
+	for _, n := range names {
+		if installed[n] {
+			keep = append(keep, n)
+		} else {
+			gone = append(gone, n)
+		}
+	}
+	if len(gone) > 0 {
+		r.leftOut(gone)
+	}
+	return keep
+}
+
 // applyPatches installs pending OS updates: every one when names is
 // empty, only the named ones otherwise (the server's patch lists decide).
 // It is staged the way it happens -- download, then install --
@@ -671,6 +688,19 @@ func applyPatchesLinux(ctx context.Context, nc *gonats.Conn, agentID string, nam
 		// Alpine: refresh the index, then upgrade everything or only the
 		// named packages (apk upgrade never installs a package that is not
 		// there already).
+		if len(names) > 0 {
+			raw, err := os.ReadFile(apkInstalledDB)
+			if err != nil {
+				return res, err
+			}
+			installed := map[string]bool{}
+			for _, p := range parseApkInstalled(string(raw)) {
+				installed[p.Name] = true
+			}
+			if names = res.onlyInstalled(names, installed); len(names) == 0 {
+				return res, nil // not "everything"
+			}
+		}
 		uctx, cancel := context.WithTimeout(ctx, apkUpdateTimeout)
 		err := step("downloading", func() *exec.Cmd { return exec.CommandContext(uctx, "apk", "update", "--no-progress") })
 		cancel()

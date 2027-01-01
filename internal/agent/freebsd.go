@@ -152,6 +152,13 @@ func applyPatchesFreeBSD(ctx context.Context, names []string, report patchProgre
 		if len(res.Skipped) > 0 {
 			res.Notes = append(res.Notes, "Skipped locked package(s): "+strings.Join(res.Skipped, ", "))
 		}
+		if out, err := exec.CommandContext(ctx, "pkg", "query", "%n").Output(); err == nil && len(keep) > 0 {
+			installed := map[string]bool{}
+			for _, n := range strings.Fields(string(out)) {
+				installed[n] = true
+			}
+			keep = res.onlyInstalled(keep, installed)
+		}
 		if len(keep) == 0 {
 			return res, nil // no names would mean everything
 		}
