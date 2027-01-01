@@ -76,14 +76,7 @@ func (r *deployRunner) event(pkg, step, stage, status, message string) {
 func (r *deployRunner) writeEvent(pkg, step, stage, status, message string, code *int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, secret := range r.secrets {
-		if secret != "" {
-			message = strings.ReplaceAll(message, secret, "[redacted]")
-			for _, line := range strings.FieldsFunc(secret, func(c rune) bool { return c == '\n' || c == '\r' }) {
-				message = strings.ReplaceAll(message, line, "[redacted]")
-			}
-		}
-	}
+	message = redactSecrets(message, r.secrets)
 	ev := proto.DeployEvent{ExitCode: code, ID: idgen.New("evt-"), JobID: r.st.Job.ID, RunID: r.st.Job.RunID, AgentID: r.st.Job.AgentID, PackageID: pkg, StepID: step, Stage: stage, Status: status, Message: message, Timestamp: time.Now().UTC()}
 	if r.st.Waiting != "" && retryStages[stage] {
 		r.held = append(r.held, ev)
@@ -96,6 +89,38 @@ func (r *deployRunner) writeEvent(pkg, step, stage, status, message string, code
 	r.held, r.st.Waiting = nil, ""
 	r.record(ev)
 }
+
+// redactSecrets replaces each secret, each of its lines, and both as JSON
+// writes them, because rows and replies are logged as JSON.
+func redactSecrets(text string, secrets []string) string {
+	var forms []string
+	for _, secret := range secrets {
+		lines := strings.FieldsFunc(secret, func(c rune) bool { return c == '\n' || c == '\r' })
+		for _, form := range append(lines, secret) {
+			if form == "" {
+				continue
+			}
+			forms = append(forms, form)
+			for _, escapeHTML := range []bool{true, false} {
+				var b strings.Builder
+				enc := json.NewEncoder(&b)
+				enc.SetEscapeHTML(escapeHTML)
+				if enc.Encode(form) == nil {
+					forms = append(forms, strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(b.String()), `"`), `"`))
+				}
+			}
+		}
+	}
+	// The longest first: a secret that begins another one would leave the
+	// rest of that one readable.
+	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) })
+	var pairs []string
+	for _, form := range slices.Compact(forms) {
+		pairs = append(pairs, form, "[redacted]")
+	}
+	return strings.NewReplacer(pairs...).Replace(text)
+}
+
 func (r *deployRunner) record(ev proto.DeployEvent) {
 	if settings, err := r.a.store.loadDeploySettings(); err == nil && settings != nil {
 		if err = r.log.SetSettings(settings.EndpointLogs); err != nil {
@@ -672,13 +697,10 @@ func (r *deployRunner) collectLog(p proto.DeployPackagePlan, step, path string) 
 	}
 	data = decodeUTF16(data)
 	// Redact before chunking so a secret crossing a chunk boundary cannot leak.
-	text := string(data)
-	for _, secret := range r.secrets {
-		if secret != "" {
-			text = strings.ReplaceAll(text, secret, "[redacted]")
-		}
-	}
-	data = []byte(text)
+	r.mu.Lock()
+	secrets := slices.Clone(r.secrets)
+	r.mu.Unlock()
+	data = []byte(redactSecrets(string(data), secrets))
 	if len(data) > 1000000 {
 		data = dropPartialRune(data[:1000000])
 		r.event(p.PackageID, step, "installer_log", "running", "Installer log truncated after 1 MB")

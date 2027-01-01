@@ -12,6 +12,7 @@ import (
 
 	"github.com/shirou/gopsutil/v4/process"
 
+	"github.com/mustra-dev/mustra/internal/cmdsecret"
 	bnats "github.com/mustra-dev/mustra/internal/nats"
 	"github.com/mustra-dev/mustra/internal/proto"
 )
@@ -174,8 +175,8 @@ func (pw *procWatcher) record(ev proto.ProcessEvent) {
 		pw.unidentified++
 		return
 	}
-	ev.Cmdline = truncate(redactCmdline(ev.Cmdline), maxCmdlineEventChars)
-	ev.ParentCmdline = truncate(redactCmdline(ev.ParentCmdline), maxCmdlineEventChars)
+	ev.Cmdline = truncate(cmdsecret.Redact(ev.Cmdline), maxCmdlineEventChars)
+	ev.ParentCmdline = truncate(cmdsecret.Redact(ev.ParentCmdline), maxCmdlineEventChars)
 	command := ev.Name + "\x00" + ev.Cmdline + "\x00" + ev.Username
 	key := strings.Join([]string{command, ev.Exe, ev.Cwd, ev.ParentName, ev.ParentExe, ev.ParentCmdline}, "\x00")
 	existing := pw.pending[key]
