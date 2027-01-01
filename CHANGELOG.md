@@ -17,6 +17,11 @@ What behaves differently afterwards:
   processes and jobs that still wait no longer do.
 - Deleting an Ansible Vault password that an Enforce policy uses is refused, with the names of the policies.
 
+### Security
+- **A local user can no longer hang or exhaust the agent through a file it reads** for a compliance check, Enforce or
+  integrity monitoring, such as a pipe or an endless or huge file. A file over 32 MB, or a link the agent refuses, is
+  unknown to these checks. Needs agent 1.40.0, so update the agents.
+
 ### Fixed
 - **Notices, surveys, certificates, app credentials, temporary accounts, wake requests and settings reach an agent that is
   just reconnecting.**
