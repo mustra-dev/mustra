@@ -2116,6 +2116,7 @@ var typeDocs = map[string]typeDoc{
 		Doc: "listProvisioningImagesResponse is what GET /api/provisioning/images answers.",
 		Fields: map[string]string{
 			"DefaultTemplates": "DefaultTemplates are the built-in answer templates, by family.",
+			"Enabled":          "Enabled is whether provisioning is on. Its settings take settings.manage to read; that nothing can be armed is for everybody who works with machines.",
 			"Roles":            "Roles are the boot files each family needs.",
 			"Variables":        "Variables are the answer variables machines and images may set.",
 		},

@@ -118,6 +118,10 @@ type listProvisioningImagesResponse struct {
 	DefaultTemplates map[string]string `json:"default_templates"`
 	// Variables are the answer variables machines and images may set.
 	Variables []string `json:"variables"`
+	// Enabled is whether provisioning is on. Its settings take
+	// settings.manage to read; that nothing can be armed is for everybody
+	// who works with machines.
+	Enabled bool `json:"enabled"`
 }
 
 // GET /api/provisioning/images
@@ -127,12 +131,17 @@ func (s *Server) handleListProvisioningImages(w http.ResponseWriter, r *http.Req
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	cfg, err := s.provisioningConfig(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	rows := make([]provisioningImageRow, 0, len(images))
 	for i := range images {
 		rows = append(rows, provisioningImageRow{images[i], imageReady(&images[i])})
 	}
 	writeJSONResponse(w, listProvisioningImagesResponse{Images: rows, Roles: provisioningAssetRoles,
-		DefaultTemplates: defaultAnswerTemplates, Variables: variableNames()})
+		DefaultTemplates: defaultAnswerTemplates, Variables: variableNames(), Enabled: cfg.Enabled})
 }
 
 // provisioningImageRequest is the body of POST and PUT

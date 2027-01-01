@@ -291,6 +291,9 @@ async function send(method, url, body) {
   return { status: r.status, data: text ? JSON.parse(text) : null };
 }
 
+// Left undefined by a server from before 1.60.0, which does not say.
+function showProvisioningOff(enabled) { document.getElementById("pv-off").hidden = enabled !== false; }
+
 async function loadAll() {
   await loadImages();
   await loadMachines();
@@ -301,7 +304,7 @@ async function loadAll() {
 async function loadSettings() {
   const d = await getJSON("/api/provisioning/settings");
   cfg = d.config;
-  document.getElementById("pv-off").hidden = cfg.enabled;
+  showProvisioningOff(cfg.enabled);
   document.getElementById("s-enabled").checked = cfg.enabled;
   document.getElementById("s-url").value = cfg.boot_url || "";
   document.getElementById("s-nets").value = (cfg.allowed_networks || []).join("\n");
@@ -334,6 +337,7 @@ document.getElementById("s-save").addEventListener("click", async () => {
 async function loadImages() {
   const d = await getJSON("/api/provisioning/images");
   images = d.images || []; roles = d.roles || {}; templates = d.default_templates || {}; variables = d.variables || [];
+  showProvisioningOff(d.enabled);
   document.getElementById("pv-images-status").textContent = `${images.length} image(s)`;
   const body = document.getElementById("pv-images");
   body.innerHTML = images.length ? images.map(im => `<tr>

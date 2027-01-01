@@ -60,3 +60,14 @@ const send = (m, u) => new Promise(r => { calls.push([m, u]); waiting.push(r); }
   done([calls[0], editingImage.id, element("i-title").textContent]);
 })();`, `[["PUT", "/api/provisioning/images/a"], "b", ""]`)
 }
+
+// Who may not read the provisioning settings was never told that it is off.
+func TestProvisioningOffIsSaidToWhoCannotChangeIt(t *testing.T) {
+	runPageScript(t, formStub+`
+element("pv-off").hidden = true;
+`+staticPart(t, "provisioning.html", "function showProvisioningOff", "async function loadAll()")+`
+showProvisioningOff(false); const off = element("pv-off").hidden;
+showProvisioningOff(true); const isOn = element("pv-off").hidden;
+showProvisioningOff(undefined);
+done([off, isOn, element("pv-off").hidden]);`, `[false, true, true]`)
+}
