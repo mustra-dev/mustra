@@ -16,7 +16,7 @@ func TestClientCSVExportsNeutraliseFormulas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(app), `if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;`) {
+	if !strings.Contains(string(app), `if (/^[=+\-@\t\r]/.test(s) && !/^-[0-9]+(\.[0-9]+)?$/.test(s)) s = "'" + s;`) {
 		t.Error("app.js csvCell no longer prefixes formula-leading cells with a quote")
 	}
 	found := 0
