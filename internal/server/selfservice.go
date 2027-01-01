@@ -515,8 +515,9 @@ func (s *Server) selfServiceInstall(ctx context.Context, agentID string, req pro
 	}); err != nil {
 		s.logger.Warn("record self-service run failed", "error", err)
 	}
+	actionID := idgen.New("act-")
 	if err := s.store.StartAgentAction(ctx, store.AgentAction{
-		ID: idgen.New("act-"), RunID: runID, AgentID: agentID, Kind: "catalog_install",
+		ID: actionID, RunID: runID, AgentID: agentID, Kind: "catalog_install",
 		Summary: "Install " + item.Name, RequestedBy: requestedBy,
 	}); err != nil {
 		s.logger.Warn("record self-service action failed", "error", err)
@@ -525,7 +526,7 @@ func (s *Server) selfServiceInstall(ctx context.Context, agentID string, req pro
 		Detail: map[string]any{"agent_id": agentID, "run_id": runID}})
 	s.logger.Info("self service install authorized", "agent_id", agentID, "item", item.Name,
 		"package", item.Package, "user", requestedBy)
-	return proto.SelfServiceReply{OK: true, Package: item.Package, RunID: runID,
+	return proto.SelfServiceReply{OK: true, Package: item.Package, RunID: runID, ActionID: actionID,
 		Message: "installing " + item.Name}
 }
 

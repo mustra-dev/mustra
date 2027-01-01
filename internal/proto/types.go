@@ -2078,7 +2078,11 @@ type SelfServiceReply struct {
 	// catalog, never accepted from the local UI.
 	Package string `json:"package,omitempty"`
 	RunID   string `json:"run_id,omitempty"`
-	Message string `json:"message,omitempty"`
+	// ActionID is the action of an install the agent runs itself, for the
+	// result it sends later when the server cannot be asked at the end. Absent
+	// from older servers.
+	ActionID string `json:"action_id,omitempty"`
+	Message  string `json:"message,omitempty"`
 
 	// LatestAgentVersion is the agent build this server is handing out, so
 	// the Self Service window can tell someone their agent is behind. Agents
