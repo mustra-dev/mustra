@@ -23,6 +23,9 @@ type PatchRestartWatch struct {
 	KernelUpdates   []string
 	BootedAt        *time.Time
 	State           string
+	// BootBefore is BootTime as it was when the watch began; nil on a watch
+	// from a server before 1.56.0.
+	BootBefore *time.Time
 
 	// From the endpoint and the action, read when the watch is listed.
 	Hostname      string
@@ -39,8 +42,8 @@ func (s *Store) CreatePatchRestartWatch(ctx context.Context, w PatchRestartWatch
 		w.KernelUpdates = []string{}
 	}
 	_, err := s.pool.Exec(ctx, `INSERT INTO patch_restart_watches
-  (action_id, agent_id, run_id, created_at, checkin_deadline, reports_health, kernel_before, kernel_updates)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (action_id) DO NOTHING`,
+  (action_id, agent_id, run_id, created_at, checkin_deadline, reports_health, kernel_before, kernel_updates, boot_before)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,(SELECT boot_time FROM agents WHERE agent_id = $2)) ON CONFLICT (action_id) DO NOTHING`,
 		w.ActionID, w.AgentID, w.RunID, w.CreatedAt, w.CheckinDeadline, w.ReportsHealth, w.KernelBefore, w.KernelUpdates)
 	if err != nil {
 		return fmt.Errorf("create patch restart watch: %w", err)
@@ -49,7 +52,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (action_id) DO NOTHING`,
 }
 
 const patchRestartWatchSelect = `SELECT w.action_id, w.agent_id, w.run_id, w.created_at, w.checkin_deadline,
-  w.reports_health, w.kernel_before, w.kernel_updates, w.booted_at, w.state,
+  w.reports_health, w.kernel_before, w.kernel_updates, w.booted_at, w.state, w.boot_before,
   a.hostname, a.kernel_version, a.boot_time, a.last_heartbeat, act.status
 FROM patch_restart_watches w
 JOIN agents a ON a.agent_id = w.agent_id
@@ -59,7 +62,7 @@ WHERE w.closed_at IS NULL`
 func scanPatchRestartWatch(row pgx.Row) (PatchRestartWatch, error) {
 	var w PatchRestartWatch
 	err := row.Scan(&w.ActionID, &w.AgentID, &w.RunID, &w.CreatedAt, &w.CheckinDeadline,
-		&w.ReportsHealth, &w.KernelBefore, &w.KernelUpdates, &w.BootedAt, &w.State,
+		&w.ReportsHealth, &w.KernelBefore, &w.KernelUpdates, &w.BootedAt, &w.State, &w.BootBefore,
 		&w.Hostname, &w.Kernel, &w.BootTime, &w.LastHeartbeat, &w.ActionStatus)
 	return w, err
 }

@@ -1795,6 +1795,10 @@ CREATE TABLE IF NOT EXISTS patch_restart_watches (
     detail           TEXT NOT NULL DEFAULT '',
     closed_at        TIMESTAMPTZ
 );
+-- The boot the endpoint was on, by its own clock like agents.boot_time. That
+-- clock may be hours off this server's, so the restart is seen by comparing
+-- the two boots, not a boot with created_at.
+ALTER TABLE patch_restart_watches ADD COLUMN IF NOT EXISTS boot_before TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_patch_restart_watches_open ON patch_restart_watches (agent_id) WHERE closed_at IS NULL;
 
 -- Typed Enforce policies. kind is '' for a hand-written policy, else one
