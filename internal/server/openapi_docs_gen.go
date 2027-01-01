@@ -4142,7 +4142,7 @@ var typeDocs = map[string]typeDoc{
 	"github.com/mustra-dev/mustra/internal/server.threatSettingsResponse": {
 		Doc: "threatSettingsResponse is what GET and PUT /api/threat-settings answer.",
 		Fields: map[string]string{
-			"Editable": "Editable is set when the caller may change it (patches.manage).",
+			"Editable": "Editable is set when the caller may change it (patches.manage, over every endpoint).",
 		},
 	},
 	"github.com/mustra-dev/mustra/internal/server.threatVersion": {
