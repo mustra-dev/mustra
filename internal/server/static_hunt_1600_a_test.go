@@ -71,3 +71,17 @@ showProvisioningOff(true); const isOn = element("pv-off").hidden;
 showProvisioningOff(undefined);
 done([off, isOn, element("pv-off").hidden]);`, `[false, true, true]`)
 }
+
+const threatForm = `
+let detailTurn = 0, formArchived = false, lastDetail = null, editable = false, editing = null; const shown = [], location = { hash: "" }, alert = m => shown.push("alert " + m);
+const renderDetail = d => shown.push("detail " + d.id);
+`
+
+// Saving an archived briefing put it back among the active ones.
+func TestEditingAnArchivedBriefingKeepsItArchived(t *testing.T) {
+	runPageScript(t, formStub+threatForm+staticPart(t, "threats.html", "// The editor: a new briefing", "</script>")+onClickOnceJS(t)+`
+const save = d => { openEditor(d); element("tbf-save").handlers.click(); return calls.pop()[2].archived; };
+const brief = archived => ({ id: "tb-1", kind: "custom", custom: { title: "T", cves: [], refs: [], questions: [], rule: {}, archived } });
+done([save(brief(true)), save(brief(false)), save({ id: "CVE-1", kind: "kev", title: "K", cves: [], refs: [] }), save(null)]);`,
+		`[true, false, false, false]`)
+}

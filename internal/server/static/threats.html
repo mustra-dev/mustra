@@ -166,6 +166,8 @@
 <script src="/static/charts.js"></script>
 <script>
 let list = [], editable = false, filter = "all", editing = null, lastDetail = null, me = null;
+let detailTurn = 0;
+let formArchived = false;
 const osLabelOf = o => ({ linux: "Linux", windows: "Windows", darwin: "macOS", freebsd: "FreeBSD" }[o] || o || "—");
 
 document.addEventListener("mustra:user", (e) => {
@@ -569,6 +571,7 @@ function openEditor(d) {
   document.getElementById("tb-edit-view").hidden = false;
   document.getElementById("tb-edit-title").textContent = editing ? "Edit briefing" : "Write a briefing";
   const c = d && d.custom ? d.custom : null;
+  formArchived = !!(editing && c && c.archived);
   const rule = c ? c.rule || {} : (d ? d.rule_spec || {} : {});
   const set = (id, v) => { document.getElementById(id).value = v || ""; };
   set("tbf-title", c ? c.title : (d ? d.title : ""));
@@ -599,7 +602,8 @@ document.getElementById("tbf-save").addEventListener("click", () => {
       services: lines("tbf-rule-svcs"), os: ["linux", "windows", "darwin"].filter(o => document.getElementById("tbf-os-" + o).checked),
       appliance: document.getElementById("tbf-rule-appliance").checked, note: document.getElementById("tbf-rule-note").value.trim() },
     questions: lines("tbf-questions"),
-    archived: false,
+    // The form does not show this; Archive and Restore change it.
+    archived: formArchived,
   };
   saveBrief(body, editing, false);
 });
